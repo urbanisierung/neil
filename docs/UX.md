@@ -314,7 +314,7 @@ terminal explain themselves. The right pane is now dense but ordered (facts → 
   `https://github.com/<owner>/<name>/pull/<n>`, one argv entry, no shell; no-op in the demo).
 - *Harness:* fails when the app or its window dies or a frame is blank; per-shot pixel diff.
 - *Refresh:* event bus + 1 Hz fallback instead of 4 Hz polling.
-- Tests: workspace 228 (was 170): `neil-ui/tests/iter3.rs` (18),
+- Tests: workspace 228: `neil-ui/tests/iter3.rs` (18),
   `neil-orchestrator/tests/e2e_lifecycle.rs` (13), `neil-vt/tests/decision.rs`.
 
 **Safety review** (adversarial subagent on the diff; every confirmed finding fixed with a test)
