@@ -108,15 +108,25 @@ impl<E: Exec> Runner<E> {
 
     /// policy → deny_scan → exec → redact output.
     pub async fn run(&self, s: Shape) -> Result<Output, RunnerError> {
-        self.check(&s)?;
-        let r = s.render();
-        let mut o = self.exec.run(&r, self.timeout).await?;
+        let mut o = self.run_unredacted(s).await?;
         o.stdout = self.redactor.redact(&o.stdout);
         o.stderr = self.redactor.redact(&o.stderr);
+        Ok(o)
+    }
+
+    /// Same checks as `run`; stdout left raw for in-crate parsing only.
+    /// Errors (stderr, io messages) are always redacted.
+    pub(crate) async fn run_unredacted(&self, s: Shape) -> Result<Output, RunnerError> {
+        self.check(&s)?;
+        let r = s.render();
+        let o = self.exec.run(&r, self.timeout).await.map_err(|e| match e {
+            RunnerError::Io(m) => RunnerError::Io(self.redactor.redact(&m)),
+            e => e,
+        })?;
         if !s.ok_codes().contains(&o.code) {
             return Err(RunnerError::Exit {
                 code: o.code,
-                stderr: o.stderr,
+                stderr: self.redactor.redact(&o.stderr),
             });
         }
         Ok(o)

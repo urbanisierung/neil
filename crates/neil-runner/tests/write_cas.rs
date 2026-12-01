@@ -166,10 +166,52 @@ async fn verify_mismatch_fails() {
         r.write(comment_op(), &j).await,
         WriteOutcome::Failed { .. }
     ));
+    // Exec ran: outcome unsure => journal Unknown; a second call never re-executes.
+    assert_eq!(j.history().last(), Some(&WriteState::Unknown));
     assert!(matches!(
-        j.history().last(),
-        Some(WriteState::Failed { .. })
+        r.write(comment_op(), &j).await,
+        WriteOutcome::NeedsHuman { .. }
     ));
+    assert_eq!(r.exec().count("gh_pr_comment"), 1);
+}
+
+#[tokio::test]
+async fn verify_uses_unredacted_body_and_refusal_keeps_unsure_state() {
+    let body = "deploy token: abc123 rotated";
+    let r = runner();
+    r.exec()
+        .ok("gh_pr_view", VIEW_1)
+        .ok("gh_pr_comment", "")
+        .ok("gh_pr_last_comment", &last(body));
+    let op = WriteOp {
+        verify: Verify::GhPrLastCommentMatches {
+            sha256: body_sha256(body),
+        },
+        shape: Shape::GhPrComment {
+            repo: repo(),
+            number: 5,
+            body: Body::new(body).unwrap(),
+        },
+        ..comment_op()
+    };
+    assert_eq!(
+        r.write(op, &Journal::default()).await,
+        WriteOutcome::Verified
+    );
+    // A policy refusal must not overwrite an unsure journal entry.
+    let j = Journal::default();
+    let op = am_op();
+    j.record(&op.name, &op.key(), &WriteState::Writing);
+    let ro = Runner::new(
+        MockExec::new(),
+        RunnerPolicy::default(),
+        Redactor::default(),
+    );
+    assert!(matches!(
+        ro.write(op.clone(), &j).await,
+        WriteOutcome::Failed { .. }
+    ));
+    assert_eq!(j.last(&op.name, &op.key()), Some(WriteState::Writing));
 }
 
 #[tokio::test]

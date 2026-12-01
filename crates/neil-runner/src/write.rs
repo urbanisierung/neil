@@ -85,8 +85,10 @@ fn json(s: &str) -> Result<Value, String> {
 }
 
 impl<E: Exec> Runner<E> {
+    /// Reads are parsed from unredacted stdout (redaction could corrupt JSON or
+    /// hashes); the raw text is never logged or returned.
     async fn read_json(&self, s: Shape) -> Result<Value, String> {
-        let o = self.run(s).await.map_err(|e| e.to_string())?;
+        let o = self.run_unredacted(s).await.map_err(|e| e.to_string())?;
         json(&o.stdout)
     }
 
@@ -159,9 +161,10 @@ impl<E: Exec> Runner<E> {
             });
             WriteOutcome::Failed { reason }
         };
+        // Refused before anything runs: report, but never overwrite journal state.
         let pr = match self.op_sane(&op) {
             Ok(pr) => pr,
-            Err(r) => return fail(r),
+            Err(reason) => return WriteOutcome::Failed { reason },
         };
 
         match journal.last(&op.name, &key) {
@@ -201,10 +204,17 @@ impl<E: Exec> Runner<E> {
                 rec(&WriteState::Verified);
                 WriteOutcome::Verified
             }
-            Ok(false) => fail(match exec {
-                Err(e) => format!("write failed: {e}"),
-                Ok(_) => "verify mismatch".into(),
-            }),
+            // The write may have run (timeout, lagging read): journal stays unsure
+            // (`Unknown`) so it is never re-executed automatically.
+            Ok(false) => {
+                rec(&WriteState::Unknown);
+                WriteOutcome::Failed {
+                    reason: match exec {
+                        Err(e) => format!("write failed: {e}"),
+                        Ok(_) => "verify mismatch".into(),
+                    },
+                }
+            }
             Err(e) => WriteOutcome::NeedsHuman {
                 reason: format!("verify inconclusive: {e}"),
             },

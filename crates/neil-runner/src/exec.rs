@@ -42,6 +42,7 @@ impl ProcessExec {
             ("GH_NO_UPDATE_NOTIFIER", "1"),
             ("GIT_TERMINAL_PROMPT", "0"),
             ("NO_COLOR", "1"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
         ] {
             env.retain(|(ek, _)| ek != k);
             env.push((k.into(), v.into()));

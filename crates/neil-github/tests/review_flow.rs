@@ -281,3 +281,29 @@ async fn find_pr_and_snapshot() {
     let s = c.snapshot(&PrRef { repo, number: 42 }).await.unwrap();
     assert_eq!(s.checks, "failure");
 }
+
+#[tokio::test]
+async fn checks_exit1_without_json_is_error_unless_no_checks() {
+    let pr = PrRef {
+        repo: "acme/api".parse().unwrap(),
+        number: 42,
+    };
+    for (stderr, ok) in [
+        ("no checks reported on the 'x' branch", true),
+        ("HTTP 401: Bad credentials", false),
+    ] {
+        let c = client();
+        c.runner()
+            .exec()
+            .ok("gh_pr_view", include_str!("fixtures/pr_view.json"));
+        c.runner().exec().script(
+            "gh_pr_checks",
+            Ok(Output {
+                code: 1,
+                stdout: String::new(),
+                stderr: stderr.into(),
+            }),
+        );
+        assert_eq!(c.snapshot(&pr).await.is_ok(), ok, "{stderr}");
+    }
+}

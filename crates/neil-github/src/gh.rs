@@ -120,6 +120,13 @@ impl<E: Exec> GhClient<E> {
             .await?;
         let mut s = parse_pr_view(&o.stdout)?;
         let c = self.runner.run(Shape::GhPrChecks { repo, number }).await?;
+        // Exit 1 with no JSON is only "none" when gh says so; else (auth/network) error.
+        if c.stdout.trim().is_empty() && c.code != 0 && !c.stderr.contains("no checks") {
+            return Err(GhError::Runner(RunnerError::Exit {
+                code: c.code,
+                stderr: c.stderr,
+            }));
+        }
         s.checks = parse_checks(&c.stdout)?;
         Ok(s)
     }
