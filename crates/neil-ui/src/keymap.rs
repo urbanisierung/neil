@@ -33,6 +33,8 @@ impl KeyChord {
             "Escape" => "esc",
             "ArrowUp" => "up",
             "ArrowDown" => "down",
+            "ArrowLeft" => "left",
+            "ArrowRight" => "right",
             "Tab" => "tab",
             "Backspace" => "backspace",
             "Space" => " ",
@@ -69,6 +71,12 @@ impl KeyChord {
             "esc" => "Esc".into(),
             "up" => "Up".into(),
             "down" => "Down".into(),
+            "left" => "←".into(),
+            "right" => "→".into(),
+            " " => "Space".into(),
+            "pageup" => "PgUp".into(),
+            "pagedown" => "PgDn".into(),
+            "end" => "End".into(),
             k if self.ctrl || self.alt || self.shift => k.to_uppercase(),
             k => k.into(),
         };
@@ -165,6 +173,22 @@ pub enum Action {
     WizardBack,
     /// Move the selection by this many rows (fleet "more" markers; not bindable).
     SelectBy(i32),
+    /// Fold the selected session's children away (or step to its parent).
+    FoldTree,
+    /// Unfold them (or step to the first child).
+    UnfoldTree,
+    /// Mark / unmark the selected session for a bulk action.
+    ToggleMark,
+    /// Type a snooze duration.
+    SnoozeCustom,
+    /// Notification trace overlay.
+    ToggleNotices,
+    /// Light / dark theme.
+    ToggleTheme,
+    /// Scroll the terminal back (positive) or forward by this many lines.
+    ScrollTerm(i32),
+    /// Back to the live tail of the terminal.
+    TermLive,
 }
 
 impl Action {
@@ -195,6 +219,15 @@ impl Action {
             "toggle_collapse" => Self::ToggleCollapse,
             "toggle_stable_order" => Self::ToggleStable,
             "explain" => Self::ToggleWhy,
+            "fold_tree" => Self::FoldTree,
+            "unfold_tree" => Self::UnfoldTree,
+            "toggle_mark" => Self::ToggleMark,
+            "snooze_custom" => Self::SnoozeCustom,
+            "notifications" => Self::ToggleNotices,
+            "toggle_theme" => Self::ToggleTheme,
+            "term_page_up" => Self::ScrollTerm(TERM_PAGE),
+            "term_page_down" => Self::ScrollTerm(-TERM_PAGE),
+            "term_live" => Self::TermLive,
             _ => {
                 if let Some(n) = s.strip_prefix("answer_option:") {
                     return n
@@ -210,6 +243,9 @@ impl Action {
         })
     }
 }
+
+/// Lines one PgUp / PgDn moves the terminal.
+pub const TERM_PAGE: i32 = 20;
 
 #[derive(Clone, Debug)]
 pub struct Keymap(HashMap<KeyChord, Action>);
@@ -250,11 +286,22 @@ impl Keymap {
             ("c", ToggleCollapse),
             ("s", ToggleStable),
             ("w", ToggleWhy),
+            ("left", FoldTree),
+            ("h", FoldTree),
+            ("right", UnfoldTree),
+            ("l", UnfoldTree),
+            ("shift+z", SnoozeCustom),
+            ("shift+n", ToggleNotices),
+            ("ctrl+t", ToggleTheme),
+            ("pageup", ScrollTerm(TERM_PAGE)),
+            ("pagedown", ScrollTerm(-TERM_PAGE)),
+            ("end", TermLive),
         ];
         let mut m: HashMap<_, _> = d.into_iter().map(|(k, a)| (chord(k), a)).collect();
         for n in 1..=9u8 {
             m.insert(KeyChord::plain(&n.to_string()), AnswerOption(n));
         }
+        m.insert(KeyChord::plain(" "), ToggleMark);
         Self(m)
     }
 
@@ -313,7 +360,11 @@ impl Keymap {
         let a = self.resolve(c, &st.mode)?;
         let moves = matches!(
             a,
-            Action::SelectUp | Action::SelectDown | Action::ChoiceNext | Action::ChoicePrev
+            Action::SelectUp
+                | Action::SelectDown
+                | Action::ChoiceNext
+                | Action::ChoicePrev
+                | Action::ScrollTerm(_)
         );
         if repeat && !moves {
             return None;
@@ -328,7 +379,10 @@ impl Keymap {
     /// In the text modes only enter+esc (and list movement) resolve; all else is text.
     /// A confirm question takes `y` / Enter and `n` / Esc, nothing else.
     pub fn resolve(&self, c: &KeyChord, mode: &Mode) -> Option<Action> {
-        let list = matches!(mode, Mode::Wizard | Mode::Palette);
+        let list = matches!(
+            mode,
+            Mode::Wizard | Mode::Palette | Mode::Snooze { .. } | Mode::Notices
+        );
         match mode {
             Mode::Normal => self.0.get(c).cloned(),
             Mode::Confirm(_) => match (c.key.as_str(), c.ctrl || c.alt) {
@@ -341,6 +395,14 @@ impl Keymap {
                 ("esc", _) => Some(Action::Cancel),
                 ("down" | "tab", false) if list => Some(Action::ChoiceNext),
                 ("up", false) if list => Some(Action::ChoicePrev),
+                // The trace is a list, not a text field: letters move too.
+                ("j", false) if matches!(mode, Mode::Notices) => Some(Action::ChoiceNext),
+                ("k", false) if matches!(mode, Mode::Notices) => Some(Action::ChoicePrev),
+                _ if matches!(mode, Mode::Notices)
+                    && self.0.get(c) == Some(&Action::ToggleNotices) =>
+                {
+                    Some(Action::Cancel)
+                }
                 // The palette key closes the palette again.
                 _ if matches!(mode, Mode::Palette) && self.0.get(c) == Some(&Action::Palette) => {
                     Some(Action::Cancel)

@@ -30,6 +30,8 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 const GUARD_MAX_AGE: Duration = Duration::from_secs(30);
+/// Length of the question in a desktop notification (cut after redaction).
+const NOTIFY_QUESTION_CHARS: usize = 140;
 
 #[derive(Debug, thiserror::Error)]
 pub enum OrchError {
@@ -110,7 +112,8 @@ pub struct Deps {
 pub enum OverlayEdit {
     Pin(bool),
     Mute(bool),
-    /// Silence for this many seconds from now (`None` wakes it).
+    /// Silence for this many seconds from now, any value in `1..=MAX_SNOOZE_SECS` (the
+    /// window picks it); `None` wakes it.
     Snooze(Option<u32>),
     /// Short personal note (`None` or blank clears it). Stored redacted.
     Note(Option<String>),
@@ -118,7 +121,8 @@ pub enum OverlayEdit {
 
 impl OverlayEdit {
     pub const MAX_NOTE_CHARS: usize = 200;
-    pub const MAX_SNOOZE_SECS: u32 = 7 * 86_400;
+    /// 30 days.
+    pub const MAX_SNOOZE_SECS: u32 = 30 * 86_400;
 
     /// The `overlay.allow` entry that must be present for this edit.
     pub fn kind(&self) -> &'static str {
@@ -387,12 +391,26 @@ impl Orchestrator {
             text: self.d.redactor.redact(&format!("{what}: {}", row.state)),
             light: row.light,
             thread: None,
+            detail: None,
+        };
+        // The question is shown on this machine only (desktop notification).
+        let local = Outbound {
+            detail: self.pending_question(&row.id),
+            ..m.clone()
         };
         for b in &self.d.bridges {
             if !targets.iter().any(|t| t == b.name()) {
                 continue;
             }
-            if let Ok(Some(ext)) = b.notify(&m).await {
+            let sent = b.notify(if b.local() { &local } else { &m }).await;
+            // trace: bridge + rule name only, never the text
+            let kind = if sent.is_ok() {
+                "notify.sent"
+            } else {
+                "notify.failed"
+            };
+            self.record(&row.id, kind, json!({"bridge": b.name(), "reason": what}));
+            if let Ok(Some(ext)) = sent {
                 let _ = self.d.db.upsert_thread(&ThreadRow {
                     session_id: row.id.clone(),
                     bridge: b.name().into(),
@@ -402,6 +420,45 @@ impl Orchestrator {
                 });
                 lock(&self.threads).insert((b.name().into(), ext), (row.id.clone(), guard.clone()));
             }
+        }
+    }
+
+    /// Question of the decision the session is waiting on, as recorded by `vt.decision`:
+    /// redacted again, then cut to `NOTIFY_QUESTION_CHARS` (140).
+    fn pending_question(&self, id: &SessionId) -> Option<String> {
+        let evs = self.d.db.events_since(id, 0).ok()?;
+        let last = evs.iter().rev().find(|e| {
+            matches!(
+                e.kind.as_str(),
+                "vt.decision" | "vt.decision_cleared" | "user.answered" | "session.exited"
+            )
+        })?;
+        let q = last
+            .data
+            .get("question")
+            .and_then(Value::as_str)
+            .filter(|_| last.kind == "vt.decision")?;
+        let q = self.d.redactor.redact(q.trim());
+        let max = NOTIFY_QUESTION_CHARS;
+        match q.chars().count() {
+            0 => None,
+            n if n > max => Some(q.chars().take(max).chain(['…']).collect()),
+            _ => Some(q),
+        }
+    }
+
+    /// Log-only event (redacted, appended, published) that bypasses the state machine.
+    fn record(&self, id: &SessionId, kind: &str, mut data: Value) {
+        self.d.redactor.redact_json(&mut data);
+        if let Ok(ev) = self.d.db.append_event(
+            &NewEvent {
+                session_id: id.clone(),
+                kind: kind.into(),
+                data,
+            },
+            self.d.clock.now(),
+        ) {
+            self.d.bus.publish(ev);
         }
     }
 
@@ -479,8 +536,8 @@ impl Orchestrator {
                     return Err(OrchError::Denied("numbered answers are local only"));
                 }
                 let numbered = matches!(prompt.kind, DecisionKind::Numbered(_));
-                let offered =
-                    decision::extract(&vt.screen_text()).is_some_and(|d| d.has_option(n.get()));
+                let offered = decision::extract_at(&vt.screen_text(), Some(vt.cursor()))
+                    .is_some_and(|d| d.has_option(n.get()));
                 if !numbered || !offered {
                     return Err(OrchError::Denied("no such option on screen"));
                 }
@@ -572,6 +629,47 @@ impl Orchestrator {
         self.archive(id).await
     }
 
+    /// Undo an archive on a person's request: same gate as [`Self::archive_by`], only for an
+    /// archived session, only that session (not its subtree). The session goes back to the
+    /// ended status it had; nothing is spawned or typed. The event records the kind only.
+    pub async fn unarchive_by(&self, id: &SessionId, via: Surface) -> Result<(), OrchError> {
+        self.allow(via, Verb::Archive)?;
+        if self.d.db.get_session(id)?.archived_at.is_none() {
+            return Err(OrchError::Denied("session is not archived"));
+        }
+        let restore = self.status_before_archive(id);
+        self.d.db.unarchive(id, restore)?;
+        self.emit(id, "session.unarchived", json!({})).await;
+        Ok(())
+    }
+
+    /// From the last `session.archived` event (`from`), else from how the session ended.
+    fn status_before_archive(&self, id: &SessionId) -> SessionStatus {
+        use SessionStatus::*;
+        let evs = self.d.db.events_since(id, 0).unwrap_or_default();
+        let from = evs
+            .iter()
+            .rev()
+            .find(|e| e.kind == "session.archived")
+            .and_then(|e| e.data.get("from")?.as_str()?.parse().ok());
+        if let Some(s @ (Exited | Failed | Terminated)) = from {
+            return s;
+        }
+        let ended = evs.iter().rev().find(|e| {
+            matches!(
+                e.kind.as_str(),
+                "session.exited" | "session.terminated" | "session.failed" | "session.lost"
+            )
+        });
+        match ended {
+            Some(e) if e.kind == "session.terminated" => Terminated,
+            Some(e) if e.kind == "session.exited" && e.data.get("code") == Some(&json!(0)) => {
+                Exited
+            }
+            _ => Failed,
+        }
+    }
+
     /// Edit the personal overlay of a session (pin / mute / snooze / note). Local window
     /// only, each kind only if `overlay.allow` lists it; it never touches the session's
     /// terminal. The note is validated and stored redacted; the event log records the kind,
@@ -604,8 +702,12 @@ impl Orchestrator {
                 false
             }
             OverlayEdit::Snooze(Some(secs)) => {
-                if *secs == 0 || *secs > OverlayEdit::MAX_SNOOZE_SECS {
-                    return Err(GuardError::Invalid("snooze out of range".into()).into());
+                // Judged against this process's clock, not the window's.
+                if *secs == 0 {
+                    return Err(GuardError::Invalid("snooze must end in the future".into()).into());
+                }
+                if *secs > OverlayEdit::MAX_SNOOZE_SECS {
+                    return Err(GuardError::Invalid("snooze is longer than 30 days".into()).into());
                 }
                 row.snooze_until = Some(self.d.clock.now().saturating_add(i64::from(*secs)));
                 true
@@ -650,12 +752,25 @@ impl Orchestrator {
         }
         for r in rows.into_iter().filter(|r| r.archived_at.is_none()) {
             self.d.db.archive(&r.id, self.d.clock.now())?;
-            self.emit(&r.id, "session.archived", json!({})).await;
+            // the status it had, so an unarchive can put it back
+            self.emit(
+                &r.id,
+                "session.archived",
+                json!({"from": r.status.as_str()}),
+            )
+            .await;
         }
         Ok(())
     }
 
     pub fn vt_html(&self, id: &SessionId) -> Option<String> {
+        self.vt_html_at(id, 0).map(|(html, _)| html)
+    }
+
+    /// Like [`Self::vt_html`] for the view whose last row is `back` lines above the live
+    /// bottom (clamped), plus the largest useful `back`. Read-only: the terminal is never
+    /// scrolled, so probes, guards and answers keep judging the live screen.
+    pub fn vt_html_at(&self, id: &SessionId, back: usize) -> Option<(String, usize)> {
         let vt = {
             let mut g = lock(&self.live);
             let l = g.get_mut(id)?;
@@ -663,7 +778,12 @@ impl Orchestrator {
             l.vt.clone()
         };
         let vt = lock(&vt);
-        Some(render_html_trimmed(&**vt, &Default::default()))
+        let o = Default::default();
+        let html = match vt.scrollback_view(back).filter(|_| back > 0) {
+            Some((view, _)) => render_html_trimmed(&*view, &o),
+            None => render_html_trimmed(&**vt, &o),
+        };
+        Some((html, vt.scrollback_len()))
     }
 
     /// Whether this process hosts the session's terminal (read-only).
@@ -813,12 +933,14 @@ impl Orchestrator {
                 continue;
             };
             let parent = self.d.db.get_session(&pid).ok();
-            let ended = self
-                .d
-                .db
-                .events_since(&r.id, 0)
-                .ok()
-                .and_then(|v| v.iter().rev().find(|e| e.kind == "session.exited").cloned())
+            let evs = self.d.db.events_since(&r.id, 0).unwrap_or_default();
+            if evs.iter().any(|e| e.kind == "session.unarchived") {
+                continue; // a person brought it back; it stays until they archive it again
+            }
+            let ended = evs
+                .iter()
+                .rev()
+                .find(|e| e.kind == "session.exited")
                 .map(|e| e.ts.unix_timestamp());
             if should_archive(&r, parent.as_ref(), ended, now, &self.d.cfg.thresholds) {
                 let _ = self.archive(&r.id).await;

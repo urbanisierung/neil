@@ -14,13 +14,13 @@ One developer supervising 3–20 cloud sessions while doing other work. They gla
 | W2 | **Answer a prompt** (yes / no / confirm / option N) | `y` `n` `Enter`, `1`–`9` for numbered menus, or the card | done: card + "sent ✓ / not sent — why" toast; numbers since it. 3 |
 | W3 | **Send a line** to a session | `i`, type, `Enter` | done (prompt bar) |
 | W4 | **Spawn** a session (wizard: repo → task) | `Ctrl+K` | done: first match preselected, `↑`/`↓`/`Tab`, click; `Backspace` on an empty input steps back (it. 3) |
-| W5 | **Read the terminal** of a session | select row | snapshot sized to the pane, tail pinned; no scrollback |
+| W5 | **Read the terminal** of a session | select row | snapshot sized to the pane, tail pinned; scrollback with `PgUp` / `PgDn` / wheel, `End` = live (it. 4) |
 | W6 | **Inspect PRs / review flow** | right pane | stage stepper on the configured flow, problem tags, age (it. 2) |
 | W7 | **Filter**: unread only, archived, text | `u`, `Ctrl+Shift+A`, `/`, chips | done (it. 2) |
 | W8 | **Learn the keys** | `?`, footer hints, empty states | done (it. 1) |
 | W9 | **Housekeeping**: compact, archive, terminate, pin/mute/snooze/note | `Ctrl+Shift+C`, `a`, `x` (both ask first), `p` `m` `z` `e`, chips in the inspector | done (it. 3) |
 | W10 | **Why is it in this state?** (`neil explain`) | `w`, inspector | timeline + rule trace (it. 3) |
-| W11 | **Notifications** (OS / Slack) → jump to session | bridge | no in-app trace |
+| W11 | **Notifications** (OS / Slack) → jump to session | bridge, `Shift+N`, `notices` chip | trace of what was sent, Enter jumps; the desktop notification carries the question (it. 4) |
 | W12 | **Command palette**: every action and session by name | `Ctrl+P` | done (it. 3): fuzzy, never offers answers |
 
 ## 2. Principles
@@ -115,6 +115,13 @@ Session → Pull requests → Timeline.
   number is only offered (and only accepted by the orchestrator) for an *anchored* menu:
   options numbered exactly `1..k` (k ≤ 9), one `❯` row, nothing but box borders below it. The
   digit is sent alone, without Enter. For such a card `y` / `n` buttons are not shown.
+- **Pending prompts** (rule in `neil_vt::decision`, one parser for probe, card and event):
+  any answer — `y` / `n` / `Enter` too — is only typed into a prompt that is *pending*: a
+  y/n line ending in its marker, a menu with one cursor row and a question, or a
+  `Do you want to …?` line; not quoted text (diff, log, shell line); nothing below it but
+  blank lines, box borders, known key hints (`Esc to cancel · Tab to amend`) and the
+  `N% context` status line; terminal cursor at or just below it. An old prompt above later
+  output is not a decision: no `vt.decision`, `answer()` returns `NoDecision`.
 - **Palette** (`Ctrl+P`): commands for the selected session, fleet and view commands, then all
   sessions (also ones hidden by the filter). The list is a snapshot taken when it opens;
   Enter / click run the row that is on screen, through the reducer like its key. Answers are
@@ -131,6 +138,32 @@ Session → Pull requests → Timeline.
 - **Key hygiene**: auto-repeat only repeats movement; behind the help overlay only `?` / `Esc`
   work; when the app itself moves the selection (the session left the board) answers are
   held for 0.8 s.
+- **Tree**: `←` / `h` folds a session's children into it (the row then shows the worst light
+  below, `+N`, and "N below" when one needs you), `→` / `l` unfolds; on a leaf `←` goes to
+  the parent, on an open parent `→` to the first child. Jumps unfold what hides their target.
+- **Marks**: `Space` marks the row and walks down; `a` then archives all marked sessions that
+  have ended after one question (running ones are skipped and counted in the question; the
+  list is fixed when the question opens). `Esc` clears the marks.
+- **Archived drawer**: `Ctrl+Shift+A` lists archived sessions in their own "Archived" group at
+  the end of the rail (never mixed into the fleet, never "needs you"). `a` on one brings it
+  back without a question (`Orchestrator::unarchive_by`, same gate as archive).
+- **Snooze for…**: `Shift+Z` asks for a duration (`45m`, `2h`, `1h30m`, `3d`; presets as
+  chips, 1 minute to 30 days; the orchestrator checks the bound again).
+- **Scrolling** (no scroll containers in blitz): the wheel over the rail moves its window
+  without touching the selection (any selection change returns to the selection's page);
+  over the terminal it scrolls history, as do `PgUp` / `PgDn`. A header tag says how far
+  back the view is; `End`, `Esc` or a click on the tag return to live. Prompts, guards and
+  the decision card always read the live screen, never history.
+- **Notification trace**: `Shift+N` or the `notices` chip (counts what was sent since you
+  last looked). Rows say session, rule and channel — never terminal text.
+- **Theme**: `Ctrl+T` switches light / dark (`.app.theme-light` overrides the tokens).
+- **Titles** are cut with an ellipsis in the view-model (`view::ellipsize`, width from the
+  row's badges): blitz clips overflowing text but paints no ellipsis.
+- **Accessible names**: fleet rows, groups, palette and notice rows carry `role` +
+  `aria-label` built from the view-model (`view::row_a11y`).
+- **Decision card** only offers `y` / `n` / `Enter` / numbers for a prompt the orchestrator
+  would accept (pending = last content on screen); otherwise it says the terminal moved on
+  and offers "reply…" only.
 - **Refresh**: the board is re-read when the event bus fires or a command finishes; 1 Hz
   fallback for changes without events (PR trackers, ages).
 
@@ -143,11 +176,10 @@ Session → Pull requests → Timeline.
 3. **Wizard & command palette** — *done, see log it. 3.* Open: inline validation.
 4. **Inspector depth** — *done, see log it. 3* (rule trace, PR indicators, context pill, open
    PR). Open: policy (keelstack / bosun) verdicts, clickable links for every PR card.
-5. **Session lifecycle** — *done, see log it. 3.* Open: unarchive, archived drawer, foldable
-   subtrees, custom snooze duration.
-6. **Polish & scale** — event-driven refresh (bus instead of polling), virtualised fleet for
-   100+ rows, scrollback, light theme, zoom, accessibility names, perf budget, visual
-   regression diff in `ui-shots.sh`.
+5. **Session lifecycle** — *done, see log it. 3 + 4* (unarchive, drawer, subtrees, custom
+   snooze, bulk archive). Open: bulk pin / mute / snooze, undo toast.
+6. **Polish & scale** — *mostly done, see log it. 4.* Open: zoom, light-theme contrast audit
+   with a checker, inspector scrolling, masks per shot in the visual gate.
 
 ## 7. Screenshots
 
@@ -180,6 +212,17 @@ Two seeded rows have no terminal on purpose (a stalled session hosted elsewhere,
 | `21-confirm-terminate` / `24-confirm-archive` / `25-archived` | the two confirm questions; archive done |
 | `22-stable-order` / `23-group-folded` | `s` chip "by name"; `c` folded group |
 | `27-fleet-window` / `28-fleet-window-next` | 700×360: paged rail with "more" markers |
+| `29-archived-drawer` / `30-unarchived` | drawer at the end of the rail; `a` brings the session back |
+| `31-marks` / `32-confirm-bulk` | `Space` marks, chip "2 marked"; one question, skipped sessions counted |
+| `33-subtree-folded` | `h`: children folded into the parent (`+1`) |
+| `34-snooze-prompt` / `35-snoozed` | `Shift+Z`, typed `90m`, presets; toast |
+| `36-scrollback` | `PgUp`: history, header tag "scrolled back … · End for live" |
+| `37-notices` | `Shift+N`: notification trace |
+| `38-light` / `39-light-palette` / `40-light-why` | light theme: decision card, palette, rule trace |
+
+`CHECK=1 scripts/ui-shots.sh` is the visual regression gate: it renders into a temp dir,
+masks the clock-driven regions (header age, timeline "ago" column) and fails when a shot
+differs from the committed one by more than `CHECK_BUDGET` px (default 9000).
 
 ## 8. Iteration log
 
@@ -331,6 +374,9 @@ terminal explain themselves. The right pane is now dense but ordered (facts → 
   automatic selection change. All closed in `Keymap::resolve_in` / the reducer.
 - Not changed, noted: `y` / `Enter` still rely on the probe's (unanchored) prompt detection
   for *whether* a prompt is pending; only the PR link of the first card is clickable.
+  (The first point is closed since: the probe reports only a *pending* prompt, see §5;
+  look-alike, property and orchestrator tests in `neil-vt/tests/{probe,decision,
+  anchoring_prop}.rs` and `e2e_lifecycle.rs`.)
 
 **What the screenshots show** — the palette reads like a launcher; a numbered prompt is one
 keystroke with the options spelled out; destructive actions stop at a clear question; the
@@ -357,3 +403,74 @@ right pane answers "what state, why, what about the PR" without the CLI.
 5. Visual regression as a gate (mask ages / carets), accessibility names, light theme, zoom.
 6. Virtualised fleet for 100+ rows; perf budget for the refresh loop.
 
+### Iteration 4 (2026-12-01)
+
+**Done**
+- *Anchored probe (priority 1):* one parser (`neil_vt::decision::locate`) decides what is
+  pending: prompt shape, last content on screen (only blank lines, borders, known hint
+  footers, the context line may follow), cursor at the prompt. `probe()` wraps it, so
+  `y` / `n` / `Enter` are refused with `NoDecision` once anything follows the prompt.
+  10 proptest properties (`neil-vt/tests/anchoring_prop.rs`) + look-alike fixtures +
+  orchestrator e2e. The card follows the same notion (no button that would be refused).
+- *Scrolling (2):* terminal scrollback (`VtEngine::scrollback_view` on a frozen copy, 2000
+  lines, `Orchestrator::vt_html_at`), `PgUp` / `PgDn` / `End` / wheel; wheel-scrolled rail.
+- *Lifecycle (3):* Archived drawer + unarchive, foldable subtrees, `Shift+Z` snooze prompt,
+  marks + bulk archive.
+- *Notifications (4):* `notify.sent` / `notify.failed` events (`{bridge, reason}` only), trace
+  overlay + bell chip; the desktop notification carries the redacted, clipped question
+  (local bridges only — Slack payload unchanged).
+- *Polish (5, 6):* visual regression gate with masks, accessibility names, light theme
+  (every colour is a token now), view-model ellipsis, per-frame fleet work limited to the
+  visible window (`fleet_window_at` then `annotate_rows`; budget test with 2 000 sessions).
+- *Parent review:* (a) titles end in "…" and make room for PIN / tags; (b) rule trace reads
+  "Enter needs you — no" with the wrapped expression as fine print; (c) palette rows start
+  with their kind (`SESSION` / `FLEET` / `VIEW`) or the session's light instead of a dash.
+- Tests: workspace 290+ (`neil-ui/tests/iter4.rs`, scrollback, storage, lifecycle e2e).
+
+**Safety review** (adversarial subagent on the whole diff; confirmed findings fixed with tests)
+- *Medium–High (older than this diff):* `y` / `n` were accepted on a numbered menu (`n⏎`
+  could confirm the highlighted "Yes"). `answer()` now takes yes / no only for a y/n prompt.
+- *Medium:* `>` counted as a menu cursor, so a draft in an input box or a quoted list could
+  be a "pending menu". Only `❯` marks the cursor row; a menu needs ≥ 2 options and its
+  question directly above.
+- *Low:* quoted-text rule was per screen row (wrapped lines, numbered diffs); "already
+  answered" was keyed on the whole screen, so a ticking context line re-armed a prompt —
+  now keyed on the prompt rows; answer keys worked while the pane showed history — held
+  with a toast until the terminal is back on live; the card's claim that a button is
+  never refused was too strong (it has no cursor position) — reworded, fails closed.
+- Checked and sound: guard path, unarchive (gate, CAS, no PTY), snooze bounds, `record()`
+  (no rule state, no text), question only to local bridges and redacted before the cut,
+  scrollback on a frozen copy with the same escaping, mode isolation of the new overlays,
+  bulk confirm snapshot.
+
+**What the screenshots show** — history is one key away and says how to get back; a fold
+keeps red visible; bulk housekeeping is three keys and one question; the light theme keeps
+the hierarchy (red is still the only loud thing); the trace answers "did Neil tell me?".
+
+**Learnings**
+- blitz does not paint `text-overflow: ellipsis` (it only clips) — earlier logs were wrong.
+  Cut text in the view-model with a width estimate; wrap where a cut would hide meaning.
+- winit here is 0.31: `PointerMoved` / `MouseWheel` arrive through `use_window_event`; the
+  wheel is routed by pointer x (rail / terminal / inspector). `MouseScrollDelta` is
+  non-exhaustive.
+- A theme class on `.app` works because custom properties inherit; `html, body` keep the dark
+  background, so `.app` must paint its own.
+- A scroll position is view state: clamp it against what the source really has
+  (`TermSnap::max_back`) and write the clamped value back, or the next key seems dead.
+- `read` in a `set -e` script fails on input without a trailing newline (silent exit).
+- Shared working tree + one agent in a worktree merged cleanly because file ownership was
+  stated up front; `cargo fmt --all` by one agent touches everybody's files — harmless.
+
+**Not done**: zoom (blitz viewport zoom vs. our px-based layout maths needs one source of
+truth); inspector scrolling; ghostty engine scrollback (trait default: none).
+
+**Top priorities for iteration 5**
+1. Zoom (`Ctrl+=` / `Ctrl+-` / `Ctrl+0`) with layout maths driven by one scale; inspector
+   paging / wheel (it overflows with the trace open, see `40-light-why`).
+2. Real-session validation of the anchoring rule: capture real agent screens (hint footers,
+   hidden cursor) as fixtures; let anchored menus with a known footer accept digits.
+3. `needs_me` should also exit on `vt.decision_cleared` (prompt answered in the terminal).
+4. Bulk pin / mute / snooze on marks, range mark (`Shift+J/K`), undo toast for archive.
+5. Search inside scrollback; copy a terminal selection.
+6. Light-theme contrast audit with a checker; per-shot masks so the gate budget can shrink.
+7. Subtree unarchive choice; clickable links for every PR card; policy verdicts.

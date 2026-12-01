@@ -4,14 +4,17 @@ use super::{
     handle,
     inspector::InspectorPane,
     terminal::Terminal,
-    widgets::{ConfirmDialog, DecisionCard, Dot, Empty, Hints, Palette, PillView},
+    widgets::{ConfirmDialog, DecisionCard, Dot, Empty, Hints, Notices, Palette, PillView},
 };
 use crate::{
     Action, Cmd, KeyChord, Keymap, Mode, ReduceCtx, SessionDetail, TermSnap, UiState, backspace,
     header, reduce, set_board, type_text, view,
 };
 use dioxus::prelude::*;
-use dioxus_native::winit::{event::WindowEvent, keyboard::Key};
+use dioxus_native::winit::{
+    event::{MouseScrollDelta, WindowEvent},
+    keyboard::Key,
+};
 use neil_board::{SessionView, Surface};
 use neil_core::SessionId;
 use neil_orchestrator::Orchestrator;
@@ -31,6 +34,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         Cmd::Compact { guard } => o.compact(guard).await,
         Cmd::Spawn(r) => o.spawn(r).await.map(|_| ()),
         Cmd::Archive(id) => o.archive_by(&id, Surface::Local).await,
+        Cmd::Unarchive(id) => o.unarchive_by(&id, Surface::Local).await,
         Cmd::Terminate(id) => o.terminate(&id).await,
         Cmd::Overlay { id, edit } => o.set_overlay(&id, edit, Surface::Local).await,
         Cmd::OpenPr(l) => return open(&l),
@@ -124,7 +128,21 @@ pub fn App() -> Element {
                 }
                 if dirty || tick.is_multiple_of(25) {
                     let v = (h.views)();
-                    let b = (h.build)(&v, ui.peek().filter);
+                    let archived: std::collections::BTreeSet<SessionId> = v
+                        .iter()
+                        .filter(|s| s.archived)
+                        .map(|s| s.facts.id.clone())
+                        .collect();
+                    // Archived sessions (only listed while the drawer is open) get a
+                    // group of their own at the end of the rail.
+                    let b = view::archive_drawer((h.build)(&v, ui.peek().filter), &archived);
+                    if ui.peek().archived != archived {
+                        ui.write().archived = archived;
+                    }
+                    let n = (h.notices)();
+                    if ui.peek().notices != n && !matches!(ui.peek().mode, Mode::Notices) {
+                        ui.write().notices = n;
+                    }
                     let changed = {
                         let st = ui.peek();
                         view::fleet_rows(&b, None) != view::fleet_rows(&st.all, None)
@@ -145,7 +163,13 @@ pub fn App() -> Element {
                     fleet_px.set(view::fleet_px(win_h));
                 }
                 let sel = ui.peek().selected.clone();
-                let t = sel.as_ref().and_then(|id| (h.term)(id));
+                let back = ui.peek().term_back;
+                let t = sel.as_ref().and_then(|id| (h.term)(id, back));
+                // The terminal says how far back it really went: keep the state honest.
+                let real = t.as_ref().map_or(0, |t| t.back);
+                if real != back {
+                    ui.write().term_back = real;
+                }
                 if *term.peek() != t {
                     term.set(t);
                 }
@@ -196,7 +220,7 @@ pub fn App() -> Element {
                         .any(|v| &v.facts.id == id && v.facts.state == "needs_me")
                 },
                 view: &|id| views.peek().iter().find(|v| &v.facts.id == id).cloned(),
-                screen: &|id| (h.term)(id).map(|t| t.text),
+                screen: &|id| (h.term)(id, 0).map(|t| t.text),
                 now: now(),
             };
             reduce(&mut st, a, &ctx)
@@ -227,7 +251,43 @@ pub fn App() -> Element {
     // node and loses that focus after pointer clicks, which would leave the keyboard dead.
     let km = keymap.clone();
     let mut mods = use_signal(|| (false, false, false));
+    // Pointer position in logical px, to know which pane the wheel is over.
+    let pointer = use_hook(|| Arc::new(std::sync::Mutex::new((0.0f32, 0.0f32))));
+    let wheel_win = dioxus_native::use_window();
     dioxus_native::use_window_event(move |e, _| match e {
+        WindowEvent::PointerMoved { position, .. } => {
+            let sf = wheel_win.scale_factor() as f32;
+            let p = (position.x as f32 / sf, position.y as f32 / sf);
+            *pointer.lock().unwrap_or_else(|e| e.into_inner()) = p;
+        }
+        WindowEvent::MouseWheel { delta, .. } => {
+            // No scroll containers in blitz: the wheel moves our own windows instead.
+            let notches = match delta {
+                MouseScrollDelta::LineDelta(_, y) => *y,
+                MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
+                _ => 0.0,
+            };
+            if notches == 0.0 || !matches!(ui.peek().mode, Mode::Normal) || ui.peek().help {
+                return;
+            }
+            let up = notches > 0.0;
+            let steps = (notches.abs().ceil() as i32).clamp(1, 10) * view::WHEEL_ROWS;
+            let (x, _) = *pointer.lock().unwrap_or_else(|e| e.into_inner());
+            let rail = if fit.peek().compact {
+                200.0
+            } else {
+                crate::Layout::LEFT_PX as f32
+            };
+            let sz = wheel_win.surface_size();
+            let w = sz.width as f32 / wheel_win.scale_factor() as f32;
+            let inspector = fit.peek().inspector && x > w - crate::Layout::RIGHT_PX as f32;
+            if x < rail {
+                let px = *fleet_px.peek();
+                view::scroll_fleet(&mut ui.write(), px, if up { -steps } else { steps });
+            } else if !inspector {
+                dispatch.call(Action::ScrollTerm(if up { steps } else { -steps }));
+            }
+        }
         WindowEvent::ModifiersChanged(m) => {
             let s = m.state();
             mods.set((s.control_key(), s.shift_key(), s.alt_key()));
@@ -273,9 +333,11 @@ pub fn App() -> Element {
     let live = view.is_some() && det.live;
     let hdr = view.as_ref().map(header);
     let bar = view::top_bar_for(&st);
-    let mut rows = view::fleet_rows_in(&st.board, sel.as_ref(), &st.collapsed);
-    view::annotate_rows(&mut rows, &views.read(), det.now, &st.moved);
-    let rows = view::fleet_window(rows, fleet_px());
+    // Only the rows of the visible window are annotated and rendered.
+    let mut rows = view::fleet_window_at(view::fleet_rows_for(&st), fleet_px(), st.fleet_top);
+    view::annotate_rows(&mut rows.rows, &views.read(), det.now, &st.moved);
+    let notices = view::notices_view(&st, det.now.max(now()));
+    let theme = if st.light_theme { " theme-light" } else { "" };
     let palette = view::palette_view(&st, &keymap);
     let confirm = view::confirm_view(&st);
     let why = (st.why && view.is_some()).then(|| view::why_view(&det.why, 6));
@@ -295,7 +357,7 @@ pub fn App() -> Element {
     rsx! {
         style { {CSS} }
         div {
-            class: if fit.compact { "app compact" } else { "app" },
+            class: if fit.compact { "app compact{theme}" } else { "app{theme}" },
             div { class: "topbar",
                 span { class: "brand", "Neil" }
                 for p in bar.pills {
@@ -323,6 +385,13 @@ pub fn App() -> Element {
                             span { class: "header-title", "{hd.title}" }
                             span { class: if hd.needs_me { "tag tag-red" } else { "tag" }, "{view::state_label(&hd.state)}" }
                             if !live && hd.status == "running" { span { class: "tag", "not attached" } }
+                            if let Some(l) = snap.as_ref().and_then(|t| view::scroll_label(t.back, t.max_back, keymap.key_for(&Action::TermLive).as_deref())) {
+                                span {
+                                    class: "tag tag-scroll click",
+                                    onclick: move |_| dispatch.call(Action::TermLive),
+                                    "{l}"
+                                }
+                            }
                             span { class: "spacer" }
                             if !fit.compact {
                                 if let Some(r) = hd.repo { span { class: "meta", "{r}" } }
@@ -401,6 +470,9 @@ pub fn App() -> Element {
             }
             if let Some(p) = palette {
                 Palette { p, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some(n) = notices {
+                Notices { n, onaction: move |a| dispatch.call(a) }
             }
             if let Some(c) = confirm {
                 ConfirmDialog { c, onaction: move |a| dispatch.call(a) }

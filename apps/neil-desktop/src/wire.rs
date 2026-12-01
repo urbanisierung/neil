@@ -278,12 +278,33 @@ impl Wire {
     }
 
     /// Terminal snapshot (styled HTML + plain text) of a live session.
+    /// `back` lines above the live tail (clamped to what the terminal keeps). The text
+    /// is always the live screen: prompts are read from there, never from history.
     #[cfg(feature = "gui")]
-    pub fn term(&self, id: &neil_core::SessionId) -> Option<neil_ui::TermSnap> {
+    pub fn term(&self, id: &neil_core::SessionId, back: usize) -> Option<neil_ui::TermSnap> {
+        let (html, max_back) = self.orchestrator.vt_html_at(id, back)?;
         Some(neil_ui::TermSnap {
-            html: self.orchestrator.vt_html(id)?,
+            html,
             text: self.orchestrator.screen_text(id).unwrap_or_default(),
+            back: back.min(max_back),
+            max_back,
         })
+    }
+
+    /// Notifications Neil sent, newest first (bridge + rule name only; read-only).
+    #[cfg(feature = "gui")]
+    pub fn notices(&self) -> Vec<neil_ui::Notice> {
+        self.db
+            .recent_events(&["notify.sent"], 50)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| neil_ui::Notice {
+                at: e.ts.unix_timestamp(),
+                bridge: snap_str(&e.data, "bridge").unwrap_or_default(),
+                reason: snap_str(&e.data, "reason").unwrap_or_default(),
+                session: e.session_id,
+            })
+            .collect()
     }
 
     pub fn board(&self, views: &[SessionView], filter: BoardFilter) -> Board {

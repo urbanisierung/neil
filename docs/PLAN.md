@@ -220,8 +220,12 @@ Narrowing (`narrow.rs`): compiled-in `GuardCeiling { verbs: &[..], shapes: &[..]
 | `checking` state never auto-retried | `neil-runner::write` state machine | `write_cas.rs` |
 | Secrets only stdin/keychain; never logged/stored/serialized | `secret::Secret` (no `Debug`/`Display`/`Serialize`/`Clone`; zeroize on drop), `redact::Redactor` applied to all event data + logs | `redact.rs`; compile-fail doc test for `Serialize` |
 | Answers are judged on the live screen, once | `Orchestrator::answer` (one lock: pump, generation, probe, fingerprint, not-yet-answered) | `e2e_lifecycle.rs` |
+| Any answer (`y` / `n` / `Enter` / digit) only into a *pending* prompt: prompt-shaped, last content on screen (only blank / border / known hint / status lines below), cursor at it | `neil_vt::decision::locate` (the one parser) → `neil_vt::probe` → `Orchestrator::answer` / `issue_guard` | `neil-vt/tests/probe.rs`, `anchoring_prop.rs` (proptest), `e2e_lifecycle.rs` |
 | Numbered answers: one ASCII digit, anchored menu, local only | `runner::MenuDigit`, `neil_vt::decision::Decision::has_option`, `Orchestrator::answer` | `e2e_lifecycle.rs`, `neil-vt/tests/decision.rs` |
 | Overlay edits: local only, `overlay.allow`, note redacted, no PTY | `Orchestrator::set_overlay` | `e2e_lifecycle.rs` |
+| Unarchive: archive gate, archived rows only, restores an ended status, no PTY, never auto-re-archived | `Orchestrator::unarchive_by`, `Db::unarchive` | `e2e_lifecycle.rs`, `storage.rs` |
+| Scrollback is a frozen copy; probes / guards / answers see only the live screen | `VtEngine::scrollback_view`, `Orchestrator::vt_html_at` | `neil-vt/tests/scrollback.rs`, `e2e_lifecycle.rs` |
+| Question in a notification: redacted then cut (140), local bridges only; trace logs bridge + rule only | `Orchestrator::notify` / `pending_question`, `CommBridge::local` | `e2e_lifecycle.rs`, `slack.rs` |
 | Browser only ever gets a GitHub pull URL | `neil_ui::PrLink` | `neil-ui/tests/iter3.rs` |
 | Local web binds 127.0.0.1 only | `neil-desktop::web::LoopbackAddr` (only ctor: `LoopbackAddr::new(port)`) | `cli.rs` / unit test |
 

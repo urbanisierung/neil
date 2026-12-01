@@ -124,6 +124,7 @@ fn commands(
                     "session",
                     Action::SnoozeFor(24 * 3600),
                 );
+                add("Snooze session for…", "session", Action::SnoozeCustom);
             }
         }
         if allowed(cfg, "note") {
@@ -132,9 +133,24 @@ fn commands(
         add("Explain state (rule trace)", "session", Action::ToggleWhy);
         if running {
             add("Terminate session…", "session", Action::Terminate);
-        } else if !s.archived {
+        } else if s.archived {
+            add("Unarchive session", "session", Action::Archive);
+        } else {
             add("Archive session…", "session", Action::Archive);
         }
+        let mark = if st.marked.contains(&s.facts.id) {
+            "Unmark session"
+        } else {
+            "Mark session for a bulk action"
+        };
+        add(mark, "session", Action::ToggleMark);
+    }
+    if !st.marked.is_empty() {
+        add(
+            &format!("Archive / unarchive {} marked sessions…", st.marked.len()),
+            "fleet",
+            Action::Archive,
+        );
     }
     for w in &cfg.wizard {
         add(
@@ -153,7 +169,19 @@ fn commands(
         add("Clear filter", "view", Action::ClearFilter);
     }
     add("Toggle unread only", "view", Action::ToggleUnread);
-    add("Toggle archived sessions", "view", Action::ToggleArchived);
+    let drawer = if st.filter.show_archived {
+        "Close the Archived drawer"
+    } else {
+        "Open the Archived drawer"
+    };
+    add(drawer, "view", Action::ToggleArchived);
+    add("Notification trace", "view", Action::ToggleNotices);
+    let theme = if st.light_theme {
+        "Switch to dark theme"
+    } else {
+        "Switch to light theme"
+    };
+    add(theme, "view", Action::ToggleTheme);
     let order = if st.stable {
         "Order fleet by urgency"
     } else {
@@ -162,6 +190,8 @@ fn commands(
     add(order, "view", Action::ToggleStable);
     if sel.is_some() {
         add("Fold / unfold this group", "view", Action::ToggleCollapse);
+        add("Fold child sessions", "view", Action::FoldTree);
+        add("Unfold child sessions", "view", Action::UnfoldTree);
     }
     add("Keyboard shortcuts", "view", Action::ToggleHelp);
     v

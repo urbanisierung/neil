@@ -33,6 +33,7 @@ fn msg(text: &str, light: Light) -> Outbound {
         text: text.into(),
         light,
         thread: None,
+        detail: None,
     }
 }
 fn cfg(mode: &str, enabled: bool) -> Cfg {
@@ -212,4 +213,16 @@ async fn empty_allowlist_denies_all_inbound() {
     tx.send(json!({"type":"events_api","payload":{"event":{"type":"message","thread_ts":"9","text":"hi","user":"U1"}}})).await.unwrap();
     drop(tx);
     assert_eq!(inb.recv().await, None);
+}
+
+#[test]
+fn slack_is_remote_and_never_carries_the_detail() {
+    let plain = SlackBridge::<T>::payload(&msg("needs a decision", Light::Red));
+    let mut m = msg("needs a decision", Light::Red);
+    m.detail = Some("Run `rm -rf build`?".into());
+    assert_eq!(SlackBridge::<T>::payload(&m), plain);
+    assert!(!plain.to_string().contains("rm -rf"));
+    let b = SlackBridge::new(&cfg("webhook", true), T::default(), Redactor::default());
+    assert!(!b.local());
+    assert!(OsNotifyBridge::default().local());
 }

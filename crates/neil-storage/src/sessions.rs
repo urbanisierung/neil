@@ -76,6 +76,20 @@ fn row(r: &Row) -> rusqlite::Result<SessionRow> {
     })
 }
 
+/// Why a conditional update touched no row.
+fn conflict_or_missing(c: &rusqlite::Connection, id: &SessionId) -> Result<StorageError> {
+    let exists: bool = c.query_row(
+        "SELECT COUNT(*) FROM sessions WHERE id=?1",
+        [id.as_str()],
+        |r| r.get::<_, i64>(0),
+    )? > 0;
+    Ok(if exists {
+        StorageError::Conflict
+    } else {
+        StorageError::NotFound
+    })
+}
+
 const COLS: &str = "id,parent_id,env_id,repo,title,status,state,light,pid,cloud_session_id,prompt_sha,created_at,updated_at,archived_at";
 
 impl Db {
@@ -128,16 +142,7 @@ impl Db {
         if n == 1 {
             return Ok(());
         }
-        let exists: bool = c.query_row(
-            "SELECT COUNT(*) FROM sessions WHERE id=?1",
-            [id.as_str()],
-            |r| r.get::<_, i64>(0),
-        )? > 0;
-        Err(if exists {
-            StorageError::Conflict
-        } else {
-            StorageError::NotFound
-        })
+        Err(conflict_or_missing(&c, id)?)
     }
     pub fn set_rule_state(&self, id: &SessionId, state: &str, light: Light) -> Result<()> {
         self.touch(id, "state=?1, light=?2", &[&state, &light.as_str()])
@@ -147,6 +152,23 @@ impl Db {
     }
     pub fn archive(&self, id: &SessionId, now: i64) -> Result<()> {
         self.touch(id, "status='archived', archived_at=?1", &[&now])
+    }
+    /// Undo [`Self::archive`]: back to `restore`, which must be an ended status. Only an
+    /// archived row changes (`Conflict` otherwise).
+    pub fn unarchive(&self, id: &SessionId, restore: SessionStatus) -> Result<()> {
+        use SessionStatus::*;
+        if !matches!(restore, Exited | Failed | Terminated) {
+            return Err(StorageError::Conflict);
+        }
+        let c = self.conn();
+        let n = c.execute(
+            "UPDATE sessions SET status=?1, archived_at=NULL, updated_at=?2 WHERE id=?3 AND archived_at IS NOT NULL",
+            params![restore.as_str(), now(), id.as_str()],
+        )?;
+        if n == 1 {
+            return Ok(());
+        }
+        Err(conflict_or_missing(&c, id)?)
     }
     /// `set` uses params ?1..?n; the id is bound last.
     fn touch(&self, id: &SessionId, set: &str, p: &[&dyn rusqlite::ToSql]) -> Result<()> {

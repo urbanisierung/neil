@@ -33,6 +33,8 @@ pub struct H {
     pub db: Db,
     pub clock: Arc<TestClock>,
     pub bridge: MockBridge,
+    /// Local (desktop) notifications.
+    pub os: MockBridge,
 }
 
 pub fn cfg() -> Config {
@@ -44,6 +46,7 @@ pub fn harness(cfg: Config, script: Vec<Vec<u8>>) -> H {
     let fake = FakeBackend::new(script);
     let clock = Arc::new(TestClock::new(1_000_000));
     let bridge = MockBridge::new("slack");
+    let os = MockBridge::local("os");
     let gate = Gate::from_config(&cfg, &CEIL).unwrap();
     let rules = Arc::new(Rules::compile(&cfg).unwrap());
     let o = Orchestrator::new(Deps {
@@ -53,7 +56,7 @@ pub fn harness(cfg: Config, script: Vec<Vec<u8>>) -> H {
         backend: Arc::new(fake.clone()),
         rules,
         gate,
-        bridges: vec![Arc::new(bridge.clone())],
+        bridges: vec![Arc::new(bridge.clone()), Arc::new(os.clone())],
         clock: clock.clone(),
         redactor: Arc::new(Redactor::default()),
     });
@@ -63,6 +66,7 @@ pub fn harness(cfg: Config, script: Vec<Vec<u8>>) -> H {
         db,
         clock,
         bridge,
+        os,
     }
 }
 

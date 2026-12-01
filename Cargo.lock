@@ -3891,6 +3891,7 @@ version = "0.1.0"
 dependencies = [
  "libghostty-vt",
  "neil-core",
+ "proptest",
  "regex",
  "sha2",
  "thiserror 2.0.21",

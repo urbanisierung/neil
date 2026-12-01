@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Build the GUI, drive it under Xvfb and save screenshots to docs/screenshots/.
 # Fails (non-zero) when the app dies or paints a blank frame; reports per-shot pixel diffs.
+#   CHECK=1 scripts/ui-shots.sh    # visual regression gate: nothing is overwritten; fails
+#                                  # when a shot differs from the committed one by more than
+#                                  # CHECK_BUDGET px (default 9000 ≈ 0.7 %) outside the masks
 # Deps (Debian/Ubuntu): xvfb xdotool imagemagick mesa-vulkan-drivers libegl1 libegl-mesa0 libxkbcommon-x11-0
 #   fonts: fonts-inter fonts-jetbrains-mono (else DejaVu is used and the shots differ)
 #   scripts/ui-shots.sh            # all shots
@@ -53,11 +56,22 @@ alive() {
 key() { alive "key $*"; DISPLAY=$DISP xdotool key --delay 80 "$@"; sleep 0.6; }
 typ() { alive "type $*"; DISPLAY=$DISP xdotool type --delay 40 "$1"; sleep 0.5; }
 click() { alive "click $*"; DISPLAY=$DISP xdotool mousemove "$1" "$2" click 1; sleep 0.6; }
-CHANGED=0
+CHANGED=0; FAILED=()
+CHECK=${CHECK:-0}; CHECK_BUDGET=${CHECK_BUDGET:-9000}
+COMMITTED=$OUT
+if [[ "$CHECK" == 1 ]]; then OUT="$TMP/new"; mkdir -p "$OUT"; fi
+# Regions that change with the clock, not with the code: masked before comparing.
+# The session header's age (top right of the center pane) and the timeline's "ago" column.
+mask() { # in out
+  local w h; read -r w h < <(identify -format '%w %h\n' "$1")
+  convert "$1" -fill black \
+    -draw "rectangle $((w-420)),44 $((w-322)),78" \
+    -draw "rectangle $((w-60)),90 $w $((h-30))" "$2"
+}
 shot() {
   alive "shot $1"
   local old="$TMP/old-$1.png"
-  [[ -f "$OUT/$1.png" ]] && cp "$OUT/$1.png" "$old"
+  [[ -f "$COMMITTED/$1.png" ]] && cp "$COMMITTED/$1.png" "$old"
   DISPLAY=$DISP import -window root "$OUT/$1.png"
   # An all-black frame means nothing was painted.
   local peak; peak=$(convert "$OUT/$1.png" -colorspace Gray -format '%[fx:maxima*1000]' info: | cut -d. -f1)
@@ -65,8 +79,10 @@ shot() {
   # Per-shot pixel diff against the committed PNG (report only; ages and carets move).
   local diff="new"
   if [[ -f "$old" ]]; then
-    diff=$(compare -metric AE -fuzz 4% "$old" "$OUT/$1.png" null: 2>&1 | awk '{print $1}' || true)
+    mask "$old" "$TMP/a.png"; mask "$OUT/$1.png" "$TMP/b.png"
+    diff=$(compare -metric AE -fuzz 4% "$TMP/a.png" "$TMP/b.png" null: 2>&1 | awk '{print int($1)}' || true)
     [[ "$diff" == "0" ]] || CHANGED=$((CHANGED + 1))
+    if [[ "$CHECK" == 1 ]] && (( ${diff:-0} > CHECK_BUDGET )); then FAILED+=("$1:$diff"); fi
   else
     CHANGED=$((CHANGED + 1))
   fi
@@ -152,6 +168,46 @@ key a                            # archive asks first
 shot 24-confirm-archive
 key y; sleep 0.8
 shot 25-archived
+pick() { key ctrl+p; typ "$1"; key Return; park; }   # select a session by name
+key ctrl+shift+a; sleep 0.8      # Archived drawer: its own group at the end of the rail
+pick "Document"
+shot 29-archived-drawer
+key a; sleep 0.8                 # `a` on an archived session brings it back, no question
+shot 30-unarchived
+key ctrl+shift+a; sleep 0.6
+pick "Bump dep"
+key space; key space; sleep 0.3  # Space marks and walks down
+shot 31-marks
+key a                            # one question for all marked; running ones are skipped
+shot 32-confirm-bulk
+key n; key Escape
+pick "Rotate auth"
+key h; sleep 0.4                 # fold the child sessions into their parent
+shot 33-subtree-folded
+key l
+key shift+z                      # snooze for…: presets or a typed duration
+typ "90m"
+shot 34-snooze-prompt
+key Return; sleep 0.8
+shot 35-snoozed
+key z; sleep 0.5                 # wake again
+pick "Paginate"
+key Prior; sleep 0.6             # PgUp: terminal history; the header says so
+shot 36-scrollback
+key End
+key shift+n; sleep 0.4           # what Neil notified you about
+shot 37-notices
+key Escape
+key ctrl+t; sleep 0.6            # light theme
+key g
+shot 38-light
+key ctrl+p
+shot 39-light-palette
+key Escape
+key w; sleep 0.6
+shot 40-light-why
+key w
+key ctrl+t; sleep 0.4
 fit 1000 700
 key g; key j; key k              # selection changes at a narrow width (inspector not rendered)
 shot 14-narrow
@@ -167,3 +223,10 @@ shot 26-compact-palette
 key Escape
 stop
 echo "done: $CHANGED shot(s) differ from the committed ones"
+if [[ "$CHECK" == 1 ]]; then
+  if (( ${#FAILED[@]} )); then
+    echo "FAIL: visual regression (budget $CHECK_BUDGET px): ${FAILED[*]}" >&2
+    exit 1
+  fi
+  echo "visual regression gate: ok"
+fi

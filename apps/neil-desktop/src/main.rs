@@ -145,6 +145,7 @@ async fn run_app(paths: &[std::path::PathBuf]) -> Result<ExitCode> {
     #[cfg(feature = "gui")]
     {
         let (v, b, t, d, y) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone());
+        let n = w.clone();
         neil_ui::gui::launch(neil_ui::gui::GuiHandle {
             cfg: w.cfg.clone(),
             orch: w.orchestrator.clone(),
@@ -152,7 +153,8 @@ async fn run_app(paths: &[std::path::PathBuf]) -> Result<ExitCode> {
             rt: tokio::runtime::Handle::current(),
             views: Arc::new(move || v.views()),
             build: Arc::new(move |s, f| b.board(s, f)),
-            term: Arc::new(move |id| t.term(id)),
+            term: Arc::new(move |id, back| t.term(id, back)),
+            notices: Arc::new(move || n.notices()),
             detail: Arc::new(move |id| d.detail(id)),
             why: Arc::new(move |id| y.why(id)),
             open: Arc::new(wire::open_in_browser),

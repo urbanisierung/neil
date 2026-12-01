@@ -192,3 +192,75 @@ fn prs_threads_overlay() {
     db.set_overlay(&o).unwrap();
     assert_eq!(db.get_overlay(&s.id).unwrap(), o);
 }
+
+#[test]
+fn unarchive_restores_an_ended_status_and_refuses_others() {
+    let db = Db::open_in_memory().unwrap();
+    let s = sess(None);
+    db.insert_session(&s).unwrap();
+    // not archived → conflict, nothing changes
+    assert!(matches!(
+        db.unarchive(&s.id, SessionStatus::Exited),
+        Err(StorageError::Conflict)
+    ));
+    db.archive(&s.id, 50).unwrap();
+    // only an ended status can be restored
+    for bad in [
+        SessionStatus::Queued,
+        SessionStatus::Spawning,
+        SessionStatus::Running,
+        SessionStatus::Archived,
+    ] {
+        assert!(matches!(
+            db.unarchive(&s.id, bad),
+            Err(StorageError::Conflict)
+        ));
+    }
+    db.unarchive(&s.id, SessionStatus::Terminated).unwrap();
+    let r = db.get_session(&s.id).unwrap();
+    assert_eq!((r.status, r.archived_at), (SessionStatus::Terminated, None));
+    assert!(matches!(
+        db.unarchive(&s.id, SessionStatus::Exited),
+        Err(StorageError::Conflict)
+    ));
+    assert!(matches!(
+        db.unarchive(&"ghost".parse().unwrap(), SessionStatus::Exited),
+        Err(StorageError::NotFound)
+    ));
+}
+
+#[test]
+fn recent_events_newest_first_across_sessions() {
+    let db = Db::open_in_memory().unwrap();
+    let (a, b) = (sess(None), sess(None));
+    db.insert_session(&a).unwrap();
+    db.insert_session(&b).unwrap();
+    let put = |s: &SessionRow, kind: &str, ts: i64| {
+        db.append_event(
+            &NewEvent {
+                session_id: s.id.clone(),
+                kind: kind.into(),
+                data: json!({"n": ts}),
+            },
+            ts,
+        )
+        .unwrap()
+    };
+    put(&a, "notify.sent", 1);
+    put(&b, "vt.stall", 2);
+    put(&b, "notify.sent", 3);
+    put(&a, "notify.failed", 4);
+    put(&a, "notify.sent", 5);
+    let got = db
+        .recent_events(&["notify.sent", "notify.failed"], 3)
+        .unwrap();
+    let ns: Vec<_> = got.iter().map(|e| e.data["n"].as_i64().unwrap()).collect();
+    assert_eq!(ns, vec![5, 4, 3]);
+    assert_eq!(got[2].session_id, b.id);
+    assert_eq!(db.recent_events(&["vt.stall"], 10).unwrap().len(), 1);
+    assert!(
+        db.recent_events(&[], 10).unwrap().is_empty(),
+        "no kinds, no rows"
+    );
+    assert!(db.recent_events(&["notify.sent"], 0).unwrap().is_empty());
+}

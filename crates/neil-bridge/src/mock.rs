@@ -7,6 +7,7 @@ use tokio::sync::mpsc;
 #[derive(Clone)]
 pub struct MockBridge {
     name: &'static str,
+    local: bool,
     sent: Arc<Mutex<Vec<Outbound>>>,
     rx: Arc<Mutex<Option<mpsc::Receiver<Inbound>>>>,
     tx: mpsc::Sender<Inbound>,
@@ -17,9 +18,17 @@ impl MockBridge {
         let (tx, rx) = mpsc::channel(64);
         Self {
             name,
+            local: false,
             sent: Arc::default(),
             rx: Arc::new(Mutex::new(Some(rx))),
             tx,
+        }
+    }
+    /// Like [`CommBridge::local`] bridges (the desktop notification): no thread id.
+    pub fn local(name: &'static str) -> Self {
+        Self {
+            local: true,
+            ..Self::new(name)
         }
     }
     pub fn sent(&self) -> Vec<Outbound> {
@@ -35,10 +44,13 @@ impl CommBridge for MockBridge {
     fn name(&self) -> &'static str {
         self.name
     }
+    fn local(&self) -> bool {
+        self.local
+    }
     async fn notify(&self, m: &Outbound) -> Result<Option<String>, BridgeError> {
         let mut g = self.sent.lock().unwrap_or_else(|e| e.into_inner());
         g.push(m.clone());
-        Ok(Some(format!("mock-{}", g.len())))
+        Ok((!self.local).then(|| format!("mock-{}", g.len())))
     }
     async fn inbound(&self) -> Option<mpsc::Receiver<Inbound>> {
         self.rx.lock().unwrap_or_else(|e| e.into_inner()).take()

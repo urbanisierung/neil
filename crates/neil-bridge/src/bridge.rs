@@ -10,6 +10,9 @@ pub struct Outbound {
     pub text: String,
     pub light: Light,
     pub thread: Option<String>,
+    /// What the session asks (redacted, then clipped by the caller). Only filled for
+    /// [`CommBridge::local`] bridges; remote bridges never get it.
+    pub detail: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,6 +33,11 @@ pub enum BridgeError {
 #[async_trait]
 pub trait CommBridge: Send + Sync {
     fn name(&self) -> &'static str;
+    /// Shows on this machine only (desktop notification). Only local bridges get
+    /// [`Outbound::detail`].
+    fn local(&self) -> bool {
+        false
+    }
     /// Returns the external thread id when the transport has one.
     async fn notify(&self, m: &Outbound) -> Result<Option<String>, BridgeError>;
     async fn inbound(&self) -> Option<mpsc::Receiver<Inbound>>;

@@ -29,9 +29,17 @@ fn col(c: vt100::Color) -> Color {
 }
 
 impl Vt100Engine {
+    /// Lines of history kept above the live screen.
+    pub const SCROLLBACK: usize = 2000;
+
     pub fn new(size: Size) -> Self {
         Self {
-            p: vt100::Parser::new_with_callbacks(nz(size.rows), nz(size.cols), 0, Cb::default()),
+            p: vt100::Parser::new_with_callbacks(
+                nz(size.rows),
+                nz(size.cols),
+                Self::SCROLLBACK,
+                Cb::default(),
+            ),
             gen_: 0,
             last: 0,
         }
@@ -53,6 +61,45 @@ impl Vt100Engine {
     }
 }
 
+fn size_of(s: &vt100::Screen) -> Size {
+    let (r, c) = s.size();
+    Size {
+        rows: r.get(),
+        cols: c.get(),
+    }
+}
+fn cell_of(s: &vt100::Screen, row: u16, c: u16) -> Option<Cell> {
+    let x = s.cell(row, c)?;
+    Some(Cell {
+        ch: x.contents().to_string(),
+        fg: col(x.fgcolor()),
+        bg: col(x.bgcolor()),
+        bold: x.bold(),
+        italic: x.italic(),
+        underline: x.underline(),
+        inverse: x.inverse(),
+    })
+}
+fn row_text_of(s: &vt100::Screen, row: u16) -> String {
+    let mut out = String::new();
+    for c in 0..size_of(s).cols {
+        if let Some(x) = s.cell(row, c)
+            && !x.is_wide_continuation()
+        {
+            if x.has_contents() {
+                out.push_str(x.contents());
+            } else {
+                out.push(' ');
+            }
+        }
+    }
+    out.trim_end().to_string()
+}
+fn screen_text_of(s: &vt100::Screen) -> String {
+    let rows: Vec<String> = (0..size_of(s).rows).map(|r| row_text_of(s, r)).collect();
+    rows.join("\n").trim_end().to_string()
+}
+
 impl VtEngine for Vt100Engine {
     fn feed(&mut self, bytes: &[u8]) {
         self.p.process(bytes);
@@ -63,51 +110,76 @@ impl VtEngine for Vt100Engine {
         self.bump();
     }
     fn size(&self) -> Size {
-        let (r, c) = self.p.screen().size();
-        Size {
-            rows: r.get(),
-            cols: c.get(),
-        }
+        size_of(self.p.screen())
     }
     fn cursor(&self) -> (u16, u16) {
         self.p.screen().cursor_position()
     }
     fn cell(&self, row: u16, c: u16) -> Option<Cell> {
-        let x = self.p.screen().cell(row, c)?;
-        Some(Cell {
-            ch: x.contents().to_string(),
-            fg: col(x.fgcolor()),
-            bg: col(x.bgcolor()),
-            bold: x.bold(),
-            italic: x.italic(),
-            underline: x.underline(),
-            inverse: x.inverse(),
-        })
+        cell_of(self.p.screen(), row, c)
     }
     fn row_text(&self, row: u16) -> String {
-        let s = self.p.screen();
-        let mut out = String::new();
-        for c in 0..self.size().cols {
-            if let Some(x) = s.cell(row, c)
-                && !x.is_wide_continuation()
-            {
-                if x.has_contents() {
-                    out.push_str(x.contents());
-                } else {
-                    out.push(' ');
-                }
-            }
-        }
-        out.trim_end().to_string()
+        row_text_of(self.p.screen(), row)
     }
     fn screen_text(&self) -> String {
-        let rows: Vec<String> = (0..self.size().rows).map(|r| self.row_text(r)).collect();
-        rows.join("\n").trim_end().to_string()
+        screen_text_of(self.p.screen())
     }
     fn title(&self) -> Option<String> {
         self.p.callbacks().title.clone()
     }
     fn generation(&self) -> u64 {
         self.gen_
+    }
+    fn scrollback_len(&self) -> usize {
+        self.p.screen().scrollback_len()
+    }
+    fn scrollback_view(&self, back: usize) -> Option<(Box<dyn VtEngine>, usize)> {
+        // A copy is scrolled, never the live screen (nothing to restore, nothing to forget).
+        let mut s = self.p.screen().clone();
+        s.set_scrollback(back);
+        let n = s.scrollback();
+        let (r, c) = s.cursor_position();
+        let shifted = usize::from(r).saturating_add(n);
+        let view = Frozen {
+            cursor: (u16::try_from(shifted).unwrap_or(u16::MAX), c),
+            title: self.title(),
+            generation: self.gen_,
+            s,
+        };
+        Some((Box::new(view), n))
+    }
+}
+
+/// Read-only copy of a (possibly scrolled) screen; `feed` / `resize` do nothing.
+struct Frozen {
+    s: vt100::Screen,
+    cursor: (u16, u16),
+    title: Option<String>,
+    generation: u64,
+}
+
+impl VtEngine for Frozen {
+    fn feed(&mut self, _bytes: &[u8]) {}
+    fn resize(&mut self, _size: Size) {}
+    fn size(&self) -> Size {
+        size_of(&self.s)
+    }
+    fn cursor(&self) -> (u16, u16) {
+        self.cursor
+    }
+    fn cell(&self, row: u16, c: u16) -> Option<Cell> {
+        cell_of(&self.s, row, c)
+    }
+    fn row_text(&self, row: u16) -> String {
+        row_text_of(&self.s, row)
+    }
+    fn screen_text(&self) -> String {
+        screen_text_of(&self.s)
+    }
+    fn title(&self) -> Option<String> {
+        self.title.clone()
+    }
+    fn generation(&self) -> u64 {
+        self.generation
     }
 }

@@ -1,4 +1,7 @@
-use crate::{Action, ConfirmView, DecisionView, EmptyState, Hint, PaletteView, Pill, light_class};
+use crate::{
+    Action, ConfirmView, DecisionView, EmptyState, Hint, NoticesView, PaletteView, Pill,
+    light_class,
+};
 use dioxus::prelude::*;
 use neil_core::Light;
 
@@ -150,9 +153,18 @@ pub fn Palette(p: PaletteView, onaction: EventHandler<Action>) -> Element {
                             class: if i == p.picked { "pal on" } else { "pal" },
                             key: "{it.label}{it.detail}",
                             onclick: move |_| onaction.call(Action::PickHit(p.start + i)),
-                            if let Some(l) = it.light { Dot { light: l } } else { span { class: "pal-cmd" } }
-                            span { class: "pal-label", "{it.label}" }
-                            span { class: "pal-detail", "{it.detail}" }
+                            role: "option",
+                            aria_label: "{it.label}, {it.detail}",
+                            // Sessions carry their light; a command says which kind it is.
+                            if let Some(l) = it.light {
+                                span { class: "pal-kind", Dot { light: l } }
+                                span { class: "pal-label", "{it.label}" }
+                                span { class: "pal-detail", "{it.detail}" }
+                            } else {
+                                span { class: "pal-kind pal-kind-{it.detail}", "{it.detail}" }
+                                span { class: "pal-label", "{it.label}" }
+                                span { class: "pal-detail" }
+                            }
                             if let Some(k) = it.keys { span { class: "kbd", "{k}" } }
                         }
                     }
@@ -183,6 +195,49 @@ pub fn ConfirmDialog(c: ConfirmView, onaction: EventHandler<Action>) -> Element 
                         span { class: "kbd", "n" }
                         span { class: "btn-label", "keep it" }
                     }
+                }
+            }
+        }
+    }
+}
+
+/// Notification trace: what Neil told you, newest first.
+#[component]
+pub fn Notices(n: NoticesView, onaction: EventHandler<Action>) -> Element {
+    let shown = n.rows.len();
+    rsx! {
+        div { class: "overlay overlay-top",
+            div { class: "palette", role: "dialog", aria_label: "Notifications",
+                div { class: "palette-input",
+                    span { class: "modal-title", "Notifications" }
+                    span { class: "spacer" }
+                    span { class: "palette-count", "{n.total} sent" }
+                }
+                if n.rows.is_empty() {
+                    div { class: "palette-empty",
+                        "Nothing sent yet. When a session needs you, Neil notifies you through the channels of its attention rule — each one is listed here."
+                    }
+                }
+                div { class: "palette-list",
+                    for (i, r) in n.rows.into_iter().enumerate() {
+                        div {
+                            class: if i == n.picked { "pal pal-notice on" } else { "pal pal-notice" },
+                            key: "{i}",
+                            role: "option",
+                            aria_label: "{r.title}, {r.reason}, {r.bridge}, {r.ago}",
+                            onclick: move |_| onaction.call(Action::PickHit(n.start + i)),
+                            span { class: "pal-kind",
+                                if let Some(l) = r.light { Dot { light: l } }
+                            }
+                            span { class: "pal-label", "{r.title}" }
+                            span { class: "tag", "{r.reason}" }
+                            span { class: "pal-detail", "{r.bridge}" }
+                            span { class: "palette-count", "{r.ago}" }
+                        }
+                    }
+                }
+                if n.total > shown {
+                    div { class: "palette-more", "{n.total - shown} older" }
                 }
             }
         }

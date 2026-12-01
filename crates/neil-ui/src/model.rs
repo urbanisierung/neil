@@ -24,18 +24,39 @@ pub enum Mode {
     },
     /// A yes / no question before something that cannot be undone from here.
     Confirm(Confirm),
+    /// Typing a snooze duration (`90m`, `2h`, `3d`) for a session.
+    Snooze {
+        buf: String,
+        id: SessionId,
+    },
+    /// Notification trace: what Neil told you and when; `UiState::choice` is the row.
+    Notices,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConfirmKind {
     Archive,
     Terminate,
+    /// Archive every marked session that has ended (`Confirm::ids`).
+    ArchiveMany,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Confirm {
     pub kind: ConfirmKind,
     pub id: SessionId,
+    /// Bulk confirm: every session the answer applies to (empty for a single one).
+    pub ids: Vec<SessionId>,
+}
+
+/// One notification Neil sent (OS / Slack), for the in-app trace. No free text from the
+/// terminal: only which session, through which bridge, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub session: SessionId,
+    pub at: i64,
+    pub bridge: String,
+    pub reason: String,
 }
 
 /// A pull-request address that may be handed to the system browser. It can only be built
@@ -95,6 +116,23 @@ pub struct UiState {
     pub jumped: bool,
     /// Inspector shows the rule trace ("why is it in this state?").
     pub why: bool,
+    /// Sessions whose child sessions are folded away in the rail.
+    pub folded: BTreeSet<SessionId>,
+    /// Sessions marked for a bulk action (`Space`).
+    pub marked: BTreeSet<SessionId>,
+    /// Sessions that are archived (they sit in the "Archived" drawer of the rail).
+    pub archived: BTreeSet<SessionId>,
+    /// Rail scrolled by the wheel: index of the first row shown. `None` = the page that
+    /// holds the selection. Any selection change returns to `None`.
+    pub fleet_top: Option<usize>,
+    /// Terminal scrolled back by this many lines (0 = live tail).
+    pub term_back: usize,
+    /// Light theme instead of dark.
+    pub light_theme: bool,
+    /// Notification trace as listed while it is open (newest first).
+    pub notices: Vec<Notice>,
+    /// Timestamp of the newest notification the trace has shown (bell badge counts newer).
+    pub notices_seen: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -209,7 +247,11 @@ impl Default for PrInfo {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TermSnap {
     pub html: String,
+    /// Always the live screen (bottom), also while `html` shows scrollback.
     pub text: String,
+    /// Lines the view is scrolled back, and how far it can go.
+    pub back: usize,
+    pub max_back: usize,
 }
 
 pub struct Layout;

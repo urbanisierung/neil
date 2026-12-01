@@ -27,14 +27,16 @@ async fn decision_notify_answer_flow() {
 
     // stale guard: screen changed after issue
     let old = h.o.issue_guard(&id).unwrap();
-    h.fake.push_output(&id, b"\r\nmore").unwrap();
+    h.fake
+        .push_output(&id, b"\r\x1b[2KDo you really want to proceed? (y/n)")
+        .unwrap();
     let r = h.o.answer(old, Answer::Yes, Surface::Local).await;
     assert!(
         matches!(r, Err(OrchError::Guard(GuardError::Stale(_)))),
         "{r:?}"
     );
     assert!(h.fake.inputs(&id).iter().all(|i| i != b"y\r"));
-    h.o.tick().await; // new screen: decision line still visible, state needs_me stays
+    h.o.tick().await; // new screen: the prompt was redrawn and still waits, needs_me stays
     assert_eq!(h.db.get_session(&id).unwrap().state, "needs_me");
 
     // fresh guard works

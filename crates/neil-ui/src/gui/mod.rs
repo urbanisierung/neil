@@ -15,7 +15,8 @@ pub const CSS: &str = include_str!("../../assets/neil.css");
 
 pub type ViewsFn = dyn Fn() -> Vec<SessionView> + Send + Sync;
 pub type BuildFn = dyn Fn(&[SessionView], BoardFilter) -> Board + Send + Sync;
-pub type TermFn = dyn Fn(&SessionId) -> Option<TermSnap> + Send + Sync;
+pub type TermFn = dyn Fn(&SessionId, usize) -> Option<TermSnap> + Send + Sync;
+pub type NoticesFn = dyn Fn() -> Vec<crate::Notice> + Send + Sync;
 pub type DetailFn = dyn Fn(&SessionId) -> SessionDetail + Send + Sync;
 pub type WhyFn = dyn Fn(&SessionId) -> Why + Send + Sync;
 pub type OpenFn = dyn Fn(&PrLink) -> Result<(), String> + Send + Sync;
@@ -29,8 +30,11 @@ pub struct GuiHandle {
     /// Session views for the current filter (DB read).
     pub views: Arc<ViewsFn>,
     pub build: Arc<BuildFn>,
-    /// Terminal snapshot for a session (`None` = no frame to show).
+    /// Terminal snapshot for a session, scrolled back by this many lines (`None` = no
+    /// frame to show).
     pub term: Arc<TermFn>,
+    /// Notifications sent so far, newest first (read-only).
+    pub notices: Arc<NoticesFn>,
     /// Live flag, event log and PR trackers of one session (read-only).
     pub detail: Arc<DetailFn>,
     /// Rule trace of one session (read-only; only asked for while the trace is shown).

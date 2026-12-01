@@ -505,12 +505,12 @@ fn pr_indicators_and_why_view() {
         queues: vec!["needs-me".into()],
     };
     let w = why_view(&why, 8);
-    assert_eq!(w.trace[0].0, "working → needs you", "newest first");
+    assert_eq!(w.trace[0].label, "working → needs you", "newest first");
     assert!(
-        !w.trace[0].1.contains("ghp_abcdefghijklmnopqrstuvwxyz"),
+        !w.trace[0].expr.contains("ghp_abcdefghijklmnopqrstuvwxyz"),
         "redacted"
     );
-    let tones: Vec<_> = w.considered.iter().map(|c| c.1).collect();
+    let tones: Vec<_> = w.considered.iter().map(|c| c.tone).collect();
     assert_eq!(tones, [Tone::Good, Tone::Neutral, Tone::Attention]);
     assert_eq!(context_class(90, &c), "tag tag-warn");
     assert_eq!(context_class(10, &c), "tag");

@@ -38,6 +38,14 @@ pub struct FleetRow {
     pub moved: bool,
     /// Personal overlay marks: `pinned`, `muted`, `snoozed`, `note`.
     pub marks: Vec<&'static str>,
+    /// Sessions below this one in the tree.
+    pub kids: usize,
+    /// Its child sessions are folded away.
+    pub folded: bool,
+    /// Marked for a bulk action.
+    pub marked: bool,
+    /// Archived (the row, or the drawer's header).
+    pub archived: bool,
 }
 
 fn count(n: &TreeNode) -> usize {
@@ -58,28 +66,71 @@ pub fn fleet_rows_in(
     selected: Option<&SessionId>,
     collapsed: &BTreeSet<String>,
 ) -> Vec<FleetRow> {
-    fn go(n: &TreeNode, depth: u8, sel: Option<&SessionId>, out: &mut Vec<FleetRow>) {
+    fleet_rows_with(b, selected, collapsed, &BTreeSet::new())
+}
+
+/// The rail for the whole UI state: folded groups and subtrees, marks, archived drawer.
+pub fn fleet_rows_for(st: &UiState) -> Vec<FleetRow> {
+    let mut rows = fleet_rows_with(&st.board, st.selected.as_ref(), &st.collapsed, &st.folded);
+    for r in rows.iter_mut() {
+        if let Some(id) = &r.id {
+            r.marked = st.marked.contains(id);
+            r.archived = st.archived.contains(id);
+        }
+    }
+    rows
+}
+
+/// Fleet rows with folded groups reduced to their header and folded sessions to their
+/// own row (which then says how many sessions hang below it).
+pub fn fleet_rows_with(
+    b: &Board,
+    selected: Option<&SessionId>,
+    collapsed: &BTreeSet<String>,
+    folded: &BTreeSet<SessionId>,
+) -> Vec<FleetRow> {
+    struct Cx<'a> {
+        sel: Option<&'a SessionId>,
+        folded: &'a BTreeSet<SessionId>,
+    }
+    fn go(n: &TreeNode, depth: u8, cx: &Cx, out: &mut Vec<FleetRow>) {
+        let is_folded = !n.children.is_empty() && cx.folded.contains(&n.id);
         out.push(FleetRow {
             id: Some(n.id.clone()),
             depth,
             title: n.title.clone(),
-            light: n.light,
+            // A folded parent stands in for its subtree: it shows the worst light below.
+            light: if is_folded { n.light } else { n.own_light },
             state: n.state.clone(),
             unread: n.unread,
             count: 0,
-            selected: sel == Some(&n.id),
+            selected: cx.sel == Some(&n.id),
             pinned: n.pinned,
             sub: String::new(),
             key: String::new(),
             collapsed: false,
-            needs: 0,
+            needs: if is_folded {
+                n.children.iter().map(needs).sum()
+            } else {
+                0
+            },
             moved: false,
             marks: vec![],
+            kids: count(n) - 1,
+            folded: is_folded,
+            marked: false,
+            archived: false,
         });
-        n.children
-            .iter()
-            .for_each(|c| go(c, depth.saturating_add(1), sel, out));
+        if !is_folded {
+            n.children
+                .iter()
+                .for_each(|c| go(c, depth.saturating_add(1), cx, out));
+        }
     }
+    let cx = Cx {
+        sel: selected,
+        folded,
+    };
     let mut out = vec![];
     for g in &b.groups {
         out.push(FleetRow {
@@ -98,12 +149,85 @@ pub fn fleet_rows_in(
             needs: g.roots.iter().map(needs).sum(),
             moved: false,
             marks: vec![],
+            kids: 0,
+            folded: false,
+            marked: false,
+            archived: g.key == ARCHIVED_KEY,
         });
         if !collapsed.contains(&g.key) {
-            g.roots.iter().for_each(|r| go(r, 0, selected, &mut out));
+            g.roots.iter().for_each(|r| go(r, 0, &cx, &mut out));
         }
     }
     out
+}
+
+/// Group key of the "Archived" drawer (sorts after every real key; never a config value).
+pub const ARCHIVED_KEY: &str = "\u{10ffff}archived";
+
+/// Move archived sessions into one "Archived" group at the end of the rail, so showing
+/// them never mixes finished history into the working fleet. An archived session takes
+/// its subtree along; nothing in the drawer counts as "needs you".
+pub fn archive_drawer(mut b: Board, archived: &BTreeSet<SessionId>) -> Board {
+    if archived.is_empty() {
+        return b;
+    }
+    fn split(
+        v: Vec<TreeNode>,
+        arch: &BTreeSet<SessionId>,
+        out: &mut Vec<TreeNode>,
+    ) -> Vec<TreeNode> {
+        let mut keep = vec![];
+        for mut n in v {
+            if arch.contains(&n.id) {
+                out.push(n);
+            } else {
+                n.children = split(std::mem::take(&mut n.children), arch, out);
+                keep.push(n);
+            }
+        }
+        keep
+    }
+    let mut drawer = vec![];
+    for g in b.groups.iter_mut() {
+        g.roots = split(std::mem::take(&mut g.roots), archived, &mut drawer);
+    }
+    b.groups.retain(|g| !g.roots.is_empty());
+    if drawer.is_empty() {
+        return b;
+    }
+    drawer.sort_by(|a, b| {
+        a.title
+            .to_lowercase()
+            .cmp(&b.title.to_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    let gone = Board {
+        groups: vec![neil_board::GroupNode {
+            by: String::new(),
+            key: ARCHIVED_KEY.into(),
+            title: "Archived".into(),
+            light: Light::Grey,
+            roots: drawer,
+        }],
+        needs_me: vec![],
+    };
+    b.needs_me.retain(|id| gone.find(id).is_none());
+    b.groups.extend(gone.groups);
+    b
+}
+
+/// The session a row hangs under (`None` for a root).
+pub fn parent_of(b: &Board, id: &SessionId) -> Option<SessionId> {
+    fn go(n: &TreeNode, id: &SessionId) -> Option<SessionId> {
+        if n.children.iter().any(|c| &c.id == id) {
+            return Some(n.id.clone());
+        }
+        n.children.iter().find_map(|c| go(c, id))
+    }
+    b.groups
+        .iter()
+        .flat_map(|g| &g.roots)
+        .find_map(|r| go(r, id))
 }
 
 /// Key of the group a session is listed under.
@@ -133,7 +257,7 @@ pub fn sort_stable(b: &mut Board) {
 
 /// Session ids the rail lists right now (folded groups excluded), in display order.
 pub fn visible_ids(st: &UiState) -> Vec<SessionId> {
-    fleet_rows_in(&st.board, None, &st.collapsed)
+    fleet_rows_with(&st.board, None, &st.collapsed, &st.folded)
         .into_iter()
         .filter_map(|r| r.id)
         .collect()
@@ -145,11 +269,15 @@ pub struct FleetWindow {
     pub rows: Vec<FleetRow>,
     pub above: usize,
     pub below: usize,
+    /// Index of `rows[0]` in the whole rail.
+    pub first: usize,
 }
 
 const ROW_PX: f32 = 42.0;
 const GROUP_PX: f32 = 30.0;
 const MORE_PX: f32 = 24.0;
+/// Rows one wheel notch moves the rail.
+pub const WHEEL_ROWS: i32 = 3;
 
 /// Height left for fleet rows in a window `h` logical px tall (bars, section label, padding).
 pub fn fleet_px(h: f32) -> f32 {
@@ -160,47 +288,92 @@ pub fn fleet_px(h: f32) -> f32 {
 /// `avail` px, it is cut into pages and the page holding the selection is shown. Moving
 /// inside a page never shifts the list; "more" markers say what is cut off.
 pub fn fleet_window(rows: Vec<FleetRow>, avail: f32) -> FleetWindow {
-    let px = |r: &FleetRow| if r.id.is_some() { ROW_PX } else { GROUP_PX };
-    if rows.iter().map(px).sum::<f32>() <= avail {
+    fleet_window_at(rows, avail, None)
+}
+
+fn row_px(r: &FleetRow) -> f32 {
+    if r.id.is_some() { ROW_PX } else { GROUP_PX }
+}
+
+/// As [`fleet_window`], or — when the wheel scrolled the rail — the rows from `top` on.
+/// Only the returned rows are rendered (and annotated), so the cost of a frame does not
+/// grow with the fleet.
+pub fn fleet_window_at(rows: Vec<FleetRow>, avail: f32, top: Option<usize>) -> FleetWindow {
+    if rows.iter().map(row_px).sum::<f32>() <= avail {
         return FleetWindow {
             rows,
             above: 0,
             below: 0,
+            first: 0,
         };
     }
     let page_px = (avail - 2.0 * MORE_PX).max(ROW_PX);
-    let mut pages: Vec<(usize, usize)> = vec![];
-    let (mut start, mut used) = (0, 0.0);
-    for (i, r) in rows.iter().enumerate() {
-        if used + px(r) > page_px && i > start {
-            pages.push((start, i));
-            (start, used) = (i, 0.0);
+    let (a, b) = match top {
+        Some(t) => {
+            // Never scroll past the end: the last window is as full as the first.
+            let mut last = rows.len();
+            let mut used = 0.0;
+            while last > 0 && used + row_px(&rows[last - 1]) <= page_px {
+                last -= 1;
+                used += row_px(&rows[last]);
+            }
+            let a = t.min(last.min(rows.len().saturating_sub(1)));
+            let (mut b, mut used) = (a, 0.0);
+            while b < rows.len() && (used + row_px(&rows[b]) <= page_px || b == a) {
+                used += row_px(&rows[b]);
+                b += 1;
+            }
+            (a, b)
         }
-        used += px(r);
-    }
-    pages.push((start, rows.len()));
-    let sel = rows.iter().position(|r| r.selected).unwrap_or(0);
-    let (a, b) = pages
-        .into_iter()
-        .find(|(a, b)| (*a..*b).contains(&sel))
-        .unwrap_or((0, rows.len()));
+        None => {
+            let mut pages: Vec<(usize, usize)> = vec![];
+            let (mut start, mut used) = (0, 0.0);
+            for (i, r) in rows.iter().enumerate() {
+                if used + row_px(r) > page_px && i > start {
+                    pages.push((start, i));
+                    (start, used) = (i, 0.0);
+                }
+                used += row_px(r);
+            }
+            pages.push((start, rows.len()));
+            let sel = rows.iter().position(|r| r.selected).unwrap_or(0);
+            pages
+                .into_iter()
+                .find(|(a, b)| (*a..*b).contains(&sel))
+                .unwrap_or((0, rows.len()))
+        }
+    };
     let count = |v: &[FleetRow]| v.iter().filter(|r| r.id.is_some()).count();
     FleetWindow {
         above: count(&rows[..a]),
         below: count(&rows[b..]),
         rows: rows[a..b].to_vec(),
+        first: a,
     }
+}
+
+/// Wheel over the rail: move the window by `by` rows without touching the selection.
+pub fn scroll_fleet(st: &mut UiState, avail: f32, by: i32) {
+    let rows = fleet_rows_for(st);
+    let n = rows.len();
+    let now = fleet_window_at(rows.clone(), avail, st.fleet_top);
+    if now.above == 0 && now.below == 0 {
+        st.fleet_top = None;
+        return;
+    }
+    let want = (now.first as i64 + i64::from(by)).clamp(0, n as i64 - 1) as usize;
+    // Store the clamped position, so scrolling back from the end reacts at once.
+    st.fleet_top = Some(fleet_window_at(rows, avail, Some(want)).first);
 }
 
 /// Fill each session row's secondary line from the session views: `state · age · #PR stage`.
 /// "needs you" is left out (the row already carries the red tag).
 pub fn annotate_rows(rows: &mut [FleetRow], views: &[SessionView], now: i64, moved: &[SessionId]) {
+    let by_id: std::collections::HashMap<&SessionId, &SessionView> =
+        views.iter().map(|v| (&v.facts.id, v)).collect();
     for r in rows.iter_mut() {
         r.moved = r.id.as_ref().is_some_and(|id| moved.contains(id));
-        let Some(v) =
-            r.id.as_ref()
-                .and_then(|id| views.iter().find(|v| &v.facts.id == id))
-        else {
+        let Some(v) = r.id.as_ref().and_then(|id| by_id.get(id).copied()) else {
             continue;
         };
         let mut parts = vec![];
@@ -391,7 +564,139 @@ pub fn top_bar_for(st: &UiState) -> TopBar {
             },
         );
     }
+    if !st.marked.is_empty() {
+        bar.filters.insert(
+            0,
+            Pill {
+                light: None,
+                label: format!("{} marked", st.marked.len()),
+                active: true,
+                action: None,
+            },
+        );
+    }
+    // The bell: quiet until Neil has notified you about something you have not looked at.
+    let unseen = unseen_notices(st);
+    bar.filters.push(Pill {
+        light: None,
+        label: match unseen {
+            0 => "notices".into(),
+            n => format!("notices {n}"),
+        },
+        active: unseen > 0 || matches!(st.mode, Mode::Notices),
+        action: Some(Action::ToggleNotices),
+    });
     bar
+}
+
+/// Notifications sent since the trace was last opened.
+pub fn unseen_notices(st: &UiState) -> usize {
+    st.notices.iter().filter(|n| n.at > st.notices_seen).count()
+}
+
+/// One line of the notification trace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoticeRow {
+    pub ago: String,
+    /// Session title (or "session gone").
+    pub title: String,
+    pub light: Option<Light>,
+    /// `OS notification` / `Slack`.
+    pub bridge: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoticesView {
+    pub rows: Vec<NoticeRow>,
+    pub picked: usize,
+    pub start: usize,
+    pub total: usize,
+}
+
+pub const NOTICE_ROWS: usize = 10;
+
+/// The open notification trace: what Neil told you, through which channel and why —
+/// never text from a terminal. Enter jumps to the session.
+pub fn notices_view(st: &UiState, now: i64) -> Option<NoticesView> {
+    if !matches!(st.mode, Mode::Notices) {
+        return None;
+    }
+    let red = Redactor::default();
+    let total = st.notices.len();
+    let at = st.choice.min(total.saturating_sub(1));
+    let start = at.saturating_sub(NOTICE_ROWS - 1);
+    let rows = st
+        .notices
+        .iter()
+        .skip(start)
+        .take(NOTICE_ROWS)
+        .map(|n| {
+            let node = st.all.find(&n.session);
+            NoticeRow {
+                ago: format!("{} ago", fmt_age((now - n.at).max(0) as u64)),
+                title: node.map_or_else(
+                    || "session no longer on the board".into(),
+                    |t| clip(&t.title, 48),
+                ),
+                light: node.map(|t| t.own_light),
+                bridge: match n.bridge.as_str() {
+                    "os" => "desktop notification".into(),
+                    "slack" => "Slack".into(),
+                    b => clip(&red.redact(b), 24),
+                },
+                reason: clip(&red.redact(&state_label(&n.reason)), 40),
+            }
+        })
+        .collect();
+    Some(NoticesView {
+        rows,
+        picked: at - start,
+        start,
+        total,
+    })
+}
+
+/// Accessible name of a fleet row: everything the row shows, as one sentence.
+pub fn row_a11y(r: &FleetRow) -> String {
+    if r.id.is_none() {
+        let fold = if r.collapsed { ", folded" } else { "" };
+        return format!("Group {}, {} sessions{fold}", r.title, r.count);
+    }
+    let mut v = vec![r.title.clone()];
+    if !r.sub.is_empty() {
+        v.push(r.sub.replace(" · ", ", "));
+    }
+    if r.state == "needs_me" {
+        v.push("needs you".into());
+    }
+    if r.folded {
+        v.push(format!("{} child sessions folded", r.kids));
+    }
+    if r.unread > 0 {
+        v.push(format!("{} unread", r.unread));
+    }
+    for (on, word) in [
+        (r.pinned, "pinned"),
+        (r.archived, "archived"),
+        (r.marked, "marked"),
+        (r.selected, "selected"),
+    ] {
+        if on {
+            v.push(word.into());
+        }
+    }
+    v.join(", ")
+}
+
+/// Words for the header while the terminal shows history instead of its live tail.
+pub fn scroll_label(back: usize, max_back: usize, live_key: Option<&str>) -> Option<String> {
+    (back > 0).then(|| {
+        let key = live_key
+            .map(|k| format!(" · {k} for live"))
+            .unwrap_or_default();
+        format!("scrolled back {back} of {max_back} lines{key}")
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -459,11 +764,22 @@ pub fn footer_hints(
             fixed("Esc", "close"),
         ],
         Mode::Note { .. } => vec![fixed("Enter", "save note"), fixed("Esc", "cancel")],
+        Mode::Snooze { .. } => vec![
+            fixed("↑/↓", "preset"),
+            fixed("Enter", "snooze"),
+            fixed("Esc", "cancel"),
+        ],
+        Mode::Notices => vec![
+            fixed("↑/↓", "choose"),
+            fixed("Enter", "go to session"),
+            fixed("Esc", "close"),
+        ],
         Mode::Confirm(c) => vec![
             fixed(
                 "y",
                 match c.kind {
                     ConfirmKind::Archive => "archive",
+                    ConfirmKind::ArchiveMany => "archive all",
                     ConfirmKind::Terminate => "terminate",
                 },
             ),
@@ -482,6 +798,13 @@ pub fn footer_hints(
             }
             if sel.is_some() && live {
                 v.push(hint(km, &Action::LineInput, "send line"));
+            }
+            if !st.marked.is_empty() {
+                v.push(hint(km, &Action::Archive, "archive marked"));
+                v.push(hint(km, &Action::Cancel, "clear marks"));
+            }
+            if st.term_back > 0 {
+                v.push(hint(km, &Action::TermLive, "live terminal"));
             }
             if !st.board.needs_me.is_empty() {
                 v.push(hint(km, &Action::NextNeedsMe, "next needs-me"));
@@ -507,6 +830,8 @@ pub fn mode_label(st: &UiState) -> &'static str {
         Mode::Filter => "FILTER",
         Mode::Palette => "COMMAND",
         Mode::Note { .. } => "NOTE",
+        Mode::Snooze { .. } => "SNOOZE",
+        Mode::Notices => "NOTICES",
         Mode::Confirm(_) => "CONFIRM",
     }
 }
@@ -567,9 +892,15 @@ pub fn help_sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
                 hint(km, &Action::TogglePin, "pin / unpin"),
                 hint(km, &Action::ToggleMute, "mute / unmute"),
                 hint(km, &Action::Snooze, "snooze 1 h / wake"),
+                hint(km, &Action::SnoozeCustom, "snooze for… (45m, 2h, 3d)"),
+                hint(km, &Action::ToggleMark, "mark for a bulk action"),
                 hint(km, &Action::EditNote, "edit note"),
                 hint(km, &Action::OpenPr, "open pull request in browser"),
-                hint(km, &Action::Archive, "archive (asks first)"),
+                hint(
+                    km,
+                    &Action::Archive,
+                    "archive / unarchive (marked: all of them)",
+                ),
                 hint(km, &Action::Terminate, "terminate (asks first)"),
             ]);
             spawn
@@ -584,10 +915,20 @@ pub fn help_sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
                 ),
                 hint(km, &Action::Filter, "filter sessions by text"),
                 hint(km, &Action::ToggleCollapse, "fold / unfold group"),
+                hint(km, &Action::FoldTree, "fold child sessions / go to parent"),
+                hint(km, &Action::UnfoldTree, "unfold / go to first child"),
+                hint(
+                    km,
+                    &Action::ScrollTerm(crate::keymap::TERM_PAGE),
+                    "terminal: scroll back",
+                ),
+                hint(km, &Action::TermLive, "terminal: back to live"),
+                hint(km, &Action::ToggleNotices, "notification trace"),
+                hint(km, &Action::ToggleTheme, "light / dark theme"),
                 hint(km, &Action::ToggleStable, "order by name / by urgency"),
                 hint(km, &Action::ToggleWhy, "why is it in this state?"),
                 hint(km, &Action::ToggleUnread, "unread only"),
-                hint(km, &Action::ToggleArchived, "show archived"),
+                hint(km, &Action::ToggleArchived, "archived drawer"),
                 hint(km, &Action::ToggleHelp, "this help"),
                 hint(km, &Action::Cancel, "close / cancel"),
             ],
@@ -718,7 +1059,25 @@ pub struct PromptView {
 
 pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
     match &st.mode {
-        Mode::Normal | Mode::Palette | Mode::Confirm(_) => None,
+        Mode::Normal | Mode::Palette | Mode::Confirm(_) | Mode::Notices => None,
+        Mode::Snooze { buf, id } => Some(PromptView {
+            label: match st.all.find(id) {
+                Some(n) => format!("snooze “{}” for ›", clip(&n.title, 40)),
+                None => "snooze for ›".into(),
+            },
+            step: None,
+            buf: buf.clone(),
+            choices: crate::duration::SNOOZE_PRESETS
+                .iter()
+                .map(|p| p.to_string())
+                .collect(),
+            // A preset is only taken while nothing is typed.
+            picked: buf
+                .trim()
+                .is_empty()
+                .then(|| st.choice.min(crate::duration::SNOOZE_PRESETS.len() - 1)),
+            done: vec![],
+        }),
         Mode::Note { buf, id } => Some(PromptView {
             label: match st.all.find(id) {
                 Some(n) => format!("note for “{}” ›", clip(&n.title, 40)),
@@ -861,7 +1220,9 @@ pub fn session_actions(
     add(Action::ToggleWhy, "why", why);
     if running {
         add(Action::Terminate, "terminate", false);
-    } else if !s.archived {
+    } else if s.archived {
+        add(Action::Archive, "unarchive", false);
+    } else {
         add(Action::Archive, "archive", false);
     }
     v
@@ -906,6 +1267,75 @@ fn clip(s: &str, max: usize) -> String {
     t
 }
 
+/// Approximate advance of a character in the UI font, in em (Inter / DejaVu Sans).
+fn char_em(c: char) -> f32 {
+    match c {
+        'i' | 'j' | 'l' | '.' | ',' | ':' | ';' | '\'' | '|' | '!' => 0.27,
+        'f' | 't' | 'r' | ' ' | '(' | ')' | '[' | ']' | '/' | '-' => 0.36,
+        'm' | 'w' | 'M' | 'W' | '@' | '%' => 0.86,
+        c if c.is_uppercase() => 0.68,
+        c if c.is_ascii() => 0.57,
+        // CJK and emoji take about a full em.
+        _ => 1.0,
+    }
+}
+
+/// `s` cut with an ellipsis so that it fits `px` at `font_px` (bold runs ~6% wider).
+/// The renderer clips overflowing text but paints no ellipsis, so the cut is made here.
+pub fn ellipsize(s: &str, px: f32, font_px: f32, bold: bool) -> String {
+    let k = font_px * if bold { 1.06 } else { 1.0 };
+    let width = |t: &str| t.chars().map(char_em).sum::<f32>() * k;
+    if width(s) <= px {
+        return s.to_string();
+    }
+    let room = px - char_em('…') * k;
+    let (mut used, mut out) = (0.0, String::new());
+    for c in s.chars() {
+        used += char_em(c) * k;
+        if used > room {
+            break;
+        }
+        out.push(c);
+    }
+    format!("{}…", out.trim_end())
+}
+
+/// Width left for a fleet row's title, mirroring the row layout in `neil.css`.
+pub fn title_px(r: &FleetRow, compact: bool) -> f32 {
+    let rail = if compact {
+        200.0
+    } else {
+        crate::model::Layout::LEFT_PX as f32
+    };
+    // border 2 + padding 10 / 12 + dot 8 + gap 8
+    let mut px = rail - 2.0 - 10.0 - 12.0 - 8.0 - 8.0;
+    px -= f32::from(r.depth) * (13.0 + 8.0);
+    let mut take = |on: bool, w: f32| {
+        if on {
+            px -= w + 8.0;
+        }
+    };
+    take(r.marked, 8.0);
+    take(r.kids > 0, 10.0);
+    take(r.folded, 24.0);
+    take(r.moved, 36.0);
+    take(r.pinned && !compact, 30.0);
+    take(r.state == "needs_me" && !compact, 64.0);
+    take(r.folded && r.needs > 0 && !compact, 52.0);
+    take(r.unread > 0, 12.0 + 7.0 * r.unread.to_string().len() as f32);
+    px.max(40.0)
+}
+
+/// Channel of a `notify.*` event in words (the event carries no other text).
+fn bridge_label(e: &Event) -> String {
+    match e.data.get("bridge").and_then(|v| v.as_str()) {
+        Some("os") => "desktop notification".into(),
+        Some("slack") => "Slack".into(),
+        Some(b) => clip(&Redactor::default().redact(b), 24),
+        None => String::new(),
+    }
+}
+
 /// Newest-first, human wording for the event log. Free text from events is redacted.
 pub fn timeline(events: &[Event], now: i64, max: usize) -> Vec<TimelineItem> {
     let red = Redactor::default();
@@ -939,6 +1369,9 @@ pub fn timeline(events: &[Event], now: i64, max: usize) -> Vec<TimelineItem> {
                     },
                 ),
                 "session.archived" => ("Archived".into(), String::new(), Tone::Neutral),
+                "session.unarchived" => ("Back in the fleet".into(), String::new(), Tone::Neutral),
+                "notify.sent" => ("Notified you".into(), bridge_label(e), Tone::Neutral),
+                "notify.failed" => ("Notification failed".into(), bridge_label(e), Tone::Warn),
                 "session.terminated" => ("Terminated".into(), String::new(), Tone::Neutral),
                 "user.overlay" => {
                     let on = e.data.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -1151,6 +1584,10 @@ pub fn decision_view(
     }
     let d = screen.and_then(decision::extract);
     let anchored = d.as_ref().is_some_and(|d| d.anchored);
+    // The orchestrator only types into a prompt that is the last thing on screen; the
+    // card offers no answer for anything else. (The card reads the text without the
+    // cursor position, so the orchestrator can still refuse — it has the last word.)
+    let pending = screen.is_none() || d.as_ref().is_some_and(|d| d.pending);
     let (question, opts) = match d {
         Some(d) if !d.question.is_empty() => (d.question, d.options),
         Some(d) => ("This session is waiting for your answer.".into(), d.options),
@@ -1185,6 +1622,7 @@ pub fn decision_view(
     };
     let choices = match (live, menu) {
         (false, _) => vec![],
+        (true, _) if !pending => vec![choice(Action::LineInput, "reply…".into(), false)],
         // The numbers are the answers; yes / no would be a guess about the menu.
         (true, true) => vec![
             choice(Action::AnswerEnter, confirm, true),
@@ -1201,7 +1639,17 @@ pub fn decision_view(
         question,
         options,
         choices: choices.into_iter().flatten().collect(),
-        note: (!live).then(|| "Terminal not attached here — answer where it is hosted.".into()),
+        note: if !live {
+            Some("Terminal not attached here — answer where it is hosted.".into())
+        } else if !pending {
+            Some(
+                "The terminal moved on after this prompt — read it below; y / n / Enter \
+                 are not sent."
+                    .into(),
+            )
+        } else {
+            None
+        },
     })
 }
 
@@ -1261,11 +1709,34 @@ pub fn confirm_view(st: &UiState) -> Option<ConfirmView> {
         ConfirmKind::Archive => ConfirmView {
             title: format!("Archive “{name}”?"),
             body: "It leaves the fleet together with its child sessions. Nothing is deleted: \
-                   show archived sessions to see it again."
+                   the Archived drawer brings it back."
                 .into(),
             yes: "archive".into(),
             danger: false,
         },
+        ConfirmKind::ArchiveMany => {
+            let n = c.ids.len();
+            let skipped = st.marked.len().saturating_sub(n);
+            let skip = match skipped {
+                0 => String::new(),
+                1 => " 1 marked session is still running or already archived and stays.".into(),
+                k => {
+                    format!(" {k} marked sessions are still running or already archived and stay.")
+                }
+            };
+            ConfirmView {
+                title: match n {
+                    1 => format!("Archive “{name}”?"),
+                    _ => format!("Archive {n} ended sessions?"),
+                },
+                body: format!(
+                    "They leave the fleet together with their child sessions. Nothing is \
+                     deleted: the Archived drawer brings them back.{skip}"
+                ),
+                yes: "archive all".into(),
+                danger: false,
+            }
+        }
         ConfirmKind::Terminate => ConfirmView {
             title: format!("Terminate “{name}”?"),
             body: "The cloud session is stopped and its terminal closes. Work that was not \
@@ -1280,42 +1751,72 @@ pub fn confirm_view(st: &UiState) -> Option<ConfirmView> {
 /// "Why is it in this state?" — the rule engine's trace in words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WhyView {
-    /// Newest first: `from → to`, the rule that fired.
-    pub trace: Vec<(String, String)>,
-    /// Rules looked at for the last event: name + expression, and whether it held.
-    pub considered: Vec<(String, Tone)>,
+    /// Newest first: one line per state change.
+    pub trace: Vec<WhyLine>,
+    /// Rules looked at for the last event.
+    pub considered: Vec<WhyLine>,
     pub queues: Vec<String>,
+}
+
+/// One rule in words: what it means first, the verdict, and the expression as fine print.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WhyLine {
+    /// `stalled → working`, or `Enter needs you`.
+    pub label: String,
+    /// `held` / `no` / `error`; for a state change the rule that fired.
+    pub verdict: String,
+    /// The rule's expression (redacted; wraps in the pane).
+    pub expr: String,
+    pub tone: Tone,
+}
+
+/// `needs_me.enter` → `Enter needs you`.
+pub fn rule_label(rule: &str) -> String {
+    let words = match rule.rsplit_once('.') {
+        Some((state, verb)) if !state.is_empty() => {
+            format!("{} {}", verb.replace('_', " "), state_label(state))
+        }
+        _ => rule.replace(['_', '.'], " "),
+    };
+    let mut c = words.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => words,
+    }
 }
 
 pub fn why_view(w: &Why, max: usize) -> WhyView {
     let red = Redactor::default();
+    let expr = |e: &str| clip(&red.redact(e), 160);
     WhyView {
         trace: w
             .trace
             .iter()
             .rev()
             .take(max)
-            .map(|(from, to, rule, expr)| {
-                (
-                    format!("{} → {}", state_label(from), state_label(to)),
-                    clip(&red.redact(&format!("{rule}: {expr}")), 90),
-                )
+            .map(|(from, to, rule, e)| WhyLine {
+                label: format!("{} → {}", state_label(from), state_label(to)),
+                verdict: clip(&red.redact(rule), 32),
+                expr: expr(e),
+                tone: Tone::Good,
             })
             .collect(),
         considered: w
             .considered
             .iter()
             .take(max)
-            .map(|(rule, expr, res)| {
+            .map(|(rule, e, res)| {
                 let (mark, tone) = match res {
                     Ok(true) => ("held", Tone::Good),
                     Ok(false) => ("no", Tone::Neutral),
                     Err(_) => ("error", Tone::Attention),
                 };
-                (
-                    clip(&red.redact(&format!("{rule} = {mark} · {expr}")), 90),
+                WhyLine {
+                    label: clip(&red.redact(&rule_label(rule)), 40),
+                    verdict: mark.into(),
+                    expr: expr(e),
                     tone,
-                )
+                }
             })
             .collect(),
         queues: w.queues.clone(),
@@ -1390,6 +1891,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
             title(&guard.session_id)
         ),
         Cmd::Archive(id) => format!("Archived{}", name(id)),
+        Cmd::Unarchive(id) => format!("Back in the fleet:{}", name(id)),
         Cmd::Terminate(id) => format!("Terminating{}", name(id)),
         Cmd::Overlay { id, edit } => format!(
             "{}{}",

@@ -56,18 +56,25 @@ pub fn InspectorPane(
             div { class: "section-label", "Why this state" }
             div { class: "card",
                 if w.trace.is_empty() { div { class: "muted", "No state change recorded yet." } }
-                for (i, (step, rule)) in w.trace.into_iter().enumerate() {
+                for (i, l) in w.trace.into_iter().enumerate() {
                     div { class: "why", key: "t{i}",
-                        span { class: "why-step", "{step}" }
-                        span { class: "why-rule", "{rule}" }
+                        div { class: "why-line",
+                            span { class: "why-step", "{l.label}" }
+                            span { class: "why-verdict", "{l.verdict}" }
+                        }
+                        span { class: "why-expr", "{l.expr}" }
                     }
                 }
                 if !w.considered.is_empty() {
                     div { class: "why-head", "Rules checked on the last event" }
-                    for (i, (line, tone)) in w.considered.into_iter().enumerate() {
-                        div { class: "why-eval", key: "c{i}",
-                            span { class: "tl-dot tl-{tone.class()}" }
-                            span { class: "why-rule", "{line}" }
+                    for (i, l) in w.considered.into_iter().enumerate() {
+                        div { class: "why why-eval", key: "c{i}",
+                            div { class: "why-line",
+                                span { class: "tl-dot tl-{l.tone.class()}" }
+                                span { class: "why-step", "{l.label}" }
+                                span { class: "why-verdict why-{l.tone.class()}", "{l.verdict}" }
+                            }
+                            span { class: "why-expr", "{l.expr}" }
                         }
                     }
                 }

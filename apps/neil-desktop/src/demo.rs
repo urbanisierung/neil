@@ -211,6 +211,18 @@ const SEEDS: &[Seed] = &[
 ];
 
 /// The scripted agent: what the fake session prints after it received `input`.
+/// Earlier output of a long-running session (scrolls off the top of the terminal).
+fn history() -> String {
+    let mut s = String::from("\x1b[1m● Bash\x1b[0m cargo test -p api\r\n");
+    for i in 1..=96 {
+        s.push_str(&format!(
+            "test routes::list::case_{i:02} ... \x1b[32mok\x1b[0m\r\n"
+        ));
+    }
+    s.push_str("\r\ntest result: \x1b[32mok\x1b[0m. 96 passed; 0 failed\r\n\r\n");
+    s
+}
+
 fn reply(input: &[u8]) -> String {
     match input {
         b"y\r" | b"\r" | b"1" | b"2" => AFTER_YES.into(),
@@ -249,6 +261,10 @@ pub async fn run() -> Result<ExitCode> {
                     })
                     .await?;
                 // Queued sessions (over the concurrency cap) have no terminal yet.
+                // One session has a long log behind it, so scrollback has something to show.
+                if *screen == WORKING {
+                    let _ = fake.push_output(&id, history().as_bytes());
+                }
                 if fake.push_output(&id, screen.as_bytes()).is_ok() {
                     live.push(id.clone());
                 }
@@ -357,6 +373,7 @@ pub async fn run() -> Result<ExitCode> {
     }
 
     let (v, b, t, d, y) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone());
+    let n = w.clone();
     neil_ui::gui::launch(neil_ui::gui::GuiHandle {
         cfg: w.cfg.clone(),
         orch: w.orchestrator.clone(),
@@ -364,7 +381,8 @@ pub async fn run() -> Result<ExitCode> {
         rt: tokio::runtime::Handle::current(),
         views: Arc::new(move || v.views()),
         build: Arc::new(move |s, f| b.board(s, f)),
-        term: Arc::new(move |id| t.term(id)),
+        term: Arc::new(move |id, back| t.term(id, back)),
+        notices: Arc::new(move || n.notices()),
         detail: Arc::new(move |id| d.detail(id)),
         why: Arc::new(move |id| y.why(id)),
         // The demo starts no process: "open in browser" only reports what it would open.

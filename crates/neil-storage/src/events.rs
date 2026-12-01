@@ -40,4 +40,24 @@ impl Db {
             .query_map(rusqlite::params![id.as_str(), after], ev)?
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
+    /// Newest first, across all sessions, only the given kinds (none given → nothing).
+    pub fn recent_events(&self, kinds: &[&str], limit: usize) -> Result<Vec<Event>> {
+        if kinds.is_empty() || limit == 0 {
+            return Ok(vec![]);
+        }
+        let marks = (2..kinds.len() + 2)
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let c = self.conn();
+        let mut st = c.prepare(&format!(
+            "SELECT id,session_id,ts,kind,data FROM session_events WHERE kind IN ({marks}) ORDER BY id DESC LIMIT ?1"
+        ))?;
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut p: Vec<&dyn rusqlite::ToSql> = vec![&limit];
+        p.extend(kinds.iter().map(|k| k as &dyn rusqlite::ToSql));
+        Ok(st
+            .query_map(p.as_slice(), ev)?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
 }

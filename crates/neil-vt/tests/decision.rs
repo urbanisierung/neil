@@ -25,3 +25,70 @@ fn only_an_anchored_menu_offers_numbers() {
     assert_eq!(d.options.len(), 2);
     assert!(d.anchored && !d.has_option(3));
 }
+
+#[test]
+fn the_card_and_the_probe_share_one_notion_of_pending() {
+    use neil_vt::decision::extract_at;
+    // waiting prompts
+    for s in [
+        "building...\nOverwrite config.toml? (y/n) ",
+        "Run it?\n❯ 1. Yes\n  2. No\n",
+        "Run it?\n> 1. Yes\n  2. No\n",
+        "Run it?\n❯ 1. Yes\n  2. No\n  Esc to cancel · Tab to amend\n\n  41% context used",
+        "Do you want to proceed?",
+    ] {
+        assert!(extract(s).unwrap().pending, "{s:?}");
+    }
+    // shown (the card may say what is on screen), but nothing may be typed into them
+    for s in [
+        "Overwrite config.toml? (y/n) y\n$ ",
+        "+ Overwrite config.toml? (y/n)",
+        "Run it?\n❯ 1. Yes\n  2. No\n$ ",
+        "Run it?\n❯ 1. Yes\n  2. No\n● Bash cargo test",
+        "Plan:\n1. one\n2. two",
+        "Do you want to proceed?\nyes please",
+    ] {
+        let d = extract(s).unwrap();
+        assert!(!d.pending && !d.anchored, "{s:?}");
+    }
+    // a hint footer keeps a menu pending (Enter works); numbers stay off, as before
+    let d = extract("Run it?\n❯ 1. Yes\n  2. No\n  Esc to cancel").unwrap();
+    assert!(d.pending && !d.anchored && !d.has_option(1));
+    // the cursor (when known) must be at the prompt: rows 0..=3 here
+    let s = "Run it?\n❯ 1. Yes\n  2. No\n";
+    assert!(extract_at(s, Some((3, 0))).unwrap().anchored);
+    assert!(extract_at(s, Some((1, 2))).unwrap().pending);
+    assert!(!extract_at(s, Some((9, 0))).unwrap().pending);
+    let below = format!("log\n{s}");
+    assert!(!extract_at(&below, Some((0, 0))).unwrap().pending);
+}
+
+#[test]
+fn only_known_chrome_may_follow_a_prompt() {
+    use neil_vt::decision::is_chrome;
+    for l in [
+        "",
+        "   ",
+        "╰────╯",
+        "│    │",
+        "  Esc to cancel",
+        "(esc to cancel)",
+        "↑/↓ to navigate · Enter to select",
+        "7% context left",
+    ] {
+        assert!(is_chrome(l), "{l:?}");
+    }
+    for l in [
+        "$ ",
+        "user@host:~$",
+        "Esc to cancel everything",
+        "esc to interrupt",
+        "Esc to cancel · y to wipe the disk",
+        "41% context used by rm -rf",
+        "1234% context",
+        "% context",
+        "ok",
+    ] {
+        assert!(!is_chrome(l), "{l:?}");
+    }
+}

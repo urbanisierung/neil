@@ -36,6 +36,19 @@ pub trait VtEngine: Send {
     fn title(&self) -> Option<String>;
     /// Incremented on any feed that changes the screen.
     fn generation(&self) -> u64;
+    /// Lines of history kept above the live screen (bounded by the engine). 0 when the
+    /// engine keeps none or cannot read it.
+    fn scrollback_len(&self) -> usize {
+        0
+    }
+    /// A frozen, read-only copy of the view whose last row is `back` lines above the live
+    /// bottom, plus that offset clamped to [`Self::scrollback_len`]. The engine itself is not
+    /// moved, so `screen_text`, probes and fingerprints always see the live screen. The copy
+    /// ignores `feed` / `resize`; its cursor is shifted with the content (off-view when it
+    /// scrolled out). `None` when the engine cannot show history.
+    fn scrollback_view(&self, _back: usize) -> Option<(Box<dyn VtEngine>, usize)> {
+        None
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

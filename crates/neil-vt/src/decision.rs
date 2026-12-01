@@ -1,5 +1,43 @@
 //! Pull the pending question out of a terminal screen: shown as a card, recorded (redacted)
-//! in `vt.decision`, and used to check that a numbered answer names an option on screen.
+//! in `vt.decision`, and used to decide whether *any* answer may be typed.
+//!
+//! # The anchoring rule
+//!
+//! There is one parser ([`extract_at`]); the probe, the `vt.decision` event, the decision
+//! card and the orchestrator's answer check all go through it. It finds the **lowest**
+//! prompt-shaped thing on screen and says two things about it:
+//!
+//! * [`Decision::pending`] — it is the prompt the terminal is waiting on right now. Only a
+//!   pending prompt is reported by [`probe`](crate::probe::probe), so only a pending prompt
+//!   can be answered at all (`y` / `n` / `Enter` / a number).
+//! * [`Decision::anchored`] — it is additionally a menu whose numbers may be typed.
+//!
+//! A prompt is **pending** when all of this holds:
+//!
+//! 1. *Shape.* One of
+//!    * a **yes / no line**: the line ends with `(y/n)` / `[y/N]` / `[Y/n]` (only spaces,
+//!      `:` or `?` may follow; typed input after the marker means "already answered"), has a
+//!      question in front of the marker, and does not start like quoted text (`+ - > < # * /
+//!      $ @` or a quote character: diffs, logs, shell lines, comments, string literals);
+//!    * a **menu**: a run of `N. label` rows with exactly one cursor row (`❯` or `>`) and a
+//!      question line above it;
+//!    * a **free-text question**: a line containing `Do you want to` that ends with `?` and
+//!      does not start like quoted text.
+//! 2. *Last content.* Every line below the prompt is chrome ([`is_chrome`]): blank, box
+//!    border, a short key-hint footer made only of known phrases (`Esc to cancel · Tab to
+//!    amend`), or the status line (`41% context used`). Any other line — a shell prompt, new
+//!    agent output, a second list — means the prompt is old: not pending.
+//! 3. *Cursor.* When the caller knows the terminal cursor ([`extract_at`]), its row is not
+//!    above the prompt (the question row for a menu) and at most one row below the last
+//!    non-blank row of the screen.
+//!
+//! **Anchored** is stricter, as before: pending, options numbered exactly `1..=k`
+//! (2 ≤ k ≤ 9), the cursor row drawn with `❯`, and nothing but blank lines / box borders
+//! below (no footer at all).
+//!
+//! Only the lowest prompt-shaped thing is ever judged: if it is not pending, nothing is,
+//! whatever sits above it. Everything doubtful fails closed. A prompt that is not pending
+//! is still returned (a card may show what is on screen), but nothing can be typed into it.
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DecisionOption {
@@ -14,18 +52,36 @@ pub struct DecisionOption {
 pub struct Decision {
     pub question: String,
     pub options: Vec<DecisionOption>,
-    /// The options are unmistakably the active menu: numbered exactly `1..=k` (2 ≤ k ≤ 9),
-    /// exactly one `❯` cursor row, and nothing but blank lines / box borders below them.
-    /// Only such a menu may be answered by number.
+    /// The options are unmistakably the active menu: [`pending`](Self::pending), numbered
+    /// exactly `1..=k` (2 ≤ k ≤ 9), exactly one `❯` cursor row, and nothing but blank lines /
+    /// box borders below them. Only such a menu may be answered by number.
     pub anchored: bool,
+    /// The prompt is what the terminal is waiting on right now (module docs: shape, last
+    /// content on screen, cursor). Only a pending prompt may be answered in any way.
+    pub pending: bool,
 }
 
 impl Decision {
     /// Whether option `n` may be answered by typing its number: the menu must be
     /// [`anchored`](Self::anchored) and list `n`. Anything doubtful is `false`.
     pub fn has_option(&self, n: u8) -> bool {
-        self.anchored && self.options.iter().any(|o| o.number == n)
+        self.anchored && self.pending && self.options.iter().any(|o| o.number == n)
     }
+}
+
+/// What kind of prompt [`locate`] found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Form {
+    YesNo,
+    Menu,
+    Free,
+}
+
+pub(crate) struct Found {
+    pub decision: Decision,
+    pub form: Form,
+    /// The prompt's own line (the cursor row of a menu), trimmed.
+    pub line: String,
 }
 
 const MAX_LINE: usize = 160;
@@ -73,23 +129,120 @@ fn clip(s: &str) -> String {
     t
 }
 
+const FREE: &str = "Do you want to";
+
 fn is_yes_no(l: &str) -> bool {
     let low = l.to_lowercase();
     low.contains("(y/n)") || low.contains("[y/n]")
 }
 
-/// The lowest prompt on screen: a numbered menu (question = text above it) or a y/n line.
+/// Starts like quoted text: a diff, a log, a shell line, a comment, a string literal.
+fn quoted(c: &str) -> bool {
+    c.starts_with([
+        '+', '-', '>', '<', '#', '*', '/', '$', '@', '"', '\'', '`', '“', '‘',
+    ])
+}
+
+/// A yes / no line that still waits: a question, then the marker, then nothing.
+fn yes_no_waits(l: &str) -> bool {
+    let low = clean(l).to_lowercase();
+    let t = low.trim_end_matches(|c: char| c.is_whitespace() || c == ':' || c == '?');
+    let asked = t.strip_suffix("(y/n)").or_else(|| t.strip_suffix("[y/n]"));
+    asked.is_some_and(|q| !q.trim().is_empty()) && !quoted(&low)
+}
+
+fn free_waits(l: &str) -> bool {
+    let c = clean(l);
+    c.ends_with('?') && !quoted(c)
+}
+
+/// Key hints a prompt may carry below it: matched whole, lower-cased, per `·`-separated part.
+const HINTS: &[&str] = &[
+    "esc to cancel",
+    "esc to exit",
+    "esc to go back",
+    "enter to confirm",
+    "enter to select",
+    "tab to amend",
+    "tab to add additional instructions",
+    "↑/↓ to navigate",
+    "↑↓ to navigate",
+    "ctrl+e to explain",
+    "? for shortcuts",
+];
+
+const MAX_CHROME: usize = 80;
+
+/// `41% context used`, `87% context left`: the agent's status line.
+fn is_status(low: &str) -> bool {
+    let Some((n, rest)) = low.split_once("% context") else {
+        return false;
+    };
+    (1..=3).contains(&n.len())
+        && n.chars().all(|d| d.is_ascii_digit())
+        && matches!(rest, "" | " used" | " left" | " remaining")
+}
+
+/// A line that may follow a pending prompt: blank, box border, a key-hint footer made only
+/// of known phrases, or the context status line. Everything else is content.
+pub fn is_chrome(l: &str) -> bool {
+    let c = clean(l);
+    if c.is_empty() {
+        return true;
+    }
+    if c.chars().count() > MAX_CHROME {
+        return false;
+    }
+    let low = c.to_lowercase();
+    let inner = low
+        .strip_prefix('(')
+        .and_then(|x| x.strip_suffix(')'))
+        .unwrap_or(&low);
+    is_status(&low)
+        || inner
+            .split(['·', '•'])
+            .all(|part| HINTS.contains(&part.trim()))
+}
+
+/// The lowest prompt on screen, judged without a cursor position. See [`extract_at`].
 pub fn extract(screen: &str) -> Option<Decision> {
+    extract_at(screen, None)
+}
+
+/// The lowest prompt on screen: a numbered menu (question = text above it), a y/n line or a
+/// `Do you want to …` question. `cursor` is the terminal cursor as `(row, col)` when known;
+/// line `i` of `screen` is row `i`. Whether the prompt may be answered is in
+/// [`Decision::pending`] / [`Decision::anchored`]; the module docs spell out the rule.
+pub fn extract_at(screen: &str, cursor: Option<(u16, u16)>) -> Option<Decision> {
+    locate(screen, cursor).map(|f| f.decision)
+}
+
+pub(crate) fn locate(screen: &str, cursor: Option<(u16, u16)>) -> Option<Found> {
     let lines: Vec<&str> = screen.lines().collect();
+    let last_row = lines.iter().rposition(|l| !l.trim().is_empty())?;
+    // Rules 2 and 3 for a prompt on lines `top..=bottom`.
+    let waits = |top: usize, bottom: usize| {
+        lines[bottom + 1..].iter().all(|l| is_chrome(l))
+            && cursor.is_none_or(|(row, _)| (top..=last_row + 1).contains(&usize::from(row)))
+    };
+    let single = |i: usize, form: Form, shaped: bool| Found {
+        decision: Decision {
+            question: clip(clean(lines[i])),
+            options: vec![],
+            anchored: false,
+            pending: shaped && waits(i, i),
+        },
+        form,
+        line: lines[i].trim().to_string(),
+    };
     for i in (0..lines.len()).rev() {
         if is_yes_no(lines[i]) {
-            return Some(Decision {
-                question: clip(clean(lines[i])),
-                options: vec![],
-                anchored: false,
-            });
+            return Some(single(i, Form::YesNo, yes_no_waits(lines[i])));
         }
         if option(lines[i]).is_none() {
+            if lines[i].contains(FREE) {
+                return Some(single(i, Form::Free, free_waits(lines[i])));
+            }
             continue;
         }
         let start = (0..=i)
@@ -115,29 +268,23 @@ pub fn extract(screen: &str) -> Option<Decision> {
             .filter(|l| clean(l).starts_with('❯'))
             .count();
         let last = lines[i + 1..].iter().all(|l| clean(l).is_empty());
-        let anchored =
-            counted && cursors == 1 && options.iter().filter(|o| o.current).count() == 1 && last;
-        let question = lines[..start]
+        let one = options.iter().filter(|o| o.current).count() == 1;
+        let asked = lines[..start].iter().rposition(|l| !clean(l).is_empty());
+        let pending = one && asked.is_some_and(|top| waits(top, i));
+        let line = lines[start..=i]
             .iter()
-            .rev()
-            .map(|l| clean(l))
-            .find(|l| !l.is_empty())
-            .map(clip)
-            .unwrap_or_default();
-        return Some(Decision {
-            question,
-            options,
-            anchored,
+            .find(|l| option(l).is_some_and(|o| o.current))
+            .unwrap_or(&lines[start]);
+        return Some(Found {
+            decision: Decision {
+                question: asked.map(|j| clip(clean(lines[j]))).unwrap_or_default(),
+                options,
+                anchored: pending && counted && cursors == 1 && last,
+                pending,
+            },
+            form: Form::Menu,
+            line: line.trim().to_string(),
         });
     }
-    lines
-        .iter()
-        .rev()
-        .map(|l| clean(l))
-        .find(|l| l.contains("Do you want to"))
-        .map(|l| Decision {
-            question: clip(l),
-            options: vec![],
-            anchored: false,
-        })
+    None
 }

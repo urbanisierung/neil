@@ -24,6 +24,8 @@ pub enum Cmd {
     },
     Spawn(SpawnRequest),
     Archive(SessionId),
+    /// Bring an archived session back to the fleet (local, reversible, no terminal).
+    Unarchive(SessionId),
     Terminate(SessionId),
     /// Personal overlay edit (pin / mute / snooze / note); never reaches a terminal.
     Overlay {
@@ -100,6 +102,11 @@ fn reveal(st: &mut UiState, id: &SessionId) {
     if let Some(key) = crate::view::group_of(&st.board, id) {
         st.collapsed.remove(&key);
     }
+    let mut at = id.clone();
+    while let Some(p) = crate::view::parent_of(&st.board, &at) {
+        st.folded.remove(&p);
+        at = p;
+    }
 }
 
 fn select(st: &mut UiState, id: SessionId) {
@@ -114,6 +121,56 @@ fn toast(st: &mut UiState, m: &str) -> Vec<Cmd> {
 
 /// Pure reducer: side effects are returned as commands.
 pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
+    let was = st.selected.clone();
+    let cmds = reduce_inner(st, a, ctx);
+    if st.selected != was {
+        // Another session: its terminal starts at the live tail, the rail follows it.
+        st.term_back = 0;
+        st.fleet_top = None;
+    }
+    cmds
+}
+
+/// Marked sessions that still exist, in board order.
+fn marked(st: &UiState) -> Vec<SessionId> {
+    crate::view::flat_ids(&st.all)
+        .into_iter()
+        .filter(|id| st.marked.contains(id))
+        .collect()
+}
+
+/// `a` with marks: unarchive when every marked session is archived, else archive the
+/// ended ones after one question that also says how many are skipped.
+fn bulk_archive(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
+    let ids = marked(st);
+    let views: Vec<SessionView> = ids.iter().filter_map(|id| (ctx.view)(id)).collect();
+    if !views.is_empty() && views.iter().all(|v| v.archived) {
+        st.marked.clear();
+        return views
+            .into_iter()
+            .map(|v| Cmd::Unarchive(v.facts.id))
+            .collect();
+    }
+    let ended: Vec<SessionId> = views
+        .iter()
+        .filter(|v| !v.archived && !active(&v.facts.status))
+        .map(|v| v.facts.id.clone())
+        .collect();
+    let Some(first) = ended.first().cloned() else {
+        return toast(
+            st,
+            "None of the marked sessions has ended — terminate them before archiving",
+        );
+    };
+    st.mode = Mode::Confirm(Confirm {
+        kind: ConfirmKind::ArchiveMany,
+        id: first,
+        ids: ended,
+    });
+    vec![]
+}
+
+fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
     st.toast = None;
     // The app just moved the selection: an answer now could hit a session nobody looked at.
     if st.jumped
@@ -125,6 +182,18 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         return toast(
             st,
             "The selection just changed — check the session, then answer",
+        );
+    }
+    // History on screen may show an old prompt; an answer would go to the live one.
+    if st.term_back > 0
+        && matches!(
+            a,
+            Action::AnswerYes | Action::AnswerNo | Action::AnswerEnter | Action::AnswerOption(_)
+        )
+    {
+        return toast(
+            st,
+            "The terminal is scrolled back — return to live (End) before answering",
         );
     }
     match a {
@@ -227,13 +296,15 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.palette = palette::snapshot(st, ctx.cfg, sel.as_ref(), None, ctx.now);
             vec![]
         }
+        Action::Archive if !st.marked.is_empty() => bulk_archive(st, ctx),
         Action::Archive | Action::Terminate => {
             let Some(v) = selected_view(st, ctx) else {
                 return vec![];
             };
             let (id, running) = (v.facts.id.clone(), active(&v.facts.status));
             let kind = match a {
-                Action::Archive if v.archived => return toast(st, "Already archived"),
+                // Unarchiving loses nothing and is undone with the same key: no question.
+                Action::Archive if v.archived => return vec![Cmd::Unarchive(id)],
                 Action::Archive if running => {
                     return toast(st, "Still running — terminate it before archiving");
                 }
@@ -248,7 +319,11 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 }
                 _ => ConfirmKind::Terminate,
             };
-            st.mode = Mode::Confirm(Confirm { kind, id });
+            st.mode = Mode::Confirm(Confirm {
+                kind,
+                id,
+                ids: vec![],
+            });
             vec![]
         }
         Action::TogglePin => overlay(st, ctx, |v| OverlayEdit::Pin(!v.overlay.pinned)),
@@ -261,6 +336,84 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             })
         }
         Action::SnoozeFor(secs) => overlay(st, ctx, |_| OverlayEdit::Snooze(Some(secs))),
+        Action::SnoozeCustom => {
+            let Some(v) = selected_view(st, ctx) else {
+                return vec![];
+            };
+            if !overlay_allowed(ctx.cfg, "snooze") {
+                return toast(st, "“snooze” is switched off in config (overlay.allow)");
+            }
+            st.choice = 1;
+            st.mode = Mode::Snooze {
+                buf: String::new(),
+                id: v.facts.id.clone(),
+            };
+            vec![]
+        }
+        Action::FoldTree | Action::UnfoldTree => {
+            let Some(id) = st.selected.clone() else {
+                return vec![];
+            };
+            let kids: Vec<SessionId> = st
+                .board
+                .find(&id)
+                .map(|n| n.children.iter().map(|c| c.id.clone()).collect())
+                .unwrap_or_default();
+            let folded = st.folded.contains(&id) && !kids.is_empty();
+            match a {
+                Action::FoldTree if !kids.is_empty() && !folded => {
+                    st.folded.insert(id);
+                }
+                Action::FoldTree => {
+                    if let Some(p) = crate::view::parent_of(&st.board, &id) {
+                        st.selected = Some(p);
+                    }
+                }
+                _ if folded => {
+                    st.folded.remove(&id);
+                }
+                _ => {
+                    if let Some(c) = kids.into_iter().next() {
+                        st.selected = Some(c);
+                    }
+                }
+            }
+            vec![]
+        }
+        Action::ToggleMark => {
+            let Some(id) = st.selected.clone() else {
+                return toast(st, "No session selected");
+            };
+            if !st.marked.remove(&id) {
+                st.marked.insert(id);
+            }
+            // Space walks down the rail, so a run of sessions is marked without `j`.
+            reduce_inner(st, Action::SelectDown, ctx)
+        }
+        Action::ToggleNotices => {
+            if matches!(st.mode, Mode::Notices) {
+                st.mode = Mode::Normal;
+                return vec![];
+            }
+            st.help = false;
+            st.mode = Mode::Notices;
+            st.choice = 0;
+            st.notices_seen = st.notices.iter().map(|n| n.at).max().unwrap_or(0);
+            vec![]
+        }
+        Action::ToggleTheme => {
+            st.light_theme = !st.light_theme;
+            vec![]
+        }
+        Action::ScrollTerm(by) => {
+            // The shell clamps to what the terminal actually keeps (`TermSnap::max_back`).
+            st.term_back = (st.term_back as i64 + i64::from(by)).clamp(0, 100_000) as usize;
+            vec![]
+        }
+        Action::TermLive => {
+            st.term_back = 0;
+            vec![]
+        }
         Action::EditNote => {
             let Some(v) = selected_view(st, ctx) else {
                 return vec![];
@@ -374,6 +527,8 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         Action::ChoiceNext | Action::ChoicePrev => {
             let n = match st.mode {
                 Mode::Palette => palette_hits(st).len(),
+                Mode::Snooze { .. } => crate::duration::SNOOZE_PRESETS.len(),
+                Mode::Notices => st.notices.len(),
                 _ => wizard_matches(st, ctx.cfg).len(),
             };
             if n > 0 {
@@ -386,12 +541,21 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             Mode::Wizard => {
                 st.input = c;
                 st.choice = 0;
-                reduce(st, Action::Submit, ctx)
+                reduce_inner(st, Action::Submit, ctx)
+            }
+            // A preset chip of the snooze prompt.
+            Mode::Snooze { ref mut buf, .. } => {
+                *buf = c;
+                reduce_inner(st, Action::Submit, ctx)
             }
             _ => vec![],
         },
         // A palette row is picked by its place in the list that is on screen, never by
         // its text (a session may be titled like a command).
+        Action::PickHit(i) if matches!(st.mode, Mode::Notices) => {
+            st.choice = i;
+            reduce_inner(st, Action::Submit, ctx)
+        }
         Action::PickHit(i) => {
             if !matches!(st.mode, Mode::Palette) {
                 return vec![];
@@ -414,10 +578,18 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             vec![]
         }
         Action::Cancel => {
-            // Esc peels one layer: help, then an open prompt, then the fleet filter.
-            if !st.help && (matches!(st.mode, Mode::Normal | Mode::Filter)) && !st.query.is_empty()
+            // Esc peels one layer: help, then an open prompt, then terminal scrollback,
+            // the fleet filter, the marks.
+            let plain = !st.help && matches!(st.mode, Mode::Normal);
+            if plain && st.term_back > 0 {
+                st.term_back = 0;
+            } else if !st.help
+                && (matches!(st.mode, Mode::Normal | Mode::Filter))
+                && !st.query.is_empty()
             {
                 set_query(st, String::new());
+            } else if plain {
+                st.marked.clear();
             }
             st.help = false;
             st.mode = Mode::Normal;
@@ -434,10 +606,40 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 id,
                 edit: OverlayEdit::Note(Some(buf)),
             }],
-            Mode::Confirm(c) => vec![match c.kind {
-                ConfirmKind::Archive => Cmd::Archive(c.id),
-                ConfirmKind::Terminate => Cmd::Terminate(c.id),
-            }],
+            Mode::Confirm(c) => match c.kind {
+                ConfirmKind::Archive => vec![Cmd::Archive(c.id)],
+                ConfirmKind::Terminate => vec![Cmd::Terminate(c.id)],
+                ConfirmKind::ArchiveMany => {
+                    st.marked.clear();
+                    c.ids.into_iter().map(Cmd::Archive).collect()
+                }
+            },
+            Mode::Snooze { buf, id } => {
+                // Nothing typed: the highlighted preset. Typed text is never guessed at.
+                let presets = crate::duration::SNOOZE_PRESETS;
+                let text = if buf.trim().is_empty() {
+                    presets[st.choice.min(presets.len() - 1)].to_string()
+                } else {
+                    buf.clone()
+                };
+                match crate::duration::parse_duration(&text) {
+                    Ok(secs) => vec![Cmd::Overlay {
+                        id,
+                        edit: OverlayEdit::Snooze(Some(secs)),
+                    }],
+                    Err(e) => {
+                        st.mode = Mode::Snooze { buf, id };
+                        toast(st, &e)
+                    }
+                }
+            }
+            Mode::Notices => {
+                let hit = st.notices.get(st.choice).map(|n| n.session.clone());
+                match hit {
+                    Some(id) => reduce_inner(st, Action::Select(id), ctx),
+                    None => vec![],
+                }
+            }
             Mode::Palette => {
                 let hit = palette_hits(st).into_iter().nth(st.choice);
                 run_palette(st, hit, ctx)
@@ -529,7 +731,13 @@ pub fn set_board(st: &mut UiState, all: Board) {
     rederive(st);
     if was.is_some() && st.selected != was {
         st.jumped = true;
+        st.term_back = 0;
+        st.fleet_top = None;
     }
+    // Marks and folds of sessions that left the board go with them.
+    let all = &st.all;
+    st.marked.retain(|id| all.find(id).is_some());
+    st.folded.retain(|id| all.find(id).is_some());
     let after = crate::view::fleet_rows(&st.board, None);
     let moved: Vec<SessionId> = after
         .iter()
@@ -550,6 +758,12 @@ pub fn type_text(st: &mut UiState, text: &str) {
     match &mut st.mode {
         Mode::LineInput { buf, .. } => buf.push_str(text),
         Mode::Note { buf, .. } => buf.push_str(text),
+        // A duration is short; anything else is refused at Enter.
+        Mode::Snooze { buf, .. } => {
+            if buf.chars().count() + text.chars().count() <= 12 {
+                buf.push_str(text);
+            }
+        }
         Mode::Wizard | Mode::Palette => {
             st.input.push_str(text);
             st.choice = 0;
@@ -558,7 +772,7 @@ pub fn type_text(st: &mut UiState, text: &str) {
             let q = format!("{}{text}", st.query);
             set_query(st, q);
         }
-        Mode::Normal | Mode::Confirm(_) => {}
+        Mode::Normal | Mode::Confirm(_) | Mode::Notices => {}
     }
 }
 
@@ -567,7 +781,7 @@ pub fn backspace(st: &mut UiState) {
         Mode::LineInput { buf, .. } => {
             buf.pop();
         }
-        Mode::Note { buf, .. } => {
+        Mode::Note { buf, .. } | Mode::Snooze { buf, .. } => {
             buf.pop();
         }
         Mode::Wizard | Mode::Palette => {
@@ -579,6 +793,6 @@ pub fn backspace(st: &mut UiState) {
             q.pop();
             set_query(st, q);
         }
-        Mode::Normal | Mode::Confirm(_) => {}
+        Mode::Normal | Mode::Confirm(_) | Mode::Notices => {}
     }
 }

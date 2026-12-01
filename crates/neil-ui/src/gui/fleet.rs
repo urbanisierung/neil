@@ -16,7 +16,7 @@ pub fn Fleet(
     // Rows shown on one page; the markers move the selection onto the next / previous page.
     let page = win.rows.iter().filter(|r| r.id.is_some()).count().max(1) as i32;
     rsx! {
-        div { class: "fleet",
+        div { class: "fleet", role: "tree", aria_label: "Fleet",
             if win.above > 0 {
                 div { class: "more", onclick: move |_| onaction.call(Action::SelectBy(-page)),
                     "↑ {win.above} more"
@@ -24,33 +24,63 @@ pub fn Fleet(
             }
             for (i, r) in win.rows.into_iter().enumerate() {
                 if let Some(id) = r.id.clone() {
+                    {
+                    let title = crate::view::ellipsize(&r.title, crate::view::title_px(&r, compact), 13.0, r.selected);
+                    rsx! {
                     div {
-                        class: "row{sel(r.selected)}{quiet(&r.marks)}{moved(r.moved)}",
+                        class: "row{sel(r.selected)}{quiet(&r.marks, r.archived)}{moved(r.moved)}{marked(r.marked)}",
                         key: "{id}",
+                        role: "treeitem",
+                        aria_label: "{crate::view::row_a11y(&r)}",
                         onclick: move |_| onaction.call(Action::Select(id.clone())),
                         for d in 0..r.depth {
                             span { class: "guide", key: "{d}" }
                         }
+                        if r.marked { span { class: "check" } }
+                        if r.kids > 0 {
+                            span {
+                                class: if r.folded { "twist chev chev-right" } else { "twist chev chev-down" },
+                                onclick: {
+                                    let (id, folded) = (r.id.clone(), r.folded);
+                                    move |e: MouseEvent| {
+                                        // Select the row, then fold / unfold it.
+                                        e.stop_propagation();
+                                        if let Some(id) = id.clone() {
+                                            onaction.call(Action::Select(id));
+                                        }
+                                        onaction.call(if folded { Action::UnfoldTree } else { Action::FoldTree });
+                                    }
+                                },
+                            }
+                        }
                         Dot { light: r.light }
                         div { class: "row-text",
-                            span { class: "row-title", "{r.title}" }
+                            span { class: "row-title", "{title}" }
                             if !r.sub.is_empty() { span { class: "row-sub", "{r.sub}" } }
                         }
                         if r.moved { span { class: "row-meta row-moved", "moved" } }
+                        if r.folded { span { class: "mark", "+{r.kids}" } }
+                        if r.folded && r.needs > 0 && !compact {
+                            span { class: "tag tag-red", "{r.needs} below" }
+                        }
                         if r.pinned && !compact { span { class: "mark mark-pinned", "pin" } }
                         if r.state == "needs_me" && !compact { span { class: "tag tag-red", "needs you" } }
                         if r.unread > 0 { span { class: "badge", "{r.unread}" } }
+                    }
+                    }
                     }
                 } else {
                     div {
                         class: if r.collapsed { "group click folded" } else { "group click" },
                         key: "g{i}",
+                        role: "group",
+                        aria_label: "{crate::view::row_a11y(&r)}",
                         onclick: {
                             let key = r.key.clone();
                             move |_| onaction.call(Action::ToggleGroup(key.clone()))
                         },
                         span { class: if r.collapsed { "chev chev-right" } else { "chev chev-down" } }
-                        Dot { light: r.light }
+                        if !r.archived { Dot { light: r.light } }
                         span { class: "group-title", "{r.title}" }
                         if r.collapsed && r.needs > 0 {
                             span { class: "tag tag-red", "{r.needs} need you" }
@@ -77,8 +107,12 @@ fn moved(on: bool) -> &'static str {
 }
 
 /// Muted and snoozed sessions step back visually.
-fn quiet(marks: &[&'static str]) -> &'static str {
-    if marks.iter().any(|m| matches!(*m, "muted" | "snoozed")) {
+fn marked(on: bool) -> &'static str {
+    if on { " marked" } else { "" }
+}
+
+fn quiet(marks: &[&'static str], archived: bool) -> &'static str {
+    if archived || marks.iter().any(|m| matches!(*m, "muted" | "snoozed")) {
         " quiet"
     } else {
         ""

@@ -20,11 +20,15 @@ impl CommBridge for OsNotifyBridge {
     fn name(&self) -> &'static str {
         "os"
     }
+    fn local(&self) -> bool {
+        true
+    }
     async fn notify(&self, m: &Outbound) -> Result<Option<String>, BridgeError> {
-        let (title, text) = (
-            self.redactor.redact(&m.title),
-            self.redactor.redact(&m.text),
-        );
+        let body = match &m.detail {
+            Some(d) => format!("{}\n{d}", m.text),
+            None => m.text.clone(),
+        };
+        let (title, text) = (self.redactor.redact(&m.title), self.redactor.redact(&body));
         #[cfg(feature = "os-notify")]
         notify_rust::Notification::new()
             .summary(&title)
