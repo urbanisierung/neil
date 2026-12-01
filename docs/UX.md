@@ -11,17 +11,17 @@ One developer supervising 3–20 cloud sessions while doing other work. They gla
 | # | Workflow | Entry | Today |
 |---|---|---|---|
 | W1 | **Triage**: which sessions need me? | top-bar pills, red rows, `g` | done (it. 1) |
-| W2 | **Answer a prompt** (yes / no / confirm) | `y` `n` `Enter`, or the buttons on the decision card | done (it. 2): card + "sent ✓ / not sent — why" toast |
+| W2 | **Answer a prompt** (yes / no / confirm / option N) | `y` `n` `Enter`, `1`–`9` for numbered menus, or the card | done: card + "sent ✓ / not sent — why" toast; numbers since it. 3 |
 | W3 | **Send a line** to a session | `i`, type, `Enter` | done (prompt bar) |
-| W4 | **Spawn** a session (wizard: repo → task) | `Ctrl+K` | done (it. 2): first match preselected, `↑`/`↓`/`Tab`, click; no back step yet |
+| W4 | **Spawn** a session (wizard: repo → task) | `Ctrl+K` | done: first match preselected, `↑`/`↓`/`Tab`, click; `Backspace` on an empty input steps back (it. 3) |
 | W5 | **Read the terminal** of a session | select row | snapshot sized to the pane, tail pinned; no scrollback |
 | W6 | **Inspect PRs / review flow** | right pane | stage stepper on the configured flow, problem tags, age (it. 2) |
 | W7 | **Filter**: unread only, archived, text | `u`, `Ctrl+Shift+A`, `/`, chips | done (it. 2) |
 | W8 | **Learn the keys** | `?`, footer hints, empty states | done (it. 1) |
-| W9 | **Housekeeping**: compact, archive, terminate, pin/mute/snooze/note | `Ctrl+Shift+C`; rest missing | compact only |
-| W10 | **Why is it in this state?** (`neil explain`) | inspector timeline | event timeline (it. 2); rule trace still CLI only |
+| W9 | **Housekeeping**: compact, archive, terminate, pin/mute/snooze/note | `Ctrl+Shift+C`, `a`, `x` (both ask first), `p` `m` `z` `e`, chips in the inspector | done (it. 3) |
+| W10 | **Why is it in this state?** (`neil explain`) | `w`, inspector | timeline + rule trace (it. 3) |
 | W11 | **Notifications** (OS / Slack) → jump to session | bridge | no in-app trace |
-| W12 | **Command palette**: every action by name | — | missing |
+| W12 | **Command palette**: every action and session by name | `Ctrl+P` | done (it. 3): fuzzy, never offers answers |
 
 ## 2. Principles
 
@@ -108,7 +108,31 @@ Session → Pull requests → Timeline.
   an active filter is a chip. `g` drops the filter if it hides something that needs you.
 - **Wizard**: the first matching choice is highlighted; `↑`/`↓`/`Tab` move, `Enter` takes it.
 - **Terminal size**: the PTY grid follows the pane (`view::term_grid` → `Orchestrator::resize`).
-- **Bindings**: `[[bind]]` actions also accept `toggle_help`, `filter`, `clear_filter`.
+- **Bindings**: `[[bind]]` actions also accept `toggle_help`, `filter`, `clear_filter`,
+  `palette`, `archive`, `terminate`, `toggle_pin`, `toggle_mute`, `snooze`, `edit_note`,
+  `open_pr`, `toggle_collapse`, `toggle_stable_order`, `explain`, `answer_option:1`…`9`.
+- **Numbered prompts**: each option of the card carries its number key and is clickable. A
+  number is only offered (and only accepted by the orchestrator) for an *anchored* menu:
+  options numbered exactly `1..k` (k ≤ 9), one `❯` row, nothing but box borders below it. The
+  digit is sent alone, without Enter. For such a card `y` / `n` buttons are not shown.
+- **Palette** (`Ctrl+P`): commands for the selected session, fleet and view commands, then all
+  sessions (also ones hidden by the filter). The list is a snapshot taken when it opens;
+  Enter / click run the row that is on screen, through the reducer like its key. Answers are
+  never in the palette — a prompt is answered on its card, where the question is visible.
+- **Confirm**: `a` (archive, ended sessions) and `x` (terminate, running sessions hosted here)
+  open a modal question; only `y` / `Enter` and `n` / `Esc` do anything while it is open.
+- **Overlay**: `p` pin, `m` mute, `z` snooze 1 h / wake (palette: 4 h, 24 h), `e` note. Kinds
+  missing from `overlay.allow` are refused in words and absent from the palette and chips.
+  Rail: `PIN` chip; muted / snoozed rows are dimmed; `muted · snoozed · note` on line two.
+- **Fleet**: `c` or a click on a group header folds it (count, light and "N need you" stay);
+  jumps unfold. `s` orders by name so rows never move; in urgency order a row that moved
+  because its light changed is tinted and tagged "moved" for 3 s. A rail taller than the
+  window is paged around the selection with `↑ n more` / `↓ n more` markers (no scroll API).
+- **Key hygiene**: auto-repeat only repeats movement; behind the help overlay only `?` / `Esc`
+  work; when the app itself moves the selection (the session left the board) answers are
+  held for 0.8 s.
+- **Refresh**: the board is re-read when the event bus fires or a command finishes; 1 Hz
+  fallback for changes without events (PR trackers, ages).
 
 ## 6. Backlog (≈45 min per iteration)
 
@@ -116,15 +140,11 @@ Session → Pull requests → Timeline.
    empty states, help, prompt bar, demo + screenshot harness.
 2. **Answer loop & feedback** — *done, see log it. 2.* Typed toasts, decision card, clickable
    pills / chips, PTY resize + tail pin, two-line fleet rows, live demo.
-3. **Wizard & command palette** — *partly done:* choice selection, `/` filter. Open: back step,
-   inline validation, `Ctrl+P` palette over all actions + sessions (fuzzy).
-4. **Inspector depth** — *partly done:* stage stepper, problem tags, timeline. Open: checks /
-   auto-merge / policy indicators (needs a wider PR snapshot view), in-GUI `explain` rule trace,
-   the asked question in `vt.decision` events (today only the probe line), context-% pill
-   (`Wire::facts` does not carry `context_pct` yet).
-5. **Session lifecycle** — archive / terminate with confirm, pin / mute / snooze / note overlay
-   editing (storage exists, no orchestrator verb yet; the inspector only displays flags),
-   collapsible groups and subtrees, archived drawer.
+3. **Wizard & command palette** — *done, see log it. 3.* Open: inline validation.
+4. **Inspector depth** — *done, see log it. 3* (rule trace, PR indicators, context pill, open
+   PR). Open: policy (keelstack / bosun) verdicts, clickable links for every PR card.
+5. **Session lifecycle** — *done, see log it. 3.* Open: unarchive, archived drawer, foldable
+   subtrees, custom snooze duration.
 6. **Polish & scale** — event-driven refresh (bus instead of polling), virtualised fleet for
    100+ rows, scrollback, light theme, zoom, accessibility names, perf budget, visual
    regression diff in `ui-shots.sh`.
@@ -141,19 +161,25 @@ Two seeded rows have no terminal on purpose (a stalled session hosted elsewhere,
 | Shot | Shows |
 |---|---|
 | `01-empty` | real app, empty DB: onboarding in all three panes |
-| `02-fleet` | needs-you session auto-selected: decision card, terminal, PR stepper, timeline |
+| `02-fleet` | needs-you session auto-selected: numbered decision card, terminal, PR indicators, session chips |
 | `03-not-attached` | stalled session without a terminal here: stated in words + its history |
 | `04-refused-toast` | `i` on it → warn toast "nothing was sent" |
 | `05-working-pr-problem` | working session; PR card with a `checks failed` tag |
 | `06-help` | `?` overlay generated from the keymap |
-| `07-wizard` / `07b-wizard-task` | `Ctrl+K`: preselected choice; step 2 with the answered step shown |
+| `07-wizard` / `07b-wizard-task` / `07d-wizard-back` | `Ctrl+K`: preselected choice; step 2; `Backspace` back to step 1 |
 | `07c-filter` | `/web`: fleet narrowed, filter chip, counts stay global |
 | `08-unread-filter` | `u`: chip active, board filtered |
 | `09-line-input` / `10-line-sent` | `i`, typed line (target named) → ok toast, agent reply, timeline entry |
-| `11-decision-hover` | pointer on the primary decision button |
-| `12-answered` | `y` → "Sent yes ✓", card gone, session working, timeline shows the exchange |
+| `11-decision-hover` | pointer on option 2 of the menu |
+| `12-answered` | `1` → "Sent option 1 ✓", card gone, row marked "moved", timeline shows the exchange |
 | `13-ended` | finished session: no terminal, last events |
 | `14-narrow` / `15-compact` | 1000×700 (no inspector) and 700×520 (narrow rail, key-only hints) |
+| `16-palette` / `17-palette-query` / `26-compact-palette` | `Ctrl+P`; fuzzy "sno"; a session found by name at 700 px |
+| `18-note-input` / `19-pinned-muted-note` | `e` note prompt; pinned + muted row, active chips, note in the card |
+| `20-why` | `w`: rule trace; context pill past the warning threshold |
+| `21-confirm-terminate` / `24-confirm-archive` / `25-archived` | the two confirm questions; archive done |
+| `22-stable-order` / `23-group-folded` | `s` chip "by name"; `c` folded group |
+| `27-fleet-window` / `28-fleet-window-next` | 700×360: paged rail with "more" markers |
 
 ## 8. Iteration log
 
@@ -269,4 +295,65 @@ terminal explain themselves. The right pane is now dense but ordered (facts → 
    (plumb `context_pct` through `Wire::facts`), clickable PR URL (open in browser).
 6. Harness: fail when the window dies, per-shot pixel diff against the committed PNGs.
 7. Event-driven refresh (bus) instead of 4 Hz polling; scrollback.
+
+### Iteration 3 (2026-12-01)
+
+**Done** (all seven priorities)
+- *Lifecycle + overlay:* archive / terminate behind a confirm modal; pin / mute / snooze /
+  note through the new `Orchestrator::set_overlay` (`OverlayEdit`, local window only, each
+  kind gated by `overlay.allow`, note validated + stored redacted, event logs kind only,
+  never touches a PTY) and `archive_by` (gated). Marks in the rail, toggle chips in the
+  inspector (pointer complete).
+- *Palette + wizard back step* (`palette.rs`: fuzzy score, snapshot, search).
+- *Fleet:* order by name, moved-row mark, foldable groups, paged rail around the selection.
+- *Decision quality:* `vt.decision` records the question; `Answer::Option(MenuDigit)` +
+  number keys / clickable options. `decision::extract` moved to `neil-vt` (shared by card,
+  event and the orchestrator's check). The probe now recognises menus inside a box border.
+- *Inspector:* rule trace (`w`), PR indicators (checks, review, auto-merge, mergeability,
+  draft), context-% pill (`Orchestrator::context_pct`), `o` opens the PR (`PrLink`: only
+  `https://github.com/<owner>/<name>/pull/<n>`, one argv entry, no shell; no-op in the demo).
+- *Harness:* fails when the app or its window dies or a frame is blank; per-shot pixel diff.
+- *Refresh:* event bus + 1 Hz fallback instead of 4 Hz polling.
+- Tests: workspace 228 (was 170): `neil-ui/tests/iter3.rs` (18),
+  `neil-orchestrator/tests/e2e_lifecycle.rs` (13), `neil-vt/tests/decision.rs`.
+
+**Safety review** (adversarial subagent on the diff; every confirmed finding fixed with a test)
+- *High:* `answer()` trusted the watchdog's last tick, so a prompt could be answered twice
+  (key repeat) and a digit could be typed after the menu was gone. Now one lock: pump →
+  generation → probe of the live screen → fingerprint → "not answered yet"; `issue_guard`
+  fingerprints the live screen. This hardens `y` / `n` / `Enter` too.
+- *High:* the menu parser accepted look-alikes (old menu above a shell prompt, quoted lists,
+  glued lists, gaps, two cursors). Numbers now need an anchored menu (see §5).
+- *Medium:* question was clipped before redaction (secret fragment at the cut) → redact first.
+  Palette Enter ran "whatever is at that index now" and click matched by label → snapshot +
+  index; answers removed from the palette.
+- *Low:* auto-repeat walked through confirm; keys acted behind help; answer right after an
+  automatic selection change. All closed in `Keymap::resolve_in` / the reducer.
+- Not changed, noted: `y` / `Enter` still rely on the probe's (unanchored) prompt detection
+  for *whether* a prompt is pending; only the PR link of the first card is clickable.
+
+**What the screenshots show** — the palette reads like a launcher; a numbered prompt is one
+keystroke with the options spelled out; destructive actions stop at a clear question; the
+right pane answers "what state, why, what about the PR" without the CLI.
+
+**Learnings**
+- Screenshots found a bug the tests missed: the boxed demo menu was "free text" to the probe,
+  so the new digit path failed closed. Test fixtures should include the real boxed screens.
+- A typed-text harness step is dangerous when a mode fails to open: the text runs as keys
+  (it edited a note). Harness steps now select rows by click before typing.
+- blitz: CSS-border triangles work for chevrons; conditional rendering for compact rows again
+  (no `display: none`). Paging beats scrolling while there is no scroll API.
+- A blank-frame check must use the brightest pixel, not the mean (small window, black root).
+- Anything that types must be validated against the live screen at the moment of typing;
+  cached watchdog state is only good for display.
+
+**Top priorities for iteration 4**
+1. Anchor the probe itself (prompt must be the last content / near the cursor) so `y` /
+   `Enter` get the same guarantee as numbers; property tests over generated screens.
+2. Scrollback and a real scroll container (or wheel-driven paging) for terminal and rail.
+3. Archived drawer + unarchive; foldable subtrees; custom snooze; multi-select for bulk
+   archive.
+4. In-app notification trace (W11) and the question in OS notifications (redacted, local).
+5. Visual regression as a gate (mask ages / carets), accessibility names, light theme, zoom.
+6. Virtualised fleet for 100+ rows; perf budget for the refresh loop.
 

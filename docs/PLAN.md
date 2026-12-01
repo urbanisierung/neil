@@ -219,6 +219,10 @@ Narrowing (`narrow.rs`): compiled-in `GuardCeiling { verbs: &[..], shapes: &[..]
 | Fail closed | every guard/gate/verify error → deny; `Gate::default()` denies all | `gate.rs`, `write_cas.rs` |
 | `checking` state never auto-retried | `neil-runner::write` state machine | `write_cas.rs` |
 | Secrets only stdin/keychain; never logged/stored/serialized | `secret::Secret` (no `Debug`/`Display`/`Serialize`/`Clone`; zeroize on drop), `redact::Redactor` applied to all event data + logs | `redact.rs`; compile-fail doc test for `Serialize` |
+| Answers are judged on the live screen, once | `Orchestrator::answer` (one lock: pump, generation, probe, fingerprint, not-yet-answered) | `e2e_lifecycle.rs` |
+| Numbered answers: one ASCII digit, anchored menu, local only | `runner::MenuDigit`, `neil_vt::decision::Decision::has_option`, `Orchestrator::answer` | `e2e_lifecycle.rs`, `neil-vt/tests/decision.rs` |
+| Overlay edits: local only, `overlay.allow`, note redacted, no PTY | `Orchestrator::set_overlay` | `e2e_lifecycle.rs` |
+| Browser only ever gets a GitHub pull URL | `neil_ui::PrLink` | `neil-ui/tests/iter3.rs` |
 | Local web binds 127.0.0.1 only | `neil-desktop::web::LoopbackAddr` (only ctor: `LoopbackAddr::new(port)`) | `cli.rs` / unit test |
 
 ---
