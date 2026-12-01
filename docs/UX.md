@@ -228,7 +228,7 @@ colour, selection is obvious (accent bar + tint + bold), unread badge sits at th
   with a scripted agent; 17 shots including line input, answer, not-attached, narrow, compact.
 - New read-only accessors: `Orchestrator::is_live`, `Orchestrator::screen_text`,
   `neil_vt::render_html_trimmed`. No new write paths; `resize` already existed.
-- Tests: `neil-ui` 39 (was 22): decision extraction, card only-when-live, timeline redaction,
+- Tests: `neil-ui` now has 35: decision extraction, card only-when-live, timeline redaction,
   PR stepper, toasts / feedback, grid, fit, filter, wizard selection, pill jumps.
 
 **What the screenshots show** — the supervisor loop works without reading the raw terminal:
