@@ -58,7 +58,17 @@ const WORKING: &str = "\x1b[1m● Read\x1b[0m crates/api/src/routes.rs \x1b[90m(
   \x1b[32m    Finished\x1b[0m `dev` profile in 12.4s\r\n\r\n\
 \x1b[1m● Edit\x1b[0m crates/api/src/routes.rs\r\n\
   \x1b[32m+ 18 lines\x1b[0m  \x1b[31m- 3 lines\x1b[0m\r\n\r\n\
-\x1b[35m✻\x1b[0m Wiring pagination into the list endpoint… \x1b[90m(48s · esc to interrupt)\x1b[0m\r\n";
+\x1b[35m✻\x1b[0m Wiring pagination into the list endpoint… \x1b[90m(48s · esc to interrupt)\x1b[0m\r\n\r\n\
+\x1b[90m  41% context used\x1b[0m\r\n";
+
+const WORKING_HOT: &str = "\x1b[1m● Read\x1b[0m crates/auth/tests/expiry.rs \x1b[90m(96 lines)\x1b[0m\r\n\
+\x1b[1m● Edit\x1b[0m crates/auth/tests/expiry.rs\r\n\
+  \x1b[32m+ 57 lines\x1b[0m\r\n\r\n\
+\x1b[1m● Bash\x1b[0m cargo test -p auth expiry\r\n\
+  test expiry::refresh_after_ttl ... \x1b[32mok\x1b[0m\r\n\
+  test expiry::clock_skew_tolerated ... \x1b[31mFAILED\x1b[0m\r\n\r\n\
+\x1b[35m✻\x1b[0m Tracking down the clock-skew failure… \x1b[90m(2m 10s · esc to interrupt)\x1b[0m\r\n\r\n\
+\x1b[90m  86% context used\x1b[0m\r\n";
 
 const PROMPT_YN: &str = "\x1b[1m● Edit\x1b[0m web/src/settings/theme.css\r\n\
   \x1b[32m+ 61 lines\x1b[0m  \x1b[31m- 4 lines\x1b[0m\r\n\r\n\
@@ -91,7 +101,7 @@ const SEEDS: &[Seed] = &[
             482,
             "review",
             &[],
-            || json!({"review_requested": true, "approved": false, "checks": "success"}),
+            || json!({"review_requested": true, "approved": false, "checks": "success", "auto_merge": true, "mergeable": "MERGEABLE"}),
         )),
         kind: Kind::Live(PROMPT),
     },
@@ -102,7 +112,7 @@ const SEEDS: &[Seed] = &[
         title: "Add token expiry tests",
         unread: 0,
         pr: None,
-        kind: Kind::Live(WORKING),
+        kind: Kind::Live(WORKING_HOT),
     },
     Seed {
         key: "page",
@@ -114,7 +124,7 @@ const SEEDS: &[Seed] = &[
             479,
             "open",
             &["checks_failed"],
-            || json!({"review_requested": false, "approved": false, "checks": "failure"}),
+            || json!({"review_requested": false, "approved": false, "checks": "failure", "auto_merge": false, "mergeable": "CONFLICTING"}),
         )),
         kind: Kind::Live(WORKING),
     },
@@ -159,7 +169,7 @@ const SEEDS: &[Seed] = &[
             91,
             "draft",
             &[],
-            || json!({"review_requested": false, "approved": false, "checks": "pending"}),
+            || json!({"review_requested": false, "approved": false, "checks": "pending", "is_draft": true}),
         )),
         kind: Kind::Live(PROMPT_YN),
     },
@@ -203,8 +213,8 @@ const SEEDS: &[Seed] = &[
 /// The scripted agent: what the fake session prints after it received `input`.
 fn reply(input: &[u8]) -> String {
     match input {
-        b"y\r" | b"\r" => AFTER_YES.into(),
-        b"n\r" => AFTER_NO.into(),
+        b"y\r" | b"\r" | b"1" | b"2" => AFTER_YES.into(),
+        b"n\r" | b"3" => AFTER_NO.into(),
         line => format!(
             "\r\n\x1b[90m> {}\x1b[0m\r\n\r\n\x1b[35m✻\x1b[0m Thinking about that… \x1b[90m(1s · esc to interrupt)\x1b[0m\r\n",
             String::from_utf8_lossy(line).trim_end()
@@ -304,6 +314,19 @@ pub async fn run() -> Result<ExitCode> {
         ids.insert(s.key, id);
     }
     w.orchestrator.tick().await; // probe the first screens now: prompts become "needs you"
+    // Personal overlay through the real (config-gated) verb: a pin and a note.
+    use neil_board::Surface::Local;
+    use neil_orchestrator::OverlayEdit;
+    if let Some(id) = ids.get("dark") {
+        let _ = w
+            .orchestrator
+            .set_overlay(id, OverlayEdit::Pin(true), Local)
+            .await;
+    }
+    if let Some(id) = ids.get("flaky") {
+        let note = OverlayEdit::Note(Some("Sam is looking at the CI runner".into()));
+        let _ = w.orchestrator.set_overlay(id, note, Local).await;
+    }
 
     let stop = CancellationToken::new();
     tokio::spawn(w.orchestrator.clone().run(stop.clone()));
@@ -333,7 +356,7 @@ pub async fn run() -> Result<ExitCode> {
         });
     }
 
-    let (v, b, t, d) = (w.clone(), w.clone(), w.clone(), w.clone());
+    let (v, b, t, d, y) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone());
     neil_ui::gui::launch(neil_ui::gui::GuiHandle {
         cfg: w.cfg.clone(),
         orch: w.orchestrator.clone(),
@@ -343,6 +366,9 @@ pub async fn run() -> Result<ExitCode> {
         build: Arc::new(move |s, f| b.board(s, f)),
         term: Arc::new(move |id| t.term(id)),
         detail: Arc::new(move |id| d.detail(id)),
+        why: Arc::new(move |id| y.why(id)),
+        // The demo starts no process: "open in browser" only reports what it would open.
+        open: Arc::new(|_| Ok(())),
     });
     stop.cancel();
     let _ = std::fs::remove_dir_all(&dir);

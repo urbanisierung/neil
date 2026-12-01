@@ -1,7 +1,8 @@
 use crate::wizard::WizardRun;
 use neil_board::{Board, BoardFilter, SessionView};
-use neil_core::{Light, SessionId};
+use neil_core::{Light, RepoSlug, SessionId};
 use neil_runner::PtyGuard;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Default)]
 pub enum Mode {
@@ -14,6 +15,51 @@ pub enum Mode {
     Wizard,
     /// Typing a fleet filter (`UiState::query`); the board narrows as you type.
     Filter,
+    /// Command palette: `UiState::input` is the query, `UiState::choice` the highlighted hit.
+    Palette,
+    /// Editing the personal note of a session.
+    Note {
+        buf: String,
+        id: SessionId,
+    },
+    /// A yes / no question before something that cannot be undone from here.
+    Confirm(Confirm),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfirmKind {
+    Archive,
+    Terminate,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Confirm {
+    pub kind: ConfirmKind,
+    pub id: SessionId,
+}
+
+/// A pull-request address that may be handed to the system browser. It can only be built
+/// from a valid `owner/name` slug and a number, so the URL is always
+/// `https://github.com/<owner>/<name>/pull/<n>` — never free text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrLink {
+    repo: RepoSlug,
+    number: u64,
+}
+
+impl PrLink {
+    pub fn new(repo: &str, number: u64) -> Option<Self> {
+        Some(Self {
+            repo: repo.parse().ok()?,
+            number: (number > 0).then_some(number)?,
+        })
+    }
+    pub fn url(&self) -> String {
+        format!("https://github.com/{}/pull/{}", self.repo, self.number)
+    }
+    pub fn label(&self) -> String {
+        format!("{}#{}", self.repo, self.number)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -35,6 +81,20 @@ pub struct UiState {
     pub toast: Option<Toast>,
     /// Keyboard help overlay.
     pub help: bool,
+    /// Collapsed fleet groups (by group key).
+    pub collapsed: BTreeSet<String>,
+    /// Fleet order: by name (rows never move when a light changes) instead of by urgency.
+    pub stable: bool,
+    /// Sessions whose row just moved because their light changed (marked briefly).
+    pub moved: Vec<SessionId>,
+    /// What the open palette lists (taken when it opened; see `palette::snapshot`).
+    pub palette: Vec<crate::palette::PaletteItem>,
+    /// The selection was just moved by the app, not by you (the selected session left
+    /// the board): answers are held back for a moment so a key cannot land on a session
+    /// you were not looking at.
+    pub jumped: bool,
+    /// Inspector shows the rule trace ("why is it in this state?").
+    pub why: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +155,18 @@ pub struct SessionDetail {
     pub events: Vec<neil_core::Event>,
     pub prs: Vec<PrInfo>,
     pub now: i64,
+    /// Why the session is in its state (rule engine explanation, newest transition last).
+    pub why: Why,
+}
+
+/// The rule engine's explanation of a session, as plain data.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Why {
+    /// `(from, to, rule, expr)` for every state change.
+    pub trace: Vec<(String, String, String, String)>,
+    /// `(rule, expr, outcome)` evaluated for the last event.
+    pub considered: Vec<(String, String, Result<bool, String>)>,
+    pub queues: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,6 +177,32 @@ pub struct PrInfo {
     pub light: Light,
     pub problems: Vec<String>,
     pub updated_at: i64,
+    /// From the last PR snapshot; `None` = not known.
+    pub checks: Option<String>,
+    pub approved: Option<bool>,
+    pub review_requested: Option<bool>,
+    pub auto_merge: Option<bool>,
+    pub mergeable: Option<String>,
+    pub draft: Option<bool>,
+}
+
+impl Default for PrInfo {
+    fn default() -> Self {
+        Self {
+            repo: String::new(),
+            number: 0,
+            stage: String::new(),
+            light: Light::Unknown,
+            problems: vec![],
+            updated_at: 0,
+            checks: None,
+            approved: None,
+            review_requested: None,
+            auto_merge: None,
+            mergeable: None,
+            draft: None,
+        }
+    }
 }
 
 /// Terminal snapshot: styled HTML for the pane, plain text for prompt extraction.

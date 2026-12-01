@@ -52,7 +52,9 @@ pub fn probe(vt: &dyn VtEngine, pats: &ProbePatterns) -> Probe {
         .map(|v| v.min(100) as u8);
     let lines: Vec<&str> = text.lines().collect();
     let numbered = |l: &str| {
-        let t = l.trim_start_matches(|c: char| c == '❯' || c == '>' || c.is_whitespace());
+        // A menu drawn inside a box (`│ ❯ 1. Yes │`) is still a menu.
+        let t = crate::decision::clean(l)
+            .trim_start_matches(|c: char| c == '❯' || c == '>' || c.is_whitespace());
         t.split_once('.')
             .and_then(|(n, _)| n.parse::<u8>().ok())
             .filter(|_| t.contains(". "))

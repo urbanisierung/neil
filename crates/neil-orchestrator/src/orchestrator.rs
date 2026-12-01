@@ -18,7 +18,7 @@ use neil_runner::{
     Answer, GuardError, GuardSource, PtyGuard, Redactor, check_guard, sanitize_line,
 };
 use neil_storage::{Db, SessionFilter, SessionRow, SessionStatus, StorageError, ThreadRow};
-use neil_vt::{ProbePatterns, Size, VtEngine, render_html_trimmed};
+use neil_vt::{DecisionKind, ProbePatterns, Size, VtEngine, decision, render_html_trimmed};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -103,6 +103,32 @@ pub struct Deps {
     pub bridges: Vec<Arc<dyn CommBridge>>,
     pub clock: Arc<dyn Clock>,
     pub redactor: Arc<Redactor>,
+}
+
+/// One edit of a session's personal overlay. Closed set; every kind is gated by `overlay.allow`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OverlayEdit {
+    Pin(bool),
+    Mute(bool),
+    /// Silence for this many seconds from now (`None` wakes it).
+    Snooze(Option<u32>),
+    /// Short personal note (`None` or blank clears it). Stored redacted.
+    Note(Option<String>),
+}
+
+impl OverlayEdit {
+    pub const MAX_NOTE_CHARS: usize = 200;
+    pub const MAX_SNOOZE_SECS: u32 = 7 * 86_400;
+
+    /// The `overlay.allow` entry that must be present for this edit.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Pin(_) => "pin",
+            Self::Mute(_) => "mute",
+            Self::Snooze(_) => "snooze",
+            Self::Note(_) => "note",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -381,18 +407,19 @@ impl Orchestrator {
 
     // ---------- guarded input ----------
 
+    /// A guard for what the session's terminal shows right now. The decision fingerprint is
+    /// taken from the screen at this moment (not from the last watchdog tick) and is `None`
+    /// when there is no prompt or the prompt on screen was already answered.
     pub fn issue_guard(&self, id: &SessionId) -> Option<PtyGuard> {
-        let (pid, vt, fingerprint) = {
+        let (pid, generation, fingerprint) = {
             let mut g = lock(&self.live);
             let l = g.get_mut(id)?;
             l.pump();
-            (
-                l.pid,
-                l.vt.clone(),
-                l.watch.decision.as_ref().and(l.watch.fp),
-            )
+            let vt = lock(&l.vt);
+            let p = neil_vt::probe(&**vt, &self.pats);
+            let pending = p.decision.is_some() && l.ack_fp != Some(p.fingerprint);
+            (l.pid, vt.generation(), pending.then_some(p.fingerprint))
         };
-        let generation = lock(&vt).generation();
         let state = self.d.db.get_session(id).ok()?.state;
         Some(PtyGuard {
             session_id: id.clone(),
@@ -423,21 +450,49 @@ impl Orchestrator {
         self.allow(via, Verb::Answer)?;
         self.guard(&g)?;
         {
+            // One lock for everything the answer depends on: all output received so far is
+            // on the screen, the screen is the one the guard was issued for, it shows a
+            // prompt, and that prompt has not been answered yet. The watchdog's last tick
+            // is deliberately not trusted here (it can be seconds old).
             let mut live = lock(&self.live);
             let l = live.get_mut(&g.session_id).ok_or(OrchError::NotRunning)?;
-            if l.watch.decision.is_none() {
-                return Err(OrchError::NoDecision);
+            l.pump();
+            let vt = lock(&l.vt);
+            if vt.generation() != g.generation {
+                return Err(GuardError::Stale("screen changed".into()).into());
             }
-            if g.fingerprint.is_none() || g.fingerprint != l.watch.fp {
+            let p = neil_vt::probe(&**vt, &self.pats);
+            let Some(prompt) = p
+                .decision
+                .as_ref()
+                .filter(|_| l.ack_fp != Some(p.fingerprint))
+            else {
+                return Err(OrchError::NoDecision);
+            };
+            if g.fingerprint != Some(p.fingerprint) {
                 return Err(GuardError::Stale("decision changed".into()).into());
             }
-            l.ack_fp = l.watch.fp;
+            if let Answer::Option(n) = a {
+                // A digit is only typed into a numbered menu that is unmistakably the
+                // active prompt and offers that number, and only from the local window.
+                if via != Surface::Local {
+                    return Err(OrchError::Denied("numbered answers are local only"));
+                }
+                let numbered = matches!(prompt.kind, DecisionKind::Numbered(_));
+                let offered =
+                    decision::extract(&vt.screen_text()).is_some_and(|d| d.has_option(n.get()));
+                if !numbered || !offered {
+                    return Err(OrchError::Denied("no such option on screen"));
+                }
+            }
+            drop(vt);
+            l.ack_fp = Some(p.fingerprint);
         }
         self.d.backend.send_input(&g.session_id, a.bytes()).await?;
         self.emit(
             &g.session_id,
             "user.answered",
-            json!({"via": format!("{via:?}"), "answer": format!("{a:?}")}),
+            json!({"via": format!("{via:?}"), "answer": a.name()}),
         )
         .await;
         Ok(())
@@ -509,6 +564,75 @@ impl Orchestrator {
         }
         self.d.backend.terminate(id).await?;
         Ok(())
+    }
+
+    /// Archive on a person's request (gated like every other verb).
+    pub async fn archive_by(&self, id: &SessionId, via: Surface) -> Result<(), OrchError> {
+        self.allow(via, Verb::Archive)?;
+        self.archive(id).await
+    }
+
+    /// Edit the personal overlay of a session (pin / mute / snooze / note). Local window
+    /// only, each kind only if `overlay.allow` lists it; it never touches the session's
+    /// terminal. The note is validated and stored redacted; the event log records the kind,
+    /// never the text.
+    pub async fn set_overlay(
+        &self,
+        id: &SessionId,
+        edit: OverlayEdit,
+        via: Surface,
+    ) -> Result<(), OrchError> {
+        if via != Surface::Local {
+            return Err(OrchError::Denied("overlay edits are local only"));
+        }
+        if !self.d.cfg.overlay.allow.iter().any(|a| a == edit.kind()) {
+            return Err(OrchError::Denied("overlay kind not allowed by config"));
+        }
+        self.d.db.get_session(id)?; // unknown session → error, nothing written
+        let mut row = self.d.db.get_overlay(id)?;
+        let on = match &edit {
+            OverlayEdit::Pin(on) => {
+                row.pinned = *on;
+                *on
+            }
+            OverlayEdit::Mute(on) => {
+                row.muted = *on;
+                *on
+            }
+            OverlayEdit::Snooze(None) => {
+                row.snooze_until = None;
+                false
+            }
+            OverlayEdit::Snooze(Some(secs)) => {
+                if *secs == 0 || *secs > OverlayEdit::MAX_SNOOZE_SECS {
+                    return Err(GuardError::Invalid("snooze out of range".into()).into());
+                }
+                row.snooze_until = Some(self.d.clock.now().saturating_add(i64::from(*secs)));
+                true
+            }
+            OverlayEdit::Note(text) => {
+                let t = text.as_deref().map(str::trim).unwrap_or_default();
+                if t.chars()
+                    .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+                {
+                    return Err(GuardError::Invalid("control character".into()).into());
+                }
+                if t.chars().count() > OverlayEdit::MAX_NOTE_CHARS {
+                    return Err(GuardError::Invalid("note too long".into()).into());
+                }
+                row.note = (!t.is_empty()).then(|| self.d.redactor.redact(t));
+                row.note.is_some()
+            }
+        };
+        self.d.db.set_overlay(&row)?;
+        self.emit(id, "user.overlay", json!({"kind": edit.kind(), "on": on}))
+            .await;
+        Ok(())
+    }
+
+    /// Context-window usage last seen on the session's screen (read-only).
+    pub fn context_pct(&self, id: &SessionId) -> Option<u8> {
+        lock(&self.live).get(id).and_then(|l| l.watch.context_pct)
     }
 
     pub async fn archive(&self, id: &SessionId) -> Result<(), OrchError> {
@@ -632,9 +756,15 @@ impl Orchestrator {
                         WatchEvent::Resumed => ("vt.resumed", json!({})),
                         WatchEvent::Decision(d) => {
                             l.active = false;
+                            // What was asked (the probe line of a menu is only its cursor row).
+                            // Redacted before the question is cut to length, so a secret
+                            // can never survive as a fragment at the cut.
+                            let screen = self.d.redactor.redact(&lock(&l.vt).screen_text());
+                            let asked = decision::extract(&screen);
+                            let question = asked.map(|a| a.question).unwrap_or_default();
                             (
                                 "vt.decision",
-                                json!({"line": d.line, "kind": format!("{:?}", d.kind)}),
+                                json!({"line": d.line, "kind": format!("{:?}", d.kind), "question": question}),
                             )
                         }
                         WatchEvent::DecisionCleared => ("vt.decision_cleared", json!({})),

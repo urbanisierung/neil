@@ -7,5 +7,5 @@ pub mod tree;
 pub mod watchdog;
 
 pub use orchestrator::{
-    Clock, Deps, OrchError, Orchestrator, SpawnRequest, SystemClock, TestClock,
+    Clock, Deps, OrchError, Orchestrator, OverlayEdit, SpawnRequest, SystemClock, TestClock,
 };

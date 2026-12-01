@@ -10,7 +10,7 @@ pub mod shape;
 pub mod write;
 
 pub use exec::{Exec, MockExec, Output, ProcessExec};
-pub use guard::{Answer, GuardError, GuardSource, PtyGuard, check_guard, sanitize_line};
+pub use guard::{Answer, GuardError, GuardSource, MenuDigit, PtyGuard, check_guard, sanitize_line};
 pub use redact::Redactor;
 pub use runner::{Runner, RunnerError, RunnerPolicy};
 pub use secret::Secret;

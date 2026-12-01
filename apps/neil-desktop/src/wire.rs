@@ -143,7 +143,8 @@ impl Wire {
             light: r.light,
             age_secs: now.saturating_sub(r.created_at).max(0) as u64,
             unread: self.db.unread_count(&r.id).unwrap_or(0),
-            context_pct: None,
+            // read-only: what the watchdog last saw on a terminal hosted here
+            context_pct: self.orchestrator.context_pct(&r.id),
         }
     }
 
@@ -216,6 +217,12 @@ impl Wire {
             .unwrap_or_default()
             .into_iter()
             .map(|p| neil_ui::PrInfo {
+                checks: snap_str(&p.snapshot, "checks"),
+                approved: snap_bool(&p.snapshot, "approved"),
+                review_requested: snap_bool(&p.snapshot, "review_requested"),
+                auto_merge: snap_bool(&p.snapshot, "auto_merge"),
+                mergeable: snap_str(&p.snapshot, "mergeable"),
+                draft: snap_bool(&p.snapshot, "is_draft"),
                 light: self
                     .rules
                     .flows
@@ -242,6 +249,31 @@ impl Wire {
             events,
             prs,
             now: time::OffsetDateTime::now_utc().unix_timestamp(),
+            why: Default::default(),
+        }
+    }
+
+    /// The rule engine's explanation of a session (what `neil explain` prints), as data.
+    #[cfg(feature = "gui")]
+    pub fn why(&self, id: &neil_core::SessionId) -> neil_ui::Why {
+        let Ok(row) = self.db.get_session(id) else {
+            return Default::default();
+        };
+        let events = self.db.events_since(id, 0).unwrap_or_default();
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let x = neil_rules::explain(&self.rules, &events, &self.facts(&row, now));
+        neil_ui::Why {
+            trace: x
+                .trace
+                .into_iter()
+                .map(|t| (t.from, t.to, t.rule, t.expr))
+                .collect(),
+            considered: x
+                .considered
+                .into_iter()
+                .map(|c| (c.rule, c.expr, c.result))
+                .collect(),
+            queues: x.queues,
         }
     }
 
@@ -264,6 +296,47 @@ impl Wire {
             now: time::OffsetDateTime::now_utc().unix_timestamp(),
             filter,
         })
+    }
+}
+
+#[cfg(feature = "gui")]
+fn snap_str(v: &serde_json::Value, k: &str) -> Option<String> {
+    v.get(k).and_then(|x| x.as_str()).map(str::to_string)
+}
+
+#[cfg(feature = "gui")]
+fn snap_bool(v: &serde_json::Value, k: &str) -> Option<bool> {
+    v.get(k).and_then(|x| x.as_bool())
+}
+
+/// Hand a pull-request URL to the system browser. The argument is a `PrLink`, whose only
+/// form is `https://github.com/<owner>/<name>/pull/<n>`; it is passed as one argv entry to
+/// a fixed program (no shell).
+#[cfg(feature = "gui")]
+pub fn open_in_browser(l: &neil_ui::PrLink) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    const PROG: &str = "open";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    const PROG: &str = "xdg-open";
+    #[cfg(unix)]
+    {
+        use std::process::{Command, Stdio};
+        let mut child = Command::new(PROG)
+            .arg(l.url())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("could not start {PROG}: {e}"))?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = l;
+        Err("opening a browser is not supported on this platform".into())
     }
 }
 

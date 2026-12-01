@@ -92,7 +92,7 @@ fn footer_hints_follow_context() {
             .collect()
     };
     let mut st = state(&[]);
-    assert_eq!(keys(&st, None), ["new session", "help"]);
+    assert_eq!(keys(&st, None), ["new session", "commands", "help"]);
     st = state(&fleet());
     let v = fleet();
     let l = keys(&st, Some(&v[2]));
@@ -187,7 +187,12 @@ fn details_and_labels() {
     v.overlay.note = Some("ask Sam".into());
     let d = session_details(&v, false);
     assert!(d.contains(&("Terminal".to_string(), "not attached".to_string())));
-    assert!(d.contains(&("Flags".to_string(), "pinned".to_string())));
+    // pin / mute / snooze are toggle chips, not a text row
+    assert!(!d.iter().any(|r| r.0 == "Flags"));
+    let chips = session_actions(&v, &cfg(), &Keymap::defaults(), 0, false);
+    assert!(chips.iter().any(|c| c.label == "pinned" && c.primary));
+    assert!(chips.iter().any(|c| c.label == "mute" && !c.primary));
+    assert!(chips.iter().any(|c| c.action == Action::Terminate));
     assert!(d.contains(&("Note".to_string(), "ask Sam".to_string())));
     assert_eq!(state_label("address_comments"), "address comments");
 }
@@ -207,7 +212,7 @@ fn rows_get_a_secondary_line() {
     let v = fleet();
     let st = state(&v);
     let mut rows = fleet_rows(&st.board, None);
-    annotate_rows(&mut rows, &v);
+    annotate_rows(&mut rows, &v, 0, &[]);
     let sub = |id: &str| {
         rows.iter()
             .find(|r| r.id == Some(sid(id)))
@@ -222,7 +227,7 @@ fn rows_get_a_secondary_line() {
     q[0].facts.status = "queued".into();
     q[0].prs.clear();
     let mut rows = fleet_rows(&st.board, None);
-    annotate_rows(&mut rows, &q);
+    annotate_rows(&mut rows, &q, 0, &[]);
     assert_eq!(
         rows.iter().find(|r| r.id == Some(sid("a"))).unwrap().sub,
         "queued · 2m"
@@ -234,6 +239,7 @@ fn not_attached_is_said_in_words_never_connecting() {
     let (c, km) = (cfg(), Keymap::defaults());
     let v = view("a", Light::Yellow, "stalled", None); // status running
     let mut d = SessionDetail {
+        why: Default::default(),
         live: false,
         now: 10_000,
         events: vec![
@@ -326,6 +332,7 @@ fn pr_cards_place_the_stage_on_the_flow() {
         light: Light::Blue,
         problems: problems.iter().map(|s| s.to_string()).collect(),
         updated_at: 40,
+        ..Default::default()
     };
     let cards = pr_cards(
         &[pr("review", &["checks_failed"]), pr("weird", &[])],
@@ -380,11 +387,25 @@ fn decision_card_offers_answers_only_when_live() {
         .iter()
         .map(|c| (c.keys.as_str(), c.action.clone()))
         .collect();
-    assert_eq!(keys[0], ("y", Action::AnswerYes));
-    assert_eq!(keys[1], ("n", Action::AnswerNo));
-    assert_eq!(keys[2].1, Action::AnswerEnter);
-    assert!(d.choices[2].label.contains("1. Yes") && d.choices[0].primary);
+    // a numbered menu is answered by its numbers; Enter confirms the cursor row
+    assert_eq!(keys[0].1, Action::AnswerEnter);
+    assert!(d.choices[0].label.contains("1. Yes") && d.choices[0].primary);
+    assert!(keys.iter().all(|k| k.1 != Action::AnswerYes));
+    let opts: Vec<_> = d
+        .options
+        .iter()
+        .map(|o| (o.keys.as_deref(), o.action.clone()))
+        .collect();
+    assert_eq!(opts[1], (Some("2"), Some(Action::AnswerOption(2))));
     assert_eq!(d.note, None);
+    // a yes / no prompt keeps y / n
+    let d = decision_view(&needs, Some("Overwrite? (y/n) "), true, &km).unwrap();
+    assert_eq!(d.choices[0].action, Action::AnswerYes);
+    assert_eq!(d.choices[1].action, Action::AnswerNo);
+    assert!(d.options.is_empty());
+    // options are listed but not clickable when the terminal is elsewhere
+    let d = decision_view(&needs, Some(MENU), false, &km).unwrap();
+    assert!(d.options.iter().all(|o| o.action.is_none()) && d.choices.is_empty());
     // not hosted here: the question may show, but no answer affordance
     let d = decision_view(&needs, None, false, &km).unwrap();
     assert!(d.choices.is_empty() && d.note.is_some());

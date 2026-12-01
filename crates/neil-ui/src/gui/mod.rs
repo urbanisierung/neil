@@ -5,7 +5,7 @@ mod inspector;
 mod terminal;
 mod widgets;
 
-use crate::{Layout, SessionDetail, TermSnap};
+use crate::{Layout, PrLink, SessionDetail, TermSnap, Why};
 use neil_board::{Board, BoardFilter, SessionView};
 use neil_core::{EventBus, SessionId, config::Config};
 use neil_orchestrator::Orchestrator;
@@ -17,6 +17,8 @@ pub type ViewsFn = dyn Fn() -> Vec<SessionView> + Send + Sync;
 pub type BuildFn = dyn Fn(&[SessionView], BoardFilter) -> Board + Send + Sync;
 pub type TermFn = dyn Fn(&SessionId) -> Option<TermSnap> + Send + Sync;
 pub type DetailFn = dyn Fn(&SessionId) -> SessionDetail + Send + Sync;
+pub type WhyFn = dyn Fn(&SessionId) -> Why + Send + Sync;
+pub type OpenFn = dyn Fn(&PrLink) -> Result<(), String> + Send + Sync;
 
 /// Everything the GUI needs; built by `neil-desktop::wire`.
 pub struct GuiHandle {
@@ -31,6 +33,10 @@ pub struct GuiHandle {
     pub term: Arc<TermFn>,
     /// Live flag, event log and PR trackers of one session (read-only).
     pub detail: Arc<DetailFn>,
+    /// Rule trace of one session (read-only; only asked for while the trace is shown).
+    pub why: Arc<WhyFn>,
+    /// Opens a pull request in the system browser.
+    pub open: Arc<OpenFn>,
 }
 
 static HANDLE: OnceLock<GuiHandle> = OnceLock::new();

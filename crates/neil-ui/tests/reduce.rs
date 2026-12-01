@@ -44,6 +44,9 @@ fn reducer() {
         cfg: &c,
         guard: &guard,
         has_decision: &decision,
+        view: &|_| None,
+        screen: &|_| None,
+        now: 0,
     };
     let mut s = st(&c);
 
@@ -97,6 +100,9 @@ fn line_input_and_wizard() {
         cfg: &c,
         guard: &guard,
         has_decision: &none,
+        view: &|_| None,
+        screen: &|_| None,
+        now: 0,
     };
     let mut s = st(&c);
     s.selected = Some(sid("a"));
@@ -137,6 +143,9 @@ fn select_help_and_cancel() {
         cfg: &c,
         guard: &|_| None,
         has_decision: &|_| false,
+        view: &|_| None,
+        screen: &|_| None,
+        now: 0,
     };
     assert!(reduce(&mut st, Action::Select(sid("a")), &ctx).is_empty());
     assert_eq!(st.selected, Some(sid("a")));
@@ -165,6 +174,9 @@ fn pill_click_cycles_sessions_with_that_light() {
         cfg: &c,
         guard: &|_| None,
         has_decision: &|_| false,
+        view: &|_| None,
+        screen: &|_| None,
+        now: 0,
     };
     let jump = |s: &mut UiState| {
         reduce(s, JumpLight(Light::Green), &ctx);
@@ -193,6 +205,9 @@ fn refusals_are_warnings_and_say_nothing_was_sent() {
         cfg: &c,
         guard: &|_| None, // terminal not hosted here
         has_decision: &|_| true,
+        view: &|_| None,
+        screen: &|_| None,
+        now: 0,
     };
     for a in [AnswerYes, LineInput, Compact] {
         assert!(reduce(&mut s, a, &ctx).is_empty());
@@ -210,6 +225,9 @@ fn wizard_enter_takes_the_highlighted_choice_and_click_picks() {
         cfg: &c,
         guard: &|_| None,
         has_decision: &|_| false,
+        view: &|_| None,
+        screen: &|_| None,
+        now: 0,
     };
     let mut s = UiState::default();
     reduce(&mut s, OpenWizard("spawn".into()), &ctx);
@@ -255,6 +273,9 @@ fn filter_mode_narrows_live_and_never_hides_needs_you() {
         cfg: &c,
         guard: &|_| None,
         has_decision: &|_| false,
+        view: &|_| None,
+        screen: &|_| None,
+        now: 0,
     };
     reduce(&mut s, Filter, &ctx);
     assert!(matches!(s.mode, Mode::Filter));

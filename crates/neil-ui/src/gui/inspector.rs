@@ -1,14 +1,19 @@
 use super::widgets::Dot;
-use crate::{PrCard, TimelineItem};
+use crate::{Action, Choice, PrCard, TimelineItem, WhyView};
 use dioxus::prelude::*;
 
 #[component]
 pub fn InspectorPane(
     details: Vec<(String, String)>,
     attention: Vec<String>,
+    actions: Vec<Choice>,
+    why: Option<WhyView>,
     prs: Vec<PrCard>,
+    /// Key that opens the first pull request in the browser.
+    open_key: Option<String>,
     timeline: Vec<TimelineItem>,
     selected: bool,
+    onaction: EventHandler<Action>,
 ) -> Element {
     if !selected {
         return rsx! {
@@ -33,12 +38,51 @@ pub fn InspectorPane(
                     }
                 }
             }
+            if !actions.is_empty() {
+                div { class: "acts",
+                    for c in actions {
+                        span {
+                            class: if c.primary { "act on" } else { "act" },
+                            key: "{c.keys}",
+                            onclick: move |_| onaction.call(c.action.clone()),
+                            span { class: "kbd", "{c.keys}" }
+                            span { "{c.label}" }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(w) = why {
+            div { class: "section-label", "Why this state" }
+            div { class: "card",
+                if w.trace.is_empty() { div { class: "muted", "No state change recorded yet." } }
+                for (i, (step, rule)) in w.trace.into_iter().enumerate() {
+                    div { class: "why", key: "t{i}",
+                        span { class: "why-step", "{step}" }
+                        span { class: "why-rule", "{rule}" }
+                    }
+                }
+                if !w.considered.is_empty() {
+                    div { class: "why-head", "Rules checked on the last event" }
+                    for (i, (line, tone)) in w.considered.into_iter().enumerate() {
+                        div { class: "why-eval", key: "c{i}",
+                            span { class: "tl-dot tl-{tone.class()}" }
+                            span { class: "why-rule", "{line}" }
+                        }
+                    }
+                }
+                if !w.queues.is_empty() {
+                    div { class: "tags",
+                        for q in w.queues { span { class: "tag", key: "{q}", "queue: {q}" } }
+                    }
+                }
+            }
         }
         div { class: "section-label", "Pull requests" }
         if prs.is_empty() {
             div { class: "muted", "No pull request tracked for this session yet." }
         }
-        for c in prs {
+        for (i, c) in prs.into_iter().enumerate() {
             div { class: "card", key: "{c.number}",
                 div { class: "pr-head",
                     Dot { light: c.light }
@@ -58,12 +102,25 @@ pub fn InspectorPane(
                         }
                     }
                 }
-                if !c.problems.is_empty() {
+                if !c.problems.is_empty() || !c.indicators.is_empty() {
                     div { class: "tags",
                         for p in c.problems.iter() { span { class: "tag tag-red", key: "{p}", "{p}" } }
+                        for n in c.indicators.iter().filter(|n| !c.problems.contains(&n.label)) {
+                            span { class: "tag ind ind-{n.tone.class()}", key: "{n.label}",
+                                span { class: "ind-dot" }
+                                "{n.label}"
+                            }
+                        }
                     }
                 }
-                div { class: "pr-url", "{c.url}" }
+                if i == 0 {
+                    div { class: "pr-url link", onclick: move |_| onaction.call(Action::OpenPr),
+                        if let Some(k) = open_key.clone() { span { class: "kbd", "{k}" } }
+                        span { class: "pr-url-text", "{c.url}" }
+                    }
+                } else {
+                    div { class: "pr-url", "{c.url}" }
+                }
             }
         }
         div { class: "section-label", "Timeline" }

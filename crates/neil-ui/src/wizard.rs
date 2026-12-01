@@ -68,6 +68,13 @@ impl WizardRun {
             .collect()
     }
 
+    /// Step back: forget the previous step's answer and return it (`None` on the first step).
+    pub fn back(&mut self, w: &Wizard) -> Option<String> {
+        let prev = self.step.checked_sub(1)?;
+        self.step = prev;
+        self.answers.remove(&w.steps.get(prev)?.ask)
+    }
+
     pub fn submit(
         &mut self,
         w: &Wizard,

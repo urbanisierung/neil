@@ -1,18 +1,36 @@
 use crate::{
     keymap::Action,
-    model::{Mode, Toast, UiState},
+    model::{Confirm, ConfirmKind, Mode, PrLink, Toast, UiState},
+    palette,
     wizard::{WizardProgress, WizardRun},
 };
+use neil_board::{Board, SessionView};
 use neil_core::{SessionId, config::Config};
-use neil_orchestrator::SpawnRequest;
-use neil_runner::{Answer, PtyGuard};
+use neil_orchestrator::{OverlayEdit, SpawnRequest};
+use neil_runner::{Answer, MenuDigit, PtyGuard};
 
 #[derive(Debug)]
 pub enum Cmd {
-    Answer { guard: PtyGuard, a: Answer },
-    SendLine { guard: PtyGuard, line: String },
-    Compact { guard: PtyGuard },
+    Answer {
+        guard: PtyGuard,
+        a: Answer,
+    },
+    SendLine {
+        guard: PtyGuard,
+        line: String,
+    },
+    Compact {
+        guard: PtyGuard,
+    },
     Spawn(SpawnRequest),
+    Archive(SessionId),
+    Terminate(SessionId),
+    /// Personal overlay edit (pin / mute / snooze / note); never reaches a terminal.
+    Overlay {
+        id: SessionId,
+        edit: OverlayEdit,
+    },
+    OpenPr(PrLink),
     Refresh,
 }
 
@@ -22,12 +40,71 @@ pub struct ReduceCtx<'a> {
     pub guard: &'a dyn Fn(&SessionId) -> Option<PtyGuard>,
     /// Whether the session currently shows a decision prompt.
     pub has_decision: &'a dyn Fn(&SessionId) -> bool,
+    /// Current view of a session (status, overlay, PRs).
+    pub view: &'a dyn Fn(&SessionId) -> Option<SessionView>,
+    /// Current terminal text of a session hosted here.
+    pub screen: &'a dyn Fn(&SessionId) -> Option<String>,
+    pub now: i64,
+}
+
+fn overlay_allowed(cfg: &Config, kind: &str) -> bool {
+    cfg.overlay.allow.iter().any(|a| a == kind)
+}
+
+/// The selected session's view, or a toast saying why there is none.
+fn selected_view(st: &mut UiState, ctx: &ReduceCtx) -> Option<SessionView> {
+    let v = st.selected.as_ref().and_then(|id| (ctx.view)(id));
+    if v.is_none() {
+        st.toast = Some(Toast::warn("No session selected"));
+    }
+    v
+}
+
+fn active(status: &str) -> bool {
+    matches!(status, "queued" | "spawning" | "running")
+}
+
+/// One overlay edit for the selected session, refused in words when config disallows it.
+fn overlay(
+    st: &mut UiState,
+    ctx: &ReduceCtx,
+    edit: impl FnOnce(&SessionView) -> OverlayEdit,
+) -> Vec<Cmd> {
+    let Some(v) = selected_view(st, ctx) else {
+        return vec![];
+    };
+    let edit = edit(&v);
+    if !overlay_allowed(ctx.cfg, edit.kind()) {
+        return toast(
+            st,
+            &format!(
+                "“{}” is switched off in config (overlay.allow)",
+                edit.kind()
+            ),
+        );
+    }
+    vec![Cmd::Overlay {
+        id: v.facts.id.clone(),
+        edit,
+    }]
 }
 
 const NOT_LIVE: &str = "Terminal not attached here — nothing was sent";
 
 fn flat(st: &UiState) -> Vec<SessionId> {
-    crate::view::flat_ids(&st.board)
+    crate::view::visible_ids(st)
+}
+
+/// Unfold the group a session sits in, so a selection made by a jump is on screen.
+fn reveal(st: &mut UiState, id: &SessionId) {
+    if let Some(key) = crate::view::group_of(&st.board, id) {
+        st.collapsed.remove(&key);
+    }
+}
+
+fn select(st: &mut UiState, id: SessionId) {
+    reveal(st, &id);
+    st.selected = Some(id);
 }
 
 fn toast(st: &mut UiState, m: &str) -> Vec<Cmd> {
@@ -38,6 +115,18 @@ fn toast(st: &mut UiState, m: &str) -> Vec<Cmd> {
 /// Pure reducer: side effects are returned as commands.
 pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
     st.toast = None;
+    // The app just moved the selection: an answer now could hit a session nobody looked at.
+    if st.jumped
+        && matches!(
+            a,
+            Action::AnswerYes | Action::AnswerNo | Action::AnswerEnter | Action::AnswerOption(_)
+        )
+    {
+        return toast(
+            st,
+            "The selection just changed — check the session, then answer",
+        );
+    }
     match a {
         Action::OpenWizard(id) => match ctx.cfg.wizard.iter().find(|w| w.id == id) {
             Some(w) => {
@@ -54,7 +143,7 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 set_query(st, String::new());
             }
             if let Some(id) = st.board.next_needs_me(st.selected.as_ref()).cloned() {
-                st.selected = Some(id);
+                select(st, id);
             } else {
                 st.toast = Some(Toast::ok("Nothing needs you — all clear"));
             }
@@ -72,7 +161,7 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 .as_ref()
                 .and_then(|s| ids.iter().position(|x| x == s));
             match ids.get(at.map_or(0, |i| (i + 1) % ids.len().max(1))) {
-                Some(id) => st.selected = Some(id.clone()),
+                Some(id) => select(st, id.clone()),
                 None => st.toast = Some(Toast::warn("no such session on the board")),
             }
             vec![]
@@ -85,21 +174,162 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.filter.show_archived = !st.filter.show_archived;
             vec![Cmd::Refresh]
         }
-        Action::SelectUp | Action::SelectDown => {
+        Action::SelectUp | Action::SelectDown | Action::SelectBy(_) => {
             let v = flat(st);
             if v.is_empty() {
                 return vec![];
             }
+            let by = match a {
+                Action::SelectDown => 1,
+                Action::SelectUp => -1,
+                Action::SelectBy(n) => i64::from(n),
+                _ => 0,
+            };
             let i = st
                 .selected
                 .as_ref()
                 .and_then(|s| v.iter().position(|x| x == s));
-            let n = match (i, a == Action::SelectDown) {
-                (None, _) => 0,
-                (Some(i), true) => (i + 1).min(v.len() - 1),
-                (Some(i), false) => i.saturating_sub(1),
+            let n = match i {
+                None => 0,
+                Some(i) => (i as i64 + by).clamp(0, v.len() as i64 - 1) as usize,
             };
             st.selected = Some(v[n].clone());
+            vec![]
+        }
+        Action::AnswerOption(n) => {
+            let Some(id) = st.selected.clone() else {
+                return toast(st, "No session selected");
+            };
+            if !(ctx.has_decision)(&id) {
+                return toast(st, "No pending prompt on this session");
+            }
+            // Only a number the prompt on screen offers; the orchestrator checks again.
+            let offered = (ctx.screen)(&id)
+                .and_then(|s| crate::decision::extract(&s))
+                .is_some_and(|d| d.has_option(n));
+            let Some(digit) = MenuDigit::new(n).filter(|_| offered) else {
+                return toast(st, &format!("This prompt has no option {n}"));
+            };
+            match (ctx.guard)(&id) {
+                Some(guard) => vec![Cmd::Answer {
+                    guard,
+                    a: Answer::Option(digit),
+                }],
+                None => toast(st, NOT_LIVE),
+            }
+        }
+        Action::Palette => {
+            st.help = false;
+            st.mode = Mode::Palette;
+            st.input.clear();
+            st.choice = 0;
+            let sel = st.selected.as_ref().and_then(|id| (ctx.view)(id));
+            st.palette = palette::snapshot(st, ctx.cfg, sel.as_ref(), None, ctx.now);
+            vec![]
+        }
+        Action::Archive | Action::Terminate => {
+            let Some(v) = selected_view(st, ctx) else {
+                return vec![];
+            };
+            let (id, running) = (v.facts.id.clone(), active(&v.facts.status));
+            let kind = match a {
+                Action::Archive if v.archived => return toast(st, "Already archived"),
+                Action::Archive if running => {
+                    return toast(st, "Still running — terminate it before archiving");
+                }
+                Action::Archive => ConfirmKind::Archive,
+                _ if !running => return toast(st, "This session has already ended"),
+                // A running session can only be stopped by the window that hosts it.
+                _ if v.facts.status == "running" && (ctx.guard)(&id).is_none() => {
+                    return toast(
+                        st,
+                        "Terminal not attached here — it cannot be stopped from this window",
+                    );
+                }
+                _ => ConfirmKind::Terminate,
+            };
+            st.mode = Mode::Confirm(Confirm { kind, id });
+            vec![]
+        }
+        Action::TogglePin => overlay(st, ctx, |v| OverlayEdit::Pin(!v.overlay.pinned)),
+        Action::ToggleMute => overlay(st, ctx, |v| OverlayEdit::Mute(!v.overlay.muted)),
+        Action::Snooze => {
+            let now = ctx.now;
+            overlay(st, ctx, |v| {
+                let asleep = v.overlay.snooze_until.is_some_and(|t| t > now);
+                OverlayEdit::Snooze((!asleep).then_some(3600))
+            })
+        }
+        Action::SnoozeFor(secs) => overlay(st, ctx, |_| OverlayEdit::Snooze(Some(secs))),
+        Action::EditNote => {
+            let Some(v) = selected_view(st, ctx) else {
+                return vec![];
+            };
+            if !overlay_allowed(ctx.cfg, "note") {
+                return toast(st, "“note” is switched off in config (overlay.allow)");
+            }
+            st.mode = Mode::Note {
+                buf: v.overlay.note.clone().unwrap_or_default(),
+                id: v.facts.id.clone(),
+            };
+            vec![]
+        }
+        Action::OpenPr => {
+            let Some(v) = selected_view(st, ctx) else {
+                return vec![];
+            };
+            match v.prs.first().and_then(|p| PrLink::new(&p.repo, p.number)) {
+                Some(l) => vec![Cmd::OpenPr(l)],
+                None => toast(st, "No pull request tracked for this session"),
+            }
+        }
+        Action::ToggleCollapse => {
+            let key = st
+                .selected
+                .as_ref()
+                .and_then(|id| crate::view::group_of(&st.board, id));
+            match key {
+                Some(k) => reduce(st, Action::ToggleGroup(k), ctx),
+                None => vec![],
+            }
+        }
+        Action::ToggleGroup(key) => {
+            if !st.collapsed.remove(&key) {
+                st.collapsed.insert(key);
+            }
+            vec![]
+        }
+        Action::ToggleStable => {
+            st.stable = !st.stable;
+            rederive(st);
+            st.moved.clear();
+            st.toast = Some(Toast::ok(if st.stable {
+                "Order: by name — rows stay put when a light changes"
+            } else {
+                "Order: by urgency — what needs you rises to the top"
+            }));
+            vec![]
+        }
+        Action::ToggleWhy => {
+            st.why = !st.why;
+            vec![]
+        }
+        Action::WizardBack => {
+            let Some(run) = st.wizard.as_mut() else {
+                return vec![];
+            };
+            let Some(w) = ctx.cfg.wizard.iter().find(|w| w.id == run.id) else {
+                return vec![];
+            };
+            let prev = run.back(w).unwrap_or_default();
+            // A choice step comes back with the old pick highlighted; text comes back as typed.
+            let picks = run.matches(w, ctx.cfg, "");
+            st.choice = picks.iter().position(|p| *p == prev).unwrap_or(0);
+            st.input = if picks.is_empty() {
+                prev
+            } else {
+                String::new()
+            };
             vec![]
         }
         Action::AnswerYes | Action::AnswerNo | Action::AnswerEnter => {
@@ -142,28 +372,44 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             vec![]
         }
         Action::ChoiceNext | Action::ChoicePrev => {
-            let n = wizard_matches(st, ctx.cfg).len();
+            let n = match st.mode {
+                Mode::Palette => palette_hits(st).len(),
+                _ => wizard_matches(st, ctx.cfg).len(),
+            };
             if n > 0 {
                 let step = if a == Action::ChoiceNext { 1 } else { n - 1 };
                 st.choice = (st.choice.min(n - 1) + step) % n;
             }
             vec![]
         }
-        Action::PickChoice(c) => {
-            if !matches!(st.mode, Mode::Wizard) {
+        Action::PickChoice(c) => match st.mode {
+            Mode::Wizard => {
+                st.input = c;
+                st.choice = 0;
+                reduce(st, Action::Submit, ctx)
+            }
+            _ => vec![],
+        },
+        // A palette row is picked by its place in the list that is on screen, never by
+        // its text (a session may be titled like a command).
+        Action::PickHit(i) => {
+            if !matches!(st.mode, Mode::Palette) {
                 return vec![];
             }
-            st.input = c;
-            st.choice = 0;
-            reduce(st, Action::Submit, ctx)
+            let hit = palette_hits(st).into_iter().nth(i);
+            run_palette(st, hit, ctx)
         }
         Action::ToggleHelp => {
             st.help = !st.help;
             vec![]
         }
         Action::Select(id) => {
+            // A session hidden by the text filter (palette jump) drops the filter.
+            if st.board.find(&id).is_none() && st.all.find(&id).is_some() {
+                set_query(st, String::new());
+            }
             if st.board.find(&id).is_some() {
-                st.selected = Some(id);
+                select(st, id);
             }
             vec![]
         }
@@ -175,6 +421,7 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             }
             st.help = false;
             st.mode = Mode::Normal;
+            st.palette.clear();
             st.wizard = None;
             st.input.clear();
             vec![]
@@ -183,6 +430,18 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             Mode::LineInput { buf, guard } => vec![Cmd::SendLine { guard, line: buf }],
             // Enter keeps the filter and returns to the keys.
             Mode::Filter => vec![],
+            Mode::Note { buf, id } => vec![Cmd::Overlay {
+                id,
+                edit: OverlayEdit::Note(Some(buf)),
+            }],
+            Mode::Confirm(c) => vec![match c.kind {
+                ConfirmKind::Archive => Cmd::Archive(c.id),
+                ConfirmKind::Terminate => Cmd::Terminate(c.id),
+            }],
+            Mode::Palette => {
+                let hit = palette_hits(st).into_iter().nth(st.choice);
+                run_palette(st, hit, ctx)
+            }
             Mode::Wizard => {
                 // Enter on a choice step takes the highlighted match (default: the first).
                 let picks = wizard_matches(st, ctx.cfg);
@@ -218,6 +477,22 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
     }
 }
 
+fn palette_hits(st: &UiState) -> Vec<palette::PaletteItem> {
+    palette::search(&st.palette, &st.input)
+}
+
+/// Close the palette and run the picked entry like the key it stands for.
+fn run_palette(st: &mut UiState, hit: Option<palette::PaletteItem>, ctx: &ReduceCtx) -> Vec<Cmd> {
+    st.mode = Mode::Normal;
+    st.input.clear();
+    st.choice = 0;
+    st.palette.clear();
+    match hit {
+        Some(i) => reduce(st, i.action, ctx),
+        None => toast(st, "No matching command"),
+    }
+}
+
 fn wizard_matches(st: &UiState, cfg: &Config) -> Vec<String> {
     let Some(run) = st.wizard.as_ref() else {
         return vec![];
@@ -232,15 +507,50 @@ fn wizard_matches(st: &UiState, cfg: &Config) -> Vec<String> {
 /// Set the fleet filter and re-derive the shown board and selection at once.
 pub fn set_query(st: &mut UiState, q: String) {
     st.query = q;
-    st.board = crate::view::filter_board(&st.all, &st.query);
+    rederive(st);
+}
+
+/// Shown board = all sessions, narrowed by the text filter, in the chosen order.
+fn rederive(st: &mut UiState) {
+    let mut b = crate::view::filter_board(&st.all, &st.query);
+    if st.stable {
+        crate::view::sort_stable(&mut b);
+    }
+    st.board = b;
     crate::view::ensure_selection(st);
+}
+
+/// Take a freshly built board. Rows that changed place because their light changed are
+/// remembered in `moved` so the rail can mark them instead of shuffling silently.
+pub fn set_board(st: &mut UiState, all: Board) {
+    let before = crate::view::fleet_rows(&st.board, None);
+    let was = st.selected.clone();
+    st.all = all;
+    rederive(st);
+    if was.is_some() && st.selected != was {
+        st.jumped = true;
+    }
+    let after = crate::view::fleet_rows(&st.board, None);
+    let moved: Vec<SessionId> = after
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| {
+            let id = r.id.as_ref()?;
+            let j = before.iter().position(|b| b.id.as_ref() == Some(id))?;
+            (j != i && before[j].light != r.light).then(|| id.clone())
+        })
+        .collect();
+    if !moved.is_empty() {
+        st.moved = moved;
+    }
 }
 
 /// Text typed while in `LineInput` / `Wizard` / `Filter`.
 pub fn type_text(st: &mut UiState, text: &str) {
     match &mut st.mode {
         Mode::LineInput { buf, .. } => buf.push_str(text),
-        Mode::Wizard => {
+        Mode::Note { buf, .. } => buf.push_str(text),
+        Mode::Wizard | Mode::Palette => {
             st.input.push_str(text);
             st.choice = 0;
         }
@@ -248,7 +558,7 @@ pub fn type_text(st: &mut UiState, text: &str) {
             let q = format!("{}{text}", st.query);
             set_query(st, q);
         }
-        Mode::Normal => {}
+        Mode::Normal | Mode::Confirm(_) => {}
     }
 }
 
@@ -257,7 +567,10 @@ pub fn backspace(st: &mut UiState) {
         Mode::LineInput { buf, .. } => {
             buf.pop();
         }
-        Mode::Wizard => {
+        Mode::Note { buf, .. } => {
+            buf.pop();
+        }
+        Mode::Wizard | Mode::Palette => {
             st.input.pop();
             st.choice = 0;
         }
@@ -266,6 +579,6 @@ pub fn backspace(st: &mut UiState) {
             q.pop();
             set_query(st, q);
         }
-        Mode::Normal => {}
+        Mode::Normal | Mode::Confirm(_) => {}
     }
 }

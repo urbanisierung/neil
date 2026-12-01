@@ -6,18 +6,21 @@ pub mod decision;
 pub mod gui;
 pub mod keymap;
 pub mod model;
+pub mod palette;
 pub mod render;
 pub mod view;
 pub mod wizard;
 
-pub use actions::{Cmd, ReduceCtx, backspace, reduce, type_text};
+pub use actions::{Cmd, ReduceCtx, backspace, reduce, set_board, type_text};
 pub use keymap::{Action, KeyChord, Keymap};
 pub use model::{
-    HeaderBar, Layout, Mode, PrInfo, SessionDetail, TermSnap, Toast, ToastKind, UiState, header,
+    Confirm, ConfirmKind, HeaderBar, Layout, Mode, PrInfo, PrLink, SessionDetail, TermSnap, Toast,
+    ToastKind, UiState, Why, header,
 };
+pub use palette::PaletteItem;
 pub use render::{fleet_html, light_class, light_glyph};
 pub use view::{
-    Choice, DecisionView, EmptyState, FleetRow, HelpSection, Hint, Pill, PrCard, PromptView, Step,
-    TimelineItem, Tone, TopBar,
+    Choice, ConfirmView, DecisionView, EmptyState, FleetRow, FleetWindow, HelpSection, Hint,
+    Indicator, PaletteView, Pill, PrCard, PromptView, Step, TimelineItem, Tone, TopBar, WhyView,
 };
 pub use wizard::{StepView, WizardProgress, WizardRun};

@@ -1,0 +1,231 @@
+//! Command palette: every action and every session by name, with fuzzy matching.
+//! An entry only names an `Action`; running it goes through the reducer like the key would.
+use crate::{
+    keymap::{Action, Keymap},
+    model::UiState,
+    view::state_label,
+};
+use neil_board::{SessionView, TreeNode};
+use neil_core::{Light, config::Config};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaletteItem {
+    pub label: String,
+    /// Quiet second column: what kind of entry this is (`session · acme/api · working`).
+    pub detail: String,
+    /// The key bound to the action, if any.
+    pub keys: Option<String>,
+    pub action: Action,
+    /// Sessions carry their light.
+    pub light: Option<Light>,
+}
+
+/// Fuzzy score of `text` for `query` (higher is better, `None` = no match). Every
+/// whitespace-separated word of the query must match: as a substring (best at a word
+/// start) or as a subsequence.
+pub fn score(query: &str, text: &str) -> Option<i32> {
+    let text: Vec<char> = text.to_lowercase().chars().collect();
+    let mut total = 0;
+    for word in query.to_lowercase().split_whitespace() {
+        let w: Vec<char> = word.chars().collect();
+        total += substring(&w, &text).or_else(|| subsequence(&w, &text))?;
+    }
+    Some(total)
+}
+
+fn word_start(text: &[char], i: usize) -> bool {
+    i == 0 || !text[i - 1].is_alphanumeric()
+}
+
+fn substring(w: &[char], text: &[char]) -> Option<i32> {
+    let hits = (0..text.len().saturating_sub(w.len() - 1)).filter(|i| text[*i..].starts_with(w));
+    hits.map(|i| {
+        let start = if word_start(text, i) { 40 } else { 0 };
+        200 + start + w.len() as i32 * 4 - (i as i32).min(30)
+    })
+    .max()
+}
+
+fn subsequence(w: &[char], text: &[char]) -> Option<i32> {
+    let (mut score, mut at, mut last) = (0, 0, None::<usize>);
+    for c in w {
+        let i = (at..text.len()).find(|i| text[*i] == *c)?;
+        score += 10;
+        if word_start(text, i) {
+            score += 12;
+        }
+        match last {
+            Some(l) if l + 1 == i => score += 8,
+            Some(l) => score -= ((i - l) as i32).min(6),
+            None => score -= (i as i32).min(6),
+        }
+        last = Some(i);
+        at = i + 1;
+    }
+    Some(score)
+}
+
+fn allowed(cfg: &Config, kind: &str) -> bool {
+    cfg.overlay.allow.iter().any(|a| a == kind)
+}
+
+/// Commands that make sense right now, in a fixed order: selected session first.
+fn commands(
+    st: &UiState,
+    cfg: &Config,
+    sel: Option<&SessionView>,
+    now: i64,
+) -> Vec<(String, &'static str, Action)> {
+    let mut v: Vec<(String, &'static str, Action)> = vec![];
+    let mut add = |label: &str, group: &'static str, a: Action| v.push((label.into(), group, a));
+    if let Some(s) = sel {
+        let running = matches!(s.facts.status.as_str(), "queued" | "spawning" | "running");
+        // Answers are not offered here: a prompt is answered on its card, where the
+        // question is in view, never from a list that covers it.
+        if s.facts.status == "running" {
+            add("Send a line…", "session", Action::LineInput);
+            add("Send /compact", "session", Action::Compact);
+        }
+        if !s.prs.is_empty() {
+            add("Open pull request in browser", "session", Action::OpenPr);
+        }
+        if allowed(cfg, "pin") {
+            let l = if s.overlay.pinned {
+                "Unpin session"
+            } else {
+                "Pin session to the top"
+            };
+            add(l, "session", Action::TogglePin);
+        }
+        if allowed(cfg, "mute") {
+            let l = if s.overlay.muted {
+                "Unmute session"
+            } else {
+                "Mute session"
+            };
+            add(l, "session", Action::ToggleMute);
+        }
+        if allowed(cfg, "snooze") {
+            if s.overlay.snooze_until.is_some_and(|t| t > now) {
+                add("Wake session (end snooze)", "session", Action::Snooze);
+            } else {
+                add(
+                    "Snooze session for 1 hour",
+                    "session",
+                    Action::SnoozeFor(3600),
+                );
+                add(
+                    "Snooze session for 4 hours",
+                    "session",
+                    Action::SnoozeFor(4 * 3600),
+                );
+                add(
+                    "Snooze session until tomorrow",
+                    "session",
+                    Action::SnoozeFor(24 * 3600),
+                );
+            }
+        }
+        if allowed(cfg, "note") {
+            add("Edit note…", "session", Action::EditNote);
+        }
+        add("Explain state (rule trace)", "session", Action::ToggleWhy);
+        if running {
+            add("Terminate session…", "session", Action::Terminate);
+        } else if !s.archived {
+            add("Archive session…", "session", Action::Archive);
+        }
+    }
+    for w in &cfg.wizard {
+        add(
+            &format!("New session ({})…", w.id),
+            "fleet",
+            Action::OpenWizard(w.id.clone()),
+        );
+    }
+    add(
+        "Jump to next session that needs you",
+        "fleet",
+        Action::NextNeedsMe,
+    );
+    add("Filter sessions…", "view", Action::Filter);
+    if !st.query.is_empty() {
+        add("Clear filter", "view", Action::ClearFilter);
+    }
+    add("Toggle unread only", "view", Action::ToggleUnread);
+    add("Toggle archived sessions", "view", Action::ToggleArchived);
+    let order = if st.stable {
+        "Order fleet by urgency"
+    } else {
+        "Order fleet by name (rows stay put)"
+    };
+    add(order, "view", Action::ToggleStable);
+    if sel.is_some() {
+        add("Fold / unfold this group", "view", Action::ToggleCollapse);
+    }
+    add("Keyboard shortcuts", "view", Action::ToggleHelp);
+    v
+}
+
+fn sessions(st: &UiState) -> Vec<PaletteItem> {
+    fn go(n: &TreeNode, out: &mut Vec<PaletteItem>) {
+        let mut detail = vec!["session".to_string()];
+        detail.extend(n.repo.clone());
+        detail.push(state_label(&n.state));
+        out.push(PaletteItem {
+            label: n.title.clone(),
+            detail: detail.join(" · "),
+            keys: None,
+            action: Action::Select(n.id.clone()),
+            light: Some(n.own_light),
+        });
+        n.children.iter().for_each(|c| go(c, out));
+    }
+    let mut out = vec![];
+    for g in &st.all.groups {
+        g.roots.iter().for_each(|r| go(r, &mut out));
+    }
+    out
+}
+
+/// Everything the palette can list at this moment: commands, then sessions. Taken once
+/// when the palette opens (`UiState::palette`), so what Enter runs is what was on screen
+/// even if a session changes state underneath.
+pub fn snapshot(
+    st: &UiState,
+    cfg: &Config,
+    sel: Option<&SessionView>,
+    km: Option<&Keymap>,
+    now: i64,
+) -> Vec<PaletteItem> {
+    let mut all: Vec<PaletteItem> = commands(st, cfg, sel, now)
+        .into_iter()
+        .map(|(label, group, action)| PaletteItem {
+            keys: km.and_then(|k| k.key_for(&action)),
+            label,
+            detail: group.into(),
+            action,
+            light: None,
+        })
+        .collect();
+    all.extend(sessions(st));
+    all
+}
+
+/// Entries of a snapshot matching `query`, best first (ties keep the listing order). An
+/// empty query lists everything.
+pub fn search(all: &[PaletteItem], query: &str) -> Vec<PaletteItem> {
+    let mut hits: Vec<(i32, usize, PaletteItem)> = all
+        .iter()
+        .cloned()
+        .enumerate()
+        .filter_map(|(i, it)| {
+            // The label decides; the detail (repo, state) can only add a weaker match.
+            let s = score(query, &it.label)
+                .or_else(|| score(query, &format!("{} {}", it.label, it.detail)).map(|s| s / 2))?;
+            Some((s, i, it))
+        })
+        .collect();
+    hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    hits.into_iter().map(|h| h.2).collect()
+}

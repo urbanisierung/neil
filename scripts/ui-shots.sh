@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Build the GUI, drive it under Xvfb and save screenshots to docs/screenshots/.
+# Fails (non-zero) when the app dies or paints a blank frame; reports per-shot pixel diffs.
 # Deps (Debian/Ubuntu): xvfb xdotool imagemagick mesa-vulkan-drivers libegl1 libegl-mesa0 libxkbcommon-x11-0
 #   fonts: fonts-inter fonts-jetbrains-mono (else DejaVu is used and the shots differ)
 #   scripts/ui-shots.sh            # all shots
@@ -42,9 +43,35 @@ launch() { # args...
   sleep 1.5
 }
 stop() { kill "$APP" 2>/dev/null || true; wait "$APP" 2>/dev/null || true; APP=""; }
-key() { DISPLAY=$DISP xdotool key --delay 80 "$@"; sleep 0.6; }
-click() { DISPLAY=$DISP xdotool mousemove "$1" "$2" click 1; sleep 0.6; }
-shot() { DISPLAY=$DISP import -window root "$OUT/$1.png"; echo "saved $OUT/$1.png"; }
+# A crashed app leaves a black frame that still "succeeds": every step checks that the process
+# and its window are alive, and the run fails with the app log if not.
+alive() {
+  if ! kill -0 "$APP" 2>/dev/null || ! DISPLAY=$DISP xdotool getwindowname "$WIN" >/dev/null 2>&1; then
+    echo "FAIL: the app died before '$1'; log:" >&2; cat "$TMP/app.log" >&2; exit 1
+  fi
+}
+key() { alive "key $*"; DISPLAY=$DISP xdotool key --delay 80 "$@"; sleep 0.6; }
+typ() { alive "type $*"; DISPLAY=$DISP xdotool type --delay 40 "$1"; sleep 0.5; }
+click() { alive "click $*"; DISPLAY=$DISP xdotool mousemove "$1" "$2" click 1; sleep 0.6; }
+CHANGED=0
+shot() {
+  alive "shot $1"
+  local old="$TMP/old-$1.png"
+  [[ -f "$OUT/$1.png" ]] && cp "$OUT/$1.png" "$old"
+  DISPLAY=$DISP import -window root "$OUT/$1.png"
+  # An all-black frame means nothing was painted.
+  local peak; peak=$(convert "$OUT/$1.png" -colorspace Gray -format '%[fx:maxima*1000]' info: | cut -d. -f1)
+  (( peak > 300 )) || { echo "FAIL: $1 is blank (brightest pixel $peak/1000)" >&2; cat "$TMP/app.log" >&2; exit 1; }
+  # Per-shot pixel diff against the committed PNG (report only; ages and carets move).
+  local diff="new"
+  if [[ -f "$old" ]]; then
+    diff=$(compare -metric AE -fuzz 4% "$old" "$OUT/$1.png" null: 2>&1 | awk '{print $1}' || true)
+    [[ "$diff" == "0" ]] || CHANGED=$((CHANGED + 1))
+  else
+    CHANGED=$((CHANGED + 1))
+  fi
+  echo "saved $OUT/$1.png  (changed px: $diff)"
+}
 fit() { DISPLAY=$DISP xdotool windowsize "$WIN" "$1" "$2"; sleep 1; }
 park() { DISPLAY=$DISP xdotool mousemove 700 640; sleep 0.4; }   # move the pointer off hover targets
 
@@ -58,7 +85,7 @@ stop
 # 2. Demo fleet (`neil demo`: in-memory sessions on the fake backend, real orchestrator,
 #    so answers and lines travel the real guarded path and a scripted agent reacts).
 launch demo; fit "$W" "$H"
-shot 02-fleet                    # auto-selected needs-you session: decision card + terminal
+shot 02-fleet                    # auto-selected needs-you session: numbered decision card + terminal
 click 120 210; park              # stalled session whose terminal is not hosted here
 shot 03-not-attached
 key i                            # refused in words: nothing was sent
@@ -70,31 +97,73 @@ shot 06-help
 key Escape
 key ctrl+k                       # wizard: first choice is highlighted, Enter takes it
 shot 07-wizard
-key Return; DISPLAY=$DISP xdotool type --delay 40 "Add rate limiting to /login"; sleep 0.5
+key Return; typ "Add rate limiting to /login"
 shot 07b-wizard-task
+key ctrl+a 2>/dev/null || true
+for _ in $(seq 27); do DISPLAY=$DISP xdotool key BackSpace; done; sleep 0.3
+key BackSpace                    # Backspace on the empty input: one step back, old pick highlighted
+shot 07d-wizard-back
 key Escape
-key slash; DISPLAY=$DISP xdotool type --delay 60 "web"; sleep 0.6
+key slash; typ "web"
 shot 07c-filter                  # `/` narrows the fleet as you type; the chip clears it
 key Escape
 key u
 shot 08-unread-filter
-click 1310 20; park              # chips are clickable: unread filter off again
-click 107 20; park               # "need you" pill = jump to the next session that needs you
-click 120 168; park              # a working child session
-key i; DISPLAY=$DISP xdotool type --delay 40 "keep the old refresh token valid for 60s"; sleep 0.5
+key u                            # unread filter off again
+click 120 168; park              # a working child (context pill is past the warning threshold)
+key i; typ "keep the old refresh token valid for 60s"
 shot 09-line-input
 key Return; sleep 0.8
 shot 10-line-sent
+key ctrl+p                       # command palette: actions for this session, then every session
+shot 16-palette
+typ "sno"
+shot 17-palette-query            # fuzzy: snooze commands first
+key Escape
+click 120 252; park              # "Paginate list endpoints"
+key p; key m; sleep 0.5          # pin + mute through the overlay verb: marks in the rail
+key e; typ "waiting for the infra fix"
+shot 18-note-input
+key Return; sleep 0.6
+shot 19-pinned-muted-note
+key m; key p; sleep 0.6          # back to normal
+click 120 168; park
+key w; sleep 0.6                 # rule trace in the inspector
+shot 20-why
+key w
+key x                            # terminate asks first
+shot 21-confirm-terminate
+key n
 key g                            # first session in the needs-you queue
-DISPLAY=$DISP xdotool mousemove 350 216; sleep 0.4   # hover the primary button
+DISPLAY=$DISP xdotool mousemove 420 262; sleep 0.4   # hover option 2 of the menu
 shot 11-decision-hover
-key y; sleep 1
-shot 12-answered                 # toast "Sent yes ✓", card gone, session working, timeline updated
+park
+key 1; sleep 1.2                 # number key = that option; the row moves and is marked
+shot 12-answered                 # toast "Sent option 1 ✓", card gone, session working
+key s; sleep 0.4                 # order by name: rows stay put from now on
+shot 22-stable-order
+key s
+key c; sleep 0.4                 # fold the selected session's group
+shot 23-group-folded
+key c
 click 120 406; park              # finished session: last events instead of a terminal
 shot 13-ended
+key a                            # archive asks first
+shot 24-confirm-archive
+key y; sleep 0.8
+shot 25-archived
 fit 1000 700
 key g; key j; key k              # selection changes at a narrow width (inspector not rendered)
 shot 14-narrow
-fit 700 520
+fit 700 520                      # the rail no longer fits: the page holding the selection is shown
 shot 15-compact
+fit 700 360                      # shorter still: "more" markers page the rail
+shot 27-fleet-window
+key g; sleep 0.4
+shot 28-fleet-window-next
+fit 700 520
+key ctrl+p; typ "bump"
+shot 26-compact-palette
+key Escape
 stop
+echo "done: $CHANGED shot(s) differ from the committed ones"

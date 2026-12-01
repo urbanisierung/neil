@@ -4,27 +4,39 @@ use super::{
     handle,
     inspector::InspectorPane,
     terminal::Terminal,
-    widgets::{DecisionCard, Dot, Empty, Hints, PillView},
+    widgets::{ConfirmDialog, DecisionCard, Dot, Empty, Hints, Palette, PillView},
 };
 use crate::{
     Action, Cmd, KeyChord, Keymap, Mode, ReduceCtx, SessionDetail, TermSnap, UiState, backspace,
-    header, reduce, type_text, view,
+    header, reduce, set_board, type_text, view,
 };
 use dioxus::prelude::*;
 use dioxus_native::winit::{event::WindowEvent, keyboard::Key};
 use neil_board::{SessionView, Surface};
 use neil_core::SessionId;
-use neil_orchestrator::{OrchError, Orchestrator};
+use neil_orchestrator::Orchestrator;
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
-async fn exec(o: Arc<Orchestrator>, c: Cmd) -> Result<(), OrchError> {
-    match c {
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Every command goes to the orchestrator, which gates and guards it; nothing is done here.
+async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<(), String> {
+    let r = match c {
         Cmd::Answer { guard, a } => o.answer(guard, a, Surface::Local).await,
         Cmd::SendLine { guard, line } => o.send_line(guard, &line, Surface::Local).await,
         Cmd::Compact { guard } => o.compact(guard).await,
         Cmd::Spawn(r) => o.spawn(r).await.map(|_| ()),
+        Cmd::Archive(id) => o.archive_by(&id, Surface::Local).await,
+        Cmd::Terminate(id) => o.terminate(&id).await,
+        Cmd::Overlay { id, edit } => o.set_overlay(&id, edit, Surface::Local).await,
+        Cmd::OpenPr(l) => return open(&l),
         Cmd::Refresh => Ok(()),
-    }
+    };
+    r.map_err(|e| e.to_string())
 }
 
 #[component]
@@ -42,9 +54,14 @@ pub fn App() -> Element {
     let mut term = use_signal(|| None::<TermSnap>);
     let mut detail = use_signal(SessionDetail::default);
     let mut fit = use_signal(|| view::fit(crate::Layout::WINDOW.0 as f32));
+    let mut fleet_px = use_signal(|| view::fleet_px(crate::Layout::WINDOW.1 as f32));
+    // Bumped by the UI when the board should be re-read at once (filter toggles).
+    let mut kick = use_signal(|| 0u32);
     let win = dioxus_native::use_window();
 
-    // Terminal at ≤25 fps, board (DB read) at 4 Hz; signals only change on real diffs.
+    // Terminal at ≤25 fps. The board is re-read when the event bus reports something (or the
+    // UI asks), with a 1 Hz fallback for changes that come without an event (PR trackers,
+    // ages); signals only change on real diffs.
     use_future(move || {
         let win = win.clone();
         async move {
@@ -52,7 +69,47 @@ pub fn App() -> Element {
             let mut shown: Option<SessionId> = None;
             let (mut toast_seen, mut toast_left) = (None::<crate::Toast>, 0u32);
             let mut sized = HashMap::<SessionId, (u16, u16)>::new();
+            let mut events = h.bus.subscribe();
+            let (mut kicked, mut shown_why) = (0u32, false);
+            let (mut moved_seen, mut moved_left) = (Vec::<SessionId>::new(), 0u32);
+            let mut jumped_left = 0u32;
             loop {
+                // Anything on the bus (or a lagged receiver) means the board may have changed.
+                let mut dirty = tick == 0;
+                loop {
+                    use tokio::sync::broadcast::error::TryRecvError::*;
+                    match events.try_recv() {
+                        Ok(_) | Err(Lagged(_)) => dirty = true,
+                        Err(Empty) | Err(Closed) => break,
+                    }
+                }
+                if *kick.peek() != kicked {
+                    kicked = *kick.peek();
+                    dirty = true;
+                }
+                // After the app moved the selection, answers are held back for 0.8 s.
+                if ui.peek().jumped {
+                    jumped_left = if jumped_left == 0 {
+                        800
+                    } else {
+                        jumped_left - 40
+                    };
+                    if jumped_left == 0 {
+                        ui.write().jumped = false;
+                    }
+                }
+                // A moved row stays marked for 3 s.
+                let mv = ui.peek().moved.clone();
+                if mv != moved_seen {
+                    moved_left = if mv.is_empty() { 0 } else { 3000 };
+                    moved_seen = mv;
+                } else if moved_left > 0 {
+                    moved_left = moved_left.saturating_sub(40);
+                    if moved_left == 0 {
+                        ui.write().moved.clear();
+                        moved_seen.clear();
+                    }
+                }
                 // Toasts auto-dismiss; the countdown lives here so it costs no re-render.
                 let cur = ui.peek().toast.clone();
                 if cur != toast_seen {
@@ -65,7 +122,7 @@ pub fn App() -> Element {
                         toast_seen = None;
                     }
                 }
-                if tick.is_multiple_of(6) {
+                if dirty || tick.is_multiple_of(25) {
                     let v = (h.views)();
                     let b = (h.build)(&v, ui.peek().filter);
                     let changed = {
@@ -74,19 +131,18 @@ pub fn App() -> Element {
                             || b.needs_me != st.all.needs_me
                     };
                     if changed {
-                        let mut st = ui.write();
-                        st.board = view::filter_board(&b, &st.query);
-                        st.all = b;
-                        view::ensure_selection(&mut st);
+                        set_board(&mut ui.write(), b);
                     }
-                    if changed || tick.is_multiple_of(24) {
-                        views.set(v);
-                    }
+                    // Views carry ages, overlay flags and PRs: refresh with every read.
+                    views.set(v);
                 }
                 let (sz, sf) = (win.surface_size(), win.scale_factor() as f32);
                 let (win_w, win_h) = (sz.width as f32 / sf, sz.height as f32 / sf);
                 if *fit.peek() != view::fit(win_w) {
                     fit.set(view::fit(win_w));
+                }
+                if *fleet_px.peek() != view::fleet_px(win_h) {
+                    fleet_px.set(view::fleet_px(win_h));
                 }
                 let sel = ui.peek().selected.clone();
                 let t = sel.as_ref().and_then(|id| (h.term)(id));
@@ -94,8 +150,14 @@ pub fn App() -> Element {
                     term.set(t);
                 }
                 // Detail (events, PRs, live flag): at once on selection change, else 4 Hz.
-                if sel != shown || tick.is_multiple_of(6) {
-                    let d = sel.as_ref().map(|id| (h.detail)(id)).unwrap_or_default();
+                let why = ui.peek().why;
+                if sel != shown || why != shown_why || dirty || tick.is_multiple_of(6) {
+                    let mut d = sel.as_ref().map(|id| (h.detail)(id)).unwrap_or_default();
+                    // The rule trace replays the whole event log: only while it is shown.
+                    if let (Some(id), true) = (sel.as_ref(), why) {
+                        d.why = (h.why)(id);
+                    }
+                    shown_why = why;
                     // Keep the PTY grid equal to the pane so the snapshot is never clipped sideways.
                     if let (Some(id), true) = (sel.as_ref(), d.live) {
                         let grid = view::term_grid(win_w, win_h);
@@ -133,21 +195,30 @@ pub fn App() -> Element {
                         .iter()
                         .any(|v| &v.facts.id == id && v.facts.state == "needs_me")
                 },
+                view: &|id| views.peek().iter().find(|v| &v.facts.id == id).cloned(),
+                screen: &|id| (h.term)(id).map(|t| t.text),
+                now: now(),
             };
             reduce(&mut st, a, &ctx)
         };
         for cmd in cmds {
-            let label = view::cmd_label(&cmd, &ui.peek().board);
-            let task = h.rt.spawn(exec(h.orch.clone(), cmd));
+            if matches!(cmd, Cmd::Refresh) {
+                kick += 1;
+                continue;
+            }
+            let label = view::cmd_label(&cmd, &ui.peek().all);
+            let types = view::cmd_types(&cmd);
+            let task = h.rt.spawn(exec(h.orch.clone(), h.open.clone(), cmd));
             spawn(async move {
                 let res = match tokio::task::unconstrained(task).await {
-                    Ok(r) => r.map_err(|e| e.to_string()),
+                    Ok(r) => r,
                     Err(e) => Err(e.to_string()),
                 };
-                // Every command reports back: "sent ✓" or why nothing was sent.
+                // Every command reports back: "… ✓" or why nothing happened.
                 if let Some(l) = label {
-                    ui.write().toast = Some(view::cmd_feedback(&l, res));
+                    ui.write().toast = Some(view::cmd_feedback_for(&l, types, res));
                 }
+                kick += 1;
             });
         }
     });
@@ -169,9 +240,17 @@ pub fn App() -> Element {
             };
             let (ctrl, shift, alt) = *mods.peek();
             let c = KeyChord::from_key_name(&name, ctrl, shift, alt);
-            let action = km.resolve(&c, &ui.peek().mode);
+            let action = km.resolve_in(&c, &ui.peek(), event.repeat);
             match action {
                 Some(a) => dispatch.call(a),
+                // Backspace on an empty wizard input steps back.
+                None if c.key == "backspace"
+                    && !event.repeat
+                    && matches!(ui.peek().mode, Mode::Wizard)
+                    && ui.peek().input.is_empty() =>
+                {
+                    dispatch.call(Action::WizardBack)
+                }
                 None if c.key == "backspace" => backspace(&mut ui.write()),
                 None if !ctrl && !alt && !matches!(ui.peek().mode, Mode::Normal) => {
                     let text = event.text.as_deref().unwrap_or_default();
@@ -193,9 +272,17 @@ pub fn App() -> Element {
     let det = detail.read().clone();
     let live = view.is_some() && det.live;
     let hdr = view.as_ref().map(header);
-    let bar = view::top_bar(&st.all, &st.filter, &st.query);
-    let mut rows = view::fleet_rows(&st.board, sel.as_ref());
-    view::annotate_rows(&mut rows, &views.read());
+    let bar = view::top_bar_for(&st);
+    let mut rows = view::fleet_rows_in(&st.board, sel.as_ref(), &st.collapsed);
+    view::annotate_rows(&mut rows, &views.read(), det.now, &st.moved);
+    let rows = view::fleet_window(rows, fleet_px());
+    let palette = view::palette_view(&st, &keymap);
+    let confirm = view::confirm_view(&st);
+    let why = (st.why && view.is_some()).then(|| view::why_view(&det.why, 6));
+    let acts = view
+        .as_ref()
+        .map(|v| view::session_actions(v, &h.cfg, &keymap, det.now, st.why))
+        .unwrap_or_default();
     let hints = view::footer_hints(&st, &keymap, &h.cfg, view.as_ref(), live);
     let prompt = view::prompt_view(&st, &h.cfg);
     let help = st.help.then(|| view::help_sections(&keymap, &h.cfg));
@@ -223,9 +310,10 @@ pub fn App() -> Element {
                 div { class: "left",
                     div { class: "section-label", "Fleet" }
                     Fleet {
-                        rows,
+                        win: rows,
+                        compact: fit.compact,
                         empty: view::empty_fleet(&st.filter, &st.query, &keymap, &h.cfg),
-                        onselect: move |id| dispatch.call(Action::Select(id)),
+                        onaction: move |a| dispatch.call(a),
                     }
                 }
                 div { class: "center",
@@ -238,7 +326,9 @@ pub fn App() -> Element {
                             span { class: "spacer" }
                             if !fit.compact {
                                 if let Some(r) = hd.repo { span { class: "meta", "{r}" } }
-                                if let Some(p) = hd.context_pct { span { class: "meta", "ctx {p}%" } }
+                                if let Some(p) = hd.context_pct {
+                                    span { class: view::context_class(p, &h.cfg), "context {p}%" }
+                                }
                                 span { class: "meta", "{hd.status}" }
                                 span { class: "meta", "{hd.age}" }
                             }
@@ -289,8 +379,12 @@ pub fn App() -> Element {
                         selected: view.is_some(),
                         details: view.as_ref().map(|v| view::session_details(v, live)).unwrap_or_default(),
                         attention: view.as_ref().map(|v| v.attention.iter().map(|a| a.name.replace('_', " ")).collect()).unwrap_or_default(),
+                        actions: acts,
+                        why,
                         prs: view::pr_cards(&det.prs, &h.cfg, det.now),
+                        open_key: keymap.key_for(&Action::OpenPr),
                         timeline: view::timeline(&det.events, det.now, 14),
+                        onaction: move |a| dispatch.call(a),
                     }
                   }
                 }
@@ -304,6 +398,12 @@ pub fn App() -> Element {
                     span { class: "toast-dot" }
                     span { "{t.text}" }
                 }
+            }
+            if let Some(p) = palette {
+                Palette { p, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some(c) = confirm {
+                ConfirmDialog { c, onaction: move |a| dispatch.call(a) }
             }
             if let Some(sections) = help {
                 div { class: "overlay",

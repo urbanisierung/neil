@@ -132,8 +132,39 @@ pub enum Action {
     /// Move the wizard's highlighted choice (arrows / Tab while in the wizard).
     ChoiceNext,
     ChoicePrev,
-    /// Pointer pick of a wizard choice (not bindable).
+    /// Pointer pick of a wizard choice or palette hit (not bindable).
     PickChoice(String),
+    /// Command palette over every action and session.
+    Palette,
+    /// Archive / terminate the selected session (both ask first).
+    Archive,
+    Terminate,
+    /// Personal overlay of the selected session.
+    TogglePin,
+    ToggleMute,
+    /// Snooze for an hour, or wake a snoozed session.
+    Snooze,
+    /// Snooze for this many seconds (palette; not bindable).
+    SnoozeFor(u32),
+    EditNote,
+    /// Pick option `n` (1–9) of a numbered prompt.
+    AnswerOption(u8),
+    /// Open the session's pull request in the browser.
+    OpenPr,
+    /// Fold / unfold the selected session's group.
+    ToggleCollapse,
+    /// Fold / unfold a group by key (pointer; not bindable).
+    ToggleGroup(String),
+    /// Fleet order by name instead of by urgency.
+    ToggleStable,
+    /// Rule trace in the inspector.
+    ToggleWhy,
+    /// Pointer pick of the palette hit at this index of the current hits (not bindable).
+    PickHit(usize),
+    /// One wizard step back (Backspace on an empty wizard input; not bindable).
+    WizardBack,
+    /// Move the selection by this many rows (fleet "more" markers; not bindable).
+    SelectBy(i32),
 }
 
 impl Action {
@@ -153,7 +184,25 @@ impl Action {
             "toggle_help" => Self::ToggleHelp,
             "filter" => Self::Filter,
             "clear_filter" => Self::ClearFilter,
+            "palette" => Self::Palette,
+            "archive" => Self::Archive,
+            "terminate" => Self::Terminate,
+            "toggle_pin" => Self::TogglePin,
+            "toggle_mute" => Self::ToggleMute,
+            "snooze" => Self::Snooze,
+            "edit_note" => Self::EditNote,
+            "open_pr" => Self::OpenPr,
+            "toggle_collapse" => Self::ToggleCollapse,
+            "toggle_stable_order" => Self::ToggleStable,
+            "explain" => Self::ToggleWhy,
             _ => {
+                if let Some(n) = s.strip_prefix("answer_option:") {
+                    return n
+                        .parse()
+                        .ok()
+                        .filter(|n| (1..=9).contains(n))
+                        .map(Self::AnswerOption);
+                }
                 return s
                     .strip_prefix("open_wizard:")
                     .map(|w| Self::OpenWizard(w.into()));
@@ -190,8 +239,23 @@ impl Keymap {
             ("esc", Cancel),
             ("?", ToggleHelp),
             ("/", Filter),
+            ("ctrl+p", Palette),
+            ("a", Archive),
+            ("x", Terminate),
+            ("p", TogglePin),
+            ("m", ToggleMute),
+            ("z", Snooze),
+            ("e", EditNote),
+            ("o", OpenPr),
+            ("c", ToggleCollapse),
+            ("s", ToggleStable),
+            ("w", ToggleWhy),
         ];
-        Self(d.into_iter().map(|(k, a)| (chord(k), a)).collect())
+        let mut m: HashMap<_, _> = d.into_iter().map(|(k, a)| (chord(k), a)).collect();
+        for n in 1..=9u8 {
+            m.insert(KeyChord::plain(&n.to_string()), AnswerOption(n));
+        }
+        Self(m)
     }
 
     /// Config entries override defaults; duplicates among config entries are errors.
@@ -237,15 +301,50 @@ impl Keymap {
             .map(KeyChord::label)
     }
 
-    /// In `LineInput`/`Wizard` only enter+esc resolve; all else is text.
+    /// What a key press means in the whole UI state. On top of [`resolve`](Self::resolve):
+    /// while the help overlay covers the screen only closing it works, and a key held
+    /// down (auto-repeat) only repeats movement — never an answer, a confirm or a command.
+    pub fn resolve_in(
+        &self,
+        c: &KeyChord,
+        st: &crate::model::UiState,
+        repeat: bool,
+    ) -> Option<Action> {
+        let a = self.resolve(c, &st.mode)?;
+        let moves = matches!(
+            a,
+            Action::SelectUp | Action::SelectDown | Action::ChoiceNext | Action::ChoicePrev
+        );
+        if repeat && !moves {
+            return None;
+        }
+        let covered = st.help && matches!(st.mode, Mode::Normal);
+        if covered && !matches!(a, Action::Cancel | Action::ToggleHelp) {
+            return None;
+        }
+        Some(a)
+    }
+
+    /// In the text modes only enter+esc (and list movement) resolve; all else is text.
+    /// A confirm question takes `y` / Enter and `n` / Esc, nothing else.
     pub fn resolve(&self, c: &KeyChord, mode: &Mode) -> Option<Action> {
+        let list = matches!(mode, Mode::Wizard | Mode::Palette);
         match mode {
             Mode::Normal => self.0.get(c).cloned(),
+            Mode::Confirm(_) => match (c.key.as_str(), c.ctrl || c.alt) {
+                ("enter" | "y", false) => Some(Action::Submit),
+                ("esc", _) | ("n", false) => Some(Action::Cancel),
+                _ => None,
+            },
             _ => match (c.key.as_str(), c.ctrl || c.alt) {
                 ("enter", false) => Some(Action::Submit),
                 ("esc", _) => Some(Action::Cancel),
-                ("down" | "tab", false) if matches!(mode, Mode::Wizard) => Some(Action::ChoiceNext),
-                ("up", false) if matches!(mode, Mode::Wizard) => Some(Action::ChoicePrev),
+                ("down" | "tab", false) if list => Some(Action::ChoiceNext),
+                ("up", false) if list => Some(Action::ChoicePrev),
+                // The palette key closes the palette again.
+                _ if matches!(mode, Mode::Palette) && self.0.get(c) == Some(&Action::Palette) => {
+                    Some(Action::Cancel)
+                }
                 _ => None,
             },
         }

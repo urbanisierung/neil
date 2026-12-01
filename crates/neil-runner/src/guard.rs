@@ -67,18 +67,48 @@ pub fn sanitize_line(s: &str) -> Result<Vec<u8>, GuardError> {
     Ok(v)
 }
 
+/// A menu option number that may be typed into a PTY. The only constructor accepts `1..=9`,
+/// so an `Answer::Option` can never carry anything but one ASCII digit.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct MenuDigit(u8);
+
+impl MenuDigit {
+    pub fn new(n: u8) -> Option<Self> {
+        (1..=9).contains(&n).then_some(Self(n))
+    }
+    pub fn get(self) -> u8 {
+        self.0
+    }
+}
+
+/// The closed set of answers that can be typed into a prompt. No variant carries free bytes.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
     Yes,
     No,
     Enter,
+    /// Pick option `n` of a numbered menu: the digit alone, no Enter (the menu acts on the
+    /// digit; an extra Enter could confirm whatever prompt comes next).
+    Option(MenuDigit),
 }
 impl Answer {
     pub fn bytes(&self) -> &'static [u8] {
+        const DIGITS: [&[u8]; 9] = [b"1", b"2", b"3", b"4", b"5", b"6", b"7", b"8", b"9"];
         match self {
             Answer::Yes => b"y\r",
             Answer::No => b"n\r",
             Answer::Enter => b"\r",
+            Answer::Option(d) => DIGITS[(d.get() - 1) as usize],
+        }
+    }
+
+    /// Name recorded in the event log and shown in feedback (`Yes`, `Option 2`).
+    pub fn name(&self) -> String {
+        match self {
+            Answer::Yes => "Yes".into(),
+            Answer::No => "No".into(),
+            Answer::Enter => "Enter".into(),
+            Answer::Option(d) => format!("Option {}", d.get()),
         }
     }
 }
