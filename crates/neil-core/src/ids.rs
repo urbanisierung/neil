@@ -64,6 +64,7 @@ impl FromStr for RepoSlug {
             !p.is_empty()
                 && p != "."
                 && p != ".."
+                && !p.starts_with('-')
                 && p.chars()
                     .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
         };
@@ -87,4 +88,16 @@ impl<'de> Deserialize<'de> for RepoSlug {
 pub struct PrRef {
     pub repo: RepoSlug,
     pub number: u64,
+}
+
+#[cfg(test)]
+mod repo_slug_tests {
+    use super::RepoSlug;
+
+    #[test]
+    fn rejects_leading_dash() {
+        assert!("-o/repo".parse::<RepoSlug>().is_err());
+        assert!("org/--force".parse::<RepoSlug>().is_err());
+        assert!("org/repo-x".parse::<RepoSlug>().is_ok());
+    }
 }
