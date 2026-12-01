@@ -15,6 +15,7 @@ fn p(fp: u8, d: bool, ctx: Option<u8>) -> Probe {
         decision: d.then(|| DecisionPrompt {
             kind: DecisionKind::YesNo,
             line: "ok? (y/n)".into(),
+            fp: [7; 32],
         }),
         context_pct: ctx,
         fingerprint: [fp; 32],

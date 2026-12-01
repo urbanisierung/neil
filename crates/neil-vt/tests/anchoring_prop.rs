@@ -1,6 +1,6 @@
 //! Properties of the anchoring rule (`neil_vt::decision`, module docs) over generated screens,
 //! on the text (`extract`) and through a terminal engine (`probe`, which adds the cursor).
-use neil_vt::decision::{extract, extract_at, is_chrome, tidy};
+use neil_vt::decision::{extract, extract_at, extract_vt, is_chrome, tidy};
 use neil_vt::*;
 use proptest::prelude::*;
 
@@ -42,18 +42,17 @@ fn menu() -> impl Strategy<Value = Prompt> {
         question(),
         prop::collection::vec("[A-Za-z][A-Za-z ,']{0,15}", 2..=6),
         any::<prop::sample::Index>(),
-        prop::sample::select(vec!['❯', '>']),
         any::<bool>(),
         any::<bool>(),
     )
-        .prop_map(|(q, labels, at, glyph, gap, boxed)| {
+        .prop_map(|(q, labels, at, gap, boxed)| {
             let at = at.index(labels.len());
             let mut lines = vec![q];
             if gap {
                 lines.push(String::new());
             }
             for (i, l) in labels.iter().enumerate() {
-                let mark = if i == at { glyph } else { ' ' };
+                let mark = if i == at { '❯' } else { ' ' };
                 lines.push(format!("{mark} {}. {l}", i + 1));
             }
             if boxed {
@@ -175,6 +174,36 @@ proptest! {
         prop_assert_eq!(kind_of(&s), None, "{:?}", s);
     }
 
+    /// (e) A yes / no or free-text row that is the wrapped tail of a longer line, or that
+    /// follows a line number and a quote mark, is never a decision.
+    #[test]
+    fn e_wrapped_tail_is_not_a_prompt(
+        p in prop_oneof![yes_no(), free()],
+        head in "[!-~][ -~]{0,200}",
+        pad in prop::sample::select(vec!['x', ' ']),
+        above in prop::collection::vec(ascii_line(), 0..5),
+    ) {
+        // pad the logical line so that the prompt text starts exactly on a new row
+        // (blank padding leaves nothing to see at the edge: only the engine knows it wrapped)
+        let fill = COLS as usize - head.len() % COLS as usize;
+        let mut s = above;
+        s.push(format!("{head}{}{}", pad.to_string().repeat(fill), p.lines[0]));
+        prop_assert_eq!(kind_of(&s), None, "{:?}", s);
+    }
+
+    #[test]
+    fn e_numbered_quoted_row_is_not_a_prompt(
+        p in prop_oneof![yes_no(), free()],
+        n in 0u32..100_000,
+        pad in " {0,3}",
+        gutter in prop::sample::select(vec!["", " ", "  ", " │ ", "| "]),
+        mark in prop::sample::select(vec!["+", "-", ">", "#", "$", "//", "\""]),
+    ) {
+        let s = vec![format!("{pad}{n}{gutter}{mark} {}", p.lines[0])];
+        prop_assert!(!pending(&s), "{:?}", s);
+        prop_assert_eq!(kind_of(&s), None, "{:?}", s);
+    }
+
     /// (b) No prompt pattern anywhere: never a decision, not even a card.
     #[test]
     fn b_no_pattern_no_decision_text(
@@ -183,7 +212,7 @@ proptest! {
     ) {
         let s = lines.join("\n");
         prop_assume!(shapeless(&s));
-        prop_assert_eq!(extract_at(&s, cursor), None);
+        prop_assert_eq!(extract_at(&s, cursor, None), None);
     }
 
     #[test]
@@ -220,12 +249,16 @@ proptest! {
 
     /// (d) Never panics; and what it reports is consistent, whatever the screen.
     #[test]
-    fn d_arbitrary_text_never_panics(s in any::<String>(), cursor in any::<Option<(u16, u16)>>()) {
+    fn d_arbitrary_text_never_panics(
+        s in any::<String>(),
+        cursor in any::<Option<(u16, u16)>>(),
+        cols in any::<Option<u16>>(),
+    ) {
         let _ = (is_chrome(&s), tidy(&s));
-        if let Some(d) = extract_at(&s, cursor) {
+        if let Some(d) = extract_at(&s, cursor, cols) {
             prop_assert!(!d.anchored || d.pending);
             prop_assert!(d.pending || (1..=99).all(|n| !d.has_option(n)));
-            // a cursor can only take the claim away
+            // a cursor and a width can only take the claim away
             let free = extract(&s).unwrap();
             prop_assert!(!d.pending || free.pending);
         }
@@ -241,8 +274,11 @@ proptest! {
         e.feed(s.as_bytes());
         let p = probe(&*e, &ProbePatterns::default());
         // the probe reports exactly the pending prompt of the one shared parser
-        let d = extract_at(&e.screen_text(), Some(e.cursor()));
-        prop_assert_eq!(p.decision.is_some(), d.is_some_and(|d| d.pending));
+        let d = extract_vt(&*e);
+        prop_assert_eq!(p.decision.is_some(), d.as_ref().is_some_and(|d| d.pending));
+        // what the engine knows beyond the text (wrapped rows) can only take the claim away
+        let text = extract_at(&e.screen_text(), Some(e.cursor()), Some(cols));
+        prop_assert!(p.decision.is_none() || text.is_some_and(|d| d.pending));
     }
 
     #[test]

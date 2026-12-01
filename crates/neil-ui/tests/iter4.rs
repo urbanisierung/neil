@@ -655,3 +655,12 @@ fn answers_are_held_while_the_terminal_shows_history() {
         [Cmd::Answer { .. }]
     ));
 }
+
+#[test]
+fn card_offers_yes_no_only_for_a_yes_no_prompt() {
+    let v = views();
+    let km = Keymap::defaults();
+    let d = decision_view(&v[0], Some("Do you want to continue?\n"), true, &km).unwrap();
+    let acts: Vec<_> = d.choices.iter().map(|c| c.action.clone()).collect();
+    assert_eq!(acts, [LineInput, AnswerEnter]);
+}

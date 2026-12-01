@@ -127,6 +127,9 @@ impl VtEngine for Vt100Engine {
     fn title(&self) -> Option<String> {
         self.p.callbacks().title.clone()
     }
+    fn row_wrapped(&self, row: u16) -> bool {
+        self.p.screen().row_wrapped(row)
+    }
     fn generation(&self) -> u64 {
         self.gen_
     }
@@ -178,6 +181,9 @@ impl VtEngine for Frozen {
     }
     fn title(&self) -> Option<String> {
         self.title.clone()
+    }
+    fn row_wrapped(&self, row: u16) -> bool {
+        self.s.row_wrapped(row)
     }
     fn generation(&self) -> u64 {
         self.generation

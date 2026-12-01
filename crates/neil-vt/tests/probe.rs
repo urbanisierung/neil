@@ -136,6 +136,8 @@ fn menus_need_one_cursor_row_and_a_question() {
     assert_eq!(kind("Pick:\n❯ 1. a\n❯ 2. b"), None);
     assert_eq!(kind("> 1. quoted\n> 2. list"), None);
     assert_eq!(kind("❯ 1. a\n  2. b"), None);
+    assert_eq!(kind("Pick:\n❯ 1. a"), None);
+    assert_eq!(kind("Pick:\n> 1. a\n  2. b"), None);
     // the cursor may be on any row
     assert_eq!(
         kind("Pick:\n  1. a\n❯ 2. b\n  3. c"),
@@ -204,4 +206,84 @@ fn demo_screens_are_detected() {
     assert_eq!(kind(yn), Some(DecisionKind::YesNo));
     let working = "\x1b[1m● Bash\x1b[0m cargo check --workspace\n\n\x1b[35m✻\x1b[0m Wiring pagination into the list endpoint… \x1b[90m(48s · esc to interrupt)\x1b[0m\n\n\x1b[90m  41% context used\x1b[0m\n";
     assert_eq!(kind(working), None);
+}
+
+// ---- safety review, iteration 5 ----
+
+/// A numbered draft or quoted list is not a menu: `>` is never the cursor, one option is
+/// not a menu, and a rule between the text above and the options means nobody asked.
+#[test]
+fn drafts_and_quoted_lists_are_not_menus() {
+    for s in [
+        // the agent's input box holding a draft, hint line below
+        "● Done.\n\n╭──────────────────────────────╮\n│ > 1. also fix lint           │\n╰──────────────────────────────╯\n  ? for shortcuts",
+        // plain output ending in a quoted list item
+        "Notes:\n> 1. run make install\n",
+        // a draft between rules, with and without output above
+        "──────────────────\n❯ 1. alpha\n  2. beta\n──────────────────\n",
+        "● Done.\n──────────────────\n❯ 1. alpha\n  2. beta\n──────────────────\n  ? for shortcuts",
+        "Which one?\n╭────────────────╮\n│ ❯ 1. alpha     │\n│   2. beta      │\n╰────────────────╯\n",
+    ] {
+        assert_eq!(p(s).decision, None, "{s:?}");
+    }
+}
+
+fn at(cols: u16, s: &str) -> Option<DecisionKind> {
+    let mut e = new_engine(Size { rows: 24, cols });
+    e.feed(s.replace('\n', "\r\n").as_bytes());
+    probe(&*e, &ProbePatterns::default())
+        .decision
+        .map(|d| d.kind)
+}
+
+/// A long quoted line whose wrapped tail looks like a prompt, and a numbered diff row.
+#[test]
+fn wrapped_and_numbered_quoted_lines_are_not_prompts() {
+    let pad = "x".repeat(40 - 2 - 4);
+    for tail in ["Proceed? (y/n)", "Do you want to proceed?"] {
+        // one logical line, wrapped by the terminal at 40 columns
+        let s = format!("+ {pad}    {tail}");
+        assert_eq!(at(40, &s), None, "{s:?}");
+        assert_eq!(at(40, &format!("cargo build\n{s}")), None, "{s:?}");
+        // the same rows when the terminal is wider: the line above simply ended
+        assert!(at(60, &format!("+ {pad}\n{tail}")).is_some());
+    }
+    for s in [
+        " 12 + # Proceed? (y/n)",
+        "12 - Proceed? (y/n)",
+        "  7 │ + Do you want to proceed?",
+        "120 # Proceed? [y/N]",
+    ] {
+        assert_eq!(kind(s), None, "{s:?}");
+    }
+    // a question that merely starts with a number still waits
+    assert_eq!(
+        kind("3 files changed. Proceed? (y/n)"),
+        Some(DecisionKind::YesNo)
+    );
+}
+
+/// The prompt's own fingerprint ignores the chrome below it; the screen's does not.
+#[test]
+fn prompt_fp_covers_the_prompt_rows_only() {
+    let menu = "Run it?\n❯ 1. Yes\n  2. No\n";
+    let (a, b) = (
+        p(&format!("{menu}\n  41% context used")),
+        p(&format!("{menu}\n  42% context used")),
+    );
+    assert_ne!(a.fingerprint, b.fingerprint);
+    assert_eq!(
+        a.decision.as_ref().unwrap().fp,
+        b.decision.as_ref().unwrap().fp
+    );
+    let fp = |s: &str| p(s).decision.unwrap().fp;
+    assert_eq!(
+        fp("Proceed? (y/n)\n  41% context used"),
+        fp("log\nProceed? (y/n)\n  Esc to cancel")
+    );
+    // the question, an option or the cursor row changed: another prompt
+    assert_ne!(fp(menu), fp("Run that?\n❯ 1. Yes\n  2. No\n"));
+    assert_ne!(fp(menu), fp("Run it?\n❯ 1. Yes\n  2. Never\n"));
+    assert_ne!(fp(menu), fp("Run it?\n  1. Yes\n❯ 2. No\n"));
+    assert_ne!(fp("Proceed? (y/n)"), fp("Delete? (y/n)"));
 }

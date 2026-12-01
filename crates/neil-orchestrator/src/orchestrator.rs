@@ -151,7 +151,8 @@ struct Live {
     pid: u32,
     watch: WatchState,
     active: bool,
-    /// Screen fingerprint at the time of the last answer; that prompt is not re-reported.
+    /// Fingerprint of the prompt rows (`DecisionPrompt::fp`, not the whole screen) at the
+    /// time of the last answer; that prompt is not re-reported and not answered again.
     ack_fp: Option<[u8; 32]>,
     terminating: bool,
 }
@@ -474,7 +475,7 @@ impl Orchestrator {
             l.pump();
             let vt = lock(&l.vt);
             let p = neil_vt::probe(&**vt, &self.pats);
-            let pending = p.decision.is_some() && l.ack_fp != Some(p.fingerprint);
+            let pending = p.decision.is_some_and(|d| l.ack_fp != Some(d.fp));
             (l.pid, vt.generation(), pending.then_some(p.fingerprint))
         };
         let state = self.d.db.get_session(id).ok()?.state;
@@ -519,15 +520,19 @@ impl Orchestrator {
                 return Err(GuardError::Stale("screen changed".into()).into());
             }
             let p = neil_vt::probe(&**vt, &self.pats);
-            let Some(prompt) = p
-                .decision
-                .as_ref()
-                .filter(|_| l.ack_fp != Some(p.fingerprint))
-            else {
+            // "Already answered" is about the prompt's own rows: the status line below it
+            // may tick (41% → 42% context) without making it a new prompt.
+            let Some(prompt) = p.decision.as_ref().filter(|d| l.ack_fp != Some(d.fp)) else {
                 return Err(OrchError::NoDecision);
             };
             if g.fingerprint != Some(p.fingerprint) {
                 return Err(GuardError::Stale("decision changed".into()).into());
+            }
+            // `y` / `n` are only typed into a yes / no line. In a menu `n` is not "no" (and
+            // the Enter after it confirms the highlighted option); a free-text question
+            // takes a line, not a letter. Enter stays allowed for every pending prompt.
+            if matches!(a, Answer::Yes | Answer::No) && prompt.kind != DecisionKind::YesNo {
+                return Err(OrchError::Denied("yes / no only answers a yes / no prompt"));
             }
             if let Answer::Option(n) = a {
                 // A digit is only typed into a numbered menu that is unmistakably the
@@ -536,14 +541,14 @@ impl Orchestrator {
                     return Err(OrchError::Denied("numbered answers are local only"));
                 }
                 let numbered = matches!(prompt.kind, DecisionKind::Numbered(_));
-                let offered = decision::extract_at(&vt.screen_text(), Some(vt.cursor()))
-                    .is_some_and(|d| d.has_option(n.get()));
+                let offered = decision::extract_vt(&**vt).is_some_and(|d| d.has_option(n.get()));
                 if !numbered || !offered {
                     return Err(OrchError::Denied("no such option on screen"));
                 }
             }
+            let answered = prompt.fp;
             drop(vt);
-            l.ack_fp = Some(p.fingerprint);
+            l.ack_fp = Some(answered);
         }
         self.d.backend.send_input(&g.session_id, a.bytes()).await?;
         self.emit(
@@ -779,7 +784,9 @@ impl Orchestrator {
         };
         let vt = lock(&vt);
         let o = Default::default();
-        let html = match vt.scrollback_view(back).filter(|_| back > 0) {
+        // The live view (every ordinary render) must not copy the screen and its history.
+        let view = (back > 0).then(|| vt.scrollback_view(back)).flatten();
+        let html = match view {
             Some((view, _)) => render_html_trimmed(&*view, &o),
             None => render_html_trimmed(&**vt, &o),
         };
@@ -858,8 +865,8 @@ impl Orchestrator {
                     continue;
                 }
                 let mut p = neil_vt::probe(&**lock(&l.vt), &self.pats);
-                match l.ack_fp {
-                    Some(fp) if fp == p.fingerprint => p.decision = None,
+                match (l.ack_fp, &p.decision) {
+                    (Some(fp), Some(d)) if fp == d.fp => p.decision = None,
                     _ => l.ack_fp = None,
                 }
                 let prev = l.watch.clone();

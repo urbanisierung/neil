@@ -33,7 +33,6 @@ fn the_card_and_the_probe_share_one_notion_of_pending() {
     for s in [
         "building...\nOverwrite config.toml? (y/n) ",
         "Run it?\n❯ 1. Yes\n  2. No\n",
-        "Run it?\n> 1. Yes\n  2. No\n",
         "Run it?\n❯ 1. Yes\n  2. No\n  Esc to cancel · Tab to amend\n\n  41% context used",
         "Do you want to proceed?",
     ] {
@@ -42,6 +41,14 @@ fn the_card_and_the_probe_share_one_notion_of_pending() {
     // shown (the card may say what is on screen), but nothing may be typed into them
     for s in [
         "Overwrite config.toml? (y/n) y\n$ ",
+        // `>` is quoted text or a draft, never the menu cursor (safety review, iteration 5)
+        "Run it?\n> 1. Yes\n  2. No\n",
+        // a lone option, and options under a rule instead of a question
+        "Run it?\n❯ 1. Yes\n",
+        "output\n────────\n❯ 1. alpha\n  2. beta\n────────\n",
+        // a numbered diff / gutter row
+        " 12 + # Proceed? (y/n)",
+        "12 │ - Do you want to proceed?",
         "+ Overwrite config.toml? (y/n)",
         "Run it?\n❯ 1. Yes\n  2. No\n$ ",
         "Run it?\n❯ 1. Yes\n  2. No\n● Bash cargo test",
@@ -56,11 +63,45 @@ fn the_card_and_the_probe_share_one_notion_of_pending() {
     assert!(d.pending && !d.anchored && !d.has_option(1));
     // the cursor (when known) must be at the prompt: rows 0..=3 here
     let s = "Run it?\n❯ 1. Yes\n  2. No\n";
-    assert!(extract_at(s, Some((3, 0))).unwrap().anchored);
-    assert!(extract_at(s, Some((1, 2))).unwrap().pending);
-    assert!(!extract_at(s, Some((9, 0))).unwrap().pending);
+    assert!(extract_at(s, Some((3, 0)), None).unwrap().anchored);
+    assert!(extract_at(s, Some((1, 2)), None).unwrap().pending);
+    assert!(!extract_at(s, Some((9, 0)), None).unwrap().pending);
     let below = format!("log\n{s}");
-    assert!(!extract_at(&below, Some((0, 0))).unwrap().pending);
+    assert!(!extract_at(&below, Some((0, 0)), None).unwrap().pending);
+}
+
+/// Safety review, iteration 5: "quoted text" is judged per logical line, not per screen row.
+#[test]
+fn the_wrapped_tail_of_a_longer_line_is_not_a_prompt() {
+    use neil_vt::decision::extract_at;
+    let pending = |s: &str, cols| extract_at(s, None, Some(cols)).unwrap().pending;
+    let head = format!("+ {}", "x".repeat(18)); // 20 cells
+    for tail in ["Proceed? (y/n)", "Do you want to proceed?"] {
+        let s = format!("{head}\n{tail}");
+        assert!(!pending(&s, 20), "{s:?}");
+        assert!(pending(&s, 21), "the row above ends before the edge: {s:?}");
+        assert!(
+            extract_at(&s, None, None).unwrap().pending,
+            "no width, no claim"
+        );
+    }
+    // wide characters: two cells each, never under-counted
+    assert!(!pending(
+        &format!("{}\nProceed? (y/n)", "漢".repeat(10)),
+        20
+    ));
+    // full-width chrome above is not a wrap: a rule, a box edge, a row of the same box
+    let rule = "─".repeat(20);
+    assert!(pending(&format!("{rule}\nProceed? (y/n)"), 20));
+    let edge = format!("╭{}╮", "─".repeat(18));
+    assert!(pending(&format!("{edge}\n│ Overwrite? (y/n)  │"), 20));
+    let row = format!("│ {:<16} │", "config.toml");
+    assert!(pending(
+        &format!("{edge}\n{row}\n│ Overwrite? (y/n)  │"),
+        20
+    ));
+    // … but a boxed row above an unboxed tail is
+    assert!(!pending(&format!("{row}\nProceed? (y/n)"), 20));
 }
 
 #[test]

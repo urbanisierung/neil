@@ -1,4 +1,4 @@
-use crate::decision::{Form, locate};
+use crate::decision::{Form, locate_vt};
 use crate::engine::VtEngine;
 use regex::Regex;
 use sha2::{Digest, Sha256};
@@ -14,6 +14,11 @@ pub enum DecisionKind {
 pub struct DecisionPrompt {
     pub kind: DecisionKind,
     pub line: String,
+    /// Hash of the prompt's own rows only (question through last option, or the yes / no
+    /// line). Chrome below the prompt (hints, the `N% context` status line) is not part of
+    /// it, so it identifies "this prompt" across status-line redraws. The whole-screen
+    /// [`Probe::fingerprint`] is what guards are bound to.
+    pub fp: [u8; 32],
 }
 
 #[derive(Clone, Debug)]
@@ -40,7 +45,8 @@ impl Default for ProbePatterns {
 /// Probe the live screen. `decision` is only set for a prompt that is *pending* by the
 /// anchoring rule of [`crate::decision`]: prompt-shaped, the last meaningful content on
 /// screen (only blank lines, box borders, known key-hint footers and the context status
-/// line may follow) and with the terminal cursor at or just below it. An old prompt that
+/// line may follow), not the wrapped tail of a longer line (judged with the engine's wrap flags and width)
+/// and with the terminal cursor at or just below it. An old prompt that
 /// scrolled up above later output, or a `(y/n)` inside a diff or a log, is not a decision.
 pub fn probe(vt: &dyn VtEngine, pats: &ProbePatterns) -> Probe {
     let text = vt.screen_text();
@@ -51,7 +57,7 @@ pub fn probe(vt: &dyn VtEngine, pats: &ProbePatterns) -> Probe {
         .captures(&text)
         .and_then(|c| c.get(1)?.as_str().parse::<u32>().ok())
         .map(|v| v.min(100) as u8);
-    let decision = locate(&text, Some(vt.cursor()))
+    let decision = locate_vt(vt, &text)
         .filter(|f| f.decision.pending)
         .map(|f| DecisionPrompt {
             kind: match f.form {
@@ -63,6 +69,7 @@ pub fn probe(vt: &dyn VtEngine, pats: &ProbePatterns) -> Probe {
                 }
             },
             line: f.line,
+            fp: Sha256::digest(f.rows.join("\n").as_bytes()).into(),
         });
     Probe {
         decision,

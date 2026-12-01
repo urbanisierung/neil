@@ -283,8 +283,10 @@ async fn menu(first: &[u8]) -> (H, neil_core::SessionId, usize) {
 
 #[tokio::test]
 async fn a_prompt_is_answered_once_even_without_a_tick() {
-    for a in [opt(1), Answer::Yes, Answer::Enter] {
-        let (h, id, n) = menu(MENU).await;
+    // (Iteration 5: `Answer::Yes` used to be sent into MENU here. `y` / `n` are no longer
+    // typed into a menu, so the yes case now runs on the y/n screen.)
+    for (first, a) in [(MENU, opt(1)), (YN, Answer::Yes), (MENU, Answer::Enter)] {
+        let (h, id, n) = menu(first).await;
         let g = h.o.issue_guard(&id).unwrap();
         h.o.answer(g, a, Surface::Local).await.unwrap();
         // key repeat / double tap: same screen, fresh guard, no tick in between
@@ -648,4 +650,100 @@ async fn short_question_is_not_clipped_and_no_question_no_detail() {
     let (h, _, _) = menu(YN).await;
     let d = h.os.sent()[0].detail.clone();
     assert!(d.as_deref().is_none_or(|d| !d.is_empty()), "{d:?}");
+}
+
+// ---- safety review, iteration 5 ----
+
+/// `n` on `❯ 1. Yes / 2. No` would type `n\r`, and that Enter may confirm "1. Yes".
+#[tokio::test]
+async fn yes_no_are_only_typed_into_a_yes_no_prompt() {
+    let mut c = cfg();
+    c.surface.remote.enabled = true;
+    let boxed = "\u{256d}\u{2500}\u{2500}\u{256e}\r\n\u{2502} Run it?  \u{2502}\r\n\u{2502} \u{276f} 1. Yes \u{2502}\r\n\u{2502}   2. No  \u{2502}\r\n\u{2570}\u{2500}\u{2500}\u{256f}\r\n";
+    for first in [MENU, boxed.as_bytes(), b"Do you want to proceed?"] {
+        let h = harness(c.clone(), vec![first.to_vec()]);
+        let id = h.o.spawn(req("x")).await.unwrap();
+        h.o.tick().await;
+        assert_eq!(h.db.get_session(&id).unwrap().state, "needs_me");
+        let n = h.fake.inputs(&id).len();
+        for via in [Surface::Local, Surface::Remote] {
+            for a in [Answer::No, Answer::Yes] {
+                let g = h.o.issue_guard(&id).unwrap();
+                assert!(g.fingerprint.is_some());
+                let r = h.o.answer(g, a, via).await;
+                // refused for the prompt's kind, not merely by the surface gate
+                assert!(
+                    matches!(r, Err(OrchError::Denied(why)) if why != "gate"),
+                    "{a:?} {via:?} {r:?}"
+                );
+            }
+        }
+        // inbound bridge text "n" / "yes" is not an answer to a menu either
+        for answer in ["n", "yes"] {
+            let _ =
+                h.o.handle_inbound(
+                    "slack",
+                    Inbound::Answer {
+                        thread: "mock-1".into(),
+                        answer: answer.into(),
+                    },
+                )
+                .await;
+        }
+        assert_eq!(h.fake.inputs(&id).len(), n, "nothing typed");
+        let evs = h.db.events_since(&id, 0).unwrap();
+        assert!(evs.iter().all(|e| e.kind != "user.answered"));
+        // a refused answer does not use the prompt up: Enter still confirms it, as before
+        let g = h.o.issue_guard(&id).unwrap();
+        h.o.answer(g, Answer::Enter, Surface::Local).await.unwrap();
+        assert_eq!(h.fake.inputs(&id).last().unwrap(), b"\r");
+    }
+}
+
+/// The `N% context` line below a prompt is chrome: when it ticks, the screen (and so the
+/// guard fingerprint) changes, but the prompt above it is the same, already answered one.
+#[tokio::test]
+async fn an_answered_prompt_stays_answered_when_only_the_status_line_changes() {
+    let yn = b"Do you want to proceed? (y/n)\r\n\r\n  41% context used".to_vec();
+    let mut m = MENU.to_vec();
+    m.extend_from_slice(b"  Esc to cancel\r\n\r\n  41% context used");
+    for (first, a) in [(m, Answer::Enter), (yn, Answer::Yes)] {
+        for tick in [false, true] {
+            let (h, id, n) = menu(&first).await;
+            let g = h.o.issue_guard(&id).unwrap();
+            h.o.answer(g, a, Surface::Local).await.unwrap();
+            for pct in [42, 43] {
+                let line = format!("\r\x1b[2K  {pct}% context used");
+                h.fake.push_output(&id, line.as_bytes()).unwrap();
+                if tick {
+                    h.o.tick().await;
+                }
+                assert!(
+                    h.o.screen_text(&id)
+                        .unwrap()
+                        .contains(&format!("{pct}% context"))
+                );
+                let g = h.o.issue_guard(&id).unwrap();
+                assert!(g.fingerprint.is_none(), "answered, not pending ({pct}%)");
+                let r = h.o.answer(g, a, Surface::Local).await;
+                assert!(matches!(r, Err(OrchError::NoDecision)), "{pct}% {r:?}");
+                // even a guard carrying the new screen's fingerprint does not help
+                let mut g = h.o.issue_guard(&id).unwrap();
+                g.fingerprint = Some([9; 32]);
+                let r = h.o.answer(g, a, Surface::Local).await;
+                assert!(matches!(r, Err(OrchError::NoDecision)), "{pct}% {r:?}");
+            }
+            assert_eq!(h.fake.inputs(&id).len(), n + 1, "typed once (tick: {tick})");
+        }
+    }
+    // a prompt that really is another one (the question changed) can be answered again
+    let (h, id, n) = menu(YN).await;
+    let g = h.o.issue_guard(&id).unwrap();
+    h.o.answer(g, Answer::Yes, Surface::Local).await.unwrap();
+    h.fake
+        .push_output(&id, b" y\r\nok\r\nDo you want to push? (y/n)")
+        .unwrap();
+    let g = h.o.issue_guard(&id).unwrap();
+    h.o.answer(g, Answer::No, Surface::Local).await.unwrap();
+    assert_eq!(h.fake.inputs(&id).len(), n + 2);
 }

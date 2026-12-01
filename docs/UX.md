@@ -425,7 +425,7 @@ right pane answers "what state, why, what about the PR" without the CLI.
 - *Parent review:* (a) titles end in "…" and make room for PIN / tags; (b) rule trace reads
   "Enter needs you — no" with the wrapped expression as fine print; (c) palette rows start
   with their kind (`SESSION` / `FLEET` / `VIEW`) or the session's light instead of a dash.
-- Tests: workspace 290+ (`neil-ui/tests/iter4.rs`, scrollback, storage, lifecycle e2e).
+- Tests: workspace 300 (`neil-ui/tests/iter4.rs`, scrollback, storage, lifecycle e2e).
 
 **Safety review** (adversarial subagent on the whole diff; confirmed findings fixed with tests)
 - *Medium–High (older than this diff):* `y` / `n` were accepted on a numbered menu (`n⏎`
@@ -468,7 +468,7 @@ truth); inspector scrolling; ghostty engine scrollback (trait default: none).
 1. Zoom (`Ctrl+=` / `Ctrl+-` / `Ctrl+0`) with layout maths driven by one scale; inspector
    paging / wheel (it overflows with the trace open, see `40-light-why`).
 2. Real-session validation of the anchoring rule: capture real agent screens (hint footers,
-   hidden cursor) as fixtures; let anchored menus with a known footer accept digits.
+   hidden cursor, wraps on the ghostty engine, which has no wrap flag) as fixtures; let anchored menus with a known footer accept digits.
 3. `needs_me` should also exit on `vt.decision_cleared` (prompt answered in the terminal).
 4. Bulk pin / mute / snooze on marks, range mark (`Shift+J/K`), undo toast for archive.
 5. Search inside scrollback; copy a terminal selection.

@@ -1628,6 +1628,11 @@ pub fn decision_view(
             choice(Action::AnswerEnter, confirm, true),
             choice(Action::LineInput, "reply…".into(), false),
         ],
+        // A free-text question takes no y / n (the orchestrator refuses them there).
+        (true, false) if screen.is_some() && !question.to_lowercase().contains("y/n") => vec![
+            choice(Action::LineInput, "reply…".into(), true),
+            choice(Action::AnswerEnter, confirm, false),
+        ],
         (true, false) => vec![
             choice(Action::AnswerYes, "yes".into(), true),
             choice(Action::AnswerNo, "no".into(), false),

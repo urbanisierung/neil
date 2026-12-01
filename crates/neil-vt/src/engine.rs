@@ -34,6 +34,11 @@ pub trait VtEngine: Send {
     /// Rows joined by `\n`, trailing blanks trimmed per row and at the end.
     fn screen_text(&self) -> String;
     fn title(&self) -> Option<String>;
+    /// The terminal wrapped `row` onto the next row (auto-wrap: the two rows are one line of
+    /// output). `false` when the engine does not know.
+    fn row_wrapped(&self, _row: u16) -> bool {
+        false
+    }
     /// Incremented on any feed that changes the screen.
     fn generation(&self) -> u64;
     /// Lines of history kept above the live screen (bounded by the engine). 0 when the
