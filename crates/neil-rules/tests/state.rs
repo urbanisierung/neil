@@ -19,6 +19,35 @@ fn needs_me_enter_exit() {
     assert_eq!(sm.light_of("nope"), Light::Unknown);
 }
 
+/// A prompt answered directly in the terminal leaves the live screen without `user.answered`:
+/// `vt.decision_cleared` must take the session out of needs-you as well.
+#[test]
+fn needs_me_exits_on_decision_cleared() {
+    let sm = StateMachine::compile(&cfg()).unwrap();
+    let f = facts("", Light::Unknown, 0);
+    let t = sm
+        .step("needs_me", &ev(2, "vt.decision_cleared"), &f)
+        .unwrap();
+    assert_eq!(
+        (t.to.as_str(), t.rule.as_str()),
+        ("unknown", "needs_me.exit")
+    );
+    assert_ne!(sm.light_of(&t.to), Light::Red);
+    // replay: decision, cleared in the terminal, activity → working (green), not red
+    let evs: Vec<_> = ["vt.decision", "vt.decision_cleared", "vt.activity"]
+        .iter()
+        .enumerate()
+        .map(|(i, k)| ev(i as i64, k))
+        .collect();
+    let (s, l, _) = sm.replay(&evs, &f).unwrap();
+    assert_eq!((s.as_str(), l), ("working", Light::Green));
+    // other states ignore it (no exit of their own fires on it)
+    let t = sm
+        .step("working", &ev(3, "vt.decision_cleared"), &f)
+        .unwrap();
+    assert_eq!(t.to, "working");
+}
+
 #[test]
 fn ordering_precedence_first_rule_wins() {
     let mut c = cfg();

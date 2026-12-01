@@ -75,3 +75,71 @@ fn no_history_yet() {
     let (v, n) = e.scrollback_view(5).unwrap();
     assert_eq!((n, v.screen_text()), (0, "hi".to_string()));
 }
+
+// ---- iteration 5: search in history, plain text of a history page ----
+
+#[test]
+fn search_finds_history_and_live_lines_newest_first() {
+    let mut e = engine();
+    e.feed(&lines(10)); // history: line 0..=6, live: line 7..=9 + cursor row
+    let n = e.scrollback_len();
+    assert_eq!(n, 7);
+    // "line 1" is history line 1: the view `n - 1` back shows it on its top row
+    let hits = neil_vt::search::search(&e, "LINE 1");
+    assert_eq!(hits, vec![n - 1]);
+    let (v, _) = e.scrollback_view(hits[0]).unwrap();
+    assert_eq!(v.row_text(0), "line 1");
+    // every line matches "line": live ones merge into 0, history newest first
+    let all = neil_vt::search::search(&e, "line");
+    assert_eq!(all, vec![0, 1, 2, 3, 4, 5, 6, 7]);
+    for (back, want) in [(1, "line 6"), (7, "line 0")] {
+        let (v, _) = e.scrollback_view(back).unwrap();
+        assert_eq!(v.row_text(0), want);
+    }
+    assert!(neil_vt::search::search(&e, "nothing here").is_empty());
+    assert!(neil_vt::search::search(&e, "  ").is_empty());
+    assert!(neil_vt::search::search(&e, &"x".repeat(201)).is_empty());
+}
+
+#[test]
+fn search_and_text_at_never_move_the_live_screen() {
+    let mut e = engine();
+    e.feed(&lines(10));
+    let before = (e.screen_text(), e.cursor(), e.generation());
+    let _ = neil_vt::search::search(&e, "line");
+    assert_eq!(neil_vt::search::text_at(&e, 0), before.0);
+    assert_eq!(
+        neil_vt::search::text_at(&e, 2),
+        "line 5\nline 6\nline 7\nline 8"
+    );
+    assert_eq!(
+        neil_vt::search::text_at(&e, 1000),
+        "line 0\nline 1\nline 2\nline 3"
+    );
+    assert_eq!((e.screen_text(), e.cursor(), e.generation()), before);
+}
+
+/// Review finding 4: searching a full history copies the screen once (the old way scrolled a
+/// fresh copy per page: quadratic, seconds under the terminal lock).
+#[test]
+fn search_over_a_full_history_is_fast_and_matches_page_views() {
+    let mut e = Vt100Engine::new(Size { rows: 24, cols: 80 });
+    e.feed(&lines(Vt100Engine::SCROLLBACK + 100));
+    let n = e.scrollback_len();
+    assert_eq!(n, Vt100Engine::SCROLLBACK);
+    let t = std::time::Instant::now();
+    let all = e.history_lines();
+    let hits = neil_vt::search::search(&e, "line 150");
+    let took = t.elapsed();
+    assert!(took.as_millis() < 500, "{took:?}");
+    assert_eq!(all.len(), n + 24);
+    // every history line is where the page views put it
+    for back in [n, n - 1, 1000, 1] {
+        let (v, _) = e.scrollback_view(back).unwrap();
+        assert_eq!(v.row_text(0), all[n - back], "{back}");
+    }
+    // "line 150" plus "line 1500".."line 1509": newest first
+    assert_eq!(hits.len(), 11, "{hits:?}");
+    let (v, _) = e.scrollback_view(*hits.last().unwrap()).unwrap();
+    assert_eq!(v.row_text(0), "line 150");
+}

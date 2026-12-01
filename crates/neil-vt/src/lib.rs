@@ -6,6 +6,7 @@ mod engine;
 mod ghostty_engine;
 pub mod html;
 pub mod probe;
+pub mod search;
 mod vt100_engine;
 
 pub use engine::{Cell, Color, Size, VelloPainter, VtEngine, VtError, VtPainter};

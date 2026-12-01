@@ -95,6 +95,33 @@ fn row_text_of(s: &vt100::Screen, row: u16) -> String {
     }
     out.trim_end().to_string()
 }
+/// History then live rows from ONE copy of the screen, stepping its view offset.
+fn history_of(s: &vt100::Screen) -> Vec<String> {
+    let mut c = s.clone();
+    c.set_scrollback(usize::MAX);
+    let n = c.scrollback();
+    let rows = usize::from(size_of(&c).rows).max(1);
+    let mut out = Vec::with_capacity(n + rows);
+    let mut start = 0;
+    while start < n {
+        // the view `n - start` back starts with history line `start`
+        c.set_scrollback(n - start);
+        if c.scrollback() != n - start {
+            break;
+        }
+        let take = rows.min(n - start);
+        for r in 0..take {
+            out.push(row_text_of(&c, u16::try_from(r).unwrap_or(u16::MAX)));
+        }
+        start += take;
+    }
+    out.truncate(start.min(n));
+    c.set_scrollback(0);
+    for r in 0..size_of(&c).rows {
+        out.push(row_text_of(&c, r));
+    }
+    out
+}
 fn screen_text_of(s: &vt100::Screen) -> String {
     let rows: Vec<String> = (0..size_of(s).rows).map(|r| row_text_of(s, r)).collect();
     rows.join("\n").trim_end().to_string()
@@ -130,11 +157,17 @@ impl VtEngine for Vt100Engine {
     fn row_wrapped(&self, row: u16) -> bool {
         self.p.screen().row_wrapped(row)
     }
+    fn cursor_visible(&self) -> bool {
+        !self.p.screen().hide_cursor()
+    }
     fn generation(&self) -> u64 {
         self.gen_
     }
     fn scrollback_len(&self) -> usize {
         self.p.screen().scrollback_len()
+    }
+    fn history_lines(&self) -> Vec<String> {
+        history_of(self.p.screen())
     }
     fn scrollback_view(&self, back: usize) -> Option<(Box<dyn VtEngine>, usize)> {
         // A copy is scrolled, never the live screen (nothing to restore, nothing to forget).
@@ -184,6 +217,9 @@ impl VtEngine for Frozen {
     }
     fn row_wrapped(&self, row: u16) -> bool {
         self.s.row_wrapped(row)
+    }
+    fn cursor_visible(&self) -> bool {
+        !self.s.hide_cursor()
     }
     fn generation(&self) -> u64 {
         self.generation

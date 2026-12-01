@@ -38,11 +38,29 @@
 //!    agent output, a second list — means the prompt is old: not pending.
 //! 3. *Cursor.* When the caller knows the terminal cursor ([`extract_at`]), its row is not
 //!    above the prompt (the question row for a menu) and at most one row below the last
-//!    non-blank row of the screen.
+//!    non-blank row of the screen. Waived for one case only: the engine reports the cursor
+//!    as *hidden* ([`VtEngine::cursor_visible`](crate::VtEngine::cursor_visible); Ink-style
+//!    TUIs park a hidden cursor below their frame), the hidden cursor is not above the
+//!    question, **and** the menu is anchored in every other respect. A visible cursor
+//!    elsewhere, or any yes / no / free-text prompt, keeps the rule.
 //!
-//! **Anchored** is stricter, as before: pending, options numbered exactly `1..=k`
-//! (2 ≤ k ≤ 9), and nothing but blank lines / box borders
-//! below (no footer at all).
+//! A menu option may continue on following rows (a long label), at most three per option:
+//! * on rows the engine flagged as wrapped from a row whose text fills exactly the terminal
+//!   width (both needed; with no engine flags — [`extract_at`], engines that report none —
+//!   a label never continues: fail closed). Here the engine's wrap flags *add* a claim;
+//!   everywhere else (yes / no and free-text tails) they only take claims away;
+//! * between two options only, on rows indented exactly to where the label starts, when the
+//!   options and those rows all sit in one closed box (`╭…╮` … `╰…╯`): TUIs that wrap their
+//!   own text with hard breaks.
+//!
+//! A continuation row is never chrome (hint footer, status line). Anything else between
+//! options breaks the menu.
+//!
+//! **Anchored** is stricter: pending, options numbered exactly `1..=k` (2 ≤ k ≤ 9), and
+//! below them only blank lines, box borders, the context status line and *whole* known
+//! footer lines ([`is_anchor_footer`]: an exact allow-list such as
+//! `Esc to cancel · Tab to amend`, not a combination of known parts), at most three
+//! non-blank rows in all.
 //!
 //! Only the lowest prompt-shaped thing is ever judged: if it is not pending, nothing is,
 //! whatever sits above it. Everything doubtful fails closed. A prompt that is not pending
@@ -63,7 +81,8 @@ pub struct Decision {
     pub options: Vec<DecisionOption>,
     /// The options are unmistakably the active menu: [`pending`](Self::pending), numbered
     /// exactly `1..=k` (2 ≤ k ≤ 9), exactly one `❯` cursor row, and nothing but blank lines /
-    /// box borders below them. Only such a menu may be answered by number.
+    /// box borders / whole known footer lines / the status line below them. Only such a menu
+    /// may be answered by number.
     pub anchored: bool,
     /// The prompt is what the terminal is waiting on right now (module docs: shape, last
     /// content on screen, cursor). Only a pending prompt may be answered in any way.
@@ -236,6 +255,8 @@ fn is_status(low: &str) -> bool {
     };
     (1..=3).contains(&n.len())
         && n.chars().all(|d| d.is_ascii_digit())
+        && n.parse::<u16>()
+            .is_ok_and(|v| v <= 100 && v.to_string() == n)
         && matches!(rest, "" | " used" | " left" | " remaining")
 }
 
@@ -260,6 +281,37 @@ pub fn is_chrome(l: &str) -> bool {
             .all(|part| HINTS.contains(&part.trim()))
 }
 
+/// Whole footer lines (cleaned, lower-cased, spaces collapsed) that may follow an
+/// *anchored* menu: the hint lines real agent TUIs draw under a permission menu. Exact
+/// lines, not parts: arbitrary output never matches by accident of a pattern.
+const FOOTERS: &[&str] = &[
+    "esc to cancel",
+    "esc to cancel · tab to amend",
+    "esc to cancel · tab to amend · ctrl+e to explain",
+    "esc to cancel · tab to add additional instructions",
+    "enter to confirm · esc to cancel",
+    "enter to select · esc to cancel",
+    "enter to select · ↑/↓ to navigate · esc to cancel",
+    "↑/↓ to navigate · enter to select · esc to cancel",
+    "? for shortcuts",
+];
+
+/// A line that may follow an anchored menu: blank, a box border, one of [`FOOTERS`] as a
+/// whole line, or the context status line (`87% context left`).
+pub fn is_anchor_footer(l: &str) -> bool {
+    anchor_chrome(l)
+}
+
+fn anchor_chrome(l: &str) -> bool {
+    let c = clean(l);
+    if c.is_empty() {
+        return true;
+    }
+    let low = c.to_lowercase();
+    let norm = low.split_whitespace().collect::<Vec<_>>().join(" ");
+    FOOTERS.contains(&norm.as_str()) || is_status(&norm)
+}
+
 /// The lowest prompt on screen, judged without a cursor position. See [`extract_at`].
 pub fn extract(screen: &str) -> Option<Decision> {
     extract_at(screen, None, None)
@@ -271,7 +323,7 @@ pub fn extract(screen: &str) -> Option<Decision> {
 /// claim away. Whether the prompt may be answered is in [`Decision::pending`] /
 /// [`Decision::anchored`]; the module docs spell out the rule.
 pub fn extract_at(screen: &str, cursor: Option<(u16, u16)>, cols: Option<u16>) -> Option<Decision> {
-    locate(screen, cursor, cols, &[]).map(|f| f.decision)
+    locate(screen, cursor, cols, &[], false).map(|f| f.decision)
 }
 
 /// [`extract_at`] on a terminal's live screen, with everything the engine knows: cursor,
@@ -283,34 +335,53 @@ pub fn extract_vt(vt: &dyn crate::engine::VtEngine) -> Option<Decision> {
 pub(crate) fn locate_vt(vt: &dyn crate::engine::VtEngine, text: &str) -> Option<Found> {
     let size = vt.size();
     let wraps: Vec<bool> = (0..size.rows).map(|r| vt.row_wrapped(r)).collect();
-    locate(text, Some(vt.cursor()), Some(size.cols), &wraps)
+    locate(
+        text,
+        Some(vt.cursor()),
+        Some(size.cols),
+        &wraps,
+        !vt.cursor_visible(),
+    )
 }
 
 /// `wraps[i]`: the terminal wrapped row `i` onto row `i + 1` (missing: not known).
+/// `hidden`: the terminal reports its cursor as hidden (only relaxes rule 3 for an
+/// anchored menu, see the module docs).
 pub(crate) fn locate(
     screen: &str,
     cursor: Option<(u16, u16)>,
     cols: Option<u16>,
     wraps: &[bool],
+    hidden: bool,
 ) -> Option<Found> {
     let lines: Vec<&str> = screen.lines().collect();
     let last_row = lines.iter().rposition(|l| !l.trim().is_empty())?;
-    // Rules 2 and 3 for a prompt on lines `top..=bottom`.
-    let waits = |top: usize, bottom: usize| {
-        lines[bottom + 1..].iter().all(|l| is_chrome(l))
-            && cursor.is_none_or(|(row, _)| (top..=last_row + 1).contains(&usize::from(row)))
-    };
-    let whole = |i: usize| {
-        i == 0
-            || !(wraps.get(i - 1).is_some_and(|w| *w)
+    // Rule 2 for a prompt ending on line `bottom`.
+    let tail = |bottom: usize| lines[bottom + 1..].iter().all(|l| is_chrome(l));
+    // Rule 3 for a prompt starting on line `top`.
+    let at =
+        |top: usize| cursor.is_none_or(|(row, _)| (top..=last_row + 1).contains(&usize::from(row)));
+    // The terminal (wrap flag) or the width (`cols`) says row `i` continues row `i - 1`.
+    let wrap_into = |i: usize| {
+        i > 0
+            && (wraps.get(i - 1).is_some_and(|w| *w)
                 || cols.is_some_and(|c| wrapped(lines[i - 1], lines[i], c)))
+    };
+    // Where a wrap would *add* a claim (an option label continuing on the next row) both must
+    // hold: the engine flagged row `i - 1` as wrapped onto `i`, and that row's text fills
+    // exactly `cols` cells. Without engine flags (`extract_at`, engines that have none) a
+    // label never continues on width evidence alone: fail closed.
+    let wrap_seen = |i: usize| {
+        i > 0
+            && wraps.get(i - 1).is_some_and(|w| *w)
+            && cols.is_some_and(|c| cells(lines[i - 1]) == usize::from(c))
     };
     let single = |i: usize, form: Form, shaped: bool| Found {
         decision: Decision {
             question: clip(clean(lines[i])),
             options: vec![],
             anchored: false,
-            pending: shaped && whole(i) && waits(i, i),
+            pending: shaped && !wrap_into(i) && tail(i) && at(i),
         },
         form,
         line: lines[i].trim().to_string(),
@@ -326,14 +397,38 @@ pub(crate) fn locate(
             }
             continue;
         }
-        let start = (0..=i)
-            .rev()
-            .take_while(|j| option(lines[*j]).is_some())
-            .last()?;
-        let mut options: Vec<_> = lines[start..=i].iter().filter_map(|l| option(l)).collect();
+        // The last option may continue on rows the terminal wrapped it onto (flagged wraps
+        // only: an aligned row after the last option could be anything).
+        let mut end = i;
+        while end + 1 < lines.len()
+            && end - i < MAX_CONT
+            && wrap_seen(end + 1)
+            && tailish(lines[end + 1])
+        {
+            end += 1;
+        }
+        let start = run_start(&lines, i, &wrap_seen)?;
+        let mut options: Vec<DecisionOption> = vec![];
+        for l in &lines[start..=end] {
+            match option(l) {
+                Some(o) => options.push(o),
+                None => {
+                    if let Some(o) = options.last_mut() {
+                        o.label = clip(&format!("{} {}", o.label.trim_end_matches('…'), clean(l)));
+                    }
+                }
+            }
+        }
         // A list glued on top of the menu is not part of it: the menu starts at its last "1.".
         let first = options.iter().rposition(|o| o.number == 1).unwrap_or(0);
-        let start = start + first;
+        let start = if first == 0 {
+            start
+        } else {
+            (start..=end)
+                .filter(|j| option(lines[*j]).is_some())
+                .nth(first)
+                .unwrap_or(start)
+        };
         options.drain(..first);
         // A lone "1. foo" is prose or a list item, not a menu.
         if options.len() < 2 && !options.iter().any(|o| o.current) {
@@ -344,7 +439,10 @@ pub(crate) fn locate(
                 .iter()
                 .enumerate()
                 .all(|(k, o)| usize::from(o.number) == k + 1);
-        let last = lines[i + 1..].iter().all(|l| clean(l).is_empty());
+        let below = &lines[end + 1..];
+        // Anchor footer: only blank rows, box borders and whole known footer lines.
+        let last = below.iter().all(|l| anchor_chrome(l))
+            && below.iter().filter(|l| !clean(l).is_empty()).count() <= MAX_FOOTER;
         let one = options.iter().filter(|o| o.current).count() == 1;
         // The question sits directly above the options: blank rows may lie between, a rule
         // or box edge may not (an input box holding a numbered draft has no question).
@@ -352,8 +450,16 @@ pub(crate) fn locate(
             .iter()
             .rposition(|l| !hollow(l))
             .filter(|j| !clean(lines[*j]).is_empty());
-        let pending = one && options.len() >= 2 && asked.is_some_and(|top| waits(top, i));
-        let line = lines[start..=i]
+        let shaped = one && options.len() >= 2 && asked.is_some();
+        // Rule 3 is waived only when the terminal hides its cursor and the menu is anchored
+        // in every other respect (a hidden cursor tells nothing about where input goes).
+        // The hidden cursor must still not sit above the question (Ink parks it below the
+        // frame; a cursor homed above it belongs to something else, e.g. a pager).
+        let below_question = |top: usize| cursor.is_none_or(|(row, _)| usize::from(row) >= top);
+        let cursor_ok = asked.is_some_and(&at)
+            || (hidden && counted && last && asked.is_some_and(below_question));
+        let pending = shaped && tail(end) && cursor_ok;
+        let line = lines[start..=end]
             .iter()
             .find(|l| option(l).is_some_and(|o| o.current))
             .unwrap_or(&lines[start]);
@@ -366,11 +472,128 @@ pub(crate) fn locate(
             },
             form: Form::Menu,
             line: line.trim().to_string(),
-            rows: lines[asked.unwrap_or(start)..=i]
+            rows: lines[asked.unwrap_or(start)..=end]
                 .iter()
                 .map(|l| clean(l).to_string())
                 .collect(),
         });
     }
     None
+}
+
+/// Rows one option label may wrap onto.
+const MAX_CONT: usize = 3;
+/// Non-blank footer lines an anchored menu may carry below it.
+const MAX_FOOTER: usize = 3;
+
+/// A row that could be the continuation of an option label: text, but not an option, not
+/// a cursor row and not itself prompt-shaped.
+fn tailish(l: &str) -> bool {
+    !clean(l).is_empty()
+        && !is_chrome(l)
+        && !anchor_chrome(l)
+        && option(l).is_none()
+        && !l.contains('❯')
+        && !is_yes_no(l)
+        && !l.contains(FREE)
+}
+
+/// Column (in chars) where the label of option row `l` starts, after `N. `.
+fn label_col(l: &str) -> Option<usize> {
+    let c = clean(l);
+    let rest = c.strip_prefix(['❯', '>']).map_or(c, str::trim_start);
+    let (_, text) = rest.split_once(". ")?;
+    let off = text.as_ptr() as usize - l.as_ptr() as usize;
+    Some(l.get(..off)?.chars().count())
+}
+
+/// Cells a row takes, exactly (wide characters two, nothing added): used to say a row is
+/// *full*, so it must not over-count.
+fn cells(l: &str) -> usize {
+    let wide = |c: &char| {
+        matches!(
+            u32::from(*c),
+            0x1100..=0x115F
+                | 0x2E80..=0xA4CF
+                | 0xAC00..=0xD7A3
+                | 0xF900..=0xFAFF
+                | 0xFE30..=0xFE6F
+                | 0xFF00..=0xFF60
+                | 0xFFE0..=0xFFE6
+                | 0x1F000..=0x1FAFF
+                | 0x20000..=0x3FFFD
+        )
+    };
+    l.chars().count() + l.chars().filter(wide).count()
+}
+
+fn boxed_row(l: &str) -> bool {
+    let side = |c: char| matches!(c, '│' | '┃' | '║' | '|');
+    let t = l.trim();
+    t.chars().count() > 1 && t.starts_with(side) && t.ends_with(side)
+}
+
+/// Row `r` is a row of one closed box: the boxed rows around it run up to a top border
+/// (`╭` / `┌`) and down to a bottom border (`╰` / `└`).
+fn in_box(lines: &[&str], r: usize) -> bool {
+    if !boxed_row(lines[r]) {
+        return false;
+    }
+    let up = lines[..r].iter().rev().find(|l| !boxed_row(l));
+    let down = lines[r + 1..].iter().find(|l| !boxed_row(l));
+    up.is_some_and(|l| l.trim().starts_with(['╭', '┌']))
+        && down.is_some_and(|l| l.trim().starts_with(['╰', '└']))
+}
+
+/// Row `l` is laid out as the continuation of a label starting at column `col`: indented
+/// (spaces / box border only) exactly to that column. This is how TUIs that wrap their own
+/// text (hard line breaks, no terminal wrap flag) continue a long option; accepted only
+/// inside one closed box (see [`run_start`]).
+fn aligned(l: &str, col: usize) -> bool {
+    let lead = l
+        .chars()
+        .take_while(|c| c.is_whitespace() || is_box(*c))
+        .count();
+    lead == col && l.chars().count() > col
+}
+
+/// First row of the option run whose lowest option row is `i`: option rows, each followed by
+/// at most [`MAX_CONT`] continuation rows: rows the engine flagged as wrapped from a full
+/// row, or rows aligned to the label when the option rows and the continuation all sit in
+/// one closed box. Unboxed, any other row breaks the run. It always starts with an option row.
+fn run_start(lines: &[&str], i: usize, wrap_seen: &dyn Fn(usize) -> bool) -> Option<usize> {
+    let mut start = i;
+    let mut j = i;
+    while j > 0 {
+        let k = j - 1;
+        if option(lines[k]).is_some() {
+            start = k;
+            j = k;
+            continue;
+        }
+        // continuation rows `m..=k` between option row `m - 1` and option row `start`
+        let mut m = k;
+        while m > 0 && k - m < MAX_CONT && tailish(lines[m]) && option(lines[m - 1]).is_none() {
+            m -= 1;
+        }
+        let owner = m.checked_sub(1).filter(|o| option(lines[*o]).is_some());
+        let ok = owner.is_some_and(|o| {
+            (m..=k).all(|r| tailish(lines[r]))
+                && (m..=k).all(|r| {
+                    wrap_seen(r)
+                        || (boxed_row(lines[o])
+                            && boxed_row(lines[k + 1])
+                            && in_box(lines, r)
+                            && label_col(lines[o]).is_some_and(|c| aligned(lines[r], c)))
+                })
+        });
+        match (ok, owner) {
+            (true, Some(o)) => {
+                start = o;
+                j = o;
+            }
+            _ => break,
+        }
+    }
+    Some(start)
 }

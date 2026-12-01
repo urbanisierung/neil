@@ -1,0 +1,8 @@
+⏺ The prompt you saw looked like this:
+
+  Do you want to proceed?
+  ❯ 1. Yes
+    2. No
+
+  Pick 1 to continue.
+  ? for shortcuts

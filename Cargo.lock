@@ -3810,6 +3810,7 @@ dependencies = [
  "neil-board",
  "neil-bridge",
  "neil-core",
+ "neil-github",
  "neil-rules",
  "neil-runner",
  "neil-storage",

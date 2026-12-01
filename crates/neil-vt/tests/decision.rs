@@ -58,8 +58,11 @@ fn the_card_and_the_probe_share_one_notion_of_pending() {
         let d = extract(s).unwrap();
         assert!(!d.pending && !d.anchored, "{s:?}");
     }
-    // a hint footer keeps a menu pending (Enter works); numbers stay off, as before
+    // a known footer line (whole line, exact) keeps a menu anchored (iteration 5) …
     let d = extract("Run it?\n❯ 1. Yes\n  2. No\n  Esc to cancel").unwrap();
+    assert!(d.pending && d.anchored && d.has_option(1));
+    // … a footer that is only made of known parts keeps it pending (Enter), numbers stay off
+    let d = extract("Run it?\n❯ 1. Yes\n  2. No\n  Tab to amend · Esc to cancel").unwrap();
     assert!(d.pending && !d.anchored && !d.has_option(1));
     // the cursor (when known) must be at the prompt: rows 0..=3 here
     let s = "Run it?\n❯ 1. Yes\n  2. No\n";
@@ -116,6 +119,8 @@ fn only_known_chrome_may_follow_a_prompt() {
         "(esc to cancel)",
         "↑/↓ to navigate · Enter to select",
         "7% context left",
+        "100% context left",
+        "0% context left",
     ] {
         assert!(is_chrome(l), "{l:?}");
     }
@@ -127,6 +132,10 @@ fn only_known_chrome_may_follow_a_prompt() {
         "Esc to cancel · y to wipe the disk",
         "41% context used by rm -rf",
         "1234% context",
+        "999% context left",
+        "101% context used",
+        "000% context left",
+        "07% context left",
         "% context",
         "ok",
     ] {

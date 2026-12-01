@@ -39,6 +39,11 @@ pub trait VtEngine: Send {
     fn row_wrapped(&self, _row: u16) -> bool {
         false
     }
+    /// The terminal shows its cursor (`DECTCEM`). `true` when the engine does not know, so
+    /// an unknown state never relaxes a rule.
+    fn cursor_visible(&self) -> bool {
+        true
+    }
     /// Incremented on any feed that changes the screen.
     fn generation(&self) -> u64;
     /// Lines of history kept above the live screen (bounded by the engine). 0 when the
@@ -53,6 +58,12 @@ pub trait VtEngine: Send {
     /// scrolled out). `None` when the engine cannot show history.
     fn scrollback_view(&self, _back: usize) -> Option<(Box<dyn VtEngine>, usize)> {
         None
+    }
+    /// Every line of history then the live screen, oldest first, as plain row text (line
+    /// `i < scrollback_len()` is history). Read-only: one copy at most, the live screen is
+    /// never scrolled. Default: the live rows only.
+    fn history_lines(&self) -> Vec<String> {
+        (0..self.size().rows).map(|r| self.row_text(r)).collect()
     }
 }
 

@@ -45,7 +45,9 @@ every_secs = 60
 name = "needs_me"
 light = "red"
 enter = 'event.kind == "vt.decision"'
-exit = 'event.kind == "user.answered"'
+# left when Neil answered it, or when the prompt left the live screen without Neil
+# (answered directly in the terminal): `vt.decision_cleared`
+exit = 'event.kind == "user.answered" || event.kind == "vt.decision_cleared"'
 
 [[state]]
 name = "stalled"

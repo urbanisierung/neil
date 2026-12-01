@@ -648,6 +648,39 @@ impl Orchestrator {
         Ok(())
     }
 
+    /// [`Self::unarchive_by`] for `id` and every archived session below it (the inverse of
+    /// [`Self::archive_by`], which archives the whole subtree). Same gate; `id` itself must be
+    /// archived. Each session goes back to the ended status it had, through the same
+    /// compare-and-set as `unarchive_by` (a row unarchived meanwhile is skipped, not an
+    /// error); descendants that are not archived are left alone. Nothing is spawned or typed;
+    /// events record the kind only. Returns the sessions brought back, root first.
+    pub async fn unarchive_subtree_by(
+        &self,
+        id: &SessionId,
+        via: Surface,
+    ) -> Result<Vec<SessionId>, OrchError> {
+        self.allow(via, Verb::Archive)?;
+        if self.d.db.get_session(id)?.archived_at.is_none() {
+            return Err(OrchError::Denied("session is not archived"));
+        }
+        let mut done = vec![];
+        for (k, s) in subtree(&self.d.db, id).into_iter().enumerate() {
+            if self.d.db.get_session(&s)?.archived_at.is_none() {
+                continue;
+            }
+            let restore = self.status_before_archive(&s);
+            match self.d.db.unarchive(&s, restore) {
+                Ok(()) => {}
+                // the root must succeed; a descendant raced by another unarchive is skipped
+                Err(StorageError::Conflict) if k > 0 => continue,
+                Err(e) => return Err(e.into()),
+            }
+            self.emit(&s, "session.unarchived", json!({})).await;
+            done.push(s);
+        }
+        Ok(done)
+    }
+
     /// From the last `session.archived` event (`from`), else from how the session ended.
     fn status_before_archive(&self, id: &SessionId) -> SessionStatus {
         use SessionStatus::*;
@@ -791,6 +824,46 @@ impl Orchestrator {
             None => render_html_trimmed(&**vt, &o),
         };
         Some((html, vt.scrollback_len()))
+    }
+
+    /// Lines of the session's terminal history (scrollback + live screen) that contain
+    /// `query` (case-insensitive), newest first, as `back` offsets for [`Self::vt_html_at`] /
+    /// [`Self::vt_text_at`] that show the match on the view's top row (live screen: `0`).
+    /// Read-only, on frozen copies: the live screen is never scrolled. Empty when the session
+    /// is not hosted here or nothing matches (see `neil_vt::search`).
+    pub fn vt_search(&self, id: &SessionId, query: &str) -> Vec<usize> {
+        let Some(vt) = self.live_vt(id) else {
+            return vec![];
+        };
+        // Copy the rows out under the lock (one copy of the screen), match without it.
+        let (lines, rows) = {
+            let g = lock(&vt);
+            (g.history_lines(), usize::from(g.size().rows))
+        };
+        neil_vt::search::search_lines(&lines, lines.len().saturating_sub(rows), query)
+    }
+
+    /// Plain text of the view whose last row is `back` lines above the live bottom (clamped),
+    /// for copying; `back == 0` is [`Self::screen_text`]. Same stance as `screen_text` /
+    /// `vt_html_at`: what the terminal pane shows, read-only, never the probe's input.
+    pub fn vt_text_at(&self, id: &SessionId, back: usize) -> Option<String> {
+        let vt = self.live_vt(id)?;
+        Some(neil_vt::search::text_at(&**lock(&vt), back))
+    }
+
+    /// What the repo's policy (keelstack / bosun / none) says about each GitHub action for
+    /// `pr`, for display only: allowed / blocked plus a short fixed reason. Writes are still
+    /// decided by the review flow and the runner when they happen.
+    pub fn policy_verdicts(&self, pr: &neil_core::PrRef) -> Vec<neil_github::PolicyVerdict> {
+        let repo = self.d.cfg.repos.iter().find(|r| r.slug == pr.repo);
+        neil_github::verdicts(repo)
+    }
+
+    fn live_vt(&self, id: &SessionId) -> Option<Arc<Mutex<Box<dyn VtEngine>>>> {
+        let mut g = lock(&self.live);
+        let l = g.get_mut(id)?;
+        l.pump();
+        Some(l.vt.clone())
     }
 
     /// Whether this process hosts the session's terminal (read-only).

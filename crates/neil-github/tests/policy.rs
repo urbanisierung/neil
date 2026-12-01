@@ -97,3 +97,46 @@ fn auto_merge_gated_by_repo_flag() {
         GhAction::DirectMerge
     ));
 }
+
+#[test]
+fn verdicts_match_permits_repo_and_say_why() {
+    for (policy, am) in [
+        ("keelstack", Some(true)),
+        ("keelstack", Some(false)),
+        ("bosun", Some(true)),
+        ("bosun", None),
+        ("none", Some(true)),
+        ("weird", None),
+    ] {
+        let r = repo_cfg(policy, am);
+        let v = verdicts(Some(&r));
+        assert_eq!(v.len(), GhAction::ALL.len());
+        for x in &v {
+            assert_eq!(x.allowed, permits_repo(&r, x.action), "{policy} {x:?}");
+            assert!(!x.reason.is_empty() && x.reason.len() <= 40);
+            if x.action.is_forbidden() {
+                assert_eq!((x.allowed, x.reason), (false, "never permitted"));
+            }
+        }
+        assert_eq!(
+            &v[..4].iter().map(|x| x.action).collect::<Vec<_>>(),
+            &GhAction::FLOW
+        );
+    }
+    let k = verdict(&repo_cfg("keelstack", Some(true)), GhAction::MarkReady);
+    assert_eq!((k.allowed, k.reason), (true, "allowed by keelstack"));
+    let b = verdict(&repo_cfg("bosun", Some(true)), GhAction::MarkReady);
+    assert_eq!((b.allowed, b.reason), (false, "not allowed by bosun"));
+    let m = verdict(
+        &repo_cfg("keelstack", Some(false)),
+        GhAction::EnableAutoMerge,
+    );
+    assert_eq!(
+        (m.allowed, m.reason),
+        (false, "needs review_flow.auto_merge")
+    );
+    let n = verdict(&repo_cfg("weird", None), GhAction::Comment);
+    assert_eq!((n.allowed, n.reason), (false, "no policy: read-only"));
+    assert!(verdicts(None).iter().all(|x| !x.allowed));
+    assert_eq!(GhAction::EnableAutoMerge.label(), "auto-merge");
+}

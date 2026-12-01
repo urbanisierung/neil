@@ -79,6 +79,8 @@ fn footer() -> impl Strategy<Value = Vec<String>> {
             "Esc to cancel · Tab to amend",
             "(esc to cancel)",
             "  ↑/↓ to navigate · Enter to select · Esc to cancel",
+            " Esc to cancel · Tab to amend · ctrl+e to explain",
+            "  ? for shortcuts",
             "  41% context used",
             "100% context left",
             "╰──────────────╯",
@@ -137,7 +139,184 @@ fn pending(lines: &[String]) -> bool {
     extract(&lines.join("\n")).is_some_and(|d| d.pending)
 }
 
+/// Whole footer lines that keep a menu anchored (`decision::FOOTERS` + the status line).
+fn known_footer() -> impl Strategy<Value = Vec<String>> {
+    prop::collection::vec(
+        prop::sample::select(vec![
+            "",
+            " Esc to cancel",
+            " Esc to cancel · Tab to amend",
+            "  esc to cancel  ·  tab to amend  ",
+            " Esc to cancel · Tab to amend · ctrl+e to explain",
+            " Enter to confirm · Esc to cancel",
+            "  ? for shortcuts",
+            "  37% context left",
+            "╰──────────────╯",
+        ]),
+        0..4,
+    )
+    .prop_map(|v| v.into_iter().map(String::from).collect())
+}
+
+/// Feed, then hide the cursor and park it on the last row of the screen, below the frame
+/// (Ink-style TUIs).
+fn feed_hidden(lines: &[String]) -> Box<dyn VtEngine> {
+    let mut e = feed(lines);
+    e.feed(b"\x1b[?25l\x1b[999;1H");
+    e
+}
+
+/// Feed, then hide the cursor and home it to the top-left corner, above the prompt.
+fn feed_hidden_above(lines: &[String]) -> Box<dyn VtEngine> {
+    let mut e = feed(lines);
+    e.feed(b"\x1b[?25l\x1b[1;1H");
+    e
+}
+
+fn kind_hidden(lines: &[String]) -> Option<DecisionKind> {
+    probe(&*feed_hidden(lines), &ProbePatterns::default())
+        .decision
+        .map(|d| d.kind)
+}
+
+/// `lead` filler rows above, so the prompt never sits on the row the cursor is parked on.
+fn filler() -> impl Strategy<Value = Vec<String>> {
+    prop::collection::vec("[a-z]{1,10}( [a-z]{1,10}){0,3}", 1..4)
+}
+
 proptest! {
+    /// (f) A menu followed only by known footer lines is anchored: digits are accepted, with
+    /// the cursor where the drawing left it or hidden and parked away.
+    #[test]
+    fn f_known_footer_keeps_a_menu_anchored(
+        p in menu(),
+        above in filler(),
+        f in known_footer(),
+    ) {
+        let mut s = above;
+        s.extend(p.lines);
+        s.extend(f);
+        while s.last().is_some_and(|l| l.trim().is_empty()) {
+            s.pop();
+        }
+        let d = extract(&s.join("\n")).unwrap();
+        prop_assert!(d.anchored && d.has_option(1) && d.has_option(2), "{s:?} {d:?}");
+        prop_assert_eq!(kind_of(&s), Some(p.kind.clone()), "{:?}", s);
+        prop_assert_eq!(kind_hidden(&s), Some(p.kind), "{:?}", s);
+    }
+
+    /// (g) Content anywhere below the menu (before or after the footer): no decision, no
+    /// digit, whatever the cursor (hidden and parked included).
+    #[test]
+    fn g_content_below_a_footed_menu_unanchors_it(
+        p in menu(),
+        above in filler(),
+        f1 in known_footer(),
+        line in ascii_line().prop_filter("content", |l| content(l)),
+        f2 in known_footer(),
+    ) {
+        let mut s = above;
+        s.extend(p.lines);
+        s.extend(f1);
+        s.push(line);
+        s.extend(f2);
+        let d = extract(&s.join("\n"));
+        prop_assert!(!d.as_ref().is_some_and(|d| d.pending), "{s:?} {d:?}");
+        prop_assert!((1..=99).all(|n| !d.as_ref().is_some_and(|d| d.has_option(n))));
+        prop_assert_eq!(kind_of(&s), None, "{:?}", s);
+        prop_assert_eq!(kind_hidden(&s), None, "{:?}", s);
+    }
+
+    /// (h) A known footer with anything added to it is not a known footer: never anchored.
+    #[test]
+    fn h_near_miss_footer_is_not_known(
+        p in menu(),
+        foot in prop::sample::select(vec![
+            "Esc to cancel", "Esc to cancel · Tab to amend", "? for shortcuts",
+        ]),
+        extra in "[ -~]{1,20}".prop_filter("visible", |x| !x.trim().is_empty()),
+        before in any::<bool>(),
+    ) {
+        let line = if before { format!("{extra} {foot}") } else { format!("{foot} {extra}") };
+        prop_assume!(!neil_vt::decision::is_anchor_footer(&line));
+        let mut s = p.lines;
+        s.push(line);
+        let d = extract(&s.join("\n")).unwrap();
+        prop_assert!(!d.anchored && (1..=99).all(|n| !d.has_option(n)), "{s:?} {d:?}");
+        let e = feed_hidden(&s);
+        prop_assert!(extract_vt(&*e).is_none_or(|d| !d.anchored), "{:?}", s);
+    }
+
+    /// (i) A hidden cursor never makes a yes / no or free-text prompt pending when the cursor
+    /// is elsewhere, and never revives a prompt that has content (or quoting) around it.
+    #[test]
+    fn i_hidden_cursor_only_helps_anchored_menus(
+        p in prop_oneof![yes_no(), free()],
+        above in filler(),
+        more in footer(),
+    ) {
+        let mut s = above;
+        s.extend(p.lines.clone());
+        s.extend(more);
+        prop_assert_eq!(kind_hidden(&s), None, "{:?}", s);
+        // a quoted menu (`> ` in front of every row) is no menu, hidden cursor or not
+        let quoted: Vec<String> = p.lines.iter().map(|l| format!("> {l}")).collect();
+        prop_assert_eq!(kind_hidden(&quoted), None, "{:?}", quoted);
+    }
+
+    /// (k) A hidden cursor above the question (homed by a pager, a spinner) waives nothing.
+    #[test]
+    fn k_hidden_cursor_above_the_question_is_refused(
+        p in menu(),
+        above in filler(),
+        f in known_footer(),
+    ) {
+        let mut s = above;
+        s.extend(p.lines);
+        s.extend(f);
+        let e = feed_hidden_above(&s);
+        prop_assert!(probe(&*e, &ProbePatterns::default()).decision.is_none(), "{:?}", s);
+    }
+
+    /// (l) A context status line below a menu is never part of the prompt: its fingerprint
+    /// is the same whatever the percentage (else an answered menu would re-arm on a tick).
+    #[test]
+    fn l_status_line_never_changes_the_prompt_fp(
+        p in menu(),
+        a in 0u8..=100,
+        b in 0u8..=100,
+        cols in 8u16..60,
+    ) {
+        let fp = |pct: u8| {
+            let mut s = p.lines.clone();
+            s.push(format!("{pct}% context left"));
+            let mut e = new_engine(Size { rows: ROWS, cols });
+            e.feed(s.join("\r\n").as_bytes());
+            probe(&*e, &ProbePatterns::default()).decision.map(|d| d.fp)
+        };
+        // A status line too long for the row wraps and is no longer a known line: the
+        // menu is then refused (fails closed), which is not a re-arm.
+        if let (Some(x), Some(y)) = (fp(a), fp(b)) {
+            prop_assert_eq!(x, y);
+        }
+    }
+
+    /// (j) An old anchored menu above later output stays old with a hidden cursor.
+    #[test]
+    fn j_old_menu_above_output_with_hidden_cursor(
+        p in menu(),
+        f in known_footer(),
+        later in prop::collection::vec(ascii_line().prop_filter("content", |l| content(l)), 1..4),
+        f2 in known_footer(),
+    ) {
+        let mut s = vec!["start".to_string()];
+        s.extend(p.lines);
+        s.extend(f);
+        s.extend(later);
+        s.extend(f2);
+        prop_assert_eq!(kind_hidden(&s), None, "{:?}", s);
+    }
+
     /// The generator really produces prompts that wait (otherwise (a) and (c) say nothing).
     #[test]
     fn generated_prompts_are_anchored(p in anchored()) {
@@ -277,8 +456,13 @@ proptest! {
         let d = extract_vt(&*e);
         prop_assert_eq!(p.decision.is_some(), d.as_ref().is_some_and(|d| d.pending));
         // what the engine knows beyond the text (wrapped rows) can only take the claim away
-        let text = extract_at(&e.screen_text(), Some(e.cursor()), Some(cols));
-        prop_assert!(p.decision.is_none() || text.is_some_and(|d| d.pending));
+        // (a hidden cursor tells nothing: the text is then judged without one). Wrap flags
+        // can *add* one claim (an option label continuing on a flagged, full row), so the
+        // text-only judgement is only an upper bound when no row is flagged.
+        let cursor = e.cursor_visible().then(|| e.cursor());
+        let text = extract_at(&e.screen_text(), cursor, Some(cols));
+        let flagged = (0..rows).any(|r| e.row_wrapped(r));
+        prop_assert!(flagged || p.decision.is_none() || text.is_some_and(|d| d.pending));
     }
 
     #[test]
