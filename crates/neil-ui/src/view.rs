@@ -1,10 +1,13 @@
 //! Feature-free screen view-model: everything the GUI shell renders is computed here.
 use crate::{
+    actions::Cmd,
+    decision::{self, DecisionOption},
     keymap::{Action, Keymap},
-    model::{Mode, UiState},
+    model::{Mode, PrInfo, SessionDetail, Toast, UiState, fmt_age},
 };
 use neil_board::{Board, BoardFilter, SessionView, TreeNode};
-use neil_core::{Light, SessionId, config::Config};
+use neil_core::{Event, Light, SessionId, config::Config};
+use neil_runner::Redactor;
 
 /// One line of the fleet rail (group header or session).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,6 +23,8 @@ pub struct FleetRow {
     pub count: usize,
     pub selected: bool,
     pub pinned: bool,
+    /// Secondary line (state · age · PR); filled by [`annotate_rows`].
+    pub sub: String,
 }
 
 fn count(n: &TreeNode) -> usize {
@@ -38,6 +43,7 @@ pub fn fleet_rows(b: &Board, selected: Option<&SessionId>) -> Vec<FleetRow> {
             count: 0,
             selected: sel == Some(&n.id),
             pinned: n.pinned,
+            sub: String::new(),
         });
         n.children
             .iter()
@@ -55,10 +61,39 @@ pub fn fleet_rows(b: &Board, selected: Option<&SessionId>) -> Vec<FleetRow> {
             count: g.roots.iter().map(count).sum(),
             selected: false,
             pinned: false,
+            sub: String::new(),
         });
         g.roots.iter().for_each(|r| go(r, 0, selected, &mut out));
     }
     out
+}
+
+/// Fill each session row's secondary line from the session views: `state · age · #PR stage`.
+/// "needs you" is left out (the row already carries the red tag).
+pub fn annotate_rows(rows: &mut [FleetRow], views: &[SessionView]) {
+    for r in rows.iter_mut() {
+        let Some(v) =
+            r.id.as_ref()
+                .and_then(|id| views.iter().find(|v| &v.facts.id == id))
+        else {
+            continue;
+        };
+        let mut parts = vec![];
+        // A session that is not running says so (queued, failed, ...) instead of its rule state.
+        if v.facts.status != "running" {
+            parts.push(v.facts.status.clone());
+        } else if v.facts.state != "needs_me" {
+            parts.push(state_label(&v.facts.state));
+        }
+        parts.push(fmt_age(v.facts.age_secs));
+        if let Some(p) = v.prs.first() {
+            parts.push(format!("#{} {}", p.number, p.stage));
+        }
+        if v.overlay.muted {
+            parts.push("muted".into());
+        }
+        r.sub = parts.join(" · ");
+    }
 }
 
 /// Session ids in display order.
@@ -96,6 +131,8 @@ pub struct Pill {
     pub light: Option<Light>,
     pub label: String,
     pub active: bool,
+    /// What a click does (`None` = not clickable).
+    pub action: Option<Action>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,6 +152,10 @@ pub fn top_bar(b: &Board, f: &BoardFilter) -> TopBar {
                 light: Some(light),
                 label: format!("{count} {label}"),
                 active: light == Light::Red,
+                action: Some(match light {
+                    Light::Red => Action::NextNeedsMe,
+                    l => Action::JumpLight(l),
+                }),
             });
         }
     };
@@ -130,18 +171,20 @@ pub fn top_bar(b: &Board, f: &BoardFilter) -> TopBar {
                 n => format!("{n} sessions"),
             },
             active: false,
+            action: None,
         });
     }
-    let chip = |label: &str, active| Pill {
+    let chip = |label: &str, active, action| Pill {
         light: None,
         label: label.into(),
         active,
+        action: Some(action),
     };
     TopBar {
         pills,
         filters: vec![
-            chip("unread only", f.unread_only),
-            chip("archived", f.show_archived),
+            chip("unread only", f.unread_only, Action::ToggleUnread),
+            chip("archived", f.show_archived, Action::ToggleArchived),
         ],
     }
 }
@@ -192,6 +235,7 @@ pub fn footer_hints(
     km: &Keymap,
     cfg: &Config,
     sel: Option<&SessionView>,
+    live: bool,
 ) -> Vec<Hint> {
     let h = match &st.mode {
         Mode::LineInput { .. } => vec![fixed("Enter", "send line"), fixed("Esc", "cancel")],
@@ -199,13 +243,15 @@ pub fn footer_hints(
         Mode::Normal if st.help => vec![fixed("Esc", "close help")],
         Mode::Normal => {
             let mut v = vec![];
-            if sel.is_some_and(|s| s.facts.state == "needs_me") {
+            if live && sel.is_some_and(|s| s.facts.state == "needs_me") {
                 v.push(hint(km, &Action::AnswerYes, "yes"));
                 v.push(hint(km, &Action::AnswerNo, "no"));
                 v.push(hint(km, &Action::AnswerEnter, "confirm"));
             }
             if sel.is_some() {
                 v.push(nav_hint(km));
+            }
+            if sel.is_some() && live {
                 v.push(hint(km, &Action::LineInput, "send line"));
             }
             if !st.board.needs_me.is_empty() {
@@ -348,28 +394,47 @@ pub fn empty_center(st: &UiState, km: &Keymap, cfg: &Config) -> EmptyState {
     }
 }
 
-/// Center pane when the selected session has no live terminal.
-pub fn empty_terminal(s: &SessionView) -> EmptyState {
-    let (title, body) = match s.facts.status.as_str() {
-        "queued" => (
+/// Center pane when the selected session has no terminal frame to show. Says why in words
+/// (never "connecting" for a terminal that is not hosted here) and what still works.
+pub fn empty_terminal(s: &SessionView, d: &SessionDetail, km: &Keymap, cfg: &Config) -> EmptyState {
+    let (title, body) = match (s.facts.status.as_str(), d.live) {
+        ("queued", _) => (
             "Queued",
-            "Waiting for a free slot; the terminal attaches when it starts.",
+            "Waiting for a free slot; the terminal attaches when the session starts.",
         ),
-        "spawning" => ("Starting", "The cloud session is being created."),
-        "running" => ("Connecting", "Waiting for the first terminal frame."),
-        "failed" => (
+        ("spawning", _) => ("Starting", "The cloud session is being created."),
+        ("running", true) => ("Connecting", "Waiting for the first terminal frame."),
+        ("running", false) => (
+            "Terminal not attached",
+            "This session is running, but its terminal is not hosted by this Neil window, so \
+             there is nothing to show or answer here. State, events and pull requests on the \
+             right keep updating.",
+        ),
+        ("failed", _) => (
             "Session failed",
-            "There is no live terminal for this session.",
+            "The session ended with an error; its terminal is gone. The timeline on the right \
+             shows what happened.",
         ),
         _ => (
             "Session ended",
-            "There is no live terminal for this session.",
+            "The session finished; its terminal is gone. The timeline on the right shows what \
+             happened.",
         ),
     };
+    let mut body = body.to_string();
+    if let Some(last) = timeline(&d.events, d.now, 1).first() {
+        body.push_str(&format!(" Last event: {} ({} ago).", last.label, last.ago));
+    }
     EmptyState {
         title: title.into(),
-        body: body.into(),
-        hints: vec![],
+        body,
+        hints: [
+            hint(km, &Action::NextNeedsMe, "next session that needs you"),
+            hint(km, &spawn_action(cfg), "new session"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
     }
 }
 
@@ -385,8 +450,11 @@ pub struct PromptView {
 pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
     match &st.mode {
         Mode::Normal => None,
-        Mode::LineInput { buf, .. } => Some(PromptView {
-            label: "send line".into(),
+        Mode::LineInput { buf, guard } => Some(PromptView {
+            label: match st.board.find(&guard.session_id) {
+                Some(n) => format!("send line to “{}” ›", clip(&n.title, 40)),
+                None => "send line ›".into(),
+            },
             step: None,
             buf: buf.clone(),
             choices: vec![],
@@ -419,7 +487,7 @@ pub fn state_label(state: &str) -> String {
 }
 
 /// Label/value facts for the inspector's session card.
-pub fn session_details(s: &SessionView) -> Vec<(String, String)> {
+pub fn session_details(s: &SessionView, live: bool) -> Vec<(String, String)> {
     let mut v = vec![
         ("State".to_string(), state_label(&s.facts.state)),
         ("Status".into(), s.facts.status.clone()),
@@ -427,19 +495,352 @@ pub fn session_details(s: &SessionView) -> Vec<(String, String)> {
     if let Some(r) = &s.facts.repo {
         v.push(("Repo".into(), r.clone()));
     }
-    v.push(("Age".into(), crate::model::fmt_age(s.facts.age_secs)));
+    v.push(("Age".into(), fmt_age(s.facts.age_secs)));
+    v.push((
+        "Terminal".into(),
+        if live { "live" } else { "not attached" }.into(),
+    ));
     if let Some(p) = s.facts.context_pct {
         v.push(("Context".into(), format!("{p}%")));
     }
     if s.facts.unread > 0 {
         v.push(("Unread".into(), s.facts.unread.to_string()));
     }
-    if !s.attention.is_empty() {
-        let names: Vec<_> = s.attention.iter().map(|a| a.name.as_str()).collect();
-        v.push(("Attention".into(), names.join(", ")));
+    let flags: Vec<&str> = [
+        (s.overlay.pinned, "pinned"),
+        (s.overlay.muted, "muted"),
+        (s.overlay.snooze_until.is_some(), "snoozed"),
+        (s.archived, "archived"),
+    ]
+    .iter()
+    .filter(|f| f.0)
+    .map(|f| f.1)
+    .collect();
+    if !flags.is_empty() {
+        v.push(("Flags".into(), flags.join(", ")));
     }
     if let Some(n) = &s.overlay.note {
         v.push(("Note".into(), n.clone()));
     }
     v
+}
+
+/// Tone of a timeline entry (colours the marker; mirrors the light semantics).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Neutral,
+    Good,
+    Attention,
+    Warn,
+    You,
+}
+
+impl Tone {
+    pub fn class(self) -> &'static str {
+        match self {
+            Tone::Neutral => "neutral",
+            Tone::Good => "good",
+            Tone::Attention => "attention",
+            Tone::Warn => "warn",
+            Tone::You => "you",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TimelineItem {
+    pub ago: String,
+    pub label: String,
+    pub detail: String,
+    pub tone: Tone,
+}
+
+fn clip(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut t: String = s.chars().take(max.saturating_sub(1)).collect();
+    t.push('…');
+    t
+}
+
+/// Newest-first, human wording for the event log. Free text from events is redacted.
+pub fn timeline(events: &[Event], now: i64, max: usize) -> Vec<TimelineItem> {
+    let red = Redactor::default();
+    let text = |e: &Event, k: &str| {
+        e.data
+            .get(k)
+            .and_then(|v| v.as_str())
+            .map(|s| clip(&red.redact(s), 120))
+            .unwrap_or_default()
+    };
+    let num = |e: &Event, k: &str| e.data.get(k).and_then(|v| v.as_i64());
+    events
+        .iter()
+        .rev()
+        .take(max)
+        .map(|e| {
+            let (label, detail, tone) = match e.kind.as_str() {
+                "session.spawned" => ("Started".to_string(), String::new(), Tone::Good),
+                "session.failed" => ("Failed to start".into(), text(e, "error"), Tone::Attention),
+                "session.exited" => (
+                    match num(e, "code") {
+                        Some(0) => "Finished".into(),
+                        Some(c) => format!("Exited with code {c}"),
+                        None => "Exited".into(),
+                    },
+                    String::new(),
+                    if num(e, "code") == Some(0) {
+                        Tone::Neutral
+                    } else {
+                        Tone::Attention
+                    },
+                ),
+                "session.archived" => ("Archived".into(), String::new(), Tone::Neutral),
+                "session.lost" => ("Lost contact".into(), String::new(), Tone::Warn),
+                "vt.decision" => (
+                    "Asked you".into(),
+                    decision::tidy(&text(e, "line")),
+                    Tone::Attention,
+                ),
+                "vt.decision_cleared" => ("Prompt cleared".into(), String::new(), Tone::Neutral),
+                "vt.stall" => (
+                    "Stalled".into(),
+                    num(e, "secs")
+                        .map(|s| format!("no output for {}", fmt_age(s.max(0) as u64)))
+                        .unwrap_or_default(),
+                    Tone::Warn,
+                ),
+                "vt.resumed" => ("Resumed".into(), String::new(), Tone::Good),
+                "vt.activity" => ("Working".into(), String::new(), Tone::Good),
+                "vt.context_high" => (
+                    "Context high".into(),
+                    num(e, "pct").map(|p| format!("{p}%")).unwrap_or_default(),
+                    Tone::Warn,
+                ),
+                "user.answered" => (
+                    format!("You answered {}", text(e, "answer").to_lowercase()),
+                    match text(e, "via").as_str() {
+                        "" | "Local" => String::new(),
+                        v => format!("via {}", v.to_lowercase()),
+                    },
+                    Tone::You,
+                ),
+                "user.line" => (
+                    "You sent a line".into(),
+                    num(e, "len")
+                        .map(|n| format!("{n} chars"))
+                        .unwrap_or_default(),
+                    Tone::You,
+                ),
+                "user.compact" => ("You sent /compact".into(), String::new(), Tone::You),
+                k => (k.replace(['.', '_'], " "), String::new(), Tone::Neutral),
+            };
+            TimelineItem {
+                ago: fmt_age(now.saturating_sub(e.ts.unix_timestamp()).max(0) as u64),
+                label,
+                detail,
+                tone,
+            }
+        })
+        .collect()
+}
+
+/// One step of the PR flow stepper.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub name: String,
+    pub done: bool,
+    pub current: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrCard {
+    pub number: u64,
+    pub url: String,
+    pub stage: String,
+    pub light: Light,
+    /// Configured flow stages; empty when the stage is not part of the flow.
+    pub steps: Vec<Step>,
+    pub problems: Vec<String>,
+    pub updated: String,
+}
+
+/// PR cards with the stage placed on the configured `flow.pr.stages` track.
+pub fn pr_cards(prs: &[PrInfo], cfg: &Config, now: i64) -> Vec<PrCard> {
+    let stages = cfg
+        .flow
+        .get("pr")
+        .map(|f| f.stages.as_slice())
+        .unwrap_or(&[]);
+    prs.iter()
+        .map(|p| {
+            let at = stages.iter().position(|s| s == &p.stage);
+            PrCard {
+                number: p.number,
+                url: format!("github.com/{}/pull/{}", p.repo, p.number),
+                stage: p.stage.clone(),
+                light: p.light,
+                steps: at
+                    .map(|at| {
+                        stages
+                            .iter()
+                            .enumerate()
+                            .map(|(i, s)| Step {
+                                name: s.clone(),
+                                done: i < at,
+                                current: i == at,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                problems: p.problems.iter().map(|s| s.replace('_', " ")).collect(),
+                updated: fmt_age(now.saturating_sub(p.updated_at).max(0) as u64),
+            }
+        })
+        .collect()
+}
+
+/// A button on the decision card: the key that triggers it, its meaning, the action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub keys: String,
+    pub label: String,
+    pub action: Action,
+    pub primary: bool,
+}
+
+/// The pending question of a needs-you session, lifted out of the terminal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecisionView {
+    pub question: String,
+    pub options: Vec<DecisionOption>,
+    /// Empty when the terminal is not hosted here (nothing can be answered).
+    pub choices: Vec<Choice>,
+    pub note: Option<String>,
+}
+
+/// Card above the terminal for a session that needs you. `screen` is the terminal text.
+pub fn decision_view(
+    s: &SessionView,
+    screen: Option<&str>,
+    live: bool,
+    km: &Keymap,
+) -> Option<DecisionView> {
+    if s.facts.state != "needs_me" {
+        return None;
+    }
+    let d = screen.and_then(decision::extract);
+    let (question, options) = match d {
+        Some(d) if !d.question.is_empty() => (d.question, d.options),
+        Some(d) => ("This session is waiting for your answer.".into(), d.options),
+        None => ("This session is waiting for your answer.".into(), vec![]),
+    };
+    let confirm = match options.iter().find(|o| o.current) {
+        Some(o) => format!("confirm “{}”", clip(&o.label, 40)),
+        None => "confirm default".into(),
+    };
+    let choice = |a: Action, label: String, primary| {
+        km.key_for(&a).map(|keys| Choice {
+            keys,
+            label,
+            action: a,
+            primary,
+        })
+    };
+    let choices = if live {
+        [
+            choice(Action::AnswerYes, "yes".into(), true),
+            choice(Action::AnswerNo, "no".into(), false),
+            choice(Action::AnswerEnter, confirm, false),
+            choice(Action::LineInput, "reply…".into(), false),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    } else {
+        vec![]
+    };
+    Some(DecisionView {
+        question,
+        options,
+        choices,
+        note: (!live).then(|| "Terminal not attached here — answer where it is hosted.".into()),
+    })
+}
+
+/// What fits at a logical window width. Decided here and rendered conditionally: hiding a
+/// pane with a CSS media query leaves it in the DOM, and blitz mis-tracks layout children
+/// of `display: none` subtrees that keep changing (selection change at a narrow width).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fit {
+    pub inspector: bool,
+    /// Narrow rail, no header meta, footer hints as keys only.
+    pub compact: bool,
+}
+
+pub fn fit(w: f32) -> Fit {
+    use crate::model::Layout as L;
+    Fit {
+        inspector: w > L::HIDE_RIGHT_BELOW_PX as f32,
+        compact: w <= L::NARROW_BELOW_PX as f32,
+    }
+}
+
+/// Terminal grid (rows, cols) that fills the center pane of a `w`×`h` logical-px window.
+/// Mirrors the layout constants in `neil.css` (bars, rail widths, padding, mono cell size).
+pub fn term_grid(w: f32, h: f32) -> (u16, u16) {
+    use crate::model::Layout as L;
+    const CELL_W: f32 = 7.83; // 13px mono, 0.602em advance
+    const CELL_H: f32 = 17.55; // 13px * 1.35 line-height
+    let f = fit(w);
+    let left = if f.compact { 200.0 } else { L::LEFT_PX as f32 };
+    let right = if f.inspector { L::RIGHT_PX as f32 } else { 0.0 };
+    let pane_w = w - left - right - 2.0 - 2.0 * 16.0;
+    let pane_h = h - 40.0 - 40.0 - 28.0 - 2.0 * 12.0;
+    (
+        (pane_h / CELL_H).floor().clamp(8.0, 200.0) as u16,
+        (pane_w / CELL_W).floor().clamp(20.0, 400.0) as u16,
+    )
+}
+
+/// What a command will have done once it succeeds, e.g. `Sent yes to “Rotate auth tokens”`.
+pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
+    let title = |id: &SessionId| {
+        b.find(id)
+            .map(|n| format!(" to “{}”", clip(&n.title, 40)))
+            .unwrap_or_default()
+    };
+    Some(match c {
+        Cmd::Answer { guard, a } => format!(
+            "Sent {}{}",
+            match a {
+                neil_runner::Answer::Yes => "yes",
+                neil_runner::Answer::No => "no",
+                neil_runner::Answer::Enter => "Enter",
+            },
+            title(&guard.session_id)
+        ),
+        Cmd::SendLine { guard, .. } => format!("Line sent{}", title(&guard.session_id)),
+        Cmd::Compact { guard } => format!("Sent /compact{}", title(&guard.session_id)),
+        Cmd::Spawn(r) => format!(
+            "Session queued{}",
+            r.repo
+                .as_ref()
+                .map(|r| format!(" for {r}"))
+                .unwrap_or_default()
+        ),
+        Cmd::Refresh => return None,
+    })
+}
+
+/// Toast for a finished command. Errors are redacted and say plainly that nothing was sent.
+pub fn cmd_feedback(label: &str, res: Result<(), String>) -> Toast {
+    match res {
+        Ok(()) => Toast::ok(format!("{label} ✓")),
+        Err(e) => Toast::error(format!(
+            "Not sent — {}",
+            clip(&Redactor::default().redact(&e), 140)
+        )),
+    }
 }

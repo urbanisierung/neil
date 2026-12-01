@@ -1,25 +1,46 @@
-//! `neil demo`: the GUI on a throwaway sample fleet. Read-only by construction:
-//! no orchestrator loop, no sources, no live PTYs (so every guard is `None`).
+//! `neil demo`: the GUI on a throwaway sample fleet, end to end but entirely in memory.
+//! Sessions run on `FakeBackend` (no process, no network, nothing outside a temp dir): the
+//! real orchestrator probes their screens, so `y` / `n` / `i` travel the real guarded path
+//! and a scripted "agent" reacts to what was sent.
 use crate::wire;
 use anyhow::Result;
-use neil_core::{Light, SessionId};
+use neil_backend::FakeBackend;
+use neil_core::{Light, NewEvent, SessionId};
+use neil_orchestrator::SpawnRequest;
 use neil_storage::{PrTrackerRow, SessionRow, SessionStatus, ThreadRow};
-use neil_vt::Size;
-use std::{collections::HashMap, process::ExitCode, sync::Arc};
+use serde_json::{Value, json};
+use std::{collections::HashMap, process::ExitCode, sync::Arc, time::Duration};
+use tokio_util::sync::CancellationToken;
 
 const CONFIG: &str = include_str!("../../../examples/neil.toml");
 
+/// A PR tracker row: number, stage, problems, snapshot the flow rules evaluate.
+struct Pr(u64, &'static str, &'static [&'static str], fn() -> Value);
+
+/// (seconds ago, kind, data)
+type SeedEvent = (i64, &'static str, fn() -> Value);
+
+enum Kind {
+    /// Spawned through the orchestrator on the fake backend; this is its first screen.
+    Live(&'static str),
+    /// Row + event history only (a session whose terminal is not hosted by this window).
+    Row {
+        state: &'static str,
+        light: Light,
+        status: SessionStatus,
+        age: i64,
+        events: &'static [SeedEvent],
+    },
+}
+
 struct Seed {
-    id: &'static str,
+    key: &'static str,
     parent: Option<&'static str>,
     repo: &'static str,
     title: &'static str,
-    state: &'static str,
-    light: Light,
-    age: i64,
     unread: u32,
-    pr: Option<(u64, &'static str)>,
-    screen: &'static str,
+    pr: Option<Pr>,
+    kind: Kind,
 }
 
 const PROMPT: &str = "\x1b[1m● Edit\x1b[0m src/auth/token.rs\r\n\
@@ -39,158 +60,280 @@ const WORKING: &str = "\x1b[1m● Read\x1b[0m crates/api/src/routes.rs \x1b[90m(
   \x1b[32m+ 18 lines\x1b[0m  \x1b[31m- 3 lines\x1b[0m\r\n\r\n\
 \x1b[35m✻\x1b[0m Wiring pagination into the list endpoint… \x1b[90m(48s · esc to interrupt)\x1b[0m\r\n";
 
+const PROMPT_YN: &str = "\x1b[1m● Edit\x1b[0m web/src/settings/theme.css\r\n\
+  \x1b[32m+ 61 lines\x1b[0m  \x1b[31m- 4 lines\x1b[0m\r\n\r\n\
+\x1b[1m● Bash\x1b[0m pnpm test settings\r\n\
+  \x1b[31m✗ 2 snapshot tests are out of date\x1b[0m\r\n\r\n\
+Update the 2 stale snapshots and re-run? (y/n) ";
+
+const AFTER_YES: &str = "\x1b[2J\x1b[H\x1b[1m● Bash\x1b[0m cargo test -p auth\r\n\
+  \x1b[32m   Compiling\x1b[0m auth v0.4.1\r\n\
+  \x1b[32m     Running\x1b[0m unittests src/lib.rs\r\n\
+  test token::rotates_before_expiry ... \x1b[32mok\x1b[0m\r\n\
+  test token::rejects_reused_refresh ... \x1b[32mok\x1b[0m\r\n\r\n\
+\x1b[35m✻\x1b[0m Running the test suite… \x1b[90m(6s · esc to interrupt)\x1b[0m\r\n";
+
+const AFTER_NO: &str = "\x1b[2J\x1b[H\x1b[1m●\x1b[0m Okay, I will not run that.\r\n\r\n\
+\x1b[35m✻\x1b[0m Looking for another way to verify the change… \x1b[90m(2s · esc to interrupt)\x1b[0m\r\n";
+
+fn none() -> Value {
+    json!({})
+}
+
 const SEEDS: &[Seed] = &[
     Seed {
-        id: "s-auth",
+        key: "auth",
         parent: None,
         repo: "acme/api",
         title: "Rotate auth tokens",
-        state: "needs_me",
-        light: Light::Red,
-        age: 1260,
         unread: 2,
-        pr: Some((482, "review")),
-        screen: PROMPT,
+        pr: Some(Pr(
+            482,
+            "review",
+            &[],
+            || json!({"review_requested": true, "approved": false, "checks": "success"}),
+        )),
+        kind: Kind::Live(PROMPT),
     },
     Seed {
-        id: "s-auth-tests",
-        parent: Some("s-auth"),
+        key: "auth-tests",
+        parent: Some("auth"),
         repo: "acme/api",
         title: "Add token expiry tests",
-        state: "working",
-        light: Light::Green,
-        age: 540,
         unread: 0,
         pr: None,
-        screen: WORKING,
+        kind: Kind::Live(WORKING),
     },
     Seed {
-        id: "s-page",
+        key: "page",
         parent: None,
         repo: "acme/api",
         title: "Paginate list endpoints",
-        state: "working",
-        light: Light::Green,
-        age: 3900,
         unread: 0,
-        pr: Some((479, "open")),
-        screen: WORKING,
+        pr: Some(Pr(
+            479,
+            "open",
+            &["checks_failed"],
+            || json!({"review_requested": false, "approved": false, "checks": "failure"}),
+        )),
+        kind: Kind::Live(WORKING),
     },
     Seed {
-        id: "s-flaky",
+        key: "flaky",
         parent: None,
         repo: "acme/api",
         title: "Fix flaky upload test",
-        state: "stalled",
-        light: Light::Yellow,
-        age: 7300,
         unread: 1,
         pr: None,
-        screen: "",
+        kind: Kind::Row {
+            state: "stalled",
+            light: Light::Yellow,
+            status: SessionStatus::Running,
+            age: 7300,
+            events: &[
+                (7290, "session.spawned", none),
+                (7280, "vt.activity", none),
+                (
+                    5200,
+                    "vt.decision",
+                    || json!({"line": "Re-run the upload suite with --nocapture? (y/n)"}),
+                ),
+                (
+                    5100,
+                    "user.answered",
+                    || json!({"via": "Remote", "answer": "Yes"}),
+                ),
+                (5090, "vt.activity", none),
+                (2400, "vt.context_high", || json!({"pct": 84})),
+                (1500, "vt.stall", || json!({"secs": 900})),
+            ],
+        },
     },
     Seed {
-        id: "s-dark",
+        key: "dark",
         parent: None,
         repo: "acme/web",
         title: "Dark mode for settings",
-        state: "needs_me",
-        light: Light::Red,
-        age: 420,
         unread: 0,
-        pr: Some((91, "draft")),
-        screen: PROMPT,
+        pr: Some(Pr(
+            91,
+            "draft",
+            &[],
+            || json!({"review_requested": false, "approved": false, "checks": "pending"}),
+        )),
+        kind: Kind::Live(PROMPT_YN),
     },
     Seed {
-        id: "s-deps",
+        key: "deps",
         parent: None,
         repo: "acme/web",
         title: "Bump dependencies",
-        state: "pending",
-        light: Light::Pending,
-        age: 30,
         unread: 0,
         pr: None,
-        screen: "",
+        // Fifth live session with max_concurrent_sessions = 4: really queued.
+        kind: Kind::Live(WORKING),
     },
     Seed {
-        id: "s-docs",
+        key: "docs",
         parent: None,
         repo: "acme/web",
         title: "Document the release flow",
-        state: "done",
-        light: Light::Grey,
-        age: 90_000,
         unread: 0,
-        pr: Some((88, "merged")),
-        screen: "",
+        pr: Some(Pr(
+            88,
+            "merged",
+            &[],
+            || json!({"review_requested": true, "approved": true, "checks": "success"}),
+        )),
+        kind: Kind::Row {
+            state: "done",
+            light: Light::Grey,
+            status: SessionStatus::Exited,
+            age: 90_000,
+            events: &[
+                (89_990, "session.spawned", none),
+                (89_900, "vt.activity", none),
+                (88_000, "user.line", || json!({"len": 42})),
+                (86_500, "session.exited", || json!({"code": 0})),
+            ],
+        },
     },
 ];
 
-fn screen(bytes: &str) -> String {
-    let mut vt = neil_vt::new_engine(Size {
-        rows: 30,
-        cols: 100,
-    });
-    vt.feed(bytes.as_bytes());
-    neil_vt::render_html(&*vt, &Default::default())
+/// The scripted agent: what the fake session prints after it received `input`.
+fn reply(input: &[u8]) -> String {
+    match input {
+        b"y\r" | b"\r" => AFTER_YES.into(),
+        b"n\r" => AFTER_NO.into(),
+        line => format!(
+            "\r\n\x1b[90m> {}\x1b[0m\r\n\r\n\x1b[35m✻\x1b[0m Thinking about that… \x1b[90m(1s · esc to interrupt)\x1b[0m\r\n",
+            String::from_utf8_lossy(line).trim_end()
+        ),
+    }
 }
 
-pub fn run() -> Result<ExitCode> {
+pub async fn run() -> Result<ExitCode> {
     let dir = std::env::temp_dir().join(format!("neil-demo-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
+    let fake = FakeBackend::new(vec![]);
     let w = Arc::new(wire::build_wire_in(
         neil_core::config::load_str(CONFIG)?,
         &dir,
+        Arc::new(fake.clone()),
     )?);
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
-    let mut screens = HashMap::<SessionId, String>::new();
+    let mut ids = HashMap::<&str, SessionId>::new();
+    let mut live = vec![];
     for s in SEEDS {
-        let id: SessionId = s.id.parse()?;
-        w.db.insert_session(&SessionRow {
-            id: id.clone(),
-            parent_id: s.parent.map(str::parse).transpose()?,
-            env_id: "default".into(),
-            repo: Some(s.repo.into()),
-            title: s.title.into(),
-            status: if s.state == "done" {
-                SessionStatus::Exited
-            } else {
-                SessionStatus::Running
-            },
-            state: s.state.into(),
-            light: s.light,
-            pid: None,
-            cloud_session_id: None,
-            prompt_sha: String::new(),
-            created_at: now - s.age,
-            updated_at: now,
-            archived_at: None,
-        })?;
-        if let Some((number, stage)) = s.pr {
+        let parent = s.parent.and_then(|p| ids.get(p).cloned());
+        let id = match &s.kind {
+            Kind::Live(screen) => {
+                let id = w
+                    .orchestrator
+                    .spawn(SpawnRequest {
+                        repo: Some(s.repo.parse()?),
+                        env: None,
+                        task: s.title.into(),
+                        title: Some(s.title.into()),
+                        parent,
+                    })
+                    .await?;
+                // Queued sessions (over the concurrency cap) have no terminal yet.
+                if fake.push_output(&id, screen.as_bytes()).is_ok() {
+                    live.push(id.clone());
+                }
+                id
+            }
+            Kind::Row {
+                state,
+                light,
+                status,
+                age,
+                events,
+            } => {
+                let id = SessionId::new();
+                w.db.insert_session(&SessionRow {
+                    id: id.clone(),
+                    parent_id: parent,
+                    env_id: "default".into(),
+                    repo: Some(s.repo.into()),
+                    title: s.title.into(),
+                    status: *status,
+                    state: (*state).into(),
+                    light: *light,
+                    pid: None,
+                    cloud_session_id: None,
+                    prompt_sha: String::new(),
+                    created_at: now - age,
+                    updated_at: now,
+                    archived_at: None,
+                })?;
+                for (ago, kind, data) in *events {
+                    w.db.append_event(
+                        &NewEvent {
+                            session_id: id.clone(),
+                            kind: (*kind).into(),
+                            data: data(),
+                        },
+                        now - ago,
+                    )?;
+                }
+                id
+            }
+        };
+        if let Some(Pr(number, stage, problems, snapshot)) = &s.pr {
             w.db.upsert_pr(&PrTrackerRow {
                 session_id: id.clone(),
                 repo: s.repo.into(),
-                number,
-                stage: stage.into(),
-                problems: serde_json::json!([]),
-                snapshot: serde_json::json!({}),
-                updated_at: now,
+                number: *number,
+                stage: (*stage).into(),
+                problems: json!(problems),
+                snapshot: snapshot(),
+                updated_at: now - 340,
             })?;
         }
         if s.unread > 0 {
             w.db.upsert_thread(&ThreadRow {
                 session_id: id.clone(),
                 bridge: "demo".into(),
-                external_id: s.id.into(),
+                external_id: s.key.into(),
                 unread: s.unread,
                 updated_at: now,
             })?;
         }
-        if !s.screen.is_empty() {
-            screens.insert(id, screen(s.screen));
-        }
+        ids.insert(s.key, id);
     }
-    let (v, b) = (w.clone(), w.clone());
+    w.orchestrator.tick().await; // probe the first screens now: prompts become "needs you"
+
+    let stop = CancellationToken::new();
+    tokio::spawn(w.orchestrator.clone().run(stop.clone()));
+    // The scripted agent answers whatever reaches a session's (fake) PTY.
+    {
+        let (fake, orch, stop) = (fake.clone(), w.orchestrator.clone(), stop.clone());
+        let mut seen: HashMap<SessionId, usize> = live
+            .iter()
+            .map(|id| (id.clone(), fake.inputs(id).len()))
+            .collect();
+        tokio::spawn(async move {
+            while !stop.is_cancelled() {
+                tokio::time::sleep(Duration::from_millis(120)).await;
+                let mut any = false;
+                for (id, n) in seen.iter_mut() {
+                    let inputs = fake.inputs(id);
+                    for i in inputs.iter().skip(*n) {
+                        let _ = fake.push_output(id, reply(i).as_bytes());
+                        any = true;
+                    }
+                    *n = inputs.len();
+                }
+                if any {
+                    orch.tick().await;
+                }
+            }
+        });
+    }
+
+    let (v, b, t, d) = (w.clone(), w.clone(), w.clone(), w.clone());
     neil_ui::gui::launch(neil_ui::gui::GuiHandle {
         cfg: w.cfg.clone(),
         orch: w.orchestrator.clone(),
@@ -198,8 +341,10 @@ pub fn run() -> Result<ExitCode> {
         rt: tokio::runtime::Handle::current(),
         views: Arc::new(move || v.views()),
         build: Arc::new(move |s, f| b.board(s, f)),
-        term: Arc::new(move |id| screens.get(id).cloned()),
+        term: Arc::new(move |id| t.term(id)),
+        detail: Arc::new(move |id| d.detail(id)),
     });
+    stop.cancel();
     let _ = std::fs::remove_dir_all(&dir);
     Ok(ExitCode::SUCCESS)
 }

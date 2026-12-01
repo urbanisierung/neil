@@ -122,6 +122,8 @@ pub enum Action {
     ToggleHelp,
     /// Pointer selection of a fleet row (not bindable).
     Select(SessionId),
+    /// Cycle through sessions showing this light (top-bar pill click; not bindable).
+    JumpLight(neil_core::Light),
 }
 
 impl Action {

@@ -42,3 +42,12 @@ fn cursor_span() {
     );
     assert!(h.contains("<span class=\"vt-cursor\"> </span>"), "{h}");
 }
+
+#[test]
+fn trimmed_drops_blank_tail_but_keeps_cursor_row() {
+    let mut v = new_engine(Size { rows: 6, cols: 6 });
+    v.feed(b"a\r\nb\r\n");
+    assert_eq!(used_rows(&*v), 3); // two text rows + the cursor row
+    assert_eq!(render_html_trimmed(&*v, &O).matches("vt-row").count(), 3);
+    assert_eq!(render_html(&*v, &O).matches("vt-row").count(), 6);
+}

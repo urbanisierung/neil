@@ -23,3 +23,5 @@ gui = ["dep:dioxus", "dep:dioxus-native", "dep:tokio"]
 
 [dev-dependencies]
 neil-core.workspace = true
+serde_json.workspace = true
+time.workspace = true

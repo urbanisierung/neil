@@ -68,6 +68,16 @@ fn top_bar_counts_and_filters() {
         show_archived: false,
     };
     assert!(top_bar(&st.board, &f).filters[0].active);
+    // every count pill and chip says what a click does
+    assert_eq!(bar.pills[0].action, Some(Action::NextNeedsMe));
+    assert!(
+        bar.pills
+            .iter()
+            .any(|p| p.action == Some(Action::JumpLight(Light::Yellow)))
+    );
+    assert_eq!(bar.pills.last().unwrap().action, None);
+    assert_eq!(bar.filters[0].action, Some(Action::ToggleUnread));
+    assert_eq!(bar.filters[1].action, Some(Action::ToggleArchived));
     assert!(top_bar(&Default::default(), &f).pills.is_empty());
 }
 
@@ -75,7 +85,7 @@ fn top_bar_counts_and_filters() {
 fn footer_hints_follow_context() {
     let (c, km) = (cfg(), Keymap::defaults());
     let keys = |st: &UiState, sel: Option<&neil_board::SessionView>| -> Vec<String> {
-        footer_hints(st, &km, &c, sel)
+        footer_hints(st, &km, &c, sel, true)
             .into_iter()
             .map(|h| h.label)
             .collect()
@@ -88,6 +98,13 @@ fn footer_hints_follow_context() {
     assert_eq!(&l[..3], ["yes", "no", "confirm"]);
     assert!(l.contains(&"next needs-me".to_string()));
     assert!(!keys(&st, Some(&v[0])).contains(&"yes".to_string()));
+    // not attached here: nothing that would write to the terminal is offered
+    let detached: Vec<_> = footer_hints(&st, &km, &c, Some(&v[2]), false)
+        .into_iter()
+        .map(|h| h.label)
+        .collect();
+    assert!(!detached.contains(&"yes".to_string()) && !detached.contains(&"send line".to_string()));
+    assert!(detached.contains(&"move".to_string()));
     st.mode = Mode::Wizard;
     assert_eq!(keys(&st, None), ["next", "cancel"]);
     assert_eq!(mode_label(&st), "WIZARD");
@@ -133,9 +150,10 @@ fn empty_states_explain_next_step() {
     assert_eq!(empty_fleet(&f, &km, &c).hints[0].keys, "u");
     let mut v = view("a", Light::Grey, "done", None);
     v.facts.status = "exited".into();
-    assert_eq!(empty_terminal(&v).title, "Session ended");
+    let d = SessionDetail::default();
+    assert_eq!(empty_terminal(&v, &d, &km, &c).title, "Session ended");
     v.facts.status = "queued".into();
-    assert_eq!(empty_terminal(&v).title, "Queued");
+    assert_eq!(empty_terminal(&v, &d, &km, &c).title, "Queued");
 }
 
 #[test]
@@ -156,9 +174,267 @@ fn prompt_view_tracks_wizard_and_filters_choices() {
 fn details_and_labels() {
     let mut v = view("a", Light::Red, "needs_me", None);
     v.facts.unread = 2;
-    let d = session_details(&v);
+    let d = session_details(&v, true);
     assert_eq!(d[0], ("State".to_string(), "needs you".to_string()));
     assert!(d.contains(&("Unread".to_string(), "2".to_string())));
     assert!(d.contains(&("Context".to_string(), "40%".to_string())));
+    assert!(d.contains(&("Terminal".to_string(), "live".to_string())));
+    v.overlay.pinned = true;
+    v.overlay.note = Some("ask Sam".into());
+    let d = session_details(&v, false);
+    assert!(d.contains(&("Terminal".to_string(), "not attached".to_string())));
+    assert!(d.contains(&("Flags".to_string(), "pinned".to_string())));
+    assert!(d.contains(&("Note".to_string(), "ask Sam".to_string())));
     assert_eq!(state_label("address_comments"), "address comments");
+}
+
+fn ev(id: i64, ts: i64, kind: &str, data: serde_json::Value) -> neil_core::Event {
+    neil_core::Event {
+        id,
+        session_id: sid("a"),
+        ts: time::OffsetDateTime::from_unix_timestamp(ts).unwrap(),
+        kind: kind.into(),
+        data,
+    }
+}
+
+#[test]
+fn rows_get_a_secondary_line() {
+    let v = fleet();
+    let st = state(&v);
+    let mut rows = fleet_rows(&st.board, None);
+    annotate_rows(&mut rows, &v);
+    let sub = |id: &str| {
+        rows.iter()
+            .find(|r| r.id == Some(sid(id)))
+            .unwrap()
+            .sub
+            .clone()
+    };
+    assert_eq!(sub("a"), "working · 2m · #7 open");
+    assert_eq!(sub("b"), "2m · #7 open"); // "needs you" is the tag, not repeated
+    assert_eq!(rows[0].sub, ""); // group header
+    let mut q = v.clone();
+    q[0].facts.status = "queued".into();
+    q[0].prs.clear();
+    let mut rows = fleet_rows(&st.board, None);
+    annotate_rows(&mut rows, &q);
+    assert_eq!(
+        rows.iter().find(|r| r.id == Some(sid("a"))).unwrap().sub,
+        "queued · 2m"
+    );
+}
+
+#[test]
+fn not_attached_is_said_in_words_never_connecting() {
+    let (c, km) = (cfg(), Keymap::defaults());
+    let v = view("a", Light::Yellow, "stalled", None); // status running
+    let mut d = SessionDetail {
+        live: false,
+        now: 10_000,
+        events: vec![
+            ev(1, 1_000, "session.spawned", serde_json::json!({})),
+            ev(2, 9_100, "vt.stall", serde_json::json!({"secs": 900})),
+        ],
+        ..Default::default()
+    };
+    let e = empty_terminal(&v, &d, &km, &c);
+    assert_eq!(e.title, "Terminal not attached");
+    assert!(
+        e.body.contains("Last event: Stalled (15m ago)"),
+        "{}",
+        e.body
+    );
+    assert!(e.hints.iter().any(|h| h.keys == "g"));
+    d.live = true;
+    assert_eq!(empty_terminal(&v, &d, &km, &c).title, "Connecting");
+}
+
+#[test]
+fn timeline_is_newest_first_humanised_and_redacted() {
+    let events = vec![
+        ev(1, 100, "session.spawned", serde_json::json!({"pid": 7})),
+        ev(
+            0,
+            90,
+            "vt.decision",
+            serde_json::json!({"line": "Overwrite? (y/n)"}),
+        ),
+        ev(
+            2,
+            200,
+            "vt.decision",
+            serde_json::json!({"line": "│ ❯ 1. Yes │"}),
+        ),
+        ev(
+            3,
+            260,
+            "user.answered",
+            serde_json::json!({"via": "Remote", "answer": "Yes"}),
+        ),
+        ev(4, 300, "user.line", serde_json::json!({"len": 12})),
+        ev(
+            5,
+            400,
+            "session.failed",
+            serde_json::json!({"error": "bad token ghp_abcdefghijklmnopqrstuvwxyz0123456789"}),
+        ),
+        ev(6, 460, "custom.thing_happened", serde_json::json!({})),
+    ];
+    let t = timeline(&events, 520, 10);
+    assert_eq!(t.len(), 7);
+    assert_eq!(t[5].detail, "Overwrite? (y/n)");
+    assert_eq!(
+        (t[0].label.as_str(), t[0].ago.as_str()),
+        ("custom thing happened", "1m")
+    );
+    assert_eq!(t[1].tone, Tone::Attention);
+    assert!(
+        !t[1]
+            .detail
+            .contains("ghp_abcdefghijklmnopqrstuvwxyz0123456789"),
+        "{}",
+        t[1].detail
+    );
+    assert_eq!(
+        (t[2].label.as_str(), t[2].detail.as_str()),
+        ("You sent a line", "12 chars")
+    );
+    assert_eq!(
+        (t[3].label.as_str(), t[3].detail.as_str(), t[3].tone),
+        ("You answered yes", "via remote", Tone::You)
+    );
+    assert_eq!(
+        (t[4].label.as_str(), t[4].detail.as_str()),
+        ("Asked you", "")
+    );
+    assert_eq!(t[6].label, "Started");
+    assert_eq!(timeline(&events, 520, 2).len(), 2);
+}
+
+#[test]
+fn pr_cards_place_the_stage_on_the_flow() {
+    let c = cfg();
+    let pr = |stage: &str, problems: &[&str]| PrInfo {
+        repo: "acme/api".into(),
+        number: 9,
+        stage: stage.into(),
+        light: Light::Blue,
+        problems: problems.iter().map(|s| s.to_string()).collect(),
+        updated_at: 40,
+    };
+    let cards = pr_cards(
+        &[pr("review", &["checks_failed"]), pr("weird", &[])],
+        &c,
+        100,
+    );
+    let s = &cards[0].steps;
+    assert_eq!(s.len(), 5);
+    assert_eq!(s.iter().filter(|x| x.done).count(), 2);
+    assert_eq!(s.iter().find(|x| x.current).unwrap().name, "review");
+    assert_eq!(cards[0].problems, ["checks failed"]);
+    assert_eq!(
+        (cards[0].url.as_str(), cards[0].updated.as_str()),
+        ("github.com/acme/api/pull/9", "1m")
+    );
+    assert!(cards[1].steps.is_empty()); // stage outside the configured flow: tag only
+}
+
+const MENU: &str = "● Edit src/auth/token.rs\n\n╭────────────────────╮\n│ Run `cargo test -p auth`?        │\n│                                  │\n│ ❯ 1. Yes                         │\n│   2. Yes, and don't ask again    │\n│   3. No, tell Claude what to do  │\n╰────────────────────╯\n";
+
+#[test]
+fn decision_is_lifted_out_of_the_terminal() {
+    use neil_ui::decision::extract;
+    let d = extract(MENU).unwrap();
+    assert_eq!(d.question, "Run `cargo test -p auth`?");
+    assert_eq!(d.options.len(), 3);
+    assert_eq!(
+        (d.options[0].label.as_str(), d.options[0].current),
+        ("1. Yes", true)
+    );
+    assert!(!d.options[2].current);
+    let d = extract("building...\nOverwrite config.toml? (y/n) ").unwrap();
+    assert_eq!(
+        (d.question.as_str(), d.options.len()),
+        ("Overwrite config.toml? (y/n)", 0)
+    );
+    // the lowest prompt wins; prose and single list items are not prompts
+    let d = extract("Proceed? [y/N]\nok\nDo you want to continue?\n> 1. Go\n  2. Stop").unwrap();
+    assert_eq!(d.question, "Do you want to continue?");
+    assert_eq!(extract("1. first do this\nthen compile"), None);
+    assert_eq!(extract("cargo build\n   Finished"), None);
+}
+
+#[test]
+fn decision_card_offers_answers_only_when_live() {
+    let km = Keymap::defaults();
+    let needs = view("b", Light::Red, "needs_me", None);
+    let d = decision_view(&needs, Some(MENU), true, &km).unwrap();
+    assert_eq!(d.question, "Run `cargo test -p auth`?");
+    let keys: Vec<_> = d
+        .choices
+        .iter()
+        .map(|c| (c.keys.as_str(), c.action.clone()))
+        .collect();
+    assert_eq!(keys[0], ("y", Action::AnswerYes));
+    assert_eq!(keys[1], ("n", Action::AnswerNo));
+    assert_eq!(keys[2].1, Action::AnswerEnter);
+    assert!(d.choices[2].label.contains("1. Yes") && d.choices[0].primary);
+    assert_eq!(d.note, None);
+    // not hosted here: the question may show, but no answer affordance
+    let d = decision_view(&needs, None, false, &km).unwrap();
+    assert!(d.choices.is_empty() && d.note.is_some());
+    assert!(d.question.contains("waiting for your answer"));
+    // a session that does not need you never gets a card, whatever is on screen
+    let working = view("a", Light::Green, "working", None);
+    assert_eq!(decision_view(&working, Some(MENU), true, &km), None);
+}
+
+#[test]
+fn term_grid_follows_the_pane() {
+    let (rows, cols) = term_grid(1440.0, 900.0);
+    assert_eq!((rows, cols), (43, 105));
+    let (_, wide) = term_grid(1000.0, 700.0); // inspector hidden: more columns than 1440 - 300
+    assert!(wide > 80);
+    assert_eq!(term_grid(100.0, 50.0), (8, 20)); // clamped, never zero
+    assert_eq!((fit(1440.0).inspector, fit(1440.0).compact), (true, false));
+    assert_eq!((fit(1000.0).inspector, fit(1000.0).compact), (false, false));
+    assert_eq!((fit(700.0).inspector, fit(700.0).compact), (false, true));
+}
+
+#[test]
+fn command_feedback_confirms_or_explains() {
+    let v = fleet();
+    let st = state(&v);
+    let guard = neil_runner::PtyGuard {
+        session_id: sid("b"),
+        pid: 1,
+        state: "needs_me".into(),
+        generation: 1,
+        fingerprint: None,
+        issued_at: std::time::Instant::now(),
+    };
+    let label = cmd_label(
+        &Cmd::Answer {
+            guard: guard.clone(),
+            a: neil_runner::Answer::Yes,
+        },
+        &st.board,
+    )
+    .unwrap();
+    assert_eq!(label, "Sent yes to “t-b<x>”");
+    assert_eq!(cmd_label(&Cmd::Refresh, &st.board), None);
+    let ok = cmd_feedback(&label, Ok(()));
+    assert_eq!(
+        (ok.kind, ok.text.as_str()),
+        (ToastKind::Ok, "Sent yes to “t-b<x>” ✓")
+    );
+    let err = cmd_feedback(
+        &label,
+        Err("stale guard: decision changed sk-ant-REDACTME1234567890abcdef".into()),
+    );
+    assert_eq!(err.kind, ToastKind::Error);
+    assert!(err.text.starts_with("Not sent — stale guard"));
+    assert!(!err.text.contains("REDACTME"), "{}", err.text);
+    assert!(err.ttl_ms > ok.ttl_ms);
 }

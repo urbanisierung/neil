@@ -1,6 +1,6 @@
 //! Composition root: config → validated → everything wired.
 use anyhow::{Context, Result, anyhow};
-use neil_backend::CloudCliBackend;
+use neil_backend::{CloudCliBackend, SessionBackend};
 use neil_board::{Board, BoardFilter, BoardInput, Gate, Overlay, PrView, SessionView, build};
 use neil_bridge::{CommBridge, OsNotifyBridge};
 use neil_core::{
@@ -81,21 +81,21 @@ fn join_errors(es: Vec<ConfigError>) -> anyhow::Error {
 pub fn build_wire(paths: &[PathBuf]) -> Result<Wire> {
     let cfg = load_validated(paths).map_err(join_errors)?;
     let dir = data_dir(&cfg);
-    wire_from(cfg, &dir)
+    wire_from(cfg, &dir, Arc::new(CloudCliBackend::new()))
 }
 
 /// Validate + wire an already-loaded config against an explicit data dir.
 #[cfg(feature = "gui")]
-pub fn build_wire_in(cfg: Config, dir: &Path) -> Result<Wire> {
+pub fn build_wire_in(cfg: Config, dir: &Path, backend: Arc<dyn SessionBackend>) -> Result<Wire> {
     let ctx = ValidateCtx {
         ceiling: &GUARD_CEILING,
         compile_expr: &neil_rules::compile_check,
     };
     validate(&cfg, &ctx).map_err(join_errors)?;
-    wire_from(cfg, dir)
+    wire_from(cfg, dir, backend)
 }
 
-fn wire_from(cfg: Config, dir: &Path) -> Result<Wire> {
+fn wire_from(cfg: Config, dir: &Path, backend: Arc<dyn SessionBackend>) -> Result<Wire> {
     std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     let db = Db::open(&dir.join("neil.db"))?;
     let cfg = Arc::new(cfg);
@@ -114,7 +114,7 @@ fn wire_from(cfg: Config, dir: &Path) -> Result<Wire> {
         cfg: cfg.clone(),
         db: db.clone(),
         bus: bus.clone(),
-        backend: Arc::new(CloudCliBackend::new()),
+        backend,
         rules: rules.clone(),
         gate: gate.clone(),
         bridges,
@@ -202,6 +202,56 @@ impl Wire {
                 }
             })
             .collect()
+    }
+
+    /// Read-only detail for the GUI's center pane and inspector.
+    #[cfg(feature = "gui")]
+    pub fn detail(&self, id: &neil_core::SessionId) -> neil_ui::SessionDetail {
+        let mut events = self.db.events_since(id, 0).unwrap_or_default();
+        let skip = events.len().saturating_sub(40);
+        events.drain(..skip);
+        let prs = self
+            .db
+            .prs_for(id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| neil_ui::PrInfo {
+                light: self
+                    .rules
+                    .flows
+                    .evaluate("pr", &p.snapshot)
+                    .map(|f| f.light)
+                    .unwrap_or(Light::Unknown),
+                problems: p
+                    .problems
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                repo: p.repo,
+                number: p.number,
+                stage: p.stage,
+                updated_at: p.updated_at,
+            })
+            .collect();
+        neil_ui::SessionDetail {
+            live: self.orchestrator.is_live(id),
+            events,
+            prs,
+            now: time::OffsetDateTime::now_utc().unix_timestamp(),
+        }
+    }
+
+    /// Terminal snapshot (styled HTML + plain text) of a live session.
+    #[cfg(feature = "gui")]
+    pub fn term(&self, id: &neil_core::SessionId) -> Option<neil_ui::TermSnap> {
+        Some(neil_ui::TermSnap {
+            html: self.orchestrator.vt_html(id)?,
+            text: self.orchestrator.screen_text(id).unwrap_or_default(),
+        })
     }
 
     pub fn board(&self, views: &[SessionView], filter: BoardFilter) -> Board {

@@ -67,11 +67,30 @@ fn open(k: &Key, p: &str, out: &mut String) {
 }
 
 pub fn render_html(vt: &dyn VtEngine, o: &HtmlOpts) -> String {
+    render_rows(vt, o, vt.size().rows)
+}
+
+/// Rows in use: through the last non-blank row or the cursor row, whichever is lower.
+pub fn used_rows(vt: &dyn VtEngine) -> u16 {
+    let size = vt.size();
+    let last = (0..size.rows)
+        .rev()
+        .find(|r| !vt.row_text(*r).trim().is_empty())
+        .map_or(0, |r| r + 1);
+    last.max(vt.cursor().0 + 1).min(size.rows)
+}
+
+/// Like [`render_html`] without the blank rows below the content (the pane pins the tail).
+pub fn render_html_trimmed(vt: &dyn VtEngine, o: &HtmlOpts) -> String {
+    render_rows(vt, o, used_rows(vt))
+}
+
+fn render_rows(vt: &dyn VtEngine, o: &HtmlOpts, rows: u16) -> String {
     let p = o.class_prefix;
     let size = vt.size();
     let (cr, cc) = vt.cursor();
     let mut out = format!("<pre class=\"{p}\">");
-    for r in 0..size.rows {
+    for r in 0..rows {
         let _ = write!(out, "<div class=\"{p}-row\">");
         let mut cur: Option<Key> = None;
         for c in 0..size.cols {

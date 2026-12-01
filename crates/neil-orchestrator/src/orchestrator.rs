@@ -18,7 +18,7 @@ use neil_runner::{
     Answer, GuardError, GuardSource, PtyGuard, Redactor, check_guard, sanitize_line,
 };
 use neil_storage::{Db, SessionFilter, SessionRow, SessionStatus, StorageError, ThreadRow};
-use neil_vt::{ProbePatterns, Size, VtEngine, render_html};
+use neil_vt::{ProbePatterns, Size, VtEngine, render_html_trimmed};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -539,7 +539,23 @@ impl Orchestrator {
             l.vt.clone()
         };
         let vt = lock(&vt);
-        Some(render_html(&**vt, &Default::default()))
+        Some(render_html_trimmed(&**vt, &Default::default()))
+    }
+
+    /// Whether this process hosts the session's terminal (read-only).
+    pub fn is_live(&self, id: &SessionId) -> bool {
+        lock(&self.live).contains_key(id)
+    }
+
+    /// Plain text of the current screen (read-only; same content the terminal pane shows).
+    pub fn screen_text(&self, id: &SessionId) -> Option<String> {
+        let vt = {
+            let mut g = lock(&self.live);
+            let l = g.get_mut(id)?;
+            l.pump();
+            l.vt.clone()
+        };
+        Some(lock(&vt).screen_text())
     }
 
     pub async fn resize(&self, id: &SessionId, rows: u16, cols: u16) -> Result<(), OrchError> {

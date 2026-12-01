@@ -15,8 +15,5 @@ fn header_and_inspector() {
         (h.repo.as_deref(), h.context_pct),
         (Some("acme/api"), Some(40))
     );
-    let i = inspector(&v);
-    assert_eq!(i.prs[0].url, "https://github.com/acme/api/pull/7");
-    assert_eq!(i.prs[0].stage, "open");
     assert_eq!((Layout::LEFT_PX, Layout::RIGHT_PX), (280, 300));
 }

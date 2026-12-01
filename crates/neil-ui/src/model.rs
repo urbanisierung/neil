@@ -23,9 +23,86 @@ pub struct UiState {
     pub wizard: Option<WizardRun>,
     /// Text buffer while `Mode::Wizard`.
     pub input: String,
-    pub toast: Option<String>,
+    pub toast: Option<Toast>,
     /// Keyboard help overlay.
     pub help: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastKind {
+    /// Confirmation of something that happened.
+    Ok,
+    /// Nothing happened, by design (not live, no prompt, ...).
+    Warn,
+    /// A command was refused or failed.
+    Error,
+}
+
+/// Transient feedback line. Auto-dismisses; errors stay longest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Toast {
+    pub kind: ToastKind,
+    pub text: String,
+    pub ttl_ms: u32,
+}
+
+impl Toast {
+    pub fn ok(text: impl Into<String>) -> Self {
+        Self {
+            kind: ToastKind::Ok,
+            text: text.into(),
+            ttl_ms: 2500,
+        }
+    }
+    pub fn warn(text: impl Into<String>) -> Self {
+        Self {
+            kind: ToastKind::Warn,
+            text: text.into(),
+            ttl_ms: 4000,
+        }
+    }
+    pub fn error(text: impl Into<String>) -> Self {
+        Self {
+            kind: ToastKind::Error,
+            text: text.into(),
+            ttl_ms: 8000,
+        }
+    }
+    pub fn class(&self) -> &'static str {
+        match self.kind {
+            ToastKind::Ok => "ok",
+            ToastKind::Warn => "warn",
+            ToastKind::Error => "error",
+        }
+    }
+}
+
+/// Raw per-session data for the center pane and inspector (read-only DB / orchestrator reads).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SessionDetail {
+    /// This process hosts the session's terminal (answers and lines are possible).
+    pub live: bool,
+    /// Oldest first.
+    pub events: Vec<neil_core::Event>,
+    pub prs: Vec<PrInfo>,
+    pub now: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrInfo {
+    pub repo: String,
+    pub number: u64,
+    pub stage: String,
+    pub light: Light,
+    pub problems: Vec<String>,
+    pub updated_at: i64,
+}
+
+/// Terminal snapshot: styled HTML for the pane, plain text for prompt extraction.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TermSnap {
+    pub html: String,
+    pub text: String,
 }
 
 pub struct Layout;
@@ -52,19 +129,6 @@ pub struct HeaderBar {
     pub needs_me: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PrCard {
-    pub number: u64,
-    pub url: String,
-    pub stage: String,
-    pub light: Light,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Inspector {
-    pub prs: Vec<PrCard>,
-}
-
 pub fn fmt_age(secs: u64) -> String {
     match secs {
         0..60 => format!("{secs}s"),
@@ -84,20 +148,5 @@ pub fn header(s: &SessionView) -> HeaderBar {
         age: fmt_age(s.facts.age_secs),
         status: s.facts.status.clone(),
         needs_me: s.facts.state == "needs_me",
-    }
-}
-
-pub fn inspector(s: &SessionView) -> Inspector {
-    Inspector {
-        prs: s
-            .prs
-            .iter()
-            .map(|p| PrCard {
-                number: p.number,
-                url: format!("https://github.com/{}/pull/{}", p.repo, p.number),
-                stage: p.stage.clone(),
-                light: p.light,
-            })
-            .collect(),
     }
 }

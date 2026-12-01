@@ -36,7 +36,7 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Open the GUI on a throwaway sample fleet (nothing is spawned or written outside a temp dir)
+    /// Open the GUI on a throwaway in-memory sample fleet (no process spawned, nothing written outside a temp dir)
     #[cfg(feature = "gui")]
     Demo,
     #[command(subcommand)]

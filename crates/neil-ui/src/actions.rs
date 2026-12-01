@@ -1,6 +1,6 @@
 use crate::{
     keymap::Action,
-    model::{Mode, UiState},
+    model::{Mode, Toast, UiState},
     wizard::{WizardProgress, WizardRun},
 };
 use neil_core::{SessionId, config::Config};
@@ -24,12 +24,14 @@ pub struct ReduceCtx<'a> {
     pub has_decision: &'a dyn Fn(&SessionId) -> bool,
 }
 
+const NOT_LIVE: &str = "Terminal not attached here — nothing was sent";
+
 fn flat(st: &UiState) -> Vec<SessionId> {
     crate::view::flat_ids(&st.board)
 }
 
 fn toast(st: &mut UiState, m: &str) -> Vec<Cmd> {
-    st.toast = Some(m.into());
+    st.toast = Some(Toast::warn(m));
     vec![]
 }
 
@@ -50,7 +52,24 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             if let Some(id) = st.board.next_needs_me(st.selected.as_ref()).cloned() {
                 st.selected = Some(id);
             } else {
-                st.toast = Some("nothing needs you".into());
+                st.toast = Some(Toast::ok("Nothing needs you — all clear"));
+            }
+            vec![]
+        }
+        Action::JumpLight(l) => {
+            let rows = crate::view::fleet_rows(&st.board, None);
+            let ids: Vec<_> = rows
+                .iter()
+                .filter(|r| r.light == l)
+                .filter_map(|r| r.id.clone())
+                .collect();
+            let at = st
+                .selected
+                .as_ref()
+                .and_then(|s| ids.iter().position(|x| x == s));
+            match ids.get(at.map_or(0, |i| (i + 1) % ids.len().max(1))) {
+                Some(id) => st.selected = Some(id.clone()),
+                None => st.toast = Some(Toast::warn("no such session on the board")),
             }
             vec![]
         }
@@ -86,14 +105,14 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 _ => Answer::Enter,
             };
             let Some(id) = st.selected.clone() else {
-                return toast(st, "no session selected");
+                return toast(st, "No session selected");
             };
             if !(ctx.has_decision)(&id) {
-                return toast(st, "no pending prompt");
+                return toast(st, "No pending prompt on this session");
             }
             match (ctx.guard)(&id) {
                 Some(guard) => vec![Cmd::Answer { guard, a: ans }],
-                None => toast(st, "session not live"),
+                None => toast(st, NOT_LIVE),
             }
         }
         Action::LineInput => match st.selected.as_ref().and_then(|id| (ctx.guard)(id)) {
@@ -104,11 +123,11 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 };
                 vec![]
             }
-            None => toast(st, "session not live"),
+            None => toast(st, NOT_LIVE),
         },
         Action::Compact => match st.selected.as_ref().and_then(|id| (ctx.guard)(id)) {
             Some(guard) => vec![Cmd::Compact { guard }],
-            None => toast(st, "session not live"),
+            None => toast(st, NOT_LIVE),
         },
         Action::ToggleHelp => {
             st.help = !st.help;
@@ -147,7 +166,7 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                     Err(e) => {
                         st.wizard = Some(run);
                         st.mode = Mode::Wizard;
-                        st.toast = Some(e);
+                        st.toast = Some(Toast::warn(e));
                         vec![]
                     }
                 }

@@ -5,7 +5,7 @@ mod inspector;
 mod terminal;
 mod widgets;
 
-use crate::Layout;
+use crate::{Layout, SessionDetail, TermSnap};
 use neil_board::{Board, BoardFilter, SessionView};
 use neil_core::{EventBus, SessionId, config::Config};
 use neil_orchestrator::Orchestrator;
@@ -15,7 +15,8 @@ pub const CSS: &str = include_str!("../../assets/neil.css");
 
 pub type ViewsFn = dyn Fn() -> Vec<SessionView> + Send + Sync;
 pub type BuildFn = dyn Fn(&[SessionView], BoardFilter) -> Board + Send + Sync;
-pub type TermFn = dyn Fn(&SessionId) -> Option<String> + Send + Sync;
+pub type TermFn = dyn Fn(&SessionId) -> Option<TermSnap> + Send + Sync;
+pub type DetailFn = dyn Fn(&SessionId) -> SessionDetail + Send + Sync;
 
 /// Everything the GUI needs; built by `neil-desktop::wire`.
 pub struct GuiHandle {
@@ -26,8 +27,10 @@ pub struct GuiHandle {
     /// Session views for the current filter (DB read).
     pub views: Arc<ViewsFn>,
     pub build: Arc<BuildFn>,
-    /// Terminal snapshot HTML for a session (`None` = no live terminal).
+    /// Terminal snapshot for a session (`None` = no frame to show).
     pub term: Arc<TermFn>,
+    /// Live flag, event log and PR trackers of one session (read-only).
+    pub detail: Arc<DetailFn>,
 }
 
 static HANDLE: OnceLock<GuiHandle> = OnceLock::new();

@@ -15,10 +15,15 @@ pub fn Fleet(rows: Vec<FleetRow>, empty: EmptyState, onselect: EventHandler<Sess
                     div {
                         class: if r.selected { "row sel" } else { "row" },
                         key: "{id}",
-                        style: "padding-left: {12 + 16 * r.depth as u32}px",
                         onclick: move |_| onselect.call(id.clone()),
+                        for d in 0..r.depth {
+                            span { class: "guide", key: "{d}" }
+                        }
                         Dot { light: r.light }
-                        span { class: "row-title", "{r.title}" }
+                        div { class: "row-text",
+                            span { class: "row-title", "{r.title}" }
+                            if !r.sub.is_empty() { span { class: "row-sub", "{r.sub}" } }
+                        }
                         if r.pinned { span { class: "row-meta", "pinned" } }
                         if r.state == "needs_me" { span { class: "tag tag-red", "needs you" } }
                         if r.unread > 0 { span { class: "badge", "{r.unread}" } }

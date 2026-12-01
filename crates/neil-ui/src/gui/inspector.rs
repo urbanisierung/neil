@@ -1,13 +1,19 @@
 use super::widgets::Dot;
-use crate::PrCard;
+use crate::{PrCard, TimelineItem};
 use dioxus::prelude::*;
 
 #[component]
-pub fn InspectorPane(details: Vec<(String, String)>, prs: Vec<PrCard>, selected: bool) -> Element {
+pub fn InspectorPane(
+    details: Vec<(String, String)>,
+    attention: Vec<String>,
+    prs: Vec<PrCard>,
+    timeline: Vec<TimelineItem>,
+    selected: bool,
+) -> Element {
     if !selected {
         return rsx! {
             div { class: "section-label", "Inspector" }
-            div { class: "muted", "Session details and pull requests appear here." }
+            div { class: "muted", "Session details, pull requests and the event timeline appear here." }
         };
     }
     rsx! {
@@ -17,6 +23,14 @@ pub fn InspectorPane(details: Vec<(String, String)>, prs: Vec<PrCard>, selected:
                 div { class: "kv", key: "{k}",
                     span { class: "kv-k", "{k}" }
                     span { class: "kv-v", "{v}" }
+                }
+            }
+            if !attention.is_empty() {
+                div { class: "kv",
+                    span { class: "kv-k", "Attention" }
+                    div { class: "tags",
+                        for a in attention { span { class: "tag tag-red", key: "{a}", "{a}" } }
+                    }
                 }
             }
         }
@@ -30,8 +44,42 @@ pub fn InspectorPane(details: Vec<(String, String)>, prs: Vec<PrCard>, selected:
                     Dot { light: c.light }
                     span { class: "pr-num", "#{c.number}" }
                     span { class: "tag", "{c.stage}" }
+                    span { class: "pr-age", "{c.updated} ago" }
+                }
+                if !c.steps.is_empty() {
+                    div { class: "steps",
+                        for s in c.steps.iter() {
+                            div {
+                                class: if s.current { "step cur" } else if s.done { "step done" } else { "step" },
+                                key: "{s.name}",
+                                span { class: "step-bar" }
+                                span { class: "step-name", "{s.name}" }
+                            }
+                        }
+                    }
+                }
+                if !c.problems.is_empty() {
+                    div { class: "tags",
+                        for p in c.problems.iter() { span { class: "tag tag-red", key: "{p}", "{p}" } }
+                    }
                 }
                 div { class: "pr-url", "{c.url}" }
+            }
+        }
+        div { class: "section-label", "Timeline" }
+        if timeline.is_empty() {
+            div { class: "muted", "No events recorded yet." }
+        }
+        div { class: "timeline",
+            for (i, t) in timeline.into_iter().enumerate() {
+                div { class: "tl", key: "{i}",
+                    span { class: "tl-dot tl-{t.tone.class()}" }
+                    div { class: "tl-text",
+                        span { class: "tl-label", "{t.label}" }
+                        if !t.detail.is_empty() { span { class: "tl-detail", "{t.detail}" } }
+                    }
+                    span { class: "tl-ago", "{t.ago}" }
+                }
             }
         }
     }

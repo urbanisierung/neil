@@ -111,7 +111,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         #[cfg(feature = "gui")]
-        Some(Cmd::Demo) => demo::run(),
+        Some(Cmd::Demo) => demo::run().await,
         None => run_app(&paths).await,
     }
 }
@@ -144,7 +144,7 @@ async fn run_app(paths: &[std::path::PathBuf]) -> Result<ExitCode> {
     let orch = tokio::spawn(w.orchestrator.clone().run(stop.clone()));
     #[cfg(feature = "gui")]
     {
-        let (v, b) = (w.clone(), w.clone());
+        let (v, b, t, d) = (w.clone(), w.clone(), w.clone(), w.clone());
         neil_ui::gui::launch(neil_ui::gui::GuiHandle {
             cfg: w.cfg.clone(),
             orch: w.orchestrator.clone(),
@@ -152,10 +152,8 @@ async fn run_app(paths: &[std::path::PathBuf]) -> Result<ExitCode> {
             rt: tokio::runtime::Handle::current(),
             views: Arc::new(move || v.views()),
             build: Arc::new(move |s, f| b.board(s, f)),
-            term: {
-                let o = w.orchestrator.clone();
-                Arc::new(move |id| o.vt_html(id))
-            },
+            term: Arc::new(move |id| t.term(id)),
+            detail: Arc::new(move |id| d.detail(id)),
         });
         stop.cancel();
     }

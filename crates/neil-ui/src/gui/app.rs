@@ -4,18 +4,18 @@ use super::{
     handle,
     inspector::InspectorPane,
     terminal::Terminal,
-    widgets::{Dot, Empty, Hints, PillView},
+    widgets::{DecisionCard, Dot, Empty, Hints, PillView},
 };
 use crate::{
-    Action, Cmd, KeyChord, Keymap, Mode, ReduceCtx, UiState, backspace, header, reduce, type_text,
-    view,
+    Action, Cmd, KeyChord, Keymap, Mode, ReduceCtx, SessionDetail, TermSnap, UiState, backspace,
+    header, reduce, type_text, view,
 };
 use dioxus::prelude::*;
 use dioxus_native::winit::{event::WindowEvent, keyboard::Key};
 use neil_board::{SessionView, Surface};
+use neil_core::SessionId;
 use neil_orchestrator::{OrchError, Orchestrator};
-use neil_runner::Redactor;
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 async fn exec(o: Arc<Orchestrator>, c: Cmd) -> Result<(), OrchError> {
     match c {
@@ -39,39 +39,84 @@ pub fn App() -> Element {
     });
     let mut ui = use_signal(UiState::default);
     let mut views = use_signal(Vec::<SessionView>::new);
-    let mut term = use_signal(|| None::<String>);
+    let mut term = use_signal(|| None::<TermSnap>);
+    let mut detail = use_signal(SessionDetail::default);
+    let mut fit = use_signal(|| view::fit(crate::Layout::WINDOW.0 as f32));
+    let win = dioxus_native::use_window();
 
     // Terminal at ≤25 fps, board (DB read) at 4 Hz; signals only change on real diffs.
-    use_future(move || async move {
-        let mut tick = 0u32;
-        loop {
-            if tick.is_multiple_of(6) {
-                let v = (h.views)();
-                let b = (h.build)(&v, ui.peek().filter);
-                let changed = {
-                    let st = ui.peek();
-                    view::fleet_rows(&b, None) != view::fleet_rows(&st.board, None)
-                        || b.needs_me != st.board.needs_me
-                };
-                if changed {
-                    let mut st = ui.write();
-                    st.board = b;
-                    view::ensure_selection(&mut st);
+    use_future(move || {
+        let win = win.clone();
+        async move {
+            let mut tick = 0u32;
+            let mut shown: Option<SessionId> = None;
+            let (mut toast_seen, mut toast_left) = (None::<crate::Toast>, 0u32);
+            let mut sized = HashMap::<SessionId, (u16, u16)>::new();
+            loop {
+                // Toasts auto-dismiss; the countdown lives here so it costs no re-render.
+                let cur = ui.peek().toast.clone();
+                if cur != toast_seen {
+                    toast_left = cur.as_ref().map_or(0, |t| t.ttl_ms);
+                    toast_seen = cur;
+                } else if toast_seen.is_some() {
+                    toast_left = toast_left.saturating_sub(40);
+                    if toast_left == 0 {
+                        ui.write().toast = None;
+                        toast_seen = None;
+                    }
                 }
-                if changed || tick.is_multiple_of(24) {
-                    views.set(v);
+                if tick.is_multiple_of(6) {
+                    let v = (h.views)();
+                    let b = (h.build)(&v, ui.peek().filter);
+                    let changed = {
+                        let st = ui.peek();
+                        view::fleet_rows(&b, None) != view::fleet_rows(&st.board, None)
+                            || b.needs_me != st.board.needs_me
+                    };
+                    if changed {
+                        let mut st = ui.write();
+                        st.board = b;
+                        view::ensure_selection(&mut st);
+                    }
+                    if changed || tick.is_multiple_of(24) {
+                        views.set(v);
+                    }
                 }
+                let (sz, sf) = (win.surface_size(), win.scale_factor() as f32);
+                let (win_w, win_h) = (sz.width as f32 / sf, sz.height as f32 / sf);
+                if *fit.peek() != view::fit(win_w) {
+                    fit.set(view::fit(win_w));
+                }
+                let sel = ui.peek().selected.clone();
+                let t = sel.as_ref().and_then(|id| (h.term)(id));
+                if *term.peek() != t {
+                    term.set(t);
+                }
+                // Detail (events, PRs, live flag): at once on selection change, else 4 Hz.
+                if sel != shown || tick.is_multiple_of(6) {
+                    let d = sel.as_ref().map(|id| (h.detail)(id)).unwrap_or_default();
+                    // Keep the PTY grid equal to the pane so the snapshot is never clipped sideways.
+                    if let (Some(id), true) = (sel.as_ref(), d.live) {
+                        let grid = view::term_grid(win_w, win_h);
+                        if sized.get(id) != Some(&grid) {
+                            sized.insert(id.clone(), grid);
+                            let (o, id) = (h.orch.clone(), id.clone());
+                            h.rt.spawn(async move {
+                                let _ = o.resize(&id, grid.0, grid.1).await;
+                            });
+                        }
+                    }
+                    if *detail.peek() != d {
+                        detail.set(d);
+                    }
+                    shown = sel;
+                }
+                tick = tick.wrapping_add(1);
+                // `unconstrained`: the winit loop runs inside one never-yielding `block_on` poll, so
+                // tokio's coop budget is never refilled; a budgeted timer would self-wake forever
+                // (UI thread spins, input dies) after ~128 ticks.
+                tokio::task::unconstrained(tokio::time::sleep(Duration::from_millis(40))).await;
             }
-            let sel = ui.peek().selected.clone();
-            let t = sel.as_ref().and_then(|id| (h.term)(id));
-            if *term.peek() != t {
-                term.set(t);
-            }
-            tick = tick.wrapping_add(1);
-            // `unconstrained`: the winit loop runs inside one never-yielding `block_on` poll, so
-            // tokio's coop budget is never refilled; a budgeted timer would self-wake forever
-            // (UI thread spins, input dies) after ~128 ticks.
-            tokio::task::unconstrained(tokio::time::sleep(Duration::from_millis(40))).await;
         }
     });
 
@@ -91,10 +136,16 @@ pub fn App() -> Element {
             reduce(&mut st, a, &ctx)
         };
         for cmd in cmds {
+            let label = view::cmd_label(&cmd, &ui.peek().board);
             let task = h.rt.spawn(exec(h.orch.clone(), cmd));
             spawn(async move {
-                if let Ok(Err(e)) = tokio::task::unconstrained(task).await {
-                    ui.write().toast = Some(Redactor::default().redact(&e.to_string()));
+                let res = match tokio::task::unconstrained(task).await {
+                    Ok(r) => r.map_err(|e| e.to_string()),
+                    Err(e) => Err(e.to_string()),
+                };
+                // Every command reports back: "sent ✓" or why nothing was sent.
+                if let Some(l) = label {
+                    ui.write().toast = Some(view::cmd_feedback(&l, res));
                 }
             });
         }
@@ -138,25 +189,33 @@ pub fn App() -> Element {
     let view = sel
         .as_ref()
         .and_then(|id| views.read().iter().find(|v| &v.facts.id == id).cloned());
+    let det = detail.read().clone();
+    let live = view.is_some() && det.live;
     let hdr = view.as_ref().map(header);
     let bar = view::top_bar(&st.board, &st.filter);
-    let rows = view::fleet_rows(&st.board, sel.as_ref());
-    let hints = view::footer_hints(&st, &keymap, &h.cfg, view.as_ref());
+    let mut rows = view::fleet_rows(&st.board, sel.as_ref());
+    view::annotate_rows(&mut rows, &views.read());
+    let hints = view::footer_hints(&st, &keymap, &h.cfg, view.as_ref(), live);
     let prompt = view::prompt_view(&st, &h.cfg);
     let help = st.help.then(|| view::help_sections(&keymap, &h.cfg));
-    let term_html = term();
+    let snap = term();
+    let decision = view.as_ref().and_then(|v| {
+        view::decision_view(v, snap.as_ref().map(|t| t.text.as_str()), live, &keymap)
+    });
+    let toast = st.toast.clone();
+    let fit = fit();
     rsx! {
         style { {CSS} }
         div {
-            class: "app",
+            class: if fit.compact { "app compact" } else { "app" },
             div { class: "topbar",
                 span { class: "brand", "Neil" }
                 for p in bar.pills {
-                    PillView { key: "{p.label}", pill: p, chip: false }
+                    PillView { key: "{p.label}", pill: p, chip: false, onaction: move |a| dispatch.call(a) }
                 }
                 span { class: "spacer" }
                 for p in bar.filters {
-                    PillView { key: "{p.label}", pill: p, chip: true }
+                    PillView { key: "{p.label}", pill: p, chip: true, onaction: move |a| dispatch.call(a) }
                 }
             }
             div { class: "body",
@@ -174,17 +233,23 @@ pub fn App() -> Element {
                             Dot { light: hd.light }
                             span { class: "header-title", "{hd.title}" }
                             span { class: if hd.needs_me { "tag tag-red" } else { "tag" }, "{view::state_label(&hd.state)}" }
+                            if !live && hd.status == "running" { span { class: "tag", "not attached" } }
                             span { class: "spacer" }
-                            if let Some(r) = hd.repo { span { class: "meta", "{r}" } }
-                            if let Some(p) = hd.context_pct { span { class: "meta", "ctx {p}%" } }
-                            span { class: "meta", "{hd.status}" }
-                            span { class: "meta", "{hd.age}" }
+                            if !fit.compact {
+                                if let Some(r) = hd.repo { span { class: "meta", "{r}" } }
+                                if let Some(p) = hd.context_pct { span { class: "meta", "ctx {p}%" } }
+                                span { class: "meta", "{hd.status}" }
+                                span { class: "meta", "{hd.age}" }
+                            }
                         }
                     }
-                    if let Some(html) = term_html {
-                        Terminal { html }
+                    if let Some(d) = decision {
+                        DecisionCard { d, onaction: move |a| dispatch.call(a) }
+                    }
+                    if let Some(t) = snap {
+                        Terminal { html: t.html }
                     } else if let Some(v) = view.as_ref() {
-                        Empty { state: view::empty_terminal(v) }
+                        Empty { state: view::empty_terminal(v, &det, &keymap, &h.cfg) }
                     } else {
                         Empty { state: view::empty_center(&st, &keymap, &h.cfg) }
                     }
@@ -204,19 +269,27 @@ pub fn App() -> Element {
                         }
                     }
                 }
-                div { class: "right",
+                if fit.inspector {
+                  div { class: "right",
                     InspectorPane {
                         selected: view.is_some(),
-                        details: view.as_ref().map(view::session_details).unwrap_or_default(),
-                        prs: view.as_ref().map(|v| crate::inspector(v).prs).unwrap_or_default(),
+                        details: view.as_ref().map(|v| view::session_details(v, live)).unwrap_or_default(),
+                        attention: view.as_ref().map(|v| v.attention.iter().map(|a| a.name.replace('_', " ")).collect()).unwrap_or_default(),
+                        prs: view::pr_cards(&det.prs, &h.cfg, det.now),
+                        timeline: view::timeline(&det.events, det.now, 14),
                     }
+                  }
                 }
             }
             div { class: "footer",
                 span { class: "mode", "{view::mode_label(&st)}" }
-                Hints { hints }
-                span { class: "spacer" }
-                if let Some(t) = st.toast.clone() { span { class: "toast", "{t}" } }
+                Hints { hints, labels: !fit.compact }
+            }
+            if let Some(t) = toast {
+                div { class: "toast toast-{t.class()}",
+                    span { class: "toast-dot" }
+                    span { "{t.text}" }
+                }
             }
             if let Some(sections) = help {
                 div { class: "overlay",

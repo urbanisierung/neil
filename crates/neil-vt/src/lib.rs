@@ -10,7 +10,7 @@ mod vt100_engine;
 pub use engine::{Cell, Color, Size, VelloPainter, VtEngine, VtError, VtPainter};
 #[cfg(feature = "ghostty")]
 pub use ghostty_engine::GhosttyEngine;
-pub use html::{HtmlOpts, render_html};
+pub use html::{HtmlOpts, render_html, render_html_trimmed, used_rows};
 pub use probe::{DecisionKind, DecisionPrompt, Probe, ProbePatterns, probe};
 pub use vt100_engine::Vt100Engine;
 

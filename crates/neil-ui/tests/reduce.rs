@@ -127,10 +127,10 @@ fn line_input_and_wizard() {
 #[test]
 fn select_help_and_cancel() {
     use neil_ui::{Action, ReduceCtx, UiState, reduce};
-    let c = common::cfg();
-    let v = vec![common::view("a", neil_core::Light::Green, "working", None)];
+    let c = cfg();
+    let v = vec![view("a", Light::Green, "working", None)];
     let mut st = UiState {
-        board: common::board(&c, &v, Default::default()),
+        board: board(&c, &v, Default::default()),
         ..Default::default()
     };
     let ctx = ReduceCtx {
@@ -138,13 +138,67 @@ fn select_help_and_cancel() {
         guard: &|_| None,
         has_decision: &|_| false,
     };
-    assert!(reduce(&mut st, Action::Select(common::sid("a")), &ctx).is_empty());
-    assert_eq!(st.selected, Some(common::sid("a")));
+    assert!(reduce(&mut st, Action::Select(sid("a")), &ctx).is_empty());
+    assert_eq!(st.selected, Some(sid("a")));
     // unknown ids (stale click) never become the selection
-    reduce(&mut st, Action::Select(common::sid("ghost")), &ctx);
-    assert_eq!(st.selected, Some(common::sid("a")));
+    reduce(&mut st, Action::Select(sid("ghost")), &ctx);
+    assert_eq!(st.selected, Some(sid("a")));
     reduce(&mut st, Action::ToggleHelp, &ctx);
     assert!(st.help);
     reduce(&mut st, Action::Cancel, &ctx);
     assert!(!st.help);
+}
+
+#[test]
+fn pill_click_cycles_sessions_with_that_light() {
+    let c = cfg();
+    let v = vec![
+        view("a", Light::Green, "working", None),
+        view("b", Light::Red, "needs_me", None),
+        view("c", Light::Green, "working", None),
+    ];
+    let mut s = UiState {
+        board: board(&c, &v, Default::default()),
+        ..Default::default()
+    };
+    let ctx = ReduceCtx {
+        cfg: &c,
+        guard: &|_| None,
+        has_decision: &|_| false,
+    };
+    let jump = |s: &mut UiState| {
+        reduce(s, JumpLight(Light::Green), &ctx);
+        s.selected.clone().unwrap()
+    };
+    let first = jump(&mut s);
+    let second = jump(&mut s);
+    assert_ne!(first, second);
+    assert_eq!(jump(&mut s), first); // wraps
+    assert!([sid("a"), sid("c")].contains(&first));
+    reduce(&mut s, JumpLight(Light::Blue), &ctx);
+    assert_eq!(s.toast.as_ref().unwrap().kind, ToastKind::Warn);
+    assert_eq!(s.selected, Some(first)); // unchanged
+}
+
+#[test]
+fn refusals_are_warnings_and_say_nothing_was_sent() {
+    let c = cfg();
+    let v = vec![view("b", Light::Red, "needs_me", None)];
+    let mut s = UiState {
+        board: board(&c, &v, Default::default()),
+        selected: Some(sid("b")),
+        ..Default::default()
+    };
+    let ctx = ReduceCtx {
+        cfg: &c,
+        guard: &|_| None, // terminal not hosted here
+        has_decision: &|_| true,
+    };
+    for a in [AnswerYes, LineInput, Compact] {
+        assert!(reduce(&mut s, a, &ctx).is_empty());
+        let t = s.toast.clone().unwrap();
+        assert_eq!(t.kind, ToastKind::Warn);
+        assert!(t.text.contains("nothing was sent"), "{}", t.text);
+        assert!(matches!(s.mode, Mode::Normal));
+    }
 }
