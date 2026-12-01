@@ -559,7 +559,7 @@ neil secret set slack-webhook     # reads one line from stdin → keychain (feat
 
 ## 9. Progress
 
-- [ ] WP1 scaffold + CI + neil-core + neil-storage
+- [x] WP1 scaffold + CI + neil-core + neil-storage
 - [ ] WP2 neil-vt + neil-backend
 - [ ] WP3 neil-rules + neil-board
 - [ ] WP4 neil-runner + neil-github
@@ -574,3 +574,7 @@ neil secret set slack-webhook     # reads one line from stdin → keychain (feat
 - 2026-12-01 `claude --cloud` env-id flag/env-var name unverified ⇒ isolated const in `cloud_cli.rs` (WP2 checks `claude --help` if binary present).
 - 2026-12-01 `[surface.remote]` transport = Slack inbound only; no listening socket in this PR.
 - 2026-12-01 `neil.toml` schema in §6 is this plan's concretisation of the spec summary; spec doc wins on conflict — executor fixes §6 + example + records here.
+- 2026-12-01 WP1: layered merge (`merge_narrowing`): allowlists (overlay.allow, surface fields/verbs, write map keys) intersect; `max_concurrent_sessions` min; non-empty top-level lists in the override replace base; flow/group maps union; other scalars last-wins (typed defaults can't distinguish "unset").
+- 2026-12-01 WP1: `[prompts].base` defaults to empty; `task` layer is always emitted last regardless of its position in `layers`. Unknown repo in `PromptInput` contributes an empty repo layer; unknown env/layer is `Invalid`.
+- 2026-12-01 WP1: wizard `from` accepts `repos|environments|queues`; queue `order` = `oldest|newest|priority`; group `by` = `repo|environment|state|light|parent`. `validate` requires `global.default_environment` to exist.
+- 2026-12-01 WP1: workspace deps for later WPs are added by those WPs (only deps used so far are in root `[workspace.dependencies]`).

@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/neil-desktop"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.lints.clippy]
+all = "warn"
+
+[workspace.dependencies]
+hex = { version = "0.4.3" }
+regex = { version = "1.13.2" }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154" }
+sha2 = { version = "0.11.3" }
+tempfile = { version = "3.27.0" }
+thiserror = { version = "2.0.21" }
+time = { version = "0.3.55", features = ["serde","formatting","parsing"] }
+tokio = { version = "1.54.1", features = ["sync"] }
+toml = { version = "1.2.3" }
+uuid = { version = "1.29.3", features = ["v7","serde"] }
+neil-core = { path = "crates/neil-core" }
