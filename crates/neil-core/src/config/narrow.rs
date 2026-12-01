@@ -63,6 +63,30 @@ fn merge_repos(base: Vec<Repo>, over: Vec<Repo>) -> Vec<Repo> {
     out
 }
 
+/// A later layer may only narrow Slack: it cannot introduce the bridge, enable it,
+/// upgrade webhook → socket, redirect a channel already set, or add allowed users.
+/// Omitting the section keeps the earlier one.
+fn merge_slack(base: Option<Slack>, over: Option<Slack>) -> Option<Slack> {
+    let b = base?;
+    let Some(o) = over else { return Some(b) };
+    // Take the later mode only if set and not an upgrade to socket (inbound).
+    let upgrade = o.mode == "socket" && b.mode != "socket";
+    Some(Slack {
+        enabled: b.enabled && o.enabled,
+        mode: if o.mode.is_empty() || upgrade {
+            b.mode.clone()
+        } else {
+            o.mode.clone()
+        },
+        channel: if b.channel.is_empty() {
+            o.channel
+        } else {
+            b.channel
+        },
+        allowed_user_ids: inter(&b.allowed_user_ids, &o.allowed_user_ids),
+    })
+}
+
 /// Allowlists intersect, numeric limits take min, lists replace when set, scalars last-wins.
 pub fn merge_narrowing(base: Config, over: Config) -> Config {
     let mut c = over.clone();
@@ -93,9 +117,7 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     c.bind = pick(base.bind, over.bind);
     c.wizard = pick(base.wizard, over.wizard);
     c.web.view = pick(base.web.view, over.web.view);
-    if let (Some(b), Some(o)) = (&base.bridges.slack, c.bridges.slack.as_mut()) {
-        o.allowed_user_ids = inter(&b.allowed_user_ids, &o.allowed_user_ids);
-    }
+    c.bridges.slack = merge_slack(base.bridges.slack, over.bridges.slack);
     let mut flow = base.flow;
     flow.extend(over.flow);
     c.flow = flow;
