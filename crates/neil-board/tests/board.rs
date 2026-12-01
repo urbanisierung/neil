@@ -1,0 +1,213 @@
+use neil_board::*;
+use neil_core::{
+    Light, LightRank, SessionId,
+    config::{Config, load_str},
+};
+use neil_rules::{AttentionHit, SessionFacts};
+use proptest::prelude::*;
+
+fn cfg() -> Config {
+    load_str(include_str!("../../../examples/neil.toml")).unwrap()
+}
+fn id(s: &str) -> SessionId {
+    s.parse().unwrap()
+}
+fn sv(i: &str, parent: Option<&str>, repo: &str, light: Light) -> SessionView {
+    SessionView {
+        facts: SessionFacts {
+            id: id(i),
+            repo: Some(repo.into()),
+            status: "running".into(),
+            state: "working".into(),
+            light,
+            age_secs: 10,
+            unread: 1,
+            context_pct: None,
+        },
+        parent: parent.map(id),
+        title: i.into(),
+        overlay: Overlay::default(),
+        prs: vec![],
+        archived: false,
+        attention: vec![],
+    }
+}
+fn run(c: &Config, rank: &LightRank, s: &[SessionView], now: i64, f: BoardFilter) -> Board {
+    build(&BoardInput {
+        cfg: c,
+        rank,
+        sessions: s,
+        now,
+        filter: f,
+    })
+}
+fn def(c: &Config, s: &[SessionView]) -> Board {
+    run(c, &LightRank::default_rank(), s, 0, BoardFilter::default())
+}
+
+#[test]
+fn groups_by_repo_children_follow_parent() {
+    let s = [
+        sv("a", None, "x/1", Light::Green),
+        sv("b", Some("a"), "y/2", Light::Green),
+        sv("c", None, "y/2", Light::Grey),
+        sv("o", Some("missing"), "z/3", Light::Grey),
+    ];
+    let b = def(&cfg(), &s);
+    let keys: Vec<_> = b.groups.iter().map(|g| g.key.as_str()).collect();
+    assert_eq!(keys, ["x/1", "y/2", "z/3"]);
+    assert_eq!(b.groups[0].roots[0].children[0].id, id("b"));
+    assert_eq!(b.groups[0].title, "x/1");
+}
+
+#[test]
+fn rollup_three_levels_custom_rank() {
+    let s = [
+        sv("a", None, "r", Light::Grey),
+        sv("b", Some("a"), "r", Light::Grey),
+        sv("c", Some("b"), "r", Light::Yellow),
+    ];
+    let b = def(&cfg(), &s);
+    assert_eq!(b.groups[0].light, Light::Yellow);
+    assert_eq!(b.find(&id("b")).unwrap().light, Light::Yellow);
+    assert_eq!(b.find(&id("b")).unwrap().own_light, Light::Grey);
+    let rank = LightRank::from_config(&[
+        Light::Grey,
+        Light::Yellow,
+        Light::Red,
+        Light::Blue,
+        Light::Unknown,
+        Light::Pending,
+        Light::Green,
+    ])
+    .unwrap();
+    let b = run(&cfg(), &rank, &s, 0, BoardFilter::default());
+    assert_eq!(b.groups[0].light, Light::Grey);
+}
+
+#[test]
+fn muted_child_excluded_and_overlay_allow() {
+    let mut s = [
+        sv("a", None, "r", Light::Green),
+        sv("b", Some("a"), "r", Light::Red),
+    ];
+    s[1].attention = vec![AttentionHit {
+        name: "d".into(),
+        priority: 1,
+        notify: vec![],
+    }];
+    assert_eq!(def(&cfg(), &s).needs_me, [id("b")]);
+    s[1].overlay.muted = true;
+    let b = def(&cfg(), &s);
+    assert_eq!(b.groups[0].light, Light::Green);
+    assert!(b.needs_me.is_empty());
+    let mut c = cfg();
+    c.overlay.allow.retain(|x| x != "mute");
+    assert_eq!(def(&c, &s).groups[0].light, Light::Red);
+}
+
+#[test]
+fn snooze_expiry() {
+    let mut s = [sv("a", None, "r", Light::Red)];
+    s[0].overlay.snooze_until = Some(100);
+    let r = LightRank::default_rank();
+    let f = BoardFilter::default();
+    assert_eq!(run(&cfg(), &r, &s, 50, f).groups[0].light, Light::Grey);
+    assert_eq!(run(&cfg(), &r, &s, 100, f).groups[0].light, Light::Red);
+}
+
+#[test]
+fn filters_and_pinned_first() {
+    let mut s = [
+        sv("a", None, "r", Light::Red),
+        sv("b", None, "r", Light::Grey),
+        sv("c", None, "r", Light::Green),
+    ];
+    s[1].archived = true;
+    s[2].facts.unread = 0;
+    s[2].overlay.pinned = true;
+    let r = LightRank::default_rank();
+    assert!(def(&cfg(), &s).find(&id("b")).is_none());
+    let b = run(
+        &cfg(),
+        &r,
+        &s,
+        0,
+        BoardFilter {
+            show_archived: true,
+            unread_only: false,
+        },
+    );
+    assert!(b.find(&id("b")).is_some());
+    assert_eq!(b.groups[0].roots[0].id, id("c")); // pinned first
+    let b = run(
+        &cfg(),
+        &r,
+        &s,
+        0,
+        BoardFilter {
+            show_archived: false,
+            unread_only: true,
+        },
+    );
+    assert!(b.find(&id("c")).is_none());
+    assert!(b.find(&id("a")).is_some());
+}
+
+#[test]
+fn needs_me_order_and_next() {
+    let mut s = [
+        sv("a", None, "r", Light::Red),
+        sv("b", None, "r", Light::Red),
+        sv("c", None, "r", Light::Red),
+    ];
+    for (i, p, age) in [(0, 10, 5), (1, 10, 50), (2, 99, 1)] {
+        s[i].attention = vec![AttentionHit {
+            name: "d".into(),
+            priority: p,
+            notify: vec![],
+        }];
+        s[i].facts.age_secs = age;
+    }
+    let b = def(&cfg(), &s);
+    assert_eq!(b.needs_me, [id("c"), id("b"), id("a")]);
+    assert_eq!(b.next_needs_me(None), Some(&id("c")));
+    assert_eq!(b.next_needs_me(Some(&id("a"))), Some(&id("c")));
+    assert_eq!(b.next_needs_me(Some(&id("c"))), Some(&id("b")));
+}
+
+#[test]
+fn parent_cycle_does_not_vanish() {
+    let s = [
+        sv("a", Some("b"), "r", Light::Green),
+        sv("b", Some("a"), "r", Light::Green),
+    ];
+    let b = def(&cfg(), &s);
+    assert!(b.find(&id("a")).is_some() && b.find(&id("b")).is_some());
+}
+
+fn flat(b: &Board) -> String {
+    fn go(n: &TreeNode, o: &mut String) {
+        o.push_str(&format!("{}:{}:{}(", n.id, n.light, n.pinned));
+        n.children.iter().for_each(|c| go(c, o));
+        o.push(')');
+    }
+    let mut o = String::new();
+    for g in &b.groups {
+        o.push_str(&format!("[{}{}]", g.key, g.light));
+        g.roots.iter().for_each(|r| go(r, &mut o));
+    }
+    format!("{o}{:?}", b.needs_me)
+}
+
+proptest! {
+    #[test]
+    fn deterministic_under_shuffle(perm in Just((0..6usize).collect::<Vec<_>>()).prop_shuffle()) {
+        let mut base = vec![sv("a", None, "x", Light::Green), sv("b", Some("a"), "x", Light::Red), sv("c", Some("a"), "x", Light::Yellow),
+            sv("d", None, "y", Light::Grey), sv("e", Some("d"), "y", Light::Blue), sv("f", None, "x", Light::Pending)];
+        base[1].attention = vec![AttentionHit { name: "d".into(), priority: 1, notify: vec![] }];
+        base[4].attention = base[1].attention.clone();
+        let shuffled: Vec<_> = perm.iter().map(|i| base[*i].clone()).collect();
+        prop_assert_eq!(flat(&def(&cfg(), &base)), flat(&def(&cfg(), &shuffled)));
+    }
+}

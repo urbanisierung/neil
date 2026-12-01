@@ -561,7 +561,7 @@ neil secret set slack-webhook     # reads one line from stdin → keychain (feat
 
 - [x] WP1 scaffold + CI + neil-core + neil-storage
 - [x] WP2 neil-vt + neil-backend
-- [ ] WP3 neil-rules + neil-board
+- [x] WP3 neil-rules + neil-board
 - [ ] WP4 neil-runner + neil-github
 - [ ] WP5 neil-bridge + neil-orchestrator
 - [ ] WP6 neil-ui + neil-desktop + v0.4 stubs + docs
@@ -581,3 +581,6 @@ neil secret set slack-webhook     # reads one line from stdin → keychain (feat
 - 2026-12-01 WP2: `claude --help` shows `--cloud [description|session_id|url]` and `--environment <id>` (self-hosted only); cloud env-id env var still unverified ⇒ kept plan's `--cloud` + `CLAUDE_CODE_REMOTE_ENVIRONMENT_ID` const in `cloud_cli.rs`.
 - 2026-12-01 WP2: `PtyHost::terminate` = drop master/writer (kernel SIGHUP) then `killer.kill()` after 2s (no unsafe/libc). Entry removed on terminate/exit.
 - 2026-12-01 WP2: `GhosttyEngine` written from docs only (unbuilt, no Zig); `cell()` returns None until verified. `PtySize` defined in neil-backend (no vt dep).
+- 2026-12-01 WP3: `Rules::attention`/`queue` treat eval errors as false (fail closed). `StateMachine::step_detailed` added (returns rule evals for `explain`); `Transition.rule` is `<state>.enter|.exit` (`all_rules_errored` on total failure); no-op steps have empty rule and are omitted from traces. Flow with no matching `when` → first stage.
+- 2026-12-01 WP3: neil-board uses only the lowest-`order` `[group.*]` rule; no rule → single "all" group. `Overlay`/`PrView` defined in neil-board (no storage dep). `GroupNode.by` added; group key/title are emitted by `Gate::redact` only if the grouping field (e.g. `repo`) is allowlisted (title derived from repo leaked otherwise). `needs_me`/`id` only emitted when `id` field allowed. Gate verbs use snake_case strings (`send_line`); Web/Remote `View` must be listed explicitly to be allowed.
+- 2026-12-01 WP3: added workspace deps `cel-interpreter 0.10`, `proptest 1`; `Expr` wraps parse/eval in `catch_unwind` (CEL parser can panic).

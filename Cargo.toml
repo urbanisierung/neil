@@ -28,3 +28,6 @@ async-trait = "0.1.92"
 bytes = "1.12.2"
 neil-vt = { path = "crates/neil-vt" }
 neil-core = { path = "crates/neil-core" }
+cel-interpreter = "0.10"
+proptest = "1"
+neil-rules = { path = "crates/neil-rules" }
