@@ -1,0 +1,281 @@
+use neil_core::RepoSlug;
+use neil_runner::*;
+use std::{collections::HashMap, sync::Mutex};
+
+#[derive(Default)]
+struct Journal(Mutex<HashMap<(String, String), Vec<WriteState>>>);
+impl WriteJournal for Journal {
+    fn record(&self, op: &str, key: &str, st: &WriteState) {
+        self.0
+            .lock()
+            .unwrap()
+            .entry((op.into(), key.into()))
+            .or_default()
+            .push(st.clone());
+    }
+    fn last(&self, op: &str, key: &str) -> Option<WriteState> {
+        self.0
+            .lock()
+            .unwrap()
+            .get(&(op.into(), key.into()))
+            .and_then(|v| v.last().cloned())
+    }
+}
+impl Journal {
+    fn history(&self) -> Vec<WriteState> {
+        self.0
+            .lock()
+            .unwrap()
+            .values()
+            .next()
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
+fn repo() -> RepoSlug {
+    "acme/api".parse().unwrap()
+}
+fn runner() -> Runner<MockExec> {
+    Runner::new(
+        MockExec::new(),
+        RunnerPolicy::with_writes(&["gh_pr_comment", "gh_pr_auto_merge"]).unwrap(),
+        Redactor::default(),
+    )
+}
+const BODY: &str = "LGTM, ready for review.\n";
+fn comment_op() -> WriteOp {
+    WriteOp {
+        name: "pr_comment".into(),
+        shape: Shape::GhPrComment {
+            repo: repo(),
+            number: 5,
+            body: Body::new(BODY).unwrap(),
+        },
+        verify: Verify::GhPrLastCommentMatches {
+            sha256: body_sha256(BODY),
+        },
+        expect: Precondition::CommentCount(1),
+    }
+}
+fn am_op() -> WriteOp {
+    WriteOp {
+        name: "enable_auto_merge".into(),
+        shape: Shape::GhPrAutoMerge {
+            repo: repo(),
+            number: 5,
+        },
+        verify: Verify::GhPrAutoMergeEnabled,
+        expect: Precondition::AutoMergeOff,
+    }
+}
+const VIEW_1: &str = r#"{"headRefOid":"abc","comments":[{"body":"x"}],"autoMergeRequest":null}"#;
+const VIEW_AM: &str =
+    r#"{"headRefOid":"abc","comments":[],"autoMergeRequest":{"mergeMethod":"SQUASH"}}"#;
+fn last(body: &str) -> String {
+    serde_json::json!({"comments":[{"body":"x"},{"body":body}]}).to_string()
+}
+
+#[tokio::test]
+async fn happy_path_comment() {
+    let r = runner();
+    r.exec()
+        .ok("gh_pr_view", VIEW_1)
+        .ok("gh_pr_comment", "")
+        .ok("gh_pr_last_comment", &last("LGTM, ready for review."));
+    let j = Journal::default();
+    assert_eq!(r.write(comment_op(), &j).await, WriteOutcome::Verified);
+    assert_eq!(r.exec().count("gh_pr_comment"), 1);
+    assert_eq!(
+        j.history(),
+        vec![
+            WriteState::Writing,
+            WriteState::Checking,
+            WriteState::Verified
+        ]
+    );
+    // Body via stdin, never argv.
+    let c = r
+        .exec()
+        .calls()
+        .into_iter()
+        .find(|c| c.shape() == "gh_pr_comment")
+        .unwrap();
+    assert_eq!(c.stdin(), Some(BODY.as_bytes()));
+    assert!(c.argv().iter().all(|a| !a.contains("LGTM")));
+    // Idempotent: verified op is not re-executed.
+    assert_eq!(r.write(comment_op(), &j).await, WriteOutcome::Verified);
+    assert_eq!(r.exec().count("gh_pr_comment"), 1);
+}
+
+#[tokio::test]
+async fn happy_path_auto_merge() {
+    let r = runner();
+    r.exec()
+        .ok("gh_pr_view", VIEW_1)
+        .ok("gh_pr_view", VIEW_AM)
+        .ok("gh_pr_auto_merge", "");
+    let j = Journal::default();
+    assert_eq!(r.write(am_op(), &j).await, WriteOutcome::Verified);
+    let c = r
+        .exec()
+        .calls()
+        .into_iter()
+        .find(|c| c.shape() == "gh_pr_auto_merge")
+        .unwrap();
+    assert!(c.argv().contains(&"--auto".to_string()));
+}
+
+#[tokio::test]
+async fn precondition_mismatch_executes_nothing() {
+    let r = runner();
+    r.exec()
+        .ok("gh_pr_view", r#"{"comments":[],"autoMergeRequest":{}}"#);
+    let j = Journal::default();
+    assert!(matches!(
+        r.write(comment_op(), &j).await,
+        WriteOutcome::Failed { .. }
+    ));
+    assert!(matches!(
+        r.write(am_op(), &j).await,
+        WriteOutcome::Failed { .. }
+    ));
+    assert_eq!(
+        r.exec().count("gh_pr_comment") + r.exec().count("gh_pr_auto_merge"),
+        0
+    );
+    // Precondition read error also fails closed with no write.
+    let r = runner();
+    r.exec().script("gh_pr_view", Err(RunnerError::Timeout));
+    assert!(matches!(
+        r.write(comment_op(), &Journal::default()).await,
+        WriteOutcome::Failed { .. }
+    ));
+    assert_eq!(r.exec().count("gh_pr_comment"), 0);
+}
+
+#[tokio::test]
+async fn verify_mismatch_fails() {
+    let r = runner();
+    r.exec()
+        .ok("gh_pr_view", VIEW_1)
+        .ok("gh_pr_comment", "")
+        .ok("gh_pr_last_comment", &last("someone else"));
+    let j = Journal::default();
+    assert!(matches!(
+        r.write(comment_op(), &j).await,
+        WriteOutcome::Failed { .. }
+    ));
+    assert!(matches!(
+        j.history().last(),
+        Some(WriteState::Failed { .. })
+    ));
+}
+
+#[tokio::test]
+async fn verify_error_is_needs_human_and_stays_checking() {
+    let r = runner();
+    r.exec()
+        .ok("gh_pr_view", VIEW_1)
+        .script("gh_pr_comment", Err(RunnerError::Timeout));
+    r.exec()
+        .script("gh_pr_last_comment", Err(RunnerError::Io("network".into())));
+    let j = Journal::default();
+    assert!(matches!(
+        r.write(comment_op(), &j).await,
+        WriteOutcome::NeedsHuman { .. }
+    ));
+    assert_eq!(j.history().last(), Some(&WriteState::Checking));
+    assert_eq!(r.exec().count("gh_pr_comment"), 1);
+}
+
+async fn journal_in(
+    st: WriteState,
+    verify_reply: Result<Output, RunnerError>,
+) -> (Runner<MockExec>, WriteOutcome) {
+    let r = runner();
+    r.exec().ok("gh_pr_view", VIEW_1).ok("gh_pr_comment", "");
+    r.exec().script("gh_pr_last_comment", verify_reply);
+    let j = Journal::default();
+    let op = comment_op();
+    j.record(&op.name, &op.key(), &st);
+    let out = r.write(op, &j).await;
+    (r, out)
+}
+
+#[tokio::test]
+async fn journal_checking_or_writing_never_reexecutes() {
+    for st in [
+        WriteState::Checking,
+        WriteState::Writing,
+        WriteState::Unknown,
+    ] {
+        // verify confirms → Verified, zero write execs
+        let ok = Ok(Output {
+            code: 0,
+            stdout: last("LGTM, ready for review."),
+            stderr: String::new(),
+        });
+        let (r, out) = journal_in(st.clone(), ok).await;
+        assert_eq!(out, WriteOutcome::Verified, "{st:?}");
+        assert_eq!(r.exec().count("gh_pr_comment"), 0);
+        assert_eq!(
+            r.exec().count("gh_pr_view"),
+            0,
+            "no precondition read either"
+        );
+        assert_eq!(r.exec().count("gh_pr_last_comment"), 1);
+        // inconclusive → NeedsHuman
+        let (r, out) = journal_in(st.clone(), Err(RunnerError::Timeout)).await;
+        assert!(matches!(out, WriteOutcome::NeedsHuman { .. }), "{st:?}");
+        assert_eq!(r.exec().count("gh_pr_comment"), 0);
+        // verify says absent → still NeedsHuman (unsure write never retried)
+        let absent = Ok(Output {
+            code: 0,
+            stdout: last("other"),
+            stderr: String::new(),
+        });
+        let (r, out) = journal_in(st.clone(), absent).await;
+        assert!(matches!(out, WriteOutcome::NeedsHuman { .. }), "{st:?}");
+        assert_eq!(r.exec().count("gh_pr_comment"), 0);
+    }
+}
+
+#[tokio::test]
+async fn inconsistent_or_unpermitted_ops_fail_closed() {
+    let r = runner();
+    r.exec()
+        .ok("gh_pr_view", VIEW_1)
+        .ok("gh_pr_comment", "")
+        .ok("gh_pr_auto_merge", "");
+    let j = Journal::default();
+    let mut op = comment_op();
+    op.verify = Verify::GhPrLastCommentMatches {
+        sha256: body_sha256("different"),
+    };
+    assert!(matches!(r.write(op, &j).await, WriteOutcome::Failed { .. }));
+    let mut op = am_op();
+    op.verify = Verify::GhPrLastCommentMatches { sha256: "x".into() };
+    assert!(matches!(r.write(op, &j).await, WriteOutcome::Failed { .. }));
+    let mut op = am_op();
+    op.shape = Shape::GhPrView {
+        repo: repo(),
+        number: 5,
+    };
+    assert!(matches!(r.write(op, &j).await, WriteOutcome::Failed { .. }));
+    let ro = Runner::new(
+        MockExec::new(),
+        RunnerPolicy::default(),
+        Redactor::default(),
+    );
+    ro.exec().ok("gh_pr_view", VIEW_1);
+    assert!(matches!(
+        ro.write(am_op(), &j).await,
+        WriteOutcome::Failed { .. }
+    ));
+    assert!(ro.exec().calls().is_empty());
+    assert_eq!(
+        r.exec().count("gh_pr_comment") + r.exec().count("gh_pr_auto_merge"),
+        0
+    );
+}

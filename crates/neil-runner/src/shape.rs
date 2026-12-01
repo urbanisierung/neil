@@ -1,0 +1,408 @@
+//! Closed set of command shapes. No string exec: argv is only ever produced by
+//! `Shape::render`, whose values are validated newtypes.
+use crate::runner::RunnerError;
+use neil_core::{PrRef, RepoSlug};
+use regex::Regex;
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+    sync::LazyLock,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("invalid {kind}: {why}")]
+pub struct ArgError {
+    pub kind: &'static str,
+    pub why: String,
+}
+fn arg_err(kind: &'static str, why: impl Into<String>) -> ArgError {
+    ArgError {
+        kind,
+        why: why.into(),
+    }
+}
+
+static BRANCH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9._/-]{1,200}$").expect("static regex"));
+static LOGIN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9-]{1,39}$").expect("static regex"));
+
+macro_rules! str_newtype {
+    ($n:ident) => {
+        #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+        pub struct $n(String);
+        impl $n {
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+        impl fmt::Display for $n {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+        impl std::str::FromStr for $n {
+            type Err = ArgError;
+            fn from_str(s: &str) -> Result<Self, ArgError> {
+                Self::new(s)
+            }
+        }
+    };
+}
+str_newtype!(BranchName);
+str_newtype!(Login);
+str_newtype!(Body);
+
+impl BranchName {
+    pub fn new(s: &str) -> Result<Self, ArgError> {
+        if !BRANCH.is_match(s) {
+            return Err(arg_err("branch", "must match [A-Za-z0-9._/-]{1,200}"));
+        }
+        if s.starts_with('-') || s.contains("..") {
+            return Err(arg_err("branch", "leading '-' or '..'"));
+        }
+        Ok(Self(s.into()))
+    }
+}
+impl Login {
+    pub fn new(s: &str) -> Result<Self, ArgError> {
+        if !LOGIN.is_match(s) || s.starts_with('-') {
+            return Err(arg_err(
+                "login",
+                "must match [A-Za-z0-9-]{1,39}, no leading '-'",
+            ));
+        }
+        Ok(Self(s.into()))
+    }
+}
+impl Body {
+    pub const MAX: usize = 64 * 1024;
+    pub fn new(s: &str) -> Result<Self, ArgError> {
+        if s.len() > Self::MAX || s.contains('\0') || s.trim().is_empty() {
+            return Err(arg_err("body", "empty, > 64KiB or contains NUL"));
+        }
+        Ok(Self(s.into()))
+    }
+}
+
+/// A canonical, existing, UTF-8 directory under one of the allowed roots.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SafeDir(PathBuf);
+impl SafeDir {
+    pub fn new(dir: &Path, allowed_roots: &[PathBuf]) -> Result<Self, ArgError> {
+        let d = dir
+            .canonicalize()
+            .map_err(|e| arg_err("dir", e.to_string()))?;
+        if !d.is_dir() || d.to_str().is_none() {
+            return Err(arg_err("dir", "not a UTF-8 directory"));
+        }
+        let ok = allowed_roots
+            .iter()
+            .filter_map(|r| r.canonicalize().ok())
+            .any(|r| d.starts_with(&r));
+        if !ok {
+            return Err(arg_err("dir", "outside allowed roots"));
+        }
+        Ok(Self(d))
+    }
+    pub fn as_str(&self) -> &str {
+        self.0.to_str().unwrap_or_default()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shape {
+    GhPrView {
+        repo: RepoSlug,
+        number: u64,
+    },
+    GhPrChecks {
+        repo: RepoSlug,
+        number: u64,
+    },
+    GhPrList {
+        repo: RepoSlug,
+        head: BranchName,
+    },
+    GhPrComment {
+        repo: RepoSlug,
+        number: u64,
+        body: Body,
+    },
+    GhPrReviewRequest {
+        repo: RepoSlug,
+        number: u64,
+        reviewers: Vec<Login>,
+    },
+    GhPrReady {
+        repo: RepoSlug,
+        number: u64,
+    },
+    GhPrAutoMerge {
+        repo: RepoSlug,
+        number: u64,
+    },
+    GhPrLastComment {
+        repo: RepoSlug,
+        number: u64,
+    },
+    GitRevParse {
+        dir: SafeDir,
+    },
+    GitStatus {
+        dir: SafeDir,
+    },
+}
+
+/// Fields requested by `GhPrView`. Fixed; never config-driven.
+pub const PR_VIEW_FIELDS: &str = "number,url,state,isDraft,reviewDecision,reviewRequests,autoMergeRequest,mergeable,headRefOid,comments";
+
+/// Rendered command. Only constructible via `Shape::render`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rendered {
+    shape: &'static str,
+    program: &'static str,
+    argv: Vec<String>,
+    stdin: Option<Vec<u8>>,
+}
+impl Rendered {
+    pub fn shape(&self) -> &'static str {
+        self.shape
+    }
+    pub fn program(&self) -> &'static str {
+        self.program
+    }
+    pub fn argv(&self) -> &[String] {
+        &self.argv
+    }
+    pub fn stdin(&self) -> Option<&[u8]> {
+        self.stdin.as_deref()
+    }
+}
+
+impl Shape {
+    pub const NAMES: &'static [&'static str] = &[
+        "gh_pr_view",
+        "gh_pr_checks",
+        "gh_pr_list",
+        "gh_pr_comment",
+        "gh_pr_review_request",
+        "gh_pr_ready",
+        "gh_pr_auto_merge",
+        "gh_pr_last_comment",
+        "git_rev_parse",
+        "git_status",
+    ];
+    pub const WRITE_NAMES: &'static [&'static str] = &[
+        "gh_pr_comment",
+        "gh_pr_review_request",
+        "gh_pr_ready",
+        "gh_pr_auto_merge",
+    ];
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            Shape::GhPrView { .. } => "gh_pr_view",
+            Shape::GhPrChecks { .. } => "gh_pr_checks",
+            Shape::GhPrList { .. } => "gh_pr_list",
+            Shape::GhPrComment { .. } => "gh_pr_comment",
+            Shape::GhPrReviewRequest { .. } => "gh_pr_review_request",
+            Shape::GhPrReady { .. } => "gh_pr_ready",
+            Shape::GhPrAutoMerge { .. } => "gh_pr_auto_merge",
+            Shape::GhPrLastComment { .. } => "gh_pr_last_comment",
+            Shape::GitRevParse { .. } => "git_rev_parse",
+            Shape::GitStatus { .. } => "git_status",
+        }
+    }
+
+    pub fn is_write(&self) -> bool {
+        Self::WRITE_NAMES.contains(&self.name())
+    }
+
+    /// Exit codes treated as success. `gh pr checks` exits 1 (failing) / 8 (pending).
+    pub fn ok_codes(&self) -> &'static [i32] {
+        match self {
+            Shape::GhPrChecks { .. } => &[0, 1, 8],
+            _ => &[0],
+        }
+    }
+
+    /// The PR a shape targets, if any.
+    pub fn pr(&self) -> Option<PrRef> {
+        match self {
+            Shape::GhPrView { repo, number }
+            | Shape::GhPrChecks { repo, number }
+            | Shape::GhPrComment { repo, number, .. }
+            | Shape::GhPrReviewRequest { repo, number, .. }
+            | Shape::GhPrReady { repo, number }
+            | Shape::GhPrAutoMerge { repo, number }
+            | Shape::GhPrLastComment { repo, number } => Some(PrRef {
+                repo: repo.clone(),
+                number: *number,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Structural checks the type system cannot express.
+    pub fn validate(&self) -> Result<(), ArgError> {
+        if let Some(pr) = self.pr()
+            && pr
+                .repo
+                .as_str()
+                .split('/')
+                .any(|p| p.starts_with(['-', '.']))
+        {
+            return Err(arg_err("repo", "owner/name must not start with '-' or '.'"));
+        }
+        if let Some(pr) = self.pr()
+            && pr.number == 0
+        {
+            return Err(arg_err("number", "PR number must be > 0"));
+        }
+        if let Shape::GhPrReviewRequest { reviewers, .. } = self
+            && reviewers.is_empty()
+        {
+            return Err(arg_err("reviewers", "empty"));
+        }
+        Ok(())
+    }
+
+    pub fn render(&self) -> Rendered {
+        let gh_pr = |sub: &str, repo: &RepoSlug, n: u64, rest: &[&str]| -> Vec<String> {
+            let mut v: Vec<String> = vec![
+                "pr".into(),
+                sub.into(),
+                n.to_string(),
+                "-R".into(),
+                repo.to_string(),
+            ];
+            v.extend(rest.iter().map(|s| s.to_string()));
+            v
+        };
+        let git = |dir: &SafeDir, rest: &[&str]| -> Vec<String> {
+            let mut v: Vec<String> = vec![
+                "-c".into(),
+                "core.fsmonitor=false".into(),
+                "-c".into(),
+                "core.hooksPath=/dev/null".into(),
+                "-C".into(),
+                dir.as_str().into(),
+            ];
+            v.extend(rest.iter().map(|s| s.to_string()));
+            v
+        };
+        let (program, argv, stdin) = match self {
+            Shape::GhPrView { repo, number } => (
+                "gh",
+                gh_pr("view", repo, *number, &["--json", PR_VIEW_FIELDS]),
+                None,
+            ),
+            Shape::GhPrChecks { repo, number } => (
+                "gh",
+                gh_pr("checks", repo, *number, &["--json", "name,state,bucket"]),
+                None,
+            ),
+            Shape::GhPrList { repo, head } => (
+                "gh",
+                vec![
+                    "pr".into(),
+                    "list".into(),
+                    "-R".into(),
+                    repo.to_string(),
+                    "--head".into(),
+                    head.to_string(),
+                    "--json".into(),
+                    "number,url,state".into(),
+                ],
+                None,
+            ),
+            Shape::GhPrComment { repo, number, body } => (
+                "gh",
+                gh_pr("comment", repo, *number, &["--body-file", "-"]),
+                Some(body.as_str().as_bytes().to_vec()),
+            ),
+            Shape::GhPrReviewRequest {
+                repo,
+                number,
+                reviewers,
+            } => {
+                let list = reviewers
+                    .iter()
+                    .map(Login::as_str)
+                    .collect::<Vec<_>>()
+                    .join(",");
+                (
+                    "gh",
+                    gh_pr("edit", repo, *number, &["--add-reviewer", &list]),
+                    None,
+                )
+            }
+            Shape::GhPrReady { repo, number } => ("gh", gh_pr("ready", repo, *number, &[]), None),
+            Shape::GhPrAutoMerge { repo, number } => (
+                "gh",
+                gh_pr("merge", repo, *number, &["--auto", "--squash"]),
+                None,
+            ),
+            Shape::GhPrLastComment { repo, number } => (
+                "gh",
+                gh_pr("view", repo, *number, &["--json", "comments"]),
+                None,
+            ),
+            Shape::GitRevParse { dir } => ("git", git(dir, &["rev-parse", "HEAD"]), None),
+            Shape::GitStatus { dir } => ("git", git(dir, &["status", "--porcelain=v1"]), None),
+        };
+        Rendered {
+            shape: self.name(),
+            program,
+            argv,
+            stdin,
+        }
+    }
+}
+
+/// Defence in depth over every rendered argv.
+pub fn deny_scan(r: &Rendered) -> Result<(), RunnerError> {
+    deny_scan_argv(r.program, &r.argv).map_err(|why| RunnerError::Denied {
+        shape: r.shape,
+        why,
+    })
+}
+
+/// Pure scan of a program + argv. `Err(reason)` ⇒ deny.
+pub fn deny_scan_argv(program: &str, argv: &[String]) -> Result<(), String> {
+    if program != "gh" && program != "git" {
+        return Err(format!("program {program:?} not allowed"));
+    }
+    const LONG: &[&str] = &[
+        "--force",
+        "--force-with-lease",
+        "--delete-branch",
+        "--admin",
+    ];
+    const WORDS: &[&str] = &["release", "tag", "push"];
+    let mut merge = false;
+    let mut auto = false;
+    for a in argv {
+        let l = a.to_ascii_lowercase();
+        let flag = l.split('=').next().unwrap_or_default();
+        if LONG
+            .iter()
+            .any(|t| flag == *t || flag.starts_with("--force"))
+        {
+            return Err(format!("forbidden flag {a:?}"));
+        }
+        if l.starts_with('-') && !l.starts_with("--") && (l.contains('f') || l.contains('d')) {
+            return Err(format!("forbidden short flag {a:?}"));
+        }
+        if WORDS.contains(&l.as_str()) {
+            return Err(format!("forbidden word {a:?}"));
+        }
+        merge |= l == "merge";
+        auto |= l == "--auto";
+    }
+    if merge && !auto {
+        return Err("merge without --auto".into());
+    }
+    Ok(())
+}

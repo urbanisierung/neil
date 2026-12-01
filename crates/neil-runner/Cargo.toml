@@ -8,3 +8,22 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+neil-core.workspace = true
+async-trait.workspace = true
+hex.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+tokio = { workspace = true, features = ["rt","sync","time","macros","process","io-util","rt-multi-thread"] }
+keyring = { workspace = true, optional = true }
+
+[features]
+keychain = ["dep:keyring"]
+
+[dev-dependencies]
+proptest.workspace = true
+static_assertions.workspace = true
+serde.workspace = true
+tempfile.workspace = true
