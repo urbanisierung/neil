@@ -70,12 +70,13 @@ pub fn App() -> Element {
                     let b = (h.build)(&v, ui.peek().filter);
                     let changed = {
                         let st = ui.peek();
-                        view::fleet_rows(&b, None) != view::fleet_rows(&st.board, None)
-                            || b.needs_me != st.board.needs_me
+                        view::fleet_rows(&b, None) != view::fleet_rows(&st.all, None)
+                            || b.needs_me != st.all.needs_me
                     };
                     if changed {
                         let mut st = ui.write();
-                        st.board = b;
+                        st.board = view::filter_board(&b, &st.query);
+                        st.all = b;
                         view::ensure_selection(&mut st);
                     }
                     if changed || tick.is_multiple_of(24) {
@@ -192,7 +193,7 @@ pub fn App() -> Element {
     let det = detail.read().clone();
     let live = view.is_some() && det.live;
     let hdr = view.as_ref().map(header);
-    let bar = view::top_bar(&st.board, &st.filter);
+    let bar = view::top_bar(&st.all, &st.filter, &st.query);
     let mut rows = view::fleet_rows(&st.board, sel.as_ref());
     view::annotate_rows(&mut rows, &views.read());
     let hints = view::footer_hints(&st, &keymap, &h.cfg, view.as_ref(), live);
@@ -223,7 +224,7 @@ pub fn App() -> Element {
                     div { class: "section-label", "Fleet" }
                     Fleet {
                         rows,
-                        empty: view::empty_fleet(&st.filter, &keymap, &h.cfg),
+                        empty: view::empty_fleet(&st.filter, &st.query, &keymap, &h.cfg),
                         onselect: move |id| dispatch.call(Action::Select(id)),
                     }
                 }
@@ -257,13 +258,26 @@ pub fn App() -> Element {
                         div { class: "prompt",
                             div { class: "prompt-line",
                                 if let Some(s) = p.step { span { class: "tag", "{s}" } }
+                                for (k, v) in p.done.iter() {
+                                    span { class: "prompt-done", key: "{k}", "{k} {v}" }
+                                }
                                 span { class: "prompt-label", "{p.label}" }
                                 span { class: "prompt-buf", "{p.buf}" }
                                 span { class: "caret" }
                             }
                             if !p.choices.is_empty() {
                                 div { class: "choices",
-                                    for c in p.choices { span { class: "chip", key: "{c}", "{c}" } }
+                                    for (i, c) in p.choices.into_iter().enumerate() {
+                                        span {
+                                            class: if p.picked == Some(i) { "chip on click" } else { "chip click" },
+                                            key: "{c}",
+                                            onclick: {
+                                                let c = c.clone();
+                                                move |_| dispatch.call(Action::PickChoice(c.clone()))
+                                            },
+                                            "{c}"
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -96,6 +96,49 @@ pub fn annotate_rows(rows: &mut [FleetRow], views: &[SessionView]) {
     }
 }
 
+/// The board narrowed to sessions whose title, repo or state contains `q` (case-insensitive).
+/// A matching session keeps its whole subtree; a parent stays when a descendant matches.
+pub fn filter_board(b: &Board, q: &str) -> Board {
+    let q = q.trim().to_lowercase();
+    if q.is_empty() {
+        return b.clone();
+    }
+    fn keep(n: &TreeNode, q: &str) -> Option<TreeNode> {
+        let hit = n.title.to_lowercase().contains(q)
+            || n.repo
+                .as_ref()
+                .is_some_and(|r| r.to_lowercase().contains(q))
+            || state_label(&n.state).contains(q);
+        if hit {
+            return Some(n.clone());
+        }
+        let children: Vec<_> = n.children.iter().filter_map(|c| keep(c, q)).collect();
+        (!children.is_empty()).then(|| TreeNode {
+            children,
+            ..n.clone()
+        })
+    }
+    let groups: Vec<_> = b
+        .groups
+        .iter()
+        .filter_map(|g| {
+            let roots: Vec<_> = g.roots.iter().filter_map(|r| keep(r, &q)).collect();
+            (!roots.is_empty()).then(|| neil_board::GroupNode { roots, ..g.clone() })
+        })
+        .collect();
+    let mut out = Board {
+        groups,
+        needs_me: vec![],
+    };
+    out.needs_me = b
+        .needs_me
+        .iter()
+        .filter(|id| out.find(id).is_some())
+        .cloned()
+        .collect();
+    out
+}
+
 /// Session ids in display order.
 pub fn flat_ids(b: &Board) -> Vec<SessionId> {
     fleet_rows(b, None)
@@ -141,7 +184,7 @@ pub struct TopBar {
     pub filters: Vec<Pill>,
 }
 
-pub fn top_bar(b: &Board, f: &BoardFilter) -> TopBar {
+pub fn top_bar(b: &Board, f: &BoardFilter, query: &str) -> TopBar {
     let rows = fleet_rows(b, None);
     let sessions: Vec<_> = rows.iter().filter(|r| r.id.is_some()).collect();
     let n = |l: Light| sessions.iter().filter(|r| r.light == l).count();
@@ -180,13 +223,18 @@ pub fn top_bar(b: &Board, f: &BoardFilter) -> TopBar {
         active,
         action: Some(action),
     };
-    TopBar {
-        pills,
-        filters: vec![
-            chip("unread only", f.unread_only, Action::ToggleUnread),
-            chip("archived", f.show_archived, Action::ToggleArchived),
-        ],
+    let mut filters = vec![];
+    if !query.trim().is_empty() {
+        // An active text filter is always visible and one click from gone.
+        filters.push(chip(
+            &format!("filter: {} ✕", clip(query.trim(), 24)),
+            true,
+            Action::ClearFilter,
+        ));
     }
+    filters.push(chip("unread only", f.unread_only, Action::ToggleUnread));
+    filters.push(chip("archived", f.show_archived, Action::ToggleArchived));
+    TopBar { pills, filters }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -239,7 +287,12 @@ pub fn footer_hints(
 ) -> Vec<Hint> {
     let h = match &st.mode {
         Mode::LineInput { .. } => vec![fixed("Enter", "send line"), fixed("Esc", "cancel")],
-        Mode::Wizard => vec![fixed("Enter", "next"), fixed("Esc", "cancel")],
+        Mode::Wizard => vec![
+            fixed("↑/↓", "choose"),
+            fixed("Enter", "next"),
+            fixed("Esc", "cancel"),
+        ],
+        Mode::Filter => vec![fixed("Enter", "keep filter"), fixed("Esc", "clear")],
         Mode::Normal if st.help => vec![fixed("Esc", "close help")],
         Mode::Normal => {
             let mut v = vec![];
@@ -257,6 +310,9 @@ pub fn footer_hints(
             if !st.board.needs_me.is_empty() {
                 v.push(hint(km, &Action::NextNeedsMe, "next needs-me"));
             }
+            if sel.is_some() || !st.query.is_empty() {
+                v.push(hint(km, &Action::Filter, "filter"));
+            }
             v.push(hint(km, &spawn_action(cfg), "new session"));
             v.push(hint(km, &Action::ToggleHelp, "help"));
             v
@@ -271,6 +327,7 @@ pub fn mode_label(st: &UiState) -> &'static str {
         Mode::Normal => "NORMAL",
         Mode::LineInput { .. } => "INPUT",
         Mode::Wizard => "WIZARD",
+        Mode::Filter => "FILTER",
     }
 }
 
@@ -328,6 +385,7 @@ pub fn help_sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
         sec(
             "View",
             vec![
+                hint(km, &Action::Filter, "filter sessions by text"),
                 hint(km, &Action::ToggleUnread, "unread only"),
                 hint(km, &Action::ToggleArchived, "show archived"),
                 hint(km, &Action::ToggleHelp, "this help"),
@@ -344,7 +402,14 @@ pub struct EmptyState {
     pub hints: Vec<Hint>,
 }
 
-pub fn empty_fleet(f: &BoardFilter, km: &Keymap, cfg: &Config) -> EmptyState {
+pub fn empty_fleet(f: &BoardFilter, query: &str, km: &Keymap, cfg: &Config) -> EmptyState {
+    if !query.trim().is_empty() {
+        return EmptyState {
+            title: "No match".into(),
+            body: format!("No session matches “{}”.", clip(query.trim(), 40)),
+            hints: fixed("Esc", "clear filter").into_iter().collect(),
+        };
+    }
     if f.unread_only {
         return EmptyState {
             title: "Nothing unread".into(),
@@ -445,6 +510,10 @@ pub struct PromptView {
     pub step: Option<String>,
     pub buf: String,
     pub choices: Vec<String>,
+    /// Index of the highlighted choice (`Enter` takes it).
+    pub picked: Option<usize>,
+    /// Steps already answered, in order.
+    pub done: Vec<(String, String)>,
 }
 
 pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
@@ -458,20 +527,31 @@ pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
             step: None,
             buf: buf.clone(),
             choices: vec![],
+            picked: None,
+            done: vec![],
+        }),
+        Mode::Filter => Some(PromptView {
+            label: "filter ›".into(),
+            step: None,
+            buf: st.query.clone(),
+            choices: vec![],
+            picked: None,
+            done: vec![],
         }),
         Mode::Wizard => {
             let run = st.wizard.as_ref()?;
             let w = cfg.wizard.iter().find(|w| w.id == run.id)?;
             let v = run.current(w, cfg)?;
-            let needle = st.input.trim();
+            let choices = run.matches(w, cfg, &st.input);
             Some(PromptView {
                 label: v.prompt,
                 step: Some(format!("{}/{}", run.step + 1, w.steps.len())),
                 buf: st.input.clone(),
-                choices: v
-                    .choices
-                    .into_iter()
-                    .filter(|c| c.contains(needle))
+                picked: (!choices.is_empty()).then(|| st.choice.min(choices.len() - 1)),
+                choices,
+                done: w.steps[..run.step.min(w.steps.len())]
+                    .iter()
+                    .filter_map(|s| Some((s.ask.clone(), run.answers.get(&s.ask)?.clone())))
                     .collect(),
             })
         }

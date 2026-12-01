@@ -33,6 +33,7 @@ impl KeyChord {
             "Escape" => "esc",
             "ArrowUp" => "up",
             "ArrowDown" => "down",
+            "Tab" => "tab",
             "Backspace" => "backspace",
             "Space" => " ",
             k => k,
@@ -124,6 +125,15 @@ pub enum Action {
     Select(SessionId),
     /// Cycle through sessions showing this light (top-bar pill click; not bindable).
     JumpLight(neil_core::Light),
+    /// Start typing a fleet filter.
+    Filter,
+    /// Drop the fleet filter.
+    ClearFilter,
+    /// Move the wizard's highlighted choice (arrows / Tab while in the wizard).
+    ChoiceNext,
+    ChoicePrev,
+    /// Pointer pick of a wizard choice (not bindable).
+    PickChoice(String),
 }
 
 impl Action {
@@ -141,6 +151,8 @@ impl Action {
             "select_down" => Self::SelectDown,
             "cancel" => Self::Cancel,
             "toggle_help" => Self::ToggleHelp,
+            "filter" => Self::Filter,
+            "clear_filter" => Self::ClearFilter,
             _ => {
                 return s
                     .strip_prefix("open_wizard:")
@@ -177,6 +189,7 @@ impl Keymap {
             ("up", SelectUp),
             ("esc", Cancel),
             ("?", ToggleHelp),
+            ("/", Filter),
         ];
         Self(d.into_iter().map(|(k, a)| (chord(k), a)).collect())
     }
@@ -231,6 +244,8 @@ impl Keymap {
             _ => match (c.key.as_str(), c.ctrl || c.alt) {
                 ("enter", false) => Some(Action::Submit),
                 ("esc", _) => Some(Action::Cancel),
+                ("down" | "tab", false) if matches!(mode, Mode::Wizard) => Some(Action::ChoiceNext),
+                ("up", false) if matches!(mode, Mode::Wizard) => Some(Action::ChoicePrev),
                 _ => None,
             },
         }

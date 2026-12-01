@@ -55,6 +55,19 @@ impl WizardRun {
         })
     }
 
+    /// Choices of the current step matching what was typed (all of them for no input;
+    /// empty for a free-text step).
+    pub fn matches(&self, w: &Wizard, cfg: &Config, typed: &str) -> Vec<String> {
+        let needle = typed.trim().to_lowercase();
+        self.current(w, cfg)
+            .filter(|v| v.kind == "choice")
+            .map(|v| v.choices)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|c| c.to_lowercase().contains(&needle))
+            .collect()
+    }
+
     pub fn submit(
         &mut self,
         w: &Wizard,

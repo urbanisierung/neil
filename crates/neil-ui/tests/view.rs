@@ -7,6 +7,7 @@ use neil_ui::{view::*, *};
 fn state(v: &[neil_board::SessionView]) -> UiState {
     UiState {
         board: board(&cfg(), v, BoardFilter::default()),
+        all: board(&cfg(), v, BoardFilter::default()),
         ..Default::default()
     }
 }
@@ -57,7 +58,7 @@ fn selection_defaults_to_needs_me_and_survives_refresh() {
 #[test]
 fn top_bar_counts_and_filters() {
     let st = state(&fleet());
-    let bar = top_bar(&st.board, &st.filter);
+    let bar = top_bar(&st.board, &st.filter, "");
     let labels: Vec<_> = bar.pills.iter().map(|p| p.label.as_str()).collect();
     assert_eq!(labels[0], "1 need you");
     assert!(bar.pills[0].active);
@@ -67,7 +68,7 @@ fn top_bar_counts_and_filters() {
         unread_only: true,
         show_archived: false,
     };
-    assert!(top_bar(&st.board, &f).filters[0].active);
+    assert!(top_bar(&st.board, &f, "").filters[0].active);
     // every count pill and chip says what a click does
     assert_eq!(bar.pills[0].action, Some(Action::NextNeedsMe));
     assert!(
@@ -78,7 +79,7 @@ fn top_bar_counts_and_filters() {
     assert_eq!(bar.pills.last().unwrap().action, None);
     assert_eq!(bar.filters[0].action, Some(Action::ToggleUnread));
     assert_eq!(bar.filters[1].action, Some(Action::ToggleArchived));
-    assert!(top_bar(&Default::default(), &f).pills.is_empty());
+    assert!(top_bar(&Default::default(), &f, "").pills.is_empty());
 }
 
 #[test]
@@ -106,7 +107,7 @@ fn footer_hints_follow_context() {
     assert!(!detached.contains(&"yes".to_string()) && !detached.contains(&"send line".to_string()));
     assert!(detached.contains(&"move".to_string()));
     st.mode = Mode::Wizard;
-    assert_eq!(keys(&st, None), ["next", "cancel"]);
+    assert_eq!(keys(&st, None), ["choose", "next", "cancel"]);
     assert_eq!(mode_label(&st), "WIZARD");
     st.mode = Mode::Normal;
     st.help = true;
@@ -142,12 +143,15 @@ fn empty_states_explain_next_step() {
         empty_center(&state(&fleet()), &km, &c).title,
         "No session selected"
     );
-    assert_eq!(empty_fleet(&st.filter, &km, &c).title, "No sessions yet");
+    assert_eq!(
+        empty_fleet(&st.filter, "", &km, &c).title,
+        "No sessions yet"
+    );
     let f = BoardFilter {
         unread_only: true,
         show_archived: false,
     };
-    assert_eq!(empty_fleet(&f, &km, &c).hints[0].keys, "u");
+    assert_eq!(empty_fleet(&f, "", &km, &c).hints[0].keys, "u");
     let mut v = view("a", Light::Grey, "done", None);
     v.facts.status = "exited".into();
     let d = SessionDetail::default();
@@ -437,4 +441,44 @@ fn command_feedback_confirms_or_explains() {
     assert!(err.text.starts_with("Not sent — stale guard"));
     assert!(!err.text.contains("REDACTME"), "{}", err.text);
     assert!(err.ttl_ms > ok.ttl_ms);
+}
+
+#[test]
+fn text_filter_narrows_the_board_and_keeps_parents() {
+    let (c, km) = (cfg(), Keymap::defaults());
+    let mut v = fleet();
+    v[1].title = "Fix flaky upload".into(); // child a1 of a
+    let st = state(&v);
+    let b = filter_board(&st.all, "FLAKY");
+    let ids = flat_ids(&b);
+    assert_eq!(ids, [sid("a"), sid("a1")]); // parent kept for context
+    assert!(b.needs_me.is_empty()); // "b" needs you but is filtered out of the view
+    assert_eq!(flat_ids(&filter_board(&st.all, "needs you")), [sid("b")]); // state wording
+    assert_eq!(flat_ids(&filter_board(&st.all, "  ")).len(), 3);
+    assert!(filter_board(&st.all, "zzz").groups.is_empty());
+    // the filter is always visible and one click from gone; counts stay global
+    let bar = top_bar(&st.all, &st.filter, "flaky");
+    assert_eq!(bar.filters[0].action, Some(Action::ClearFilter));
+    assert!(bar.filters[0].active && bar.filters[0].label.contains("flaky"));
+    assert_eq!(bar.pills[0].label, "1 need you");
+    assert_eq!(empty_fleet(&st.filter, "zzz", &km, &c).title, "No match");
+}
+
+#[test]
+fn wizard_prompt_highlights_a_default_choice() {
+    let c = cfg();
+    let mut st = state(&[]);
+    st.mode = Mode::Wizard;
+    st.wizard = Some(WizardRun::start(&c.wizard[0]));
+    let p = prompt_view(&st, &c).unwrap();
+    assert_eq!(p.picked, Some(0)); // Enter takes the first match without typing
+    st.choice = 9; // stale index is clamped, never out of range
+    assert_eq!(prompt_view(&st, &c).unwrap().picked, Some(0));
+    st.input = "zzz".into();
+    assert_eq!(prompt_view(&st, &c).unwrap().picked, None);
+    st.mode = Mode::Filter;
+    st.query = "api".into();
+    let p = prompt_view(&st, &c).unwrap();
+    assert_eq!((p.label.as_str(), p.buf.as_str()), ("filter ›", "api"));
+    assert_eq!(mode_label(&st), "FILTER");
 }

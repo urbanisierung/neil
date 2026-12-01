@@ -137,3 +137,25 @@ fn key_for_prefers_simplest_chord_and_labels_it() {
     assert_eq!(km.key_for(&Action::Submit), None);
     assert_eq!(Action::parse("toggle_help"), Some(Action::ToggleHelp));
 }
+
+#[test]
+fn wizard_arrows_move_the_choice_and_slash_filters() {
+    let m = Keymap::defaults();
+    let k = |s: &str| KeyChord::from_key_name(s, false, false, false);
+    assert_eq!(
+        m.resolve(&k("ArrowDown"), &Mode::Wizard),
+        Some(Action::ChoiceNext)
+    );
+    assert_eq!(
+        m.resolve(&k("Tab"), &Mode::Wizard),
+        Some(Action::ChoiceNext)
+    );
+    assert_eq!(
+        m.resolve(&k("ArrowUp"), &Mode::Wizard),
+        Some(Action::ChoicePrev)
+    );
+    assert_eq!(m.resolve(&k("ArrowDown"), &Mode::Filter), None); // text mode: not an action
+    assert_eq!(m.resolve(&k("/"), &Mode::Normal), Some(Action::Filter));
+    assert_eq!(m.resolve(&k("/"), &Mode::Filter), None);
+    assert_eq!(Action::parse("filter"), Some(Action::Filter));
+}

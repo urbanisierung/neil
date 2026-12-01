@@ -202,3 +202,77 @@ fn refusals_are_warnings_and_say_nothing_was_sent() {
         assert!(matches!(s.mode, Mode::Normal));
     }
 }
+
+#[test]
+fn wizard_enter_takes_the_highlighted_choice_and_click_picks() {
+    let c = cfg();
+    let ctx = ReduceCtx {
+        cfg: &c,
+        guard: &|_| None,
+        has_decision: &|_| false,
+    };
+    let mut s = UiState::default();
+    reduce(&mut s, OpenWizard("spawn".into()), &ctx);
+    reduce(&mut s, ChoiceNext, &ctx); // one choice: wraps onto itself
+    assert_eq!(s.choice, 0);
+    // Enter with nothing typed accepts the default (first) choice
+    assert!(reduce(&mut s, Submit, &ctx).is_empty());
+    assert_eq!(s.wizard.as_ref().unwrap().answers["repo"], "acme/api");
+    type_text(&mut s, "fix the bug");
+    let cmds = reduce(&mut s, Submit, &ctx);
+    assert!(matches!(&cmds[..], [Cmd::Spawn(r)] if r.task == "fix the bug"));
+    // pointer pick = same path as typing the choice
+    reduce(&mut s, OpenWizard("spawn".into()), &ctx);
+    reduce(&mut s, PickChoice("acme/api".into()), &ctx);
+    assert_eq!(s.wizard.as_ref().unwrap().step, 1);
+    // outside the wizard a pick does nothing
+    reduce(&mut s, Cancel, &ctx);
+    assert!(reduce(&mut s, PickChoice("acme/api".into()), &ctx).is_empty());
+    assert!(matches!(s.mode, Mode::Normal) && s.wizard.is_none());
+}
+
+#[test]
+fn filter_mode_narrows_live_and_never_hides_needs_you() {
+    let c = cfg();
+    let v = vec![
+        view("a", Light::Green, "working", None),
+        view("b", Light::Red, "needs_me", None),
+    ];
+    let mut needs = v.clone();
+    needs[1].attention = vec![neil_rules::AttentionHit {
+        name: "decision".into(),
+        priority: 1,
+        notify: vec![],
+    }];
+    let b = board(&c, &needs, Default::default());
+    let mut s = UiState {
+        board: b.clone(),
+        all: b,
+        selected: Some(sid("b")),
+        ..Default::default()
+    };
+    let ctx = ReduceCtx {
+        cfg: &c,
+        guard: &|_| None,
+        has_decision: &|_| false,
+    };
+    reduce(&mut s, Filter, &ctx);
+    assert!(matches!(s.mode, Mode::Filter));
+    type_text(&mut s, "t-a");
+    assert_eq!(neil_ui::view::flat_ids(&s.board), [sid("a")]);
+    assert_eq!(s.selected, Some(sid("a"))); // selection follows what is visible
+    backspace(&mut s);
+    assert_eq!(s.query, "t-");
+    type_text(&mut s, "a");
+    reduce(&mut s, Submit, &ctx); // Enter keeps the filter
+    assert!(matches!(s.mode, Mode::Normal) && s.query == "t-a");
+    // g: the hidden session needs you -> filter dropped, jump there
+    reduce(&mut s, NextNeedsMe, &ctx);
+    assert_eq!((s.query.as_str(), s.selected.clone()), ("", Some(sid("b"))));
+    // Esc in normal mode clears an active filter
+    reduce(&mut s, Filter, &ctx);
+    type_text(&mut s, "zzz");
+    assert!(s.board.groups.is_empty() && s.selected.is_none());
+    reduce(&mut s, Cancel, &ctx);
+    assert!(s.query.is_empty() && s.selected.is_some());
+}

@@ -12,11 +12,20 @@ pub enum Mode {
         guard: PtyGuard,
     },
     Wizard,
+    /// Typing a fleet filter (`UiState::query`); the board narrows as you type.
+    Filter,
 }
 
 #[derive(Debug, Default)]
 pub struct UiState {
+    /// The board as shown (narrowed by `query`).
     pub board: Board,
+    /// The board before the text filter; counts in the top bar come from here.
+    pub all: Board,
+    /// Fleet text filter (title / repo / state), case-insensitive.
+    pub query: String,
+    /// Highlighted wizard choice (index into the choices matching the input).
+    pub choice: usize,
     pub selected: Option<SessionId>,
     pub filter: BoardFilter,
     pub mode: Mode,

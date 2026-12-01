@@ -68,8 +68,13 @@ shot 05-working-pr-problem
 key question
 shot 06-help
 key Escape
-key ctrl+k; DISPLAY=$DISP xdotool type --delay 60 "api"; sleep 0.6
+key ctrl+k                       # wizard: first choice is highlighted, Enter takes it
 shot 07-wizard
+key Return; DISPLAY=$DISP xdotool type --delay 40 "Add rate limiting to /login"; sleep 0.5
+shot 07b-wizard-task
+key Escape
+key slash; DISPLAY=$DISP xdotool type --delay 60 "web"; sleep 0.6
+shot 07c-filter                  # `/` narrows the fleet as you type; the chip clears it
 key Escape
 key u
 shot 08-unread-filter

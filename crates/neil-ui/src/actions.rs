@@ -49,6 +49,10 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             None => toast(st, "unknown wizard"),
         },
         Action::NextNeedsMe => {
+            // A filter must never hide something that needs you: drop it and jump.
+            if st.board.needs_me.is_empty() && !st.all.needs_me.is_empty() {
+                set_query(st, String::new());
+            }
             if let Some(id) = st.board.next_needs_me(st.selected.as_ref()).cloned() {
                 st.selected = Some(id);
             } else {
@@ -129,6 +133,30 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             Some(guard) => vec![Cmd::Compact { guard }],
             None => toast(st, NOT_LIVE),
         },
+        Action::Filter => {
+            st.mode = Mode::Filter;
+            vec![]
+        }
+        Action::ClearFilter => {
+            set_query(st, String::new());
+            vec![]
+        }
+        Action::ChoiceNext | Action::ChoicePrev => {
+            let n = wizard_matches(st, ctx.cfg).len();
+            if n > 0 {
+                let step = if a == Action::ChoiceNext { 1 } else { n - 1 };
+                st.choice = (st.choice.min(n - 1) + step) % n;
+            }
+            vec![]
+        }
+        Action::PickChoice(c) => {
+            if !matches!(st.mode, Mode::Wizard) {
+                return vec![];
+            }
+            st.input = c;
+            st.choice = 0;
+            reduce(st, Action::Submit, ctx)
+        }
         Action::ToggleHelp => {
             st.help = !st.help;
             vec![]
@@ -140,6 +168,11 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             vec![]
         }
         Action::Cancel => {
+            // Esc peels one layer: help, then an open prompt, then the fleet filter.
+            if !st.help && (matches!(st.mode, Mode::Normal | Mode::Filter)) && !st.query.is_empty()
+            {
+                set_query(st, String::new());
+            }
             st.help = false;
             st.mode = Mode::Normal;
             st.wizard = None;
@@ -148,8 +181,17 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         }
         Action::Submit => match std::mem::take(&mut st.mode) {
             Mode::LineInput { buf, guard } => vec![Cmd::SendLine { guard, line: buf }],
+            // Enter keeps the filter and returns to the keys.
+            Mode::Filter => vec![],
             Mode::Wizard => {
-                let input = std::mem::take(&mut st.input);
+                // Enter on a choice step takes the highlighted match (default: the first).
+                let picks = wizard_matches(st, ctx.cfg);
+                let typed = std::mem::take(&mut st.input);
+                let input = match picks.get(st.choice.min(picks.len().saturating_sub(1))) {
+                    Some(p) => p.clone(),
+                    None => typed,
+                };
+                st.choice = 0;
                 let Some(mut run) = st.wizard.take() else {
                     return vec![];
                 };
@@ -176,11 +218,36 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
     }
 }
 
-/// Text typed while in `LineInput` / `Wizard`.
+fn wizard_matches(st: &UiState, cfg: &Config) -> Vec<String> {
+    let Some(run) = st.wizard.as_ref() else {
+        return vec![];
+    };
+    cfg.wizard
+        .iter()
+        .find(|w| w.id == run.id)
+        .map(|w| run.matches(w, cfg, &st.input))
+        .unwrap_or_default()
+}
+
+/// Set the fleet filter and re-derive the shown board and selection at once.
+pub fn set_query(st: &mut UiState, q: String) {
+    st.query = q;
+    st.board = crate::view::filter_board(&st.all, &st.query);
+    crate::view::ensure_selection(st);
+}
+
+/// Text typed while in `LineInput` / `Wizard` / `Filter`.
 pub fn type_text(st: &mut UiState, text: &str) {
     match &mut st.mode {
         Mode::LineInput { buf, .. } => buf.push_str(text),
-        Mode::Wizard => st.input.push_str(text),
+        Mode::Wizard => {
+            st.input.push_str(text);
+            st.choice = 0;
+        }
+        Mode::Filter => {
+            let q = format!("{}{text}", st.query);
+            set_query(st, q);
+        }
         Mode::Normal => {}
     }
 }
@@ -192,6 +259,12 @@ pub fn backspace(st: &mut UiState) {
         }
         Mode::Wizard => {
             st.input.pop();
+            st.choice = 0;
+        }
+        Mode::Filter => {
+            let mut q = std::mem::take(&mut st.query);
+            q.pop();
+            set_query(st, q);
         }
         Mode::Normal => {}
     }

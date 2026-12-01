@@ -109,6 +109,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .prompt-line { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); font-family: var(--cv-mono); }
 .prompt-label { color: var(--cv-accent); font-weight: 600; }
 .prompt-buf { white-space: pre; }
+.prompt-done { color: var(--cv-fg-faint); }
 .caret { display: block; width: 7px; height: 15px; background: var(--cv-accent); margin-left: -6px; }
 .choices { display: flex; flex-direction: row; flex-wrap: wrap; gap: var(--cv-s2); }
 
