@@ -1,0 +1,57 @@
+use async_trait::async_trait;
+use bytes::Bytes;
+use neil_core::ids::{EnvId, SessionId};
+use std::path::PathBuf;
+use tokio::sync::{mpsc, oneshot};
+
+/// Terminal size (own type: no neil-vt dependency).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PtySize {
+    pub rows: u16,
+    pub cols: u16,
+}
+
+#[derive(Clone, Debug)]
+pub struct SpawnSpec {
+    pub session_id: SessionId,
+    pub env: EnvId,
+    pub cloud_env_id: String,
+    pub prompt: String,
+    pub cwd: Option<PathBuf>,
+    pub size: PtySize,
+    pub claude_bin: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExitStatus {
+    pub code: Option<i32>,
+}
+
+pub struct SpawnedSession {
+    pub pid: u32,
+    pub output: mpsc::Receiver<Bytes>,
+    pub exit: oneshot::Receiver<ExitStatus>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum BackendError {
+    #[error("spawn failed: {0}")]
+    Spawn(String),
+    #[error("session not found: {0}")]
+    NotFound(SessionId),
+    #[error("io: {0}")]
+    Io(String),
+    #[error("not supported: {0}")]
+    NotSupported(&'static str),
+    #[error("closed")]
+    Closed,
+}
+
+#[async_trait]
+pub trait SessionBackend: Send + Sync {
+    async fn spawn(&self, spec: SpawnSpec) -> Result<SpawnedSession, BackendError>;
+    async fn send_input(&self, id: &SessionId, bytes: &[u8]) -> Result<(), BackendError>;
+    async fn resize(&self, id: &SessionId, rows: u16, cols: u16) -> Result<(), BackendError>;
+    async fn terminate(&self, id: &SessionId) -> Result<(), BackendError>;
+    fn pid(&self, id: &SessionId) -> Option<u32>;
+}

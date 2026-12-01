@@ -1,1 +1,27 @@
-#![forbid(unsafe_code)]
+#![cfg_attr(not(feature = "ghostty"), forbid(unsafe_code))]
+//! Terminal emulation behind one trait, HTML snapshot renderer, screen probes.
+mod engine;
+#[cfg(feature = "ghostty")]
+mod ghostty_engine;
+pub mod html;
+pub mod probe;
+mod vt100_engine;
+
+pub use engine::{Cell, Color, Size, VelloPainter, VtEngine, VtError, VtPainter};
+#[cfg(feature = "ghostty")]
+pub use ghostty_engine::GhosttyEngine;
+pub use html::{HtmlOpts, render_html};
+pub use probe::{DecisionKind, DecisionPrompt, Probe, ProbePatterns, probe};
+pub use vt100_engine::Vt100Engine;
+
+/// Ghostty engine if the feature is on, else vt100.
+pub fn new_engine(size: Size) -> Box<dyn VtEngine> {
+    #[cfg(feature = "ghostty")]
+    {
+        Box::new(GhosttyEngine::new(size))
+    }
+    #[cfg(not(feature = "ghostty"))]
+    {
+        Box::new(Vt100Engine::new(size))
+    }
+}

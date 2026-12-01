@@ -1,0 +1,102 @@
+#![cfg(unix)]
+use neil_backend::*;
+use neil_core::ids::{EnvId, SessionId};
+use std::{os::unix::fs::PermissionsExt, time::Duration};
+
+fn spec(bin: &str, prompt: &str) -> SpawnSpec {
+    SpawnSpec {
+        session_id: SessionId::new(),
+        env: "default".parse::<EnvId>().unwrap(),
+        cloud_env_id: "env_abc".into(),
+        prompt: prompt.into(),
+        cwd: None,
+        size: PtySize { rows: 24, cols: 80 },
+        claude_bin: bin.into(),
+    }
+}
+
+#[test]
+fn command_for_golden_and_no_prompt_leak() {
+    let s = spec("claude", "SECRET-PROMPT");
+    let c = CloudCliBackend::command_for(&s);
+    assert_eq!(c.program, "claude");
+    assert_eq!(c.args, vec!["--cloud"]);
+    assert_eq!(
+        c.env,
+        vec![
+            (
+                "CLAUDE_CODE_REMOTE_ENVIRONMENT_ID".to_string(),
+                "env_abc".to_string()
+            ),
+            ("NEIL_SESSION_ID".to_string(), s.session_id.to_string()),
+        ]
+    );
+    let all = format!("{c:?}");
+    assert!(!all.contains("SECRET-PROMPT"));
+}
+
+#[tokio::test]
+async fn spawn_script_echoes_env_and_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("fake-claude");
+    std::fs::write(&bin, "#!/bin/sh\necho \"env=$CLAUDE_CODE_REMOTE_ENVIRONMENT_ID args=$*\"\nread p\necho \"prompt=$p\"\n").unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let b = CloudCliBackend::new();
+    let mut s = b.spawn(spec(bin.to_str().unwrap(), "do-it")).await.unwrap();
+    let mut acc = String::new();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !acc.contains("prompt=do-it") {
+            match s.output.recv().await {
+                Some(x) => acc.push_str(&String::from_utf8_lossy(&x)),
+                None => break,
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(acc.contains("env=env_abc args=--cloud"), "{acc}");
+}
+
+#[tokio::test]
+async fn missing_binary_is_spawn_error() {
+    let b = CloudCliBackend::new();
+    assert!(matches!(
+        b.spawn(spec("/nonexistent/claude", "")).await,
+        Err(BackendError::Spawn(_))
+    ));
+}
+
+#[tokio::test]
+async fn fake_backend() {
+    let f = FakeBackend::new(vec![b"hello".to_vec()]);
+    let sp = spec("x", "p0");
+    let id = sp.session_id.clone();
+    let mut s = f.spawn(sp).await.unwrap();
+    assert_eq!(&s.output.recv().await.unwrap()[..], b"hello");
+    assert_eq!(f.pid(&id), Some(s.pid));
+    f.send_input(&id, b"y").await.unwrap();
+    assert_eq!(f.inputs(&id), vec![b"p0".to_vec(), b"y".to_vec()]);
+    f.resize(&id, 5, 6).await.unwrap();
+    assert_eq!(f.size(&id), Some((5, 6)));
+    f.terminate(&id).await.unwrap();
+    assert_eq!(s.exit.await.unwrap().code, Some(143));
+    assert!(matches!(
+        f.send_input(&id, b"z").await,
+        Err(BackendError::NotFound(_))
+    ));
+}
+
+#[tokio::test]
+async fn direct_api_not_supported() {
+    let d = DirectApiBackend;
+    assert!(matches!(
+        d.spawn(spec("x", "")).await,
+        Err(BackendError::NotSupported(_))
+    ));
+    let id = SessionId::new();
+    assert!(matches!(
+        d.terminate(&id).await,
+        Err(BackendError::NotSupported(_))
+    ));
+    assert_eq!(d.pid(&id), None);
+}

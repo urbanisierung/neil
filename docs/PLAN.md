@@ -560,7 +560,7 @@ neil secret set slack-webhook     # reads one line from stdin → keychain (feat
 ## 9. Progress
 
 - [x] WP1 scaffold + CI + neil-core + neil-storage
-- [ ] WP2 neil-vt + neil-backend
+- [x] WP2 neil-vt + neil-backend
 - [ ] WP3 neil-rules + neil-board
 - [ ] WP4 neil-runner + neil-github
 - [ ] WP5 neil-bridge + neil-orchestrator
@@ -578,3 +578,6 @@ neil secret set slack-webhook     # reads one line from stdin → keychain (feat
 - 2026-12-01 WP1: `[prompts].base` defaults to empty; `task` layer is always emitted last regardless of its position in `layers`. Unknown repo in `PromptInput` contributes an empty repo layer; unknown env/layer is `Invalid`.
 - 2026-12-01 WP1: wizard `from` accepts `repos|environments|queues`; queue `order` = `oldest|newest|priority`; group `by` = `repo|environment|state|light|parent`. `validate` requires `global.default_environment` to exist.
 - 2026-12-01 WP1: workspace deps for later WPs are added by those WPs (only deps used so far are in root `[workspace.dependencies]`).
+- 2026-12-01 WP2: `claude --help` shows `--cloud [description|session_id|url]` and `--environment <id>` (self-hosted only); cloud env-id env var still unverified ⇒ kept plan's `--cloud` + `CLAUDE_CODE_REMOTE_ENVIRONMENT_ID` const in `cloud_cli.rs`.
+- 2026-12-01 WP2: `PtyHost::terminate` = drop master/writer (kernel SIGHUP) then `killer.kill()` after 2s (no unsafe/libc). Entry removed on terminate/exit.
+- 2026-12-01 WP2: `GhosttyEngine` written from docs only (unbuilt, no Zig); `cell()` returns None until verified. `PtySize` defined in neil-backend (no vt dep).
