@@ -35,3 +35,9 @@ zeroize = "1"
 static_assertions = "1"
 neil-runner = { path = "crates/neil-runner" }
 keyring = { version = "3", features = ["apple-native","windows-native","linux-native"] }
+neil-storage = { path = "crates/neil-storage" }
+neil-backend = { path = "crates/neil-backend" }
+neil-board = { path = "crates/neil-board" }
+neil-bridge = { path = "crates/neil-bridge" }
+neil-orchestrator = { path = "crates/neil-orchestrator" }
+tokio-util = "0.7"

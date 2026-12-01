@@ -21,7 +21,10 @@ impl CommBridge for OsNotifyBridge {
         "os"
     }
     async fn notify(&self, m: &Outbound) -> Result<Option<String>, BridgeError> {
-        let (title, text) = (self.redactor.redact(&m.title), self.redactor.redact(&m.text));
+        let (title, text) = (
+            self.redactor.redact(&m.title),
+            self.redactor.redact(&m.text),
+        );
         #[cfg(feature = "os-notify")]
         notify_rust::Notification::new()
             .summary(&title)

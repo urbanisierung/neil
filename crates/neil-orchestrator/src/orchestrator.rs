@@ -1,0 +1,697 @@
+use crate::{
+    archive::should_archive,
+    queue::{SpawnQueue, admit},
+    tree::subtree,
+    watchdog::{WatchEvent, WatchState, assess},
+};
+use bytes::Bytes;
+use neil_backend::{BackendError, ExitStatus, PtySize, SessionBackend, SpawnSpec};
+use neil_board::{Gate, Surface, Verb};
+use neil_bridge::{CommBridge, Inbound, Outbound};
+use neil_core::{
+    ConfigError, EnvId, EventBus, NewEvent, RepoSlug, SessionId,
+    config::Config,
+    prompt::{PromptInput, compile_prompt},
+};
+use neil_rules::{RuleError, Rules, SessionFacts};
+use neil_runner::{
+    Answer, GuardError, GuardSource, PtyGuard, Redactor, check_guard, sanitize_line,
+};
+use neil_storage::{Db, SessionFilter, SessionRow, SessionStatus, StorageError, ThreadRow};
+use neil_vt::{ProbePatterns, Size, VtEngine, render_html};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
+};
+use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
+
+const GUARD_MAX_AGE: Duration = Duration::from_secs(30);
+
+#[derive(Debug, thiserror::Error)]
+pub enum OrchError {
+    #[error(transparent)]
+    Storage(#[from] StorageError),
+    #[error(transparent)]
+    Backend(#[from] BackendError),
+    #[error(transparent)]
+    Rules(#[from] RuleError),
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    #[error(transparent)]
+    Guard(#[from] GuardError),
+    #[error("denied: {0}")]
+    Denied(&'static str),
+    #[error("no pending decision")]
+    NoDecision,
+    #[error("session not running")]
+    NotRunning,
+    #[error("session still active: {0}")]
+    Active(SessionId),
+}
+
+pub trait Clock: Send + Sync {
+    fn now(&self) -> i64;
+    fn instant(&self) -> Instant;
+}
+
+pub struct SystemClock;
+impl Clock for SystemClock {
+    fn now(&self) -> i64 {
+        time::OffsetDateTime::now_utc().unix_timestamp()
+    }
+    fn instant(&self) -> Instant {
+        Instant::now()
+    }
+}
+
+/// Manually advanced clock for tests.
+pub struct TestClock {
+    base: Instant,
+    now: Mutex<i64>,
+}
+impl TestClock {
+    pub fn new(start: i64) -> Self {
+        Self {
+            base: Instant::now(),
+            now: Mutex::new(start),
+        }
+    }
+    pub fn advance(&self, secs: i64) {
+        *self.now.lock().unwrap_or_else(|e| e.into_inner()) += secs;
+    }
+}
+impl Clock for TestClock {
+    fn now(&self) -> i64 {
+        *self.now.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn instant(&self) -> Instant {
+        self.base
+    }
+}
+
+pub struct Deps {
+    pub cfg: Arc<Config>,
+    pub db: Db,
+    pub bus: EventBus,
+    pub backend: Arc<dyn SessionBackend>,
+    pub rules: Arc<Rules>,
+    pub gate: Gate,
+    pub bridges: Vec<Arc<dyn CommBridge>>,
+    pub clock: Arc<dyn Clock>,
+    pub redactor: Arc<Redactor>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SpawnRequest {
+    pub repo: Option<RepoSlug>,
+    pub env: Option<EnvId>,
+    pub task: String,
+    pub title: Option<String>,
+    pub parent: Option<SessionId>,
+}
+
+struct Live {
+    vt: Arc<Mutex<Box<dyn VtEngine>>>,
+    out: mpsc::Receiver<Bytes>,
+    exit: Option<oneshot::Receiver<ExitStatus>>,
+    pid: u32,
+    watch: WatchState,
+    active: bool,
+    /// Screen fingerprint at the time of the last answer; that prompt is not re-reported.
+    ack_fp: Option<[u8; 32]>,
+    terminating: bool,
+}
+
+impl Live {
+    fn pump(&mut self) {
+        while let Ok(b) = self.out.try_recv() {
+            self.vt.lock().unwrap_or_else(|e| e.into_inner()).feed(&b);
+        }
+    }
+}
+
+pub struct Orchestrator {
+    d: Deps,
+    live: Mutex<HashMap<SessionId, Live>>,
+    queue: Mutex<SpawnQueue>,
+    notified: Mutex<HashSet<(SessionId, String, i64)>>,
+    threads: Mutex<HashMap<(String, String), SessionId>>,
+    pats: ProbePatterns,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl GuardSource for Orchestrator {
+    fn current(&self, id: &SessionId) -> Option<(u32, String, u64)> {
+        let g = lock(&self.live);
+        let l = g.get(id)?;
+        let state = self.d.db.get_session(id).ok()?.state;
+        let generation = lock(&l.vt).generation();
+        Some((l.pid, state, generation))
+    }
+}
+
+impl Orchestrator {
+    pub fn new(deps: Deps) -> Arc<Self> {
+        Arc::new(Self {
+            d: deps,
+            live: Mutex::default(),
+            queue: Mutex::default(),
+            notified: Mutex::default(),
+            threads: Mutex::default(),
+            pats: ProbePatterns::default(),
+        })
+    }
+
+    // ---------- spawn / queue ----------
+
+    pub async fn spawn(&self, r: SpawnRequest) -> Result<SessionId, OrchError> {
+        let cfg = &self.d.cfg;
+        let repo_env = r
+            .repo
+            .as_ref()
+            .and_then(|s| cfg.repos.iter().find(|x| &x.slug == s))
+            .map(|x| x.environment.clone());
+        let env: EnvId = match (&r.env, repo_env) {
+            (Some(e), _) => e.clone(),
+            (None, Some(e)) => e.parse()?,
+            (None, None) => cfg.global.default_environment.parse()?,
+        };
+        let cloud_env_id = cfg
+            .environments
+            .iter()
+            .find(|e| e.id == env.as_str())
+            .map(|e| e.cloud_env_id.clone())
+            .ok_or_else(|| ConfigError::invalid("environment", format!("unknown {env}")))?;
+        let prompt = compile_prompt(&PromptInput {
+            cfg,
+            env: &env,
+            repo: r.repo.as_ref(),
+            task: &r.task,
+            parent: r.parent.as_ref(),
+        })?;
+        let id = SessionId::new();
+        let now = self.d.clock.now();
+        self.d.db.insert_session(&SessionRow {
+            id: id.clone(),
+            parent_id: r.parent.clone(),
+            env_id: env.to_string(),
+            repo: r.repo.as_ref().map(|s| s.to_string()),
+            title: r
+                .title
+                .clone()
+                .unwrap_or_else(|| r.task.chars().take(40).collect()),
+            status: SessionStatus::Queued,
+            state: "pending".into(),
+            light: self.d.rules.states.light_of("pending"),
+            pid: None,
+            cloud_session_id: None,
+            prompt_sha: hex::encode(Sha256::digest(prompt.text.as_bytes())),
+            created_at: now,
+            updated_at: now,
+            archived_at: None,
+        })?;
+        lock(&self.queue).push(
+            id.clone(),
+            SpawnSpec {
+                session_id: id.clone(),
+                env,
+                cloud_env_id,
+                prompt: prompt.text,
+                cwd: None,
+                size: PtySize {
+                    rows: 40,
+                    cols: 120,
+                },
+                claude_bin: cfg.global.claude_bin.clone(),
+            },
+        );
+        self.start_ready().await;
+        Ok(id)
+    }
+
+    async fn start_ready(&self) {
+        let max = self.d.cfg.global.max_concurrent_sessions as usize;
+        loop {
+            if admit(lock(&self.live).len(), max) == 0 {
+                break;
+            }
+            let Some((id, spec)) = lock(&self.queue).pop() else {
+                break;
+            };
+            self.start_one(id, spec).await;
+        }
+    }
+
+    async fn start_one(&self, id: SessionId, spec: SpawnSpec) {
+        use SessionStatus::*;
+        if self.d.db.update_status(&id, Queued, Spawning).is_err() {
+            return; // terminated/archived while queued
+        }
+        let size = spec.size;
+        match self.d.backend.spawn(spec).await {
+            Ok(sp) => {
+                let _ = self.d.db.set_pid(&id, Some(sp.pid));
+                let _ = self.d.db.update_status(&id, Spawning, Running);
+                lock(&self.live).insert(
+                    id.clone(),
+                    Live {
+                        vt: Arc::new(Mutex::new(neil_vt::new_engine(Size {
+                            rows: size.rows,
+                            cols: size.cols,
+                        }))),
+                        out: sp.output,
+                        exit: Some(sp.exit),
+                        pid: sp.pid,
+                        watch: WatchState::default(),
+                        active: false,
+                        ack_fp: None,
+                        terminating: false,
+                    },
+                );
+                self.emit(&id, "session.spawned", json!({"pid": sp.pid}))
+                    .await;
+            }
+            Err(e) => {
+                let _ = self.d.db.update_status(&id, Spawning, Failed);
+                self.emit(&id, "session.failed", json!({"error": e.to_string()}))
+                    .await;
+            }
+        }
+    }
+
+    // ---------- events / rules / notify ----------
+
+    fn facts(&self, row: &SessionRow) -> SessionFacts {
+        SessionFacts {
+            id: row.id.clone(),
+            repo: row.repo.clone(),
+            status: row.status.as_str().into(),
+            state: row.state.clone(),
+            light: row.light,
+            age_secs: self.d.clock.now().saturating_sub(row.created_at).max(0) as u64,
+            unread: self.d.db.unread_count(&row.id).unwrap_or(0),
+            context_pct: lock(&self.live)
+                .get(&row.id)
+                .and_then(|l| l.watch.context_pct),
+        }
+    }
+
+    /// Append (redacted) → bus → state machine → attention → bridges. Failures never panic.
+    async fn emit(&self, id: &SessionId, kind: &str, mut data: Value) {
+        self.d.redactor.redact_json(&mut data);
+        let Ok(ev) = self.d.db.append_event(
+            &NewEvent {
+                session_id: id.clone(),
+                kind: kind.into(),
+                data,
+            },
+            self.d.clock.now(),
+        ) else {
+            return;
+        };
+        self.d.bus.publish(ev.clone());
+        let Ok(mut row) = self.d.db.get_session(id) else {
+            return;
+        };
+        let Ok(t) = self.d.rules.states.step(&row.state, &ev, &self.facts(&row)) else {
+            return;
+        };
+        if t.to == row.state {
+            return;
+        }
+        let light = self.d.rules.states.light_of(&t.to);
+        if self.d.db.set_rule_state(id, &t.to, light).is_err() {
+            return;
+        }
+        row.state = t.to;
+        row.light = light;
+        let hits = self
+            .d
+            .rules
+            .attention(&self.facts(&row))
+            .unwrap_or_default();
+        for h in hits {
+            if h.notify.is_empty()
+                || !lock(&self.notified).insert((id.clone(), h.name.clone(), ev.id))
+            {
+                continue;
+            }
+            self.notify(&row, &h.name, &h.notify).await;
+        }
+    }
+
+    async fn notify(&self, row: &SessionRow, what: &str, targets: &[String]) {
+        let m = Outbound {
+            session_id: row.id.clone(),
+            title: row.title.clone(),
+            text: self.d.redactor.redact(&format!("{what}: {}", row.state)),
+            light: row.light,
+            thread: None,
+        };
+        for b in &self.d.bridges {
+            if !targets.iter().any(|t| t == b.name()) {
+                continue;
+            }
+            if let Ok(Some(ext)) = b.notify(&m).await {
+                let _ = self.d.db.upsert_thread(&ThreadRow {
+                    session_id: row.id.clone(),
+                    bridge: b.name().into(),
+                    external_id: ext.clone(),
+                    unread: 1,
+                    updated_at: self.d.clock.now(),
+                });
+                lock(&self.threads).insert((b.name().into(), ext), row.id.clone());
+            }
+        }
+    }
+
+    // ---------- guarded input ----------
+
+    pub fn issue_guard(&self, id: &SessionId) -> Option<PtyGuard> {
+        let (pid, vt) = {
+            let mut g = lock(&self.live);
+            let l = g.get_mut(id)?;
+            l.pump();
+            (l.pid, l.vt.clone())
+        };
+        let generation = lock(&vt).generation();
+        let state = self.d.db.get_session(id).ok()?.state;
+        Some(PtyGuard {
+            session_id: id.clone(),
+            pid,
+            state,
+            generation,
+            issued_at: Instant::now(),
+        })
+    }
+
+    fn allow(&self, via: Surface, v: Verb) -> Result<(), OrchError> {
+        if self.d.gate.allow(via, v) {
+            Ok(())
+        } else {
+            Err(OrchError::Denied("gate"))
+        }
+    }
+
+    fn guard(&self, g: &PtyGuard) -> Result<(), OrchError> {
+        if let Some(l) = lock(&self.live).get_mut(&g.session_id) {
+            l.pump(); // generation must reflect everything received so far
+        }
+        Ok(check_guard(g, self, GUARD_MAX_AGE)?)
+    }
+
+    pub async fn answer(&self, g: PtyGuard, a: Answer, via: Surface) -> Result<(), OrchError> {
+        self.allow(via, Verb::Answer)?;
+        self.guard(&g)?;
+        {
+            let mut live = lock(&self.live);
+            let l = live.get_mut(&g.session_id).ok_or(OrchError::NotRunning)?;
+            if l.watch.decision.is_none() {
+                return Err(OrchError::NoDecision);
+            }
+            l.ack_fp = l.watch.fp;
+        }
+        self.d.backend.send_input(&g.session_id, a.bytes()).await?;
+        self.emit(
+            &g.session_id,
+            "user.answered",
+            json!({"via": format!("{via:?}"), "answer": format!("{a:?}")}),
+        )
+        .await;
+        Ok(())
+    }
+
+    pub async fn send_line(&self, g: PtyGuard, line: &str, via: Surface) -> Result<(), OrchError> {
+        self.allow(via, Verb::SendLine)?;
+        let bytes = sanitize_line(line)?;
+        self.guard(&g)?;
+        self.d.backend.send_input(&g.session_id, &bytes).await?;
+        // only the length is recorded, never the content
+        self.emit(&g.session_id, "user.line", json!({"len": line.len()}))
+            .await;
+        Ok(())
+    }
+
+    pub async fn compact(&self, g: PtyGuard) -> Result<(), OrchError> {
+        self.allow(Surface::Local, Verb::Compact)?;
+        self.guard(&g)?;
+        self.d
+            .backend
+            .send_input(&g.session_id, b"/compact\r")
+            .await?;
+        self.emit(&g.session_id, "user.compact", json!({})).await;
+        Ok(())
+    }
+
+    /// Inbound bridge text is data: mapped to a closed set, then Gate(Remote) + fresh guard.
+    pub async fn handle_inbound(&self, bridge: &str, i: Inbound) -> Result<(), OrchError> {
+        let thread = match &i {
+            Inbound::Answer { thread, .. }
+            | Inbound::Line { thread, .. }
+            | Inbound::Read { thread } => thread.clone(),
+        };
+        let id = lock(&self.threads)
+            .get(&(bridge.to_string(), thread))
+            .cloned()
+            .ok_or(OrchError::NotRunning)?;
+        match i {
+            Inbound::Answer { answer, .. } => {
+                let a = match answer.trim().to_lowercase().as_str() {
+                    "y" | "yes" => Answer::Yes,
+                    "n" | "no" => Answer::No,
+                    "" | "enter" => Answer::Enter,
+                    _ => return Ok(()),
+                };
+                let g = self.issue_guard(&id).ok_or(OrchError::NotRunning)?;
+                self.answer(g, a, Surface::Remote).await
+            }
+            Inbound::Line { text, .. } => {
+                let g = self.issue_guard(&id).ok_or(OrchError::NotRunning)?;
+                self.send_line(g, &text, Surface::Remote).await
+            }
+            Inbound::Read { .. } => Ok(self.d.db.mark_read(&id)?),
+        }
+    }
+
+    // ---------- lifecycle ----------
+
+    pub async fn terminate(&self, id: &SessionId) -> Result<(), OrchError> {
+        self.allow(Surface::Local, Verb::Terminate)?;
+        if lock(&self.queue).remove(id) {
+            self.d
+                .db
+                .update_status(id, SessionStatus::Queued, SessionStatus::Terminated)?;
+            self.emit(id, "session.terminated", json!({})).await;
+            return Ok(());
+        }
+        match lock(&self.live).get_mut(id) {
+            Some(l) => l.terminating = true,
+            None => return Err(OrchError::NotRunning),
+        }
+        self.d.backend.terminate(id).await?;
+        Ok(())
+    }
+
+    pub async fn archive(&self, id: &SessionId) -> Result<(), OrchError> {
+        let ids = subtree(&self.d.db, id);
+        let mut rows = vec![];
+        for i in &ids {
+            let r = self.d.db.get_session(i)?;
+            if matches!(
+                r.status,
+                SessionStatus::Queued | SessionStatus::Spawning | SessionStatus::Running
+            ) {
+                return Err(OrchError::Active(i.clone()));
+            }
+            rows.push(r);
+        }
+        for r in rows.into_iter().filter(|r| r.archived_at.is_none()) {
+            self.d.db.archive(&r.id, self.d.clock.now())?;
+            self.emit(&r.id, "session.archived", json!({})).await;
+        }
+        Ok(())
+    }
+
+    pub fn vt_html(&self, id: &SessionId) -> Option<String> {
+        let vt = {
+            let mut g = lock(&self.live);
+            let l = g.get_mut(id)?;
+            l.pump();
+            l.vt.clone()
+        };
+        let vt = lock(&vt);
+        Some(render_html(&**vt, &Default::default()))
+    }
+
+    pub async fn resize(&self, id: &SessionId, rows: u16, cols: u16) -> Result<(), OrchError> {
+        let vt = lock(&self.live)
+            .get(id)
+            .ok_or(OrchError::NotRunning)?
+            .vt
+            .clone();
+        lock(&vt).resize(Size { rows, cols });
+        self.d.backend.resize(id, rows, cols).await?;
+        Ok(())
+    }
+
+    /// Rows left in Queued/Spawning/Running without a live PTY (previous run died) → Failed.
+    pub async fn recover(&self) -> Result<(), OrchError> {
+        for r in self.d.db.list_sessions(SessionFilter::default())? {
+            let orphan = matches!(
+                r.status,
+                SessionStatus::Queued | SessionStatus::Spawning | SessionStatus::Running
+            ) && !lock(&self.live).contains_key(&r.id)
+                && !lock(&self.queue).contains(&r.id);
+            if orphan {
+                self.d
+                    .db
+                    .update_status(&r.id, r.status, SessionStatus::Failed)?;
+                let _ = self.d.db.set_pid(&r.id, None);
+                self.emit(&r.id, "session.lost", json!({})).await;
+            }
+        }
+        Ok(())
+    }
+
+    // ---------- watchdog tick ----------
+
+    pub fn pump_all(&self) {
+        lock(&self.live).values_mut().for_each(Live::pump);
+    }
+
+    pub async fn tick(&self) {
+        let now = self.d.clock.now();
+        let th = &self.d.cfg.thresholds;
+        let mut exits = vec![];
+        let mut probes = vec![];
+        {
+            let mut g = lock(&self.live);
+            for (id, l) in g.iter_mut() {
+                l.pump();
+                let code = match l.exit.as_mut().map(|r| r.try_recv()) {
+                    Some(Ok(s)) => Some(s.code),
+                    Some(Err(oneshot::error::TryRecvError::Closed)) => Some(None),
+                    _ => None,
+                };
+                if let Some(code) = code {
+                    l.exit = None;
+                    exits.push((id.clone(), code, l.terminating));
+                    continue;
+                }
+                let mut p = neil_vt::probe(&**lock(&l.vt), &self.pats);
+                match l.ack_fp {
+                    Some(fp) if fp == p.fingerprint => p.decision = None,
+                    _ => l.ack_fp = None,
+                }
+                let prev = l.watch.clone();
+                let (ns, evs) = assess(&prev, &p, now, th);
+                let changed = prev.fp != ns.fp;
+                l.watch = ns.clone();
+                let mut out: Vec<(&str, Value)> = vec![];
+                for e in evs {
+                    out.push(match e {
+                        WatchEvent::Stall { secs } => {
+                            l.active = false;
+                            ("vt.stall", json!({"secs": secs}))
+                        }
+                        WatchEvent::Resumed => ("vt.resumed", json!({})),
+                        WatchEvent::Decision(d) => {
+                            l.active = false;
+                            (
+                                "vt.decision",
+                                json!({"line": d.line, "kind": format!("{:?}", d.kind)}),
+                            )
+                        }
+                        WatchEvent::DecisionCleared => ("vt.decision_cleared", json!({})),
+                        WatchEvent::ContextHigh(p) => ("vt.context_high", json!({"pct": p})),
+                    });
+                }
+                if changed && ns.decision.is_none() && !l.active {
+                    l.active = true;
+                    out.push(("vt.activity", json!({})));
+                }
+                probes.push((id.clone(), out));
+            }
+        }
+        for (id, code, terminating) in exits {
+            self.finish(&id, code, terminating).await;
+        }
+        for (id, evs) in probes {
+            for (k, d) in evs {
+                self.emit(&id, k, d).await;
+            }
+        }
+        self.start_ready().await;
+        self.auto_archive().await;
+    }
+
+    async fn finish(&self, id: &SessionId, code: Option<i32>, terminating: bool) {
+        use SessionStatus::*;
+        let st = match code {
+            Some(0) => Exited,
+            _ if terminating => Terminated,
+            _ => Failed,
+        };
+        lock(&self.live).remove(id);
+        let _ = self.d.db.update_status(id, Running, st);
+        let _ = self.d.db.set_pid(id, None);
+        self.emit(id, "session.exited", json!({"code": code})).await;
+    }
+
+    async fn auto_archive(&self) {
+        let now = self.d.clock.now();
+        let Ok(rows) = self.d.db.list_sessions(SessionFilter::default()) else {
+            return;
+        };
+        for r in rows {
+            let Some(pid) = r.parent_id.clone() else {
+                continue;
+            };
+            let parent = self.d.db.get_session(&pid).ok();
+            let ended = self
+                .d
+                .db
+                .events_since(&r.id, 0)
+                .ok()
+                .and_then(|v| v.iter().rev().find(|e| e.kind == "session.exited").cloned())
+                .map(|e| e.ts.unix_timestamp());
+            if should_archive(&r, parent.as_ref(), ended, now, &self.d.cfg.thresholds) {
+                let _ = self.archive(&r.id).await;
+            }
+        }
+    }
+
+    pub async fn run(self: Arc<Self>, shutdown: CancellationToken) {
+        for b in &self.d.bridges {
+            if let Some(mut rx) = b.inbound().await {
+                let (me, name) = (self.clone(), b.name());
+                tokio::spawn(async move {
+                    while let Some(i) = rx.recv().await {
+                        let _ = me.handle_inbound(name, i).await;
+                    }
+                });
+            }
+        }
+        let poll = Duration::from_secs(self.d.cfg.thresholds.poll_secs.max(1));
+        let mut last = tokio::time::Instant::now() - poll;
+        loop {
+            tokio::select! {
+                _ = shutdown.cancelled() => break,
+                _ = tokio::time::sleep(Duration::from_millis(200)) => {
+                    self.pump_all();
+                    if last.elapsed() >= poll {
+                        last = tokio::time::Instant::now();
+                        self.tick().await;
+                    }
+                }
+            }
+        }
+    }
+}

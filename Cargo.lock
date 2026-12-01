@@ -1115,6 +1115,25 @@ dependencies = [
 [[package]]
 name = "neil-orchestrator"
 version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "hex",
+ "neil-backend",
+ "neil-board",
+ "neil-bridge",
+ "neil-core",
+ "neil-rules",
+ "neil-runner",
+ "neil-storage",
+ "neil-vt",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "tokio-util",
+]
 
 [[package]]
 name = "neil-rules"
@@ -2205,6 +2224,19 @@ dependencies = [
  "tokio-rustls",
  "tungstenite",
  "webpki-roots 0.26.11",
+]
+
+[[package]]
+name = "tokio-util"
+version = "0.7.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e464cf451ba96ebfc6f9b6542f17ee8b8956e33f1e40d9690624e59d7a7f8a4b"
+dependencies = [
+ "bytes",
+ "futures-core",
+ "futures-sink",
+ "pin-project-lite",
+ "tokio",
 ]
 
 [[package]]

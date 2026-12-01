@@ -8,3 +8,23 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+neil-core.workspace = true
+neil-storage.workspace = true
+neil-vt.workspace = true
+neil-backend.workspace = true
+neil-rules.workspace = true
+neil-board.workspace = true
+neil-bridge.workspace = true
+neil-runner.workspace = true
+async-trait.workspace = true
+bytes.workspace = true
+hex.workspace = true
+time.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+tokio-util.workspace = true
+
+[dev-dependencies]
+neil-core = { workspace = true }
