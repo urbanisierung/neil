@@ -26,3 +26,16 @@ fn spawn_wizard() {
     }
     assert!(r.current(w, &c).is_none());
 }
+
+#[test]
+fn unique_fragment_selects_choice() {
+    let c = common::cfg();
+    let w = &c.wizard[0];
+    let mut run = neil_ui::WizardRun::start(w);
+    assert!(run.submit(w, &c, "nope").is_err());
+    assert!(matches!(
+        run.submit(w, &c, "api"),
+        Ok(neil_ui::WizardProgress::Next)
+    ));
+    assert_eq!(run.answers["repo"], "acme/api");
+}

@@ -25,17 +25,7 @@ pub struct ReduceCtx<'a> {
 }
 
 fn flat(st: &UiState) -> Vec<SessionId> {
-    fn go(n: &neil_board::TreeNode, out: &mut Vec<SessionId>) {
-        out.push(n.id.clone());
-        n.children.iter().for_each(|c| go(c, out));
-    }
-    let mut v = vec![];
-    st.board
-        .groups
-        .iter()
-        .flat_map(|g| &g.roots)
-        .for_each(|r| go(r, &mut v));
-    v
+    crate::view::flat_ids(&st.board)
 }
 
 fn toast(st: &mut UiState, m: &str) -> Vec<Cmd> {
@@ -120,7 +110,18 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             Some(guard) => vec![Cmd::Compact { guard }],
             None => toast(st, "session not live"),
         },
+        Action::ToggleHelp => {
+            st.help = !st.help;
+            vec![]
+        }
+        Action::Select(id) => {
+            if st.board.find(&id).is_some() {
+                st.selected = Some(id);
+            }
+            vec![]
+        }
         Action::Cancel => {
+            st.help = false;
             st.mode = Mode::Normal;
             st.wizard = None;
             st.input.clear();

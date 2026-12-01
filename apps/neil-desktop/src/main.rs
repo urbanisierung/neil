@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 mod cli;
+#[cfg(feature = "gui")]
+mod demo;
 mod source;
 #[cfg(feature = "web")]
 mod web;
@@ -108,6 +110,8 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        #[cfg(feature = "gui")]
+        Some(Cmd::Demo) => demo::run(),
         None => run_app(&paths).await,
     }
 }
@@ -148,6 +152,10 @@ async fn run_app(paths: &[std::path::PathBuf]) -> Result<ExitCode> {
             rt: tokio::runtime::Handle::current(),
             views: Arc::new(move || v.views()),
             build: Arc::new(move |s, f| b.board(s, f)),
+            term: {
+                let o = w.orchestrator.clone();
+                Arc::new(move |id| o.vt_html(id))
+            },
         });
         stop.cancel();
     }

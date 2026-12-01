@@ -69,17 +69,34 @@ pub fn config_paths(explicit: Option<&Path>) -> Vec<PathBuf> {
     default_paths(explicit)
 }
 
+fn join_errors(es: Vec<ConfigError>) -> anyhow::Error {
+    anyhow!(
+        es.iter()
+            .map(|e| e.to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    )
+}
+
 pub fn build_wire(paths: &[PathBuf]) -> Result<Wire> {
-    let cfg = load_validated(paths).map_err(|es| {
-        anyhow!(
-            es.iter()
-                .map(|e| e.to_string())
-                .collect::<Vec<_>>()
-                .join("\n")
-        )
-    })?;
+    let cfg = load_validated(paths).map_err(join_errors)?;
     let dir = data_dir(&cfg);
-    std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
+    wire_from(cfg, &dir)
+}
+
+/// Validate + wire an already-loaded config against an explicit data dir.
+#[cfg(feature = "gui")]
+pub fn build_wire_in(cfg: Config, dir: &Path) -> Result<Wire> {
+    let ctx = ValidateCtx {
+        ceiling: &GUARD_CEILING,
+        compile_expr: &neil_rules::compile_check,
+    };
+    validate(&cfg, &ctx).map_err(join_errors)?;
+    wire_from(cfg, dir)
+}
+
+fn wire_from(cfg: Config, dir: &Path) -> Result<Wire> {
+    std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     let db = Db::open(&dir.join("neil.db"))?;
     let cfg = Arc::new(cfg);
     let rules = Arc::new(Rules::compile(&cfg)?);

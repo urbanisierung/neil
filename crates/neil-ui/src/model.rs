@@ -24,12 +24,20 @@ pub struct UiState {
     /// Text buffer while `Mode::Wizard`.
     pub input: String,
     pub toast: Option<String>,
+    /// Keyboard help overlay.
+    pub help: bool,
 }
 
 pub struct Layout;
 impl Layout {
-    pub const LEFT_PX: u32 = 240;
-    pub const RIGHT_PX: u32 = 280;
+    pub const LEFT_PX: u32 = 280;
+    pub const RIGHT_PX: u32 = 300;
+    /// Default logical window size.
+    pub const WINDOW: (u32, u32) = (1400, 900);
+    /// Below this width the inspector is hidden (see `neil.css` media queries).
+    pub const HIDE_RIGHT_BELOW_PX: u32 = 1100;
+    /// Below this width only the fleet rail and terminal stack remain.
+    pub const NARROW_BELOW_PX: u32 = 760;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +48,8 @@ pub struct HeaderBar {
     pub repo: Option<String>,
     pub context_pct: Option<u8>,
     pub age: String,
+    pub status: String,
+    pub needs_me: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,6 +82,8 @@ pub fn header(s: &SessionView) -> HeaderBar {
         repo: s.facts.repo.clone(),
         context_pct: s.facts.context_pct,
         age: fmt_age(s.facts.age_secs),
+        status: s.facts.status.clone(),
+        needs_me: s.facts.state == "needs_me",
     }
 }
 

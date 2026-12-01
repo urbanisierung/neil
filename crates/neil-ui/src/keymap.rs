@@ -1,4 +1,5 @@
 use crate::model::Mode;
+use neil_core::SessionId;
 use neil_core::{
     ConfigError,
     config::{Bind, Wizard},
@@ -21,6 +22,63 @@ impl KeyChord {
             alt: false,
             key: key.into(),
         }
+    }
+}
+
+impl KeyChord {
+    /// Chord for a platform key name (`Enter`, `ArrowUp`, `j`, `?`, ...) plus modifiers.
+    pub fn from_key_name(name: &str, ctrl: bool, shift: bool, alt: bool) -> Self {
+        let key = match name {
+            "Enter" => "enter",
+            "Escape" => "esc",
+            "ArrowUp" => "up",
+            "ArrowDown" => "down",
+            "Backspace" => "backspace",
+            "Space" => " ",
+            k => k,
+        };
+        Self {
+            ctrl,
+            shift,
+            alt,
+            key: key.into(),
+        }
+        .normalized()
+    }
+
+    /// Canonical form of a raw key event: symbol keys already encode shift
+    /// (`?` is shift+`/`), so shift is dropped for them; letters are lowercased.
+    pub fn normalized(mut self) -> Self {
+        let mut it = self.key.chars();
+        if let (Some(c), None) = (it.next(), it.next()) {
+            if !c.is_alphanumeric() {
+                self.shift = false;
+            }
+            self.key = c.to_lowercase().collect();
+        } else {
+            self.key = self.key.to_lowercase();
+        }
+        self
+    }
+
+    /// Human label, e.g. `Ctrl+Shift+C`, `Esc`, `j`.
+    pub fn label(&self) -> String {
+        let key = match self.key.as_str() {
+            "enter" => "Enter".to_string(),
+            "esc" => "Esc".into(),
+            "up" => "Up".into(),
+            "down" => "Down".into(),
+            k if self.ctrl || self.alt || self.shift => k.to_uppercase(),
+            k => k.into(),
+        };
+        let mods = [
+            (self.ctrl, "Ctrl+"),
+            (self.alt, "Alt+"),
+            (self.shift, "Shift+"),
+        ];
+        let mut s: String = mods.iter().filter(|m| m.0).map(|m| m.1).collect();
+        s.push_str(&key);
+        s
     }
 }
 
@@ -61,6 +119,9 @@ pub enum Action {
     Cancel,
     /// Enter inside `LineInput` / `Wizard`.
     Submit,
+    ToggleHelp,
+    /// Pointer selection of a fleet row (not bindable).
+    Select(SessionId),
 }
 
 impl Action {
@@ -77,6 +138,7 @@ impl Action {
             "select_up" => Self::SelectUp,
             "select_down" => Self::SelectDown,
             "cancel" => Self::Cancel,
+            "toggle_help" => Self::ToggleHelp,
             _ => {
                 return s
                     .strip_prefix("open_wizard:")
@@ -112,6 +174,7 @@ impl Keymap {
             ("k", SelectUp),
             ("up", SelectUp),
             ("esc", Cancel),
+            ("?", ToggleHelp),
         ];
         Self(d.into_iter().map(|(k, a)| (chord(k), a)).collect())
     }
@@ -144,6 +207,19 @@ impl Keymap {
             self.0.insert(c, a);
         }
         Ok(self)
+    }
+
+    /// Display label of the preferred chord bound to `a` (fewest modifiers, then shortest).
+    pub fn key_for(&self, a: &Action) -> Option<String> {
+        self.0
+            .iter()
+            .filter(|(_, v)| *v == a)
+            .map(|(c, _)| c)
+            .min_by_key(|c| {
+                let mods = c.ctrl as usize + c.alt as usize + c.shift as usize;
+                (mods, c.key.chars().count(), c.key.clone())
+            })
+            .map(KeyChord::label)
     }
 
     /// In `LineInput`/`Wizard` only enter+esc resolve; all else is text.

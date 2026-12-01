@@ -123,3 +123,28 @@ fn line_input_and_wizard() {
     reduce(&mut s, Cancel, &ctx);
     assert!(matches!(s.mode, Mode::Normal));
 }
+
+#[test]
+fn select_help_and_cancel() {
+    use neil_ui::{Action, ReduceCtx, UiState, reduce};
+    let c = common::cfg();
+    let v = vec![common::view("a", neil_core::Light::Green, "working", None)];
+    let mut st = UiState {
+        board: common::board(&c, &v, Default::default()),
+        ..Default::default()
+    };
+    let ctx = ReduceCtx {
+        cfg: &c,
+        guard: &|_| None,
+        has_decision: &|_| false,
+    };
+    assert!(reduce(&mut st, Action::Select(common::sid("a")), &ctx).is_empty());
+    assert_eq!(st.selected, Some(common::sid("a")));
+    // unknown ids (stale click) never become the selection
+    reduce(&mut st, Action::Select(common::sid("ghost")), &ctx);
+    assert_eq!(st.selected, Some(common::sid("a")));
+    reduce(&mut st, Action::ToggleHelp, &ctx);
+    assert!(st.help);
+    reduce(&mut st, Action::Cancel, &ctx);
+    assert!(!st.help);
+}

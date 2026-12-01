@@ -62,15 +62,22 @@ impl WizardRun {
         input: &str,
     ) -> Result<WizardProgress, String> {
         let view = self.current(w, cfg).ok_or("wizard finished")?;
-        let input = input.trim();
+        let mut input = input.trim();
         if input.is_empty() {
             return Err("empty input".into());
         }
         if view.kind == "choice" && !view.choices.iter().any(|c| c == input) {
-            return Err(format!(
-                "{input:?} is not one of: {}",
-                view.choices.join(", ")
-            ));
+            // A fragment that identifies exactly one configured choice selects it.
+            let mut hits = view.choices.iter().filter(|c| c.contains(input));
+            match (hits.next(), hits.next()) {
+                (Some(only), None) => input = only,
+                _ => {
+                    return Err(format!(
+                        "{input:?} is not one of: {}",
+                        view.choices.join(", ")
+                    ));
+                }
+            }
         }
         self.answers.insert(view.prompt, input.into());
         self.step += 1;

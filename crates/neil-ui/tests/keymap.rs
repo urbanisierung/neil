@@ -97,3 +97,43 @@ fn text_modes_swallow_keys() {
         assert_eq!(m.resolve(&k("esc"), mode), Some(Cancel));
     }
 }
+
+#[test]
+fn key_names_normalize_to_chords() {
+    use neil_ui::{Action, KeyChord, Keymap, Mode};
+    let km = Keymap::defaults();
+    let r = |n: &str, ctrl, shift| {
+        km.resolve(
+            &KeyChord::from_key_name(n, ctrl, shift, false),
+            &Mode::Normal,
+        )
+    };
+    // `?` arrives as shift+`?`; shift is part of the symbol, not the chord
+    assert_eq!(r("?", false, true), Some(Action::ToggleHelp));
+    assert_eq!(r("ArrowDown", false, false), Some(Action::SelectDown));
+    assert_eq!(r("Escape", false, false), Some(Action::Cancel));
+    assert_eq!(
+        r("K", true, false),
+        Some(Action::OpenWizard("spawn".into()))
+    );
+    assert_eq!(r("C", true, true), Some(Action::Compact));
+    assert_eq!(r("J", false, true), None);
+    assert_eq!(
+        KeyChord::from_key_name("Backspace", false, false, false).key,
+        "backspace"
+    );
+}
+
+#[test]
+fn key_for_prefers_simplest_chord_and_labels_it() {
+    use neil_ui::{Action, Keymap};
+    let km = Keymap::defaults();
+    assert_eq!(km.key_for(&Action::SelectDown).as_deref(), Some("j"));
+    assert_eq!(
+        km.key_for(&Action::Compact).as_deref(),
+        Some("Ctrl+Shift+C")
+    );
+    assert_eq!(km.key_for(&Action::Cancel).as_deref(), Some("Esc"));
+    assert_eq!(km.key_for(&Action::Submit), None);
+    assert_eq!(Action::parse("toggle_help"), Some(Action::ToggleHelp));
+}
