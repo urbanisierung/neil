@@ -1,0 +1,99 @@
+use neil_core::{
+    EnvId, RepoSlug,
+    config::{Config, Wizard},
+};
+use neil_orchestrator::SpawnRequest;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Default)]
+pub struct WizardRun {
+    pub id: String,
+    pub step: usize,
+    pub answers: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepView {
+    pub prompt: String,
+    pub kind: String,
+    pub choices: Vec<String>,
+}
+
+#[derive(Debug)]
+pub enum WizardProgress {
+    Next,
+    Done(SpawnRequest),
+}
+
+fn choices(cfg: &Config, from: &str) -> Vec<String> {
+    match from {
+        "repos" => cfg.repos.iter().map(|r| r.slug.to_string()).collect(),
+        "environments" => cfg.environments.iter().map(|e| e.id.clone()).collect(),
+        "queues" => cfg.queue.iter().map(|q| q.name.clone()).collect(),
+        _ => vec![],
+    }
+}
+
+impl WizardRun {
+    pub fn start(w: &Wizard) -> Self {
+        Self {
+            id: w.id.clone(),
+            ..Default::default()
+        }
+    }
+
+    pub fn current(&self, w: &Wizard, cfg: &Config) -> Option<StepView> {
+        let s = w.steps.get(self.step)?;
+        Some(StepView {
+            prompt: s.ask.clone(),
+            kind: s.kind.clone(),
+            choices: s
+                .from
+                .as_deref()
+                .map(|f| choices(cfg, f))
+                .unwrap_or_default(),
+        })
+    }
+
+    pub fn submit(
+        &mut self,
+        w: &Wizard,
+        cfg: &Config,
+        input: &str,
+    ) -> Result<WizardProgress, String> {
+        let view = self.current(w, cfg).ok_or("wizard finished")?;
+        let input = input.trim();
+        if input.is_empty() {
+            return Err("empty input".into());
+        }
+        if view.kind == "choice" && !view.choices.iter().any(|c| c == input) {
+            return Err(format!(
+                "{input:?} is not one of: {}",
+                view.choices.join(", ")
+            ));
+        }
+        self.answers.insert(view.prompt, input.into());
+        self.step += 1;
+        if self.step < w.steps.len() {
+            return Ok(WizardProgress::Next);
+        }
+        if w.run != "spawn" {
+            return Err(format!("unknown wizard action {:?}", w.run));
+        }
+        let a = |k: &str| self.answers.get(k);
+        let repo = a("repo")
+            .map(|r| r.parse::<RepoSlug>().map_err(|e| e.to_string()))
+            .transpose()?;
+        let env = a("env")
+            .or(a("environment"))
+            .map(|e| e.parse::<EnvId>().map_err(|e| e.to_string()))
+            .transpose()?;
+        Ok(WizardProgress::Done(SpawnRequest {
+            repo,
+            env,
+            task: a("task").cloned().unwrap_or_default(),
+            title: a("title").cloned(),
+            parent: None,
+        }))
+    }
+}

@@ -564,7 +564,7 @@ neil secret set slack-webhook     # reads one line from stdin → keychain (feat
 - [x] WP3 neil-rules + neil-board
 - [x] WP4 neil-runner + neil-github
 - [x] WP5 neil-bridge + neil-orchestrator
-- [ ] WP6 neil-ui + neil-desktop + v0.4 stubs + docs
+- [x] WP6 neil-ui + neil-desktop + v0.4 stubs + docs
 
 ## 10. Decision log / open items (executors append here)
 
@@ -595,3 +595,8 @@ neil secret set slack-webhook     # reads one line from stdin → keychain (feat
 - 2026-12-01 WP5 events: `vt.activity` (edge, emitted on first screen change with no pending decision; example `[[state]]` rules key on it) + `vt.resumed`; a pending decision suppresses `vt.stall`; `answer()` requires a live decision and acks the current screen fingerprint so the same prompt isn't re-reported; `user.line` stores only `len`; stale-guard = pid/state/vt-generation mismatch or >30s old.
 - 2026-12-01 WP5 notify: dedupe key (session, attention name, state-entry event id); thread id returned by a bridge is persisted (`comm_threads`) + kept in memory map for inbound routing; Slack webhook mode returns no thread ⇒ no inbound. Inbound `Answer` text mapped to y/yes|n/no|enter else ignored; all inbound goes through `Gate(Remote)` + fresh guard. Disabled Slack bridge posts nothing.
 - 2026-12-01 WP5 archive: auto-archive only Exited/Terminated children (not Failed), parent row must exist, light ≠ red, age measured from the `session.exited` event ts (clock-injected). `archive()` refuses if any subtree member is Queued/Spawning/Running. `HttpSlackTransport` (`slack-net`) compiles but is untested (no network).
+- 2026-12-01 WP6 gui: `cargo check -p neil-ui --features gui` and `-p neil-desktop --features gui` both **pass** in the container (dioxus/dioxus-native `=0.8.0-alpha.4`, no system-lib problems; only compiled, never run: no display). GUI is best-effort/untested at runtime. `neil_ui::gui::launch(GuiHandle)` (not `Wire`, which lives in neil-desktop → cycle); components take pre-rendered HTML / `PrCard` (props need `PartialEq`).
+- 2026-12-01 WP6 cascivo: `cargo install cascivo-html-cli` works (`cascivo-html`, 0.4.0) but only renders static `.cv` → standalone HTML pages, not app CSS ⇒ kept hand-written `assets/neil.css` (`--cv-*` tokens); no `gen-css.sh`.
+- 2026-12-01 WP6 ui: added `Action::Submit` (enter in LineInput/Wizard), `UiState.input` (wizard text buffer), `type_text`/`backspace` helpers. `PrCard` = number/url/stage/light only (neil-board `PrView` lacks problems/checks/auto_merge; not widened). `ReduceCtx.has_decision` is a closure; the GUI approximates it with rule state `needs_me` (orchestrator still enforces a real decision + fresh guard). Config binds/wizard keys override defaults; duplicates among config entries → error.
+- 2026-12-01 WP6 desktop: `neil spawn` hosts the session in-process (tick loop) until it exits or Ctrl-C — there is no daemon. `neil explain`/`spawn` open `<data_dir>/neil.db` (`~/` expanded). Only `OsNotifyBridge` is wired (Slack needs `slack-net` transport + secret plumbing; not wired). `source::spawn_all` polls `github_pr` sources (refreshes existing `pr_trackers` rows only; nothing discovers PRs yet) and appends/publishes events on the bus, bypassing the orchestrator's state step. `/view/{id}` renders only Gate-redacted fields and needs `id` allowlisted (fail closed). `secret set` without feature `keychain` exits 2.
+- 2026-12-01 WP6 open: `ghostty` feature and `slack-net` still unbuilt here; `neil-vt::VtPainter`/`VelloPainter` stub already existed from WP2.

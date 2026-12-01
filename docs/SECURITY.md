@@ -1,0 +1,21 @@
+# Security model
+
+| Invariant | Enforced in | Test |
+|---|---|---|
+| Config can only narrow guards | `neil-core::config::narrow` | `config_narrow.rs` |
+| No writes outside compiled shapes | `neil-runner::shape` (closed enum, no string exec) | `shape.rs` |
+| Fresh PTY guard (session+pid+state+vt generation, ≤30 s) | `neil-runner::guard` | `guard.rs` |
+| Never `--force`, `--delete-branch`, direct merge, tags, release | no such shape + `deny_scan` | `shape.rs`, `policy.rs` |
+| Fail closed | guards/gates/verify errors deny; `Gate::default()` denies | `gate.rs`, `write_cas.rs` |
+| `checking` writes never auto-retried | `neil-runner::write` | `write_cas.rs` |
+| Secrets only stdin/keychain; never logged/stored | `Secret` (no Debug/Serialize), `Redactor` on events, logs, bridge text | `redact.rs` |
+| Local web binds 127.0.0.1 only | `neil-desktop::web::LoopbackAddr` (sole ctor) | `web.rs` tests |
+
+## Threat notes
+
+- Session output, Slack messages and PR text are untrusted data. Inbound text maps only to `y`/`n`/Enter or a sanitized single line (no control chars), always through `Gate(Remote)` and a fresh guard.
+- Child processes run without a shell, with a cleared environment (`PATH`, `HOME`, `GH_*` only). The prompt goes to PTY stdin, never argv/env.
+- Web surface: fields not allowlisted are absent from JSON; verbs default to none; no bind-address setting exists.
+- Remote surface has no listening socket in this release (Slack inbound only).
+- The `gui` build pulls pre-release dependencies; treat it as experimental.
+- Packaging/signing (v0.4) is not part of this release.

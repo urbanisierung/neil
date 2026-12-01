@@ -1,0 +1,55 @@
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+
+#[derive(Parser)]
+#[command(
+    name = "neil",
+    version,
+    about = "Mission control for Claude Code cloud sessions"
+)]
+pub struct Cli {
+    /// Config file (highest-priority layer)
+    #[arg(long, global = true)]
+    pub config: Option<PathBuf>,
+    #[command(subcommand)]
+    pub cmd: Option<Cmd>,
+}
+
+#[derive(Subcommand)]
+pub enum Cmd {
+    /// Spawn a session and host it until it exits
+    Spawn {
+        #[arg(long)]
+        repo: Option<String>,
+        #[arg(long)]
+        task: String,
+        #[arg(long)]
+        env: Option<String>,
+        #[arg(long)]
+        parent: Option<String>,
+        #[arg(long)]
+        title: Option<String>,
+    },
+    /// Show why a session is in its current state
+    Explain {
+        session: String,
+        #[arg(long)]
+        json: bool,
+    },
+    #[command(subcommand)]
+    Config(ConfigCmd),
+    #[command(subcommand)]
+    Secret(SecretCmd),
+}
+
+#[derive(Subcommand)]
+pub enum ConfigCmd {
+    /// Validate config (exit 0 ok / 2 with every error listed)
+    Check { path: Option<PathBuf> },
+}
+
+#[derive(Subcommand)]
+pub enum SecretCmd {
+    /// Read one line from stdin into the OS keychain
+    Set { name: String },
+}
