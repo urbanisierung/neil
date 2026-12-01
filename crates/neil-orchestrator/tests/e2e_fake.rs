@@ -255,3 +255,61 @@ async fn recover_marks_lost() {
             .is_some()
     );
 }
+
+#[tokio::test]
+async fn title_from_task_is_redacted() {
+    let h = harness(cfg(), vec![b"ok".to_vec()]);
+    let id =
+        h.o.spawn(req("use sk-ant-abcdefghijklmnop now"))
+            .await
+            .unwrap();
+    let t = h.db.get_session(&id).unwrap().title;
+    assert!(!t.contains("abcdefghijklmnop"), "{t}");
+    let mut r = req("x");
+    r.title = Some("xoxb-123456789-secret".into());
+    let id = h.o.spawn(r).await.unwrap();
+    let t = h.db.get_session(&id).unwrap().title;
+    assert!(!t.contains("123456789-secret"), "{t}");
+}
+
+#[tokio::test]
+async fn answer_rejects_other_decision_fingerprint() {
+    let h = harness(cfg(), vec![PROMPT.to_vec()]);
+    let id = h.o.spawn(req("x")).await.unwrap();
+    h.o.tick().await;
+    let mut g = h.o.issue_guard(&id).unwrap();
+    assert!(g.fingerprint.is_some());
+    g.fingerprint = Some([0; 32]);
+    let r = h.o.answer(g, Answer::Yes, Surface::Local).await;
+    assert!(
+        matches!(r, Err(OrchError::Guard(GuardError::Stale(_)))),
+        "{r:?}"
+    );
+    assert!(h.fake.inputs(&id).iter().all(|i| i != b"y\r"));
+}
+
+#[tokio::test]
+async fn inbound_uses_guard_from_notify_time() {
+    let mut c = cfg();
+    c.surface.remote.enabled = true;
+    let h = harness(c, vec![PROMPT.to_vec()]);
+    let id = h.o.spawn(req("x")).await.unwrap();
+    h.o.tick().await;
+    assert_eq!(h.bridge.sent().len(), 1);
+    // screen moves on after the notification was sent
+    h.fake.push_output(&id, b"\r\nmore").unwrap();
+    let r =
+        h.o.handle_inbound(
+            "slack",
+            Inbound::Answer {
+                thread: "mock-1".into(),
+                answer: "yes".into(),
+            },
+        )
+        .await;
+    assert!(
+        matches!(r, Err(OrchError::Guard(GuardError::Stale(_)))),
+        "{r:?}"
+    );
+    assert!(h.fake.inputs(&id).iter().all(|i| i != b"y\r"));
+}

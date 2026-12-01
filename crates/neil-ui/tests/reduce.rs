@@ -12,6 +12,7 @@ fn guard(id: &SessionId) -> Option<PtyGuard> {
         pid: 9,
         state: "needs_me".into(),
         generation: 3,
+        fingerprint: None,
         issued_at: Instant::now(),
     })
 }

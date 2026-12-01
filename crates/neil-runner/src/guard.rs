@@ -16,6 +16,8 @@ pub struct PtyGuard {
     pub pid: u32,
     pub state: String,
     pub generation: u64,
+    /// Fingerprint of the decision screen the caller saw (None ⇒ no decision seen).
+    pub fingerprint: Option<[u8; 32]>,
     pub issued_at: Instant,
 }
 

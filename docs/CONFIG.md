@@ -22,6 +22,10 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 | `[[bind]]` | `key` (e.g. `ctrl+shift+c`), `action` (`next_needs_me toggle_unread answer_yes answer_no answer_enter line_input compact toggle_archived select_up select_down cancel open_wizard:<id>`) |
 | `[[wizard]]` | `id`, `key`, `steps` (`ask`, `kind` = `choice\|text`, `from` = `repos\|environments\|queues`), `run = "spawn"` |
 | `[write.<name>]` | `shape` (compiled shape name), `verify` |
-| `[bridges.slack]` | `enabled`, `mode` (`webhook\|socket`), `channel` |
+| `[bridges.slack]` | `enabled`, `mode` (`webhook\|socket`), `channel`, `allowed_user_ids` (Slack user ids whose replies are accepted; empty ⇒ all inbound denied) |
+
+Layering (`/etc` → `~/.config` → `./neil.toml` → `--config`; later layers may only narrow): surfaces stay enabled only if every layer enables them; `[write.*]` entries survive only if identical in the earlier layer; `[[repos]]` merge per slug — `policy` may only stay or drop to `none`, `auto_merge` = earlier ∧ later, slugs new in a later layer get `none`/no auto-merge; `claude_bin` is fixed by the first layer that sets it; `allowed_user_ids` intersect.
+
+Web surface: requests must carry `Host: 127.0.0.1:<port>` or `localhost:<port>`; a POST with an `Origin` must be same-origin. `POST /api/answer` needs `{id, answer, guard}` where `guard` is echoed unchanged from `GET /api/guard/{id}` (pid/state/generation/decision fingerprint, ≤30 s old).
 
 Compiled ceiling (config may only narrow): verbs `view answer send_line compact archive spawn terminate`; fields `id title light state repo unread pinned`; write shapes = `neil_runner::Shape::NAMES`.

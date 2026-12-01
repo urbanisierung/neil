@@ -40,6 +40,7 @@ fn cfg(mode: &str, enabled: bool) -> Cfg {
         enabled,
         mode: mode.into(),
         channel: "#neil".into(),
+        allowed_user_ids: vec!["U1".into()],
     }
 }
 
@@ -134,7 +135,7 @@ async fn socket_mode_forwards_inbound() {
     let b = SlackBridge::new(&cfg("socket", true), t, Redactor::default());
     let mut inb = b.inbound().await.unwrap();
     tx.send(json!("garbage")).await.unwrap();
-    tx.send(json!({"type":"events_api","payload":{"event":{"type":"message","thread_ts":"9","text":"hi"}}})).await.unwrap();
+    tx.send(json!({"type":"events_api","payload":{"event":{"type":"message","thread_ts":"9","text":"hi","user":"U1"}}})).await.unwrap();
     assert_eq!(
         inb.recv().await,
         Some(Inbound::Line {
@@ -160,4 +161,55 @@ async fn mock_bridge_records_and_injects() {
     assert_eq!(rx.recv().await, Some(Inbound::Read { thread: "t".into() }));
     assert!(m.inbound().await.is_none());
     let _ = SessionId::new();
+}
+
+#[tokio::test]
+async fn socket_mode_drops_unlisted_senders() {
+    let (tx, rx) = mpsc::channel(8);
+    let t = T::default();
+    *t.events.lock().unwrap() = Some(rx);
+    let b = SlackBridge::new(&cfg("socket", true), t, Redactor::default());
+    let mut inb = b.inbound().await.unwrap();
+    let ev = |u: Option<&str>, txt: &str| {
+        let mut e = json!({"type":"message","thread_ts":"9","text":txt});
+        if let Some(u) = u {
+            e["user"] = json!(u);
+        }
+        json!({"type":"events_api","payload":{"event":e}})
+    };
+    tx.send(ev(Some("U2"), "intruder")).await.unwrap();
+    tx.send(ev(None, "anon")).await.unwrap();
+    tx.send(
+        json!({"type":"interactive","payload":{"type":"block_actions","user":{"id":"U2"},
+        "actions":[{"action_id":"neil_answer","value":"yes"}],"message":{"ts":"9"}}}),
+    )
+    .await
+    .unwrap();
+    tx.send(
+        json!({"type":"interactive","payload":{"type":"block_actions","user":{"id":"U1"},
+        "actions":[{"action_id":"neil_answer","value":"no"}],"message":{"ts":"9"}}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        inb.recv().await,
+        Some(Inbound::Answer {
+            thread: "9".into(),
+            answer: "no".into()
+        })
+    );
+}
+
+#[tokio::test]
+async fn empty_allowlist_denies_all_inbound() {
+    let (tx, rx) = mpsc::channel(8);
+    let t = T::default();
+    *t.events.lock().unwrap() = Some(rx);
+    let mut c = cfg("socket", true);
+    c.allowed_user_ids.clear();
+    let b = SlackBridge::new(&c, t, Redactor::default());
+    let mut inb = b.inbound().await.unwrap();
+    tx.send(json!({"type":"events_api","payload":{"event":{"type":"message","thread_ts":"9","text":"hi","user":"U1"}}})).await.unwrap();
+    drop(tx);
+    assert_eq!(inb.recv().await, None);
 }

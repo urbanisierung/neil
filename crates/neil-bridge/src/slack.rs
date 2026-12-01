@@ -15,6 +15,7 @@ pub struct SlackBridge<T: SlackTransport> {
     enabled: bool,
     socket: bool,
     channel: String,
+    allowed_users: Vec<String>,
     transport: T,
     redactor: Redactor,
 }
@@ -25,6 +26,7 @@ impl<T: SlackTransport> SlackBridge<T> {
             enabled: cfg.enabled,
             socket: cfg.mode == "socket",
             channel: cfg.channel.clone(),
+            allowed_users: cfg.allowed_user_ids.clone(),
             transport,
             redactor,
         }
@@ -49,6 +51,25 @@ impl<T: SlackTransport> SlackBridge<T> {
             v["thread_ts"] = json!(t);
         }
         v
+    }
+
+    /// Slack user id of whoever produced a socket-mode envelope.
+    pub fn sender(v: &Value) -> Option<&str> {
+        let p = v.get("payload")?;
+        match v.get("type")?.as_str()? {
+            "interactive" => p.get("user")?.get("id")?.as_str(),
+            "events_api" => p.get("event")?.get("user")?.as_str(),
+            _ => None,
+        }
+    }
+
+    /// Parse only if the sender is on `allowed_users` (empty ⇒ deny all).
+    pub fn parse_authorized(allowed: &[String], v: &Value) -> Option<Inbound> {
+        let who = Self::sender(v)?;
+        if !allowed.iter().any(|a| a == who) {
+            return None;
+        }
+        Self::parse_socket_event(v)
     }
 
     /// Socket-mode envelope → inbound. Anything unrecognised → `None`.
@@ -130,9 +151,10 @@ impl<T: SlackTransport> CommBridge for SlackBridge<T> {
         }
         let mut raw = self.transport.socket_events().await.ok()?;
         let (tx, rx) = mpsc::channel(64);
+        let allowed = self.allowed_users.clone();
         tokio::spawn(async move {
             while let Some(v) = raw.recv().await {
-                if let Some(i) = Self::parse_socket_event(&v)
+                if let Some(i) = Self::parse_authorized(&allowed, &v)
                     && tx.send(i).await.is_err()
                 {
                     break;

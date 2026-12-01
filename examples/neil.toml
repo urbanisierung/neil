@@ -136,3 +136,4 @@ verify = "gh_pr_auto_merge_enabled"
 enabled = false
 mode = "webhook"
 channel = "#neil"
+allowed_user_ids = []   # Slack user ids allowed to answer; empty = deny all inbound

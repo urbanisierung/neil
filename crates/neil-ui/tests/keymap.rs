@@ -82,6 +82,7 @@ fn text_modes_swallow_keys() {
         pid: 1,
         state: "s".into(),
         generation: 0,
+        fingerprint: None,
         issued_at: std::time::Instant::now(),
     };
     let li = Mode::LineInput {

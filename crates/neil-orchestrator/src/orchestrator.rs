@@ -134,12 +134,16 @@ impl Live {
     }
 }
 
+/// Session a bridge thread belongs to + the guard captured at notify time.
+type ThreadEntry = (SessionId, Option<PtyGuard>);
+
 pub struct Orchestrator {
     d: Deps,
     live: Mutex<HashMap<SessionId, Live>>,
     queue: Mutex<SpawnQueue>,
     notified: Mutex<HashSet<(SessionId, String, i64)>>,
-    threads: Mutex<HashMap<(String, String), SessionId>>,
+    /// (bridge, thread) → session + the guard captured when the notification went out.
+    threads: Mutex<HashMap<(String, String), ThreadEntry>>,
     pats: ProbePatterns,
 }
 
@@ -203,10 +207,11 @@ impl Orchestrator {
             parent_id: r.parent.clone(),
             env_id: env.to_string(),
             repo: r.repo.as_ref().map(|s| s.to_string()),
-            title: r
-                .title
-                .clone()
-                .unwrap_or_else(|| r.task.chars().take(40).collect()),
+            // redact the whole text before truncating so a cut can't hide a secret from the patterns
+            title: match &r.title {
+                Some(t) => self.d.redactor.redact(t),
+                None => self.d.redactor.redact(&r.task).chars().take(40).collect(),
+            },
             status: SessionStatus::Queued,
             state: "pending".into(),
             light: self.d.rules.states.light_of("pending"),
@@ -348,6 +353,8 @@ impl Orchestrator {
     }
 
     async fn notify(&self, row: &SessionRow, what: &str, targets: &[String]) {
+        // What the remote human sees is this moment's screen; replies are checked against it.
+        let guard = self.issue_guard(&row.id);
         let m = Outbound {
             session_id: row.id.clone(),
             title: row.title.clone(),
@@ -367,7 +374,7 @@ impl Orchestrator {
                     unread: 1,
                     updated_at: self.d.clock.now(),
                 });
-                lock(&self.threads).insert((b.name().into(), ext), row.id.clone());
+                lock(&self.threads).insert((b.name().into(), ext), (row.id.clone(), guard.clone()));
             }
         }
     }
@@ -375,11 +382,15 @@ impl Orchestrator {
     // ---------- guarded input ----------
 
     pub fn issue_guard(&self, id: &SessionId) -> Option<PtyGuard> {
-        let (pid, vt) = {
+        let (pid, vt, fingerprint) = {
             let mut g = lock(&self.live);
             let l = g.get_mut(id)?;
             l.pump();
-            (l.pid, l.vt.clone())
+            (
+                l.pid,
+                l.vt.clone(),
+                l.watch.decision.as_ref().and(l.watch.fp),
+            )
         };
         let generation = lock(&vt).generation();
         let state = self.d.db.get_session(id).ok()?.state;
@@ -388,6 +399,7 @@ impl Orchestrator {
             pid,
             state,
             generation,
+            fingerprint,
             issued_at: Instant::now(),
         })
     }
@@ -415,6 +427,9 @@ impl Orchestrator {
             let l = live.get_mut(&g.session_id).ok_or(OrchError::NotRunning)?;
             if l.watch.decision.is_none() {
                 return Err(OrchError::NoDecision);
+            }
+            if g.fingerprint.is_none() || g.fingerprint != l.watch.fp {
+                return Err(GuardError::Stale("decision changed".into()).into());
             }
             l.ack_fp = l.watch.fp;
         }
@@ -450,17 +465,18 @@ impl Orchestrator {
         Ok(())
     }
 
-    /// Inbound bridge text is data: mapped to a closed set, then Gate(Remote) + fresh guard.
+    /// Inbound bridge text is data: mapped to a closed set, then Gate(Remote) + the guard stored at notify time.
     pub async fn handle_inbound(&self, bridge: &str, i: Inbound) -> Result<(), OrchError> {
         let thread = match &i {
             Inbound::Answer { thread, .. }
             | Inbound::Line { thread, .. }
             | Inbound::Read { thread } => thread.clone(),
         };
-        let id = lock(&self.threads)
+        let (id, guard) = lock(&self.threads)
             .get(&(bridge.to_string(), thread))
             .cloned()
             .ok_or(OrchError::NotRunning)?;
+        let notified = || guard.clone().ok_or(OrchError::NotRunning);
         match i {
             Inbound::Answer { answer, .. } => {
                 let a = match answer.trim().to_lowercase().as_str() {
@@ -469,13 +485,9 @@ impl Orchestrator {
                     "" | "enter" => Answer::Enter,
                     _ => return Ok(()),
                 };
-                let g = self.issue_guard(&id).ok_or(OrchError::NotRunning)?;
-                self.answer(g, a, Surface::Remote).await
+                self.answer(notified()?, a, Surface::Remote).await
             }
-            Inbound::Line { text, .. } => {
-                let g = self.issue_guard(&id).ok_or(OrchError::NotRunning)?;
-                self.send_line(g, &text, Surface::Remote).await
-            }
+            Inbound::Line { text, .. } => self.send_line(notified()?, &text, Surface::Remote).await,
             Inbound::Read { .. } => Ok(self.d.db.mark_read(&id)?),
         }
     }

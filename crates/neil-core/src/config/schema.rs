@@ -327,6 +327,9 @@ cfg!(
         pub mode: String,
         #[serde(default)]
         pub channel: String,
+        /// Slack user ids whose inbound replies are accepted. Empty ⇒ all inbound denied.
+        #[serde(default)]
+        pub allowed_user_ids: Vec<String>,
     }
 );
 cfg!(
