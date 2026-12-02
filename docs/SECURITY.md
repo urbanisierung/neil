@@ -20,6 +20,12 @@
 | Workflows: repository files run only with a sha256 trust pin; `run` steps argv only (no implicit shell, no templating into a shell script, cleared env + baseline); secrets only `NEIL_SECRET_*`/keychain refs, redacted everywhere; GitHub writes only via compiled shapes + repo policy + persistent CAS journal, never retried; answers only into the run's own sessions via the guarded path; invalid ⇒ nothing runs | `neil-workflow` (`discover`, `validate`, `kinds`, `proc`, `engine`), `neil-desktop::workflows` | `neil-workflow/tests/*`, `neil-desktop/tests/wf_cli.rs` |
 | Registered CLI tools: argv only within allow patterns (deny wins, none ⇒ denied), no shell, cleared env; auth only as `keychain:`/`env:` refs; MCP-only tools' secrets never in the Claude process; values masked in output; unresolvable ⇒ spawn/call refused | `neil-tools` (`pattern`, `registry`, `run`, `mcp`), `neil-desktop::tools::ToolingBackend` | `neil-tools/tests/*`, `neil-desktop/tests/tools_cli.rs` |
 
+## Safe mode and setup
+
+- **Safe mode (invalid config).** If any config layer fails to parse or validate, Neil still starts instead of exiting, so you can still see and answer sessions that are already running. Everything that could act on a bad config is off: spawning sessions, workflows, bridges (Slack), the web surface and plugins. Reason: a half-read config could widen a guard or point at the wrong target, so the only safe reading is "nothing new runs". Fix the file and Neil leaves safe mode (the GUI may need a restart). `neil config check` lists every problem.
+- **Setup never handles secrets.** `neil init` and the GUI setup write no tokens, passwords or keys, and offer no field for one. Secrets stay stdin/keychain only (`neil secret set`).
+- **The web status page is read-only.** `/api/setup` reports setup state only; it takes no input and changes nothing. It needs the per-launch token like every route.
+
 ## Threat notes
 
 - Session output, Slack messages and PR text are untrusted data. Inbound text maps only to `y`/`n`/Enter or a sanitized single line (no control chars), always through `Gate(Remote)` and a fresh guard.

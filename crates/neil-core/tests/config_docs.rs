@@ -185,3 +185,25 @@ fn steps_and_table() {
     assert!(t.starts_with("| Key | Explanation | Default |\n|---|---|---|\n"));
     assert_eq!(t.lines().count(), FIELDS.len() + 2);
 }
+
+/// The table committed in `docs/CONFIG.md` is the generated one.
+#[test]
+fn committed_table_matches_generated() {
+    let md = include_str!("../../../docs/CONFIG.md");
+    let begin = "<!-- config-docs:begin -->";
+    let end = "<!-- config-docs:end -->";
+    let from = md.find(begin).expect("begin marker") + begin.len();
+    let to = md.find(end).expect("end marker");
+    assert_eq!(
+        md[from..to].trim(),
+        docs::markdown_table().trim(),
+        "docs/CONFIG.md is stale; regenerate the table between the markers"
+    );
+}
+
+/// Prints the table: `cargo test -p neil-core --test config_docs print_table -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn print_table() {
+    println!("<<<{}>>>", docs::markdown_table());
+}
