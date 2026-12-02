@@ -711,7 +711,6 @@ pub fn resolve_credential(
     } else {
         profile
     };
-    let default = profile == neil_core::config::DEFAULT_PROFILE;
     match spec.split_once(':')? {
         ("keychain", n) if !n.is_empty() => {
             keychain(&neil_core::config::profile::secret_account(profile, n))
