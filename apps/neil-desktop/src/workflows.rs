@@ -115,6 +115,9 @@ impl Host for WfHost {
                 // Explicit: the step's (reviewed, literal) profile, else the one this run
                 // was started with — never whatever the window has switched to since.
                 profile: Some(step_profile(r.profile, &self.profile)),
+                // Explicit `where`, else the profile's default_location.
+                location: r.location,
+                dir: r.dir.map(std::path::PathBuf::from),
             })
             .await
             .map(|id| id.to_string())

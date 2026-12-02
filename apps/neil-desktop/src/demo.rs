@@ -350,6 +350,7 @@ pub async fn run() -> Result<ExitCode> {
                         title: Some(s.title.into()),
                         parent,
                         profile: Some(s.profile.into()),
+                        ..Default::default()
                     })
                     .await?;
                 if let Some(c) = s.cloud {
@@ -389,6 +390,8 @@ pub async fn run() -> Result<ExitCode> {
                     updated_at: now,
                     archived_at: None,
                     profile: s.profile.into(),
+                    location: "cloud".into(),
+                    work_dir: None,
                 })?;
                 for (ago, kind, data) in *events {
                     w.db.append_event(

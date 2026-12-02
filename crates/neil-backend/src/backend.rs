@@ -27,6 +27,12 @@ pub struct SpawnSpec {
     pub profile_env: Vec<(String, String)>,
     /// Extra `claude` argv and env (registered CLI tools). Filled at spawn time.
     pub extra: LaunchExtras,
+    /// Cloud (`claude --cloud`) or local (`claude` in `cwd` on this machine).
+    pub location: neil_core::Location,
+    /// Claude Code's permission mode for a local session (ignored for cloud).
+    pub permission_mode: neil_core::PermissionMode,
+    /// Names of Neil's own variables granted to a local session (profile `local_env`).
+    pub granted_env: Vec<String>,
 }
 
 /// Extra argv and env for the `claude` child. Env values may be secrets: `Debug`

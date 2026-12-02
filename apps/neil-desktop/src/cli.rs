@@ -37,6 +37,15 @@ pub enum Cmd {
         parent: Option<String>,
         #[arg(long)]
         title: Option<String>,
+        /// Run `claude` locally on this machine (it can run local CLIs) instead of `--cloud`
+        #[arg(long, conflicts_with = "cloud")]
+        local: bool,
+        /// Run in the cloud even if the profile defaults to local
+        #[arg(long)]
+        cloud: bool,
+        /// Working directory of a local session (inside the profile's work_dirs)
+        #[arg(long, conflicts_with = "cloud")]
+        dir: Option<std::path::PathBuf>,
     },
     /// Show why a session is in its current state
     Explain {

@@ -131,7 +131,8 @@ fn inter_opt<T: Clone + PartialEq>(b: Option<Vec<T>>, o: Option<Vec<T>>) -> Opti
 /// Profiles merge per name. A later layer cannot introduce a profile (put profiles in your
 /// user config), cannot change its identity (`claude_bin`, `claude_config_dir`, `home`,
 /// `data_dir`: fixed by the introducing layer), and can only narrow its allowlists
-/// (`environments`, `repos`, `notify`, `work_dirs`). `label` and `default_environment` may
+/// (`environments`, `repos`, `notify`, `work_dirs`, `local_env`; `permission_mode` only gets
+/// stricter; `default_location` is fixed). `label` and `default_environment` may
 /// change (validation keeps the latter inside the allowlist).
 ///
 /// A profile without its own `claude_bin` is pinned to the program the base layer would
@@ -167,6 +168,17 @@ fn merge_profiles(
                 work_dirs,
                 notify: inter_opt(b.notify, o.notify),
                 narro_hosts: inter_opt(b.narro_hosts, o.narro_hosts),
+                default_location: b.default_location,
+                // Only ever stricter (fewer things run without a prompt).
+                permission_mode: match (b.permission_mode, o.permission_mode) {
+                    (b, Some(o)) if o.laxity() < b.unwrap_or_default().laxity() => Some(o),
+                    (b, _) => b,
+                },
+                local_env: b
+                    .local_env
+                    .into_iter()
+                    .filter(|k| o.local_env.is_empty() || o.local_env.contains(k))
+                    .collect(),
             };
             (name, p)
         })

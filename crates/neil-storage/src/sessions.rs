@@ -46,6 +46,10 @@ pub struct SessionRow {
     pub archived_at: Option<i64>,
     /// Profile (Claude login) the session runs under; fixed at spawn.
     pub profile: String,
+    /// `cloud` | `local` (`neil_core::Location`); fixed at spawn.
+    pub location: String,
+    /// Canonical working directory of a local session.
+    pub work_dir: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -76,6 +80,8 @@ fn row(r: &Row) -> rusqlite::Result<SessionRow> {
         updated_at: r.get(12)?,
         archived_at: r.get(13)?,
         profile: r.get(14)?,
+        location: r.get(15)?,
+        work_dir: r.get(16)?,
     })
 }
 
@@ -93,16 +99,16 @@ fn conflict_or_missing(c: &rusqlite::Connection, id: &SessionId) -> Result<Stora
     })
 }
 
-const COLS: &str = "id,parent_id,env_id,repo,title,status,state,light,pid,cloud_session_id,prompt_sha,created_at,updated_at,archived_at,profile";
+const COLS: &str = "id,parent_id,env_id,repo,title,status,state,light,pid,cloud_session_id,prompt_sha,created_at,updated_at,archived_at,profile,location,work_dir";
 
 impl Db {
     pub fn insert_session(&self, s: &SessionRow) -> Result<()> {
         self.conn().execute(
-            &format!("INSERT INTO sessions({COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)"),
+            &format!("INSERT INTO sessions({COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)"),
             params![
                 s.id.as_str(), s.parent_id.as_ref().map(|p| p.as_str()), s.env_id, s.repo, s.title,
                 s.status.as_str(), s.state, s.light.as_str(), s.pid, s.cloud_session_id, s.prompt_sha,
-                s.created_at, s.updated_at, s.archived_at, s.profile
+                s.created_at, s.updated_at, s.archived_at, s.profile, s.location, s.work_dir
             ],
         )?;
         Ok(())

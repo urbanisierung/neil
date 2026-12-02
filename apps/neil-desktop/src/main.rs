@@ -184,6 +184,9 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             env,
             parent,
             title,
+            local,
+            cloud,
+            dir,
         }) => {
             let w = wire::build_wire(&paths, cli.profile.as_deref())?;
             let req = SpawnRequest {
@@ -193,6 +196,12 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 title,
                 parent: parent.as_deref().map(parse::<SessionId>).transpose()?,
                 profile: None, // the orchestrator's active profile (resolved from --profile)
+                location: match (local, cloud) {
+                    (true, _) => Some(neil_core::Location::Local),
+                    (_, true) => Some(neil_core::Location::Cloud),
+                    _ => None, // the profile's default_location
+                },
+                dir,
             };
             let id = w.orchestrator.spawn(req).await?;
             println!("{id}");

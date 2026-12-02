@@ -497,6 +497,20 @@ cfg!(
         /// of the global `allowed_hosts`. Absent ⇒ the global list; `[]` ⇒ no checks.
         #[serde(default)]
         pub narro_hosts: Option<Vec<String>>,
+        /// Where this profile's sessions run unless the spawn says otherwise (`cloud` |
+        /// `local`; default `cloud`). Fixed by the introducing layer.
+        #[serde(default)]
+        pub default_location: Option<crate::local::Location>,
+        /// Claude Code's permission mode for this profile's *local* sessions
+        /// (`default` | `acceptEdits` | `plan` | `bypassPermissions`; default `default`).
+        /// A later layer can only make it stricter. See docs/LOCAL.md for the risk.
+        #[serde(default)]
+        pub permission_mode: Option<crate::local::PermissionMode>,
+        /// Extra variables of Neil's own environment granted to this profile's *local*
+        /// sessions (e.g. `GOPATH`, `AWS_PROFILE`), on top of the inherited allowlist.
+        /// Never login-bearing or reserved names. Later layers only narrow it.
+        #[serde(default)]
+        pub local_env: Vec<String>,
     }
 );
 

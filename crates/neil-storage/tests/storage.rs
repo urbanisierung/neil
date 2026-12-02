@@ -19,6 +19,8 @@ fn sess(parent: Option<&SessionId>) -> SessionRow {
         updated_at: 1,
         archived_at: None,
         profile: "default".into(),
+        location: "cloud".into(),
+        work_dir: None,
     }
 }
 

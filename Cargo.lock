@@ -4061,6 +4061,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "neil-core",
+ "nix 0.28.0",
  "portable-pty",
  "tempfile",
  "thiserror 2.0.21",

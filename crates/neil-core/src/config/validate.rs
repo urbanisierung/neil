@@ -79,7 +79,7 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
     for w in &cfg.wizard {
         for s in &w.steps {
             if let Some(f) = &s.from
-                && !["repos", "environments", "queues"].contains(&f.as_str())
+                && !["repos", "environments", "queues", "locations"].contains(&f.as_str())
             {
                 e.push(ConfigError::invalid(
                     format!("wizard[{}].from", w.id),
@@ -370,6 +370,14 @@ fn validate_profiles(cfg: &Config, envs: &HashSet<&str>, e: &mut Vec<ConfigError
                 e.push(ConfigError::invalid(
                     at("work_dirs"),
                     "must be absolute or ~/…",
+                ));
+            }
+        }
+        for k in &p.local_env {
+            if !crate::local::grantable_env_name(k) {
+                e.push(ConfigError::invalid(
+                    at("local_env"),
+                    format!("{k:?} is not a plain variable name, or is reserved (HOME, NEIL_*, CLAUDE_*, ANTHROPIC_*)"),
                 ));
             }
         }
