@@ -650,3 +650,36 @@ pub fn gui_handle(o: std::sync::Arc<neil_orchestrator::Orchestrator>) -> neil_ui
         ),
     }
 }
+
+/// `neil demo`'s anu handle: the real registry file (a throwaway one in the demo dir), list,
+/// switch and preview as in the app, but no key is read (no keychain, no env) and the post
+/// sends nothing: it only answers with the toast a post would show.
+#[cfg(feature = "gui")]
+pub fn demo_handle(file: PathBuf, profile: &'static str) -> neil_ui::gui::AnuHandle {
+    use std::sync::Arc;
+    let (f1, f2, f3) = (file.clone(), file.clone(), file);
+    neil_ui::gui::AnuHandle {
+        list: Arc::new(move || {
+            identity_lines(&f1, profile)
+                .into_iter()
+                .map(|l| neil_ui::AnuLine {
+                    name: l.name,
+                    handle: l.handle,
+                    active: l.active,
+                })
+                .collect()
+        }),
+        use_identity: Arc::new(move |name: &str| use_identity(&f2, profile, name)),
+        preview: Arc::new(move |text: &str| {
+            let f = AnuFile::load(&f3).map_err(|e| e.to_string())?;
+            let d = compose_draft(&f, profile, text)?;
+            let p = prepare(&d, None).map_err(|e| e.to_string())?;
+            Ok((p.render(), p.code))
+        }),
+        post: Arc::new(
+            |_text: String, _code: String| -> neil_ui::gui::SlackFuture {
+                Box::pin(async { Ok("Demo: nothing was posted (no network in the demo)".into()) })
+            },
+        ),
+    }
+}

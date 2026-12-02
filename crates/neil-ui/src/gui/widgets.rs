@@ -161,9 +161,16 @@ pub fn Palette(p: PaletteView, onaction: EventHandler<Action>) -> Element {
                                 span { class: "pal-label", "{it.label}" }
                                 span { class: "pal-detail", "{it.detail}" }
                             } else {
-                                span { class: "pal-kind pal-kind-{it.detail}", "{it.detail}" }
-                                span { class: "pal-label", "{it.label}" }
-                                span { class: "pal-detail" }
+                                // A command's detail is its kind, then (after " · ") more:
+                                // the kind fills the narrow tag column, the rest the detail.
+                                {
+                                    let (kind, more) = it.detail.split_once(" · ").unwrap_or((it.detail.as_str(), ""));
+                                    rsx! {
+                                        span { class: "pal-kind pal-kind-{kind}", "{kind}" }
+                                        span { class: "pal-label", "{it.label}" }
+                                        span { class: "pal-detail", "{more}" }
+                                    }
+                                }
                             }
                             if let Some(k) = it.keys { span { class: "kbd", "{k}" } }
                         }

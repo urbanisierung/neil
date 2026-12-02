@@ -14,6 +14,19 @@ use tokio_util::sync::CancellationToken;
 
 const CONFIG: &str = include_str!("../../../examples/neil.toml");
 
+/// Web-surface extras for `NEIL_DEMO_WEB`: a view of every session that is not done.
+const WEB_EXTRA: &str = r#"
+[[queue]]
+name = "active"
+filter = 'session.light != "grey"'
+order = "oldest"
+
+[[web.view]]
+id = "active"
+title = "Active sessions"
+queue = "active"
+"#;
+
 /// A PR tracker row: number, stage, problems, snapshot the flow rules evaluate.
 struct Pr(u64, &'static str, &'static [&'static str], fn() -> Value);
 
@@ -234,6 +247,71 @@ const SEEDS: &[Seed] = &[
     },
 ];
 
+/// The one session that runs on this machine (`claude` in a local directory), so the fleet
+/// shows the local / cloud badge and the inspector its Where / Directory rows.
+const LOCAL: (&str, &str) = ("flaky", "~/code/acme-api");
+
+/// anu identities of the demo's "Work" profile (display only: no key, nothing is posted).
+const ANU_TOML: &str = r#"
+[[identity]]
+name = "acme"
+profile = "work"
+handle = "acme.dev"
+
+[[identity]]
+name = "acme-oss"
+profile = "work"
+handle = "oss.acme.dev"
+
+[profiles.work]
+active = "acme"
+default_topics = ["rust", "agents"]
+"#;
+
+/// Scheduled workflows the palette lists (the demo runs nothing: "run now" and the
+/// toggle only answer with the toast and flip the flag in memory).
+fn demo_schedules() -> (
+    Arc<neil_ui::gui::SchedulesFn>,
+    Arc<neil_ui::gui::ScheduleFn>,
+) {
+    use neil_ui::{ScheduleLine, ScheduleOp};
+    let lines = Arc::new(std::sync::Mutex::new(vec![
+        ScheduleLine {
+            name: "nightly-deps".into(),
+            enabled: true,
+            next: "2026-12-03 02:30 Europe/Berlin".into(),
+        },
+        ScheduleLine {
+            name: "weekly-triage".into(),
+            enabled: false,
+            next: "disabled (would run 2026-12-07 09:00 Europe/Berlin)".into(),
+        },
+    ]));
+    let l = lines.clone();
+    let list = Arc::new(move || l.lock().map(|v| v.clone()).unwrap_or_default());
+    let act = Arc::new(move |name: &str, op: ScheduleOp| {
+        let mut v = lines.lock().map_err(|_| "busy".to_string())?;
+        let s = v
+            .iter_mut()
+            .find(|s| s.name == name)
+            .ok_or_else(|| format!("no schedule {name:?}"))?;
+        Ok(match op {
+            ScheduleOp::RunNow => {
+                format!("Demo: {name} would start now (nothing runs in the demo)")
+            }
+            ScheduleOp::Enable => {
+                s.enabled = true;
+                format!("Schedule {name} enabled")
+            }
+            ScheduleOp::Disable => {
+                s.enabled = false;
+                format!("Schedule {name} disabled")
+            }
+        })
+    });
+    (list, act)
+}
+
 /// Two logins, so the profile chip, picker, filter and row tags have something to show:
 /// "Work" (every repository, the default) and "Personal" (only `acme/web`). No paths are
 /// set: the fake backend starts no process. `NEIL_DEMO_GROUP=profile` groups the fleet by
@@ -314,7 +392,24 @@ fn create_private_dir(d: &std::path::Path) -> Result<std::path::PathBuf> {
 pub async fn run() -> Result<ExitCode> {
     let dir = fresh_demo_dir(&std::env::temp_dir())?;
     let fake = FakeBackend::new(vec![]);
-    let mut cfg = neil_core::config::load_str(CONFIG)?;
+    // `NEIL_DEMO_WEB=<port>`: also serve the loopback web surface on the demo fleet (for the
+    // screenshots), with a second view of every active session and the location field.
+    let web_port = std::env::var("NEIL_DEMO_WEB")
+        .ok()
+        .and_then(|p| p.parse::<u16>().ok());
+    let mut cfg = match web_port {
+        Some(_) => neil_core::config::load_str(&format!("{CONFIG}{WEB_EXTRA}"))?,
+        None => neil_core::config::load_str(CONFIG)?,
+    };
+    if let Some(port) = web_port {
+        let web = &mut cfg.surface.web;
+        web.enabled = true;
+        web.port = Some(port);
+        web.fields = ["id", "title", "light", "state", "repo", "location"]
+            .map(String::from)
+            .to_vec();
+        web.verbs = vec!["view".into()];
+    }
     // A second repository, so a follow-up on the web sessions can carry its repo over.
     if let Some(mut web) = cfg.repos.first().cloned() {
         web.slug = "acme/web".parse()?;
@@ -390,8 +485,8 @@ pub async fn run() -> Result<ExitCode> {
                     updated_at: now,
                     archived_at: None,
                     profile: s.profile.into(),
-                    location: "cloud".into(),
-                    work_dir: None,
+                    location: if s.key == LOCAL.0 { "local" } else { "cloud" }.into(),
+                    work_dir: (s.key == LOCAL.0).then(|| LOCAL.1.into()),
                 })?;
                 for (ago, kind, data) in *events {
                     w.db.append_event(
@@ -469,6 +564,10 @@ pub async fn run() -> Result<ExitCode> {
 
     let stop = CancellationToken::new();
     tokio::spawn(w.orchestrator.clone().run(stop.clone()));
+    #[cfg(feature = "web")]
+    if web_port.is_some() {
+        tokio::spawn(crate::web::serve(w.clone(), stop.clone()));
+    }
     // The scripted agent answers whatever reaches a session's (fake) PTY.
     {
         let (fake, orch, stop) = (fake.clone(), w.orchestrator.clone(), stop.clone());
@@ -495,6 +594,9 @@ pub async fn run() -> Result<ExitCode> {
         });
     }
 
+    let anu_file = dir.join("anu.toml");
+    std::fs::write(&anu_file, ANU_TOML)?;
+    let (schedules, schedule) = demo_schedules();
     let (v, b, t, d, y) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone());
     let n = w.clone();
     neil_ui::gui::launch(neil_ui::gui::GuiHandle {
@@ -511,8 +613,8 @@ pub async fn run() -> Result<ExitCode> {
         // Nor workflows: nothing runs in the demo.
         workflows: Arc::new(Vec::new),
         run_workflow: Arc::new(|_: &str| Err("not available in the demo".into())),
-        schedules: Arc::new(Vec::new),
-        schedule: Arc::new(|_: &str, _| Err("not available in the demo".into())),
+        schedules,
+        schedule,
         wf_log: Arc::new(Vec::new),
         detail: Arc::new(move |id| d.detail(id)),
         why: Arc::new(move |id| y.why(id)),
@@ -525,8 +627,9 @@ pub async fn run() -> Result<ExitCode> {
         switch_profile: wire::profile_switcher(w.orchestrator.clone()),
         // The demo never talks to Slack.
         slack: None,
-        // Nor to anu.network.
-        anu: None,
+        // Nor to anu.network: identities from a throwaway anu.toml, previews are local and
+        // a post sends nothing.
+        anu: Some(crate::anu::demo_handle(anu_file, "work")),
         // View preferences live in the demo's own throwaway dir (fresh on every run, removed
         // below): the demo never reads or writes the real data dir, so shots stay the same.
         prefs_dir: Some(dir.clone()),

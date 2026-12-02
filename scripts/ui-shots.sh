@@ -126,6 +126,7 @@ shot 03-not-attached
 key i                            # refused in words: nothing was sent
 shot 04-refused-toast
 click 120 252; park              # "Paginate list endpoints": live, working, PR with a problem
+sleep 1.0                        # let the terminal settle at the pane's size
 shot 05-working-pr-problem
 key question; sleep 1.0
 shot 06-help                     # grouped sections, paged to the window height
@@ -133,15 +134,18 @@ typ "arch"                       # typing searches keys and labels; nothing reac
 sleep 1.5                        # the debug build needs ~1 s to lay the modal out again
 shot 06b-help-search
 key Escape; key Escape           # first Esc clears the query, the second closes
-key ctrl+k                       # wizard: first choice is highlighted, Enter takes it
+sleep 1.0                        # the debug build closes the modal before the next chord
+key ctrl+k; sleep 0.6       # wizard: first choice is highlighted, Enter takes it
 shot 07-wizard
 typ "zzz"                        # inline validation: no repo matches, Enter would refuse in words
 shot 07e-wizard-invalid
 key BackSpace BackSpace BackSpace
+key Return                       # repo taken: where does it run? the profile's default first
+shot 70-spawn-where
 key Return; typ "Add rate limiting to /login"
 shot 07b-wizard-task
 key ctrl+a 2>/dev/null || true
-for _ in $(seq 27); do DISPLAY=$DISP xdotool key BackSpace; done; sleep 0.3
+for _ in $(seq 27); do DISPLAY=$DISP xdotool key BackSpace; done; sleep 1.5   # all 27 land before the next one
 key BackSpace                    # Backspace on the empty input: one step back, old pick highlighted
 shot 07d-wizard-back
 key Escape
@@ -312,6 +316,33 @@ key bracketleft
 key b; typ "https://pr-212.preview.acme.dev/settings"   # `b`: the URL prompt; nothing runs before Enter
 shot 59-narro-prompt
 key Escape; park
+# --- it8: local sessions, schedules, anu (the demo has one local session) ------------------
+pick "Fix flaky"                 # local + cloud badges in the rail; the inspector says where and in which dir
+shot 71-local-inspector
+key ctrl+shift+k; sleep 0.6      # spawn-local wizard: repo, task, then the directory on this machine
+key Return; typ "Reproduce the upload flake locally"
+key Return; typ "~/code/acme-api"
+shot 72-spawn-local-dir
+key Escape; park
+key ctrl+p; typ "schedule"       # scheduled workflows: run now, enable / disable, next run in the detail
+shot 73-palette-schedules
+typ " enable"; key Return; sleep 0.6   # enable weekly-triage: toast
+shot 74-schedule-enabled
+key ctrl+p; typ "anu"            # Post to anu (as the active identity) and the other identity
+shot 75-palette-anu
+key BackSpace BackSpace BackSpace; typ "post to anu"
+key Return; sleep 0.6            # the compose box: first line is the headline, `key: value` lines are fields
+typ "kind: release"; key shift+Return
+typ "url: https://acme.dev/releases/1.4"; key shift+Return
+typ "version: 1.4.0"; key shift+Return
+typ "Acme API 1.4: cursor pagination on every list endpoint"; key shift+Return
+typ "List endpoints page with an opaque cursor; offsets still work until 2.0."
+shot 76-anu-compose
+key Return; sleep 1.0            # Enter only previews (local, redacted, with a confirm code)
+shot 77-anu-preview
+key Return; sleep 1.0            # Enter in the preview posts; the demo sends nothing and says so
+shot 78-anu-posted
+key Escape; park
 fit 1000 700
 key g; key j; key k              # selection changes at a narrow width (inspector not rendered)
 shot 14-narrow
@@ -330,6 +361,22 @@ stop
 NEIL_DEMO_GROUP=profile launch demo; fit "$W" "$H"
 shot 67-fleet-by-profile
 stop
+# The loopback web surface on the same demo fleet, in a browser (Playwright, scale 2, desktop
+# and phone width): docs/screenshots/web-*.png. Skipped in CHECK mode or without playwright.
+if [[ "$CHECK" != 1 ]] && node -e "require('playwright')" >/dev/null 2>&1; then
+  NEIL_DEMO_WEB=${WEB_PORT:-7399} launch demo
+  URL=""
+  for _ in $(seq 50); do
+    URL=$(grep -o 'http://127.0.0.1:[0-9]*/auth/[0-9a-f]*' "$TMP/app.log" | head -1 || true)
+    [[ -n "$URL" ]] && break
+    sleep 0.2
+  done
+  [[ -n "$URL" ]] || { echo "FAIL: no web surface URL; log:" >&2; cat "$TMP/app.log" >&2; exit 1; }
+  node scripts/web-shots.cjs "$URL" "$OUT"
+  stop
+else
+  echo "web shots skipped (CHECK mode or no playwright)"
+fi
 echo "done: $CHANGED shot(s) differ from the committed ones"
 if [[ "$CHECK" == 1 ]]; then
   if (( ${#FAILED[@]} )); then
