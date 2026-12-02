@@ -41,6 +41,10 @@ Design, interaction model and safety invariants: [docs/UX.md](docs/UX.md).
   searchable help (`?`), command palette (`Ctrl+P`).
 - **Housekeeping**: pin, mute, snooze, notes, marks for bulk actions, archive with undo.
 - **Read**: scrollback, history search, copy; rule trace (`w`), PR flow and policy tags.
+- **Profiles** (several Claude logins): a top-bar chip names who new sessions run as
+  (`Shift+P` picks another; running sessions keep theirs), `Ctrl+Shift+P` narrows the fleet
+  to that profile, rows carry a quiet profile tag. `Shift+O` opens the selected session on
+  claude.ai once it printed its link; the palette also opens claude.ai itself.
 - Light / dark theme, zoom, responsive layout; theme, order and auto-advance are remembered.
 
 | | |
@@ -61,6 +65,7 @@ Design, interaction model and safety invariants: [docs/UX.md](docs/UX.md).
 | `Ctrl+Y` · `Ctrl+Shift+Y` | copy page · matched line | `w` · `o` | why this state · open PR |
 | `s` · `c` · `h` / `l` | order by name · fold group · fold children | `Shift+N` | notification trace |
 | `Ctrl+T` · `Ctrl+=` / `-` / `0` | theme · zoom | `?` | help (type to search) |
+| `Shift+P` · `Ctrl+Shift+P` | switch profile · this profile only | `Shift+O` | open session on claude.ai |
 
 Try it without any setup: `neil demo` (feature `gui`) runs scripted in-memory sessions
 through the real orchestrator in a throwaway directory; `neil demo --inbox` starts in the

@@ -94,7 +94,8 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
         }
     }
     for g in cfg.group.values() {
-        if !["repo", "environment", "state", "light", "parent"].contains(&g.by.as_str()) {
+        if !["repo", "environment", "state", "light", "parent", "profile"].contains(&g.by.as_str())
+        {
             e.push(ConfigError::invalid(
                 "group.by",
                 format!("unknown {:?}", g.by),

@@ -575,6 +575,19 @@ pub fn top_bar_for(st: &UiState) -> TopBar {
             },
         );
     }
+    // Profiles (only with more than one): who new sessions run as, and the fleet filter.
+    let (who, only) = crate::profiles::chips(st);
+    if let Some(only) = only {
+        let at = bar
+            .filters
+            .iter()
+            .position(|p| p.action == Some(Action::ToggleArchived))
+            .map_or(bar.filters.len(), |i| i + 1);
+        bar.filters.insert(at, only);
+    }
+    if let Some(who) = who {
+        bar.filters.insert(0, who);
+    }
     // The bell: quiet until Neil has notified you about something you have not looked at.
     let unseen = unseen_notices(st);
     bar.filters.push(Pill {
@@ -811,6 +824,10 @@ pub fn footer_hints(
             if sel.is_some() && live {
                 v.push(hint(km, &Action::LineInput, "send line"));
             }
+            // The claude.ai page, once the session printed its link.
+            if sel.is_some_and(|s| crate::profiles::session_link(s).is_some()) {
+                v.push(hint(km, &Action::OpenClaude, "claude.ai"));
+            }
             if !st.marked.is_empty() {
                 v.push(hint(km, &Action::Archive, "archive marked"));
                 v.push(hint(km, &Action::Cancel, "clear marks"));
@@ -936,6 +953,12 @@ pub fn help_sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
                 ),
                 hint(km, &Action::EditNote, "edit note"),
                 hint(km, &Action::OpenPr, "open pull request in browser"),
+                hint(km, &Action::OpenClaude, "open session on claude.ai"),
+                hint(
+                    km,
+                    &Action::ProfilePicker,
+                    "switch profile for new sessions",
+                ),
                 hint(
                     km,
                     &Action::Archive,
@@ -998,6 +1021,7 @@ pub fn help_sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
                 hint(km, &Action::ToggleWhy, "why is it in this state?"),
                 hint(km, &Action::ToggleUnread, "unread only"),
                 hint(km, &Action::ToggleArchived, "archived drawer"),
+                hint(km, &Action::ToggleProfileFilter, "this profile only"),
                 hint(km, &Action::ToggleHelp, "this help"),
                 hint(km, &Action::Cancel, "close / cancel"),
             ],
@@ -1195,7 +1219,16 @@ pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
             let choices = run.matches(w, cfg, &st.input);
             Some(PromptView {
                 label: v.prompt,
-                step: Some(format!("{}/{}", run.step + 1, w.steps.len())),
+                // With several profiles the step tag says which one the session runs as.
+                step: Some(match run.profile.as_deref() {
+                    Some(p) if crate::profiles::multi(st) => format!(
+                        "{}/{} · as {}",
+                        run.step + 1,
+                        w.steps.len(),
+                        crate::profiles::label_of(st, p)
+                    ),
+                    _ => format!("{}/{}", run.step + 1, w.steps.len()),
+                }),
                 buf: st.input.clone(),
                 picked: (!choices.is_empty()).then(|| st.choice.min(choices.len() - 1)),
                 choices,
@@ -1298,6 +1331,8 @@ pub fn session_actions(
         add(Action::EditNote, "note", s.overlay.note.is_some());
     }
     add(Action::ToggleWhy, "why", why);
+    // The claude.ai page: always offered (the key says in words when there is no link yet).
+    add(Action::OpenClaude, "claude.ai", false);
     if running {
         add(Action::Terminate, "terminate", false);
     } else if s.archived {
@@ -1338,7 +1373,7 @@ pub struct TimelineItem {
     pub tone: Tone,
 }
 
-fn clip(s: &str, max: usize) -> String {
+pub(crate) fn clip(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_string();
     }
@@ -1378,6 +1413,18 @@ pub fn ellipsize(s: &str, px: f32, font_px: f32, bold: bool) -> String {
         out.push(c);
     }
     format!("{}…", out.trim_end())
+}
+
+/// A row's secondary line cut to `px` at 11 px: whole ` · ` parts go from the end first
+/// (the profile tag, then overlay words), and only the first part is ever cut mid-text.
+pub fn fit_sub(sub: &str, px: f32) -> String {
+    let font = 11.0;
+    let width = |t: &str| t.chars().map(char_em).sum::<f32>() * font;
+    let mut parts: Vec<&str> = sub.split(" · ").collect();
+    while parts.len() > 1 && width(&parts.join(" · ")) > px {
+        parts.pop();
+    }
+    ellipsize(&parts.join(" · "), px, font, false)
 }
 
 /// Width left for a fleet row's title, mirroring the row layout in `neil.css`.
@@ -2054,7 +2101,13 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
                 .map(|r| format!(" for {r}"))
                 .unwrap_or_default()
         ),
-        Cmd::Batch(_) | Cmd::CopyTerm { .. } | Cmd::CopyQuestion(_) | Cmd::CopyMatch { .. } => {
+        // These report in their own words (`profiles::opened` / `profiles::switched`).
+        Cmd::Batch(_)
+        | Cmd::CopyTerm { .. }
+        | Cmd::CopyQuestion(_)
+        | Cmd::CopyMatch { .. }
+        | Cmd::OpenClaude { .. }
+        | Cmd::SwitchProfile(_) => {
             return None;
         }
         Cmd::Refresh => return None,

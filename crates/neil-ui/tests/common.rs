@@ -33,6 +33,8 @@ pub fn view(id: &str, light: Light, state: &str, parent: Option<&str>) -> Sessio
         }],
         archived: false,
         attention: vec![],
+        profile: "default".into(),
+        cloud_session_id: None,
     }
 }
 

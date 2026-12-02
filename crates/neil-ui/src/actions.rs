@@ -1,7 +1,7 @@
 use crate::{
     bulk::Batch,
     keymap::Action,
-    model::{Confirm, ConfirmKind, Mode, PrLink, Toast, UiState},
+    model::{ClaudeLink, Confirm, ConfirmKind, Mode, PrLink, Toast, UiState},
     palette,
     wizard::{WizardProgress, WizardRun},
 };
@@ -34,6 +34,15 @@ pub enum Cmd {
         edit: OverlayEdit,
     },
     OpenPr(PrLink),
+    /// Hand a claude.ai page to the browser. `profile` is the label the toast names: the
+    /// session's own profile, or the active one for the claude.ai home page.
+    OpenClaude {
+        link: ClaudeLink,
+        profile: String,
+    },
+    /// New sessions run under this (configured) profile; an in-memory orchestrator
+    /// setting, validated again there. Running sessions keep theirs.
+    SwitchProfile(String),
     /// The same per-session orchestrator verb for several sessions (bulk archive / overlay,
     /// undo of an archive). Each session is gated and checked on its own.
     Batch(Batch),
@@ -340,7 +349,11 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
     match a {
         Action::OpenWizard(id) => match ctx.cfg.wizard.iter().find(|w| w.id == id) {
             Some(w) => {
-                st.wizard = Some(WizardRun::start(w));
+                let mut run = WizardRun::start(w);
+                // The wizard spawns as the profile active when it opened, and offers only
+                // what that profile allows.
+                run.profile = Some(st.profile.clone()).filter(|p| !p.is_empty());
+                st.wizard = Some(run);
                 st.input.clear();
                 st.follow_note.clear();
                 // The highlight is this wizard's own: never one left by another list.
@@ -379,6 +392,48 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             }
             vec![]
         }
+        Action::SwitchProfile(name) => {
+            if !neil_core::config::profile_names(ctx.cfg).contains(&name) {
+                return toast(st, &format!("No profile named “{name}” in config"));
+            }
+            if name == st.profile {
+                let l = crate::profiles::label_of(st, &name);
+                st.toast = Some(Toast::ok(format!("New sessions already run as {l}")));
+                return vec![];
+            }
+            vec![Cmd::SwitchProfile(name)]
+        }
+        Action::ProfilePicker => {
+            if !crate::profiles::multi(st) {
+                return toast(st, "Only one profile is configured — nothing to switch");
+            }
+            let cmds = reduce_inner(st, Action::Palette, ctx);
+            st.input = crate::profiles::PICKER_QUERY.into();
+            cmds
+        }
+        Action::ToggleProfileFilter => {
+            if !crate::profiles::multi(st) {
+                return toast(st, "Only one profile is configured — nothing to filter");
+            }
+            st.profile_only = !st.profile_only;
+            vec![Cmd::Refresh]
+        }
+        Action::OpenClaude => {
+            let Some(v) = selected_view(st, ctx) else {
+                return vec![];
+            };
+            match crate::profiles::session_link(&v) {
+                Some(link) => vec![Cmd::OpenClaude {
+                    link,
+                    profile: crate::profiles::label_of(st, &v.profile),
+                }],
+                None => toast(st, crate::profiles::NO_LINK),
+            }
+        }
+        Action::OpenClaudeHome => vec![Cmd::OpenClaude {
+            link: ClaudeLink::home(),
+            profile: crate::profiles::active_label(st),
+        }],
         Action::ToggleUnread => {
             st.filter.unread_only = !st.filter.unread_only;
             vec![Cmd::Refresh]
@@ -703,7 +758,16 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 return toast(st, "This session has no repository to continue in");
             };
             match crate::next_steps::prefilled_wizard(ctx.cfg, &repo) {
-                Some(run) => {
+                Some(mut run) => {
+                    // A follow-up runs as the ended session's profile (same login, same
+                    // repository) while that profile is still configured; else the active one.
+                    let own = neil_core::config::profile(ctx.cfg, &v.profile).is_some();
+                    run.profile = Some(if own {
+                        v.profile.clone()
+                    } else {
+                        st.profile.clone()
+                    })
+                    .filter(|p| !p.is_empty());
                     // At the task step the input starts with a note on what this follows:
                     // plain text the user sees, edits or deletes before Enter.
                     let at_task = ctx

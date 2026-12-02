@@ -41,6 +41,10 @@ struct Seed {
     unread: u32,
     pr: Option<Pr>,
     kind: Kind,
+    /// Profile it runs under (`work` / `personal`, see [`profiles`]).
+    profile: &'static str,
+    /// claude.ai id it "printed" (`None` = no link yet).
+    cloud: Option<&'static str>,
 }
 
 const PROMPT: &str = "\x1b[1m● Edit\x1b[0m src/auth/token.rs\r\n\
@@ -99,6 +103,8 @@ fn none() -> Value {
 const SEEDS: &[Seed] = &[
     Seed {
         key: "auth",
+        profile: "work",
+        cloud: Some("session_01DemoAuthRotate7Kq"),
         parent: None,
         repo: "acme/api",
         title: "Rotate auth tokens",
@@ -113,6 +119,8 @@ const SEEDS: &[Seed] = &[
     },
     Seed {
         key: "auth-tests",
+        profile: "work",
+        cloud: None,
         parent: Some("auth"),
         repo: "acme/api",
         title: "Add token expiry tests",
@@ -122,6 +130,8 @@ const SEEDS: &[Seed] = &[
     },
     Seed {
         key: "page",
+        profile: "work",
+        cloud: Some("session_01DemoPaginate4Wx"),
         parent: None,
         repo: "acme/api",
         title: "Paginate list endpoints",
@@ -136,6 +146,8 @@ const SEEDS: &[Seed] = &[
     },
     Seed {
         key: "flaky",
+        profile: "work",
+        cloud: None,
         parent: None,
         repo: "acme/api",
         title: "Fix flaky upload test",
@@ -167,6 +179,8 @@ const SEEDS: &[Seed] = &[
     },
     Seed {
         key: "dark",
+        profile: "personal",
+        cloud: Some("session_01DemoDarkMode9Pz"),
         parent: None,
         repo: "acme/web",
         title: "Dark mode for settings",
@@ -181,6 +195,8 @@ const SEEDS: &[Seed] = &[
     },
     Seed {
         key: "deps",
+        profile: "personal",
+        cloud: None,
         parent: None,
         repo: "acme/web",
         title: "Bump dependencies",
@@ -191,6 +207,8 @@ const SEEDS: &[Seed] = &[
     },
     Seed {
         key: "docs",
+        profile: "personal",
+        cloud: Some("session_01DemoReleaseDocs2"),
         parent: None,
         repo: "acme/web",
         title: "Document the release flow",
@@ -215,6 +233,36 @@ const SEEDS: &[Seed] = &[
         },
     },
 ];
+
+/// Two logins, so the profile chip, picker, filter and row tags have something to show:
+/// "Work" (every repository, the default) and "Personal" (only `acme/web`). No paths are
+/// set: the fake backend starts no process. `NEIL_DEMO_GROUP=profile` groups the fleet by
+/// profile instead of by repository (for the screenshots).
+fn profiles(cfg: &mut neil_core::config::Config) {
+    use neil_core::config::Profile;
+    cfg.profiles.insert(
+        "work".into(),
+        Profile {
+            label: "Work".into(),
+            ..Default::default()
+        },
+    );
+    cfg.profiles.insert(
+        "personal".into(),
+        Profile {
+            label: "Personal".into(),
+            repos: "acme/web".parse().ok().map(|r| vec![r]),
+            ..Default::default()
+        },
+    );
+    cfg.global.default_profile = "work".into();
+    if std::env::var("NEIL_DEMO_GROUP").as_deref() == Ok("profile") {
+        for g in cfg.group.values_mut() {
+            g.by = "profile".into();
+            g.title = "{profile}".into();
+        }
+    }
+}
 
 /// The scripted agent: what the fake session prints after it received `input`.
 /// Earlier output of a long-running session (scrolls off the top of the terminal).
@@ -267,6 +315,7 @@ pub async fn run() -> Result<ExitCode> {
         web.review_flow = None;
         cfg.repos.push(web);
     }
+    profiles(&mut cfg);
     let w = Arc::new(wire::build_wire_in(cfg, &dir, Arc::new(fake.clone()))?);
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let mut ids = HashMap::<&str, SessionId>::new();
@@ -283,9 +332,12 @@ pub async fn run() -> Result<ExitCode> {
                         task: s.title.into(),
                         title: Some(s.title.into()),
                         parent,
-                        profile: None,
+                        profile: Some(s.profile.into()),
                     })
                     .await?;
+                if let Some(c) = s.cloud {
+                    w.db.set_cloud_session_id(&id, c)?;
+                }
                 // Queued sessions (over the concurrency cap) have no terminal yet.
                 // One session has a long log behind it, so scrollback has something to show.
                 if *screen == WORKING {
@@ -314,12 +366,12 @@ pub async fn run() -> Result<ExitCode> {
                     state: (*state).into(),
                     light: *light,
                     pid: None,
-                    cloud_session_id: None,
+                    cloud_session_id: s.cloud.map(str::to_string),
                     prompt_sha: String::new(),
                     created_at: now - age,
                     updated_at: now,
                     archived_at: None,
-                    profile: "default".into(),
+                    profile: s.profile.into(),
                 })?;
                 for (ago, kind, data) in *events {
                     w.db.append_event(
@@ -423,8 +475,13 @@ pub async fn run() -> Result<ExitCode> {
         notices: Arc::new(move || n.notices()),
         detail: Arc::new(move |id| d.detail(id)),
         why: Arc::new(move |id| y.why(id)),
-        // The demo starts no process: "open in browser" only reports what it would open.
-        open: Arc::new(|_| Ok(())),
+        // The demo starts no process: "open in browser" only checks the link and reports.
+        open: Arc::new(|l| {
+            l.checked_url()
+                .map(|_| ())
+                .ok_or_else(|| "refused: not a GitHub pull request or claude.ai address".into())
+        }),
+        switch_profile: wire::profile_switcher(w.orchestrator.clone()),
         // View preferences live in the demo's own throwaway dir (fresh on every run, removed
         // below): the demo never reads or writes the real data dir, so shots stay the same.
         prefs_dir: fresh.then(|| dir.clone()),

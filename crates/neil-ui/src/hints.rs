@@ -81,3 +81,51 @@ pub fn fit_hints(hints: Vec<Hint>, mode: &str, width: f32, labels_wanted: bool) 
     let show = vec![false; hints.len()];
     FooterFit { hints, show }
 }
+
+// ---- top bar ----
+
+const BAR_PAD_X: f32 = 12.0 * 2.0;
+const BAR_GAP: f32 = 8.0;
+/// "Neil" (bold 14 px) and its right margin.
+const BRAND_PX: f32 = 34.0 + 8.0;
+
+/// Width of one top-bar pill (`chip` = the quieter filter chip style), dot included.
+pub fn pill_px(p: &crate::view::Pill, chip: bool) -> f32 {
+    let pad = if chip { 8.0 * 2.0 } else { 10.0 * 2.0 } + 2.0;
+    let dot = if p.light.is_some() { 8.0 + 6.0 } else { 0.0 };
+    pad + dot + text_px(&p.label, 12.0)
+}
+
+/// Estimated width of the whole top bar.
+pub fn top_bar_px(bar: &crate::view::TopBar) -> f32 {
+    let items = bar.pills.len() + bar.filters.len();
+    BAR_PAD_X
+        + BRAND_PX
+        + BAR_GAP * (items + 1) as f32
+        + bar.pills.iter().map(|p| pill_px(p, false)).sum::<f32>()
+        + bar.filters.iter().map(|p| pill_px(p, true)).sum::<f32>()
+}
+
+/// Fit the top bar into a window `width` px wide (logical, 100 % zoom): blitz clips what
+/// overflows mid-word, so whole chips go instead. Only quiet things are dropped, least
+/// useful first: inactive filter chips (this profile only, archived, unread only), then the
+/// plain session count, then the profile chip (Shift+P and the palette still reach it).
+/// The light pills, an active filter and the notices bell always stay.
+pub fn fit_top_bar(mut bar: crate::view::TopBar, width: f32) -> crate::view::TopBar {
+    use crate::keymap::Action as A;
+    let drops: [&dyn Fn(&crate::view::Pill) -> bool; 5] = [
+        &|p| !p.active && p.action == Some(A::ToggleProfileFilter),
+        &|p| !p.active && p.action == Some(A::ToggleArchived),
+        &|p| !p.active && p.action == Some(A::ToggleUnread),
+        &|p| p.light.is_none() && p.action.is_none() && p.label.ends_with("sessions"),
+        &|p| p.action == Some(A::ProfilePicker),
+    ];
+    for d in drops {
+        if top_bar_px(&bar) <= width {
+            break;
+        }
+        bar.filters.retain(|p| !d(p));
+        bar.pills.retain(|p| !d(p));
+    }
+    bar
+}

@@ -30,6 +30,8 @@ fn sv(i: &str, parent: Option<&str>, repo: &str, light: Light) -> SessionView {
         prs: vec![],
         archived: false,
         attention: vec![],
+        profile: "default".into(),
+        cloud_session_id: None,
     }
 }
 fn run(c: &Config, rank: &LightRank, s: &[SessionView], now: i64, f: BoardFilter) -> Board {
@@ -210,4 +212,30 @@ proptest! {
         let shuffled: Vec<_> = perm.iter().map(|i| base[*i].clone()).collect();
         prop_assert_eq!(flat(&def(&cfg(), &base)), flat(&def(&cfg(), &shuffled)));
     }
+}
+
+#[test]
+fn groups_by_profile() {
+    let mut c = cfg();
+    for g in c.group.values_mut() {
+        g.by = "profile".into();
+        g.title = "{profile}".into();
+    }
+    let mut s = [
+        sv("a", None, "x/1", Light::Green),
+        sv("b", Some("a"), "y/2", Light::Green),
+        sv("c", None, "y/2", Light::Grey),
+        sv("d", None, "y/2", Light::Grey),
+    ];
+    s[0].profile = "work".into();
+    s[1].profile = "work".into();
+    s[2].profile = "personal".into();
+    s[3].profile = String::new();
+    let b = def(&c, &s);
+    let keys: Vec<_> = b.groups.iter().map(|g| g.key.as_str()).collect();
+    assert_eq!(keys, ["(none)", "personal", "work"]);
+    assert_eq!(b.groups[2].by, "profile");
+    assert_eq!(b.groups[2].title, "work");
+    // A child stays under its parent, whatever group it would have had.
+    assert_eq!(b.groups[2].roots[0].children[0].id, id("b"));
 }

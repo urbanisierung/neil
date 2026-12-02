@@ -211,6 +211,12 @@ impl Wire {
                     },
                     prs,
                     archived: r.archived_at.is_some(),
+                    profile: r.profile.clone(),
+                    // Only a well-formed id is passed on; links are built from it later.
+                    cloud_session_id: r
+                        .cloud_session_id
+                        .clone()
+                        .filter(|c| neil_core::claude_ai::valid_session_id(c)),
                 }
             })
             .collect()
@@ -341,11 +347,23 @@ fn snap_bool(v: &serde_json::Value, k: &str) -> Option<bool> {
     v.get(k).and_then(|x| x.as_bool())
 }
 
-/// Hand a pull-request URL to the system browser. The argument is a `PrLink`, whose only
-/// form is `https://github.com/<owner>/<name>/pull/<n>`; it is passed as one argv entry to
-/// a fixed program (no shell).
+/// The GUI's profile switch: the orchestrator's in-memory setting (validated there).
 #[cfg(feature = "gui")]
-pub fn open_in_browser(l: &neil_ui::PrLink) -> Result<(), String> {
+pub fn profile_switcher(o: Arc<Orchestrator>) -> Arc<neil_ui::gui::SwitchProfileFn> {
+    Arc::new(move |name: &str| o.set_active_profile(name).map_err(|e| e.to_string()))
+}
+
+/// Hand a URL to the system browser. The argument is a `BrowserLink`: a `PrLink`
+/// (`https://github.com/<owner>/<name>/pull/<n>`) or a `ClaudeLink` built by
+/// `neil_core::claude_ai`. The URL is checked once more here (fail closed) and passed as
+/// one argv entry to a fixed program (no shell).
+#[cfg(feature = "gui")]
+pub fn open_in_browser(l: &neil_ui::BrowserLink) -> Result<(), String> {
+    let url = l.checked_url();
+    debug_assert!(url.is_some(), "browser link failed its own check");
+    let Some(url) = url else {
+        return Err("refused: not a GitHub pull request or claude.ai address".into());
+    };
     #[cfg(target_os = "macos")]
     const PROG: &str = "open";
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -354,7 +372,7 @@ pub fn open_in_browser(l: &neil_ui::PrLink) -> Result<(), String> {
     {
         use std::process::{Command, Stdio};
         let mut child = Command::new(PROG)
-            .arg(l.url())
+            .arg(url)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -367,7 +385,7 @@ pub fn open_in_browser(l: &neil_ui::PrLink) -> Result<(), String> {
     }
     #[cfg(not(unix))]
     {
-        let _ = l;
+        let _ = url;
         Err("opening a browser is not supported on this platform".into())
     }
 }

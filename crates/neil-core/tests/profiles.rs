@@ -288,3 +288,8 @@ fn shipped_profiles_example_loads() {
     assert_eq!(c.profiles.len(), 2);
     assert_eq!(active_profile_name(&c, None, None).unwrap(), "work");
 }
+
+#[test]
+fn shipped_profiles_example_validates() {
+    check(&load_str(include_str!("../../../examples/profiles.toml")).unwrap()).unwrap();
+}

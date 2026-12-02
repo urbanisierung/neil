@@ -20,6 +20,10 @@ pub struct SessionView {
     pub prs: Vec<PrView>,
     pub archived: bool,
     pub attention: Vec<AttentionHit>,
+    /// Profile (Claude login) the session runs under (`neil_core::config::profile`).
+    pub profile: String,
+    /// `session_…` id on claude.ai, once the session printed it (validated on use).
+    pub cloud_session_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]

@@ -38,12 +38,14 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         Cmd::Unarchive(id) => o.unarchive_by(&id, Surface::Local).await,
         Cmd::Terminate(id) => o.terminate(&id).await,
         Cmd::Overlay { id, edit } => o.set_overlay(&id, edit, Surface::Local).await,
-        Cmd::OpenPr(l) => return open(&l),
+        Cmd::OpenPr(l) => return open(&crate::BrowserLink::Pr(l)),
+        Cmd::OpenClaude { link, .. } => return open(&crate::BrowserLink::Claude(link)),
         // Batches run through `bulk::run` (see `dispatch`).
         Cmd::Batch(_)
         | Cmd::CopyTerm { .. }
         | Cmd::CopyQuestion(_)
         | Cmd::CopyMatch { .. }
+        | Cmd::SwitchProfile(_)
         | Cmd::Refresh => Ok(()),
     };
     r.map_err(|e| e.to_string())
@@ -62,7 +64,11 @@ pub fn App() -> Element {
     // View preferences (theme, order, auto-advance) come back from the data dir; a missing
     // or broken file means defaults (`prefs.rs`).
     let mut ui = use_signal(|| {
-        let mut st = UiState::default();
+        let mut st = UiState {
+            profiles: crate::profiles::tags(&h.cfg),
+            profile: h.orch.active_profile(),
+            ..Default::default()
+        };
         if let Some(dir) = h.prefs_dir.as_deref() {
             crate::prefs::load(dir).apply(&mut st);
         }
@@ -175,7 +181,9 @@ pub fn App() -> Element {
                         .collect();
                     // Archived sessions (only listed while the drawer is open) get a
                     // group of their own at the end of the rail.
-                    let b = view::archive_drawer((h.build)(&v, ui.peek().filter), &archived);
+                    // "This profile only" narrows what the board is built from.
+                    let shown = crate::profiles::narrow(&v, &ui.peek());
+                    let b = view::archive_drawer((h.build)(&shown, ui.peek().filter), &archived);
                     if ui.peek().archived != archived {
                         ui.write().archived = archived;
                     }
@@ -411,6 +419,25 @@ pub fn App() -> Element {
                 });
                 continue;
             }
+            // Profile switch: an in-memory orchestrator setting, checked there again.
+            if let Cmd::SwitchProfile(name) = &cmd {
+                let res = (h.switch_profile)(name);
+                let mut st = ui.write();
+                let label = crate::profiles::label_of(&st, name);
+                if res.is_ok() {
+                    st.profile = h.orch.active_profile();
+                }
+                st.toast = Some(crate::profiles::switched(&label, res));
+                drop(st);
+                kick += 1;
+                continue;
+            }
+            // claude.ai: the opener takes only a validated link; the toast names the profile.
+            if let Cmd::OpenClaude { link, profile } = cmd {
+                let res = (h.open)(&crate::BrowserLink::Claude(link.clone()));
+                ui.write().toast = Some(crate::profiles::opened(&link, &profile, res));
+                continue;
+            }
             let label = view::cmd_label(&cmd, &ui.peek().all);
             let types = view::cmd_types(&cmd);
             let task = h.rt.spawn(exec(h.orch.clone(), h.open.clone(), cmd));
@@ -554,10 +581,12 @@ pub fn App() -> Element {
     let det = detail.read().clone();
     let live = view.is_some() && det.live;
     let hdr = view.as_ref().map(header);
-    let bar = view::top_bar_for(&st);
+    // Fitted to the window: whole quiet chips go before anything is clipped.
+    let bar = crate::hints::fit_top_bar(view::top_bar_for(&st), foot_w());
     // Only the rows of the visible window are annotated and rendered.
     let mut rows = view::fleet_window_at(view::fleet_rows_for(&st), fleet_px(), st.fleet_top);
     view::annotate_rows(&mut rows.rows, &views.read(), det.now, &st.moved);
+    crate::profiles::tag_rows(&mut rows.rows, &views.read(), &st);
     let inbox = matches!(st.mode, Mode::Inbox).then(|| {
         let vs = views.read();
         let live = |id: &SessionId| h.orch.is_live(id);
@@ -590,7 +619,11 @@ pub fn App() -> Element {
     );
     let details = view
         .as_ref()
-        .map(|v| view::session_details(v, live))
+        .map(|v| {
+            let mut d = view::session_details(v, live);
+            crate::profiles::detail_rows(&mut d, v, &st);
+            d
+        })
         .unwrap_or_default();
     let attention: Vec<String> = view
         .as_ref()

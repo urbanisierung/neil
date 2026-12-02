@@ -110,7 +110,9 @@ Session → Pull requests → Timeline.
 - **Terminal size**: the PTY grid follows the pane (`view::term_grid` → `Orchestrator::resize`).
 - **Bindings**: `[[bind]]` actions also accept `toggle_help`, `filter`, `clear_filter`,
   `palette`, `archive`, `terminate`, `toggle_pin`, `toggle_mute`, `snooze`, `edit_note`,
-  `open_pr`, `toggle_collapse`, `toggle_stable_order`, `explain`, `answer_option:1`…`9`.
+  `open_pr`, `toggle_collapse`, `toggle_stable_order`, `explain`, `answer_option:1`…`9`,
+  `switch_profile:<name>`, `profile_picker`, `toggle_profile_filter`, `open_claude`,
+  `open_claude_home`.
 - **Numbered prompts**: each option of the card carries its number key and is clickable. A
   number is only offered (and only accepted by the orchestrator) for an *anchored* menu:
   options numbered exactly `1..k` (k ≤ 9), one `❯` row, and below it nothing but box borders, lines from an exact allow-list of
@@ -229,7 +231,7 @@ Session → Pull requests → Timeline.
   symlink, then a rename. Zoom is *not* restored: blitz has no API to set it, and a model
   zoom the renderer does not share would break the one-scale rule. `neil demo` keeps its
   prefs in its own throwaway dir.
-- **Help** (`help.rs`): sections Triage / Session / Fleet / View / Terminal (anything else
+- **Help** (`help.rs`): sections Triage / Session / Fleet / View / Terminal / Profiles (anything else
   under "More"), generated from the live keymap, two columns paged to the logical window
   height (`]` / `[`, `PgDn` / `PgUp`, "page 1/3"). Typing searches keys and labels;
   `Backspace` edits; `Esc` clears the query first, then closes. Behind help only close and
@@ -254,6 +256,35 @@ Session → Pull requests → Timeline.
   its N children (`unarchive_subtree_by`), `t` this one only, `n` cancel.
 - **PR links**: every PR card opens its PR (`OpenPrNum`, only a PR this session tracks, through
   `PrLink`).
+- **Profiles** (`profiles.rs`; several Claude logins, `[profiles.*]`): everything below only
+  exists with **more than one** profile — with one there is nothing to choose, so the bar,
+  rows and palette look exactly as before. A quiet top-bar chip `profile: Work` names who
+  *new* sessions run as; a click or `Shift+P` opens the picker (the palette narrowed to
+  "Switch profile: …", the current one marked). A switch is a `Cmd::SwitchProfile` → the
+  handle's `switch_profile` → `Orchestrator::set_active_profile` (in memory, validated
+  there; the reducer refuses names not in config) and toasts "New sessions run as
+  Personal — running sessions keep theirs". `Ctrl+Shift+P` (or the chip "this profile
+  only", next to the other fleet filters) narrows the board to the active profile's
+  sessions (`profiles::narrow`, before the board is built). Rows end their second line with
+  the profile label (dropped first when the row is narrow); the inspector's session card
+  has a `Profile` row — the label only, never a path or variable of the profile. The spawn
+  wizard spawns as the profile active when it opened (follow-up: the ended session's own),
+  offers only the repositories / environments it allows (`Profile::allows_repo` /
+  `allows_env`) and says so in its step tag (`1/2 · as Personal`). `group.by = "profile"`
+  groups the fleet by profile (headers show the label).
+- **claude.ai jump points**: `Shift+O`, the inspector chip `claude.ai` and the palette entry
+  "Open session on claude.ai" open the selected session's page once it printed
+  `claude.ai/code/session_…` (`SessionView::cloud_session_id`, only a valid id is carried).
+  Before that: warn toast "No claude.ai link yet — it appears once the session prints it",
+  nothing opened. "Open claude.ai" (palette) opens the session list. Toast: "Opened claude.ai
+  — your browser's signed-in account is used (profile Work)": the browser's login decides,
+  the toast says which profile the page belongs to. Links are `ClaudeLink`s (private field,
+  built only by `neil_core::claude_ai`); the opener takes a `BrowserLink` (`Pr` | `Claude`),
+  re-checks the URL (`checked_url`: github pull URL or `is_claude_ai_url`) and refuses
+  anything else, then hands it as one argv entry to a fixed program (no shell).
+- **Top bar fitting** (`hints::fit_top_bar`): blitz clips an overflowing bar mid-word, so
+  whole quiet chips go first — inactive "this profile only", "archived", "unread only", the
+  session count, then the profile chip. Light pills, active filters and the bell stay.
 - **Modifier hygiene**: a chord with Super / Cmd held resolves to nothing (except zoom); in
   text modes only that mode's own actions are accepted from a `[[bind]]`.
 - **Refresh**: the board is re-read when the event bus fires or a command finishes; 1 Hz
@@ -282,6 +313,9 @@ and in-memory sessions on `FakeBackend`, hosted by the real orchestrator. Prompt
 by the real probe, `y` / `i` travel the real guard path, and a scripted agent prints a reply,
 so the shots show the actual answer loop. No process is spawned and nothing leaves the temp dir.
 Two seeded rows have no terminal on purpose (a stalled session hosted elsewhere, a finished one).
+The demo has two profiles, "Work" (default, every repository) and "Personal" (only
+`acme/web`); four sessions carry a claude.ai id. `NEIL_DEMO_GROUP=profile` (demo only) groups
+the fleet by profile.
 
 | Shot | Shows |
 |---|---|
@@ -320,6 +354,12 @@ Two seeded rows have no terminal on purpose (a stalled session hosted elsewhere,
 | `52-zoom-130` / `53-zoom-80` | zoom: layout follows (no inspector below 1100 logical px) |
 | `54-inspector-why` / `55-inspector-paged` | rule trace open: inspector paged, `]` moves it |
 | `56-search` / `57-copied` | `Ctrl+F` history search prompt + match tag; `Ctrl+Y` copy toast |
+| `60-profile-picker` / `61-profile-switched` | `Shift+P`: palette narrowed to the profiles; switched → toast, chip says `profile: Personal` |
+| `62-wizard-profile` | `Ctrl+K` as Personal: step tag `1/2 · as Personal`, only `acme/web` offered |
+| `63-profile-filter` | `Ctrl+Shift+P`: fleet narrowed to Personal, chip active, `Profile` row in the inspector |
+| `64-claude-opened` / `65-claude-no-link` | `Shift+O`: session opened (toast names the profile); no link yet → warn toast, nothing opened |
+| `66-palette-claude` | palette "claude": open claude.ai, open the session on claude.ai |
+| `67-fleet-by-profile` | `NEIL_DEMO_GROUP=profile neil demo`: groups "Personal" / "Work" |
 
 `CHECK=1 scripts/ui-shots.sh` is the visual regression gate: it renders into a temp dir,
 masks the clock-driven regions (header age, timeline "ago" column, plus per-shot rectangles
@@ -760,6 +800,37 @@ verification pass over the fixes; all confirmed findings fixed with tests in
 **Not done**: real PTY captures (no agent CLI, no network login in the container — the
 fixtures stay modelled); ghostty parity; clipboard without helpers; zoom persistence; the
 visual gate in CI; a real notification action (the bridge would have to pass `--inbox`).
+
+### Iteration 7 — profiles and claude.ai jump points (2026-12-02)
+
+**Done**
+- Profiles in the UI (`profiles.rs`): top-bar chip + picker (`Shift+P`, palette "Switch
+  profile: …"), "this profile only" filter (`Ctrl+Shift+P`, chip, palette), quiet row tag,
+  `Profile` row in the inspector, `group.by = "profile"` (validation + board), wizard limited
+  to what the profile allows and spawning as it. Switching = `GuiHandle::switch_profile` →
+  `Orchestrator::set_active_profile`; running sessions keep theirs.
+- claude.ai: `ClaudeLink` (built only via `neil_core::claude_ai`), `BrowserLink`, the opener
+  re-checks every URL and refuses anything that is not a github pull URL or a claude.ai URL.
+  `Shift+O`, inspector chip, palette entries; honest warn toast without a link.
+- `SessionView` carries `profile` and `cloud_session_id` (wire: only a valid id is passed on).
+- Top bar fitted to the width (`hints::fit_top_bar`) — two more chips made it clip at 760 px;
+  the row's second line drops whole parts before cutting (`view::fit_sub`).
+- Demo: two profiles, four sessions with a claude.ai id; shots 60–67; every demo shot
+  regenerated (new chips, row tags, `Profile` row).
+- Tests: `neil-ui/tests/iter7_profiles.rs` (17), `neil-board` grouping by profile.
+
+**Learnings**
+- Profile UI that is visible with one profile is noise for most users: gate it on "more than
+  one" everywhere from one function (`profiles::multi`).
+- A chip added to a bar that never overflowed before is a layout change at narrow widths:
+  look at the 760 / 700 px shots after touching the top bar. blitz clips mid-glyph, so
+  fitting is done in the view-model, as for the footer.
+- A tag appended to a line that is cut by the renderer must be the first thing to go: put
+  low-priority parts last and cut whole parts.
+
+**Not done**: per-profile claude.ai account hint (the browser decides; Neil cannot know
+which account it is signed in to); profile labels in `group.title` templates (the header
+shows the label only for the default `{profile}` title).
 
 ## 9. State at the end of iteration 6
 

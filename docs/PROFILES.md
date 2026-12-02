@@ -49,8 +49,8 @@ with one implicit profile named `default`.
 ## Choose the active profile
 
 `--profile NAME` > `NEIL_PROFILE=NAME` > `global.default_profile` > the only profile. An
-unknown name is an error, not a fallback. In the window: the profile chip in the top bar, or
-`Ctrl+P` → "Switch profile". Switching affects only new sessions; a running session keeps
+unknown name is an error, not a fallback. In the window: the profile chip in the top bar or
+`Shift+P` (a picker in the palette: `Ctrl+P` → "Switch profile"). Switching affects only new sessions; a running session keeps
 the profile it was started with. A child or follow-up session always runs under its parent's
 profile (asking for another one is refused).
 
@@ -94,7 +94,9 @@ Profiles follow the same rule as every guard: a later layer (`/etc` → `~/.conf
 
 Sessions carry a quiet profile tag when more than one profile exists. Group by profile with
 `[group.<id>] by = "profile"`, or show only the active profile's sessions with the
-profile filter chip / palette entry.
+"this profile only" chip, `Ctrl+Shift+P`, or the palette. All profile UI appears only when
+more than one profile is configured. `[[bind]]` actions: `switch_profile:<name>`,
+`profile_picker`, `toggle_profile_filter`, `open_claude`, `open_claude_home`.
 
 ## claude.ai
 

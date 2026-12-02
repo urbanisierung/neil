@@ -94,6 +94,7 @@ pub fn sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
     session.extend([
         h(Action::FollowUp, "ended: follow-up in the same repo"),
         h(Action::OpenPr, "open pull request in browser"),
+        h(Action::OpenClaude, "open session on claude.ai"),
         h(Action::EditNote, "edit note"),
         h(Action::TogglePin, "pin / unpin (marked: all)"),
         h(Action::ToggleMute, "mute / unmute (marked: all)"),
@@ -173,6 +174,14 @@ pub fn sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
                 h(Action::SearchNext, "search: older match"),
                 h(Action::SearchPrev, "search: newer match"),
                 h(Action::CopyTerm, "copy the visible page"),
+            ],
+        ),
+        sec(
+            "Profiles",
+            vec![
+                h(Action::ProfilePicker, "switch profile for new sessions"),
+                h(Action::ToggleProfileFilter, "fleet: this profile only"),
+                h(Action::OpenClaudeHome, "open claude.ai"),
             ],
         ),
     ];

@@ -26,6 +26,8 @@ pub fn Fleet(
                 if let Some(id) = r.id.clone() {
                     {
                     let title = crate::view::ellipsize(&r.title, crate::view::title_px(&r, compact), 13.0, r.selected);
+                    // The second line shares the title's column: cut it in words, not mid-glyph.
+                    let sub = crate::view::fit_sub(&r.sub, crate::view::title_px(&r, compact));
                     rsx! {
                     div {
                         class: "row{sel(r.selected)}{quiet(&r.marks, r.archived)}{moved(r.moved)}{marked(r.marked)}",
@@ -56,7 +58,7 @@ pub fn Fleet(
                         Dot { light: r.light }
                         div { class: "row-text",
                             span { class: "row-title", "{title}" }
-                            if !r.sub.is_empty() { span { class: "row-sub", "{r.sub}" } }
+                            if !sub.is_empty() { span { class: "row-sub", "{sub}" } }
                         }
                         if r.moved { span { class: "row-meta row-moved", "moved" } }
                         if r.folded { span { class: "mark", "+{r.kids}" } }

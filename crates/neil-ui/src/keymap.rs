@@ -229,6 +229,16 @@ pub enum Action {
     CopyQuestion,
     /// History search: copy only the matched line the view sits on.
     CopyMatch,
+    /// New sessions run under this profile (`[[bind]] action = "switch_profile:<name>"`).
+    SwitchProfile(String),
+    /// Profile picker: the palette, narrowed to the profiles.
+    ProfilePicker,
+    /// Fleet: only sessions of the active profile.
+    ToggleProfileFilter,
+    /// Open the selected session's page on claude.ai (once it printed its link).
+    OpenClaude,
+    /// Open claude.ai (the session list of the browser's signed-in account).
+    OpenClaudeHome,
 }
 
 impl Action {
@@ -275,6 +285,10 @@ impl Action {
             "term_page_down" => Self::ScrollTerm(-TERM_PAGE),
             "term_live" => Self::TermLive,
             "copy_match" => Self::CopyMatch,
+            "profile_picker" => Self::ProfilePicker,
+            "toggle_profile_filter" => Self::ToggleProfileFilter,
+            "open_claude" => Self::OpenClaude,
+            "open_claude_home" => Self::OpenClaudeHome,
             _ => {
                 if let Some(n) = s.strip_prefix("answer_option:") {
                     return n
@@ -282,6 +296,12 @@ impl Action {
                         .ok()
                         .filter(|n| (1..=9).contains(n))
                         .map(Self::AnswerOption);
+                }
+                if let Some(p) = s.strip_prefix("switch_profile:") {
+                    // The name must be one a profile can have; config validation checks
+                    // that it exists, the orchestrator checks again on the switch.
+                    return neil_core::config::valid_profile_name(p)
+                        .then(|| Self::SwitchProfile(p.into()));
                 }
                 return s
                     .strip_prefix("open_wizard:")
@@ -332,6 +352,9 @@ impl Keymap {
             ("z", Snooze),
             ("e", EditNote),
             ("o", OpenPr),
+            ("shift+o", OpenClaude),
+            ("shift+p", ProfilePicker),
+            ("ctrl+shift+p", ToggleProfileFilter),
             ("c", ToggleCollapse),
             ("s", ToggleStable),
             ("w", ToggleWhy),

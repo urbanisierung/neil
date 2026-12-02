@@ -15,6 +15,7 @@ pub fn key_of(by: &str, s: &SessionView) -> String {
         "state" => Some(s.facts.state.clone()),
         "light" => Some(s.facts.light.to_string()),
         "status" => Some(s.facts.status.clone()),
+        "profile" => Some(s.profile.clone()).filter(|p| !p.is_empty()),
         _ => None,
     }
     .unwrap_or_else(|| "(none)".into())

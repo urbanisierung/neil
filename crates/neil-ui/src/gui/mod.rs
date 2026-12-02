@@ -6,7 +6,7 @@ mod terminal;
 mod triage;
 mod widgets;
 
-use crate::{Layout, PrLink, SessionDetail, TermSnap, Why};
+use crate::{BrowserLink, Layout, SessionDetail, TermSnap, Why};
 use neil_board::{Board, BoardFilter, SessionView};
 use neil_core::{EventBus, SessionId, config::Config};
 use neil_orchestrator::Orchestrator;
@@ -20,7 +20,8 @@ pub type TermFn = dyn Fn(&SessionId, usize) -> Option<TermSnap> + Send + Sync;
 pub type NoticesFn = dyn Fn() -> Vec<crate::Notice> + Send + Sync;
 pub type DetailFn = dyn Fn(&SessionId) -> SessionDetail + Send + Sync;
 pub type WhyFn = dyn Fn(&SessionId) -> Why + Send + Sync;
-pub type OpenFn = dyn Fn(&PrLink) -> Result<(), String> + Send + Sync;
+pub type OpenFn = dyn Fn(&BrowserLink) -> Result<(), String> + Send + Sync;
+pub type SwitchProfileFn = dyn Fn(&str) -> Result<(), String> + Send + Sync;
 
 /// Everything the GUI needs; built by `neil-desktop::wire`.
 pub struct GuiHandle {
@@ -40,8 +41,11 @@ pub struct GuiHandle {
     pub detail: Arc<DetailFn>,
     /// Rule trace of one session (read-only; only asked for while the trace is shown).
     pub why: Arc<WhyFn>,
-    /// Opens a pull request in the system browser.
+    /// Opens a pull request or a claude.ai page in the system browser (validated links only).
     pub open: Arc<OpenFn>,
+    /// Switches the profile new sessions run under (`Orchestrator::set_active_profile`;
+    /// in memory, running sessions keep theirs).
+    pub switch_profile: Arc<SwitchProfileFn>,
     /// Where the view preferences live (`prefs.rs`): the configured data dir, or the
     /// demo's throwaway dir. `None` = nothing is loaded or saved.
     pub prefs_dir: Option<std::path::PathBuf>,

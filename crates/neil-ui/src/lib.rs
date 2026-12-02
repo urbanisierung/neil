@@ -17,6 +17,7 @@ pub mod next_steps;
 pub mod paging;
 pub mod palette;
 pub mod prefs;
+pub mod profiles;
 pub mod render;
 pub mod search;
 pub mod view;
@@ -26,8 +27,8 @@ pub mod zoom;
 pub use actions::{Cmd, ReduceCtx, backspace, reduce, set_board, type_text};
 pub use keymap::{Action, KeyChord, Keymap};
 pub use model::{
-    Confirm, ConfirmKind, HeaderBar, Layout, Mode, Notice, PrInfo, PrLink, SessionDetail, TermSnap,
-    Toast, ToastKind, UiState, Why, header,
+    BrowserLink, ClaudeLink, Confirm, ConfirmKind, HeaderBar, Layout, Mode, Notice, PrInfo, PrLink,
+    SessionDetail, TermSnap, Toast, ToastKind, UiState, Why, header,
 };
 pub use palette::PaletteItem;
 pub use render::{fleet_html, light_class, light_glyph};

@@ -25,7 +25,8 @@ fi
 mkdir -p "$OUT"
 TMP=$(mktemp -d)
 APP=""; XVFB=""
-cleanup() { [[ -n "$APP" ]] && kill "$APP" 2>/dev/null; [[ -n "$XVFB" ]] && kill "$XVFB" 2>/dev/null; rm -rf "$TMP"; }
+# Never changes the exit status (under `set -e` a failed kill of an already-gone process did).
+cleanup() { [[ -n "$APP" ]] && kill "$APP" 2>/dev/null || true; [[ -n "$XVFB" ]] && kill "$XVFB" 2>/dev/null || true; rm -rf "$TMP" || true; }
 trap cleanup EXIT
 
 start_x() { # width height
@@ -283,6 +284,27 @@ shot 56-search
 key ctrl+y; sleep 0.8                             # copy the visible page (toast says how many lines, or why not)
 shot 57-copied
 key Escape; key Escape; park                      # clear the search again
+# --- it7: profiles (the demo has "Work" and "Personal") and claude.ai jump points ---------
+key shift+p; sleep 0.6           # profile picker: the palette narrowed to the profiles
+shot 60-profile-picker
+key Return; sleep 0.8            # first hit: Personal; new sessions run as it, running ones keep theirs
+shot 61-profile-switched
+key ctrl+k; sleep 0.6            # the wizard says who it spawns as and offers only what Personal allows
+shot 62-wizard-profile
+key Escape
+key ctrl+shift+p; sleep 0.8      # fleet: this profile only
+shot 63-profile-filter
+key ctrl+shift+p; sleep 0.6
+key shift+p; key Down; key Return; sleep 0.6   # back to Work
+pick "Rotate auth"               # a session that printed its claude.ai link: inspector button
+key shift+o; sleep 0.6           # opened (the demo opens nothing; the link is checked and reported)
+shot 64-claude-opened
+pick "Add token"                 # no link yet: honest, nothing opened
+key shift+o; sleep 0.6
+shot 65-claude-no-link
+key ctrl+p; typ "claude"         # palette: the session page and claude.ai itself
+shot 66-palette-claude
+key Escape; park
 pick "Dark mode"                                  # back to the session that was selected
 fit 1000 700
 key g; key j; key k              # selection changes at a narrow width (inspector not rendered)
@@ -297,6 +319,10 @@ fit 700 520
 key ctrl+p; typ "bump"
 shot 26-compact-palette
 key Escape
+stop
+# Fleet grouped by profile (demo-only knob: the group rule's `by = "profile"`).
+NEIL_DEMO_GROUP=profile launch demo; fit "$W" "$H"
+shot 67-fleet-by-profile
 stop
 echo "done: $CHANGED shot(s) differ from the committed ones"
 if [[ "$CHECK" == 1 ]]; then

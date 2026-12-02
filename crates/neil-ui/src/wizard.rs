@@ -10,6 +10,9 @@ pub struct WizardRun {
     pub id: String,
     pub step: usize,
     pub answers: BTreeMap<String, String>,
+    /// Profile the session will run as (`None` = the orchestrator's active one). Only
+    /// repositories and environments this profile allows are offered.
+    pub profile: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,10 +28,30 @@ pub enum WizardProgress {
     Done(SpawnRequest),
 }
 
-fn choices(cfg: &Config, from: &str) -> Vec<String> {
+fn choices(cfg: &Config, from: &str, profile: Option<&str>) -> Vec<String> {
+    // An unknown profile allows nothing: the spawn path would refuse it anyway.
+    let p = profile.map(|n| neil_core::config::profile(cfg, n));
+    let repo_ok = |s: &str| match &p {
+        None => true,
+        Some(p) => p.as_ref().is_some_and(|p| p.allows_repo(s)),
+    };
+    let env_ok = |e: &str| match &p {
+        None => true,
+        Some(p) => p.as_ref().is_some_and(|p| p.allows_env(e)),
+    };
     match from {
-        "repos" => cfg.repos.iter().map(|r| r.slug.to_string()).collect(),
-        "environments" => cfg.environments.iter().map(|e| e.id.clone()).collect(),
+        "repos" => cfg
+            .repos
+            .iter()
+            .map(|r| r.slug.to_string())
+            .filter(|s| repo_ok(s))
+            .collect(),
+        "environments" => cfg
+            .environments
+            .iter()
+            .map(|e| e.id.clone())
+            .filter(|e| env_ok(e))
+            .collect(),
         "queues" => cfg.queue.iter().map(|q| q.name.clone()).collect(),
         _ => vec![],
     }
@@ -50,7 +73,7 @@ impl WizardRun {
             choices: s
                 .from
                 .as_deref()
-                .map(|f| choices(cfg, f))
+                .map(|f| choices(cfg, f, self.profile.as_deref()))
                 .unwrap_or_default(),
         })
     }
@@ -121,7 +144,7 @@ impl WizardRun {
             task: a("task").cloned().unwrap_or_default(),
             title: a("title").cloned(),
             parent: None,
-            profile: None,
+            profile: self.profile.clone(),
         }))
     }
 }

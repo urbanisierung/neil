@@ -92,6 +92,84 @@ impl PrLink {
     }
 }
 
+/// A claude.ai address that may be handed to the system browser. It can only be built by
+/// `neil_core::claude_ai` (the one place those URLs are made): the session page
+/// `https://claude.ai/code/session_…` of a well-formed id, or the session list
+/// `https://claude.ai/code`. Never free text, never another host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClaudeLink {
+    url: String,
+}
+
+impl ClaudeLink {
+    /// The page of one cloud session (`None` for anything that is not a valid id).
+    pub fn session(cloud_session_id: &str) -> Option<Self> {
+        neil_core::claude_ai::session_url(cloud_session_id).map(|url| Self { url })
+    }
+    /// The session list of whoever is signed in to the browser.
+    pub fn home() -> Self {
+        Self {
+            url: neil_core::claude_ai::home_url(),
+        }
+    }
+    pub fn url(&self) -> String {
+        self.url.clone()
+    }
+    /// A session page (not the list).
+    pub fn is_session(&self) -> bool {
+        self.url != neil_core::claude_ai::home_url()
+    }
+}
+
+/// Everything Neil ever hands to the system browser: a GitHub pull request or a claude.ai
+/// page, each only from its validating constructor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BrowserLink {
+    Pr(PrLink),
+    Claude(ClaudeLink),
+}
+
+impl BrowserLink {
+    pub fn url(&self) -> String {
+        match self {
+            Self::Pr(l) => l.url(),
+            Self::Claude(l) => l.url(),
+        }
+    }
+    /// The last check before a URL leaves the app: a github pull URL of a valid slug and
+    /// number, or a URL `neil_core::claude_ai` accepts. Anything else is refused.
+    pub fn checked_url(&self) -> Option<String> {
+        let u = self.url();
+        let ok = match self {
+            Self::Pr(_) => is_github_pull_url(&u),
+            Self::Claude(_) => neil_core::claude_ai::is_claude_ai_url(&u),
+        };
+        ok.then_some(u)
+    }
+}
+
+/// `https://github.com/<owner>/<name>/pull/<n>` with a valid slug and a positive number.
+pub fn is_github_pull_url(u: &str) -> bool {
+    let Some(rest) = u.strip_prefix("https://github.com/") else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    match (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) {
+        (Some(o), Some(n), Some("pull"), Some(num), None) => {
+            format!("{o}/{n}").parse::<RepoSlug>().is_ok()
+                && num.bytes().all(|b| b.is_ascii_digit())
+                && num.parse::<u64>().is_ok_and(|n| n > 0)
+        }
+        _ => false,
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct UiState {
     /// The board as shown (narrowed by `query`).
@@ -177,6 +255,12 @@ pub struct UiState {
     pub search_hit: usize,
     /// The query changed: the shell jumps to the first match once it has them.
     pub search_jump: bool,
+    /// Configured profiles in display order (`profiles::tags`; set by the shell once).
+    pub profiles: Vec<crate::profiles::ProfileTag>,
+    /// The active profile: new sessions run under it (the orchestrator's, mirrored here).
+    pub profile: String,
+    /// Fleet narrowed to sessions of the active profile.
+    pub profile_only: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

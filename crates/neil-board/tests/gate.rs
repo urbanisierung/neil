@@ -41,6 +41,8 @@ fn board() -> Board {
         prs: vec![],
         archived: false,
         attention: vec![],
+        profile: "default".into(),
+        cloud_session_id: None,
     };
     build(&BoardInput {
         cfg: &load_str(include_str!("../../../examples/neil.toml")).unwrap(),

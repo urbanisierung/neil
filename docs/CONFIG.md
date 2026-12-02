@@ -4,7 +4,7 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 
 | Section | Keys |
 |---|---|
-| `[global]` | `data_dir` (sqlite lives here), `max_concurrent_sessions` (FIFO beyond), `claude_bin`, `default_environment` |
+| `[global]` | `data_dir` (sqlite lives here), `max_concurrent_sessions` (FIFO beyond), `claude_bin`, `default_environment`, `default_profile` (required with > 1 profile) |
 | `[backup]` | `dir` (absolute or `~/…`; default `<data_dir>/backups`), `keep` (rotation, default 7, ≥1), `interval_secs` (0 = off). Layers can only narrow: a later layer cannot introduce or move it. See [BACKUP.md](BACKUP.md) |
 | `[light]` | `rank` — permutation of `red blue yellow unknown pending green grey`, worst → best |
 | `[thresholds]` | `watchdog_secs` (no VT change ⇒ `vt.stall`), `context_warn_pct`, `poll_secs`, `auto_archive_after_secs` |
@@ -17,12 +17,13 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 | `[flow.<name>]` | `stages`, `stage.<s>.when`, `[[flow.<name>.problems]]` `name`, `when`, `light` |
 | `[[attention]]` | `name`, `when`, `priority`, `notify` |
 | `[[queue]]` | `name`, `filter`, `order` (`oldest\|newest\|priority`) |
-| `[group.<id>]` | `by` (`repo\|environment\|state\|light\|parent`), `title`, `order` |
+| `[group.<id>]` | `by` (`repo\|environment\|state\|light\|parent\|profile`), `title`, `order` |
 | `[surface.web]` / `[surface.remote]` | `enabled`, `port` (web; always 127.0.0.1), `fields`, `verbs` ⊆ compiled ceiling |
 | `[[web.view]]` | `id`, `title`, `queue` |
 | `[[bind]]` | `key` (e.g. `ctrl+shift+c`), `action` (`next_needs_me toggle_unread answer_yes answer_no answer_enter line_input compact toggle_archived select_up select_down cancel open_wizard:<id>`) |
 | `[[wizard]]` | `id`, `key`, `steps` (`ask`, `kind` = `choice\|text`, `from` = `repos\|environments\|queues`), `run = "spawn"` |
 | `[write.<name>]` | `shape` (compiled shape name), `verify` |
+| `[profiles.<name>]` | `label`, `claude_bin`, `claude_config_dir`, `home`, `data_dir`, `default_environment`, `environments`, `repos`, `work_dirs`, `notify` (`os\|slack`) — see [PROFILES.md](PROFILES.md) |
 | `[bridges.slack]` | `enabled`, `mode` (`webhook\|socket`), `channel`, `allowed_user_ids` (Slack user ids whose replies are accepted; empty ⇒ all inbound denied) |
 
 Layering (`/etc` → `~/.config` → `./neil.toml` → `--config`; later layers may only narrow): surfaces stay enabled only if every layer enables them; `[write.*]` entries survive only if identical in the earlier layer; `[[repos]]` merge per slug — `policy` may only stay or drop to `none`, `auto_merge` = earlier ∧ later, slugs new in a later layer get `none`/no auto-merge; `claude_bin` is fixed by the first layer that sets it; `[bridges.slack]` can only be narrowed — a later layer cannot introduce it (put it in your user config), `enabled` = earlier ∧ later, `mode` may drop socket → webhook but never upgrade (omitted ⇒ kept), `channel` is fixed by the first layer that sets it, `allowed_user_ids` intersect; omitting the section keeps the earlier one.

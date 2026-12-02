@@ -131,6 +131,7 @@ fn commands(
             add("Edit note…", "session", Action::EditNote);
         }
         add("Explain state (rule trace)", "session", Action::ToggleWhy);
+        add("Open session on claude.ai", "session", Action::OpenClaude);
         if !running && !s.archived && s.facts.repo.is_some() {
             add(
                 "Follow-up in the same repository…",
@@ -187,6 +188,27 @@ fn commands(
         "view",
         Action::ToggleAdvance,
     );
+    // Profiles: only with more than one. Entries are names from config, never free text.
+    if st.profiles.len() > 1 {
+        for p in &st.profiles {
+            let mut label = crate::profiles::switch_label(p);
+            if p.name == st.profile {
+                label.push_str(" (current)");
+            }
+            v.push((label, "profile", Action::SwitchProfile(p.name.clone())));
+        }
+        v.push((
+            if st.profile_only {
+                "Filter: all profiles".into()
+            } else {
+                "Filter: this profile only".into()
+            },
+            "view",
+            Action::ToggleProfileFilter,
+        ));
+    }
+    v.push(("Open claude.ai".into(), "fleet", Action::OpenClaudeHome));
+    let mut add = |label: &str, group: &'static str, a: Action| v.push((label.into(), group, a));
     add("Filter sessions…", "view", Action::Filter);
     if !st.query.is_empty() {
         add("Clear filter", "view", Action::ClearFilter);
