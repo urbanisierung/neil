@@ -112,6 +112,9 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
             "must be webhook|socket",
         ));
     }
+    if let Some(t) = &cfg.bridges.slack_threads {
+        slack_threads(t, &mut e);
+    }
 
     if let Some(n) = &cfg.integrations.narro {
         validate_narro(n, &mut e);
@@ -249,6 +252,62 @@ fn validate_narro(n: &super::schema::Narro, e: &mut Vec<ConfigError>) {
                 format!("{h:?}: lower-case host or *.domain.tld"),
             ));
         }
+    }
+}
+
+fn slack_id(s: &str, first: &[char]) -> bool {
+    s.len() >= 2
+        && s.starts_with(first)
+        && s.chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+}
+
+fn slack_threads(t: &crate::config::SlackThreads, e: &mut Vec<ConfigError>) {
+    let k = "bridges.slack_threads";
+    let cred_ok = match t.credential.split_once(':') {
+        Some(("keychain", n)) => !n.is_empty() && !n.contains(char::is_whitespace),
+        Some(("env", n)) => {
+            !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        }
+        _ => false,
+    };
+    if !cred_ok {
+        e.push(ConfigError::invalid(
+            format!("{k}.credential"),
+            "must be keychain:<name> or env:<VAR>",
+        ));
+    }
+    if !t.claude_user_id.is_empty() && !slack_id(&t.claude_user_id, &['U', 'W', 'B']) {
+        e.push(ConfigError::invalid(
+            format!("{k}.claude_user_id"),
+            "must be a Slack user id (U…)",
+        ));
+    }
+    if t.claude_user_id.is_empty() && !t.channels.is_empty() {
+        e.push(ConfigError::invalid(
+            format!("{k}.claude_user_id"),
+            "required when channels are watched",
+        ));
+    }
+    for c in &t.channels {
+        if !slack_id(c, &['C', 'G', 'D']) {
+            e.push(ConfigError::invalid(
+                format!("{k}.channels"),
+                format!("{c:?} is not a channel id (C…)"),
+            ));
+        }
+    }
+    if t.poll_secs < 15 {
+        e.push(ConfigError::invalid(
+            format!("{k}.poll_secs"),
+            "must be >= 15 (Slack rate limits)",
+        ));
+    }
+    if t.workspace_host.contains(['/', ':', ' ']) {
+        e.push(ConfigError::invalid(
+            format!("{k}.workspace_host"),
+            "host only, e.g. acme.slack.com",
+        ));
     }
 }
 

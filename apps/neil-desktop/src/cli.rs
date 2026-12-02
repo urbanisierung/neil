@@ -61,6 +61,9 @@ pub enum Cmd {
     Notify(NotifyCmd),
     #[command(subcommand)]
     Secret(SecretCmd),
+    /// Follow Slack threads where Claude is active (see docs/SLACK_THREADS.md)
+    #[command(subcommand)]
+    Slack(SlackCmd),
     /// Registered CLI tools Claude sessions may use (gh, kubectl, scripts…)
     Tools(ToolsArgs),
     /// Update neil to the latest GitHub release (sha256-verified, atomic replace)
@@ -81,6 +84,37 @@ pub enum ConfigCmd {
 pub enum SecretCmd {
     /// Read one line from stdin into the OS keychain
     Set { name: String },
+}
+
+#[derive(Subcommand)]
+pub enum SlackCmd {
+    /// List followed threads (unread first)
+    List {
+        #[arg(long)]
+        json: bool,
+        /// Every profile, not only the active one
+        #[arg(long)]
+        all: bool,
+    },
+    /// Follow a thread by its Slack link (`Copy link` on any message in it); uses the
+    /// active profile's Slack token
+    Follow { link: String },
+    /// Post a follow-up into a followed thread (`-` reads the text from stdin)
+    Reply {
+        id: i64,
+        text: String,
+        /// @-mention Claude so it picks the thread back up
+        #[arg(long)]
+        mention: bool,
+    },
+    /// Open the thread in Slack and mark it read
+    Open { id: i64 },
+    /// Mark a thread read
+    Read { id: i64 },
+    /// Stop following a thread (auto-discovery will not bring it back)
+    Unfollow { id: i64 },
+    /// Poll once now (discover + fetch new replies)
+    Poll,
 }
 
 #[derive(Subcommand)]

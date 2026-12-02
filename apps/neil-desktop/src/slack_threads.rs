@@ -1,0 +1,222 @@
+//! Slack thread following (Claude Tag): CLI commands, the background poller and
+//! "open in Slack". The token is resolved from the OS keychain or an env var named by
+//! `bridges.slack_threads.credential`; nothing works without it (fail closed).
+use crate::{cli::SlackCmd, wire};
+use anyhow::{Result, anyhow, bail};
+use neil_bridge::slack_threads::{
+    HttpSlackApi, SlackApi, ThreadPoller, follow_link, parse_thread_link, resolve_credential,
+    send_reply,
+};
+use neil_core::config::{Config, SlackThreads};
+use neil_runner::{Redactor, Secret};
+use neil_storage::{Db, SlackThreadRow};
+use std::{io::Read, path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
+use tokio_util::sync::CancellationToken;
+
+/// Test/mock override of the API base; `https://` or loopback `http://` only.
+const BASE_ENV: &str = "NEIL_SLACK_API_BASE";
+
+pub fn settings(cfg: &Config) -> Result<&SlackThreads> {
+    match &cfg.bridges.slack_threads {
+        Some(t) if t.enabled => Ok(t),
+        _ => bail!("Slack thread following is off: set [bridges.slack_threads] enabled = true"),
+    }
+}
+
+#[cfg(feature = "keychain")]
+fn keychain(name: &str) -> Option<Secret> {
+    Secret::from_keychain("neil", name).ok()
+}
+#[cfg(not(feature = "keychain"))]
+fn keychain(_: &str) -> Option<Secret> {
+    None
+}
+
+/// Token for `profile`, plus a redactor that knows it.
+pub fn api(t: &SlackThreads, profile: &str) -> Result<(Arc<dyn SlackApi>, Redactor)> {
+    let tok = resolve_credential(&t.credential, profile, &keychain).ok_or_else(|| {
+        anyhow!(
+            "no Slack token for profile {profile:?} ({}); store one with `neil secret set <name>` or set the env var",
+            t.credential
+        )
+    })?;
+    let red = Redactor::new(&[&tok]);
+    let api = match std::env::var(BASE_ENV) {
+        Ok(b) if !b.is_empty() => HttpSlackApi::with_base(&b, tok)?,
+        _ => HttpSlackApi::new(tok),
+    };
+    Ok((Arc::new(api), red))
+}
+
+/// Hand a followed thread's link to the system browser / Slack app. Only links that
+/// parse as `https://<workspace>.slack.com/archives/…` are ever opened; one argv entry
+/// to a fixed program, no shell.
+pub fn open_link(link: &str) -> Result<(), String> {
+    if parse_thread_link(link).is_none() {
+        return Err("refusing to open a link that is not a Slack thread".into());
+    }
+    #[cfg(target_os = "macos")]
+    let (prog, args): (&str, Vec<&str>) = ("open", vec![link]);
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let (prog, args): (&str, Vec<&str>) = ("xdg-open", vec![link]);
+    #[cfg(windows)]
+    let (prog, args): (&str, Vec<&str>) = ("rundll32", vec!["url.dll,FileProtocolHandler", link]);
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(prog)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("could not start {prog}: {e}"))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+fn now() -> i64 {
+    time::OffsetDateTime::now_utc().unix_timestamp()
+}
+
+/// Poll in the background for the default profile while the app runs. Silent no-op when
+/// the feature is off or no token is configured (logged once, no token in the log).
+pub fn spawn(w: &wire::Wire, profile: Option<&str>, stop: CancellationToken) {
+    let Ok(t) = settings(&w.cfg).cloned() else {
+        return;
+    };
+    let Ok(profile) = wire::resolve_profile(&w.cfg, profile) else {
+        return;
+    };
+    let profile = profile.as_str();
+    let (api, red) = match api(&t, profile) {
+        Ok(x) => x,
+        Err(e) => {
+            tracing::warn!("slack threads: {e}");
+            return;
+        }
+    };
+    let mut p = ThreadPoller::new(api, w.db.clone(), t, profile, red);
+    tokio::spawn(async move {
+        loop {
+            let r = p.tick(now()).await;
+            if let Some(e) = r.error {
+                tracing::warn!("slack threads: {e}");
+            }
+            tokio::select! {
+                _ = stop.cancelled() => break,
+                _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+            }
+        }
+    });
+}
+
+fn row_line(r: &SlackThreadRow) -> String {
+    let dot = if r.unread > 0 { "●" } else { " " };
+    let who = if r.claude_active { "claude" } else { "" };
+    format!(
+        "{dot} {:>4}  {:<3} {:<6} {:<4} {}  {}",
+        r.id,
+        r.unread,
+        who,
+        r.source,
+        r.title,
+        if r.last_text.is_empty() {
+            String::new()
+        } else {
+            format!("— {}", r.last_text)
+        }
+    )
+}
+
+fn row_json(r: &SlackThreadRow) -> serde_json::Value {
+    serde_json::json!({
+        "id": r.id, "profile": r.profile, "channel": r.channel, "thread_ts": r.thread_ts,
+        "link": r.link, "title": r.title, "source": r.source, "claude_active": r.claude_active,
+        "unread": r.unread, "reply_count": r.reply_count, "last_author": r.last_author,
+        "last_text": r.last_text, "updated_at": r.updated_at,
+    })
+}
+
+fn open_db(paths: &[PathBuf]) -> Result<(Config, Db)> {
+    let cfg = wire::load_validated(paths).map_err(|es| {
+        anyhow!(
+            es.iter()
+                .map(|e| e.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
+    })?;
+    let dir = wire::data_dir(&cfg);
+    std::fs::create_dir_all(&dir)?;
+    let db = Db::open(&dir.join("neil.db"))?;
+    Ok((cfg, db))
+}
+
+pub async fn cli(paths: &[PathBuf], profile: Option<&str>, cmd: SlackCmd) -> Result<ExitCode> {
+    let (cfg, db) = open_db(paths)?;
+    let t = settings(&cfg)?.clone();
+    let profile = wire::resolve_profile(&cfg, profile)?;
+    match cmd {
+        SlackCmd::List { json, all } => {
+            let rows = db.slack_threads((!all).then_some(profile.as_str()))?;
+            if json {
+                let v: Vec<_> = rows.iter().map(row_json).collect();
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            } else if rows.is_empty() {
+                println!("no followed threads (neil slack follow <link>)");
+            } else {
+                rows.iter().for_each(|r| println!("{}", row_line(r)));
+            }
+        }
+        SlackCmd::Follow { link } => {
+            let (api, red) = api(&t, &profile)?;
+            let r =
+                follow_link(api.as_ref(), &db, &profile, &t.claude_user_id, &red, &link).await?;
+            println!("{}", row_line(&r));
+        }
+        SlackCmd::Reply { id, text, mention } => {
+            let row = db.slack_thread(id)?;
+            let text = if text == "-" {
+                let mut s = String::new();
+                std::io::stdin().read_to_string(&mut s)?;
+                s
+            } else {
+                text
+            };
+            let (api, red) = api(&t, &row.profile)?;
+            send_reply(
+                api.as_ref(),
+                &db,
+                &t.claude_user_id,
+                &red,
+                id,
+                &text,
+                mention,
+            )
+            .await?;
+            println!("posted to thread {id}");
+        }
+        SlackCmd::Open { id } => {
+            let row = db.slack_thread(id)?;
+            open_link(&row.link).map_err(|e| anyhow!(e))?;
+            db.mark_slack_read(id)?;
+        }
+        SlackCmd::Read { id } => db.mark_slack_read(id)?,
+        SlackCmd::Unfollow { id } => db.dismiss_slack_thread(id)?,
+        SlackCmd::Poll => {
+            let (api, red) = api(&t, &profile)?;
+            let mut p = ThreadPoller::new(api, db.clone(), t, &profile, red);
+            let r = p.tick(now()).await;
+            if let Some(e) = r.error {
+                eprintln!("slack: {e}");
+                return Ok(ExitCode::from(1));
+            }
+            println!(
+                "discovered {} · polled {} · {} new unread",
+                r.discovered, r.polled, r.new_unread
+            );
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
