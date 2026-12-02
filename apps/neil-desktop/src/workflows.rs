@@ -1,6 +1,9 @@
 //! `neil wf …` and the workflow host: the engine's view of the orchestrator, the CAS
 //! write path, notifications and the keychain.
-use crate::{cli::WfCmd, wire::Wire};
+use crate::{
+    cli::{WfCmd, WfScheduleCmd},
+    wire::Wire,
+};
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use neil_board::Surface;
@@ -14,7 +17,11 @@ use neil_runner::{
 use neil_storage::{Db, SessionStatus};
 use neil_workflow::{
     ClaudeReq, Engine, GhRead, GhWrite, History, Host, Loaded, Origin, Registry, RunOpts,
-    SessionState, discover, engine::now_unix, host::parse_pr,
+    SessionState, discover,
+    engine::now_unix,
+    host::parse_pr,
+    sched::sched_opts,
+    schedule::{self, Spec},
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
@@ -35,16 +42,7 @@ pub struct WfHost {
 
 impl WfHost {
     pub fn new(w: &Wire, history: History, profile: String, drive: bool) -> Self {
-        Self {
-            orch: w.orchestrator.clone(),
-            db: w.db.clone(),
-            cfg: w.cfg.clone(),
-            gh: GhClient::new(w.runner.clone()),
-            history,
-            profile,
-            drive,
-            asked: Default::default(),
-        }
+        Parts::of(w).host(history, profile, drive)
     }
     fn asked(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, String>> {
         self.asked.lock().unwrap_or_else(|p| p.into_inner())
@@ -313,6 +311,75 @@ fn keychain(account: &str) -> Result<Secret, String> {
     ))
 }
 
+/// What a host is built from, so scheduled runs can get one host per profile.
+#[derive(Clone)]
+struct Parts {
+    orch: Arc<Orchestrator>,
+    db: Db,
+    cfg: Arc<neil_core::config::Config>,
+    runner: Arc<neil_runner::Runner<ProcessExec>>,
+}
+
+impl Parts {
+    fn of(w: &Wire) -> Self {
+        Self {
+            orch: w.orchestrator.clone(),
+            db: w.db.clone(),
+            cfg: w.cfg.clone(),
+            runner: w.runner.clone(),
+        }
+    }
+    fn host(&self, history: History, profile: String, drive: bool) -> WfHost {
+        WfHost {
+            orch: self.orch.clone(),
+            db: self.db.clone(),
+            cfg: self.cfg.clone(),
+            gh: GhClient::new(self.runner.clone()),
+            history,
+            profile,
+            drive,
+            asked: Default::default(),
+        }
+    }
+}
+
+/// Engines for scheduled runs, one per profile: the host (session profile, notify
+/// bridges, secrets) is exactly the schedule's profile. An unknown profile is refused.
+type SharedEngineFor = Arc<dyn Fn(&str) -> Result<Arc<Engine>, String> + Send + Sync>;
+
+fn engines(w: &Wire, history: History, kinds: Registry, drive: bool) -> SharedEngineFor {
+    let parts = Parts::of(w);
+    let cache: std::sync::Mutex<std::collections::HashMap<String, Arc<Engine>>> =
+        Default::default();
+    Arc::new(move |p: &str| {
+        if neil_core::config::profile(&parts.cfg, p).is_none() {
+            return Err("not a configured profile".into());
+        }
+        let mut c = cache.lock().unwrap_or_else(|x| x.into_inner());
+        Ok(c.entry(p.to_string())
+            .or_insert_with(|| {
+                let host = Arc::new(parts.host(history.clone(), p.to_string(), drive));
+                Arc::new(Engine::new(kinds.clone(), host, Some(history.clone())))
+            })
+            .clone())
+    })
+}
+
+/// A schedule whose profile is not configured makes the workflow invalid (fail closed at
+/// load, with the reason in `neil wf show` / `schedule ls`).
+fn check_profiles(ls: &mut [Loaded], cfg: &neil_core::config::Config) {
+    for l in ls {
+        if let Some(p) = l.wf.schedule.as_ref().and_then(|s| s.profile.as_deref())
+            && neil_core::config::profile::valid_profile_name(p)
+            && neil_core::config::profile(cfg, p).is_none()
+        {
+            l.errors.push(format!(
+                "schedule profile {p:?} is not configured (see [profiles.*] in neil.toml)"
+            ));
+        }
+    }
+}
+
 /// User dir first (wins on a name clash), then the repository of the working directory.
 pub fn dirs() -> Vec<(PathBuf, Origin)> {
     let mut v = vec![];
@@ -329,23 +396,54 @@ pub fn dirs() -> Vec<(PathBuf, Origin)> {
 }
 
 /// Built-in step kinds only (`neil wf …`: no plugin host runs in the CLI).
-pub fn load(h: &History) -> (Vec<Loaded>, Vec<neil_workflow::LoadError>) {
-    load_with(h, &Registry::builtin())
+pub fn load(
+    h: &History,
+    cfg: &neil_core::config::Config,
+) -> (Vec<Loaded>, Vec<neil_workflow::LoadError>) {
+    load_with(h, &Registry::builtin(), cfg)
 }
 
-pub fn load_with(h: &History, reg: &Registry) -> (Vec<Loaded>, Vec<neil_workflow::LoadError>) {
-    discover(&dirs(), reg, &|p| h.pinned(p))
+pub fn load_with(
+    h: &History,
+    reg: &Registry,
+    cfg: &neil_core::config::Config,
+) -> (Vec<Loaded>, Vec<neil_workflow::LoadError>) {
+    let (mut ls, errs) = discover(&dirs(), reg, &|p| h.pinned(p));
+    check_profiles(&mut ls, cfg);
+    (ls, errs)
 }
 
 /// Workflows the palette offers: runnable and without required inputs.
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
-pub fn palette_names(h: &History, reg: &Registry) -> Vec<String> {
-    load_with(h, reg)
+pub fn palette_names(h: &History, reg: &Registry, cfg: &neil_core::config::Config) -> Vec<String> {
+    load_with(h, reg, cfg)
         .0
         .into_iter()
         .filter(|l| l.runnable() && !l.wf.needs_inputs())
         .map(|l| l.wf.name)
         .collect()
+}
+
+/// The compiled schedule of a runnable workflow; the same guards as a manual run.
+fn scheduled(l: &Loaded) -> Result<Spec, String> {
+    if !l.errors.is_empty() {
+        return Err(format!("invalid: {}", l.errors.join("; ")));
+    }
+    if !l.trusted {
+        return Err("untrusted repository workflow (neil wf trust)".into());
+    }
+    let def = l.wf.schedule.as_ref().ok_or("has no [schedule]")?;
+    Spec::compile(def).map_err(|e| e.join("; "))
+}
+
+fn next_label(spec: &Spec, st: &schedule::State, name: &str, now: i64) -> String {
+    if !st.enabled(spec) {
+        return "off".into();
+    }
+    match st.next_fire(spec, name, now) {
+        Some(t) => format!("next {}", spec.display(t)),
+        None => "ended (outside its start / end window)".into(),
+    }
 }
 
 fn find<'a>(ls: &'a [Loaded], name: &str) -> Result<&'a Loaded> {
@@ -395,7 +493,7 @@ pub fn history_for(w: &Wire) -> Result<History> {
 
 pub async fn cmd(c: WfCmd, w: Wire, profile: String) -> Result<ExitCode> {
     let h = history_for(&w)?;
-    let (ls, errs) = load(&h);
+    let (ls, errs) = load(&h, &w.cfg);
     match c {
         WfCmd::List { json } => {
             if json {
@@ -557,9 +655,11 @@ pub async fn cmd(c: WfCmd, w: Wire, profile: String) -> Result<ExitCode> {
             println!("{}", if gone { "untrusted" } else { "was not trusted" });
             Ok(ExitCode::SUCCESS)
         }
+        WfCmd::Schedule(s) => schedule_cmd(s, &h, &ls),
         WfCmd::Serve => {
             let host = Arc::new(WfHost::new(&w, h.clone(), profile, true));
             let eng = Arc::new(Engine::new(Registry::builtin(), host, Some(h.clone())));
+            let ef = engines(&w, h.clone(), Registry::builtin(), true);
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<neil_workflow::LogLine>();
             tokio::spawn(async move {
                 while let Some(l) = rx.recv().await {
@@ -567,15 +667,16 @@ pub async fn cmd(c: WfCmd, w: Wire, profile: String) -> Result<ExitCode> {
                     println!("{} {} {step}{}", ts(l.ts), l.workflow, l.line);
                 }
             });
-            let hl = h.clone();
+            let (hl, cfg) = (h.clone(), w.cfg.clone());
             let sched = neil_workflow::Scheduler {
                 engine: eng,
+                engine_for: Box::new(move |p| ef(p)),
                 history: h,
-                load: Box::new(move || load(&hl).0),
+                load: Box::new(move || load(&hl, &cfg).0),
                 sink: Some(tx),
                 every: Duration::from_secs(5),
             };
-            println!("serving cron and event triggers; Ctrl-C to stop");
+            println!("serving schedules and event triggers; Ctrl-C to stop");
             sched
                 .serve(async {
                     let _ = tokio::signal::ctrl_c().await;
@@ -586,6 +687,92 @@ pub async fn cmd(c: WfCmd, w: Wire, profile: String) -> Result<ExitCode> {
     }
 }
 
+fn schedule_cmd(c: WfScheduleCmd, h: &History, ls: &[Loaded]) -> Result<ExitCode> {
+    let now = now_unix();
+    let one = |name: &str| -> Result<(Spec, schedule::State)> {
+        let l = find(ls, name)?;
+        let spec = scheduled(l).map_err(|e| anyhow!("{name}: {e}"))?;
+        Ok((spec, h.sched_state(name).map_err(|e| anyhow!(e))?))
+    };
+    match c {
+        WfScheduleCmd::Ls { json } => {
+            let mut rows = vec![];
+            for l in ls.iter().filter(|l| l.wf.schedule.is_some()) {
+                let name = &l.wf.name;
+                let def = l.wf.schedule.as_ref().expect("filtered");
+                let st = h.sched_state(name).map_err(|e| anyhow!(e))?;
+                let (state, next, spec) = match scheduled(l) {
+                    Err(e) => ("invalid".to_string(), e, None),
+                    Ok(spec) => {
+                        let on = if st.enabled(&spec) { "on" } else { "off" };
+                        (on.into(), next_label(&spec, &st, name, now), Some(spec))
+                    }
+                };
+                rows.push(json!({
+                    "name": name, "state": state, "next": next,
+                    "next_unix": spec.as_ref().and_then(|s| st.next_fire(s, name, now)),
+                    "profile": def.profile, "cron": def.cron, "every": def.every,
+                    "timezone": def.timezone, "missed": format!("{:?}", def.missed).to_lowercase(),
+                    "overlap": format!("{:?}", def.overlap).to_lowercase(),
+                    "last_run": st.last_run, "queued": st.queued.is_some(),
+                }));
+            }
+            if json {
+                println!("{}", serde_json::to_string_pretty(&rows)?);
+            } else if rows.is_empty() {
+                println!(
+                    "no scheduled workflows (add [schedule] to a workflow; see docs/WORKFLOWS.md)"
+                );
+            } else {
+                for r in &rows {
+                    let s = |k: &str| r[k].as_str().unwrap_or("-").to_string();
+                    println!(
+                        "{:<24} {:<8} {:<12} {}{}",
+                        s("name"),
+                        s("state"),
+                        s("profile"),
+                        s("next"),
+                        r["last_run"]
+                            .as_i64()
+                            .map(|t| format!("  (last {})", ts(t)))
+                            .unwrap_or_default()
+                    );
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        WfScheduleCmd::Enable { name } => toggle(h, ls, &name, Some(true), now),
+        WfScheduleCmd::Disable { name } => toggle(h, ls, &name, Some(false), now),
+        WfScheduleCmd::Reset { name } => toggle(h, ls, &name, None, now),
+        WfScheduleCmd::Next { name, count } => {
+            let (spec, st) = one(&name)?;
+            if !st.enabled(&spec) {
+                println!("{name}: schedule is off (`neil wf schedule enable {name}`)");
+            }
+            let first = st.next_fire(&spec, &name, now);
+            let ups = spec.upcoming(&name, now, count);
+            if ups.is_empty() {
+                println!("{name}: no further runs (outside its start / end window)");
+            }
+            for (i, t) in ups.iter().enumerate() {
+                // The stored next run wins for the first line (it may differ after an edit).
+                let t = if i == 0 { first.unwrap_or(*t) } else { *t };
+                println!("{}  ({})", spec.display(t), ts(t));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+fn toggle(h: &History, ls: &[Loaded], name: &str, on: Option<bool>, now: i64) -> Result<ExitCode> {
+    let l = find(ls, name)?;
+    let spec = scheduled(l).map_err(|e| anyhow!("{name}: {e}"))?;
+    h.set_sched_enabled(name, on).map_err(|e| anyhow!(e))?;
+    let st = h.sched_state(name).map_err(|e| anyhow!(e))?;
+    println!("{name}: {}", next_label(&spec, &st, name, now));
+    Ok(ExitCode::SUCCESS)
+}
+
 /// Workflows inside the app: palette runs, the live log buffer and the trigger scheduler.
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub struct Live {
@@ -593,6 +780,9 @@ pub struct Live {
     /// Built-ins plus the running plugins' `workflow-steps` kinds.
     kinds: Registry,
     history: History,
+    cfg: Arc<neil_core::config::Config>,
+    /// Scheduled runs and "run now": the schedule's own profile.
+    engine_for: SharedEngineFor,
     log: Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
     tx: tokio::sync::mpsc::UnboundedSender<neil_workflow::LogLine>,
     rt: tokio::runtime::Handle,
@@ -608,6 +798,7 @@ impl Live {
         let history = history_for(w)?;
         let host = Arc::new(WfHost::new(w, history.clone(), profile, false));
         let engine = Arc::new(Engine::new(kinds.clone(), host, Some(history.clone())));
+        let engine_for = engines(w, history.clone(), kinds.clone(), false);
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<neil_workflow::LogLine>();
         let log = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
         let buf = log.clone();
@@ -626,6 +817,8 @@ impl Live {
             engine,
             kinds,
             history,
+            cfg: w.cfg.clone(),
+            engine_for,
             log,
             tx,
             rt: tokio::runtime::Handle::current(),
@@ -633,7 +826,65 @@ impl Live {
     }
 
     pub fn names(&self) -> Vec<String> {
-        palette_names(&self.history, &self.kinds)
+        palette_names(&self.history, &self.kinds, &self.cfg)
+    }
+
+    /// Runnable scheduled workflows with their next run (palette).
+    pub fn schedules(&self) -> Vec<neil_ui::ScheduleLine> {
+        let now = now_unix();
+        load_with(&self.history, &self.kinds, &self.cfg)
+            .0
+            .iter()
+            .filter(|l| l.runnable())
+            .filter_map(|l| {
+                let spec = Spec::compile(l.wf.schedule.as_ref()?).ok()?;
+                let st = self.history.sched_state(&l.wf.name).ok()?;
+                Some(neil_ui::ScheduleLine {
+                    name: l.wf.name.clone(),
+                    enabled: st.enabled(&spec),
+                    next: next_label(&spec, &st, &l.wf.name, now),
+                })
+            })
+            .collect()
+    }
+
+    /// Palette: run now under the schedule's profile, or toggle the schedule.
+    pub fn schedule(&self, name: &str, op: neil_ui::ScheduleOp) -> Result<String, String> {
+        let (ls, _) = load_with(&self.history, &self.kinds, &self.cfg);
+        let l = ls
+            .into_iter()
+            .find(|l| l.wf.name == name)
+            .ok_or(format!("no workflow {name:?}"))?;
+        let spec = scheduled(&l)?;
+        match op {
+            neil_ui::ScheduleOp::Enable | neil_ui::ScheduleOp::Disable => {
+                let on = op == neil_ui::ScheduleOp::Enable;
+                self.history.set_sched_enabled(name, Some(on))?;
+                Ok(format!("Schedule {name} {}", if on { "on" } else { "off" }))
+            }
+            neil_ui::ScheduleOp::RunNow => {
+                let eng = (self.engine_for)(&spec.profile)
+                    .map_err(|e| format!("profile {:?}: {e}", spec.profile))?;
+                let mut o = sched_opts(&spec, "schedule:now", None);
+                o.sink = Some(self.tx.clone());
+                let tx = self.tx.clone();
+                self.rt.spawn(async move {
+                    if let Err(e) = eng.run(&l, o).await {
+                        let _ = tx.send(neil_workflow::LogLine {
+                            run_id: String::new(),
+                            workflow: l.wf.name.clone(),
+                            step: None,
+                            line: format!("not started: {e}"),
+                            ts: now_unix(),
+                        });
+                    }
+                });
+                Ok(format!(
+                    "Workflow {name} started (profile {})",
+                    spec.profile
+                ))
+            }
+        }
     }
 
     pub fn lines(&self) -> Vec<String> {
@@ -647,7 +898,7 @@ impl Live {
 
     /// Start in the background. Refused when it is not runnable or needs inputs.
     pub fn start(&self, name: &str) -> Result<(), String> {
-        let (ls, _) = load_with(&self.history, &self.kinds);
+        let (ls, _) = load_with(&self.history, &self.kinds, &self.cfg);
         let l = ls
             .into_iter()
             .find(|l| l.wf.name == name)
@@ -686,13 +937,15 @@ impl Live {
         Ok(())
     }
 
-    /// Cron and event triggers until `stop`.
+    /// Schedules and event triggers until `stop`.
     pub fn spawn_scheduler(&self, stop: tokio_util::sync::CancellationToken) {
-        let (hl, kinds) = (self.history.clone(), self.kinds.clone());
+        let (hl, kinds, cfg) = (self.history.clone(), self.kinds.clone(), self.cfg.clone());
+        let ef = self.engine_for.clone();
         let sched = neil_workflow::Scheduler {
             engine: self.engine.clone(),
+            engine_for: Box::new(move |p| ef(p)),
             history: self.history.clone(),
-            load: Box::new(move || load_with(&hl, &kinds).0),
+            load: Box::new(move || load_with(&hl, &kinds, &cfg).0),
             sink: Some(self.tx.clone()),
             every: Duration::from_secs(5),
         };

@@ -342,6 +342,22 @@ pub fn snapshot(
         action: Action::RunWorkflow(w.clone()),
         light: None,
     }));
+    for s in &st.schedules {
+        use crate::model::ScheduleOp::*;
+        let item = |label: String, op| PaletteItem {
+            label,
+            detail: format!("schedule · {}", s.next),
+            keys: None,
+            action: Action::Schedule(s.name.clone(), op),
+            light: None,
+        };
+        all.push(item(format!("Schedule: run {} now", s.name), RunNow));
+        all.push(if s.enabled {
+            item(format!("Schedule: disable {}", s.name), Disable)
+        } else {
+            item(format!("Schedule: enable {}", s.name), Enable)
+        });
+    }
     all.extend(st.tools.iter().map(|t| PaletteItem {
         label: format!("Tool: {}", t.name),
         detail: format!("tool · {}", t.detail),

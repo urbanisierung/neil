@@ -1,9 +1,9 @@
 //! Whole-workflow checks. Every error is collected; any error ⇒ the workflow never runs.
 use crate::{
-    cron::Cron,
     def::{Trigger, Workflow},
     dur,
     kinds::Registry,
+    schedule::Spec,
     template,
 };
 use neil_rules::Expr;
@@ -60,21 +60,10 @@ pub fn validate(wf: &Workflow, reg: &Registry) -> Vec<String> {
     for (i, t) in wf.triggers.iter().enumerate() {
         match t {
             Trigger::Manual => {}
-            Trigger::Cron { cron, utc_offset } => {
-                if let Err(x) = Cron::parse(cron) {
-                    e(format!("trigger {i}: {x}"));
-                }
-                if let Some(o) = utc_offset
-                    && let Err(x) = crate::sched::parse_offset(o)
-                {
-                    e(format!("trigger {i}: {x}"));
-                }
-                if !required.is_empty() {
-                    e(format!(
-                        "trigger {i}: cron cannot fill required inputs {required:?}"
-                    ));
-                }
-            }
+            Trigger::Cron { cron, .. } => e(format!(
+                "trigger {i}: cron triggers were replaced by [schedule] (explicit timezone and profile): \
+                 cron = {cron:?}, timezone = \"Europe/Berlin\", profile = \"default\" (see docs/WORKFLOWS.md)"
+            )),
             Trigger::Event {
                 event,
                 cond,
@@ -106,6 +95,23 @@ pub fn validate(wf: &Workflow, reg: &Registry) -> Vec<String> {
                 for r in &required {
                     if !map.contains_key(*r) {
                         e(format!("trigger {i}: required input {r:?} not mapped"));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(s) = &wf.schedule {
+        match Spec::compile(s) {
+            Err(xs) => xs.into_iter().for_each(&mut e),
+            Ok(sp) => {
+                for k in sp.inputs.keys() {
+                    if !inputs.contains(k.as_str()) {
+                        e(format!("schedule: unknown input {k:?}"));
+                    }
+                }
+                for r in &required {
+                    if !sp.inputs.contains_key(*r) {
+                        e(format!("schedule: required input {r:?} has no value"));
                     }
                 }
             }

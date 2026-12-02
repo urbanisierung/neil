@@ -20,6 +20,9 @@ CREATE TABLE IF NOT EXISTS wf_log(
   PRIMARY KEY(run_id, seq));
 CREATE TABLE IF NOT EXISTS wf_writes(op TEXT NOT NULL, key TEXT NOT NULL, state TEXT NOT NULL, reason TEXT, ts INTEGER NOT NULL, PRIMARY KEY(op, key));
 CREATE TABLE IF NOT EXISTS wf_trust(path TEXT PRIMARY KEY, sha256 TEXT NOT NULL, ts INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS wf_schedule(
+  workflow TEXT PRIMARY KEY, fingerprint TEXT NOT NULL DEFAULT '', next_due INTEGER,
+  enabled INTEGER, queued INTEGER, last_run INTEGER);
 ";
 
 /// A `running` run without a heartbeat for this long is considered dead.
@@ -306,6 +309,69 @@ impl History {
             .with_conn(|c| c.execute("DELETE FROM wf_trust WHERE path=?1", params![path]))
             .map(|n| n > 0)
             .map_err(e)
+    }
+
+    /// Schedule state of a workflow (default when never stored).
+    pub fn sched_state(&self, workflow: &str) -> R<crate::schedule::State> {
+        self.0.with_conn(|c| {
+            c.query_row(
+                "SELECT fingerprint,next_due,enabled,queued,last_run FROM wf_schedule WHERE workflow=?1",
+                params![workflow],
+                |x| {
+                    Ok(crate::schedule::State {
+                        fingerprint: x.get(0)?,
+                        next_due: x.get(1)?,
+                        enabled: x.get(2)?,
+                        queued: x.get(3)?,
+                        last_run: x.get(4)?,
+                    })
+                },
+            )
+            .optional()
+            .map(Option::unwrap_or_default)
+            .map_err(e)
+        })
+    }
+    /// Stores the tick's result; the user toggle (`enabled`) is kept as it is in the
+    /// database, so a toggle from another process is never overwritten.
+    pub fn save_sched(&self, workflow: &str, s: &crate::schedule::State) -> R<()> {
+        self.0
+            .with_conn(|c| {
+                c.execute(
+                    "INSERT INTO wf_schedule(workflow,fingerprint,next_due,queued,last_run) VALUES(?1,?2,?3,?4,?5)
+                     ON CONFLICT(workflow) DO UPDATE SET fingerprint=?2,next_due=?3,queued=?4,last_run=?5",
+                    params![workflow, s.fingerprint, s.next_due, s.queued, s.last_run],
+                )
+            })
+            .map(|_| ())
+            .map_err(e)
+    }
+    /// User toggle (`None` = follow the file). Clears the next run and any queued run, so
+    /// re-enabling never fires a slot from while it was off.
+    pub fn set_sched_enabled(&self, workflow: &str, on: Option<bool>) -> R<()> {
+        self.0
+            .with_conn(|c| {
+                c.execute(
+                    "INSERT INTO wf_schedule(workflow,enabled) VALUES(?1,?2)
+                     ON CONFLICT(workflow) DO UPDATE SET enabled=?2,next_due=NULL,queued=NULL",
+                    params![workflow, on],
+                )
+            })
+            .map(|_| ())
+            .map_err(e)
+    }
+    /// A live (non-dry, heartbeat not stale) run of `workflow` exists.
+    pub fn running(&self, workflow: &str, now: i64) -> R<bool> {
+        self.0.with_conn(|c| {
+            c.query_row(
+                "SELECT 1 FROM wf_runs WHERE workflow=?1 AND status='running' AND dry_run=0 AND heartbeat >= ?2",
+                params![workflow, now - STALE_SECS],
+                |_| Ok(()),
+            )
+            .optional()
+            .map(|o| o.is_some())
+            .map_err(e)
+        })
     }
 
     /// Session events after `after` (ascending), of the given kinds. For event triggers.

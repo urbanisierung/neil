@@ -511,6 +511,8 @@ pub async fn run() -> Result<ExitCode> {
         // Nor workflows: nothing runs in the demo.
         workflows: Arc::new(Vec::new),
         run_workflow: Arc::new(|_: &str| Err("not available in the demo".into())),
+        schedules: Arc::new(Vec::new),
+        schedule: Arc::new(|_: &str, _| Err("not available in the demo".into())),
         wf_log: Arc::new(Vec::new),
         detail: Arc::new(move |id| d.detail(id)),
         why: Arc::new(move |id| y.why(id)),

@@ -63,7 +63,8 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::SwitchProfile(_)
         | Cmd::Plugin { .. }
         | Cmd::Refresh
-        | Cmd::RunWorkflow(_) => Ok(()),
+        | Cmd::RunWorkflow(_)
+        | Cmd::Schedule(..) => Ok(()),
     };
     r.map_err(|e| e.to_string())
 }
@@ -218,6 +219,10 @@ pub fn App() -> Element {
                     let wf = (h.workflows)();
                     if ui.peek().workflows != wf {
                         ui.write().workflows = wf;
+                    }
+                    let sc = (h.schedules)();
+                    if ui.peek().schedules != sc {
+                        ui.write().schedules = sc;
                     }
                     let wl = (h.wf_log)();
                     if ui.peek().wf_log != wl {
@@ -520,6 +525,13 @@ pub fn App() -> Element {
                 ui.write().toast = Some(match (h.run_workflow)(n) {
                     Ok(()) => crate::Toast::ok(format!("Workflow {n} started")),
                     Err(e) => crate::Toast::error(format!("Workflow {n} not started — {e}")),
+                });
+                continue;
+            }
+            if let Cmd::Schedule(n, op) = &cmd {
+                ui.write().toast = Some(match (h.schedule)(n, *op) {
+                    Ok(m) => crate::Toast::ok(m),
+                    Err(e) => crate::Toast::error(format!("Schedule {n}: {e}")),
                 });
                 continue;
             }
