@@ -36,17 +36,31 @@ app ◀── effects (redacted, cut, rate limited): notice · inbox item · wri
   app. The app only does a non-blocking `try_send`; a full queue drops the job and counts
   it (`Stats::dropped`).
 - **Budgets per call.** `on-event`: 20 ms wall clock (epoch deadline, 1 ms ticks) and
-  50 M fuel. `on-command` / `run-step`: 2 s and 2 G fuel. Linear memory is capped at
-  64 MiB. A trap or overrun discards the instance (a fresh one is built for the next call);
-  3 failures in a row suspend the plugin until neil restarts (a desktop notice says so).
+  50 M fuel. `on-command` / `run-step`: 2 s and 2 G fuel. Each plugin instance gets one
+  linear memory of at most 64 MiB (the total), at most 4 tables of at most 10 000 slots
+  each and at most 4 core instances; a `memory.grow` / `table.grow` past a limit traps
+  (the guest never gets -1 back to retry in smaller steps). A trap or overrun discards the
+  instance (a fresh one is built for the next call); 3 failures in a row suspend the
+  plugin until neil restarts (a desktop notice says so).
+- **Instantiation runs on the plugin's thread**, after the epoch ticker has started, under
+  the same fuel and wall-clock budget as `on-command`; starting neil never runs plugin
+  code on the caller's thread.
 - **AOT cache.** The first start compiles the component and writes `plugin.cwasm` next to
   it. Later starts load the cache only if its key matches: component sha256, the engine's
-  compatibility hash and the cache file's own sha256. Anything else recompiles.
+  compatibility hash and the cache file's own sha256. Loading compiled code runs it
+  natively, so the cache is also used only when it is private to the user (Unix): the
+  plugin directory is owned by the user and not group/world-writable (`install` creates it
+  0700; a looser directory owned by the user is tightened to 0700), and `plugin.cwasm` /
+  `plugin.cwasm.key` are regular files (symlinks are not followed) owned by the user and
+  not group/world-writable (they are written 0600). Anything else recompiles from the
+  sha256-verified `plugin.wasm`.
 - **Empty WASI context.** No preopened directories, no environment, no arguments, no
   sockets; stdout/stderr go nowhere. The only way out is the `host` interface below.
-- **Plugin output is untrusted.** Every string a plugin hands back is passed through the
-  redactor, cut (titles 140, bodies 1000, log lines 512 chars) and rate limited per
-  minute (notices 10, inbox 30, write requests 5, log 60).
+- **Plugin output is untrusted.** Every string a plugin hands back has its control
+  characters removed (except newline and tab; before redaction, so they cannot split a
+  secret), is passed through the redactor, cut (titles 140, bodies 1000, log lines and
+  errors 512, `run-step` answers 65 536 chars) and rate limited per minute (notices 10,
+  inbox 30, write requests 5, log 60).
 - **Nothing on the hot path calls a plugin.** Palette entries come from the manifest; the
   fleet snapshot a plugin reads is refreshed every 2 s off the hot path (pointer swap);
   event filtering (`wants`) is a string compare.

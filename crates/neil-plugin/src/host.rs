@@ -46,6 +46,11 @@ const TICK: Duration = Duration::from_millis(1);
 const TITLE_MAX: usize = 140;
 const BODY_MAX: usize = 1000;
 const LOG_MAX: usize = 512;
+/// A `run-step` answer (chars); it becomes workflow step outputs.
+pub const STEP_MAX: usize = 64 * 1024;
+/// Table slots per table (initial size included). Rust-built components use well
+/// under a hundred; the cap stops one `table.grow` from committing gigabytes.
+pub const TABLE_ELEMENTS: usize = 10_000;
 
 pub type RedactFn = dyn Fn(&str) -> String + Send + Sync;
 
@@ -231,9 +236,99 @@ fn engine_hash(e: &Engine) -> u64 {
     h.finish()
 }
 
+/// Owner / permission checks for the compiled-code cache. Deserializing a `.cwasm`
+/// runs native code, so a cache file is only trusted when nobody but the current user
+/// can have written it: the directory and the file are owned by the user and not
+/// group/world-writable, and the file is not a symlink.
+#[cfg(unix)]
+mod cache_fs {
+    use std::{
+        fs,
+        io::{Read, Write},
+        os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+        path::Path,
+    };
+
+    fn euid() -> u32 {
+        // SAFETY: `geteuid` has no preconditions and cannot fail.
+        #[allow(unsafe_code)]
+        unsafe {
+            libc::geteuid()
+        }
+    }
+
+    fn private(m: &fs::Metadata) -> bool {
+        m.uid() == euid() && m.mode() & 0o022 == 0
+    }
+
+    /// The directory is ours (tightened to 0700 if it is ours but looser).
+    pub fn dir_ok(dir: &Path) -> bool {
+        let Ok(m) = fs::symlink_metadata(dir) else {
+            return false;
+        };
+        if !m.is_dir() || m.uid() != euid() {
+            return false;
+        }
+        if m.mode() & 0o077 != 0 {
+            let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+        }
+        fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && private(&m))
+    }
+
+    /// Reads a cache file only if it is a regular file (never through a symlink),
+    /// owned by the user and not group/world-writable.
+    pub fn read(p: &Path) -> Option<Vec<u8>> {
+        let mut f = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(p)
+            .ok()?;
+        let m = f.metadata().ok()?;
+        if !m.is_file() || !private(&m) {
+            return None;
+        }
+        let mut v = Vec::with_capacity(m.len() as usize);
+        f.read_to_end(&mut v).ok()?;
+        Some(v)
+    }
+
+    /// Creates `p` afresh, mode 0600.
+    pub fn write(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        let _ = fs::remove_file(p);
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(p)?
+            .write_all(bytes)
+    }
+}
+
+#[cfg(not(unix))]
+mod cache_fs {
+    use std::{fs, path::Path};
+    pub fn dir_ok(dir: &Path) -> bool {
+        fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir())
+    }
+    pub fn read(p: &Path) -> Option<Vec<u8>> {
+        let m = fs::symlink_metadata(p).ok()?;
+        if !m.is_file() {
+            return None;
+        }
+        fs::read(p).ok()
+    }
+    pub fn write(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        let _ = fs::remove_file(p);
+        fs::write(p, bytes)
+    }
+}
+
 /// Loads a component, using `<dir>/plugin.cwasm` when its key matches (component
 /// sha256, engine hash, cwasm sha256), else compiling and refreshing the cache.
-/// `expect_sha` is the granted sha256: anything else fails closed.
+/// `expect_sha` is the granted sha256: anything else fails closed. The cache is
+/// used (read or written) only when the directory and the cache files are private
+/// to the current user (see `cache_fs`); otherwise the component is compiled.
 pub fn load_component(
     engine: &Engine,
     dir: &Path,
@@ -245,16 +340,19 @@ pub fn load_component(
     if sha != expect_sha {
         return Err("tampered".into());
     }
+    let cache = cache && cache_fs::dir_ok(dir);
     let (cwasm_p, key_p) = (dir.join("plugin.cwasm"), dir.join("plugin.cwasm.key"));
     let key_prefix = format!("{sha}:{:016x}:", engine_hash(engine));
     if cache
-        && let (Ok(key), Ok(bytes)) = (fs::read_to_string(&key_p), fs::read(&cwasm_p))
-        && key == format!("{key_prefix}{}", hex::encode(Sha256::digest(&bytes)))
+        && let (Some(key), Some(bytes)) = (cache_fs::read(&key_p), cache_fs::read(&cwasm_p))
+        && key == format!("{key_prefix}{}", hex::encode(Sha256::digest(&bytes))).as_bytes()
     {
         // SAFETY: the bytes are exactly what `precompile_component` wrote for this
         // engine configuration and this granted component: the key binds the
         // component sha256, the engine's compatibility hash and the cwasm's own
-        // sha256. The cache lives in the user's data dir next to the component.
+        // sha256, and both files (and their directory) are owned by the current user,
+        // not group/world-writable and not symlinks, so no other user can have
+        // planted them.
         #[allow(unsafe_code)]
         if let Ok(c) = unsafe { Component::deserialize(engine, &bytes) } {
             return Ok(c);
@@ -268,10 +366,25 @@ pub fn load_component(
         .map_err(|e| e.to_string())?;
     let key = format!("{key_prefix}{}", hex::encode(Sha256::digest(&bytes)));
     let tmp = dir.join("plugin.cwasm.tmp");
-    if fs::write(&tmp, &bytes).is_ok() && fs::rename(&tmp, &cwasm_p).is_ok() {
-        let _ = fs::write(&key_p, key);
+    let _ = fs::remove_file(&key_p);
+    if cache_fs::write(&tmp, &bytes).is_ok() && fs::rename(&tmp, &cwasm_p).is_ok() {
+        let _ = cache_fs::write(&key_p, key.as_bytes());
     }
     Component::new(engine, &wasm).map_err(|e| e.to_string())
+}
+
+/// The store limits every plugin instance runs under: one linear memory of at most
+/// `memory_limit` bytes, a few tables of at most [`TABLE_ELEMENTS`] slots, a few
+/// core instances; a refused grow traps (instead of returning -1 to the guest).
+pub fn store_limits(memory_limit: usize) -> StoreLimits {
+    StoreLimitsBuilder::new()
+        .memory_size(memory_limit)
+        .memories(1)
+        .table_elements(TABLE_ELEMENTS)
+        .tables(4)
+        .instances(4)
+        .trap_on_grow_failure(true)
+        .build()
 }
 
 struct Rate {
@@ -312,6 +425,19 @@ impl WasiView for State {
     }
 }
 
+/// Drops control characters (terminal escapes, NUL, …) but keeps `\n` and `\t`.
+fn strip_controls(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
+        .collect()
+}
+
+/// What every string a plugin hands back goes through: control characters dropped
+/// (first, so they cannot split a secret past the redactor), redacted, cut.
+pub fn clean_text(redact: &RedactFn, s: &str, max: usize) -> String {
+    cut(&redact(&strip_controls(s)), max)
+}
+
 fn cut(s: &str, max: usize) -> String {
     match s.char_indices().nth(max) {
         Some((i, _)) => format!("{}…", &s[..i]),
@@ -335,7 +461,7 @@ impl State {
         Ok(())
     }
     fn clean(&self, s: &str, max: usize) -> String {
-        cut(&(self.redact)(s), max)
+        clean_text(&*self.redact, s, max)
     }
     fn emit(&self, e: Effect) {
         let _ = self.effects.try_send(e);
@@ -453,12 +579,7 @@ impl Worker {
             granted: self.granted.clone(),
             wasi,
             table: ResourceTable::new(),
-            limits: StoreLimitsBuilder::new()
-                .memory_size(self.cfg.memory_limit)
-                .instances(16)
-                .tables(16)
-                .memories(4)
-                .build(),
+            limits: store_limits(self.cfg.memory_limit),
             effects: self.effects.clone(),
             fleet: self.fleet.clone(),
             redact: self.cfg.redact.clone(),
@@ -515,8 +636,8 @@ impl Worker {
             Job::Step { kind, input, reply } => {
                 let r = p.call_run_step(&mut *store, &kind, &input);
                 let (out, res) = match r {
-                    Ok(Ok(s)) => (Ok((self.cfg.redact)(&s)), Ok(Ok(()))),
-                    Ok(Err(e)) => (Err(cut(&(self.cfg.redact)(&e), LOG_MAX)), Ok(Err(e))),
+                    Ok(Ok(s)) => (Ok(clean_text(&*self.cfg.redact, &s, STEP_MAX)), Ok(Ok(()))),
+                    Ok(Err(e)) => (Err(clean_text(&*self.cfg.redact, &e, LOG_MAX)), Ok(Err(e))),
                     Err(e) => (Err("plugin failed".into()), Err(e)),
                 };
                 let _ = reply.send(out);
@@ -536,7 +657,7 @@ impl Worker {
                 let _ = self.effects.try_send(Effect::Failed {
                     plugin: self.plugin.clone(),
                     call: call.into(),
-                    error: cut(&(self.cfg.redact)(&msg), LOG_MAX),
+                    error: clean_text(&*self.cfg.redact, &msg, LOG_MAX),
                 });
                 true
             }
@@ -553,7 +674,7 @@ impl Worker {
         let _ = self.effects.try_send(Effect::Failed {
             plugin: self.plugin.clone(),
             call: call.into(),
-            error: cut(&(self.cfg.redact)(&error), LOG_MAX),
+            error: clean_text(&*self.cfg.redact, &error, LOG_MAX),
         });
         if n >= u64::from(self.cfg.max_failures) {
             self.stats.suspended.store(true, Ordering::Relaxed);
@@ -601,6 +722,22 @@ impl PluginHost {
                 );
             }
         };
+        // The epoch ticker runs before any plugin code does (instantiation can run a
+        // component's start function), so every call into a plugin has a wall-clock
+        // deadline. It is stopped again below if no plugin loads.
+        let ticker = (!plugins.is_empty()).then(|| {
+            let (engine, stop) = (engine.clone(), stop.clone());
+            std::thread::Builder::new()
+                .name("plugin-epoch".into())
+                .spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        std::thread::sleep(TICK);
+                        engine.increment_epoch();
+                    }
+                })
+                .ok()
+        });
+        let mut ticker = ticker.flatten();
         let mut linker = Linker::<State>::new(&engine);
         let linked = wasmtime_wasi::p2::add_to_linker_sync(&mut linker)
             .and_then(|_| Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s));
@@ -638,13 +775,15 @@ impl PluginHost {
                     stats: stats.clone(),
                     live: None,
                 };
-                // Instantiate up front so the first event does not pay for it.
-                if let Ok(l) = w.instantiate() {
-                    w.live = Some(l);
-                }
                 let thread = std::thread::Builder::new()
                     .name(format!("plugin-{name}"))
                     .spawn(move || {
+                        // Instantiate up front so the first event does not pay for it;
+                        // on the plugin's own thread (under fuel and the epoch
+                        // deadline), never on the caller's.
+                        if let Ok(l) = w.instantiate() {
+                            w.live = Some(l);
+                        }
                         while let Ok(job) = rx.recv() {
                             if !w.run(job) {
                                 break;
@@ -663,24 +802,18 @@ impl PluginHost {
                 }
             }
         }
-        let ticker = (!handles.is_empty()).then(|| {
-            let (engine, stop) = (engine.clone(), stop.clone());
-            std::thread::Builder::new()
-                .name("plugin-epoch".into())
-                .spawn(move || {
-                    while !stop.load(Ordering::Relaxed) {
-                        std::thread::sleep(TICK);
-                        engine.increment_epoch();
-                    }
-                })
-                .ok()
-        });
+        if handles.is_empty() {
+            stop.store(true, Ordering::Relaxed);
+            if let Some(t) = ticker.take() {
+                let _ = t.join();
+            }
+        }
         (
             Self {
                 plugins: handles,
                 fleet,
                 stop,
-                ticker: ticker.flatten(),
+                ticker,
             },
             erx,
             errs,

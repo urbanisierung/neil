@@ -19,6 +19,9 @@ tokio = { workspace = true, features = ["sync"] }
 wasmtime = { version = "51", default-features = false, features = ["cranelift", "component-model", "runtime", "std", "parallel-compilation"], optional = true }
 wasmtime-wasi = { version = "51", default-features = false, features = ["p2"], optional = true }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [features]
 default = ["runtime"]
 ## The wasmtime runtime. Without it the manifest, registry and CLI still work, but

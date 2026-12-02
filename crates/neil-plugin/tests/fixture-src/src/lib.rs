@@ -45,11 +45,20 @@ impl Guest for P {
                 Err(v.len().to_string())
             }
             "trap" => panic!("boom"),
+            // One `memory.grow` far past the host's cap: must trap, not return -1.
+            "grow" => {
+                let r = core::arch::wasm32::memory_grow(0, 1 << 14);
+                Err(format!("grow returned {r}"))
+            }
             other => Err(format!("unknown {other}")),
         }
     }
 
     fn run_step(kind: String, input_json: String) -> Result<String, String> {
+        if kind == "raw" {
+            // Hands the input back verbatim (any length, control characters included).
+            return Ok(input_json);
+        }
         Ok(format!("{{\"kind\":\"{kind}\",\"len\":{}}}", input_json.len()))
     }
 }

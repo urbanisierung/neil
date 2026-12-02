@@ -145,6 +145,13 @@ impl Registry {
         let sha = sha256_file(&comp)?;
         let dest = self.dir(&m.name)?;
         fs::create_dir_all(&dest)?;
+        // Private to the user: the host trusts the compiled-code cache kept here only
+        // if nobody else can write the directory.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&dest, fs::Permissions::from_mode(0o700))?;
+        }
         let wasm = fs::read(&comp)?;
         write_atomic(&dest.join("plugin.wasm"), &wasm)?;
         // The installed manifest always points at the copied component.
