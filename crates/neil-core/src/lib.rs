@@ -11,7 +11,7 @@ pub mod notify_rt;
 pub mod prompt;
 
 pub use bus::EventBus;
-pub use error::ConfigError;
+pub use error::{ConfigError, Located};
 pub use event::{Event, NewEvent};
 pub use ids::{EnvId, PrRef, RepoSlug, SessionId};
 pub use light::{Light, LightRank};

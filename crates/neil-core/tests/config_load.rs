@@ -86,11 +86,15 @@ fn duplicate_ids() {
 }
 
 #[test]
-fn layered_missing_skipped_and_required() {
+fn layered_missing_skipped_and_defaults() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path().join("a.toml");
     std::fs::write(&p, EX).unwrap();
     let c = load_layered(&[d.path().join("missing.toml"), p]).unwrap();
     assert_eq!(c.global.max_concurrent_sessions, 4);
-    assert!(load_layered(&[d.path().join("missing.toml")]).is_err());
+    // No file at all is a first run, not an error: built-in defaults.
+    assert_eq!(
+        load_layered(&[d.path().join("missing.toml")]).unwrap(),
+        Config::default()
+    );
 }
