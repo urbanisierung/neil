@@ -125,8 +125,11 @@ fn line_input_and_wizard() {
     s.input.clear();
     type_text(&mut s, "acme/api");
     reduce(&mut s, Submit, &ctx);
+    type_text(&mut s, "local");
+    reduce(&mut s, Submit, &ctx);
     type_text(&mut s, "do it");
-    assert!(matches!(&reduce(&mut s, Submit, &ctx)[..], [Cmd::Spawn(r)] if r.task == "do it"));
+    assert!(matches!(&reduce(&mut s, Submit, &ctx)[..], [Cmd::Spawn(r)]
+        if r.task == "do it" && r.location == Some(neil_core::Location::Local) && r.dir.is_none()));
     assert!(matches!(s.mode, Mode::Normal) && s.wizard.is_none());
     reduce(&mut s, OpenWizard("spawn".into()), &ctx);
     reduce(&mut s, Cancel, &ctx);
@@ -239,6 +242,9 @@ fn wizard_enter_takes_the_highlighted_choice_and_click_picks() {
     // Enter with nothing typed accepts the default (first) choice
     assert!(reduce(&mut s, Submit, &ctx).is_empty());
     assert_eq!(s.wizard.as_ref().unwrap().answers["repo"], "acme/api");
+    // where: the profile default comes first
+    assert!(reduce(&mut s, Submit, &ctx).is_empty());
+    assert_eq!(s.wizard.as_ref().unwrap().answers["where"], "cloud");
     type_text(&mut s, "fix the bug");
     let cmds = reduce(&mut s, Submit, &ctx);
     assert!(matches!(&cmds[..], [Cmd::Spawn(r)] if r.task == "fix the bug"));

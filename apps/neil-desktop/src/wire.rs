@@ -30,7 +30,9 @@ pub const GUARD_CEILING: GuardCeiling = GuardCeiling {
         "terminate",
     ],
     shapes: Shape::NAMES,
-    fields: &["id", "title", "light", "state", "repo", "unread", "pinned"],
+    fields: &[
+        "id", "title", "light", "state", "repo", "unread", "pinned", "location",
+    ],
     overlay: &["pin", "mute", "note", "snooze"],
 };
 

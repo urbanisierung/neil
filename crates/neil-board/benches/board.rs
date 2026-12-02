@@ -35,6 +35,8 @@ pub fn fleet(n: usize) -> Vec<SessionView> {
                 archived: i % 50 == 49,
                 profile: "default".into(),
                 cloud_session_id: None,
+                location: Default::default(),
+                work_dir: None,
                 attention: if k == 1 {
                     vec![AttentionHit {
                         name: "decision".into(),

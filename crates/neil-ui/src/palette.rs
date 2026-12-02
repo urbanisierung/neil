@@ -170,7 +170,7 @@ fn commands(
     }
     for w in &cfg.wizard {
         add(
-            &format!("New session ({})…", w.id),
+            &crate::wizard::palette_label(w),
             "fleet",
             Action::OpenWizard(w.id.clone()),
         );

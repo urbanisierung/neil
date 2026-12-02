@@ -38,8 +38,8 @@ fn wal_on_file_db() {
 #[test]
 fn migrate_idempotent_and_newer_refused() {
     let mut c = rusqlite::Connection::open_in_memory().unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 3);
-    assert_eq!(migrate(&mut c).unwrap(), 3);
+    assert_eq!(migrate(&mut c).unwrap(), 4);
+    assert_eq!(migrate(&mut c).unwrap(), 4);
     c.pragma_update(None, "user_version", 99).unwrap();
     assert!(matches!(
         migrate(&mut c),
@@ -295,11 +295,30 @@ fn v1_database_migrates_to_default_profile() {
         [],
     )
     .unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 3);
+    assert_eq!(migrate(&mut c).unwrap(), 4);
     let p: String = c
         .query_row("SELECT profile FROM sessions WHERE id='s1'", [], |r| {
             r.get(0)
         })
         .unwrap();
     assert_eq!(p, "default");
+}
+
+#[test]
+fn v3_database_migrates_to_cloud_location() {
+    let mut c = rusqlite::Connection::open_in_memory().unwrap();
+    migrate(&mut c).unwrap();
+    c.execute(
+        "INSERT INTO sessions(id,env_id,title,status,prompt_sha,created_at,updated_at) VALUES ('s1','default','t','exited','',1,1)",
+        [],
+    )
+    .unwrap();
+    let (l, d): (String, Option<String>) = c
+        .query_row(
+            "SELECT location, work_dir FROM sessions WHERE id='s1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((l.as_str(), d), ("cloud", None));
 }

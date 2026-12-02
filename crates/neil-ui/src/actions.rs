@@ -796,7 +796,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             let Some(repo) = v.facts.repo.clone() else {
                 return toast(st, "This session has no repository to continue in");
             };
-            match crate::next_steps::prefilled_wizard(ctx.cfg, &repo) {
+            match crate::next_steps::prefilled_wizard(ctx.cfg, &repo, Some(v.location)) {
                 Some(mut run) => {
                     // A follow-up runs as the ended session's profile (same login, same
                     // repository) while that profile is still configured; else the active one.

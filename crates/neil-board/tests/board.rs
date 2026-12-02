@@ -32,6 +32,8 @@ fn sv(i: &str, parent: Option<&str>, repo: &str, light: Light) -> SessionView {
         attention: vec![],
         profile: "default".into(),
         cloud_session_id: None,
+        location: Default::default(),
+        work_dir: None,
     }
 }
 fn run(c: &Config, rank: &LightRank, s: &[SessionView], now: i64, f: BoardFilter) -> Board {

@@ -67,6 +67,8 @@ fn spawn_repo(st: &mut UiState, c: &neil_core::config::Config, v: &[SessionView]
     assert_eq!(p.picked, Some(0), "the first repo is highlighted");
     assert_eq!(st.choice, 0);
     reduce(st, Submit, &ctx!(c, v));
+    // where: the highlighted (profile default) location
+    reduce(st, Submit, &ctx!(c, v));
     st.input = "do it".into();
     match &reduce(st, Submit, &ctx!(c, v))[..] {
         [Cmd::Spawn(r)] => r.repo.as_ref().unwrap().to_string(),
