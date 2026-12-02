@@ -31,6 +31,7 @@ pub fn seeded(dir: &std::path::Path) -> Db {
             created_at: i as i64,
             updated_at: i as i64,
             archived_at: None,
+            profile: "default".into(),
         })
         .unwrap();
         for k in 0..EVENTS_PER {
