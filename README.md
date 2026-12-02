@@ -22,8 +22,9 @@ Binary: `neil`.
 - Rule-driven state/light/attention/queues (CEL), PR flow tracking, `neil explain <session>`.
 - Guarded input: answers/lines need a fresh PTY guard; writes only via compiled `gh` shapes, CAS-verified.
 - Slack/OS notifications, optional loopback-only web surface, per-surface field/verb allowlists.
+- WebAssembly plugins (any language → component): sandboxed, capability-granted, off the hot path. See [docs/PLUGINS.md](docs/PLUGINS.md).
 
-Cargo features: `gui`, `ghostty` (needs Zig), `web` (default), `keychain`, `full`.
+Cargo features: `gui`, `ghostty` (needs Zig), `web` (default), `plugins` (default), `keychain`, `full`.
 
 ## Desktop app
 
@@ -78,6 +79,7 @@ neil config check [PATH]             # exit 0 ok / 2 with all errors
 neil backup [--out PATH]             # consistent db snapshot (safe while running)
 neil restore PATH                    # replace the db from a backup (Neil must be quit)
 neil secret set slack-webhook        # stdin -> keychain (feature `keychain`)
+neil plugin install DIR | list [--json] | enable NAME --grant a,b|--grant-all | disable NAME | remove NAME
 ```
 
 ## Config

@@ -28,7 +28,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # Each budgets bench exits non-zero when an op is over its budget.
       - run: |
-          for p in neil-vt neil-storage neil-ui; do
+          for p in neil-vt neil-storage neil-ui neil-plugin; do
             cargo bench -p "$p" --bench budgets | tee -a "$GITHUB_STEP_SUMMARY"
           done
 

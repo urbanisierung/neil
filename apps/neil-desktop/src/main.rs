@@ -2,6 +2,7 @@
 mod cli;
 #[cfg(feature = "gui")]
 mod demo;
+mod plugin;
 mod source;
 #[cfg(feature = "web")]
 mod web;
@@ -131,6 +132,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         #[cfg(feature = "gui")]
         Some(Cmd::Demo) => demo::run().await,
         Some(Cmd::Update { check }) => self_update(check).await,
+        Some(Cmd::Plugin(c)) => plugin::cli(&paths, c),
         Some(Cmd::Backup { out }) => backup_cmd(&paths, out),
         Some(Cmd::Restore { path }) => restore_cmd(&paths, &path),
         None => run_app(&paths, cli.profile.as_deref()).await,
@@ -260,6 +262,9 @@ async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<
     tokio::spawn(web::serve(w.clone(), stop.clone()));
     source::spawn_all(&w, stop.clone());
     let orch = tokio::spawn(w.orchestrator.clone().run(stop.clone()));
+    // Plugins run on their own threads; the orchestrator only ever try_sends to them.
+    #[cfg(feature = "plugins")]
+    let plugins = plugin::start(&w, stop.clone());
     #[cfg(feature = "gui")]
     {
         let (v, b, t, d, y) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone());
@@ -277,6 +282,10 @@ async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<
             why: Arc::new(move |id| y.why(id)),
             open: Arc::new(wire::open_in_browser),
             prefs_dir: Some(wire::data_dir(&w.cfg)),
+            #[cfg(feature = "plugins")]
+            plugins: plugin::gui_hooks(plugins.as_ref()),
+            #[cfg(not(feature = "plugins"))]
+            plugins: Default::default(),
         });
         stop.cancel();
     }
@@ -287,5 +296,8 @@ async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<
         stop.cancel();
     }
     let _ = orch.await;
+    // Stops the plugin workers (each finishes its current call, bounded by its budget).
+    #[cfg(feature = "plugins")]
+    drop(plugins);
     Ok(ExitCode::SUCCESS)
 }

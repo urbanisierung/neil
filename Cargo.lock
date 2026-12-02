@@ -4128,6 +4128,7 @@ dependencies = [
  "neil-core",
  "neil-github",
  "neil-orchestrator",
+ "neil-plugin",
  "neil-rules",
  "neil-runner",
  "neil-storage",
@@ -4186,6 +4187,7 @@ dependencies = [
 name = "neil-plugin"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "hex",
  "serde",
  "serde_json",
@@ -7997,7 +7999,7 @@ dependencies = [
  "cranelift-frontend",
  "cranelift-native",
  "gimli",
- "itertools",
+ "itertools 0.14.0",
  "log",
  "object",
  "pulley-interpreter",

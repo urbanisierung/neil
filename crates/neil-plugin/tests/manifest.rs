@@ -82,3 +82,14 @@ fn unsupported_api_version() {
         Err(ManifestError::Api(2))
     ));
 }
+
+#[test]
+fn example_plugin_manifest_is_valid() {
+    let p = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/plugins/fleet-digest/plugin.toml"
+    );
+    let m = PluginManifest::from_toml(&std::fs::read_to_string(p).unwrap()).unwrap();
+    assert_eq!(m.name, "fleet-digest");
+    assert!(m.wants_event("session.failed"));
+}

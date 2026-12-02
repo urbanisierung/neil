@@ -82,8 +82,9 @@ pub fn resolve_profile(cfg: &Config, cli: Option<&str>) -> Result<String> {
 }
 
 pub fn build_wire(paths: &[PathBuf], profile: Option<&str>) -> Result<Wire> {
-    let cfg = load_validated(paths).map_err(join_errors)?;
+    let mut cfg = load_validated(paths).map_err(join_errors)?;
     let dir = data_dir(&cfg);
+    crate::plugin::merge_rules(&mut cfg, &dir.join("plugins"));
     let profile = resolve_profile(&cfg, profile)?;
     wire_from(cfg, &dir, Arc::new(CloudCliBackend::new()), profile)
 }

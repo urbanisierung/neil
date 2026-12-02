@@ -9,6 +9,8 @@
 | Fail closed | guards/gates/verify errors deny; `Gate::default()` denies | `gate.rs`, `write_cas.rs` |
 | `checking` writes never auto-retried | `neil-runner::write` | `write_cas.rs` |
 | Secrets only stdin/keychain; never logged/stored | `Secret` (no Debug/Serialize), `Redactor` on events, logs, bridge text | `redact.rs` |
+| Plugins never write; capabilities granted per sha256 | `neil-plugin` (closed `Capability` enum, grant bound to component sha256, `request-write` only queues an effect) | `neil-plugin/tests/{registry,host}.rs` |
+| Plugins never block the app | `PluginHost::dispatch` = `try_send` to a bounded queue; fuel + epoch budget per call; suspend after repeated failures | `neil-plugin/tests/host.rs`, `benches/budgets.rs` |
 | Local web binds 127.0.0.1 only | `neil-desktop::web::LoopbackAddr` (sole ctor) | `web.rs` tests |
 
 ## Threat notes
@@ -18,4 +20,5 @@
 - Web surface: fields not allowlisted are absent from JSON; verbs default to none; no bind-address setting exists.
 - Remote surface has no listening socket in this release (Slack inbound only).
 - The `gui` build pulls pre-release dependencies; treat it as experimental.
+- Plugins are untrusted code: wasm sandbox with an empty WASI context (no files, env, args, sockets), memory cap, fuel and wall-clock budgets. Their text output is redacted, cut and rate limited. See [PLUGINS.md](PLUGINS.md).
 - Packaging/signing (v0.4) is not part of this release.

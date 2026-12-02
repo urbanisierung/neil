@@ -695,6 +695,11 @@ impl PluginHost {
             .any(|h| h.has(Capability::Events) && h.manifest.wants_event(kind))
     }
 
+    /// Whether any plugin may read the fleet (so the app keeps a snapshot fresh).
+    pub fn wants_fleet(&self) -> bool {
+        self.plugins.iter().any(|h| h.has(Capability::ReadFleet))
+    }
+
     /// Queues an event for every plugin that asked for its kind. Never blocks.
     pub fn dispatch(&self, ev: Arc<PluginEvent>) {
         for h in &self.plugins {

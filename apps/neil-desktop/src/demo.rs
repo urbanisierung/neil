@@ -428,6 +428,7 @@ pub async fn run() -> Result<ExitCode> {
         // View preferences live in the demo's own throwaway dir (fresh on every run, removed
         // below): the demo never reads or writes the real data dir, so shots stay the same.
         prefs_dir: fresh.then(|| dir.clone()),
+        plugins: Default::default(),
     });
     stop.cancel();
     let _ = std::fs::remove_dir_all(&dir);

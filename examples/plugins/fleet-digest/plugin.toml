@@ -1,0 +1,16 @@
+name = "fleet-digest"
+version = "0.1.0"
+description = "Counts session lifecycle events, notifies on failures, and adds a fleet digest command and workflow step."
+api = 1
+component = "plugin.wasm"
+# Every capability is asked for here and must be granted with `neil plugin enable`.
+capabilities = ["events", "read-fleet", "notify", "inbox", "palette", "workflow-steps"]
+events = ["session.*"]
+
+[[command]]
+id = "digest"
+title = "Fleet digest (sessions by light)"
+
+[[step]]
+kind = "fleet-count"
+description = "Returns {\"total\":N,\"by_light\":{...}} for the current fleet"

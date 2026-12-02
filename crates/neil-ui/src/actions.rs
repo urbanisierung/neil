@@ -51,6 +51,13 @@ pub enum Cmd {
         id: SessionId,
         back: usize,
     },
+    /// Hand a palette command to a plugin (queued, never waited on; the plugin can only
+    /// ask for effects, it never writes).
+    Plugin {
+        plugin: String,
+        command: String,
+        session: Option<SessionId>,
+    },
     Refresh,
 }
 
@@ -682,6 +689,13 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 select(st, id);
             }
             vec![]
+        }
+        Action::RunPlugin { plugin, command } => {
+            vec![Cmd::Plugin {
+                plugin,
+                command,
+                session: st.selected.clone(),
+            }]
         }
         Action::ToggleAdvance => {
             st.advance = !st.advance;

@@ -177,6 +177,17 @@ pub struct UiState {
     pub search_hit: usize,
     /// The query changed: the shell jumps to the first match once it has them.
     pub search_jump: bool,
+    /// Palette commands contributed by enabled plugins granted `palette`.
+    pub plugin_commands: Vec<PluginCommand>,
+}
+
+/// A palette command a plugin contributed (from its manifest; listing it never calls
+/// into the plugin).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginCommand {
+    pub plugin: String,
+    pub command: String,
+    pub title: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

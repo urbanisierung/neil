@@ -59,6 +59,9 @@ pub enum Cmd {
     Config(ConfigCmd),
     #[command(subcommand)]
     Secret(SecretCmd),
+    /// Install, grant and manage WebAssembly plugins (see docs/PLUGINS.md)
+    #[command(subcommand)]
+    Plugin(PluginCmd),
     /// Update neil to the latest GitHub release (sha256-verified, atomic replace)
     Update {
         /// Only report whether a newer release exists
@@ -77,4 +80,29 @@ pub enum ConfigCmd {
 pub enum SecretCmd {
     /// Read one line from stdin into the OS keychain
     Set { name: String },
+}
+
+#[derive(Subcommand)]
+pub enum PluginCmd {
+    /// Install from a directory with plugin.toml + the component (installed disabled)
+    Install { path: PathBuf },
+    /// List installed plugins, their grants and status
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Grant capabilities and enable (the grant is bound to the component's sha256)
+    Enable {
+        name: String,
+        /// Capabilities to grant, comma-separated (a subset of what the plugin asks for)
+        #[arg(long, value_delimiter = ',', conflicts_with = "grant_all")]
+        grant: Vec<String>,
+        /// Grant every capability the plugin's manifest asks for
+        #[arg(long)]
+        grant_all: bool,
+    },
+    /// Stop loading a plugin (grants are kept)
+    Disable { name: String },
+    /// Delete a plugin and its grants
+    Remove { name: String },
 }

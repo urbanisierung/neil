@@ -44,6 +44,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::CopyTerm { .. }
         | Cmd::CopyQuestion(_)
         | Cmd::CopyMatch { .. }
+        | Cmd::Plugin { .. }
         | Cmd::Refresh => Ok(()),
     };
     r.map_err(|e| e.to_string())
@@ -62,7 +63,10 @@ pub fn App() -> Element {
     // View preferences (theme, order, auto-advance) come back from the data dir; a missing
     // or broken file means defaults (`prefs.rs`).
     let mut ui = use_signal(|| {
-        let mut st = UiState::default();
+        let mut st = UiState {
+            plugin_commands: h.plugins.commands.clone(),
+            ..UiState::default()
+        };
         if let Some(dir) = h.prefs_dir.as_deref() {
             crate::prefs::load(dir).apply(&mut st);
         }
@@ -329,6 +333,24 @@ pub fn App() -> Element {
         };
         for cmd in cmds {
             if matches!(cmd, Cmd::Refresh) {
+                kick += 1;
+                continue;
+            }
+            // Plugin commands are queued to the plugin's own thread; nothing waits here.
+            if let Cmd::Plugin {
+                plugin,
+                command,
+                session,
+            } = cmd
+            {
+                let r = match &h.plugins.run {
+                    Some(run) => run(&plugin, &command, session),
+                    None => Err("plugins are not loaded".into()),
+                };
+                ui.write().toast = Some(match r {
+                    Ok(()) => crate::Toast::ok(format!("Sent to plugin {plugin}")),
+                    Err(e) => crate::Toast::warn(format!("Plugin {plugin}: {e}")),
+                });
                 kick += 1;
                 continue;
             }

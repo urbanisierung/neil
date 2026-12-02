@@ -2057,6 +2057,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         Cmd::Batch(_) | Cmd::CopyTerm { .. } | Cmd::CopyQuestion(_) | Cmd::CopyMatch { .. } => {
             return None;
         }
+        Cmd::Plugin { plugin, .. } => format!("Sent to plugin {plugin}"),
         Cmd::Refresh => return None,
     })
 }

@@ -27,3 +27,14 @@ runtime = ["dep:wasmtime", "dep:wasmtime-wasi"]
 
 [dev-dependencies]
 tempfile.workspace = true
+criterion = { version = "0.5", default-features = false }
+
+[[bench]]
+name = "plugin"
+harness = false
+required-features = ["runtime"]
+
+[[bench]]
+name = "budgets"
+harness = false
+required-features = ["runtime"]

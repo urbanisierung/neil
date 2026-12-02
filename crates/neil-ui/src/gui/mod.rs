@@ -21,6 +21,15 @@ pub type NoticesFn = dyn Fn() -> Vec<crate::Notice> + Send + Sync;
 pub type DetailFn = dyn Fn(&SessionId) -> SessionDetail + Send + Sync;
 pub type WhyFn = dyn Fn(&SessionId) -> Why + Send + Sync;
 pub type OpenFn = dyn Fn(&PrLink) -> Result<(), String> + Send + Sync;
+/// Queues a plugin command (plugin, command, selected session); never blocks.
+pub type PluginRunFn = dyn Fn(&str, &str, Option<SessionId>) -> Result<(), String> + Send + Sync;
+
+/// Plugin palette commands and how to run them (empty when no plugin is loaded).
+#[derive(Clone, Default)]
+pub struct PluginHooks {
+    pub commands: Vec<crate::PluginCommand>,
+    pub run: Option<Arc<PluginRunFn>>,
+}
 
 /// Everything the GUI needs; built by `neil-desktop::wire`.
 pub struct GuiHandle {
@@ -45,6 +54,8 @@ pub struct GuiHandle {
     /// Where the view preferences live (`prefs.rs`): the configured data dir, or the
     /// demo's throwaway dir. `None` = nothing is loaded or saved.
     pub prefs_dir: Option<std::path::PathBuf>,
+    /// Commands contributed by enabled plugins.
+    pub plugins: PluginHooks,
 }
 
 static HANDLE: OnceLock<GuiHandle> = OnceLock::new();

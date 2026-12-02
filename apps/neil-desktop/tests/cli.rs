@@ -163,3 +163,43 @@ fn backup_then_restore_round_trip() {
         .assert()
         .failure();
 }
+
+#[test]
+fn plugin_install_needs_explicit_grant_then_lists() {
+    let d = tempfile::tempdir().unwrap();
+    let cfg = write_cfg(d.path(), "claude");
+    let src = d.path().join("p");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        src.join("plugin.toml"),
+        "name = \"p\"\nversion = \"1\"\napi = 1\ncapabilities = [\"notify\", \"inbox\"]\n",
+    )
+    .unwrap();
+    std::fs::write(src.join("plugin.wasm"), b"\0asm").unwrap();
+    let run = |args: &[&str]| {
+        neil()
+            .arg("--config")
+            .arg(&cfg)
+            .arg("plugin")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(run(&["install", src.to_str().unwrap()]).status.success());
+    // No grant given: fail closed, list what it asks for.
+    let out = run(&["enable", "p"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("notify"));
+    // A capability it did not ask for cannot be granted.
+    assert!(
+        !run(&["enable", "p", "--grant", "request-write"])
+            .status
+            .success()
+    );
+    assert!(run(&["enable", "p", "--grant", "notify"]).status.success());
+    let out = run(&["list", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v[0]["enabled"], true);
+    assert_eq!(v[0]["granted"], serde_json::json!(["notify"]));
+    assert!(run(&["remove", "p"]).status.success());
+}

@@ -11,7 +11,7 @@ cargo bench -p neil-ui --bench ui                 # one crate / bench
 cargo bench -p neil-ui --bench ui -- fleet        # filter by name
 cargo bench --workspace --bench vt --bench board --bench rules --bench storage --bench ui \
   -- --warm-up-time 1 --measurement-time 2 --sample-size 20   # quick profile (as on PRs)
-cargo bench -p neil-vt --bench budgets            # budget check (also neil-storage, neil-ui)
+cargo bench -p neil-vt --bench budgets            # budget check (also neil-storage, neil-ui, neil-plugin)
 ```
 
 Compare two states locally with [critcmp](https://github.com/BurntSushi/critcmp):
@@ -33,6 +33,7 @@ harness, which rejects criterion flags. Name the benches with `--bench`.
 | `board` (neil-board) | `build` for 20 / 200 / 2000 sessions (groups, trees, sorting, needs-me) |
 | `ui` (neil-ui) | per size 20 / 200 / 2000: board build, `fleet_rows_for`, `fleet_window_at`, the full frame (rows + window + annotate), top bar, `visible_ids`, `filter_board`, `fleet_html`; palette `score` and `search` |
 | `rules` (neil-rules) | CEL state step per event, attention per session and for 2000, queue, replay of 1000 events, config compile |
+| `plugin` (neil-plugin) | plugin host per event: `wants` / `dispatch` with no subscriber, `dispatch` caller side (`try_send`), end-to-end `on-event` round trip (queue hop + wasm call) in batches of 1000 |
 | `storage` (neil-storage) | on-disk WAL DB with 2000 sessions and 100k events: `append_event`, `list_sessions`, `events_since`, `recent_events`, `unread_count` (one and for all 2000) |
 
 ## Budgets
@@ -51,6 +52,9 @@ flake; a real regression of an order of magnitude still fails.
 | `events_since` one session / `unread_count` one session | 2 / 1 ms | ~0.03 / 0.012 ms |
 | `unread_count` for all 2000 sessions (board read) | 150 ms | ~33 ms |
 | `append_event` | 2 ms | ~0.012 ms |
+| Plugin `dispatch`, no subscriber / one subscriber (caller side) | 2 / 20 µs | ~17 / 60 ns |
+| Plugin `on-event` end to end per event (queue hop + wasm call) | 200 µs | ~0.6 µs |
+| Start with a cached `.cwasm` (1 plugin) | 250 ms | ~1.5 ms |
 
 ## Regression reporting (CI)
 

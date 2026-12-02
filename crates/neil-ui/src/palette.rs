@@ -166,6 +166,16 @@ fn commands(
             Action::OpenWizard(w.id.clone()),
         );
     }
+    for c in &st.plugin_commands {
+        add(
+            &format!("{} ({})", c.title, c.plugin),
+            "plugin",
+            Action::RunPlugin {
+                plugin: c.plugin.clone(),
+                command: c.command.clone(),
+            },
+        );
+    }
     add(
         "Jump to next session that needs you",
         "fleet",

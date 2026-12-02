@@ -173,6 +173,11 @@ pub enum Action {
     WizardBack,
     /// Move the selection by this many rows (fleet "more" markers; not bindable).
     SelectBy(i32),
+    /// Run a plugin's palette command (from the palette only; not bindable).
+    RunPlugin {
+        plugin: String,
+        command: String,
+    },
     /// Fold the selected session's children away (or step to its parent).
     FoldTree,
     /// Unfold them (or step to the first child).
