@@ -71,7 +71,8 @@ pub fn App() -> Element {
     // Window height in logical px at 100 % zoom: pages the help overlay.
     let mut win_h_px = use_signal(|| crate::Layout::WINDOW.1 as f32);
     let mut views = use_signal(Vec::<SessionView>::new);
-    let mut term = use_signal(|| None::<TermSnap>);
+    // The snapshot with the session it was taken for (`model::snap_for`).
+    let mut term = use_signal(|| None::<(SessionId, TermSnap)>);
     let mut detail = use_signal(SessionDetail::default);
     let mut fit = use_signal(|| view::fit(crate::Layout::WINDOW.0 as f32));
     let mut fleet_px = use_signal(|| view::fleet_px(crate::Layout::WINDOW.1 as f32));
@@ -100,6 +101,7 @@ pub fn App() -> Element {
             let mut jumped_left = 0u32;
             let mut jump_seen = 0u64;
             let mut prefs_saved = crate::prefs::Prefs::of(&ui.peek());
+            let mut last_tick = std::time::Instant::now();
             loop {
                 // A changed preference is written once (three fixed words, nothing else);
                 // a failure is reported without content and not retried until the next change.
@@ -131,7 +133,10 @@ pub fn App() -> Element {
                 // After the app moved the selection, answers are held back for 0.8 s.
                 {
                     let (j, seq) = (ui.peek().jumped, ui.peek().jump_seq);
-                    if crate::model::hold_step(j, seq, &mut jump_seen, &mut jumped_left, 40) {
+                    // Real elapsed time: a slow tick must not stretch the hold.
+                    let dt = crate::model::tick_dt(last_tick.elapsed().as_millis());
+                    last_tick = std::time::Instant::now();
+                    if crate::model::hold_step(j, seq, &mut jump_seen, &mut jumped_left, dt) {
                         let mut w = ui.write();
                         w.jumped = false;
                         w.advanced_from = None;
@@ -186,8 +191,11 @@ pub fn App() -> Element {
                     if changed {
                         set_board(&mut ui.write(), b);
                     }
-                    // Views carry ages, overlay flags and PRs: refresh with every read.
-                    views.set(v);
+                    // Views carry ages, overlay flags and PRs: refresh when a read differs
+                    // (an unconditional set would re-render the whole app on every read).
+                    if !crate::model::same_views(&views.peek(), &v) {
+                        views.set(v);
+                    }
                     // The start flag is used up by the first board read, empty or not.
                     if super::take_start_inbox() {
                         boot_inbox.set(true);
@@ -255,9 +263,11 @@ pub fn App() -> Element {
                     }
                 }
                 let back = ui.peek().term_back;
-                let t = sel.as_ref().and_then(|id| (h.term)(id, back));
+                let t = sel
+                    .as_ref()
+                    .and_then(|id| (h.term)(id, back).map(|t| (id.clone(), t)));
                 // The terminal says how far back it really went: keep the state honest.
-                let real = t.as_ref().map_or(0, |t| t.back);
+                let real = t.as_ref().map_or(0, |t| t.1.back);
                 if real != back {
                     ui.write().term_back = real;
                 }
@@ -632,7 +642,8 @@ pub fn App() -> Element {
             }
         });
     }
-    let snap = term();
+    // Never the previous session's terminal or prompt under a new selection.
+    let snap = crate::model::snap_for(term.read().as_ref(), sel.as_ref()).cloned();
     let decision = view.as_ref().and_then(|v| {
         view::decision_view(v, snap.as_ref().map(|t| t.text.as_str()), live, &keymap)
     });

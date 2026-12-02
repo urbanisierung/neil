@@ -137,19 +137,40 @@ fn toast(st: &mut UiState, m: &str) -> Vec<Cmd> {
     vec![]
 }
 
+/// A line being typed belongs to one session. When the selection is no longer that session
+/// (a click, a board change, any move the app makes) the line is dropped, in words: what is
+/// typed never goes to a session that is not the one on screen.
+fn drop_stale_line(st: &mut UiState) {
+    if let Mode::LineInput { id, .. } = &st.mode
+        && st.selected.as_ref() != Some(id)
+    {
+        st.mode = Mode::Normal;
+        st.toast = Some(Toast::warn("Selection changed — line not sent"));
+    }
+}
+
 /// Pure reducer: side effects are returned as commands.
 pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
     let was = st.selected.clone();
     let cmds = reduce_inner(st, a, ctx);
+    drop_stale_line(st);
     if st.selected != was {
-        // Another session: its terminal starts at the live tail, the rail follows it.
-        st.term_back = 0;
-        st.fleet_top = None;
-        st.insp_top = 0;
-        st.search_matches.clear();
-        st.search_hit = 0;
+        on_selection_changed(st);
     }
     cmds
+}
+
+/// Another session is selected (by a key, a click or a repair the app made): its terminal
+/// starts at the live tail, the rail follows it, and a search — which belongs to the
+/// session it was typed for — is gone.
+fn on_selection_changed(st: &mut UiState) {
+    st.term_back = 0;
+    st.fleet_top = None;
+    st.insp_top = 0;
+    st.search.clear();
+    st.search_jump = false;
+    st.search_matches.clear();
+    st.search_hit = 0;
 }
 
 /// Marked sessions that still exist, in board order.
@@ -286,7 +307,12 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
     if st.jumped
         && matches!(
             a,
-            Action::AnswerYes | Action::AnswerNo | Action::AnswerEnter | Action::AnswerOption(_)
+            Action::AnswerYes
+                | Action::AnswerNo
+                | Action::AnswerEnter
+                | Action::AnswerOption(_)
+                | Action::LineInput
+                | Action::Compact
         )
     {
         return toast(
@@ -298,7 +324,12 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
     if st.term_back > 0
         && matches!(
             a,
-            Action::AnswerYes | Action::AnswerNo | Action::AnswerEnter | Action::AnswerOption(_)
+            Action::AnswerYes
+                | Action::AnswerNo
+                | Action::AnswerEnter
+                | Action::AnswerOption(_)
+                | Action::LineInput
+                | Action::Compact
         )
     {
         return toast(
@@ -312,6 +343,8 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 st.wizard = Some(WizardRun::start(w));
                 st.input.clear();
                 st.follow_note.clear();
+                // The highlight is this wizard's own: never one left by another list.
+                st.choice = 0;
                 st.mode = Mode::Wizard;
                 vec![]
             }
@@ -411,6 +444,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.choice = 0;
             let sel = st.selected.as_ref().and_then(|id| (ctx.view)(id));
             st.palette = palette::snapshot(st, ctx.cfg, sel.as_ref(), None, ctx.now);
+            st.palette_for = st.selected.clone();
             vec![]
         }
         Action::Archive if !st.marked.is_empty() => bulk_archive(st, ctx),
@@ -864,6 +898,20 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             if !inbox_row_is_selected(st) {
                 return toast(st, "Pick a session in the list first");
             }
+            // A numbered menu is answered by its numbers (the card offers no yes / no
+            // there, and the orchestrator would refuse): say so, send and move nothing.
+            if !matches!(ans, Answer::Enter) {
+                // No screen to read the prompt from: nothing is sent (fail closed).
+                let Some(screen) = (ctx.screen)(&id) else {
+                    return toast(st, NOT_LIVE);
+                };
+                if crate::decision::extract(&screen).is_some_and(|d| !d.options.is_empty()) {
+                    return toast(
+                        st,
+                        "This prompt is a numbered menu — answer with its number or Enter",
+                    );
+                }
+            }
             match (ctx.guard)(&id) {
                 Some(guard) => {
                     advance_after(st, &id);
@@ -872,11 +920,17 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 None => toast(st, NOT_LIVE),
             }
         }
-        Action::LineInput => match st.selected.as_ref().and_then(|id| (ctx.guard)(id)) {
-            Some(guard) => {
+        // Opening only checks that the terminal is hosted here; the guard that carries the
+        // line is issued at Enter (a guard taken now would be stale by then).
+        // Behind the inbox both only act on the highlighted row, like an answer.
+        Action::LineInput | Action::Compact if !inbox_row_is_selected(st) => {
+            toast(st, "Pick a session in the list first")
+        }
+        Action::LineInput => match st.selected.clone().filter(|id| (ctx.guard)(id).is_some()) {
+            Some(id) => {
                 st.mode = Mode::LineInput {
                     buf: String::new(),
-                    guard,
+                    id,
                 };
                 vec![]
             }
@@ -1022,6 +1076,8 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 return vec![];
             }
             st.help_page = 0;
+            // A list highlight never outlives the list it belonged to.
+            st.choice = 0;
             let plain = !st.help && matches!(st.mode, Mode::Normal);
             if matches!(st.mode, Mode::Search) {
                 st.search.clear();
@@ -1052,7 +1108,32 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             vec![]
         }
         Action::Submit => match std::mem::take(&mut st.mode) {
-            Mode::LineInput { buf, guard } => vec![Cmd::SendLine { guard, line: buf }],
+            Mode::LineInput { buf, id } => {
+                if st.selected.as_ref() != Some(&id) {
+                    return toast(st, "Selection changed — line not sent");
+                }
+                // The same holds as for an answer, checked again at Enter: the line stays.
+                if st.jumped || st.term_back > 0 {
+                    st.mode = Mode::LineInput { buf, id };
+                    return toast(
+                        st,
+                        if st.jumped {
+                            "The selection just changed — check the session, then send"
+                        } else {
+                            "The terminal is scrolled back — return to live (End) before sending"
+                        },
+                    );
+                }
+                // The guard is issued now, for the session on screen.
+                match (ctx.guard)(&id) {
+                    Some(guard) => vec![Cmd::SendLine { guard, line: buf }],
+                    None => {
+                        // Nothing was sent: the line stays, to try again or cancel.
+                        st.mode = Mode::LineInput { buf, id };
+                        toast(st, NOT_LIVE)
+                    }
+                }
+            }
             // Enter keeps the filter and returns to the keys.
             Mode::Filter | Mode::Search => vec![],
             Mode::Note { buf, id } => vec![Cmd::Overlay {
@@ -1155,7 +1236,13 @@ fn run_palette(st: &mut UiState, hit: Option<palette::PaletteItem>, ctx: &Reduce
     st.input.clear();
     st.choice = 0;
     st.palette.clear();
+    let listed_for = st.palette_for.take();
     match hit {
+        // A session command was listed for the session selected when the palette opened.
+        Some(i) if i.detail == "session" && st.selected != listed_for => toast(
+            st,
+            "The selection changed while the palette was open — nothing was done",
+        ),
         Some(i) => reduce(st, i.action, ctx),
         None => toast(st, "No matching command"),
     }
@@ -1176,6 +1263,7 @@ fn wizard_matches(st: &UiState, cfg: &Config) -> Vec<String> {
 pub fn set_query(st: &mut UiState, q: String) {
     st.query = q;
     rederive(st);
+    drop_stale_line(st);
 }
 
 /// Shown board = all sessions, narrowed by the text filter, in the chosen order.
@@ -1227,6 +1315,10 @@ pub fn set_board(st: &mut UiState, all: Board) {
         st.mark_jumped();
         st.term_back = 0;
     }
+    if st.selected != was {
+        on_selection_changed(st);
+    }
+    drop_stale_line(st);
     // Marks and folds of sessions that left the board go with them.
     let all = &st.all;
     st.marked.retain(|id| all.find(id).is_some());
@@ -1308,6 +1400,11 @@ pub fn backspace(st: &mut UiState) {
             st.search.pop();
             st.search_hit = 0;
             st.search_jump = true;
+            // No query, no matches (the shell only re-reads matches for a query).
+            if st.search.is_empty() {
+                st.search_matches.clear();
+                st.search_jump = false;
+            }
         }
         Mode::Normal | Mode::Confirm(_) | Mode::Notices | Mode::Inbox => {}
     }

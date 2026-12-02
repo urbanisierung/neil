@@ -1169,8 +1169,8 @@ pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
             picked: None,
             done: vec![],
         }),
-        Mode::LineInput { buf, guard } => Some(PromptView {
-            label: match st.board.find(&guard.session_id) {
+        Mode::LineInput { buf, id } => Some(PromptView {
+            label: match st.all.find(id) {
                 Some(n) => format!("send line to “{}” ›", clip(&n.title, 40)),
                 None => "send line ›".into(),
             },

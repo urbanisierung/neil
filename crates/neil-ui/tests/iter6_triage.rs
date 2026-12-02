@@ -180,7 +180,7 @@ fn the_inbox_opens_only_from_the_plain_view_and_still_closes() {
     st.selected = Some(sid("a"));
     st.mode = Mode::LineInput {
         buf: "half a line".into(),
-        guard: guard(&sid("a")).unwrap(),
+        id: sid("a"),
     };
     let seq = st.jump_seq;
     assert!(reduce(&mut st, ToggleInbox, &ctx!(c, v)).is_empty());

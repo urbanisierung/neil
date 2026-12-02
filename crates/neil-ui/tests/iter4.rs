@@ -641,7 +641,7 @@ fn answers_are_held_while_the_terminal_shows_history() {
         guard: &guard,
         has_decision: &|_| true,
         view: &|id| v.iter().find(|v| &v.facts.id == id).cloned(),
-        screen: &|_| None,
+        screen: &|_| Some("Proceed? (y/n)\n".into()),
         now: 1000,
     };
     st.term_back = 5;

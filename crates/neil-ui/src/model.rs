@@ -1,16 +1,17 @@
 use crate::wizard::WizardRun;
 use neil_board::{Board, BoardFilter, SessionView};
 use neil_core::{Light, RepoSlug, SessionId};
-use neil_runner::PtyGuard;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Default)]
 pub enum Mode {
     #[default]
     Normal,
+    /// Typing a line for session `id`. No guard is held while typing: it is issued at
+    /// Enter, and only while `id` is still the selected session.
     LineInput {
         buf: String,
-        guard: PtyGuard,
+        id: SessionId,
     },
     Wizard,
     /// Typing a fleet filter (`UiState::query`); the board narrows as you type.
@@ -124,6 +125,9 @@ pub struct UiState {
     pub moved: Vec<SessionId>,
     /// What the open palette lists (taken when it opened; see `palette::snapshot`).
     pub palette: Vec<crate::palette::PaletteItem>,
+    /// The session that was selected when the palette opened: its "session" commands were
+    /// listed for that one and run for no other.
+    pub palette_for: Option<SessionId>,
     /// The selection was just moved by the app, not by you (the selected session left
     /// the board): answers are held back for a moment so a key cannot land on a session
     /// you were not looking at.
@@ -298,6 +302,29 @@ pub struct TermSnap {
     /// Lines the view is scrolled back, and how far it can go.
     pub back: usize,
     pub max_back: usize,
+}
+
+/// The snapshot to paint: only one taken for the session that is selected now. For a tick
+/// after a selection change the last snapshot still belongs to the previous session — its
+/// terminal and its prompt must not show (or be answerable) under the new one.
+pub fn snap_for<'a>(
+    snap: Option<&'a (SessionId, TermSnap)>,
+    selected: Option<&SessionId>,
+) -> Option<&'a TermSnap> {
+    snap.filter(|(id, _)| Some(id) == selected).map(|(_, t)| t)
+}
+
+/// Length of one shell tick for the timers, from the time that really passed: at least the
+/// nominal tick, at most 250 ms — a slow tick counts as slow, but the 0.8 s hold still
+/// spans several ticks, so a frame is painted before answers are released.
+pub fn tick_dt(elapsed_ms: u128) -> u32 {
+    elapsed_ms.clamp(40, 250) as u32
+}
+
+/// Whether two board reads show the same sessions (the types are not `PartialEq`; their
+/// `Debug` form covers every field).
+pub fn same_views(a: &[SessionView], b: &[SessionView]) -> bool {
+    a.len() == b.len() && format!("{a:?}") == format!("{b:?}")
 }
 
 pub struct Layout;

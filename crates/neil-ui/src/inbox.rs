@@ -211,6 +211,13 @@ pub fn inbox_view(
             let mut card = decision_view(&v, text.as_deref(), live(id), km)?;
             // Terminal text on display goes through the redactor first.
             card.question = red.redact(&card.question);
+            for o in card.options.iter_mut() {
+                o.label = red.redact(&o.label);
+            }
+            // "confirm “label”" quotes the current option.
+            for c in card.choices.iter_mut() {
+                c.label = red.redact(&c.label);
+            }
             let waited = st
                 .inbox_waits
                 .get(id)

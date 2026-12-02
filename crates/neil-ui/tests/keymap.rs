@@ -87,7 +87,7 @@ fn text_modes_swallow_keys() {
     };
     let li = Mode::LineInput {
         buf: String::new(),
-        guard: g,
+        id: g.session_id.clone(),
     };
     for mode in [&li, &Mode::Wizard] {
         assert_eq!(m.resolve(&k("y"), mode), None);

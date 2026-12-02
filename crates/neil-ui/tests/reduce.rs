@@ -45,7 +45,7 @@ fn reducer() {
         guard: &guard,
         has_decision: &decision,
         view: &|_| None,
-        screen: &|_| None,
+        screen: &|_| Some("Proceed? (y/n)\n".into()),
         now: 0,
     };
     let mut s = st(&c);

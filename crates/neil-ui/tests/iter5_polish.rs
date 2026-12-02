@@ -70,7 +70,7 @@ fn contexts() -> Vec<UiState> {
         Mode::Inbox,
         Mode::LineInput {
             buf: String::new(),
-            guard: guard(&sid("a")).unwrap(),
+            id: sid("a"),
         },
         Mode::Confirm(Confirm {
             kind: ConfirmKind::ArchiveMany,

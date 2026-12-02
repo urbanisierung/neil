@@ -258,7 +258,7 @@ fn moving_in_the_inbox_is_a_user_move_and_answers_follow_the_highlight() {
     assert_eq!(st.selected, Some(sid("a")));
     reduce(&mut st, InboxMove(5), &ctx!(c, v));
     assert_eq!(st.selected, Some(sid("c")), "clamped, no wrap");
-    let cmds = reduce(&mut st, AnswerYes, &ctx!(c, v));
+    let cmds = reduce(&mut st, AnswerEnter, &ctx!(c, v));
     assert_eq!(answered(&cmds), ["c"]);
 }
 
