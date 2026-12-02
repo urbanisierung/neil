@@ -21,6 +21,7 @@ pub mod prefs;
 pub mod profiles;
 pub mod render;
 pub mod search;
+pub mod setup;
 pub mod view;
 pub mod wizard;
 pub mod zoom;
