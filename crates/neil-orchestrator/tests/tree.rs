@@ -18,6 +18,7 @@ pub fn row(id: &str, parent: Option<&str>) -> SessionRow {
         created_at: 1,
         updated_at: 1,
         archived_at: None,
+        profile: "default".into(),
     }
 }
 

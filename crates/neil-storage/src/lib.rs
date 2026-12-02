@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod backup;
 mod db;
 mod events;
 mod migrate;
@@ -7,6 +8,9 @@ mod prs;
 mod sessions;
 mod threads;
 
+pub use backup::{
+    AppLock, BackupError, Busy, backup_file, backup_name, restore, rotate, schema_version, verify,
+};
 pub use db::{Db, StorageError};
 pub use migrate::migrate;
 pub use overlay::OverlayRow;

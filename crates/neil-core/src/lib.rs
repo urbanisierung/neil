@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 pub mod bus;
+pub mod claude_ai;
 pub mod config;
 pub mod error;
 pub mod event;

@@ -11,6 +11,10 @@ pub struct Cli {
     /// Config file (highest-priority layer)
     #[arg(long, global = true)]
     pub config: Option<PathBuf>,
+    /// Profile (Claude login) for new sessions; overrides NEIL_PROFILE and
+    /// global.default_profile
+    #[arg(long, global = true)]
+    pub profile: Option<String>,
     /// Open the GUI with the inbox up (what needs you, longest waiting first)
     #[cfg(feature = "gui")]
     #[arg(long, global = true)]
@@ -43,6 +47,14 @@ pub enum Cmd {
     /// Open the GUI on a throwaway in-memory sample fleet (no process spawned, nothing written outside a temp dir)
     #[cfg(feature = "gui")]
     Demo,
+    /// Write a consistent snapshot of the database (safe while Neil runs)
+    Backup {
+        /// Output file (default: <backup dir>/neil-<timestamp>.db)
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Replace the database with a backup (Neil must not be running)
+    Restore { path: PathBuf },
     #[command(subcommand)]
     Config(ConfigCmd),
     #[command(subcommand)]
