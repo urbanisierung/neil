@@ -63,6 +63,17 @@ impl SessionBackend for CloudCliBackend {
         let inherited = std::env::vars_os()
             .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)));
         let cl = Self::command_with_env(&spec, inherited);
+        // Extras (tool auth vars) may not override the profile's login or Neil's own vars.
+        if let Some((k, _)) = spec
+            .extra
+            .env
+            .iter()
+            .find(|(k, _)| neil_core::config::profile::reserved_env_key(k))
+        {
+            return Err(BackendError::Spawn(format!(
+                "extra variable {k} is reserved for the profile"
+            )));
+        }
         let mut cmd = CommandBuilder::new(&cl.program);
         cmd.env_clear();
         cmd.args(&cl.args);

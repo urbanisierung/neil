@@ -15,6 +15,12 @@ pub const NOTIFY_BRIDGES: [&str; 2] = ["os", "slack"];
 /// login or point at one, and each profile sets its own.
 pub const SCRUBBED_PREFIXES: [&str; 2] = ["CLAUDE_", "ANTHROPIC_"];
 
+/// Variables only Neil/the profile may set on a session: `HOME`, `NEIL_*` and every
+/// login-bearing prefix. Anything else (e.g. tool auth vars) must not use these names.
+pub fn reserved_env_key(k: &str) -> bool {
+    k == "HOME" || k.starts_with("NEIL_") || SCRUBBED_PREFIXES.iter().any(|p| k.starts_with(p))
+}
+
 /// `[a-z0-9][a-z0-9_-]{0,31}`: safe in a keychain account, a file name and a chip.
 pub fn valid_profile_name(n: &str) -> bool {
     let b = n.as_bytes();
@@ -158,11 +164,28 @@ pub fn process_env(
     v
 }
 
+/// Secret names: `[a-z0-9][a-z0-9_-]{0,63}` — no `/`, so a name can never reach into
+/// another profile's `<profile>/<name>` namespace.
+pub fn valid_secret_name(n: &str) -> bool {
+    let b = n.as_bytes();
+    !b.is_empty()
+        && b.len() <= 64
+        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_' || *c == b'-')
+}
+
+/// Account used for any invalid profile or secret name: `neil secret set` never writes it,
+/// so a lookup through it finds nothing (fail closed).
+pub const INVALID_SECRET_ACCOUNT: &str = "!invalid";
+
 /// Keychain account (service `neil`) holding secret `name` for `profile`: the bare name for
 /// the implicit `default` profile, `<profile>/<name>` otherwise, so two logins never share
-/// a webhook or token.
+/// a webhook or token. Invalid names map to [`INVALID_SECRET_ACCOUNT`].
 pub fn secret_account(profile: &str, name: &str) -> String {
-    if profile == DEFAULT_PROFILE {
+    if !valid_profile_name(profile) || !valid_secret_name(name) {
+        INVALID_SECRET_ACCOUNT.to_string()
+    } else if profile == DEFAULT_PROFILE {
         name.to_string()
     } else {
         format!("{profile}/{name}")

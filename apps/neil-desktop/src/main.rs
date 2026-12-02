@@ -61,17 +61,23 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         }
         Some(Cmd::Notify(NotifyCmd::Test { kind })) => notify_test(&paths, kind.as_deref()),
         Some(Cmd::Secret(SecretCmd::Set { name })) => {
-            // Secrets are per profile: resolve the profile like the app does.
-            let profile = match wire::load_validated(&paths) {
-                Ok(cfg) => wire::resolve_profile(&cfg, cli.profile.as_deref())?,
-                Err(_) => cli
-                    .profile
-                    .clone()
-                    .unwrap_or_else(|| neil_core::config::DEFAULT_PROFILE.into()),
-            };
-            if !neil_core::config::valid_profile_name(&profile) {
-                return Err(anyhow!("invalid profile name {profile:?}"));
+            // Secrets are per profile: resolve the profile exactly like the app does, and
+            // refuse rather than guess when the config does not load.
+            if !neil_core::config::profile::valid_secret_name(&name) {
+                return Err(anyhow!(
+                    "invalid secret name {name:?} (use [a-z0-9][a-z0-9_-]*, no '/')"
+                ));
             }
+            let cfg = wire::load_validated(&paths).map_err(|es| {
+                anyhow!(
+                    "config does not load, so the profile is unknown:\n{}",
+                    es.iter()
+                        .map(|e| e.to_string())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                )
+            })?;
+            let profile = wire::resolve_profile(&cfg, cli.profile.as_deref())?;
             secret_set(&neil_core::config::profile::secret_account(&profile, &name))
         }
         Some(Cmd::Wf(c)) => {
@@ -320,7 +326,8 @@ fn spawn_auto_backup(w: &wire::Wire, stop: CancellationToken) {
         return;
     };
     let dir = backup_dir(&w.cfg);
-    let db = w.db.clone();
+    // Own read-only connection: the app's connection (one mutex) is never held for a backup.
+    let db = wire::data_dir(&w.cfg).join("neil.db");
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(b.interval_secs));
         tick.tick().await;
@@ -335,7 +342,7 @@ fn spawn_auto_backup(w: &wire::Wire, stop: CancellationToken) {
                 let now = time::OffsetDateTime::now_utc().unix_timestamp();
                 let dest = dir.join(neil_storage::backup_name(now));
                 if !dest.exists() {
-                    db.backup_to(&dest)?;
+                    neil_storage::backup_file(&db, &dest)?;
                 }
                 neil_storage::rotate(&dir, keep).map(|_| ())
             })
@@ -421,7 +428,8 @@ async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<
             open: Arc::new(wire::open_in_browser),
             switch_profile: wire::profile_switcher(w.orchestrator.clone()),
             slack: slack_threads::gui_handle(&w, profile),
-            prefs_dir: Some(wire::data_dir(&w.cfg)),
+            // The active profile's own data_dir when it has one, else the shared one.
+            prefs_dir: Some(wire::prefs_dir(&w.cfg, &w.orchestrator.active_profile())),
             #[cfg(feature = "plugins")]
             plugins: plugin::gui_hooks(plugins.as_ref()),
             #[cfg(not(feature = "plugins"))]

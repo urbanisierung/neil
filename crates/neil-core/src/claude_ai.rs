@@ -33,7 +33,13 @@ pub fn is_claude_ai_url(u: &str) -> bool {
 /// The scan is literal: `https://claude.ai/code/` (or without scheme) followed by an id;
 /// a lookalike host (`claude.ai.evil`, `xclaude.ai`) does not match.
 pub fn find_session_id(text: &str) -> Option<String> {
+    find_session_ids(text).into_iter().next()
+}
+
+/// Every id [`find_session_id`] would accept, in screen order.
+pub fn find_session_ids(text: &str) -> Vec<String> {
     let needle = "claude.ai/code/";
+    let mut out = vec![];
     let mut from = 0;
     while let Some(i) = text[from..].find(needle) {
         let at = from + i;
@@ -50,10 +56,18 @@ pub fn find_session_id(text: &str) -> Option<String> {
             .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
             .collect();
         if valid_session_id(&id) {
-            return Some(id);
+            out.push(id);
         }
     }
-    None
+    out
+}
+
+/// The session's own id on `screen`: the first one that is not in `ignore` (ids the task
+/// prompt itself contains — Claude Code echoes the prompt, so those are not this session's).
+pub fn own_session_id(screen: &str, ignore: &[String]) -> Option<String> {
+    find_session_ids(screen)
+        .into_iter()
+        .find(|id| !ignore.contains(id))
 }
 
 #[cfg(test)]
@@ -115,6 +129,19 @@ mod tests {
             )
             .as_deref(),
             Some("session_bbbbbbbb")
+        );
+        let ignore = vec!["session_aaaaaaaa".to_string()];
+        assert_eq!(
+            own_session_id(
+                "> continue https://claude.ai/code/session_aaaaaaaa\nhttps://claude.ai/code/session_bbbbbbbb",
+                &ignore
+            )
+            .as_deref(),
+            Some("session_bbbbbbbb")
+        );
+        assert_eq!(
+            own_session_id("claude.ai/code/session_aaaaaaaa", &ignore),
+            None
         );
     }
 }

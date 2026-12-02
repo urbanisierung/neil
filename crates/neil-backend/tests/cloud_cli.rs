@@ -202,3 +202,23 @@ async fn extras_reach_child_and_stay_out_of_debug() {
         "{acc}"
     );
 }
+
+#[tokio::test]
+async fn extra_env_cannot_override_the_profile_login() {
+    for k in [
+        "CLAUDE_CONFIG_DIR",
+        "ANTHROPIC_API_KEY",
+        "HOME",
+        "NEIL_SESSION_ID",
+    ] {
+        let mut sp = spec("/bin/true", "");
+        sp.extra.env = vec![(k.to_string(), zeroize::Zeroizing::new("x".to_string()))];
+        assert!(
+            matches!(
+                CloudCliBackend::new().spawn(sp).await,
+                Err(BackendError::Spawn(_))
+            ),
+            "{k}"
+        );
+    }
+}

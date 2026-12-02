@@ -80,6 +80,15 @@ fn private_file(p: &Path) -> io::Result<File> {
     o.open(p)
 }
 
+/// Create a directory (and parents) readable only by the owner.
+fn private_dir(d: &Path) -> io::Result<()> {
+    let mut b = fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(d)
+}
+
 fn sync_dir(d: &Path) {
     if let Ok(f) = File::open(d) {
         let _ = f.sync_all();
@@ -98,7 +107,7 @@ fn run_backup(src: &Connection, dest: &Path) -> Res<()> {
         return Err(BackupError::Exists(dest.to_path_buf()));
     }
     let dir = parent(dest);
-    fs::create_dir_all(dir)?;
+    private_dir(dir)?;
     let tmp = tmp_path(dest);
     drop(private_file(&tmp)?); // reserve with 0600 before sqlite writes into it
     let res = (|| -> Res<()> {
@@ -109,16 +118,15 @@ fn run_backup(src: &Connection, dest: &Path) -> Res<()> {
             dst.pragma_update(None, "journal_mode", "DELETE")?;
         }
         File::open(&tmp)?.sync_all()?;
-        if fs::symlink_metadata(dest).is_ok() {
-            return Err(BackupError::Exists(dest.to_path_buf()));
-        }
-        fs::rename(&tmp, dest)?;
+        // hard_link fails if dest exists: never overwrites, no check-then-rename gap.
+        fs::hard_link(&tmp, dest).map_err(|e| match e.kind() {
+            io::ErrorKind::AlreadyExists => BackupError::Exists(dest.to_path_buf()),
+            _ => e.into(),
+        })?;
         sync_dir(dir);
         Ok(())
     })();
-    if res.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
+    let _ = fs::remove_file(&tmp);
     res
 }
 
@@ -150,6 +158,28 @@ pub fn verify(path: &Path) -> Res<()> {
             rows.join("; ")
         )));
     }
+    // Neil's schema has no triggers or views; a file that does is not a Neil backup (and
+    // would run its own SQL on every write).
+    let foreign: i64 = c.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type IN ('trigger','view')",
+        [],
+        |r| r.get(0),
+    )?;
+    if foreign > 0 {
+        return Err(BackupError::Invalid(
+            "contains triggers or views; not a Neil database".into(),
+        ));
+    }
+    let has_sessions: i64 = c.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sessions'",
+        [],
+        |r| r.get(0),
+    )?;
+    if has_sessions == 0 {
+        return Err(BackupError::Invalid(
+            "not a Neil database (no sessions table)".into(),
+        ));
+    }
     let v: u32 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
     if v > schema_version() {
         return Err(BackupError::Invalid(format!(
@@ -163,7 +193,6 @@ pub fn verify(path: &Path) -> Res<()> {
 /// Replace `db_path` with `backup`. Returns where the previous db was moved (never deleted).
 /// The caller must hold the [`AppLock`].
 pub fn restore(backup: &Path, db_path: &Path) -> Res<PathBuf> {
-    verify(backup)?;
     let dir = parent(db_path);
     fs::create_dir_all(dir)?;
     let tmp = tmp_path(db_path);
@@ -174,8 +203,12 @@ pub fn restore(backup: &Path, db_path: &Path) -> Res<PathBuf> {
         out.sync_all()?;
         Ok(())
     })();
-    if let Err(e) = copied {
-        let _ = fs::remove_file(&tmp);
+    // Verify the bytes that will actually be restored (not the source, which may change or
+    // carry a -wal beside it), before anything is moved.
+    if let Err(e) = copied.and_then(|_| verify(&tmp)) {
+        for sfx in ["", "-wal", "-shm", "-journal"] {
+            let _ = fs::remove_file(format!("{}{sfx}", tmp.display()));
+        }
         return Err(e);
     }
     let base = db_path.file_name().unwrap_or_default().to_string_lossy();

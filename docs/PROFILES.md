@@ -71,6 +71,10 @@ profile (asking for another one is refused).
 Secrets never go into `neil.toml` (keys named like `token|secret|password|api_key` are
 rejected, inside profiles too). They live in the OS keychain, service `neil`, one entry per
 profile: account `<profile>/<name>` (the implicit `default` profile uses the bare name).
+Secret names are `[a-z0-9][a-z0-9_-]*` — no `/`, so one profile's name can never reach
+another's entry. `neil secret set` refuses when the config does not load (it will not guess
+the profile). Extra variables from tools may not use `HOME`, `NEIL_*`, `CLAUDE_*` or
+`ANTHROPIC_*` (the spawn is refused).
 
 ```sh
 neil --profile work secret set slack-webhook       # reads one line from stdin
@@ -82,14 +86,22 @@ neil --profile personal secret set slack-webhook
 Profiles follow the same rule as every guard: a later layer (`/etc` → `~/.config` →
 `./neil.toml` → `--config`) can only narrow.
 
-- A later layer **cannot introduce** a profile — define profiles in your user config.
+- A later layer **cannot introduce** a profile — define profiles in your user config. A
+  `neil.toml` in the working directory (e.g. inside a cloned repo) never defines profiles,
+  even when it is the only config file.
 - Identity is fixed by the layer that introduced the profile: `claude_bin`,
-  `claude_config_dir`, `home`, `data_dir` set later are ignored.
+  `claude_config_dir`, `home`, `data_dir` set later are ignored. A profile without its own
+  `claude_bin` is pinned to the program the introducing layer launches, so a later
+  `global.claude_bin` cannot change it.
+- `[[environments]]` merge per id: what an id points at (`cloud_env_id`, `prompt`) is fixed
+  by the earlier layer, so an allowlist entry cannot be repointed; later layers may only
+  drop ids.
 - `environments`, `repos`, `notify`, `work_dirs`, `narro_hosts` intersect (an absent list keeps the earlier
   one; disjoint lists become empty, never "all").
 - `label` and `default_environment` may change; validation keeps the default inside the
   allowlist.
-- `global.default_profile` may change (it only picks among existing profiles).
+- `global.default_profile` may change (it only picks among existing profiles); a layer
+  that omits it keeps the earlier one.
 
 ## Fleet
 

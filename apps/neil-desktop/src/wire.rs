@@ -75,6 +75,16 @@ fn join_errors(es: Vec<ConfigError>) -> anyhow::Error {
     )
 }
 
+#[cfg(feature = "gui")]
+/// Where UI preferences live: the profile's `data_dir` if set, else `global.data_dir`.
+pub fn prefs_dir(cfg: &Config, profile: &str) -> PathBuf {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    neil_core::config::profile(cfg, profile)
+        .and_then(|p| p.data_dir.clone())
+        .map(|d| neil_core::config::expand_home(&d, home.as_deref()))
+        .unwrap_or_else(|| data_dir(cfg))
+}
+
 /// `--profile` > `NEIL_PROFILE` > `global.default_profile` (see `neil_core::config::profile`).
 pub fn resolve_profile(cfg: &Config, cli: Option<&str>) -> Result<String> {
     let env = std::env::var(neil_core::config::PROFILE_ENV).ok();

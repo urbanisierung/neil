@@ -190,3 +190,31 @@ fn app_lock_is_exclusive() {
     drop(a);
     AppLock::acquire(d.path()).unwrap();
 }
+
+#[test]
+fn restore_rejects_foreign_databases_and_backup_never_overwrites() {
+    let d = tempfile::tempdir().unwrap();
+    let db = populated(d.path());
+    let live = d.path().join("neil.db");
+    // a Neil backup with an attacker-added trigger
+    let evil = d.path().join("evil.db");
+    db.backup_to(&evil).unwrap();
+    Connection::open(&evil)
+        .unwrap()
+        .execute_batch("CREATE TRIGGER t AFTER INSERT ON sessions BEGIN DELETE FROM sessions; END;")
+        .unwrap();
+    assert!(neil_storage::restore(&evil, &live).is_err());
+    // any sqlite file that is not a Neil database
+    let other = d.path().join("other.db");
+    Connection::open(&other)
+        .unwrap()
+        .execute_batch("CREATE TABLE x(a);")
+        .unwrap();
+    assert!(neil_storage::restore(&other, &live).is_err());
+    assert!(live.exists(), "current database untouched");
+    // backup refuses to overwrite an existing file
+    let dest = d.path().join("b.db");
+    std::fs::write(&dest, b"keep me").unwrap();
+    assert!(db.backup_to(&dest).is_err());
+    assert_eq!(std::fs::read(&dest).unwrap(), b"keep me");
+}

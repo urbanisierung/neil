@@ -183,3 +183,21 @@ async fn cloud_session_id_read_from_screen_once() {
         "first id wins"
     );
 }
+
+#[tokio::test]
+async fn claude_ai_id_in_the_task_prompt_is_not_captured() {
+    // Claude Code echoes the prompt; that link is not this session's own.
+    let h = harness(
+        cfg(),
+        vec![b"> continue https://claude.ai/code/session_aaaaaaaa\r\nSession: https://claude.ai/code/session_bbbbbbbb\r\n".to_vec()],
+    );
+    let id =
+        h.o.spawn(req("continue https://claude.ai/code/session_aaaaaaaa"))
+            .await
+            .unwrap();
+    h.o.tick().await;
+    assert_eq!(
+        h.db.get_session(&id).unwrap().cloud_session_id.as_deref(),
+        Some("session_bbbbbbbb")
+    );
+}

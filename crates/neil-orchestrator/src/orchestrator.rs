@@ -164,6 +164,8 @@ struct Live {
     terminating: bool,
     /// The claude.ai session id has been read off the screen (or is already stored).
     csid_known: bool,
+    /// claude.ai ids in the task prompt: echoed by Claude Code, never this session's own.
+    csid_ignore: Vec<String>,
 }
 
 impl Live {
@@ -359,6 +361,7 @@ impl Orchestrator {
             return; // terminated/archived while queued
         }
         let size = spec.size;
+        let csid_ignore = neil_core::claude_ai::find_session_ids(&spec.prompt);
         match self.d.backend.spawn(spec).await {
             Ok(sp) => {
                 let _ = self.d.db.set_pid(&id, Some(sp.pid));
@@ -378,6 +381,7 @@ impl Orchestrator {
                         ack_fp: None,
                         terminating: false,
                         csid_known: false,
+                        csid_ignore,
                     },
                 );
                 self.emit(&id, "session.spawned", json!({"pid": sp.pid}))
@@ -1005,7 +1009,7 @@ impl Orchestrator {
                 l.pump();
                 if !l.csid_known {
                     let text = lock(&l.vt).screen_text();
-                    if let Some(c) = neil_core::claude_ai::find_session_id(&text) {
+                    if let Some(c) = neil_core::claude_ai::own_session_id(&text, &l.csid_ignore) {
                         l.csid_known = true;
                         csids.push((id.clone(), c));
                     }

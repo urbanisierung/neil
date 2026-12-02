@@ -65,6 +65,15 @@ pub fn load_layered(paths: &[PathBuf]) -> Result<Config, ConfigError> {
         // config (`/etc`, `~/.config` or an explicit `--config`).
         if p.as_path() == Path::new("neil.toml") {
             c.integrations.narro = None;
+            // Nor which Claude logins exist or where database copies are written.
+            c.profiles.clear();
+            c.backup = None;
+            // As the first layer it may not pick the program or the database location either.
+            if acc.is_none() {
+                let d = super::schema::Global::default();
+                c.global.claude_bin = d.claude_bin;
+                c.global.data_dir = d.data_dir;
+            }
         }
         acc = Some(match acc {
             Some(b) => merge_narrowing(b, c),

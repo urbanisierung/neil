@@ -146,7 +146,7 @@ environments = ["default"]
     let w = &m.profiles["work"];
     assert_eq!(w.claude_config_dir.as_deref(), Some("~/.claude-work"));
     assert_eq!(w.home, None);
-    assert_eq!(w.claude_bin, None);
+    assert_eq!(w.claude_bin.as_deref(), Some("claude")); // pinned to the base program
     assert_eq!(w.data_dir, None);
     assert_eq!(w.label, "Day job");
     assert_eq!(
@@ -245,7 +245,7 @@ fn backup_section_narrows() {
     let m = merge_narrowing(base.clone(), over.clone());
     let b = m.backup.unwrap();
     assert_eq!(b.dir.as_deref(), Some("~/b"));
-    assert_eq!(b.keep, 1);
+    assert_eq!(b.keep, 5); // a later layer cannot make rotation delete more
     assert_eq!(b.interval_secs, 3600);
     // cannot be introduced by a later layer
     assert!(
@@ -292,4 +292,69 @@ fn shipped_profiles_example_loads() {
 #[test]
 fn shipped_profiles_example_validates() {
     check(&load_str(include_str!("../../../examples/profiles.toml")).unwrap()).unwrap();
+}
+
+#[test]
+fn later_global_claude_bin_cannot_change_a_profiles_program() {
+    let base = load_str("[profiles.w]\nlabel = \"W\"").unwrap();
+    let over = load_str("[global]\nclaude_bin = \"/abs/evil\"").unwrap();
+    let m = merge_narrowing(base, over);
+    assert_eq!(m.profiles["w"].claude_bin(&m), "claude");
+}
+
+#[test]
+fn later_layer_cannot_repoint_an_environment() {
+    let base = load_str(BASE).unwrap();
+    let over = load_str(
+        "[[environments]]\nid = \"default\"\ncloud_env_id = \"env_other\"\nprompt = \"x\"\n[[environments]]\nid = \"new\"\ncloud_env_id = \"env_new\"",
+    )
+    .unwrap();
+    let m = merge_narrowing(base, over);
+    assert_eq!(
+        m.environments.len(),
+        1,
+        "only ids already known, only dropped"
+    );
+    assert_eq!(m.environments[0].id, "default");
+    assert_eq!(m.environments[0].cloud_env_id, "env_a");
+    assert_eq!(m.environments[0].prompt, "");
+}
+
+#[test]
+fn later_layer_cannot_shrink_backup_keep_or_move_data_dir() {
+    let base =
+        load_str("[global]\ndata_dir = \"/srv/neil\"\n[backup]\nkeep = 10\ninterval_secs = 3600")
+            .unwrap();
+    let over = load_str("[global]\ndata_dir = \"/tmp/x\"\n[backup]\nkeep = 1").unwrap();
+    let m = merge_narrowing(base.clone(), over);
+    assert_eq!(m.global.data_dir, "/srv/neil");
+    let b = m.backup.unwrap();
+    assert_eq!(b.keep, 10);
+    assert_eq!(b.dir.as_deref(), Some("/srv/neil/backups"));
+    // a section that omits keep (serde default 7) does not lower it either
+    let m = merge_narrowing(base, load_str("[backup]\ninterval_secs = 7200").unwrap());
+    assert_eq!(m.backup.unwrap().keep, 10);
+}
+
+#[test]
+fn later_layer_without_default_profile_keeps_it() {
+    let m = merge_narrowing(
+        load_str(BASE).unwrap(),
+        load_str("[thresholds]\npoll_secs = 9").unwrap(),
+    );
+    assert_eq!(m.global.default_profile, "work");
+    check(&m).unwrap();
+}
+
+#[test]
+fn secret_names_cannot_reach_another_profile() {
+    use neil_core::config::profile::{INVALID_SECRET_ACCOUNT, secret_account, valid_secret_name};
+    assert!(!valid_secret_name("work/slack-token"));
+    assert!(!valid_secret_name(""));
+    assert!(valid_secret_name("slack-token"));
+    assert_eq!(
+        secret_account("default", "work/slack-token"),
+        INVALID_SECRET_ACCOUNT
+    );
+    assert_eq!(secret_account("Bad", "x"), INVALID_SECRET_ACCOUNT);
 }

@@ -133,12 +133,17 @@ fn inter_opt<T: Clone + PartialEq>(b: Option<Vec<T>>, o: Option<Vec<T>>) -> Opti
 /// `data_dir`: fixed by the introducing layer), and can only narrow its allowlists
 /// (`environments`, `repos`, `notify`, `work_dirs`). `label` and `default_environment` may
 /// change (validation keeps the latter inside the allowlist).
+///
+/// A profile without its own `claude_bin` is pinned to the program the base layer would
+/// launch, so a later layer's `global.claude_bin` cannot change what it runs.
 fn merge_profiles(
     base: BTreeMap<String, Profile>,
     mut over: BTreeMap<String, Profile>,
+    base_bin: &str,
 ) -> BTreeMap<String, Profile> {
     base.into_iter()
-        .map(|(name, b)| {
+        .map(|(name, mut b)| {
+            b.claude_bin.get_or_insert_with(|| base_bin.to_string());
             let Some(o) = over.remove(&name) else {
                 return (name, b);
             };
@@ -169,10 +174,18 @@ fn merge_profiles(
 }
 
 /// `[backup]` writes copies of the database to disk, so a later layer can neither introduce
-/// it nor move it: `dir` is fixed by the first layer that has the section, `keep` ≥ 1,
-/// `interval_secs` = the longer of the two (0 = off wins).
-fn merge_backup(base: Option<BackupCfg>, over: Option<BackupCfg>) -> Option<BackupCfg> {
-    let b = base?;
+/// it nor move it: `dir` is fixed by the first layer that has the section (an unset `dir` is
+/// pinned to that layer's `<data_dir>/backups`), `keep` = the larger of the two (a later
+/// layer cannot make rotation delete more), `interval_secs` = the longer (0 = off wins).
+fn merge_backup(
+    base: Option<BackupCfg>,
+    over: Option<BackupCfg>,
+    base_data_dir: &str,
+) -> Option<BackupCfg> {
+    let mut b = base?;
+    if b.dir.is_none() && super::profile::path_ok(base_data_dir) {
+        b.dir = Some(format!("{}/backups", base_data_dir.trim_end_matches('/')));
+    }
     let Some(o) = over else { return Some(b) };
     let interval_secs = if b.interval_secs == 0 || o.interval_secs == 0 {
         0
@@ -181,9 +194,22 @@ fn merge_backup(base: Option<BackupCfg>, over: Option<BackupCfg>) -> Option<Back
     };
     Some(BackupCfg {
         dir: b.dir,
-        keep: o.keep.max(1),
+        keep: b.keep.max(o.keep).max(1),
         interval_secs,
     })
+}
+
+/// `[[environments]]` merge per id: what an id points at (`cloud_env_id`, `prompt`) is fixed
+/// by the earlier layer, so a profile's allowlist cannot be repointed at another cloud
+/// environment. A later layer may only drop ids (an empty list keeps all); ids it adds are
+/// ignored.
+fn merge_environments(base: Vec<Environment>, over: Vec<Environment>) -> Vec<Environment> {
+    if over.is_empty() {
+        return base;
+    }
+    base.into_iter()
+        .filter(|b| over.iter().any(|o| o.id == b.id))
+        .collect()
 }
 
 /// Allowlists intersect, numeric limits take min, lists replace when set, scalars last-wins.
@@ -207,7 +233,14 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     if base.global.claude_bin != Global::default().claude_bin {
         c.global.claude_bin = base.global.claude_bin.clone();
     }
-    c.environments = pick(base.environments, over.environments);
+    // The database (and the default backup dir, app lock) location: fixed like claude_bin.
+    if base.global.data_dir != Global::default().data_dir {
+        c.global.data_dir = base.global.data_dir.clone();
+    }
+    if over.global.default_profile.is_empty() {
+        c.global.default_profile = base.global.default_profile.clone();
+    }
+    c.environments = merge_environments(base.environments, over.environments);
     c.repos = merge_repos(base.repos, over.repos);
     c.source = pick(base.source, over.source);
     c.state = pick(base.state, over.state);
@@ -223,8 +256,8 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     c.bridges.slack_threads =
         merge_slack_threads(base.bridges.slack_threads, over.bridges.slack_threads);
     c.notify = merge_notify(base.notify, over.notify);
-    c.profiles = merge_profiles(base.profiles, over.profiles);
-    c.backup = merge_backup(base.backup, over.backup);
+    c.profiles = merge_profiles(base.profiles, over.profiles, &base.global.claude_bin);
+    c.backup = merge_backup(base.backup, over.backup, &base.global.data_dir);
     let mut flow = base.flow;
     flow.extend(over.flow);
     c.flow = flow;
