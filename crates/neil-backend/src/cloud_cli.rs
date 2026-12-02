@@ -27,14 +27,27 @@ impl CloudCliBackend {
     }
 
     /// Pure. The prompt is deliberately absent: it is written to the PTY after spawn.
+    /// `env` lists only what Neil sets; see [`Self::command_with_env`] for the full set.
     pub fn command_for(spec: &SpawnSpec) -> CommandLine {
+        Self::command_with_env(spec, std::iter::empty())
+    }
+
+    /// Pure. The complete environment of the child: `inherited` minus every `CLAUDE_*` /
+    /// `ANTHROPIC_*` variable (and anything the profile overrides), then the profile's
+    /// variables, then Neil's own. The child gets exactly this (`env_clear` first), so a
+    /// session never sees another profile's login.
+    pub fn command_with_env(
+        spec: &SpawnSpec,
+        inherited: impl IntoIterator<Item = (String, String)>,
+    ) -> CommandLine {
+        let own = [
+            (CLOUD_ENV_VAR.to_string(), spec.cloud_env_id.clone()),
+            ("NEIL_SESSION_ID".to_string(), spec.session_id.to_string()),
+        ];
         CommandLine {
             program: spec.claude_bin.clone(),
             args: CLOUD_ARGS.iter().map(|s| s.to_string()).collect(),
-            env: vec![
-                (CLOUD_ENV_VAR.into(), spec.cloud_env_id.clone()),
-                ("NEIL_SESSION_ID".into(), spec.session_id.to_string()),
-            ],
+            env: neil_core::config::process_env(inherited, &spec.profile_env, &own),
         }
     }
 }
@@ -42,8 +55,11 @@ impl CloudCliBackend {
 #[async_trait]
 impl SessionBackend for CloudCliBackend {
     async fn spawn(&self, spec: SpawnSpec) -> Result<SpawnedSession, BackendError> {
-        let cl = Self::command_for(&spec);
+        let inherited = std::env::vars_os()
+            .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)));
+        let cl = Self::command_with_env(&spec, inherited);
         let mut cmd = CommandBuilder::new(&cl.program);
+        cmd.env_clear();
         cmd.args(&cl.args);
         for (k, v) in &cl.env {
             cmd.env(k, v);

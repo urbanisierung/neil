@@ -698,22 +698,23 @@ impl ThreadPoller {
 }
 
 /// Resolve `credential` (`keychain:<name>` / `env:<VAR>`) for a profile. A non-default
-/// profile reads `<name>.<profile>` from the keychain or `<VAR>_<PROFILE>` from the
-/// environment, so each profile can carry its own Slack login. `None` ⇒ not configured;
-/// callers fail closed.
+/// profile reads the keychain account `<profile>/<name>` (the same scheme as
+/// `neil secret set --profile`) or the env var `<VAR>_<PROFILE>`, so each profile can carry
+/// its own Slack login. `None` ⇒ not configured; callers fail closed.
 pub fn resolve_credential(
     spec: &str,
     profile: &str,
     keychain: &dyn Fn(&str) -> Option<Secret>,
 ) -> Option<Secret> {
-    let default = profile.is_empty() || profile == "default";
+    let profile = if profile.is_empty() {
+        neil_core::config::DEFAULT_PROFILE
+    } else {
+        profile
+    };
+    let default = profile == neil_core::config::DEFAULT_PROFILE;
     match spec.split_once(':')? {
         ("keychain", n) if !n.is_empty() => {
-            if default {
-                keychain(n)
-            } else {
-                keychain(&format!("{n}.{profile}"))
-            }
+            keychain(&neil_core::config::profile::secret_account(profile, n))
         }
         ("env", v) if !v.is_empty() => {
             if default {

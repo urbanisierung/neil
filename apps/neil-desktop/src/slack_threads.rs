@@ -81,11 +81,14 @@ fn now() -> i64 {
 
 /// Poll in the background for the default profile while the app runs. Silent no-op when
 /// the feature is off or no token is configured (logged once, no token in the log).
-pub fn spawn(w: &wire::Wire, stop: CancellationToken) {
+pub fn spawn(w: &wire::Wire, profile: Option<&str>, stop: CancellationToken) {
     let Ok(t) = settings(&w.cfg).cloned() else {
         return;
     };
-    let profile = "default";
+    let Ok(profile) = wire::resolve_profile(&w.cfg, profile) else {
+        return;
+    };
+    let profile = profile.as_str();
     let (api, red) = match api(&t, profile) {
         Ok(x) => x,
         Err(e) => {
@@ -150,12 +153,13 @@ fn open_db(paths: &[PathBuf]) -> Result<(Config, Db)> {
     Ok((cfg, db))
 }
 
-pub async fn cli(paths: &[PathBuf], cmd: SlackCmd) -> Result<ExitCode> {
+pub async fn cli(paths: &[PathBuf], profile: Option<&str>, cmd: SlackCmd) -> Result<ExitCode> {
     let (cfg, db) = open_db(paths)?;
     let t = settings(&cfg)?.clone();
+    let profile = wire::resolve_profile(&cfg, profile)?;
     match cmd {
-        SlackCmd::List { json, profile } => {
-            let rows = db.slack_threads(profile.as_deref())?;
+        SlackCmd::List { json, all } => {
+            let rows = db.slack_threads((!all).then_some(profile.as_str()))?;
             if json {
                 let v: Vec<_> = rows.iter().map(row_json).collect();
                 println!("{}", serde_json::to_string_pretty(&v)?);
@@ -165,7 +169,7 @@ pub async fn cli(paths: &[PathBuf], cmd: SlackCmd) -> Result<ExitCode> {
                 rows.iter().for_each(|r| println!("{}", row_line(r)));
             }
         }
-        SlackCmd::Follow { link, profile } => {
+        SlackCmd::Follow { link } => {
             let (api, red) = api(&t, &profile)?;
             let r =
                 follow_link(api.as_ref(), &db, &profile, &t.claude_user_id, &red, &link).await?;
@@ -200,7 +204,7 @@ pub async fn cli(paths: &[PathBuf], cmd: SlackCmd) -> Result<ExitCode> {
         }
         SlackCmd::Read { id } => db.mark_slack_read(id)?,
         SlackCmd::Unfollow { id } => db.dismiss_slack_thread(id)?,
-        SlackCmd::Poll { profile } => {
+        SlackCmd::Poll => {
             let (api, red) = api(&t, &profile)?;
             let mut p = ThreadPoller::new(api, db.clone(), t, &profile, red);
             let r = p.tick(now()).await;

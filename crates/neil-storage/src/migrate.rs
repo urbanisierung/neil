@@ -1,9 +1,10 @@
 use crate::StorageError;
 use rusqlite::Connection;
 
-const MIGRATIONS: &[&str] = &[
+pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
-    include_str!("../migrations/0002_slack_threads.sql"),
+    include_str!("../migrations/0002_profiles.sql"),
+    include_str!("../migrations/0003_slack_threads.sql"),
 ];
 
 /// Idempotent, transactional; refuses a database newer than this binary. Returns resulting version.

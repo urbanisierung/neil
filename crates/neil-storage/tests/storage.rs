@@ -18,6 +18,7 @@ fn sess(parent: Option<&SessionId>) -> SessionRow {
         created_at: 1,
         updated_at: 1,
         archived_at: None,
+        profile: "default".into(),
     }
 }
 
@@ -35,8 +36,8 @@ fn wal_on_file_db() {
 #[test]
 fn migrate_idempotent_and_newer_refused() {
     let mut c = rusqlite::Connection::open_in_memory().unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 2);
-    assert_eq!(migrate(&mut c).unwrap(), 2);
+    assert_eq!(migrate(&mut c).unwrap(), 3);
+    assert_eq!(migrate(&mut c).unwrap(), 3);
     c.pragma_update(None, "user_version", 99).unwrap();
     assert!(matches!(
         migrate(&mut c),
@@ -263,4 +264,40 @@ fn recent_events_newest_first_across_sessions() {
         "no kinds, no rows"
     );
     assert!(db.recent_events(&["notify.sent"], 0).unwrap().is_empty());
+}
+
+#[test]
+fn profile_column_and_cloud_session_id_set_once() {
+    let db = Db::open_in_memory().unwrap();
+    let mut s = sess(None);
+    s.profile = "work".into();
+    db.insert_session(&s).unwrap();
+    let r = db.get_session(&s.id).unwrap();
+    assert_eq!(r.profile, "work");
+    assert!(db.set_cloud_session_id(&s.id, "session_aaaaaaaa").unwrap());
+    assert!(!db.set_cloud_session_id(&s.id, "session_bbbbbbbb").unwrap());
+    assert_eq!(
+        db.get_session(&s.id).unwrap().cloud_session_id.as_deref(),
+        Some("session_aaaaaaaa")
+    );
+}
+
+#[test]
+fn v1_database_migrates_to_default_profile() {
+    let mut c = rusqlite::Connection::open_in_memory().unwrap();
+    c.execute_batch(include_str!("../migrations/0001_init.sql"))
+        .unwrap();
+    c.pragma_update(None, "user_version", 1).unwrap();
+    c.execute(
+        "INSERT INTO sessions(id,env_id,title,status,prompt_sha,created_at,updated_at) VALUES ('s1','default','t','exited','',1,1)",
+        [],
+    )
+    .unwrap();
+    assert_eq!(migrate(&mut c).unwrap(), 3);
+    let p: String = c
+        .query_row("SELECT profile FROM sessions WHERE id='s1'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(p, "default");
 }

@@ -421,7 +421,7 @@ async fn reply_mentions_claude_and_redacts() {
 
 #[test]
 fn credentials_resolve_per_profile() {
-    let kc = |n: &str| (n == "slack-user.work").then(token);
+    let kc = |n: &str| (n == "work/slack-user").then(token);
     assert!(resolve_credential("keychain:slack-user", "work", &kc).is_some());
     assert!(resolve_credential("keychain:slack-user", "default", &kc).is_none());
     assert!(resolve_credential("plain", "default", &kc).is_none());

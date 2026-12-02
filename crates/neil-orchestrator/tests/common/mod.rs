@@ -49,7 +49,9 @@ pub fn harness(cfg: Config, script: Vec<Vec<u8>>) -> H {
     let os = MockBridge::local("os");
     let gate = Gate::from_config(&cfg, &CEIL).unwrap();
     let rules = Arc::new(Rules::compile(&cfg).unwrap());
+    let profile = neil_core::config::active_profile_name(&cfg, None, None).unwrap();
     let o = Orchestrator::new(Deps {
+        profile,
         cfg: Arc::new(cfg),
         db: db.clone(),
         bus: EventBus::new(64),

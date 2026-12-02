@@ -51,6 +51,10 @@ cfg!(
         pub claude_bin: String,
         #[serde(default = "d_env")]
         pub default_environment: String,
+        /// Profile used when neither `--profile` nor `NEIL_PROFILE` names one. Required as
+        /// soon as more than one `[profiles.*]` exists.
+        #[serde(default)]
+        pub default_profile: String,
     }
 );
 impl Default for Global {
@@ -60,6 +64,7 @@ impl Default for Global {
             max_concurrent_sessions: d_max(),
             claude_bin: d_claude(),
             default_environment: d_env(),
+            default_profile: String::new(),
         }
     }
 }
@@ -410,6 +415,76 @@ cfg!(
     }
 );
 
+cfg!(
+    /// One Claude login. Everything a spawned `claude` process of this profile sees that
+    /// differs from another profile lives here. Identity fields (`claude_bin`,
+    /// `claude_config_dir`, `home`, `data_dir`) are fixed by the layer that introduces the
+    /// profile; allowlists only narrow in later layers (see `narrow.rs`).
+    #[derive(Default)]
+    pub struct Profile {
+        /// Shown in the top bar and palette; defaults to the profile name.
+        #[serde(default)]
+        pub label: String,
+        /// Program for this profile (default: `global.claude_bin`).
+        #[serde(default)]
+        pub claude_bin: Option<String>,
+        /// `CLAUDE_CONFIG_DIR` for this profile's processes (absolute or `~/…`).
+        #[serde(default)]
+        pub claude_config_dir: Option<String>,
+        /// `HOME` override for this profile's processes (absolute or `~/…`).
+        #[serde(default)]
+        pub home: Option<String>,
+        /// Directory for this profile's own files (UI preferences). The session database
+        /// stays in `global.data_dir` so one window sees every profile.
+        #[serde(default)]
+        pub data_dir: Option<String>,
+        /// Environment for spawns of this profile (default: `global.default_environment`).
+        #[serde(default)]
+        pub default_environment: Option<String>,
+        /// `[[environments]]` ids this profile may use. Absent ⇒ all.
+        #[serde(default)]
+        pub environments: Option<Vec<String>>,
+        /// Repo slugs this profile may spawn on (and the wizard offers). Absent ⇒ all.
+        #[serde(default)]
+        pub repos: Option<Vec<RepoSlug>>,
+        /// Working directories for spawned processes; the first is used.
+        #[serde(default)]
+        pub work_dirs: Vec<String>,
+        /// Bridges that may carry this profile's notifications (`os`, `slack`).
+        /// Absent ⇒ all configured bridges.
+        #[serde(default)]
+        pub notify: Option<Vec<String>>,
+    }
+);
+
+fn d_keep() -> u32 {
+    7
+}
+
+cfg!(
+    /// Automatic database backups while the app runs (`neil backup` works without it).
+    pub struct BackupCfg {
+        /// Where rotated backups go (absolute or `~/…`). Default: `<data_dir>/backups`.
+        #[serde(default)]
+        pub dir: Option<String>,
+        /// Backups kept by rotation (oldest removed first), at least 1.
+        #[serde(default = "d_keep")]
+        pub keep: u32,
+        /// Seconds between automatic backups; 0 = off.
+        #[serde(default)]
+        pub interval_secs: u64,
+    }
+);
+impl Default for BackupCfg {
+    fn default() -> Self {
+        Self {
+            dir: None,
+            keep: d_keep(),
+            interval_secs: 0,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
@@ -432,5 +507,7 @@ pub struct Config {
     pub wizard: Vec<Wizard>,
     pub write: BTreeMap<String, WriteCfg>,
     pub bridges: Bridges,
+    pub profiles: BTreeMap<String, Profile>,
+    pub backup: Option<BackupCfg>,
     pub update: UpdateCfg,
 }

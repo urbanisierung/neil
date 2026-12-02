@@ -49,9 +49,11 @@ If you unfollow a thread, discovery does not add it again. If you paste its link
 
 ## Profiles
 
-Each subscription belongs to a profile (`--profile`, default `default`). For a profile
-`work`, Neil reads the keychain entry `slack-user.work`, or the env var `<VAR>_WORK`. Thus
-each profile can use its own Slack login.
+Each subscription belongs to the active profile (`--profile`, `NEIL_PROFILE` or
+`global.default_profile`; see [Profiles](PROFILES.md)). For a profile `work`, Neil reads the
+keychain entry `work/slack-user` (`neil --profile work secret set slack-user`), or the env
+var `<VAR>_WORK`. Thus each profile can use its own Slack login. `neil slack list --all`
+shows every profile.
 
 ## Safety
 

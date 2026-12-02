@@ -11,6 +11,10 @@ pub struct Cli {
     /// Config file (highest-priority layer)
     #[arg(long, global = true)]
     pub config: Option<PathBuf>,
+    /// Profile (Claude login) for new sessions; overrides NEIL_PROFILE and
+    /// global.default_profile
+    #[arg(long, global = true)]
+    pub profile: Option<String>,
     /// Open the GUI with the inbox up (what needs you, longest waiting first)
     #[cfg(feature = "gui")]
     #[arg(long, global = true)]
@@ -43,6 +47,14 @@ pub enum Cmd {
     /// Open the GUI on a throwaway in-memory sample fleet (no process spawned, nothing written outside a temp dir)
     #[cfg(feature = "gui")]
     Demo,
+    /// Write a consistent snapshot of the database (safe while Neil runs)
+    Backup {
+        /// Output file (default: <backup dir>/neil-<timestamp>.db)
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Replace the database with a backup (Neil must not be running)
+    Restore { path: PathBuf },
     #[command(subcommand)]
     Config(ConfigCmd),
     #[command(subcommand)]
@@ -76,15 +88,13 @@ pub enum SlackCmd {
     List {
         #[arg(long)]
         json: bool,
+        /// Every profile, not only the active one
         #[arg(long)]
-        profile: Option<String>,
+        all: bool,
     },
-    /// Follow a thread by its Slack link (`Copy link` on any message in it)
-    Follow {
-        link: String,
-        #[arg(long, default_value = "default")]
-        profile: String,
-    },
+    /// Follow a thread by its Slack link (`Copy link` on any message in it); uses the
+    /// active profile's Slack token
+    Follow { link: String },
     /// Post a follow-up into a followed thread (`-` reads the text from stdin)
     Reply {
         id: i64,
@@ -100,8 +110,5 @@ pub enum SlackCmd {
     /// Stop following a thread (auto-discovery will not bring it back)
     Unfollow { id: i64 },
     /// Poll once now (discover + fetch new replies)
-    Poll {
-        #[arg(long, default_value = "default")]
-        profile: String,
-    },
+    Poll,
 }
