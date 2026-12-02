@@ -5,6 +5,7 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 | Section | Keys |
 |---|---|
 | `[global]` | `data_dir` (sqlite lives here), `max_concurrent_sessions` (FIFO beyond), `claude_bin`, `default_environment` |
+| `[backup]` | `dir` (absolute or `~/…`; default `<data_dir>/backups`), `keep` (rotation, default 7, ≥1), `interval_secs` (0 = off). Layers can only narrow: a later layer cannot introduce or move it. See [BACKUP.md](BACKUP.md) |
 | `[light]` | `rank` — permutation of `red blue yellow unknown pending green grey`, worst → best |
 | `[thresholds]` | `watchdog_secs` (no VT change ⇒ `vt.stall`), `context_warn_pct`, `poll_secs`, `auto_archive_after_secs` |
 | `[overlay]` | `allow` ⊆ `pin mute note snooze` |

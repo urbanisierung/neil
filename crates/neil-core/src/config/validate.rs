@@ -110,6 +110,27 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
         ));
     }
 
+    validate_profiles(cfg, &envs, &mut e);
+    if let Some(b) = &cfg.backup {
+        if b.keep == 0 {
+            e.push(ConfigError::invalid("backup.keep", "must be at least 1"));
+        }
+        if let Some(d) = &b.dir
+            && !super::profile::path_ok(d)
+        {
+            e.push(ConfigError::invalid(
+                "backup.dir",
+                "must be absolute or ~/…",
+            ));
+        }
+        if b.interval_secs != 0 && b.interval_secs < 60 {
+            e.push(ConfigError::invalid(
+                "backup.interval_secs",
+                "0 (off) or at least 60",
+            ));
+        }
+    }
+
     // CEL expressions
     let mut exprs: Vec<(String, &str)> = vec![];
     for s in &cfg.state {
@@ -173,4 +194,77 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
     widen("write.*.shape".into(), &shapes, c.shapes);
 
     if e.is_empty() { Ok(()) } else { Err(e) }
+}
+
+fn validate_profiles(cfg: &Config, envs: &HashSet<&str>, e: &mut Vec<ConfigError>) {
+    use super::profile::{NOTIFY_BRIDGES, path_ok, valid_profile_name};
+    let dp = cfg.global.default_profile.as_str();
+    if !dp.is_empty() && !cfg.profiles.contains_key(dp) {
+        e.push(ConfigError::invalid(
+            "global.default_profile",
+            format!("unknown profile {dp:?}"),
+        ));
+    }
+    if dp.is_empty() && cfg.profiles.len() > 1 {
+        e.push(ConfigError::invalid(
+            "global.default_profile",
+            "required when more than one profile is configured",
+        ));
+    }
+    for (name, p) in &cfg.profiles {
+        let at = |k: &str| format!("profiles.{name}.{k}");
+        if !valid_profile_name(name) {
+            e.push(ConfigError::invalid(
+                format!("profiles.{name}"),
+                "name must match [a-z0-9][a-z0-9_-]{0,31}",
+            ));
+        }
+        for (k, v) in [
+            ("claude_config_dir", &p.claude_config_dir),
+            ("home", &p.home),
+            ("data_dir", &p.data_dir),
+        ] {
+            if let Some(v) = v
+                && !path_ok(v)
+            {
+                e.push(ConfigError::invalid(at(k), "must be absolute or ~/…"));
+            }
+        }
+        for d in &p.work_dirs {
+            if !path_ok(d) {
+                e.push(ConfigError::invalid(
+                    at("work_dirs"),
+                    "must be absolute or ~/…",
+                ));
+            }
+        }
+        if let Some(b) = &p.claude_bin
+            && b.trim().is_empty()
+        {
+            e.push(ConfigError::invalid(at("claude_bin"), "must not be empty"));
+        }
+        for env in p.environments.iter().flatten() {
+            if !envs.contains(env.as_str()) {
+                e.push(ConfigError::invalid(
+                    at("environments"),
+                    format!("unknown environment {env:?}"),
+                ));
+            }
+        }
+        let de = p.default_environment(cfg);
+        if !envs.contains(de) || !p.allows_env(de) {
+            e.push(ConfigError::invalid(
+                at("default_environment"),
+                format!("{de:?} is not an environment this profile may use"),
+            ));
+        }
+        for b in p.notify.iter().flatten() {
+            if !NOTIFY_BRIDGES.contains(&b.as_str()) {
+                e.push(ConfigError::invalid(
+                    at("notify"),
+                    format!("unknown bridge {b:?} (os|slack)"),
+                ));
+            }
+        }
+    }
 }
