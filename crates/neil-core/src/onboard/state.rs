@@ -1,7 +1,7 @@
 //! Setup progress, remembered between runs (decision D5): which steps are done or skipped,
 //! whether the first-start plan was shown, and the answers given so far (AC9).
 //!
-//! The file is `setup-state.toml` in the data dir. Loading never fails: a missing, oversized
+//! The file is `onboarding.toml` in the data dir. Loading never fails: a missing, oversized
 //! or corrupt file means a fresh state. Unknown keys are ignored (forward compatible).
 
 use super::{
@@ -19,7 +19,7 @@ use std::{
 
 pub use crate::config::docs::Step;
 
-pub const FILE: &str = "setup-state.toml";
+pub const FILE: &str = "onboarding.toml";
 /// A real file is well under 8 KiB; anything larger is not ours.
 pub const MAX_BYTES: u64 = 64 * 1024;
 
@@ -115,7 +115,7 @@ impl State {
             .count()
     }
 
-    /// Reads `dir/setup-state.toml`; anything wrong yields a fresh state.
+    /// Reads `dir/onboarding.toml`; anything wrong yields a fresh state.
     pub fn load(dir: &Path) -> Self {
         let path = dir.join(FILE);
         let Ok(meta) = std::fs::metadata(&path) else {

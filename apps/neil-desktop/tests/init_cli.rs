@@ -231,7 +231,7 @@ fn invalid_existing_config() {
 fn saves_setup_state() {
     let e = Env::new(true);
     assert_eq!(e.neil(&["init", "--yes"]).status.code(), Some(0));
-    let st = e.home.path().join(".local/share/neil/setup-state.toml");
+    let st = e.home.path().join(".local/share/neil/onboarding.toml");
     let t = std::fs::read_to_string(st).unwrap();
     assert!(t.contains("notify = \"done\""), "{t}");
 }
