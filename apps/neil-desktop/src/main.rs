@@ -538,7 +538,9 @@ async fn run_safe(
     let mut changes = spawn_config_watch(paths, current, status_tx, stop.clone());
     let orch = tokio::spawn(w.orchestrator.clone().run(stop.clone()));
     #[cfg(feature = "gui")]
-    let end = {
+    let end = if !gui_available() {
+        headless_safe(quit, &mut changes, status_rx).await
+    } else {
         // The window cannot be re-wired in place: on a fix the status says so and the GUI
         // (T12) asks for a restart. Changes are reported on stderr meanwhile.
         tokio::spawn(async move {
@@ -555,22 +557,41 @@ async fn run_safe(
         SafeEnd::Quit
     };
     #[cfg(not(feature = "gui"))]
-    let end = {
-        drop(status_rx);
-        loop {
-            tokio::select! {
-                _ = quit.cancelled() => break SafeEnd::Quit,
-                c = changes.recv() => match c {
-                    Some(wire::Change::LeaveSafe(..)) => break SafeEnd::Fixed,
-                    Some(c) => report_change(&c, false),
-                    None => break SafeEnd::Quit,
-                }
-            }
-        }
-    };
+    let end = headless_safe(quit, &mut changes, status_rx).await;
     stop.cancel();
     let _ = orch.await;
     Ok(end)
+}
+
+/// Whether a window can be opened. On Linux and the BSDs a display server must be
+/// reachable; without one the GUI build runs headless instead of failing.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+fn gui_available() -> bool {
+    if cfg!(any(target_os = "macos", windows)) {
+        return true;
+    }
+    ["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+        .iter()
+        .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
+}
+
+/// Safe mode without a window: report config changes until fixed or Ctrl-C.
+async fn headless_safe(
+    quit: &CancellationToken,
+    changes: &mut tokio::sync::mpsc::UnboundedReceiver<wire::Change>,
+    status_rx: tokio::sync::watch::Receiver<wire::StartupStatus>,
+) -> SafeEnd {
+    drop(status_rx);
+    loop {
+        tokio::select! {
+            _ = quit.cancelled() => break SafeEnd::Quit,
+            c = changes.recv() => match c {
+                Some(wire::Change::LeaveSafe(..)) => break SafeEnd::Fixed,
+                Some(c) => report_change(&c, false),
+                None => break SafeEnd::Quit,
+            }
+        }
+    }
 }
 
 /// One stderr line per config change seen by the watch.
@@ -640,7 +661,12 @@ async fn run_ready(
     let wf = workflows::Live::new(&w, profile_name, wf_kinds)?;
     wf.spawn_scheduler(stop.clone());
     #[cfg(feature = "gui")]
-    {
+    if !gui_available() {
+        drop(status_rx);
+        eprintln!("neil: no display found; running headless (Ctrl-C to stop)");
+        quit.cancelled().await;
+        stop.cancel();
+    } else {
         #[cfg(feature = "plugins")]
         let hooks = plugin::gui_hooks(plugins.as_ref());
         #[cfg(not(feature = "plugins"))]
