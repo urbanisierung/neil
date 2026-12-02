@@ -9,6 +9,7 @@ mod tools;
 #[cfg(feature = "web")]
 mod web;
 mod wire;
+mod workflows;
 
 use anyhow::{Result, anyhow};
 use clap::Parser;
@@ -72,6 +73,11 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 return Err(anyhow!("invalid profile name {profile:?}"));
             }
             secret_set(&neil_core::config::profile::secret_account(&profile, &name))
+        }
+        Some(Cmd::Wf(c)) => {
+            let w = wire::build_wire(&paths, cli.profile.as_deref())?;
+            let profile = wire::resolve_profile(&w.cfg, cli.profile.as_deref())?;
+            workflows::cmd(c, w, profile).await
         }
         Some(Cmd::Slack(c)) => slack_threads::cli(&paths, cli.profile.as_deref(), c).await,
         Some(Cmd::Tools(t)) => {
@@ -381,6 +387,9 @@ async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<
     // Plugins run on their own threads; the orchestrator only ever try_sends to them.
     #[cfg(feature = "plugins")]
     let plugins = plugin::start(&w, stop.clone());
+    let profile_name = wire::resolve_profile(&w.cfg, profile)?;
+    let wf = workflows::Live::new(&w, profile_name)?;
+    wf.spawn_scheduler(stop.clone());
     #[cfg(feature = "gui")]
     {
         let (v, b, t, d, y) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone());
@@ -395,6 +404,18 @@ async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<
             term: Arc::new(move |id, back| t.term(id, back)),
             notices: Arc::new(move || n.notices()),
             tools: Arc::new(tools::lines),
+            workflows: {
+                let wf = wf.clone();
+                Arc::new(move || wf.names())
+            },
+            run_workflow: {
+                let wf = wf.clone();
+                Arc::new(move |n: &str| wf.start(n))
+            },
+            wf_log: {
+                let wf = wf.clone();
+                Arc::new(move || wf.lines())
+            },
             detail: Arc::new(move |id| d.detail(id)),
             why: Arc::new(move |id| y.why(id)),
             open: Arc::new(wire::open_in_browser),

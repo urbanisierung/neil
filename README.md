@@ -89,3 +89,5 @@ neil plugin install DIR | list [--json] | enable NAME --grant a,b|--grant-all | 
 `neil.toml`, layered `/etc/neil` < `~/.config/neil` < `./neil.toml` < `--config`. Layers can only narrow guards. See [docs/CONFIG.md](docs/CONFIG.md), [examples/neil.toml](examples/neil.toml), [docs/SECURITY.md](docs/SECURITY.md).
 
 CLI tools for sessions (gh, kubectl, psql, scripts): `neil tools add|list|test|preview|remove`, with allow/deny argv patterns and keychain-backed auth. See [docs/TOOLS.md](docs/TOOLS.md).
+
+Workflows (repeatable tasks: Claude sessions, argv commands, waits, answers, notifications, safe `gh` writes; manual, cron or event triggered): `neil wf list|show|run|history|log|trust|serve`, palette **Run workflow: …**. See [docs/WORKFLOWS.md](docs/WORKFLOWS.md) and [examples/workflows](examples/workflows).

@@ -115,6 +115,10 @@ impl FromStr for KeyChord {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     OpenWizard(String),
+    /// Start a workflow by name (palette; not bindable).
+    RunWorkflow(String),
+    /// Workflow log overlay.
+    ToggleWfLog,
     NextNeedsMe,
     ToggleUnread,
     AnswerYes,

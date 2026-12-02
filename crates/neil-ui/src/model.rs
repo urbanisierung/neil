@@ -157,6 +157,11 @@ pub struct UiState {
     pub narro_url: std::collections::HashMap<SessionId, String>,
     /// Registered CLI tools (palette "Tool: …" entries).
     pub tools: Vec<ToolLine>,
+    /// Runnable workflows without required inputs (palette "Run workflow: …").
+    pub workflows: Vec<String>,
+    /// Live workflow log (newest last) and whether its overlay is open.
+    pub wf_log: Vec<String>,
+    pub wf_log_open: bool,
     /// The board as shown (narrowed by `query`).
     pub board: Board,
     /// The board before the text filter; counts in the top bar come from here.

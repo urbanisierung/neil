@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS wf_steps(
 CREATE TABLE IF NOT EXISTS wf_log(
   run_id TEXT NOT NULL, seq INTEGER NOT NULL, ts INTEGER NOT NULL, step_id TEXT, line TEXT NOT NULL,
   PRIMARY KEY(run_id, seq));
+CREATE TABLE IF NOT EXISTS wf_writes(op TEXT NOT NULL, key TEXT NOT NULL, state TEXT NOT NULL, reason TEXT, ts INTEGER NOT NULL, PRIMARY KEY(op, key));
 CREATE TABLE IF NOT EXISTS wf_trust(path TEXT PRIMARY KEY, sha256 TEXT NOT NULL, ts INTEGER NOT NULL);
 ";
 
@@ -348,4 +349,62 @@ impl History {
             .unwrap_or(0)
         })
     }
+}
+
+/// Persistent CAS write journal: an unsure write of a workflow step is never re-executed,
+/// not even by a later run.
+impl neil_runner::WriteJournal for History {
+    fn record(&self, op: &str, key: &str, st: &neil_runner::WriteState) {
+        use neil_runner::WriteState::*;
+        let (s, r) = match st {
+            Idle => ("idle", None),
+            Writing => ("writing", None),
+            Checking => ("checking", None),
+            Verified => ("verified", None),
+            Failed { reason } => ("failed", Some(reason.as_str())),
+            Unknown => ("unknown", None),
+        };
+        let _ = self.0.with_conn(|c| {
+            c.execute(
+                "INSERT OR REPLACE INTO wf_writes VALUES(?1,?2,?3,?4,?5)",
+                params![op, key, s, r, crate::engine::now_unix()],
+            )
+        });
+    }
+    fn last(&self, op: &str, key: &str) -> Option<neil_runner::WriteState> {
+        use neil_runner::WriteState::*;
+        let row: Option<(String, Option<String>)> = self.0.with_conn(|c| {
+            c.query_row(
+                "SELECT state, reason FROM wf_writes WHERE op=?1 AND key=?2",
+                params![op, key],
+                |x| Ok((x.get(0)?, x.get(1)?)),
+            )
+            .optional()
+            .ok()
+            .flatten()
+        });
+        Some(match row?.0.as_str() {
+            "idle" => Idle,
+            "writing" => Writing,
+            "checking" => Checking,
+            "verified" => Verified,
+            "failed" => Failed {
+                reason: row_reason(self, op, key),
+            },
+            // Anything unexpected is treated as unsure (never re-executed).
+            _ => Unknown,
+        })
+    }
+}
+fn row_reason(h: &History, op: &str, key: &str) -> String {
+    h.0.with_conn(|c| {
+        c.query_row(
+            "SELECT reason FROM wf_writes WHERE op=?1 AND key=?2",
+            params![op, key],
+            |x| x.get::<_, Option<String>>(0),
+        )
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+    })
 }

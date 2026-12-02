@@ -226,6 +226,7 @@ fn commands(
     };
     add(drawer, "view", Action::ToggleArchived);
     add("Notification trace", "view", Action::ToggleNotices);
+    add("Workflow log", "view", Action::ToggleWfLog);
     if st.slack_on {
         add("Slack threads", "slack", Action::ToggleSlack);
         add(
@@ -312,6 +313,13 @@ pub fn snapshot(
             light: None,
         })
         .collect();
+    all.extend(st.workflows.iter().map(|w| PaletteItem {
+        label: format!("Run workflow: {w}"),
+        detail: "workflow".into(),
+        keys: None,
+        action: Action::RunWorkflow(w.clone()),
+        light: None,
+    }));
     all.extend(st.tools.iter().map(|t| PaletteItem {
         label: format!("Tool: {}", t.name),
         detail: format!("tool · {}", t.detail),

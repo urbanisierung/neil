@@ -7,6 +7,7 @@ use super::{
     triage::{EndedPane, InboxOverlay},
     widgets::{
         ConfirmDialog, DecisionCard, Dot, Empty, Hints, Notices, Palette, PillView, SlackThreads,
+        WfLog,
     },
 };
 use crate::{
@@ -59,7 +60,8 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::CopyQuestion(_)
         | Cmd::CopyMatch { .. }
         | Cmd::Plugin { .. }
-        | Cmd::Refresh => Ok(()),
+        | Cmd::Refresh
+        | Cmd::RunWorkflow(_) => Ok(()),
     };
     r.map_err(|e| e.to_string())
 }
@@ -206,6 +208,14 @@ pub fn App() -> Element {
                     let tl = (h.tools)();
                     if ui.peek().tools != tl {
                         ui.write().tools = tl;
+                    }
+                    let wf = (h.workflows)();
+                    if ui.peek().workflows != wf {
+                        ui.write().workflows = wf;
+                    }
+                    let wl = (h.wf_log)();
+                    if ui.peek().wf_log != wl {
+                        ui.write().wf_log = wl;
                     }
                     if let Some(sl) = h.slack.as_ref() {
                         let items = crate::slack_sorted((sl.list)());
@@ -481,6 +491,13 @@ pub fn App() -> Element {
                 });
                 continue;
             }
+            if let Cmd::RunWorkflow(n) = &cmd {
+                ui.write().toast = Some(match (h.run_workflow)(n) {
+                    Ok(()) => crate::Toast::ok(format!("Workflow {n} started")),
+                    Err(e) => crate::Toast::error(format!("Workflow {n} not started — {e}")),
+                });
+                continue;
+            }
             let label = view::cmd_label(&cmd, &ui.peek().all);
             let types = view::cmd_types(&cmd);
             let task = h.rt.spawn(exec(h.orch.clone(), h.open.clone(), cmd));
@@ -639,6 +656,7 @@ pub fn App() -> Element {
     let slack = view::slack_threads_view(&st, det.now.max(now()));
     let theme = if st.light_theme { " theme-light" } else { "" };
     let palette = view::palette_view(&st, &keymap);
+    let wf_log = st.wf_log_open.then(|| st.wf_log.clone());
     let confirm = view::confirm_view(&st);
     let why = (st.why && view.is_some()).then(|| view::why_view(&det.why, 6));
     let acts = view
@@ -864,6 +882,9 @@ pub fn App() -> Element {
             }
             if let Some(n) = notices {
                 Notices { n, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some(lines) = wf_log {
+                WfLog { lines, onaction: move |a| dispatch.call(a) }
             }
             if let Some(sv) = slack {
                 SlackThreads { v: sv, onaction: move |a| dispatch.call(a) }

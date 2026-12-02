@@ -26,7 +26,7 @@ neil-ui.workspace = true
 neil-narro.workspace = true
 neil-update.workspace = true
 neil-plugin.workspace = true
-neil-workflow = { workspace = true, optional = true }
+neil-workflow.workspace = true
 toml.workspace = true
 neil-tools.workspace = true
 zeroize.workspace = true
@@ -52,7 +52,7 @@ gui = ["neil-ui/gui"]
 ghostty = ["neil-vt/ghostty"]
 keychain = ["neil-runner/keychain", "dep:keyring"]
 ## WebAssembly plugins (wasmtime). Off: `neil plugin` still manages the registry, nothing runs.
-plugins = ["neil-plugin/runtime", "dep:neil-workflow"]
+plugins = ["neil-plugin/runtime"]
 full = ["web", "os-notify", "gui", "ghostty", "keychain", "plugins"]
 
 [dev-dependencies]

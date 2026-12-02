@@ -189,6 +189,6 @@ The runtime is the `plugins` cargo feature of `neil-desktop` (on by default, in 
   write path is a follow-up.
 - Workflow step kinds: `plugin::register_steps` adds them to a `neil_workflow::Registry`
   (built-in kinds win on a name clash; input `{"params":…,"ctx":…}`, a JSON object answer
-  becomes the step outputs). The app calls it once the workflow engine is wired into
-  `neil` itself.
+  becomes the step outputs). `apps/neil-desktop/src/workflows.rs` still builds
+  `Registry::builtin()`; passing the plugin host there is the remaining hook-up.
 - Changes need a restart (no hot reload).

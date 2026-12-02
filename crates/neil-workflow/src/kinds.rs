@@ -205,6 +205,8 @@ struct RunP {
     #[serde(default)]
     json: bool,
     ok_codes: Option<Vec<i32>>,
+    #[serde(default)]
+    inherit_env: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -298,6 +300,11 @@ impl StepKind for Run {
                 ));
             }
         }
+        for k in &r.inherit_env {
+            if !env_name_ok(k) {
+                return Err(format!("bad inherit_env name {k:?}"));
+            }
+        }
         for (k, v) in &r.env {
             if !env_name_ok(k) {
                 return Err(format!("bad env name {k:?}"));
@@ -349,6 +356,7 @@ impl StepKind for Run {
                 argv,
                 cwd: r.cwd.filter(|d| !d.is_empty()).map(Into::into),
                 env,
+                inherit: r.inherit_env,
             })
             .await?;
         let (so, se) = (cx.redact.redact(&out.stdout), cx.redact.redact(&out.stderr));

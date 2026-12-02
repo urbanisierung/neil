@@ -250,6 +250,39 @@ pub fn Notices(n: NoticesView, onaction: EventHandler<Action>) -> Element {
     }
 }
 
+/// Live workflow log (newest last, already redacted by the engine).
+#[component]
+pub fn WfLog(lines: Vec<String>, onaction: EventHandler<Action>) -> Element {
+    let start = lines.len().saturating_sub(200);
+    rsx! {
+        div { class: "overlay overlay-top",
+            div { class: "palette", role: "dialog", aria_label: "Workflow log",
+                div { class: "palette-input",
+                    span { class: "modal-title", "Workflow log" }
+                    span { class: "spacer" }
+                    span {
+                        class: "palette-count",
+                        onclick: move |_| onaction.call(Action::ToggleWfLog),
+                        "Esc to close"
+                    }
+                }
+                if lines.is_empty() {
+                    div { class: "palette-empty",
+                        "No workflow has run yet. Palette: Run workflow… (files in ~/.neil/workflows)."
+                    }
+                }
+                div { class: "palette-list",
+                    for (i, l) in lines[start..].iter().enumerate() {
+                        div { class: "pal pal-notice", key: "{i}",
+                            span { class: "pal-label", "{l}" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Followed Slack threads: unread first. Text is redacted and clipped by the view-model.
 #[component]
 pub fn SlackThreads(v: crate::SlackView, onaction: EventHandler<Action>) -> Element {

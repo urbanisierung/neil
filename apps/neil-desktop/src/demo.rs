@@ -446,6 +446,10 @@ pub async fn run() -> Result<ExitCode> {
         notices: Arc::new(move || n.notices()),
         // The demo never reads the real tool registry.
         tools: Arc::new(Vec::new),
+        // Nor workflows: nothing runs in the demo.
+        workflows: Arc::new(Vec::new),
+        run_workflow: Arc::new(|_: &str| Err("not available in the demo".into())),
+        wf_log: Arc::new(Vec::new),
         detail: Arc::new(move |id| d.detail(id)),
         why: Arc::new(move |id| y.why(id)),
         // The demo starts no process: "open in browser" only reports what it would open.

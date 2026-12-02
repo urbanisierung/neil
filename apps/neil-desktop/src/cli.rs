@@ -64,6 +64,9 @@ pub enum Cmd {
     /// Install, grant and manage WebAssembly plugins (see docs/PLUGINS.md)
     #[command(subcommand)]
     Plugin(PluginCmd),
+    /// Workflows: defined, repeatable tasks (docs/WORKFLOWS.md)
+    #[command(subcommand, name = "wf", alias = "workflow")]
+    Wf(WfCmd),
     /// Follow Slack threads where Claude is active (see docs/SLACK_THREADS.md)
     #[command(subcommand)]
     Slack(SlackCmd),
@@ -81,6 +84,46 @@ pub enum Cmd {
 pub enum ConfigCmd {
     /// Validate config (exit 0 ok / 2 with every error listed)
     Check { path: Option<PathBuf> },
+}
+
+#[derive(Subcommand)]
+pub enum WfCmd {
+    /// Every workflow neil can see (~/.neil/workflows, <repo>/.neil/workflows) and its trust state
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Parsed definition and validation errors (exit 2 when invalid)
+    Show { name: String },
+    /// Run a workflow now, streaming its log
+    Run {
+        name: String,
+        /// name=value (repeatable)
+        #[arg(long = "input", short = 'i')]
+        input: Vec<String>,
+        /// Validate and print what each step would do; execute nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Recent runs, newest first
+    History {
+        name: Option<String>,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// Log of one run
+    Log {
+        run: String,
+        /// Keep printing until the run ends
+        #[arg(long, short = 'f')]
+        follow: bool,
+    },
+    /// Pin a repository workflow by its sha256 so it may run (any edit revokes the pin)
+    Trust { path: PathBuf },
+    /// Remove a trust pin
+    Untrust { path: PathBuf },
+    /// Fire cron and event triggers until Ctrl-C
+    Serve,
 }
 
 #[derive(Subcommand)]

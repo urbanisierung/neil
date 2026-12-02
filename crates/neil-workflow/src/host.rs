@@ -26,6 +26,8 @@ pub struct ProcSpec {
     pub argv: Vec<String>,
     pub cwd: Option<PathBuf>,
     pub env: Vec<(String, EnvVal)>,
+    /// Names copied from neil's environment on top of [`crate::proc::BASELINE`].
+    pub inherit: Vec<String>,
 }
 pub enum EnvVal {
     Plain(String),

@@ -17,7 +17,8 @@ neil wf serve                        # cron + event triggers in the foreground
 
 In the GUI the command palette lists **Run workflow: \<name\>** for every runnable
 workflow that needs no inputs; the run log streams into the *Workflow log* overlay
-(palette: **Workflow log**).
+(palette: **Workflow log**, Esc closes). Workflows with required inputs run from the CLI
+or from triggers.
 
 ## Where workflows live
 
@@ -81,12 +82,12 @@ text = "Session ${{ steps.fix.outputs.session_id }} finished"
 
 | kind | does | outputs |
 |---|---|---|
-| `claude` | starts a Claude Code session (`prompt`, `repo`, `env`, `title`, `profile`) and waits until it ends | `session_id`, `status`, `exit_code` |
-| `run` | runs a program by argv — **no shell is ever added** | `exit_code`, `stdout`, `stderr` (redacted, last 64 KiB), `json` when `json = true` |
+| `claude` | starts a Claude Code session (`prompt`, `repo`, `env`, `title`, `profile` — see [PROFILES.md](PROFILES.md)) and waits until it ends; fails unless the session exits 0; on timeout the session keeps running | `session_id`, `status`, `exit_code` |
+| `run` | runs a program by argv — **no shell is ever added**; `ok_codes` (default `[0]`) | `exit_code`, `stdout`, `stderr` (redacted, last 64 KiB), `json` when `json = true` |
 | `wait` | `for = "5m"`, or polls `until` (CEL) every `every` (default `30s`) until `timeout`; with `pr = "o/r#n"` the poll also reads the pull request (`pr.state`, `pr.checks`) | `waited_secs` |
-| `answer` | answers the pending prompt of a session this run started (`session`, `answer` = `y`/`n`/`enter`/`1`–`9`, optional `when` CEL over `question`); same guard as the UI | `answered` |
+| `answer` | answers the pending prompt of a session this run started (`session`, `answer` = `y`/`n`/`enter`/`1`–`9`, optional `when` CEL over `question`); same guard as the UI. No pending prompt ⇒ error (use `retries`); `when` false ⇒ `answered = false`, nothing typed | `answered` |
 | `notify` | desktop notification (`title`, `text`), redacted | — |
-| `gh` | `action` = `view` / `checks` (read) or `comment` / `auto_merge` (write) on `pr = "o/r#n"`; only the existing compiled shapes; writes go through the CAS verifier | `json` (reads), `outcome` (writes) |
+| `gh` | `action` = `view` / `checks` (read: the PR snapshot incl. `state`, `checks`) or `comment` / `auto_merge` (write) on `pr = "o/r#n"`; only the existing compiled shapes; writes go through the CAS verifier | `json` (reads), `outcome` (writes) |
 
 #### `run` on Linux, macOS and Windows
 
@@ -105,6 +106,12 @@ argv_unix = ["sh", "-c", "ls | wc -l"]       # explicit shell, per OS
 argv_windows = ["pwsh", "-NoProfile", "-Command", "(Get-ChildItem).Count"]
 ```
 
+The child gets a **cleared environment**: only a portable baseline (`PATH`, `HOME`,
+`USERPROFILE`, `APPDATA`, `SYSTEMROOT`, `TEMP`, `LANG`, `CARGO_HOME`, … — see
+`neil_workflow::proc::BASELINE`), the names listed in `inherit_env = ["GOPATH"]`, and
+the step's `env`. On Windows a batch file needs its full name (`argv_windows =
+["npm.cmd", "ci"]`).
+
 `argv` is used unless an OS-specific `argv_linux` / `argv_macos` / `argv_unix` /
 `argv_windows` matches (most specific first). A step without a matching argv fails
 validation on that OS. Each argv element is templated on its own, so a value can
@@ -118,9 +125,12 @@ scripts prefer a program on every OS (`cargo`, `npm`, `python`, `just`, …) ove
 | kind | fires |
 |---|---|
 | `manual` | palette / `neil wf run` (always allowed) |
-| `cron` | `cron = "m h dom mon dow"` (5 fields, `*`, `a-b`, `*/n`, lists; local time) while `neil wf serve` or the GUI runs |
+| `cron` | `cron = "m h dom mon dow"` (5 fields, `*`, `a-b`, `*/n`, lists) in local time, or at `utc_offset = "+01:00"` (set it on Linux if your runs land in UTC: the local offset cannot always be read there) |
 | `event` | a neil event of `event` kind, e.g. `session.exited`, `pr.checks_failed`, `pr.commented`, `pr.changes_requested`; `if` CEL filters; `inputs` maps event fields |
 
+Cron and event triggers fire while the app (GUI or headless `neil`) or `neil wf serve`
+runs. Events are read from the shared database, so a scheduler sees sessions hosted by
+another neil process; running both is safe (each cron minute / event fires once).
 A workflow runs at most once at a time; a trigger that fires while it runs is
 skipped and logged. An event fires a workflow at most once (dedupe on event id).
 
@@ -129,15 +139,22 @@ skipped and logged. An event fires a workflow at most once (dedupe on event id).
 * **Trust**: repository workflows need `neil wf trust` (sha256 pin) before any step runs.
 * **`run` is the only arbitrary command execution in neil**, and only from trusted
   files. No implicit shell, no templating into shell scripts, child killed on timeout.
-* **Secrets**: `{ secret = "name" }` reads the OS keychain (or `NEIL_SECRET_<NAME>`)
-  at run time; the value is added to the redactor and never stored, logged or templated.
-* **GitHub writes** only through the compiled shapes + CAS verifier; `retries` on a
-  write step is a validation error; an unsure write is never re-executed.
+* **Secrets**: `{ secret = "name" }` reads `NEIL_SECRET_<NAME>` from neil's environment,
+  else the OS keychain entry `neil secret set <name>` wrote for the active profile
+  (`keychain` build feature). The value is added to the run's redactor and never stored,
+  logged or templated. Missing ⇒ the step fails.
+* **GitHub writes** only through the compiled shapes + CAS verifier, and only when the
+  repository is in `[[repos]]` with a `policy` that allows the action (auto-merge also
+  needs `review_flow.auto_merge`) and the shape is enabled under `[write.*]`. `retries`
+  on a write step is a validation error. The write journal is persistent: an unsure write
+  is never re-executed, and the same comment body is never posted twice to one PR.
 * **Answers** go through `Orchestrator::answer` with a fresh guard; only into sessions
   the same run started.
 * **Fail closed**: validation error, untrusted file, unknown kind, unknown template
   path → nothing runs.
-* Run history, step outputs and log lines in sqlite are redacted.
+* Run history, step outputs and log lines in sqlite (`wf_*` tables in `neil.db`) are
+  redacted. A run whose process died is marked `interrupted` after 3 minutes without a
+  heartbeat.
 
 ## Dry-run
 
