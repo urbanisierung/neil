@@ -99,8 +99,23 @@ pub fn App() -> Element {
             crate::prefs::load(dir).apply(&mut st);
         }
         st.slack_on = h.slack.is_some();
+        // Setup info and safe mode (onboarding), when the shell supplies them.
+        super::setup::initial(&mut st);
         st
     });
+    // Config status (safe mode, restart needed), polled from the watch at 1 Hz.
+    let mut cfg_status = use_signal(super::setup::status_now);
+    // First start on defaults: the plan opens by itself (once the loop runs; detection
+    // fills it in from the background).
+    let plan_boot = use_hook(|| super::setup::show_plan(&ui.peek(), &cfg_status.peek()));
+    // Setup (S01–S04) and its background results; the safe-mode panel; "explain a setting".
+    let setup_sig = use_signal(|| None::<crate::setup::SetupUi>);
+    let (shell, setup_rx) = use_hook(|| {
+        let (sh, rx) = super::setup::Shell::new(setup_sig, ui);
+        (sh, std::rc::Rc::new(std::cell::RefCell::new(Some(rx))))
+    });
+    let mut safe_open = use_signal(|| ui.peek().safe_mode.is_some());
+    let mut explain = use_signal(|| None::<String>);
     // Window height in logical px at 100 % zoom: pages the help overlay.
     let mut win_h_px = use_signal(|| crate::Layout::WINDOW.1 as f32);
     let mut views = use_signal(Vec::<SessionView>::new);
@@ -121,9 +136,19 @@ pub fn App() -> Element {
     // Terminal at ≤25 fps. The board is re-read when the event bus reports something (or the
     // UI asks), with a 1 Hz fallback for changes that come without an event (PR trackers,
     // ages); signals only change on real diffs.
+    let loop_shell = shell.clone();
     use_future(move || {
         let win = win.clone();
+        let mut sh = loop_shell.clone();
+        let mut setup_rx = setup_rx.borrow_mut().take();
         async move {
+            if h.setup.is_some() {
+                // Never waits: detection runs on a blocking thread and reports back.
+                sh.detect();
+                if plan_boot {
+                    sh.open(None);
+                }
+            }
             let mut tick = 0u32;
             let mut shown: Option<SessionId> = None;
             let (mut toast_seen, mut toast_left) = (None::<crate::Toast>, 0u32);
@@ -148,6 +173,24 @@ pub fn App() -> Element {
                                 eprintln!("neil: view preferences not saved ({:?})", e.kind());
                             }
                         });
+                    }
+                }
+                // Setup: background results, the clock, and the config watch (1 Hz).
+                if let Some(rx) = setup_rx.as_mut() {
+                    sh.drain(rx);
+                }
+                if tick.is_multiple_of(25)
+                    && let Some(hk) = h.setup.as_ref()
+                {
+                    sh.tick();
+                    let now = (hk.status)();
+                    if *cfg_status.peek() != now {
+                        let sm = super::setup::safe_mode_for(&now, ui.peek().safe_mode.as_ref());
+                        if sm.is_none() && *safe_open.peek() {
+                            safe_open.set(false);
+                        }
+                        ui.write().safe_mode = sm;
+                        cfg_status.set(now);
                     }
                 }
                 // A clicked notification: bring the window up with the inbox open.
@@ -377,6 +420,7 @@ pub fn App() -> Element {
     });
 
     let undo_km = keymap.clone();
+    let cmd_shell = shell.clone();
     let dispatch = use_callback(move |a: Action| {
         let cmds = {
             let mut st = ui.write();
@@ -395,10 +439,39 @@ pub fn App() -> Element {
             };
             reduce(&mut st, a, &ctx)
         };
+        let mut sh = cmd_shell.clone();
         for cmd in cmds {
             if matches!(cmd, Cmd::Refresh) {
                 kick += 1;
                 continue;
+            }
+            // Setup and config commands: carried out by the setup shell, off the UI thread.
+            match cmd {
+                Cmd::OpenSetup(step) => {
+                    sh.open(step);
+                    continue;
+                }
+                Cmd::OpenConfigFile(line) => {
+                    sh.open_config(line);
+                    continue;
+                }
+                Cmd::ExplainSetting => {
+                    explain.set(Some(String::new()));
+                    continue;
+                }
+                Cmd::CheckConfig => {
+                    sh.check_config();
+                    continue;
+                }
+                Cmd::DismissSetup => {
+                    sh.dismiss();
+                    continue;
+                }
+                Cmd::ApplyQuickFix(f) => {
+                    sh.apply_fix(f);
+                    continue;
+                }
+                _ => {}
             }
             // Plugin commands are queued to the plugin's own thread; nothing waits here.
             if let Cmd::Plugin {
@@ -619,6 +692,7 @@ pub fn App() -> Element {
     // Keys come from the window, not the DOM: blitz only delivers `keydown` to the focused
     // node and loses that focus after pointer clicks, which would leave the keyboard dead.
     let km = keymap.clone();
+    let key_shell = shell.clone();
     let mut mods = use_signal(|| (false, false, false));
     let mut meta = use_signal(|| false);
     // Pointer position in logical px, to know which pane the wheel is over.
@@ -694,6 +768,67 @@ pub fn App() -> Element {
                 return;
             }
             let c = KeyChord::from_key_name(&name, ctrl, shift, alt);
+            let typed = event.text.as_deref();
+            // "Explain a setting": typing filters, Esc closes.
+            let q = explain.peek().clone();
+            if let Some(mut q) = q {
+                match c.key.as_str() {
+                    "esc" => explain.set(None),
+                    "backspace" => {
+                        q.pop();
+                        explain.set(Some(q));
+                    }
+                    _ => {
+                        if let Some(t) =
+                            typed.filter(|t| !ctrl && !alt && !t.chars().any(char::is_control))
+                        {
+                            q.push_str(t);
+                            explain.set(Some(q));
+                        }
+                    }
+                }
+                return;
+            }
+            // Setup is modal while it is open (and `u` undoes a write for 10 s after it).
+            let mut sh = key_shell.clone();
+            if sh.key(&c, typed) {
+                return;
+            }
+            // The safe-mode panel (S06): its own keys, modal while open.
+            if *safe_open.peek() && ui.peek().safe_mode.is_some() {
+                let (pending, backup) = ui
+                    .peek()
+                    .safe_mode
+                    .as_ref()
+                    .map_or((false, false), |s| (s.pending.is_some(), s.has_backup));
+                match c.key.as_str() {
+                    _ if ctrl || alt => {}
+                    "e" => dispatch.call(Action::OpenConfigFile),
+                    "r" => sh.check_config(),
+                    "b" if backup => sh.restore_backup(),
+                    "enter" if pending => dispatch.call(Action::ConfirmFix),
+                    "esc" if pending => dispatch.call(Action::Cancel),
+                    "esc" => safe_open.set(false),
+                    k => {
+                        if let Some(n) = k.parse::<u8>().ok().filter(|n| (1..=9).contains(n)) {
+                            dispatch.call(Action::QuickFix(n));
+                        }
+                    }
+                }
+                return;
+            }
+            // Empty fleet and Claude missing: Enter is "Fix it".
+            if c.key == "enter"
+                && !ctrl
+                && !alt
+                && matches!(ui.peek().mode, Mode::Normal)
+                && !ui.peek().help
+                && ui.peek().selected.is_none()
+                && view::empty_fleet_setup(&ui.peek(), &km, &h.cfg).is_some()
+            {
+                dispatch.call(Action::OpenSetup(Some(neil_core::onboard::Step::Claude)));
+                return;
+            }
             let action = km.resolve_meta(&c, &ui.peek(), event.repeat, false);
             match action {
                 Some(a) => dispatch.call(a),
@@ -837,6 +972,26 @@ pub fn App() -> Element {
         view::decision_view(v, snap.as_ref().map(|t| t.text.as_str()), live, &keymap)
     });
     let toast = st.toast.clone();
+    let setup_view = setup_sig
+        .read()
+        .as_ref()
+        .and_then(super::setup::screen_view);
+    let safe_view = (safe_open() && setup_view.is_none())
+        .then(|| st.safe_mode.as_ref().map(view::safe_mode_view))
+        .flatten();
+    let banner = super::setup::banner(&cfg_status.read(), st.safe_mode.as_ref());
+    let data_note = cfg_status.read().data_dir_note.clone();
+    let explain_q = explain.read().clone();
+    // Over a modal the toast must stay readable: drawn after it.
+    let toast_top = setup_view.is_some() || safe_view.is_some() || explain_q.is_some();
+    let fleet_empty = view::fleet_rows(&st.all, None).is_empty() && st.query.trim().is_empty();
+    let checklist = st
+        .setup
+        .as_ref()
+        .filter(|_| fleet_empty)
+        .and_then(super::setup::checklist);
+    let fleet_empty_state = view::empty_fleet_setup(&st, &keymap, &h.cfg)
+        .unwrap_or_else(|| view::empty_fleet(&st.filter, &st.query, &keymap, &h.cfg));
     rsx! {
         style { {CSS} }
         div {
@@ -851,14 +1006,20 @@ pub fn App() -> Element {
                     PillView { key: "{p.label}", pill: p, chip: true, onaction: move |a| dispatch.call(a) }
                 }
             }
+            if let Some((text, warn)) = banner {
+                super::setup::ConfigBanner { text, warn, onopen: move |_| safe_open.set(true) }
+            }
             div { class: "body",
                 div { class: "left",
                     div { class: "section-label", "Fleet" }
                     Fleet {
                         win: rows,
                         compact: fit.compact,
-                        empty: view::empty_fleet(&st.filter, &st.query, &keymap, &h.cfg),
+                        empty: fleet_empty_state,
                         onaction: move |a| dispatch.call(a),
+                    }
+                    if let Some(items) = checklist {
+                        super::setup::SetupChecklist { items, onaction: move |a| dispatch.call(a) }
                     }
                 }
                 div { class: "center",
@@ -960,7 +1121,7 @@ pub fn App() -> Element {
                 span { class: "mode", "{view::mode_label(&st)}" }
                 Hints { hints: foot.hints, show: foot.show }
             }
-            if let Some(t) = toast {
+            if let (Some(t), false) = (toast.clone(), toast_top) {
                 div {
                     class: if t.undo.is_empty() { "toast toast-{t.class()}" } else { "toast toast-{t.class()} click" },
                     onclick: {
@@ -994,6 +1155,21 @@ pub fn App() -> Element {
             }
             if let Some(hv) = help {
                 super::widgets::HelpOverlay { v: hv }
+            }
+            if let Some(v) = safe_view {
+                super::setup::SafePanel { v, note: data_note }
+            }
+            if let Some(v) = setup_view {
+                super::setup::SetupOverlay { v }
+            }
+            if let Some(query) = explain_q {
+                super::setup::ExplainOverlay { query }
+            }
+            if let (Some(t), true) = (toast, toast_top) {
+                div { class: "toast toast-{t.class()}",
+                    span { class: "toast-dot" }
+                    span { "{t.text}" }
+                }
             }
         }
     }

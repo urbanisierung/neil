@@ -2,6 +2,7 @@
 mod app;
 mod fleet;
 mod inspector;
+mod setup;
 mod terminal;
 mod triage;
 mod widgets;
@@ -11,6 +12,8 @@ use neil_board::{Board, BoardFilter, SessionView};
 use neil_core::{EventBus, SessionId, config::Config};
 use neil_orchestrator::Orchestrator;
 use std::sync::{Arc, OnceLock};
+
+pub use setup::open_file_os;
 
 pub const CSS: &str = include_str!("../../assets/neil.css");
 
@@ -71,6 +74,61 @@ pub struct AnuHandle {
     pub post: Arc<AnuPostFn>,
 }
 
+/// The config outcome as the window shows it: the desktop's startup status (`wire::
+/// StartupStatus`), kept current by its config watch.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ConfigStatus {
+    /// Safe mode is in effect (spawning and services are off).
+    pub safe: bool,
+    /// Running on built-in defaults: no config file was found at start.
+    pub defaults: bool,
+    /// Problems in the file as it is now.
+    pub problems: Vec<neil_core::Located>,
+    /// The file changed after start (or became valid in safe mode): a restart applies it.
+    pub restart_needed: bool,
+    /// Safe mode could not use the broken file's `data_dir`.
+    pub data_dir_note: Option<String>,
+}
+
+pub type StatusFn = dyn Fn() -> ConfigStatus + Send + Sync;
+/// Runs detection (`onboard::detect` with the real probe). Slow (up to 1.5 s): the shell
+/// only calls it on `rt.spawn_blocking`.
+pub type DetectFn = dyn Fn() -> neil_core::onboard::Detected + Send + Sync;
+/// `Answers::check` with the real probe (also run off the UI thread).
+pub type CheckFieldFn =
+    dyn Fn(neil_core::onboard::Field, &str) -> neil_core::onboard::FieldCheck + Send + Sync;
+/// Writes this exact text to the setup target (`write::write`: `.bak`, atomic); the undo
+/// reverts it.
+pub type WriteConfigFn =
+    dyn Fn(&str) -> Result<neil_core::onboard::write::Undo, String> + Send + Sync;
+/// Opens a file for editing (the OS opener, or a known editor at the line).
+pub type OpenFileFn = dyn Fn(&std::path::Path, Option<usize>) -> Result<(), String> + Send + Sync;
+/// Loads and validates the config layers again (`neil config check`).
+pub type CheckConfigFn = dyn Fn() -> Result<(), Vec<neil_core::Located>> + Send + Sync;
+/// Sends one test desktop notification.
+pub type TestNotifyFn = dyn Fn() -> Result<(), String> + Send + Sync;
+
+/// First-run setup (onboarding S01–S06). `None` on `GuiHandle` leaves setup out entirely
+/// (no badge, no palette group, no plan).
+pub struct SetupHooks {
+    /// The current config status (a cheap read of the watch; polled at 1 Hz).
+    pub status: Arc<StatusFn>,
+    pub detect: Arc<DetectFn>,
+    pub check: Arc<CheckFieldFn>,
+    /// The same validator the app's startup uses (guard ceiling, rule compiler).
+    pub validator: crate::setup::Validator,
+    /// The file setup writes (`None`: no place for it, e.g. `HOME` is not set).
+    pub target: Option<std::path::PathBuf>,
+    pub write_config: Arc<WriteConfigFn>,
+    pub open_file: Arc<OpenFileFn>,
+    pub check_config: Arc<CheckConfigFn>,
+    pub test_notify: Arc<TestNotifyFn>,
+    /// Where `onboarding.toml` lives (the data dir). `None`: progress is not saved.
+    pub state_dir: Option<std::path::PathBuf>,
+    /// `NEIL_NO_SETUP=1`: the plan never opens by itself and there is no badge.
+    pub no_setup: bool,
+}
+
 /// Everything the GUI needs; built by `neil-desktop::wire`.
 pub struct GuiHandle {
     pub cfg: Arc<Config>,
@@ -112,6 +170,8 @@ pub struct GuiHandle {
     pub prefs_dir: Option<std::path::PathBuf>,
     /// Commands contributed by enabled plugins.
     pub plugins: PluginHooks,
+    /// First-run setup, safe mode and the config status (`None`: off).
+    pub setup: Option<SetupHooks>,
 }
 
 static HANDLE: OnceLock<GuiHandle> = OnceLock::new();

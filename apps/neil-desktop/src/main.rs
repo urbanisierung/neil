@@ -551,7 +551,7 @@ async fn run_safe(
             w.orchestrator.active_profile(),
             neil_workflow::Registry::builtin(),
         )?;
-        launch_gui(&w, wf, None, Default::default(), status_rx);
+        launch_gui(&w, wf, None, Default::default(), status_rx, paths);
         SafeEnd::Quit
     };
     #[cfg(not(feature = "gui"))]
@@ -645,7 +645,7 @@ async fn run_ready(
         let hooks = plugin::gui_hooks(plugins.as_ref());
         #[cfg(not(feature = "plugins"))]
         let hooks = Default::default();
-        launch_gui(&w, wf, profile, hooks, status_rx);
+        launch_gui(&w, wf, profile, hooks, status_rx, paths);
         stop.cancel();
     }
     #[cfg(not(feature = "gui"))]
@@ -671,8 +671,8 @@ fn launch_gui(
     profile: Option<&str>,
     plugins: neil_ui::gui::PluginHooks,
     status: tokio::sync::watch::Receiver<wire::StartupStatus>,
+    paths: &[std::path::PathBuf],
 ) {
-    let _status = status; // T12: GuiHandle field
     let (v, b, t, d, y) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone());
     let n = w.clone();
     neil_ui::gui::launch(neil_ui::gui::GuiHandle {
@@ -714,5 +714,97 @@ fn launch_gui(
         // The active profile's own data_dir when it has one, else the shared one.
         prefs_dir: Some(wire::prefs_dir(&w.cfg, &w.orchestrator.active_profile())),
         plugins,
+        setup: Some(setup_hooks(w, status, paths)),
     });
+}
+
+/// First-run setup, safe mode and the config status for the window (onboarding T12).
+/// Detection, checks and writes are plain functions here; the GUI runs them off its thread.
+#[cfg(feature = "gui")]
+fn setup_hooks(
+    w: &Arc<wire::Wire>,
+    status: tokio::sync::watch::Receiver<wire::StartupStatus>,
+    paths: &[std::path::PathBuf],
+) -> neil_ui::gui::SetupHooks {
+    use neil_core::onboard::{Answers, SystemProbe, write};
+    use std::path::{Path, PathBuf};
+    let env = |k: &str| std::env::var_os(k);
+    // The file setup writes and `e` opens: the highest-precedence config file in use (never
+    // the system file or `./neil.toml`), else where `neil init` would write.
+    let target = paths
+        .iter()
+        .rev()
+        .filter(|p| p.as_path() != Path::new("neil.toml") && !p.starts_with("/etc"))
+        .find(|p| p.is_file())
+        .cloned()
+        .or_else(|| {
+            env("NEIL_CONFIG")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        })
+        .or_else(|| neil_core::config::user_config_path(&env));
+    let cfg = w.cfg.clone();
+    let ncfg = w.cfg.clone();
+    let check_paths = paths.to_vec();
+    let write_to = target.clone();
+    neil_ui::gui::SetupHooks {
+        status: Arc::new(move || {
+            let s = status.borrow();
+            neil_ui::gui::ConfigStatus {
+                safe: s.safe,
+                defaults: s.defaults,
+                problems: s.problems.clone(),
+                restart_needed: s.restart_needed,
+                data_dir_note: s.data_dir_note.clone(),
+            }
+        }),
+        detect: Arc::new(move || {
+            let home = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/"));
+            let cwd = std::env::current_dir().unwrap_or_else(|_| home.clone());
+            let limits = neil_core::onboard::Limits {
+                features: neil_core::onboard::BuildFeatures {
+                    keychain: cfg!(feature = "keychain"),
+                    os_notify: cfg!(feature = "os-notify"),
+                    gui: true,
+                },
+                ..Default::default()
+            };
+            neil_core::onboard::detect(&SystemProbe, &cfg, &home, &cwd, limits)
+        }),
+        check: Arc::new(|f, t| Answers::default().check(f, t, &SystemProbe)),
+        validator: neil_ui::setup::Validator::new(|c| {
+            neil_core::config::validate(
+                c,
+                &neil_core::config::ValidateCtx {
+                    ceiling: &wire::GUARD_CEILING,
+                    compile_expr: &neil_rules::compile_check,
+                },
+            )
+        }),
+        target,
+        write_config: Arc::new(move |text: &str| match &write_to {
+            Some(p) => write::write(p, text).map_err(|e| e.to_string()),
+            None => Err("there is no place for the config file (HOME is not set)".into()),
+        }),
+        open_file: Arc::new(neil_ui::gui::open_file_os),
+        check_config: Arc::new(move || wire::load_validated(&check_paths).map(|_| ())),
+        test_notify: Arc::new(move || {
+            use neil_bridge::{Notifier, NotifyKind, NotifyOutcome, NotifyRequest};
+            let n = Notifier::os(ncfg.notify.clone(), neil_runner::Redactor::default());
+            let r = NotifyRequest::new(
+                NotifyKind::Test,
+                "Neil test notification",
+                "Notifications work. You see these when a session needs you.",
+            );
+            match n.send_with(&r, neil_bridge::NotifyCtx::live(n.cfg()), Box::new(|| {})) {
+                Ok(NotifyOutcome::Shown) => Ok(()),
+                Ok(NotifyOutcome::Skipped(s)) => Err(format!("not shown: {}", s.as_str())),
+                Err(e) => Err(e.to_string()),
+            }
+        }),
+        state_dir: Some(wire::data_dir(&w.cfg)),
+        no_setup: std::env::var("NEIL_NO_SETUP").as_deref() == Ok("1"),
+    }
 }
