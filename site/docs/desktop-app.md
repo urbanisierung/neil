@@ -1,0 +1,79 @@
+# Desktop app
+
+The desktop app is mission control for your Claude Code cloud sessions, built for one person supervising several of them while doing other work.
+
+Start it with `neil` (a build with the `gui` feature), or try it with `neil demo`. See [Install and update](install.md).
+
+## Three panes
+
+The fleet is on the left: your sessions as a tree, with a traffic light each. The live terminal of the selected session is in the middle. The inspector is on the right: session facts, pull requests, and a timeline.
+
+![Fleet with a decision card](../../docs/screenshots/02-fleet.png)
+
+Red is the only loud colour. A session is always selected, so `y`, `n` and `i` work without a first keystroke.
+
+## Traffic lights
+
+Lights differ by shape as well as colour.
+
+| Light | Meaning | Dot |
+|---|---|---|
+| red | Needs you: a decision is pending or checks failed | solid, with a "needs you" tag |
+| blue | A review or info is waiting | solid |
+| yellow | Stalled | solid |
+| green | Working | solid |
+| pending | Spawning or queued | hollow ring, violet |
+| grey | Done | hollow ring, grey |
+| unknown | Lost contact | ring with muted fill |
+
+The pills in the top bar count sessions per light. Click one to jump.
+
+## Inbox
+
+Press `Shift+I`. The inbox lists everything that needs you, longest waiting first. Each row shows the repo, the wait, and the question. The highlighted row also shows the last lines of the terminal above the prompt. Answer with a key and Neil moves to the next one. `s` skips, `z` snoozes for an hour.
+
+![Inbox](../../docs/screenshots/41-inbox.png)
+
+## Decision card
+
+For a session that needs you, the question and its options are shown above the terminal. Buttons do the same as the keys. For a numbered menu, each option shows its number. If the terminal moved on, the card says so and offers a reply only.
+
+## New sessions
+
+Press `Ctrl+K`. Pick a repo, then type the task. The wizard says what is wrong if the repo does not match or the task is empty. `Backspace` on an empty input steps back.
+
+![Spawn wizard](../../docs/screenshots/07-wizard.png)
+
+When a session ends, its pane shows the PR state and the next steps: `o` open the PR, `f` follow up in the same repo, `a` archive.
+
+![Ended session: next steps](../../docs/screenshots/44-ended-next-steps.png)
+
+## Inspector and PR flow
+
+Each PR card shows the stage on your configured review flow, problem tags such as "checks failed", and its age. A quiet line of tags shows what your repo policy allows, for example `comment` or `auto-merge`. These tags are display only. Press `o` to open the PR.
+
+## Why is it in this state
+
+Press `w`. You see the timeline and the rule trace: which rule put the session in this state. The same information is available on the command line with `neil explain <SESSION_ID>`.
+
+![Rule trace](../../docs/screenshots/20-why.png)
+
+## Housekeeping
+
+Pin, mute, snooze and note a session with `p`, `m`, `z` and `e`. Mark several with `Space` and act on all of them at once. Archive with `a` and undo with `Ctrl+Z`. Archived sessions are in their own drawer (`Ctrl+Shift+A`). The kinds of housekeeping you may use are set by `overlay.allow` in your config.
+
+## Command palette
+
+`Ctrl+P` opens a fuzzy list of every action and every session by name.
+
+![Command palette](../../docs/screenshots/16-palette.png)
+
+## Themes, zoom and small windows
+
+`Ctrl+T` switches between light and dark.
+
+![Light theme](../../docs/screenshots/38-light.png)
+
+`Ctrl+=`, `Ctrl+-` and `Ctrl+0` zoom. The layout adapts to the window: below 1100 px the inspector is hidden, and below 760 px the fleet narrows and hints shrink. The minimum window is 480 by 320.
+
+See all keys in the [keyboard reference](keyboard.md). The design notes are in [docs/UX.md](../../docs/UX.md).

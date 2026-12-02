@@ -130,6 +130,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         }
         #[cfg(feature = "gui")]
         Some(Cmd::Demo) => demo::run().await,
+        Some(Cmd::Update { check }) => self_update(check).await,
         None => run_app(&paths, cli.profile.as_deref()).await,
     }
 }
@@ -152,8 +153,21 @@ fn secret_set(name: &str) -> Result<ExitCode> {
     }
 }
 
+async fn self_update(check: bool) -> Result<ExitCode> {
+    use neil_update::Outcome;
+    match neil_update::update(env!("CARGO_PKG_VERSION"), check).await? {
+        Outcome::UpToDate(v) => println!("neil {v} is up to date"),
+        Outcome::Available(v) => println!("neil {v} is available; run `neil update`"),
+        Outcome::Updated { from, to } => println!("updated neil {from} -> {to}"),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<ExitCode> {
     let w = Arc::new(wire::build_wire(paths, profile)?);
+    if neil_update::auto_check_allowed(w.cfg.update.auto, |k| std::env::var(k).ok()) {
+        neil_update::spawn_startup_check(env!("CARGO_PKG_VERSION"), wire::data_dir(&w.cfg));
+    }
     w.orchestrator.recover().await?;
     let stop = CancellationToken::new();
     #[cfg(feature = "web")]

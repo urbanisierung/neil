@@ -1,0 +1,76 @@
+# On every push to main: derive the next version from conventional commits
+# (git-cliff), bump workspace.package.version + Cargo.lock, update CHANGELOG.md,
+# commit "chore(release): vX.Y.Z", tag, push, then build and publish the
+# GitHub Release via release-build.yml.
+#
+# Idempotent / loop-free:
+# - the release commit is skipped by this job's `if` and by cliff.toml;
+# - pushes made with GITHUB_TOKEN never trigger workflows anyway;
+# - if nothing is releasable (or the tag already exists) the run is a no-op.
+#
+# If `main` is protected, add a RELEASE_TOKEN secret (fine-grained PAT or app
+# token with contents:write and permission to bypass the protection).
+name: release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    if: ${{ !startsWith(github.event.head_commit.message, 'chore(release)') }}
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
+      release: ${{ steps.next.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with: { tool: git-cliff }
+      - id: next
+        name: Compute next version
+        run: |
+          next="$(git cliff --bumped-version 2>/dev/null)"
+          last="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' 2>/dev/null || true)"
+          echo "last=${last:-none} next=$next"
+          if [ -z "$next" ] || [ "$next" = "$last" ] || git rev-parse -q --verify "refs/tags/$next" >/dev/null; then
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "tag=$next" >> "$GITHUB_OUTPUT"
+      - name: Bump, changelog, commit, tag, push
+        if: steps.next.outputs.release == 'true'
+        env:
+          TAG: ${{ steps.next.outputs.tag }}
+        run: |
+          ver="${TAG#v}"
+          # First `version = "..."` line in the root manifest is [workspace.package].
+          sed -i "0,/^version = \".*\"/s//version = \"$ver\"/" Cargo.toml
+          cargo update --workspace
+          git cliff --tag "$TAG" -o CHANGELOG.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.toml Cargo.lock CHANGELOG.md
+          git commit -m "chore(release): $TAG"
+          git tag -a "$TAG" -m "neil $TAG"
+          git push --atomic origin HEAD:main "$TAG"
+
+  build:
+    needs: bump
+    if: needs.bump.outputs.release == 'true'
+    uses: ./.github/workflows/release-build.yml
+    with:
+      tag: ${{ needs.bump.outputs.tag }}
+    secrets: inherit

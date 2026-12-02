@@ -183,6 +183,8 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     c.bind = pick(base.bind, over.bind);
     c.wizard = pick(base.wizard, over.wizard);
     c.web.view = pick(base.web.view, over.web.view);
+    // Any layer opting out of the update check wins.
+    c.update.auto = base.update.auto && over.update.auto;
     c.bridges.slack = merge_slack(base.bridges.slack, over.bridges.slack);
     c.profiles = merge_profiles(base.profiles, over.profiles);
     c.backup = merge_backup(base.backup, over.backup);

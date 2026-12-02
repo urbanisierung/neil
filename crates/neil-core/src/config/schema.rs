@@ -286,6 +286,22 @@ cfg!(
         pub queue: String,
     }
 );
+fn d_true() -> bool {
+    true
+}
+cfg!(
+    /// `[update]`: self-update behaviour of the `neil` binary.
+    pub struct UpdateCfg {
+        /// Check GitHub for a newer release at startup (at most daily). `false` opts out.
+        #[serde(default = "d_true")]
+        pub auto: bool,
+    }
+);
+impl Default for UpdateCfg {
+    fn default() -> Self {
+        Self { auto: true }
+    }
+}
 cfg!(
     #[derive(Default)]
     pub struct WebCfg {
@@ -439,4 +455,5 @@ pub struct Config {
     pub bridges: Bridges,
     pub profiles: BTreeMap<String, Profile>,
     pub backup: Option<BackupCfg>,
+    pub update: UpdateCfg,
 }
