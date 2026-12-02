@@ -117,6 +117,12 @@ struct ClaudeP {
     env: Option<String>,
     title: Option<String>,
     profile: Option<String>,
+    /// `local` | `cloud` (a literal: anything else fails to parse). Absent ⇒ the profile's
+    /// `default_location`.
+    #[serde(rename = "where")]
+    location: Option<neil_core::Location>,
+    /// Working directory of a local session; literal, never templated.
+    dir: Option<String>,
 }
 fn opt(s: Option<String>) -> Option<String> {
     s.filter(|s| !s.trim().is_empty())
@@ -138,6 +144,15 @@ impl StepKind for Claude {
         if c.profile.as_deref().is_some_and(|p| p.contains("${{")) {
             return Err("profile must be a literal name (templating refused)".into());
         }
+        // Where the agent runs (and on which directory of this machine) is reviewed too.
+        if let Some(d) = &c.dir {
+            if d.contains("${{") {
+                return Err("dir must be a literal path (templating refused)".into());
+            }
+            if c.location != Some(neil_core::Location::Local) {
+                return Err("dir needs where = \"local\"".into());
+            }
+        }
         Ok(())
     }
     fn describe(&self, p: &toml::Table) -> String {
@@ -145,8 +160,14 @@ impl StepKind for Claude {
             Ok(c) => c,
             Err(e) => return e,
         };
+        let at = match (c.location, c.dir.as_deref()) {
+            (Some(neil_core::Location::Local), Some(d)) => format!("locally in {d:?}"),
+            (Some(neil_core::Location::Local), None) => "locally (profile's work dir)".into(),
+            (Some(neil_core::Location::Cloud), _) => "in the cloud".into(),
+            (None, _) => "where the profile defaults to".into(),
+        };
         format!(
-            "start a Claude session in {} under {} and wait: {:?}",
+            "start a Claude session {at} in {} under {} and wait: {:?}",
             c.repo.as_deref().unwrap_or("(no repo)"),
             opt(c.profile)
                 .map(|p| format!("profile {p:?}"))
@@ -164,6 +185,8 @@ impl StepKind for Claude {
                 env: opt(c.env),
                 title: opt(c.title),
                 profile: opt(c.profile),
+                location: c.location,
+                dir: opt(c.dir),
             })
             .await?;
         cx.sessions.lock().expect("lock").push(id.clone());
@@ -854,6 +877,45 @@ profile = "work""#))
         assert!(
             c.describe(&t(r#"prompt = "x""#))
                 .contains("the run's profile")
+        );
+    }
+    #[test]
+    fn claude_where_is_literal_and_reviewed() {
+        let c = Claude;
+        assert!(
+            c.validate(&t(r#"prompt = "x"
+where = "local"
+dir = "~/src/app""#))
+                .is_ok()
+        );
+        assert!(
+            c.validate(&t(r#"prompt = "x"
+where = "${{ inputs.w }}""#))
+                .is_err()
+        );
+        assert!(
+            c.validate(&t(r#"prompt = "x"
+where = "local"
+dir = "${{ inputs.d }}""#))
+                .unwrap_err()
+                .contains("literal")
+        );
+        assert!(
+            c.validate(&t(r#"prompt = "x"
+dir = "/tmp""#))
+                .unwrap_err()
+                .contains("local")
+        );
+        assert!(
+            c.describe(&t(r#"prompt = "x"
+where = "local"
+dir = "/w""#))
+                .contains("locally in \"/w\"")
+        );
+        assert!(
+            c.describe(&t(r#"prompt = "x"
+where = "cloud""#))
+                .contains("in the cloud")
         );
     }
     #[test]

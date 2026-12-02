@@ -80,6 +80,23 @@ impl Cron {
         b(self.min, min) && b(self.hour, hour) && b(self.mon, mon) && day
     }
 
+    pub fn min_ok(&self, min: u8) -> bool {
+        self.min & (1 << min) != 0
+    }
+    pub fn hour_ok(&self, hour: u8) -> bool {
+        self.hour & (1 << hour) != 0
+    }
+    /// Day part only (dom / mon / dow with the classic OR rule). `dow`: 0 = Sunday.
+    pub fn day_ok(&self, dom: u8, mon: u8, dow: u8) -> bool {
+        self.matches(
+            self.min.trailing_zeros() as u8,
+            self.hour.trailing_zeros() as u8,
+            dom,
+            mon,
+            dow,
+        )
+    }
+
     pub fn matches_at(&self, t: time::OffsetDateTime) -> bool {
         self.matches(
             t.minute(),

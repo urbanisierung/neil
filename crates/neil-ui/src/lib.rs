@@ -31,8 +31,8 @@ pub use actions::{
 pub use keymap::{Action, KeyChord, Keymap};
 pub use model::{
     AnuAct, AnuLine, BrowserLink, ClaudeLink, Confirm, ConfirmKind, HeaderBar, Layout, Mode,
-    Notice, PluginCommand, PrInfo, PrLink, SessionDetail, SlackAct, SlackThreadItem, TermSnap,
-    Toast, ToastKind, ToolLine, UiState, Why, header,
+    Notice, PluginCommand, PrInfo, PrLink, ScheduleLine, ScheduleOp, SessionDetail, SlackAct,
+    SlackThreadItem, TermSnap, Toast, ToastKind, ToolLine, UiState, Why, header,
 };
 pub use palette::PaletteItem;
 pub use render::{fleet_html, light_class, light_glyph};

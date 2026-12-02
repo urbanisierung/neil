@@ -262,6 +262,23 @@ pub struct ToolLine {
     pub detail: String,
 }
 
+/// A scheduled workflow as the palette shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ScheduleLine {
+    pub name: String,
+    pub enabled: bool,
+    /// Next run, already formatted (`2026-12-03 08:30 Europe/Berlin`), or why there is none.
+    pub next: String,
+}
+
+/// What the palette asks of a schedule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScheduleOp {
+    RunNow,
+    Enable,
+    Disable,
+}
+
 #[derive(Debug, Default)]
 pub struct UiState {
     /// Last URL checked per session (prefills the next browser check; this window only).
@@ -273,6 +290,8 @@ pub struct UiState {
     pub anu: Vec<AnuLine>,
     /// Runnable workflows without required inputs (palette "Run workflow: …").
     pub workflows: Vec<String>,
+    /// Scheduled workflows (palette "Schedule: …" entries with the next run).
+    pub schedules: Vec<ScheduleLine>,
     /// Live workflow log (newest last) and whether its overlay is open.
     pub wf_log: Vec<String>,
     pub wf_log_open: bool,

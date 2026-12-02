@@ -1,4 +1,4 @@
-// Theme (before paint), copy buttons, OS tab preselect. No dependencies.
+// Theme (before paint) and Windows tab preselect. Copy buttons and tabs come from cascivo.
 (function () {
   var root = document.documentElement;
   var stored = null;
@@ -15,19 +15,8 @@
         try { localStorage.setItem('neil-theme', next); } catch (e) {}
       });
     });
-    document.querySelectorAll('[data-copy]').forEach(function (b) {
-      b.hidden = !navigator.clipboard;
-      b.addEventListener('click', function () {
-        var el = document.getElementById(b.getAttribute('data-copy'));
-        navigator.clipboard.writeText(el.textContent.trim()).then(function () {
-          var old = b.textContent;
-          b.textContent = 'copied ✓';
-          setTimeout(function () { b.textContent = old; }, 1600);
-        });
-      });
-    });
     if (/Win/i.test(navigator.platform || navigator.userAgent)) {
-      document.querySelectorAll('input[data-os="windows"]').forEach(function (i) { i.checked = true; });
+      document.querySelectorAll('[role="tab"][data-value^="windows"]').forEach(function (t) { t.click(); });
     }
   });
 })();

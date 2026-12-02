@@ -23,7 +23,9 @@ label = "Work"                    # top bar chip, palette, row tag
 claude_config_dir = "~/.claude-work"   # CLAUDE_CONFIG_DIR of its processes
 environments = ["default"]        # absent = all [[environments]]
 repos = ["acme/api", "acme/web"]  # absent = any repo
-work_dirs = ["~/src/acme"]        # first entry is the working directory
+work_dirs = ["~/src/acme"]        # first entry is the working directory; local sessions stay inside these
+default_location = "cloud"        # or "local" (docs/LOCAL.md)
+permission_mode = "default"       # local sessions only: default | acceptEdits | plan | bypassPermissions
 narro_hosts = ["localhost"]          # browser checks (docs/NARRO.md): only these of integrations.narro.allowed_hosts
 notify = ["os", "slack"]          # bridges for its notifications; absent = all
 
@@ -125,6 +127,8 @@ Profiles follow the same rule as every guard: a later layer (`/etc` → `~/.conf
   drop ids.
 - `environments`, `repos`, `notify`, `work_dirs`, `narro_hosts` intersect (an absent list keeps the earlier
   one; disjoint lists become empty, never "all").
+- Local sessions (docs/LOCAL.md): `default_location` is fixed, `permission_mode` can only
+  get stricter, `local_env` only narrows.
 - `label` and `default_environment` may change; validation keeps the default inside the
   allowlist.
 - `global.default_profile` may change (it only picks among existing profiles); a layer

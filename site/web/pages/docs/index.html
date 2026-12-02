@@ -1,0 +1,8 @@
+{% extends "docs.html" %}
+{% from "sidebar.html" import sidebar %}
+{% block title %}Documentation · Neil{% endblock %}
+{% block description %}Install, configure and use Neil.{% endblock %}
+{% block body %}{% set groups = (collections.docs | first).sidebar %}<div class="docs">{{ sidebar(groups, "") }}<main id="main" class="doc"><article class="prose"><h1 id="docs">Documentation</h1><p>Install Neil, run a first session, then tune the rules.</p></article>
+{%- for g in groups %}
+<h2 class="side-label idx-label">{{ g.title }}</h2><ul class="idx">{% for it in g.items %}<li><a href="/docs/{{ it.slug }}/"><strong>{{ it.title }}</strong><span>{{ it.summary }}</span></a></li>{% endfor %}</ul>
+{%- endfor %}</main><aside class="toc"></aside></div>{% endblock %}

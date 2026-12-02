@@ -123,7 +123,23 @@ action = "next_needs_me"
 [[wizard]]
 id = "spawn"
 key = "ctrl+k"
-steps = [{ ask = "repo", kind = "choice", from = "repos" }, { ask = "task", kind = "text" }]
+steps = [
+  { ask = "repo", kind = "choice", from = "repos" },
+  { ask = "where", kind = "choice", from = "locations" },
+  { ask = "task", kind = "text" },
+]
+run = "spawn"
+
+# A local session (`claude` on this machine) in a directory you name. Asking for "dir"
+# without "where" makes the spawn local.
+[[wizard]]
+id = "spawn-local"
+key = "ctrl+shift+k"
+steps = [
+  { ask = "repo", kind = "choice", from = "repos" },
+  { ask = "task", kind = "text" },
+  { ask = "dir", kind = "text" },
+]
 run = "spawn"
 
 [write.pr_comment]

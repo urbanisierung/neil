@@ -330,13 +330,15 @@ fn follow_up_opens_the_wizard_prefilled_at_the_task_step() {
     assert!(cmds.is_empty(), "nothing is spawned by opening the wizard");
     assert!(matches!(st.mode, Mode::Wizard));
     let run = st.wizard.as_ref().unwrap();
-    assert_eq!(run.step, 1);
+    // repo and where (the ended session's location) are carried over: the task is next
+    assert_eq!(run.step, 2);
     assert_eq!(
         run.answers.get("repo").map(String::as_str),
         Some("acme/api")
     );
+    assert_eq!(run.answers.get("where").map(String::as_str), Some("cloud"));
     let p = prompt_view(&st, &c).unwrap();
-    assert_eq!(p.done, [("repo".to_string(), "acme/api".to_string())]);
+    assert_eq!(p.done[0], ("repo".to_string(), "acme/api".to_string()));
     // finishing it is the ordinary spawn request, with no parent
     for ch in "tidy up".chars() {
         type_text(&mut st, &ch.to_string());
@@ -348,6 +350,7 @@ fn follow_up_opens_the_wizard_prefilled_at_the_task_step() {
             // since iteration 6 the task starts with the visible follow-up note
             assert!(r.task.ends_with(": tidy up"), "{}", r.task);
             assert!(r.parent.is_none());
+            assert_eq!(r.location, Some(neil_core::Location::Cloud));
         }
         o => panic!("{o:?}"),
     }

@@ -11,6 +11,7 @@ pub mod kinds;
 pub mod proc;
 pub mod redact;
 pub mod sched;
+pub mod schedule;
 pub mod template;
 pub mod validate;
 

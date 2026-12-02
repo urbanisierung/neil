@@ -16,6 +16,9 @@ pub fn spec(id: &SessionId, bin: &str, prompt: &str) -> SpawnSpec {
         profile: "default".into(),
         profile_env: vec![],
         extra: LaunchExtras::default(),
+        location: neil_core::Location::Cloud,
+        permission_mode: neil_core::PermissionMode::Default,
+        granted_env: vec![],
     }
 }
 

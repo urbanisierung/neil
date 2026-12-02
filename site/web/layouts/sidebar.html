@@ -1,0 +1,7 @@
+{%- macro sidebar(groups, current) %}
+<nav class="side" aria-label="Documentation"><details open><summary>Documentation</summary>
+{%- for g in groups %}
+<p class="side-label">{{ g.title }}</p><ul>{% for it in g.items %}<li><a href="/docs/{{ it.slug }}/"{% if it.slug == current %} aria-current="page"{% endif %}>{{ it.title }}</a></li>{% endfor %}</ul>
+{%- endfor %}
+</details></nav>
+{%- endmacro %}

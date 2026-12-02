@@ -43,6 +43,8 @@ fn board() -> Board {
         attention: vec![],
         profile: "default".into(),
         cloud_session_id: None,
+        location: Default::default(),
+        work_dir: None,
     };
     build(&BoardInput {
         cfg: &load_str(include_str!("../../../examples/neil.toml")).unwrap(),

@@ -12,13 +12,17 @@ neil wf run fix-ci --input pr=acme/api#42
 neil wf history [fix-ci]             # last runs (sqlite)
 neil wf log <run-id> [--follow]      # live / past log of one run
 neil wf trust ./.neil/workflows/x.toml   # pin a repository workflow (sha256)
-neil wf serve                        # cron + event triggers in the foreground
+neil wf serve                        # schedules + event triggers in the foreground
+neil wf schedule ls                  # scheduled workflows: on/off, next run, profile
+neil wf schedule next morning-triage -n 5
+neil wf schedule disable morning-triage   # enable | disable | reset (follow the file)
 ```
 
 In the GUI the command palette lists **Run workflow: \<name\>** for every runnable
 workflow that needs no inputs; the run log streams into the *Workflow log* overlay
 (palette: **Workflow log**, Esc closes). Workflows with required inputs run from the CLI
-or from triggers.
+or from triggers. Each scheduled workflow also gets **Schedule: run \<name\> now** and
+**Schedule: enable / disable \<name\>**; the entry's detail shows the next run.
 
 ## Where workflows live
 
@@ -41,7 +45,7 @@ description = "owner/repo#number"
 required = true
 
 [[trigger]]                           # none = manual only
-kind = "event"                        # manual | cron | event
+kind = "event"                        # manual | event
 event = "pr.checks_failed"            # neil event kind
 if = "event.repo == 'acme/api'"       # CEL over {event}
 inputs = { pr = "${{ event.pr }}" }
@@ -82,7 +86,7 @@ text = "Session ${{ steps.fix.outputs.session_id }} finished"
 
 | kind | does | outputs |
 |---|---|---|
-| `claude` | starts a Claude Code session (`prompt`, `repo`, `env`, `title`, `profile` — see [PROFILES.md](PROFILES.md); `profile` must be a literal name, shown by `--dry-run` and so part of what `wf trust` approves; without it the session runs under the run's profile — `--profile` / `NEIL_PROFILE` / `default_profile` as resolved when the run (or the app) started, never one switched to in the window since) and waits until it ends; fails unless the session exits 0; on timeout the session keeps running | `session_id`, `status`, `exit_code` |
+| `claude` | starts a Claude Code session (`prompt`, `repo`, `env`, `title`, `profile` — see [PROFILES.md](PROFILES.md); `profile` must be a literal name, shown by `--dry-run` and so part of what `wf trust` approves; without it the session runs under the run's profile — `--profile` / `NEIL_PROFILE` / `default_profile` as resolved when the run (or the app) started, never one switched to in the window since; `where = "local" \| "cloud"` and, for local, `dir` — literals, see [LOCAL.md](LOCAL.md); without `where` the profile's `default_location`) and waits until it ends; fails unless the session exits 0; on timeout the session keeps running | `session_id`, `status`, `exit_code` |
 | `run` | runs a program by argv — **no shell is ever added**; `ok_codes` (default `[0]`) | `exit_code`, `stdout`, `stderr` (redacted, last 64 KiB), `json` when `json = true` |
 | `wait` | `for = "5m"`, or polls `until` (CEL) every `every` (default `30s`) until `timeout`; with `pr = "o/r#n"` the poll also reads the pull request (`pr.state`, `pr.checks`) | `waited_secs` |
 | `answer` | answers the pending prompt of a session this run started (`session`, `answer` = `y`/`n`/`enter`/`1`–`9`, optional `when` CEL over `question`); same guard as the UI. No pending prompt ⇒ error (use `retries`); `when` false ⇒ `answered = false`, nothing typed | `answered` |
@@ -141,14 +145,70 @@ portable scripts prefer a program on every OS (`cargo`, `npm`, `just`, …) over
 | kind | fires |
 |---|---|
 | `manual` | palette / `neil wf run` (always allowed) |
-| `cron` | `cron = "m h dom mon dow"` (5 fields, `*`, `a-b`, `*/n`, lists) in local time, or at `utc_offset = "+01:00"` (set it on Linux if your runs land in UTC: the local offset cannot always be read there) |
 | `event` | a neil event of `event` kind, e.g. `session.exited`, `pr.checks_failed`, `pr.commented`, `pr.changes_requested`; `if` CEL filters; `inputs` maps event fields |
 
-Cron and event triggers fire while the app (GUI or headless `neil`) or `neil wf serve`
-runs. Events are read from the shared database, so a scheduler sees sessions hosted by
-another neil process; running both is safe (each cron minute / event fires once).
-A workflow runs at most once at a time; a trigger that fires while it runs is
+Event triggers and schedules fire while the app (GUI or headless `neil`) or `neil wf
+serve` runs. Events are read from the shared database, so a scheduler sees sessions hosted
+by another neil process; running both is safe (each slot / event fires once).
+A workflow runs at most once at a time; an event that fires while it runs is
 skipped and logged. An event fires a workflow at most once (dedupe on event id).
+
+`kind = "cron"` triggers were replaced by `[schedule]`; a file that still has one fails
+validation with a message saying what to write instead.
+
+## Schedules
+
+```toml
+[schedule]
+cron = "30 8 * * 1-5"          # or: every = "2h"   (exactly one of the two)
+timezone = "Europe/Berlin"     # IANA name; required with cron, start or end
+profile = "work"               # required: the profile every scheduled run uses
+start = "2027-01-04T07:00"     # optional window, wall clock in `timezone`:
+end = "2027-06-30"             #   first run at/after start, none at/after end
+enabled = true                 # default true; `neil wf schedule disable` overrides
+jitter = "2m"                  # random delay in [0, jitter), at most 1h
+missed = "run-once"            # skip (default) | run-once
+overlap = "queue"              # skip (default) | queue
+max_runtime = "45m"            # the whole run fails after this
+inputs = { repo = "acme/api" } # literal values; must cover required inputs
+```
+
+The scheduler is built into neil: no cron, launchd or Task Scheduler entry is made, and
+it behaves the same on Linux, macOS and Windows. It checks the **wall clock every few
+seconds** instead of sleeping until the next run, so after sleep / wake or a clock change
+it sees the real time on the next check. The next run, the on/off override and a queued
+run are stored in sqlite (`wf_schedule`), so they survive a restart; edits to
+`[schedule]` recompute the next run.
+
+* **cron** — 5 fields (`m h dom mon dow`, `*`, `a-b`, `*/n`, `a-b/n`, lists; dom/dow
+  as in classic cron) matched on the wall clock of `timezone`. The time-zone database is
+  built into neil (identical on every OS). Across DST, every matching wall-clock time
+  runs **once**: a time the clock skips (02:30 on a spring-forward night) runs at the
+  moment of the jump (03:00); a time that occurs twice (01:30 on a fall-back night) runs at
+  its first occurrence only. A cron that matches no real date (`0 0 30 2 *`) is an error.
+* **every** — a fixed interval (at least `1m`), counted in real seconds from `start`
+  (else from 1970-01-01T00:00Z, so `every = "1h"` runs on the hour UTC); DST does not move it.
+* **jitter** — the delay is fixed per (workflow, slot), so every neil process agrees.
+  Keep it smaller than the gap between runs; a slot whose delayed start passes the next
+  slot absorbs it.
+* **missed** — a run is *missed* when its time passed more than 2 minutes ago without a
+  run (neil was closed or the machine slept). `skip`: log it and wait for the next slot.
+  `run-once`: one catch-up run now, however many slots were missed.
+* **overlap** — a slot that comes while the workflow still runs: `skip` logs and drops
+  it; `queue` keeps **one** run and starts it when the current one ends (a further slot
+  while one is queued is dropped).
+* **max_runtime** — the run is stopped and marked failed; `run` children are killed, a
+  `claude` session keeps running (as with a step `timeout`).
+
+Scheduled runs go through the same engine and guards as a manual run — trust pin,
+validation, `run` / secret / GitHub-write rules — and use **exactly the schedule's
+`profile`** for the host (session profile, notify bridges, secrets); a `claude` step's own
+literal `profile` still wins for that step. There is no fallback to the app's active or
+default profile: a missing profile is a validation error, a profile that is not configured
+makes the workflow invalid (`neil wf show` says so). **Schedule: run \<name\> now** uses
+the same profile; `neil wf run` keeps using `--profile` / the active profile. Each slot runs
+at most once across processes (dedupe key `sched:<slot>` in `wf_runs`); the run's trigger is
+`schedule`, `schedule:missed`, `schedule:queued` or `schedule:now`.
 
 ## Safety
 
@@ -170,7 +230,9 @@ skipped and logged. An event fires a workflow at most once (dedupe on event id).
 * **Answers** go through `Orchestrator::answer` with a fresh guard; only into sessions
   the same run started.
 * **Fail closed**: validation error, untrusted file, unknown kind, unknown template
-  path → nothing runs.
+  path, bad schedule (unknown timezone, missing or unconfigured profile, …) → nothing runs.
+* **Schedules** never widen what a workflow may do: the schedule's explicit profile,
+  never a privileged default, and the same checks as a manual run.
 * Run history, step outputs and log lines in sqlite (`wf_*` tables in `neil.db`) are
   redacted. A run whose process died is marked `interrupted` after 3 minutes without a
   heartbeat.

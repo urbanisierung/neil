@@ -117,6 +117,8 @@ pub enum Action {
     OpenWizard(String),
     /// Start a workflow by name (palette; not bindable).
     RunWorkflow(String),
+    /// Run now / enable / disable a workflow's schedule (palette; not bindable).
+    Schedule(String, crate::model::ScheduleOp),
     /// Workflow log overlay.
     ToggleWfLog,
     NextNeedsMe,

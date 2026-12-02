@@ -1,0 +1,100 @@
+# Local sessions: Claude Code on this machine
+
+Neil runs two kinds of sessions side by side in one fleet: **cloud** sessions (the agent
+works in a claude.ai cloud environment) and **local** sessions (the agent works in a folder
+on this machine and can run the CLIs installed here: `make`, `cargo`, `docker`, `kubectl`, …).
+
+## How sessions were spawned (analysis)
+
+1. Every session, cloud included, is a local `claude` process in a PTY (`neil-backend::PtyHost`, portable-pty; ConPTY on Windows), started by `CloudCliBackend` with `--cloud` and `CLAUDE_CODE_REMOTE_ENVIRONMENT_ID`.
+2. The orchestrator (`Orchestrator::spawn`) builds one `SpawnSpec` per request: profile login env, allowlisted inherited env, cwd = the profile's first `work_dirs` entry, and the prompt typed as one bracketed paste after spawn.
+3. The watchdog, guards, answer path, fleet rows and notifications read only the PTY screen, so they never depended on *where* the agent works.
+4. There was no path that ran `claude` without `--cloud`: the agent's tools always ran remotely, so local CLIs were unreachable, and the cwd was a fixed profile value, never chosen or checked.
+5. Stopping a session dropped the PTY and killed only the leader process; anything it had started could outlive it.
+
+## What changed
+
+* `LocalClaudeBackend` runs `claude` itself (no `--cloud`) in a PTY in the session's
+  working directory. `FleetBackend` routes each session to the cloud or the local backend,
+  so a mixed fleet shares one watchdog, guard, answer and notification path.
+* Each session records `location` (`cloud` | `local`) and, for a local one, its canonical
+  `work_dir`. The fleet shows a `local` / `cloud` badge.
+* Stopping a session (cloud or local) ends its whole process tree: descendants are listed
+  first, then hangup + SIGTERM to the process group and every descendant, SIGKILL after 2 s
+  (Windows: `taskkill /T /F`).
+
+## Start a local session
+
+```sh
+neil spawn --local --dir ~/src/acme/api --task "run the test suite and fix what fails"
+neil spawn --cloud --task "…"   # force cloud when the profile defaults to local
+```
+
+In the app: the spawn wizard asks **where** (`local` / `cloud`, the profile's default
+first); the palette has **Spawn local session** which also asks for the directory.
+
+Workflows: a `claude` step takes `where` and, for local, `dir` — both literal (templating
+is refused, so a trust review sees exactly where the agent runs):
+
+```toml
+[[step]]
+id = "fix"
+kind = "claude"
+where = "local"          # or "cloud"; absent = the profile's default_location
+dir = "~/src/acme/api"   # only with where = "local"; absent = first work_dirs entry
+prompt = "Run make test and fix failures"
+```
+
+## Configure (per profile)
+
+```toml
+[profiles.work]
+claude_config_dir = "~/.claude-work"   # the login local sessions use, as for cloud
+work_dirs = ["~/src/acme"]             # local sessions may only run inside these
+default_location = "cloud"            # or "local"
+permission_mode = "default"           # default | acceptEdits | plan | bypassPermissions
+local_env = ["GOPATH", "AWS_PROFILE"]  # extra variables local sessions may inherit
+claude_bin = "/opt/claude/bin/claude"  # optional; else global.claude_bin looked up on PATH
+```
+
+* **Working directory.** `--dir` (absolute or `~/…`) is canonicalized (every symlink
+  resolved) and must be an existing directory inside one of the profile's `work_dirs`
+  (your home when none is set). `..` out of a root or a symlink that points outside is
+  refused before anything starts. Without `--dir`, the first `work_dirs` entry is used.
+* **Login.** A local session uses the profile's `claude_config_dir` / `home`, exactly like a
+  cloud session. Log in once per profile: `CLAUDE_CONFIG_DIR=~/.claude-work claude`.
+* **Environment.** Same allowlist as cloud sessions (`PATH`, `HOME`, locale, proxy, …), plus
+  only the names in `local_env`. Login-bearing and reserved names (`HOME`, `NEIL_*`,
+  `CLAUDE_*`, `ANTHROPIC_*`) cannot be granted. Secrets for registered CLI tools still come
+  only from `tools.toml` (`env:` / `keychain:` refs, see TOOLS.md) and go to the child only.
+* **Finding `claude`.** A bare name is looked up on `PATH` (absolute entries only; `PATHEXT`
+  on Windows, where npm's `claude.cmd` shim is run through `cmd.exe /c`). A missing binary
+  fails the spawn with a message naming `claude_bin`.
+
+## Permission mode and its risk
+
+Neil **never** passes `--dangerously-skip-permissions` (or
+`--allow-dangerously-skip-permissions`); a tool or plugin argv that tries is refused. The
+profile's `permission_mode` is passed as `--permission-mode <mode>`:
+
+| Mode | What runs without asking | Use it for |
+|---|---|---|
+| `plan` | nothing (read-only planning) | exploring unknown code |
+| `default` | nothing; edits and commands ask | the default |
+| `acceptEdits` | file edits in the working directory; commands still ask | trusted repos |
+| `bypassPermissions` | **everything**, any command, on this machine | throwaway VMs / containers only |
+
+A local session acts with *your* user account: it can read your files, use your SSH agent if
+granted, and reach your network. Prompts surface in Neil like any other (red light,
+notification) and are answered through the same guarded path. A prompt-injected task (a PR
+body, an issue) in `bypassPermissions` can run arbitrary commands without a prompt — that
+is why the mode must be set explicitly, and a later config layer (a repo's `.neil.toml`)
+can only make it stricter, never looser; `default_location` and the identity fields are
+fixed by the layer that introduces the profile, and `local_env` only narrows.
+
+## Platforms
+
+Linux and macOS use a Unix PTY; Windows uses ConPTY through portable-pty. Process-tree cleanup
+uses `ps` + signals on Unix and `taskkill /T /F` on Windows. Tested here on Linux with a fake
+`claude` script (`crates/neil-backend/tests/local_claude.rs`); macOS and Windows are built
+by CI but the local backend has not been exercised against a real `claude` there.

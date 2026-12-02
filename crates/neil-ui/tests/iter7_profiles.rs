@@ -419,7 +419,10 @@ fn the_wizard_offers_what_the_active_profile_allows_and_spawns_as_it() {
     reduce(&mut st, OpenWizard("spawn".into()), &ctx!(c, v));
     let p = view::prompt_view(&st, &c).unwrap();
     assert_eq!(p.choices, ["acme/web"], "only the profile's repositories");
-    assert_eq!(p.step.as_deref(), Some("1/2 · as Personal"));
+    assert_eq!(p.step.as_deref(), Some("1/3 · as Personal"));
+    reduce(&mut st, Submit, &ctx!(c, v));
+    let p = view::prompt_view(&st, &c).unwrap();
+    assert_eq!(p.choices, ["cloud", "local"], "the profile's default first");
     reduce(&mut st, Submit, &ctx!(c, v));
     st.input = "do it".into();
     match &reduce(&mut st, Submit, &ctx!(c, v))[..] {
@@ -441,7 +444,7 @@ fn the_wizard_offers_what_the_active_profile_allows_and_spawns_as_it() {
     reduce(&mut one, OpenWizard("spawn".into()), &ctx!(c1, v));
     assert_eq!(
         view::prompt_view(&one, &c1).unwrap().step.as_deref(),
-        Some("1/2")
+        Some("1/3")
     );
 }
 

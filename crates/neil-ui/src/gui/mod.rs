@@ -22,6 +22,9 @@ pub type ToolsFn = dyn Fn() -> Vec<crate::ToolLine> + Send + Sync;
 pub type WorkflowsFn = dyn Fn() -> Vec<String> + Send + Sync;
 /// Starts a workflow in the background; `Err` when it cannot start (untrusted, invalid).
 pub type RunWorkflowFn = dyn Fn(&str) -> Result<(), String> + Send + Sync;
+pub type SchedulesFn = dyn Fn() -> Vec<crate::ScheduleLine> + Send + Sync;
+/// Acts on a schedule; `Ok` carries the toast text.
+pub type ScheduleFn = dyn Fn(&str, crate::ScheduleOp) -> Result<String, String> + Send + Sync;
 pub type WfLogFn = dyn Fn() -> Vec<String> + Send + Sync;
 pub type DetailFn = dyn Fn(&SessionId) -> SessionDetail + Send + Sync;
 pub type WhyFn = dyn Fn(&SessionId) -> Why + Send + Sync;
@@ -87,6 +90,9 @@ pub struct GuiHandle {
     /// Runnable workflows for the palette, the run hook and the live log (read-only).
     pub workflows: Arc<WorkflowsFn>,
     pub run_workflow: Arc<RunWorkflowFn>,
+    /// Scheduled workflows with their next run, and the run-now / toggle hook.
+    pub schedules: Arc<SchedulesFn>,
+    pub schedule: Arc<ScheduleFn>,
     pub wf_log: Arc<WfLogFn>,
     /// Live flag, event log and PR trackers of one session (read-only).
     pub detail: Arc<DetailFn>,

@@ -177,6 +177,9 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             env,
             parent,
             title,
+            local,
+            cloud,
+            dir,
         }) => {
             let w = wire::build_wire(&paths, cli.profile.as_deref())?;
             let req = SpawnRequest {
@@ -186,6 +189,12 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 title,
                 parent: parent.as_deref().map(parse::<SessionId>).transpose()?,
                 profile: None, // the orchestrator's active profile (resolved from --profile)
+                location: match (local, cloud) {
+                    (true, _) => Some(neil_core::Location::Local),
+                    (_, true) => Some(neil_core::Location::Cloud),
+                    _ => None, // the profile's default_location
+                },
+                dir,
             };
             let id = w.orchestrator.spawn(req).await?;
             println!("{id}");
@@ -432,6 +441,14 @@ async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<
             run_workflow: {
                 let wf = wf.clone();
                 Arc::new(move |n: &str| wf.start(n))
+            },
+            schedules: {
+                let wf = wf.clone();
+                Arc::new(move || wf.schedules())
+            },
+            schedule: {
+                let wf = wf.clone();
+                Arc::new(move |n: &str, op| wf.schedule(n, op))
             },
             wf_log: {
                 let wf = wf.clone();

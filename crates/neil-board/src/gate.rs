@@ -168,6 +168,9 @@ fn node(n: &TreeNode, allow: &dyn Fn(&str) -> bool) -> Value {
     if allow("pinned") {
         m.insert("pinned".into(), json!(n.pinned));
     }
+    if allow("location") {
+        m.insert("location".into(), json!(n.location));
+    }
     m.insert(
         "children".into(),
         Value::Array(n.children.iter().map(|c| node(c, allow)).collect()),
