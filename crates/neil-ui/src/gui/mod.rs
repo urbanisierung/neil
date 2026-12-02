@@ -6,7 +6,7 @@ mod terminal;
 mod triage;
 mod widgets;
 
-use crate::{BrowserLink, Layout, SessionDetail, TermSnap, Why};
+use crate::{BrowserLink, Layout, SessionDetail, SlackAct, SlackThreadItem, TermSnap, Why};
 use neil_board::{Board, BoardFilter, SessionView};
 use neil_core::{EventBus, SessionId, config::Config};
 use neil_orchestrator::Orchestrator;
@@ -18,10 +18,38 @@ pub type ViewsFn = dyn Fn() -> Vec<SessionView> + Send + Sync;
 pub type BuildFn = dyn Fn(&[SessionView], BoardFilter) -> Board + Send + Sync;
 pub type TermFn = dyn Fn(&SessionId, usize) -> Option<TermSnap> + Send + Sync;
 pub type NoticesFn = dyn Fn() -> Vec<crate::Notice> + Send + Sync;
+pub type ToolsFn = dyn Fn() -> Vec<crate::ToolLine> + Send + Sync;
+pub type WorkflowsFn = dyn Fn() -> Vec<String> + Send + Sync;
+/// Starts a workflow in the background; `Err` when it cannot start (untrusted, invalid).
+pub type RunWorkflowFn = dyn Fn(&str) -> Result<(), String> + Send + Sync;
+pub type WfLogFn = dyn Fn() -> Vec<String> + Send + Sync;
 pub type DetailFn = dyn Fn(&SessionId) -> SessionDetail + Send + Sync;
 pub type WhyFn = dyn Fn(&SessionId) -> Why + Send + Sync;
 pub type OpenFn = dyn Fn(&BrowserLink) -> Result<(), String> + Send + Sync;
 pub type SwitchProfileFn = dyn Fn(&str) -> Result<(), String> + Send + Sync;
+/// Queues a plugin command (plugin, command, selected session); never blocks.
+pub type PluginRunFn = dyn Fn(&str, &str, Option<SessionId>) -> Result<(), String> + Send + Sync;
+
+/// Plugin palette commands and how to run them (empty when no plugin is loaded).
+#[derive(Clone, Default)]
+pub struct PluginHooks {
+    pub commands: Vec<crate::PluginCommand>,
+    pub run: Option<Arc<PluginRunFn>>,
+}
+
+pub type SlackListFn = dyn Fn() -> Vec<SlackThreadItem> + Send + Sync;
+/// The outcome of one Slack act: the line for an ok toast, or the (safe) error text.
+pub type SlackFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>>;
+pub type SlackActFn = dyn Fn(SlackAct) -> SlackFuture + Send + Sync;
+
+/// Slack thread following, when the app has it on and a token: the followed threads of the
+/// active profile (a DB read) and one entry point for every act. The act future runs on
+/// `GuiHandle::rt`, never on the UI thread.
+pub struct SlackHandle {
+    pub list: Arc<SlackListFn>,
+    pub act: Arc<SlackActFn>,
+}
 
 /// Everything the GUI needs; built by `neil-desktop::wire`.
 pub struct GuiHandle {
@@ -37,6 +65,12 @@ pub struct GuiHandle {
     pub term: Arc<TermFn>,
     /// Notifications sent so far, newest first (read-only).
     pub notices: Arc<NoticesFn>,
+    /// Registered CLI tools (read-only; listed in the palette).
+    pub tools: Arc<ToolsFn>,
+    /// Runnable workflows for the palette, the run hook and the live log (read-only).
+    pub workflows: Arc<WorkflowsFn>,
+    pub run_workflow: Arc<RunWorkflowFn>,
+    pub wf_log: Arc<WfLogFn>,
     /// Live flag, event log and PR trackers of one session (read-only).
     pub detail: Arc<DetailFn>,
     /// Rule trace of one session (read-only; only asked for while the trace is shown).
@@ -46,9 +80,13 @@ pub struct GuiHandle {
     /// Switches the profile new sessions run under (`Orchestrator::set_active_profile`;
     /// in memory, running sessions keep theirs).
     pub switch_profile: Arc<SwitchProfileFn>,
+    /// Slack thread following (`None` = off: no palette entries, no overlay).
+    pub slack: Option<SlackHandle>,
     /// Where the view preferences live (`prefs.rs`): the configured data dir, or the
     /// demo's throwaway dir. `None` = nothing is loaded or saved.
     pub prefs_dir: Option<std::path::PathBuf>,
+    /// Commands contributed by enabled plugins.
+    pub plugins: PluginHooks,
 }
 
 static HANDLE: OnceLock<GuiHandle> = OnceLock::new();

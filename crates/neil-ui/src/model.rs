@@ -30,6 +30,13 @@ pub enum Mode {
         buf: String,
         id: SessionId,
     },
+    /// Typing / confirming the URL of a browser check (Narro) for session `id`. Nothing runs
+    /// until Enter; the URL is never picked by Neil.
+    Narro {
+        buf: String,
+        id: SessionId,
+        kind: neil_narro::CheckKind,
+    },
     /// Notification trace: what Neil told you and when; `UiState::choice` is the row.
     Notices,
     /// Inbox: what needs you across the fleet, longest waiting first. The highlighted
@@ -37,6 +44,18 @@ pub enum Mode {
     Inbox,
     /// Typing a search over the terminal history (`UiState::search`).
     Search,
+    /// Followed Slack threads (`UiState::slack`); `UiState::choice` is the row.
+    Slack,
+    /// Typing a reply to one followed thread; `mention` puts `@Claude` in front.
+    SlackReply {
+        buf: String,
+        id: i64,
+        mention: bool,
+    },
+    /// Typing the link of a Slack thread to follow.
+    SlackFollow {
+        buf: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +85,38 @@ pub struct Notice {
     pub at: i64,
     pub bridge: String,
     pub reason: String,
+}
+
+/// One followed Slack thread as the list shows it. Plain data from the app: `last_text` is
+/// the stored, already redacted one-line preview; nothing else of the message is kept.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SlackThreadItem {
+    pub id: i64,
+    pub title: String,
+    pub unread: u32,
+    pub claude_active: bool,
+    pub last_author: String,
+    pub last_text: String,
+    /// The link is a Slack thread link the app will open (the app checks; this only
+    /// switches "open" off for a row that cannot be opened).
+    pub link_ok: bool,
+    pub updated_at: i64,
+}
+
+/// What the Slack threads list asks the app to do. The app runs it (network work off the
+/// UI thread) and answers with one line for a toast.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SlackAct {
+    /// Open in Slack and mark read.
+    Open(i64),
+    Read(i64),
+    Unfollow(i64),
+    Reply {
+        id: i64,
+        text: String,
+        mention: bool,
+    },
+    Follow(String),
 }
 
 /// A pull-request address that may be handed to the system browser. It can only be built
@@ -170,8 +221,25 @@ pub fn is_github_pull_url(u: &str) -> bool {
     }
 }
 
+/// One registered CLI tool as the UI lists it (`neil tools`; read-only here).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ToolLine {
+    pub name: String,
+    /// Purpose, exposure and pattern counts (`tools::summary` in the app).
+    pub detail: String,
+}
+
 #[derive(Debug, Default)]
 pub struct UiState {
+    /// Last URL checked per session (prefills the next browser check; this window only).
+    pub narro_url: std::collections::HashMap<SessionId, String>,
+    /// Registered CLI tools (palette "Tool: …" entries).
+    pub tools: Vec<ToolLine>,
+    /// Runnable workflows without required inputs (palette "Run workflow: …").
+    pub workflows: Vec<String>,
+    /// Live workflow log (newest last) and whether its overlay is open.
+    pub wf_log: Vec<String>,
+    pub wf_log_open: bool,
     /// The board as shown (narrowed by `query`).
     pub board: Board,
     /// The board before the text filter; counts in the top bar come from here.
@@ -235,6 +303,13 @@ pub struct UiState {
     pub notices: Vec<Notice>,
     /// Timestamp of the newest notification the trace has shown (bell badge counts newer).
     pub notices_seen: i64,
+    /// Slack thread following is available (the app has it on and a token): palette entries
+    /// and the top-bar badge only exist then.
+    pub slack_on: bool,
+    /// Followed threads, unread first (set through `actions::set_slack`).
+    pub slack: Vec<SlackThreadItem>,
+    /// The thread the highlight is on: it stays on it when the list reorders.
+    pub slack_pick: Option<i64>,
     /// Auto-advance: after an answer the selection moves to the next session that needs
     /// you (always on while the inbox is open). The answer hold applies after the move.
     pub advance: bool,
@@ -261,6 +336,17 @@ pub struct UiState {
     pub profile: String,
     /// Fleet narrowed to sessions of the active profile.
     pub profile_only: bool,
+    /// Palette commands contributed by enabled plugins granted `palette`.
+    pub plugin_commands: Vec<PluginCommand>,
+}
+
+/// A palette command a plugin contributed (from its manifest; listing it never calls
+/// into the plugin).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginCommand {
+    pub plugin: String,
+    pub command: String,
+    pub title: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -96,6 +96,8 @@ pub fn sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
         h(Action::OpenPr, "open pull request in browser"),
         h(Action::OpenClaude, "open session on claude.ai"),
         h(Action::EditNote, "edit note"),
+        h(Action::NarroTest, "browser UI test of a URL (Narro)"),
+        h(Action::NarroShot, "screenshot of a URL (Narro)"),
         h(Action::TogglePin, "pin / unpin (marked: all)"),
         h(Action::ToggleMute, "mute / unmute (marked: all)"),
         h(Action::Snooze, "snooze 1 h / wake (marked: all)"),

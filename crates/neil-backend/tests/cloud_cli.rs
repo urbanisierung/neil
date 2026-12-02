@@ -14,6 +14,7 @@ fn spec(bin: &str, prompt: &str) -> SpawnSpec {
         claude_bin: bin.into(),
         profile: "default".into(),
         profile_env: vec![],
+        extra: LaunchExtras::default(),
     }
 }
 
@@ -164,4 +165,40 @@ async fn spawned_process_sees_its_profile_config_dir() {
     .await
     .unwrap();
     assert!(acc.contains("cfg=[/p/work]"), "{acc}");
+}
+
+#[tokio::test]
+async fn extras_reach_child_and_stay_out_of_debug() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("fake-claude");
+    std::fs::write(
+        &bin,
+        "#!/bin/sh\necho \"tok=$TOOL_TOKEN args=$*\"\nsleep 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut sp = spec(bin.to_str().unwrap(), "");
+    sp.extra = LaunchExtras {
+        args: vec!["--settings".into(), "{}".into()],
+        env: vec![("TOOL_TOKEN".into(), zeroize::Zeroizing::new("v4lue".into()))],
+    };
+    let cl = CloudCliBackend::command_for(&sp);
+    assert_eq!(cl.args, vec!["--cloud", "--settings", "{}"]);
+    assert!(!format!("{cl:?}{sp:?}").contains("v4lue"));
+    let mut s = CloudCliBackend::new().spawn(sp).await.unwrap();
+    let mut acc = String::new();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !acc.contains("args=") {
+            match s.output.recv().await {
+                Some(x) => acc.push_str(&String::from_utf8_lossy(&x)),
+                None => break,
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        acc.contains("tok=v4lue args=--cloud --settings {}"),
+        "{acc}"
+    );
 }

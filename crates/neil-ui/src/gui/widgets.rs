@@ -250,6 +250,86 @@ pub fn Notices(n: NoticesView, onaction: EventHandler<Action>) -> Element {
     }
 }
 
+/// Live workflow log (newest last, already redacted by the engine).
+#[component]
+pub fn WfLog(lines: Vec<String>, onaction: EventHandler<Action>) -> Element {
+    let start = lines.len().saturating_sub(200);
+    rsx! {
+        div { class: "overlay overlay-top",
+            div { class: "palette", role: "dialog", aria_label: "Workflow log",
+                div { class: "palette-input",
+                    span { class: "modal-title", "Workflow log" }
+                    span { class: "spacer" }
+                    span {
+                        class: "palette-count",
+                        onclick: move |_| onaction.call(Action::ToggleWfLog),
+                        "Esc to close"
+                    }
+                }
+                if lines.is_empty() {
+                    div { class: "palette-empty",
+                        "No workflow has run yet. Palette: Run workflow… (files in ~/.neil/workflows)."
+                    }
+                }
+                div { class: "palette-list",
+                    for (i, l) in lines[start..].iter().enumerate() {
+                        div { class: "pal pal-notice", key: "{i}",
+                            span { class: "pal-label", "{l}" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Followed Slack threads: unread first. Text is redacted and clipped by the view-model.
+#[component]
+pub fn SlackThreads(v: crate::SlackView, onaction: EventHandler<Action>) -> Element {
+    let shown = v.rows.len();
+    rsx! {
+        div { class: "overlay overlay-top",
+            div { class: "palette", role: "dialog", aria_label: "Slack threads",
+                div { class: "palette-input",
+                    span { class: "modal-title", "Slack threads" }
+                    span { class: "spacer" }
+                    span { class: "palette-count", "{v.unread_total} unread · {v.total} followed" }
+                }
+                if v.rows.is_empty() {
+                    div { class: "palette-empty",
+                        "No followed threads. Use the command palette: “Slack: follow thread link”."
+                    }
+                }
+                div { class: "palette-list",
+                    for (i, r) in v.rows.into_iter().enumerate() {
+                        div {
+                            class: if i == v.picked { "pal pal-notice on" } else { "pal pal-notice" },
+                            key: "{r.id}",
+                            role: "option",
+                            aria_label: "{r.title}, {r.unread} unread, {r.author}: {r.preview}, {r.ago}",
+                            onclick: move |_| onaction.call(Action::PickHit(v.start + i)),
+                            span { class: "pal-kind",
+                                if r.unread > 0 {
+                                    span { class: "tag tag-warn", "{r.unread}" }
+                                }
+                            }
+                            span { class: "pal-label", "{r.title}" }
+                            if r.claude_active {
+                                span { class: "tag", "claude" }
+                            }
+                            span { class: "pal-detail", "{r.author}: {r.preview}" }
+                            span { class: "palette-count", "{r.ago}" }
+                        }
+                    }
+                }
+                if v.total > shown {
+                    div { class: "palette-more", "{v.total - shown} more" }
+                }
+            }
+        }
+    }
+}
+
 /// Help overlay: maps `help::view` (sections, page, search) one to one.
 #[component]
 pub fn HelpOverlay(v: crate::help::HelpView) -> Element {

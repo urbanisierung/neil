@@ -115,6 +115,10 @@ impl FromStr for KeyChord {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     OpenWizard(String),
+    /// Start a workflow by name (palette; not bindable).
+    RunWorkflow(String),
+    /// Workflow log overlay.
+    ToggleWfLog,
     NextNeedsMe,
     ToggleUnread,
     AnswerYes,
@@ -173,6 +177,11 @@ pub enum Action {
     WizardBack,
     /// Move the selection by this many rows (fleet "more" markers; not bindable).
     SelectBy(i32),
+    /// Run a plugin's palette command (from the palette only; not bindable).
+    RunPlugin {
+        plugin: String,
+        command: String,
+    },
     /// Fold the selected session's children away (or step to its parent).
     FoldTree,
     /// Unfold them (or step to the first child).
@@ -183,6 +192,18 @@ pub enum Action {
     SnoozeCustom,
     /// Notification trace overlay.
     ToggleNotices,
+    /// Slack threads list (palette only; not bindable).
+    ToggleSlack,
+    /// Type the link of a thread to follow (palette only).
+    SlackFollowOpen,
+    /// Reply to the highlighted thread (`r` in the list).
+    SlackReplyStart,
+    /// Mark the highlighted thread read (`m` in the list).
+    SlackRead,
+    /// Stop following the highlighted thread (`x` in the list).
+    SlackUnfollow,
+    /// Switch the `@Claude` mention of the reply being typed (`Tab`).
+    SlackToggleMention,
     /// Light / dark theme.
     ToggleTheme,
     /// Inbox overlay: what needs you, longest waiting first (`inbox.rs`).
@@ -191,6 +212,8 @@ pub enum Action {
     InboxMove(i32),
     /// After an answer, go on to the next session that needs you.
     ToggleAdvance,
+    /// Mute / unmute native notifications until restart (config stays as it is).
+    ToggleNotifyMute,
     /// Ended session: spawn wizard prefilled with its repository (`next_steps.rs`).
     FollowUp,
     /// Open this tracked pull request of the selected session (pointer; not bindable).
@@ -239,6 +262,11 @@ pub enum Action {
     OpenClaude,
     /// Open claude.ai (the session list of the browser's signed-in account).
     OpenClaudeHome,
+    /// Browser check (Narro) of the selected session: type / confirm the URL, Enter runs it.
+    NarroTest,
+    NarroShot,
+    /// A registered CLI tool picked in the palette: show its summary (not bindable).
+    ToolInfo(String),
 }
 
 impl Action {
@@ -265,6 +293,8 @@ impl Action {
             "toggle_mute" => Self::ToggleMute,
             "snooze" => Self::Snooze,
             "edit_note" => Self::EditNote,
+            "ui_test" => Self::NarroTest,
+            "screenshot" => Self::NarroShot,
             "open_pr" => Self::OpenPr,
             "toggle_collapse" => Self::ToggleCollapse,
             "toggle_stable_order" => Self::ToggleStable,
@@ -277,6 +307,7 @@ impl Action {
             "toggle_theme" => Self::ToggleTheme,
             "inbox" => Self::ToggleInbox,
             "toggle_advance" => Self::ToggleAdvance,
+            "notify_mute" => Self::ToggleNotifyMute,
             "follow_up" => Self::FollowUp,
             "mark_down" => Self::MarkDown,
             "mark_up" => Self::MarkUp,
@@ -351,6 +382,8 @@ impl Keymap {
             ("m", ToggleMute),
             ("z", Snooze),
             ("e", EditNote),
+            ("b", NarroTest),
+            ("shift+b", NarroShot),
             ("o", OpenPr),
             ("shift+o", OpenClaude),
             ("shift+p", ProfilePicker),
@@ -492,7 +525,7 @@ impl Keymap {
     pub fn resolve(&self, c: &KeyChord, mode: &Mode) -> Option<Action> {
         let list = matches!(
             mode,
-            Mode::Wizard | Mode::Palette | Mode::Snooze { .. } | Mode::Notices
+            Mode::Wizard | Mode::Palette | Mode::Snooze { .. } | Mode::Notices | Mode::Slack
         );
         match mode {
             Mode::Normal => self.0.get(c).cloned(),
@@ -538,6 +571,17 @@ impl Keymap {
                     .cloned(),
                 ("down" | "tab", false) if list => Some(Action::ChoiceNext),
                 ("up", false) if list => Some(Action::ChoicePrev),
+                // The reply takes every key as text but Tab, which switches the mention.
+                ("tab", false) if matches!(mode, Mode::SlackReply { .. }) => {
+                    Some(Action::SlackToggleMention)
+                }
+                // The Slack list is not a text field either: letters act on the row.
+                ("j", false) if matches!(mode, Mode::Slack) => Some(Action::ChoiceNext),
+                ("k", false) if matches!(mode, Mode::Slack) => Some(Action::ChoicePrev),
+                ("o", false) if matches!(mode, Mode::Slack) => Some(Action::Submit),
+                ("r", false) if matches!(mode, Mode::Slack) => Some(Action::SlackReplyStart),
+                ("m", false) if matches!(mode, Mode::Slack) => Some(Action::SlackRead),
+                ("x", false) if matches!(mode, Mode::Slack) => Some(Action::SlackUnfollow),
                 // The trace is a list, not a text field: letters move too.
                 ("j", false) if matches!(mode, Mode::Notices) => Some(Action::ChoiceNext),
                 ("k", false) if matches!(mode, Mode::Notices) => Some(Action::ChoicePrev),

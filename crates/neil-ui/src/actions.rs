@@ -1,7 +1,9 @@
 use crate::{
     bulk::Batch,
     keymap::Action,
-    model::{ClaudeLink, Confirm, ConfirmKind, Mode, PrLink, Toast, UiState},
+    model::{
+        ClaudeLink, Confirm, ConfirmKind, Mode, PrLink, SlackAct, SlackThreadItem, Toast, UiState,
+    },
     palette,
     wizard::{WizardProgress, WizardRun},
 };
@@ -43,6 +45,16 @@ pub enum Cmd {
     /// New sessions run under this (configured) profile; an in-memory orchestrator
     /// setting, validated again there. Running sessions keep theirs.
     SwitchProfile(String),
+    /// A Slack thread act (open / mark read / unfollow / reply / follow); the app runs it
+    /// off the UI thread and the outcome comes back as a toast.
+    Slack(SlackAct),
+    /// Browser check through Narro, on the URL the user typed / confirmed (gated, checked
+    /// against the host allowlist and run by the orchestrator).
+    Narro {
+        id: SessionId,
+        kind: neil_narro::CheckKind,
+        url: String,
+    },
     /// The same per-session orchestrator verb for several sessions (bulk archive / overlay,
     /// undo of an archive). Each session is gated and checked on its own.
     Batch(Batch),
@@ -60,7 +72,17 @@ pub enum Cmd {
         id: SessionId,
         back: usize,
     },
+    /// Hand a palette command to a plugin (queued, never waited on; the plugin can only
+    /// ask for effects, it never writes).
+    Plugin {
+        plugin: String,
+        command: String,
+        session: Option<SessionId>,
+    },
     Refresh,
+    /// Start a workflow (the shell runs it through the workflow engine; trust and
+    /// validation are checked there, fail closed).
+    RunWorkflow(String),
 }
 
 pub struct ReduceCtx<'a> {
@@ -738,6 +760,23 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             }
             vec![]
         }
+        Action::RunPlugin { plugin, command } => {
+            vec![Cmd::Plugin {
+                plugin,
+                command,
+                session: st.selected.clone(),
+            }]
+        }
+        Action::ToggleNotifyMute => {
+            let m = !neil_core::notify_rt::muted();
+            neil_core::notify_rt::set_muted(m);
+            st.toast = Some(Toast::ok(if m {
+                "Desktop notifications muted until restart ([notify] in the config sets it for good)"
+            } else {
+                "Desktop notifications on"
+            }));
+            vec![]
+        }
         Action::ToggleAdvance => {
             st.advance = !st.advance;
             st.toast = Some(Toast::ok(if st.advance {
@@ -854,6 +893,80 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.notices_seen = st.notices.iter().map(|n| n.at).max().unwrap_or(0);
             vec![]
         }
+        Action::RunWorkflow(name) => {
+            st.wf_log_open = true;
+            vec![Cmd::RunWorkflow(name)]
+        }
+        Action::ToggleWfLog => {
+            st.wf_log_open = !st.wf_log_open;
+            vec![]
+        }
+        Action::ToggleSlack => {
+            if matches!(st.mode, Mode::Slack) {
+                st.mode = Mode::Normal;
+                return vec![];
+            }
+            if !st.slack_on {
+                return toast(st, SLACK_OFF);
+            }
+            st.help = false;
+            st.mode = Mode::Slack;
+            st.choice = 0;
+            st.slack_pick = st.slack.first().map(|t| t.id);
+            vec![]
+        }
+        Action::SlackFollowOpen => {
+            if !st.slack_on {
+                return toast(st, SLACK_OFF);
+            }
+            st.mode = Mode::SlackFollow { buf: String::new() };
+            vec![]
+        }
+        Action::SlackReplyStart => match (&st.mode, slack_row(st)) {
+            (Mode::Slack, Some(t)) => {
+                st.mode = Mode::SlackReply {
+                    buf: String::new(),
+                    id: t.id,
+                    mention: true,
+                };
+                vec![]
+            }
+            (Mode::Slack, None) => toast(st, "No thread selected"),
+            _ => vec![],
+        },
+        Action::SlackToggleMention => {
+            if let Mode::SlackReply { mention, .. } = &mut st.mode {
+                *mention = !*mention;
+            }
+            vec![]
+        }
+        Action::SlackRead | Action::SlackUnfollow if matches!(st.mode, Mode::Slack) => {
+            let Some(t) = slack_row(st) else {
+                return toast(st, "No thread selected");
+            };
+            let id = t.id;
+            vec![Cmd::Slack(if a == Action::SlackRead {
+                SlackAct::Read(id)
+            } else {
+                SlackAct::Unfollow(id)
+            })]
+        }
+        Action::SlackRead | Action::SlackUnfollow => vec![],
+        Action::ToolInfo(name) => {
+            let line = st.tools.iter().find(|t| t.name == name);
+            let text = match line {
+                Some(t) => format!(
+                    "{}: {} · health check: neil tools test {}",
+                    t.name, t.detail, t.name
+                ),
+                None => format!("{name} is no longer registered"),
+            };
+            st.toast = Some(Toast {
+                ttl_ms: 8000,
+                ..Toast::ok(text)
+            });
+            vec![]
+        }
         Action::ToggleTheme => {
             st.light_theme = !st.light_theme;
             vec![]
@@ -886,6 +999,35 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.mode = Mode::Note {
                 buf: v.overlay.note.clone().unwrap_or_default(),
                 id: v.facts.id.clone(),
+            };
+            vec![]
+        }
+        Action::NarroTest | Action::NarroShot => {
+            let Some(v) = selected_view(st, ctx) else {
+                return vec![];
+            };
+            if !ctx
+                .cfg
+                .integrations
+                .narro
+                .as_ref()
+                .is_some_and(|n| n.enabled)
+            {
+                return toast(
+                    st,
+                    "Browser checks are off (integrations.narro in neil.toml)",
+                );
+            }
+            let kind = if matches!(a, Action::NarroTest) {
+                neil_narro::CheckKind::UiTest
+            } else {
+                neil_narro::CheckKind::Screenshot
+            };
+            let id = v.facts.id.clone();
+            st.mode = Mode::Narro {
+                buf: st.narro_url.get(&id).cloned().unwrap_or_default(),
+                id,
+                kind,
             };
             vec![]
         }
@@ -1017,11 +1159,15 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 Mode::Palette => palette_hits(st).len(),
                 Mode::Snooze { .. } => crate::duration::SNOOZE_PRESETS.len(),
                 Mode::Notices => st.notices.len(),
+                Mode::Slack => st.slack.len(),
                 _ => wizard_matches(st, ctx.cfg).len(),
             };
             if n > 0 {
                 let step = if a == Action::ChoiceNext { 1 } else { n - 1 };
                 st.choice = (st.choice.min(n - 1) + step) % n;
+                if matches!(st.mode, Mode::Slack) {
+                    st.slack_pick = st.slack.get(st.choice).map(|t| t.id);
+                }
             }
             vec![]
         }
@@ -1040,6 +1186,11 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         },
         // A palette row is picked by its place in the list that is on screen, never by
         // its text (a session may be titled like a command).
+        Action::PickHit(i) if matches!(st.mode, Mode::Slack) => {
+            st.choice = i;
+            st.slack_pick = st.slack.get(i).map(|t| t.id);
+            reduce_inner(st, Action::Submit, ctx)
+        }
         Action::PickHit(i) if matches!(st.mode, Mode::Notices) => {
             st.choice = i;
             reduce_inner(st, Action::Submit, ctx)
@@ -1132,6 +1283,10 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             vec![]
         }
         Action::Cancel => {
+            if st.wf_log_open && matches!(st.mode, Mode::Normal) {
+                st.wf_log_open = false;
+                return vec![];
+            }
             // Esc peels one layer: help, then an open prompt, then terminal scrollback,
             // the fleet filter, the marks.
             if st.help && matches!(st.mode, Mode::Normal) && !st.help_query.is_empty() {
@@ -1164,7 +1319,17 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 st.marked.clear();
             }
             st.help = false;
-            st.mode = Mode::Normal;
+            // A reply being typed leaves to the list it came from.
+            st.mode = if matches!(st.mode, Mode::SlackReply { .. }) {
+                st.choice = st
+                    .slack
+                    .iter()
+                    .position(|t| Some(t.id) == st.slack_pick)
+                    .unwrap_or(0);
+                Mode::Slack
+            } else {
+                Mode::Normal
+            };
             st.bulk_snooze.clear();
             st.palette.clear();
             st.wizard = None;
@@ -1200,6 +1365,15 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             }
             // Enter keeps the filter and returns to the keys.
             Mode::Filter | Mode::Search => vec![],
+            Mode::Narro { buf, id, kind } => {
+                let url = buf.trim().to_string();
+                if url.is_empty() {
+                    st.mode = Mode::Narro { buf, id, kind };
+                    return toast(st, "Type the URL to check (e.g. the session's preview)");
+                }
+                st.narro_url.insert(id.clone(), url.clone());
+                vec![Cmd::Narro { id, kind, url }]
+            }
             Mode::Note { buf, id } => vec![Cmd::Overlay {
                 id,
                 edit: OverlayEdit::Note(Some(buf)),
@@ -1237,6 +1411,37 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                         toast(st, &e)
                     }
                 }
+            }
+            // Enter / `o` in the list: open in Slack (the app marks it read).
+            Mode::Slack => {
+                st.mode = Mode::Slack;
+                match slack_row(st) {
+                    None => toast(st, "No thread selected"),
+                    Some(t) if !t.link_ok => toast(
+                        st,
+                        "That thread's link is not a Slack thread link — not opened",
+                    ),
+                    Some(t) => vec![Cmd::Slack(SlackAct::Open(t.id))],
+                }
+            }
+            Mode::SlackReply { buf, id, mention } => {
+                if buf.trim().is_empty() {
+                    st.mode = Mode::SlackReply { buf, id, mention };
+                    return toast(st, "Nothing to send — type a reply first");
+                }
+                st.mode = Mode::Slack;
+                vec![Cmd::Slack(SlackAct::Reply {
+                    id,
+                    text: buf,
+                    mention,
+                })]
+            }
+            Mode::SlackFollow { buf } => {
+                if buf.trim().is_empty() {
+                    st.mode = Mode::SlackFollow { buf };
+                    return toast(st, "Paste a Slack thread link first");
+                }
+                vec![Cmd::Slack(SlackAct::Follow(buf.trim().to_string()))]
             }
             Mode::Notices => {
                 let hit = st.notices.get(st.choice).map(|n| n.session.clone());
@@ -1288,6 +1493,49 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             Mode::Normal | Mode::Inbox => vec![],
         },
     }
+}
+
+const SLACK_OFF: &str = "Slack thread following is off (bridges.slack_threads) or has no token";
+/// Longest reply / link the prompt takes (Slack itself caps a message far above this).
+const SLACK_MAX_REPLY: usize = 4000;
+const SLACK_MAX_LINK: usize = 512;
+
+/// The highlighted thread of the Slack list.
+fn slack_row(st: &UiState) -> Option<SlackThreadItem> {
+    st.slack
+        .get(st.choice.min(st.slack.len().saturating_sub(1)))
+        .cloned()
+}
+
+/// Unread first, then newest, then by id (a stable order for the highlight).
+pub fn slack_sorted(mut items: Vec<SlackThreadItem>) -> Vec<SlackThreadItem> {
+    items.sort_by(|a, b| {
+        (a.unread == 0)
+            .cmp(&(b.unread == 0))
+            .then(b.updated_at.cmp(&a.updated_at))
+            .then(a.id.cmp(&b.id))
+    });
+    items
+}
+
+/// Take a fresh list of followed threads: unread first, then newest. The highlight stays
+/// on the same thread when rows move; when it is gone it stays on the same place.
+pub fn set_slack(st: &mut UiState, items: Vec<SlackThreadItem>) {
+    let items = slack_sorted(items);
+    let in_list = matches!(st.mode, Mode::Slack | Mode::SlackReply { .. });
+    let kept = st
+        .slack_pick
+        .and_then(|p| items.iter().position(|t| t.id == p));
+    if in_list {
+        match kept {
+            Some(i) => st.choice = i,
+            None => {
+                st.choice = st.choice.min(items.len().saturating_sub(1));
+                st.slack_pick = items.get(st.choice).map(|t| t.id);
+            }
+        }
+    }
+    st.slack = items;
 }
 
 fn palette_hits(st: &UiState) -> Vec<palette::PaletteItem> {
@@ -1413,6 +1661,11 @@ pub fn type_text(st: &mut UiState, text: &str) {
     match &mut st.mode {
         Mode::LineInput { buf, .. } => buf.push_str(text),
         Mode::Note { buf, .. } => buf.push_str(text),
+        Mode::Narro { buf, .. } => {
+            if buf.len() + text.len() <= neil_narro::target::MAX_URL {
+                buf.push_str(text);
+            }
+        }
         // A duration is short; anything else is refused at Enter.
         Mode::Snooze { buf, .. } => {
             if buf.chars().count() + text.chars().count() <= 12 {
@@ -1434,7 +1687,17 @@ pub fn type_text(st: &mut UiState, text: &str) {
                 st.search_jump = true;
             }
         }
-        Mode::Normal | Mode::Confirm(_) | Mode::Notices | Mode::Inbox => {}
+        Mode::SlackReply { buf, .. } => {
+            if buf.chars().count() + text.chars().count() <= SLACK_MAX_REPLY {
+                buf.push_str(text);
+            }
+        }
+        Mode::SlackFollow { buf } => {
+            if buf.chars().count() + text.chars().count() <= SLACK_MAX_LINK {
+                buf.push_str(text);
+            }
+        }
+        Mode::Normal | Mode::Confirm(_) | Mode::Notices | Mode::Inbox | Mode::Slack => {}
     }
 }
 
@@ -1448,7 +1711,11 @@ pub fn backspace(st: &mut UiState) {
         Mode::LineInput { buf, .. } => {
             buf.pop();
         }
-        Mode::Note { buf, .. } | Mode::Snooze { buf, .. } => {
+        Mode::Note { buf, .. }
+        | Mode::Snooze { buf, .. }
+        | Mode::Narro { buf, .. }
+        | Mode::SlackReply { buf, .. }
+        | Mode::SlackFollow { buf } => {
             buf.pop();
         }
         Mode::Wizard | Mode::Palette => {
@@ -1470,6 +1737,6 @@ pub fn backspace(st: &mut UiState) {
                 st.search_jump = false;
             }
         }
-        Mode::Normal | Mode::Confirm(_) | Mode::Notices | Mode::Inbox => {}
+        Mode::Normal | Mode::Confirm(_) | Mode::Notices | Mode::Inbox | Mode::Slack => {}
     }
 }

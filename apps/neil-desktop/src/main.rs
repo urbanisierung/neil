@@ -2,14 +2,18 @@
 mod cli;
 #[cfg(feature = "gui")]
 mod demo;
+mod plugin;
+mod slack_threads;
 mod source;
+mod tools;
 #[cfg(feature = "web")]
 mod web;
 mod wire;
+mod workflows;
 
 use anyhow::{Result, anyhow};
 use clap::Parser;
-use cli::{Cli, Cmd, ConfigCmd, SecretCmd};
+use cli::{Cli, Cmd, ConfigCmd, NotifyCmd, SecretCmd, ToolsCmd};
 use neil_core::{EnvId, RepoSlug, SessionId};
 use neil_orchestrator::SpawnRequest;
 use neil_storage::SessionStatus;
@@ -55,6 +59,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 }
             })
         }
+        Some(Cmd::Notify(NotifyCmd::Test { kind })) => notify_test(&paths, kind.as_deref()),
         Some(Cmd::Secret(SecretCmd::Set { name })) => {
             // Secrets are per profile: resolve the profile like the app does.
             let profile = match wire::load_validated(&paths) {
@@ -68,6 +73,82 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 return Err(anyhow!("invalid profile name {profile:?}"));
             }
             secret_set(&neil_core::config::profile::secret_account(&profile, &name))
+        }
+        Some(Cmd::Wf(c)) => {
+            let w = wire::build_wire(&paths, cli.profile.as_deref())?;
+            let profile = wire::resolve_profile(&w.cfg, cli.profile.as_deref())?;
+            workflows::cmd(c, w, profile).await
+        }
+        Some(Cmd::Slack(c)) => slack_threads::cli(&paths, cli.profile.as_deref(), c).await,
+        Some(Cmd::Tools(t)) => {
+            let file = tools::file_or_default(t.file);
+            let profile = || -> Result<String> {
+                let p = match wire::load_validated(&paths) {
+                    Ok(cfg) => wire::resolve_profile(&cfg, cli.profile.as_deref())?,
+                    Err(_) => cli
+                        .profile
+                        .clone()
+                        .unwrap_or_else(|| neil_core::config::DEFAULT_PROFILE.into()),
+                };
+                if !neil_core::config::valid_profile_name(&p) {
+                    return Err(anyhow!("invalid profile name {p:?}"));
+                }
+                Ok(p)
+            };
+            match t.cmd {
+                ToolsCmd::Add(add) => {
+                    let cli::AddTool {
+                        name,
+                        bin,
+                        purpose,
+                        allow,
+                        deny,
+                        env,
+                        pass_env,
+                        expose,
+                        cwd,
+                        timeout,
+                        test,
+                        only_profile,
+                    } = *add;
+                    let mut d = neil_tools::ToolDef::new(&name, &bin, &purpose);
+                    d.allow = allow;
+                    d.deny = deny;
+                    d.env = env
+                        .iter()
+                        .map(|e| tools::parse_env(e))
+                        .collect::<Result<_>>()?;
+                    d.pass_env = pass_env;
+                    d.expose = match expose.as_str() {
+                        "mcp" => neil_tools::Expose::Mcp,
+                        "bash" => neil_tools::Expose::Bash,
+                        "both" => neil_tools::Expose::Both,
+                        x => return Err(anyhow!("--expose {x:?}: use mcp | bash | both")),
+                    };
+                    d.cwd = cwd;
+                    d.timeout_secs = timeout;
+                    if let Some(t) = test {
+                        d.test = t.split_whitespace().map(String::from).collect();
+                    }
+                    d.profiles = only_profile;
+                    let mut reg = neil_tools::Registry::load(&file)?;
+                    reg.upsert(d)?;
+                    reg.save(&file)?;
+                    println!("registered {name} in {}", file.display());
+                    Ok(ExitCode::SUCCESS)
+                }
+                ToolsCmd::List { json } => tools::list(&file, json),
+                ToolsCmd::Test { name } => tools::test(&file, name.as_deref(), &profile()?).await,
+                ToolsCmd::Remove { name } => {
+                    let mut reg = neil_tools::Registry::load(&file)?;
+                    reg.remove(&name)?;
+                    reg.save(&file)?;
+                    println!("removed {name}");
+                    Ok(ExitCode::SUCCESS)
+                }
+                ToolsCmd::Preview => tools::preview(&file, &profile()?),
+                ToolsCmd::Mcp => tools::mcp(&file, &profile()?).await,
+            }
         }
         Some(Cmd::Explain { session, json }) => {
             let w = wire::build_wire(&paths, cli.profile.as_deref())?;
@@ -131,9 +212,51 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         #[cfg(feature = "gui")]
         Some(Cmd::Demo) => demo::run().await,
         Some(Cmd::Update { check }) => self_update(check).await,
+        Some(Cmd::Plugin(c)) => plugin::cli(&paths, c),
         Some(Cmd::Backup { out }) => backup_cmd(&paths, out),
         Some(Cmd::Restore { path }) => restore_cmd(&paths, &path),
         None => run_app(&paths, cli.profile.as_deref()).await,
+    }
+}
+
+/// `neil notify test [kind]`: needs only the config, not the database.
+fn notify_test(paths: &[std::path::PathBuf], kind: Option<&str>) -> Result<ExitCode> {
+    use neil_bridge::{Notifier, NotifyKind, NotifyOutcome, NotifyRequest};
+    let cfg = wire::load_validated(paths).map_err(|es| {
+        anyhow!(
+            es.iter()
+                .map(|e| e.to_string())
+                .collect::<Vec<_>>()
+                .join("; ")
+        )
+    })?;
+    let kind = match kind {
+        None => NotifyKind::Test,
+        Some(k) => NotifyKind::parse(k).ok_or_else(|| anyhow!("unknown kind {k:?}"))?,
+    };
+    let n = Notifier::os(cfg.notify.clone(), neil_runner::Redactor::default());
+    let r = NotifyRequest::new(
+        kind,
+        "neil test notification",
+        format!("This is a test ({}).", kind.as_str()),
+    );
+    // The test kind skips the policy; other kinds are the real thing, so say if one is held back.
+    let ctx = neil_bridge::NotifyCtx::live(n.cfg());
+    match n.send_with(&r, ctx, Box::new(|| println!("clicked"))) {
+        Ok(NotifyOutcome::Shown) => {
+            println!("sent {} notification", kind.as_str());
+            // Give a click on the notification a moment to report back.
+            std::thread::sleep(Duration::from_secs(2));
+            Ok(ExitCode::SUCCESS)
+        }
+        Ok(NotifyOutcome::Skipped(s)) => {
+            println!("not shown: {}", s.as_str());
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(e) => {
+            eprintln!("notification failed: {e}");
+            Ok(ExitCode::from(1))
+        }
     }
 }
 
@@ -259,7 +382,14 @@ async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<
     #[cfg(feature = "web")]
     tokio::spawn(web::serve(w.clone(), stop.clone()));
     source::spawn_all(&w, stop.clone());
+    slack_threads::spawn(&w, profile, stop.clone());
     let orch = tokio::spawn(w.orchestrator.clone().run(stop.clone()));
+    // Plugins run on their own threads; the orchestrator only ever try_sends to them.
+    #[cfg(feature = "plugins")]
+    let plugins = plugin::start(&w, stop.clone());
+    let profile_name = wire::resolve_profile(&w.cfg, profile)?;
+    let wf = workflows::Live::new(&w, profile_name)?;
+    wf.spawn_scheduler(stop.clone());
     #[cfg(feature = "gui")]
     {
         let (v, b, t, d, y) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone());
@@ -273,11 +403,29 @@ async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<
             build: Arc::new(move |s, f| b.board(s, f)),
             term: Arc::new(move |id, back| t.term(id, back)),
             notices: Arc::new(move || n.notices()),
+            tools: Arc::new(tools::lines),
+            workflows: {
+                let wf = wf.clone();
+                Arc::new(move || wf.names())
+            },
+            run_workflow: {
+                let wf = wf.clone();
+                Arc::new(move |n: &str| wf.start(n))
+            },
+            wf_log: {
+                let wf = wf.clone();
+                Arc::new(move || wf.lines())
+            },
             detail: Arc::new(move |id| d.detail(id)),
             why: Arc::new(move |id| y.why(id)),
             open: Arc::new(wire::open_in_browser),
             switch_profile: wire::profile_switcher(w.orchestrator.clone()),
+            slack: slack_threads::gui_handle(&w, profile),
             prefs_dir: Some(wire::data_dir(&w.cfg)),
+            #[cfg(feature = "plugins")]
+            plugins: plugin::gui_hooks(plugins.as_ref()),
+            #[cfg(not(feature = "plugins"))]
+            plugins: Default::default(),
         });
         stop.cancel();
     }
@@ -288,5 +436,8 @@ async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<
         stop.cancel();
     }
     let _ = orch.await;
+    // Stops the plugin workers (each finishes its current call, bounded by its budget).
+    #[cfg(feature = "plugins")]
+    drop(plugins);
     Ok(ExitCode::SUCCESS)
 }

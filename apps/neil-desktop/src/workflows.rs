@@ -1,0 +1,641 @@
+//! `neil wf …` and the workflow host: the engine's view of the orchestrator, the CAS
+//! write path, notifications and the keychain.
+use crate::{cli::WfCmd, wire::Wire};
+use anyhow::{Result, anyhow};
+use async_trait::async_trait;
+use neil_board::Surface;
+use neil_core::{EnvId, PrRef, RepoSlug, SessionId};
+use neil_github::{GhAction, GhClient, permits_repo};
+use neil_orchestrator::{Orchestrator, SpawnRequest};
+use neil_runner::{
+    Answer, Body, MenuDigit, Precondition, ProcessExec, Redactor, Secret, Shape, Verify, WriteOp,
+    WriteOutcome, body_sha256,
+};
+use neil_storage::{Db, SessionStatus};
+use neil_workflow::{
+    ClaudeReq, Engine, GhRead, GhWrite, History, Host, Loaded, Origin, Registry, RunOpts,
+    SessionState, discover, engine::now_unix, host::parse_pr,
+};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
+
+pub struct WfHost {
+    pub orch: Arc<Orchestrator>,
+    pub db: Db,
+    pub cfg: Arc<neil_core::config::Config>,
+    pub gh: GhClient<ProcessExec>,
+    pub history: History,
+    pub profile: String,
+    /// Drive the orchestrator while waiting (CLI). The GUI drives it already.
+    pub drive: bool,
+}
+
+impl WfHost {
+    pub fn new(w: &Wire, history: History, profile: String, drive: bool) -> Self {
+        Self {
+            orch: w.orchestrator.clone(),
+            db: w.db.clone(),
+            cfg: w.cfg.clone(),
+            gh: GhClient::new(w.runner.clone()),
+            history,
+            profile,
+            drive,
+        }
+    }
+    fn pr(s: &str) -> Result<PrRef, String> {
+        let (repo, number) = parse_pr(s)?;
+        Ok(PrRef { repo, number })
+    }
+    /// Repo policy gate for a write; a repository not in the config is refused.
+    fn permitted(&self, pr: &PrRef, a: GhAction) -> Result<(), String> {
+        let repo = self
+            .cfg
+            .repos
+            .iter()
+            .find(|r| r.slug == pr.repo)
+            .ok_or(format!("{} is not a configured repository", pr.repo))?;
+        if permits_repo(repo, a) {
+            Ok(())
+        } else {
+            Err(format!("{} policy does not allow {}", pr.repo, a.label()))
+        }
+    }
+}
+
+fn sid(s: &str) -> Result<SessionId, String> {
+    s.parse().map_err(|e| format!("session {s:?}: {e}"))
+}
+
+#[async_trait]
+impl Host for WfHost {
+    async fn spawn_claude(&self, r: ClaudeReq) -> Result<String, String> {
+        let repo = r
+            .repo
+            .as_deref()
+            .map(str::parse::<RepoSlug>)
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        let env = r
+            .env
+            .as_deref()
+            .map(str::parse::<EnvId>)
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        self.orch
+            .spawn(SpawnRequest {
+                repo,
+                env,
+                task: r.prompt,
+                title: r.title,
+                parent: None,
+                profile: r.profile,
+            })
+            .await
+            .map(|id| id.to_string())
+            .map_err(|e| e.to_string())
+    }
+
+    async fn session_state(&self, id: &str) -> Result<SessionState, String> {
+        let id = sid(id)?;
+        let st = self.db.get_session(&id).map_err(|e| e.to_string())?.status;
+        let ended = !matches!(
+            st,
+            SessionStatus::Queued | SessionStatus::Spawning | SessionStatus::Running
+        );
+        let exit_code = if ended {
+            self.db
+                .events_since(&id, 0)
+                .map_err(|e| e.to_string())?
+                .iter()
+                .rev()
+                .find(|e| e.kind == "session.exited")
+                .and_then(|e| e.data.get("code").and_then(Value::as_i64))
+        } else {
+            None
+        };
+        Ok(SessionState {
+            ended,
+            status: st.as_str().into(),
+            exit_code,
+        })
+    }
+
+    async fn tick(&self) {
+        if self.drive {
+            self.orch.tick().await;
+        }
+    }
+
+    async fn pending_question(&self, id: &str) -> Result<Option<String>, String> {
+        let evs = self
+            .db
+            .events_since(&sid(id)?, 0)
+            .map_err(|e| e.to_string())?;
+        let last = evs.iter().rev().find(|e| {
+            matches!(
+                e.kind.as_str(),
+                "vt.decision" | "vt.decision_cleared" | "user.answered" | "session.exited"
+            )
+        });
+        Ok(last
+            .filter(|e| e.kind == "vt.decision")
+            .and_then(|e| e.data.get("question").and_then(Value::as_str))
+            .map(|q| Redactor::default().redact(q.trim())))
+    }
+
+    async fn answer(&self, id: &str, a: &str) -> Result<(), String> {
+        let id = sid(id)?;
+        let a = match a {
+            "y" => Answer::Yes,
+            "n" => Answer::No,
+            "enter" => Answer::Enter,
+            d => Answer::Option(
+                d.parse::<u8>()
+                    .ok()
+                    .and_then(MenuDigit::new)
+                    .ok_or(format!("bad answer {d:?}"))?,
+            ),
+        };
+        let g = self
+            .orch
+            .issue_guard(&id)
+            .ok_or("session is not live here")?;
+        self.orch
+            .answer(g, a, Surface::Local)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn gh_read(&self, _what: GhRead, pr: &str) -> Result<Value, String> {
+        let s = self
+            .gh
+            .snapshot(&Self::pr(pr)?)
+            .await
+            .map_err(|e| e.to_string())?;
+        serde_json::to_value(s).map_err(|e| e.to_string())
+    }
+
+    async fn gh_write(&self, w: GhWrite) -> Result<String, String> {
+        let (op, shape, verify, expect) = match &w {
+            GhWrite::Comment { pr, body } => {
+                let p = Self::pr(pr)?;
+                self.permitted(&p, GhAction::Comment)?;
+                let snap = self.gh.snapshot(&p).await.map_err(|e| e.to_string())?;
+                let body = Body::new(body).map_err(|e| e.to_string())?;
+                (
+                    "wf:comment",
+                    Shape::GhPrComment {
+                        repo: p.repo.clone(),
+                        number: p.number,
+                        body: body.clone(),
+                    },
+                    Verify::GhPrLastCommentMatches {
+                        sha256: body_sha256(body.as_str()),
+                    },
+                    Precondition::CommentCount(snap.comments),
+                )
+            }
+            GhWrite::AutoMerge { pr } => {
+                let p = Self::pr(pr)?;
+                self.permitted(&p, GhAction::EnableAutoMerge)?;
+                (
+                    "wf:auto_merge",
+                    Shape::GhPrAutoMerge {
+                        repo: p.repo.clone(),
+                        number: p.number,
+                    },
+                    Verify::GhPrAutoMergeEnabled,
+                    Precondition::AutoMergeOff,
+                )
+            }
+        };
+        let op = WriteOp {
+            name: op.into(),
+            shape,
+            verify,
+            expect,
+        };
+        match self.gh.runner().write(op, &self.history).await {
+            WriteOutcome::Verified => Ok("verified".into()),
+            WriteOutcome::Failed { reason } => Err(format!("write failed: {reason}")),
+            WriteOutcome::NeedsHuman { reason } => Err(format!("needs a human: {reason}")),
+        }
+    }
+
+    async fn notify(&self, title: &str, text: &str) -> Result<(), String> {
+        let r = neil_bridge::NotifyRequest::new(neil_bridge::NotifyKind::WorkflowDone, title, text);
+        neil_bridge::send_notification(&r)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    fn secret(&self, name: &str) -> Result<Secret, String> {
+        let env = format!("NEIL_SECRET_{}", name.to_uppercase().replace('-', "_"));
+        if let Ok(v) = std::env::var(&env) {
+            let v = zeroize::Zeroizing::new(format!("{v}\n"));
+            return Secret::from_reader_line(&mut v.as_bytes()).map_err(|e| e.to_string());
+        }
+        keychain(&neil_core::config::profile::secret_account(
+            &self.profile,
+            name,
+        ))
+    }
+
+    fn poll(&self) -> Duration {
+        Duration::from_millis(500)
+    }
+}
+
+#[cfg(feature = "keychain")]
+fn keychain(account: &str) -> Result<Secret, String> {
+    Secret::from_keychain("neil", account).map_err(|e| format!("keychain entry {account:?}: {e}"))
+}
+#[cfg(not(feature = "keychain"))]
+fn keychain(account: &str) -> Result<Secret, String> {
+    Err(format!(
+        "secret {account:?}: set NEIL_SECRET_<NAME> or rebuild with --features keychain"
+    ))
+}
+
+/// User dir first (wins on a name clash), then the repository of the working directory.
+pub fn dirs() -> Vec<(PathBuf, Origin)> {
+    let mut v = vec![];
+    if let Some(u) = neil_workflow::user_dir() {
+        v.push((u, Origin::User));
+    }
+    if let Some(r) = std::env::current_dir()
+        .ok()
+        .and_then(|d| neil_workflow::repo_dir(&d))
+    {
+        v.push((r, Origin::Repo));
+    }
+    v
+}
+
+pub fn load(h: &History) -> (Vec<Loaded>, Vec<neil_workflow::LoadError>) {
+    discover(&dirs(), &Registry::builtin(), &|p| h.pinned(p))
+}
+
+/// Workflows the palette offers: runnable and without required inputs.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub fn palette_names(h: &History) -> Vec<String> {
+    load(h)
+        .0
+        .into_iter()
+        .filter(|l| l.runnable() && !l.wf.needs_inputs())
+        .map(|l| l.wf.name)
+        .collect()
+}
+
+fn find<'a>(ls: &'a [Loaded], name: &str) -> Result<&'a Loaded> {
+    ls.iter()
+        .find(|l| l.wf.name == name)
+        .ok_or_else(|| anyhow!("no workflow {name:?} (see `neil wf list`)"))
+}
+
+fn parse_inputs(kv: &[String]) -> Result<BTreeMap<String, String>> {
+    kv.iter()
+        .map(|s| {
+            s.split_once('=')
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .ok_or_else(|| anyhow!("--input wants name=value, got {s:?}"))
+        })
+        .collect()
+}
+
+fn ts(t: i64) -> String {
+    time::OffsetDateTime::from_unix_timestamp(t)
+        .map(|d| {
+            format!(
+                "{:04}-{:02}-{:02} {:02}:{:02}:{:02}Z",
+                d.year(),
+                u8::from(d.month()),
+                d.day(),
+                d.hour(),
+                d.minute(),
+                d.second()
+            )
+        })
+        .unwrap_or_default()
+}
+
+fn trust_state(l: &Loaded) -> &'static str {
+    match (l.origin, l.trusted, l.errors.is_empty()) {
+        (_, _, false) => "invalid",
+        (Origin::User, _, _) => "user",
+        (Origin::Repo, true, _) => "repo, trusted",
+        (Origin::Repo, false, _) => "repo, UNTRUSTED",
+    }
+}
+
+pub fn history_for(w: &Wire) -> Result<History> {
+    History::new(w.db.clone()).map_err(|e| anyhow!(e))
+}
+
+pub async fn cmd(c: WfCmd, w: Wire, profile: String) -> Result<ExitCode> {
+    let h = history_for(&w)?;
+    let (ls, errs) = load(&h);
+    match c {
+        WfCmd::List { json } => {
+            if json {
+                let v: Vec<Value> = ls
+                    .iter()
+                    .map(|l| {
+                        json!({"name": l.wf.name, "description": l.wf.description,
+                        "path": l.path, "origin": format!("{:?}", l.origin).to_lowercase(),
+                        "trusted": l.trusted, "errors": l.errors})
+                    })
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            } else {
+                for l in &ls {
+                    println!(
+                        "{:<24} {:<18} {}",
+                        l.wf.name,
+                        trust_state(l),
+                        l.wf.description
+                    );
+                }
+                for e in &errs {
+                    println!(
+                        "{:<24} {:<18} {}",
+                        "(unreadable)",
+                        e.path.display(),
+                        e.error
+                    );
+                }
+                if ls.is_empty() && errs.is_empty() {
+                    println!(
+                        "no workflows; put TOML files in ~/.neil/workflows (examples: examples/workflows)"
+                    );
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        WfCmd::Show { name } => {
+            let l = find(&ls, &name)?;
+            println!("{} — {}", l.wf.name, l.wf.description);
+            println!("file:    {} ({})", l.path.display(), trust_state(l));
+            println!("sha256:  {}", l.sha256);
+            for (k, i) in &l.wf.inputs {
+                println!(
+                    "input    {k}{}{} {}",
+                    if i.required { " (required)" } else { "" },
+                    i.default
+                        .as_ref()
+                        .map(|d| format!(" = {d:?}"))
+                        .unwrap_or_default(),
+                    i.description
+                );
+            }
+            for t in &l.wf.triggers {
+                println!("trigger  {t:?}");
+            }
+            for s in &l.wf.steps {
+                println!("step     {} ({})", s.id, s.kind);
+            }
+            for e in &l.errors {
+                println!("error    {e}");
+            }
+            Ok(if l.errors.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(2)
+            })
+        }
+        WfCmd::Run {
+            name,
+            input,
+            dry_run,
+        } => {
+            let l = find(&ls, &name)?.clone();
+            let host = Arc::new(WfHost::new(&w, h.clone(), profile, true));
+            let eng = Engine::new(Registry::builtin(), host, Some(h));
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let opts = RunOpts {
+                inputs: parse_inputs(&input)?,
+                trigger: "manual".into(),
+                dry_run,
+                sink: Some(tx),
+                ..Default::default()
+            };
+            let printer = tokio::spawn(async move {
+                while let Some(l) = rx.recv().await {
+                    match l.step {
+                        Some(s) => println!("[{s}] {}", l.line),
+                        None => println!("{}", l.line),
+                    }
+                }
+            });
+            let r = eng.run(&l, opts).await;
+            drop(eng);
+            let _ = printer.await;
+            let r = r.map_err(|e| anyhow!(e))?;
+            println!("run {} {}", r.run_id, r.status);
+            Ok(match r.status.as_str() {
+                "ok" | "dry-run" => ExitCode::SUCCESS,
+                _ => ExitCode::from(1),
+            })
+        }
+        WfCmd::History { name, limit } => {
+            for r in h.runs(name.as_deref(), limit).map_err(|e| anyhow!(e))? {
+                println!(
+                    "{}  {}  {:<20} {:<12} {:<12}{}",
+                    r.id,
+                    ts(r.started),
+                    r.workflow,
+                    r.status,
+                    r.trigger,
+                    r.error.map(|e| format!(" {e}")).unwrap_or_default()
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        WfCmd::Log { run, follow } => {
+            let mut seq = 0;
+            loop {
+                for l in h.logs(&run, seq).map_err(|e| anyhow!(e))? {
+                    seq = l.seq;
+                    let step = l.step.map(|s| format!("[{s}] ")).unwrap_or_default();
+                    println!("{} {step}{}", ts(l.ts), l.line);
+                }
+                let done = h
+                    .run(&run)
+                    .map_err(|e| anyhow!(e))?
+                    .ok_or_else(|| anyhow!("no run {run:?}"))?
+                    .status
+                    != "running";
+                if !follow || done {
+                    break;
+                }
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => break,
+                    _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        WfCmd::Trust { path } => {
+            let l = neil_workflow::load_file(&path, Origin::Repo, &Registry::builtin(), &|_| None)
+                .map_err(|e| anyhow!("{}: {}", e.path.display(), e.error))?;
+            if !l.errors.is_empty() {
+                return Err(anyhow!(
+                    "refusing to trust an invalid workflow:\n  {}",
+                    l.errors.join("\n  ")
+                ));
+            }
+            let key = neil_workflow::discover::trust_key(&path);
+            h.pin(&key, &l.sha256, now_unix()).map_err(|e| anyhow!(e))?;
+            println!("trusted {} ({}) sha256 {}", l.wf.name, key, l.sha256);
+            println!("any edit to the file revokes this; review its `run` steps before trusting");
+            Ok(ExitCode::SUCCESS)
+        }
+        WfCmd::Untrust { path } => {
+            let key = neil_workflow::discover::trust_key(&path);
+            let gone = h.unpin(&key).map_err(|e| anyhow!(e))?;
+            println!("{}", if gone { "untrusted" } else { "was not trusted" });
+            Ok(ExitCode::SUCCESS)
+        }
+        WfCmd::Serve => {
+            let host = Arc::new(WfHost::new(&w, h.clone(), profile, true));
+            let eng = Arc::new(Engine::new(Registry::builtin(), host, Some(h.clone())));
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<neil_workflow::LogLine>();
+            tokio::spawn(async move {
+                while let Some(l) = rx.recv().await {
+                    let step = l.step.map(|s| format!("[{s}] ")).unwrap_or_default();
+                    println!("{} {} {step}{}", ts(l.ts), l.workflow, l.line);
+                }
+            });
+            let hl = h.clone();
+            let sched = neil_workflow::Scheduler {
+                engine: eng,
+                history: h,
+                load: Box::new(move || load(&hl).0),
+                sink: Some(tx),
+                every: Duration::from_secs(5),
+            };
+            println!("serving cron and event triggers; Ctrl-C to stop");
+            sched
+                .serve(async {
+                    let _ = tokio::signal::ctrl_c().await;
+                })
+                .await;
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+/// Workflows inside the app: palette runs, the live log buffer and the trigger scheduler.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub struct Live {
+    engine: Arc<Engine>,
+    history: History,
+    log: Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
+    tx: tokio::sync::mpsc::UnboundedSender<neil_workflow::LogLine>,
+    rt: tokio::runtime::Handle,
+}
+
+const LOG_LINES: usize = 500;
+
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+impl Live {
+    /// Must be called inside the runtime. The app's orchestrator loop drives sessions.
+    pub fn new(w: &Wire, profile: String) -> Result<Arc<Self>> {
+        let history = history_for(w)?;
+        let host = Arc::new(WfHost::new(w, history.clone(), profile, false));
+        let engine = Arc::new(Engine::new(
+            Registry::builtin(),
+            host,
+            Some(history.clone()),
+        ));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<neil_workflow::LogLine>();
+        let log = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
+        let buf = log.clone();
+        tokio::spawn(async move {
+            while let Some(l) = rx.recv().await {
+                let step = l.step.map(|s| format!(" [{s}]")).unwrap_or_default();
+                let line = format!("{} {}{step} {}", &ts(l.ts)[11..16], l.workflow, l.line);
+                let mut b = buf.lock().unwrap_or_else(|p| p.into_inner());
+                b.push_back(line);
+                while b.len() > LOG_LINES {
+                    b.pop_front();
+                }
+            }
+        });
+        Ok(Arc::new(Self {
+            engine,
+            history,
+            log,
+            tx,
+            rt: tokio::runtime::Handle::current(),
+        }))
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        palette_names(&self.history)
+    }
+
+    pub fn lines(&self) -> Vec<String> {
+        self.log
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Start in the background. Refused when it is not runnable or needs inputs.
+    pub fn start(&self, name: &str) -> Result<(), String> {
+        let (ls, _) = load(&self.history);
+        let l = ls
+            .into_iter()
+            .find(|l| l.wf.name == name)
+            .ok_or(format!("no workflow {name:?}"))?;
+        if !l.errors.is_empty() {
+            return Err("invalid (neil wf show)".into());
+        }
+        if !l.trusted {
+            return Err("untrusted repository workflow (neil wf trust)".into());
+        }
+        if l.wf.needs_inputs() {
+            return Err("needs inputs (neil wf run --input)".into());
+        }
+        let (eng, tx) = (self.engine.clone(), self.tx.clone());
+        self.rt.spawn(async move {
+            let r = eng
+                .run(
+                    &l,
+                    RunOpts {
+                        trigger: "palette".into(),
+                        sink: Some(tx.clone()),
+                        ..Default::default()
+                    },
+                )
+                .await;
+            if let Err(e) = r {
+                let _ = tx.send(neil_workflow::LogLine {
+                    run_id: String::new(),
+                    workflow: l.wf.name.clone(),
+                    step: None,
+                    line: format!("not started: {e}"),
+                    ts: now_unix(),
+                });
+            }
+        });
+        Ok(())
+    }
+
+    /// Cron and event triggers until `stop`.
+    pub fn spawn_scheduler(&self, stop: tokio_util::sync::CancellationToken) {
+        let hl = self.history.clone();
+        let sched = neil_workflow::Scheduler {
+            engine: self.engine.clone(),
+            history: self.history.clone(),
+            load: Box::new(move || load(&hl).0),
+            sink: Some(self.tx.clone()),
+            every: Duration::from_secs(5),
+        };
+        self.rt
+            .spawn(sched.serve(async move { stop.cancelled().await }));
+    }
+}

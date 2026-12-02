@@ -316,7 +316,17 @@ pub async fn run() -> Result<ExitCode> {
         cfg.repos.push(web);
     }
     profiles(&mut cfg);
+    // Browser checks on the scripted Narro adapter (no browser, no network): the web
+    // sessions' preview hosts are allowed, nothing else.
+    if let Some(n) = cfg.integrations.narro.as_mut() {
+        n.enabled = true;
+        n.allowed_hosts = vec!["localhost".into(), "*.preview.acme.dev".into()];
+    }
     let w = Arc::new(wire::build_wire_in(cfg, &dir, Arc::new(fake.clone()))?);
+    let narro = Arc::new(neil_narro::FakeNarro::new([neil_narro::FakeStep::Ok(
+        demo_findings(),
+    )]));
+    w.orchestrator.set_narro(narro, dir.join("narro"));
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let mut ids = HashMap::<&str, SessionId>::new();
     let mut live = vec![];
@@ -408,6 +418,19 @@ pub async fn run() -> Result<ExitCode> {
         }
         ids.insert(s.key, id);
     }
+    // One UI test already ran on the "Dark mode" session (through the real verb, as if
+    // the user had started it): a failing result with findings and a screenshot.
+    if let Some(id) = ids.get("dark") {
+        let _ = w
+            .orchestrator
+            .narro_check(
+                id,
+                neil_narro::CheckKind::UiTest,
+                "https://pr-212.preview.acme.dev/settings/theme",
+                neil_board::Surface::Local,
+            )
+            .await;
+    }
     w.orchestrator.tick().await; // probe the first screens now: prompts become "needs you"
     // The "Dark mode" prompt has been open for a while: the inbox shows different waits.
     if let Some(id) = ids.get("dark") {
@@ -473,6 +496,12 @@ pub async fn run() -> Result<ExitCode> {
         build: Arc::new(move |s, f| b.board(s, f)),
         term: Arc::new(move |id, back| t.term(id, back)),
         notices: Arc::new(move || n.notices()),
+        // The demo never reads the real tool registry.
+        tools: Arc::new(Vec::new),
+        // Nor workflows: nothing runs in the demo.
+        workflows: Arc::new(Vec::new),
+        run_workflow: Arc::new(|_: &str| Err("not available in the demo".into())),
+        wf_log: Arc::new(Vec::new),
         detail: Arc::new(move |id| d.detail(id)),
         why: Arc::new(move |id| y.why(id)),
         // The demo starts no process: "open in browser" only checks the link and reports.
@@ -482,11 +511,46 @@ pub async fn run() -> Result<ExitCode> {
                 .ok_or_else(|| "refused: not a GitHub pull request or claude.ai address".into())
         }),
         switch_profile: wire::profile_switcher(w.orchestrator.clone()),
+        // The demo never talks to Slack.
+        slack: None,
         // View preferences live in the demo's own throwaway dir (fresh on every run, removed
         // below): the demo never reads or writes the real data dir, so shots stay the same.
         prefs_dir: fresh.then(|| dir.clone()),
+        plugins: Default::default(),
     });
     stop.cancel();
     let _ = std::fs::remove_dir_all(&dir);
     Ok(ExitCode::SUCCESS)
+}
+
+/// What the scripted UI test on the "Dark mode" session finds.
+fn demo_findings() -> Vec<neil_narro::Finding> {
+    use neil_narro::{Finding, Severity::*};
+    let f = |rule: &str, severity, step, evidence: &str| Finding {
+        rule: rule.into(),
+        severity,
+        step,
+        url: "https://pr-212.preview.acme.dev/settings/theme".into(),
+        evidence: evidence.into(),
+    };
+    vec![
+        f(
+            "console-error",
+            Error,
+            0,
+            "TypeError: Cannot read properties of undefined (reading 'surface')",
+        ),
+        f(
+            "a11y:color-contrast",
+            Warning,
+            0,
+            "button.secondary: contrast 3.1:1 (needs 4.5:1)",
+        ),
+        f(
+            "layout-shift",
+            Warning,
+            0,
+            "CLS 0.18 after the theme toggle",
+        ),
+    ]
 }

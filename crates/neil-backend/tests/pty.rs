@@ -15,6 +15,7 @@ pub fn spec(id: &SessionId, bin: &str, prompt: &str) -> SpawnSpec {
         claude_bin: bin.into(),
         profile: "default".into(),
         profile_env: vec![],
+        extra: LaunchExtras::default(),
     }
 }
 

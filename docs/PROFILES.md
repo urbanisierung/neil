@@ -24,6 +24,7 @@ claude_config_dir = "~/.claude-work"   # CLAUDE_CONFIG_DIR of its processes
 environments = ["default"]        # absent = all [[environments]]
 repos = ["acme/api", "acme/web"]  # absent = any repo
 work_dirs = ["~/src/acme"]        # first entry is the working directory
+narro_hosts = ["localhost"]          # browser checks (docs/NARRO.md): only these of integrations.narro.allowed_hosts
 notify = ["os", "slack"]          # bridges for its notifications; absent = all
 
 [profiles.personal]
@@ -84,7 +85,7 @@ Profiles follow the same rule as every guard: a later layer (`/etc` → `~/.conf
 - A later layer **cannot introduce** a profile — define profiles in your user config.
 - Identity is fixed by the layer that introduced the profile: `claude_bin`,
   `claude_config_dir`, `home`, `data_dir` set later are ignored.
-- `environments`, `repos`, `notify`, `work_dirs` intersect (an absent list keeps the earlier
+- `environments`, `repos`, `notify`, `work_dirs`, `narro_hosts` intersect (an absent list keeps the earlier
   one; disjoint lists become empty, never "all").
 - `label` and `default_environment` may change; validation keeps the default inside the
   allowlist.

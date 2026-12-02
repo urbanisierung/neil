@@ -5,7 +5,10 @@ use super::{
     inspector::InspectorPane,
     terminal::Terminal,
     triage::{EndedPane, InboxOverlay},
-    widgets::{ConfirmDialog, DecisionCard, Dot, Empty, Hints, Notices, Palette, PillView},
+    widgets::{
+        ConfirmDialog, DecisionCard, Dot, Empty, Hints, Notices, Palette, PillView, SlackThreads,
+        WfLog,
+    },
 };
 use crate::{
     Action, Cmd, KeyChord, Keymap, Mode, ReduceCtx, SessionDetail, TermSnap, UiState, backspace,
@@ -40,13 +43,27 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         Cmd::Overlay { id, edit } => o.set_overlay(&id, edit, Surface::Local).await,
         Cmd::OpenPr(l) => return open(&crate::BrowserLink::Pr(l)),
         Cmd::OpenClaude { link, .. } => return open(&crate::BrowserLink::Claude(link)),
+        // The verdict is shown on the result card; only a check that could not complete
+        // (or was refused) becomes an error toast.
+        Cmd::Narro { id, kind, url } => {
+            return match o.narro_check(&id, kind, &url, Surface::Local).await {
+                Ok(r) => match r.error {
+                    Some(e) => Err(format!("{} did not complete: {e}", kind.label())),
+                    None => Ok(()),
+                },
+                Err(e) => Err(e.to_string()),
+            };
+        }
         // Batches run through `bulk::run` (see `dispatch`).
         Cmd::Batch(_)
+        | Cmd::Slack(_)
         | Cmd::CopyTerm { .. }
         | Cmd::CopyQuestion(_)
         | Cmd::CopyMatch { .. }
         | Cmd::SwitchProfile(_)
-        | Cmd::Refresh => Ok(()),
+        | Cmd::Plugin { .. }
+        | Cmd::Refresh
+        | Cmd::RunWorkflow(_) => Ok(()),
     };
     r.map_err(|e| e.to_string())
 }
@@ -67,11 +84,13 @@ pub fn App() -> Element {
         let mut st = UiState {
             profiles: crate::profiles::tags(&h.cfg),
             profile: h.orch.active_profile(),
-            ..Default::default()
+            plugin_commands: h.plugins.commands.clone(),
+            ..UiState::default()
         };
         if let Some(dir) = h.prefs_dir.as_deref() {
             crate::prefs::load(dir).apply(&mut st);
         }
+        st.slack_on = h.slack.is_some();
         st
     });
     // Window height in logical px at 100 % zoom: pages the help overlay.
@@ -122,6 +141,11 @@ pub fn App() -> Element {
                             }
                         });
                     }
+                }
+                // A clicked notification: bring the window up with the inbox open.
+                if neil_core::notify_rt::take_inbox_request() {
+                    win.focus_window();
+                    boot_inbox.set(true);
                 }
                 // Anything on the bus (or a lagged receiver) means the board may have changed.
                 let mut dirty = tick == 0;
@@ -186,6 +210,24 @@ pub fn App() -> Element {
                     let b = view::archive_drawer((h.build)(&shown, ui.peek().filter), &archived);
                     if ui.peek().archived != archived {
                         ui.write().archived = archived;
+                    }
+                    let tl = (h.tools)();
+                    if ui.peek().tools != tl {
+                        ui.write().tools = tl;
+                    }
+                    let wf = (h.workflows)();
+                    if ui.peek().workflows != wf {
+                        ui.write().workflows = wf;
+                    }
+                    let wl = (h.wf_log)();
+                    if ui.peek().wf_log != wl {
+                        ui.write().wf_log = wl;
+                    }
+                    if let Some(sl) = h.slack.as_ref() {
+                        let items = crate::slack_sorted((sl.list)());
+                        if ui.peek().slack != items {
+                            crate::set_slack(&mut ui.write(), items);
+                        }
                     }
                     let n = (h.notices)();
                     if ui.peek().notices != n && !matches!(ui.peek().mode, Mode::Notices) {
@@ -340,6 +382,42 @@ pub fn App() -> Element {
                 kick += 1;
                 continue;
             }
+            // Plugin commands are queued to the plugin's own thread; nothing waits here.
+            if let Cmd::Plugin {
+                plugin,
+                command,
+                session,
+            } = cmd
+            {
+                let r = match &h.plugins.run {
+                    Some(run) => run(&plugin, &command, session),
+                    None => Err("plugins are not loaded".into()),
+                };
+                ui.write().toast = Some(match r {
+                    Ok(()) => crate::Toast::ok(format!("Sent to plugin {plugin}")),
+                    Err(e) => crate::Toast::warn(format!("Plugin {plugin}: {e}")),
+                });
+                kick += 1;
+                continue;
+            }
+            // A Slack act may hit the network: it runs on the runtime, and its outcome (the
+            // app's own words, never message text or a token) comes back as a toast.
+            if let Cmd::Slack(act) = cmd {
+                let Some(sl) = h.slack.as_ref() else {
+                    continue;
+                };
+                let task = h.rt.spawn((sl.act)(act));
+                spawn(async move {
+                    let t = match tokio::task::unconstrained(task).await {
+                        Ok(Ok(m)) => crate::Toast::ok(m),
+                        Ok(Err(e)) => crate::Toast::error(view::slack_error(&e)),
+                        Err(e) => crate::Toast::error(format!("Slack: not done — {e}")),
+                    };
+                    ui.write().toast = Some(t);
+                    kick += 1;
+                });
+                continue;
+            }
             // A batch is one orchestrator verb per session; the toast counts the outcome.
             if let Cmd::Batch(b) = cmd {
                 let (o, verb) = (h.orch.clone(), crate::bulk::verb(&b));
@@ -438,6 +516,13 @@ pub fn App() -> Element {
                 ui.write().toast = Some(crate::profiles::opened(&link, &profile, res));
                 continue;
             }
+            if let Cmd::RunWorkflow(n) = &cmd {
+                ui.write().toast = Some(match (h.run_workflow)(n) {
+                    Ok(()) => crate::Toast::ok(format!("Workflow {n} started")),
+                    Err(e) => crate::Toast::error(format!("Workflow {n} not started — {e}")),
+                });
+                continue;
+            }
             let label = view::cmd_label(&cmd, &ui.peek().all);
             let types = view::cmd_types(&cmd);
             let task = h.rt.spawn(exec(h.orch.clone(), h.open.clone(), cmd));
@@ -512,6 +597,7 @@ pub fn App() -> Element {
                 dispatch.call(Action::ScrollTerm(if up { steps } else { -steps }));
             }
         }
+        WindowEvent::Focused(f) => neil_core::notify_rt::set_focused(*f),
         WindowEvent::ModifiersChanged(m) => {
             let s = m.state();
             mods.set((s.control_key(), s.shift_key(), s.alt_key()));
@@ -594,8 +680,10 @@ pub fn App() -> Element {
         crate::inbox::inbox_view(&st, &vs, &screen, &live, &keymap, now())
     });
     let notices = view::notices_view(&st, det.now.max(now()));
+    let slack = view::slack_threads_view(&st, det.now.max(now()));
     let theme = if st.light_theme { " theme-light" } else { "" };
     let palette = view::palette_view(&st, &keymap);
+    let wf_log = st.wf_log_open.then(|| st.wf_log.clone());
     let confirm = view::confirm_view(&st);
     let why = (st.why && view.is_some()).then(|| view::why_view(&det.why, 6));
     let acts = view
@@ -646,7 +734,8 @@ pub fn App() -> Element {
         }
     }
     let tl = view::timeline(&det.events, det.now, 14);
-    let blocks = view::inspector_blocks(
+    let checks = crate::narro::cards(&det.events, det.now);
+    let mut blocks = view::inspector_blocks(
         &details,
         !attention.is_empty(),
         acts.len(),
@@ -654,6 +743,7 @@ pub fn App() -> Element {
         &prs,
         &tl.iter().map(|t| !t.detail.is_empty()).collect::<Vec<_>>(),
     );
+    crate::narro::insert_blocks(&mut blocks, crate::narro::blocks(&checks));
     let (page, top) = view::inspector_page(&blocks, st.insp_top, insp_px());
     if top != st.insp_top {
         // A scroll position is view state: write the clamped value back.
@@ -790,6 +880,7 @@ pub fn App() -> Element {
                         actions: acts,
                         why,
                         prs,
+                        checks,
                         page,
                         page_keys: (keymap.key_for(&Action::InspScroll(-crate::keymap::INSP_PAGE)), keymap.key_for(&Action::InspScroll(crate::keymap::INSP_PAGE))),
                         open_key: keymap.key_for(&Action::OpenPr),
@@ -822,6 +913,12 @@ pub fn App() -> Element {
             }
             if let Some(n) = notices {
                 Notices { n, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some(lines) = wf_log {
+                WfLog { lines, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some(sv) = slack {
+                SlackThreads { v: sv, onaction: move |a| dispatch.call(a) }
             }
             if let Some(c) = confirm {
                 ConfirmDialog { c, onaction: move |a| dispatch.call(a) }
