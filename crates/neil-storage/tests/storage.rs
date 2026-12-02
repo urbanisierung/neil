@@ -35,8 +35,8 @@ fn wal_on_file_db() {
 #[test]
 fn migrate_idempotent_and_newer_refused() {
     let mut c = rusqlite::Connection::open_in_memory().unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 1);
-    assert_eq!(migrate(&mut c).unwrap(), 1);
+    assert_eq!(migrate(&mut c).unwrap(), 2);
+    assert_eq!(migrate(&mut c).unwrap(), 2);
     c.pragma_update(None, "user_version", 99).unwrap();
     assert!(matches!(
         migrate(&mut c),

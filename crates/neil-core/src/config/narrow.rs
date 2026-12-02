@@ -87,6 +87,24 @@ fn merge_slack(base: Option<Slack>, over: Option<Slack>) -> Option<Slack> {
     })
 }
 
+/// Slack thread following narrows like Slack: a later layer cannot introduce or enable
+/// it, add channels, swap the Claude user, the credential or the workspace host, or
+/// poll faster / look further back.
+fn merge_slack_threads(
+    base: Option<SlackThreads>,
+    over: Option<SlackThreads>,
+) -> Option<SlackThreads> {
+    let b = base?;
+    let Some(o) = over else { return Some(b) };
+    Some(SlackThreads {
+        enabled: b.enabled && o.enabled,
+        channels: inter(&b.channels, &o.channels),
+        poll_secs: b.poll_secs.max(o.poll_secs),
+        lookback_hours: b.lookback_hours.min(o.lookback_hours),
+        ..b
+    })
+}
+
 /// Allowlists intersect, numeric limits take min, lists replace when set, scalars last-wins.
 pub fn merge_narrowing(base: Config, over: Config) -> Config {
     let mut c = over.clone();
@@ -120,6 +138,8 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     // Any layer opting out of the update check wins.
     c.update.auto = base.update.auto && over.update.auto;
     c.bridges.slack = merge_slack(base.bridges.slack, over.bridges.slack);
+    c.bridges.slack_threads =
+        merge_slack_threads(base.bridges.slack_threads, over.bridges.slack_threads);
     let mut flow = base.flow;
     flow.extend(over.flow);
     c.flow = flow;

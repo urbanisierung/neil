@@ -2,6 +2,7 @@
 mod cli;
 #[cfg(feature = "gui")]
 mod demo;
+mod slack_threads;
 mod source;
 #[cfg(feature = "web")]
 mod web;
@@ -56,6 +57,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             })
         }
         Some(Cmd::Secret(SecretCmd::Set { name })) => secret_set(&name),
+        Some(Cmd::Slack(c)) => slack_threads::cli(&paths, c).await,
         Some(Cmd::Explain { session, json }) => {
             let w = wire::build_wire(&paths)?;
             let id: SessionId = parse(&session)?;
@@ -159,6 +161,7 @@ async fn run_app(paths: &[std::path::PathBuf]) -> Result<ExitCode> {
     #[cfg(feature = "web")]
     tokio::spawn(web::serve(w.clone(), stop.clone()));
     source::spawn_all(&w, stop.clone());
+    slack_threads::spawn(&w, stop.clone());
     let orch = tokio::spawn(w.orchestrator.clone().run(stop.clone()));
     #[cfg(feature = "gui")]
     {

@@ -23,6 +23,7 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 | `[[wizard]]` | `id`, `key`, `steps` (`ask`, `kind` = `choice\|text`, `from` = `repos\|environments\|queues`), `run = "spawn"` |
 | `[write.<name>]` | `shape` (compiled shape name), `verify` |
 | `[bridges.slack]` | `enabled`, `mode` (`webhook\|socket`), `channel`, `allowed_user_ids` (Slack user ids whose replies are accepted; empty ⇒ all inbound denied) |
+| `[bridges.slack_threads]` | `enabled`, `claude_user_id`, `channels`, `credential` (`keychain:<name>` / `env:<VAR>`), `poll_secs` (≥15), `lookback_hours`, `workspace_host` — see [Slack threads](SLACK_THREADS.md); narrows like `[bridges.slack]` (channels intersect, slower poll wins) |
 
 Layering (`/etc` → `~/.config` → `./neil.toml` → `--config`; later layers may only narrow): surfaces stay enabled only if every layer enables them; `[write.*]` entries survive only if identical in the earlier layer; `[[repos]]` merge per slug — `policy` may only stay or drop to `none`, `auto_merge` = earlier ∧ later, slugs new in a later layer get `none`/no auto-merge; `claude_bin` is fixed by the first layer that sets it; `[bridges.slack]` can only be narrowed — a later layer cannot introduce it (put it in your user config), `enabled` = earlier ∧ later, `mode` may drop socket → webhook but never upgrade (omitted ⇒ kept), `channel` is fixed by the first layer that sets it, `allowed_user_ids` intersect; omitting the section keeps the earlier one.
 
