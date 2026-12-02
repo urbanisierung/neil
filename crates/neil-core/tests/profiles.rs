@@ -281,3 +281,10 @@ fn secret_refs_are_per_profile() {
         secret_account("personal", "slack-webhook")
     );
 }
+
+#[test]
+fn shipped_profiles_example_loads() {
+    let c = load_str(include_str!("../../../examples/profiles.toml")).unwrap();
+    assert_eq!(c.profiles.len(), 2);
+    assert_eq!(active_profile_name(&c, None, None).unwrap(), "work");
+}
