@@ -395,7 +395,13 @@ async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<
     #[cfg(feature = "plugins")]
     let plugins = plugin::start(&w, stop.clone());
     let profile_name = wire::resolve_profile(&w.cfg, profile)?;
-    let wf = workflows::Live::new(&w, profile_name)?;
+    #[allow(unused_mut)]
+    let mut wf_kinds = neil_workflow::Registry::builtin();
+    #[cfg(feature = "plugins")]
+    if let Some(h) = &plugins {
+        plugin::register_steps(h, &mut wf_kinds);
+    }
+    let wf = workflows::Live::new(&w, profile_name, wf_kinds)?;
     wf.spawn_scheduler(stop.clone());
     #[cfg(feature = "gui")]
     {

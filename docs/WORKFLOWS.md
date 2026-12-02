@@ -165,4 +165,6 @@ even reads.
 ## Extending
 
 Step kinds implement `neil_workflow::StepKind` and are registered in a
-`neil_workflow::Registry`; a plugin can add kinds without touching the engine.
+`neil_workflow::Registry`; a plugin granted `workflow-steps` adds kinds without touching the engine (built-ins win
+on a name clash). Plugin kinds exist only in the app; `neil wf` on the command line sees the
+built-ins and rejects a plugin kind as unknown. See [PLUGINS.md](PLUGINS.md).

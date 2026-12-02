@@ -122,8 +122,6 @@ pub fn cli(paths: &[PathBuf], c: PluginCmd) -> Result<ExitCode> {
 }
 
 #[cfg(feature = "plugins")]
-#[allow(unused_imports)]
-// `register_steps` is called once the workflow engine is wired into the app
 pub use runtime::{register_steps, start};
 
 /// Adds the `[[rule]]`s of enabled, untampered plugins granted `rules` as attention
@@ -194,8 +192,6 @@ mod runtime {
     /// A plugin `[[step]]` kind as a workflow step kind. The step's params and run
     /// context go to the plugin as JSON (`{"params":…,"ctx":…}`); a JSON object answer
     /// becomes the step's outputs, anything else lands in `output`. Never a write.
-    // Used once the workflow engine is wired into the app (see docs/PLUGINS.md).
-    #[cfg_attr(not(test), allow(dead_code))]
     struct PluginStep {
         host: Arc<PluginHost>,
         plugin: String,
@@ -237,7 +233,6 @@ mod runtime {
 
     /// Adds the step kinds of plugins granted `workflow-steps` to a workflow registry.
     /// A kind that clashes with an existing one is skipped (built-ins win).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn register_steps(host: &Arc<PluginHost>, reg: &mut neil_workflow::Registry) {
         for (plugin, s) in host.step_kinds() {
             // Leaked once per kind at startup: the registry keys are `&'static str`.

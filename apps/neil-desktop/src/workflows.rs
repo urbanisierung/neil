@@ -279,14 +279,19 @@ pub fn dirs() -> Vec<(PathBuf, Origin)> {
     v
 }
 
+/// Built-in step kinds only (`neil wf …`: no plugin host runs in the CLI).
 pub fn load(h: &History) -> (Vec<Loaded>, Vec<neil_workflow::LoadError>) {
-    discover(&dirs(), &Registry::builtin(), &|p| h.pinned(p))
+    load_with(h, &Registry::builtin())
+}
+
+pub fn load_with(h: &History, reg: &Registry) -> (Vec<Loaded>, Vec<neil_workflow::LoadError>) {
+    discover(&dirs(), reg, &|p| h.pinned(p))
 }
 
 /// Workflows the palette offers: runnable and without required inputs.
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
-pub fn palette_names(h: &History) -> Vec<String> {
-    load(h)
+pub fn palette_names(h: &History, reg: &Registry) -> Vec<String> {
+    load_with(h, reg)
         .0
         .into_iter()
         .filter(|l| l.runnable() && !l.wf.needs_inputs())
@@ -536,6 +541,8 @@ pub async fn cmd(c: WfCmd, w: Wire, profile: String) -> Result<ExitCode> {
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub struct Live {
     engine: Arc<Engine>,
+    /// Built-ins plus the running plugins' `workflow-steps` kinds.
+    kinds: Registry,
     history: History,
     log: Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
     tx: tokio::sync::mpsc::UnboundedSender<neil_workflow::LogLine>,
@@ -547,14 +554,11 @@ const LOG_LINES: usize = 500;
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 impl Live {
     /// Must be called inside the runtime. The app's orchestrator loop drives sessions.
-    pub fn new(w: &Wire, profile: String) -> Result<Arc<Self>> {
+    /// `kinds`: the step kinds workflows may use (built-ins plus plugin steps).
+    pub fn new(w: &Wire, profile: String, kinds: Registry) -> Result<Arc<Self>> {
         let history = history_for(w)?;
         let host = Arc::new(WfHost::new(w, history.clone(), profile, false));
-        let engine = Arc::new(Engine::new(
-            Registry::builtin(),
-            host,
-            Some(history.clone()),
-        ));
+        let engine = Arc::new(Engine::new(kinds.clone(), host, Some(history.clone())));
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<neil_workflow::LogLine>();
         let log = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
         let buf = log.clone();
@@ -571,6 +575,7 @@ impl Live {
         });
         Ok(Arc::new(Self {
             engine,
+            kinds,
             history,
             log,
             tx,
@@ -579,7 +584,7 @@ impl Live {
     }
 
     pub fn names(&self) -> Vec<String> {
-        palette_names(&self.history)
+        palette_names(&self.history, &self.kinds)
     }
 
     pub fn lines(&self) -> Vec<String> {
@@ -593,7 +598,7 @@ impl Live {
 
     /// Start in the background. Refused when it is not runnable or needs inputs.
     pub fn start(&self, name: &str) -> Result<(), String> {
-        let (ls, _) = load(&self.history);
+        let (ls, _) = load_with(&self.history, &self.kinds);
         let l = ls
             .into_iter()
             .find(|l| l.wf.name == name)
@@ -634,11 +639,11 @@ impl Live {
 
     /// Cron and event triggers until `stop`.
     pub fn spawn_scheduler(&self, stop: tokio_util::sync::CancellationToken) {
-        let hl = self.history.clone();
+        let (hl, kinds) = (self.history.clone(), self.kinds.clone());
         let sched = neil_workflow::Scheduler {
             engine: self.engine.clone(),
             history: self.history.clone(),
-            load: Box::new(move || load(&hl).0),
+            load: Box::new(move || load_with(&hl, &kinds).0),
             sink: Some(self.tx.clone()),
             every: Duration::from_secs(5),
         };
