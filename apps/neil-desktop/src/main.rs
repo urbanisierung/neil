@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod anu;
 mod cli;
 #[cfg(feature = "gui")]
 mod demo;
@@ -86,21 +87,13 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             workflows::cmd(c, w, profile).await
         }
         Some(Cmd::Slack(c)) => slack_threads::cli(&paths, cli.profile.as_deref(), c).await,
+        Some(Cmd::Anu(a)) => {
+            let p = loose_profile(&paths, cli.profile.as_deref())?;
+            anu::cli(a, &p).await
+        }
         Some(Cmd::Tools(t)) => {
             let file = tools::file_or_default(t.file);
-            let profile = || -> Result<String> {
-                let p = match wire::load_validated(&paths) {
-                    Ok(cfg) => wire::resolve_profile(&cfg, cli.profile.as_deref())?,
-                    Err(_) => cli
-                        .profile
-                        .clone()
-                        .unwrap_or_else(|| neil_core::config::DEFAULT_PROFILE.into()),
-                };
-                if !neil_core::config::valid_profile_name(&p) {
-                    return Err(anyhow!("invalid profile name {p:?}"));
-                }
-                Ok(p)
-            };
+            let profile = || loose_profile(&paths, cli.profile.as_deref());
             match t.cmd {
                 ToolsCmd::Add(add) => {
                     let cli::AddTool {
@@ -232,6 +225,21 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Some(Cmd::Restore { path }) => restore_cmd(&paths, &path),
         None => run_app(&paths, cli.profile.as_deref()).await,
     }
+}
+
+/// The profile for registry commands (`tools`, `anu`): resolved like the app when the
+/// config loads, else `--profile` / `default`; always a valid profile name.
+fn loose_profile(paths: &[std::path::PathBuf], flag: Option<&str>) -> Result<String> {
+    let p = match wire::load_validated(paths) {
+        Ok(cfg) => wire::resolve_profile(&cfg, flag)?,
+        Err(_) => flag
+            .map(String::from)
+            .unwrap_or_else(|| neil_core::config::DEFAULT_PROFILE.into()),
+    };
+    if !neil_core::config::valid_profile_name(&p) {
+        return Err(anyhow!("invalid profile name {p:?}"));
+    }
+    Ok(p)
 }
 
 /// `neil notify test [kind]`: needs only the config, not the database.

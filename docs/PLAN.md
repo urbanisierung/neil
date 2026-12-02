@@ -232,6 +232,7 @@ Narrowing (`narrow.rs`): compiled-in `GuardCeiling { verbs: &[..], shapes: &[..]
 | Local web binds 127.0.0.1 only | `neil-desktop::web::LoopbackAddr` (only ctor: `LoopbackAddr::new(port)`) | `cli.rs` / unit test |
 | Local sessions: working dir canonicalized inside the profile's `work_dirs` (no `..` / symlink escape); never `--dangerously-skip-permissions`; `permission_mode` only stricter in later layers; env = allowlist + profile `local_env` (never login-bearing); stop kills the process tree | `neil_core::local::resolve_local_dir`, `neil_backend::LocalClaudeBackend` (`LOCAL_FORBIDDEN_ARGS`), `config::narrow`, `PtyHost::terminate` | `neil-core/tests/local.rs`, `neil-backend/tests/local_claude.rs`, `neil-orchestrator/tests/local.rs` |
 | Registered CLI tools run only within allow/deny argv patterns, without a shell, with secrets resolved only into the child env | `neil-tools`, `neil-desktop::tools` | `neil-tools/tests/{pattern,run,mcp,claude}.rs`, `tools_cli.rs` |
+| anu: keys only in the keychain (never `anu.toml`/sqlite/backups/argv); nothing is posted without a confirmed preview (code = hash of the redacted body) or an explicit per-workflow opt-in; the session MCP proxy is opt-in, keychain-only, read-only unless `mcp_write`, and fails closed on unknown methods/tools; API host pinned (loopback only for tests), no redirects | `neil-anu::{draft::Confirmed, mcp::Proxy, client::Base}`, `neil-desktop::anu` | `neil-anu/tests/anu.rs`, `anu_cli.rs` |
 
 ---
 

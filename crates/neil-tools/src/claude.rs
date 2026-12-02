@@ -166,24 +166,66 @@ pub struct SessionTooling {
     pub bash_env: Vec<(String, EnvRef)>,
 }
 
+/// Another stdio MCP server a session gets next to `neil-tools` (e.g. the anu proxy):
+/// its launch, the `permissions.allow` entries to add and a system-prompt note. Never
+/// carries a secret (the server resolves its own).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtraServer {
+    pub name: String,
+    pub launch: McpLaunch,
+    pub allow: Vec<String>,
+    pub note: String,
+}
+
 pub fn session_tooling(
     reg: &Registry,
     profile: Option<&str>,
     launch: &McpLaunch,
+) -> SessionTooling {
+    session_tooling_with(reg, profile, launch, &[])
+}
+
+/// [`session_tooling`] plus extra MCP servers, merged into the one `--settings` and the one
+/// `--mcp-config` (an extra named like neil's own server is ignored).
+pub fn session_tooling_with(
+    reg: &Registry,
+    profile: Option<&str>,
+    launch: &McpLaunch,
+    extra: &[ExtraServer],
 ) -> SessionTooling {
     let tools: Vec<&ToolDef> = reg
         .for_profile(profile)
         .into_iter()
         .filter(|t| t.validate().is_ok())
         .collect();
-    if tools.is_empty() {
+    let extra: Vec<&ExtraServer> = extra.iter().filter(|e| e.name != SERVER).collect();
+    if tools.is_empty() && extra.is_empty() {
         return SessionTooling::default();
     }
-    let mut args = vec!["--settings".to_string(), settings(&tools).to_string()];
-    if let Some(m) = mcp_config(&tools, launch) {
-        args.extend(["--mcp-config".into(), m.to_string()]);
+    let mut st = settings(&tools);
+    let mut mcp = mcp_config(&tools, launch).unwrap_or_else(|| json!({ "mcpServers": {} }));
+    let mut note = if tools.is_empty() {
+        String::new()
+    } else {
+        prompt_note(&tools)
+    };
+    for e in &extra {
+        if let Some(a) = st["permissions"]["allow"].as_array_mut() {
+            a.extend(e.allow.iter().map(|x| json!(x)));
+        }
+        mcp["mcpServers"][&e.name] = json!({
+            "type": "stdio", "command": e.launch.command, "args": e.launch.args
+        });
+        if !note.is_empty() {
+            note.push('\n');
+        }
+        note.push_str(&e.note);
     }
-    args.extend(["--append-system-prompt".into(), prompt_note(&tools)]);
+    let mut args = vec!["--settings".to_string(), st.to_string()];
+    if mcp["mcpServers"].as_object().is_some_and(|m| !m.is_empty()) {
+        args.extend(["--mcp-config".into(), mcp.to_string()]);
+    }
+    args.extend(["--append-system-prompt".into(), note]);
     let mut bash_env: Vec<(String, EnvRef)> = vec![];
     for t in tools.iter().filter(|t| t.expose.bash()) {
         for (k, r) in t.env_for(profile) {
