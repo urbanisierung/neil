@@ -16,8 +16,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Least privilege: only the jobs that push or publish get a write token.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
@@ -25,19 +26,21 @@ concurrency:
 
 jobs:
   bump:
-    if: ${{ !startsWith(github.event.head_commit.message, 'chore(release)') }}
+    if: ${{ github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, 'chore(release)') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
       tag: ${{ steps.next.outputs.tag }}
       release: ${{ steps.next.outputs.release }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           token: ${{ secrets.RELEASE_TOKEN || github.token }}
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: taiki-e/install-action@v2
-        with: { tool: git-cliff }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
+        with: { tool: git-cliff@2.14.2 }
       - id: next
         name: Compute next version
         run: |
@@ -70,7 +73,8 @@ jobs:
   build:
     needs: bump
     if: needs.bump.outputs.release == 'true'
+    permissions:
+      contents: write
     uses: ./.github/workflows/release-build.yml
     with:
       tag: ${{ needs.bump.outputs.tag }}
-    secrets: inherit
