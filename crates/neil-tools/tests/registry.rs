@@ -147,3 +147,22 @@ fn env_ref_parse() {
         assert!(EnvRef::parse(bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn reserved_env_names_rejected() {
+    for n in [
+        "HOME",
+        "PATH",
+        "CLAUDE_CONFIG_DIR",
+        "ANTHROPIC_API_KEY",
+        "NEIL_SESSION_ID",
+    ] {
+        let mut t = ToolDef::new("ok", "x", "p");
+        t.env = vec![ToolEnv {
+            name: n.into(),
+            from: "env:X".into(),
+            profile: None,
+        }];
+        assert!(t.validate().is_err(), "{n}");
+    }
+}

@@ -78,6 +78,14 @@ impl std::fmt::Display for EnvRef {
     }
 }
 
+/// Names a tool may not set: they would break profile isolation or the child's login.
+pub fn reserved_env(n: &str) -> bool {
+    ["CLAUDE_", "ANTHROPIC_", "NEIL_"]
+        .iter()
+        .any(|p| n.starts_with(p))
+        || ["HOME", "PATH", "USERPROFILE"].contains(&n)
+}
+
 pub fn valid_env_name(n: &str) -> bool {
     let mut c = n.chars();
     matches!(c.next(), Some(x) if x.is_ascii_uppercase() || x == '_')
@@ -236,6 +244,12 @@ impl ToolDef {
         for e in &self.env {
             if !valid_env_name(&e.name) {
                 return Err(format!("{n}: env {:?} is not an env var name", e.name));
+            }
+            if reserved_env(&e.name) {
+                return Err(format!(
+                    "{n}: env {} is reserved (login / profile isolation)",
+                    e.name
+                ));
             }
             EnvRef::parse(&e.from).map_err(|m| format!("{n}: env {}: {m}", e.name))?;
         }

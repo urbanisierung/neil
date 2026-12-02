@@ -3727,6 +3727,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -3792,6 +3793,7 @@ dependencies = [
  "neil-rules",
  "neil-runner",
  "neil-storage",
+ "neil-tools",
  "neil-ui",
  "neil-update",
  "neil-vt",
@@ -3805,6 +3807,7 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "zeroize",
 ]
 
 [[package]]
