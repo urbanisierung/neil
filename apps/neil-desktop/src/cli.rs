@@ -58,6 +58,8 @@ pub enum Cmd {
     #[command(subcommand)]
     Config(ConfigCmd),
     #[command(subcommand)]
+    Notify(NotifyCmd),
+    #[command(subcommand)]
     Secret(SecretCmd),
     /// Follow Slack threads where Claude is active (see docs/SLACK_THREADS.md)
     #[command(subcommand)]
@@ -113,6 +115,15 @@ pub enum SlackCmd {
     Unfollow { id: i64 },
     /// Poll once now (discover + fetch new replies)
     Poll,
+}
+
+#[derive(Subcommand)]
+pub enum NotifyCmd {
+    /// Show a test notification (ignores focus, quiet hours and dedupe; uses your sound and urgency settings)
+    Test {
+        /// One of: question_waiting session_done session_failed ci_failed review_comment workflow_done slack_reply
+        kind: Option<String>,
+    },
 }
 
 #[derive(Args)]

@@ -206,6 +206,7 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     c.bridges.slack = merge_slack(base.bridges.slack, over.bridges.slack);
     c.bridges.slack_threads =
         merge_slack_threads(base.bridges.slack_threads, over.bridges.slack_threads);
+    c.notify = merge_notify(base.notify, over.notify);
     c.profiles = merge_profiles(base.profiles, over.profiles);
     c.backup = merge_backup(base.backup, over.backup);
     let mut flow = base.flow;
@@ -214,5 +215,20 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     let mut group = base.group;
     group.extend(over.group);
     c.group = group;
+    c
+}
+
+/// Any layer can turn notifications off or quieter; a later layer cannot point `sound_file`
+/// anywhere once an earlier one set it (a repo-local file must not pick what gets played).
+fn merge_notify(base: NotifyCfg, over: NotifyCfg) -> NotifyCfg {
+    let mut c = over;
+    c.enabled &= base.enabled;
+    if !base.sound_file.is_empty() {
+        c.sound_file = base.sound_file;
+    }
+    c.max_per_minute = match (base.max_per_minute, c.max_per_minute) {
+        (0, m) | (m, 0) => m,
+        (a, b) => a.min(b),
+    };
     c
 }

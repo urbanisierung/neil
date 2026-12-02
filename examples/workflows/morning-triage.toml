@@ -1,0 +1,34 @@
+# Morning triage: weekdays at 08:30 local time, ask Claude for a short
+# overview of what needs attention, then send a desktop notification.
+name = "morning-triage"
+description = "Weekday-morning summary of PRs and issues that need me"
+
+[inputs.repo]
+description = "owner/repo to triage"
+default = "owner/repo"
+
+[[trigger]]
+kind = "cron"
+cron = "30 8 * * 1-5"
+
+[[trigger]]
+kind = "manual"
+
+[[step]]
+id = "triage"
+kind = "claude"
+repo = "${{ inputs.repo }}"
+title = "morning triage"
+prompt = """
+Read-only triage, change nothing. List with `gh`: my open pull requests with
+failing checks or requested changes, review requests waiting for me, and new
+issues from the last 24 hours. Reply with at most 10 bullet points, most
+urgent first.
+"""
+timeout = "30m"
+
+[[step]]
+id = "tell"
+kind = "notify"
+title = "Morning triage ready"
+text = "Open session ${{ steps.triage.outputs.session_id }} for the summary"

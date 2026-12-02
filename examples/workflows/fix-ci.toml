@@ -1,0 +1,57 @@
+# Fix failing CI on my pull requests.
+# Fires when neil's PR tracker sees checks fail; can also be run by hand:
+#   neil wf run fix-ci --input pr=owner/repo#123
+name = "fix-ci"
+description = "Ask Claude to fix the failing checks on a pull request, then report back"
+
+[inputs.pr]
+description = "Pull request, owner/repo#number or URL"
+required = true
+
+[inputs.repo]
+description = "owner/repo (filled from the event)"
+default = ""
+
+[[trigger]]
+kind = "manual"
+
+[[trigger]]
+kind = "event"
+event = "pr.checks_failed"
+inputs = { pr = "${{ event.pr }}", repo = "${{ event.repo }}" }
+
+[defaults]
+timeout = "30m"
+
+[[step]]
+id = "checks"
+kind = "gh"
+action = "checks"
+pr = "${{ inputs.pr }}"
+
+[[step]]
+id = "fix"
+kind = "claude"
+repo = "${{ inputs.repo }}"
+title = "fix CI ${{ inputs.pr }}"
+prompt = """
+CI is failing on pull request ${{ inputs.pr }}.
+Check out its branch, find the failing checks (`gh pr checks`), fix the cause
+(not the test), run the tests locally and push to the same branch.
+"""
+timeout = "2h"
+
+[[step]]
+id = "green"
+kind = "wait"
+pr = "${{ inputs.pr }}"
+until = "pr.checks == 'success'"
+every = "1m"
+timeout = "45m"
+continue_on_error = true
+
+[[step]]
+id = "tell"
+kind = "notify"
+title = "fix-ci ${{ inputs.pr }}"
+text = "Claude session ${{ steps.fix.outputs.session_id }} finished; checks green: ${{ steps.green.status }}"

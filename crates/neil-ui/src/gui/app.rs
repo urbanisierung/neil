@@ -117,6 +117,11 @@ pub fn App() -> Element {
                         });
                     }
                 }
+                // A clicked notification: bring the window up with the inbox open.
+                if neil_core::notify_rt::take_inbox_request() {
+                    win.focus_window();
+                    boot_inbox.set(true);
+                }
                 // Anything on the bus (or a lagged receiver) means the board may have changed.
                 let mut dirty = tick == 0;
                 loop {
@@ -178,6 +183,10 @@ pub fn App() -> Element {
                     let b = view::archive_drawer((h.build)(&v, ui.peek().filter), &archived);
                     if ui.peek().archived != archived {
                         ui.write().archived = archived;
+                    }
+                    let tl = (h.tools)();
+                    if ui.peek().tools != tl {
+                        ui.write().tools = tl;
                     }
                     let n = (h.notices)();
                     if ui.peek().notices != n && !matches!(ui.peek().mode, Mode::Notices) {
@@ -485,6 +494,7 @@ pub fn App() -> Element {
                 dispatch.call(Action::ScrollTerm(if up { steps } else { -steps }));
             }
         }
+        WindowEvent::Focused(f) => neil_core::notify_rt::set_focused(*f),
         WindowEvent::ModifiersChanged(m) => {
             let s = m.state();
             mods.set((s.control_key(), s.shift_key(), s.alt_key()));

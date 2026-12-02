@@ -25,9 +25,12 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 | `[write.<name>]` | `shape` (compiled shape name), `verify` |
 | `[bridges.slack]` | `enabled`, `mode` (`webhook\|socket`), `channel`, `allowed_user_ids` (Slack user ids whose replies are accepted; empty ⇒ all inbound denied) |
 | `[bridges.slack_threads]` | `enabled`, `claude_user_id`, `channels`, `credential` (`keychain:<name>` / `env:<VAR>`), `poll_secs` (≥15), `lookback_hours`, `workspace_host` — see [Slack threads](SLACK_THREADS.md); narrows like `[bridges.slack]` (channels intersect, slower poll wins) |
+| `[notify]` | `enabled`, `only_when_unfocused`, `dedupe_secs`, `max_per_minute`, `urgency`, `sound`, `sound_name`, `sound_file`, `[notify.quiet]` `start end utc_offset_minutes allow_critical`, `[notify.kinds.<kind>]` `enabled sound sound_name sound_file urgency`, `[notify.rules]` rule → kind; see NOTIFICATIONS.md |
 
 Layering (`/etc` → `~/.config` → `./neil.toml` → `--config`; later layers may only narrow): surfaces stay enabled only if every layer enables them; `[write.*]` entries survive only if identical in the earlier layer; `[[repos]]` merge per slug — `policy` may only stay or drop to `none`, `auto_merge` = earlier ∧ later, slugs new in a later layer get `none`/no auto-merge; `claude_bin` is fixed by the first layer that sets it; `[bridges.slack]` can only be narrowed — a later layer cannot introduce it (put it in your user config), `enabled` = earlier ∧ later, `mode` may drop socket → webhook but never upgrade (omitted ⇒ kept), `channel` is fixed by the first layer that sets it, `allowed_user_ids` intersect; omitting the section keeps the earlier one.
 
 Web surface: requests must carry `Host: 127.0.0.1:<port>` or `localhost:<port>`; a POST with an `Origin` must be same-origin. `POST /api/answer` needs `{id, answer, guard}` where `guard` is echoed unchanged from `GET /api/guard/{id}` (pid/state/generation/decision fingerprint, ≤30 s old).
 
 Compiled ceiling (config may only narrow): verbs `view answer send_line compact archive spawn terminate`; fields `id title light state repo unread pinned`; write shapes = `neil_runner::Shape::NAMES`.
+
+Registered CLI tools live in a separate file, `tools.toml` (`neil tools …`): see [TOOLS.md](TOOLS.md).

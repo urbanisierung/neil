@@ -18,6 +18,7 @@ pub type ViewsFn = dyn Fn() -> Vec<SessionView> + Send + Sync;
 pub type BuildFn = dyn Fn(&[SessionView], BoardFilter) -> Board + Send + Sync;
 pub type TermFn = dyn Fn(&SessionId, usize) -> Option<TermSnap> + Send + Sync;
 pub type NoticesFn = dyn Fn() -> Vec<crate::Notice> + Send + Sync;
+pub type ToolsFn = dyn Fn() -> Vec<crate::ToolLine> + Send + Sync;
 pub type DetailFn = dyn Fn(&SessionId) -> SessionDetail + Send + Sync;
 pub type WhyFn = dyn Fn(&SessionId) -> Why + Send + Sync;
 pub type OpenFn = dyn Fn(&PrLink) -> Result<(), String> + Send + Sync;
@@ -36,6 +37,8 @@ pub struct GuiHandle {
     pub term: Arc<TermFn>,
     /// Notifications sent so far, newest first (read-only).
     pub notices: Arc<NoticesFn>,
+    /// Registered CLI tools (read-only; listed in the palette).
+    pub tools: Arc<ToolsFn>,
     /// Live flag, event log and PR trackers of one session (read-only).
     pub detail: Arc<DetailFn>,
     /// Rule trace of one session (read-only; only asked for while the trace is shown).

@@ -421,6 +421,8 @@ pub async fn run() -> Result<ExitCode> {
         build: Arc::new(move |s, f| b.board(s, f)),
         term: Arc::new(move |id, back| t.term(id, back)),
         notices: Arc::new(move || n.notices()),
+        // The demo never reads the real tool registry.
+        tools: Arc::new(Vec::new),
         detail: Arc::new(move |id| d.detail(id)),
         why: Arc::new(move |id| y.why(id)),
         // The demo starts no process: "open in browser" only reports what it would open.

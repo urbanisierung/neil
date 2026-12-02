@@ -191,6 +191,8 @@ pub enum Action {
     InboxMove(i32),
     /// After an answer, go on to the next session that needs you.
     ToggleAdvance,
+    /// Mute / unmute native notifications until restart (config stays as it is).
+    ToggleNotifyMute,
     /// Ended session: spawn wizard prefilled with its repository (`next_steps.rs`).
     FollowUp,
     /// Open this tracked pull request of the selected session (pointer; not bindable).
@@ -229,6 +231,8 @@ pub enum Action {
     CopyQuestion,
     /// History search: copy only the matched line the view sits on.
     CopyMatch,
+    /// A registered CLI tool picked in the palette: show its summary (not bindable).
+    ToolInfo(String),
 }
 
 impl Action {
@@ -267,6 +271,7 @@ impl Action {
             "toggle_theme" => Self::ToggleTheme,
             "inbox" => Self::ToggleInbox,
             "toggle_advance" => Self::ToggleAdvance,
+            "notify_mute" => Self::ToggleNotifyMute,
             "follow_up" => Self::FollowUp,
             "mark_down" => Self::MarkDown,
             "mark_up" => Self::MarkUp,

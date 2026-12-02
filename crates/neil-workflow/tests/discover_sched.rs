@@ -1,0 +1,165 @@
+use neil_storage::Db;
+use neil_workflow::{
+    History, Origin, Registry, discover,
+    host::{EnvVal, ProcSpec},
+    sched::{cron_due, event_inputs, event_value},
+};
+use serde_json::json;
+use std::path::{Path, PathBuf};
+
+fn examples() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/workflows")
+}
+
+#[test]
+fn shipped_examples_validate() {
+    let (ls, errs) = discover(&[(examples(), Origin::User)], &Registry::builtin(), &|_| {
+        None
+    });
+    assert!(errs.is_empty(), "{errs:?}");
+    let names: Vec<_> = ls.iter().map(|l| l.wf.name.as_str()).collect();
+    assert_eq!(names, ["fix-ci", "morning-triage", "update-deps"]);
+    for l in &ls {
+        assert!(l.errors.is_empty(), "{}: {:?}", l.wf.name, l.errors);
+        assert!(l.runnable());
+    }
+}
+
+#[test]
+fn repo_workflows_need_a_matching_pin_and_user_wins() {
+    let d = tempfile::tempdir().unwrap();
+    let (user, repo) = (d.path().join("u"), d.path().join("r"));
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    let wf = "name = \"x\"\n[[step]]\nid = \"a\"\nkind = \"notify\"\ntitle = \"t\"\n";
+    std::fs::write(repo.join("x.toml"), wf).unwrap();
+    std::fs::write(repo.join("y.toml"), wf.replace("\"x\"", "\"y\"")).unwrap();
+    std::fs::write(repo.join("broken.toml"), "name = ").unwrap();
+    std::fs::write(user.join("y.toml"), wf.replace("\"x\"", "\"y\"")).unwrap();
+
+    let h = History::new(Db::open_in_memory().unwrap()).unwrap();
+    let dirs = [(user.clone(), Origin::User), (repo.clone(), Origin::Repo)];
+    let reg = Registry::builtin();
+    let (ls, errs) = discover(&dirs, &reg, &|p| h.pinned(p));
+    assert_eq!(errs.len(), 1, "broken file reported");
+    let x = ls.iter().find(|l| l.wf.name == "x").unwrap();
+    assert!(!x.trusted);
+    let y = ls.iter().find(|l| l.wf.name == "y").unwrap();
+    assert_eq!(y.origin, Origin::User);
+
+    let key = neil_workflow::discover::trust_key(&x.path);
+    h.pin(&key, &x.sha256, 0).unwrap();
+    let (ls, _) = discover(&dirs, &reg, &|p| h.pinned(p));
+    assert!(ls.iter().find(|l| l.wf.name == "x").unwrap().trusted);
+
+    // Any edit revokes the trust.
+    std::fs::write(repo.join("x.toml"), format!("{wf}text = \"changed\"\n")).unwrap();
+    let (ls, _) = discover(&dirs, &reg, &|p| h.pinned(p));
+    assert!(!ls.iter().find(|l| l.wf.name == "x").unwrap().trusted);
+}
+
+#[test]
+fn event_trigger_maps_inputs_and_filters() {
+    let (ls, _) = discover(&[(examples(), Origin::User)], &Registry::builtin(), &|_| {
+        None
+    });
+    let fix = ls.iter().find(|l| l.wf.name == "fix-ci").unwrap();
+    let ev = event_value(
+        9,
+        "sess",
+        "pr.checks_failed",
+        &json!({"number": 4, "url": "https://github.com/acme/api/pull/4"}),
+    );
+    let i = event_inputs(fix, &ev).unwrap().unwrap();
+    assert_eq!(i["pr"], "acme/api#4");
+    assert_eq!(i["repo"], "acme/api");
+    let other = event_value(10, "s", "pr.checks_passed", &json!({}));
+    assert!(event_inputs(fix, &other).is_none());
+
+    let wf = neil_workflow::Workflow::parse(
+        r#"
+name = "f"
+[[trigger]]
+kind = "event"
+event = "session.exited"
+if = "event.code != 0"
+[[step]]
+id = "a"
+kind = "notify"
+title = "${{ event.session_id }}"
+"#,
+    )
+    .unwrap();
+    let l = neil_workflow::Loaded {
+        errors: neil_workflow::validate(&wf, &Registry::builtin()),
+        wf,
+        path: "/f".into(),
+        sha256: String::new(),
+        origin: Origin::User,
+        trusted: true,
+    };
+    assert!(l.errors.is_empty(), "{:?}", l.errors);
+    let ok = event_value(1, "s", "session.exited", &json!({"code": 0}));
+    let bad = event_value(2, "s", "session.exited", &json!({"code": 1}));
+    assert!(event_inputs(&l, &ok).is_none());
+    assert!(event_inputs(&l, &bad).unwrap().is_ok());
+}
+
+#[test]
+fn cron_trigger_due() {
+    let (ls, _) = discover(&[(examples(), Origin::User)], &Registry::builtin(), &|_| {
+        None
+    });
+    let t = ls.iter().find(|l| l.wf.name == "morning-triage").unwrap();
+    // 2026-12-02 is a Wednesday.
+    let at = |h, m| {
+        time::Date::from_calendar_date(2026, time::Month::December, 2)
+            .unwrap()
+            .with_hms(h, m, 0)
+            .unwrap()
+            .assume_utc()
+    };
+    assert!(cron_due(t, at(8, 30)));
+    assert!(!cron_due(t, at(8, 31)));
+}
+
+#[tokio::test]
+async fn real_process_argv_env_and_exit_code() {
+    // `cargo` exists wherever these tests run, on every OS.
+    let out = neil_workflow::proc::run(ProcSpec {
+        argv: vec!["cargo".into(), "--version".into()],
+        cwd: None,
+        env: vec![("NEIL_WF_TEST".into(), EnvVal::Plain("1".into()))],
+    })
+    .await
+    .unwrap();
+    assert_eq!(out.code, Some(0));
+    assert!(out.stdout.starts_with("cargo "), "{}", out.stdout);
+    let e = neil_workflow::proc::run(ProcSpec {
+        argv: vec!["definitely-not-a-program-xyz".into()],
+        cwd: None,
+        env: vec![],
+    })
+    .await;
+    assert!(e.is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn timeout_kills_child() {
+    let d = tempfile::tempdir().unwrap();
+    let marker = d.path().join("m");
+    let spec = ProcSpec {
+        argv: vec!["sh".into(), "-c".into(), "sleep 2; touch \"$M\"".into()],
+        cwd: None,
+        env: vec![("M".into(), EnvVal::Plain(marker.display().to_string()))],
+    };
+    let r = tokio::time::timeout(
+        std::time::Duration::from_millis(200),
+        neil_workflow::proc::run(spec),
+    )
+    .await;
+    assert!(r.is_err());
+    tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+    assert!(!marker.exists(), "child was killed on timeout");
+}
