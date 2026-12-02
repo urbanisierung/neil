@@ -84,6 +84,10 @@ pub fn copy(text: &str) -> Result<(), String> {
             Err(_) => break,
         }
     }
+    // Still running: reap it when it ends, so it never stays a zombie.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
     Ok(())
 }
 

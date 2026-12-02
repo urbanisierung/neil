@@ -570,7 +570,7 @@ truth); inspector scrolling; ghostty engine scrollback (trait default: none).
   3.9 → 5.3, light ANSI brights 3.2–4.5 → ≥ 4.6, hollow-ring grey ≥ 3.
 - *Priority 7:* subtree unarchive question, a link on every PR card, policy verdict tags
   (`Orchestrator::policy_verdicts`, read-only).
-- Tests: workspace 392 (`neil-ui/tests/iter5_{triage,polish}.rs`, `neil-vt/tests/
+- Tests: workspace 394 (`neil-ui/tests/iter5_{triage,polish}.rs`, `neil-vt/tests/
   real_screens.rs`, 7 new anchoring properties, `neil-orchestrator/tests/iter5.rs`).
 
 **Safety review** (two adversarial subagents: core diff, UI diff; confirmed findings fixed
@@ -592,6 +592,10 @@ with regression tests before the push)
   card undid the advance; inbox over a scrolled-back terminal had no way out; highlight
   repair ignored inbox order; a custom `ctrl+g` bind acted inside search; clipboard helper
   from a relative PATH entry, zombie on write failure.
+- *Verification pass over the fixes* (third subagent) found two more: with the wrap flag
+  set, a shell prompt glued to a full row (file without a final newline) or written over an
+  old label tail was still a "label tail" — the row holding the cursor is never one now;
+  a filter / order change that moved the selection did not start the hold — it does.
 - Checked and sound: no keyboard path answers a session whose question is not on screen;
   every advance path sets the hold; undo restores exactly its own set; batches are one gated
   verb per session; search / text accessors work on frozen copies; policy is display only.
@@ -611,6 +615,8 @@ tinted row.
 - A hold or TTL that is "set when zero" silently shortens on re-trigger; drive it from a
   sequence number in the model so it is testable.
 - When marks redirect an action, every label for that action must change with it.
+- Review the fixes too: the second pass found holes the first fixes left (and one visual
+  gate failure was a harness key-timing flake — rerun before believing it).
 - A timing assertion in a test needs a generous bound on a shared 4-core box; proptest
   found a wrap case the fixed tests missed (status line wider than the terminal).
 - All-or-nothing responsive rules look broken; degrade one element at a time.

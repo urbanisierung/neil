@@ -1054,7 +1054,12 @@ fn rederive(st: &mut UiState) {
         crate::view::sort_stable(&mut b);
     }
     st.board = b;
-    crate::view::ensure_selection(st);
+    // A filter or order change that moves the selection is an app-driven move: hold answers.
+    // (The very first selection of an empty state is `set_board`'s business.)
+    let had = st.selected.is_some();
+    if crate::view::ensure_selection(st) && had {
+        st.mark_jumped();
+    }
 }
 
 /// Take a freshly built board. Rows that changed place because their light changed are

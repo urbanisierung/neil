@@ -101,7 +101,9 @@ pub fn App() -> Element {
                 {
                     let (j, seq) = (ui.peek().jumped, ui.peek().jump_seq);
                     if crate::model::hold_step(j, seq, &mut jump_seen, &mut jumped_left, 40) {
-                        ui.write().jumped = false;
+                        let mut w = ui.write();
+                        w.jumped = false;
+                        w.advanced_from = None;
                     }
                 }
                 // A moved row stays marked for 3 s.

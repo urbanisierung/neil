@@ -371,8 +371,11 @@ pub(crate) fn locate(
     // hold: the engine flagged row `i - 1` as wrapped onto `i`, and that row's text fills
     // exactly `cols` cells. Without engine flags (`extract_at`, engines that have none) a
     // label never continues on width evidence alone: fail closed.
+    // The row holding the cursor is never a label tail: input typed now would land there
+    // (a shell prompt printed straight after a full row, or over an old wrapped tail).
     let wrap_seen = |i: usize| {
         i > 0
+            && cursor.is_none_or(|(r, _)| usize::from(r) != i)
             && wraps.get(i - 1).is_some_and(|w| *w)
             && cols.is_some_and(|c| cells(lines[i - 1]) == usize::from(c))
     };

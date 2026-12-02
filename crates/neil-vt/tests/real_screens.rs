@@ -318,3 +318,24 @@ fn fixtures_parse_the_same_with_and_without_wrap_flags() {
         assert_eq!(judge(&a), judge(&b), "{name}");
     }
 }
+
+/// A shell prompt printed straight after a full row (no newline at the end of the file), or
+/// over the old tail of a wrapped label, sits on the row with the cursor: never a label tail.
+#[test]
+fn the_cursor_row_is_never_the_tail_of_an_option_label() {
+    let glued = format!(
+        "$ cat notes.txt\r\nPick one?\r\n❯ 1. Yes\r\n  2. {}user@host:~$ ",
+        "y".repeat(40)
+    );
+    let over = format!(
+        "Pick one?\r\n❯ 1. Yes\r\n  2. {}\x1b[4;1Huser@host:~$ \x1b[K",
+        "y".repeat(50)
+    );
+    for bytes in [glued, over] {
+        let mut e = Vt100Engine::new(Size { rows: 30, cols: 40 });
+        e.feed(bytes.as_bytes());
+        let (kind, d) = judge(&e);
+        assert!(kind.is_none(), "{bytes:?}");
+        assert!(d.is_none_or(|d| !d.anchored && !d.pending), "{bytes:?}");
+    }
+}

@@ -791,3 +791,17 @@ fn shift_a_does_nothing_inside_the_inbox() {
             .all(|h| h.label != "auto-advance")
     );
 }
+
+#[test]
+fn a_filter_that_moves_the_selection_holds_answers() {
+    let (c, v) = (cfg(), views());
+    let mut st = state(&v);
+    st.selected = Some(sid("w"));
+    st.jumped = false;
+    // "w" is working: a filter on the state text hides it and the app picks another row.
+    neil_ui::actions::set_query(&mut st, "needs".into());
+    assert_ne!(st.selected, Some(sid("w")), "fixture: the selection moved");
+    assert!(st.jumped, "the app moved the selection: answers are held");
+    let cmds = reduce(&mut st, AnswerOption(1), &ctx!(c, v));
+    assert!(answered(&cmds).is_empty());
+}
