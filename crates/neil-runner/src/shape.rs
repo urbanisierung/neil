@@ -52,6 +52,7 @@ macro_rules! str_newtype {
 str_newtype!(BranchName);
 str_newtype!(Login);
 str_newtype!(Body);
+str_newtype!(CommitSha);
 
 impl BranchName {
     pub fn new(s: &str) -> Result<Self, ArgError> {
@@ -80,6 +81,20 @@ impl Body {
     pub fn new(s: &str) -> Result<Self, ArgError> {
         if s.len() > Self::MAX || s.contains('\0') || s.trim().is_empty() {
             return Err(arg_err("body", "empty, > 64KiB or contains NUL"));
+        }
+        Ok(Self(s.into()))
+    }
+}
+
+impl CommitSha {
+    /// A full commit id as GitHub reports it: 40 (SHA-1) or 64 (SHA-256) lowercase hex.
+    pub fn new(s: &str) -> Result<Self, ArgError> {
+        let hex = s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        if !(hex && (s.len() == 40 || s.len() == 64)) {
+            return Err(arg_err(
+                "commit sha",
+                "must be 40 or 64 lowercase hex digits",
+            ));
         }
         Ok(Self(s.into()))
     }
@@ -138,9 +153,12 @@ pub enum Shape {
         repo: RepoSlug,
         number: u64,
     },
+    /// Auto-merge, bound to the head commit Neil evaluated: GitHub refuses it if the
+    /// PR head moved since (`--match-head-commit`).
     GhPrAutoMerge {
         repo: RepoSlug,
         number: u64,
+        head: CommitSha,
     },
     GhPrLastComment {
         repo: RepoSlug,
@@ -235,7 +253,7 @@ impl Shape {
             | Shape::GhPrComment { repo, number, .. }
             | Shape::GhPrReviewRequest { repo, number, .. }
             | Shape::GhPrReady { repo, number }
-            | Shape::GhPrAutoMerge { repo, number }
+            | Shape::GhPrAutoMerge { repo, number, .. }
             | Shape::GhPrLastComment { repo, number } => Some(PrRef {
                 repo: repo.clone(),
                 number: *number,
@@ -339,9 +357,14 @@ impl Shape {
                 )
             }
             Shape::GhPrReady { repo, number } => ("gh", gh_pr("ready", repo, *number, &[]), None),
-            Shape::GhPrAutoMerge { repo, number } => (
+            Shape::GhPrAutoMerge { repo, number, head } => (
                 "gh",
-                gh_pr("merge", repo, *number, &["--auto", "--squash"]),
+                gh_pr(
+                    "merge",
+                    repo,
+                    *number,
+                    &["--auto", "--squash", "--match-head-commit", head.as_str()],
+                ),
                 None,
             ),
             Shape::GhPrLastComment { repo, number } => (

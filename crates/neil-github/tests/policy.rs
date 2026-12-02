@@ -12,7 +12,27 @@ fn args() -> ActionArgs {
     ActionArgs {
         body: Some(Body::new("hi").unwrap()),
         reviewers: vec![Login::new("octo").unwrap()],
+        head: Some(neil_runner::shape::CommitSha::new(&"c".repeat(40)).unwrap()),
     }
+}
+
+#[test]
+fn auto_merge_needs_and_binds_the_head_commit() {
+    let s = shape_for(GhAction::EnableAutoMerge, &pr(), args()).unwrap();
+    let argv = s.render().argv().to_vec();
+    let i = argv
+        .iter()
+        .position(|a| a == "--match-head-commit")
+        .unwrap();
+    assert_eq!(argv[i + 1], "c".repeat(40));
+    let no_head = ActionArgs {
+        head: None,
+        ..args()
+    };
+    assert_eq!(
+        shape_for(GhAction::EnableAutoMerge, &pr(), no_head),
+        Err(PolicyError::MissingArg("head"))
+    );
 }
 
 #[test]

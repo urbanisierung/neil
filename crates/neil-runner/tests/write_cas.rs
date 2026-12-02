@@ -64,6 +64,7 @@ fn am_op() -> WriteOp {
         shape: Shape::GhPrAutoMerge {
             repo: repo(),
             number: 5,
+            head: neil_runner::shape::CommitSha::new(&"a".repeat(40)).unwrap(),
         },
         verify: Verify::GhPrAutoMergeEnabled,
         expect: Precondition::AutoMergeOff,

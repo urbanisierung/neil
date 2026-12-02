@@ -1,5 +1,5 @@
 use neil_core::{PrRef, config::Repo};
-use neil_runner::{Body, Login, Shape};
+use neil_runner::{Body, Login, Shape, shape::CommitSha};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum PolicyKind {
@@ -94,6 +94,8 @@ pub fn permits_repo(repo: &Repo, a: GhAction) -> bool {
 pub struct ActionArgs {
     pub body: Option<Body>,
     pub reviewers: Vec<Login>,
+    /// The PR head commit the decision was made on; auto-merge is bound to it.
+    pub head: Option<CommitSha>,
 }
 
 /// Maps a permitted-class action to its compiled shape. Forbidden actions have no mapping.
@@ -114,7 +116,11 @@ pub fn shape_for(a: GhAction, pr: &PrRef, args: ActionArgs) -> Result<Shape, Pol
             reviewers: args.reviewers,
         }),
         GhAction::MarkReady => Ok(Shape::GhPrReady { repo, number }),
-        GhAction::EnableAutoMerge => Ok(Shape::GhPrAutoMerge { repo, number }),
+        GhAction::EnableAutoMerge => Ok(Shape::GhPrAutoMerge {
+            repo,
+            number,
+            head: args.head.ok_or(PolicyError::MissingArg("head"))?,
+        }),
         GhAction::DirectMerge
         | GhAction::ForcePush
         | GhAction::DeleteBranch

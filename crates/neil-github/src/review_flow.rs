@@ -11,6 +11,7 @@ use neil_core::{
 };
 use neil_runner::{
     Exec, Login, Precondition, Shape, Verify, WriteJournal, WriteOp, WriteOutcome, WriteState,
+    shape::CommitSha,
 };
 use serde_json::{Value, json};
 
@@ -190,6 +191,7 @@ pub async fn advance<E: Exec>(
                 ActionArgs {
                     body: None,
                     reviewers,
+                    head: None,
                 },
             )?;
             if let Err(e) = c.runner().check(&shape) {
@@ -217,11 +219,17 @@ pub async fn advance<E: Exec>(
             if !permits_repo(repo, GhAction::EnableAutoMerge) {
                 return denied("policy");
             }
+            // Bind auto-merge to the head commit this decision was made on: a push after
+            // the snapshot makes GitHub refuse it. No valid head ⇒ no write.
+            let Ok(head) = CommitSha::new(&snap.head_sha) else {
+                return denied("PR snapshot has no valid head commit");
+            };
             let op = WriteOp {
                 name: step.op(),
                 shape: Shape::GhPrAutoMerge {
                     repo: pr.repo.clone(),
                     number: pr.number,
+                    head,
                 },
                 verify: Verify::GhPrAutoMergeEnabled,
                 expect: Precondition::AutoMergeOff,

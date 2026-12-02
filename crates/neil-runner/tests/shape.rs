@@ -9,6 +9,10 @@ fn repo() -> RepoSlug {
 fn s(v: &[&str]) -> Vec<String> {
     v.iter().map(|x| x.to_string()).collect()
 }
+const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+fn sha() -> shape::CommitSha {
+    shape::CommitSha::new(SHA).unwrap()
+}
 fn dir() -> (tempfile::TempDir, SafeDir) {
     let t = tempfile::tempdir().unwrap();
     let d = SafeDir::new(t.path(), &[t.path().to_path_buf()]).unwrap();
@@ -47,6 +51,7 @@ fn all(d: &SafeDir) -> Vec<Shape> {
         Shape::GhPrAutoMerge {
             repo: r.clone(),
             number: 7,
+            head: sha(),
         },
         Shape::GhPrLastComment { repo: r, number: 7 },
         Shape::GitRevParse { dir: d.clone() },
@@ -160,7 +165,17 @@ fn golden_argv() {
         ("gh", s(&["pr", "ready", "7", "-R", "acme/api"]), true),
         (
             "gh",
-            s(&["pr", "merge", "7", "-R", "acme/api", "--auto", "--squash"]),
+            s(&[
+                "pr",
+                "merge",
+                "7",
+                "-R",
+                "acme/api",
+                "--auto",
+                "--squash",
+                "--match-head-commit",
+                SHA,
+            ]),
             true,
         ),
         (
@@ -225,6 +240,41 @@ fn newtype_rejections() {
     assert!(SafeDir::new(t.path(), &[other.path().to_path_buf()]).is_err());
     assert!(SafeDir::new(&t.path().join("nope"), &[t.path().to_path_buf()]).is_err());
     assert!(SafeDir::new(&t.path().join(".."), &[t.path().to_path_buf()]).is_err());
+}
+
+#[test]
+fn commit_sha_is_full_lowercase_hex() {
+    assert!(shape::CommitSha::new(SHA).is_ok());
+    assert!(shape::CommitSha::new(&"ab".repeat(32)).is_ok());
+    for bad in [
+        "",
+        "0123456",
+        &SHA.to_uppercase(),
+        &format!("{SHA}0"),
+        &format!("-{}", &SHA[1..]),
+        &format!("{} ", &SHA[1..]),
+        &"g".repeat(40),
+        &"a".repeat(63),
+        &"a".repeat(65),
+        "--force",
+    ] {
+        assert!(shape::CommitSha::new(bad).is_err(), "{bad:?}");
+    }
+}
+
+proptest! {
+    // Any accepted head sha renders as exactly the value after --match-head-commit and
+    // the argv passes deny_scan.
+    #[test]
+    fn auto_merge_head_is_one_argv_slot(raw in "([0-9a-f]{40}|[0-9a-f]{64}|[0-9a-fA-F -]{0,70})") {
+        if let Ok(h) = shape::CommitSha::new(&raw) {
+            let r = Shape::GhPrAutoMerge { repo: repo(), number: 1, head: h.clone() }.render();
+            prop_assert_eq!(r.argv().len(), 9);
+            prop_assert_eq!(&r.argv()[7], "--match-head-commit");
+            prop_assert_eq!(&r.argv()[8], h.as_str());
+            prop_assert!(deny_scan(&r).is_ok());
+        }
+    }
 }
 
 #[test]
@@ -337,6 +387,7 @@ async fn default_policy_denies_writes_without_exec() {
         Shape::GhPrAutoMerge {
             repo: repo(),
             number: 1,
+            head: sha(),
         },
         Shape::GhPrReady {
             repo: repo(),

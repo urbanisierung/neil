@@ -173,7 +173,49 @@ async fn advance_full_flow_auto_merge_once() {
         if call.argv().iter().any(|a| a == "merge") {
             assert_eq!(call.shape(), "gh_pr_auto_merge");
             assert!(call.argv().iter().any(|a| a == "--auto"));
+            // Bound to the head commit from the snapshot Neil decided on.
+            let a = call.argv();
+            let i = a.iter().position(|x| x == "--match-head-commit").unwrap();
+            assert_eq!(a[i + 1], FIXTURE_HEAD);
         }
+    }
+}
+
+const FIXTURE_HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+
+#[tokio::test]
+async fn advance_auto_merge_without_valid_head_is_denied() {
+    let cfg = load_str(CFG).unwrap();
+    let repo = &cfg.repos[0];
+    let pr = PrRef {
+        repo: repo.slug.clone(),
+        number: 42,
+    };
+    for head in [
+        serde_json::Value::Null,
+        "".into(),
+        "abc".into(),
+        "ZZ".repeat(20).into(),
+    ] {
+        let c = client();
+        let m = c.runner().exec();
+        let j = Journal::default();
+        review_flow::complete_step(&j, &pr, ReviewStep::SelfReview);
+        let mut v: serde_json::Value = serde_json::from_str(&view(false, true)).unwrap();
+        v["headRefOid"] = head.clone();
+        m.ok("gh_pr_checks", "[]").ok("gh_pr_view", &v.to_string());
+        let a = advance(&c, repo, &pr, &j).await.unwrap();
+        assert!(
+            matches!(
+                a,
+                Advance::Denied {
+                    step: ReviewStep::EnableAutoMerge,
+                    ..
+                }
+            ),
+            "{head:?}: {a:?}"
+        );
+        assert_eq!(m.count("gh_pr_auto_merge"), 0, "{head:?}");
     }
 }
 
