@@ -6,6 +6,7 @@ pub mod error;
 pub mod event;
 pub mod ids;
 pub mod light;
+pub mod notify_rt;
 pub mod prompt;
 
 pub use bus::EventBus;

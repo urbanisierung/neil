@@ -1,4 +1,7 @@
-use super::{narrow::GuardCeiling, schema::Config};
+use super::{
+    narrow::GuardCeiling,
+    schema::{Config, NOTIFY_KINDS, NOTIFY_URGENCIES, NotifyCfg},
+};
 use crate::{error::ConfigError, light::LightRank};
 use std::collections::HashSet;
 
@@ -130,6 +133,8 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
             ));
         }
     }
+
+    validate_notify(&cfg.notify, &mut e);
 
     // CEL expressions
     let mut exprs: Vec<(String, &str)> = vec![];
@@ -265,6 +270,74 @@ fn validate_profiles(cfg: &Config, envs: &HashSet<&str>, e: &mut Vec<ConfigError
                     format!("unknown bridge {b:?} (os|slack)"),
                 ));
             }
+        }
+    }
+}
+
+fn hhmm(s: &str) -> bool {
+    let Some((h, m)) = s.split_once(':') else {
+        return false;
+    };
+    matches!((h.parse::<u32>(), m.parse::<u32>()), (Ok(h), Ok(m)) if h < 24 && m < 60 && m.to_string().len() <= 2)
+}
+
+fn validate_notify(n: &NotifyCfg, e: &mut Vec<ConfigError>) {
+    let urg = |path: String, u: &str, e: &mut Vec<ConfigError>| {
+        if !NOTIFY_URGENCIES.contains(&u) {
+            e.push(ConfigError::invalid(&path, "must be low|normal|critical"));
+        }
+    };
+    urg("notify.urgency".into(), &n.urgency, e);
+    let (qs, qe) = (n.quiet.start.as_str(), n.quiet.end.as_str());
+    if qs.is_empty() != qe.is_empty() || (!qs.is_empty() && !(hhmm(qs) && hhmm(qe))) {
+        e.push(ConfigError::invalid(
+            "notify.quiet",
+            "start and end must both be HH:MM (24h) or both empty",
+        ));
+    }
+    if n.quiet
+        .utc_offset_minutes
+        .is_some_and(|o| o.abs() > 14 * 60)
+    {
+        e.push(ConfigError::invalid(
+            "notify.quiet.utc_offset_minutes",
+            "out of range",
+        ));
+    }
+    for (f, v) in [("sound_file", &n.sound_file)] {
+        if !v.is_empty() && !std::path::Path::new(v).is_absolute() {
+            e.push(ConfigError::invalid(
+                format!("notify.{f}"),
+                "must be an absolute path",
+            ));
+        }
+    }
+    for (k, c) in &n.kinds {
+        if !NOTIFY_KINDS.contains(&k.as_str()) {
+            e.push(ConfigError::invalid(
+                format!("notify.kinds.{k}"),
+                format!("unknown kind (one of {})", NOTIFY_KINDS.join(" ")),
+            ));
+        }
+        if let Some(u) = &c.urgency {
+            urg(format!("notify.kinds.{k}.urgency"), u, e);
+        }
+        if c.sound_file
+            .as_deref()
+            .is_some_and(|f| !f.is_empty() && !std::path::Path::new(f).is_absolute())
+        {
+            e.push(ConfigError::invalid(
+                format!("notify.kinds.{k}.sound_file"),
+                "must be an absolute path",
+            ));
+        }
+    }
+    for (r, k) in &n.rules {
+        if !NOTIFY_KINDS.contains(&k.as_str()) {
+            e.push(ConfigError::invalid(
+                format!("notify.rules.{r}"),
+                format!("unknown kind {k:?}"),
+            ));
         }
     }
 }
