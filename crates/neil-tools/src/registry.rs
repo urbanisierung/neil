@@ -251,7 +251,18 @@ impl ToolDef {
                     e.name
                 ));
             }
-            EnvRef::parse(&e.from).map_err(|m| format!("{n}: env {}: {m}", e.name))?;
+            let r = EnvRef::parse(&e.from).map_err(|m| format!("{n}: env {}: {m}", e.name))?;
+            // The MCP server is started by the Claude session, so an `env:` value would
+            // have to be in the session's (Claude process) environment — which is
+            // exactly where an MCP tool's secrets must never be. Keychain only.
+            if self.expose.mcp() && matches!(r, EnvRef::Env(_)) {
+                return Err(format!(
+                    "{n}: env {}: `env:` refs are not allowed for MCP-exposed tools (the MCP \
+                     server runs inside the session); use `keychain:<entry>` \
+                     (`neil secret set <entry>`) or `expose = \"bash\"`",
+                    e.name
+                ));
+            }
         }
         if let Some(c) = &self.cwd
             && (c.trim().is_empty() || c.contains('\0'))

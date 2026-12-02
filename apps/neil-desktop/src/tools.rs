@@ -18,11 +18,18 @@ use zeroize::Zeroizing;
 /// keychain ref fails, and with it the spawn / call (fail closed).
 pub struct Secrets {
     pub profile: String,
+    /// Whether `env:` refs resolve. Off in the MCP server: it is started by the Claude
+    /// session, so its environment is the session's, never Neil's.
+    pub env: bool,
 }
 
 impl SecretSource for Secrets {
     fn resolve(&self, r: &EnvRef) -> Result<Zeroizing<String>, String> {
         match r {
+            EnvRef::Env(v) if !self.env => Err(format!(
+                "env:{v}: not resolved by the MCP server (it runs inside the session); \
+                 use a keychain: ref"
+            )),
             EnvRef::Env(v) => std::env::var(v)
                 .map(Zeroizing::new)
                 .map_err(|_| format!("env var {v} is not set")),
@@ -68,6 +75,7 @@ impl ToolingBackend {
         let st = session_tooling(&reg, Some(profile), &launch);
         let src = Secrets {
             profile: profile.into(),
+            env: true,
         };
         let mut env = vec![];
         for (name, r) in st.bash_env {
@@ -182,6 +190,7 @@ pub async fn test(file: &std::path::Path, name: Option<&str>, profile: &str) -> 
     };
     let src = Secrets {
         profile: profile.into(),
+        env: true,
     };
     let mut failed = 0;
     for t in tools {
@@ -246,6 +255,7 @@ pub async fn mcp(file: &std::path::Path, profile: &str) -> Result<ExitCode> {
         profile: Some(profile.into()),
         secrets: Box::new(Secrets {
             profile: profile.into(),
+            env: false,
         }),
     };
     server

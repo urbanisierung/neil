@@ -93,3 +93,37 @@ async fn args_are_not_shell_interpreted() {
         .unwrap();
     assert_eq!(o.stdout, "echo|$(id);x|");
 }
+
+#[tokio::test]
+async fn huge_output_is_capped() {
+    let t = sh("head -c 3000000 /dev/zero | tr '\\0' a; echo done >&2");
+    let o = invoke(&t, &a("echo"), None, &Fake).await.unwrap();
+    assert!(o.ok(), "{o:?}");
+    let max = neil_tools::run::MAX_OUTPUT;
+    assert!(o.stdout.len() <= max + 64, "{}", o.stdout.len());
+    assert!(
+        o.stdout
+            .ends_with(&format!("[truncated {} bytes]", 3_000_000 - max))
+    );
+    assert_eq!(o.stderr, "done\n");
+}
+
+#[tokio::test]
+async fn secret_straddling_the_cut_is_masked() {
+    let max = neil_tools::run::MAX_OUTPUT;
+    let mut t = sh(&format!(
+        "head -c {} /dev/zero | tr '\\0' a; printf '%s' \"$TOK\"; head -c 5000 /dev/zero | tr '\\0' b",
+        max - 5
+    ));
+    t.env = vec![ToolEnv {
+        name: "TOK".into(),
+        from: "keychain:tok".into(),
+        profile: None,
+    }];
+    let o = invoke(&t, &a("echo"), None, &Fake).await.unwrap();
+    assert!(o.ok());
+    assert!(!o.stdout.contains("s3cr3"), "secret prefix leaked");
+    assert!(o.stdout.contains("[REDACTED]"));
+    // Fully masked output is not longer than cap + marker + note.
+    assert!(o.stdout.len() <= max + 64);
+}

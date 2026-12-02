@@ -144,12 +144,83 @@ impl ToolOutput {
 
 pub const MAX_OUTPUT: usize = 64 * 1024;
 
-fn clip(b: &[u8]) -> String {
-    let s = String::from_utf8_lossy(&b[..b.len().min(MAX_OUTPUT)]).into_owned();
-    if b.len() > MAX_OUTPUT {
-        format!("{s}\n… [truncated {} bytes]", b.len() - MAX_OUTPUT)
-    } else {
-        s
+impl ResolvedEnv {
+    /// Longest value that [`ResolvedEnv::mask`] would mask.
+    fn max_len(&self) -> usize {
+        self.0.iter().map(|(_, v)| v.len()).max().unwrap_or(0)
+    }
+
+    /// Masks every value (≥ 4 bytes) in `buf`, then cuts the result at `MAX_OUTPUT`
+    /// bytes of `buf`. `total` is how many bytes the stream had (`buf` may hold only a
+    /// prefix). A value that starts before the cut is masked whole, so `buf` must hold
+    /// `MAX_OUTPUT + max value length` bytes when the stream was longer.
+    fn mask_clip(&self, buf: &[u8], total: usize) -> String {
+        let mut hits: Vec<(usize, usize)> = vec![];
+        for (_, v) in &self.0 {
+            let v = v.as_bytes();
+            if v.len() < 4 || v.len() > buf.len() {
+                continue;
+            }
+            let mut i = 0;
+            while i + v.len() <= buf.len() {
+                if &buf[i..i + v.len()] == v {
+                    hits.push((i, i + v.len()));
+                    i += v.len();
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        hits.sort_unstable();
+        let mut merged: Vec<(usize, usize)> = vec![];
+        for (a, b) in hits {
+            match merged.last_mut() {
+                Some(last) if a <= last.1 => last.1 = last.1.max(b),
+                _ => merged.push((a, b)),
+            }
+        }
+        let cut = buf.len().min(MAX_OUTPUT);
+        let mut out = Vec::with_capacity(cut + 64);
+        let mut pos = 0;
+        for (a, b) in merged {
+            if a >= cut {
+                break;
+            }
+            out.extend_from_slice(&buf[pos..a]);
+            out.extend_from_slice(b"[REDACTED]");
+            pos = b;
+        }
+        if pos < cut {
+            out.extend_from_slice(&buf[pos..cut]);
+        }
+        let s = String::from_utf8_lossy(&out).into_owned();
+        if total > MAX_OUTPUT {
+            format!("{s}\n… [truncated {} bytes]", total - MAX_OUTPUT)
+        } else {
+            s
+        }
+    }
+}
+
+/// Reads a pipe to EOF, keeping at most `keep` bytes; the rest is read and dropped
+/// so the child never blocks on a full pipe. Returns (kept bytes, total length).
+async fn read_capped<R: tokio::io::AsyncRead + Unpin>(
+    r: Option<R>,
+    keep: usize,
+) -> std::io::Result<(Vec<u8>, usize)> {
+    use tokio::io::AsyncReadExt;
+    let Some(mut r) = r else {
+        return Ok((vec![], 0));
+    };
+    let (mut buf, mut total, mut chunk) = (Vec::new(), 0usize, vec![0u8; 8192]);
+    loop {
+        let n = r.read(&mut chunk).await?;
+        if n == 0 {
+            return Ok((buf, total));
+        }
+        total = total.saturating_add(n);
+        let room = keep.saturating_sub(buf.len()).min(n);
+        buf.extend_from_slice(&chunk[..room]);
     }
 }
 
@@ -176,14 +247,22 @@ pub async fn exec(
     if let Some(c) = def.cwd_path() {
         cmd.current_dir(c);
     }
-    let child = cmd
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("{}: cannot start {}: {e}", def.name, def.bin))?;
-    match tokio::time::timeout(timeout, child.wait_with_output()).await {
-        Ok(Ok(o)) => Ok(ToolOutput {
-            code: o.status.code(),
-            stdout: auth.mask(&clip(&o.stdout)),
-            stderr: auth.mask(&clip(&o.stderr)),
+    // Keep the cap plus the longest secret, so a secret straddling the cut is still
+    // seen whole and masked before the output is cut.
+    let keep = MAX_OUTPUT + auth.max_len();
+    let (out, err) = (child.stdout.take(), child.stderr.take());
+    let run = async {
+        let (o, e, st) = tokio::join!(read_capped(out, keep), read_capped(err, keep), child.wait());
+        Ok::<_, std::io::Error>((o?, e?, st?))
+    };
+    match tokio::time::timeout(timeout, run).await {
+        Ok(Ok(((ob, ot), (eb, et), st))) => Ok(ToolOutput {
+            code: st.code(),
+            stdout: auth.mask_clip(&ob, ot),
+            stderr: auth.mask_clip(&eb, et),
             timed_out: false,
         }),
         Ok(Err(e)) => Err(format!("{}: {e}", def.name)),

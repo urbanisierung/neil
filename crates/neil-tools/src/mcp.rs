@@ -22,12 +22,15 @@ fn describe(t: &ToolDef) -> String {
         d.push_str("\nNo argument patterns are allowed; every call is refused.");
     } else {
         d.push_str(&format!(
-            "\nAllowed argv patterns (`*` = one arg; trailing `*` = any rest): `{}`.",
+            "\nAllowed argv patterns (`*` = one non-flag arg; trailing `*` = any non-flag rest; trailing `**` = any rest incl. flags): `{}`.",
             list(&t.allow)
         ));
     }
     if !t.deny.is_empty() {
-        d.push_str(&format!("\nDenied: `{}`.", list(&t.deny)));
+        d.push_str(&format!(
+            "\nDenied (a flag in a deny pattern is denied anywhere in argv): `{}`.",
+            list(&t.deny)
+        ));
     }
     d.push_str(&format!(
         "\nRuns `{}` without a shell; pass each argument separately.",

@@ -48,14 +48,16 @@ fn bin_names(t: &ToolDef) -> Vec<String> {
     v
 }
 
-/// Bash rules for allow patterns. A pattern with a `*` before its end is skipped: as a
-/// prefix rule it would allow more than the pattern does (MCP still enforces it).
+/// Bash rules for allow patterns: an exact rule for a pattern without wildcards, a
+/// prefix rule for `<literals> **`. Any other pattern (a `*` anywhere, including a
+/// trailing `*`, which admits no flags) is skipped: as a prefix rule it would allow
+/// more than the pattern does (MCP still enforces it).
 fn bash_allow(t: &ToolDef) -> Vec<String> {
     let mut out = vec![];
     for p in t.allow_patterns() {
         let pre = p.literal_prefix();
         let full = pre.len() == p.tokens().len();
-        let open_only = !full && pre.len() + 1 == p.tokens().len();
+        let open_only = p.open_any() && pre.len() + 1 == p.tokens().len();
         let cmd = std::iter::once(t.bin.as_str())
             .chain(pre.iter().map(String::as_str))
             .collect::<Vec<_>>()
@@ -69,14 +71,16 @@ fn bash_allow(t: &ToolDef) -> Vec<String> {
     out
 }
 
-/// Bash rules for deny patterns: always the (wider) prefix form — wider deny is safe.
+/// Bash rules for deny patterns: always the (wider) prefix form of the leading literal
+/// words — wider deny is safe. A deny pattern that starts with a flag therefore blocks
+/// all Bash use of the tool (Claude's rules cannot match a flag anywhere in argv).
 fn bash_deny(t: &ToolDef) -> Vec<String> {
     t.deny_patterns()
         .iter()
         .flat_map(|p| {
             bin_names(t).into_iter().map(move |b| {
                 let cmd = std::iter::once(b.as_str())
-                    .chain(p.literal_prefix().iter().map(String::as_str))
+                    .chain(p.positional_prefix().iter().map(String::as_str))
                     .collect::<Vec<_>>()
                     .join(" ");
                 format!("Bash({cmd}:*)")

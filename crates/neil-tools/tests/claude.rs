@@ -5,7 +5,12 @@ use neil_tools::{
 
 fn gh() -> ToolDef {
     let mut t = ToolDef::new("gh", "gh", "GitHub PRs");
-    t.allow = vec!["pr view *".into(), "pr list".into(), "api * --x".into()];
+    t.allow = vec![
+        "pr view *".into(),
+        "pr list".into(),
+        "api * --x".into(),
+        "run view **".into(),
+    ];
     t.deny = vec!["pr view * --web".into()];
     t.env = vec![ToolEnv {
         name: "GH_TOKEN".into(),
@@ -29,9 +34,14 @@ fn bash_rules_never_wider_than_patterns() {
     t.expose = Expose::Bash;
     let s = settings(&[&t]);
     let allow = strs(&s["permissions"]["allow"]);
-    assert_eq!(allow, vec!["Bash(gh pr view:*)", "Bash(gh pr list)"]);
+    // `pr view *` admits no flags, so a prefix rule would be wider: none for it.
+    assert_eq!(allow, vec!["Bash(gh pr list)", "Bash(gh run view:*)"]);
     assert!(!allow.iter().any(|a| a.starts_with("Bash(gh api")));
     assert_eq!(strs(&s["permissions"]["deny"]), vec!["Bash(gh pr view:*)"]);
+    // A deny that starts with a flag blocks all Bash use (it cannot be a prefix rule).
+    t.deny = vec!["--web".into()];
+    let s = settings(&[&t]);
+    assert_eq!(strs(&s["permissions"]["deny"]), vec!["Bash(gh:*)"]);
 }
 
 #[test]
@@ -76,7 +86,7 @@ fn tooling_args_contain_no_secrets_and_list_bash_env() {
     r.upsert(gh()).unwrap();
     let mut k = ToolDef::new("k", "kubectl", "cluster");
     k.expose = Expose::Bash;
-    k.allow = vec!["get *".into()];
+    k.allow = vec!["get **".into()];
     k.env = vec![ToolEnv {
         name: "KTOKEN".into(),
         from: "env:K_TOKEN_SRC".into(),

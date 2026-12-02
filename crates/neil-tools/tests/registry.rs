@@ -160,9 +160,34 @@ fn reserved_env_names_rejected() {
         let mut t = ToolDef::new("ok", "x", "p");
         t.env = vec![ToolEnv {
             name: n.into(),
-            from: "env:X".into(),
+            from: "keychain:x".into(),
             profile: None,
         }];
-        assert!(t.validate().is_err(), "{n}");
+        assert!(t.validate().unwrap_err().contains("reserved"), "{n}");
+    }
+}
+
+#[test]
+fn env_refs_only_for_bash_only_tools() {
+    // The MCP server runs inside the session: an `env:` value would have to be in the
+    // Claude process env, so MCP-exposed tools take keychain refs only.
+    for (expose, ok) in [
+        (Expose::Mcp, false),
+        (Expose::Both, false),
+        (Expose::Bash, true),
+    ] {
+        let mut t = ToolDef::new("ok", "x", "p");
+        t.expose = expose;
+        t.env = vec![ToolEnv {
+            name: "TOK".into(),
+            from: "env:SRC".into(),
+            profile: Some("work".into()),
+        }];
+        match t.validate() {
+            Ok(()) => assert!(ok, "{expose:?}"),
+            Err(e) => assert!(!ok && e.contains("keychain:"), "{expose:?}: {e}"),
+        }
+        t.env[0].from = "keychain:tok".into();
+        assert!(t.validate().is_ok());
     }
 }

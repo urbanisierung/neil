@@ -41,8 +41,8 @@ fn add_list_test_preview_remove() {
             "--purpose",
             "Test helper",
         ])
-        .args(["--allow", "status *", "--deny", "status --all"])
-        .args(["--env", "MY_TOK=env:SRC_TOK"])
+        .args(["--allow", "status **", "--deny", "status --all"])
+        .args(["--env", "MY_TOK=env:SRC_TOK", "--expose", "bash"])
         .assert()
         .success();
     let toml = std::fs::read_to_string(d.path().join("tools.toml")).unwrap();
@@ -50,7 +50,7 @@ fn add_list_test_preview_remove() {
 
     let (c, s) = out(neil(d.path()).args(["tools", "list"]));
     assert_eq!(c, 0);
-    assert!(s.contains("mytool — Test helper [mcp]"), "{s}");
+    assert!(s.contains("mytool — Test helper [bash]"), "{s}");
 
     // Health check fails closed while the referenced var is missing…
     let (c, s) = out(neil(d.path()).args(["tools", "test"]));
@@ -72,7 +72,7 @@ fn add_list_test_preview_remove() {
         .args(["tools", "preview"]));
     assert_eq!(c, 0);
     assert!(
-        s.contains("mcp__neil-tools__mytool") && s.contains("--mcp-config"),
+        s.contains(&format!("Bash({bin} status:*)")) && s.contains("MY_TOK <- env:SRC_TOK"),
         "{s}"
     );
     assert!(!s.contains("val-123"));
@@ -100,12 +100,27 @@ fn add_rejects_literal_secret_and_bad_pattern() {
 }
 
 #[test]
+fn add_rejects_env_ref_for_mcp_tool() {
+    // The MCP server runs inside the session: `env:` would need the secret in the
+    // Claude process env. Only keychain refs are accepted for MCP-exposed tools.
+    let d = tempfile::tempdir().unwrap();
+    for expose in ["mcp", "both"] {
+        let (c, s) = out(neil(d.path())
+            .args(["tools", "add", "x", "--bin", "x", "--purpose", "p"])
+            .args(["--expose", expose, "--env", "TOK=env:SRC"]));
+        assert_ne!(c, 0, "{expose}: {s}");
+        assert!(s.contains("keychain:"), "{s}");
+    }
+    assert!(!d.path().join("tools.toml").exists());
+}
+
+#[test]
 fn mcp_server_over_stdio_enforces_patterns() {
     let d = tempfile::tempdir().unwrap();
     let tool = script(d.path(), "t", "echo \"ran $*\"");
     neil(d.path())
         .args(["tools", "add", "t", "--bin", tool.to_str().unwrap()])
-        .args(["--purpose", "p", "--allow", "ok *"])
+        .args(["--purpose", "p", "--allow", "ok **", "--deny=--web"])
         .assert()
         .success();
     let input = [
@@ -114,6 +129,7 @@ fn mcp_server_over_stdio_enforces_patterns() {
         r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
         r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"t","arguments":{"args":["ok","1"]}}}"#,
         r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"t","arguments":{"args":["rm","1"]}}}"#,
+        r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"t","arguments":{"args":["ok","1","--web=true"]}}}"#,
     ]
     .join("\n");
     let o = neil(d.path())
@@ -127,11 +143,15 @@ fn mcp_server_over_stdio_enforces_patterns() {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert_eq!(lines.len(), 4, "stdout carries only JSON-RPC");
+    assert_eq!(lines.len(), 5, "stdout carries only JSON-RPC");
     assert_eq!(lines[1]["result"]["tools"][0]["name"], "t");
     let t3 = lines[2]["result"]["content"][0]["text"].as_str().unwrap();
     assert!(t3.contains("ran ok 1"), "{t3}");
     assert_eq!(lines[3]["result"]["isError"], true);
+    // A denied flag is refused anywhere in argv, in `--flag=value` form too.
+    assert_eq!(lines[4]["result"]["isError"], true);
+    let t5 = lines[4]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(t5.contains("denied") && !t5.contains("ran"), "{t5}");
 }
 
 #[test]
@@ -157,7 +177,12 @@ fn spawn_passes_tool_config_to_claude() {
             "--purpose",
             "GitHub reads",
         ])
-        .args(["--allow", "pr view *", "--env", "GH_TOKEN=env:NEIL_TEST_GH"])
+        .args([
+            "--allow",
+            "pr view *",
+            "--env",
+            "GH_TOKEN=keychain:gh-token",
+        ])
         .assert()
         .success();
     neil(d.path())
@@ -170,7 +195,7 @@ fn spawn_passes_tool_config_to_claude() {
             "--purpose",
             "cluster",
         ])
-        .args(["--allow", "get *", "--expose", "bash"])
+        .args(["--allow", "get **", "--expose", "bash"])
         .args(["--env", "BASH_TOK=env:NEIL_TEST_K"])
         .assert()
         .success();
