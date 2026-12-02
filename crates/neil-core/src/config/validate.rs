@@ -304,13 +304,11 @@ fn validate_notify(n: &NotifyCfg, e: &mut Vec<ConfigError>) {
             "out of range",
         ));
     }
-    for (f, v) in [("sound_file", &n.sound_file)] {
-        if !v.is_empty() && !std::path::Path::new(v).is_absolute() {
-            e.push(ConfigError::invalid(
-                format!("notify.{f}"),
-                "must be an absolute path",
-            ));
-        }
+    if !n.sound_file.is_empty() && !std::path::Path::new(&n.sound_file).is_absolute() {
+        e.push(ConfigError::invalid(
+            "notify.sound_file",
+            "must be an absolute path",
+        ));
     }
     for (k, c) in &n.kinds {
         if !NOTIFY_KINDS.contains(&k.as_str()) {
