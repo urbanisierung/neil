@@ -85,6 +85,11 @@ pub enum Cmd {
     Anu(AnuArgs),
     /// Detect your setup and write a minimal config (interactive, or --yes)
     Init(crate::init::InitArgs),
+    /// Check Claude, git, gh, the data folder and the config; every failure has a fix line
+    Doctor {
+        #[arg(long)]
+        json: bool,
+    },
     /// Update neil to the latest GitHub release (sha256-verified, atomic replace)
     Update {
         /// Only report whether a newer release exists
@@ -97,6 +102,10 @@ pub enum Cmd {
 pub enum ConfigCmd {
     /// Validate config (exit 0 ok / 2 with every error listed)
     Check { path: Option<PathBuf> },
+    /// What a setting does, its default, current value and which layer set it (no key: all)
+    Explain { key: Option<String> },
+    /// The config layer paths, marking which exist and where `neil init` writes
+    Path,
 }
 
 #[derive(Subcommand)]

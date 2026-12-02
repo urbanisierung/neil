@@ -3,6 +3,7 @@ mod anu;
 mod cli;
 #[cfg(feature = "gui")]
 mod demo;
+mod doctor;
 mod init;
 mod plugin;
 mod slack_threads;
@@ -82,6 +83,11 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 }
             })
         }
+        Some(Cmd::Config(ConfigCmd::Explain { key })) => {
+            Ok(doctor::explain(key.as_deref(), cli.config.as_deref()))
+        }
+        Some(Cmd::Config(ConfigCmd::Path)) => Ok(doctor::config_path(cli.config.as_deref())),
+        Some(Cmd::Doctor { json }) => Ok(doctor::run(json, &paths)),
         Some(Cmd::Notify(NotifyCmd::Test { kind })) => {
             let cfg = cli_cfg!(&paths);
             notify_test(&cfg, kind.as_deref())
