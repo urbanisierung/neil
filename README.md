@@ -21,6 +21,7 @@ Binary: `neil`.
 - Zero-token watchdog: stall, decision prompt and context% detected from the terminal screen.
 - Rule-driven state/light/attention/queues (CEL), PR flow tracking, `neil explain <session>`.
 - Guarded input: answers/lines need a fresh PTY guard; writes only via compiled `gh` shapes, CAS-verified.
+- Optional browser checks through [Narro](https://getnarro.com) (screenshot, smoke UI test) on a URL you confirm, results in the inspector ([docs/NARRO.md](docs/NARRO.md)); off by default.
 - Slack/OS notifications, optional loopback-only web surface, per-surface field/verb allowlists.
 
 Cargo features: `gui`, `ghostty` (needs Zig), `web` (default), `keychain`, `full`.
@@ -61,6 +62,7 @@ Design, interaction model and safety invariants: [docs/UX.md](docs/UX.md).
 | `Ctrl+Y` · `Ctrl+Shift+Y` | copy page · matched line | `w` · `o` | why this state · open PR |
 | `s` · `c` · `h` / `l` | order by name · fold group · fold children | `Shift+N` | notification trace |
 | `Ctrl+T` · `Ctrl+=` / `-` / `0` | theme · zoom | `?` | help (type to search) |
+| `b` · `Shift+B` | browser UI test · screenshot (Narro, if enabled) | | |
 
 Try it without any setup: `neil demo` (feature `gui`) runs scripted in-memory sessions
 through the real orchestrator in a throwaway directory; `neil demo --inbox` starts in the

@@ -53,6 +53,8 @@ pub enum OrchError {
     NotRunning,
     #[error("session still active: {0}")]
     Active(SessionId),
+    #[error(transparent)]
+    Narro(#[from] neil_narro::NarroError),
 }
 
 pub trait Clock: Send + Sync {
@@ -176,18 +178,20 @@ impl Live {
 type ThreadEntry = (SessionId, Option<PtyGuard>);
 
 pub struct Orchestrator {
-    d: Deps,
+    pub(crate) d: Deps,
     live: Mutex<HashMap<SessionId, Live>>,
     queue: Mutex<SpawnQueue>,
     notified: Mutex<HashSet<(SessionId, String, i64)>>,
     /// (bridge, thread) → session + the guard captured when the notification went out.
     threads: Mutex<HashMap<(String, String), ThreadEntry>>,
     pats: ProbePatterns,
+    /// Browser checks (`crate::narro`); unset ⇒ every check is refused.
+    pub(crate) narro: crate::narro::NarroSlot,
     /// Profile new top-level sessions run under (switchable at runtime).
     active_profile: Mutex<String>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -209,6 +213,7 @@ impl Orchestrator {
             notified: Mutex::default(),
             threads: Mutex::default(),
             pats: ProbePatterns::default(),
+            narro: Default::default(),
             active_profile: Mutex::new(deps.profile.clone()),
             d: deps,
         })
@@ -404,7 +409,7 @@ impl Orchestrator {
     }
 
     /// Append (redacted) → bus → state machine → attention → bridges. Failures never panic.
-    async fn emit(&self, id: &SessionId, kind: &str, mut data: Value) {
+    pub(crate) async fn emit(&self, id: &SessionId, kind: &str, mut data: Value) {
         self.d.redactor.redact_json(&mut data);
         let Ok(ev) = self.d.db.append_event(
             &NewEvent {

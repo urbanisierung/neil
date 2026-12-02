@@ -353,11 +353,104 @@ cfg!(
         pub allowed_user_ids: Vec<String>,
     }
 );
+fn d_slack_credential() -> String {
+    "keychain:slack-user".into()
+}
+fn d_slack_poll() -> u32 {
+    60
+}
+fn d_slack_lookback() -> u32 {
+    72
+}
+
+cfg!(
+    /// Follow Slack threads where Claude (the Claude Slack app) is mentioned or replying.
+    /// Polls the Slack Web API; no public webhook. The token lives in the OS keychain or
+    /// an environment variable named by `credential`, never in config.
+    pub struct SlackThreads {
+        #[serde(default)]
+        pub enabled: bool,
+        /// Slack user id of the Claude app's bot user (`U…`). Needed for auto-discovery
+        /// and for @-mentioning Claude in follow-ups.
+        #[serde(default)]
+        pub claude_user_id: String,
+        /// Channel ids (`C…`/`G…`) scanned for threads Claude replied in. Empty ⇒ links only.
+        #[serde(default)]
+        pub channels: Vec<String>,
+        /// `keychain:<name>` or `env:<VAR>`; a non-default profile appends `.<profile>`
+        /// (keychain) or `_<PROFILE>` (env).
+        #[serde(default = "d_slack_credential")]
+        pub credential: String,
+        #[serde(default = "d_slack_poll")]
+        pub poll_secs: u32,
+        /// How far back auto-discovery looks for thread roots.
+        #[serde(default = "d_slack_lookback")]
+        pub lookback_hours: u32,
+        /// Workspace host for "open in Slack" links, e.g. `acme.slack.com`.
+        #[serde(default)]
+        pub workspace_host: String,
+    }
+);
+impl Default for SlackThreads {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            claude_user_id: String::new(),
+            channels: vec![],
+            credential: d_slack_credential(),
+            poll_secs: d_slack_poll(),
+            lookback_hours: d_slack_lookback(),
+            workspace_host: String::new(),
+        }
+    }
+}
+
 cfg!(
     #[derive(Default)]
     pub struct Bridges {
         #[serde(default)]
         pub slack: Option<Slack>,
+        #[serde(default)]
+        pub slack_threads: Option<SlackThreads>,
+    }
+);
+
+fn d_narro_bin() -> String {
+    "narro".into()
+}
+fn d_viewport() -> String {
+    "1280x800".into()
+}
+fn d_narro_timeout() -> u64 {
+    120
+}
+
+cfg!(
+    /// Browser checks through the local Narro CLI (`docs/NARRO.md`). Off unless `enabled`;
+    /// targets must be on `allowed_hosts` (empty ⇒ none). Runs only on an explicit user
+    /// action in the local window.
+    pub struct Narro {
+        #[serde(default)]
+        pub enabled: bool,
+        /// The `narro` executable (fixed by the first layer that sets it).
+        #[serde(default = "d_narro_bin")]
+        pub bin: String,
+        /// Hosts a check may open: exact names or `*.suffix`; plain http only for localhost.
+        #[serde(default)]
+        pub allowed_hosts: Vec<String>,
+        /// Browser viewport `WxH`.
+        #[serde(default = "d_viewport")]
+        pub viewport: String,
+        /// Per Narro command.
+        #[serde(default = "d_narro_timeout")]
+        pub timeout_secs: u64,
+    }
+);
+cfg!(
+    #[derive(Default)]
+    pub struct Integrations {
+        #[serde(default)]
+        pub narro: Option<Narro>,
     }
 );
 
@@ -400,6 +493,10 @@ cfg!(
         /// Absent ⇒ all configured bridges.
         #[serde(default)]
         pub notify: Option<Vec<String>>,
+        /// Browser checks (`[integrations.narro]`) for this profile's sessions: only these
+        /// of the global `allowed_hosts`. Absent ⇒ the global list; `[]` ⇒ no checks.
+        #[serde(default)]
+        pub narro_hosts: Option<Vec<String>>,
     }
 );
 
@@ -453,6 +550,7 @@ pub struct Config {
     pub wizard: Vec<Wizard>,
     pub write: BTreeMap<String, WriteCfg>,
     pub bridges: Bridges,
+    pub integrations: Integrations,
     pub profiles: BTreeMap<String, Profile>,
     pub backup: Option<BackupCfg>,
     pub update: UpdateCfg,

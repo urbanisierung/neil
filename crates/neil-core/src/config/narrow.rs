@@ -88,6 +88,38 @@ fn merge_slack(base: Option<Slack>, over: Option<Slack>) -> Option<Slack> {
     })
 }
 
+/// A later layer may only narrow Narro: it cannot introduce it, enable it, change the
+/// program, add hosts or lengthen the timeout. Omitting the section keeps the earlier one.
+fn merge_narro(base: Option<Narro>, over: Option<Narro>) -> Option<Narro> {
+    let b = base?;
+    let Some(o) = over else { return Some(b) };
+    Some(Narro {
+        enabled: b.enabled && o.enabled,
+        bin: b.bin.clone(),
+        allowed_hosts: inter(&b.allowed_hosts, &o.allowed_hosts),
+        viewport: o.viewport,
+        timeout_secs: b.timeout_secs.min(o.timeout_secs),
+    })
+}
+
+/// Slack thread following narrows like Slack: a later layer cannot introduce or enable
+/// it, add channels, swap the Claude user, the credential or the workspace host, or
+/// poll faster / look further back.
+fn merge_slack_threads(
+    base: Option<SlackThreads>,
+    over: Option<SlackThreads>,
+) -> Option<SlackThreads> {
+    let b = base?;
+    let Some(o) = over else { return Some(b) };
+    Some(SlackThreads {
+        enabled: b.enabled && o.enabled,
+        channels: inter(&b.channels, &o.channels),
+        poll_secs: b.poll_secs.max(o.poll_secs),
+        lookback_hours: b.lookback_hours.min(o.lookback_hours),
+        ..b
+    })
+}
+
 /// `None` = everything; `Some` lists intersect, so a later layer can only remove entries.
 fn inter_opt<T: Clone + PartialEq>(b: Option<Vec<T>>, o: Option<Vec<T>>) -> Option<Vec<T>> {
     match (b, o) {
@@ -129,6 +161,7 @@ fn merge_profiles(
                 repos: inter_opt(b.repos, o.repos),
                 work_dirs,
                 notify: inter_opt(b.notify, o.notify),
+                narro_hosts: inter_opt(b.narro_hosts, o.narro_hosts),
             };
             (name, p)
         })
@@ -186,6 +219,9 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     // Any layer opting out of the update check wins.
     c.update.auto = base.update.auto && over.update.auto;
     c.bridges.slack = merge_slack(base.bridges.slack, over.bridges.slack);
+    c.integrations.narro = merge_narro(base.integrations.narro, over.integrations.narro);
+    c.bridges.slack_threads =
+        merge_slack_threads(base.bridges.slack_threads, over.bridges.slack_threads);
     c.notify = merge_notify(base.notify, over.notify);
     c.profiles = merge_profiles(base.profiles, over.profiles);
     c.backup = merge_backup(base.backup, over.backup);

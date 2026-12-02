@@ -2,6 +2,7 @@
 mod cli;
 #[cfg(feature = "gui")]
 mod demo;
+mod slack_threads;
 mod source;
 mod tools;
 #[cfg(feature = "web")]
@@ -77,6 +78,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             let profile = wire::resolve_profile(&w.cfg, cli.profile.as_deref())?;
             workflows::cmd(c, w, profile).await
         }
+        Some(Cmd::Slack(c)) => slack_threads::cli(&paths, cli.profile.as_deref(), c).await,
         Some(Cmd::Tools(t)) => {
             let file = tools::file_or_default(t.file);
             let profile = || -> Result<String> {
@@ -378,6 +380,7 @@ async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<
     #[cfg(feature = "web")]
     tokio::spawn(web::serve(w.clone(), stop.clone()));
     source::spawn_all(&w, stop.clone());
+    slack_threads::spawn(&w, profile, stop.clone());
     let orch = tokio::spawn(w.orchestrator.clone().run(stop.clone()));
     let profile_name = wire::resolve_profile(&w.cfg, profile)?;
     let wf = workflows::Live::new(&w, profile_name)?;

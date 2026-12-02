@@ -772,6 +772,14 @@ marks + bulk, archive with undo, drawer). Light / dark, zoom, responsive down to
 contrast-checked, preferences persisted, help searchable. Every write goes through an
 orchestrator verb with its own gate; the GUI holds no PTY handle.
 
+**Browser checks (Narro, off by default).** `b` / `Shift+B` (or the palette) open a URL
+prompt for the selected session (`CHECK` mode); nothing runs before Enter, and Neil never
+picks the URL. Results are cards under **Browser checks** in the inspector, after pull
+requests: verdict tag (failed = red tag, passed = quiet, error / interrupted = warn), counts,
+the first three findings, a screenshot thumbnail; one line each in the timeline. Refusals
+(off, host not allowed) are toasts in words. Shots `58-narro-result`, `59-narro-prompt`;
+design and safety in [NARRO.md](NARRO.md).
+
 **Remaining backlog**
 0. Move board / detail reads off the UI thread (`spawn_blocking`, a "last decision" query
    for the inbox waits, a tail query for events); measure with a 2000-session demo.

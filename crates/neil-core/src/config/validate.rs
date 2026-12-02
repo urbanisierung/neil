@@ -112,6 +112,13 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
             "must be webhook|socket",
         ));
     }
+    if let Some(t) = &cfg.bridges.slack_threads {
+        slack_threads(t, &mut e);
+    }
+
+    if let Some(n) = &cfg.integrations.narro {
+        validate_narro(n, &mut e);
+    }
 
     validate_profiles(cfg, &envs, &mut e);
     if let Some(b) = &cfg.backup {
@@ -199,6 +206,109 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
     widen("write.*.shape".into(), &shapes, c.shapes);
 
     if e.is_empty() { Ok(()) } else { Err(e) }
+}
+
+fn validate_narro(n: &super::schema::Narro, e: &mut Vec<ConfigError>) {
+    let p = "integrations.narro";
+    // `narro` (looked up on PATH) or an absolute path: never relative to a run directory.
+    let bin_ok = n.bin == "narro"
+        || (std::path::Path::new(&n.bin).is_absolute() && !n.bin.chars().any(char::is_control));
+    if !bin_ok {
+        e.push(ConfigError::invalid(
+            format!("{p}.bin"),
+            "must be \"narro\" or an absolute path",
+        ));
+    }
+    if !(5..=900).contains(&n.timeout_secs) {
+        e.push(ConfigError::invalid(
+            format!("{p}.timeout_secs"),
+            "must be 5..=900",
+        ));
+    }
+    let vp = n
+        .viewport
+        .split_once('x')
+        .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)));
+    if !vp.is_some_and(|(w, h)| (240..=3840).contains(&w) && (240..=4320).contains(&h)) {
+        e.push(ConfigError::invalid(
+            format!("{p}.viewport"),
+            "must be WxH, e.g. 1280x800",
+        ));
+    }
+    for h in &n.allowed_hosts {
+        let name = h.strip_prefix("*.").unwrap_or(h);
+        let ok = name == "[::1]"
+            || (!name.is_empty()
+                && name.split('.').all(|l| {
+                    !l.is_empty()
+                        && l.bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                }));
+        // A bare `*.tld` would allow every site under a public suffix.
+        let too_wide = h.starts_with("*.") && !name.contains('.');
+        if !ok || too_wide {
+            e.push(ConfigError::invalid(
+                format!("{p}.allowed_hosts"),
+                format!("{h:?}: lower-case host or *.domain.tld"),
+            ));
+        }
+    }
+}
+
+fn slack_id(s: &str, first: &[char]) -> bool {
+    s.len() >= 2
+        && s.starts_with(first)
+        && s.chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+}
+
+fn slack_threads(t: &crate::config::SlackThreads, e: &mut Vec<ConfigError>) {
+    let k = "bridges.slack_threads";
+    let cred_ok = match t.credential.split_once(':') {
+        Some(("keychain", n)) => !n.is_empty() && !n.contains(char::is_whitespace),
+        Some(("env", n)) => {
+            !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        }
+        _ => false,
+    };
+    if !cred_ok {
+        e.push(ConfigError::invalid(
+            format!("{k}.credential"),
+            "must be keychain:<name> or env:<VAR>",
+        ));
+    }
+    if !t.claude_user_id.is_empty() && !slack_id(&t.claude_user_id, &['U', 'W', 'B']) {
+        e.push(ConfigError::invalid(
+            format!("{k}.claude_user_id"),
+            "must be a Slack user id (U…)",
+        ));
+    }
+    if t.claude_user_id.is_empty() && !t.channels.is_empty() {
+        e.push(ConfigError::invalid(
+            format!("{k}.claude_user_id"),
+            "required when channels are watched",
+        ));
+    }
+    for c in &t.channels {
+        if !slack_id(c, &['C', 'G', 'D']) {
+            e.push(ConfigError::invalid(
+                format!("{k}.channels"),
+                format!("{c:?} is not a channel id (C…)"),
+            ));
+        }
+    }
+    if t.poll_secs < 15 {
+        e.push(ConfigError::invalid(
+            format!("{k}.poll_secs"),
+            "must be >= 15 (Slack rate limits)",
+        ));
+    }
+    if t.workspace_host.contains(['/', ':', ' ']) {
+        e.push(ConfigError::invalid(
+            format!("{k}.workspace_host"),
+            "host only, e.g. acme.slack.com",
+        ));
+    }
 }
 
 fn validate_profiles(cfg: &Config, envs: &HashSet<&str>, e: &mut Vec<ConfigError>) {
@@ -304,13 +414,11 @@ fn validate_notify(n: &NotifyCfg, e: &mut Vec<ConfigError>) {
             "out of range",
         ));
     }
-    for (f, v) in [("sound_file", &n.sound_file)] {
-        if !v.is_empty() && !std::path::Path::new(v).is_absolute() {
-            e.push(ConfigError::invalid(
-                format!("notify.{f}"),
-                "must be an absolute path",
-            ));
-        }
+    if !n.sound_file.is_empty() && !std::path::Path::new(&n.sound_file).is_absolute() {
+        e.push(ConfigError::invalid(
+            "notify.sound_file",
+            "must be an absolute path",
+        ));
     }
     for (k, c) in &n.kinds {
         if !NOTIFY_KINDS.contains(&k.as_str()) {

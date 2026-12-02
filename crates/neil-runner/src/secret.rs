@@ -1,7 +1,7 @@
 use std::io::{self, BufRead};
 use zeroize::Zeroizing;
 
-/// A secret value. Only obtainable from stdin or the OS keychain.
+/// A secret value. Only obtainable from stdin, an environment variable or the OS keychain.
 /// Deliberately has no `Debug`, `Display`, `Clone` or `Serialize`; zeroized on drop.
 ///
 /// ```compile_fail
@@ -30,6 +30,12 @@ impl Secret {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "empty secret"));
         }
         Ok(Self(Zeroizing::new(t.to_string())))
+    }
+
+    /// Reads an environment variable (empty or unset ⇒ `None`). The value is never echoed.
+    pub fn from_env(var: &str) -> Option<Self> {
+        let v = Zeroizing::new(std::env::var(var).ok()?);
+        (!v.trim().is_empty()).then(|| Self(Zeroizing::new(v.trim().to_string())))
     }
 
     #[cfg(feature = "keychain")]
