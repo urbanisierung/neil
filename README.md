@@ -2,6 +2,8 @@
 
 Desktop mission control for Claude Code cloud sessions: a fleet tree with traffic lights, a live terminal per session, and a keyboard-first "needs me" queue. Pure Rust.
 
+Website and docs: built from [`site/`](site/README.md), deployed to Cloudflare Pages.
+
 ## Build & run
 
 ```sh

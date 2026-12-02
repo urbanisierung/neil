@@ -1,0 +1,18 @@
+{
+  "groups": [
+    { "title": "Start", "items": ["getting-started", "install"] },
+    { "title": "Use", "items": ["desktop-app", "keyboard", "profiles", "backup"] },
+    { "title": "Configure", "items": ["config", "security"] },
+    { "title": "Project", "items": ["faq", "spec", "ux", "plan"] }
+  ],
+  "other": "More",
+  "titles": {
+    "config": "Configuration",
+    "security": "Security model",
+    "profiles": "Profiles",
+    "backup": "Backup",
+    "spec": "Architecture",
+    "ux": "UX design",
+    "plan": "Implementation plan"
+  }
+}
