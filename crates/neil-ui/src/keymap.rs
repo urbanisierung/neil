@@ -187,6 +187,18 @@ pub enum Action {
     SnoozeCustom,
     /// Notification trace overlay.
     ToggleNotices,
+    /// Slack threads list (palette only; not bindable).
+    ToggleSlack,
+    /// Type the link of a thread to follow (palette only).
+    SlackFollowOpen,
+    /// Reply to the highlighted thread (`r` in the list).
+    SlackReplyStart,
+    /// Mark the highlighted thread read (`m` in the list).
+    SlackRead,
+    /// Stop following the highlighted thread (`x` in the list).
+    SlackUnfollow,
+    /// Switch the `@Claude` mention of the reply being typed (`Tab`).
+    SlackToggleMention,
     /// Light / dark theme.
     ToggleTheme,
     /// Inbox overlay: what needs you, longest waiting first (`inbox.rs`).
@@ -485,7 +497,7 @@ impl Keymap {
     pub fn resolve(&self, c: &KeyChord, mode: &Mode) -> Option<Action> {
         let list = matches!(
             mode,
-            Mode::Wizard | Mode::Palette | Mode::Snooze { .. } | Mode::Notices
+            Mode::Wizard | Mode::Palette | Mode::Snooze { .. } | Mode::Notices | Mode::Slack
         );
         match mode {
             Mode::Normal => self.0.get(c).cloned(),
@@ -531,6 +543,17 @@ impl Keymap {
                     .cloned(),
                 ("down" | "tab", false) if list => Some(Action::ChoiceNext),
                 ("up", false) if list => Some(Action::ChoicePrev),
+                // The reply takes every key as text but Tab, which switches the mention.
+                ("tab", false) if matches!(mode, Mode::SlackReply { .. }) => {
+                    Some(Action::SlackToggleMention)
+                }
+                // The Slack list is not a text field either: letters act on the row.
+                ("j", false) if matches!(mode, Mode::Slack) => Some(Action::ChoiceNext),
+                ("k", false) if matches!(mode, Mode::Slack) => Some(Action::ChoicePrev),
+                ("o", false) if matches!(mode, Mode::Slack) => Some(Action::Submit),
+                ("r", false) if matches!(mode, Mode::Slack) => Some(Action::SlackReplyStart),
+                ("m", false) if matches!(mode, Mode::Slack) => Some(Action::SlackRead),
+                ("x", false) if matches!(mode, Mode::Slack) => Some(Action::SlackUnfollow),
                 // The trace is a list, not a text field: letters move too.
                 ("j", false) if matches!(mode, Mode::Notices) => Some(Action::ChoiceNext),
                 ("k", false) if matches!(mode, Mode::Notices) => Some(Action::ChoicePrev),

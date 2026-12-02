@@ -5,7 +5,10 @@ use super::{
     inspector::InspectorPane,
     terminal::Terminal,
     triage::{EndedPane, InboxOverlay},
-    widgets::{ConfirmDialog, DecisionCard, Dot, Empty, Hints, Notices, Palette, PillView, WfLog},
+    widgets::{
+        ConfirmDialog, DecisionCard, Dot, Empty, Hints, Notices, Palette, PillView, SlackThreads,
+        WfLog,
+    },
 };
 use crate::{
     Action, Cmd, KeyChord, Keymap, Mode, ReduceCtx, SessionDetail, TermSnap, UiState, backspace,
@@ -52,6 +55,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         }
         // Batches run through `bulk::run` (see `dispatch`).
         Cmd::Batch(_)
+        | Cmd::Slack(_)
         | Cmd::CopyTerm { .. }
         | Cmd::CopyQuestion(_)
         | Cmd::CopyMatch { .. }
@@ -78,6 +82,7 @@ pub fn App() -> Element {
         if let Some(dir) = h.prefs_dir.as_deref() {
             crate::prefs::load(dir).apply(&mut st);
         }
+        st.slack_on = h.slack.is_some();
         st
     });
     // Window height in logical px at 100 % zoom: pages the help overlay.
@@ -207,6 +212,12 @@ pub fn App() -> Element {
                     let wl = (h.wf_log)();
                     if ui.peek().wf_log != wl {
                         ui.write().wf_log = wl;
+                    }
+                    if let Some(sl) = h.slack.as_ref() {
+                        let items = crate::slack_sorted((sl.list)());
+                        if ui.peek().slack != items {
+                            crate::set_slack(&mut ui.write(), items);
+                        }
                     }
                     let n = (h.notices)();
                     if ui.peek().notices != n && !matches!(ui.peek().mode, Mode::Notices) {
@@ -359,6 +370,24 @@ pub fn App() -> Element {
         for cmd in cmds {
             if matches!(cmd, Cmd::Refresh) {
                 kick += 1;
+                continue;
+            }
+            // A Slack act may hit the network: it runs on the runtime, and its outcome (the
+            // app's own words, never message text or a token) comes back as a toast.
+            if let Cmd::Slack(act) = cmd {
+                let Some(sl) = h.slack.as_ref() else {
+                    continue;
+                };
+                let task = h.rt.spawn((sl.act)(act));
+                spawn(async move {
+                    let t = match tokio::task::unconstrained(task).await {
+                        Ok(Ok(m)) => crate::Toast::ok(m),
+                        Ok(Err(e)) => crate::Toast::error(view::slack_error(&e)),
+                        Err(e) => crate::Toast::error(format!("Slack: not done — {e}")),
+                    };
+                    ui.write().toast = Some(t);
+                    kick += 1;
+                });
                 continue;
             }
             // A batch is one orchestrator verb per session; the toast counts the outcome.
@@ -602,6 +631,7 @@ pub fn App() -> Element {
         crate::inbox::inbox_view(&st, &vs, &screen, &live, &keymap, now())
     });
     let notices = view::notices_view(&st, det.now.max(now()));
+    let slack = view::slack_threads_view(&st, det.now.max(now()));
     let theme = if st.light_theme { " theme-light" } else { "" };
     let palette = view::palette_view(&st, &keymap);
     let wf_log = st.wf_log_open.then(|| st.wf_log.clone());
@@ -833,6 +863,9 @@ pub fn App() -> Element {
             }
             if let Some(lines) = wf_log {
                 WfLog { lines, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some(sv) = slack {
+                SlackThreads { v: sv, onaction: move |a| dispatch.call(a) }
             }
             if let Some(c) = confirm {
                 ConfirmDialog { c, onaction: move |a| dispatch.call(a) }

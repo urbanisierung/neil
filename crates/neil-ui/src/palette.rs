@@ -217,6 +217,14 @@ fn commands(
     add(drawer, "view", Action::ToggleArchived);
     add("Notification trace", "view", Action::ToggleNotices);
     add("Workflow log", "view", Action::ToggleWfLog);
+    if st.slack_on {
+        add("Slack threads", "slack", Action::ToggleSlack);
+        add(
+            "Slack: follow thread link",
+            "slack",
+            Action::SlackFollowOpen,
+        );
+    }
     let theme = if st.light_theme {
         "Switch to dark theme"
     } else {
