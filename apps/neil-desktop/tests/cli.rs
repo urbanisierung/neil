@@ -120,3 +120,46 @@ fn spawn_creates_row() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].repo.as_deref(), Some("acme/api"));
 }
+
+#[test]
+fn backup_then_restore_round_trip() {
+    let d = tempfile::tempdir().unwrap();
+    let cfg = write_cfg(d.path(), "claude");
+    let data = d.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    Db::open(&data.join("neil.db")).unwrap();
+    let out = d.path().join("snap.db");
+    neil()
+        .args([
+            "--config",
+            cfg.to_str().unwrap(),
+            "backup",
+            "--out",
+            out.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    assert!(out.exists());
+    let o = neil()
+        .args([
+            "--config",
+            cfg.to_str().unwrap(),
+            "restore",
+            out.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    let stdout = String::from_utf8(o.get_output().stdout.clone()).unwrap();
+    assert!(stdout.contains("pre-restore"), "{stdout}");
+    // refused while the app lock is held
+    let _lock = neil_storage::AppLock::acquire(&data).unwrap();
+    neil()
+        .args([
+            "--config",
+            cfg.to_str().unwrap(),
+            "restore",
+            out.to_str().unwrap(),
+        ])
+        .assert()
+        .failure();
+}

@@ -47,6 +47,14 @@ pub enum Cmd {
     /// Open the GUI on a throwaway in-memory sample fleet (no process spawned, nothing written outside a temp dir)
     #[cfg(feature = "gui")]
     Demo,
+    /// Write a consistent snapshot of the database (safe while Neil runs)
+    Backup {
+        /// Output file (default: <backup dir>/neil-<timestamp>.db)
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Replace the database with a backup (Neil must not be running)
+    Restore { path: PathBuf },
     #[command(subcommand)]
     Config(ConfigCmd),
     #[command(subcommand)]
