@@ -17,8 +17,11 @@ W=${W:-1440}; H=${H:-900}
 if [[ "${INSTALL_DEPS:-0}" == 1 ]]; then
   apt-get update -qq && apt-get install -y xvfb xdotool imagemagick mesa-vulkan-drivers libegl1 libegl-mesa0 libxkbcommon-x11-0 fonts-inter fonts-jetbrains-mono
 fi
-cargo build -p neil-desktop --features gui
-BIN=target/debug/neil
+# BIN=path/to/neil skips the build (CI: build once, then run the gate with that binary).
+if [[ -z "${BIN:-}" ]]; then
+  cargo build -p neil-desktop --features gui
+  BIN=target/debug/neil
+fi
 mkdir -p "$OUT"
 TMP=$(mktemp -d)
 APP=""; XVFB=""
@@ -61,12 +64,22 @@ CHECK=${CHECK:-0}; CHECK_BUDGET=${CHECK_BUDGET:-9000}
 COMMITTED=$OUT
 if [[ "$CHECK" == 1 ]]; then OUT="$TMP/new"; mkdir -p "$OUT"; fi
 # Regions that change with the clock, not with the code: masked before comparing.
-# The session header's age (top right of the center pane) and the timeline's "ago" column.
-mask() { # in out
+# Every shot: the session header's age (top right of the center pane) and the timeline's
+# "ago" column. Per shot (MASKS): extra rectangles "x0,y0,x1,y1 ..." in window px, negative
+# values count from the right / bottom edge. Per shot (BUDGETS): its own px budget.
+declare -A MASKS=() BUDGETS=()
+# __PER_SHOT__
+mask() { # in out shot
   local w h; read -r w h < <(identify -format '%w %h\n' "$1")
-  convert "$1" -fill black \
-    -draw "rectangle $((w-420)),44 $((w-322)),78" \
-    -draw "rectangle $((w-60)),90 $w $((h-30))" "$2"
+  local args=(-draw "rectangle $((w-420)),44 $((w-322)),78" -draw "rectangle $((w-60)),90 $w $((h-30))")
+  local r x0 y0 x1 y1
+  for r in ${MASKS[$3]:-}; do
+    IFS=, read -r x0 y0 x1 y1 <<<"$r"
+    (( x0 < 0 )) && x0=$((w + x0)); (( x1 <= 0 )) && x1=$((w + x1))
+    (( y0 < 0 )) && y0=$((h + y0)); (( y1 <= 0 )) && y1=$((h + y1))
+    args+=(-draw "rectangle $x0,$y0 $x1,$y1")
+  done
+  convert "$1" -fill black "${args[@]}" "$2"
 }
 shot() {
   alive "shot $1"
@@ -79,10 +92,12 @@ shot() {
   # Per-shot pixel diff against the committed PNG (report only; ages and carets move).
   local diff="new"
   if [[ -f "$old" ]]; then
-    mask "$old" "$TMP/a.png"; mask "$OUT/$1.png" "$TMP/b.png"
+    mask "$old" "$TMP/a.png" "$1"; mask "$OUT/$1.png" "$TMP/b.png" "$1"
     diff=$(compare -metric AE -fuzz 4% "$TMP/a.png" "$TMP/b.png" null: 2>&1 | awk '{print int($1)}' || true)
     [[ "$diff" == "0" ]] || CHANGED=$((CHANGED + 1))
-    if [[ "$CHECK" == 1 ]] && (( ${diff:-0} > CHECK_BUDGET )); then FAILED+=("$1:$diff"); fi
+    if [[ "$CHECK" == 1 ]] && (( ${diff:-0} > ${BUDGETS[$1]:-$CHECK_BUDGET} )); then
+      FAILED+=("$1:$diff"); [[ -n "${KEEP:-}" ]] && { mkdir -p "$KEEP"; cp "$OUT/$1.png" "$KEEP/"; }
+    fi
   else
     CHANGED=$((CHANGED + 1))
   fi
