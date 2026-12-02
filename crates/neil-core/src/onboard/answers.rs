@@ -187,6 +187,40 @@ impl Answers {
         e
     }
 
+    /// The writer's input: [`Self::to_edits`] without values equal to the built-in
+    /// defaults (AC7: the file lists only what differs), plus the repositories.
+    pub fn edits(&self) -> super::write::Edits {
+        let base = toml::Value::try_from(crate::config::Config::default()).ok();
+        let prof = toml::Value::try_from(crate::config::Profile::default()).ok();
+        let lookup = |root: &Option<toml::Value>, parts: &[&str]| -> Option<toml::Value> {
+            let mut v = root.as_ref()?;
+            for k in parts {
+                v = v.get(k)?;
+            }
+            Some(v.clone())
+        };
+        let is_default = |path: &str, val: &toml::Value| -> bool {
+            let parts: Vec<&str> = path.split('.').collect();
+            if parts.first() == Some(&"profiles") && parts.len() >= 3 {
+                // An unset `default_location` means cloud.
+                if parts[2] == "default_location" && val.as_str() == Some("cloud") {
+                    return true;
+                }
+                return lookup(&prof, &parts[2..]).as_ref() == Some(val);
+            }
+            lookup(&base, &parts).as_ref() == Some(val)
+        };
+        super::write::Edits {
+            sets: self
+                .to_edits()
+                .into_iter()
+                .filter(|(k, v)| !is_default(k, v))
+                .collect(),
+            add_repos: self.repos(),
+            remove_repos: vec![],
+        }
+    }
+
     /// Repository slugs to add as `[[repos]]` entries.
     pub fn repos(&self) -> Vec<String> {
         self.repos.clone()

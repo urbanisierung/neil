@@ -205,3 +205,18 @@ fn field_checks() {
     assert!(!a.check(Field::Port, "80", &p).is_ok());
     assert!(a.check(Field::WorkDir, "/home/u/src", &p).is_ok());
 }
+
+#[test]
+fn edits_drop_defaults() {
+    use neil_core::onboard::Answers;
+    let mut a = Answers::default();
+    a.notify = Some(true);
+    a.claude_bin = Some("claude".into());
+    a.location = Some("cloud".parse().unwrap());
+    let e = a.edits();
+    assert!(e.sets.is_empty(), "{:?}", e.sets);
+    a.notify = Some(false);
+    a.location = Some("local".parse().unwrap());
+    let keys: Vec<String> = a.edits().sets.into_iter().map(|(k, _)| k).collect();
+    assert_eq!(keys.len(), 2, "{keys:?}");
+}
