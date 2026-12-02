@@ -22,7 +22,7 @@ Binary: `neil`.
 - Rule-driven state/light/attention/queues (CEL), PR flow tracking, `neil explain <session>`.
 - Guarded input: answers/lines need a fresh PTY guard; writes only via compiled `gh` shapes, CAS-verified.
 - Optional browser checks through [Narro](https://getnarro.com) (screenshot, smoke UI test) on a URL you confirm, results in the inspector ([docs/NARRO.md](docs/NARRO.md)); off by default.
-- Slack/OS notifications, optional loopback-only web surface, per-surface field/verb allowlists.
+- Slack/OS notifications, optional loopback-only web surface (per-launch token; open the `/auth/<token>` URL Neil prints at start), per-surface field/verb allowlists.
 - WebAssembly plugins (any language → component): sandboxed, capability-granted, off the hot path. See [docs/PLUGINS.md](docs/PLUGINS.md).
 
 Cargo features: `gui`, `ghostty` (needs Zig), `web` (default), `plugins` (default), `keychain`, `full`.
@@ -71,7 +71,7 @@ Design, interaction model and safety invariants: [docs/UX.md](docs/UX.md).
 | `b` · `Shift+B` | browser UI test · screenshot (Narro, if enabled) | | |
 
 Try it without any setup: `neil demo` (feature `gui`) runs scripted in-memory sessions
-through the real orchestrator in a throwaway directory; `neil demo --inbox` starts in the
+through the real orchestrator in a fresh, randomly named, owner-only temp directory; `neil demo --inbox` starts in the
 inbox. `scripts/ui-shots.sh` (`INSTALL_DEPS=1` the first time) drives that demo under Xvfb
 and writes `docs/screenshots/`; `CHECK=1` compares against the committed shots.
 

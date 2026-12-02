@@ -26,7 +26,9 @@ keep = 7                 # newest kept, at least 1
 interval_secs = 21600    # every 6 h while Neil runs; 0 = off
 ```
 
-While the app runs it writes `neil-YYYYMMDDTHHMMSSZ.db` into `dir` every interval and deletes the oldest beyond `keep`. Rotation touches only regular files with exactly that name; anything else in the directory is left alone. Failures are logged, never fatal. Config layers can only narrow: a later layer cannot introduce `[backup]`, move `dir` (an unset `dir` is pinned to the first layer's `<data_dir>/backups`), lower `keep` or shorten the interval; a `neil.toml` in the working directory never configures backups. Backup directories are created `0700`, files `0600`; a backup never overwrites an existing file. `neil restore` checks the copied bytes (integrity, schema version, a `sessions` table, no triggers or views) before anything is moved.
+While the app runs it writes `neil-YYYYMMDDTHHMMSSZ.db` into `dir` every interval and deletes the oldest beyond `keep`. Rotation touches only regular files with exactly that name; anything else in the directory is left alone. Failures are logged, never fatal. Config layers can only narrow: a later layer cannot introduce `[backup]`, move `dir` (an unset `dir` is pinned to the first layer's `<data_dir>/backups`), lower `keep` or shorten the interval; a `neil.toml` in the working directory never configures backups. Backup directories are created `0700`, files `0600`; a backup never overwrites an existing file. `neil restore` checks the copied bytes (integrity, schema version, a `sessions` table, no triggers, views, virtual tables, generated columns, expression or partial indexes) before anything is moved.
+
+The data dir is created `0700` (an existing looser one is tightened when Neil starts), and `neil.db`, its `-wal`/`-shm` and the lock files are `0600`; an existing looser `neil.db` or sidecar is tightened on open. Neil refuses to open `neil.db` (or a `-wal`/`-shm`/`-journal` beside it) that is a symbolic link. Every connection runs with `trusted_schema` off and SQLite's defensive mode on.
 
 ## Off-machine copies (back up the backup dir, never the live db)
 

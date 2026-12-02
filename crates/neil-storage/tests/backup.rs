@@ -246,3 +246,37 @@ fn restore_refuses_while_db_open_and_open_fails_during_restore() {
     restore(&b, &dbp).unwrap();
     neil_storage::Db::open(&dbp).unwrap();
 }
+
+#[test]
+fn restore_rejects_virtual_tables_generated_columns_and_expression_indexes() {
+    let d = tempfile::tempdir().unwrap();
+    let db = populated(d.path());
+    let live = d.path().join("neil.db");
+    let before = dump(&live);
+    for (i, sql) in [
+        "CREATE VIRTUAL TABLE vt USING fts5(a);",
+        "CREATE TABLE g(a INTEGER, b INTEGER GENERATED ALWAYS AS (a * 2) VIRTUAL);",
+        "CREATE TABLE g(a INTEGER, b INTEGER GENERATED ALWAYS AS (a * 2) STORED);",
+        "CREATE INDEX ex ON t_extra(lower(v));",
+        "CREATE INDEX px ON t_extra(v) WHERE id > 3;",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let evil = d.path().join(format!("evil{i}.db"));
+        db.backup_to(&evil).unwrap();
+        Connection::open(&evil).unwrap().execute_batch(sql).unwrap();
+        let e = verify(&evil).expect_err(sql).to_string();
+        assert!(e.contains("not a Neil database"), "{sql}: {e}");
+        assert!(neil_storage::restore(&evil, &live).is_err(), "{sql}");
+    }
+    // plain tables and column indexes are still fine
+    let ok = d.path().join("ok.db");
+    db.backup_to(&ok).unwrap();
+    Connection::open(&ok)
+        .unwrap()
+        .execute_batch("CREATE INDEX cx ON t_extra(v);")
+        .unwrap();
+    verify(&ok).unwrap();
+    assert_eq!(dump(&live), before, "current database untouched");
+}

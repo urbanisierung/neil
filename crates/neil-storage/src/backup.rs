@@ -91,6 +91,56 @@ fn private_dir(d: &Path) -> io::Result<()> {
     b.create(d)
 }
 
+/// Schema objects Neil never creates and that run or hide SQL beyond plain tables and
+/// column indexes: virtual tables, generated columns, expression or partial indexes.
+fn exotic_schema(c: &Connection) -> Res<Option<String>> {
+    let objs: Vec<(String, String, String)> = {
+        let mut st = c.prepare("SELECT type, name, IFNULL(sql, '') FROM sqlite_master")?;
+        let r = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        r.collect::<std::result::Result<_, _>>()?
+    };
+    for (ty, name, sql) in &objs {
+        if ty == "table"
+            && sql
+                .trim_start()
+                .to_ascii_uppercase()
+                .starts_with("CREATE VIRTUAL")
+        {
+            return Ok(Some(format!("virtual table {name}")));
+        }
+        if ty == "table" {
+            // hidden: 2 = generated virtual, 3 = generated stored
+            let mut st = c.prepare("SELECT hidden FROM pragma_table_xinfo(?1)")?;
+            let gen_cols = st
+                .query_map([name], |r| r.get::<_, i64>(0))?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            if gen_cols.iter().any(|h| *h == 2 || *h == 3) {
+                return Ok(Some(format!("generated column in {name}")));
+            }
+        }
+        if ty == "index" {
+            // cid -2 = expression; key columns only
+            let mut st = c.prepare("SELECT cid FROM pragma_index_xinfo(?1) WHERE key = 1")?;
+            let cids = st
+                .query_map([name], |r| r.get::<_, i64>(0))?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            if cids.contains(&-2) {
+                return Ok(Some(format!("expression index {name}")));
+            }
+            let partial: i64 = c.query_row(
+                "SELECT COUNT(*) FROM sqlite_master m, pragma_index_list(m.tbl_name) l \
+                 WHERE m.name = ?1 AND l.name = ?1 AND l.partial = 1",
+                [name],
+                |r| r.get(0),
+            )?;
+            if partial > 0 {
+                return Ok(Some(format!("partial index {name}")));
+            }
+        }
+    }
+    Ok(None)
+}
+
 fn sync_dir(d: &Path) {
     if let Ok(f) = File::open(d) {
         let _ = f.sync_all();
@@ -142,6 +192,7 @@ impl Db {
 /// Backup of a db file via a read-only connection (the app may be running).
 pub fn backup_file(src_db: &Path, dest: &Path) -> Res<()> {
     let src = Connection::open_with_flags(src_db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    crate::db::harden(&src)?;
     src.busy_timeout(Duration::from_millis(5000))?;
     run_backup(&src, dest)
 }
@@ -149,6 +200,7 @@ pub fn backup_file(src_db: &Path, dest: &Path) -> Res<()> {
 /// Integrity check + schema version check, read-only.
 pub fn verify(path: &Path) -> Res<()> {
     let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    crate::db::harden(&c)?;
     let rows: Vec<String> = {
         let mut st = c.prepare("PRAGMA integrity_check")?;
         let r = st.query_map([], |r| r.get::<_, String>(0))?;
@@ -171,6 +223,11 @@ pub fn verify(path: &Path) -> Res<()> {
         return Err(BackupError::Invalid(
             "contains triggers or views; not a Neil database".into(),
         ));
+    }
+    if let Some(what) = exotic_schema(&c)? {
+        return Err(BackupError::Invalid(format!(
+            "contains a {what}; not a Neil database"
+        )));
     }
     let has_sessions: i64 = c.query_row(
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sessions'",
@@ -198,7 +255,7 @@ pub fn verify(path: &Path) -> Res<()> {
 /// `Db::open` fails closed until the swap is done.
 pub fn restore(backup: &Path, db_path: &Path) -> Res<PathBuf> {
     let dir = parent(db_path);
-    fs::create_dir_all(dir)?;
+    crate::db::private_data_dir(dir)?;
     let use_lock = crate::db::open_lock_file(db_path)?;
     use_lock.try_lock().map_err(|_| BackupError::InUse)?;
     let tmp = tmp_path(db_path);
@@ -285,13 +342,8 @@ pub struct AppLock(#[allow(dead_code)] File);
 
 impl AppLock {
     pub fn acquire(dir: &Path) -> std::result::Result<AppLock, Busy> {
-        fs::create_dir_all(dir).map_err(|_| Busy)?;
-        let f = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(dir.join("neil.lock"))
-            .map_err(|_| Busy)?;
+        crate::db::private_data_dir(dir).map_err(|_| Busy)?;
+        let f = crate::db::open_private(&dir.join("neil.lock")).map_err(|_| Busy)?;
         f.try_lock().map_err(|_| Busy)?;
         Ok(AppLock(f))
     }

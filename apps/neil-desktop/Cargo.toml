@@ -30,6 +30,8 @@ neil-workflow.workspace = true
 toml.workspace = true
 neil-tools.workspace = true
 zeroize.workspace = true
+# OS RNG for the web surface token and the demo dir name (already in the lockfile).
+getrandom = "0.4.3"
 anyhow = "1"
 async-trait.workspace = true
 clap = { version = "4", features = ["derive"] }

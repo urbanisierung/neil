@@ -289,23 +289,30 @@ fn reply(input: &[u8]) -> String {
     }
 }
 
-pub async fn run() -> Result<ExitCode> {
-    let dir = std::env::temp_dir().join(format!("neil-demo-{}", std::process::id()));
-    // The dir must be ours: created now, private. One that is already there (a name in the
-    // shared temp dir can be planted) still runs the demo, but no preferences are read from
-    // or written to it.
-    let fresh = {
-        let mut b = std::fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            b.mode(0o700);
-        }
-        b.create(&dir).is_ok()
-    };
-    if !fresh {
-        std::fs::create_dir_all(&dir)?;
+/// `<base>/neil-demo-<128-bit random hex>`, created now (never reused) with mode 0700.
+fn fresh_demo_dir(base: &std::path::Path) -> Result<std::path::PathBuf> {
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).map_err(|e| anyhow::anyhow!("OS random source: {e}"))?;
+    let name: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    create_private_dir(&base.join(format!("neil-demo-{name}")))
+}
+
+/// Create exactly `d` (not its parents), owner-only; fails if anything is already there,
+/// so a name planted in the shared temp dir is never used.
+fn create_private_dir(d: &std::path::Path) -> Result<std::path::PathBuf> {
+    let mut b = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
     }
+    b.create(d)
+        .map_err(|e| anyhow::anyhow!("create demo dir {}: {e}", d.display()))?;
+    Ok(d.to_path_buf())
+}
+
+pub async fn run() -> Result<ExitCode> {
+    let dir = fresh_demo_dir(&std::env::temp_dir())?;
     let fake = FakeBackend::new(vec![]);
     let mut cfg = neil_core::config::load_str(CONFIG)?;
     // A second repository, so a follow-up on the web sessions can carry its repo over.
@@ -515,7 +522,7 @@ pub async fn run() -> Result<ExitCode> {
         slack: None,
         // View preferences live in the demo's own throwaway dir (fresh on every run, removed
         // below): the demo never reads or writes the real data dir, so shots stay the same.
-        prefs_dir: fresh.then(|| dir.clone()),
+        prefs_dir: Some(dir.clone()),
         plugins: Default::default(),
     });
     stop.cancel();
@@ -553,4 +560,33 @@ fn demo_findings() -> Vec<neil_narro::Finding> {
             "CLS 0.18 after the theme toggle",
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn demo_dir_is_fresh_private_and_never_reused() {
+        let t = tempfile::tempdir().unwrap();
+        let a = fresh_demo_dir(t.path()).unwrap();
+        let b = fresh_demo_dir(t.path()).unwrap();
+        assert_ne!(a, b);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let m = std::fs::metadata(&a).unwrap().permissions().mode() & 0o777;
+            assert_eq!(m, 0o700);
+        }
+        // a pre-existing (possibly planted) dir or symlink is refused, not reused
+        let planted = t.path().join("neil-demo-planted");
+        std::fs::create_dir(&planted).unwrap();
+        assert!(create_private_dir(&planted).is_err());
+        #[cfg(unix)]
+        {
+            let link = t.path().join("neil-demo-link");
+            std::os::unix::fs::symlink(&planted, &link).unwrap();
+            assert!(create_private_dir(&link).is_err());
+        }
+    }
 }

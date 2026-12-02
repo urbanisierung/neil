@@ -1,9 +1,14 @@
 //! Loopback-only web surface. Everything leaves through `Gate`.
+//!
+//! Every request needs the per-launch token (fail closed): the launch URL
+//! `/auth/<token>` sets it as an `HttpOnly; SameSite=Strict` cookie and redirects to `/`;
+//! scripts send it as `X-Neil-Token`. Guards for answers are kept server-side and
+//! handed out as single-use nonces.
 use crate::wire::Wire;
 use axum::{
     Json, Router,
     extract::{Path, Request, State},
-    http::{Method, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
@@ -12,11 +17,12 @@ use neil_board::{BoardFilter, Surface, Verb};
 use neil_core::SessionId;
 use neil_runner::{Answer, PtyGuard};
 use neil_ui::{light_glyph, render::esc};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     net::{Ipv4Addr, SocketAddr},
-    sync::Arc,
-    time::{Duration, Instant},
+    sync::{Arc, Mutex},
+    time::Duration,
 };
 
 /// Only constructor binds 127.0.0.1; there is no way to pick another address.
@@ -32,7 +38,106 @@ impl LoopbackAddr {
     }
 }
 
-type S = Arc<Wire>;
+/// How long an issued guard nonce stays usable (matches the PTY guard's own max age).
+const GUARD_TTL: Duration = Duration::from_secs(30);
+/// Outstanding guard nonces kept at most; the oldest is dropped beyond this.
+const MAX_GUARDS: usize = 64;
+const TOKEN_HEADER: &str = "x-neil-token";
+
+/// `n` bytes from the OS RNG as lowercase hex.
+pub(crate) fn random_hex(n: usize) -> anyhow::Result<String> {
+    let mut b = vec![0u8; n];
+    getrandom::fill(&mut b).map_err(|e| anyhow::anyhow!("OS random source: {e}"))?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+/// Constant-time equality (length is not secret: tokens and nonces have a fixed length).
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Guards issued to the page, keyed by a random nonce. Single use, expire after
+/// [`GUARD_TTL`]; the client never supplies any guard field itself.
+#[derive(Default)]
+struct Guards(Mutex<HashMap<String, PtyGuard>>);
+
+impl Guards {
+    fn issue(&self, g: PtyGuard) -> anyhow::Result<String> {
+        let nonce = random_hex(16)?;
+        let mut m = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        m.retain(|_, g| g.issued_at.elapsed() <= GUARD_TTL);
+        while m.len() >= MAX_GUARDS {
+            let Some(oldest) = m
+                .iter()
+                .min_by_key(|(_, g)| g.issued_at)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            m.remove(&oldest);
+        }
+        m.insert(nonce.clone(), g);
+        Ok(nonce)
+    }
+
+    /// Removes the nonce whatever happens next (a replay never finds it again).
+    fn take(&self, nonce: &str) -> Option<PtyGuard> {
+        let mut m = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let key = m
+            .keys()
+            .find(|k| ct_eq(k.as_bytes(), nonce.as_bytes()))
+            .cloned()?;
+        m.remove(&key)
+            .filter(|g| g.issued_at.elapsed() <= GUARD_TTL)
+    }
+}
+
+/// Server state: the wiring, this launch's token and the outstanding guard nonces.
+pub struct Web {
+    w: Arc<Wire>,
+    token: String,
+    guards: Guards,
+}
+
+impl Web {
+    /// Fresh 256-bit token from the OS RNG; fails (server not started) if there is none.
+    pub fn new(w: Arc<Wire>) -> anyhow::Result<Arc<Self>> {
+        Ok(Arc::new(Self {
+            w,
+            token: random_hex(32)?,
+            guards: Guards::default(),
+        }))
+    }
+    fn port(&self) -> u16 {
+        port(&self.w)
+    }
+    fn cookie_name(&self) -> String {
+        // Per port: cookies are not isolated by port, two instances must not clash.
+        format!("neil_token_{}", self.port())
+    }
+    /// The one URL that carries the token; shown to the user once, never logged.
+    pub fn launch_url(&self) -> String {
+        format!("http://127.0.0.1:{}/auth/{}", self.port(), self.token)
+    }
+    fn authorized(&self, h: &HeaderMap) -> bool {
+        let t = self.token.as_bytes();
+        if h.get_all(TOKEN_HEADER)
+            .iter()
+            .any(|v| ct_eq(v.as_bytes(), t))
+        {
+            return true;
+        }
+        let name = self.cookie_name();
+        h.get_all(header::COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(';'))
+            .filter_map(|c| c.trim().split_once('='))
+            .any(|(k, v)| k == name && ct_eq(v.as_bytes(), t))
+    }
+}
+
+type S = Arc<Web>;
 
 fn board_json(w: &Wire) -> Value {
     let v = w.views();
@@ -40,11 +145,11 @@ fn board_json(w: &Wire) -> Value {
         .redact(Surface::Web, &w.board(&v, BoardFilter::default()))
 }
 
-async fn api_board(State(w): State<S>) -> impl IntoResponse {
-    if !w.gate.allow(Surface::Web, Verb::View) {
+async fn api_board(State(s): State<S>) -> impl IntoResponse {
+    if !s.w.gate.allow(Surface::Web, Verb::View) {
         return (StatusCode::FORBIDDEN, Json(Value::Null));
     }
-    (StatusCode::OK, Json(board_json(&w)))
+    (StatusCode::OK, Json(board_json(&s.w)))
 }
 
 fn collect<'a>(n: &'a Value, out: &mut Vec<&'a Value>) {
@@ -56,7 +161,25 @@ fn collect<'a>(n: &'a Value, out: &mut Vec<&'a Value>) {
         .for_each(|c| collect(c, out));
 }
 
-async fn view(State(w): State<S>, Path(id): Path<String>) -> impl IntoResponse {
+/// Plain index of the configured views (links only, no script).
+async fn index(State(s): State<S>) -> impl IntoResponse {
+    if !s.w.gate.allow(Surface::Web, Verb::View) {
+        return (StatusCode::FORBIDDEN, Html(String::new()));
+    }
+    let mut h = String::from("<h1>Neil</h1><ul>");
+    for v in &s.w.cfg.web.view {
+        h.push_str(&format!(
+            "<li><a href=\"/view/{}\">{}</a></li>",
+            esc(&v.id),
+            esc(&v.title)
+        ));
+    }
+    h.push_str("<li><a href=\"/api/board\">board (JSON)</a></li></ul>");
+    (StatusCode::OK, Html(h))
+}
+
+async fn view(State(s): State<S>, Path(id): Path<String>) -> impl IntoResponse {
+    let w = &s.w;
     if !w.gate.allow(Surface::Web, Verb::View) {
         return (StatusCode::FORBIDDEN, Html(String::new()));
     }
@@ -78,7 +201,7 @@ async fn view(State(w): State<S>, Path(id): Path<String>) -> impl IntoResponse {
         .map(|i| i.to_string())
         .collect();
     // Fail closed: membership needs the (allowlisted) `id` field; fields shown are whatever survived redaction.
-    let j = board_json(&w);
+    let j = board_json(w);
     let mut nodes = vec![];
     j["groups"]
         .as_array()
@@ -108,78 +231,34 @@ async fn view(State(w): State<S>, Path(id): Path<String>) -> impl IntoResponse {
     (StatusCode::OK, Html(h))
 }
 
-/// Wire form of a `PtyGuard`: what the page saw when it rendered the decision.
-/// The POST must echo it back unchanged; the server never issues one at request time.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct GuardWire {
-    session_id: String,
-    pid: u32,
-    state: String,
-    generation: u64,
-    /// hex sha256 of the decision screen
-    fingerprint: String,
-    /// unix seconds when issued
-    issued: i64,
-}
-
-fn unix_now() -> i64 {
-    time::OffsetDateTime::now_utc().unix_timestamp()
-}
-
-impl GuardWire {
-    fn from_guard(g: &PtyGuard) -> Option<Self> {
-        let fp = g.fingerprint?;
-        Some(Self {
-            session_id: g.session_id.to_string(),
-            pid: g.pid,
-            state: g.state.clone(),
-            generation: g.generation,
-            fingerprint: fp.iter().map(|b| format!("{b:02x}")).collect(),
-            issued: unix_now(),
-        })
-    }
-
-    fn into_guard(self) -> Option<PtyGuard> {
-        let f = self.fingerprint.as_bytes();
-        if f.len() != 64 {
-            return None;
-        }
-        let mut fp = [0u8; 32];
-        for (i, c) in f.chunks(2).enumerate() {
-            fp[i] = u8::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok()?;
-        }
-        let age = u64::try_from(unix_now().checked_sub(self.issued)?).ok()?;
-        Some(PtyGuard {
-            session_id: self.session_id.parse().ok()?,
-            pid: self.pid,
-            state: self.state,
-            generation: self.generation,
-            fingerprint: Some(fp),
-            // Future or unrepresentable timestamps ⇒ rejected; old ones expire in check_guard.
-            issued_at: Instant::now().checked_sub(Duration::from_secs(age))?,
-        })
-    }
-}
-
-/// Guard for the decision currently on screen; 404 unless the session is live and waiting.
-async fn api_guard(State(w): State<S>, Path(id): Path<String>) -> impl IntoResponse {
-    if !w.gate.allow(Surface::Web, Verb::Answer) {
+/// Guard for the decision currently on screen, as a single-use nonce valid for
+/// [`GUARD_TTL`]; 404 unless the session is live and waiting on a decision.
+async fn api_guard(State(s): State<S>, Path(id): Path<String>) -> impl IntoResponse {
+    if !s.w.gate.allow(Surface::Web, Verb::Answer) {
         return (StatusCode::FORBIDDEN, Json(Value::Null));
     }
     let Ok(id) = id.parse::<SessionId>() else {
         return (StatusCode::BAD_REQUEST, Json(Value::Null));
     };
-    match w
-        .orchestrator
-        .issue_guard(&id)
-        .as_ref()
-        .and_then(GuardWire::from_guard)
-    {
-        Some(g) => (
+    let Some(g) =
+        s.w.orchestrator
+            .issue_guard(&id)
+            .filter(|g| g.fingerprint.is_some())
+    else {
+        return (StatusCode::NOT_FOUND, Json(Value::Null));
+    };
+    let state = g.state.clone();
+    match s.guards.issue(g) {
+        Ok(nonce) => (
             StatusCode::OK,
-            Json(serde_json::to_value(g).unwrap_or_default()),
+            Json(json!({
+                "guard": nonce,
+                "session_id": id.to_string(),
+                "state": state,
+                "expires_in_secs": GUARD_TTL.as_secs(),
+            })),
         ),
-        None => (StatusCode::NOT_FOUND, Json(Value::Null)),
+        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Json(Value::Null)),
     }
 }
 
@@ -187,14 +266,15 @@ async fn api_guard(State(w): State<S>, Path(id): Path<String>) -> impl IntoRespo
 struct AnswerReq {
     id: String,
     answer: String,
-    guard: Option<GuardWire>,
+    /// The nonce from `GET /api/guard/{id}`.
+    guard: Option<String>,
 }
 
-async fn api_answer(State(w): State<S>, Json(r): Json<AnswerReq>) -> StatusCode {
-    if !w.gate.allow(Surface::Web, Verb::Answer) {
+async fn api_answer(State(s): State<S>, Json(r): Json<AnswerReq>) -> StatusCode {
+    if !s.w.gate.allow(Surface::Web, Verb::Answer) {
         return StatusCode::FORBIDDEN;
     }
-    let Some(gw) = r.guard else {
+    let Some(nonce) = r.guard else {
         return StatusCode::PRECONDITION_REQUIRED;
     };
     let a = match r.answer.as_str() {
@@ -206,33 +286,71 @@ async fn api_answer(State(w): State<S>, Json(r): Json<AnswerReq>) -> StatusCode 
     let Ok(id) = r.id.parse::<SessionId>() else {
         return StatusCode::BAD_REQUEST;
     };
-    let Some(g) = gw.into_guard() else {
-        return StatusCode::BAD_REQUEST;
+    // Unknown, used or expired nonce ⇒ stale.
+    let Some(g) = s.guards.take(&nonce) else {
+        return StatusCode::CONFLICT;
     };
     if g.session_id != id {
         return StatusCode::BAD_REQUEST;
     }
-    match w.orchestrator.answer(g, a, Surface::Web).await {
+    match s.w.orchestrator.answer(g, a, Surface::Web).await {
         Ok(()) => StatusCode::NO_CONTENT,
         Err(_) => StatusCode::CONFLICT,
     }
+}
+
+/// `GET /auth/<token>`: sets the token cookie and redirects to the clean URL.
+async fn auth(State(s): State<S>, Path(t): Path<String>) -> Response {
+    if !ct_eq(t.as_bytes(), s.token.as_bytes()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let cookie = format!(
+        "{}={}; HttpOnly; SameSite=Strict; Path=/",
+        s.cookie_name(),
+        s.token
+    );
+    let mut r = StatusCode::SEE_OTHER.into_response();
+    let h = r.headers_mut();
+    h.insert(header::LOCATION, HeaderValue::from_static("/"));
+    if let Ok(v) = HeaderValue::from_str(&cookie) {
+        h.insert(header::SET_COOKIE, v);
+    }
+    r
 }
 
 fn port(w: &Wire) -> u16 {
     w.cfg.surface.web.port.unwrap_or(7341)
 }
 
+fn harden(mut r: Response) -> Response {
+    let h = r.headers_mut();
+    for (k, v) in [
+        (header::CACHE_CONTROL, "no-store"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::REFERRER_POLICY, "no-referrer"),
+        (header::X_FRAME_OPTIONS, "DENY"),
+        (
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        ),
+    ] {
+        h.insert(k, HeaderValue::from_static(v));
+    }
+    r
+}
+
 /// DNS-rebinding / CSRF hardening: Host must name our loopback listener;
-/// a POST carrying an Origin must be same-origin.
-async fn same_origin(State(w): State<S>, req: Request, next: Next) -> Response {
-    let p = port(&w);
+/// a POST carrying an Origin must be same-origin. Then the token (except on `/auth/`,
+/// which checks it itself). Every response gets no-store/nosniff/CSP headers.
+async fn gatekeeper(State(s): State<S>, req: Request, next: Next) -> Response {
+    let p = s.port();
     let ok_host = |h: &str| h == format!("127.0.0.1:{p}") || h == format!("localhost:{p}");
     let host = req
         .headers()
         .get(header::HOST)
         .and_then(|h| h.to_str().ok());
     if !host.is_some_and(ok_host) {
-        return StatusCode::FORBIDDEN.into_response();
+        return harden(StatusCode::FORBIDDEN.into_response());
     }
     if req.method() == Method::POST
         && let Some(o) = req.headers().get(header::ORIGIN)
@@ -243,23 +361,30 @@ async fn same_origin(State(w): State<S>, req: Request, next: Next) -> Response {
             .and_then(|o| o.strip_prefix("http://"))
             .is_some_and(ok_host);
         if !ok {
-            return StatusCode::FORBIDDEN.into_response();
+            return harden(StatusCode::FORBIDDEN.into_response());
         }
     }
-    next.run(req).await
+    let is_auth = req.method() == Method::GET && req.uri().path().starts_with("/auth/");
+    if !is_auth && !s.authorized(req.headers()) {
+        return harden(StatusCode::UNAUTHORIZED.into_response());
+    }
+    harden(next.run(req).await)
 }
 
-pub fn router(w: Arc<Wire>) -> Router {
+pub fn router(s: Arc<Web>) -> Router {
     Router::new()
+        .route("/", get(index))
+        .route("/auth/{token}", get(auth))
         .route("/api/board", get(api_board))
         .route("/view/{id}", get(view))
         .route("/api/guard/{id}", get(api_guard))
         .route("/api/answer", post(api_answer))
-        .layer(middleware::from_fn_with_state(w.clone(), same_origin))
-        .with_state(w)
+        .layer(middleware::from_fn_with_state(s.clone(), gatekeeper))
+        .with_state(s)
 }
 
-/// Starts only when `[surface.web].enabled`.
+/// Starts only when `[surface.web].enabled`. The launch URL (with the token) is printed
+/// once to the terminal, not through the log.
 pub async fn serve(
     w: Arc<Wire>,
     shutdown: tokio_util::sync::CancellationToken,
@@ -267,10 +392,12 @@ pub async fn serve(
     if !w.cfg.surface.web.enabled {
         return Ok(());
     }
-    let addr = LoopbackAddr::new(w.cfg.surface.web.port.unwrap_or(7341));
+    let addr = LoopbackAddr::new(port(&w));
+    let s = Web::new(w)?;
     let l = tokio::net::TcpListener::bind(addr.get()).await?;
     tracing::info!("web surface on http://{}", addr.get());
-    axum::serve(l, router(w))
+    eprintln!("neil: open the web surface at {}", s.launch_url());
+    axum::serve(l, router(s))
         .with_graceful_shutdown(async move { shutdown.cancelled().await })
         .await?;
     Ok(())
@@ -282,6 +409,7 @@ mod tests {
     use axum::{body::Body, http::Request};
     use neil_core::Light;
     use neil_storage::{SessionRow, SessionStatus};
+    use std::time::Instant;
     use tower::ServiceExt;
 
     #[test]
@@ -290,7 +418,7 @@ mod tests {
         assert_eq!(LoopbackAddr::new(7341).get().to_string(), "127.0.0.1:7341");
     }
 
-    fn wire(verbs: &str) -> (Arc<Wire>, std::path::PathBuf) {
+    fn wire(verbs: &str) -> (Arc<Web>, std::path::PathBuf) {
         let d = std::env::temp_dir().join(format!("neil-web-{}", SessionId::new()));
         let cfg = include_str!("../../../examples/neil.toml")
             .replace("~/.local/share/neil", d.to_str().unwrap())
@@ -302,18 +430,56 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let p = d.join("neil.toml");
         std::fs::write(&p, cfg).unwrap();
-        (Arc::new(crate::wire::build_wire(&[p], None).unwrap()), d)
+        let w = Arc::new(crate::wire::build_wire(&[p], None).unwrap());
+        (Web::new(w).unwrap(), d)
     }
 
-    async fn call(w: &Arc<Wire>, r: Request<Body>) -> StatusCode {
-        router(w.clone()).oneshot(r).await.unwrap().status()
+    async fn send(s: &Arc<Web>, r: Request<Body>) -> Response {
+        router(s.clone()).oneshot(r).await.unwrap()
+    }
+
+    async fn call(s: &Arc<Web>, r: Request<Body>) -> StatusCode {
+        send(s, r).await.status()
+    }
+
+    async fn body(r: Response) -> String {
+        let b = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+        String::from_utf8(b.to_vec()).unwrap()
+    }
+
+    fn get_req(s: &Web, path: &str) -> Request<Body> {
+        Request::get(path)
+            .header("host", "127.0.0.1:7341")
+            .header(TOKEN_HEADER, &s.token)
+            .body(Body::empty())
+            .unwrap()
+    }
+
+    fn post_answer(s: &Web, body: String) -> Request<Body> {
+        Request::post("/api/answer")
+            .header("host", "127.0.0.1:7341")
+            .header(TOKEN_HEADER, &s.token)
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .unwrap()
+    }
+
+    fn guard_for(id: &SessionId, age: Duration) -> PtyGuard {
+        PtyGuard {
+            session_id: id.clone(),
+            pid: 1,
+            state: "needs_me".into(),
+            generation: 1,
+            fingerprint: Some([0; 32]),
+            issued_at: Instant::now().checked_sub(age).unwrap(),
+        }
     }
 
     #[tokio::test]
     async fn rejects_foreign_host_and_origin() {
         let (w, d) = wire(r#"["view", "answer"]"#);
         let get = |h: Option<&str>| {
-            let mut b = Request::get("/api/board");
+            let mut b = Request::get("/api/board").header(TOKEN_HEADER, &w.token);
             if let Some(h) = h {
                 b = b.header("host", h);
             }
@@ -333,6 +499,7 @@ mod tests {
         let post = |o: &str| {
             Request::post("/api/answer")
                 .header("host", "localhost:7341")
+                .header(TOKEN_HEADER, &w.token)
                 .header("origin", o)
                 .header("content-type", "application/json")
                 .body(Body::from(r#"{"id":"x","answer":"yes"}"#))
@@ -352,108 +519,241 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn answer_requires_echoed_guard() {
+    async fn every_route_requires_the_token() {
         let (w, d) = wire(r#"["view", "answer"]"#);
         let id = SessionId::new();
-        let post = |body: String| {
-            Request::post("/api/answer")
+        let wrong = "0".repeat(w.token.len());
+        let reqs = |tok: Option<(&str, String)>| {
+            let paths = [
+                "/".to_string(),
+                "/api/board".into(),
+                format!("/api/guard/{id}"),
+                "/view/fleet".into(),
+            ];
+            let mut v: Vec<Request<Body>> = paths
+                .iter()
+                .map(|p| {
+                    let mut b = Request::get(p.as_str()).header("host", "127.0.0.1:7341");
+                    if let Some((k, t)) = &tok {
+                        b = b.header(*k, t.as_str());
+                    }
+                    b.body(Body::empty()).unwrap()
+                })
+                .collect();
+            let mut b = Request::post("/api/answer")
                 .header("host", "127.0.0.1:7341")
-                .header("content-type", "application/json")
-                .body(Body::from(body))
-                .unwrap()
+                .header("content-type", "application/json");
+            if let Some((k, t)) = &tok {
+                b = b.header(*k, t.as_str());
+            }
+            v.push(
+                b.body(Body::from(format!(r#"{{"id":"{id}","answer":"yes"}}"#)))
+                    .unwrap(),
+            );
+            v
         };
-        // missing guard ⇒ rejected before touching the session
-        let st = call(&w, post(format!(r#"{{"id":"{id}","answer":"yes"}}"#))).await;
-        assert!(st.is_client_error() && st != StatusCode::NOT_FOUND, "{st}");
-        // guard for a different session ⇒ bad request
-        let other = SessionId::new();
-        let g = format!(
-            r#"{{"session_id":"{other}","pid":1,"state":"needs_me","generation":1,"fingerprint":"{}","issued":0}}"#,
-            "00".repeat(32)
-        );
-        let st = call(
-            &w,
-            post(format!(r#"{{"id":"{id}","answer":"yes","guard":{g}}}"#)),
-        )
-        .await;
-        assert_eq!(st, StatusCode::BAD_REQUEST);
-        // well-formed but stale guard (session not live) ⇒ conflict, never a fresh guard
-        let g = g.replace(&other.to_string(), &id.to_string());
-        let st = call(
-            &w,
-            post(format!(r#"{{"id":"{id}","answer":"yes","guard":{g}}}"#)),
-        )
-        .await;
-        assert_eq!(st, StatusCode::CONFLICT);
-        // guard endpoint: unknown session ⇒ 404
-        let r = Request::get(format!("/api/guard/{id}"))
-            .header("host", "127.0.0.1:7341")
-            .body(Body::empty())
-            .unwrap();
-        assert_eq!(call(&w, r).await, StatusCode::NOT_FOUND);
+        let cookie = |t: &str| ("cookie", format!("a=b; neil_token_7341={t}"));
+        for tok in [
+            None,
+            Some((TOKEN_HEADER, wrong.clone())),
+            Some((TOKEN_HEADER, w.token[..w.token.len() - 1].to_string())),
+            Some(cookie(&wrong)),
+            // a cookie for another port's instance is not ours
+            Some(("cookie", format!("neil_token_7342={}", w.token))),
+        ] {
+            for r in reqs(tok.clone()) {
+                let path = r.uri().to_string();
+                let resp = send(&w, r).await;
+                assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "{path} {tok:?}");
+                assert_eq!(resp.headers()["cache-control"], "no-store");
+                assert!(!body(resp).await.contains(&w.token));
+            }
+        }
+        for tok in [
+            Some((TOKEN_HEADER, w.token.clone())),
+            Some(cookie(&w.token)),
+        ] {
+            for r in reqs(tok.clone()) {
+                let path = r.uri().to_string();
+                let resp = send(&w, r).await;
+                assert_ne!(resp.status(), StatusCode::UNAUTHORIZED, "{path}");
+                assert_ne!(resp.status(), StatusCode::FORBIDDEN, "{path}");
+                let h = resp.headers();
+                assert_eq!(h["x-content-type-options"], "nosniff");
+                assert_eq!(h["referrer-policy"], "no-referrer");
+                assert!(
+                    h["content-security-policy"]
+                        .to_str()
+                        .unwrap()
+                        .contains("default-src 'none'")
+                );
+                assert!(!body(resp).await.contains(&w.token), "{path}");
+            }
+        }
         let _ = std::fs::remove_dir_all(d);
     }
 
     #[tokio::test]
-    async fn board_omits_non_allowlisted_fields() {
-        let d = std::env::temp_dir().join(format!("neil-web-{}", SessionId::new()));
-        let cfg = include_str!("../../../examples/neil.toml")
-            .replace("~/.local/share/neil", d.to_str().unwrap())
-            .replace(
-                "[surface.web]\nenabled = false\nport = 7341\nfields = [\"title\", \"light\", \"state\", \"repo\"]",
-                "[surface.web]\nenabled = true\nport = 7341\nfields = [\"id\", \"title\"]",
-            )
-            .replace("verbs = []\n\n[surface.remote]", "verbs = [\"view\"]\n\n[surface.remote]");
-        std::fs::create_dir_all(&d).unwrap();
-        let p = d.join("neil.toml");
-        std::fs::write(&p, cfg).unwrap();
-        let w = Arc::new(crate::wire::build_wire(&[p], None).unwrap());
-        w.db.insert_session(&SessionRow {
-            id: SessionId::new(),
-            parent_id: None,
-            env_id: "default".into(),
-            repo: Some("acme/api".into()),
-            title: "secret-title".into(),
-            status: SessionStatus::Running,
-            state: "needs_me".into(),
-            light: Light::Red,
-            pid: None,
-            cloud_session_id: None,
-            prompt_sha: "x".into(),
-            created_at: 1,
-            updated_at: 1,
-            archived_at: None,
-            profile: "default".into(),
-        })
-        .unwrap();
-        let r = router(w.clone())
-            .oneshot(
-                Request::get("/api/board")
-                    .header("host", "127.0.0.1:7341")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
+    async fn launch_url_sets_cookie_and_redirects_to_clean_url() {
+        let (w, d) = wire(r#"["view"]"#);
+        assert!(w.launch_url().ends_with(&format!("/auth/{}", w.token)));
+        assert_eq!(w.token.len(), 64);
+        let r = |t: &str| {
+            Request::get(format!("/auth/{t}"))
+                .header("host", "127.0.0.1:7341")
+                .body(Body::empty())
+                .unwrap()
+        };
+        let resp = send(&w, r(&"f".repeat(64))).await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        assert!(resp.headers().get("set-cookie").is_none());
+        let resp = send(&w, r(&w.token)).await;
+        assert_eq!(resp.status(), StatusCode::SEE_OTHER);
+        assert_eq!(resp.headers()["location"], "/");
+        let c = resp.headers()["set-cookie"].to_str().unwrap().to_string();
+        assert!(
+            c.starts_with(&format!("neil_token_7341={};", w.token)),
+            "{c}"
+        );
+        for a in ["HttpOnly", "SameSite=Strict", "Path=/"] {
+            assert!(c.contains(a), "{c}");
+        }
+        assert!(!body(resp).await.contains(&w.token));
+        // the cookie then opens the index
+        let resp = send(
+            &w,
+            Request::get("/")
+                .header("host", "127.0.0.1:7341")
+                .header("cookie", c.split(';').next().unwrap())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert!(!body(resp).await.contains(&w.token));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[tokio::test]
+    async fn answer_requires_server_issued_guard_nonce() {
+        let (w, d) = wire(r#"["view", "answer"]"#);
+        let id = SessionId::new();
+        // missing guard ⇒ rejected before touching the session
+        let st = call(
+            &w,
+            post_answer(&w, format!(r#"{{"id":"{id}","answer":"yes"}}"#)),
+        )
+        .await;
+        assert_eq!(st, StatusCode::PRECONDITION_REQUIRED);
+        // a client-built guard (forged issued time) is not accepted at all
+        let forged = format!(
+            r#"{{"session_id":"{id}","pid":1,"state":"needs_me","generation":1,"fingerprint":"{}","issued":99999999999}}"#,
+            "00".repeat(32)
+        );
+        let st = call(
+            &w,
+            post_answer(
+                &w,
+                format!(r#"{{"id":"{id}","answer":"yes","guard":{forged}}}"#),
+            ),
+        )
+        .await;
+        assert!(st.is_client_error() && st != StatusCode::NO_CONTENT, "{st}");
+        // unknown nonce ⇒ stale
+        let st = call(
+            &w,
+            post_answer(
+                &w,
+                format!(
+                    r#"{{"id":"{id}","answer":"yes","guard":"{}"}}"#,
+                    "ab".repeat(16)
+                ),
+            ),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        // nonce for a different session ⇒ bad request, and it is spent
+        let other = SessionId::new();
+        let n = w.guards.issue(guard_for(&other, Duration::ZERO)).unwrap();
+        let st = call(
+            &w,
+            post_answer(
+                &w,
+                format!(r#"{{"id":"{id}","answer":"yes","guard":"{n}"}}"#),
+            ),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        assert!(w.guards.take(&n).is_none());
+        // valid nonce, session not live ⇒ conflict; a replay finds no nonce
+        let n = w.guards.issue(guard_for(&id, Duration::ZERO)).unwrap();
+        let req = format!(r#"{{"id":"{id}","answer":"yes","guard":"{n}"}}"#);
+        assert_eq!(
+            call(&w, post_answer(&w, req.clone())).await,
+            StatusCode::CONFLICT
+        );
+        assert!(w.guards.take(&n).is_none());
+        assert_eq!(call(&w, post_answer(&w, req)).await, StatusCode::CONFLICT);
+        // guard endpoint: unknown session ⇒ 404
+        assert_eq!(
+            call(&w, get_req(&w, &format!("/api/guard/{id}"))).await,
+            StatusCode::NOT_FOUND
+        );
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn guard_nonces_are_single_use_expire_and_are_bounded() {
+        let g = Guards::default();
+        let id = SessionId::new();
+        let n = g.issue(guard_for(&id, Duration::ZERO)).unwrap();
+        assert_eq!(n.len(), 32);
+        assert!(g.take(&n).is_some());
+        assert!(g.take(&n).is_none(), "replayed nonce accepted");
+        let old = g
+            .issue(guard_for(&id, GUARD_TTL + Duration::from_secs(1)))
             .unwrap();
+        assert!(g.take(&old).is_none(), "guard older than max age accepted");
+        let first = g.issue(guard_for(&id, Duration::from_secs(5))).unwrap();
+        for _ in 0..MAX_GUARDS {
+            g.issue(guard_for(&id, Duration::ZERO)).unwrap();
+        }
+        assert!(g.0.lock().unwrap().len() <= MAX_GUARDS);
+        assert!(g.take(&first).is_none(), "oldest not evicted");
+    }
+
+    #[tokio::test]
+    async fn board_omits_non_allowlisted_fields() {
+        let (w, d) = wire(r#"["view"]"#);
+        w.w.db
+            .insert_session(&SessionRow {
+                id: SessionId::new(),
+                parent_id: None,
+                env_id: "default".into(),
+                repo: Some("acme/api".into()),
+                title: "secret-title".into(),
+                status: SessionStatus::Running,
+                state: "needs_me".into(),
+                light: Light::Red,
+                pid: None,
+                cloud_session_id: None,
+                prompt_sha: "x".into(),
+                created_at: 1,
+                updated_at: 1,
+                archived_at: None,
+                profile: "default".into(),
+            })
+            .unwrap();
+        let r = send(&w, get_req(&w, "/api/board")).await;
         assert_eq!(r.status(), StatusCode::OK);
-        let b = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
-        let s = String::from_utf8(b.to_vec()).unwrap();
+        let s = body(r).await;
         assert!(s.contains("secret-title"), "{s}");
         for banned in ["\"light\"", "\"state\"", "\"red\"", "acme/api"] {
             assert!(!s.contains(banned), "{banned} leaked: {s}");
         }
         // answer verb not granted → 403
-        let r = router(w)
-            .oneshot(
-                Request::post("/api/answer")
-                    .header("host", "127.0.0.1:7341")
-                    .header("content-type", "application/json")
-                    .body(Body::from(r#"{"id":"x","answer":"yes"}"#))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(r.status(), StatusCode::FORBIDDEN);
+        let st = call(&w, post_answer(&w, r#"{"id":"x","answer":"yes"}"#.into())).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
         let _ = std::fs::remove_dir_all(d);
     }
 }

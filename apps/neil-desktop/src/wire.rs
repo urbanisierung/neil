@@ -137,7 +137,8 @@ fn wire_from(
     backend: Arc<dyn SessionBackend>,
     profile: String,
 ) -> Result<Wire> {
-    std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    // Owner-only (0700 on unix); an existing looser data dir is tightened.
+    neil_storage::private_data_dir(dir).with_context(|| format!("create {}", dir.display()))?;
     let db = Db::open(&dir.join("neil.db"))?;
     let cfg = Arc::new(cfg);
     let rules = Arc::new(Rules::compile(&cfg)?);
@@ -441,4 +442,38 @@ pub fn init_tracing() {
     let _ = tracing_subscriber::fmt()
         .with_writer(move || RedactWriter(r.clone()))
         .try_init();
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    fn mode(p: &std::path::Path) -> u32 {
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn data_dir_and_db_are_owner_only() {
+        let t = tempfile::tempdir().unwrap();
+        let cfg_path = t.path().join("neil.toml");
+        let fresh = t.path().join("fresh/data");
+        let cfg = include_str!("../../../examples/neil.toml")
+            .replace("~/.local/share/neil", fresh.to_str().unwrap());
+        std::fs::write(&cfg_path, &cfg).unwrap();
+        let w = super::build_wire(std::slice::from_ref(&cfg_path), None).unwrap();
+        assert_eq!(mode(&fresh), 0o700);
+        assert_eq!(mode(&fresh.join("neil.db")), 0o600);
+        drop(w);
+        // an existing world-readable data dir is tightened
+        let loose = t.path().join("loose");
+        std::fs::create_dir(&loose).unwrap();
+        std::fs::set_permissions(&loose, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(
+            &cfg_path,
+            cfg.replace(fresh.to_str().unwrap(), loose.to_str().unwrap()),
+        )
+        .unwrap();
+        let _w = super::build_wire(&[cfg_path], None).unwrap();
+        assert_eq!(mode(&loose), 0o700);
+    }
 }
