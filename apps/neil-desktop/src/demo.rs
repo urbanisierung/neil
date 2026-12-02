@@ -283,6 +283,7 @@ pub async fn run() -> Result<ExitCode> {
                         task: s.title.into(),
                         title: Some(s.title.into()),
                         parent,
+                        profile: None,
                     })
                     .await?;
                 // Queued sessions (over the concurrency cap) have no terminal yet.
