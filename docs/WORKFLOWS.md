@@ -139,7 +139,8 @@ skipped and logged. An event fires a workflow at most once (dedupe on event id).
 * **Trust**: repository workflows need `neil wf trust` (sha256 pin) before any step runs.
 * **`run` is the only arbitrary command execution in neil**, and only from trusted
   files. No implicit shell, no templating into shell scripts, child killed on timeout.
-* **Secrets**: `{ secret = "name" }` reads `NEIL_SECRET_<NAME>` from neil's environment,
+* **Secrets**: `{ secret = "name" }` reads `NEIL_SECRET_<NAME>` from neil's environment
+  (`NEIL_SECRET_<NAME>_<PROFILE>` under a profile other than `default`, as for Slack),
   else the OS keychain entry `neil secret set <name>` wrote for the active profile
   (`keychain` build feature). The value is added to the run's redactor and never stored,
   logged or templated. Missing ⇒ the step fails.

@@ -179,6 +179,26 @@ pub fn valid_secret_name(n: &str) -> bool {
 /// so a lookup through it finds nothing (fail closed).
 pub const INVALID_SECRET_ACCOUNT: &str = "!invalid";
 
+/// Environment variable carrying `var` for `profile`: `var` itself for the implicit
+/// `default` profile, `<VAR>_<PROFILE>` otherwise (non-alphanumerics become `_`), so an
+/// override set for one login never reaches another's sessions, workflows or Slack.
+pub fn profile_env_var(profile: &str, var: &str) -> String {
+    if profile.is_empty() || profile == DEFAULT_PROFILE {
+        return var.to_string();
+    }
+    let p: String = profile
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("{var}_{p}")
+}
+
 /// Keychain account (service `neil`) holding secret `name` for `profile`: the bare name for
 /// the implicit `default` profile, `<profile>/<name>` otherwise, so two logins never share
 /// a webhook or token. Invalid names map to [`INVALID_SECRET_ACCOUNT`].

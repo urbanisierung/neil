@@ -717,21 +717,7 @@ pub fn resolve_credential(
             keychain(&neil_core::config::profile::secret_account(profile, n))
         }
         ("env", v) if !v.is_empty() => {
-            if default {
-                Secret::from_env(v)
-            } else {
-                let p: String = profile
-                    .chars()
-                    .map(|c| {
-                        if c.is_ascii_alphanumeric() {
-                            c.to_ascii_uppercase()
-                        } else {
-                            '_'
-                        }
-                    })
-                    .collect();
-                Secret::from_env(&format!("{v}_{p}"))
-            }
+            Secret::from_env(&neil_core::config::profile::profile_env_var(profile, v))
         }
         _ => None,
     }

@@ -62,6 +62,15 @@ impl WfHost {
     }
 }
 
+/// `NEIL_SECRET_<NAME>`, scoped like every other env override to the run's profile
+/// (`…_<PROFILE>` outside `default`), so one login's override never reaches another's.
+fn secret_env_var(profile: &str, name: &str) -> String {
+    neil_core::config::profile::profile_env_var(
+        profile,
+        &format!("NEIL_SECRET_{}", name.to_uppercase().replace('-', "_")),
+    )
+}
+
 /// A `claude` step's profile: the step's own literal (shown in review), else the run's.
 fn step_profile(step: Option<String>, run: &str) -> String {
     step.unwrap_or_else(|| run.to_string())
@@ -237,7 +246,7 @@ impl Host for WfHost {
     }
 
     fn secret(&self, name: &str) -> Result<Secret, String> {
-        let env = format!("NEIL_SECRET_{}", name.to_uppercase().replace('-', "_"));
+        let env = secret_env_var(&self.profile, name);
         if let Ok(v) = std::env::var(&env) {
             let v = zeroize::Zeroizing::new(format!("{v}\n"));
             return Secret::from_reader_line(&mut v.as_bytes()).map_err(|e| e.to_string());
@@ -654,7 +663,18 @@ impl Live {
 
 #[cfg(test)]
 mod tests {
-    use super::step_profile;
+    use super::{secret_env_var, step_profile};
+    #[test]
+    fn secret_env_override_is_profile_scoped() {
+        assert_eq!(
+            secret_env_var("default", "gh-token"),
+            "NEIL_SECRET_GH_TOKEN"
+        );
+        assert_eq!(
+            secret_env_var("work", "gh-token"),
+            "NEIL_SECRET_GH_TOKEN_WORK"
+        );
+    }
     #[test]
     fn claude_step_profile_is_explicit_or_the_runs() {
         assert_eq!(step_profile(None, "work"), "work");

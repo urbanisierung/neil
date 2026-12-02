@@ -73,7 +73,9 @@ rejected, inside profiles too). They live in the OS keychain, service `neil`, on
 profile: account `<profile>/<name>` (the implicit `default` profile uses the bare name).
 Secret names are `[a-z0-9][a-z0-9_-]*` — no `/`, so one profile's name can never reach
 another's entry. `neil secret set` refuses when the config does not load (it will not guess
-the profile). Extra variables from tools may not use `HOME`, `NEIL_*`, `CLAUDE_*` or
+the profile). Environment-variable overrides are scoped the same way: outside `default`,
+workflow secrets read `NEIL_SECRET_<NAME>_<PROFILE>` and Slack's `env:VAR` reads
+`VAR_<PROFILE>` (`neil_core::config::profile::profile_env_var`). Extra variables from tools may not use `HOME`, `NEIL_*`, `CLAUDE_*` or
 `ANTHROPIC_*` (the spawn is refused).
 
 ```sh
