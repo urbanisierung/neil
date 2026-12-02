@@ -55,6 +55,9 @@ pub enum OrchError {
     Active(SessionId),
     #[error(transparent)]
     Narro(#[from] neil_narro::NarroError),
+    /// New sessions are off while the config is invalid (safe mode); carries the reason.
+    #[error("safe mode: new sessions are off until the config is valid ({0})")]
+    SafeMode(String),
 }
 
 pub trait Clock: Send + Sync {
@@ -210,6 +213,9 @@ pub struct Orchestrator {
     pub(crate) narro: crate::narro::NarroSlot,
     /// Profile new top-level sessions run under (switchable at runtime).
     active_profile: Mutex<String>,
+    /// `Some(reason)`: the config is invalid, so [`Orchestrator::spawn`] is refused.
+    /// Existing sessions can still be viewed, answered and stopped.
+    safe_mode: Mutex<Option<String>>,
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -236,6 +242,7 @@ impl Orchestrator {
             pats: ProbePatterns::default(),
             narro: Default::default(),
             active_profile: Mutex::new(deps.profile.clone()),
+            safe_mode: Mutex::default(),
             d: deps,
         })
     }
@@ -254,9 +261,24 @@ impl Orchestrator {
         Ok(())
     }
 
+    /// Enter (`Some(reason)`) or leave (`None`) safe mode. In safe mode every spawn is
+    /// refused with [`OrchError::SafeMode`]; nothing else changes.
+    pub fn set_safe_mode(&self, reason: Option<String>) {
+        *lock(&self.safe_mode) = reason;
+    }
+
+    /// The safe-mode reason, if new sessions are currently refused.
+    pub fn safe_mode(&self) -> Option<String> {
+        lock(&self.safe_mode).clone()
+    }
+
     // ---------- spawn / queue ----------
 
     pub async fn spawn(&self, r: SpawnRequest) -> Result<SessionId, OrchError> {
+        // Safe mode (invalid config): nothing new starts, whatever asks for it.
+        if let Some(reason) = self.safe_mode() {
+            return Err(OrchError::SafeMode(reason));
+        }
         // The task may carry untrusted text (a workflow can template a PR body into it) and
         // it is typed into the session's terminal: a control character would be a keystroke.
         // Refused before anything is stored or started.
@@ -1274,5 +1296,79 @@ impl Orchestrator {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neil_backend::FakeBackend;
+    use neil_board::Surface;
+    use neil_core::config::{GuardCeiling, load_str};
+
+    const CEIL: GuardCeiling = GuardCeiling {
+        verbs: &[
+            "view",
+            "answer",
+            "send_line",
+            "archive",
+            "spawn",
+            "terminate",
+        ],
+        shapes: &[],
+        fields: &["id", "title", "light", "state", "repo", "unread", "pinned"],
+        overlay: &["pin", "mute", "note", "snooze"],
+    };
+
+    fn orch(script: Vec<Vec<u8>>) -> (Arc<Orchestrator>, FakeBackend) {
+        let cfg = load_str(include_str!("../../../examples/neil.toml")).unwrap();
+        let fake = FakeBackend::new(script);
+        let o = Orchestrator::new(Deps {
+            profile: neil_core::config::active_profile_name(&cfg, None, None).unwrap(),
+            gate: Gate::from_config(&cfg, &CEIL).unwrap(),
+            rules: Arc::new(Rules::compile(&cfg).unwrap()),
+            cfg: Arc::new(cfg),
+            db: Db::open_in_memory().unwrap(),
+            bus: EventBus::new(16),
+            backend: Arc::new(fake.clone()),
+            bridges: vec![],
+            clock: Arc::new(TestClock::new(1_000_000)),
+            redactor: Arc::new(Redactor::default()),
+        });
+        (o, fake)
+    }
+
+    fn req(task: &str) -> SpawnRequest {
+        SpawnRequest {
+            task: task.into(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn safe_mode_refuses_spawn_but_answers_existing() {
+        let (o, fake) = orch(vec![b"Do you want to proceed? (y/n)".to_vec()]);
+        let id = o.spawn(req("before")).await.unwrap();
+        o.tick().await;
+
+        o.set_safe_mode(Some("neil.toml:3:1: bad key".into()));
+        assert_eq!(o.safe_mode().as_deref(), Some("neil.toml:3:1: bad key"));
+        let r = o.spawn(req("after")).await;
+        match r {
+            Err(OrchError::SafeMode(m)) => assert!(m.contains("neil.toml:3:1")),
+            other => panic!("expected SafeMode, got {other:?}"),
+        }
+        // nothing was stored for the refused spawn
+        let rows = o.d.db.list_sessions(SessionFilter::default()).unwrap();
+        assert_eq!(rows.len(), 1);
+
+        // the existing session still accepts an answer
+        let g = o.issue_guard(&id).unwrap();
+        o.answer(g, Answer::Yes, Surface::Local).await.unwrap();
+        assert_eq!(fake.inputs(&id).last().unwrap(), b"y\r");
+
+        // leaving safe mode allows spawning again
+        o.set_safe_mode(None);
+        assert!(o.spawn(req("again")).await.is_ok());
     }
 }

@@ -41,6 +41,17 @@ where
     s.parse().map_err(|e: T::Err| anyhow!("{s:?}: {e}"))
 }
 
+/// The config for a subcommand that acts (D4): defaults plus one hint without a file;
+/// exit 2 with every problem when the config is invalid.
+macro_rules! cli_cfg {
+    ($paths:expr) => {
+        match wire::cfg_for_cli($paths) {
+            Ok(c) => c,
+            Err(code) => return Ok(code),
+        }
+    };
+}
+
 async fn run(cli: Cli) -> Result<ExitCode> {
     let paths = wire::config_paths(cli.config.as_deref());
     #[cfg(feature = "gui")]
@@ -49,19 +60,32 @@ async fn run(cli: Cli) -> Result<ExitCode> {
     }
     match cli.cmd {
         Some(Cmd::Config(ConfigCmd::Check { path })) => {
+            if let Some(p) = &path
+                && !p.exists()
+            {
+                eprintln!("{}: no such file", p.display());
+                return Ok(ExitCode::from(2));
+            }
             let paths = path.map(|p| vec![p]).unwrap_or(paths);
-            Ok(match wire::load_validated(&paths) {
-                Ok(_) => {
+            Ok(match wire::startup(&paths) {
+                wire::Startup::Ready(_, neil_core::config::Source::Defaults) => {
+                    println!("no config file: built-in defaults in effect");
+                    ExitCode::SUCCESS
+                }
+                wire::Startup::Ready(..) => {
                     println!("ok");
                     ExitCode::SUCCESS
                 }
-                Err(es) => {
+                wire::Startup::Safe(es) => {
                     es.iter().for_each(|e| eprintln!("{e}"));
                     ExitCode::from(2)
                 }
             })
         }
-        Some(Cmd::Notify(NotifyCmd::Test { kind })) => notify_test(&paths, kind.as_deref()),
+        Some(Cmd::Notify(NotifyCmd::Test { kind })) => {
+            let cfg = cli_cfg!(&paths);
+            notify_test(&cfg, kind.as_deref())
+        }
         Some(Cmd::Secret(SecretCmd::Set { name })) => {
             // Secrets are per profile: resolve the profile exactly like the app does, and
             // refuse rather than guess when the config does not load.
@@ -70,24 +94,20 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                     "invalid secret name {name:?} (use [a-z0-9][a-z0-9_-]*, no '/')"
                 ));
             }
-            let cfg = wire::load_validated(&paths).map_err(|es| {
-                anyhow!(
-                    "config does not load, so the profile is unknown:\n{}",
-                    es.iter()
-                        .map(|e| e.to_string())
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                )
-            })?;
+            // An invalid config leaves the profile unknown: refuse rather than guess.
+            let cfg = cli_cfg!(&paths);
             let profile = wire::resolve_profile(&cfg, cli.profile.as_deref())?;
             secret_set(&neil_core::config::profile::secret_account(&profile, &name))
         }
         Some(Cmd::Wf(c)) => {
-            let w = wire::build_wire(&paths, cli.profile.as_deref())?;
+            let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
             let profile = wire::resolve_profile(&w.cfg, cli.profile.as_deref())?;
             workflows::cmd(c, w, profile).await
         }
-        Some(Cmd::Slack(c)) => slack_threads::cli(&paths, cli.profile.as_deref(), c).await,
+        Some(Cmd::Slack(c)) => {
+            cli_cfg!(&paths);
+            slack_threads::cli(&paths, cli.profile.as_deref(), c).await
+        }
         Some(Cmd::Anu(a)) => {
             let p = loose_profile(&paths, cli.profile.as_deref())?;
             anu::cli(a, &p).await
@@ -151,7 +171,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             }
         }
         Some(Cmd::Explain { session, json }) => {
-            let w = wire::build_wire(&paths, cli.profile.as_deref())?;
+            let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
             let id: SessionId = parse(&session)?;
             let row = w.db.get_session(&id)?;
             let events = w.db.events_since(&id, 0)?;
@@ -182,7 +202,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             cloud,
             dir,
         }) => {
-            let w = wire::build_wire(&paths, cli.profile.as_deref())?;
+            let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
             let req = SpawnRequest {
                 repo: repo.as_deref().map(parse::<RepoSlug>).transpose()?,
                 env: env.as_deref().map(parse::<EnvId>).transpose()?,
@@ -222,9 +242,12 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         #[cfg(feature = "gui")]
         Some(Cmd::Demo) => demo::run().await,
         Some(Cmd::Update { check }) => self_update(check).await,
-        Some(Cmd::Plugin(c)) => plugin::cli(&paths, c),
-        Some(Cmd::Backup { out }) => backup_cmd(&paths, out),
-        Some(Cmd::Restore { path }) => restore_cmd(&paths, &path),
+        Some(Cmd::Plugin(c)) => {
+            cli_cfg!(&paths);
+            plugin::cli(&paths, c)
+        }
+        Some(Cmd::Backup { out }) => backup_cmd(&cli_cfg!(&paths), out),
+        Some(Cmd::Restore { path }) => restore_cmd(&cli_cfg!(&paths), &path),
         None => run_app(&paths, cli.profile.as_deref()).await,
     }
 }
@@ -253,16 +276,8 @@ fn loose_profile(paths: &[std::path::PathBuf], flag: Option<&str>) -> Result<Str
 }
 
 /// `neil notify test [kind]`: needs only the config, not the database.
-fn notify_test(paths: &[std::path::PathBuf], kind: Option<&str>) -> Result<ExitCode> {
+fn notify_test(cfg: &neil_core::config::Config, kind: Option<&str>) -> Result<ExitCode> {
     use neil_bridge::{Notifier, NotifyKind, NotifyOutcome, NotifyRequest};
-    let cfg = wire::load_validated(paths).map_err(|es| {
-        anyhow!(
-            es.iter()
-                .map(|e| e.to_string())
-                .collect::<Vec<_>>()
-                .join("; ")
-        )
-    })?;
     let kind = match kind {
         None => NotifyKind::Test,
         Some(k) => NotifyKind::parse(k).ok_or_else(|| anyhow!("unknown kind {k:?}"))?,
@@ -319,24 +334,25 @@ fn backup_dir(cfg: &neil_core::config::Config) -> std::path::PathBuf {
     }
 }
 
-fn backup_cmd(paths: &[std::path::PathBuf], out: Option<std::path::PathBuf>) -> Result<ExitCode> {
-    let cfg = wire::load_validated(paths).map_err(|es| anyhow!("{}", es[0]))?;
-    let db = wire::data_dir(&cfg).join("neil.db");
+fn backup_cmd(
+    cfg: &neil_core::config::Config,
+    out: Option<std::path::PathBuf>,
+) -> Result<ExitCode> {
+    let db = wire::data_dir(cfg).join("neil.db");
     if !db.exists() {
         return Err(anyhow!("no database at {}", db.display()));
     }
     let out = out.unwrap_or_else(|| {
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
-        backup_dir(&cfg).join(neil_storage::backup_name(now))
+        backup_dir(cfg).join(neil_storage::backup_name(now))
     });
     neil_storage::backup_file(&db, &out)?;
     println!("{}", out.display());
     Ok(ExitCode::SUCCESS)
 }
 
-fn restore_cmd(paths: &[std::path::PathBuf], backup: &std::path::Path) -> Result<ExitCode> {
-    let cfg = wire::load_validated(paths).map_err(|es| anyhow!("{}", es[0]))?;
-    let dir = wire::data_dir(&cfg);
+fn restore_cmd(cfg: &neil_core::config::Config, backup: &std::path::Path) -> Result<ExitCode> {
+    let dir = wire::data_dir(cfg);
     let _lock = neil_storage::AppLock::acquire(&dir)?;
     let aside = neil_storage::restore(backup, &dir.join("neil.db"))?;
     println!(
@@ -393,25 +409,212 @@ async fn self_update(check: bool) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<ExitCode> {
-    // Lock before the database is opened or migrated, so `neil restore` can never swap the
-    // file under a starting app.
-    let cfg = wire::load_validated(paths).map_err(|es| {
+/// Lock the data dir before the database is opened or migrated, so `neil restore` can
+/// never swap the file under a starting app. "Cannot write" and "already running" are
+/// told apart (§9).
+fn lock_data_dir(dir: &std::path::Path) -> Result<neil_storage::AppLock> {
+    neil_storage::private_data_dir(dir)
+        .map_err(|e| anyhow!("cannot write {}: {e}", dir.display()))?;
+    let lock = dir.join("neil.lock");
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&lock)
+        .map_err(|e| anyhow!("cannot write {}: {e}", lock.display()))?;
+    neil_storage::AppLock::acquire(dir).map_err(|_| {
         anyhow!(
-            es.iter()
-                .map(|e| e.to_string())
-                .collect::<Vec<_>>()
-                .join("\n")
+            "Neil is already running (data dir {} is in use)",
+            dir.display()
         )
-    })?;
-    let _app_lock = neil_storage::AppLock::acquire(&wire::data_dir(&cfg))
-        .map_err(|_| anyhow!("Neil is already running (or its data dir is not writable)"))?;
-    let w = Arc::new(wire::build_wire(paths, profile)?);
+    })
+}
+
+/// How a safe-mode run ended.
+#[cfg_attr(feature = "gui", allow(dead_code))]
+enum SafeEnd {
+    /// Ctrl-C or the window closed.
+    Quit,
+    /// The config is valid now: start again on it.
+    Fixed,
+}
+
+/// Poll the config layers every second (D12); each change updates `status` and is handed
+/// to the caller.
+fn spawn_config_watch(
+    paths: &[std::path::PathBuf],
+    current: wire::Startup,
+    status: tokio::sync::watch::Sender<wire::StartupStatus>,
+    stop: CancellationToken,
+) -> tokio::sync::mpsc::UnboundedReceiver<wire::Change> {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut watch = wire::ConfigWatch::new(paths, current);
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(1));
+        loop {
+            tokio::select! {
+                _ = stop.cancelled() => return,
+                _ = tick.tick() => {}
+            }
+            // A few small file reads per second: fine on the runtime thread.
+            let Some(c) = watch.poll() else {
+                continue;
+            };
+            status.send_modify(|s| s.apply(&c));
+            if tx.send(c).is_err() {
+                return;
+            }
+        }
+    });
+    rx
+}
+
+fn print_problems(problems: &[neil_core::Located]) {
+    problems.iter().for_each(|p| eprintln!("{p}"));
+}
+
+/// Never fails on config (D1, D3): no file runs on defaults with one hint, a broken file
+/// runs in safe mode until it is fixed.
+async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<ExitCode> {
+    // One Ctrl-C listener for the whole run: once tokio handles SIGINT, a signal that
+    // arrives between two listeners (safe mode ending, the app re-wiring) would be lost.
+    let quit = CancellationToken::new();
+    {
+        let quit = quit.clone();
+        tokio::spawn(async move {
+            let _ = tokio::signal::ctrl_c().await;
+            quit.cancel();
+        });
+    }
+    loop {
+        match wire::startup(paths) {
+            wire::Startup::Ready(cfg, source) => {
+                if source == neil_core::config::Source::Defaults {
+                    eprintln!("{}", wire::NO_CONFIG_HINT);
+                }
+                return run_ready(paths, cfg, source, profile, quit).await;
+            }
+            wire::Startup::Safe(problems) => match run_safe(paths, problems, &quit).await? {
+                SafeEnd::Quit => return Ok(ExitCode::SUCCESS),
+                SafeEnd::Fixed => {
+                    eprintln!("neil: config ok, leaving safe mode");
+                    continue;
+                }
+            },
+        }
+    }
+}
+
+/// Safe mode (D3): existing sessions can be viewed, answered and stopped; spawning,
+/// workflows, schedules, bridges, web, plugins, sources and backups stay off.
+async fn run_safe(
+    paths: &[std::path::PathBuf],
+    problems: Vec<neil_core::Located>,
+    #[allow(unused_variables)] quit: &CancellationToken,
+) -> Result<SafeEnd> {
+    let dd = wire::safe_data_dir(paths);
+    print_problems(&problems);
+    eprintln!(
+        "neil: safe mode: the config is invalid, so new sessions, workflows, bridges, web and plugins are off. Fix the file (it is watched) or run: neil config check"
+    );
+    if let Some(n) = &dd.note {
+        eprintln!("neil: {n}");
+    }
+    let _app_lock = lock_data_dir(&dd.dir)?;
+    let w = Arc::new(wire::build_safe_wire(
+        &dd.dir,
+        wire::safe_reason(&problems),
+    )?);
+    w.orchestrator.recover().await?;
+    let stop = CancellationToken::new();
+    let current = wire::Startup::Safe(problems.clone());
+    let (status_tx, status_rx) =
+        tokio::sync::watch::channel(wire::StartupStatus::safe(problems, dd.note));
+    let mut changes = spawn_config_watch(paths, current, status_tx, stop.clone());
+    let orch = tokio::spawn(w.orchestrator.clone().run(stop.clone()));
+    #[cfg(feature = "gui")]
+    let end = {
+        // The window cannot be re-wired in place: on a fix the status says so and the GUI
+        // (T12) asks for a restart. Changes are reported on stderr meanwhile.
+        tokio::spawn(async move {
+            while let Some(c) = changes.recv().await {
+                report_change(&c, true);
+            }
+        });
+        let wf = workflows::Live::new(
+            &w,
+            w.orchestrator.active_profile(),
+            neil_workflow::Registry::builtin(),
+        )?;
+        launch_gui(&w, wf, None, Default::default(), status_rx);
+        SafeEnd::Quit
+    };
+    #[cfg(not(feature = "gui"))]
+    let end = {
+        drop(status_rx);
+        loop {
+            tokio::select! {
+                _ = quit.cancelled() => break SafeEnd::Quit,
+                c = changes.recv() => match c {
+                    Some(wire::Change::LeaveSafe(..)) => break SafeEnd::Fixed,
+                    Some(c) => report_change(&c, false),
+                    None => break SafeEnd::Quit,
+                }
+            }
+        }
+    };
+    stop.cancel();
+    let _ = orch.await;
+    Ok(end)
+}
+
+/// One stderr line per config change seen by the watch.
+fn report_change(c: &wire::Change, gui: bool) {
+    match c {
+        wire::Change::LeaveSafe(..) if gui => {
+            eprintln!("neil: config ok; restart Neil to leave safe mode")
+        }
+        wire::Change::LeaveSafe(..) => eprintln!("neil: config ok, leaving safe mode"),
+        wire::Change::SafeChanged(p) => {
+            print_problems(p);
+            eprintln!("neil: still in safe mode");
+        }
+        wire::Change::RestartNeeded => {
+            eprintln!("neil: config changed; restart Neil to apply it")
+        }
+        wire::Change::BecameInvalid(p) => {
+            print_problems(p);
+            eprintln!("neil: the config is invalid now; the running settings stay in effect");
+        }
+        wire::Change::InEffect => eprintln!("neil: config matches the running settings again"),
+    }
+}
+
+async fn run_ready(
+    paths: &[std::path::PathBuf],
+    cfg: neil_core::config::Config,
+    source: neil_core::config::Source,
+    profile: Option<&str>,
+    #[allow(unused_variables)] quit: CancellationToken,
+) -> Result<ExitCode> {
+    let _app_lock = lock_data_dir(&wire::data_dir(&cfg))?;
+    let w = Arc::new(wire::build_wire_cfg(cfg.clone(), profile)?);
     if neil_update::auto_check_allowed(w.cfg.update.auto, |k| std::env::var(k).ok()) {
         neil_update::spawn_startup_check(env!("CARGO_PKG_VERSION"), wire::data_dir(&w.cfg));
     }
     w.orchestrator.recover().await?;
     let stop = CancellationToken::new();
+    let (status_tx, status_rx) = tokio::sync::watch::channel(wire::StartupStatus::ready(source));
+    let mut changes = spawn_config_watch(
+        paths,
+        wire::Startup::Ready(cfg, source),
+        status_tx,
+        stop.clone(),
+    );
+    tokio::spawn(async move {
+        while let Some(c) = changes.recv().await {
+            report_change(&c, cfg!(feature = "gui"));
+        }
+    });
     spawn_auto_backup(&w, stop.clone());
     #[cfg(feature = "web")]
     tokio::spawn(web::serve(w.clone(), stop.clone()));
@@ -432,57 +635,18 @@ async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<
     wf.spawn_scheduler(stop.clone());
     #[cfg(feature = "gui")]
     {
-        let (v, b, t, d, y) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone());
-        let n = w.clone();
-        neil_ui::gui::launch(neil_ui::gui::GuiHandle {
-            cfg: w.cfg.clone(),
-            orch: w.orchestrator.clone(),
-            bus: w.bus.clone(),
-            rt: tokio::runtime::Handle::current(),
-            views: Arc::new(move || v.views()),
-            build: Arc::new(move |s, f| b.board(s, f)),
-            term: Arc::new(move |id, back| t.term(id, back)),
-            notices: Arc::new(move || n.notices()),
-            tools: Arc::new(tools::lines),
-            workflows: {
-                let wf = wf.clone();
-                Arc::new(move || wf.names())
-            },
-            run_workflow: {
-                let wf = wf.clone();
-                Arc::new(move |n: &str| wf.start(n))
-            },
-            schedules: {
-                let wf = wf.clone();
-                Arc::new(move || wf.schedules())
-            },
-            schedule: {
-                let wf = wf.clone();
-                Arc::new(move |n: &str, op| wf.schedule(n, op))
-            },
-            wf_log: {
-                let wf = wf.clone();
-                Arc::new(move || wf.lines())
-            },
-            detail: Arc::new(move |id| d.detail(id)),
-            why: Arc::new(move |id| y.why(id)),
-            open: Arc::new(wire::open_in_browser),
-            switch_profile: wire::profile_switcher(w.orchestrator.clone()),
-            slack: slack_threads::gui_handle(&w, profile),
-            anu: Some(anu::gui_handle(w.orchestrator.clone())),
-            // The active profile's own data_dir when it has one, else the shared one.
-            prefs_dir: Some(wire::prefs_dir(&w.cfg, &w.orchestrator.active_profile())),
-            #[cfg(feature = "plugins")]
-            plugins: plugin::gui_hooks(plugins.as_ref()),
-            #[cfg(not(feature = "plugins"))]
-            plugins: Default::default(),
-        });
+        #[cfg(feature = "plugins")]
+        let hooks = plugin::gui_hooks(plugins.as_ref());
+        #[cfg(not(feature = "plugins"))]
+        let hooks = Default::default();
+        launch_gui(&w, wf, profile, hooks, status_rx);
         stop.cancel();
     }
     #[cfg(not(feature = "gui"))]
     {
+        drop(status_rx);
         eprintln!("neil: built without the `gui` feature; running headless (Ctrl-C to stop)");
-        tokio::signal::ctrl_c().await?;
+        quit.cancelled().await;
         stop.cancel();
     }
     let _ = orch.await;
@@ -490,4 +654,59 @@ async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<
     #[cfg(feature = "plugins")]
     drop(plugins);
     Ok(ExitCode::SUCCESS)
+}
+
+/// Open the window (blocks until it closes). `status` is the startup outcome kept current
+/// by the config watch; T12 puts it on the handle for the safe-mode and setup screens.
+#[cfg(feature = "gui")]
+fn launch_gui(
+    w: &Arc<wire::Wire>,
+    wf: Arc<workflows::Live>,
+    profile: Option<&str>,
+    plugins: neil_ui::gui::PluginHooks,
+    status: tokio::sync::watch::Receiver<wire::StartupStatus>,
+) {
+    let _status = status; // T12: GuiHandle field
+    let (v, b, t, d, y) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone());
+    let n = w.clone();
+    neil_ui::gui::launch(neil_ui::gui::GuiHandle {
+        cfg: w.cfg.clone(),
+        orch: w.orchestrator.clone(),
+        bus: w.bus.clone(),
+        rt: tokio::runtime::Handle::current(),
+        views: Arc::new(move || v.views()),
+        build: Arc::new(move |s, f| b.board(s, f)),
+        term: Arc::new(move |id, back| t.term(id, back)),
+        notices: Arc::new(move || n.notices()),
+        tools: Arc::new(tools::lines),
+        workflows: {
+            let wf = wf.clone();
+            Arc::new(move || wf.names())
+        },
+        run_workflow: {
+            let wf = wf.clone();
+            Arc::new(move |n: &str| wf.start(n))
+        },
+        schedules: {
+            let wf = wf.clone();
+            Arc::new(move || wf.schedules())
+        },
+        schedule: {
+            let wf = wf.clone();
+            Arc::new(move |n: &str, op| wf.schedule(n, op))
+        },
+        wf_log: {
+            let wf = wf.clone();
+            Arc::new(move || wf.lines())
+        },
+        detail: Arc::new(move |id| d.detail(id)),
+        why: Arc::new(move |id| y.why(id)),
+        open: Arc::new(wire::open_in_browser),
+        switch_profile: wire::profile_switcher(w.orchestrator.clone()),
+        slack: slack_threads::gui_handle(w, profile),
+        anu: Some(anu::gui_handle(w.orchestrator.clone())),
+        // The active profile's own data_dir when it has one, else the shared one.
+        prefs_dir: Some(wire::prefs_dir(&w.cfg, &w.orchestrator.active_profile())),
+        plugins,
+    });
 }
