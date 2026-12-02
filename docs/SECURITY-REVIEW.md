@@ -125,6 +125,9 @@ Neil prints the launch URL `http://127.0.0.1:<port>/auth/<token>` once on stderr
 sets an `HttpOnly; SameSite=Strict` cookie and redirects to `/`. The token is not logged and
 not written to disk. All responses now carry `Cache-Control: no-store`, `nosniff`,
 `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` and `default-src 'none'`.
+Later the pages gained one stylesheet: the CSP adds only `style-src 'self'` (no inline
+style, no script, no fonts); `/assets/web.css` sits behind the same token gate
+(`pages_are_mobile_ready_and_css_needs_the_token`).
 
 Tests: `every_route_requires_the_token`, `launch_url_sets_cookie_and_redirects_to_clean_url`
 (`apps/neil-desktop/src/web.rs`).

@@ -362,7 +362,7 @@ NEIL_DEMO_GROUP=profile launch demo; fit "$W" "$H"
 shot 67-fleet-by-profile
 stop
 # The loopback web surface on the same demo fleet, in a browser (Playwright, scale 2, desktop
-# and phone width): docs/screenshots/web-*.png. Skipped in CHECK mode or without playwright.
+# 375 phone width, light and dark): docs/screenshots/web-*.png. Skipped in CHECK mode or without playwright.
 if [[ "$CHECK" != 1 ]] && node -e "require('playwright')" >/dev/null 2>&1; then
   NEIL_DEMO_WEB=${WEB_PORT:-7399} launch demo
   URL=""

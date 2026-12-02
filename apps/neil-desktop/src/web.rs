@@ -16,7 +16,7 @@ use axum::{
 use neil_board::{BoardFilter, Surface, Verb};
 use neil_core::SessionId;
 use neil_runner::{Answer, PtyGuard};
-use neil_ui::{light_glyph, render::esc};
+use neil_ui::render::{esc, light_class};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -161,21 +161,63 @@ fn collect<'a>(n: &'a Value, out: &mut Vec<&'a Value>) {
         .for_each(|c| collect(c, out));
 }
 
-/// Plain index of the configured views (links only, no script).
+/// Stylesheet for the HTML pages: same-origin, behind the token like every route, and the
+/// only thing the CSP's `style-src 'self'` admits (no inline style, no script, no fonts).
+const WEB_CSS: &str = include_str!("../assets/web.css");
+const CSS_PATH: &str = "/assets/web.css";
+
+async fn css() -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], WEB_CSS)
+}
+
+/// A whole HTML document: viewport meta, the stylesheet and a top bar (`back` links home).
+fn page(title: &str, back: bool, body: &str) -> String {
+    let nav = if back {
+        "<a class=\"back\" href=\"/\">All views</a>"
+    } else {
+        ""
+    };
+    format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <meta name=\"color-scheme\" content=\"light dark\">\
+         <title>{t} · Neil</title><link rel=\"stylesheet\" href=\"{CSS_PATH}\"></head>\
+         <body><header class=\"topbar\"><a class=\"brand\" href=\"/\">Neil</a>{nav}</header>\
+         <main>{body}</main></body></html>",
+        t = esc(title)
+    )
+}
+
+/// Light semantics as words (docs/UX.md), so the dot is never the only signal.
+fn light_word(l: neil_core::Light) -> &'static str {
+    use neil_core::Light::*;
+    match l {
+        Red => "needs you",
+        Blue => "review",
+        Yellow => "stalled",
+        Green => "working",
+        Pending => "queued",
+        Grey => "done",
+        Unknown => "lost contact",
+    }
+}
+
+/// Index of the configured views (links only, no script).
 async fn index(State(s): State<S>) -> impl IntoResponse {
     if !s.w.gate.allow(Surface::Web, Verb::View) {
         return (StatusCode::FORBIDDEN, Html(String::new()));
     }
-    let mut h = String::from("<h1>Neil</h1><ul>");
+    let mut h = String::from("<h1>Views</h1><ul class=\"cards\">");
     for v in &s.w.cfg.web.view {
         h.push_str(&format!(
-            "<li><a href=\"/view/{}\">{}</a></li>",
+            "<li><a class=\"card\" href=\"/view/{}\"><span class=\"card-title\">{}</span>\
+             <span class=\"chev\" aria-hidden=\"true\"></span></a></li>",
             esc(&v.id),
             esc(&v.title)
         ));
     }
-    h.push_str("<li><a href=\"/api/board\">board (JSON)</a></li></ul>");
-    (StatusCode::OK, Html(h))
+    h.push_str("</ul><p class=\"foot\"><a href=\"/api/board\">Board as JSON</a></p>");
+    (StatusCode::OK, Html(page("Views", false, &h)))
 }
 
 async fn view(State(s): State<S>, Path(id): Path<String>) -> impl IntoResponse {
@@ -211,31 +253,64 @@ async fn view(State(s): State<S>, Path(id): Path<String>) -> impl IntoResponse {
         .for_each(|r| collect(r, &mut nodes));
     // `local` / `cloud` badges only for a mixed fleet, and only if the surface allows the field.
     let badge = nodes.iter().any(|n| n["location"] == "local");
-    let mut h = format!("<h1>{}</h1><ul class=\"fleet\">", esc(&v.title));
-    for n in nodes
+    let shown: Vec<_> = nodes
         .iter()
         .filter(|n| n["id"].as_str().is_some_and(|i| ids.iter().any(|x| x == i)))
-    {
+        .collect();
+    let mut rows = String::new();
+    for n in &shown {
         let place = n["location"]
             .as_str()
             .filter(|_| badge)
-            .map(|l| format!(" <span class=\"where\">{}</span>", esc(l)))
+            .map(|l| format!("<span class=\"where\">{}</span>", esc(l)))
             .unwrap_or_default();
-        let l: neil_core::Light =
-            serde_json::from_value(n["light"].clone()).unwrap_or(neil_core::Light::Unknown);
-        let glyph = if n.get("light").is_some() {
-            light_glyph(l)
-        } else {
-            ""
+        // The light only if the surface allows the field; shape + colour + word.
+        let (dot, tag) = match n.get("light") {
+            Some(v) => {
+                let l: neil_core::Light =
+                    serde_json::from_value(v.clone()).unwrap_or(neil_core::Light::Unknown);
+                let dot = format!(
+                    "<span class=\"dot dot-{}\" role=\"img\" aria-label=\"{}\"></span>",
+                    light_class(l),
+                    light_word(l)
+                );
+                let tag = if l == neil_core::Light::Red {
+                    "<span class=\"tag tag-red\">needs you</span>"
+                } else {
+                    ""
+                };
+                (dot, tag)
+            }
+            None => (String::new(), ""),
         };
-        h.push_str(&format!(
-            "<li>{} {}{place}</li>",
-            glyph,
+        let sub: Vec<String> = ["state", "repo"]
+            .iter()
+            .filter_map(|k| n[*k].as_str())
+            .filter(|t| !t.is_empty())
+            .map(|t| esc(&t.replace('_', " ")))
+            .collect();
+        let sub = if sub.is_empty() {
+            String::new()
+        } else {
+            format!("<span class=\"row-sub\">{}</span>", sub.join(" · "))
+        };
+        rows.push_str(&format!(
+            "<li class=\"row\">{dot}<span class=\"row-text\"><span class=\"row-title\">{}</span>\
+             {sub}</span>{tag}{place}</li>",
             esc(n["title"].as_str().unwrap_or(""))
         ));
     }
-    h.push_str("</ul>");
-    (StatusCode::OK, Html(h))
+    let n = shown.len();
+    let mut h = format!(
+        "<h1>{} <span class=\"count\">{n}</span></h1>",
+        esc(&v.title)
+    );
+    if n == 0 {
+        h.push_str("<p class=\"empty\">Nothing here right now.</p>");
+    } else {
+        h.push_str(&format!("<ul class=\"fleet\">{rows}</ul>"));
+    }
+    (StatusCode::OK, Html(page(&v.title, true, &h)))
 }
 
 /// Guard for the decision currently on screen, as a single-use nonce valid for
@@ -338,7 +413,7 @@ fn harden(mut r: Response) -> Response {
         (header::X_FRAME_OPTIONS, "DENY"),
         (
             header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            "default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
         ),
     ] {
         h.insert(k, HeaderValue::from_static(v));
@@ -381,6 +456,7 @@ async fn gatekeeper(State(s): State<S>, req: Request, next: Next) -> Response {
 pub fn router(s: Arc<Web>) -> Router {
     Router::new()
         .route("/", get(index))
+        .route(CSS_PATH, get(css))
         .route("/auth/{token}", get(auth))
         .route("/api/board", get(api_board))
         .route("/view/{id}", get(view))
@@ -536,6 +612,7 @@ mod tests {
                 "/api/board".into(),
                 format!("/api/guard/{id}"),
                 "/view/fleet".into(),
+                CSS_PATH.into(),
             ];
             let mut v: Vec<Request<Body>> = paths
                 .iter()
@@ -764,5 +841,106 @@ mod tests {
         let st = call(&w, post_answer(&w, r#"{"id":"x","answer":"yes"}"#.into())).await;
         assert_eq!(st, StatusCode::FORBIDDEN);
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[tokio::test]
+    async fn pages_are_mobile_ready_and_css_needs_the_token() {
+        let (w, d) = wire(r#"["view"]"#);
+        for p in ["/", "/view/fleet"] {
+            let r = send(&w, get_req(&w, p)).await;
+            assert_eq!(r.status(), StatusCode::OK, "{p}");
+            let csp = r.headers()["content-security-policy"]
+                .to_str()
+                .unwrap()
+                .to_string();
+            assert!(csp.contains("default-src 'none'"), "{csp}");
+            assert!(csp.contains("style-src 'self';"), "{csp}");
+            assert!(!csp.contains("unsafe"), "{csp}");
+            assert!(!csp.contains("script-src"), "{csp}");
+            let b = body(r).await;
+            assert!(b.starts_with("<!doctype html>"), "{p}");
+            assert!(
+                b.contains(
+                    r#"<meta name="viewport" content="width=device-width, initial-scale=1">"#
+                ),
+                "{p}: {b}"
+            );
+            assert!(
+                b.contains(&format!(r#"<link rel="stylesheet" href="{CSS_PATH}">"#)),
+                "{p}"
+            );
+            // nothing inline for the CSP to refuse, nothing fetched from elsewhere
+            for banned in ["<style", "style=", "<script", "http://", "https://"] {
+                assert!(!b.contains(banned), "{p}: {banned}");
+            }
+        }
+        // the stylesheet is not an auth bypass: same gate as every other route
+        let anon = Request::get(CSS_PATH)
+            .header("host", "127.0.0.1:7341")
+            .body(Body::empty())
+            .unwrap();
+        let r = send(&w, anon).await;
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+        assert!(!body(r).await.contains("--cv-"));
+        let foreign = Request::get(CSS_PATH)
+            .header("host", "evil.example:7341")
+            .header(TOKEN_HEADER, &w.token)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(call(&w, foreign).await, StatusCode::FORBIDDEN);
+        let r = send(&w, get_req(&w, CSS_PATH)).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.headers()["content-type"], "text/css; charset=utf-8");
+        assert_eq!(r.headers()["x-content-type-options"], "nosniff");
+        let css = body(r).await;
+        assert!(css.contains("prefers-color-scheme: light"));
+        for banned in ["@import", "url(", "@font-face"] {
+            assert!(!css.contains(banned), "{banned}");
+        }
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// Every `--cv-*` token in web.css has the app's value (dark block = neil.css `:root`,
+    /// light block = neil.css `.app.theme-light`).
+    #[test]
+    fn web_css_tokens_match_the_app() {
+        fn tokens(block: &str) -> HashMap<String, String> {
+            block
+                .split(';')
+                .filter_map(|d| d.split_once(':'))
+                .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+                .filter(|(k, _)| k.starts_with("--cv-"))
+                .collect()
+        }
+        fn block<'a>(css: &'a str, start: &str) -> &'a str {
+            let b = &css[css.find(start).unwrap()..];
+            &b[b.find('{').unwrap() + 1..b.find('}').unwrap()]
+        }
+        // comments hold no tokens, but strip them so `/* … */` text cannot match
+        fn strip(css: &str) -> String {
+            let mut out = String::new();
+            let mut rest = css;
+            while let Some(i) = rest.find("/*") {
+                out.push_str(&rest[..i]);
+                rest = &rest[i + rest[i..].find("*/").unwrap() + 2..];
+            }
+            out + rest
+        }
+        let app = strip(include_str!("../../../crates/neil-ui/assets/neil.css"));
+        let web = strip(WEB_CSS);
+        let light = &web[web.find("prefers-color-scheme: light").unwrap()..];
+        for (ours, theirs) in [
+            (block(&web, ":root"), block(&app, ":root")),
+            (block(light, ":root"), block(&app, ".app.theme-light")),
+        ] {
+            let (ours, theirs) = (tokens(ours), tokens(theirs));
+            assert!(ours.len() > 10);
+            for (k, v) in &ours {
+                let want = theirs
+                    .get(k)
+                    .unwrap_or_else(|| panic!("{k} not in neil.css"));
+                assert_eq!(v, want, "{k}");
+            }
+        }
     }
 }

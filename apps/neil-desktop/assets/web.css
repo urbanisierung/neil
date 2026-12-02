@@ -1,0 +1,121 @@
+/* Loopback web surface (apps/neil-desktop/src/web.rs). Served same-origin at /assets/web.css,
+   the only source the CSP admits for styles. No fonts or images are fetched.
+   The --cv-* values are copied from crates/neil-ui/assets/neil.css (dark = :root,
+   light = .app.theme-light); a test keeps them in step. Design system: docs/UX.md. */
+:root {
+  color-scheme: dark;
+  --cv-light-red: #f2555a; --cv-light-blue: #5b8cff; --cv-light-yellow: #f2c037;
+  --cv-light-unknown: #9093a1; --cv-light-pending: #8e8fc2; --cv-light-green: #3fb97f; --cv-light-grey: #676a75;
+  --cv-bg: #0c0d10; --cv-bg-panel: #121318; --cv-bg-raised: #191b22; --cv-bg-hover: #1e2029;
+  --cv-border: #23252e; --cv-border-strong: #343744;
+  --cv-fg: #e7e8ec; --cv-fg-dim: #a3a6b3; --cv-fg-faint: #828590;
+  --cv-accent: #7c9cff; --cv-red-bg: #3a1a1e; --cv-red-fg: #ff9a9d; --cv-red-border: #5c2a30;
+  --cv-light-unknown-fill: #3a3c47;
+  --cv-font: "Inter", "DejaVu Sans", system-ui, sans-serif;
+  --cv-s1: 4px; --cv-s2: 8px; --cv-s3: 12px; --cv-s4: 16px; --cv-s5: 24px;
+  --cv-r: 6px; --cv-r-sm: 4px;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --cv-light-red: #d1343a; --cv-light-blue: #2f62e0; --cv-light-yellow: #946000;
+    --cv-light-unknown: #7b7e8c; --cv-light-pending: #6e6fa8; --cv-light-green: #187a4d; --cv-light-grey: #828590;
+    --cv-bg: #f7f5f0; --cv-bg-panel: #efede6; --cv-bg-raised: #fcfbf8; --cv-bg-hover: #e6e3da;
+    --cv-border: #dcd9cf; --cv-border-strong: #bdb9ad;
+    --cv-fg: #1c1d22; --cv-fg-dim: #4b4e5a; --cv-fg-faint: #5f6270;
+    --cv-accent: #3355cc; --cv-red-bg: #fbe3e3; --cv-red-fg: #9b1c22; --cv-red-border: #e8b4b6;
+    --cv-light-unknown-fill: #d5d7de;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0; min-height: 100vh; background: var(--cv-bg); color: var(--cv-fg);
+  font-family: var(--cv-font); font-size: 15px; line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+a { color: var(--cv-accent); }
+a:focus-visible { outline: 2px solid var(--cv-accent); outline-offset: 2px; }
+
+/* top bar */
+.topbar {
+  display: flex; align-items: center; gap: var(--cv-s3); min-height: 52px;
+  padding: 0 max(var(--cv-s4), env(safe-area-inset-left)) 0 max(var(--cv-s4), env(safe-area-inset-right));
+  background: var(--cv-bg-panel); border-bottom: 1px solid var(--cv-border);
+}
+.brand {
+  display: inline-flex; align-items: center; min-height: 44px;
+  color: var(--cv-fg); font-weight: 700; font-size: 16px; letter-spacing: 0.02em; text-decoration: none;
+}
+.back {
+  display: inline-flex; align-items: center; min-height: 44px; margin-left: auto; padding: 0 var(--cv-s2);
+  color: var(--cv-fg-dim); font-size: 14px; text-decoration: none;
+}
+.back::before { content: "\2039"; margin-right: 6px; font-size: 18px; line-height: 1; }
+.back:hover { color: var(--cv-fg); }
+
+main { max-width: 760px; margin: 0 auto; padding: var(--cv-s5) var(--cv-s4) 40px; }
+h1 {
+  display: flex; align-items: baseline; gap: var(--cv-s2);
+  margin: 0 0 var(--cv-s4); font-size: 22px; font-weight: 700; letter-spacing: -0.01em;
+}
+.count { color: var(--cv-fg-faint); font-size: 15px; font-weight: 500; }
+ul { list-style: none; margin: 0; padding: 0; }
+
+/* index: one card per view */
+.cards { display: flex; flex-direction: column; gap: var(--cv-s2); }
+.card {
+  display: flex; align-items: center; gap: var(--cv-s3); min-height: 56px; padding: 0 var(--cv-s4);
+  background: var(--cv-bg-raised); border: 1px solid var(--cv-border); border-radius: var(--cv-r);
+  color: var(--cv-fg); font-weight: 600; text-decoration: none;
+}
+.card:hover { background: var(--cv-bg-hover); border-color: var(--cv-border-strong); }
+.card-title { flex: 1; min-width: 0; }
+.chev {
+  flex: none; width: 8px; height: 8px; margin-right: 2px;
+  border-top: 2px solid var(--cv-fg-faint); border-right: 2px solid var(--cv-fg-faint); transform: rotate(45deg);
+}
+.foot { margin: var(--cv-s5) 0 0; font-size: 14px; }
+.foot a { display: inline-flex; align-items: center; min-height: 44px; color: var(--cv-fg-dim); }
+
+/* session rows */
+.fleet {
+  background: var(--cv-bg-panel); border: 1px solid var(--cv-border); border-radius: var(--cv-r); overflow: hidden;
+}
+.row {
+  display: flex; align-items: center; gap: var(--cv-s3); min-height: 60px; padding: 10px var(--cv-s4);
+  border-top: 1px solid var(--cv-border);
+}
+.row:first-child { border-top: 0; }
+.row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.row-title { color: var(--cv-fg); font-weight: 500; }
+.row-sub { color: var(--cv-fg-faint); font-size: 13px; }
+
+/* light dots: shape and colour (docs/UX.md) */
+.dot { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid transparent; }
+.dot-red { background: var(--cv-light-red); } .dot-blue { background: var(--cv-light-blue); }
+.dot-yellow { background: var(--cv-light-yellow); } .dot-green { background: var(--cv-light-green); }
+.dot-grey { border-color: var(--cv-light-grey); } .dot-pending { border-color: var(--cv-light-pending); }
+.dot-unknown { border-color: var(--cv-light-unknown); background: var(--cv-light-unknown-fill); }
+
+.tag, .where {
+  flex: none; padding: 2px 8px; border-radius: var(--cv-r-sm); border: 1px solid var(--cv-border);
+  font-size: 12px; white-space: nowrap;
+}
+.tag-red { background: var(--cv-red-bg); border-color: var(--cv-red-border); color: var(--cv-red-fg); font-weight: 600; }
+.where { background: var(--cv-bg-raised); color: var(--cv-fg-dim); }
+
+.empty {
+  margin: 0; padding: var(--cv-s5) var(--cv-s4); text-align: center; color: var(--cv-fg-faint);
+  background: var(--cv-bg-panel); border: 1px dashed var(--cv-border-strong); border-radius: var(--cv-r);
+}
+
+@media (max-width: 480px) {
+  main { padding-top: var(--cv-s4); }
+  h1 { font-size: 20px; }
+  .row { flex-wrap: wrap; row-gap: 6px; }
+  .row-text { flex-basis: calc(100% - 22px); }
+  .row .tag, .row .where { margin-left: 22px; }
+  .row .tag + .where { margin-left: 0; }
+}
