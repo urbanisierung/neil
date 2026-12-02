@@ -230,11 +230,16 @@ async fn run(cli: Cli) -> Result<ExitCode> {
 /// The profile for registry commands (`tools`, `anu`): resolved like the app when the
 /// config loads, else `--profile` / `default`; always a valid profile name.
 fn loose_profile(paths: &[std::path::PathBuf], flag: Option<&str>) -> Result<String> {
+    // No config file at all: built-in defaults, which define no profile, so stay loose.
+    let from_file = matches!(
+        neil_core::config::load_outcome(paths),
+        Ok(l) if l.source == neil_core::config::Source::Files
+    );
     let p = match wire::load_validated(paths) {
-        Ok(cfg) => wire::resolve_profile(&cfg, flag)?,
+        Ok(cfg) if from_file => wire::resolve_profile(&cfg, flag)?,
         // Like `resolve_profile`: the flag, then `NEIL_PROFILE` (a workflow `run` step's
         // child gets the run's profile there), then `default`.
-        Err(_) => flag
+        _ => flag
             .map(String::from)
             .or_else(|| std::env::var(neil_core::config::PROFILE_ENV).ok())
             .unwrap_or_else(|| neil_core::config::DEFAULT_PROFILE.into()),

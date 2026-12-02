@@ -32,7 +32,7 @@ fn config_check_ok() {
 fn config_check_lists_all_errors() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path().join("bad.toml");
-    std::fs::write(&p, "[[repos]]\nslug = \"a/b\"\nenvironment = \"zzz\"\n").unwrap();
+    std::fs::write(&p, "[[repos]]\nslug = \"a/b\"\nenvironment = \"zzz\"\n[[repos]]\nslug = \"c/d\"\nenvironment = \"yyy\"\n").unwrap();
     let out = neil()
         .args(["config", "check", p.to_str().unwrap()])
         .output()
