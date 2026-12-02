@@ -3820,6 +3820,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -3886,6 +3887,7 @@ dependencies = [
  "neil-rules",
  "neil-runner",
  "neil-storage",
+ "neil-tools",
  "neil-ui",
  "neil-update",
  "neil-vt",
@@ -3899,6 +3901,7 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "zeroize",
 ]
 
 [[package]]
@@ -3983,6 +3986,19 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "time",
+]
+
+[[package]]
+name = "neil-tools"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "zeroize",
 ]
 
 [[package]]

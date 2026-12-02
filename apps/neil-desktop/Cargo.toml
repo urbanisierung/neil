@@ -24,6 +24,8 @@ neil-bridge.workspace = true
 neil-orchestrator.workspace = true
 neil-ui.workspace = true
 neil-update.workspace = true
+neil-tools.workspace = true
+zeroize.workspace = true
 anyhow = "1"
 async-trait.workspace = true
 clap = { version = "4", features = ["derive"] }
