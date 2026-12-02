@@ -22,6 +22,9 @@ pub type Outputs = Map<String, Value>;
 pub struct StepCx<'a> {
     pub host: &'a dyn Host,
     pub params: &'a toml::Table,
+    /// The step's params as written (unrendered), for run-time checks of what templating
+    /// changed.
+    pub raw: &'a toml::Table,
     pub step_id: &'a str,
     /// Run context: `inputs`, `steps`, `event`, `run`, `workflow`.
     pub ctx: &'a Value,
@@ -264,18 +267,172 @@ const SHELLS: &[&str] = &[
     "fish",
     "dash",
     "ksh",
+    "mksh",
+    "ash",
+    "csh",
+    "tcsh",
+    "nu",
+    "xonsh",
+    "elvish",
     "cmd",
     "pwsh",
     "powershell",
 ];
-fn is_shell(prog: &str) -> bool {
+/// Programs that run another program, a command string or a script given as an argument:
+/// a templated value anywhere in their argv could become code.
+const WRAPPERS: &[&str] = &[
+    // run another program
+    "env",
+    "nice",
+    "nohup",
+    "timeout",
+    "sudo",
+    "doas",
+    "su",
+    "runuser",
+    "xargs",
+    "busybox",
+    "toybox",
+    "stdbuf",
+    "setsid",
+    "time",
+    "chroot",
+    "unshare",
+    "nsenter",
+    "flock",
+    "ionice",
+    "taskset",
+    "chrt",
+    "script",
+    "watch",
+    "parallel",
+    "exec",
+    "command",
+    "start",
+    "wsl",
+    "ssh",
+    "rsh",
+    "npx",
+    "bunx",
+    "dotnet",
+    "cscript",
+    "wscript",
+    "mshta",
+    "rundll32",
+    "runas",
+    "schtasks",
+    "at",
+    "systemd-run",
+    "strace",
+    "ltrace",
+    "gdb",
+    "valgrind",
+    // interpret a script argument
+    "python",
+    "pypy",
+    "node",
+    "nodejs",
+    "deno",
+    "bun",
+    "perl",
+    "ruby",
+    "php",
+    "lua",
+    "luajit",
+    "tclsh",
+    "wish",
+    "osascript",
+    "awk",
+    "gawk",
+    "mawk",
+    "nawk",
+    "sed",
+    "make",
+    "gmake",
+    "find",
+    "vim",
+    "nvim",
+    "vi",
+    "ex",
+    "emacs",
+    "rscript",
+    "julia",
+    "groovy",
+    "jshell",
+    "expect",
+    "m4",
+    "jq",
+];
+/// Lower-cased basename without `.exe` and a trailing version (`python3.12` → `python`).
+fn prog_base(prog: &str) -> String {
     let base = prog
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or(prog)
         .to_lowercase();
     let base = base.strip_suffix(".exe").unwrap_or(&base);
-    SHELLS.contains(&base)
+    let v = base.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-');
+    if v.is_empty() { base } else { v }.to_string()
+}
+fn is_shell(prog: &str) -> bool {
+    SHELLS.contains(&prog_base(prog).as_str())
+}
+/// Why templating into this argv is refused: argv[0] is a shell, wrapper or interpreter,
+/// or any literal element names a shell (`env sh -c …`). `None` ⇒ allowed.
+fn templating_refused(argv: &[String]) -> Option<String> {
+    if !argv.iter().skip(1).any(|x| template::has_template(x)) {
+        return None;
+    }
+    let prog = argv.first()?;
+    let b = prog_base(prog);
+    if SHELLS.contains(&b.as_str()) || WRAPPERS.contains(&b.as_str()) {
+        return Some(format!(
+            "templating into the arguments of {prog} (a shell, wrapper or interpreter) is refused; pass the value through env"
+        ));
+    }
+    if let Some(sh) = argv
+        .iter()
+        .find(|x| !template::has_template(x) && is_shell(x))
+    {
+        return Some(format!(
+            "templating into an argv that runs {sh} is refused; pass the value through env"
+        ));
+    }
+    None
+}
+/// A rendered value that a program would read as an option (`-x`, `--upload-pack=…`, and
+/// `/x` on Windows).
+fn looks_like_option(s: &str) -> bool {
+    s.starts_with('-') || (cfg!(windows) && s.starts_with('/'))
+}
+/// Run-time check of the rendered argv against its source: a templated element must not
+/// turn into an option unless it follows a literal `--`.
+fn check_rendered(raw: &[String], rendered: &[String]) -> Result<(), String> {
+    if raw.len() != rendered.len() {
+        return Err("argv changed while rendering".into());
+    }
+    let mut after_dd = false;
+    for (i, (r, v)) in raw.iter().zip(rendered).enumerate().skip(1) {
+        if r == "--" {
+            after_dd = true;
+            continue;
+        }
+        if !after_dd && template::has_template(r) && !looks_like_option(r) && looks_like_option(v) {
+            return Err(format!(
+                "argv[{i}] {r:?} renders to an option ({:?}); put a literal \"--\" before it",
+                v.chars().take(40).collect::<String>()
+            ));
+        }
+    }
+    Ok(())
+}
+/// `inherit_env` may not pull Neil's own, login or secret variables into a child (their
+/// values would not be in the run's redactor).
+fn reserved_inherit(k: &str) -> bool {
+    let k = k.to_ascii_uppercase();
+    ["NEIL_", "CLAUDE_", "ANTHROPIC_"]
+        .iter()
+        .any(|p| k.starts_with(p))
 }
 fn env_name_ok(k: &str) -> bool {
     let mut c = k.chars();
@@ -302,25 +459,34 @@ impl StepKind for Run {
             if template::has_template(prog) {
                 return Err("the program (argv[0]) cannot be templated".into());
             }
-            if is_shell(prog) && a[1..].iter().any(|x| template::has_template(x)) {
-                return Err(format!(
-                    "templating into a {prog} script is refused; pass the value through env"
-                ));
+            if let Some(why) = templating_refused(a) {
+                return Err(why);
             }
         }
         for k in &r.inherit_env {
             if !env_name_ok(k) {
                 return Err(format!("bad inherit_env name {k:?}"));
             }
+            if reserved_inherit(k) {
+                return Err(format!(
+                    "inherit_env {k:?}: NEIL_*, CLAUDE_*, ANTHROPIC_* are reserved (use {{ secret = \"…\" }})"
+                ));
+            }
         }
         for (k, v) in &r.env {
             if !env_name_ok(k) {
                 return Err(format!("bad env name {k:?}"));
             }
-            if let EnvSpec::Secret(s) = v
-                && template::has_template(&s.secret)
-            {
-                return Err("a secret name cannot be templated".into());
+            if let EnvSpec::Secret(s) = v {
+                if template::has_template(&s.secret) {
+                    return Err("a secret name cannot be templated".into());
+                }
+                if !neil_core::config::profile::valid_env_secret_name(&s.secret) {
+                    return Err(format!(
+                        "bad secret name {:?} ([a-z0-9][a-z0-9_-]*, no consecutive '-'/'_')",
+                        s.secret
+                    ));
+                }
             }
         }
         Ok(())
@@ -345,6 +511,16 @@ impl StepKind for Run {
     async fn run(&self, cx: &StepCx<'_>) -> Result<Outputs, String> {
         let r: RunP = parse(cx.params)?;
         let argv = r.argv(Os::current()).ok_or("no argv for this OS")?.clone();
+        // Fail closed at run time too: re-check the source argv, then what it rendered to.
+        let raw: RunP = parse(cx.raw)?;
+        let raw_argv = raw.argv(Os::current()).ok_or("no argv for this OS")?;
+        if let Some(why) = templating_refused(raw_argv) {
+            return Err(why);
+        }
+        check_rendered(raw_argv, &argv)?;
+        if let Some(k) = r.inherit_env.iter().find(|k| reserved_inherit(k)) {
+            return Err(format!("inherit_env {k:?} is reserved"));
+        }
         let mut env = vec![];
         for (k, v) in r.env {
             let v = match v {
@@ -698,6 +874,43 @@ profile = "work""#))
             .is_err()
         );
         assert!(r.validate(&t(r#"argv = ["${{ inputs.p }}"]"#)).is_err());
+        // Wrappers, interpreters and a shell anywhere in argv: templating refused.
+        for argv in [
+            r#"["env", "sh", "-c", "echo ${{ event.question }}"]"#,
+            r#"["/usr/bin/nice", "bash", "-c", "${{ inputs.x }}"]"#,
+            r#"["sudo", "-u", "x", "${{ inputs.x }}"]"#,
+            r#"["timeout", "5", "${{ inputs.x }}"]"#,
+            r#"["xargs", "${{ inputs.x }}"]"#,
+            r#"["busybox", "sh", "-c", "${{ inputs.x }}"]"#,
+            r#"["python3", "-c", "print('${{ inputs.x }}')"]"#,
+            r#"["python3.12", "-c", "${{ inputs.x }}"]"#,
+            r#"["node", "-e", "${{ inputs.x }}"]"#,
+            r#"["perl", "-e", "${{ inputs.x }}"]"#,
+            r#"["ruby", "-e", "${{ inputs.x }}"]"#,
+            r#"["osascript", "-e", "${{ inputs.x }}"]"#,
+            r#"["ssh", "host", "${{ inputs.x }}"]"#,
+            r#"["CMD.EXE", "/c", "${{ inputs.x }}"]"#,
+            r#"["powershell", "-Command", "${{ inputs.x }}"]"#,
+            r#"["wsl", "${{ inputs.x }}"]"#,
+            r#"["awk", "${{ inputs.x }}"]"#,
+            r#"["tool", "--via", "/bin/zsh", "${{ inputs.x }}"]"#,
+        ] {
+            let e = r.validate(&t(&format!("argv = {argv}"))).unwrap_err();
+            assert!(e.contains("refused"), "{argv}: {e}");
+            let e = r
+                .validate(&t(&format!("argv = [\"x\"]\nargv_unix = {argv}")))
+                .unwrap_err();
+            assert!(e.contains("refused"), "{argv}: {e}");
+        }
+        // Without templates these programs are fine (explicit scripts in a trusted file).
+        assert!(
+            r.validate(&t(r#"argv = ["env", "sh", "-c", "ls | wc -l"]"#))
+                .is_ok()
+        );
+        assert!(
+            r.validate(&t(r#"argv = ["git", "fetch", "--", "${{ inputs.x }}"]"#))
+                .is_ok()
+        );
         assert!(r.validate(&t(r#"argv = []"#)).is_err());
         assert!(r.validate(&t(r#"argv_windows = ["x"]"#)).is_err() != cfg!(windows));
         assert!(
@@ -709,6 +922,48 @@ env = { "BAD-NAME" = "1" }"#))
             r.validate(&t(r#"argv = ["x"]
 bogus = 1"#))
                 .is_err()
+        );
+    }
+    #[test]
+    fn run_rendered_options_and_reserved_names() {
+        let v = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let raw = v(&["git", "fetch", "${{ inputs.r }}"]);
+        assert!(check_rendered(&raw, &v(&["git", "fetch", "origin"])).is_ok());
+        let e =
+            check_rendered(&raw, &v(&["git", "fetch", "--upload-pack=touch /tmp/x"])).unwrap_err();
+        assert!(e.contains("option"), "{e}");
+        // After a literal `--` a leading '-' is data.
+        let raw = v(&["git", "fetch", "--", "${{ inputs.r }}"]);
+        assert!(check_rendered(&raw, &v(&["git", "fetch", "--", "-x"])).is_ok());
+        // A literal option prefix is the author's choice.
+        let raw = v(&["gh", "--title=${{ inputs.t }}"]);
+        assert!(check_rendered(&raw, &v(&["gh", "--title=x"])).is_ok());
+        assert!(check_rendered(&raw, &v(&["gh"])).is_err());
+        let r = Run;
+        for k in [
+            "NEIL_SECRET_X",
+            "ANTHROPIC_API_KEY",
+            "CLAUDE_CONFIG_DIR",
+            "neil_x",
+        ] {
+            let e = r
+                .validate(&t(&format!("argv = [\"x\"]\ninherit_env = [\"{k}\"]")))
+                .unwrap_err();
+            assert!(e.contains("reserved"), "{k}: {e}");
+        }
+        assert!(
+            r.validate(&t(r#"argv = ["x"]
+inherit_env = ["GOPATH"]"#))
+                .is_ok()
+        );
+        for n in ["Bad", "a/b", "x--y", "x_-y", "", "-x"] {
+            let src = format!("argv = [\"x\"]\nenv = {{ T = {{ secret = \"{n}\" }} }}");
+            assert!(r.validate(&t(&src)).is_err(), "{n}");
+        }
+        assert!(
+            r.validate(&t(r#"argv = ["x"]
+env = { T = { secret = "gh-token" } }"#))
+                .is_ok()
         );
     }
     #[test]

@@ -449,3 +449,73 @@ pr = "${{ inputs.pr }}"
         .contains("unknown input")
     );
 }
+
+#[tokio::test]
+async fn templated_value_rendering_to_an_option_is_refused_at_run_time() {
+    let src = r#"
+name = "opt"
+[inputs.r]
+required = true
+[[step]]
+id = "fetch"
+kind = "run"
+argv = ["git", "fetch", "${{ inputs.r }}"]
+[[step]]
+id = "safe"
+kind = "run"
+argv = ["git", "fetch", "--", "${{ inputs.r }}"]
+"#;
+    let l = load(src, Origin::User, true);
+    assert!(l.errors.is_empty(), "{:?}", l.errors);
+    let run = |r: &str| {
+        let mut inputs = BTreeMap::new();
+        inputs.insert("r".to_string(), r.to_string());
+        RunOpts {
+            trigger: "manual".into(),
+            inputs,
+            ..Default::default()
+        }
+    };
+    // A value that becomes an option: the step fails, nothing is spawned.
+    let m = Arc::new(Mock::default());
+    let (e, _) = engine(m.clone());
+    let r = e
+        .run(&l, run("--upload-pack=touch /tmp/pwned"))
+        .await
+        .unwrap();
+    assert_eq!(r.status, "failed");
+    assert!(
+        r.steps[0].error.as_deref().unwrap_or("").contains("option"),
+        "{:?}",
+        r.steps[0]
+    );
+    assert!(m.calls().is_empty(), "{:?}", m.calls());
+    // A plain value runs both steps.
+    let m = Arc::new(Mock::default());
+    let (e, _) = engine(m.clone());
+    let r = e.run(&l, run("origin")).await.unwrap();
+    assert_eq!(r.status, "ok", "{r:?}");
+    assert_eq!(m.calls().len(), 2);
+}
+
+#[tokio::test]
+async fn templating_into_a_wrapped_shell_never_runs() {
+    let m = Arc::new(Mock::default());
+    let (e, _) = engine(m.clone());
+    let l = load(
+        r#"
+name = "wrapped"
+[inputs.q]
+default = "x; rm -rf ~"
+[[step]]
+id = "a"
+kind = "run"
+argv = ["env", "sh", "-c", "echo ${{ inputs.q }}"]
+"#,
+        Origin::User,
+        true,
+    );
+    assert!(l.errors.join("\n").contains("refused"), "{:?}", l.errors);
+    assert!(e.run(&l, RunOpts::default()).await.is_err());
+    assert!(m.calls().is_empty());
+}

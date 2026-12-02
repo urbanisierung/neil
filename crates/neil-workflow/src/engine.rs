@@ -349,6 +349,7 @@ impl Engine {
                         let cx = StepCx {
                             host: &*self.host,
                             params: &params,
+                            raw: &s.params,
                             step_id: &s.id,
                             ctx: &ctx,
                             log: &line,

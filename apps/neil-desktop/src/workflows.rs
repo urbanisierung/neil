@@ -28,6 +28,9 @@ pub struct WfHost {
     pub profile: String,
     /// Drive the orchestrator while waiting (CLI). The GUI drives it already.
     pub drive: bool,
+    /// Session → the question last handed to an `answer` step (what its `when` was checked
+    /// against). `answer` takes it and refuses unless the prompt on screen asks the same.
+    asked: std::sync::Mutex<std::collections::HashMap<String, String>>,
 }
 
 impl WfHost {
@@ -40,7 +43,11 @@ impl WfHost {
             history,
             profile,
             drive,
+            asked: Default::default(),
         }
+    }
+    fn asked(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, String>> {
+        self.asked.lock().unwrap_or_else(|p| p.into_inner())
     }
     fn pr(s: &str) -> Result<PrRef, String> {
         let (repo, number) = parse_pr(s)?;
@@ -63,12 +70,10 @@ impl WfHost {
 }
 
 /// `NEIL_SECRET_<NAME>`, scoped like every other env override to the run's profile
-/// (`…_<PROFILE>` outside `default`), so one login's override never reaches another's.
-fn secret_env_var(profile: &str, name: &str) -> String {
-    neil_core::config::profile::profile_env_var(
-        profile,
-        &format!("NEIL_SECRET_{}", name.to_uppercase().replace('-', "_")),
-    )
+/// (`…__<PROFILE>` outside `default`), so one login's override never reaches another's.
+/// `None` for an invalid secret name or profile.
+fn secret_env_var(profile: &str, name: &str) -> Option<String> {
+    neil_core::config::profile::secret_env_var(profile, name)
 }
 
 /// The desktop notifier is the `os` bridge; a profile without it (or unknown) gets none.
@@ -158,13 +163,21 @@ impl Host for WfHost {
                 "vt.decision" | "vt.decision_cleared" | "user.answered" | "session.exited"
             )
         });
-        Ok(last
+        let q = last
             .filter(|e| e.kind == "vt.decision")
             .and_then(|e| e.data.get("question").and_then(Value::as_str))
-            .map(|q| Redactor::default().redact(q.trim())))
+            .map(|q| Redactor::default().redact(q.trim()));
+        // Remembered for `answer`: it must answer this question, not a newer one.
+        match &q {
+            Some(q) => self.asked().insert(id.to_string(), q.clone()),
+            None => self.asked().remove(id),
+        };
+        Ok(q)
     }
 
     async fn answer(&self, id: &str, a: &str) -> Result<(), String> {
+        // The question the step evaluated (`when`) — taken, so it is used once.
+        let asked = self.asked().remove(id);
         let id = sid(id)?;
         let a = match a {
             "y" => Answer::Yes,
@@ -177,10 +190,19 @@ impl Host for WfHost {
                     .ok_or(format!("bad answer {d:?}"))?,
             ),
         };
-        let g = self
+        // The guard and the question come from one read of the screen; the answer goes in
+        // only if that is the question the step decided on (a newer prompt may have replaced
+        // it since the recorded event, and the guard would bind to the newer one).
+        let (g, on_screen) = self
             .orch
-            .issue_guard(&id)
+            .issue_guard_with_question(&id)
             .ok_or("session is not live here")?;
+        let on_screen = on_screen.map(|q| Redactor::default().redact(q.trim()));
+        if asked.is_none() || on_screen != asked {
+            return Err(
+                "the prompt on screen is not the one the step checked; not answered".into(),
+            );
+        }
         self.orch
             .answer(g, a, Surface::Local)
             .await
@@ -219,11 +241,16 @@ impl Host for WfHost {
             GhWrite::AutoMerge { pr } => {
                 let p = Self::pr(pr)?;
                 self.permitted(&p, GhAction::EnableAutoMerge)?;
+                // Bound to the head commit read now; no valid head ⇒ no write.
+                let snap = self.gh.snapshot(&p).await.map_err(|e| e.to_string())?;
+                let head = neil_runner::shape::CommitSha::new(&snap.head_sha)
+                    .map_err(|e| e.to_string())?;
                 (
                     "wf:auto_merge",
                     Shape::GhPrAutoMerge {
                         repo: p.repo.clone(),
                         number: p.number,
+                        head,
                     },
                     Verify::GhPrAutoMergeEnabled,
                     Precondition::AutoMergeOff,
@@ -255,7 +282,8 @@ impl Host for WfHost {
     }
 
     fn secret(&self, name: &str) -> Result<Secret, String> {
-        let env = secret_env_var(&self.profile, name);
+        let env = secret_env_var(&self.profile, name)
+            .ok_or_else(|| format!("invalid secret name {name:?}"))?;
         if let Ok(v) = std::env::var(&env) {
             let v = zeroize::Zeroizing::new(format!("{v}\n"));
             return Secret::from_reader_line(&mut v.as_bytes()).map_err(|e| e.to_string());
@@ -691,17 +719,109 @@ notify = ["slack"]
     #[test]
     fn secret_env_override_is_profile_scoped() {
         assert_eq!(
-            secret_env_var("default", "gh-token"),
-            "NEIL_SECRET_GH_TOKEN"
+            secret_env_var("default", "gh-token").as_deref(),
+            Some("NEIL_SECRET_GH_TOKEN")
         );
         assert_eq!(
-            secret_env_var("work", "gh-token"),
-            "NEIL_SECRET_GH_TOKEN_WORK"
+            secret_env_var("work", "gh-token").as_deref(),
+            Some("NEIL_SECRET_GH_TOKEN__WORK")
         );
+        // The default profile can no longer read another profile's scoped override.
+        assert_ne!(
+            secret_env_var("default", "gh-token-work"),
+            secret_env_var("work", "gh-token")
+        );
+        // Invalid names never resolve (no keychain lookup either).
+        for n in ["", "Bad", "a/b", "x--y", "../x"] {
+            assert_eq!(secret_env_var("work", n), None, "{n}");
+        }
     }
     #[test]
     fn claude_step_profile_is_explicit_or_the_runs() {
         assert_eq!(step_profile(None, "work"), "work");
         assert_eq!(step_profile(Some("personal".into()), "work"), "personal");
+    }
+}
+
+/// S-05: an `answer` step answers only the question its `when` was evaluated on.
+#[cfg(test)]
+mod answer_binding_tests {
+    use super::WfHost;
+    use neil_backend::FakeBackend;
+    use neil_github::GhClient;
+    use neil_orchestrator::{Deps, Orchestrator, SpawnRequest, SystemClock};
+    use neil_runner::{ProcessExec, Redactor, Runner, RunnerPolicy};
+    use neil_storage::Db;
+    use neil_workflow::{History, Host};
+    use std::sync::Arc;
+
+    const Q1: &[u8] = b"Do you want to run the tests? (y/n)";
+    const Q2: &[u8] = b"\r\x1b[2KDelete the production database? (y/n)";
+
+    async fn host() -> (FakeBackend, WfHost, String) {
+        let fake = FakeBackend::new(vec![Q1.to_vec()]);
+        let cfg = Arc::new(
+            neil_core::config::load_str(include_str!("../../../examples/neil.toml")).unwrap(),
+        );
+        let db = Db::open_in_memory().unwrap();
+        let runner = Arc::new(Runner::new(
+            ProcessExec::new(),
+            RunnerPolicy::with_writes(&[]).unwrap(),
+            Redactor::default(),
+        ));
+        let orch = Orchestrator::new(Deps {
+            cfg: cfg.clone(),
+            db: db.clone(),
+            bus: neil_core::EventBus::new(16),
+            backend: Arc::new(fake.clone()),
+            rules: Arc::new(neil_rules::Rules::compile(&cfg).unwrap()),
+            gate: neil_board::Gate::from_config(&cfg, &crate::wire::GUARD_CEILING).unwrap(),
+            bridges: vec![],
+            clock: Arc::new(SystemClock),
+            redactor: Arc::new(Redactor::default()),
+            profile: "default".into(),
+        });
+        let h = WfHost {
+            orch,
+            db: db.clone(),
+            cfg,
+            gh: GhClient::new(runner),
+            history: History::new(db).unwrap(),
+            profile: "default".into(),
+            drive: true,
+            asked: Default::default(),
+        };
+        let id = h
+            .orch
+            .spawn(SpawnRequest {
+                task: "x".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        h.orch.tick().await;
+        (fake, h, id.to_string())
+    }
+
+    #[tokio::test]
+    async fn stale_question_is_not_answered() {
+        let (fake, h, id) = host().await;
+        let sid = id.parse().unwrap();
+        let q = h.pending_question(&id).await.unwrap().unwrap();
+        assert!(q.contains("run the tests"), "{q}");
+        // Q2 replaces Q1 before the step answers (no tick: the recorded question is Q1)
+        fake.push_output(&sid, Q2).unwrap();
+        let n = fake.inputs(&sid).len();
+        let r = h.answer(&id, "y").await;
+        assert!(r.is_err(), "{r:?}");
+        assert_eq!(fake.inputs(&sid).len(), n, "nothing typed");
+        // without a question evaluated first, nothing is answered either
+        assert!(h.answer(&id, "y").await.is_err());
+        // once Q2 is recorded and evaluated, it is answered
+        h.orch.tick().await;
+        let q = h.pending_question(&id).await.unwrap().unwrap();
+        assert!(q.contains("Delete"), "{q}");
+        h.answer(&id, "y").await.unwrap();
+        assert_eq!(fake.inputs(&sid).last().unwrap(), b"y\r");
     }
 }

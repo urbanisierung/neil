@@ -358,3 +358,127 @@ fn secret_names_cannot_reach_another_profile() {
     );
     assert_eq!(secret_account("Bad", "x"), INVALID_SECRET_ACCOUNT);
 }
+
+#[test]
+fn process_env_inherits_only_the_allowlist() {
+    let c = load_str(BASE).unwrap();
+    let home = Path::new("/home/me");
+    let w = profile(&c, "work").unwrap();
+    let kv = |a: &str, b: &str| (a.to_string(), b.to_string());
+    let inherited = vec![
+        kv("PATH", "/usr/bin"),
+        kv("HOME", "/home/me"),
+        kv("LANG", "C.UTF-8"),
+        kv("LC_ALL", "C"),
+        kv("SLACK_TOKEN", "xoxb-leak"),
+        kv("GH_TOKEN", "ghp-leak"),
+        kv("GITHUB_TOKEN", "ghp-leak"),
+        kv("NEIL_SECRET_X", "leak"),
+        kv("NEIL_SECRET_X__WORK", "leak"),
+        kv("NEIL_PROFILE", "personal"),
+        kv("FOO_OTHERPROFILE", "leak"),
+        kv("FOO__PERSONAL", "leak"),
+        kv("AWS_SECRET_ACCESS_KEY", "leak"),
+        kv("SSH_AUTH_SOCK", "/tmp/agent"),
+        kv("ANTHROPIC_API_KEY", "leak"),
+    ];
+    let env = process_env(inherited, &w.launch_env(Some(home)), &[]);
+    let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
+    for k in ["PATH", "HOME", "LANG", "LC_ALL", "CLAUDE_CONFIG_DIR"] {
+        assert!(names.contains(&k), "{k} missing");
+    }
+    for k in [
+        "SLACK_TOKEN",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "NEIL_SECRET_X",
+        "NEIL_SECRET_X__WORK",
+        "NEIL_PROFILE",
+        "FOO_OTHERPROFILE",
+        "FOO__PERSONAL",
+        "AWS_SECRET_ACCESS_KEY",
+        "SSH_AUTH_SOCK",
+        "ANTHROPIC_API_KEY",
+    ] {
+        assert!(!names.contains(&k), "{k} leaked");
+    }
+    // Explicit extras (e.g. a Bash-exposed tool's GH_TOKEN) are still set.
+    let env = process_env(
+        vec![kv("GH_TOKEN", "inherited")],
+        &[],
+        &[kv("GH_TOKEN", "configured")],
+    );
+    assert_eq!(env, vec![kv("GH_TOKEN", "configured")]);
+}
+
+#[test]
+fn profile_env_vars_are_injective_and_unambiguous() {
+    use neil_core::config::profile::{INVALID_ENV_VAR, profile_env_var, secret_env_var};
+    // The three historical collisions now differ.
+    assert_ne!(
+        secret_env_var("default", "gh-token-work"),
+        secret_env_var("work", "gh-token")
+    );
+    // `a-b` / `a_b` share a suffix: config validation refuses configuring both (below).
+    assert_ne!(secret_env_var("b", "x-a"), secret_env_var("a-b", "x"));
+    assert_eq!(
+        secret_env_var("default", "gh-token").as_deref(),
+        Some("NEIL_SECRET_GH_TOKEN")
+    );
+    assert_eq!(
+        secret_env_var("work", "gh-token").as_deref(),
+        Some("NEIL_SECRET_GH_TOKEN__WORK")
+    );
+    assert_eq!(profile_env_var("work", "SLACK_TOKEN"), "SLACK_TOKEN__WORK");
+    // Consecutive separators / bad names never resolve (fail closed).
+    assert_eq!(secret_env_var("default", "gh--work"), None);
+    assert_eq!(secret_env_var("default", "gh_-work"), None);
+    assert_eq!(secret_env_var("a--b", "x"), None);
+    assert_eq!(secret_env_var("work", "Bad"), None);
+    assert_eq!(secret_env_var("work", ""), None);
+    assert_eq!(profile_env_var("default", "SLACK__WORK"), INVALID_ENV_VAR);
+    assert_eq!(profile_env_var("work", "A-B"), INVALID_ENV_VAR);
+    assert_eq!(profile_env_var("Work", "X"), INVALID_ENV_VAR);
+    // Distinct across a grid of valid (profile, name) pairs, profiles with distinct suffixes.
+    let profiles = ["default", "work", "a-b", "b", "w0", "x-a-b"];
+    let names = [
+        "x",
+        "x-a",
+        "a-b",
+        "gh-token",
+        "gh-token-work",
+        "x-a-b",
+        "b",
+        "x-",
+    ];
+    let mut seen = std::collections::HashMap::new();
+    for p in profiles {
+        for n in names {
+            let v = secret_env_var(p, n).unwrap_or_else(|| panic!("{p}/{n}"));
+            if let Some(prev) = seen.insert(v.clone(), (p, n)) {
+                panic!("{v} for both {prev:?} and {:?}", (p, n));
+            }
+        }
+    }
+}
+
+#[test]
+fn profiles_with_colliding_env_suffixes_are_rejected() {
+    let errs = |src: &str| {
+        check(&load_str(src).unwrap())
+            .err()
+            .unwrap_or_default()
+            .iter()
+            .map(|e| e.to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let e = errs("[global]\ndefault_profile = \"a-b\"\n[profiles.a-b]\n[profiles.a_b]\n");
+    assert!(e.contains("suffix"), "{e}");
+    let e = errs("[profiles.a--b]\n");
+    assert!(e.contains("consecutive"), "{e}");
+    let e = errs("[profiles.a_-b]\n");
+    assert!(e.contains("consecutive"), "{e}");
+    let e = errs("[global]\ndefault_profile = \"a-b\"\n[profiles.a-b]\n[profiles.b]\n");
+    assert!(!e.contains("suffix") && !e.contains("consecutive"), "{e}");
+}

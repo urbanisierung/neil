@@ -313,7 +313,7 @@ fn slack_threads(t: &crate::config::SlackThreads, e: &mut Vec<ConfigError>) {
 }
 
 fn validate_profiles(cfg: &Config, envs: &HashSet<&str>, e: &mut Vec<ConfigError>) {
-    use super::profile::{NOTIFY_BRIDGES, path_ok, valid_profile_name};
+    use super::profile::{NOTIFY_BRIDGES, path_ok, profile_env_suffix, valid_profile_name};
     let dp = cfg.global.default_profile.as_str();
     if !dp.is_empty() && !cfg.profiles.contains_key(dp) {
         e.push(ConfigError::invalid(
@@ -327,6 +327,8 @@ fn validate_profiles(cfg: &Config, envs: &HashSet<&str>, e: &mut Vec<ConfigError
             "required when more than one profile is configured",
         ));
     }
+    // Env overrides are scoped `<VAR>__<SUFFIX>`: each profile needs its own suffix.
+    let mut suffixes: std::collections::HashMap<String, &str> = Default::default();
     for (name, p) in &cfg.profiles {
         let at = |k: &str| format!("profiles.{name}.{k}");
         if !valid_profile_name(name) {
@@ -334,6 +336,23 @@ fn validate_profiles(cfg: &Config, envs: &HashSet<&str>, e: &mut Vec<ConfigError
                 format!("profiles.{name}"),
                 "name must match [a-z0-9][a-z0-9_-]{0,31}",
             ));
+        } else {
+            match profile_env_suffix(name) {
+                None => e.push(ConfigError::invalid(
+                    format!("profiles.{name}"),
+                    "name must not contain consecutive '-' / '_'",
+                )),
+                Some(s) => {
+                    if let Some(other) = suffixes.insert(s.clone(), name) {
+                        e.push(ConfigError::invalid(
+                            format!("profiles.{name}"),
+                            format!(
+                                "same env-var suffix {s:?} as profile {other:?} ('-' and '_' are the same there)"
+                            ),
+                        ));
+                    }
+                }
+            }
         }
         for (k, v) in [
             ("claude_config_dir", &p.claude_config_dir),

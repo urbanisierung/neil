@@ -109,16 +109,32 @@ argv_windows = ["pwsh", "-NoProfile", "-Command", "(Get-ChildItem).Count"]
 The child gets a **cleared environment**: only a portable baseline (`PATH`, `HOME`,
 `USERPROFILE`, `APPDATA`, `SYSTEMROOT`, `TEMP`, `LANG`, `CARGO_HOME`, … — see
 `neil_workflow::proc::BASELINE`), the names listed in `inherit_env = ["GOPATH"]`, and
-the step's `env`. On Windows a batch file needs its full name (`argv_windows =
+the step's `env`. `inherit_env` may not name `NEIL_*`, `CLAUDE_*` or `ANTHROPIC_*`
+variables (their values would not be redacted); use `{ secret = "name" }` instead.
+On Windows a batch file needs its full name (`argv_windows =
 ["npm.cmd", "ci"]`).
 
 `argv` is used unless an OS-specific `argv_linux` / `argv_macos` / `argv_unix` /
 `argv_windows` matches (most specific first). A step without a matching argv fails
 validation on that OS. Each argv element is templated on its own, so a value can
-never split into more arguments. Templating into the script argument of a shell
-(`sh`, `bash`, `zsh`, `fish`, `cmd`, `pwsh`, `powershell` followed by `-c` /
-`/c` / `-Command`) is refused: pass the value through `env` instead. For portable
-scripts prefer a program on every OS (`cargo`, `npm`, `python`, `just`, …) over shell.
+never split into more arguments. Templates are refused in **every** argument (validation
+error, and checked again at run time) when:
+
+* `argv[0]` (basename, case-insensitive, without `.exe` and a version suffix such as
+  `python3.12`) is a shell (`sh`, `bash`, `zsh`, `dash`, `fish`, `ksh`, `cmd`, `pwsh`,
+  `powershell`, …), a wrapper that runs another program (`env`, `nice`, `nohup`,
+  `timeout`, `sudo`, `doas`, `xargs`, `busybox`, `stdbuf`, `setsid`, `time`, `ssh`, `wsl`,
+  `npx`, …) or an interpreter of a script argument (`python*`, `node`, `deno`, `bun`,
+  `perl`, `ruby`, `php`, `lua`, `osascript`, `awk`, `sed`, `make`, `find`, `jq`, …) —
+  the full lists are `SHELLS` / `WRAPPERS` in `neil_workflow::kinds`;
+* or any literal argument's basename is a shell (`["tool", "--via", "/bin/sh", …]`).
+
+Pass such a value through `env` instead. At run time a templated argument whose
+rendered value starts with `-` (on Windows also `/`) is refused — the step fails and
+nothing is spawned — so a value cannot turn into an option (`--upload-pack=…`), unless
+the argument follows a literal `--` (`argv = ["git", "fetch", "--", "${{ inputs.r }}"]`)
+or its own literal text already starts with `-` (`"--title=${{ inputs.t }}"`). For
+portable scripts prefer a program on every OS (`cargo`, `npm`, `just`, …) over shell.
 
 ## Triggers
 
@@ -139,8 +155,10 @@ skipped and logged. An event fires a workflow at most once (dedupe on event id).
 * **Trust**: repository workflows need `neil wf trust` (sha256 pin) before any step runs.
 * **`run` is the only arbitrary command execution in neil**, and only from trusted
   files. No implicit shell, no templating into shell scripts, child killed on timeout.
-* **Secrets**: `{ secret = "name" }` reads `NEIL_SECRET_<NAME>` from neil's environment
-  (`NEIL_SECRET_<NAME>_<PROFILE>` under a profile other than `default`, as for Slack),
+* **Secrets**: `{ secret = "name" }` (`[a-z0-9][a-z0-9_-]*`, no consecutive `-`/`_`;
+  checked at validation) reads `NEIL_SECRET_<NAME>` from neil's environment
+  (`NEIL_SECRET_<NAME>__<PROFILE>` — two underscores — under a profile other than
+  `default`, as for Slack; see [PROFILES.md](PROFILES.md#secrets)),
   else the OS keychain entry `neil secret set <name>` wrote for the active profile
   (`keychain` build feature). The value is added to the run's redactor and never stored,
   logged or templated. Missing ⇒ the step fails.

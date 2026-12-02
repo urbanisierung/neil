@@ -44,7 +44,8 @@ CLAUDE_CONFIG_DIR=~/.claude-personal claude
 ```
 
 Paths must be absolute or start with `~/` (`~` is your own home, never a profile's `home`).
-Profile names: `[a-z0-9][a-z0-9_-]{0,31}`. Without any `[profiles.*]`, Neil behaves as before
+Profile names: `[a-z0-9][a-z0-9_-]{0,31}`, no consecutive `-`/`_`, and unique after
+`-` → `_` (see Secrets). Without any `[profiles.*]`, Neil behaves as before
 with one implicit profile named `default`.
 
 ## Choose the active profile
@@ -59,12 +60,32 @@ profile (asking for another one is refused).
 
 | Guarantee | Enforced in | Test |
 |---|---|---|
-| The process environment is built from scratch (`env_clear`): Neil's environment minus every `CLAUDE_*` / `ANTHROPIC_*` variable, then the profile's `CLAUDE_CONFIG_DIR` / `HOME`, then Neil's own variables | `neil_core::config::process_env`, `CloudCliBackend::command_with_env` | `neil-core/tests/profiles.rs`, `neil-backend/tests/cloud_cli.rs` |
+| The process environment is built from scratch (`env_clear`): only an allowlist of Neil's environment (below; never `CLAUDE_*` / `ANTHROPIC_*`), then the profile's `CLAUDE_CONFIG_DIR` / `HOME`, then Neil's own variables, then Bash-exposed tool auth vars | `neil_core::config::process_env`, `CloudCliBackend::command_with_env` | `neil-core/tests/profiles.rs` (`process_env_inherits_only_the_allowlist`), `neil-backend/tests/cloud_cli.rs` |
 | Program, config dir, working dir and cloud environment come from the session's profile | `Orchestrator::spawn` | `neil-orchestrator/tests/profiles.rs` |
 | Environments and repos outside the profile's allowlist are refused before anything is spawned | `Orchestrator::spawn` | `profile_allowlists_refuse_other_envs_and_repos` |
 | A child runs under its parent's profile | `Orchestrator::spawn` | `child_inherits_parent_profile_and_cannot_switch` |
 | Notifications only over the profile's `notify` bridges (a profile removed from config gets none); a workflow's `notify` step uses its run's profile (`os` bridge) | `Orchestrator::notify`, `WfHost::notify` | `notifications_only_over_the_profiles_bridges`, `workflow_notify_follows_profile_bridges` |
 | Each session is stored with its profile (migration `0002`; older rows become `default`) | `neil-storage` | `storage.rs` |
+
+### What a session inherits from Neil's environment
+
+Only these (`neil_core::config::profile::INHERITED_ENV`; names compared case-insensitively
+on Windows): `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LANGUAGE`, `LC_*`, `TERM`,
+`COLORTERM`, `TMPDIR`, `TZ`, the XDG base dirs (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+`XDG_CACHE_HOME`, `XDG_STATE_HOME`, `XDG_RUNTIME_DIR`, `XDG_CONFIG_DIRS`, `XDG_DATA_DIRS`),
+`DBUS_SESSION_BUS_ADDRESS` (OS keychain for `neil tools mcp`), proxy and CA settings
+(`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `ALL_PROXY` and their lower-case forms,
+`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR`), and on Windows `SYSTEMROOT`,
+`SYSTEMDRIVE`, `WINDIR`, `USERPROFILE`, `USERNAME`, `APPDATA`, `LOCALAPPDATA`,
+`PROGRAMDATA`, `PROGRAMFILES`, `TEMP`, `TMP`, `PATHEXT`, `COMSPEC`, `HOMEDRIVE`, `HOMEPATH`.
+
+Everything else is dropped — in particular `NEIL_*` (incl. `NEIL_SECRET_*`), tokens such as
+`GH_TOKEN` / `GITHUB_TOKEN` or a Slack `env:` credential, other profiles' scoped overrides,
+`GH_*` and `SSH_AUTH_SOCK`. Sessions are `claude --cloud`: git pushes happen in the cloud
+environment with its own credentials, so the local process needs no GitHub token or SSH
+agent. To give a session a credential deliberately, register a tool with
+`expose = "bash"` and an `env` entry ([TOOLS.md](TOOLS.md)); it is set on the child
+explicitly, after the allowlist.
 
 ## Secrets
 
@@ -74,8 +95,12 @@ profile: account `<profile>/<name>` (the implicit `default` profile uses the bar
 Secret names are `[a-z0-9][a-z0-9_-]*` — no `/`, so one profile's name can never reach
 another's entry. `neil secret set` refuses when the config does not load (it will not guess
 the profile). Environment-variable overrides are scoped the same way: outside `default`,
-workflow secrets read `NEIL_SECRET_<NAME>_<PROFILE>` and Slack's `env:VAR` reads
-`VAR_<PROFILE>` (`neil_core::config::profile::profile_env_var`). Extra variables from tools may not use `HOME`, `NEIL_*`, `CLAUDE_*` or
+workflow secrets read `NEIL_SECRET_<NAME>__<PROFILE>` and Slack's `env:VAR` reads
+`VAR__<PROFILE>` — two underscores; `<NAME>` / `<PROFILE>` are upper-cased with `-` → `_`
+(`neil_core::config::profile::profile_env_var`). The `__` separator never occurs inside a
+name, so the mapping is unambiguous: a variable or secret name containing `__` (or
+consecutive `-`/`_`) never resolves, profile names with consecutive `-`/`_` are rejected,
+and two profiles that differ only in `-` vs `_` (`a-b`, `a_b`) cannot both be configured. Extra variables from tools may not use `HOME`, `NEIL_*`, `CLAUDE_*` or
 `ANTHROPIC_*` (the spawn is refused).
 
 ```sh
