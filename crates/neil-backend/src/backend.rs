@@ -22,8 +22,8 @@ pub struct SpawnSpec {
     pub claude_bin: String,
     /// Profile (Claude login) this process runs under.
     pub profile: String,
-    /// The profile's own variables (`CLAUDE_CONFIG_DIR`, `HOME`). Everything login-related
-    /// inherited from Neil is scrubbed before these are applied (`neil_core::config::process_env`).
+    /// The profile's own variables (`CLAUDE_CONFIG_DIR`, `HOME`). Only an allowlist of Neil's
+    /// own variables is inherited before these are applied (`neil_core::config::process_env`).
     pub profile_env: Vec<(String, String)>,
     /// Extra `claude` argv and env (registered CLI tools). Filled at spawn time.
     pub extra: LaunchExtras,

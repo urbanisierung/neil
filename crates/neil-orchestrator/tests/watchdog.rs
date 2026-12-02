@@ -59,3 +59,27 @@ fn context_threshold_edge() {
     let (_, e) = assess(&s, &p(5, false, Some(90)), 4, &th());
     assert_eq!(e, vec![WatchEvent::ContextHigh(90)]);
 }
+
+/// S-05: Q1 replaced by Q2 without a clear in between is a new decision (its question must
+/// be recorded again); a status-line redraw of the same prompt is not.
+#[test]
+fn decision_fires_again_when_the_prompt_changes() {
+    let q = |screen: u8, prompt: u8| Probe {
+        decision: Some(DecisionPrompt {
+            kind: DecisionKind::YesNo,
+            line: "ok? (y/n)".into(),
+            fp: [prompt; 32],
+        }),
+        context_pct: None,
+        fingerprint: [screen; 32],
+    };
+    let (s, e) = assess(&WatchState::default(), &q(1, 10), 0, &th());
+    assert!(matches!(e.as_slice(), [WatchEvent::Decision(d)] if d.fp == [10; 32]));
+    let (s, e) = assess(&s, &q(2, 10), 1, &th());
+    assert!(e.is_empty(), "same prompt, other screen: no new decision");
+    let (_, e) = assess(&s, &q(3, 11), 2, &th());
+    assert!(
+        matches!(e.as_slice(), [WatchEvent::Decision(d)] if d.fp == [11; 32]),
+        "{e:?}"
+    );
+}

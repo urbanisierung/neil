@@ -48,7 +48,8 @@ async fn spawn_script_echoes_env_and_prompt() {
     let mut s = b.spawn(spec(bin.to_str().unwrap(), "do-it")).await.unwrap();
     let mut acc = String::new();
     tokio::time::timeout(Duration::from_secs(10), async {
-        while !acc.contains("prompt=do-it") {
+        // the prompt arrives as one bracketed paste, then a single Enter
+        while !acc.contains("prompt=\x1b[200~do-it\x1b[201~") {
             match s.output.recv().await {
                 Some(x) => acc.push_str(&String::from_utf8_lossy(&x)),
                 None => break,
@@ -221,4 +222,50 @@ async fn extra_env_cannot_override_the_profile_login() {
             "{k}"
         );
     }
+}
+
+#[test]
+fn prompt_is_one_bracketed_paste_and_refuses_controls() {
+    assert_eq!(
+        prompt_bytes("line one\n\tline two").unwrap(),
+        b"\x1b[200~line one\n\tline two\x1b[201~\r".to_vec()
+    );
+    for bad in [
+        "a\x1b[201~\r!rm -rf ~",
+        "a\rb",
+        "a\x03",
+        "a\x7f",
+        "a\u{9b}31m",
+        "a\x1b",
+        "\0",
+    ] {
+        assert!(!prompt_text_ok(bad), "{bad:?}");
+        assert!(
+            matches!(prompt_bytes(bad), Err(BackendError::Spawn(_))),
+            "{bad:?}"
+        );
+    }
+    assert!(prompt_text_ok("é ünïcode ok\n"));
+}
+
+#[tokio::test]
+async fn spawn_refuses_prompt_with_escape_or_cr_and_starts_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("started");
+    let bin = dir.path().join("fake-claude");
+    std::fs::write(
+        &bin,
+        format!("#!/bin/sh\ntouch '{}'\nread p\n", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let b = CloudCliBackend::new();
+    for bad in ["task\x1b[201~\r!true\r", "task\rsubmit early"] {
+        let sp = spec(bin.to_str().unwrap(), bad);
+        let id = sp.session_id.clone();
+        assert!(matches!(b.spawn(sp).await, Err(BackendError::Spawn(_))));
+        assert_eq!(b.pid(&id), None);
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!marker.exists(), "nothing was started");
 }

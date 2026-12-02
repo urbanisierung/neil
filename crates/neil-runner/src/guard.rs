@@ -52,7 +52,27 @@ pub fn check_guard(
 
 pub const MAX_LINE: usize = 4096;
 
-/// Free-text line → bytes: no control characters, ≤ 4 KiB, single trailing `\r`.
+/// Invisible format characters that change how a line reads without being seen: soft
+/// hyphen, Arabic letter mark, zero-width and direction marks, bidi embeddings / overrides /
+/// isolates, word joiner and invisible operators, BOM / zero-width no-break space, tags.
+fn is_format_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{E0000}'..='\u{E007F}'
+    )
+}
+
+/// Free-text line → bytes: no control or invisible format characters, ≤ 4 KiB, single
+/// trailing `\r`.
 pub fn sanitize_line(s: &str) -> Result<Vec<u8>, GuardError> {
     if s.len() > MAX_LINE {
         return Err(GuardError::Invalid("line too long".into()));
@@ -61,6 +81,9 @@ pub fn sanitize_line(s: &str) -> Result<Vec<u8>, GuardError> {
         .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
     {
         return Err(GuardError::Invalid("control character".into()));
+    }
+    if s.chars().any(is_format_char) {
+        return Err(GuardError::Invalid("invisible format character".into()));
     }
     let mut v = s.as_bytes().to_vec();
     v.push(b'\r');

@@ -79,6 +79,47 @@ fn sanitize_line_rules() {
     assert!(sanitize_line(&"a".repeat(4097)).is_err());
 }
 
+/// S-19: bidi controls, zero-width and other invisible format characters are refused (they
+/// make a line read differently from what is typed).
+#[test]
+fn sanitize_line_refuses_invisible_format_characters() {
+    for c in [
+        '\u{00AD}',
+        '\u{061C}',
+        '\u{200B}',
+        '\u{200C}',
+        '\u{200D}',
+        '\u{200E}',
+        '\u{200F}',
+        '\u{202A}',
+        '\u{202B}',
+        '\u{202C}',
+        '\u{202D}',
+        '\u{202E}',
+        '\u{2060}',
+        '\u{2061}',
+        '\u{2064}',
+        '\u{2066}',
+        '\u{2067}',
+        '\u{2068}',
+        '\u{2069}',
+        '\u{FEFF}',
+        '\u{E0000}',
+        '\u{E0001}',
+        '\u{E0041}',
+        '\u{E007F}',
+    ] {
+        let line = format!("rm{c}x");
+        assert!(
+            matches!(sanitize_line(&line), Err(GuardError::Invalid(_))),
+            "U+{:04X}",
+            c as u32
+        );
+    }
+    // visible non-ASCII text is still fine
+    assert!(sanitize_line("héllo wörld — ok ✓ 日本").is_ok());
+}
+
 #[test]
 fn answer_bytes() {
     assert_eq!(Answer::Yes.bytes(), b"y\r");

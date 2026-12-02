@@ -20,7 +20,7 @@ pub enum WatchEvent {
     ContextHigh(u8),
 }
 
-/// Pure, edge-triggered. A pending decision suppresses stall (the decision matters more).
+/// Pure, edge-triggered (a decision fires on every change of prompt). A pending decision suppresses stall (the decision matters more).
 pub fn assess(
     prev: &WatchState,
     probe: &Probe,
@@ -39,6 +39,9 @@ pub fn assess(
     }
     match (&prev.decision, &probe.decision) {
         (None, Some(d)) => ev.push(WatchEvent::Decision(d.clone())),
+        // A different prompt replaced the one pending: it is a new decision (its question is
+        // recorded again, so nothing acts on the previous prompt's question).
+        (Some(a), Some(d)) if a.fp != d.fp => ev.push(WatchEvent::Decision(d.clone())),
         (Some(_), None) => ev.push(WatchEvent::DecisionCleared),
         _ => {}
     }

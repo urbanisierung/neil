@@ -32,12 +32,14 @@ impl<T: SlackTransport> SlackBridge<T> {
         }
     }
 
-    /// Pure Block Kit payload.
+    /// Pure Block Kit payload. Title and text are escaped for mrkdwn (session output is
+    /// untrusted: `<!channel>` or `<https://x|label>` must stay text).
     pub fn payload(m: &Outbound) -> Value {
-        let head = format!("{} *{}*", glyph(m), m.title);
+        let (title, text) = (mrkdwn_escape(&m.title), mrkdwn_escape(&m.text));
+        let head = format!("{} *{}*", glyph(m), title);
         let mut blocks = vec![
             json!({"type":"section","text":{"type":"mrkdwn","text":head}}),
-            json!({"type":"section","text":{"type":"mrkdwn","text":m.text}}),
+            json!({"type":"section","text":{"type":"mrkdwn","text":text}}),
             json!({"type":"context","elements":[{"type":"mrkdwn","text":format!("session `{}`", m.session_id)}]}),
         ];
         if m.light == neil_core::Light::Red {
@@ -46,11 +48,22 @@ impl<T: SlackTransport> SlackBridge<T> {
                 {"type":"button","action_id":"neil_answer","text":{"type":"plain_text","text":"No"},"value":"no"}
             ]}));
         }
-        let mut v = json!({"text": format!("{}: {}", m.title, m.text), "blocks": blocks});
+        let mut v = json!({"text": format!("{title}: {text}"), "blocks": blocks});
         if let Some(t) = &m.thread {
             v["thread_ts"] = json!(t);
         }
         v
+    }
+
+    /// Text escaped for mrkdwn (see [`Self::payload`]).
+    pub fn mrkdwn_escape(s: &str) -> String {
+        mrkdwn_escape(s)
+    }
+
+    /// Whether `url` may be used as the incoming-webhook URL: `https://hooks.slack.com/…`,
+    /// no user info, no port.
+    pub fn webhook_url_ok(url: &str) -> bool {
+        webhook_url_ok(url)
     }
 
     /// Slack user id of whoever produced a socket-mode envelope.
@@ -113,6 +126,40 @@ impl<T: SlackTransport> SlackBridge<T> {
             _ => None,
         }
     }
+}
+
+/// Slack's control characters in message text: `&` → `&amp;`, `<` → `&lt;`, `>` → `&gt;`.
+fn mrkdwn_escape(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => o.push_str("&amp;"),
+            '<' => o.push_str("&lt;"),
+            '>' => o.push_str("&gt;"),
+            c => o.push(c),
+        }
+    }
+    o
+}
+
+/// Host every incoming-webhook URL must point at.
+const WEBHOOK_HOST: &str = "hooks.slack.com";
+
+/// Whether `url` is an incoming-webhook URL Neil may post to: `https`, host exactly
+/// [`WEBHOOK_HOST`], no user info, no explicit port. Checked on the raw text as well as on
+/// the parsed URL, so a parser quirk cannot move the request to another host.
+fn webhook_url_ok(url: &str) -> bool {
+    let prefix = format!("https://{WEBHOOK_HOST}/");
+    if !url.starts_with(&prefix) || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    reqwest::Url::parse(url).is_ok_and(|u| {
+        u.scheme() == "https"
+            && u.username().is_empty()
+            && u.password().is_none()
+            && u.port().is_none()
+            && u.host_str() == Some(WEBHOOK_HOST)
+    })
 }
 
 fn glyph(m: &Outbound) -> &'static str {
@@ -181,13 +228,28 @@ mod net {
         http: reqwest::Client,
     }
 
+    /// Every request (webhook post, socket open) gives up after this.
+    const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
     impl HttpSlackTransport {
-        pub fn new(webhook: Secret, app_token: Option<Secret>) -> Self {
-            Self {
+        /// Refused unless the webhook URL passes [`webhook_url_ok`] (never echoed).
+        pub fn new(webhook: Secret, app_token: Option<Secret>) -> Result<Self, BridgeError> {
+            if !webhook_url_ok(webhook.expose()) {
+                return Err(BridgeError::Transport(format!(
+                    "webhook url must be https://{WEBHOOK_HOST}/…"
+                )));
+            }
+            let http = reqwest::Client::builder()
+                .timeout(TIMEOUT)
+                .connect_timeout(TIMEOUT)
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(te)?;
+            Ok(Self {
                 webhook,
                 app_token,
-                http: reqwest::Client::new(),
-            }
+                http,
+            })
         }
     }
 

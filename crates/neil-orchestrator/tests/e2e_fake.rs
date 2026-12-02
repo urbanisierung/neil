@@ -315,3 +315,163 @@ async fn inbound_uses_guard_from_notify_time() {
     );
     assert!(h.fake.inputs(&id).iter().all(|i| i != b"y\r"));
 }
+
+// ---- security fixes ----
+
+/// S-01: a task or title with a control character is refused before anything is stored or
+/// started (it would be typed into the terminal as keystrokes).
+#[tokio::test]
+async fn spawn_refuses_control_characters_in_task_and_title() {
+    let h = harness(cfg(), vec![b"ok".to_vec()]);
+    let bad_tasks = [
+        "review\x1b[201~\r!rm -rf ~\r",
+        "a\rb",
+        "stop\x03",
+        "csi\u{9b}2J",
+        "del\x7f",
+    ];
+    for t in bad_tasks {
+        let r = h.o.spawn(req(t)).await;
+        assert!(matches!(r, Err(OrchError::Denied(_))), "{t:?} {r:?}");
+    }
+    let r =
+        h.o.spawn(SpawnRequest {
+            title: Some("t\x1b]0;x\x07".into()),
+            ..req("fine")
+        })
+        .await;
+    assert!(matches!(r, Err(OrchError::Denied(_))), "{r:?}");
+    let rows =
+        h.db.list_sessions(neil_storage::SessionFilter::default())
+            .unwrap();
+    assert!(rows.is_empty(), "nothing stored or spawned");
+    // newlines and tabs are text (the backend pastes the prompt as one block)
+    h.o.spawn(req("line one\n\tline two")).await.unwrap();
+}
+
+const FREE_Q: &[u8] = b"Do you want to use the main branch?";
+const MENU_Q: &[u8] =
+    b"Run `cargo test`?\r\n\r\n\xE2\x9D\xAF 1. Yes\r\n  2. Yes, and don't ask again\r\n  3. No\r\n";
+
+fn remote_lines() -> neil_core::config::Config {
+    let mut c = cfg();
+    c.surface.remote.enabled = true;
+    c.surface.remote.verbs = vec!["answer".into(), "send_line".into()];
+    c
+}
+
+/// S-04: a remote line is a free-text answer only: never a menu digit, never typed into a
+/// menu, never twice into the same prompt, never a shell / slash command.
+#[tokio::test]
+async fn remote_send_line_only_answers_a_free_text_question_once() {
+    // a numbered menu: "2" (the digit) and any other line are refused
+    let h = harness(remote_lines(), vec![MENU_Q.to_vec()]);
+    let id = h.o.spawn(req("x")).await.unwrap();
+    h.o.tick().await;
+    let n = h.fake.inputs(&id).len();
+    for line in ["2", "hello"] {
+        let g = h.o.issue_guard(&id).unwrap();
+        let r = h.o.send_line(g, line, Surface::Remote).await;
+        assert!(matches!(r, Err(OrchError::Denied(_))), "{line:?} {r:?}");
+    }
+    let r =
+        h.o.handle_inbound(
+            "slack",
+            Inbound::Line {
+                thread: "mock-1".into(),
+                text: "2".into(),
+            },
+        )
+        .await;
+    assert!(matches!(r, Err(OrchError::Denied(_))), "{r:?}");
+    assert_eq!(h.fake.inputs(&id).len(), n, "nothing typed into the menu");
+
+    // a free-text question: commands and lone letters / digits are refused
+    let h = harness(remote_lines(), vec![FREE_Q.to_vec()]);
+    let id = h.o.spawn(req("x")).await.unwrap();
+    h.o.tick().await;
+    let n = h.fake.inputs(&id).len();
+    for line in ["!cmd", " !cmd", "/compact", "Y", "n", "7"] {
+        let g = h.o.issue_guard(&id).unwrap();
+        let r = h.o.send_line(g, line, Surface::Remote).await;
+        assert!(matches!(r, Err(OrchError::Denied(_))), "{line:?} {r:?}");
+    }
+    assert_eq!(h.fake.inputs(&id).len(), n);
+    // the guard stored at notify time answers it once
+    let thread = "mock-1".to_string();
+    h.o.handle_inbound(
+        "slack",
+        Inbound::Line {
+            thread: thread.clone(),
+            text: "main".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(h.fake.inputs(&id).last().unwrap(), b"main\r");
+    let n = h.fake.inputs(&id).len();
+    // ...and never again: neither the stored guard nor a fresh one
+    let r =
+        h.o.handle_inbound(
+            "slack",
+            Inbound::Line {
+                thread,
+                text: "develop".into(),
+            },
+        )
+        .await;
+    assert!(r.is_err(), "{r:?}");
+    let g = h.o.issue_guard(&id).unwrap();
+    assert!(g.fingerprint.is_none(), "answered");
+    let r = h.o.send_line(g, "develop", Surface::Remote).await;
+    assert!(matches!(r, Err(OrchError::NoDecision)), "{r:?}");
+    assert_eq!(h.fake.inputs(&id).len(), n, "second line not typed");
+}
+
+/// S-04: without a pending prompt a remote line is refused (a local one may still type into
+/// the session's input).
+#[tokio::test]
+async fn remote_send_line_needs_a_pending_prompt() {
+    let h = harness(remote_lines(), vec![b"just working".to_vec()]);
+    let id = h.o.spawn(req("x")).await.unwrap();
+    h.o.tick().await;
+    let g = h.o.issue_guard(&id).unwrap();
+    let r = h.o.send_line(g, "hello", Surface::Remote).await;
+    assert!(matches!(r, Err(OrchError::NoDecision)), "{r:?}");
+    let g = h.o.issue_guard(&id).unwrap();
+    h.o.send_line(g, "hello", Surface::Local).await.unwrap();
+    assert_eq!(h.fake.inputs(&id).last().unwrap(), b"hello\r");
+}
+
+/// S-05: Q1 replaced by Q2 records Q2 as the pending question, and the guard issued now
+/// carries Q2 (read from the screen it is bound to).
+#[tokio::test]
+async fn a_new_prompt_is_recorded_and_bound_to_the_guard() {
+    let h = harness(cfg(), vec![b"Do you want to proceed? (y/n)".to_vec()]);
+    let id = h.o.spawn(req("x")).await.unwrap();
+    h.o.tick().await;
+    let (_, q1) = h.o.issue_guard_with_question(&id).unwrap();
+    assert!(
+        q1.as_deref().is_some_and(|q| q.contains("proceed")),
+        "{q1:?}"
+    );
+    h.fake
+        .push_output(&id, b"\r\x1b[2KDelete the production database? (y/n)")
+        .unwrap();
+    let (g, q2) = h.o.issue_guard_with_question(&id).unwrap();
+    assert!(
+        q2.as_deref().is_some_and(|q| q.contains("Delete")),
+        "{q2:?}"
+    );
+    assert!(g.fingerprint.is_some());
+    h.o.tick().await;
+    let qs: Vec<String> =
+        h.db.events_since(&id, 0)
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == "vt.decision")
+            .filter_map(|e| e.data.get("question")?.as_str().map(String::from))
+            .collect();
+    assert_eq!(qs.len(), 2, "{qs:?}");
+    assert_eq!(Some(&qs[1]), q2.as_ref(), "recorded = bound question");
+}

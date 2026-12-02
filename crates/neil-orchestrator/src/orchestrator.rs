@@ -5,7 +5,7 @@ use crate::{
     watchdog::{WatchEvent, WatchState, assess},
 };
 use bytes::Bytes;
-use neil_backend::{BackendError, ExitStatus, PtySize, SessionBackend, SpawnSpec};
+use neil_backend::{BackendError, ExitStatus, PtySize, SessionBackend, SpawnSpec, prompt_text_ok};
 use neil_board::{Gate, Surface, Verb};
 use neil_bridge::{CommBridge, Inbound, Outbound};
 use neil_core::{
@@ -179,6 +179,18 @@ impl Live {
 /// Session a bridge thread belongs to + the guard captured at notify time.
 type ThreadEntry = (SessionId, Option<PtyGuard>);
 
+/// A remote line that a menu, a yes / no prompt or the agent's input would act on as a choice
+/// or a command rather than as text: a lone digit, `y` / `n` (any case), or a line starting
+/// with `!` (shell) or `/` (slash command).
+fn remote_line_refused(line: &str) -> bool {
+    let t = line.trim();
+    let lone = |c: char| c.is_ascii_digit() || matches!(c.to_ascii_lowercase(), 'y' | 'n');
+    let mut cs = t.chars();
+    matches!((cs.next(), cs.next()), (Some(c), None) if lone(c))
+        || t.starts_with('!')
+        || t.starts_with('/')
+}
+
 pub struct Orchestrator {
     pub(crate) d: Deps,
     live: Mutex<HashMap<SessionId, Live>>,
@@ -238,6 +250,12 @@ impl Orchestrator {
     // ---------- spawn / queue ----------
 
     pub async fn spawn(&self, r: SpawnRequest) -> Result<SessionId, OrchError> {
+        // The task may carry untrusted text (a workflow can template a PR body into it) and
+        // it is typed into the session's terminal: a control character would be a keystroke.
+        // Refused before anything is stored or started.
+        if !prompt_text_ok(&r.task) || r.title.as_deref().is_some_and(|t| !prompt_text_ok(t)) {
+            return Err(OrchError::Denied("control character in task or title"));
+        }
         let cfg = &self.d.cfg;
         let parent_profile = match &r.parent {
             Some(p) => Some(self.d.db.get_session(p)?.profile),
@@ -296,6 +314,9 @@ impl Orchestrator {
             task: &r.task,
             parent: r.parent.as_ref(),
         })?;
+        if !prompt_text_ok(&prompt.text) {
+            return Err(OrchError::Denied("control character in prompt"));
+        }
         let id = SessionId::new();
         let now = self.d.clock.now();
         self.d.db.insert_session(&SessionRow {
@@ -548,24 +569,51 @@ impl Orchestrator {
     /// taken from the screen at this moment (not from the last watchdog tick) and is `None`
     /// when there is no prompt or the prompt on screen was already answered.
     pub fn issue_guard(&self, id: &SessionId) -> Option<PtyGuard> {
-        let (pid, generation, fingerprint) = {
+        self.issue_guard_with_question(id).map(|(g, _)| g)
+    }
+
+    /// [`Self::issue_guard`] plus the question of the pending prompt, read from the same
+    /// screen the guard is bound to (under the same lock), extracted and redacted exactly as
+    /// the `vt.decision` event records it. `None` when there is no unanswered prompt. A
+    /// caller that decided what to answer from a recorded question compares it with this one
+    /// before answering with the guard (a newer prompt may be on screen).
+    pub fn issue_guard_with_question(&self, id: &SessionId) -> Option<(PtyGuard, Option<String>)> {
+        let (pid, generation, fingerprint, question) = {
             let mut g = lock(&self.live);
             let l = g.get_mut(id)?;
             l.pump();
             let vt = lock(&l.vt);
             let p = neil_vt::probe(&**vt, &self.pats);
             let pending = p.decision.is_some_and(|d| l.ack_fp != Some(d.fp));
-            (l.pid, vt.generation(), pending.then_some(p.fingerprint))
+            let question = pending.then(|| self.decision_question(&vt.screen_text()));
+            (
+                l.pid,
+                vt.generation(),
+                pending.then_some(p.fingerprint),
+                question,
+            )
         };
         let state = self.d.db.get_session(id).ok()?.state;
-        Some(PtyGuard {
+        let g = PtyGuard {
             session_id: id.clone(),
             pid,
             state,
             generation,
             fingerprint,
             issued_at: Instant::now(),
-        })
+        };
+        Some((g, question))
+    }
+
+    /// What a prompt on `screen` asks (the probe line of a menu is only its cursor row).
+    /// Redacted before the question is cut to length, so a secret can never survive as a
+    /// fragment at the cut, and again as `emit` does for the recorded event.
+    fn decision_question(&self, screen: &str) -> String {
+        let screen = self.d.redactor.redact(screen);
+        let q = decision::extract(&screen)
+            .map(|a| a.question)
+            .unwrap_or_default();
+        self.d.redactor.redact(&q)
     }
 
     fn allow(&self, via: Surface, v: Verb) -> Result<(), OrchError> {
@@ -639,10 +687,49 @@ impl Orchestrator {
         Ok(())
     }
 
+    /// A free-text line. Same single-lock re-probe as [`Self::answer`]: the screen is the one
+    /// the guard was issued for, and a pending prompt must be a free-text question the guard
+    /// was bound to and not answered yet (it is answered by this line). From the local window
+    /// only, a line may also go to a session that shows no prompt at all (typing into its
+    /// input). From any other surface a pending free-text question is required, and a line
+    /// that a menu, a yes / no prompt or the agent's input would read as a choice or a command
+    /// (a lone digit, `y`, `n`, or a leading `!` / `/`) is refused.
     pub async fn send_line(&self, g: PtyGuard, line: &str, via: Surface) -> Result<(), OrchError> {
         self.allow(via, Verb::SendLine)?;
         let bytes = sanitize_line(line)?;
+        if via != Surface::Local && remote_line_refused(line) {
+            return Err(OrchError::Denied("line reads as a choice or a command"));
+        }
         self.guard(&g)?;
+        {
+            let mut live = lock(&self.live);
+            let l = live.get_mut(&g.session_id).ok_or(OrchError::NotRunning)?;
+            l.pump();
+            let vt = lock(&l.vt);
+            if vt.generation() != g.generation {
+                return Err(GuardError::Stale("screen changed".into()).into());
+            }
+            let p = neil_vt::probe(&**vt, &self.pats);
+            match p.decision.as_ref() {
+                Some(prompt) if l.ack_fp != Some(prompt.fp) => {
+                    if g.fingerprint != Some(p.fingerprint) {
+                        return Err(GuardError::Stale("decision changed".into()).into());
+                    }
+                    if prompt.kind != DecisionKind::FreeText {
+                        return Err(OrchError::Denied(
+                            "a line only answers a free-text question",
+                        ));
+                    }
+                    let answered = prompt.fp;
+                    drop(vt);
+                    l.ack_fp = Some(answered);
+                }
+                // An answered prompt still on screen: wait for the session to move on.
+                Some(_) => return Err(OrchError::NoDecision),
+                None if via == Surface::Local && g.fingerprint.is_none() => {}
+                None => return Err(OrchError::NoDecision),
+            }
+        }
         self.d.backend.send_input(&g.session_id, &bytes).await?;
         // only the length is recorded, never the content
         self.emit(&g.session_id, "user.line", json!({"len": line.len()}))
@@ -1043,12 +1130,7 @@ impl Orchestrator {
                         WatchEvent::Resumed => ("vt.resumed", json!({})),
                         WatchEvent::Decision(d) => {
                             l.active = false;
-                            // What was asked (the probe line of a menu is only its cursor row).
-                            // Redacted before the question is cut to length, so a secret
-                            // can never survive as a fragment at the cut.
-                            let screen = self.d.redactor.redact(&lock(&l.vt).screen_text());
-                            let asked = decision::extract(&screen);
-                            let question = asked.map(|a| a.question).unwrap_or_default();
+                            let question = self.decision_question(&lock(&l.vt).screen_text());
                             (
                                 "vt.decision",
                                 json!({"line": d.line, "kind": format!("{:?}", d.kind), "question": question}),

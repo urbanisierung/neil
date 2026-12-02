@@ -226,3 +226,45 @@ fn slack_is_remote_and_never_carries_the_detail() {
     assert!(!b.local());
     assert!(OsNotifyBridge::default().local());
 }
+
+/// H-01: untrusted title / text cannot ping a channel or render a link.
+#[test]
+fn outbound_text_is_mrkdwn_escaped() {
+    let mut m = msg(
+        "<!channel> see <https://evil.example|docs> & go",
+        Light::Red,
+    );
+    m.title = "<@U123> fix".into();
+    let p = SlackBridge::<T>::payload(&m);
+    let b = p["blocks"].as_array().unwrap();
+    assert_eq!(b[0]["text"]["text"], ":red_circle: *&lt;@U123&gt; fix*");
+    assert_eq!(
+        b[1]["text"]["text"],
+        "&lt;!channel&gt; see &lt;https://evil.example|docs&gt; &amp; go"
+    );
+    let all = p.to_string();
+    assert!(!all.contains('<') && !all.contains('>'), "{all}");
+    assert_eq!(SlackBridge::<T>::mrkdwn_escape("a&<b>"), "a&amp;&lt;b&gt;");
+}
+
+/// H-01: the webhook URL must be https on hooks.slack.com, without user info or port.
+#[test]
+fn webhook_url_must_be_https_hooks_slack_com() {
+    let ok = |u: &str| SlackBridge::<T>::webhook_url_ok(u);
+    assert!(ok("https://hooks.slack.com/services/T0/B0/xyz"));
+    for bad in [
+        "http://hooks.slack.com/services/T0/B0/xyz",
+        "https://hooks.slack.com.evil.example/services/x",
+        "https://evil.example/hooks.slack.com/",
+        "https://user:pw@hooks.slack.com/services/x",
+        "https://hooks.slack.com@evil.example/services/x",
+        "https://hooks.slack.com:8443/services/x",
+        "https://hooks.slack.com\\@evil.example/x",
+        "https://hooks.slack.com/services/x y",
+        "ftp://hooks.slack.com/services/x",
+        "hooks.slack.com/services/x",
+        "",
+    ] {
+        assert!(!ok(bad), "{bad}");
+    }
+}
