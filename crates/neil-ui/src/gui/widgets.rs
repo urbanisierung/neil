@@ -11,9 +11,9 @@ pub fn Dot(light: Light) -> Element {
 }
 
 #[component]
-pub fn Hints(hints: Vec<Hint>, labels: bool) -> Element {
+pub fn Hints(hints: Vec<Hint>, show: Vec<bool>) -> Element {
     rsx! {
-        for h in hints {
+        for (h, labels) in hints.into_iter().zip(show) {
             span { class: "hint", key: "{h.keys}{h.label}",
                 span { class: "kbd", "{h.keys}" }
                 if labels { span { class: "hint-label", "{h.label}" } }
@@ -190,6 +190,12 @@ pub fn ConfirmDialog(c: ConfirmView, onaction: EventHandler<Action>) -> Element 
                         onclick: move |_| onaction.call(Action::Submit),
                         span { class: "kbd", "y" }
                         span { class: "btn-label", "{c.yes}" }
+                    }
+                    if let Some(alt) = c.alt.clone() {
+                        span { class: "btn", onclick: move |_| onaction.call(Action::SubmitAlt),
+                            span { class: "kbd", "t" }
+                            span { class: "btn-label", "{alt}" }
+                        }
                     }
                     span { class: "btn", onclick: move |_| onaction.call(Action::Cancel),
                         span { class: "kbd", "n" }

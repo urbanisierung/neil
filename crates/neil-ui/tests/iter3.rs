@@ -180,7 +180,9 @@ fn archive_and_terminate_ask_first() {
     reduce(&mut st, Archive, &ctx);
     assert!(!confirm_view(&st).unwrap().danger);
     let cmds = reduce(&mut st, Submit, &ctx);
-    assert!(matches!(&cmds[..], [Cmd::Archive(id)] if id == &sid("c")));
+    assert!(
+        matches!(&cmds[..], [Cmd::Batch(neil_ui::bulk::Batch::Archive(ids))] if ids == &[sid("c")])
+    );
 
     // a running session whose terminal is elsewhere cannot be stopped from here
     let none = |_: &SessionId| None;

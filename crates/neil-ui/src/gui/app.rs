@@ -4,6 +4,7 @@ use super::{
     handle,
     inspector::InspectorPane,
     terminal::Terminal,
+    triage::{EndedPane, InboxOverlay},
     widgets::{ConfirmDialog, DecisionCard, Dot, Empty, Hints, Notices, Palette, PillView},
 };
 use crate::{
@@ -13,7 +14,7 @@ use crate::{
 use dioxus::prelude::*;
 use dioxus_native::winit::{
     event::{MouseScrollDelta, WindowEvent},
-    keyboard::Key,
+    keyboard::{Key, KeyCode, PhysicalKey},
 };
 use neil_board::{SessionView, Surface};
 use neil_core::SessionId;
@@ -38,7 +39,8 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         Cmd::Terminate(id) => o.terminate(&id).await,
         Cmd::Overlay { id, edit } => o.set_overlay(&id, edit, Surface::Local).await,
         Cmd::OpenPr(l) => return open(&l),
-        Cmd::Refresh => Ok(()),
+        // Batches run through `bulk::run` (see `dispatch`).
+        Cmd::Batch(_) | Cmd::CopyTerm { .. } | Cmd::Refresh => Ok(()),
     };
     r.map_err(|e| e.to_string())
 }
@@ -59,6 +61,9 @@ pub fn App() -> Element {
     let mut detail = use_signal(SessionDetail::default);
     let mut fit = use_signal(|| view::fit(crate::Layout::WINDOW.0 as f32));
     let mut fleet_px = use_signal(|| view::fleet_px(crate::Layout::WINDOW.1 as f32));
+    // Inspector height and footer width, both in logical px at 100 % zoom (`zoom::logical`).
+    let mut insp_px = use_signal(|| view::inspector_px(crate::Layout::WINDOW.1 as f32));
+    let mut foot_w = use_signal(|| crate::Layout::WINDOW.0 as f32);
     // Bumped by the UI when the board should be re-read at once (filter toggles).
     let mut kick = use_signal(|| 0u32);
     let win = dioxus_native::use_window();
@@ -77,6 +82,7 @@ pub fn App() -> Element {
             let (mut kicked, mut shown_why) = (0u32, false);
             let (mut moved_seen, mut moved_left) = (Vec::<SessionId>::new(), 0u32);
             let mut jumped_left = 0u32;
+            let mut jump_seen = 0u64;
             loop {
                 // Anything on the bus (or a lagged receiver) means the board may have changed.
                 let mut dirty = tick == 0;
@@ -92,13 +98,9 @@ pub fn App() -> Element {
                     dirty = true;
                 }
                 // After the app moved the selection, answers are held back for 0.8 s.
-                if ui.peek().jumped {
-                    jumped_left = if jumped_left == 0 {
-                        800
-                    } else {
-                        jumped_left - 40
-                    };
-                    if jumped_left == 0 {
+                {
+                    let (j, seq) = (ui.peek().jumped, ui.peek().jump_seq);
+                    if crate::model::hold_step(j, seq, &mut jump_seen, &mut jumped_left, 40) {
                         ui.write().jumped = false;
                     }
                 }
@@ -154,8 +156,33 @@ pub fn App() -> Element {
                     // Views carry ages, overlay flags and PRs: refresh with every read.
                     views.set(v);
                 }
+                // Since when each needs-you session waits (inbox order, auto-advance): 1 Hz.
+                if tick.is_multiple_of(25) {
+                    let ids = ui.peek().all.needs_me.clone();
+                    let waits: std::collections::BTreeMap<SessionId, i64> = ids
+                        .iter()
+                        .filter_map(|id| {
+                            let t = crate::inbox::waiting_since(&(h.detail)(id).events)?;
+                            Some((id.clone(), t))
+                        })
+                        .collect();
+                    if ui.peek().inbox_waits != waits {
+                        ui.write().inbox_waits = waits;
+                    }
+                }
                 let (sz, sf) = (win.surface_size(), win.scale_factor() as f32);
-                let (win_w, win_h) = (sz.width as f32 / sf, sz.height as f32 / sf);
+                // One scale: the window size at 100 % zoom drives every layout decision.
+                let (win_w, win_h) = crate::zoom::logical(
+                    sz.width as f32 / sf,
+                    sz.height as f32 / sf,
+                    ui.peek().zoom,
+                );
+                if *foot_w.peek() != win_w.round() {
+                    foot_w.set(win_w.round());
+                }
+                if *insp_px.peek() != view::inspector_px(win_h) {
+                    insp_px.set(view::inspector_px(win_h));
+                }
                 if *fit.peek() != view::fit(win_w) {
                     fit.set(view::fit(win_w));
                 }
@@ -163,6 +190,30 @@ pub fn App() -> Element {
                     fleet_px.set(view::fleet_px(win_h));
                 }
                 let sel = ui.peek().selected.clone();
+                // Search over the terminal history: matches are re-read at 4 Hz and when the
+                // query changes (output moves the offsets); the first match is jumped to once.
+                let (query, jump) = {
+                    let st = ui.peek();
+                    (st.search.clone(), st.search_jump)
+                };
+                if let (false, Some(id)) = (query.is_empty(), sel.as_ref())
+                    && (jump || tick.is_multiple_of(6))
+                {
+                    let m = h.orch.vt_search(id, &query);
+                    let changed = ui.peek().search_matches != m;
+                    if changed || jump {
+                        let mut st = ui.write();
+                        st.search_jump = false;
+                        if jump && let Some(first) = m.first() {
+                            st.term_back = *first;
+                            st.search_hit = 0;
+                        }
+                        if st.search_hit >= m.len() {
+                            st.search_hit = 0;
+                        }
+                        st.search_matches = m;
+                    }
+                }
                 let back = ui.peek().term_back;
                 let t = sel.as_ref().and_then(|id| (h.term)(id, back));
                 // The terminal says how far back it really went: keep the state honest.
@@ -207,6 +258,7 @@ pub fn App() -> Element {
         }
     });
 
+    let undo_km = keymap.clone();
     let dispatch = use_callback(move |a: Action| {
         let cmds = {
             let mut st = ui.write();
@@ -230,6 +282,48 @@ pub fn App() -> Element {
                 kick += 1;
                 continue;
             }
+            // A batch is one orchestrator verb per session; the toast counts the outcome.
+            if let Cmd::Batch(b) = cmd {
+                let (o, verb) = (h.orch.clone(), crate::bulk::verb(&b));
+                let archive = matches!(b, crate::bulk::Batch::Archive(_));
+                let undo_key = undo_km.key_for(&Action::Undo);
+                let task = h.rt.spawn(async move { crate::bulk::run(&o, b).await });
+                spawn(async move {
+                    let t = match tokio::task::unconstrained(task).await {
+                        Ok(r) => crate::bulk::toast(verb, archive, undo_key.as_deref(), &r),
+                        Err(e) => crate::Toast::error(format!("Not done — {e}")),
+                    };
+                    ui.write().toast = Some(t);
+                    kick += 1;
+                });
+                continue;
+            }
+            // Copy: plain text of the visible terminal page to the system clipboard through an
+            // external helper (argv only, text on stdin; see `clip.rs`). Reads, never types.
+            if let Cmd::CopyTerm { id, back } = cmd {
+                let o = h.orch.clone();
+                let task = h.rt.spawn_blocking(move || match o.vt_text_at(&id, back) {
+                    None => Err("Terminal not attached here — nothing to copy".to_string()),
+                    Some(t) => {
+                        let n = crate::search::line_count(&t);
+                        crate::clip::copy(&t)
+                            .map(|()| n)
+                            .map_err(|e| format!("Not copied — {e}"))
+                    }
+                });
+                spawn(async move {
+                    let t = match tokio::task::unconstrained(task).await {
+                        Ok(Ok(n)) => crate::Toast::ok(format!(
+                            "Copied {n} {} (raw terminal text)",
+                            if n == 1 { "line" } else { "lines" }
+                        )),
+                        Ok(Err(e)) => crate::Toast::warn(e),
+                        Err(e) => crate::Toast::error(format!("Not copied — {e}")),
+                    };
+                    ui.write().toast = Some(t);
+                });
+                continue;
+            }
             let label = view::cmd_label(&cmd, &ui.peek().all);
             let types = view::cmd_types(&cmd);
             let task = h.rt.spawn(exec(h.orch.clone(), h.open.clone(), cmd));
@@ -251,6 +345,7 @@ pub fn App() -> Element {
     // node and loses that focus after pointer clicks, which would leave the keyboard dead.
     let km = keymap.clone();
     let mut mods = use_signal(|| (false, false, false));
+    let mut meta = use_signal(|| false);
     // Pointer position in logical px, to know which pane the wheel is over.
     let pointer = use_hook(|| Arc::new(std::sync::Mutex::new((0.0f32, 0.0f32))));
     let wheel_win = dioxus_native::use_window();
@@ -272,25 +367,30 @@ pub fn App() -> Element {
             }
             let up = notches > 0.0;
             let steps = (notches.abs().ceil() as i32).clamp(1, 10) * view::WHEEL_ROWS;
+            let z = ui.peek().zoom;
             let (x, _) = *pointer.lock().unwrap_or_else(|e| e.into_inner());
+            let x = crate::zoom::unzoom(x, z);
             let rail = if fit.peek().compact {
                 200.0
             } else {
                 crate::Layout::LEFT_PX as f32
             };
             let sz = wheel_win.surface_size();
-            let w = sz.width as f32 / wheel_win.scale_factor() as f32;
+            let w = crate::zoom::unzoom(sz.width as f32 / wheel_win.scale_factor() as f32, z);
             let inspector = fit.peek().inspector && x > w - crate::Layout::RIGHT_PX as f32;
             if x < rail {
                 let px = *fleet_px.peek();
                 view::scroll_fleet(&mut ui.write(), px, if up { -steps } else { steps });
-            } else if !inspector {
+            } else if inspector {
+                dispatch.call(Action::InspScroll(if up { -steps } else { steps }));
+            } else {
                 dispatch.call(Action::ScrollTerm(if up { steps } else { -steps }));
             }
         }
         WindowEvent::ModifiersChanged(m) => {
             let s = m.state();
             mods.set((s.control_key(), s.shift_key(), s.alt_key()));
+            meta.set(s.meta_key());
         }
         WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
             let name = match &event.logical_key {
@@ -299,8 +399,26 @@ pub fn App() -> Element {
                 _ => return,
             };
             let (ctrl, shift, alt) = *mods.peek();
+            // blitz zooms the document itself on these physical keys (Ctrl / Super, ±0.1);
+            // the model replays the same step so layout maths and renderer share one level.
+            if ctrl || *meta.peek() {
+                let z = match event.physical_key {
+                    PhysicalKey::Code(KeyCode::Equal) => Some(Action::ZoomIn),
+                    PhysicalKey::Code(KeyCode::Minus) => Some(Action::ZoomOut),
+                    PhysicalKey::Code(KeyCode::Digit0) => Some(Action::ZoomReset),
+                    _ => None,
+                };
+                if let Some(z) = z {
+                    dispatch.call(z);
+                    return;
+                }
+            }
+            // Super / Cmd chords are the system's (zoom aside, handled above): never keys here.
+            if *meta.peek() {
+                return;
+            }
             let c = KeyChord::from_key_name(&name, ctrl, shift, alt);
-            let action = km.resolve_in(&c, &ui.peek(), event.repeat);
+            let action = km.resolve_meta(&c, &ui.peek(), event.repeat, false);
             match action {
                 Some(a) => dispatch.call(a),
                 // Backspace on an empty wizard input steps back.
@@ -336,6 +454,12 @@ pub fn App() -> Element {
     // Only the rows of the visible window are annotated and rendered.
     let mut rows = view::fleet_window_at(view::fleet_rows_for(&st), fleet_px(), st.fleet_top);
     view::annotate_rows(&mut rows.rows, &views.read(), det.now, &st.moved);
+    let inbox = matches!(st.mode, Mode::Inbox).then(|| {
+        let vs = views.read();
+        let live = |id: &SessionId| h.orch.is_live(id);
+        let screen = |id: &SessionId| (h.term)(id, 0).map(|t| t.text);
+        crate::inbox::inbox_view(&st, &vs, &screen, &live, &keymap, now())
+    });
     let notices = view::notices_view(&st, det.now.max(now()));
     let theme = if st.light_theme { " theme-light" } else { "" };
     let palette = view::palette_view(&st, &keymap);
@@ -344,8 +468,64 @@ pub fn App() -> Element {
     let acts = view
         .as_ref()
         .map(|v| view::session_actions(v, &h.cfg, &keymap, det.now, st.why))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|mut c| {
+            if !st.marked.is_empty() && crate::bulk::targets_marks(&c.action) {
+                c.label = format!("{} ({} marked)", c.label, st.marked.len());
+            }
+            c
+        })
+        .collect::<Vec<_>>();
+    let fit = fit();
+    let foot = crate::hints::fit_hints(
+        view::footer_hints(&st, &keymap, &h.cfg, view.as_ref(), live),
+        view::mode_label(&st),
+        foot_w(),
+        true,
+    );
+    let details = view
+        .as_ref()
+        .map(|v| view::session_details(v, live))
         .unwrap_or_default();
-    let hints = view::footer_hints(&st, &keymap, &h.cfg, view.as_ref(), live);
+    let attention: Vec<String> = view
+        .as_ref()
+        .map(|v| {
+            v.attention
+                .iter()
+                .map(|a| a.name.replace('_', " "))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut prs = view::pr_cards(&det.prs, &h.cfg, det.now);
+    for c in &mut prs {
+        // Read-only: what the repo's policy would allow; the write path decides again.
+        if let Ok(repo) = c.repo.parse() {
+            let r = neil_core::PrRef {
+                repo,
+                number: c.number,
+            };
+            c.policy = view::policy_tags(&h.orch.policy_verdicts(&r));
+        }
+    }
+    let tl = view::timeline(&det.events, det.now, 14);
+    let blocks = view::inspector_blocks(
+        &details,
+        !attention.is_empty(),
+        acts.len(),
+        why.as_ref(),
+        &prs,
+        &tl.iter().map(|t| !t.detail.is_empty()).collect::<Vec<_>>(),
+    );
+    let (page, top) = view::inspector_page(&blocks, st.insp_top, insp_px());
+    if top != st.insp_top {
+        // A scroll position is view state: write the clamped value back.
+        spawn(async move {
+            if ui.peek().insp_top != top {
+                ui.write().insp_top = top;
+            }
+        });
+    }
     let prompt = view::prompt_view(&st, &h.cfg);
     let help = st.help.then(|| view::help_sections(&keymap, &h.cfg));
     let snap = term();
@@ -353,7 +533,6 @@ pub fn App() -> Element {
         view::decision_view(v, snap.as_ref().map(|t| t.text.as_str()), live, &keymap)
     });
     let toast = st.toast.clone();
-    let fit = fit();
     rsx! {
         style { {CSS} }
         div {
@@ -392,6 +571,9 @@ pub fn App() -> Element {
                                     "{l}"
                                 }
                             }
+                            if let Some(l) = crate::search::label(&st.search, st.search_hit, st.search_matches.len(), None) {
+                                span { class: "tag tag-scroll", "{l}" }
+                            }
                             span { class: "spacer" }
                             if !fit.compact {
                                 if let Some(r) = hd.repo { span { class: "meta", "{r}" } }
@@ -407,7 +589,13 @@ pub fn App() -> Element {
                         DecisionCard { d, onaction: move |a| dispatch.call(a) }
                     }
                     if let Some(t) = snap {
-                        Terminal { html: t.html }
+                        Terminal { html: view::mark_match(t.html, &st.search, &st.search_matches, st.search_hit, t.back) }
+                    } else if let Some(v) = view.as_ref().filter(|v| crate::next_steps::ended(&v.facts.status)) {
+                        EndedPane {
+                            state: view::empty_terminal(v, &det, &keymap, &h.cfg),
+                            steps: crate::next_steps::next_steps(v, &det.prs, &keymap, &h.cfg),
+                            onaction: move |a| dispatch.call(a),
+                        }
                     } else if let Some(v) = view.as_ref() {
                         Empty { state: view::empty_terminal(v, &det, &keymap, &h.cfg) }
                     } else {
@@ -446,13 +634,15 @@ pub fn App() -> Element {
                   div { class: "right",
                     InspectorPane {
                         selected: view.is_some(),
-                        details: view.as_ref().map(|v| view::session_details(v, live)).unwrap_or_default(),
-                        attention: view.as_ref().map(|v| v.attention.iter().map(|a| a.name.replace('_', " ")).collect()).unwrap_or_default(),
+                        details,
+                        attention,
                         actions: acts,
                         why,
-                        prs: view::pr_cards(&det.prs, &h.cfg, det.now),
+                        prs,
+                        page,
+                        page_keys: (keymap.key_for(&Action::InspScroll(-crate::keymap::INSP_PAGE)), keymap.key_for(&Action::InspScroll(crate::keymap::INSP_PAGE))),
                         open_key: keymap.key_for(&Action::OpenPr),
-                        timeline: view::timeline(&det.events, det.now, 14),
+                        timeline: tl,
                         onaction: move |a| dispatch.call(a),
                     }
                   }
@@ -460,16 +650,24 @@ pub fn App() -> Element {
             }
             div { class: "footer",
                 span { class: "mode", "{view::mode_label(&st)}" }
-                Hints { hints, labels: !fit.compact }
+                Hints { hints: foot.hints, show: foot.show }
             }
             if let Some(t) = toast {
-                div { class: "toast toast-{t.class()}",
+                div {
+                    class: if t.undo.is_empty() { "toast toast-{t.class()}" } else { "toast toast-{t.class()} click" },
+                    onclick: {
+                        let undo = !t.undo.is_empty();
+                        move |_| if undo { dispatch.call(Action::Undo) }
+                    },
                     span { class: "toast-dot" }
                     span { "{t.text}" }
                 }
             }
             if let Some(p) = palette {
                 Palette { p, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some(iv) = inbox {
+                InboxOverlay { v: iv, onaction: move |a| dispatch.call(a) }
             }
             if let Some(n) = notices {
                 Notices { n, onaction: move |a| dispatch.call(a) }

@@ -165,13 +165,12 @@ fn bulk_archive_asks_once_and_skips_running_sessions() {
         cv.body
     );
     let cmds = reduce(&mut st, Submit, &ctx!(c, v));
-    let got: Vec<_> = cmds
-        .iter()
-        .map(|c| match c {
-            Cmd::Archive(id) => id.to_string(),
-            o => panic!("unexpected {o:?}"),
-        })
-        .collect();
+    let got: Vec<_> = match &cmds[..] {
+        [Cmd::Batch(neil_ui::bulk::Batch::Archive(ids))] => {
+            ids.iter().map(|id| id.to_string()).collect()
+        }
+        o => panic!("unexpected {o:?}"),
+    };
     assert_eq!(got, ["c", "d"], "the running session is not archived");
     assert!(st.marked.is_empty());
 }
@@ -196,7 +195,9 @@ fn bulk_confirm_never_archives_what_was_marked_after_the_question() {
     st.marked.insert(sid("d"));
     let cmds = reduce(&mut st, Submit, &ctx!(c, v));
     assert_eq!(cmds.len(), 1);
-    assert!(matches!(&cmds[0], Cmd::Archive(id) if id == &sid("c")));
+    assert!(
+        matches!(&cmds[0], Cmd::Batch(neil_ui::bulk::Batch::Archive(ids)) if ids == &[sid("c")])
+    );
 }
 
 #[test]

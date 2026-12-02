@@ -185,10 +185,41 @@ pub enum Action {
     ToggleNotices,
     /// Light / dark theme.
     ToggleTheme,
+    /// Inbox overlay: what needs you, longest waiting first (`inbox.rs`).
+    ToggleInbox,
+    /// Move the inbox highlight (= the selection) by this many rows (not bindable).
+    InboxMove(i32),
+    /// After an answer, go on to the next session that needs you.
+    ToggleAdvance,
+    /// Ended session: spawn wizard prefilled with its repository (`next_steps.rs`).
+    FollowUp,
+    /// Open this tracked pull request of the selected session (pointer; not bindable).
+    OpenPrNum(String, u64),
+    /// Mark the selected row and extend the marks downwards / upwards while moving.
+    MarkDown,
+    MarkUp,
+    /// Undo the last archive while its toast is alive.
+    Undo,
+    /// The second answer of a two-way question (`t`: "this one only").
+    SubmitAlt,
     /// Scroll the terminal back (positive) or forward by this many lines.
     ScrollTerm(i32),
     /// Back to the live tail of the terminal.
     TermLive,
+    /// Zoom (`zoom.rs`). Driven by the physical `Ctrl+=` / `Ctrl+-` / `Ctrl+0` in the shell,
+    /// because the renderer zooms by itself on those keys; never in the palette.
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    /// Page the inspector by this many blocks (negative = up).
+    InspScroll(i32),
+    /// Search the terminal history (a text prompt; `Enter` keeps the highlight).
+    SearchOpen,
+    /// Next (older) / previous (newer) match. Never a bare key: `n` answers prompts.
+    SearchNext,
+    SearchPrev,
+    /// Copy the visible terminal page to the system clipboard as plain text.
+    CopyTerm,
 }
 
 impl Action {
@@ -225,6 +256,12 @@ impl Action {
             "snooze_custom" => Self::SnoozeCustom,
             "notifications" => Self::ToggleNotices,
             "toggle_theme" => Self::ToggleTheme,
+            "inbox" => Self::ToggleInbox,
+            "toggle_advance" => Self::ToggleAdvance,
+            "follow_up" => Self::FollowUp,
+            "mark_down" => Self::MarkDown,
+            "mark_up" => Self::MarkUp,
+            "undo" => Self::Undo,
             "term_page_up" => Self::ScrollTerm(TERM_PAGE),
             "term_page_down" => Self::ScrollTerm(-TERM_PAGE),
             "term_live" => Self::TermLive,
@@ -246,6 +283,8 @@ impl Action {
 
 /// Lines one PgUp / PgDn moves the terminal.
 pub const TERM_PAGE: i32 = 20;
+/// Blocks one `[` / `]` moves the inspector.
+pub const INSP_PAGE: i32 = 3;
 
 #[derive(Clone, Debug)]
 pub struct Keymap(HashMap<KeyChord, Action>);
@@ -293,9 +332,24 @@ impl Keymap {
             ("shift+z", SnoozeCustom),
             ("shift+n", ToggleNotices),
             ("ctrl+t", ToggleTheme),
+            ("shift+i", ToggleInbox),
+            ("shift+a", ToggleAdvance),
+            ("f", FollowUp),
+            ("shift+j", MarkDown),
+            ("shift+k", MarkUp),
+            ("ctrl+z", Undo),
             ("pageup", ScrollTerm(TERM_PAGE)),
             ("pagedown", ScrollTerm(-TERM_PAGE)),
             ("end", TermLive),
+            ("ctrl+=", ZoomIn),
+            ("ctrl+-", ZoomOut),
+            ("ctrl+0", ZoomReset),
+            ("ctrl+f", SearchOpen),
+            ("ctrl+g", SearchNext),
+            ("ctrl+shift+g", SearchPrev),
+            ("ctrl+y", CopyTerm),
+            ("[", InspScroll(-INSP_PAGE)),
+            ("]", InspScroll(INSP_PAGE)),
         ];
         let mut m: HashMap<_, _> = d.into_iter().map(|(k, a)| (chord(k), a)).collect();
         for n in 1..=9u8 {
@@ -348,6 +402,21 @@ impl Keymap {
             .map(KeyChord::label)
     }
 
+    /// [`resolve_in`](Self::resolve_in), but a chord with the Super / Cmd key held means
+    /// nothing here (zoom is handled by the shell on the physical keys before this).
+    pub fn resolve_meta(
+        &self,
+        c: &KeyChord,
+        st: &crate::model::UiState,
+        repeat: bool,
+        meta: bool,
+    ) -> Option<Action> {
+        if meta {
+            return None;
+        }
+        self.resolve_in(c, st, repeat)
+    }
+
     /// What a key press means in the whole UI state. On top of [`resolve`](Self::resolve):
     /// while the help overlay covers the screen only closing it works, and a key held
     /// down (auto-repeat) only repeats movement — never an answer, a confirm or a command.
@@ -365,6 +434,8 @@ impl Keymap {
                 | Action::ChoiceNext
                 | Action::ChoicePrev
                 | Action::ScrollTerm(_)
+                | Action::InboxMove(_)
+                | Action::InspScroll(_)
         );
         if repeat && !moves {
             return None;
@@ -385,14 +456,36 @@ impl Keymap {
         );
         match mode {
             Mode::Normal => self.0.get(c).cloned(),
-            Mode::Confirm(_) => match (c.key.as_str(), c.ctrl || c.alt) {
+            // The inbox is a list over the selected session's card: the answer keys of the
+            // card, movement, close. Nothing else of the keymap works behind it.
+            Mode::Inbox => match self.0.get(c)? {
+                a @ (Action::AnswerYes
+                | Action::AnswerNo
+                | Action::AnswerEnter
+                | Action::AnswerOption(_)) => Some(a.clone()),
+                Action::SelectDown | Action::NextNeedsMe => Some(Action::InboxMove(1)),
+                Action::SelectUp => Some(Action::InboxMove(-1)),
+                Action::ToggleInbox | Action::Cancel => Some(Action::Cancel),
+                _ => None,
+            },
+            Mode::Confirm(q) => match (c.key.as_str(), c.ctrl || c.alt) {
                 ("enter" | "y", false) => Some(Action::Submit),
+                ("t", false) if q.kind == crate::model::ConfirmKind::Unarchive => {
+                    Some(Action::SubmitAlt)
+                }
                 ("esc", _) | ("n", false) => Some(Action::Cancel),
                 _ => None,
             },
             _ => match (c.key.as_str(), c.ctrl || c.alt) {
                 ("enter", false) => Some(Action::Submit),
                 ("esc", _) => Some(Action::Cancel),
+                // Search: next / previous match on chords only; every plain key is text.
+                // Whitelist: a custom [[bind]] on the chord can never smuggle an answer in.
+                _ if matches!(mode, Mode::Search) && c.ctrl && !c.alt && c.key == "g" => self
+                    .0
+                    .get(c)
+                    .filter(|a| matches!(a, Action::SearchNext | Action::SearchPrev))
+                    .cloned(),
                 ("down" | "tab", false) if list => Some(Action::ChoiceNext),
                 ("up", false) if list => Some(Action::ChoicePrev),
                 // The trace is a list, not a text field: letters move too.

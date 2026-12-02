@@ -117,7 +117,8 @@ fn key_names_normalize_to_chords() {
         Some(Action::OpenWizard("spawn".into()))
     );
     assert_eq!(r("C", true, true), Some(Action::Compact));
-    assert_eq!(r("J", false, true), None);
+    assert_eq!(r("J", false, true), Some(Action::MarkDown));
+    assert_eq!(r("Q", false, true), None);
     assert_eq!(
         KeyChord::from_key_name("Backspace", false, false, false).key,
         "backspace"

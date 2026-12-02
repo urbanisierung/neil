@@ -764,11 +764,21 @@ pub fn footer_hints(
             fixed("Esc", "close"),
         ],
         Mode::Note { .. } => vec![fixed("Enter", "save note"), fixed("Esc", "cancel")],
+        Mode::Search => vec![
+            hint(km, &Action::SearchNext, "older match"),
+            hint(km, &Action::SearchPrev, "newer match"),
+            fixed("Enter", "keep place"),
+            fixed("Esc", "cancel"),
+        ],
         Mode::Snooze { .. } => vec![
             fixed("↑/↓", "preset"),
             fixed("Enter", "snooze"),
             fixed("Esc", "cancel"),
         ],
+        Mode::Inbox => crate::inbox::footer_hints(km)
+            .into_iter()
+            .map(Some)
+            .collect(),
         Mode::Notices => vec![
             fixed("↑/↓", "choose"),
             fixed("Enter", "go to session"),
@@ -780,6 +790,7 @@ pub fn footer_hints(
                 match c.kind {
                     ConfirmKind::Archive => "archive",
                     ConfirmKind::ArchiveMany => "archive all",
+                    ConfirmKind::Unarchive => "with its children",
                     ConfirmKind::Terminate => "terminate",
                 },
             ),
@@ -806,8 +817,12 @@ pub fn footer_hints(
             if st.term_back > 0 {
                 v.push(hint(km, &Action::TermLive, "live terminal"));
             }
+            if !st.search.is_empty() {
+                v.push(hint(km, &Action::SearchNext, "next match"));
+            }
             if !st.board.needs_me.is_empty() {
                 v.push(hint(km, &Action::NextNeedsMe, "next needs-me"));
+                v.push(hint(km, &Action::ToggleInbox, "inbox"));
             }
             if sel.is_some() || !st.query.is_empty() {
                 v.push(hint(km, &Action::Filter, "filter"));
@@ -830,8 +845,10 @@ pub fn mode_label(st: &UiState) -> &'static str {
         Mode::Filter => "FILTER",
         Mode::Palette => "COMMAND",
         Mode::Note { .. } => "NOTE",
+        Mode::Search => "SEARCH",
         Mode::Snooze { .. } => "SNOOZE",
         Mode::Notices => "NOTICES",
+        Mode::Inbox => "INBOX",
         Mode::Confirm(_) => "CONFIRM",
     }
 }
@@ -873,6 +890,16 @@ pub fn help_sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
                     &Action::NextNeedsMe,
                     "jump to next session that needs you",
                 ),
+                hint(
+                    km,
+                    &Action::ToggleInbox,
+                    "inbox: everything that needs you, longest waiting first",
+                ),
+                hint(
+                    km,
+                    &Action::ToggleAdvance,
+                    "after an answer, go on to the next one",
+                ),
                 fixed("Click", "select a session"),
             ],
         ),
@@ -889,11 +916,23 @@ pub fn help_sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
         ),
         sec("Sessions", {
             spawn.extend([
-                hint(km, &Action::TogglePin, "pin / unpin"),
-                hint(km, &Action::ToggleMute, "mute / unmute"),
-                hint(km, &Action::Snooze, "snooze 1 h / wake"),
+                hint(km, &Action::TogglePin, "pin / unpin (marked: all of them)"),
+                hint(km, &Action::ToggleMute, "mute / unmute (marked: all)"),
+                hint(km, &Action::Snooze, "snooze 1 h / wake (marked: all)"),
                 hint(km, &Action::SnoozeCustom, "snooze for… (45m, 2h, 3d)"),
                 hint(km, &Action::ToggleMark, "mark for a bulk action"),
+                hint(km, &Action::MarkDown, "mark and extend down (range)"),
+                hint(km, &Action::MarkUp, "mark and extend up (range)"),
+                hint(
+                    km,
+                    &Action::Undo,
+                    "undo the last archive (while its toast shows)",
+                ),
+                hint(
+                    km,
+                    &Action::FollowUp,
+                    "ended session: follow-up in same repo",
+                ),
                 hint(km, &Action::EditNote, "edit note"),
                 hint(km, &Action::OpenPr, "open pull request in browser"),
                 hint(
@@ -923,6 +962,34 @@ pub fn help_sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
                     "terminal: scroll back",
                 ),
                 hint(km, &Action::TermLive, "terminal: back to live"),
+                hint(
+                    km,
+                    &Action::SearchOpen,
+                    &format!(
+                        "search history (older / newer match: {} / {})",
+                        km.key_for(&Action::SearchNext).unwrap_or_default(),
+                        km.key_for(&Action::SearchPrev).unwrap_or_default()
+                    ),
+                ),
+                hint(km, &Action::CopyTerm, "copy the visible terminal page"),
+                hint(
+                    km,
+                    &Action::ZoomIn,
+                    &format!(
+                        "zoom in ({} out, {} reset)",
+                        km.key_for(&Action::ZoomOut).unwrap_or_default(),
+                        km.key_for(&Action::ZoomReset).unwrap_or_default()
+                    ),
+                ),
+                hint(
+                    km,
+                    &Action::InspScroll(crate::keymap::INSP_PAGE),
+                    &format!(
+                        "inspector: page down ({} up)",
+                        km.key_for(&Action::InspScroll(-crate::keymap::INSP_PAGE))
+                            .unwrap_or_default()
+                    ),
+                ),
                 hint(km, &Action::ToggleNotices, "notification trace"),
                 hint(km, &Action::ToggleTheme, "light / dark theme"),
                 hint(km, &Action::ToggleStable, "order by name / by urgency"),
@@ -1059,9 +1126,12 @@ pub struct PromptView {
 
 pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
     match &st.mode {
-        Mode::Normal | Mode::Palette | Mode::Confirm(_) | Mode::Notices => None,
+        Mode::Normal | Mode::Palette | Mode::Confirm(_) | Mode::Notices | Mode::Inbox => None,
         Mode::Snooze { buf, id } => Some(PromptView {
             label: match st.all.find(id) {
+                _ if st.bulk_snooze.len() > 1 => {
+                    format!("snooze {} marked sessions for ›", st.bulk_snooze.len())
+                }
                 Some(n) => format!("snooze “{}” for ›", clip(&n.title, 40)),
                 None => "snooze for ›".into(),
             },
@@ -1076,6 +1146,14 @@ pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
                 .trim()
                 .is_empty()
                 .then(|| st.choice.min(crate::duration::SNOOZE_PRESETS.len() - 1)),
+            done: vec![],
+        }),
+        Mode::Search => Some(PromptView {
+            label: "search history ›".into(),
+            step: None,
+            buf: st.search.clone(),
+            choices: vec![],
+            picked: None,
             done: vec![],
         }),
         Mode::Note { buf, id } => Some(PromptView {
@@ -1268,7 +1346,7 @@ fn clip(s: &str, max: usize) -> String {
 }
 
 /// Approximate advance of a character in the UI font, in em (Inter / DejaVu Sans).
-fn char_em(c: char) -> f32 {
+pub(crate) fn char_em(c: char) -> f32 {
     match c {
         'i' | 'j' | 'l' | '.' | ',' | ':' | ';' | '\'' | '|' | '!' => 0.27,
         'f' | 't' | 'r' | ' ' | '(' | ')' | '[' | ']' | '/' | '-' => 0.36,
@@ -1451,6 +1529,7 @@ pub struct Step {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PrCard {
+    pub repo: String,
     pub number: u64,
     pub url: String,
     pub stage: String,
@@ -1461,6 +1540,33 @@ pub struct PrCard {
     pub updated: String,
     /// Checks / review / auto-merge / mergeability, as far as the last snapshot knows.
     pub indicators: Vec<Indicator>,
+    /// What the repo's policy says about the review-flow actions (quiet tags; filled by the
+    /// shell from `Orchestrator::policy_verdicts`, empty until then).
+    pub policy: Vec<PolicyTag>,
+}
+
+/// One quiet policy tag on a PR card: `merge ✓` or `auto-merge — needs review_flow.auto_merge`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PolicyTag {
+    pub label: String,
+    pub allowed: bool,
+}
+
+/// Tags for the review-flow actions only (`GhAction::FLOW`, in flow order); the forbidden
+/// actions are never shown as choices. Allowed ones are a bare check, blocked ones say why.
+pub fn policy_tags(v: &[neil_orchestrator::PolicyVerdict]) -> Vec<PolicyTag> {
+    neil_orchestrator::GhAction::FLOW
+        .iter()
+        .filter_map(|a| v.iter().find(|x| x.action == *a))
+        .map(|x| PolicyTag {
+            label: if x.allowed {
+                format!("{} ✓", x.action.label())
+            } else {
+                format!("{} — {}", x.action.label(), x.reason)
+            },
+            allowed: x.allowed,
+        })
+        .collect()
 }
 
 /// One small status chip on a PR card.
@@ -1517,6 +1623,7 @@ pub fn pr_cards(prs: &[PrInfo], cfg: &Config, now: i64) -> Vec<PrCard> {
         .map(|p| {
             let at = stages.iter().position(|s| s == &p.stage);
             PrCard {
+                repo: p.repo.clone(),
                 number: p.number,
                 url: format!("github.com/{}/pull/{}", p.repo, p.number),
                 stage: p.stage.clone(),
@@ -1537,6 +1644,7 @@ pub fn pr_cards(prs: &[PrInfo], cfg: &Config, now: i64) -> Vec<PrCard> {
                 problems: p.problems.iter().map(|s| s.replace('_', " ")).collect(),
                 updated: fmt_age(now.saturating_sub(p.updated_at).max(0) as u64),
                 indicators: indicators(p),
+                policy: vec![],
             }
         })
         .collect()
@@ -1699,6 +1807,8 @@ pub struct ConfirmView {
     pub yes: String,
     /// Terminate stops work in progress: the confirm button is red.
     pub danger: bool,
+    /// A second way to say yes, on `t` (unarchive: "this one only").
+    pub alt: Option<String>,
 }
 
 pub fn confirm_view(st: &UiState) -> Option<ConfirmView> {
@@ -1718,6 +1828,7 @@ pub fn confirm_view(st: &UiState) -> Option<ConfirmView> {
                 .into(),
             yes: "archive".into(),
             danger: false,
+            alt: None,
         },
         ConfirmKind::ArchiveMany => {
             let n = c.ids.len();
@@ -1740,6 +1851,7 @@ pub fn confirm_view(st: &UiState) -> Option<ConfirmView> {
                 ),
                 yes: "archive all".into(),
                 danger: false,
+                alt: None,
             }
         }
         ConfirmKind::Terminate => ConfirmView {
@@ -1749,7 +1861,25 @@ pub fn confirm_view(st: &UiState) -> Option<ConfirmView> {
                 .into(),
             yes: "terminate".into(),
             danger: true,
+            alt: None,
         },
+        ConfirmKind::Unarchive => {
+            let n = c.ids.len();
+            ConfirmView {
+                title: format!("Bring back “{name}”?"),
+                body: format!(
+                    "{n} archived child {} below it.",
+                    if n == 1 {
+                        "session sits"
+                    } else {
+                        "sessions sit"
+                    }
+                ),
+                yes: format!("with its {n} {}", if n == 1 { "child" } else { "children" }),
+                danger: false,
+                alt: Some("this one only".into()),
+            }
+        }
     })
 }
 
@@ -1922,6 +2052,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
                 .map(|r| format!(" for {r}"))
                 .unwrap_or_default()
         ),
+        Cmd::Batch(_) | Cmd::CopyTerm { .. } => return None,
         Cmd::Refresh => return None,
     })
 }
@@ -1949,4 +2080,151 @@ pub fn cmd_feedback_for(label: &str, types: bool, res: Result<(), String>) -> To
             clip(&Redactor::default().redact(&e), 140)
         )),
     }
+}
+
+/// Highlight the matched row: by contract `Orchestrator::vt_search` offsets show the match on
+/// the view's top row, so when the view sits exactly on the current match the first row of
+/// the page gets the `vt-match` class. A live view (`back == 0`) is left alone.
+pub fn mark_match(html: String, query: &str, matches: &[usize], hit: usize, back: usize) -> String {
+    if query.is_empty() || back == 0 || matches.get(hit) != Some(&back) {
+        return html;
+    }
+    html.replacen(
+        "<div class=\"vt-row\">",
+        "<div class=\"vt-row vt-match\">",
+        1,
+    )
+}
+
+// ---- inspector paging (it. 5) -------------------------------------------------------------
+
+/// One pageable block of the inspector, with the height it takes (px at 100 % zoom).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InspBlock {
+    /// The session card (details, attention, actions).
+    Session,
+    /// A rule-trace entry (`why_view` trace line `i`).
+    WhyTrace(usize),
+    /// Rules checked on the last event, entry `i`.
+    WhyEval(usize),
+    WhyNone,
+    Pr(usize),
+    PrNone,
+    Timeline(usize),
+    TimelineNone,
+}
+
+/// The blocks of one inspector page and what is cut off (rendered with "more" markers).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct InspPage {
+    pub shown: Vec<InspBlock>,
+    pub above: usize,
+    pub below: usize,
+}
+
+impl InspPage {
+    pub fn has(&self, b: InspBlock) -> bool {
+        self.shown.contains(&b)
+    }
+    /// Everything (no paging).
+    pub fn all(blocks: &[(InspBlock, f32)]) -> Self {
+        Self {
+            shown: blocks.iter().map(|b| b.0).collect(),
+            above: 0,
+            below: 0,
+        }
+    }
+}
+
+/// The page of `blocks` starting at `top` in `avail` px, plus the clamped `top` to write back.
+pub fn inspector_page(blocks: &[(InspBlock, f32)], top: usize, avail: f32) -> (InspPage, usize) {
+    let h: Vec<f32> = blocks.iter().map(|b| b.1).collect();
+    let p = crate::paging::page(&h, top, avail);
+    (
+        InspPage {
+            shown: blocks[p.from..p.to].iter().map(|b| b.0).collect(),
+            above: p.above,
+            below: p.below,
+        },
+        p.from,
+    )
+}
+
+/// Heights follow `neil.css` (section label 34, card padding + margin 26, kv row 22, why
+/// row ~26 + wrapped expression, timeline row ~30).
+pub fn inspector_blocks(
+    details: &[(String, String)],
+    attention: bool,
+    actions: usize,
+    why: Option<&WhyView>,
+    prs: &[PrCard],
+    timeline: &[bool],
+) -> Vec<(InspBlock, f32)> {
+    use crate::paging::text_h;
+    const SECTION: f32 = 34.0;
+    let mut v = vec![];
+    let mut h = SECTION + 26.0;
+    for (_, val) in details {
+        h += 6.0 + text_h(val, 12.0, 160.0, 16.0);
+    }
+    if attention {
+        h += 24.0;
+    }
+    h += (actions as f32 / 2.0).ceil() * 30.0;
+    v.push((InspBlock::Session, h));
+    if let Some(w) = why {
+        if w.trace.is_empty() {
+            v.push((InspBlock::WhyNone, SECTION + 14.0 + 30.0));
+        }
+        for (i, l) in w.trace.iter().enumerate() {
+            let lead = if i == 0 { SECTION + 14.0 } else { 0.0 };
+            v.push((
+                InspBlock::WhyTrace(i),
+                lead + 12.0 + 18.0 + text_h(&l.expr, 10.0, 250.0, 14.5),
+            ));
+        }
+        for (i, l) in w.considered.iter().enumerate() {
+            let lead = if i == 0 { 24.0 } else { 0.0 };
+            v.push((
+                InspBlock::WhyEval(i),
+                lead + 6.0 + 18.0 + text_h(&l.expr, 10.0, 236.0, 14.5),
+            ));
+        }
+    }
+    if prs.is_empty() {
+        v.push((InspBlock::PrNone, SECTION + 24.0));
+    }
+    for (i, c) in prs.iter().enumerate() {
+        let lead = if i == 0 { SECTION } else { 0.0 };
+        // measured on 55-inspector-paged: head 22 + steps 32 + tags 28 per row + url 30 + padding
+        let mut h = lead + 26.0 + 22.0 + 30.0 + 30.0; // + policy line
+        if !c.steps.is_empty() {
+            h += 32.0;
+        }
+        if !c.problems.is_empty() || !c.indicators.is_empty() {
+            h += 28.0 * (((c.problems.len() + c.indicators.len()) as f32) / 3.0).ceil();
+        }
+        v.push((InspBlock::Pr(i), h));
+    }
+    if timeline.is_empty() {
+        v.push((InspBlock::TimelineNone, SECTION + 24.0));
+    }
+    for (i, detail) in timeline.iter().enumerate() {
+        let lead = if i == 0 { SECTION } else { 0.0 };
+        // 33 px for a label, 44 with its detail line (measured)
+        v.push((
+            InspBlock::Timeline(i),
+            lead + if *detail { 45.0 } else { 34.0 },
+        ));
+    }
+    // Estimates stay a little wide: a cut must always show its marker.
+    for b in &mut v {
+        b.1 *= 1.04;
+    }
+    v
+}
+
+/// Height the inspector may use in a window `h` logical px tall (bars, padding).
+pub fn inspector_px(h: f32) -> f32 {
+    h - 40.0 - 28.0 - 12.0
 }

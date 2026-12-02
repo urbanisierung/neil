@@ -195,6 +195,34 @@ pick "Paginate"
 key Prior; sleep 0.6             # PgUp: terminal history; the header says so
 shot 36-scrollback
 key End
+# --- it5 triage (agent B): inbox, answer-and-go, ended next steps, bulk marks, undo --------
+pick "Add token"                 # a working child: tell the scripted agent to ask something
+key i; typ "ask me before re-running"
+key Return; sleep 1.4            # a second pending y/n prompt: the inbox now has two items
+key shift+i; sleep 0.8           # inbox: longest waiting first, only the selected row has keys
+shot 41-inbox
+key k; sleep 0.5                 # highlight the older one: the card moves with it
+shot 42-inbox-older
+key j; sleep 0.5                 # back on the new prompt
+key y; sleep 1.0                 # answer it: Neil goes on to the next waiting session, keys held
+shot 43-inbox-advanced
+key Escape; sleep 0.4
+pick "Document"                  # ended session with a merged PR: next steps instead of a dead end
+shot 44-ended-next-steps
+key f; sleep 0.5                 # follow-up: the spawn wizard with the repo already chosen
+shot 45-follow-up-wizard
+key Escape
+pick "Bump dep"
+key shift+j; key shift+j; sleep 0.3   # range mark: Shift+J extends the marks while moving
+key p; sleep 1.0                 # pin every marked session through the overlay verb
+shot 46-bulk-pin
+key p; key Escape; sleep 0.5     # unpin, clear the marks
+pick "Document"
+key a; key y; sleep 1.0          # archive: the toast offers an undo for 8 s
+shot 47-archive-undo
+key ctrl+z; sleep 1.0            # Ctrl+Z restores exactly what was archived
+shot 48-undone
+pick "Paginate"
 key shift+n; sleep 0.4           # what Neil notified you about
 shot 37-notices
 key Escape
@@ -208,6 +236,31 @@ key w; sleep 0.6
 shot 40-light-why
 key w
 key ctrl+t; sleep 0.4
+# --- it5 polish (agent C): footer fitting, zoom, inspector paging -------------------------
+fit 1100 700; park
+shot 50-footer-1100              # hint bar fitted to the width (labels dropped, never clipped)
+fit 760 600
+shot 51-footer-760
+fit "$W" "$H"; park
+key ctrl+equal; key ctrl+equal; key ctrl+equal    # zoom 130 %: layout maths follow (no inspector below 1100 logical px)
+shot 52-zoom-130
+key ctrl+0
+key ctrl+minus; key ctrl+minus; park              # zoom 80 %
+shot 53-zoom-80
+key ctrl+0; park
+key w; sleep 0.6                                  # rule trace overflows the inspector: paged
+shot 54-inspector-why
+key bracketright                                  # `]` pages the inspector down
+shot 55-inspector-paged
+key w; park
+pick "Paginate"                                   # the session with a long log behind it
+key ctrl+f; typ "case_0"                          # 9 matches in its scrollback
+key Return; key ctrl+g; park                      # second match: header tag "match 2/7", row highlighted
+shot 56-search
+key ctrl+y; sleep 0.8                             # copy the visible page (toast says how many lines, or why not)
+shot 57-copied
+key Escape; key Escape; park                      # clear the search again
+pick "Dark mode"                                  # back to the session that was selected
 fit 1000 700
 key g; key j; key k              # selection changes at a narrow width (inspector not rendered)
 shot 14-narrow

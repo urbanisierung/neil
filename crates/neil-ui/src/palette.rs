@@ -131,6 +131,13 @@ fn commands(
             add("Edit note…", "session", Action::EditNote);
         }
         add("Explain state (rule trace)", "session", Action::ToggleWhy);
+        if !running && !s.archived && s.facts.repo.is_some() {
+            add(
+                "Follow-up in the same repository…",
+                "session",
+                Action::FollowUp,
+            );
+        }
         if running {
             add("Terminate session…", "session", Action::Terminate);
         } else if s.archived {
@@ -164,6 +171,22 @@ fn commands(
         "fleet",
         Action::NextNeedsMe,
     );
+    if !st.board.needs_me.is_empty() {
+        add(
+            "Inbox: what needs you, longest waiting first",
+            "fleet",
+            Action::ToggleInbox,
+        );
+    }
+    add(
+        if st.advance {
+            "Auto-advance after an answer: turn off"
+        } else {
+            "Auto-advance after an answer: turn on"
+        },
+        "view",
+        Action::ToggleAdvance,
+    );
     add("Filter sessions…", "view", Action::Filter);
     if !st.query.is_empty() {
         add("Clear filter", "view", Action::ClearFilter);
@@ -192,6 +215,10 @@ fn commands(
         add("Fold / unfold this group", "view", Action::ToggleCollapse);
         add("Fold child sessions", "view", Action::FoldTree);
         add("Unfold child sessions", "view", Action::UnfoldTree);
+    }
+    if sel.is_some() {
+        add("Search terminal history…", "view", Action::SearchOpen);
+        add("Copy the visible terminal page", "view", Action::CopyTerm);
     }
     add("Keyboard shortcuts", "view", Action::ToggleHelp);
     v
@@ -228,8 +255,20 @@ pub fn snapshot(
     km: Option<&Keymap>,
     now: i64,
 ) -> Vec<PaletteItem> {
+    let nm = st.marked.len();
     let mut all: Vec<PaletteItem> = commands(st, cfg, sel, now)
         .into_iter()
+        .map(|(label, group, action)| {
+            (
+                if nm > 0 && group == "session" && crate::bulk::targets_marks(&action) {
+                    crate::bulk::marked_label(&label, nm)
+                } else {
+                    label
+                },
+                group,
+                action,
+            )
+        })
         .map(|(label, group, action)| PaletteItem {
             keys: km.and_then(|k| k.key_for(&action)),
             label,

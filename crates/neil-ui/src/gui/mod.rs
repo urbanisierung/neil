@@ -3,6 +3,7 @@ mod app;
 mod fleet;
 mod inspector;
 mod terminal;
+mod triage;
 mod widgets;
 
 use crate::{Layout, PrLink, SessionDetail, TermSnap, Why};

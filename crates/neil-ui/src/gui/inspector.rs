@@ -1,4 +1,5 @@
 use super::widgets::Dot;
+use crate::view::{InspBlock as B, InspPage};
 use crate::{Action, Choice, PrCard, TimelineItem, WhyView};
 use dioxus::prelude::*;
 
@@ -13,6 +14,10 @@ pub fn InspectorPane(
     open_key: Option<String>,
     timeline: Vec<TimelineItem>,
     selected: bool,
+    /// Which blocks fit (`view::inspector_page`); the rest is behind the "more" markers.
+    page: InspPage,
+    /// Keys that page the inspector (up, down).
+    page_keys: (Option<String>, Option<String>),
     onaction: EventHandler<Action>,
 ) -> Element {
     if !selected {
@@ -21,7 +26,16 @@ pub fn InspectorPane(
             div { class: "muted", "Session details, pull requests and the event timeline appear here." }
         };
     }
+    let p = page;
+    let n_eval = why.as_ref().map_or(0, |w| w.considered.len());
     rsx! {
+        if p.above > 0 {
+            div { class: "more more-insp", onclick: move |_| onaction.call(Action::InspScroll(-crate::keymap::INSP_PAGE)),
+                "↑ {p.above} more"
+                if let Some(k) = page_keys.0.clone() { span { class: "kbd", "{k}" } }
+            }
+        }
+        if p.has(B::Session) {
         div { class: "section-label", "Session" }
         div { class: "card",
             for (k, v) in details {
@@ -52,11 +66,14 @@ pub fn InspectorPane(
                 }
             }
         }
+        }
         if let Some(w) = why {
-            div { class: "section-label", "Why this state" }
+            if p.has(B::WhyNone) || p.has(B::WhyTrace(0)) {
+                div { class: "section-label", "Why this state" }
+            }
             div { class: "card",
-                if w.trace.is_empty() { div { class: "muted", "No state change recorded yet." } }
-                for (i, l) in w.trace.into_iter().enumerate() {
+                if w.trace.is_empty() && p.has(B::WhyNone) { div { class: "muted", "No state change recorded yet." } }
+                for (i, l) in w.trace.into_iter().enumerate().filter(|(i, _)| p.has(B::WhyTrace(*i))) {
                     div { class: "why", key: "t{i}",
                         div { class: "why-line",
                             span { class: "why-step", "{l.label}" }
@@ -66,8 +83,8 @@ pub fn InspectorPane(
                     }
                 }
                 if !w.considered.is_empty() {
-                    div { class: "why-head", "Rules checked on the last event" }
-                    for (i, l) in w.considered.into_iter().enumerate() {
+                    if p.has(B::WhyEval(0)) { div { class: "why-head", "Rules checked on the last event" } }
+                    for (i, l) in w.considered.into_iter().enumerate().filter(|(i, _)| p.has(B::WhyEval(*i))) {
                         div { class: "why why-eval", key: "c{i}",
                             div { class: "why-line",
                                 span { class: "tl-dot tl-{l.tone.class()}" }
@@ -78,18 +95,20 @@ pub fn InspectorPane(
                         }
                     }
                 }
-                if !w.queues.is_empty() {
+                if !w.queues.is_empty() && p.has(B::WhyEval(n_eval.saturating_sub(1))) {
                     div { class: "tags",
                         for q in w.queues { span { class: "tag", key: "{q}", "queue: {q}" } }
                     }
                 }
             }
         }
-        div { class: "section-label", "Pull requests" }
-        if prs.is_empty() {
+        if p.has(B::PrNone) || p.has(B::Pr(0)) {
+            div { class: "section-label", "Pull requests" }
+        }
+        if p.has(B::PrNone) {
             div { class: "muted", "No pull request tracked for this session yet." }
         }
-        for (i, c) in prs.into_iter().enumerate() {
+        for (i, c) in prs.into_iter().enumerate().filter(|(i, _)| p.has(B::Pr(*i))) {
             div { class: "card", key: "{c.number}",
                 div { class: "pr-head",
                     Dot { light: c.light }
@@ -120,22 +139,35 @@ pub fn InspectorPane(
                         }
                     }
                 }
-                if i == 0 {
-                    div { class: "pr-url link", onclick: move |_| onaction.call(Action::OpenPr),
-                        if let Some(k) = open_key.clone() { span { class: "kbd", "{k}" } }
-                        span { class: "pr-url-text", "{c.url}" }
+                if !c.policy.is_empty() {
+                    div { class: "tags",
+                        for t in c.policy.iter() {
+                            span { class: if t.allowed { "tag pol" } else { "tag pol pol-no" }, key: "{t.label}", "{t.label}" }
+                        }
                     }
-                } else {
-                    div { class: "pr-url", "{c.url}" }
+                }
+                // Every card opens its own pull request (validated again in the reducer).
+                div {
+                    class: "pr-url link",
+                    onclick: {
+                        let (repo, number) = (c.repo.clone(), c.number);
+                        move |_| onaction.call(Action::OpenPrNum(repo.clone(), number))
+                    },
+                    if i == 0 {
+                        if let Some(k) = open_key.clone() { span { class: "kbd", "{k}" } }
+                    }
+                    span { class: "pr-url-text", "{c.url}" }
                 }
             }
         }
-        div { class: "section-label", "Timeline" }
-        if timeline.is_empty() {
+        if p.has(B::TimelineNone) || p.has(B::Timeline(0)) {
+            div { class: "section-label", "Timeline" }
+        }
+        if p.has(B::TimelineNone) {
             div { class: "muted", "No events recorded yet." }
         }
         div { class: "timeline",
-            for (i, t) in timeline.into_iter().enumerate() {
+            for (i, t) in timeline.into_iter().enumerate().filter(|(i, _)| p.has(B::Timeline(*i))) {
                 div { class: "tl", key: "{i}",
                     span { class: "tl-dot tl-{t.tone.class()}" }
                     div { class: "tl-text",
@@ -144,6 +176,12 @@ pub fn InspectorPane(
                     }
                     span { class: "tl-ago", "{t.ago}" }
                 }
+            }
+        }
+        if p.below > 0 {
+            div { class: "more more-insp", onclick: move |_| onaction.call(Action::InspScroll(crate::keymap::INSP_PAGE)),
+                "↓ {p.below} more"
+                if let Some(k) = page_keys.1.clone() { span { class: "kbd", "{k}" } }
             }
         }
     }

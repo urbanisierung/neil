@@ -31,6 +31,11 @@ pub enum Mode {
     },
     /// Notification trace: what Neil told you and when; `UiState::choice` is the row.
     Notices,
+    /// Inbox: what needs you across the fleet, longest waiting first. The highlighted
+    /// row is the selected session; only its question is answerable.
+    Inbox,
+    /// Typing a search over the terminal history (`UiState::search`).
+    Search,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +44,9 @@ pub enum ConfirmKind {
     Terminate,
     /// Archive every marked session that has ended (`Confirm::ids`).
     ArchiveMany,
+    /// `a` on an archived session whose children are archived too (`Confirm::ids`): bring
+    /// back the whole subtree (`y`) or only this one (`t`).
+    Unarchive,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,6 +122,12 @@ pub struct UiState {
     /// the board): answers are held back for a moment so a key cannot land on a session
     /// you were not looking at.
     pub jumped: bool,
+    /// Bumped on EVERY app-driven selection move: the shell restarts the full hold
+    /// whenever it changes (see [`hold_step`]).
+    pub jump_seq: u64,
+    /// The session an answer just advanced away from: a click on it during the hold
+    /// (the bubbling click of the card's own button) must not pull the selection back.
+    pub advanced_from: Option<SessionId>,
     /// Inspector shows the rule trace ("why is it in this state?").
     pub why: bool,
     /// Sessions whose child sessions are folded away in the rail.
@@ -133,6 +147,26 @@ pub struct UiState {
     pub notices: Vec<Notice>,
     /// Timestamp of the newest notification the trace has shown (bell badge counts newer).
     pub notices_seen: i64,
+    /// Auto-advance: after an answer the selection moves to the next session that needs
+    /// you (always on while the inbox is open). The answer hold applies after the move.
+    pub advance: bool,
+    /// Since when each needs-you session has been waiting (unix secs; fed by the shell).
+    pub inbox_waits: std::collections::BTreeMap<SessionId, i64>,
+    /// `Shift+Z` with marks: the sessions the typed duration applies to.
+    pub bulk_snooze: Vec<SessionId>,
+    /// The one zoom level (see `zoom.rs`): layout maths use the window size divided by it.
+    pub zoom: crate::zoom::Zoom,
+    /// Inspector paged by the wheel / keys: index of the first inspector line shown
+    /// (see `paging.rs`). Reset when the selection changes.
+    pub insp_top: usize,
+    /// Search over the selected session's terminal history (kept after `Enter`).
+    pub search: String,
+    /// Matches as `back` offsets, newest first; refreshed by the shell, never by keys.
+    pub search_matches: Vec<usize>,
+    /// Current match (index into `search_matches`).
+    pub search_hit: usize,
+    /// The query changed: the shell jumps to the first match once it has them.
+    pub search_jump: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,6 +185,9 @@ pub struct Toast {
     pub kind: ToastKind,
     pub text: String,
     pub ttl_ms: u32,
+    /// Sessions an archive just moved to the drawer: the undo key restores exactly these,
+    /// while this toast is alive. Empty = no undo offered.
+    pub undo: Vec<SessionId>,
 }
 
 impl Toast {
@@ -159,6 +196,7 @@ impl Toast {
             kind: ToastKind::Ok,
             text: text.into(),
             ttl_ms: 2500,
+            undo: vec![],
         }
     }
     pub fn warn(text: impl Into<String>) -> Self {
@@ -166,6 +204,7 @@ impl Toast {
             kind: ToastKind::Warn,
             text: text.into(),
             ttl_ms: 4000,
+            undo: vec![],
         }
     }
     pub fn error(text: impl Into<String>) -> Self {
@@ -173,6 +212,7 @@ impl Toast {
             kind: ToastKind::Error,
             text: text.into(),
             ttl_ms: 8000,
+            undo: vec![],
         }
     }
     pub fn class(&self) -> &'static str {
@@ -276,6 +316,35 @@ pub struct HeaderBar {
     pub age: String,
     pub status: String,
     pub needs_me: bool,
+}
+
+impl UiState {
+    /// The app (not the user) moved the selection: hold answers for a fresh 0.8 s.
+    pub fn mark_jumped(&mut self) {
+        self.jumped = true;
+        self.jump_seq = self.jump_seq.wrapping_add(1);
+    }
+}
+
+/// How long answers are held after an app-driven selection move.
+pub const HOLD_MS: u32 = 800;
+
+/// One shell tick (`dt_ms` long) of the answer hold. `seen` is the last `jump_seq` the
+/// hold was started for, `left` the time remaining. A new `jump_seq` restarts the full
+/// hold. Returns true when the hold is over and `jumped` may be cleared.
+pub fn hold_step(jumped: bool, seq: u64, seen: &mut u64, left: &mut u32, dt_ms: u32) -> bool {
+    if !jumped {
+        *left = 0;
+        *seen = seq;
+        return false;
+    }
+    if seq != *seen || *left == 0 {
+        *seen = seq;
+        *left = HOLD_MS;
+        return false;
+    }
+    *left = left.saturating_sub(dt_ms);
+    *left == 0
 }
 
 pub fn fmt_age(secs: u64) -> String {

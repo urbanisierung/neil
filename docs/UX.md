@@ -10,7 +10,7 @@ One developer supervising 3–20 cloud sessions while doing other work. They gla
 
 | # | Workflow | Entry | Today |
 |---|---|---|---|
-| W1 | **Triage**: which sessions need me? | top-bar pills, red rows, `g` | done (it. 1) |
+| W1 | **Triage**: which sessions need me? | top-bar pills, red rows, `g`, inbox `Shift+I` | done (it. 1); inbox ordered by wait with answer-and-next (it. 5) |
 | W2 | **Answer a prompt** (yes / no / confirm / option N) | `y` `n` `Enter`, `1`–`9` for numbered menus, or the card | done: card + "sent ✓ / not sent — why" toast; numbers since it. 3 |
 | W3 | **Send a line** to a session | `i`, type, `Enter` | done (prompt bar) |
 | W4 | **Spawn** a session (wizard: repo → task) | `Ctrl+K` | done: first match preselected, `↑`/`↓`/`Tab`, click; `Backspace` on an empty input steps back (it. 3) |
@@ -45,7 +45,7 @@ Dark, low-chroma surfaces; colour is reserved for meaning. Tokens are `--cv-*` c
 |---|---|---|
 | Surfaces | `bg` `#0c0d10` < `bg-panel` `#121318` < `bg-raised` `#191b22` < `bg-hover`; `sel` `#1c2333` | center pane darkest so the terminal reads as the stage |
 | Lines | `border` `#23252e`, `border-strong` `#343744` | 1px only |
-| Text | `fg` `#e7e8ec`, `fg-dim` `#a3a6b3`, `fg-faint` `#6c6f7d` | three levels, no more |
+| Text | `fg` `#e7e8ec`, `fg-dim` `#a3a6b3`, `fg-faint` `#828590` (all text pairs are checked, see §5 Contrast) | three levels, no more |
 | Accent | `accent` `#7c9cff` | selection bar, mode badge, prompt bar, active filter |
 | Type | UI: Inter → DejaVu Sans, 13px; mono: JetBrains Mono → DejaVu Sans Mono; sizes 13/12/11 | section labels 11px uppercase, +0.08em |
 | Space | `s1..s5` = 4/8/12/16/24; radius 6 / 4; bars 40px (top, header), 28px (footer); rows 30px | |
@@ -113,7 +113,10 @@ Session → Pull requests → Timeline.
   `open_pr`, `toggle_collapse`, `toggle_stable_order`, `explain`, `answer_option:1`…`9`.
 - **Numbered prompts**: each option of the card carries its number key and is clickable. A
   number is only offered (and only accepted by the orchestrator) for an *anchored* menu:
-  options numbered exactly `1..k` (k ≤ 9), one `❯` row, nothing but box borders below it. The
+  options numbered exactly `1..k` (k ≤ 9), one `❯` row, and below it nothing but box borders, lines from an exact allow-list of
+  hint footers and the `N% context …` line (≤ 3 rows). A hidden cursor is tolerated only for
+  such a menu and only at or below the question; an option label continues on a second row
+  only with the engine's wrap flag on an exactly full row, or inside one closed box. The
   digit is sent alone, without Enter. For such a card `y` / `n` buttons are not shown.
 - **Pending prompts** (rule in `neil_vt::decision`, one parser for probe, card and event):
   any answer — `y` / `n` / `Enter` too — is only typed into a prompt that is *pending*: a
@@ -154,6 +157,40 @@ Session → Pull requests → Timeline.
   over the terminal it scrolls history, as do `PgUp` / `PgDn`. A header tag says how far
   back the view is; `End`, `Esc` or a click on the tag return to live. Prompts, guards and
   the decision card always read the live screen, never history.
+- **Zoom** (`Ctrl+=` / `Ctrl+-` / `Ctrl+0`, also Super): blitz's shell zooms the document by
+  itself on these physical keys (±0.1, unbounded, no API to read it), so `zoom.rs` replays the
+  same step in whole percent in `UiState::zoom` and the window handler dispatches
+  `ZoomIn/Out/Reset` from the physical key (never from the palette: it could not move the
+  renderer). **One scale**: every px decision is taken in logical units at 100 % — the window
+  size divided by the zoom (`zoom::logical`), pointer x likewise (`zoom::unzoom`) — and the
+  constants stay the CSS ones: `view::fit`, `term_grid`, rail paging, inspector paging,
+  footer fitting, wheel routing. Range 80–200 % is advisory (a toast says when outside it).
+- **Footer** (`hints::fit_hints`): hints are fitted to the width with the `ellipsize` width
+  estimate (calibrated on rendered shots: within ~5 % above): labels drop one at a time from
+  the lowest-priority hint upward (the last hint's label goes last), only then whole hints
+  from the back; the mode badge and the last hint (`?` / `Esc`) always stay. At 1100 px 9 of
+  11 labels remain, at 1440 all, at 760 two plus `?`. Test over widths 480–1600, every mode.
+- **Inspector paging**: the wheel over the inspector and `[` / `]` page it by whole blocks
+  (session card, each trace line, each PR card, each timeline row; `view::inspector_blocks`
+  estimates heights) with "↑ n more / ↓ n more" markers; the position is clamped against the
+  real content and written back; a selection change returns to the top.
+- **Search in history**: `Ctrl+F` opens a text prompt (every plain key is text, so `n` / `y`
+  can not answer anything); matches come from `Orchestrator::vt_search`, the view jumps to the
+  first, `Ctrl+G` / `Ctrl+Shift+G` go to the older / newer match (also after `Enter`, which
+  keeps the place), the header says `match 2/7`; `Esc` clears. Answers stay held while history
+  is shown. The matched row (the view's top row by contract) is tinted (`.vt-match`).
+  `Ctrl+Y` copies the visible page as plain text (`Orchestrator::vt_text_at`) through
+  `wl-copy` / `xclip` / `xsel` / `pbcopy` (argv only, text on stdin, never logged) and toasts
+  "Copied N lines". Pointer selection of terminal text is not possible in blitz (no
+  selection API in the DOM it paints), so it is not faked.
+- **Policy on PR cards**: a quiet line of tags per card for the review-flow actions only
+  (`GhAction::FLOW`): `comment ✓` when the repo's policy allows it, `auto-merge — <fixed
+  reason>` (dashed) when not. Display only (`view::policy_tags` over
+  `Orchestrator::policy_verdicts`); the write path decides again.
+- **Contrast** (`contrast.rs`, test `both_themes_meet_contrast_thresholds`): the `--cv-*`
+  values are parsed out of `neil.css` for both themes; text on every surface ≥ 7 (fg),
+  4.5 (fg-dim, fg-faint on the main surfaces, accent, red / warn text on their tints,
+  ANSI colours), lights ≥ 3.
 - **Notification trace**: `Shift+N` or the `notices` chip (counts what was sent since you
   last looked). Rows say session, rule and channel — never terminal text.
 - **Theme**: `Ctrl+T` switches light / dark (`.app.theme-light` overrides the tokens).
@@ -164,6 +201,30 @@ Session → Pull requests → Timeline.
 - **Decision card** only offers `y` / `n` / `Enter` / numbers for a prompt the orchestrator
   would accept (pending = last content on screen); otherwise it says the terminal moved on
   and offers "reply…" only.
+- **Inbox** (`Shift+I`): everything that needs you, longest waiting first (wait = time since
+  the newest `vt.decision`), each row with repo, wait and the redacted question. Only the
+  highlighted row — always the selected session — is expanded into the decision card with
+  keys; other rows are plain text. `j` / `k` / click move. After an answer the selection
+  goes on to the next waiting session ("answer and go to next"); `Shift+A` turns the same
+  auto-advance on outside the inbox. Safety: the guard is issued for the selected session at
+  the keypress, every app-driven move restarts the full 0.8 s hold (`UiState::mark_jumped` /
+  `model::hold_step`), opening or moving returns the terminal to live, and only answer keys,
+  movement and close resolve in this mode.
+- **Ended session → next steps**: the pane of a done / failed session shows the PR state and
+  buttons: `o` open PR, `f` follow-up in the same repo (the spawn wizard at the task step with
+  the repo prefilled — same spawn path), `a` archive.
+- **Bulk on marks**: with marks, `p` / `m` / `z` / `Shift+Z` / `a` act on the marked sessions
+  (one gated orchestrator verb per session; toast "Pinned 3 · 1 refused"); chips, palette rows
+  and prompts then say "(N marked)" — the label always names the target. `Shift+J` /
+  `Shift+K` mark while moving.
+- **Undo archive**: the toast "Archived N · Ctrl+Z to undo" (8 s, clickable) restores exactly
+  the sessions that archive archived, only while it shows.
+- **Unarchive a parent**: `a` on an archived session with archived children asks: `y` with
+  its N children (`unarchive_subtree_by`), `t` this one only, `n` cancel.
+- **PR links**: every PR card opens its PR (`OpenPrNum`, only a PR this session tracks, through
+  `PrLink`).
+- **Modifier hygiene**: a chord with Super / Cmd held resolves to nothing (except zoom); in
+  text modes only that mode's own actions are accepted from a `[[bind]]`.
 - **Refresh**: the board is re-read when the event bus fires or a command finishes; 1 Hz
   fallback for changes without events (PR trackers, ages).
 
@@ -174,12 +235,13 @@ Session → Pull requests → Timeline.
 2. **Answer loop & feedback** — *done, see log it. 2.* Typed toasts, decision card, clickable
    pills / chips, PTY resize + tail pin, two-line fleet rows, live demo.
 3. **Wizard & command palette** — *done, see log it. 3.* Open: inline validation.
-4. **Inspector depth** — *done, see log it. 3* (rule trace, PR indicators, context pill, open
-   PR). Open: policy (keelstack / bosun) verdicts, clickable links for every PR card.
+4. **Inspector depth** — *done, see log it. 3 + 5* (rule trace, PR indicators, context pill,
+   open PR on every card, policy verdicts, paging).
 5. **Session lifecycle** — *done, see log it. 3 + 4* (unarchive, drawer, subtrees, custom
-   snooze, bulk archive). Open: bulk pin / mute / snooze, undo toast.
-6. **Polish & scale** — *mostly done, see log it. 4.* Open: zoom, light-theme contrast audit
-   with a checker, inspector scrolling, masks per shot in the visual gate.
+   snooze, bulk archive, bulk pin / mute / snooze, undo toast, next steps for ended sessions).
+6. **Polish & scale** — *done, see log it. 4 + 5* (zoom, contrast checker, inspector paging,
+   fitted footer). Open: masks per shot in the visual gate.
+7. **Triage loop** — *done, see log it. 5* (inbox, answer-and-next). Open: see priorities.
 
 ## 7. Screenshots
 
@@ -219,6 +281,14 @@ Two seeded rows have no terminal on purpose (a stalled session hosted elsewhere,
 | `36-scrollback` | `PgUp`: history, header tag "scrolled back … · End for live" |
 | `37-notices` | `Shift+N`: notification trace |
 | `38-light` / `39-light-palette` / `40-light-why` | light theme: decision card, palette, rule trace |
+| `41-inbox` / `42-inbox-older` / `43-inbox-advanced` | `Shift+I`: waiting list, the highlighted row carries the card; after `y` the next one is up |
+| `44-ended-next-steps` / `45-follow-up-wizard` | ended session: PR state + next steps; `f` opens the wizard with the repo set |
+| `46-bulk-pin` | `Shift+J` ×2 then `p`: chips say "(2 marked)", toast "Pinned 2" |
+| `47-archive-undo` / `48-undone` | archive toast with `Ctrl+Z`; restored |
+| `50-footer-1100` / `51-footer-760` | hint bar fitted to the width |
+| `52-zoom-130` / `53-zoom-80` | zoom: layout follows (no inspector below 1100 logical px) |
+| `54-inspector-why` / `55-inspector-paged` | rule trace open: inspector paged, `]` moves it |
+| `56-search` / `57-copied` | `Ctrl+F` history search prompt + match tag; `Ctrl+Y` copy toast |
 
 `CHECK=1 scripts/ui-shots.sh` is the visual regression gate: it renders into a temp dir,
 masks the clock-driven regions (header age, timeline "ago" column) and fails when a shot
@@ -474,3 +544,94 @@ truth); inspector scrolling; ghostty engine scrollback (trait default: none).
 5. Search inside scrollback; copy a terminal selection.
 6. Light-theme contrast audit with a checker; per-shot masks so the gate budget can shrink.
 7. Subtree unarchive choice; clickable links for every PR card; policy verdicts.
+
+### Iteration 5 (2026-12-01 / 02)
+
+**Done**
+- *Triage loop (parent review b):* inbox (`Shift+I`) ordered by wait time; the highlighted row
+  is the selected session and carries the real decision card; answering moves on to the next
+  waiting session; `Shift+A` gives the same advance outside the inbox (`inbox.rs`).
+- *Ended sessions (parent review a):* PR state and next steps — open PR, follow-up in the same
+  repo (prefilled wizard), archive (`next_steps.rs`).
+- *Footer (parent review c):* fitted in the view-model, labels drop one by one, never
+  overflows (test over 480–1600 px, every mode); 9 of 11 labels at 1100 px (`hints.rs`).
+- *Priority 1:* zoom on one scale (`zoom::logical`; blitz zooms the document itself, the
+  model mirrors the step and all layout maths divide by it); inspector paging by blocks with
+  markers, wheel and `[` / `]`.
+- *Priority 2:* eight real-screen fixtures (`neil-vt/tests/screens/`): Claude-Code-style
+  menus with hint footers, context line, hidden cursor, self-wrapped options, no wrap flags.
+  Anchored menus accept digits below an exact allow-list of footer lines; hidden cursor is
+  tolerated only for an otherwise anchored menu with the cursor at or below the question.
+- *Priority 3:* `needs_me` exits on `vt.decision_cleared` (default config, rule + e2e tests).
+- *Priority 4:* bulk pin / mute / snooze on marks, range mark, undo toast for archive.
+- *Priority 5:* search in terminal history (`Ctrl+F`, `Ctrl+G`, tinted match row), copy the
+  visible page (`Ctrl+Y`, argv-only helper). Pointer selection: not possible in blitz.
+- *Priority 6:* contrast checker over both themes (≈70 pairs each, test); dark `fg-faint`
+  3.9 → 5.3, light ANSI brights 3.2–4.5 → ≥ 4.6, hollow-ring grey ≥ 3.
+- *Priority 7:* subtree unarchive question, a link on every PR card, policy verdict tags
+  (`Orchestrator::policy_verdicts`, read-only).
+- Tests: workspace 392 (`neil-ui/tests/iter5_{triage,polish}.rs`, `neil-vt/tests/
+  real_screens.rs`, 7 new anchoring properties, `neil-orchestrator/tests/iter5.rs`).
+
+**Safety review** (two adversarial subagents: core diff, UI diff; confirmed findings fixed
+with regression tests before the push)
+- *High (new in this diff):* a label "continued" over any later row when the row above was
+  merely full — a digit could be typed into a shell prompt printed after the menu. A
+  continuation now needs the engine's wrap flag *and* an exactly full row; engines without
+  flags never continue.
+- *High (same cause):* the context line was absorbed into the prompt rows, so each tick
+  changed the fingerprint and re-armed an answered menu. Chrome lines can never be part of a
+  prompt; property over random menus and percentages.
+- *Medium:* an answered menu merged with a numbered list printed later (aligned
+  continuation rows) — such rows now count only inside one closed box. `vt_search` held the
+  terminal lock for O(history²) — rows are copied once, matching happens off the lock.
+- *Medium (UI):* the 0.8 s hold was not restarted by a second app-driven move; bulk snooze
+  named the selected session but hit the marked one; Super / Cmd chords acted as plain keys
+  (Cmd+Y = yes).
+- *Low:* hidden cursor homed above the question; `999% context`; a click inside the inbox
+  card undid the advance; inbox over a scrolled-back terminal had no way out; highlight
+  repair ignored inbox order; a custom `ctrl+g` bind acted inside search; clipboard helper
+  from a relative PATH entry, zombie on write failure.
+- Checked and sound: no keyboard path answers a session whose question is not on screen;
+  every advance path sets the hold; undo restores exactly its own set; batches are one gated
+  verb per session; search / text accessors work on frozen copies; policy is display only.
+
+**What the screenshots show** — the inbox turns triage into "read, key, next"; an ended
+session offers its three sensible next moves; the footer keeps its labels at 1100 px; zoom
+keeps the layout rules; the inspector pages instead of clipping; history search lands on a
+tinted row.
+
+**Learnings**
+- Relaxing a safety rule needs its own adversarial pass: all three relaxations (footers,
+  hidden cursor, wraps) were individually reasonable and each opened a hole through *width
+  evidence* or *absorbed chrome*. Evidence that adds a claim must come from the engine, not
+  from how the text looks.
+- blitz-shell zooms the document itself on Ctrl+= / Ctrl+- / Ctrl+0 and exposes no value:
+  mirror the step, divide the window by it, keep CSS constants as the single set of numbers.
+- A hold or TTL that is "set when zero" silently shortens on re-trigger; drive it from a
+  sequence number in the model so it is testable.
+- When marks redirect an action, every label for that action must change with it.
+- A timing assertion in a test needs a generous bound on a shared 4-core box; proptest
+  found a wrap case the fixed tests missed (status line wider than the terminal).
+- All-or-nothing responsive rules look broken; degrade one element at a time.
+- Parallel agents on one tree worked again with new-module ownership + targeted edits; the
+  reviewed core crates were committed first from a clean worktree check.
+
+**Not done**: pointer selection of terminal text (no blitz API); match highlight inside the
+row (the whole row is tinted); ghostty engine cursor visibility / history (fails closed);
+per-shot masks for the visual gate; clipboard shot shows "no helper" in the container.
+
+**Top priorities for iteration 6**
+1. Inbox depth: show the last lines of terminal context under the question, "skip" (`s`)
+   and "snooze from inbox", a per-item timer colour after N minutes; open automatically from
+   a notification click.
+2. Real captures instead of modelled fixtures: record raw PTY bytes from live agent sessions
+   (several agents / versions) into the fixture set; ghostty engine parity (cursor
+   visibility, wrap flags, scrollback).
+3. Persist view preferences (theme, zoom, order, auto-advance) across restarts; zoom bounds
+   once blitz exposes its zoom.
+4. Help overlay is at its height limit: group / page it, add search in help.
+5. Clipboard without helpers (winit / arboard when available offline); copy the matched line
+   and the question text.
+6. Visual gate: per-shot masks, smaller budget; run it in CI.
+7. Wizard inline validation; follow-up prefilled with the parent's PR context as a note.

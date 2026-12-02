@@ -1,16 +1,25 @@
 #![forbid(unsafe_code)]
 //! Feature-free UI core: view-model, keymap, wizard, reducer, HTML. GUI is behind `gui`.
 pub mod actions;
+pub mod bulk;
+pub mod clip;
+pub mod contrast;
 pub mod decision;
 pub mod duration;
 #[cfg(feature = "gui")]
 pub mod gui;
+pub mod hints;
+pub mod inbox;
 pub mod keymap;
 pub mod model;
+pub mod next_steps;
+pub mod paging;
 pub mod palette;
 pub mod render;
+pub mod search;
 pub mod view;
 pub mod wizard;
+pub mod zoom;
 
 pub use actions::{Cmd, ReduceCtx, backspace, reduce, set_board, type_text};
 pub use keymap::{Action, KeyChord, Keymap};

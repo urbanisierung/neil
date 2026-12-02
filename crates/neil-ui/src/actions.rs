@@ -1,4 +1,5 @@
 use crate::{
+    bulk::Batch,
     keymap::Action,
     model::{Confirm, ConfirmKind, Mode, PrLink, Toast, UiState},
     palette,
@@ -33,6 +34,15 @@ pub enum Cmd {
         edit: OverlayEdit,
     },
     OpenPr(PrLink),
+    /// The same per-session orchestrator verb for several sessions (bulk archive / overlay,
+    /// undo of an archive). Each session is gated and checked on its own.
+    Batch(Batch),
+    /// Copy the terminal page `back` lines up from the live bottom to the system clipboard
+    /// (plain text, read-only on the terminal; the shell does the work and reports).
+    CopyTerm {
+        id: SessionId,
+        back: usize,
+    },
     Refresh,
 }
 
@@ -127,6 +137,9 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         // Another session: its terminal starts at the live tail, the rail follows it.
         st.term_back = 0;
         st.fleet_top = None;
+        st.insp_top = 0;
+        st.search_matches.clear();
+        st.search_hit = 0;
     }
     cmds
 }
@@ -137,6 +150,81 @@ fn marked(st: &UiState) -> Vec<SessionId> {
         .into_iter()
         .filter(|id| st.marked.contains(id))
         .collect()
+}
+
+/// Archived sessions below `root` (children, grandchildren, ...), by walking parent links.
+fn archived_below(st: &UiState, ctx: &ReduceCtx, root: &SessionId) -> Vec<SessionId> {
+    st.archived
+        .iter()
+        .filter(|id| *id != root)
+        .filter(|id| {
+            let mut at = (ctx.view)(id).and_then(|v| v.parent);
+            for _ in 0..64 {
+                match at {
+                    Some(p) if &p == root => return true,
+                    Some(p) => at = (ctx.view)(&p).and_then(|v| v.parent),
+                    None => return false,
+                }
+            }
+            false
+        })
+        .cloned()
+        .collect()
+}
+
+fn spawn_wizard_id(cfg: &Config) -> String {
+    cfg.wizard
+        .iter()
+        .find(|w| w.run == "spawn")
+        .map_or_else(|| "spawn".into(), |w| w.id.clone())
+}
+
+/// After an answer was issued for `cur`: go on to the next session that needs you, longest
+/// waiting first. The app moved the selection, so answers are held for a moment (`jumped`):
+/// a key repeat or a double press cannot answer a prompt nobody has looked at.
+fn advance_after(st: &mut UiState, cur: &SessionId) {
+    if !(st.advance || matches!(st.mode, Mode::Inbox)) {
+        return;
+    }
+    let order = crate::inbox::order(st);
+    if let Some(next) = crate::inbox::next_after(&order, cur).filter(|n| n != cur) {
+        select(st, next);
+        st.mark_jumped();
+        st.advanced_from = Some(cur.clone());
+    }
+}
+
+/// In the inbox an answer only goes to the highlighted row: the selected session, which
+/// must be one of the listed ones (its question is the one on screen).
+fn inbox_row_is_selected(st: &UiState) -> bool {
+    if !matches!(st.mode, Mode::Inbox) {
+        return true;
+    }
+    let order = crate::inbox::order(st);
+    st.selected.as_ref().is_some_and(|s| order.contains(s))
+}
+
+/// Pin / mute / snooze for every marked session, each through its own `set_overlay`.
+fn bulk_overlay(
+    st: &mut UiState,
+    ctx: &ReduceCtx,
+    kind: &str,
+    edit: impl FnOnce(&[SessionView]) -> OverlayEdit,
+) -> Vec<Cmd> {
+    if !overlay_allowed(ctx.cfg, kind) {
+        return toast(
+            st,
+            &format!("“{kind}” is switched off in config (overlay.allow)"),
+        );
+    }
+    let ids = marked(st);
+    let views: Vec<SessionView> = ids.iter().filter_map(|id| (ctx.view)(id)).collect();
+    if views.is_empty() {
+        return toast(st, "No marked session is on the board any more");
+    }
+    let ids = views.iter().map(|v| v.facts.id.clone()).collect();
+    let edit = edit(&views);
+    vec![Cmd::Batch(Batch::Overlay { ids, edit })]
 }
 
 /// `a` with marks: unarchive when every marked session is archived, else archive the
@@ -171,7 +259,21 @@ fn bulk_archive(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
 }
 
 fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
-    st.toast = None;
+    // The undo offer lives as long as its toast: moving about does not end it, anything
+    // else does.
+    let offer = st
+        .toast
+        .as_ref()
+        .map(|t| t.undo.clone())
+        .unwrap_or_default();
+    let keep = !offer.is_empty()
+        && matches!(
+            a,
+            Action::SelectUp | Action::SelectDown | Action::SelectBy(_) | Action::ScrollTerm(_)
+        );
+    if !keep {
+        st.toast = None;
+    }
     // The app just moved the selection: an answer now could hit a session nobody looked at.
     if st.jumped
         && matches!(
@@ -272,6 +374,9 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             if !(ctx.has_decision)(&id) {
                 return toast(st, "No pending prompt on this session");
             }
+            if !inbox_row_is_selected(st) {
+                return toast(st, "Pick a session in the list first");
+            }
             // Only a number the prompt on screen offers; the orchestrator checks again.
             let offered = (ctx.screen)(&id)
                 .and_then(|s| crate::decision::extract(&s))
@@ -280,10 +385,13 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 return toast(st, &format!("This prompt has no option {n}"));
             };
             match (ctx.guard)(&id) {
-                Some(guard) => vec![Cmd::Answer {
-                    guard,
-                    a: Answer::Option(digit),
-                }],
+                Some(guard) => {
+                    advance_after(st, &id);
+                    vec![Cmd::Answer {
+                        guard,
+                        a: Answer::Option(digit),
+                    }]
+                }
                 None => toast(st, NOT_LIVE),
             }
         }
@@ -304,7 +412,19 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             let (id, running) = (v.facts.id.clone(), active(&v.facts.status));
             let kind = match a {
                 // Unarchiving loses nothing and is undone with the same key: no question.
-                Action::Archive if v.archived => return vec![Cmd::Unarchive(id)],
+                Action::Archive if v.archived => {
+                    // Archived children come back with it, or stay: ask which.
+                    let kids = archived_below(st, ctx, &id);
+                    if kids.is_empty() {
+                        return vec![Cmd::Unarchive(id)];
+                    }
+                    st.mode = Mode::Confirm(Confirm {
+                        kind: ConfirmKind::Unarchive,
+                        id,
+                        ids: kids,
+                    });
+                    return vec![];
+                }
                 Action::Archive if running => {
                     return toast(st, "Still running — terminate it before archiving");
                 }
@@ -326,6 +446,19 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             });
             vec![]
         }
+        Action::TogglePin if !st.marked.is_empty() => bulk_overlay(st, ctx, "pin", |vs| {
+            OverlayEdit::Pin(!vs.iter().all(|v| v.overlay.pinned))
+        }),
+        Action::ToggleMute if !st.marked.is_empty() => bulk_overlay(st, ctx, "mute", |vs| {
+            OverlayEdit::Mute(!vs.iter().all(|v| v.overlay.muted))
+        }),
+        Action::Snooze if !st.marked.is_empty() => {
+            let now = ctx.now;
+            bulk_overlay(st, ctx, "snooze", |vs| {
+                let asleep = |v: &SessionView| v.overlay.snooze_until.is_some_and(|t| t > now);
+                OverlayEdit::Snooze((!vs.iter().all(asleep)).then_some(3600))
+            })
+        }
         Action::TogglePin => overlay(st, ctx, |v| OverlayEdit::Pin(!v.overlay.pinned)),
         Action::ToggleMute => overlay(st, ctx, |v| OverlayEdit::Mute(!v.overlay.muted)),
         Action::Snooze => {
@@ -344,9 +477,17 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 return toast(st, "“snooze” is switched off in config (overlay.allow)");
             }
             st.choice = 1;
+            // With marks the typed duration applies to every marked session.
+            st.bulk_snooze = marked(st);
+            // The prompt names its target: with marks, a marked session, not the selected one.
+            let id = st
+                .bulk_snooze
+                .first()
+                .cloned()
+                .unwrap_or(v.facts.id.clone());
             st.mode = Mode::Snooze {
                 buf: String::new(),
-                id: v.facts.id.clone(),
+                id,
             };
             vec![]
         }
@@ -390,6 +531,121 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             // Space walks down the rail, so a run of sessions is marked without `j`.
             reduce_inner(st, Action::SelectDown, ctx)
         }
+        Action::ToggleInbox => {
+            if matches!(st.mode, Mode::Inbox) {
+                st.mode = Mode::Normal;
+                return vec![];
+            }
+            // A filter must never hide something that needs you (as with `g`).
+            if st.board.needs_me.is_empty() && !st.all.needs_me.is_empty() {
+                set_query(st, String::new());
+            }
+            let order = crate::inbox::order(st);
+            let Some(first) = order.first().cloned() else {
+                return toast(st, "Nothing needs you — all clear");
+            };
+            st.help = false;
+            // Answers go to the live screen: no history, no search while the list is open.
+            st.term_back = 0;
+            st.search.clear();
+            st.search_matches.clear();
+            st.search_hit = 0;
+            st.mode = Mode::Inbox;
+            // The list opens on the session that waited longest; the app moved the
+            // selection, so answers are held for a moment (see `jumped`).
+            if st.selected.as_ref().is_none_or(|s| !order.contains(s)) {
+                select(st, first);
+                st.mark_jumped();
+            }
+            vec![]
+        }
+        Action::InboxMove(by) => {
+            let order = crate::inbox::order(st);
+            st.term_back = 0;
+            if let Some(id) = crate::inbox::step(&order, st.selected.as_ref(), by) {
+                select(st, id);
+            }
+            vec![]
+        }
+        Action::ToggleAdvance => {
+            st.advance = !st.advance;
+            st.toast = Some(Toast::ok(if st.advance {
+                "After an answer: go on to the next session that needs you"
+            } else {
+                "After an answer: stay on the session"
+            }));
+            vec![]
+        }
+        Action::FollowUp => {
+            let Some(v) = selected_view(st, ctx) else {
+                return vec![];
+            };
+            if active(&v.facts.status) {
+                return toast(st, "Follow-up is for sessions that have ended");
+            }
+            let Some(repo) = v.facts.repo.clone() else {
+                return toast(st, "This session has no repository to continue in");
+            };
+            match crate::next_steps::prefilled_wizard(ctx.cfg, &repo) {
+                Some(run) => {
+                    st.wizard = Some(run);
+                    st.input.clear();
+                    st.choice = 0;
+                    st.mode = Mode::Wizard;
+                    vec![]
+                }
+                // A repository the wizard does not list is not carried over: the plain
+                // wizard opens instead, to pick one.
+                None => {
+                    let reduced =
+                        reduce_inner(st, Action::OpenWizard(spawn_wizard_id(ctx.cfg)), ctx);
+                    st.toast = Some(Toast::warn(format!(
+                        "“{repo}” is not in the spawn wizard's list — pick a repository"
+                    )));
+                    reduced
+                }
+            }
+        }
+        Action::OpenPrNum(repo, number) => {
+            let Some(v) = selected_view(st, ctx) else {
+                return vec![];
+            };
+            // Only a pull request this session tracks, and only a valid github pull URL.
+            let tracked = v.prs.iter().any(|p| p.repo == repo && p.number == number);
+            match PrLink::new(&repo, number).filter(|_| tracked) {
+                Some(l) => vec![Cmd::OpenPr(l)],
+                None => toast(st, "No such pull request on this session"),
+            }
+        }
+        Action::MarkDown | Action::MarkUp => {
+            let Some(id) = st.selected.clone() else {
+                return toast(st, "No session selected");
+            };
+            // A range grows: moving never unmarks (Space toggles).
+            st.marked.insert(id);
+            let step = if a == Action::MarkDown {
+                Action::SelectDown
+            } else {
+                Action::SelectUp
+            };
+            reduce_inner(st, step, ctx)
+        }
+        Action::Undo => {
+            // The offer is the toast on screen, nothing older.
+            if offer.is_empty() {
+                return toast(st, "Nothing to undo");
+            }
+            st.toast = None;
+            vec![Cmd::Batch(Batch::Unarchive(offer))]
+        }
+        Action::SubmitAlt => match std::mem::take(&mut st.mode) {
+            // "This one only": the existing single unarchive.
+            Mode::Confirm(c) if c.kind == ConfirmKind::Unarchive => vec![Cmd::Unarchive(c.id)],
+            other => {
+                st.mode = other;
+                vec![]
+            }
+        },
         Action::ToggleNotices => {
             if matches!(st.mode, Mode::Notices) {
                 st.mode = Mode::Normal;
@@ -497,8 +753,14 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             if !(ctx.has_decision)(&id) {
                 return toast(st, "No pending prompt on this session");
             }
+            if !inbox_row_is_selected(st) {
+                return toast(st, "Pick a session in the list first");
+            }
             match (ctx.guard)(&id) {
-                Some(guard) => vec![Cmd::Answer { guard, a: ans }],
+                Some(guard) => {
+                    advance_after(st, &id);
+                    vec![Cmd::Answer { guard, a: ans }]
+                }
                 None => toast(st, NOT_LIVE),
             }
         }
@@ -567,6 +829,61 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.help = !st.help;
             vec![]
         }
+        Action::ZoomIn | Action::ZoomOut | Action::ZoomReset => {
+            st.zoom = match a {
+                Action::ZoomIn => st.zoom.zoom_in(),
+                Action::ZoomOut => st.zoom.zoom_out(),
+                _ => st.zoom.reset(),
+            };
+            // Layout shifts: the rail returns to the selection's page, the inspector to its top.
+            st.fleet_top = None;
+            st.insp_top = 0;
+            st.toast = Some(Toast::ok(st.zoom.label()));
+            vec![]
+        }
+        Action::SearchOpen => {
+            if st.selected.is_none() {
+                return toast(st, "No session selected");
+            }
+            st.mode = Mode::Search;
+            st.search.clear();
+            st.search_matches.clear();
+            st.search_hit = 0;
+            vec![]
+        }
+        Action::SearchNext | Action::SearchPrev => {
+            if st.search_matches.is_empty() {
+                return toast(
+                    st,
+                    if st.search.is_empty() {
+                        "No search yet"
+                    } else {
+                        "No match to go to"
+                    },
+                );
+            }
+            let dir = if matches!(a, Action::SearchNext) {
+                1
+            } else {
+                -1
+            };
+            st.search_hit = crate::search::step(st.search_hit, st.search_matches.len(), dir);
+            st.term_back = st.search_matches[st.search_hit];
+            vec![]
+        }
+        Action::CopyTerm => match st.selected.clone() {
+            Some(id) => vec![Cmd::CopyTerm {
+                id,
+                back: st.term_back,
+            }],
+            None => toast(st, "No session selected"),
+        },
+        Action::InspScroll(by) => {
+            // The shell clamps against the real content (`paging::scroll`) and writes back.
+            st.insp_top = (st.insp_top as i64 + i64::from(by)).clamp(0, 100_000) as usize;
+            vec![]
+        }
+        Action::Select(id) if st.jumped && st.advanced_from.as_ref() == Some(&id) => vec![],
         Action::Select(id) => {
             // A session hidden by the text filter (palette jump) drops the filter.
             if st.board.find(&id).is_none() && st.all.find(&id).is_some() {
@@ -581,6 +898,16 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             // Esc peels one layer: help, then an open prompt, then terminal scrollback,
             // the fleet filter, the marks.
             let plain = !st.help && matches!(st.mode, Mode::Normal);
+            if matches!(st.mode, Mode::Search) {
+                st.search.clear();
+                st.search_matches.clear();
+                st.search_hit = 0;
+            } else if plain && st.term_back == 0 && !st.search.is_empty() {
+                st.search.clear();
+                st.search_matches.clear();
+                st.search_hit = 0;
+                return vec![];
+            }
             if plain && st.term_back > 0 {
                 st.term_back = 0;
             } else if !st.help
@@ -593,6 +920,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             }
             st.help = false;
             st.mode = Mode::Normal;
+            st.bulk_snooze.clear();
             st.palette.clear();
             st.wizard = None;
             st.input.clear();
@@ -601,17 +929,18 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         Action::Submit => match std::mem::take(&mut st.mode) {
             Mode::LineInput { buf, guard } => vec![Cmd::SendLine { guard, line: buf }],
             // Enter keeps the filter and returns to the keys.
-            Mode::Filter => vec![],
+            Mode::Filter | Mode::Search => vec![],
             Mode::Note { buf, id } => vec![Cmd::Overlay {
                 id,
                 edit: OverlayEdit::Note(Some(buf)),
             }],
             Mode::Confirm(c) => match c.kind {
-                ConfirmKind::Archive => vec![Cmd::Archive(c.id)],
+                ConfirmKind::Archive => vec![Cmd::Batch(Batch::Archive(vec![c.id]))],
                 ConfirmKind::Terminate => vec![Cmd::Terminate(c.id)],
+                ConfirmKind::Unarchive => vec![Cmd::Batch(Batch::UnarchiveSubtree(c.id))],
                 ConfirmKind::ArchiveMany => {
                     st.marked.clear();
-                    c.ids.into_iter().map(Cmd::Archive).collect()
+                    vec![Cmd::Batch(Batch::Archive(c.ids))]
                 }
             },
             Mode::Snooze { buf, id } => {
@@ -623,6 +952,12 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                     buf.clone()
                 };
                 match crate::duration::parse_duration(&text) {
+                    Ok(secs) if !st.bulk_snooze.is_empty() => {
+                        vec![Cmd::Batch(Batch::Overlay {
+                            ids: std::mem::take(&mut st.bulk_snooze),
+                            edit: OverlayEdit::Snooze(Some(secs)),
+                        })]
+                    }
                     Ok(secs) => vec![Cmd::Overlay {
                         id,
                         edit: OverlayEdit::Snooze(Some(secs)),
@@ -674,7 +1009,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                     }
                 }
             }
-            Mode::Normal => vec![],
+            Mode::Normal | Mode::Inbox => vec![],
         },
     }
 }
@@ -730,9 +1065,31 @@ pub fn set_board(st: &mut UiState, all: Board) {
     st.all = all;
     rederive(st);
     if was.is_some() && st.selected != was {
-        st.jumped = true;
+        st.mark_jumped();
         st.term_back = 0;
         st.fleet_top = None;
+        st.insp_top = 0;
+    }
+    // The inbox is a list of what needs you: when the highlighted session stopped needing
+    // you (it was answered), the list moves on to the next one — held like any move the
+    // app makes — instead of leaving an answer key over a row that is not waiting.
+    if matches!(st.mode, Mode::Inbox)
+        && st
+            .selected
+            .as_ref()
+            .is_none_or(|s| !st.board.needs_me.contains(s))
+        && let Some(first) = {
+            // The next one in inbox order (longest waiting), after where the highlight was.
+            let order = crate::inbox::order(st);
+            match was.as_ref() {
+                Some(w) => crate::inbox::next_after(&order, w),
+                None => order.first().cloned(),
+            }
+        }
+    {
+        select(st, first);
+        st.mark_jumped();
+        st.term_back = 0;
     }
     // Marks and folds of sessions that left the board go with them.
     let all = &st.all;
@@ -772,7 +1129,14 @@ pub fn type_text(st: &mut UiState, text: &str) {
             let q = format!("{}{text}", st.query);
             set_query(st, q);
         }
-        Mode::Normal | Mode::Confirm(_) | Mode::Notices => {}
+        Mode::Search => {
+            if st.search.chars().count() + text.chars().count() <= crate::search::MAX_QUERY {
+                st.search.push_str(text);
+                st.search_hit = 0;
+                st.search_jump = true;
+            }
+        }
+        Mode::Normal | Mode::Confirm(_) | Mode::Notices | Mode::Inbox => {}
     }
 }
 
@@ -793,6 +1157,11 @@ pub fn backspace(st: &mut UiState) {
             q.pop();
             set_query(st, q);
         }
-        Mode::Normal | Mode::Confirm(_) | Mode::Notices => {}
+        Mode::Search => {
+            st.search.pop();
+            st.search_hit = 0;
+            st.search_jump = true;
+        }
+        Mode::Normal | Mode::Confirm(_) | Mode::Notices | Mode::Inbox => {}
     }
 }

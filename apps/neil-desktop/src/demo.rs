@@ -76,6 +76,12 @@ const PROMPT_YN: &str = "\x1b[1m● Edit\x1b[0m web/src/settings/theme.css\r\n\
   \x1b[31m✗ 2 snapshot tests are out of date\x1b[0m\r\n\r\n\
 Update the 2 stale snapshots and re-run? (y/n) ";
 
+/// What the scripted agent prints when you tell it "ask me": a second pending y/n prompt,
+/// so the inbox has more than one item.
+const PROMPT_ASK: &str = "\x1b[2J\x1b[H\x1b[1m● Bash\x1b[0m cargo test -p auth expiry\r\n\
+  test expiry::clock_skew_tolerated ... \x1b[31mFAILED\x1b[0m\r\n\r\n\
+Re-run the expiry tests with --nocapture? (y/n) ";
+
 const AFTER_YES: &str = "\x1b[2J\x1b[H\x1b[1m● Bash\x1b[0m cargo test -p auth\r\n\
   \x1b[32m   Compiling\x1b[0m auth v0.4.1\r\n\
   \x1b[32m     Running\x1b[0m unittests src/lib.rs\r\n\
@@ -227,6 +233,7 @@ fn reply(input: &[u8]) -> String {
     match input {
         b"y\r" | b"\r" | b"1" | b"2" => AFTER_YES.into(),
         b"n\r" | b"3" => AFTER_NO.into(),
+        line if String::from_utf8_lossy(line).contains("ask me") => PROMPT_ASK.into(),
         line => format!(
             "\r\n\x1b[90m> {}\x1b[0m\r\n\r\n\x1b[35m✻\x1b[0m Thinking about that… \x1b[90m(1s · esc to interrupt)\x1b[0m\r\n",
             String::from_utf8_lossy(line).trim_end()
@@ -238,11 +245,15 @@ pub async fn run() -> Result<ExitCode> {
     let dir = std::env::temp_dir().join(format!("neil-demo-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     let fake = FakeBackend::new(vec![]);
-    let w = Arc::new(wire::build_wire_in(
-        neil_core::config::load_str(CONFIG)?,
-        &dir,
-        Arc::new(fake.clone()),
-    )?);
+    let mut cfg = neil_core::config::load_str(CONFIG)?;
+    // A second repository, so a follow-up on the web sessions can carry its repo over.
+    if let Some(mut web) = cfg.repos.first().cloned() {
+        web.slug = "acme/web".parse()?;
+        web.match_globs = vec!["acme/web*".into()];
+        web.review_flow = None;
+        cfg.repos.push(web);
+    }
+    let w = Arc::new(wire::build_wire_in(cfg, &dir, Arc::new(fake.clone()))?);
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let mut ids = HashMap::<&str, SessionId>::new();
     let mut live = vec![];
@@ -330,6 +341,17 @@ pub async fn run() -> Result<ExitCode> {
         ids.insert(s.key, id);
     }
     w.orchestrator.tick().await; // probe the first screens now: prompts become "needs you"
+    // The "Dark mode" prompt has been open for a while: the inbox shows different waits.
+    if let Some(id) = ids.get("dark") {
+        let _ = w.db.append_event(
+            &NewEvent {
+                session_id: id.clone(),
+                kind: "vt.decision".into(),
+                data: json!({"line": "Update the 2 stale snapshots and re-run? (y/n)"}),
+            },
+            now - 1500,
+        );
+    }
     // Personal overlay through the real (config-gated) verb: a pin and a note.
     use neil_board::Surface::Local;
     use neil_orchestrator::OverlayEdit;
