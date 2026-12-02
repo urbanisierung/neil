@@ -12,6 +12,8 @@ fn spec(bin: &str, prompt: &str) -> SpawnSpec {
         cwd: None,
         size: PtySize { rows: 24, cols: 80 },
         claude_bin: bin.into(),
+        profile: "default".into(),
+        profile_env: vec![],
     }
 }
 
@@ -99,4 +101,67 @@ async fn direct_api_not_supported() {
         Err(BackendError::NotSupported(_))
     ));
     assert_eq!(d.pid(&id), None);
+}
+
+#[test]
+fn profile_env_replaces_inherited_login() {
+    let mut s = spec("claude", "");
+    s.profile = "work".into();
+    s.profile_env = vec![
+        ("CLAUDE_CONFIG_DIR".into(), "/home/me/.claude-work".into()),
+        ("HOME".into(), "/home/work".into()),
+    ];
+    let inherited = vec![
+        ("PATH".to_string(), "/usr/bin".to_string()),
+        ("HOME".to_string(), "/home/me".to_string()),
+        (
+            "CLAUDE_CONFIG_DIR".to_string(),
+            "/home/me/.claude-personal".to_string(),
+        ),
+        ("ANTHROPIC_API_KEY".to_string(), "sk-other".to_string()),
+        (
+            "CLAUDE_CODE_REMOTE_ENVIRONMENT_ID".to_string(),
+            "env_other".to_string(),
+        ),
+    ];
+    let c = CloudCliBackend::command_with_env(&s, inherited);
+    let all = |k: &str| {
+        c.env
+            .iter()
+            .filter(|(a, _)| a == k)
+            .map(|(_, v)| v.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(all("CLAUDE_CONFIG_DIR"), vec!["/home/me/.claude-work"]);
+    assert_eq!(all("HOME"), vec!["/home/work"]);
+    assert_eq!(all("CLAUDE_CODE_REMOTE_ENVIRONMENT_ID"), vec!["env_abc"]);
+    assert_eq!(all("PATH"), vec!["/usr/bin"]);
+    assert!(all("ANTHROPIC_API_KEY").is_empty());
+}
+
+#[tokio::test]
+async fn spawned_process_sees_its_profile_config_dir() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("fake-claude");
+    std::fs::write(
+        &bin,
+        "#!/bin/sh\necho \"cfg=[$CLAUDE_CONFIG_DIR] prof=[$NEIL_SESSION_ID]\"\nread p\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut sp = spec(bin.to_str().unwrap(), "x");
+    sp.profile_env = vec![("CLAUDE_CONFIG_DIR".into(), "/p/work".into())];
+    let mut s = CloudCliBackend::new().spawn(sp).await.unwrap();
+    let mut acc = String::new();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !acc.contains("prof=[") {
+            match s.output.recv().await {
+                Some(x) => acc.push_str(&String::from_utf8_lossy(&x)),
+                None => break,
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(acc.contains("cfg=[/p/work]"), "{acc}");
 }

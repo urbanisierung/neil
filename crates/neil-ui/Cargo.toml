@@ -22,6 +22,15 @@ dioxus-native = { version = "=0.8.0-alpha.4", optional = true }
 gui = ["dep:dioxus", "dep:dioxus-native", "dep:tokio"]
 
 [dev-dependencies]
+criterion = { version = "0.5", default-features = false }
 neil-core.workspace = true
 serde_json.workspace = true
 time.workspace = true
+
+[[bench]]
+name = "ui"
+harness = false
+
+[[bench]]
+name = "budgets"
+harness = false

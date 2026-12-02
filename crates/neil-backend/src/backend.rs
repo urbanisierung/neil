@@ -20,6 +20,11 @@ pub struct SpawnSpec {
     pub cwd: Option<PathBuf>,
     pub size: PtySize,
     pub claude_bin: String,
+    /// Profile (Claude login) this process runs under.
+    pub profile: String,
+    /// The profile's own variables (`CLAUDE_CONFIG_DIR`, `HOME`). Everything login-related
+    /// inherited from Neil is scrubbed before these are applied (`neil_core::config::process_env`).
+    pub profile_env: Vec<(String, String)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

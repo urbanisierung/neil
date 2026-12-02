@@ -105,6 +105,8 @@ pub struct Deps {
     pub bridges: Vec<Arc<dyn CommBridge>>,
     pub clock: Arc<dyn Clock>,
     pub redactor: Arc<Redactor>,
+    /// Initially active profile (already resolved: `--profile` > `NEIL_PROFILE` > config).
+    pub profile: String,
 }
 
 /// One edit of a session's personal overlay. Closed set; every kind is gated by `overlay.allow`.
@@ -142,6 +144,9 @@ pub struct SpawnRequest {
     pub task: String,
     pub title: Option<String>,
     pub parent: Option<SessionId>,
+    /// Profile to run under. `None` ⇒ the parent's profile for a child, else the active one.
+    /// A child always runs under its parent's profile (a different one is refused).
+    pub profile: Option<String>,
 }
 
 struct Live {
@@ -155,6 +160,8 @@ struct Live {
     /// time of the last answer; that prompt is not re-reported and not answered again.
     ack_fp: Option<[u8; 32]>,
     terminating: bool,
+    /// The claude.ai session id has been read off the screen (or is already stored).
+    csid_known: bool,
 }
 
 impl Live {
@@ -176,6 +183,8 @@ pub struct Orchestrator {
     /// (bridge, thread) → session + the guard captured when the notification went out.
     threads: Mutex<HashMap<(String, String), ThreadEntry>>,
     pats: ProbePatterns,
+    /// Profile new top-level sessions run under (switchable at runtime).
+    active_profile: Mutex<String>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -195,19 +204,61 @@ impl GuardSource for Orchestrator {
 impl Orchestrator {
     pub fn new(deps: Deps) -> Arc<Self> {
         Arc::new(Self {
-            d: deps,
             live: Mutex::default(),
             queue: Mutex::default(),
             notified: Mutex::default(),
             threads: Mutex::default(),
             pats: ProbePatterns::default(),
+            active_profile: Mutex::new(deps.profile.clone()),
+            d: deps,
         })
+    }
+
+    /// Profile that new top-level sessions run under.
+    pub fn active_profile(&self) -> String {
+        lock(&self.active_profile).clone()
+    }
+
+    /// Switch the profile for future spawns. Running sessions keep theirs.
+    pub fn set_active_profile(&self, name: &str) -> Result<(), OrchError> {
+        if neil_core::config::profile(&self.d.cfg, name).is_none() {
+            return Err(ConfigError::invalid("profile", format!("unknown {name:?}")).into());
+        }
+        *lock(&self.active_profile) = name.to_string();
+        Ok(())
     }
 
     // ---------- spawn / queue ----------
 
     pub async fn spawn(&self, r: SpawnRequest) -> Result<SessionId, OrchError> {
         let cfg = &self.d.cfg;
+        let parent_profile = match &r.parent {
+            Some(p) => Some(self.d.db.get_session(p)?.profile),
+            None => None,
+        };
+        let profile_name = match (&r.profile, parent_profile) {
+            (Some(a), Some(b)) if *a != b => {
+                return Err(ConfigError::invalid(
+                    "profile",
+                    format!("a child runs under its parent's profile {b:?}, not {a:?}"),
+                )
+                .into());
+            }
+            (_, Some(b)) => b,
+            (Some(a), None) => a.clone(),
+            (None, None) => self.active_profile(),
+        };
+        let profile = neil_core::config::profile(cfg, &profile_name)
+            .ok_or_else(|| ConfigError::invalid("profile", format!("unknown {profile_name:?}")))?;
+        if let Some(s) = &r.repo
+            && !profile.allows_repo(s.as_str())
+        {
+            return Err(ConfigError::invalid(
+                "repo",
+                format!("{s} is not allowed for profile {profile_name:?}"),
+            )
+            .into());
+        }
         let repo_env = r
             .repo
             .as_ref()
@@ -216,8 +267,15 @@ impl Orchestrator {
         let env: EnvId = match (&r.env, repo_env) {
             (Some(e), _) => e.clone(),
             (None, Some(e)) => e.parse()?,
-            (None, None) => cfg.global.default_environment.parse()?,
+            (None, None) => profile.default_environment(cfg).parse()?,
         };
+        if !profile.allows_env(env.as_str()) {
+            return Err(ConfigError::invalid(
+                "environment",
+                format!("{env} is not allowed for profile {profile_name:?}"),
+            )
+            .into());
+        }
         let cloud_env_id = cfg
             .environments
             .iter()
@@ -252,7 +310,9 @@ impl Orchestrator {
             created_at: now,
             updated_at: now,
             archived_at: None,
+            profile: profile_name.clone(),
         })?;
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
         lock(&self.queue).push(
             id.clone(),
             SpawnSpec {
@@ -260,12 +320,14 @@ impl Orchestrator {
                 env,
                 cloud_env_id,
                 prompt: prompt.text,
-                cwd: None,
+                cwd: profile.work_dir(home.as_deref()),
                 size: PtySize {
                     rows: 40,
                     cols: 120,
                 },
-                claude_bin: cfg.global.claude_bin.clone(),
+                claude_bin: profile.claude_bin(cfg).to_string(),
+                profile_env: profile.launch_env(home.as_deref()),
+                profile: profile_name,
             },
         );
         self.start_ready().await;
@@ -309,6 +371,7 @@ impl Orchestrator {
                         active: false,
                         ack_fp: None,
                         terminating: false,
+                        csid_known: false,
                     },
                 );
                 self.emit(&id, "session.spawned", json!({"pid": sp.pid}))
@@ -399,8 +462,14 @@ impl Orchestrator {
             detail: self.pending_question(&row.id),
             ..m.clone()
         };
+        let profile = neil_core::config::profile(&self.d.cfg, &row.profile);
         for b in &self.d.bridges {
             if !targets.iter().any(|t| t == b.name()) {
+                continue;
+            }
+            // A profile's notifications only go over the bridges it allows; an unknown
+            // profile (removed from config) gets none.
+            if !profile.as_ref().is_some_and(|p| p.allows_bridge(b.name())) {
                 continue;
             }
             let sent = b.notify(if b.local() { &local } else { &m }).await;
@@ -923,10 +992,18 @@ impl Orchestrator {
         let th = &self.d.cfg.thresholds;
         let mut exits = vec![];
         let mut probes = vec![];
+        let mut csids = vec![];
         {
             let mut g = lock(&self.live);
             for (id, l) in g.iter_mut() {
                 l.pump();
+                if !l.csid_known {
+                    let text = lock(&l.vt).screen_text();
+                    if let Some(c) = neil_core::claude_ai::find_session_id(&text) {
+                        l.csid_known = true;
+                        csids.push((id.clone(), c));
+                    }
+                }
                 let code = match l.exit.as_mut().map(|r| r.try_recv()) {
                     Some(Ok(s)) => Some(s.code),
                     Some(Err(oneshot::error::TryRecvError::Closed)) => Some(None),
@@ -977,6 +1054,10 @@ impl Orchestrator {
                 }
                 probes.push((id.clone(), out));
             }
+        }
+        // claude.ai jump target: first id seen wins, never overwritten (storage enforces it).
+        for (id, c) in csids {
+            let _ = self.d.db.set_cloud_session_id(&id, &c);
         }
         for (id, code, terminating) in exits {
             self.finish(&id, code, terminating).await;

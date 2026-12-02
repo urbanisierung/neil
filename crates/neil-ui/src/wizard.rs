@@ -121,6 +121,7 @@ impl WizardRun {
             task: a("task").cloned().unwrap_or_default(),
             title: a("title").cloned(),
             parent: None,
+            profile: None,
         }))
     }
 }
