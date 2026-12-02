@@ -209,10 +209,12 @@ fn field_checks() {
 #[test]
 fn edits_drop_defaults() {
     use neil_core::onboard::Answers;
-    let mut a = Answers::default();
-    a.notify = Some(true);
-    a.claude_bin = Some("claude".into());
-    a.location = Some("cloud".parse().unwrap());
+    let mut a = Answers {
+        notify: Some(true),
+        claude_bin: Some("claude".into()),
+        location: Some("cloud".parse().unwrap()),
+        ..Answers::default()
+    };
     let e = a.edits();
     assert!(e.sets.is_empty(), "{:?}", e.sets);
     a.notify = Some(false);
