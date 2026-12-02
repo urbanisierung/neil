@@ -85,7 +85,11 @@ pub fn build_wire(paths: &[PathBuf], profile: Option<&str>) -> Result<Wire> {
     let cfg = load_validated(paths).map_err(join_errors)?;
     let dir = data_dir(&cfg);
     let profile = resolve_profile(&cfg, profile)?;
-    wire_from(cfg, &dir, Arc::new(CloudCliBackend::new()), profile)
+    let backend = Arc::new(crate::tools::ToolingBackend {
+        inner: Arc::new(CloudCliBackend::new()),
+        file: neil_tools::Registry::default_path(),
+    });
+    wire_from(cfg, &dir, backend, profile)
 }
 
 /// Validate + wire an already-loaded config against an explicit data dir.

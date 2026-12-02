@@ -328,6 +328,7 @@ impl Orchestrator {
                 claude_bin: profile.claude_bin(cfg).to_string(),
                 profile_env: profile.launch_env(home.as_deref()),
                 profile: profile_name,
+                extra: Default::default(),
             },
         );
         self.start_ready().await;

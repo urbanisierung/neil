@@ -3,13 +3,14 @@ mod cli;
 #[cfg(feature = "gui")]
 mod demo;
 mod source;
+mod tools;
 #[cfg(feature = "web")]
 mod web;
 mod wire;
 
 use anyhow::{Result, anyhow};
 use clap::Parser;
-use cli::{Cli, Cmd, ConfigCmd, NotifyCmd, SecretCmd};
+use cli::{Cli, Cmd, ConfigCmd, NotifyCmd, SecretCmd, ToolsCmd};
 use neil_core::{EnvId, RepoSlug, SessionId};
 use neil_orchestrator::SpawnRequest;
 use neil_storage::SessionStatus;
@@ -69,6 +70,76 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 return Err(anyhow!("invalid profile name {profile:?}"));
             }
             secret_set(&neil_core::config::profile::secret_account(&profile, &name))
+        }
+        Some(Cmd::Tools(t)) => {
+            let file = tools::file_or_default(t.file);
+            let profile = || -> Result<String> {
+                let p = match wire::load_validated(&paths) {
+                    Ok(cfg) => wire::resolve_profile(&cfg, cli.profile.as_deref())?,
+                    Err(_) => cli
+                        .profile
+                        .clone()
+                        .unwrap_or_else(|| neil_core::config::DEFAULT_PROFILE.into()),
+                };
+                if !neil_core::config::valid_profile_name(&p) {
+                    return Err(anyhow!("invalid profile name {p:?}"));
+                }
+                Ok(p)
+            };
+            match t.cmd {
+                ToolsCmd::Add(add) => {
+                    let cli::AddTool {
+                        name,
+                        bin,
+                        purpose,
+                        allow,
+                        deny,
+                        env,
+                        pass_env,
+                        expose,
+                        cwd,
+                        timeout,
+                        test,
+                        only_profile,
+                    } = *add;
+                    let mut d = neil_tools::ToolDef::new(&name, &bin, &purpose);
+                    d.allow = allow;
+                    d.deny = deny;
+                    d.env = env
+                        .iter()
+                        .map(|e| tools::parse_env(e))
+                        .collect::<Result<_>>()?;
+                    d.pass_env = pass_env;
+                    d.expose = match expose.as_str() {
+                        "mcp" => neil_tools::Expose::Mcp,
+                        "bash" => neil_tools::Expose::Bash,
+                        "both" => neil_tools::Expose::Both,
+                        x => return Err(anyhow!("--expose {x:?}: use mcp | bash | both")),
+                    };
+                    d.cwd = cwd;
+                    d.timeout_secs = timeout;
+                    if let Some(t) = test {
+                        d.test = t.split_whitespace().map(String::from).collect();
+                    }
+                    d.profiles = only_profile;
+                    let mut reg = neil_tools::Registry::load(&file)?;
+                    reg.upsert(d)?;
+                    reg.save(&file)?;
+                    println!("registered {name} in {}", file.display());
+                    Ok(ExitCode::SUCCESS)
+                }
+                ToolsCmd::List { json } => tools::list(&file, json),
+                ToolsCmd::Test { name } => tools::test(&file, name.as_deref(), &profile()?).await,
+                ToolsCmd::Remove { name } => {
+                    let mut reg = neil_tools::Registry::load(&file)?;
+                    reg.remove(&name)?;
+                    reg.save(&file)?;
+                    println!("removed {name}");
+                    Ok(ExitCode::SUCCESS)
+                }
+                ToolsCmd::Preview => tools::preview(&file, &profile()?),
+                ToolsCmd::Mcp => tools::mcp(&file, &profile()?).await,
+            }
         }
         Some(Cmd::Explain { session, json }) => {
             let w = wire::build_wire(&paths, cli.profile.as_deref())?;
