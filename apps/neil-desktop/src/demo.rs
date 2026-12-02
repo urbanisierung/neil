@@ -427,6 +427,8 @@ pub async fn run() -> Result<ExitCode> {
         why: Arc::new(move |id| y.why(id)),
         // The demo starts no process: "open in browser" only reports what it would open.
         open: Arc::new(|_| Ok(())),
+        // The demo never talks to Slack.
+        slack: None,
         // View preferences live in the demo's own throwaway dir (fresh on every run, removed
         // below): the demo never reads or writes the real data dir, so shots stay the same.
         prefs_dir: fresh.then(|| dir.clone()),

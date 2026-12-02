@@ -575,6 +575,14 @@ pub fn top_bar_for(st: &UiState) -> TopBar {
             },
         );
     }
+    if st.slack_on && slack_unread_total(st) > 0 {
+        bar.filters.push(Pill {
+            light: None,
+            label: format!("slack {}", slack_unread_total(st)),
+            active: true,
+            action: Some(Action::ToggleSlack),
+        });
+    }
     // The bell: quiet until Neil has notified you about something you have not looked at.
     let unseen = unseen_notices(st);
     bar.filters.push(Pill {
@@ -654,6 +662,96 @@ pub fn notices_view(st: &UiState, now: i64) -> Option<NoticesView> {
         picked: at - start,
         start,
         total,
+    })
+}
+
+/// One line of the Slack threads list. Every text is from Slack, so untrusted: redacted
+/// again, flattened to one line and clipped here, whatever the app stored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlackRow {
+    pub id: i64,
+    pub ago: String,
+    pub title: String,
+    pub unread: u32,
+    pub claude_active: bool,
+    pub author: String,
+    pub preview: String,
+    pub link_ok: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlackView {
+    pub rows: Vec<SlackRow>,
+    pub picked: usize,
+    pub start: usize,
+    pub total: usize,
+    pub unread_total: u32,
+}
+
+pub const SLACK_ROWS: usize = 8;
+
+/// Unread replies over all followed threads (the top-bar badge).
+pub fn slack_unread_total(st: &UiState) -> u32 {
+    st.slack.iter().map(|t| t.unread).sum()
+}
+
+/// One redacted, one-line, clipped piece of Slack text (control characters become spaces).
+fn slack_text(r: &Redactor, s: &str, max: usize) -> String {
+    let flat: String = s
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    clip(
+        r.redact(&flat)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .as_str(),
+        max,
+    )
+}
+
+/// An error line from the app for a toast: redacted, one line, clipped.
+pub fn slack_error(e: &str) -> String {
+    format!(
+        "Slack: not done — {}",
+        slack_text(&Redactor::default(), e, 140)
+    )
+}
+
+/// The open Slack threads list (also behind the reply prompt): unread first (the order
+/// `set_slack` keeps), the age of the last activity, the stored preview. Paged like the
+/// notification trace.
+pub fn slack_threads_view(st: &UiState, now: i64) -> Option<SlackView> {
+    if !matches!(st.mode, Mode::Slack | Mode::SlackReply { .. }) {
+        return None;
+    }
+    let red = Redactor::default();
+    let total = st.slack.len();
+    let at = st.choice.min(total.saturating_sub(1));
+    let start = at.saturating_sub(SLACK_ROWS - 1);
+    let rows = st
+        .slack
+        .iter()
+        .skip(start)
+        .take(SLACK_ROWS)
+        .map(|t| SlackRow {
+            id: t.id,
+            ago: format!("{} ago", fmt_age((now - t.updated_at).max(0) as u64)),
+            title: slack_text(&red, &t.title, 48),
+            unread: t.unread,
+            claude_active: t.claude_active,
+            author: slack_text(&red, &t.last_author, 24),
+            preview: slack_text(&red, &t.last_text, 90),
+            link_ok: t.link_ok,
+        })
+        .collect();
+    Some(SlackView {
+        rows,
+        picked: at - start,
+        start,
+        total,
+        unread_total: slack_unread_total(st),
     })
 }
 
@@ -785,6 +883,20 @@ pub fn footer_hints(
             fixed("Enter", "go to session"),
             fixed("Esc", "close"),
         ],
+        Mode::Slack => vec![
+            fixed("↑/↓", "choose"),
+            fixed("Enter/o", "open in Slack"),
+            fixed("r", "reply"),
+            fixed("m", "mark read"),
+            fixed("x", "unfollow"),
+            fixed("Esc", "close"),
+        ],
+        Mode::SlackReply { .. } => vec![
+            fixed("Enter", "send reply"),
+            fixed("Tab", "@Claude on / off"),
+            fixed("Esc", "cancel"),
+        ],
+        Mode::SlackFollow { .. } => vec![fixed("Enter", "follow"), fixed("Esc", "cancel")],
         Mode::Confirm(c) => vec![
             fixed(
                 "y",
@@ -849,6 +961,7 @@ pub fn mode_label(st: &UiState) -> &'static str {
         Mode::Search => "SEARCH",
         Mode::Snooze { .. } => "SNOOZE",
         Mode::Notices => "NOTICES",
+        Mode::Slack | Mode::SlackReply { .. } | Mode::SlackFollow { .. } => "SLACK",
         Mode::Inbox => "INBOX",
         Mode::Confirm(_) => "CONFIRM",
     }
@@ -1128,7 +1241,39 @@ pub struct PromptView {
 
 pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
     match &st.mode {
-        Mode::Normal | Mode::Palette | Mode::Confirm(_) | Mode::Notices | Mode::Inbox => None,
+        Mode::Normal
+        | Mode::Palette
+        | Mode::Confirm(_)
+        | Mode::Notices
+        | Mode::Inbox
+        | Mode::Slack => None,
+        Mode::SlackReply { buf, id, mention } => Some(PromptView {
+            label: format!(
+                "reply to “{}” ({}) ›",
+                st.slack.iter().find(|t| t.id == *id).map_or_else(
+                    || "thread".to_string(),
+                    |t| slack_text(&Redactor::default(), &t.title, 32)
+                ),
+                if *mention {
+                    "@Claude on"
+                } else {
+                    "@Claude off"
+                }
+            ),
+            step: None,
+            buf: buf.clone(),
+            choices: vec![],
+            picked: None,
+            done: vec![],
+        }),
+        Mode::SlackFollow { buf } => Some(PromptView {
+            label: "follow Slack thread link ›".into(),
+            step: None,
+            buf: buf.clone(),
+            choices: vec![],
+            picked: None,
+            done: vec![],
+        }),
         Mode::Snooze { buf, id } => Some(PromptView {
             label: match st.all.find(id) {
                 _ if st.bulk_snooze.len() > 1 => {
@@ -2054,7 +2199,11 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
                 .map(|r| format!(" for {r}"))
                 .unwrap_or_default()
         ),
-        Cmd::Batch(_) | Cmd::CopyTerm { .. } | Cmd::CopyQuestion(_) | Cmd::CopyMatch { .. } => {
+        Cmd::Batch(_)
+        | Cmd::Slack(_)
+        | Cmd::CopyTerm { .. }
+        | Cmd::CopyQuestion(_)
+        | Cmd::CopyMatch { .. } => {
             return None;
         }
         Cmd::Refresh => return None,
