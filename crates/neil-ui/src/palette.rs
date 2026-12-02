@@ -187,6 +187,15 @@ fn commands(
         "view",
         Action::ToggleAdvance,
     );
+    add(
+        if neil_core::notify_rt::muted() {
+            "Desktop notifications: unmute"
+        } else {
+            "Desktop notifications: mute until restart"
+        },
+        "settings",
+        Action::ToggleNotifyMute,
+    );
     add("Filter sessions…", "view", Action::Filter);
     if !st.query.is_empty() {
         add("Clear filter", "view", Action::ClearFilter);

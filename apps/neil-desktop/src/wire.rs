@@ -108,8 +108,10 @@ fn wire_from(cfg: Config, dir: &Path, backend: Arc<dyn SessionBackend>) -> Resul
         RunnerPolicy::with_writes(&writes)?,
         Redactor::default(),
     ));
-    let bridges: Vec<Arc<dyn CommBridge>> =
-        vec![Arc::new(OsNotifyBridge::new(Redactor::default()))];
+    let os_bridge = OsNotifyBridge::with_config(cfg.notify.clone(), Redactor::default());
+    // Other features send through `neil_bridge::send_notification`.
+    neil_bridge::install_notifier(os_bridge.notifier());
+    let bridges: Vec<Arc<dyn CommBridge>> = vec![Arc::new(os_bridge)];
     let orchestrator = Orchestrator::new(Deps {
         cfg: cfg.clone(),
         db: db.clone(),

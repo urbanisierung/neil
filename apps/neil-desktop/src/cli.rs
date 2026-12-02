@@ -46,6 +46,8 @@ pub enum Cmd {
     #[command(subcommand)]
     Config(ConfigCmd),
     #[command(subcommand)]
+    Notify(NotifyCmd),
+    #[command(subcommand)]
     Secret(SecretCmd),
     /// Update neil to the latest GitHub release (sha256-verified, atomic replace)
     Update {
@@ -65,4 +67,13 @@ pub enum ConfigCmd {
 pub enum SecretCmd {
     /// Read one line from stdin into the OS keychain
     Set { name: String },
+}
+
+#[derive(Subcommand)]
+pub enum NotifyCmd {
+    /// Show a test notification (ignores focus, quiet hours and dedupe; uses your sound and urgency settings)
+    Test {
+        /// One of: question_waiting session_done session_failed ci_failed review_comment workflow_done slack_reply
+        kind: Option<String>,
+    },
 }

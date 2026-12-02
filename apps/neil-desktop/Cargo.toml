@@ -39,12 +39,13 @@ axum = { version = "0.8", optional = true }
 keyring = { workspace = true, optional = true }
 
 [features]
-default = ["web"]
+default = ["web", "os-notify"]
+os-notify = ["neil-bridge/os-notify"]
 web = ["dep:axum"]
 gui = ["neil-ui/gui"]
 ghostty = ["neil-vt/ghostty"]
 keychain = ["neil-runner/keychain", "dep:keyring"]
-full = ["web", "gui", "ghostty", "keychain"]
+full = ["web", "os-notify", "gui", "ghostty", "keychain"]
 
 [dev-dependencies]
 assert_cmd = "2"

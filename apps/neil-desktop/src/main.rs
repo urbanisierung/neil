@@ -9,7 +9,7 @@ mod wire;
 
 use anyhow::{Result, anyhow};
 use clap::Parser;
-use cli::{Cli, Cmd, ConfigCmd, SecretCmd};
+use cli::{Cli, Cmd, ConfigCmd, NotifyCmd, SecretCmd};
 use neil_core::{EnvId, RepoSlug, SessionId};
 use neil_orchestrator::SpawnRequest;
 use neil_storage::SessionStatus;
@@ -55,6 +55,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 }
             })
         }
+        Some(Cmd::Notify(NotifyCmd::Test { kind })) => notify_test(&paths, kind.as_deref()),
         Some(Cmd::Secret(SecretCmd::Set { name })) => secret_set(&name),
         Some(Cmd::Explain { session, json }) => {
             let w = wire::build_wire(&paths)?;
@@ -118,6 +119,47 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Some(Cmd::Demo) => demo::run().await,
         Some(Cmd::Update { check }) => self_update(check).await,
         None => run_app(&paths).await,
+    }
+}
+
+/// `neil notify test [kind]`: needs only the config, not the database.
+fn notify_test(paths: &[std::path::PathBuf], kind: Option<&str>) -> Result<ExitCode> {
+    use neil_bridge::{Notifier, NotifyKind, NotifyOutcome, NotifyRequest};
+    let cfg = wire::load_validated(paths).map_err(|es| {
+        anyhow!(
+            es.iter()
+                .map(|e| e.to_string())
+                .collect::<Vec<_>>()
+                .join("; ")
+        )
+    })?;
+    let kind = match kind {
+        None => NotifyKind::Test,
+        Some(k) => NotifyKind::parse(k).ok_or_else(|| anyhow!("unknown kind {k:?}"))?,
+    };
+    let n = Notifier::os(cfg.notify.clone(), neil_runner::Redactor::default());
+    let r = NotifyRequest::new(
+        kind,
+        "neil test notification",
+        format!("This is a test ({}).", kind.as_str()),
+    );
+    // The test kind skips the policy; other kinds are the real thing, so say if one is held back.
+    let ctx = neil_bridge::NotifyCtx::live(n.cfg());
+    match n.send_with(&r, ctx, Box::new(|| println!("clicked"))) {
+        Ok(NotifyOutcome::Shown) => {
+            println!("sent {} notification", kind.as_str());
+            // Give a click on the notification a moment to report back.
+            std::thread::sleep(Duration::from_secs(2));
+            Ok(ExitCode::SUCCESS)
+        }
+        Ok(NotifyOutcome::Skipped(s)) => {
+            println!("not shown: {}", s.as_str());
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(e) => {
+            eprintln!("notification failed: {e}");
+            Ok(ExitCode::from(1))
+        }
     }
 }
 
