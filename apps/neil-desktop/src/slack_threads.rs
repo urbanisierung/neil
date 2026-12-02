@@ -111,6 +111,96 @@ pub fn spawn(w: &wire::Wire, profile: Option<&str>, stop: CancellationToken) {
     });
 }
 
+/// The followed thread as the GUI list shows it. `last_text` is the stored redacted
+/// preview; the link is only ever opened through [`open_link`], which checks it again.
+#[cfg(any(feature = "gui", test))]
+fn item(r: &SlackThreadRow) -> neil_ui::SlackThreadItem {
+    neil_ui::SlackThreadItem {
+        id: r.id,
+        title: r.title.clone(),
+        unread: r.unread,
+        claude_active: r.claude_active,
+        last_author: r.last_author.clone(),
+        last_text: r.last_text.clone(),
+        link_ok: parse_thread_link(&r.link).is_some(),
+        updated_at: r.updated_at,
+    }
+}
+
+/// One GUI act. Returns the toast line; errors are the `Display` of the typed errors
+/// (never a token or message text).
+#[cfg(any(feature = "gui", test))]
+async fn run_act(
+    db: &Db,
+    t: &SlackThreads,
+    profile: &str,
+    act: neil_ui::SlackAct,
+) -> Result<String, String> {
+    use neil_ui::SlackAct;
+    match act {
+        SlackAct::Open(id) => {
+            let row = db.slack_thread(id).map_err(|e| e.to_string())?;
+            open_link(&row.link)?;
+            db.mark_slack_read(id).map_err(|e| e.to_string())?;
+            Ok("Opened the thread in Slack".into())
+        }
+        SlackAct::Read(id) => {
+            db.mark_slack_read(id).map_err(|e| e.to_string())?;
+            Ok("Marked read".into())
+        }
+        SlackAct::Unfollow(id) => {
+            db.dismiss_slack_thread(id).map_err(|e| e.to_string())?;
+            Ok("Unfollowed".into())
+        }
+        SlackAct::Reply { id, text, mention } => {
+            let row = db.slack_thread(id).map_err(|e| e.to_string())?;
+            let (api, red) = api(t, &row.profile).map_err(|e| e.to_string())?;
+            send_reply(
+                api.as_ref(),
+                db,
+                &t.claude_user_id,
+                &red,
+                id,
+                &text,
+                mention,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            Ok("Reply sent".into())
+        }
+        SlackAct::Follow(link) => {
+            let (api, red) = api(t, profile).map_err(|e| e.to_string())?;
+            let r = follow_link(api.as_ref(), db, profile, &t.claude_user_id, &red, &link)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(format!("Following thread {}", r.id))
+        }
+    }
+}
+
+/// The GUI's Slack surface for the active profile; `None` (no palette entries) while the
+/// feature is off. A missing token does not hide it: each act then says what is missing.
+#[cfg(feature = "gui")]
+pub fn gui_handle(w: &wire::Wire, profile: Option<&str>) -> Option<neil_ui::gui::SlackHandle> {
+    let t = settings(&w.cfg).ok()?.clone();
+    let profile = wire::resolve_profile(&w.cfg, profile).ok()?;
+    let (db, p) = (w.db.clone(), profile.clone());
+    let list = move || {
+        db.slack_threads(Some(&p))
+            .map(|rows| rows.iter().map(item).collect())
+            .unwrap_or_default()
+    };
+    let db = w.db.clone();
+    let act = move |a: neil_ui::SlackAct| -> neil_ui::gui::SlackFuture {
+        let (db, t, profile) = (db.clone(), t.clone(), profile.clone());
+        Box::pin(async move { run_act(&db, &t, &profile, a).await })
+    };
+    Some(neil_ui::gui::SlackHandle {
+        list: Arc::new(list),
+        act: Arc::new(act),
+    })
+}
+
 fn row_line(r: &SlackThreadRow) -> String {
     let dot = if r.unread > 0 { "●" } else { " " };
     let who = if r.claude_active { "claude" } else { "" };
@@ -219,4 +309,70 @@ pub async fn cli(paths: &[PathBuf], profile: Option<&str>, cmd: SlackCmd) -> Res
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neil_ui::SlackAct;
+
+    fn cfg() -> SlackThreads {
+        SlackThreads {
+            enabled: true,
+            ..Default::default()
+        }
+    }
+
+    fn db_with(link: &str) -> (Db, i64) {
+        let db = Db::open_in_memory().unwrap();
+        let r = db
+            .subscribe_slack_thread("default", "C1", "1700000000.000100", link, "t", "link")
+            .unwrap();
+        (db, r.id)
+    }
+
+    #[test]
+    fn item_marks_a_non_slack_link_as_not_openable() {
+        let (db, id) = db_with("https://evil.example/archives/C1/p1700000000000100");
+        let it = item(&db.slack_thread(id).unwrap());
+        assert!(!it.link_ok);
+        let (db, id) = db_with("https://acme.slack.com/archives/C1/p1700000000000100");
+        assert!(item(&db.slack_thread(id).unwrap()).link_ok);
+    }
+
+    #[test]
+    fn open_refuses_a_foreign_link_and_leaves_unread_alone() {
+        let (db, id) = db_with("https://evil.example/archives/C1/p1700000000000100");
+        let r = block(run_act(&db, &cfg(), "default", SlackAct::Open(id)));
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn read_and_unfollow_update_the_db() {
+        let (db, id) = db_with("https://acme.slack.com/archives/C1/p1700000000000100");
+        let r = block(run_act(&db, &cfg(), "default", SlackAct::Read(id)));
+        assert_eq!(r.unwrap(), "Marked read");
+        let r = block(run_act(&db, &cfg(), "default", SlackAct::Unfollow(id)));
+        assert_eq!(r.unwrap(), "Unfollowed");
+        assert!(db.slack_threads(Some("default")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn reply_to_an_unknown_thread_is_an_error_line() {
+        let db = Db::open_in_memory().unwrap();
+        let act = SlackAct::Reply {
+            id: 99,
+            text: "x".into(),
+            mention: true,
+        };
+        assert!(block(run_act(&db, &cfg(), "default", act)).is_err());
+    }
+
+    fn block<F: std::future::Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(f)
+    }
 }

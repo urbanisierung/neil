@@ -398,6 +398,7 @@ async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<
             detail: Arc::new(move |id| d.detail(id)),
             why: Arc::new(move |id| y.why(id)),
             open: Arc::new(wire::open_in_browser),
+            slack: slack_threads::gui_handle(&w, profile),
             prefs_dir: Some(wire::data_dir(&w.cfg)),
             #[cfg(feature = "plugins")]
             plugins: plugin::gui_hooks(plugins.as_ref()),

@@ -39,9 +39,9 @@ Neil polls the Slack Web API. It needs no public webhook and opens no port.
 |---|---|---|
 | Follow a thread | `neil slack follow <link>` (Slack: **Copy link** on any message) | palette → *Slack: follow thread link* |
 | See threads | `neil slack list [--json]` | palette → *Slack threads* |
-| Reply | `neil slack reply <id> "text" [--mention]` (`-` reads stdin) | in the Slack threads list |
-| Open in Slack | `neil slack open <id>` | in the Slack threads list |
-| Mark read / stop | `neil slack read <id>`, `neil slack unfollow <id>` | in the Slack threads list |
+| Reply | `neil slack reply <id> "text" [--mention]` (`-` reads stdin) | in the Slack threads list (`r`) |
+| Open in Slack | `neil slack open <id>` | in the Slack threads list (`Enter` or `o`) |
+| Mark read / stop | `neil slack read <id>`, `neil slack unfollow <id>` | in the Slack threads list (`m`, `x`) |
 | Poll now | `neil slack poll` | the app polls in the background |
 
 Auto-discovery follows threads in `channels` where Claude wrote, was mentioned, or replied.

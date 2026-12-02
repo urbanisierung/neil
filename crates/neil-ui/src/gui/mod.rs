@@ -6,7 +6,7 @@ mod terminal;
 mod triage;
 mod widgets;
 
-use crate::{Layout, PrLink, SessionDetail, TermSnap, Why};
+use crate::{Layout, PrLink, SessionDetail, SlackAct, SlackThreadItem, TermSnap, Why};
 use neil_board::{Board, BoardFilter, SessionView};
 use neil_core::{EventBus, SessionId, config::Config};
 use neil_orchestrator::Orchestrator;
@@ -32,6 +32,20 @@ pub struct PluginHooks {
     pub run: Option<Arc<PluginRunFn>>,
 }
 
+pub type SlackListFn = dyn Fn() -> Vec<SlackThreadItem> + Send + Sync;
+/// The outcome of one Slack act: the line for an ok toast, or the (safe) error text.
+pub type SlackFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>>;
+pub type SlackActFn = dyn Fn(SlackAct) -> SlackFuture + Send + Sync;
+
+/// Slack thread following, when the app has it on and a token: the followed threads of the
+/// active profile (a DB read) and one entry point for every act. The act future runs on
+/// `GuiHandle::rt`, never on the UI thread.
+pub struct SlackHandle {
+    pub list: Arc<SlackListFn>,
+    pub act: Arc<SlackActFn>,
+}
+
 /// Everything the GUI needs; built by `neil-desktop::wire`.
 pub struct GuiHandle {
     pub cfg: Arc<Config>,
@@ -54,6 +68,8 @@ pub struct GuiHandle {
     pub why: Arc<WhyFn>,
     /// Opens a pull request in the system browser.
     pub open: Arc<OpenFn>,
+    /// Slack thread following (`None` = off: no palette entries, no overlay).
+    pub slack: Option<SlackHandle>,
     /// Where the view preferences live (`prefs.rs`): the configured data dir, or the
     /// demo's throwaway dir. `None` = nothing is loaded or saved.
     pub prefs_dir: Option<std::path::PathBuf>,
