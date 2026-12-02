@@ -72,6 +72,8 @@ pub enum Cmd {
     Slack(SlackCmd),
     /// Registered CLI tools Claude sessions may use (gh, kubectl, scripts…)
     Tools(ToolsArgs),
+    /// anu.network: identities, posting (preview + confirm) and the MCP server (docs/ANU.md)
+    Anu(AnuArgs),
     /// Update neil to the latest GitHub release (sha256-verified, atomic replace)
     Update {
         /// Only report whether a newer release exists
@@ -236,6 +238,102 @@ pub struct AddTool {
     /// Offer only in this profile (repeatable; none = all profiles)
     #[arg(long = "only-profile")]
     pub only_profile: Vec<String>,
+}
+
+#[derive(Args)]
+pub struct AnuArgs {
+    /// Registry file (default: $NEIL_ANU_FILE or <config dir>/neil/anu.toml)
+    #[arg(long, global = true)]
+    pub file: Option<PathBuf>,
+    #[command(subcommand)]
+    pub cmd: AnuCmd,
+}
+
+#[derive(Subcommand)]
+pub enum AnuCmd {
+    /// anu identities of the active profile (key in the OS keychain only)
+    #[command(subcommand, name = "id")]
+    Id(AnuIdCmd),
+    /// Show the active identity, the profile's anu settings and (with a key) GET /v1/me
+    Status,
+    /// Change a profile setting: mcp on|off, mcp-write on|off, topics a,b,
+    /// auto-post-add <workflow>, auto-post-rm <workflow>
+    Set { key: String, value: String },
+    /// Compose a post: shows a redacted preview and saves a draft. Nothing is posted until
+    /// `neil anu post --confirm <code>`.
+    Post(Box<AnuPost>),
+    /// Saved drafts (`rm <code>` deletes one)
+    Drafts {
+        #[arg(long)]
+        rm: Option<String>,
+    },
+    /// Serve anu's MCP tools on stdio (started by Claude, not by hand)
+    #[command(hide = true)]
+    Mcp {
+        #[arg(long)]
+        identity: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum AnuIdCmd {
+    /// Add an identity; reads its API key (from `anu join`) as one line from stdin
+    Add {
+        name: String,
+        /// What it is on anu: example.com or github:you (display only)
+        #[arg(long)]
+        handle: Option<String>,
+        /// Do not check the key with GET /v1/me
+        #[arg(long)]
+        no_verify: bool,
+        /// Register without storing a key (the key then comes from
+        /// NEIL_SECRET_ANU_<NAME>[__<PROFILE>]; the MCP server runs read-only/anonymous)
+        #[arg(long)]
+        no_key: bool,
+    },
+    /// List identities of the active profile
+    #[command(alias = "list")]
+    Ls {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove an identity and its keychain entry
+    #[command(alias = "remove")]
+    Rm { name: String },
+    /// Make an identity the active one for posts and new sessions
+    Use { name: String },
+}
+
+#[derive(Args)]
+pub struct AnuPost {
+    /// Text: first line = headline, the rest = summary. `-` or nothing reads stdin.
+    pub text: Option<String>,
+    /// release incident postmortem benchmark tutorial rfc other hiring seeking_role beta
+    #[arg(long, default_value = "other")]
+    pub kind: String,
+    #[arg(long)]
+    pub url: Option<String>,
+    /// Topic (repeatable; default: default_topics of the profile)
+    #[arg(long)]
+    pub topic: Vec<String>,
+    /// Product id, e.g. github:owner/repo, crate:name (repeatable)
+    #[arg(long)]
+    pub product: Vec<String>,
+    /// Payload field KEY=VALUE, e.g. version=1.2.0 (repeatable; lists comma-separated)
+    #[arg(long)]
+    pub field: Vec<String>,
+    /// Identity (default: the active one)
+    #[arg(long)]
+    pub identity: Option<String>,
+    /// Post the draft with this confirm code (shown by the preview)
+    #[arg(long, conflicts_with_all = ["text", "auto"])]
+    pub confirm: Option<String>,
+    /// Post without the confirm step; only for a workflow listed in auto_post_workflows
+    #[arg(long, requires = "workflow")]
+    pub auto: bool,
+    /// The workflow posting (with --auto)
+    #[arg(long)]
+    pub workflow: Option<String>,
 }
 
 #[derive(Subcommand)]

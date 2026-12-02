@@ -4146,6 +4146,7 @@ dependencies = [
  "clap",
  "getrandom 0.4.3",
  "keyring",
+ "neil-anu",
  "neil-backend",
  "neil-board",
  "neil-bridge",

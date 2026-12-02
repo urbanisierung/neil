@@ -99,6 +99,7 @@ pub fn build_wire(paths: &[PathBuf], profile: Option<&str>) -> Result<Wire> {
     let backend = Arc::new(crate::tools::ToolingBackend {
         inner: Arc::new(CloudCliBackend::new()),
         file: neil_tools::Registry::default_path(),
+        anu_file: neil_anu::AnuFile::default_path(),
     });
     let w = wire_from(cfg, &dir, backend, profile)?;
     install_narro(&w, &dir);
