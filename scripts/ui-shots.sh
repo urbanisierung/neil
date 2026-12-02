@@ -8,6 +8,7 @@
 #   fonts: fonts-inter fonts-jetbrains-mono (else DejaVu is used and the shots differ)
 #   scripts/ui-shots.sh            # all shots
 #   INSTALL_DEPS=1 scripts/ui-shots.sh   # apt-get the deps first
+#   ONLY=setup scripts/ui-shots.sh # only the onboarding shots (80-89)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=docs/screenshots
@@ -110,10 +111,13 @@ shot() {
 fit() { DISPLAY=$DISP xdotool windowsize "$WIN" "$1" "$2"; sleep 1; }
 park() { DISPLAY=$DISP xdotool mousemove 700 640; sleep 0.4; }   # move the pointer off hover targets
 
-# 1. Empty state: real app, example config, fresh data dir.
+ONLY=${ONLY:-}
 start_x "$W" "$H"
+if [[ "$ONLY" != setup ]]; then
+# 1. Empty state: real app, example config, fresh data dir. NEIL_NO_SETUP: no setup badge
+#    (it would depend on this machine's detection).
 sed "s|^data_dir = .*|data_dir = \"$TMP/data\"|" examples/neil.toml >"$TMP/neil.toml"
-launch --config "$TMP/neil.toml"; fit "$W" "$H"
+NEIL_NO_SETUP=1 launch --config "$TMP/neil.toml"; fit "$W" "$H"
 shot 01-empty
 stop
 
@@ -361,9 +365,39 @@ stop
 NEIL_DEMO_GROUP=profile launch demo; fit "$W" "$H"
 shot 67-fleet-by-profile
 stop
+fi
+# --- onboarding (`NEIL_DEMO_SETUP`: fixture detection, writes only into the demo dir) -------
+NEIL_DEMO_SETUP=plan launch demo; fit "$W" "$H"; sleep 0.8
+shot 80-setup-plan               # first start without a config: the plan opens by itself
+key c; sleep 0.6                 # customize: step 1, Claude found
+key Return; sleep 0.6            # step 2: cloud or local, folders local sessions may use
+shot 82-setup-where
+key Return; sleep 0.6            # step 3: detected repositories, all preselected
+shot 83-setup-repos
+key Return; sleep 0.6            # step 4: desktop notifications
+shot 84-setup-notify
+key Return; sleep 1.0            # review: the exact file text, nothing written yet
+shot 85-setup-review
+key Return; sleep 1.2            # write (into the demo dir): toast with undo, setup closed
+shot 86-setup-written-undo
+stop
+NEIL_DEMO_SETUP=missing launch demo; fit "$W" "$H"; sleep 0.8
+key Return; sleep 0.8            # the plan's primary action is "Fix Claude": step 1, missing
+shot 81-setup-claude-missing
+stop
+NEIL_DEMO_SETUP=empty launch demo; fit "$W" "$H"; sleep 0.8
+park
+shot 87-setup-empty              # plan seen before: empty fleet, badge and setup checklist
+key ctrl+p; typ "setup"
+shot 89-palette-setup
+key Escape
+stop
+NEIL_DEMO_SETUP=safe launch demo; fit "$W" "$H"; sleep 0.8
+shot 88-safe-mode                # two broken layers: every problem, quick fix where certain
+stop
 # The loopback web surface on the same demo fleet, in a browser (Playwright, scale 2, desktop
 # 375 phone width, light and dark): docs/screenshots/web-*.png. Skipped in CHECK mode or without playwright.
-if [[ "$CHECK" != 1 ]] && node -e "require('playwright')" >/dev/null 2>&1; then
+if [[ "$CHECK" != 1 && "$ONLY" != setup ]] && node -e "require('playwright')" >/dev/null 2>&1; then
   NEIL_DEMO_WEB=${WEB_PORT:-7399} launch demo
   URL=""
   for _ in $(seq 50); do
