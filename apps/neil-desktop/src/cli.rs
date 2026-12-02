@@ -47,6 +47,12 @@ pub enum Cmd {
     Config(ConfigCmd),
     #[command(subcommand)]
     Secret(SecretCmd),
+    /// Update neil to the latest GitHub release (sha256-verified, atomic replace)
+    Update {
+        /// Only report whether a newer release exists
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 #[derive(Subcommand)]
