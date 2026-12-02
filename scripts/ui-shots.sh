@@ -68,7 +68,10 @@ if [[ "$CHECK" == 1 ]]; then OUT="$TMP/new"; mkdir -p "$OUT"; fi
 # "ago" column. Per shot (MASKS): extra rectangles "x0,y0,x1,y1 ..." in window px, negative
 # values count from the right / bottom edge. Per shot (BUDGETS): its own px budget.
 declare -A MASKS=() BUDGETS=()
-# __PER_SHOT__
+# The "moved" tint (3 s) on a rail row and the "(Ns ago)" sentence of an ended session:
+MASKS[44-ended-next-steps]="0,236,280,278 480,400,920,440"
+MASKS[45-follow-up-wizard]="0,236,280,278 480,400,920,440"
+MASKS[37-notices]="426,150,1020,240"      # "sent Ns ago" column of the trace
 mask() { # in out shot
   local w h; read -r w h < <(identify -format '%w %h\n' "$1")
   local args=(-draw "rectangle $((w-420)),44 $((w-322)),78" -draw "rectangle $((w-60)),90 $w $((h-30))")
