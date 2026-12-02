@@ -65,3 +65,9 @@ shows every profile.
   (15 s, doubling, up to 15 min). Neil polls at most 20 threads per tick.
 - Neil opens only links of the form `https://<workspace>.slack.com/archives/…`, without a shell.
 - Message text is untrusted data. Neil stores only a redacted one-line preview in its sqlite database.
+  Control characters (terminal escape sequences, bell, C1 codes) and Unicode bidi / zero-width
+  characters become spaces, both when a preview is stored and when `neil slack list` prints it.
+  Links with such characters are refused.
+- The token goes only to `https://slack.com/api`. The `NEIL_SLACK_API_BASE` override is for
+  tests: debug builds accept only a loopback URL (`127.0.0.1`, `[::1]`, `localhost`), and
+  release builds refuse to call Slack while it is set.

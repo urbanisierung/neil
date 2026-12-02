@@ -9,6 +9,8 @@ by default that you did not already get from `notify = ["os"]` in an `[[attentio
 A short title (session title), the rule and state, and the pending question for
 `os` notifications. Text is redacted (same redactor as the trace), control characters are
 removed, title ≤ 80 and body ≤ 160 characters. Never terminal contents, never tokens.
+On Linux, `&`, `<` and `>` are escaped before the text goes to the notification server, so
+servers that support markup show session or PR text as text (no links, images or bold).
 
 ## Config
 

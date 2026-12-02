@@ -5,7 +5,7 @@ use crate::{cli::SlackCmd, wire};
 use anyhow::{Result, anyhow, bail};
 use neil_bridge::slack_threads::{
     HttpSlackApi, SlackApi, ThreadPoller, follow_link, parse_thread_link, resolve_credential,
-    send_reply,
+    sanitize_line, send_reply,
 };
 use neil_core::config::{Config, SlackThreads};
 use neil_runner::{Redactor, Secret};
@@ -13,8 +13,22 @@ use neil_storage::{Db, SlackThreadRow};
 use std::{io::Read, path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
-/// Test/mock override of the API base; `https://` or loopback `http://` only.
+/// Test/mock override of the API base: a loopback mock only, and only in debug builds.
+/// A release build refuses to run with it set, so it cannot redirect the token.
 const BASE_ENV: &str = "NEIL_SLACK_API_BASE";
+
+/// The API base override from `NEIL_SLACK_API_BASE`, if any. `Err` when it is set but not
+/// allowed: not a loopback URL, or this is a release build (fail closed: no Slack call).
+fn base_override(v: Option<String>, debug: bool) -> Result<Option<String>> {
+    match v.filter(|b| !b.is_empty()) {
+        None => Ok(None),
+        Some(b) if debug && HttpSlackApi::is_loopback_base(&b) => Ok(Some(b)),
+        Some(_) if debug => {
+            bail!("{BASE_ENV} must be a loopback URL (127.0.0.1, [::1], localhost)")
+        }
+        Some(_) => bail!("{BASE_ENV} is only honoured in debug builds; unset it"),
+    }
+}
 
 pub fn settings(cfg: &Config) -> Result<&SlackThreads> {
     match &cfg.bridges.slack_threads {
@@ -41,9 +55,10 @@ pub fn api(t: &SlackThreads, profile: &str) -> Result<(Arc<dyn SlackApi>, Redact
         )
     })?;
     let red = Redactor::new(&[&tok]);
-    let api = match std::env::var(BASE_ENV) {
-        Ok(b) if !b.is_empty() => HttpSlackApi::with_base(&b, tok)?,
-        _ => HttpSlackApi::new(tok),
+    let base = base_override(std::env::var(BASE_ENV).ok(), cfg!(debug_assertions))?;
+    let api = match base {
+        Some(b) => HttpSlackApi::with_base(&b, tok)?,
+        None => HttpSlackApi::new(tok),
     };
     Ok((Arc::new(api), red))
 }
@@ -117,11 +132,11 @@ pub fn spawn(w: &wire::Wire, profile: Option<&str>, stop: CancellationToken) {
 fn item(r: &SlackThreadRow) -> neil_ui::SlackThreadItem {
     neil_ui::SlackThreadItem {
         id: r.id,
-        title: r.title.clone(),
+        title: sanitize_line(&r.title),
         unread: r.unread,
         claude_active: r.claude_active,
-        last_author: r.last_author.clone(),
-        last_text: r.last_text.clone(),
+        last_author: sanitize_line(&r.last_author),
+        last_text: sanitize_line(&r.last_text),
         link_ok: parse_thread_link(&r.link).is_some(),
         updated_at: r.updated_at,
     }
@@ -201,30 +216,36 @@ pub fn gui_handle(w: &wire::Wire, profile: Option<&str>) -> Option<neil_ui::gui:
     })
 }
 
+/// One terminal line. Every stored text field is sanitised again here (rows stored by
+/// older versions may hold escape sequences from Slack).
 fn row_line(r: &SlackThreadRow) -> String {
     let dot = if r.unread > 0 { "●" } else { " " };
     let who = if r.claude_active { "claude" } else { "" };
+    let last = sanitize_line(&r.last_text);
     format!(
         "{dot} {:>4}  {:<3} {:<6} {:<4} {}  {}",
         r.id,
         r.unread,
         who,
-        r.source,
-        r.title,
-        if r.last_text.is_empty() {
+        sanitize_line(&r.source),
+        sanitize_line(&r.title),
+        if last.is_empty() {
             String::new()
         } else {
-            format!("— {}", r.last_text)
+            format!("— {last}")
         }
     )
 }
 
+/// JSON escapes C0 controls but not C1 or bidi characters: sanitise the text fields.
 fn row_json(r: &SlackThreadRow) -> serde_json::Value {
+    let s = |x: &str| sanitize_line(x);
     serde_json::json!({
-        "id": r.id, "profile": r.profile, "channel": r.channel, "thread_ts": r.thread_ts,
-        "link": r.link, "title": r.title, "source": r.source, "claude_active": r.claude_active,
-        "unread": r.unread, "reply_count": r.reply_count, "last_author": r.last_author,
-        "last_text": r.last_text, "updated_at": r.updated_at,
+        "id": r.id, "profile": s(&r.profile), "channel": s(&r.channel),
+        "thread_ts": s(&r.thread_ts), "link": s(&r.link), "title": s(&r.title),
+        "source": s(&r.source), "claude_active": r.claude_active, "unread": r.unread,
+        "reply_count": r.reply_count, "last_author": s(&r.last_author),
+        "last_text": s(&r.last_text), "updated_at": r.updated_at,
     })
 }
 
@@ -366,6 +387,53 @@ mod tests {
             mention: true,
         };
         assert!(block(run_act(&db, &cfg(), "default", act)).is_err());
+    }
+
+    #[test]
+    fn row_line_strips_escapes_from_stored_rows() {
+        let db = Db::open_in_memory().unwrap();
+        let evil = "a\x1b]52;c;eA==\x07\u{9b}31m\u{202e}b";
+        let r = db
+            .subscribe_slack_thread(
+                "default",
+                "C1",
+                "1700000000.000100",
+                "https://acme.slack.com/archives/C1/p1700000000000100",
+                evil,
+                "link",
+            )
+            .unwrap();
+        let mut row = db.slack_thread(r.id).unwrap();
+        row.last_text = evil.into();
+        row.last_author = evil.into();
+        let bad = |s: &str| s.chars().any(neil_bridge::slack_threads::is_unsafe_char);
+        let line = row_line(&row);
+        assert!(!bad(&line), "{line:?}");
+        assert!(line.contains("a ]52;c;eA== 31m b"), "{line:?}");
+        let json = row_json(&row).to_string();
+        assert!(!json.contains("\\u001b") && !bad(&json), "{json}");
+        let it = item(&row);
+        assert!(!bad(&it.title) && !bad(&it.last_text) && !bad(&it.last_author));
+    }
+
+    #[test]
+    fn base_override_only_loopback_in_debug() {
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(base_override(None, true).unwrap(), None);
+        assert_eq!(base_override(some(""), false).unwrap(), None);
+        assert_eq!(
+            base_override(some("http://127.0.0.1:9"), true).unwrap(),
+            some("http://127.0.0.1:9")
+        );
+        for bad in [
+            "https://evil.example",
+            "http://localhost:@evil.example",
+            "https://slack.com/api",
+        ] {
+            assert!(base_override(some(bad), true).is_err(), "{bad}");
+        }
+        // Release builds refuse any override, loopback included.
+        assert!(base_override(some("http://127.0.0.1:9"), false).is_err());
     }
 
     fn block<F: std::future::Future>(f: F) -> F::Output {

@@ -219,8 +219,64 @@ fn backoff_rules() {
 
 #[test]
 fn insecure_base_refused() {
-    assert!(HttpSlackApi::with_base("http://example.com", token()).is_err());
-    assert!(HttpSlackApi::with_base("http://127.0.0.1:9", token()).is_ok());
+    for bad in [
+        "http://example.com",
+        "https://evil.example",
+        "https://evil.example/api",
+        // userinfo trick: the host is evil.example
+        "http://localhost:@evil.example",
+        "http://127.0.0.1:@evil.example",
+        "https://slack.com@evil.example",
+        "https://user:pw@slack.com/api",
+        "https://slack.com.evil.example/api",
+        "https://api.slack.com.evil.example",
+        "http://slack.com/api",
+        "https://slack.com:8443/api",
+        "https://slack.com/api?x=1",
+        "http://10.0.0.1:9",
+        "http://[::2]:9",
+        "file:///etc/passwd",
+        "not a url",
+        "",
+    ] {
+        assert!(HttpSlackApi::with_base(bad, token()).is_err(), "{bad}");
+        assert!(!HttpSlackApi::is_loopback_base(bad), "{bad}");
+    }
+    for ok in [
+        "https://slack.com/api",
+        "https://slack.com/api/",
+        "http://127.0.0.1:9",
+        "http://localhost:9",
+        "http://[::1]:9",
+        "https://127.0.0.1:9/api",
+    ] {
+        assert!(HttpSlackApi::with_base(ok, token()).is_ok(), "{ok}");
+    }
+    assert!(HttpSlackApi::is_loopback_base("http://127.0.0.1:9"));
+    assert!(!HttpSlackApi::is_loopback_base("https://slack.com/api"));
+}
+
+#[test]
+fn preview_strips_terminal_escapes_and_bidi() {
+    let r = Redactor::default();
+    let p = preview(&r, "a\x1b]52;c;eA==\x07\u{9b}b");
+    assert!(!p.chars().any(|c| c.is_control()), "{p:?}");
+    assert_eq!(p, "a ]52;c;eA== b");
+    let p = preview(&r, "x\u{202e}y\u{2066}z\u{200b}w\u{feff}v\x7f\r\nu");
+    assert!(!p.chars().any(is_unsafe_char), "{p:?}");
+    assert_eq!(p, "x y z w v u");
+    assert_eq!(sanitize_line("  ok\ttext  "), "ok text");
+}
+
+#[test]
+fn links_with_controls_are_refused() {
+    for bad in [
+        "https://acme.slack.com/archives/C0DEV/p1700000000000100?x=\x1b[2J",
+        "https://acme.slack.com/archives/C0DEV/p1700000000000100?x=\u{202e}",
+        "https://acme.slack.com/archives/C0DEV/p1700000000000100?x=a b",
+    ] {
+        assert!(parse_thread_link(bad).is_none(), "{bad:?}");
+    }
 }
 
 #[tokio::test]

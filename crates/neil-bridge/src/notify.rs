@@ -261,6 +261,24 @@ fn clean(s: &str, max: usize) -> String {
     }
 }
 
+/// Escape `&`, `<`, `>` for freedesktop notification servers, which may render a
+/// subset of HTML (`body-markup`: links, images, bold) in the body, and some (e.g. those
+/// with a markup format string) in the summary too. Text is untrusted (session output,
+/// PR titles): it must show as text, never as markup.
+#[cfg(any(test, all(feature = "os-notify", unix, not(target_os = "macos"))))]
+fn markup_escape(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => o.push_str("&amp;"),
+            '<' => o.push_str("&lt;"),
+            '>' => o.push_str("&gt;"),
+            c => o.push(c),
+        }
+    }
+    o
+}
+
 #[derive(Default)]
 struct History {
     seen: HashMap<(Kind, String), i64>,
@@ -536,7 +554,14 @@ mod os {
         #[allow(unused_variables, unused_mut)]
         fn show(&self, t: &Toast, on_click: Box<dyn FnOnce() + Send>) -> Result<(), BridgeError> {
             let mut n = notify_rust::Notification::new();
-            n.summary(&t.title).body(&t.body).appname("neil");
+            // freedesktop servers may interpret markup: escape. The Windows backend sets
+            // text through the XML DOM (no markup) and macOS shows plain text.
+            #[cfg(all(unix, not(target_os = "macos")))]
+            n.summary(&markup_escape(&t.title))
+                .body(&markup_escape(&t.body));
+            #[cfg(not(all(unix, not(target_os = "macos"))))]
+            n.summary(&t.title).body(&t.body);
+            n.appname("neil");
             #[cfg(all(unix, not(target_os = "macos")))]
             {
                 use notify_rust::{Hint, Urgency as U};
@@ -592,5 +617,21 @@ mod os {
                 Ok(())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::markup_escape;
+
+    #[test]
+    fn markup_is_escaped_for_freedesktop() {
+        assert_eq!(markup_escape(r#"<a href="x">"#), r#"&lt;a href="x"&gt;"#);
+        assert_eq!(
+            markup_escape("<b>hi</b> & <img src=y>"),
+            "&lt;b&gt;hi&lt;/b&gt; &amp; &lt;img src=y&gt;"
+        );
+        assert_eq!(markup_escape("&amp;"), "&amp;amp;");
+        assert_eq!(markup_escape("plain"), "plain");
     }
 }

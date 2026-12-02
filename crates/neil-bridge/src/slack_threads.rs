@@ -55,7 +55,12 @@ fn slack_host(h: &str) -> bool {
 /// `https://acme.slack.com/archives/C0123/p1700000000000200[?thread_ts=1700000000.000100&cid=C0123]`.
 /// A link to a reply resolves to its thread root. Only `https` Slack hosts are accepted.
 pub fn parse_thread_link(link: &str) -> Option<ThreadRef> {
-    let rest = link.trim().strip_prefix("https://")?;
+    let link = link.trim();
+    // The link is stored and printed as is: no controls, bidi marks or inner spaces.
+    if link.chars().any(|c| c.is_whitespace() || is_unsafe_char(c)) {
+        return None;
+    }
+    let rest = link.strip_prefix("https://")?;
     let (host, rest) = rest.split_once('/')?;
     if !slack_host(host) {
         return None;
@@ -186,6 +191,31 @@ pub trait SlackApi: Send + Sync {
     async fn permalink(&self, channel: &str, ts: &str) -> Result<String, SlackApiError>;
 }
 
+fn parse_base(base: &str) -> Option<reqwest::Url> {
+    let u = reqwest::Url::parse(base).ok()?;
+    let clean = u.username().is_empty()
+        && u.password().is_none()
+        && u.query().is_none()
+        && u.fragment().is_none();
+    clean.then_some(u)
+}
+
+fn loopback(u: &reqwest::Url) -> bool {
+    // The URL parser lowercases domains and normalises IP literals (`127.1`, `[0::1]`).
+    matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+        && matches!(u.scheme(), "http" | "https")
+}
+
+/// `https://slack.com[:443]/…` or a loopback mock; anything else could leak the token.
+fn base_allowed(base: &str) -> bool {
+    parse_base(base).is_some_and(|u| {
+        let slack = u.scheme() == "https"
+            && u.host_str() == Some("slack.com")
+            && u.port_or_known_default() == Some(443);
+        slack || loopback(&u)
+    })
+}
+
 /// Slack Web API over HTTPS. The token stays in a [`Secret`]; errors never echo it.
 pub struct HttpSlackApi {
     base: String,
@@ -202,16 +232,20 @@ impl HttpSlackApi {
         Self::build(Self::BASE.into(), token)
     }
 
-    /// Another API base: `https://…`, or plain `http` to loopback only (tests, local mocks).
+    /// Another API base. The token is sent to it, so only two kinds are accepted (parsed,
+    /// never prefix-matched): `https://slack.com/…`, or a loopback host (`127.0.0.1`,
+    /// `[::1]`, `localhost`) over `http`/`https` for tests and local mocks. No user info,
+    /// query or fragment.
     pub fn with_base(base: &str, token: Secret) -> Result<Self, SlackApiError> {
-        let ok = base.starts_with("https://")
-            || ["http://127.0.0.1:", "http://localhost:", "http://[::1]:"]
-                .iter()
-                .any(|p| base.starts_with(p));
-        if !ok {
-            return Err(SlackApiError::Api("insecure_base_url".into()));
+        if !base_allowed(base) {
+            return Err(SlackApiError::Api("base_url_not_allowed".into()));
         }
         Ok(Self::build(base.trim_end_matches('/').into(), token))
+    }
+
+    /// Whether `base` is a loopback API base (a mock); see [`with_base`](Self::with_base).
+    pub fn is_loopback_base(base: &str) -> bool {
+        parse_base(base).is_some_and(|u| loopback(&u))
     }
 
     fn build(base: String, token: Secret) -> Self {
@@ -420,13 +454,30 @@ impl From<neil_storage::StorageError> for FollowError {
 
 const PREVIEW: usize = 140;
 
-/// One redacted line, clipped. Slack markup stays (it is plain text to neil).
-pub fn preview(r: &Redactor, text: &str) -> String {
-    let one: String = r
-        .redact(text)
+/// Characters that must never reach a terminal or UI from Slack text: C0/DEL/C1 controls
+/// (escape sequences, OSC 52 clipboard writes, bells) and Unicode bidi / zero-width
+/// format characters that can make a line read differently than it is.
+pub fn is_unsafe_char(c: char) -> bool {
+    c.is_control()
+        || matches!(c,
+            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+}
+
+/// `s` with every [`is_unsafe_char`] replaced by a space and whitespace collapsed to
+/// single spaces: one printable line.
+pub fn sanitize_line(s: &str) -> String {
+    s.chars()
+        .map(|c| if is_unsafe_char(c) { ' ' } else { c })
+        .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
-        .join(" ");
+        .join(" ")
+}
+
+/// One redacted line without control or bidi characters, clipped. Slack markup stays (it
+/// is plain text to neil).
+pub fn preview(r: &Redactor, text: &str) -> String {
+    let one = sanitize_line(&r.redact(text));
     if one.chars().count() <= PREVIEW {
         one
     } else {
@@ -482,7 +533,9 @@ pub fn summarize(
             r.reply_count.max(row.reply_count + new.len() as u32)
         }),
         claude_active,
-        last_author: last.map_or(row.last_author.clone(), |m| m.author().into()),
+        last_author: last.map_or(row.last_author.clone(), |m| {
+            sanitize_line(m.author()).chars().take(64).collect()
+        }),
         last_text: last.map_or(row.last_text.clone(), |m| preview(redactor, &m.text)),
         title: root
             .filter(|_| row.title.is_empty())
