@@ -1,0 +1,192 @@
+# Neil landing page. Rendered by cascivo-html (site/src/lib.rs) into site/web/pages/index.html.
+# Standalone preview: cascivo-html render site/landing.cv --assets docs -o /tmp/landing.html
+# A `section "Name"` gets the anchor id `#name`. Screenshot paths are relative to docs/.
+@title "Neil: mission control for Claude Code cloud sessions"
+section "Overview" gap=6
+  row gap=2 wrap
+    badge "2 need you" variant=destructive
+    badge "1 stalled" variant=warning
+    badge "2 working" variant=success
+    badge "7 sessions" variant=outline
+  h1 "Run a fleet of Claude Code sessions. Look up only when one needs you."
+  p size=lg muted "Neil is desktop mission control for Claude Code cloud sessions: a fleet tree with traffic lights, a live terminal per session and a keyboard-first queue of everything waiting for your answer. Pure Rust."
+  tabs
+    section "Linux / macOS"
+      code-snippet "curl -fsSL https://raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.sh | sh" language=bash showCopyButton
+    section "Windows"
+      code-snippet "irm https://raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.ps1 | iex" showCopyButton
+  row gap=3 wrap align=center
+    button "Get started" href=/docs/getting-started/
+    button "Source on GitHub" variant=secondary href=https://github.com/urbanisierung/neil
+    text as=span size=sm muted "then try neil demo: scripted sessions, no account needed"
+  image "screenshots/02-fleet.png" "Neil in the dark theme: the fleet tree on the left with traffic lights, a session terminal with a numbered decision card in the centre, and the inspector with pull-request state on the right." removeWrapper
+  image "screenshots/38-light.png" "Neil in the light theme: fleet tree, session terminal with a decision card, and inspector." removeWrapper
+
+section "Lights" gap=4
+  h2 "Seven lights, one meaning each"
+  row gap=6 wrap
+    row gap=2 align=center
+      svg "<svg viewBox='0 0 10 10' class='dot'><circle cx='5' cy='5' r='4.5' fill='var(--red)'/></svg>"
+      text as=span weight=semibold "red"
+      text as=span muted "needs you"
+    row gap=2 align=center
+      svg "<svg viewBox='0 0 10 10' class='dot'><circle cx='5' cy='5' r='4.5' fill='var(--blue)'/></svg>"
+      text as=span weight=semibold "blue"
+      text as=span muted "review waiting"
+    row gap=2 align=center
+      svg "<svg viewBox='0 0 10 10' class='dot'><circle cx='5' cy='5' r='4.5' fill='var(--yellow)'/></svg>"
+      text as=span weight=semibold "yellow"
+      text as=span muted "stalled"
+    row gap=2 align=center
+      svg "<svg viewBox='0 0 10 10' class='dot'><circle cx='5' cy='5' r='4.5' fill='var(--green)'/></svg>"
+      text as=span weight=semibold "green"
+      text as=span muted "working"
+    row gap=2 align=center
+      svg "<svg viewBox='0 0 10 10' class='dot'><circle cx='5' cy='5' r='3.5' fill='none' stroke='var(--pending)' stroke-width='2'/></svg>"
+      text as=span weight=semibold "violet ring"
+      text as=span muted "queued"
+    row gap=2 align=center
+      svg "<svg viewBox='0 0 10 10' class='dot'><circle cx='5' cy='5' r='3.5' fill='none' stroke='var(--grey)' stroke-width='2'/></svg>"
+      text as=span weight=semibold "grey ring"
+      text as=span muted "done"
+    row gap=2 align=center
+      svg "<svg viewBox='0 0 10 10' class='dot'><circle cx='5' cy='5' r='3.5' fill='var(--unknown-fill)' stroke='var(--unknown)' stroke-width='2'/></svg>"
+      text as=span weight=semibold "muted ring"
+      text as=span muted "lost contact"
+  p muted "Shape and colour both carry the state, so it survives colour-blindness and grey-scale. Red is the only loud thing on screen."
+
+section "Features" gap=10
+  col gap=2
+    text size=sm weight=semibold muted "What it does"
+    h2 "Glance, act, leave."
+  columns 2 gap=8
+    col gap=3
+      h3 "An inbox for decisions"
+      p "Every prompt a session is blocked on lands in one queue, longest waiting first, with the question, the terminal context around it and the keys that answer it. Answer one and Neil moves to the next."
+      row gap=2 wrap align=center
+        kbd "g"
+        text as=span size=sm muted "next that needs you"
+        kbd "Shift+I"
+        text as=span size=sm muted "inbox"
+        kbd "s"
+        text as=span size=sm muted "skip"
+        kbd "z"
+        text as=span size=sm muted "snooze"
+    image "screenshots/41-inbox.png" "The inbox overlay listing two waiting sessions; the first shows its question, answer keys and the terminal lines that led to it." removeWrapper
+  columns 2 gap=8
+    image "screenshots/07-wizard.png" "The new-session wizard with a repository list; the first match is preselected." removeWrapper
+    col gap=3
+      h3 "Spawn, queue, delegate"
+      p "Start a session from a two-step wizard or from the CLI. Sessions run through claude --cloud in a PTY; anything past max_concurrent_sessions waits in a FIFO queue. Parent sessions show their children as a tree."
+      row gap=2 wrap align=center
+        kbd "Ctrl+K"
+        text as=span size=sm muted "new session"
+        kbd "f"
+        text as=span size=sm muted "follow up on an ended one"
+  columns 2 gap=8
+    col gap=3
+      h3 "A watchdog that spends no tokens"
+      p "Stalls, decision prompts and context usage are read from the terminal screen, not by asking a model. State, light, attention and queues come from rules you can read and change, and neil explain shows which rule fired."
+      row gap=2 wrap align=center
+        kbd "w"
+        text as=span size=sm muted "why this state"
+    image "screenshots/20-why.png" "The why overlay: a session timeline and the rule trace that produced its current state." removeWrapper
+  columns 2 gap=8
+    image "screenshots/05-working-pr-problem.png" "A working session whose pull-request card carries a checks-failed tag in the inspector." removeWrapper
+    col gap=3
+      h3 "Pull requests in view"
+      p "The inspector follows each session's PR through the review flow you configured: draft, open, review, approved, merged. Failed checks turn the light, not just a badge."
+      row gap=2 wrap align=center
+        kbd "o"
+        text as=span size=sm muted "open the PR"
+  columns 3 gap=6
+    col gap=3
+      image "screenshots/16-palette.png" "The command palette listing actions and sessions." removeWrapper
+      p size=sm muted "Command palette. Every action and session by name. Ctrl+P"
+    col gap=3
+      image "screenshots/31-marks.png" "Several fleet rows marked for a bulk action." removeWrapper
+      p size=sm muted "Housekeeping. Pin, mute, snooze, note, bulk marks, archive with undo."
+    col gap=3
+      image "screenshots/36-scrollback.png" "A session terminal scrolled back into its history." removeWrapper
+      p size=sm muted "Read the terminal. Scrollback, history search, copy."
+
+section "Safety" gap=6
+  col gap=2
+    text size=sm weight=semibold muted "Safety"
+    h2 "It can press y for you. So it is built to refuse."
+  p size=lg muted "An orchestrator that answers prompts and writes to GitHub needs hard limits. Neil's are compiled in. Configuration can narrow them and can never widen them."
+  columns 2 gap=8
+    data-list orientation=vertical Fresh guard on every answer.,A key is sent only to a prompt that is pending on the live screen\, checked against session\, process\, state and screen generation no older than 30 seconds. Otherwise nothing is sent\, and a toast says why. | Writes only through compiled shapes.,GitHub writes are a closed set of gh commands\, verified after the fact. No string is ever executed. | Never force.,No --force\, no branch deletion\, no direct merge\, no tags\, no releases. There is no shape for them. | Fail closed.,A guard\, gate or verification error denies the action. Uncertain writes are never retried automatically. | Secrets stay out.,Read from stdin or the OS keychain only; rejected in config files; redacted from events\, logs and bridge text. | Loopback only.,The optional web surface binds 127.0.0.1. There is no bind-address setting.
+    col gap=3
+      image "screenshots/04-refused-toast.png" "A warning toast in Neil stating that nothing was sent because the session has no terminal attached here." removeWrapper
+      p size=sm muted "A refusal is stated in words. Nothing fails silently."
+  link "/docs/security/" "Read the security model"
+
+section "Keyboard" gap=6
+  col gap=2
+    text size=sm weight=semibold muted "Keyboard first, pointer complete"
+    h2 "Every action has a key. Every key is on screen."
+  p size=lg muted "The footer shows what works right now, ? opens searchable help, and everything is also clickable."
+  auto-grid min=15rem gap=3
+    row gap=2 align=center wrap
+      kbd "j"
+      kbd "k"
+      text as=span muted "move through the fleet"
+    row gap=2 align=center wrap
+      kbd "g"
+      text as=span muted "next session that needs you"
+    row gap=2 align=center wrap
+      kbd "y"
+      kbd "n"
+      kbd "Enter"
+      kbd "1–9"
+      text as=span muted "answer the pending prompt"
+    row gap=2 align=center wrap
+      kbd "i"
+      text as=span muted "send a line to the session"
+    row gap=2 align=center wrap
+      kbd "Shift+I"
+      text as=span muted "inbox, longest waiting first"
+    row gap=2 align=center wrap
+      kbd "Ctrl+K"
+      text as=span muted "new session"
+    row gap=2 align=center wrap
+      kbd "Ctrl+P"
+      text as=span muted "command palette"
+    row gap=2 align=center wrap
+      kbd "/"
+      kbd "u"
+      text as=span muted "filter, unread only"
+    row gap=2 align=center wrap
+      kbd "p"
+      kbd "m"
+      kbd "z"
+      kbd "e"
+      text as=span muted "pin, mute, snooze, note"
+    row gap=2 align=center wrap
+      kbd "a"
+      kbd "Ctrl+Z"
+      text as=span muted "archive, undo"
+    row gap=2 align=center wrap
+      kbd "w"
+      text as=span muted "why is it in this state"
+    row gap=2 align=center wrap
+      kbd "Ctrl+T"
+      text as=span muted "light or dark theme"
+  link "/docs/keyboard/" "Full keyboard reference"
+
+section "Install" gap=6
+  col gap=2
+    text size=sm weight=semibold muted "Install"
+    h2 "One command."
+  tabs
+    section "Linux / macOS"
+      code-snippet "curl -fsSL https://raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.sh | sh" language=bash showCopyButton
+    section "Windows (PowerShell)"
+      code-snippet "irm https://raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.ps1 | iex" showCopyButton
+  data-list orientation=vertical Binaries.,Every release is on GitHub Releases. Run the install command again to update. | From source.,cargo build --workspace builds the headless host; add --features gui to neil-desktop for the desktop app. | Try it first.,neil demo runs scripted in-memory sessions through the real orchestrator in a throwaway directory.
+  row gap=3 wrap align=center
+    button "Install and update guide" href=/docs/install/
+    button "Getting started" variant=secondary href=/docs/getting-started/
+    button "GitHub Releases" variant=ghost href=https://github.com/urbanisierung/neil/releases
+  p size=sm muted "Neil is pre-release software. You need the Claude Code CLI, logged in, and gh for pull-request actions."
