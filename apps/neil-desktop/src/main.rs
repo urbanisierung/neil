@@ -3,6 +3,7 @@ mod anu;
 mod cli;
 #[cfg(feature = "gui")]
 mod demo;
+mod init;
 mod plugin;
 mod slack_threads;
 mod source;
@@ -217,6 +218,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        Some(Cmd::Init(a)) => init::run(a, cli.config.as_deref()),
         #[cfg(feature = "gui")]
         Some(Cmd::Demo) => demo::run().await,
         Some(Cmd::Update { check }) => self_update(check).await,

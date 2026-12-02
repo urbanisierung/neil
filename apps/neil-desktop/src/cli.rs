@@ -83,6 +83,8 @@ pub enum Cmd {
     Tools(ToolsArgs),
     /// anu.network: identities, posting (preview + confirm) and the MCP server (docs/ANU.md)
     Anu(AnuArgs),
+    /// Detect your setup and write a minimal config (interactive, or --yes)
+    Init(crate::init::InitArgs),
     /// Update neil to the latest GitHub release (sha256-verified, atomic replace)
     Update {
         /// Only report whether a newer release exists
