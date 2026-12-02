@@ -1,13 +1,13 @@
-//! Cron and event triggers. Events are read from the shared sqlite event table, so a
+//! Schedules (`[schedule]`) and event triggers. Events are read from the shared sqlite event table, so a
 //! scheduler in one process sees sessions hosted by another.
 use crate::{
-    cron::Cron,
     def::Trigger,
     discover::Loaded,
     engine::{Engine, LogLine, RunOpts},
     history::History,
     host::parse_pr,
     kinds::vars,
+    schedule::{self, Spec, Why},
     template,
 };
 use neil_rules::Expr;
@@ -69,29 +69,6 @@ pub fn event_inputs(l: &Loaded, ev: &Value) -> Option<Result<BTreeMap<String, St
     None
 }
 
-pub fn cron_due(l: &Loaded, t: time::OffsetDateTime) -> bool {
-    l.wf.triggers.iter().any(|tr| match tr {
-        Trigger::Cron { cron, utc_offset } => {
-            let t = match utc_offset.as_deref().map(parse_offset) {
-                None => t,
-                Some(Ok(o)) => t.to_offset(o),
-                Some(Err(_)) => return false,
-            };
-            Cron::parse(cron).is_ok_and(|c| c.matches_at(t))
-        }
-        _ => false,
-    })
-}
-
-/// `+02:00` / `-05:30` / `Z`.
-pub fn parse_offset(s: &str) -> Result<time::UtcOffset, String> {
-    if s == "Z" {
-        return Ok(time::UtcOffset::UTC);
-    }
-    let f = time::macros::format_description!("[offset_hour sign:mandatory]:[offset_minute]");
-    time::UtcOffset::parse(s, &f).map_err(|e| format!("utc_offset {s:?}: {e}"))
-}
-
 pub fn event_kinds(ls: &[Loaded]) -> Vec<String> {
     let mut v: Vec<String> = ls
         .iter()
@@ -107,8 +84,15 @@ pub fn event_kinds(ls: &[Loaded]) -> Vec<String> {
     v
 }
 
+/// The engine for scheduled runs of one profile. Its host must use exactly that profile
+/// (notify bridges, secrets, session profile). `Err` ⇒ the run is not started.
+pub type EngineFor = Box<dyn Fn(&str) -> Result<Arc<Engine>, String> + Send + Sync>;
+
 pub struct Scheduler {
+    /// Event-triggered runs.
     pub engine: Arc<Engine>,
+    /// Scheduled runs: always the schedule's own `profile`.
+    pub engine_for: EngineFor,
     pub history: History,
     /// Re-read every tick so edits and new trust pins apply without a restart.
     pub load: Box<dyn Fn() -> Vec<Loaded> + Send + Sync>,
@@ -116,9 +100,32 @@ pub struct Scheduler {
     pub every: Duration,
 }
 
+/// Options for a scheduled run (tick, catch-up, queue, or "run now").
+pub fn sched_opts(spec: &Spec, trigger: &str, dedupe: Option<String>) -> RunOpts {
+    RunOpts {
+        inputs: spec.inputs.clone(),
+        trigger: trigger.into(),
+        dedupe,
+        max_runtime: spec.max_runtime,
+        ..Default::default()
+    }
+}
+
 impl Scheduler {
-    fn launch(&self, l: Loaded, o: RunOpts) {
-        let (eng, sink) = (self.engine.clone(), self.sink.clone());
+    fn note(&self, workflow: &str, line: String) {
+        if let Some(tx) = &self.sink {
+            let _ = tx.send(LogLine {
+                run_id: String::new(),
+                workflow: workflow.into(),
+                step: None,
+                line,
+                ts: crate::engine::now_unix(),
+            });
+        }
+    }
+
+    fn launch_with(&self, eng: Arc<Engine>, l: Loaded, o: RunOpts) {
+        let sink = self.sink.clone();
         tokio::spawn(async move {
             let name = l.wf.name.clone();
             let r = eng
@@ -142,23 +149,55 @@ impl Scheduler {
         });
     }
 
-    /// One pass: due cron triggers for `minute` (if new) and events after `last_event`.
-    pub fn tick(&self, now: time::OffsetDateTime, last_minute: &mut i64, last_event: &mut i64) {
-        let ls: Vec<Loaded> = (self.load)().into_iter().filter(Loaded::runnable).collect();
-        let minute = now.unix_timestamp().div_euclid(60);
-        if minute != *last_minute {
-            *last_minute = minute;
-            for l in ls.iter().filter(|l| cron_due(l, now)) {
-                self.launch(
-                    l.clone(),
-                    RunOpts {
-                        trigger: "cron".into(),
-                        dedupe: Some(format!("cron:{minute}")),
-                        ..Default::default()
-                    },
-                );
+    fn launch(&self, l: Loaded, o: RunOpts) {
+        self.launch_with(self.engine.clone(), l, o);
+    }
+
+    /// Due schedules at `now` (Unix seconds, wall clock). State lives in sqlite, so a
+    /// restart, a second process or a long sleep sees the same next run.
+    pub fn tick_schedules(&self, ls: &[Loaded], now: i64) {
+        for l in ls {
+            let Some(def) = &l.wf.schedule else { continue };
+            let Ok(spec) = Spec::compile(def) else {
+                continue; // validation already made the workflow not runnable
+            };
+            let name = &l.wf.name;
+            let Ok(mut st) = self.history.sched_state(name) else {
+                continue;
+            };
+            let running = self.history.running(name, now).unwrap_or(true);
+            let plan = schedule::decide(&spec, name, &mut st, now, running);
+            if let Err(e) = self.history.save_sched(name, &st) {
+                self.note(name, format!("schedule state not saved: {e}"));
+                continue; // fail closed: never run without a persisted next slot
+            }
+            for n in plan.notes {
+                self.note(name, n);
+            }
+            let Some((slot, why)) = plan.run else {
+                continue;
+            };
+            let (trigger, dedupe) = match why {
+                Why::Due => ("schedule", format!("sched:{slot}")),
+                Why::CatchUp => ("schedule:missed", format!("sched:{slot}")),
+                Why::Queued => ("schedule:queued", format!("sched:{slot}")),
+            };
+            match (self.engine_for)(&spec.profile) {
+                Ok(eng) => {
+                    self.launch_with(eng, l.clone(), sched_opts(&spec, trigger, Some(dedupe)))
+                }
+                Err(e) => self.note(
+                    name,
+                    format!("not started: profile {:?}: {e}", spec.profile),
+                ),
             }
         }
+    }
+
+    /// One pass: schedules at `now`, then events after `last_event`.
+    pub fn tick(&self, now: i64, last_event: &mut i64) {
+        let ls: Vec<Loaded> = (self.load)().into_iter().filter(Loaded::runnable).collect();
+        self.tick_schedules(&ls, now);
         let kinds = event_kinds(&ls);
         let Ok(evs) = self.history.events_after(*last_event, &kinds) else {
             return;
@@ -195,21 +234,18 @@ impl Scheduler {
         }
     }
 
-    /// Runs until `shutdown`. Only events after start fire.
+    /// Runs until `shutdown`. Only events after start fire; schedules resume from sqlite.
     pub async fn serve(self, shutdown: impl Future<Output = ()>) {
         let mut last_event = self.history.last_event_id();
-        let mut last_minute = time::OffsetDateTime::now_utc()
-            .unix_timestamp()
-            .div_euclid(60);
         tokio::pin!(shutdown);
         loop {
             tokio::select! {
                 _ = &mut shutdown => break,
                 _ = tokio::time::sleep(self.every) => {}
             }
-            let now = time::OffsetDateTime::now_local()
-                .unwrap_or_else(|_| time::OffsetDateTime::now_utc());
-            self.tick(now, &mut last_minute, &mut last_event);
+            // Wall clock every tick: after sleep / wake (monotonic timers may pause) the
+            // next tick sees the real time and the `missed` policy applies.
+            self.tick(crate::engine::now_unix(), &mut last_event);
         }
     }
 }

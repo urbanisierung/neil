@@ -2,7 +2,8 @@ use neil_storage::Db;
 use neil_workflow::{
     History, Origin, Registry, discover,
     host::{EnvVal, ProcSpec},
-    sched::{cron_due, event_inputs, event_value},
+    sched::{event_inputs, event_value},
+    schedule::Spec,
 };
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -18,7 +19,10 @@ fn shipped_examples_validate() {
     });
     assert!(errs.is_empty(), "{errs:?}");
     let names: Vec<_> = ls.iter().map(|l| l.wf.name.as_str()).collect();
-    assert_eq!(names, ["fix-ci", "morning-triage", "update-deps"]);
+    assert_eq!(
+        names,
+        ["fix-ci", "hourly-ci-watch", "morning-triage", "update-deps"]
+    );
     for l in &ls {
         assert!(l.errors.is_empty(), "{}: {:?}", l.wf.name, l.errors);
         assert!(l.runnable());
@@ -106,21 +110,38 @@ title = "${{ event.session_id }}"
 }
 
 #[test]
-fn cron_trigger_due() {
-    let (ls, _) = discover(&[(examples(), Origin::User)], &Registry::builtin(), &|_| {
+fn morning_triage_schedule_next_fire_is_berlin_0830() {
+    let (ls, errs) = discover(&[(examples(), Origin::User)], &Registry::builtin(), &|_| {
         None
     });
+    assert!(errs.is_empty(), "{errs:?}");
     let t = ls.iter().find(|l| l.wf.name == "morning-triage").unwrap();
-    // 2026-12-02 is a Wednesday.
-    let at = |h, m| {
-        time::Date::from_calendar_date(2026, time::Month::December, 2)
-            .unwrap()
-            .with_hms(h, m, 0)
-            .unwrap()
-            .assume_utc()
-    };
-    assert!(cron_due(t, at(8, 30)));
-    assert!(!cron_due(t, at(8, 31)));
+    assert!(t.errors.is_empty(), "{:?}", t.errors);
+    let spec = Spec::compile(t.wf.schedule.as_ref().unwrap()).unwrap();
+    assert_eq!(spec.profile, "default");
+    let after = "2026-12-02T00:00:00Z"
+        .parse::<jiff::Timestamp>()
+        .unwrap()
+        .as_second();
+    // Wednesday 2026-12-02 08:30 CET = 07:30Z; jitter adds [0, 2m).
+    let slot = "2026-12-02T07:30:00Z"
+        .parse::<jiff::Timestamp>()
+        .unwrap()
+        .as_second();
+    assert_eq!(spec.next_after(after), Some(slot));
+    let fire = spec.upcoming("morning-triage", after, 1)[0];
+    assert!((slot..slot + 120).contains(&fire), "{fire} vs {slot}");
+}
+
+#[test]
+fn hourly_ci_watch_example_loads() {
+    let (ls, errs) = discover(&[(examples(), Origin::User)], &Registry::builtin(), &|_| {
+        None
+    });
+    assert!(errs.is_empty(), "{errs:?}");
+    let l = ls.iter().find(|l| l.wf.name == "hourly-ci-watch").unwrap();
+    assert!(l.errors.is_empty(), "{:?}", l.errors);
+    assert!(l.runnable());
 }
 
 #[tokio::test]
