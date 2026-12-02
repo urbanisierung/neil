@@ -71,6 +71,11 @@ fn secret_env_var(profile: &str, name: &str) -> String {
     )
 }
 
+/// The desktop notifier is the `os` bridge; a profile without it (or unknown) gets none.
+fn os_notify_allowed(cfg: &neil_core::config::Config, profile: &str) -> bool {
+    neil_core::config::profile(cfg, profile).is_some_and(|p| p.allows_bridge("os"))
+}
+
 /// A `claude` step's profile: the step's own literal (shown in review), else the run's.
 fn step_profile(step: Option<String>, run: &str) -> String {
     step.unwrap_or_else(|| run.to_string())
@@ -239,6 +244,10 @@ impl Host for WfHost {
     }
 
     async fn notify(&self, title: &str, text: &str) -> Result<(), String> {
+        // Like session notifications: only over the run profile's `notify` bridges.
+        if !os_notify_allowed(&self.cfg, &self.profile) {
+            return Ok(());
+        }
         let r = neil_bridge::NotifyRequest::new(neil_bridge::NotifyKind::WorkflowDone, title, text);
         neil_bridge::send_notification(&r)
             .map(|_| ())
@@ -663,7 +672,22 @@ impl Live {
 
 #[cfg(test)]
 mod tests {
-    use super::{secret_env_var, step_profile};
+    use super::{os_notify_allowed, secret_env_var, step_profile};
+    #[test]
+    fn workflow_notify_follows_profile_bridges() {
+        let cfg: neil_core::config::Config = toml::from_str(
+            r#"
+[profiles.work]
+notify = ["slack"]
+[profiles.home]
+"#,
+        )
+        .unwrap();
+        assert!(!os_notify_allowed(&cfg, "work"));
+        assert!(os_notify_allowed(&cfg, "home"));
+        assert!(!os_notify_allowed(&cfg, "gone"));
+        assert!(os_notify_allowed(&Default::default(), "default"));
+    }
     #[test]
     fn secret_env_override_is_profile_scoped() {
         assert_eq!(

@@ -63,7 +63,7 @@ profile (asking for another one is refused).
 | Program, config dir, working dir and cloud environment come from the session's profile | `Orchestrator::spawn` | `neil-orchestrator/tests/profiles.rs` |
 | Environments and repos outside the profile's allowlist are refused before anything is spawned | `Orchestrator::spawn` | `profile_allowlists_refuse_other_envs_and_repos` |
 | A child runs under its parent's profile | `Orchestrator::spawn` | `child_inherits_parent_profile_and_cannot_switch` |
-| Notifications only over the profile's `notify` bridges (a profile removed from config gets none) | `Orchestrator::notify` | `notifications_only_over_the_profiles_bridges` |
+| Notifications only over the profile's `notify` bridges (a profile removed from config gets none); a workflow's `notify` step uses its run's profile (`os` bridge) | `Orchestrator::notify`, `WfHost::notify` | `notifications_only_over_the_profiles_bridges`, `workflow_notify_follows_profile_bridges` |
 | Each session is stored with its profile (migration `0002`; older rows become `default`) | `neil-storage` | `storage.rs` |
 
 ## Secrets
