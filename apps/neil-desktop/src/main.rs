@@ -55,9 +55,22 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 }
             })
         }
-        Some(Cmd::Secret(SecretCmd::Set { name })) => secret_set(&name),
+        Some(Cmd::Secret(SecretCmd::Set { name })) => {
+            // Secrets are per profile: resolve the profile like the app does.
+            let profile = match wire::load_validated(&paths) {
+                Ok(cfg) => wire::resolve_profile(&cfg, cli.profile.as_deref())?,
+                Err(_) => cli
+                    .profile
+                    .clone()
+                    .unwrap_or_else(|| neil_core::config::DEFAULT_PROFILE.into()),
+            };
+            if !neil_core::config::valid_profile_name(&profile) {
+                return Err(anyhow!("invalid profile name {profile:?}"));
+            }
+            secret_set(&neil_core::config::profile::secret_account(&profile, &name))
+        }
         Some(Cmd::Explain { session, json }) => {
-            let w = wire::build_wire(&paths)?;
+            let w = wire::build_wire(&paths, cli.profile.as_deref())?;
             let id: SessionId = parse(&session)?;
             let row = w.db.get_session(&id)?;
             let events = w.db.events_since(&id, 0)?;
@@ -85,13 +98,14 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             parent,
             title,
         }) => {
-            let w = wire::build_wire(&paths)?;
+            let w = wire::build_wire(&paths, cli.profile.as_deref())?;
             let req = SpawnRequest {
                 repo: repo.as_deref().map(parse::<RepoSlug>).transpose()?,
                 env: env.as_deref().map(parse::<EnvId>).transpose()?,
                 task,
                 title,
                 parent: parent.as_deref().map(parse::<SessionId>).transpose()?,
+                profile: None, // the orchestrator's active profile (resolved from --profile)
             };
             let id = w.orchestrator.spawn(req).await?;
             println!("{id}");
@@ -116,7 +130,10 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         }
         #[cfg(feature = "gui")]
         Some(Cmd::Demo) => demo::run().await,
-        None => run_app(&paths).await,
+        Some(Cmd::Update { check }) => self_update(check).await,
+        Some(Cmd::Backup { out }) => backup_cmd(&paths, out),
+        Some(Cmd::Restore { path }) => restore_cmd(&paths, &path),
+        None => run_app(&paths, cli.profile.as_deref()).await,
     }
 }
 
@@ -138,10 +155,107 @@ fn secret_set(name: &str) -> Result<ExitCode> {
     }
 }
 
-async fn run_app(paths: &[std::path::PathBuf]) -> Result<ExitCode> {
-    let w = Arc::new(wire::build_wire(paths)?);
+fn backup_dir(cfg: &neil_core::config::Config) -> std::path::PathBuf {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    match cfg.backup.as_ref().and_then(|b| b.dir.as_deref()) {
+        Some(d) => neil_core::config::expand_home(d, home.as_deref()),
+        None => wire::data_dir(cfg).join("backups"),
+    }
+}
+
+fn backup_cmd(paths: &[std::path::PathBuf], out: Option<std::path::PathBuf>) -> Result<ExitCode> {
+    let cfg = wire::load_validated(paths).map_err(|es| anyhow!("{}", es[0]))?;
+    let db = wire::data_dir(&cfg).join("neil.db");
+    if !db.exists() {
+        return Err(anyhow!("no database at {}", db.display()));
+    }
+    let out = out.unwrap_or_else(|| {
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        backup_dir(&cfg).join(neil_storage::backup_name(now))
+    });
+    neil_storage::backup_file(&db, &out)?;
+    println!("{}", out.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+fn restore_cmd(paths: &[std::path::PathBuf], backup: &std::path::Path) -> Result<ExitCode> {
+    let cfg = wire::load_validated(paths).map_err(|es| anyhow!("{}", es[0]))?;
+    let dir = wire::data_dir(&cfg);
+    let _lock = neil_storage::AppLock::acquire(&dir)?;
+    let aside = neil_storage::restore(backup, &dir.join("neil.db"))?;
+    println!(
+        "restored {}; previous database kept at {}",
+        backup.display(),
+        aside.display()
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Periodic backup + rotation while the app runs; errors are logged, never fatal.
+fn spawn_auto_backup(w: &wire::Wire, stop: CancellationToken) {
+    let Some(b) = w.cfg.backup.clone().filter(|b| b.interval_secs > 0) else {
+        return;
+    };
+    let dir = backup_dir(&w.cfg);
+    let db = w.db.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(b.interval_secs));
+        tick.tick().await;
+        loop {
+            tokio::select! {
+                _ = stop.cancelled() => return,
+                _ = tick.tick() => {}
+            }
+            let (db, dir) = (db.clone(), dir.clone());
+            let keep = b.keep.max(1) as usize;
+            let r = tokio::task::spawn_blocking(move || {
+                let now = time::OffsetDateTime::now_utc().unix_timestamp();
+                let dest = dir.join(neil_storage::backup_name(now));
+                if !dest.exists() {
+                    db.backup_to(&dest)?;
+                }
+                neil_storage::rotate(&dir, keep).map(|_| ())
+            })
+            .await;
+            match r {
+                Ok(Ok(())) => tracing::info!("database backup written"),
+                Ok(Err(e)) => tracing::error!("database backup failed: {e}"),
+                Err(e) => tracing::error!("database backup task failed: {e}"),
+            }
+        }
+    });
+}
+
+async fn self_update(check: bool) -> Result<ExitCode> {
+    use neil_update::Outcome;
+    match neil_update::update(env!("CARGO_PKG_VERSION"), check).await? {
+        Outcome::UpToDate(v) => println!("neil {v} is up to date"),
+        Outcome::Available(v) => println!("neil {v} is available; run `neil update`"),
+        Outcome::Updated { from, to } => println!("updated neil {from} -> {to}"),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<ExitCode> {
+    // Lock before the database is opened or migrated, so `neil restore` can never swap the
+    // file under a starting app.
+    let cfg = wire::load_validated(paths).map_err(|es| {
+        anyhow!(
+            es.iter()
+                .map(|e| e.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
+    })?;
+    let _app_lock = neil_storage::AppLock::acquire(&wire::data_dir(&cfg))
+        .map_err(|_| anyhow!("Neil is already running (or its data dir is not writable)"))?;
+    let w = Arc::new(wire::build_wire(paths, profile)?);
+    if neil_update::auto_check_allowed(w.cfg.update.auto, |k| std::env::var(k).ok()) {
+        neil_update::spawn_startup_check(env!("CARGO_PKG_VERSION"), wire::data_dir(&w.cfg));
+    }
     w.orchestrator.recover().await?;
     let stop = CancellationToken::new();
+    spawn_auto_backup(&w, stop.clone());
     #[cfg(feature = "web")]
     tokio::spawn(web::serve(w.clone(), stop.clone()));
     source::spawn_all(&w, stop.clone());

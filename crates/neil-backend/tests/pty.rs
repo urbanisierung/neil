@@ -13,6 +13,8 @@ pub fn spec(id: &SessionId, bin: &str, prompt: &str) -> SpawnSpec {
         cwd: None,
         size: PtySize { rows: 24, cols: 80 },
         claude_bin: bin.into(),
+        profile: "default".into(),
+        profile_env: vec![],
     }
 }
 

@@ -283,6 +283,7 @@ pub async fn run() -> Result<ExitCode> {
                         task: s.title.into(),
                         title: Some(s.title.into()),
                         parent,
+                        profile: None,
                     })
                     .await?;
                 // Queued sessions (over the concurrency cap) have no terminal yet.
@@ -318,6 +319,7 @@ pub async fn run() -> Result<ExitCode> {
                     created_at: now - age,
                     updated_at: now,
                     archived_at: None,
+                    profile: "default".into(),
                 })?;
                 for (ago, kind, data) in *events {
                     w.db.append_event(
