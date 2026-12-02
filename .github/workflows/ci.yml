@@ -41,3 +41,12 @@ jobs:
       # The example plugin builds, and the committed host test fixture matches its source.
       - run: cargo build --manifest-path examples/plugins/fleet-digest/Cargo.toml --release --target wasm32-wasip2
       - run: cargo build --manifest-path crates/neil-plugin/tests/fixture-src/Cargo.toml --release --target wasm32-wasip2
+  audit:
+    # Known-vulnerable dependencies fail the job; "unmaintained" notices are warnings.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
+        with: { tool: cargo-audit@0.23.0 }
+      - run: cargo audit
