@@ -87,6 +87,20 @@ fn merge_slack(base: Option<Slack>, over: Option<Slack>) -> Option<Slack> {
     })
 }
 
+/// A later layer may only narrow Narro: it cannot introduce it, enable it, change the
+/// program, add hosts or lengthen the timeout. Omitting the section keeps the earlier one.
+fn merge_narro(base: Option<Narro>, over: Option<Narro>) -> Option<Narro> {
+    let b = base?;
+    let Some(o) = over else { return Some(b) };
+    Some(Narro {
+        enabled: b.enabled && o.enabled,
+        bin: b.bin.clone(),
+        allowed_hosts: inter(&b.allowed_hosts, &o.allowed_hosts),
+        viewport: o.viewport,
+        timeout_secs: b.timeout_secs.min(o.timeout_secs),
+    })
+}
+
 /// Allowlists intersect, numeric limits take min, lists replace when set, scalars last-wins.
 pub fn merge_narrowing(base: Config, over: Config) -> Config {
     let mut c = over.clone();
@@ -118,6 +132,7 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     c.wizard = pick(base.wizard, over.wizard);
     c.web.view = pick(base.web.view, over.web.view);
     c.bridges.slack = merge_slack(base.bridges.slack, over.bridges.slack);
+    c.integrations.narro = merge_narro(base.integrations.narro, over.integrations.narro);
     let mut flow = base.flow;
     flow.extend(over.flow);
     c.flow = flow;

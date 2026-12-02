@@ -9,6 +9,7 @@
 | Fail closed | guards/gates/verify errors deny; `Gate::default()` denies | `gate.rs`, `write_cas.rs` |
 | `checking` writes never auto-retried | `neil-runner::write` | `write_cas.rs` |
 | Secrets only stdin/keychain; never logged/stored | `Secret` (no Debug/Serialize), `Redactor` on events, logs, bridge text | `redact.rs` |
+| Browser checks (Narro): local window only, explicit URL, host allowlist, closed CLI shapes, screenshots only as checked files under the data dir | `neil-narro`, `Orchestrator::narro_check` | `neil-narro/tests/narro.rs`, `neil-orchestrator/tests/narro.rs`, [NARRO.md](NARRO.md) |
 | Local web binds 127.0.0.1 only | `neil-desktop::web::LoopbackAddr` (sole ctor) | `web.rs` tests |
 
 ## Threat notes

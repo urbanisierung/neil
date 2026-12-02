@@ -43,3 +43,4 @@ neil-orchestrator = { path = "crates/neil-orchestrator" }
 tokio-util = "0.7"
 neil-github = { path = "crates/neil-github" }
 neil-ui = { path = "crates/neil-ui" }
+neil-narro = { path = "crates/neil-narro" }

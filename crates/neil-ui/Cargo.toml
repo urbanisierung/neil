@@ -14,6 +14,7 @@ neil-rules.workspace = true
 neil-vt.workspace = true
 neil-orchestrator.workspace = true
 neil-runner.workspace = true
+neil-narro.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"], optional = true }
 dioxus = { version = "=0.8.0-alpha.4", optional = true }
 dioxus-native = { version = "=0.8.0-alpha.4", optional = true }

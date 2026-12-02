@@ -23,6 +23,7 @@ neil-github.workspace = true
 neil-bridge.workspace = true
 neil-orchestrator.workspace = true
 neil-ui.workspace = true
+neil-narro.workspace = true
 anyhow = "1"
 async-trait.workspace = true
 clap = { version = "4", features = ["derive"] }

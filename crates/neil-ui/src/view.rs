@@ -764,6 +764,7 @@ pub fn footer_hints(
             fixed("Esc", "close"),
         ],
         Mode::Note { .. } => vec![fixed("Enter", "save note"), fixed("Esc", "cancel")],
+        Mode::Narro { .. } => vec![fixed("Enter", "run check"), fixed("Esc", "cancel")],
         Mode::Search => vec![
             hint(km, &Action::SearchNext, "older match"),
             hint(km, &Action::SearchPrev, "newer match"),
@@ -846,6 +847,7 @@ pub fn mode_label(st: &UiState) -> &'static str {
         Mode::Filter => "FILTER",
         Mode::Palette => "COMMAND",
         Mode::Note { .. } => "NOTE",
+        Mode::Narro { .. } => "CHECK",
         Mode::Search => "SEARCH",
         Mode::Snooze { .. } => "SNOOZE",
         Mode::Notices => "NOTICES",
@@ -1158,6 +1160,17 @@ pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
             picked: None,
             done: vec![],
         }),
+        Mode::Narro { buf, id, kind } => Some(PromptView {
+            label: match st.all.find(id) {
+                Some(n) => format!("{} URL for “{}” ›", kind.label(), clip(&n.title, 32)),
+                None => format!("{} URL ›", kind.label()),
+            },
+            step: None,
+            buf: buf.clone(),
+            choices: vec![],
+            picked: None,
+            done: vec![],
+        }),
         Mode::Note { buf, id } => Some(PromptView {
             label: match st.all.find(id) {
                 Some(n) => format!("note for “{}” ›", clip(&n.title, 40)),
@@ -1338,7 +1351,7 @@ pub struct TimelineItem {
     pub tone: Tone,
 }
 
-fn clip(s: &str, max: usize) -> String {
+pub(crate) fn clip(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_string();
     }
@@ -1433,6 +1446,11 @@ pub fn timeline(events: &[Event], now: i64, max: usize) -> Vec<TimelineItem> {
         .take(max)
         .map(|e| {
             let (label, detail, tone) = match e.kind.as_str() {
+                k if k.starts_with("narro.") => crate::narro::timeline_label(e).unwrap_or((
+                    k.replace(['.', '_'], " "),
+                    String::new(),
+                    Tone::Neutral,
+                )),
                 "session.spawned" => ("Started".to_string(), String::new(), Tone::Good),
                 "session.failed" => ("Failed to start".into(), text(e, "error"), Tone::Attention),
                 "session.exited" => (
@@ -2045,6 +2063,9 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
             name(id)
         ),
         Cmd::OpenPr(l) => format!("Opened {} in the browser", l.label()),
+        Cmd::Narro { id, kind, .. } => {
+            format!("{} finished{} (see the inspector)", kind.label(), name(id))
+        }
         Cmd::SendLine { guard, .. } => format!("Line sent{}", title(&guard.session_id)),
         Cmd::Compact { guard } => format!("Sent /compact{}", title(&guard.session_id)),
         Cmd::Spawn(r) => format!(
@@ -2116,6 +2137,8 @@ pub enum InspBlock {
     PrNone,
     Timeline(usize),
     TimelineNone,
+    /// A browser-check result card (`narro::cards` entry `i`).
+    Narro(usize),
 }
 
 /// The blocks of one inspector page and what is cut off (rendered with "more" markers).

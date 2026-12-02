@@ -34,6 +34,13 @@ pub enum Cmd {
         edit: OverlayEdit,
     },
     OpenPr(PrLink),
+    /// Browser check through Narro, on the URL the user typed / confirmed (gated, checked
+    /// against the host allowlist and run by the orchestrator).
+    Narro {
+        id: SessionId,
+        kind: neil_narro::CheckKind,
+        url: String,
+    },
     /// The same per-session orchestrator verb for several sessions (bulk archive / overlay,
     /// undo of an archive). Each session is gated and checked on its own.
     Batch(Batch),
@@ -825,6 +832,35 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             };
             vec![]
         }
+        Action::NarroTest | Action::NarroShot => {
+            let Some(v) = selected_view(st, ctx) else {
+                return vec![];
+            };
+            if !ctx
+                .cfg
+                .integrations
+                .narro
+                .as_ref()
+                .is_some_and(|n| n.enabled)
+            {
+                return toast(
+                    st,
+                    "Browser checks are off (integrations.narro in neil.toml)",
+                );
+            }
+            let kind = if matches!(a, Action::NarroTest) {
+                neil_narro::CheckKind::UiTest
+            } else {
+                neil_narro::CheckKind::Screenshot
+            };
+            let id = v.facts.id.clone();
+            st.mode = Mode::Narro {
+                buf: st.narro_url.get(&id).cloned().unwrap_or_default(),
+                id,
+                kind,
+            };
+            vec![]
+        }
         Action::OpenPr => {
             let Some(v) = selected_view(st, ctx) else {
                 return vec![];
@@ -1136,6 +1172,15 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             }
             // Enter keeps the filter and returns to the keys.
             Mode::Filter | Mode::Search => vec![],
+            Mode::Narro { buf, id, kind } => {
+                let url = buf.trim().to_string();
+                if url.is_empty() {
+                    st.mode = Mode::Narro { buf, id, kind };
+                    return toast(st, "Type the URL to check (e.g. the session's preview)");
+                }
+                st.narro_url.insert(id.clone(), url.clone());
+                vec![Cmd::Narro { id, kind, url }]
+            }
             Mode::Note { buf, id } => vec![Cmd::Overlay {
                 id,
                 edit: OverlayEdit::Note(Some(buf)),
@@ -1349,6 +1394,11 @@ pub fn type_text(st: &mut UiState, text: &str) {
     match &mut st.mode {
         Mode::LineInput { buf, .. } => buf.push_str(text),
         Mode::Note { buf, .. } => buf.push_str(text),
+        Mode::Narro { buf, .. } => {
+            if buf.len() + text.len() <= neil_narro::target::MAX_URL {
+                buf.push_str(text);
+            }
+        }
         // A duration is short; anything else is refused at Enter.
         Mode::Snooze { buf, .. } => {
             if buf.chars().count() + text.chars().count() <= 12 {
@@ -1384,7 +1434,7 @@ pub fn backspace(st: &mut UiState) {
         Mode::LineInput { buf, .. } => {
             buf.pop();
         }
-        Mode::Note { buf, .. } | Mode::Snooze { buf, .. } => {
+        Mode::Note { buf, .. } | Mode::Snooze { buf, .. } | Mode::Narro { buf, .. } => {
             buf.pop();
         }
         Mode::Wizard | Mode::Palette => {

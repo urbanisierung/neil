@@ -3769,6 +3769,7 @@ dependencies = [
  "neil-bridge",
  "neil-core",
  "neil-github",
+ "neil-narro",
  "neil-orchestrator",
  "neil-rules",
  "neil-runner",
@@ -3800,6 +3801,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "neil-narro"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "neil-orchestrator"
 version = "0.1.0"
 dependencies = [
@@ -3811,12 +3825,14 @@ dependencies = [
  "neil-bridge",
  "neil-core",
  "neil-github",
+ "neil-narro",
  "neil-rules",
  "neil-runner",
  "neil-storage",
  "neil-vt",
  "serde_json",
  "sha2",
+ "tempfile",
  "thiserror 2.0.21",
  "time",
  "tokio",
@@ -3877,6 +3893,7 @@ dependencies = [
  "dioxus-native",
  "neil-board",
  "neil-core",
+ "neil-narro",
  "neil-orchestrator",
  "neil-rules",
  "neil-runner",

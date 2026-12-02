@@ -139,3 +139,12 @@ enabled = false
 mode = "webhook"
 channel = "#neil"
 allowed_user_ids = []   # Slack user ids allowed to answer; empty = deny all inbound
+
+# Browser checks through the local Narro CLI (docs/NARRO.md). Off by default; a check only
+# runs when you start it on a session, and only against these hosts.
+[integrations.narro]
+enabled = false
+bin = "narro"
+allowed_hosts = ["localhost", "127.0.0.1"]
+viewport = "1280x800"
+timeout_secs = 120

@@ -334,3 +334,12 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .vt-match { background: var(--cv-warn-bg); }
 .pol { background: none; color: var(--cv-fg-faint); }
 .pol-no { border-style: dashed; }
+
+/* Browser checks (Narro): result cards in the inspector. Verdict colour follows the light
+   semantics: failed = red ("needs you"), passed = quiet green, error / interrupted = warn. */
+.narro-url { color: var(--cv-fg-dim); font-family: var(--cv-mono); font-size: var(--cv-fs-xs); margin-top: var(--cv-s1); overflow-wrap: anywhere; }
+.narro-sum { color: var(--cv-fg); font-size: var(--cv-fs-sm); margin: var(--cv-s1) 0; }
+.narro-more { font-size: var(--cv-fs-xs); }
+.verdict-failed { background: var(--cv-red-bg); border-color: var(--cv-red-border); color: var(--cv-red-fg); }
+.verdict-error, .verdict-interrupted { background: var(--cv-warn-bg); border-color: var(--cv-warn-border); color: var(--cv-warn-fg); }
+.thumb { display: block; width: 100%; height: 150px; object-fit: cover; object-position: top; margin-top: var(--cv-s2); border: 1px solid var(--cv-border); border-radius: var(--cv-r-sm); }

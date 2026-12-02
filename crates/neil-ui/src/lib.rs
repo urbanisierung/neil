@@ -13,6 +13,7 @@ pub mod hints;
 pub mod inbox;
 pub mod keymap;
 pub mod model;
+pub mod narro;
 pub mod next_steps;
 pub mod paging;
 pub mod palette;

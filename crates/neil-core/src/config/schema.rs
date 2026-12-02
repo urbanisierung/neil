@@ -340,6 +340,45 @@ cfg!(
     }
 );
 
+fn d_narro_bin() -> String {
+    "narro".into()
+}
+fn d_viewport() -> String {
+    "1280x800".into()
+}
+fn d_narro_timeout() -> u64 {
+    120
+}
+
+cfg!(
+    /// Browser checks through the local Narro CLI (`docs/NARRO.md`). Off unless `enabled`;
+    /// targets must be on `allowed_hosts` (empty ⇒ none). Runs only on an explicit user
+    /// action in the local window.
+    pub struct Narro {
+        #[serde(default)]
+        pub enabled: bool,
+        /// The `narro` executable (fixed by the first layer that sets it).
+        #[serde(default = "d_narro_bin")]
+        pub bin: String,
+        /// Hosts a check may open: exact names or `*.suffix`; plain http only for localhost.
+        #[serde(default)]
+        pub allowed_hosts: Vec<String>,
+        /// Browser viewport `WxH`.
+        #[serde(default = "d_viewport")]
+        pub viewport: String,
+        /// Per Narro command.
+        #[serde(default = "d_narro_timeout")]
+        pub timeout_secs: u64,
+    }
+);
+cfg!(
+    #[derive(Default)]
+    pub struct Integrations {
+        #[serde(default)]
+        pub narro: Option<Narro>,
+    }
+);
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
@@ -362,4 +401,5 @@ pub struct Config {
     pub wizard: Vec<Wizard>,
     pub write: BTreeMap<String, WriteCfg>,
     pub bridges: Bridges,
+    pub integrations: Integrations,
 }

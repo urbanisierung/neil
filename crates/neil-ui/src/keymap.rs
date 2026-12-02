@@ -229,6 +229,9 @@ pub enum Action {
     CopyQuestion,
     /// History search: copy only the matched line the view sits on.
     CopyMatch,
+    /// Browser check (Narro) of the selected session: type / confirm the URL, Enter runs it.
+    NarroTest,
+    NarroShot,
 }
 
 impl Action {
@@ -255,6 +258,8 @@ impl Action {
             "toggle_mute" => Self::ToggleMute,
             "snooze" => Self::Snooze,
             "edit_note" => Self::EditNote,
+            "ui_test" => Self::NarroTest,
+            "screenshot" => Self::NarroShot,
             "open_pr" => Self::OpenPr,
             "toggle_collapse" => Self::ToggleCollapse,
             "toggle_stable_order" => Self::ToggleStable,
@@ -331,6 +336,8 @@ impl Keymap {
             ("m", ToggleMute),
             ("z", Snooze),
             ("e", EditNote),
+            ("b", NarroTest),
+            ("shift+b", NarroShot),
             ("o", OpenPr),
             ("c", ToggleCollapse),
             ("s", ToggleStable),
