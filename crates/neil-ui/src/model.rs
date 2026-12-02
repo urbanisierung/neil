@@ -393,6 +393,11 @@ pub struct UiState {
     pub profile_only: bool,
     /// Palette commands contributed by enabled plugins granted `palette`.
     pub plugin_commands: Vec<PluginCommand>,
+    /// First-run setup as the shell knows it. `None` (the default) leaves the setup palette
+    /// group, the top-bar badge and the setup empty states out entirely.
+    pub setup: Option<SetupInfo>,
+    /// The config failed to load: sessions cannot start (onboarding S06).
+    pub safe_mode: Option<SafeMode>,
 }
 
 /// A palette command a plugin contributed (from its manifest; listing it never calls
@@ -624,5 +629,260 @@ pub fn header(s: &SessionView) -> HeaderBar {
         age: fmt_age(s.facts.age_secs),
         status: s.facts.status.clone(),
         needs_me: s.facts.state == "needs_me",
+    }
+}
+
+// ---- onboarding: setup badge and safe mode ----
+
+/// What the shell tells the UI about first-run setup. Pure data: the UI never reads the
+/// environment, so `NEIL_NO_SETUP` arrives as `hidden`.
+#[derive(Clone, Debug, Default)]
+pub struct SetupInfo {
+    pub state: neil_core::onboard::State,
+    pub detected: neil_core::onboard::Detected,
+    /// The badge and rail checklist were dismissed.
+    pub dismissed: bool,
+    /// `NEIL_NO_SETUP` is set: no badge (kiosks and tests). The palette entries stay.
+    pub hidden: bool,
+}
+
+impl SetupInfo {
+    /// Optional steps still open ("Setup: continue (n left)").
+    pub fn left(&self) -> usize {
+        self.state.remaining()
+    }
+
+    /// First-pass steps (of four) answered or skipped, Claude by detection.
+    pub fn first_pass_done(&self) -> usize {
+        use neil_core::onboard::StepState;
+        crate::setup::STEPS
+            .iter()
+            .filter(|s| self.state.status(**s, &self.detected) != StepState::Open)
+            .count()
+    }
+
+    /// The top-bar badge: only while optional steps are open, not dismissed, not hidden.
+    pub fn badge(&self) -> Option<String> {
+        (!self.hidden && !self.dismissed && self.left() > 0).then(|| {
+            format!(
+                "Setup {} of {}",
+                self.first_pass_done(),
+                crate::setup::STEPS.len()
+            )
+        })
+    }
+}
+
+/// One change that fixes one problem, certain enough to offer (never guessed).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FixEdit {
+    /// Rename the key at `line` (1-based) from `from` to `to`.
+    RenameKey {
+        line: usize,
+        from: String,
+        to: String,
+    },
+    /// Set `path` (`global.default_environment`, `repos[acme/api].environment`) to `value`.
+    SetValue { path: String, value: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuickFix {
+    pub file: Option<std::path::PathBuf>,
+    /// One line for the confirm question: `rename max_sessions to max_concurrent_sessions`.
+    pub summary: String,
+    pub edit: FixEdit,
+}
+
+fn quote(v: &str) -> String {
+    format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn is_header(l: &str) -> bool {
+    l.trim_start().starts_with('[')
+}
+
+fn key_of(l: &str) -> Option<&str> {
+    let t = l.trim_start();
+    if t.starts_with('#') || t.starts_with('[') {
+        return None;
+    }
+    t.split_once('=').map(|(k, _)| k.trim())
+}
+
+/// Replace (or add) `key = value` inside the table whose lines are `lines[from..to]`.
+fn put_key(lines: &mut Vec<String>, from: usize, to: usize, key: &str, value: &str) {
+    let new = format!("{key} = {}\n", quote(value));
+    match (from..to).find(|i| key_of(&lines[*i]) == Some(key)) {
+        Some(i) => lines[i] = new,
+        None => lines.insert(from, new),
+    }
+}
+
+impl QuickFix {
+    /// The changed file text, from the file as it is now. Plain line edits that keep every
+    /// comment and the order (the same promise `write::render` makes); the file does not
+    /// have to be valid, which is why this does not go through the validating writer.
+    ///
+    /// # Errors
+    /// The file no longer looks the way the problem was found.
+    pub fn render(&self, existing: &str) -> Result<String, String> {
+        let mut lines: Vec<String> = existing.split_inclusive('\n').map(String::from).collect();
+        match &self.edit {
+            FixEdit::RenameKey { line, from, to } => {
+                let l = lines
+                    .get_mut(line.wrapping_sub(1))
+                    .ok_or_else(|| format!("the file has no line {line} any more"))?;
+                let indent = l.len() - l.trim_start().len();
+                let after = l[indent..]
+                    .strip_prefix(from.as_str())
+                    .filter(|a| a.starts_with(|c: char| c == '=' || c == '.' || c.is_whitespace()))
+                    .ok_or_else(|| format!("line {line} no longer has the key `{from}`"))?
+                    .to_string();
+                *l = format!("{}{to}{after}", &l[..indent]);
+            }
+            FixEdit::SetValue { path, value } => set_value(&mut lines, path, value)?,
+        }
+        Ok(lines.concat())
+    }
+}
+
+fn set_value(lines: &mut Vec<String>, path: &str, value: &str) -> Result<(), String> {
+    // `repos[acme/api].environment`: the `[[repos]]` block whose slug it is.
+    if let Some((arr, rest)) = path.split_once('[') {
+        let (id, key) = rest
+            .split_once("].")
+            .ok_or_else(|| format!("cannot edit {path}"))?;
+        let header = format!("[[{arr}]]");
+        let mut i = 0;
+        while i < lines.len() {
+            if lines[i].trim() != header {
+                i += 1;
+                continue;
+            }
+            let end = (i + 1..lines.len())
+                .find(|j| is_header(&lines[*j]))
+                .unwrap_or(lines.len());
+            let mine = (i + 1..end).any(|j| {
+                key_of(&lines[j]) == Some("slug")
+                    && lines[j]
+                        .split_once('=')
+                        .is_some_and(|(_, v)| v.trim().trim_matches(['"', '\'']) == id)
+            });
+            if mine {
+                put_key(lines, i + 1, end, key, value);
+                return Ok(());
+            }
+            i = end;
+        }
+        return Err(format!("{header} for {id} not found"));
+    }
+    let (table, key) = path
+        .rsplit_once('.')
+        .ok_or_else(|| format!("cannot edit {path}"))?;
+    let header = format!("[{table}]");
+    match lines.iter().position(|l| l.trim() == header) {
+        Some(i) => {
+            let end = (i + 1..lines.len())
+                .find(|j| is_header(&lines[*j]))
+                .unwrap_or(lines.len());
+            put_key(lines, i + 1, end, key, value);
+        }
+        None => {
+            if lines.last().is_some_and(|l| !l.ends_with('\n')) {
+                lines.push("\n".into());
+            }
+            lines.push(format!("\n{header}\n{key} = {}\n", quote(value)));
+        }
+    }
+    Ok(())
+}
+
+/// The config did not load. Sessions cannot start; everything else keeps working.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SafeMode {
+    /// Every problem found, in load order.
+    pub problems: Vec<neil_core::Located>,
+    /// Names that exist, for dangling-reference fixes (a fix is offered only with exactly one).
+    pub environments: Vec<String>,
+    pub profiles: Vec<String>,
+    /// A `.bak` of the file exists (`b` restores it).
+    pub has_backup: bool,
+    /// Row (0-based) whose fix is waiting for a confirm.
+    pub pending: Option<usize>,
+}
+
+impl SafeMode {
+    pub fn new(problems: Vec<neil_core::Located>) -> Self {
+        Self {
+            problems,
+            ..Self::default()
+        }
+    }
+
+    /// The fix for one problem, only when it is certain.
+    pub fn fix_for(&self, p: &neil_core::Located) -> Option<QuickFix> {
+        use neil_core::ConfigError as E;
+        let one = |names: &[String]| (names.len() == 1).then(|| names[0].clone());
+        match &p.err {
+            E::Parse { line, msg, .. } => {
+                let from = msg.strip_prefix("unknown field `")?.split('`').next()?;
+                let to = msg.split_once("(did you mean ")?.1.strip_suffix("?)")?;
+                (!to.is_empty() && !to.contains(' ')).then(|| QuickFix {
+                    file: p.file.clone(),
+                    summary: format!("rename {from} to {to}"),
+                    edit: FixEdit::RenameKey {
+                        line: p.line.unwrap_or(*line),
+                        from: from.into(),
+                        to: to.into(),
+                    },
+                })
+            }
+            E::Invalid { path, msg } => {
+                let value = if msg.starts_with("unknown environment")
+                    && (path.ends_with(".environment") || path.ends_with("default_environment"))
+                {
+                    one(&self.environments)?
+                } else if msg.starts_with("unknown profile") && path == "global.default_profile" {
+                    one(&self.profiles)?
+                } else {
+                    return None;
+                };
+                Some(QuickFix {
+                    file: p.file.clone(),
+                    summary: format!("set {path} to {value}"),
+                    edit: FixEdit::SetValue {
+                        path: path.clone(),
+                        value,
+                    },
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// The fix of row `n` (1-based, as the number key names it).
+    pub fn fix_at(&self, n: usize) -> Option<QuickFix> {
+        self.problems
+            .get(n.checked_sub(1)?)
+            .and_then(|p| self.fix_for(p))
+    }
+
+    /// `1`..`9`: ask about row `n`'s fix. False when that row has no fix.
+    pub fn pick(&mut self, n: usize) -> bool {
+        let ok = self.fix_at(n).is_some();
+        self.pending = ok.then(|| n - 1);
+        ok
+    }
+
+    pub fn pending_fix(&self) -> Option<QuickFix> {
+        self.fix_at(self.pending? + 1)
+    }
+
+    /// The first problem, as one line for a toast.
+    pub fn first_line(&self) -> String {
+        self.problems
+            .first()
+            .map_or_else(|| "the config did not load".into(), ToString::to_string)
     }
 }

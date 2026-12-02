@@ -275,6 +275,21 @@ pub enum Action {
     AnuUse(String),
     /// Line break in the anu compose box (`Shift+Enter`).
     AnuNewline,
+    /// Open setup: at this step, or where it left off (`[[bind]] action = "open_setup"`;
+    /// `open_setup:<step>` names a step).
+    OpenSetup(Option<neil_core::onboard::Step>),
+    /// Open the config file in the editor (palette only; not bindable).
+    OpenConfigFile,
+    /// Ask which setting to explain (palette only).
+    ExplainSetting,
+    /// Check the config again and report (palette only).
+    CheckConfig,
+    /// Hide the setup badge and checklist (palette only).
+    DismissSetup,
+    /// Safe mode: ask about quick fix `n` (1-9; the row's number key, not bindable).
+    QuickFix(u8),
+    /// Safe mode: apply the fix that was asked about.
+    ConfirmFix,
 }
 
 impl Action {
@@ -328,7 +343,14 @@ impl Action {
             "toggle_profile_filter" => Self::ToggleProfileFilter,
             "open_claude" => Self::OpenClaude,
             "open_claude_home" => Self::OpenClaudeHome,
+            "open_setup" => Self::OpenSetup(None),
             _ => {
+                if let Some(n) = s.strip_prefix("open_setup:") {
+                    return neil_core::onboard::state::ALL_STEPS
+                        .iter()
+                        .find(|st| neil_core::onboard::state::step_name(**st) == n)
+                        .map(|st| Self::OpenSetup(Some(*st)));
+                }
                 if let Some(n) = s.strip_prefix("answer_option:") {
                     return n
                         .parse()

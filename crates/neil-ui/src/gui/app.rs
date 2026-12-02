@@ -65,7 +65,13 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::Plugin { .. }
         | Cmd::Refresh
         | Cmd::RunWorkflow(_)
-        | Cmd::Schedule(..) => Ok(()),
+        | Cmd::Schedule(..)
+        | Cmd::OpenSetup(_)
+        | Cmd::OpenConfigFile(_)
+        | Cmd::ExplainSetting
+        | Cmd::CheckConfig
+        | Cmd::DismissSetup
+        | Cmd::ApplyQuickFix(_) => Ok(()),
     };
     r.map_err(|e| e.to_string())
 }

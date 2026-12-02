@@ -603,6 +603,15 @@ pub fn top_bar_for(st: &UiState) -> TopBar {
             action: Some(Action::ToggleSlack),
         });
     }
+    // Setup: only while optional steps are open (never with NEIL_NO_SETUP or once dismissed).
+    if let Some(label) = st.setup.as_ref().and_then(crate::model::SetupInfo::badge) {
+        bar.filters.push(Pill {
+            light: None,
+            label,
+            active: true,
+            action: Some(Action::OpenSetup(None)),
+        });
+    }
     // The bell: quiet until Neil has notified you about something you have not looked at.
     let unseen = unseen_notices(st);
     bar.filters.push(Pill {
@@ -1237,6 +1246,228 @@ pub fn empty_fleet(f: &BoardFilter, query: &str, km: &Keymap, cfg: &Config) -> E
         hints: hint(km, &spawn_action(cfg), "new session")
             .into_iter()
             .collect(),
+    }
+}
+
+/// The empty fleet when setup knows better than the generic text: Claude is missing, so
+/// pressing the spawn key could not work (onboarding §5 "Empty states"). `None` leaves the
+/// ordinary `empty_fleet` in charge, byte for byte.
+pub fn empty_fleet_setup(st: &UiState, km: &Keymap, cfg: &Config) -> Option<EmptyState> {
+    use neil_core::onboard::detect::Claude;
+    let info = st.setup.as_ref()?;
+    if !st.query.trim().is_empty() || st.filter.unread_only {
+        return None;
+    }
+    matches!(info.detected.claude, Claude::Missing { .. })
+        .then(|| setup_empty(SetupEmpty::FleetClaudeMissing, km, cfg))
+}
+
+/// The empty places of the spec's table, each with one primary key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupEmpty {
+    /// Fleet, no sessions, Claude found.
+    Fleet,
+    /// Fleet, no sessions, Claude missing.
+    FleetClaudeMissing,
+    /// New-session picker without repositories.
+    PickerNoRepos,
+    /// New local session without `work_dirs`.
+    LocalNoWorkDirs,
+    /// Pull request panel, `gh` not ready.
+    PrNotReady,
+    /// The OS blocks notifications.
+    NotifyDenied,
+}
+
+impl SetupEmpty {
+    /// What the primary key does.
+    pub fn action(self, cfg: &Config) -> Action {
+        use neil_core::onboard::Step;
+        match self {
+            Self::Fleet => spawn_action(cfg),
+            Self::FleetClaudeMissing => Action::OpenSetup(Some(Step::Claude)),
+            Self::PickerNoRepos => Action::OpenSetup(Some(Step::Repos)),
+            Self::LocalNoWorkDirs => Action::OpenSetup(Some(Step::Location)),
+            Self::PrNotReady => Action::OpenSetup(Some(Step::Gh)),
+            Self::NotifyDenied => Action::OpenSetup(Some(Step::Notify)),
+        }
+    }
+}
+
+/// One row of the empty-state table: the text and its primary key first.
+pub fn setup_empty(kind: SetupEmpty, km: &Keymap, cfg: &Config) -> EmptyState {
+    let key = |keys: &str, label: &str| Hint {
+        keys: keys.into(),
+        label: label.into(),
+    };
+    let (title, body, hints) = match kind {
+        SetupEmpty::Fleet => (
+            "No sessions yet",
+            "No sessions yet.",
+            vec![Hint {
+                keys: km.key_for(&spawn_action(cfg)).unwrap_or_else(|| "n".into()),
+                label: "New session".into(),
+            }],
+        ),
+        SetupEmpty::FleetClaudeMissing => (
+            "Claude Code not found",
+            "Neil cannot start sessions yet: Claude Code was not found.",
+            vec![key("Enter", "Fix it")],
+        ),
+        SetupEmpty::PickerNoRepos => (
+            "No repositories listed",
+            "No repositories listed. Type owner/name, or let Neil find them.",
+            vec![key("Tab", "Find repositories")],
+        ),
+        SetupEmpty::LocalNoWorkDirs => (
+            "Local sessions are not limited",
+            "Local sessions may run anywhere in your home folder. Limit them?",
+            vec![key("Enter", "Choose folders")],
+        ),
+        SetupEmpty::PrNotReady => (
+            "Pull request state is off",
+            "Pull request state is off: gh is not logged in.",
+            vec![key("y", "copy gh auth login"), key("r", "re-check")],
+        ),
+        SetupEmpty::NotifyDenied => (
+            "Notifications are blocked",
+            "The system blocks notifications from Neil.",
+            vec![key("Enter", "Open system settings")],
+        ),
+    };
+    EmptyState {
+        title: title.into(),
+        body: body.into(),
+        hints,
+    }
+}
+
+// ---- safe mode (S06) ----
+
+/// One problem of the safe-mode list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProblemRow {
+    /// The number key that picks this row's fix (1-based).
+    pub n: usize,
+    /// `file:line` (the file alone when the line is unknown).
+    pub location: String,
+    /// The setting involved, when known.
+    pub key: Option<String>,
+    pub message: String,
+    /// Plain words from `config::docs`.
+    pub explanation: Option<String>,
+    pub fix: Option<crate::model::QuickFix>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SafeModeView {
+    pub banner: String,
+    pub rows: Vec<ProblemRow>,
+    /// The fix waiting for its confirm, as a question.
+    pub confirm: Option<String>,
+    pub hints: Vec<Hint>,
+}
+
+fn problem_row(n: usize, sm: &crate::model::SafeMode, p: &neil_core::Located) -> ProblemRow {
+    use neil_core::{ConfigError as E, config::docs};
+    let file = p
+        .file
+        .as_ref()
+        .map_or_else(|| "config".to_string(), |f| f.display().to_string());
+    let location = match p.line {
+        Some(l) => format!("{file}:{l}"),
+        None => file,
+    };
+    let (key, message) = match &p.err {
+        E::Parse { msg, .. } => (
+            msg.strip_prefix("unknown field `")
+                .and_then(|r| r.split('`').next())
+                .map(String::from),
+            msg.clone(),
+        ),
+        E::Invalid { path, msg } | E::WidensGuard { path, msg } => {
+            (Some(path.clone()), msg.clone())
+        }
+        E::Io(m) => (None, m.clone()),
+    };
+    // `repos[acme/api].environment` is documented as `repos.environment`.
+    let doc_path = |k: &str| match k.split_once('[') {
+        Some((a, r)) => format!("{a}{}", r.split_once(']').map_or("", |x| x.1)),
+        None => k.to_string(),
+    };
+    let explanation = match &p.err {
+        E::Parse { msg, .. } => msg
+            .split_once("(did you mean ")
+            .and_then(|(_, r)| r.strip_suffix("?)"))
+            .and_then(|want| {
+                let mut hits = docs::FIELDS
+                    .iter()
+                    .filter(|d| d.path.rsplit('.').next() == Some(want));
+                let first = hits.next()?;
+                hits.next().is_none().then_some(first)
+            })
+            .map(|d| d.summary.to_string()),
+        _ => key
+            .as_deref()
+            .and_then(|k| docs::get(&doc_path(k)))
+            .map(|d| d.summary.to_string()),
+    };
+    ProblemRow {
+        n,
+        location,
+        key,
+        message,
+        explanation,
+        fix: sm.fix_for(p),
+    }
+}
+
+/// The safe-mode panel: banner, every problem, the keys that act.
+pub fn safe_mode_view(sm: &crate::model::SafeMode) -> SafeModeView {
+    let n = sm.problems.len();
+    let rows: Vec<ProblemRow> = sm
+        .problems
+        .iter()
+        .enumerate()
+        .map(|(i, p)| problem_row(i + 1, sm, p))
+        .collect();
+    let mut hints = vec![Hint {
+        keys: "e".into(),
+        label: "open the file".into(),
+    }];
+    if rows.iter().any(|r| r.fix.is_some()) {
+        hints.push(Hint {
+            keys: "1-9".into(),
+            label: "quick fix".into(),
+        });
+    }
+    hints.push(Hint {
+        keys: "r".into(),
+        label: "re-check".into(),
+    });
+    if sm.has_backup {
+        hints.push(Hint {
+            keys: "b".into(),
+            label: "restore the backup".into(),
+        });
+    }
+    hints.push(Hint {
+        keys: "Esc".into(),
+        label: "close panel".into(),
+    });
+    SafeModeView {
+        banner: format!(
+            "Safe mode: the config has {n} problem{}. Neil cannot start sessions until it is fixed.",
+            if n == 1 { "" } else { "s" }
+        ),
+        confirm: sm.pending_fix().map(|f| {
+            format!(
+                "{}? Enter applies it, Esc leaves the file as it is.",
+                f.summary
+            )
+        }),
+        rows,
+        hints,
     }
 }
 
@@ -2347,7 +2578,13 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         | Cmd::CopyQuestion(_)
         | Cmd::CopyMatch { .. }
         | Cmd::OpenClaude { .. }
-        | Cmd::SwitchProfile(_) => {
+        | Cmd::SwitchProfile(_)
+        | Cmd::OpenSetup(_)
+        | Cmd::OpenConfigFile(_)
+        | Cmd::ExplainSetting
+        | Cmd::CheckConfig
+        | Cmd::DismissSetup
+        | Cmd::ApplyQuickFix(_) => {
             return None;
         }
         Cmd::Plugin { plugin, .. } => format!("Sent to plugin {plugin}"),
