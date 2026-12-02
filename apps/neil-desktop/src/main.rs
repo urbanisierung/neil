@@ -425,6 +425,14 @@ async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<
                 let wf = wf.clone();
                 Arc::new(move |n: &str| wf.start(n))
             },
+            schedules: {
+                let wf = wf.clone();
+                Arc::new(move || wf.schedules())
+            },
+            schedule: {
+                let wf = wf.clone();
+                Arc::new(move |n: &str, op| wf.schedule(n, op))
+            },
             wf_log: {
                 let wf = wf.clone();
                 Arc::new(move || wf.lines())

@@ -83,6 +83,8 @@ pub enum Cmd {
     /// Start a workflow (the shell runs it through the workflow engine; trust and
     /// validation are checked there, fail closed).
     RunWorkflow(String),
+    /// Act on a workflow's schedule (the shell checks trust, validation and the profile).
+    Schedule(String, crate::model::ScheduleOp),
 }
 
 pub struct ReduceCtx<'a> {
@@ -896,6 +898,12 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         Action::RunWorkflow(name) => {
             st.wf_log_open = true;
             vec![Cmd::RunWorkflow(name)]
+        }
+        Action::Schedule(name, op) => {
+            if op == crate::model::ScheduleOp::RunNow {
+                st.wf_log_open = true;
+            }
+            vec![Cmd::Schedule(name, op)]
         }
         Action::ToggleWfLog => {
             st.wf_log_open = !st.wf_log_open;

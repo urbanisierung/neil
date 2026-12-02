@@ -2279,6 +2279,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         Cmd::Plugin { plugin, .. } => format!("Sent to plugin {plugin}"),
         Cmd::Refresh => return None,
         Cmd::RunWorkflow(n) => format!("Workflow {n} started"),
+        Cmd::Schedule(n, op) => format!("Schedule {n}: {op:?}"),
     })
 }
 
