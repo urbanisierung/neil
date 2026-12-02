@@ -1,0 +1,1816 @@
+use crate::{
+    bulk::Batch,
+    keymap::Action,
+    model::{
+        AnuAct, ClaudeLink, Confirm, ConfirmKind, Mode, PrLink, SlackAct, SlackThreadItem, Toast,
+        UiState,
+    },
+    palette,
+    wizard::{WizardProgress, WizardRun},
+};
+use neil_board::{Board, SessionView};
+use neil_core::{SessionId, config::Config};
+use neil_orchestrator::{OverlayEdit, SpawnRequest};
+use neil_runner::{Answer, MenuDigit, PtyGuard};
+
+#[derive(Debug)]
+pub enum Cmd {
+    Answer {
+        guard: PtyGuard,
+        a: Answer,
+    },
+    SendLine {
+        guard: PtyGuard,
+        line: String,
+    },
+    Compact {
+        guard: PtyGuard,
+    },
+    Spawn(SpawnRequest),
+    Archive(SessionId),
+    /// Bring an archived session back to the fleet (local, reversible, no terminal).
+    Unarchive(SessionId),
+    Terminate(SessionId),
+    /// Personal overlay edit (pin / mute / snooze / note); never reaches a terminal.
+    Overlay {
+        id: SessionId,
+        edit: OverlayEdit,
+    },
+    OpenPr(PrLink),
+    /// Hand a claude.ai page to the browser. `profile` is the label the toast names: the
+    /// session's own profile, or the active one for the claude.ai home page.
+    OpenClaude {
+        link: ClaudeLink,
+        profile: String,
+    },
+    /// New sessions run under this (configured) profile; an in-memory orchestrator
+    /// setting, validated again there. Running sessions keep theirs.
+    SwitchProfile(String),
+    /// A Slack thread act (open / mark read / unfollow / reply / follow); the app runs it
+    /// off the UI thread and the outcome comes back as a toast.
+    Slack(SlackAct),
+    /// An anu.network act (use identity / preview / post). `Post` only comes from Enter
+    /// in `Mode::AnuPreview`; the app runs it off the UI thread and answers with a toast.
+    Anu(AnuAct),
+    /// Browser check through Narro, on the URL the user typed / confirmed (gated, checked
+    /// against the host allowlist and run by the orchestrator).
+    Narro {
+        id: SessionId,
+        kind: neil_narro::CheckKind,
+        url: String,
+    },
+    /// The same per-session orchestrator verb for several sessions (bulk archive / overlay,
+    /// undo of an archive). Each session is gated and checked on its own.
+    Batch(Batch),
+    /// Copy the terminal page `back` lines up from the live bottom to the system clipboard
+    /// (plain text, read-only on the terminal; the shell does the work and reports).
+    CopyTerm {
+        id: SessionId,
+        back: usize,
+    },
+    /// Copy the pending question of this session, redacted as displayed (read-only; the
+    /// shell reads the screen, the text never travels in the command or a log).
+    CopyQuestion(SessionId),
+    /// Copy the one line of the terminal history the search match at `back` sits on.
+    CopyMatch {
+        id: SessionId,
+        back: usize,
+    },
+    /// Hand a palette command to a plugin (queued, never waited on; the plugin can only
+    /// ask for effects, it never writes).
+    Plugin {
+        plugin: String,
+        command: String,
+        session: Option<SessionId>,
+    },
+    Refresh,
+    /// Start a workflow (the shell runs it through the workflow engine; trust and
+    /// validation are checked there, fail closed).
+    RunWorkflow(String),
+    /// Act on a workflow's schedule (the shell checks trust, validation and the profile).
+    Schedule(String, crate::model::ScheduleOp),
+}
+
+pub struct ReduceCtx<'a> {
+    pub cfg: &'a Config,
+    /// Fresh guard for a session now (None = not live).
+    pub guard: &'a dyn Fn(&SessionId) -> Option<PtyGuard>,
+    /// Whether the session currently shows a decision prompt.
+    pub has_decision: &'a dyn Fn(&SessionId) -> bool,
+    /// Current view of a session (status, overlay, PRs).
+    pub view: &'a dyn Fn(&SessionId) -> Option<SessionView>,
+    /// Current terminal text of a session hosted here.
+    pub screen: &'a dyn Fn(&SessionId) -> Option<String>,
+    pub now: i64,
+}
+
+fn overlay_allowed(cfg: &Config, kind: &str) -> bool {
+    cfg.overlay.allow.iter().any(|a| a == kind)
+}
+
+/// The selected session's view, or a toast saying why there is none.
+fn selected_view(st: &mut UiState, ctx: &ReduceCtx) -> Option<SessionView> {
+    let v = st.selected.as_ref().and_then(|id| (ctx.view)(id));
+    if v.is_none() {
+        st.toast = Some(Toast::warn("No session selected"));
+    }
+    v
+}
+
+fn active(status: &str) -> bool {
+    matches!(status, "queued" | "spawning" | "running")
+}
+
+/// One overlay edit for the selected session, refused in words when config disallows it.
+fn overlay(
+    st: &mut UiState,
+    ctx: &ReduceCtx,
+    edit: impl FnOnce(&SessionView) -> OverlayEdit,
+) -> Vec<Cmd> {
+    let Some(v) = selected_view(st, ctx) else {
+        return vec![];
+    };
+    let edit = edit(&v);
+    if !overlay_allowed(ctx.cfg, edit.kind()) {
+        return toast(
+            st,
+            &format!(
+                "“{}” is switched off in config (overlay.allow)",
+                edit.kind()
+            ),
+        );
+    }
+    vec![Cmd::Overlay {
+        id: v.facts.id.clone(),
+        edit,
+    }]
+}
+
+const NOT_LIVE: &str = "Terminal not attached here — nothing was sent";
+
+fn flat(st: &UiState) -> Vec<SessionId> {
+    crate::view::visible_ids(st)
+}
+
+/// Unfold the group a session sits in, so a selection made by a jump is on screen.
+fn reveal(st: &mut UiState, id: &SessionId) {
+    if let Some(key) = crate::view::group_of(&st.board, id) {
+        st.collapsed.remove(&key);
+    }
+    let mut at = id.clone();
+    while let Some(p) = crate::view::parent_of(&st.board, &at) {
+        st.folded.remove(&p);
+        at = p;
+    }
+}
+
+fn select(st: &mut UiState, id: SessionId) {
+    reveal(st, &id);
+    st.selected = Some(id);
+}
+
+fn toast(st: &mut UiState, m: &str) -> Vec<Cmd> {
+    st.toast = Some(Toast::warn(m));
+    vec![]
+}
+
+/// A line being typed belongs to one session. When the selection is no longer that session
+/// (a click, a board change, any move the app makes) the line is dropped, in words: what is
+/// typed never goes to a session that is not the one on screen.
+fn drop_stale_line(st: &mut UiState) {
+    if let Mode::LineInput { id, .. } = &st.mode
+        && st.selected.as_ref() != Some(id)
+    {
+        st.mode = Mode::Normal;
+        st.toast = Some(Toast::warn("Selection changed — line not sent"));
+    }
+}
+
+/// Pure reducer: side effects are returned as commands.
+pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
+    let was = st.selected.clone();
+    let cmds = reduce_inner(st, a, ctx);
+    drop_stale_line(st);
+    if st.selected != was {
+        on_selection_changed(st);
+    }
+    cmds
+}
+
+/// Another session is selected (by a key, a click or a repair the app made): its terminal
+/// starts at the live tail, the rail follows it, and a search — which belongs to the
+/// session it was typed for — is gone.
+fn on_selection_changed(st: &mut UiState) {
+    st.term_back = 0;
+    st.fleet_top = None;
+    st.insp_top = 0;
+    st.search.clear();
+    st.search_jump = false;
+    st.search_matches.clear();
+    st.search_hit = 0;
+}
+
+/// Marked sessions that still exist, in board order.
+fn marked(st: &UiState) -> Vec<SessionId> {
+    crate::view::flat_ids(&st.all)
+        .into_iter()
+        .filter(|id| st.marked.contains(id))
+        .collect()
+}
+
+/// Archived sessions below `root` (children, grandchildren, ...), by walking parent links.
+fn archived_below(st: &UiState, ctx: &ReduceCtx, root: &SessionId) -> Vec<SessionId> {
+    st.archived
+        .iter()
+        .filter(|id| *id != root)
+        .filter(|id| {
+            let mut at = (ctx.view)(id).and_then(|v| v.parent);
+            for _ in 0..64 {
+                match at {
+                    Some(p) if &p == root => return true,
+                    Some(p) => at = (ctx.view)(&p).and_then(|v| v.parent),
+                    None => return false,
+                }
+            }
+            false
+        })
+        .cloned()
+        .collect()
+}
+
+fn spawn_wizard_id(cfg: &Config) -> String {
+    cfg.wizard
+        .iter()
+        .find(|w| w.run == "spawn")
+        .map_or_else(|| "spawn".into(), |w| w.id.clone())
+}
+
+/// After an answer was issued for `cur`: go on to the next session that needs you, longest
+/// waiting first. The app moved the selection, so answers are held for a moment (`jumped`):
+/// a key repeat or a double press cannot answer a prompt nobody has looked at.
+fn advance_after(st: &mut UiState, cur: &SessionId) {
+    if !(st.advance || matches!(st.mode, Mode::Inbox)) {
+        return;
+    }
+    let order = crate::inbox::order(st);
+    if let Some(next) = crate::inbox::next_after(&order, cur).filter(|n| n != cur) {
+        select(st, next);
+        st.mark_jumped();
+        st.advanced_from = Some(cur.clone());
+    }
+}
+
+/// In the inbox an answer only goes to the highlighted row: the selected session, which
+/// must be one of the listed ones (its question is the one on screen).
+fn inbox_row_is_selected(st: &UiState) -> bool {
+    if !matches!(st.mode, Mode::Inbox) {
+        return true;
+    }
+    let order = crate::inbox::order(st);
+    st.selected.as_ref().is_some_and(|s| order.contains(s))
+}
+
+/// Pin / mute / snooze for every marked session, each through its own `set_overlay`.
+fn bulk_overlay(
+    st: &mut UiState,
+    ctx: &ReduceCtx,
+    kind: &str,
+    edit: impl FnOnce(&[SessionView]) -> OverlayEdit,
+) -> Vec<Cmd> {
+    if !overlay_allowed(ctx.cfg, kind) {
+        return toast(
+            st,
+            &format!("“{kind}” is switched off in config (overlay.allow)"),
+        );
+    }
+    let ids = marked(st);
+    let views: Vec<SessionView> = ids.iter().filter_map(|id| (ctx.view)(id)).collect();
+    if views.is_empty() {
+        return toast(st, "No marked session is on the board any more");
+    }
+    let ids = views.iter().map(|v| v.facts.id.clone()).collect();
+    let edit = edit(&views);
+    vec![Cmd::Batch(Batch::Overlay { ids, edit })]
+}
+
+/// `a` with marks: unarchive when every marked session is archived, else archive the
+/// ended ones after one question that also says how many are skipped.
+fn bulk_archive(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
+    let ids = marked(st);
+    let views: Vec<SessionView> = ids.iter().filter_map(|id| (ctx.view)(id)).collect();
+    if !views.is_empty() && views.iter().all(|v| v.archived) {
+        st.marked.clear();
+        return views
+            .into_iter()
+            .map(|v| Cmd::Unarchive(v.facts.id))
+            .collect();
+    }
+    let ended: Vec<SessionId> = views
+        .iter()
+        .filter(|v| !v.archived && !active(&v.facts.status))
+        .map(|v| v.facts.id.clone())
+        .collect();
+    let Some(first) = ended.first().cloned() else {
+        return toast(
+            st,
+            "None of the marked sessions has ended — terminate them before archiving",
+        );
+    };
+    st.mode = Mode::Confirm(Confirm {
+        kind: ConfirmKind::ArchiveMany,
+        id: first,
+        ids: ended,
+    });
+    vec![]
+}
+
+fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
+    // The undo offer lives as long as its toast: moving about does not end it, anything
+    // else does.
+    let offer = st
+        .toast
+        .as_ref()
+        .map(|t| t.undo.clone())
+        .unwrap_or_default();
+    let keep = !offer.is_empty()
+        && matches!(
+            a,
+            Action::SelectUp | Action::SelectDown | Action::SelectBy(_) | Action::ScrollTerm(_)
+        );
+    if !keep {
+        st.toast = None;
+    }
+    // The app just moved the selection: an answer now could hit a session nobody looked at.
+    if st.jumped
+        && matches!(
+            a,
+            Action::AnswerYes
+                | Action::AnswerNo
+                | Action::AnswerEnter
+                | Action::AnswerOption(_)
+                | Action::LineInput
+                | Action::Compact
+        )
+    {
+        return toast(
+            st,
+            "The selection just changed — check the session, then answer",
+        );
+    }
+    // History on screen may show an old prompt; an answer would go to the live one.
+    if st.term_back > 0
+        && matches!(
+            a,
+            Action::AnswerYes
+                | Action::AnswerNo
+                | Action::AnswerEnter
+                | Action::AnswerOption(_)
+                | Action::LineInput
+                | Action::Compact
+        )
+    {
+        return toast(
+            st,
+            "The terminal is scrolled back — return to live (End) before answering",
+        );
+    }
+    match a {
+        Action::OpenWizard(id) => match ctx.cfg.wizard.iter().find(|w| w.id == id) {
+            Some(w) => {
+                let mut run = WizardRun::start(w);
+                // The wizard spawns as the profile active when it opened, and offers only
+                // what that profile allows.
+                run.profile = Some(st.profile.clone()).filter(|p| !p.is_empty());
+                st.wizard = Some(run);
+                st.input.clear();
+                st.follow_note.clear();
+                // The highlight is this wizard's own: never one left by another list.
+                st.choice = 0;
+                st.mode = Mode::Wizard;
+                vec![]
+            }
+            None => toast(st, "unknown wizard"),
+        },
+        Action::NextNeedsMe => {
+            // A filter must never hide something that needs you: drop it and jump.
+            if st.board.needs_me.is_empty() && !st.all.needs_me.is_empty() {
+                set_query(st, String::new());
+            }
+            if let Some(id) = st.board.next_needs_me(st.selected.as_ref()).cloned() {
+                select(st, id);
+            } else {
+                st.toast = Some(Toast::ok("Nothing needs you — all clear"));
+            }
+            vec![]
+        }
+        Action::JumpLight(l) => {
+            let rows = crate::view::fleet_rows(&st.board, None);
+            let ids: Vec<_> = rows
+                .iter()
+                .filter(|r| r.light == l)
+                .filter_map(|r| r.id.clone())
+                .collect();
+            let at = st
+                .selected
+                .as_ref()
+                .and_then(|s| ids.iter().position(|x| x == s));
+            match ids.get(at.map_or(0, |i| (i + 1) % ids.len().max(1))) {
+                Some(id) => select(st, id.clone()),
+                None => st.toast = Some(Toast::warn("no such session on the board")),
+            }
+            vec![]
+        }
+        Action::SwitchProfile(name) => {
+            if !neil_core::config::profile_names(ctx.cfg).contains(&name) {
+                return toast(st, &format!("No profile named “{name}” in config"));
+            }
+            if name == st.profile {
+                let l = crate::profiles::label_of(st, &name);
+                st.toast = Some(Toast::ok(format!("New sessions already run as {l}")));
+                return vec![];
+            }
+            vec![Cmd::SwitchProfile(name)]
+        }
+        Action::ProfilePicker => {
+            if !crate::profiles::multi(st) {
+                return toast(st, "Only one profile is configured — nothing to switch");
+            }
+            let cmds = reduce_inner(st, Action::Palette, ctx);
+            st.input = crate::profiles::PICKER_QUERY.into();
+            cmds
+        }
+        Action::ToggleProfileFilter => {
+            if !crate::profiles::multi(st) {
+                return toast(st, "Only one profile is configured — nothing to filter");
+            }
+            st.profile_only = !st.profile_only;
+            vec![Cmd::Refresh]
+        }
+        Action::OpenClaude => {
+            let Some(v) = selected_view(st, ctx) else {
+                return vec![];
+            };
+            match crate::profiles::session_link(&v) {
+                Some(link) => vec![Cmd::OpenClaude {
+                    link,
+                    profile: crate::profiles::label_of(st, &v.profile),
+                }],
+                None => toast(st, crate::profiles::NO_LINK),
+            }
+        }
+        Action::OpenClaudeHome => vec![Cmd::OpenClaude {
+            link: ClaudeLink::home(),
+            profile: crate::profiles::active_label(st),
+        }],
+        Action::ToggleUnread => {
+            st.filter.unread_only = !st.filter.unread_only;
+            vec![Cmd::Refresh]
+        }
+        Action::ToggleArchived => {
+            st.filter.show_archived = !st.filter.show_archived;
+            vec![Cmd::Refresh]
+        }
+        Action::SelectUp | Action::SelectDown | Action::SelectBy(_) => {
+            let v = flat(st);
+            if v.is_empty() {
+                return vec![];
+            }
+            let by = match a {
+                Action::SelectDown => 1,
+                Action::SelectUp => -1,
+                Action::SelectBy(n) => i64::from(n),
+                _ => 0,
+            };
+            let i = st
+                .selected
+                .as_ref()
+                .and_then(|s| v.iter().position(|x| x == s));
+            let n = match i {
+                None => 0,
+                Some(i) => (i as i64 + by).clamp(0, v.len() as i64 - 1) as usize,
+            };
+            st.selected = Some(v[n].clone());
+            vec![]
+        }
+        Action::AnswerOption(n) => {
+            let Some(id) = st.selected.clone() else {
+                return toast(st, "No session selected");
+            };
+            if !(ctx.has_decision)(&id) {
+                return toast(st, "No pending prompt on this session");
+            }
+            if !inbox_row_is_selected(st) {
+                return toast(st, "Pick a session in the list first");
+            }
+            // Only a number the prompt on screen offers; the orchestrator checks again.
+            let offered = (ctx.screen)(&id)
+                .and_then(|s| crate::decision::extract(&s))
+                .is_some_and(|d| d.has_option(n));
+            let Some(digit) = MenuDigit::new(n).filter(|_| offered) else {
+                return toast(st, &format!("This prompt has no option {n}"));
+            };
+            match (ctx.guard)(&id) {
+                Some(guard) => {
+                    advance_after(st, &id);
+                    vec![Cmd::Answer {
+                        guard,
+                        a: Answer::Option(digit),
+                    }]
+                }
+                None => toast(st, NOT_LIVE),
+            }
+        }
+        Action::Palette => {
+            st.help = false;
+            st.mode = Mode::Palette;
+            st.input.clear();
+            st.choice = 0;
+            let sel = st.selected.as_ref().and_then(|id| (ctx.view)(id));
+            st.palette = palette::snapshot(st, ctx.cfg, sel.as_ref(), None, ctx.now);
+            st.palette_for = st.selected.clone();
+            vec![]
+        }
+        Action::Archive if !st.marked.is_empty() => bulk_archive(st, ctx),
+        Action::Archive | Action::Terminate => {
+            let Some(v) = selected_view(st, ctx) else {
+                return vec![];
+            };
+            let (id, running) = (v.facts.id.clone(), active(&v.facts.status));
+            let kind = match a {
+                // Unarchiving loses nothing and is undone with the same key: no question.
+                Action::Archive if v.archived => {
+                    // Archived children come back with it, or stay: ask which.
+                    let kids = archived_below(st, ctx, &id);
+                    if kids.is_empty() {
+                        return vec![Cmd::Unarchive(id)];
+                    }
+                    st.mode = Mode::Confirm(Confirm {
+                        kind: ConfirmKind::Unarchive,
+                        id,
+                        ids: kids,
+                    });
+                    return vec![];
+                }
+                Action::Archive if running => {
+                    return toast(st, "Still running — terminate it before archiving");
+                }
+                Action::Archive => ConfirmKind::Archive,
+                _ if !running => return toast(st, "This session has already ended"),
+                // A running session can only be stopped by the window that hosts it.
+                _ if v.facts.status == "running" && (ctx.guard)(&id).is_none() => {
+                    return toast(
+                        st,
+                        "Terminal not attached here — it cannot be stopped from this window",
+                    );
+                }
+                _ => ConfirmKind::Terminate,
+            };
+            st.mode = Mode::Confirm(Confirm {
+                kind,
+                id,
+                ids: vec![],
+            });
+            vec![]
+        }
+        Action::TogglePin if !st.marked.is_empty() => bulk_overlay(st, ctx, "pin", |vs| {
+            OverlayEdit::Pin(!vs.iter().all(|v| v.overlay.pinned))
+        }),
+        Action::ToggleMute if !st.marked.is_empty() => bulk_overlay(st, ctx, "mute", |vs| {
+            OverlayEdit::Mute(!vs.iter().all(|v| v.overlay.muted))
+        }),
+        Action::Snooze if !st.marked.is_empty() => {
+            let now = ctx.now;
+            bulk_overlay(st, ctx, "snooze", |vs| {
+                let asleep = |v: &SessionView| v.overlay.snooze_until.is_some_and(|t| t > now);
+                OverlayEdit::Snooze((!vs.iter().all(asleep)).then_some(3600))
+            })
+        }
+        Action::TogglePin => overlay(st, ctx, |v| OverlayEdit::Pin(!v.overlay.pinned)),
+        Action::ToggleMute => overlay(st, ctx, |v| OverlayEdit::Mute(!v.overlay.muted)),
+        Action::Snooze => {
+            let now = ctx.now;
+            overlay(st, ctx, |v| {
+                let asleep = v.overlay.snooze_until.is_some_and(|t| t > now);
+                OverlayEdit::Snooze((!asleep).then_some(3600))
+            })
+        }
+        Action::SnoozeFor(secs) => overlay(st, ctx, |_| OverlayEdit::Snooze(Some(secs))),
+        Action::SnoozeCustom => {
+            let Some(v) = selected_view(st, ctx) else {
+                return vec![];
+            };
+            if !overlay_allowed(ctx.cfg, "snooze") {
+                return toast(st, "“snooze” is switched off in config (overlay.allow)");
+            }
+            st.choice = 1;
+            // With marks the typed duration applies to every marked session.
+            st.bulk_snooze = marked(st);
+            // The prompt names its target: with marks, a marked session, not the selected one.
+            let id = st
+                .bulk_snooze
+                .first()
+                .cloned()
+                .unwrap_or(v.facts.id.clone());
+            st.mode = Mode::Snooze {
+                buf: String::new(),
+                id,
+            };
+            vec![]
+        }
+        Action::FoldTree | Action::UnfoldTree => {
+            let Some(id) = st.selected.clone() else {
+                return vec![];
+            };
+            let kids: Vec<SessionId> = st
+                .board
+                .find(&id)
+                .map(|n| n.children.iter().map(|c| c.id.clone()).collect())
+                .unwrap_or_default();
+            let folded = st.folded.contains(&id) && !kids.is_empty();
+            match a {
+                Action::FoldTree if !kids.is_empty() && !folded => {
+                    st.folded.insert(id);
+                }
+                Action::FoldTree => {
+                    if let Some(p) = crate::view::parent_of(&st.board, &id) {
+                        st.selected = Some(p);
+                    }
+                }
+                _ if folded => {
+                    st.folded.remove(&id);
+                }
+                _ => {
+                    if let Some(c) = kids.into_iter().next() {
+                        st.selected = Some(c);
+                    }
+                }
+            }
+            vec![]
+        }
+        Action::ToggleMark => {
+            let Some(id) = st.selected.clone() else {
+                return toast(st, "No session selected");
+            };
+            if !st.marked.remove(&id) {
+                st.marked.insert(id);
+            }
+            // Space walks down the rail, so a run of sessions is marked without `j`.
+            reduce_inner(st, Action::SelectDown, ctx)
+        }
+        Action::ToggleInbox => {
+            if matches!(st.mode, Mode::Inbox) {
+                st.mode = Mode::Normal;
+                return vec![];
+            }
+            // Only from the plain view: never over a prompt, a wizard or a line being typed.
+            if !matches!(st.mode, Mode::Normal) {
+                return vec![];
+            }
+            // A filter must never hide something that needs you (as with `g`).
+            if st.board.needs_me.is_empty() && !st.all.needs_me.is_empty() {
+                set_query(st, String::new());
+            }
+            let order = crate::inbox::order(st);
+            let Some(first) = order.first().cloned() else {
+                return toast(st, "Nothing needs you — all clear");
+            };
+            st.help = false;
+            // Answers go to the live screen: no history, no search while the list is open.
+            st.term_back = 0;
+            st.search.clear();
+            st.search_matches.clear();
+            st.search_hit = 0;
+            st.mode = Mode::Inbox;
+            // The list always opens on its top row, the session that waited longest (the
+            // header says so). Opening is always held like a move the app made (`jumped`):
+            // the overlay just came up over the screen (possibly from `--inbox`, possibly
+            // over history that was scrolled back), so no answer lands before it was read.
+            if st.selected.as_ref() != Some(&first) {
+                select(st, first);
+            }
+            st.mark_jumped();
+            vec![]
+        }
+        // Skip: on to the next waiting session, nothing is answered. An app-driven move:
+        // the full answer hold starts again and the terminal is back at live.
+        Action::InboxSkip => {
+            if !matches!(st.mode, Mode::Inbox) {
+                return vec![];
+            }
+            st.term_back = 0;
+            let order = crate::inbox::order(st);
+            let next = match st.selected.as_ref() {
+                Some(cur) => crate::inbox::next_after(&order, cur),
+                None => order.first().cloned(),
+            };
+            match next {
+                Some(n) => {
+                    select(st, n);
+                    st.mark_jumped();
+                    vec![]
+                }
+                None => toast(st, "Nothing else is waiting"),
+            }
+        }
+        // Snooze the highlighted row for an hour through the gated overlay verb (the same
+        // command `z` issues), then go on like after an answer. Never an answer itself.
+        Action::InboxSnooze => {
+            if !matches!(st.mode, Mode::Inbox) {
+                return vec![];
+            }
+            // Inside the hold the highlight just moved: a second press would snooze a row
+            // nobody has looked at.
+            if st.jumped {
+                return toast(
+                    st,
+                    "The selection just changed — check the session, then snooze",
+                );
+            }
+            if !inbox_row_is_selected(st) {
+                return toast(st, "Pick a session in the list first");
+            }
+            let cmds = overlay(st, ctx, |_| OverlayEdit::Snooze(Some(3600)));
+            if let (false, Some(cur)) = (cmds.is_empty(), st.selected.clone()) {
+                st.term_back = 0;
+                let order = crate::inbox::order(st);
+                if let Some(n) = crate::inbox::next_after(&order, &cur) {
+                    select(st, n);
+                    st.mark_jumped();
+                }
+            }
+            cmds
+        }
+        Action::CopyQuestion => {
+            if !matches!(st.mode, Mode::Inbox) {
+                return vec![];
+            }
+            match st.selected.clone().filter(|_| inbox_row_is_selected(st)) {
+                Some(id) => vec![Cmd::CopyQuestion(id)],
+                None => toast(st, "Pick a session in the list first"),
+            }
+        }
+        Action::CopyMatch => {
+            let hit = st.search_matches.get(st.search_hit).copied();
+            match (st.selected.clone(), hit) {
+                (Some(id), Some(back)) if !st.search.is_empty() => {
+                    vec![Cmd::CopyMatch { id, back }]
+                }
+                _ => toast(st, "No search match to copy"),
+            }
+        }
+        Action::InboxMove(by) => {
+            let order = crate::inbox::order(st);
+            st.term_back = 0;
+            if let Some(id) = crate::inbox::step(&order, st.selected.as_ref(), by) {
+                select(st, id);
+            }
+            vec![]
+        }
+        Action::RunPlugin { plugin, command } => {
+            vec![Cmd::Plugin {
+                plugin,
+                command,
+                session: st.selected.clone(),
+            }]
+        }
+        Action::ToggleNotifyMute => {
+            let m = !neil_core::notify_rt::muted();
+            neil_core::notify_rt::set_muted(m);
+            st.toast = Some(Toast::ok(if m {
+                "Desktop notifications muted until restart ([notify] in the config sets it for good)"
+            } else {
+                "Desktop notifications on"
+            }));
+            vec![]
+        }
+        Action::ToggleAdvance => {
+            st.advance = !st.advance;
+            st.toast = Some(Toast::ok(if st.advance {
+                "After an answer: go on to the next session that needs you"
+            } else {
+                "After an answer: stay on the session"
+            }));
+            vec![]
+        }
+        Action::FollowUp => {
+            let Some(v) = selected_view(st, ctx) else {
+                return vec![];
+            };
+            if active(&v.facts.status) {
+                return toast(st, "Follow-up is for sessions that have ended");
+            }
+            let Some(repo) = v.facts.repo.clone() else {
+                return toast(st, "This session has no repository to continue in");
+            };
+            match crate::next_steps::prefilled_wizard(ctx.cfg, &repo, Some(v.location)) {
+                Some(mut run) => {
+                    // A follow-up runs as the ended session's profile (same login, same
+                    // repository) while that profile is still configured; else the active one.
+                    let own = neil_core::config::profile(ctx.cfg, &v.profile).is_some();
+                    run.profile = Some(if own {
+                        v.profile.clone()
+                    } else {
+                        st.profile.clone()
+                    })
+                    .filter(|p| !p.is_empty());
+                    // At the task step the input starts with a note on what this follows:
+                    // plain text the user sees, edits or deletes before Enter.
+                    let at_task = ctx
+                        .cfg
+                        .wizard
+                        .iter()
+                        .find(|w| w.id == run.id)
+                        .is_some_and(|w| {
+                            w.steps
+                                .get(run.step)
+                                .is_some_and(|s| s.ask == "task" && s.kind != "choice")
+                        });
+                    st.wizard = Some(run);
+                    st.input.clear();
+                    st.follow_note.clear();
+                    if at_task {
+                        st.input = crate::next_steps::follow_up_note(&v);
+                        st.follow_note = st.input.clone();
+                    }
+                    st.choice = 0;
+                    st.mode = Mode::Wizard;
+                    vec![]
+                }
+                // A repository the wizard does not list is not carried over: the plain
+                // wizard opens instead, to pick one.
+                None => {
+                    let reduced =
+                        reduce_inner(st, Action::OpenWizard(spawn_wizard_id(ctx.cfg)), ctx);
+                    st.toast = Some(Toast::warn(format!(
+                        "“{repo}” is not in the spawn wizard's list — pick a repository"
+                    )));
+                    reduced
+                }
+            }
+        }
+        Action::OpenPrNum(repo, number) => {
+            let Some(v) = selected_view(st, ctx) else {
+                return vec![];
+            };
+            // Only a pull request this session tracks, and only a valid github pull URL.
+            let tracked = v.prs.iter().any(|p| p.repo == repo && p.number == number);
+            match PrLink::new(&repo, number).filter(|_| tracked) {
+                Some(l) => vec![Cmd::OpenPr(l)],
+                None => toast(st, "No such pull request on this session"),
+            }
+        }
+        Action::MarkDown | Action::MarkUp => {
+            let Some(id) = st.selected.clone() else {
+                return toast(st, "No session selected");
+            };
+            // A range grows: moving never unmarks (Space toggles).
+            st.marked.insert(id);
+            let step = if a == Action::MarkDown {
+                Action::SelectDown
+            } else {
+                Action::SelectUp
+            };
+            reduce_inner(st, step, ctx)
+        }
+        Action::Undo => {
+            // The offer is the toast on screen, nothing older.
+            if offer.is_empty() {
+                return toast(st, "Nothing to undo");
+            }
+            st.toast = None;
+            vec![Cmd::Batch(Batch::Unarchive(offer))]
+        }
+        Action::SubmitAlt => match std::mem::take(&mut st.mode) {
+            // "This one only": the existing single unarchive.
+            Mode::Confirm(c) if c.kind == ConfirmKind::Unarchive => vec![Cmd::Unarchive(c.id)],
+            other => {
+                st.mode = other;
+                vec![]
+            }
+        },
+        Action::ToggleNotices => {
+            if matches!(st.mode, Mode::Notices) {
+                st.mode = Mode::Normal;
+                return vec![];
+            }
+            st.help = false;
+            st.mode = Mode::Notices;
+            st.choice = 0;
+            st.notices_seen = st.notices.iter().map(|n| n.at).max().unwrap_or(0);
+            vec![]
+        }
+        Action::RunWorkflow(name) => {
+            st.wf_log_open = true;
+            vec![Cmd::RunWorkflow(name)]
+        }
+        Action::Schedule(name, op) => {
+            if op == crate::model::ScheduleOp::RunNow {
+                st.wf_log_open = true;
+            }
+            vec![Cmd::Schedule(name, op)]
+        }
+        Action::ToggleWfLog => {
+            st.wf_log_open = !st.wf_log_open;
+            vec![]
+        }
+        Action::ToggleSlack => {
+            if matches!(st.mode, Mode::Slack) {
+                st.mode = Mode::Normal;
+                return vec![];
+            }
+            if !st.slack_on {
+                return toast(st, SLACK_OFF);
+            }
+            st.help = false;
+            st.mode = Mode::Slack;
+            st.choice = 0;
+            st.slack_pick = st.slack.first().map(|t| t.id);
+            vec![]
+        }
+        Action::SlackFollowOpen => {
+            if !st.slack_on {
+                return toast(st, SLACK_OFF);
+            }
+            st.mode = Mode::SlackFollow { buf: String::new() };
+            vec![]
+        }
+        Action::SlackReplyStart => match (&st.mode, slack_row(st)) {
+            (Mode::Slack, Some(t)) => {
+                st.mode = Mode::SlackReply {
+                    buf: String::new(),
+                    id: t.id,
+                    mention: true,
+                };
+                vec![]
+            }
+            (Mode::Slack, None) => toast(st, "No thread selected"),
+            _ => vec![],
+        },
+        Action::SlackToggleMention => {
+            if let Mode::SlackReply { mention, .. } = &mut st.mode {
+                *mention = !*mention;
+            }
+            vec![]
+        }
+        Action::SlackRead | Action::SlackUnfollow if matches!(st.mode, Mode::Slack) => {
+            let Some(t) = slack_row(st) else {
+                return toast(st, "No thread selected");
+            };
+            let id = t.id;
+            vec![Cmd::Slack(if a == Action::SlackRead {
+                SlackAct::Read(id)
+            } else {
+                SlackAct::Unfollow(id)
+            })]
+        }
+        Action::SlackRead | Action::SlackUnfollow => vec![],
+        Action::AnuComposeOpen => {
+            if st.anu.is_empty() {
+                return toast(st, ANU_OFF);
+            }
+            st.help = false;
+            st.mode = Mode::AnuCompose { buf: String::new() };
+            vec![]
+        }
+        Action::AnuUse(name) => vec![Cmd::Anu(AnuAct::Use(name))],
+        Action::AnuNewline => {
+            if let Mode::AnuCompose { buf } = &mut st.mode
+                && buf.chars().count() < ANU_MAX_TEXT
+            {
+                buf.push('\n');
+            }
+            vec![]
+        }
+        Action::ToolInfo(name) => {
+            let line = st.tools.iter().find(|t| t.name == name);
+            let text = match line {
+                Some(t) => format!(
+                    "{}: {} · health check: neil tools test {}",
+                    t.name, t.detail, t.name
+                ),
+                None => format!("{name} is no longer registered"),
+            };
+            st.toast = Some(Toast {
+                ttl_ms: 8000,
+                ..Toast::ok(text)
+            });
+            vec![]
+        }
+        Action::ToggleTheme => {
+            st.light_theme = !st.light_theme;
+            vec![]
+        }
+        Action::ScrollTerm(by) => {
+            // Behind the help overlay these keys page the help, nothing else.
+            if st.help && matches!(st.mode, Mode::Normal) {
+                st.help_page = if -by > 0 {
+                    st.help_page.saturating_add(1)
+                } else {
+                    st.help_page.saturating_sub(1)
+                };
+                return vec![];
+            }
+            // The shell clamps to what the terminal actually keeps (`TermSnap::max_back`).
+            st.term_back = (st.term_back as i64 + i64::from(by)).clamp(0, 100_000) as usize;
+            vec![]
+        }
+        Action::TermLive => {
+            st.term_back = 0;
+            vec![]
+        }
+        Action::EditNote => {
+            let Some(v) = selected_view(st, ctx) else {
+                return vec![];
+            };
+            if !overlay_allowed(ctx.cfg, "note") {
+                return toast(st, "“note” is switched off in config (overlay.allow)");
+            }
+            st.mode = Mode::Note {
+                buf: v.overlay.note.clone().unwrap_or_default(),
+                id: v.facts.id.clone(),
+            };
+            vec![]
+        }
+        Action::NarroTest | Action::NarroShot => {
+            let Some(v) = selected_view(st, ctx) else {
+                return vec![];
+            };
+            if !ctx
+                .cfg
+                .integrations
+                .narro
+                .as_ref()
+                .is_some_and(|n| n.enabled)
+            {
+                return toast(
+                    st,
+                    "Browser checks are off (integrations.narro in neil.toml)",
+                );
+            }
+            let kind = if matches!(a, Action::NarroTest) {
+                neil_narro::CheckKind::UiTest
+            } else {
+                neil_narro::CheckKind::Screenshot
+            };
+            let id = v.facts.id.clone();
+            st.mode = Mode::Narro {
+                buf: st.narro_url.get(&id).cloned().unwrap_or_default(),
+                id,
+                kind,
+            };
+            vec![]
+        }
+        Action::OpenPr => {
+            let Some(v) = selected_view(st, ctx) else {
+                return vec![];
+            };
+            match v.prs.first().and_then(|p| PrLink::new(&p.repo, p.number)) {
+                Some(l) => vec![Cmd::OpenPr(l)],
+                None => toast(st, "No pull request tracked for this session"),
+            }
+        }
+        Action::ToggleCollapse => {
+            let key = st
+                .selected
+                .as_ref()
+                .and_then(|id| crate::view::group_of(&st.board, id));
+            match key {
+                Some(k) => reduce(st, Action::ToggleGroup(k), ctx),
+                None => vec![],
+            }
+        }
+        Action::ToggleGroup(key) => {
+            if !st.collapsed.remove(&key) {
+                st.collapsed.insert(key);
+            }
+            vec![]
+        }
+        Action::ToggleStable => {
+            st.stable = !st.stable;
+            rederive(st);
+            st.moved.clear();
+            st.toast = Some(Toast::ok(if st.stable {
+                "Order: by name — rows stay put when a light changes"
+            } else {
+                "Order: by urgency — what needs you rises to the top"
+            }));
+            vec![]
+        }
+        Action::ToggleWhy => {
+            st.why = !st.why;
+            vec![]
+        }
+        Action::WizardBack => {
+            let Some(run) = st.wizard.as_mut() else {
+                return vec![];
+            };
+            let Some(w) = ctx.cfg.wizard.iter().find(|w| w.id == run.id) else {
+                return vec![];
+            };
+            let prev = run.back(w).unwrap_or_default();
+            // A choice step comes back with the old pick highlighted; text comes back as typed.
+            let picks = run.matches(w, ctx.cfg, "");
+            st.choice = picks.iter().position(|p| *p == prev).unwrap_or(0);
+            st.input = if picks.is_empty() {
+                prev
+            } else {
+                String::new()
+            };
+            vec![]
+        }
+        Action::AnswerYes | Action::AnswerNo | Action::AnswerEnter => {
+            let ans = match a {
+                Action::AnswerYes => Answer::Yes,
+                Action::AnswerNo => Answer::No,
+                _ => Answer::Enter,
+            };
+            let Some(id) = st.selected.clone() else {
+                return toast(st, "No session selected");
+            };
+            if !(ctx.has_decision)(&id) {
+                return toast(st, "No pending prompt on this session");
+            }
+            if !inbox_row_is_selected(st) {
+                return toast(st, "Pick a session in the list first");
+            }
+            // A numbered menu is answered by its numbers (the card offers no yes / no
+            // there, and the orchestrator would refuse): say so, send and move nothing.
+            if !matches!(ans, Answer::Enter) {
+                // No screen to read the prompt from: nothing is sent (fail closed).
+                let Some(screen) = (ctx.screen)(&id) else {
+                    return toast(st, NOT_LIVE);
+                };
+                if crate::decision::extract(&screen).is_some_and(|d| !d.options.is_empty()) {
+                    return toast(
+                        st,
+                        "This prompt is a numbered menu — answer with its number or Enter",
+                    );
+                }
+            }
+            match (ctx.guard)(&id) {
+                Some(guard) => {
+                    advance_after(st, &id);
+                    vec![Cmd::Answer { guard, a: ans }]
+                }
+                None => toast(st, NOT_LIVE),
+            }
+        }
+        // Opening only checks that the terminal is hosted here; the guard that carries the
+        // line is issued at Enter (a guard taken now would be stale by then).
+        // Behind the inbox both only act on the highlighted row, like an answer.
+        Action::LineInput | Action::Compact if !inbox_row_is_selected(st) => {
+            toast(st, "Pick a session in the list first")
+        }
+        Action::LineInput => match st.selected.clone().filter(|id| (ctx.guard)(id).is_some()) {
+            Some(id) => {
+                st.mode = Mode::LineInput {
+                    buf: String::new(),
+                    id,
+                };
+                vec![]
+            }
+            None => toast(st, NOT_LIVE),
+        },
+        Action::Compact => match st.selected.as_ref().and_then(|id| (ctx.guard)(id)) {
+            Some(guard) => vec![Cmd::Compact { guard }],
+            None => toast(st, NOT_LIVE),
+        },
+        Action::Filter => {
+            st.mode = Mode::Filter;
+            vec![]
+        }
+        Action::ClearFilter => {
+            set_query(st, String::new());
+            vec![]
+        }
+        Action::ChoiceNext | Action::ChoicePrev => {
+            let n = match st.mode {
+                Mode::Palette => palette_hits(st).len(),
+                Mode::Snooze { .. } => crate::duration::SNOOZE_PRESETS.len(),
+                Mode::Notices => st.notices.len(),
+                Mode::Slack => st.slack.len(),
+                _ => wizard_matches(st, ctx.cfg).len(),
+            };
+            if n > 0 {
+                let step = if a == Action::ChoiceNext { 1 } else { n - 1 };
+                st.choice = (st.choice.min(n - 1) + step) % n;
+                if matches!(st.mode, Mode::Slack) {
+                    st.slack_pick = st.slack.get(st.choice).map(|t| t.id);
+                }
+            }
+            vec![]
+        }
+        Action::PickChoice(c) => match st.mode {
+            Mode::Wizard => {
+                st.input = c;
+                st.choice = 0;
+                reduce_inner(st, Action::Submit, ctx)
+            }
+            // A preset chip of the snooze prompt.
+            Mode::Snooze { ref mut buf, .. } => {
+                *buf = c;
+                reduce_inner(st, Action::Submit, ctx)
+            }
+            _ => vec![],
+        },
+        // A palette row is picked by its place in the list that is on screen, never by
+        // its text (a session may be titled like a command).
+        Action::PickHit(i) if matches!(st.mode, Mode::Slack) => {
+            st.choice = i;
+            st.slack_pick = st.slack.get(i).map(|t| t.id);
+            reduce_inner(st, Action::Submit, ctx)
+        }
+        Action::PickHit(i) if matches!(st.mode, Mode::Notices) => {
+            st.choice = i;
+            reduce_inner(st, Action::Submit, ctx)
+        }
+        Action::PickHit(i) => {
+            if !matches!(st.mode, Mode::Palette) {
+                return vec![];
+            }
+            let hit = palette_hits(st).into_iter().nth(i);
+            run_palette(st, hit, ctx)
+        }
+        Action::ToggleHelp => {
+            st.help = !st.help;
+            st.help_query.clear();
+            st.help_page = 0;
+            vec![]
+        }
+        Action::ZoomIn | Action::ZoomOut | Action::ZoomReset => {
+            st.zoom = match a {
+                Action::ZoomIn => st.zoom.zoom_in(),
+                Action::ZoomOut => st.zoom.zoom_out(),
+                _ => st.zoom.reset(),
+            };
+            // Layout shifts: the rail returns to the selection's page, the inspector to its top.
+            st.fleet_top = None;
+            st.insp_top = 0;
+            st.toast = Some(Toast::ok(st.zoom.label()));
+            vec![]
+        }
+        Action::SearchOpen => {
+            if st.selected.is_none() {
+                return toast(st, "No session selected");
+            }
+            st.mode = Mode::Search;
+            st.search.clear();
+            st.search_matches.clear();
+            st.search_hit = 0;
+            vec![]
+        }
+        Action::SearchNext | Action::SearchPrev => {
+            if st.search_matches.is_empty() {
+                return toast(
+                    st,
+                    if st.search.is_empty() {
+                        "No search yet"
+                    } else {
+                        "No match to go to"
+                    },
+                );
+            }
+            let dir = if matches!(a, Action::SearchNext) {
+                1
+            } else {
+                -1
+            };
+            st.search_hit = crate::search::step(st.search_hit, st.search_matches.len(), dir);
+            st.term_back = st.search_matches[st.search_hit];
+            vec![]
+        }
+        Action::CopyTerm => match st.selected.clone() {
+            Some(id) => vec![Cmd::CopyTerm {
+                id,
+                back: st.term_back,
+            }],
+            None => toast(st, "No session selected"),
+        },
+        Action::InspScroll(by) => {
+            // Behind the help overlay these keys page the help, nothing else.
+            if st.help && matches!(st.mode, Mode::Normal) {
+                st.help_page = if by > 0 {
+                    st.help_page.saturating_add(1)
+                } else {
+                    st.help_page.saturating_sub(1)
+                };
+                return vec![];
+            }
+            // The shell clamps against the real content (`paging::scroll`) and writes back.
+            st.insp_top = (st.insp_top as i64 + i64::from(by)).clamp(0, 100_000) as usize;
+            vec![]
+        }
+        Action::Select(id) if st.jumped && st.advanced_from.as_ref() == Some(&id) => vec![],
+        Action::Select(id) => {
+            // A session hidden by the text filter (palette jump) drops the filter.
+            if st.board.find(&id).is_none() && st.all.find(&id).is_some() {
+                set_query(st, String::new());
+            }
+            if st.board.find(&id).is_some() {
+                select(st, id);
+            }
+            vec![]
+        }
+        Action::Cancel => {
+            if st.wf_log_open && matches!(st.mode, Mode::Normal) {
+                st.wf_log_open = false;
+                return vec![];
+            }
+            // Esc peels one layer: help, then an open prompt, then terminal scrollback,
+            // the fleet filter, the marks.
+            if st.help && matches!(st.mode, Mode::Normal) && !st.help_query.is_empty() {
+                st.help_query.clear();
+                st.help_page = 0;
+                return vec![];
+            }
+            st.help_page = 0;
+            // A list highlight never outlives the list it belonged to.
+            st.choice = 0;
+            let plain = !st.help && matches!(st.mode, Mode::Normal);
+            if matches!(st.mode, Mode::Search) {
+                st.search.clear();
+                st.search_matches.clear();
+                st.search_hit = 0;
+            } else if plain && st.term_back == 0 && !st.search.is_empty() {
+                st.search.clear();
+                st.search_matches.clear();
+                st.search_hit = 0;
+                return vec![];
+            }
+            if plain && st.term_back > 0 {
+                st.term_back = 0;
+            } else if !st.help
+                && (matches!(st.mode, Mode::Normal | Mode::Filter))
+                && !st.query.is_empty()
+            {
+                set_query(st, String::new());
+            } else if plain {
+                st.marked.clear();
+            }
+            st.help = false;
+            // A reply being typed leaves to the list it came from; the anu preview goes
+            // back to editing the same text.
+            st.mode = if let Mode::AnuPreview { text, .. } = &mut st.mode {
+                Mode::AnuCompose {
+                    buf: std::mem::take(text),
+                }
+            } else if matches!(st.mode, Mode::SlackReply { .. }) {
+                st.choice = st
+                    .slack
+                    .iter()
+                    .position(|t| Some(t.id) == st.slack_pick)
+                    .unwrap_or(0);
+                Mode::Slack
+            } else {
+                Mode::Normal
+            };
+            st.bulk_snooze.clear();
+            st.palette.clear();
+            st.wizard = None;
+            st.input.clear();
+            vec![]
+        }
+        Action::Submit => match std::mem::take(&mut st.mode) {
+            Mode::LineInput { buf, id } => {
+                if st.selected.as_ref() != Some(&id) {
+                    return toast(st, "Selection changed — line not sent");
+                }
+                // The same holds as for an answer, checked again at Enter: the line stays.
+                if st.jumped || st.term_back > 0 {
+                    st.mode = Mode::LineInput { buf, id };
+                    return toast(
+                        st,
+                        if st.jumped {
+                            "The selection just changed — check the session, then send"
+                        } else {
+                            "The terminal is scrolled back — return to live (End) before sending"
+                        },
+                    );
+                }
+                // The guard is issued now, for the session on screen.
+                match (ctx.guard)(&id) {
+                    Some(guard) => vec![Cmd::SendLine { guard, line: buf }],
+                    None => {
+                        // Nothing was sent: the line stays, to try again or cancel.
+                        st.mode = Mode::LineInput { buf, id };
+                        toast(st, NOT_LIVE)
+                    }
+                }
+            }
+            // Enter keeps the filter and returns to the keys.
+            Mode::Filter | Mode::Search => vec![],
+            Mode::Narro { buf, id, kind } => {
+                let url = buf.trim().to_string();
+                if url.is_empty() {
+                    st.mode = Mode::Narro { buf, id, kind };
+                    return toast(st, "Type the URL to check (e.g. the session's preview)");
+                }
+                st.narro_url.insert(id.clone(), url.clone());
+                vec![Cmd::Narro { id, kind, url }]
+            }
+            Mode::Note { buf, id } => vec![Cmd::Overlay {
+                id,
+                edit: OverlayEdit::Note(Some(buf)),
+            }],
+            Mode::Confirm(c) => match c.kind {
+                ConfirmKind::Archive => vec![Cmd::Batch(Batch::Archive(vec![c.id]))],
+                ConfirmKind::Terminate => vec![Cmd::Terminate(c.id)],
+                ConfirmKind::Unarchive => vec![Cmd::Batch(Batch::UnarchiveSubtree(c.id))],
+                ConfirmKind::ArchiveMany => {
+                    st.marked.clear();
+                    vec![Cmd::Batch(Batch::Archive(c.ids))]
+                }
+            },
+            Mode::Snooze { buf, id } => {
+                // Nothing typed: the highlighted preset. Typed text is never guessed at.
+                let presets = crate::duration::SNOOZE_PRESETS;
+                let text = if buf.trim().is_empty() {
+                    presets[st.choice.min(presets.len() - 1)].to_string()
+                } else {
+                    buf.clone()
+                };
+                match crate::duration::parse_duration(&text) {
+                    Ok(secs) if !st.bulk_snooze.is_empty() => {
+                        vec![Cmd::Batch(Batch::Overlay {
+                            ids: std::mem::take(&mut st.bulk_snooze),
+                            edit: OverlayEdit::Snooze(Some(secs)),
+                        })]
+                    }
+                    Ok(secs) => vec![Cmd::Overlay {
+                        id,
+                        edit: OverlayEdit::Snooze(Some(secs)),
+                    }],
+                    Err(e) => {
+                        st.mode = Mode::Snooze { buf, id };
+                        toast(st, &e)
+                    }
+                }
+            }
+            // Enter / `o` in the list: open in Slack (the app marks it read).
+            Mode::Slack => {
+                st.mode = Mode::Slack;
+                match slack_row(st) {
+                    None => toast(st, "No thread selected"),
+                    Some(t) if !t.link_ok => toast(
+                        st,
+                        "That thread's link is not a Slack thread link — not opened",
+                    ),
+                    Some(t) => vec![Cmd::Slack(SlackAct::Open(t.id))],
+                }
+            }
+            Mode::SlackReply { buf, id, mention } => {
+                if buf.trim().is_empty() {
+                    st.mode = Mode::SlackReply { buf, id, mention };
+                    return toast(st, "Nothing to send — type a reply first");
+                }
+                st.mode = Mode::Slack;
+                vec![Cmd::Slack(SlackAct::Reply {
+                    id,
+                    text: buf,
+                    mention,
+                })]
+            }
+            Mode::SlackFollow { buf } => {
+                if buf.trim().is_empty() {
+                    st.mode = Mode::SlackFollow { buf };
+                    return toast(st, "Paste a Slack thread link first");
+                }
+                vec![Cmd::Slack(SlackAct::Follow(buf.trim().to_string()))]
+            }
+            // Enter in the compose box only asks for the preview; the text stays here
+            // until the app answers (`anu_previewed`) or reports why it cannot.
+            Mode::AnuCompose { buf } => {
+                if buf.trim().is_empty() {
+                    st.mode = Mode::AnuCompose { buf };
+                    return toast(st, "Nothing to post — write something first");
+                }
+                st.mode = Mode::AnuCompose { buf: buf.clone() };
+                vec![Cmd::Anu(AnuAct::Preview(buf))]
+            }
+            // The one place a post is emitted: the text and code the preview showed.
+            Mode::AnuPreview { text, code, .. } => vec![Cmd::Anu(AnuAct::Post { text, code })],
+            Mode::Notices => {
+                let hit = st.notices.get(st.choice).map(|n| n.session.clone());
+                match hit {
+                    Some(id) => reduce_inner(st, Action::Select(id), ctx),
+                    None => vec![],
+                }
+            }
+            Mode::Palette => {
+                let hit = palette_hits(st).into_iter().nth(st.choice);
+                run_palette(st, hit, ctx)
+            }
+            Mode::Wizard => {
+                // Enter on a choice step takes the highlighted match (default: the first).
+                // Invalid input is refused in words and stays in the field to be fixed.
+                if let Some(msg) = crate::wizard::check_state(st, ctx.cfg).message() {
+                    st.mode = Mode::Wizard;
+                    st.toast = Some(Toast::warn(msg));
+                    return vec![];
+                }
+                let picks = wizard_matches(st, ctx.cfg);
+                let typed = std::mem::take(&mut st.input);
+                let input = match picks.get(st.choice.min(picks.len().saturating_sub(1))) {
+                    Some(p) => p.clone(),
+                    None => typed,
+                };
+                st.choice = 0;
+                let Some(mut run) = st.wizard.take() else {
+                    return vec![];
+                };
+                let Some(w) = ctx.cfg.wizard.iter().find(|w| w.id == run.id) else {
+                    return vec![];
+                };
+                match run.submit(w, ctx.cfg, &input) {
+                    Ok(WizardProgress::Next) => {
+                        st.wizard = Some(run);
+                        st.mode = Mode::Wizard;
+                        vec![]
+                    }
+                    Ok(WizardProgress::Done(r)) => vec![Cmd::Spawn(r)],
+                    Err(e) => {
+                        st.wizard = Some(run);
+                        st.mode = Mode::Wizard;
+                        st.toast = Some(Toast::warn(e));
+                        vec![]
+                    }
+                }
+            }
+            Mode::Normal | Mode::Inbox => vec![],
+        },
+    }
+}
+
+const ANU_OFF: &str = "No anu identity for this profile (add one with `neil anu`)";
+/// Longest compose text the box takes.
+const ANU_MAX_TEXT: usize = 8000;
+
+/// The app's answer to `AnuAct::Preview(text)`: show the preview, but only while the
+/// compose box still holds exactly that text (an edit meanwhile asks again at Enter).
+pub fn anu_previewed(st: &mut UiState, text: String, code: String, render: String) {
+    if matches!(&st.mode, Mode::AnuCompose { buf } if *buf == text) {
+        st.mode = Mode::AnuPreview { text, code, render };
+    }
+}
+
+const SLACK_OFF: &str = "Slack thread following is off (bridges.slack_threads) or has no token";
+/// Longest reply / link the prompt takes (Slack itself caps a message far above this).
+const SLACK_MAX_REPLY: usize = 4000;
+const SLACK_MAX_LINK: usize = 512;
+
+/// The highlighted thread of the Slack list.
+fn slack_row(st: &UiState) -> Option<SlackThreadItem> {
+    st.slack
+        .get(st.choice.min(st.slack.len().saturating_sub(1)))
+        .cloned()
+}
+
+/// Unread first, then newest, then by id (a stable order for the highlight).
+pub fn slack_sorted(mut items: Vec<SlackThreadItem>) -> Vec<SlackThreadItem> {
+    items.sort_by(|a, b| {
+        (a.unread == 0)
+            .cmp(&(b.unread == 0))
+            .then(b.updated_at.cmp(&a.updated_at))
+            .then(a.id.cmp(&b.id))
+    });
+    items
+}
+
+/// Take a fresh list of followed threads: unread first, then newest. The highlight stays
+/// on the same thread when rows move; when it is gone it stays on the same place.
+pub fn set_slack(st: &mut UiState, items: Vec<SlackThreadItem>) {
+    let items = slack_sorted(items);
+    let in_list = matches!(st.mode, Mode::Slack | Mode::SlackReply { .. });
+    let kept = st
+        .slack_pick
+        .and_then(|p| items.iter().position(|t| t.id == p));
+    if in_list {
+        match kept {
+            Some(i) => st.choice = i,
+            None => {
+                st.choice = st.choice.min(items.len().saturating_sub(1));
+                st.slack_pick = items.get(st.choice).map(|t| t.id);
+            }
+        }
+    }
+    st.slack = items;
+}
+
+fn palette_hits(st: &UiState) -> Vec<palette::PaletteItem> {
+    palette::search(&st.palette, &st.input)
+}
+
+/// Close the palette and run the picked entry like the key it stands for.
+fn run_palette(st: &mut UiState, hit: Option<palette::PaletteItem>, ctx: &ReduceCtx) -> Vec<Cmd> {
+    st.mode = Mode::Normal;
+    st.input.clear();
+    st.choice = 0;
+    st.palette.clear();
+    let listed_for = st.palette_for.take();
+    match hit {
+        // A session command was listed for the session selected when the palette opened.
+        Some(i) if i.detail == "session" && st.selected != listed_for => toast(
+            st,
+            "The selection changed while the palette was open — nothing was done",
+        ),
+        Some(i) => reduce(st, i.action, ctx),
+        None => toast(st, "No matching command"),
+    }
+}
+
+fn wizard_matches(st: &UiState, cfg: &Config) -> Vec<String> {
+    let Some(run) = st.wizard.as_ref() else {
+        return vec![];
+    };
+    cfg.wizard
+        .iter()
+        .find(|w| w.id == run.id)
+        .map(|w| run.matches(w, cfg, &st.input))
+        .unwrap_or_default()
+}
+
+/// Set the fleet filter and re-derive the shown board and selection at once.
+pub fn set_query(st: &mut UiState, q: String) {
+    st.query = q;
+    rederive(st);
+    drop_stale_line(st);
+}
+
+/// Shown board = all sessions, narrowed by the text filter, in the chosen order.
+fn rederive(st: &mut UiState) {
+    let mut b = crate::view::filter_board(&st.all, &st.query);
+    if st.stable {
+        crate::view::sort_stable(&mut b);
+    }
+    st.board = b;
+    // A filter or order change that moves the selection is an app-driven move: hold answers.
+    // (The very first selection of an empty state is `set_board`'s business.)
+    let had = st.selected.is_some();
+    if crate::view::ensure_selection(st) && had {
+        st.mark_jumped();
+    }
+}
+
+/// Take a freshly built board. Rows that changed place because their light changed are
+/// remembered in `moved` so the rail can mark them instead of shuffling silently.
+pub fn set_board(st: &mut UiState, all: Board) {
+    let before = crate::view::fleet_rows(&st.board, None);
+    let was = st.selected.clone();
+    st.all = all;
+    rederive(st);
+    if was.is_some() && st.selected != was {
+        st.mark_jumped();
+        st.term_back = 0;
+        st.fleet_top = None;
+        st.insp_top = 0;
+    }
+    // The inbox is a list of what needs you: when the highlighted session stopped needing
+    // you (it was answered), the list moves on to the next one — held like any move the
+    // app makes — instead of leaving an answer key over a row that is not waiting.
+    if matches!(st.mode, Mode::Inbox)
+        && st
+            .selected
+            .as_ref()
+            .is_none_or(|s| !st.board.needs_me.contains(s))
+        && let Some(first) = {
+            // The next one in inbox order (longest waiting), after where the highlight was.
+            let order = crate::inbox::order(st);
+            match was.as_ref() {
+                Some(w) => crate::inbox::next_after(&order, w),
+                None => order.first().cloned(),
+            }
+        }
+    {
+        select(st, first);
+        st.mark_jumped();
+        st.term_back = 0;
+    }
+    if st.selected != was {
+        on_selection_changed(st);
+    }
+    drop_stale_line(st);
+    // Marks and folds of sessions that left the board go with them.
+    let all = &st.all;
+    st.marked.retain(|id| all.find(id).is_some());
+    st.folded.retain(|id| all.find(id).is_some());
+    let after = crate::view::fleet_rows(&st.board, None);
+    let moved: Vec<SessionId> = after
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| {
+            let id = r.id.as_ref()?;
+            let j = before.iter().position(|b| b.id.as_ref() == Some(id))?;
+            (j != i && before[j].light != r.light).then(|| id.clone())
+        })
+        .collect();
+    if !moved.is_empty() {
+        st.moved = moved;
+    }
+}
+
+/// Text typed while in `LineInput` / `Wizard` / `Filter`.
+pub fn type_text(st: &mut UiState, text: &str) {
+    if st.help && matches!(st.mode, Mode::Normal) {
+        if crate::help::type_text(&mut st.help_query, text) {
+            st.help_page = 0;
+        }
+        return;
+    }
+    match &mut st.mode {
+        Mode::LineInput { buf, .. } => buf.push_str(text),
+        Mode::Note { buf, .. } => buf.push_str(text),
+        Mode::Narro { buf, .. } => {
+            if buf.len() + text.len() <= neil_narro::target::MAX_URL {
+                buf.push_str(text);
+            }
+        }
+        // A duration is short; anything else is refused at Enter.
+        Mode::Snooze { buf, .. } => {
+            if buf.chars().count() + text.chars().count() <= 12 {
+                buf.push_str(text);
+            }
+        }
+        Mode::Wizard | Mode::Palette => {
+            st.input.push_str(text);
+            st.choice = 0;
+        }
+        Mode::Filter => {
+            let q = format!("{}{text}", st.query);
+            set_query(st, q);
+        }
+        Mode::Search => {
+            if st.search.chars().count() + text.chars().count() <= crate::search::MAX_QUERY {
+                st.search.push_str(text);
+                st.search_hit = 0;
+                st.search_jump = true;
+            }
+        }
+        Mode::SlackReply { buf, .. } => {
+            if buf.chars().count() + text.chars().count() <= SLACK_MAX_REPLY {
+                buf.push_str(text);
+            }
+        }
+        Mode::SlackFollow { buf } => {
+            if buf.chars().count() + text.chars().count() <= SLACK_MAX_LINK {
+                buf.push_str(text);
+            }
+        }
+        Mode::AnuCompose { buf } => {
+            if buf.chars().count() + text.chars().count() <= ANU_MAX_TEXT {
+                buf.push_str(text);
+            }
+        }
+        Mode::Normal
+        | Mode::Confirm(_)
+        | Mode::Notices
+        | Mode::Inbox
+        | Mode::Slack
+        | Mode::AnuPreview { .. } => {}
+    }
+}
+
+pub fn backspace(st: &mut UiState) {
+    if st.help && matches!(st.mode, Mode::Normal) {
+        st.help_query.pop();
+        st.help_page = 0;
+        return;
+    }
+    match &mut st.mode {
+        Mode::LineInput { buf, .. } => {
+            buf.pop();
+        }
+        Mode::Note { buf, .. }
+        | Mode::Snooze { buf, .. }
+        | Mode::Narro { buf, .. }
+        | Mode::SlackReply { buf, .. }
+        | Mode::SlackFollow { buf }
+        | Mode::AnuCompose { buf } => {
+            buf.pop();
+        }
+        Mode::Wizard | Mode::Palette => {
+            st.input.pop();
+            st.choice = 0;
+        }
+        Mode::Filter => {
+            let mut q = std::mem::take(&mut st.query);
+            q.pop();
+            set_query(st, q);
+        }
+        Mode::Search => {
+            st.search.pop();
+            st.search_hit = 0;
+            st.search_jump = true;
+            // No query, no matches (the shell only re-reads matches for a query).
+            if st.search.is_empty() {
+                st.search_matches.clear();
+                st.search_jump = false;
+            }
+        }
+        Mode::Normal
+        | Mode::Confirm(_)
+        | Mode::Notices
+        | Mode::Inbox
+        | Mode::Slack
+        | Mode::AnuPreview { .. } => {}
+    }
+}

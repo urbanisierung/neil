@@ -1,0 +1,702 @@
+//! `neil demo`: the GUI on a throwaway sample fleet, end to end but entirely in memory.
+//! Sessions run on `FakeBackend` (no process, no network, nothing outside a temp dir): the
+//! real orchestrator probes their screens, so `y` / `n` / `i` travel the real guarded path
+//! and a scripted "agent" reacts to what was sent.
+use crate::wire;
+use anyhow::Result;
+use neil_backend::FakeBackend;
+use neil_core::{Light, NewEvent, SessionId};
+use neil_orchestrator::SpawnRequest;
+use neil_storage::{PrTrackerRow, SessionRow, SessionStatus, ThreadRow};
+use serde_json::{Value, json};
+use std::{collections::HashMap, process::ExitCode, sync::Arc, time::Duration};
+use tokio_util::sync::CancellationToken;
+
+const CONFIG: &str = include_str!("../../../examples/neil.toml");
+
+/// Web-surface extras for `NEIL_DEMO_WEB`: a view of every session that is not done.
+const WEB_EXTRA: &str = r#"
+[[queue]]
+name = "active"
+filter = 'session.light != "grey"'
+order = "oldest"
+
+[[web.view]]
+id = "active"
+title = "Active sessions"
+queue = "active"
+"#;
+
+/// A PR tracker row: number, stage, problems, snapshot the flow rules evaluate.
+struct Pr(u64, &'static str, &'static [&'static str], fn() -> Value);
+
+/// (seconds ago, kind, data)
+type SeedEvent = (i64, &'static str, fn() -> Value);
+
+enum Kind {
+    /// Spawned through the orchestrator on the fake backend; this is its first screen.
+    Live(&'static str),
+    /// Row + event history only (a session whose terminal is not hosted by this window).
+    Row {
+        state: &'static str,
+        light: Light,
+        status: SessionStatus,
+        age: i64,
+        events: &'static [SeedEvent],
+    },
+}
+
+struct Seed {
+    key: &'static str,
+    parent: Option<&'static str>,
+    repo: &'static str,
+    title: &'static str,
+    unread: u32,
+    pr: Option<Pr>,
+    kind: Kind,
+    /// Profile it runs under (`work` / `personal`, see [`profiles`]).
+    profile: &'static str,
+    /// claude.ai id it "printed" (`None` = no link yet).
+    cloud: Option<&'static str>,
+}
+
+const PROMPT: &str = "\x1b[1m● Edit\x1b[0m src/auth/token.rs\r\n\
+  \x1b[32m+ 42 lines\x1b[0m  \x1b[31m- 7 lines\x1b[0m\r\n\r\n\
+\x1b[33m╭──────────────────────────────────────────────────────╮\x1b[0m\r\n\
+\x1b[33m│\x1b[0m \x1b[1mRun `cargo test -p auth`?\x1b[0m                            \x1b[33m│\x1b[0m\r\n\
+\x1b[33m│\x1b[0m                                                      \x1b[33m│\x1b[0m\r\n\
+\x1b[33m│\x1b[0m \x1b[36m❯ 1. Yes\x1b[0m                                             \x1b[33m│\x1b[0m\r\n\
+\x1b[33m│\x1b[0m   2. Yes, and don't ask again for cargo test         \x1b[33m│\x1b[0m\r\n\
+\x1b[33m│\x1b[0m   3. No, tell Claude what to do differently          \x1b[33m│\x1b[0m\r\n\
+\x1b[33m╰──────────────────────────────────────────────────────╯\x1b[0m\r\n";
+
+const WORKING: &str = "\x1b[1m● Read\x1b[0m crates/api/src/routes.rs \x1b[90m(214 lines)\x1b[0m\r\n\
+\x1b[1m● Bash\x1b[0m cargo check --workspace\r\n\
+  \x1b[32m    Finished\x1b[0m `dev` profile in 12.4s\r\n\r\n\
+\x1b[1m● Edit\x1b[0m crates/api/src/routes.rs\r\n\
+  \x1b[32m+ 18 lines\x1b[0m  \x1b[31m- 3 lines\x1b[0m\r\n\r\n\
+\x1b[35m✻\x1b[0m Wiring pagination into the list endpoint… \x1b[90m(48s · esc to interrupt)\x1b[0m\r\n\r\n\
+\x1b[90m  41% context used\x1b[0m\r\n";
+
+const WORKING_HOT: &str = "\x1b[1m● Read\x1b[0m crates/auth/tests/expiry.rs \x1b[90m(96 lines)\x1b[0m\r\n\
+\x1b[1m● Edit\x1b[0m crates/auth/tests/expiry.rs\r\n\
+  \x1b[32m+ 57 lines\x1b[0m\r\n\r\n\
+\x1b[1m● Bash\x1b[0m cargo test -p auth expiry\r\n\
+  test expiry::refresh_after_ttl ... \x1b[32mok\x1b[0m\r\n\
+  test expiry::clock_skew_tolerated ... \x1b[31mFAILED\x1b[0m\r\n\r\n\
+\x1b[35m✻\x1b[0m Tracking down the clock-skew failure… \x1b[90m(2m 10s · esc to interrupt)\x1b[0m\r\n\r\n\
+\x1b[90m  86% context used\x1b[0m\r\n";
+
+const PROMPT_YN: &str = "\x1b[1m● Edit\x1b[0m web/src/settings/theme.css\r\n\
+  \x1b[32m+ 61 lines\x1b[0m  \x1b[31m- 4 lines\x1b[0m\r\n\r\n\
+\x1b[1m● Bash\x1b[0m pnpm test settings\r\n\
+  \x1b[31m✗ 2 snapshot tests are out of date\x1b[0m\r\n\r\n\
+Update the 2 stale snapshots and re-run? (y/n) ";
+
+/// What the scripted agent prints when you tell it "ask me": a second pending y/n prompt,
+/// so the inbox has more than one item.
+const PROMPT_ASK: &str = "\x1b[2J\x1b[H\x1b[1m● Bash\x1b[0m cargo test -p auth expiry\r\n\
+  test expiry::clock_skew_tolerated ... \x1b[31mFAILED\x1b[0m\r\n\r\n\
+Re-run the expiry tests with --nocapture? (y/n) ";
+
+const AFTER_YES: &str = "\x1b[2J\x1b[H\x1b[1m● Bash\x1b[0m cargo test -p auth\r\n\
+  \x1b[32m   Compiling\x1b[0m auth v0.4.1\r\n\
+  \x1b[32m     Running\x1b[0m unittests src/lib.rs\r\n\
+  test token::rotates_before_expiry ... \x1b[32mok\x1b[0m\r\n\
+  test token::rejects_reused_refresh ... \x1b[32mok\x1b[0m\r\n\r\n\
+\x1b[35m✻\x1b[0m Running the test suite… \x1b[90m(6s · esc to interrupt)\x1b[0m\r\n";
+
+const AFTER_NO: &str = "\x1b[2J\x1b[H\x1b[1m●\x1b[0m Okay, I will not run that.\r\n\r\n\
+\x1b[35m✻\x1b[0m Looking for another way to verify the change… \x1b[90m(2s · esc to interrupt)\x1b[0m\r\n";
+
+fn none() -> Value {
+    json!({})
+}
+
+const SEEDS: &[Seed] = &[
+    Seed {
+        key: "auth",
+        profile: "work",
+        cloud: Some("session_01DemoAuthRotate7Kq"),
+        parent: None,
+        repo: "acme/api",
+        title: "Rotate auth tokens",
+        unread: 2,
+        pr: Some(Pr(
+            482,
+            "review",
+            &[],
+            || json!({"review_requested": true, "approved": false, "checks": "success", "auto_merge": true, "mergeable": "MERGEABLE"}),
+        )),
+        kind: Kind::Live(PROMPT),
+    },
+    Seed {
+        key: "auth-tests",
+        profile: "work",
+        cloud: None,
+        parent: Some("auth"),
+        repo: "acme/api",
+        title: "Add token expiry tests",
+        unread: 0,
+        pr: None,
+        kind: Kind::Live(WORKING_HOT),
+    },
+    Seed {
+        key: "page",
+        profile: "work",
+        cloud: Some("session_01DemoPaginate4Wx"),
+        parent: None,
+        repo: "acme/api",
+        title: "Paginate list endpoints",
+        unread: 0,
+        pr: Some(Pr(
+            479,
+            "open",
+            &["checks_failed"],
+            || json!({"review_requested": false, "approved": false, "checks": "failure", "auto_merge": false, "mergeable": "CONFLICTING"}),
+        )),
+        kind: Kind::Live(WORKING),
+    },
+    Seed {
+        key: "flaky",
+        profile: "work",
+        cloud: None,
+        parent: None,
+        repo: "acme/api",
+        title: "Fix flaky upload test",
+        unread: 1,
+        pr: None,
+        kind: Kind::Row {
+            state: "stalled",
+            light: Light::Yellow,
+            status: SessionStatus::Running,
+            age: 7300,
+            events: &[
+                (7290, "session.spawned", none),
+                (7280, "vt.activity", none),
+                (
+                    5200,
+                    "vt.decision",
+                    || json!({"line": "Re-run the upload suite with --nocapture? (y/n)"}),
+                ),
+                (
+                    5100,
+                    "user.answered",
+                    || json!({"via": "Remote", "answer": "Yes"}),
+                ),
+                (5090, "vt.activity", none),
+                (2400, "vt.context_high", || json!({"pct": 84})),
+                (1500, "vt.stall", || json!({"secs": 900})),
+            ],
+        },
+    },
+    Seed {
+        key: "dark",
+        profile: "personal",
+        cloud: Some("session_01DemoDarkMode9Pz"),
+        parent: None,
+        repo: "acme/web",
+        title: "Dark mode for settings",
+        unread: 0,
+        pr: Some(Pr(
+            91,
+            "draft",
+            &[],
+            || json!({"review_requested": false, "approved": false, "checks": "pending", "is_draft": true}),
+        )),
+        kind: Kind::Live(PROMPT_YN),
+    },
+    Seed {
+        key: "deps",
+        profile: "personal",
+        cloud: None,
+        parent: None,
+        repo: "acme/web",
+        title: "Bump dependencies",
+        unread: 0,
+        pr: None,
+        // Fifth live session with max_concurrent_sessions = 4: really queued.
+        kind: Kind::Live(WORKING),
+    },
+    Seed {
+        key: "docs",
+        profile: "personal",
+        cloud: Some("session_01DemoReleaseDocs2"),
+        parent: None,
+        repo: "acme/web",
+        title: "Document the release flow",
+        unread: 0,
+        pr: Some(Pr(
+            88,
+            "merged",
+            &[],
+            || json!({"review_requested": true, "approved": true, "checks": "success"}),
+        )),
+        kind: Kind::Row {
+            state: "done",
+            light: Light::Grey,
+            status: SessionStatus::Exited,
+            age: 90_000,
+            events: &[
+                (89_990, "session.spawned", none),
+                (89_900, "vt.activity", none),
+                (88_000, "user.line", || json!({"len": 42})),
+                (86_500, "session.exited", || json!({"code": 0})),
+            ],
+        },
+    },
+];
+
+/// The one session that runs on this machine (`claude` in a local directory), so the fleet
+/// shows the local / cloud badge and the inspector its Where / Directory rows.
+const LOCAL: (&str, &str) = ("flaky", "~/code/acme-api");
+
+/// anu identities of the demo's "Work" profile (display only: no key, nothing is posted).
+const ANU_TOML: &str = r#"
+[[identity]]
+name = "acme"
+profile = "work"
+handle = "acme.dev"
+
+[[identity]]
+name = "acme-oss"
+profile = "work"
+handle = "oss.acme.dev"
+
+[profiles.work]
+active = "acme"
+default_topics = ["rust", "agents"]
+"#;
+
+/// Scheduled workflows the palette lists (the demo runs nothing: "run now" and the
+/// toggle only answer with the toast and flip the flag in memory).
+fn demo_schedules() -> (
+    Arc<neil_ui::gui::SchedulesFn>,
+    Arc<neil_ui::gui::ScheduleFn>,
+) {
+    use neil_ui::{ScheduleLine, ScheduleOp};
+    let lines = Arc::new(std::sync::Mutex::new(vec![
+        ScheduleLine {
+            name: "nightly-deps".into(),
+            enabled: true,
+            next: "2026-12-03 02:30 Europe/Berlin".into(),
+        },
+        ScheduleLine {
+            name: "weekly-triage".into(),
+            enabled: false,
+            next: "disabled (would run 2026-12-07 09:00 Europe/Berlin)".into(),
+        },
+    ]));
+    let l = lines.clone();
+    let list = Arc::new(move || l.lock().map(|v| v.clone()).unwrap_or_default());
+    let act = Arc::new(move |name: &str, op: ScheduleOp| {
+        let mut v = lines.lock().map_err(|_| "busy".to_string())?;
+        let s = v
+            .iter_mut()
+            .find(|s| s.name == name)
+            .ok_or_else(|| format!("no schedule {name:?}"))?;
+        Ok(match op {
+            ScheduleOp::RunNow => {
+                format!("Demo: {name} would start now (nothing runs in the demo)")
+            }
+            ScheduleOp::Enable => {
+                s.enabled = true;
+                format!("Schedule {name} enabled")
+            }
+            ScheduleOp::Disable => {
+                s.enabled = false;
+                format!("Schedule {name} disabled")
+            }
+        })
+    });
+    (list, act)
+}
+
+/// Two logins, so the profile chip, picker, filter and row tags have something to show:
+/// "Work" (every repository, the default) and "Personal" (only `acme/web`). No paths are
+/// set: the fake backend starts no process. `NEIL_DEMO_GROUP=profile` groups the fleet by
+/// profile instead of by repository (for the screenshots).
+fn profiles(cfg: &mut neil_core::config::Config) {
+    use neil_core::config::Profile;
+    cfg.profiles.insert(
+        "work".into(),
+        Profile {
+            label: "Work".into(),
+            ..Default::default()
+        },
+    );
+    cfg.profiles.insert(
+        "personal".into(),
+        Profile {
+            label: "Personal".into(),
+            repos: "acme/web".parse().ok().map(|r| vec![r]),
+            ..Default::default()
+        },
+    );
+    cfg.global.default_profile = "work".into();
+    if std::env::var("NEIL_DEMO_GROUP").as_deref() == Ok("profile") {
+        for g in cfg.group.values_mut() {
+            g.by = "profile".into();
+            g.title = "{profile}".into();
+        }
+    }
+}
+
+/// The scripted agent: what the fake session prints after it received `input`.
+/// Earlier output of a long-running session (scrolls off the top of the terminal).
+fn history() -> String {
+    let mut s = String::from("\x1b[1m● Bash\x1b[0m cargo test -p api\r\n");
+    for i in 1..=96 {
+        s.push_str(&format!(
+            "test routes::list::case_{i:02} ... \x1b[32mok\x1b[0m\r\n"
+        ));
+    }
+    s.push_str("\r\ntest result: \x1b[32mok\x1b[0m. 96 passed; 0 failed\r\n\r\n");
+    s
+}
+
+fn reply(input: &[u8]) -> String {
+    match input {
+        b"y\r" | b"\r" | b"1" | b"2" => AFTER_YES.into(),
+        b"n\r" | b"3" => AFTER_NO.into(),
+        line if String::from_utf8_lossy(line).contains("ask me") => PROMPT_ASK.into(),
+        line => format!(
+            "\r\n\x1b[90m> {}\x1b[0m\r\n\r\n\x1b[35m✻\x1b[0m Thinking about that… \x1b[90m(1s · esc to interrupt)\x1b[0m\r\n",
+            String::from_utf8_lossy(line).trim_end()
+        ),
+    }
+}
+
+/// `<base>/neil-demo-<128-bit random hex>`, created now (never reused) with mode 0700.
+fn fresh_demo_dir(base: &std::path::Path) -> Result<std::path::PathBuf> {
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).map_err(|e| anyhow::anyhow!("OS random source: {e}"))?;
+    let name: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    create_private_dir(&base.join(format!("neil-demo-{name}")))
+}
+
+/// Create exactly `d` (not its parents), owner-only; fails if anything is already there,
+/// so a name planted in the shared temp dir is never used.
+fn create_private_dir(d: &std::path::Path) -> Result<std::path::PathBuf> {
+    let mut b = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
+    b.create(d)
+        .map_err(|e| anyhow::anyhow!("create demo dir {}: {e}", d.display()))?;
+    Ok(d.to_path_buf())
+}
+
+pub async fn run() -> Result<ExitCode> {
+    let dir = fresh_demo_dir(&std::env::temp_dir())?;
+    let fake = FakeBackend::new(vec![]);
+    // `NEIL_DEMO_WEB=<port>`: also serve the loopback web surface on the demo fleet (for the
+    // screenshots), with a second view of every active session and the location field.
+    let web_port = std::env::var("NEIL_DEMO_WEB")
+        .ok()
+        .and_then(|p| p.parse::<u16>().ok());
+    let mut cfg = match web_port {
+        Some(_) => neil_core::config::load_str(&format!("{CONFIG}{WEB_EXTRA}"))?,
+        None => neil_core::config::load_str(CONFIG)?,
+    };
+    if let Some(port) = web_port {
+        let web = &mut cfg.surface.web;
+        web.enabled = true;
+        web.port = Some(port);
+        web.fields = ["id", "title", "light", "state", "repo", "location"]
+            .map(String::from)
+            .to_vec();
+        web.verbs = vec!["view".into()];
+    }
+    // A second repository, so a follow-up on the web sessions can carry its repo over.
+    if let Some(mut web) = cfg.repos.first().cloned() {
+        web.slug = "acme/web".parse()?;
+        web.match_globs = vec!["acme/web*".into()];
+        web.review_flow = None;
+        cfg.repos.push(web);
+    }
+    profiles(&mut cfg);
+    // Browser checks on the scripted Narro adapter (no browser, no network): the web
+    // sessions' preview hosts are allowed, nothing else.
+    if let Some(n) = cfg.integrations.narro.as_mut() {
+        n.enabled = true;
+        n.allowed_hosts = vec!["localhost".into(), "*.preview.acme.dev".into()];
+    }
+    let w = Arc::new(wire::build_wire_in(cfg, &dir, Arc::new(fake.clone()))?);
+    let narro = Arc::new(neil_narro::FakeNarro::new([neil_narro::FakeStep::Ok(
+        demo_findings(),
+    )]));
+    w.orchestrator.set_narro(narro, dir.join("narro"));
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let mut ids = HashMap::<&str, SessionId>::new();
+    let mut live = vec![];
+    for s in SEEDS {
+        let parent = s.parent.and_then(|p| ids.get(p).cloned());
+        let id = match &s.kind {
+            Kind::Live(screen) => {
+                let id = w
+                    .orchestrator
+                    .spawn(SpawnRequest {
+                        repo: Some(s.repo.parse()?),
+                        env: None,
+                        task: s.title.into(),
+                        title: Some(s.title.into()),
+                        parent,
+                        profile: Some(s.profile.into()),
+                        ..Default::default()
+                    })
+                    .await?;
+                if let Some(c) = s.cloud {
+                    w.db.set_cloud_session_id(&id, c)?;
+                }
+                // Queued sessions (over the concurrency cap) have no terminal yet.
+                // One session has a long log behind it, so scrollback has something to show.
+                if *screen == WORKING {
+                    let _ = fake.push_output(&id, history().as_bytes());
+                }
+                if fake.push_output(&id, screen.as_bytes()).is_ok() {
+                    live.push(id.clone());
+                }
+                id
+            }
+            Kind::Row {
+                state,
+                light,
+                status,
+                age,
+                events,
+            } => {
+                let id = SessionId::new();
+                w.db.insert_session(&SessionRow {
+                    id: id.clone(),
+                    parent_id: parent,
+                    env_id: "default".into(),
+                    repo: Some(s.repo.into()),
+                    title: s.title.into(),
+                    status: *status,
+                    state: (*state).into(),
+                    light: *light,
+                    pid: None,
+                    cloud_session_id: s.cloud.map(str::to_string),
+                    prompt_sha: String::new(),
+                    created_at: now - age,
+                    updated_at: now,
+                    archived_at: None,
+                    profile: s.profile.into(),
+                    location: if s.key == LOCAL.0 { "local" } else { "cloud" }.into(),
+                    work_dir: (s.key == LOCAL.0).then(|| LOCAL.1.into()),
+                })?;
+                for (ago, kind, data) in *events {
+                    w.db.append_event(
+                        &NewEvent {
+                            session_id: id.clone(),
+                            kind: (*kind).into(),
+                            data: data(),
+                        },
+                        now - ago,
+                    )?;
+                }
+                id
+            }
+        };
+        if let Some(Pr(number, stage, problems, snapshot)) = &s.pr {
+            w.db.upsert_pr(&PrTrackerRow {
+                session_id: id.clone(),
+                repo: s.repo.into(),
+                number: *number,
+                stage: (*stage).into(),
+                problems: json!(problems),
+                snapshot: snapshot(),
+                updated_at: now - 340,
+            })?;
+        }
+        if s.unread > 0 {
+            w.db.upsert_thread(&ThreadRow {
+                session_id: id.clone(),
+                bridge: "demo".into(),
+                external_id: s.key.into(),
+                unread: s.unread,
+                updated_at: now,
+            })?;
+        }
+        ids.insert(s.key, id);
+    }
+    // One UI test already ran on the "Dark mode" session (through the real verb, as if
+    // the user had started it): a failing result with findings and a screenshot.
+    if let Some(id) = ids.get("dark") {
+        let _ = w
+            .orchestrator
+            .narro_check(
+                id,
+                neil_narro::CheckKind::UiTest,
+                "https://pr-212.preview.acme.dev/settings/theme",
+                neil_board::Surface::Local,
+            )
+            .await;
+    }
+    w.orchestrator.tick().await; // probe the first screens now: prompts become "needs you"
+    // The "Dark mode" prompt has been open for a while: the inbox shows different waits.
+    if let Some(id) = ids.get("dark") {
+        let _ = w.db.append_event(
+            &NewEvent {
+                session_id: id.clone(),
+                kind: "vt.decision".into(),
+                data: json!({"line": "Update the 2 stale snapshots and re-run? (y/n)"}),
+            },
+            now - 1500,
+        );
+    }
+    // Personal overlay through the real (config-gated) verb: a pin and a note.
+    use neil_board::Surface::Local;
+    use neil_orchestrator::OverlayEdit;
+    if let Some(id) = ids.get("dark") {
+        let _ = w
+            .orchestrator
+            .set_overlay(id, OverlayEdit::Pin(true), Local)
+            .await;
+    }
+    if let Some(id) = ids.get("flaky") {
+        let note = OverlayEdit::Note(Some("Sam is looking at the CI runner".into()));
+        let _ = w.orchestrator.set_overlay(id, note, Local).await;
+    }
+
+    let stop = CancellationToken::new();
+    tokio::spawn(w.orchestrator.clone().run(stop.clone()));
+    #[cfg(feature = "web")]
+    if web_port.is_some() {
+        tokio::spawn(crate::web::serve(w.clone(), stop.clone()));
+    }
+    // The scripted agent answers whatever reaches a session's (fake) PTY.
+    {
+        let (fake, orch, stop) = (fake.clone(), w.orchestrator.clone(), stop.clone());
+        let mut seen: HashMap<SessionId, usize> = live
+            .iter()
+            .map(|id| (id.clone(), fake.inputs(id).len()))
+            .collect();
+        tokio::spawn(async move {
+            while !stop.is_cancelled() {
+                tokio::time::sleep(Duration::from_millis(120)).await;
+                let mut any = false;
+                for (id, n) in seen.iter_mut() {
+                    let inputs = fake.inputs(id);
+                    for i in inputs.iter().skip(*n) {
+                        let _ = fake.push_output(id, reply(i).as_bytes());
+                        any = true;
+                    }
+                    *n = inputs.len();
+                }
+                if any {
+                    orch.tick().await;
+                }
+            }
+        });
+    }
+
+    let anu_file = dir.join("anu.toml");
+    std::fs::write(&anu_file, ANU_TOML)?;
+    let (schedules, schedule) = demo_schedules();
+    let (v, b, t, d, y) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone());
+    let n = w.clone();
+    neil_ui::gui::launch(neil_ui::gui::GuiHandle {
+        cfg: w.cfg.clone(),
+        orch: w.orchestrator.clone(),
+        bus: w.bus.clone(),
+        rt: tokio::runtime::Handle::current(),
+        views: Arc::new(move || v.views()),
+        build: Arc::new(move |s, f| b.board(s, f)),
+        term: Arc::new(move |id, back| t.term(id, back)),
+        notices: Arc::new(move || n.notices()),
+        // The demo never reads the real tool registry.
+        tools: Arc::new(Vec::new),
+        // Nor workflows: nothing runs in the demo.
+        workflows: Arc::new(Vec::new),
+        run_workflow: Arc::new(|_: &str| Err("not available in the demo".into())),
+        schedules,
+        schedule,
+        wf_log: Arc::new(Vec::new),
+        detail: Arc::new(move |id| d.detail(id)),
+        why: Arc::new(move |id| y.why(id)),
+        // The demo starts no process: "open in browser" only checks the link and reports.
+        open: Arc::new(|l| {
+            l.checked_url()
+                .map(|_| ())
+                .ok_or_else(|| "refused: not a GitHub pull request or claude.ai address".into())
+        }),
+        switch_profile: wire::profile_switcher(w.orchestrator.clone()),
+        // The demo never talks to Slack.
+        slack: None,
+        // Nor to anu.network: identities from a throwaway anu.toml, previews are local and
+        // a post sends nothing.
+        anu: Some(crate::anu::demo_handle(anu_file, "work")),
+        // View preferences live in the demo's own throwaway dir (fresh on every run, removed
+        // below): the demo never reads or writes the real data dir, so shots stay the same.
+        prefs_dir: Some(dir.clone()),
+        plugins: Default::default(),
+    });
+    stop.cancel();
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(ExitCode::SUCCESS)
+}
+
+/// What the scripted UI test on the "Dark mode" session finds.
+fn demo_findings() -> Vec<neil_narro::Finding> {
+    use neil_narro::{Finding, Severity::*};
+    let f = |rule: &str, severity, step, evidence: &str| Finding {
+        rule: rule.into(),
+        severity,
+        step,
+        url: "https://pr-212.preview.acme.dev/settings/theme".into(),
+        evidence: evidence.into(),
+    };
+    vec![
+        f(
+            "console-error",
+            Error,
+            0,
+            "TypeError: Cannot read properties of undefined (reading 'surface')",
+        ),
+        f(
+            "a11y:color-contrast",
+            Warning,
+            0,
+            "button.secondary: contrast 3.1:1 (needs 4.5:1)",
+        ),
+        f(
+            "layout-shift",
+            Warning,
+            0,
+            "CLS 0.18 after the theme toggle",
+        ),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn demo_dir_is_fresh_private_and_never_reused() {
+        let t = tempfile::tempdir().unwrap();
+        let a = fresh_demo_dir(t.path()).unwrap();
+        let b = fresh_demo_dir(t.path()).unwrap();
+        assert_ne!(a, b);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let m = std::fs::metadata(&a).unwrap().permissions().mode() & 0o777;
+            assert_eq!(m, 0o700);
+        }
+        // a pre-existing (possibly planted) dir or symlink is refused, not reused
+        let planted = t.path().join("neil-demo-planted");
+        std::fs::create_dir(&planted).unwrap();
+        assert!(create_private_dir(&planted).is_err());
+        #[cfg(unix)]
+        {
+            let link = t.path().join("neil-demo-link");
+            std::os::unix::fs::symlink(&planted, &link).unwrap();
+            assert!(create_private_dir(&link).is_err());
+        }
+    }
+}

@@ -1,0 +1,151 @@
+use crate::{runner::RunnerError, shape::Rendered};
+use async_trait::async_trait;
+use std::{
+    collections::{HashMap, VecDeque},
+    process::Stdio,
+    sync::Mutex,
+    time::Duration,
+};
+use tokio::io::AsyncWriteExt;
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Output {
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+#[async_trait]
+pub trait Exec: Send + Sync {
+    /// Runs a rendered shape. Returns `Ok` for any exit code; `Err` only for
+    /// spawn/IO failure or timeout.
+    async fn run(&self, r: &Rendered, timeout: Duration) -> Result<Output, RunnerError>;
+}
+
+/// Real process execution: no shell, cleared env + allowlist, killed on drop.
+pub struct ProcessExec {
+    env: Vec<(String, String)>,
+}
+
+impl ProcessExec {
+    pub fn new() -> Self {
+        Self::from_env(std::env::vars())
+    }
+    /// Keeps only `PATH`, `HOME` and `GH_*`, then forces non-interactive flags.
+    pub fn from_env(vars: impl IntoIterator<Item = (String, String)>) -> Self {
+        let mut env: Vec<(String, String)> = vars
+            .into_iter()
+            .filter(|(k, _)| k == "PATH" || k == "HOME" || k.starts_with("GH_"))
+            .collect();
+        for (k, v) in [
+            ("GH_PROMPT_DISABLED", "1"),
+            ("GH_NO_UPDATE_NOTIFIER", "1"),
+            ("GIT_TERMINAL_PROMPT", "0"),
+            ("NO_COLOR", "1"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+        ] {
+            env.retain(|(ek, _)| ek != k);
+            env.push((k.into(), v.into()));
+        }
+        Self { env }
+    }
+    pub fn env_names(&self) -> Vec<&str> {
+        self.env.iter().map(|(k, _)| k.as_str()).collect()
+    }
+}
+impl Default for ProcessExec {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl Exec for ProcessExec {
+    async fn run(&self, r: &Rendered, timeout: Duration) -> Result<Output, RunnerError> {
+        let mut cmd = tokio::process::Command::new(r.program());
+        cmd.args(r.argv())
+            .env_clear()
+            .envs(self.env.iter().map(|(k, v)| (k, v)))
+            .stdin(if r.stdin().is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let fut = async {
+            let mut child = cmd.spawn().map_err(|e| RunnerError::Io(e.to_string()))?;
+            if let (Some(data), Some(mut si)) = (r.stdin(), child.stdin.take()) {
+                si.write_all(data)
+                    .await
+                    .map_err(|e| RunnerError::Io(e.to_string()))?;
+                drop(si);
+            }
+            let o = child
+                .wait_with_output()
+                .await
+                .map_err(|e| RunnerError::Io(e.to_string()))?;
+            Ok(Output {
+                code: o.status.code().unwrap_or(-1),
+                stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+            })
+        };
+        tokio::time::timeout(timeout, fut)
+            .await
+            .map_err(|_| RunnerError::Timeout)?
+    }
+}
+
+/// Scripted exec for tests. Replies are queued per shape name; the last reply
+/// for a shape is sticky. Unscripted shapes fail with `Io`.
+#[derive(Default)]
+pub struct MockExec {
+    replies: Mutex<HashMap<&'static str, VecDeque<Result<Output, RunnerError>>>>,
+    calls: Mutex<Vec<Rendered>>,
+}
+
+impl MockExec {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn script(&self, shape: &'static str, reply: Result<Output, RunnerError>) -> &Self {
+        self.replies
+            .lock()
+            .expect("mock lock")
+            .entry(shape)
+            .or_default()
+            .push_back(reply);
+        self
+    }
+    pub fn ok(&self, shape: &'static str, stdout: &str) -> &Self {
+        self.script(
+            shape,
+            Ok(Output {
+                code: 0,
+                stdout: stdout.into(),
+                stderr: String::new(),
+            }),
+        )
+    }
+    pub fn calls(&self) -> Vec<Rendered> {
+        self.calls.lock().expect("mock lock").clone()
+    }
+    pub fn count(&self, shape: &str) -> usize {
+        self.calls().iter().filter(|r| r.shape() == shape).count()
+    }
+}
+
+#[async_trait]
+impl Exec for MockExec {
+    async fn run(&self, r: &Rendered, _timeout: Duration) -> Result<Output, RunnerError> {
+        self.calls.lock().expect("mock lock").push(r.clone());
+        let mut m = self.replies.lock().expect("mock lock");
+        match m.get_mut(r.shape()) {
+            Some(q) if q.len() > 1 => q.pop_front().expect("non-empty"),
+            Some(q) if q.len() == 1 => q[0].clone(),
+            _ => Err(RunnerError::Io(format!("unscripted shape {}", r.shape()))),
+        }
+    }
+}

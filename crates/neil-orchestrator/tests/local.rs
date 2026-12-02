@@ -1,0 +1,202 @@
+//! Local sessions through the orchestrator: location, validated working directory,
+//! permission mode, granted env, mixed fleet and the same answer path as cloud sessions.
+mod common;
+use common::*;
+use neil_board::Surface;
+use neil_core::{
+    Location, PermissionMode,
+    config::{Config, load_str},
+};
+use neil_orchestrator::SpawnRequest;
+use neil_runner::Answer;
+
+const PROMPT: &[u8] = b"Do you want to proceed? (y/n) ";
+
+fn cfg_with(root: &std::path::Path, extra: &str) -> Config {
+    let src = format!(
+        "{}\n[profiles.work]\nwork_dirs = [{:?}]\nlocal_env = [\"GOPATH\"]\n{extra}",
+        include_str!("../../../examples/neil.toml").replace(
+            "default_environment = \"default\"",
+            "default_environment = \"default\"\ndefault_profile = \"work\""
+        ),
+        root.to_str().unwrap()
+    );
+    load_str(&src).unwrap()
+}
+
+fn local(task: &str, dir: Option<&std::path::Path>) -> SpawnRequest {
+    SpawnRequest {
+        task: task.into(),
+        location: Some(Location::Local),
+        dir: dir.map(|d| d.to_path_buf()),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn local_spawn_validates_dir_and_records_location() {
+    let root = tempfile::tempdir().unwrap();
+    let proj = root.path().join("proj");
+    std::fs::create_dir(&proj).unwrap();
+    let h = harness(cfg_with(root.path(), ""), vec![PROMPT.to_vec()]);
+    let id = h.o.spawn(local("build it", Some(&proj))).await.unwrap();
+    let sp = h
+        .fake
+        .spawned()
+        .into_iter()
+        .find(|s| s.session_id == id)
+        .unwrap();
+    let canon = std::fs::canonicalize(&proj).unwrap();
+    assert_eq!(sp.location, Location::Local);
+    assert_eq!(sp.cwd.as_deref(), Some(canon.as_path()));
+    assert_eq!(sp.permission_mode, PermissionMode::Default);
+    assert_eq!(sp.granted_env, vec!["GOPATH".to_string()]);
+    let row = h.db.get_session(&id).unwrap();
+    assert_eq!(row.location, "local");
+    assert_eq!(row.work_dir.as_deref(), canon.to_str());
+
+    // Same answer path as a cloud session: the y/n prompt is surfaced and answerable.
+    h.o.pump_all();
+    h.o.tick().await;
+    let g = h.o.issue_guard(&id).expect("guard for pending prompt");
+    h.o.answer(g, Answer::Yes, Surface::Local).await.unwrap();
+    assert_eq!(h.fake.inputs(&id).last().unwrap(), b"y\r");
+
+    // Default dir = the first work_dir; a child inherits location and dir.
+    let d = h.o.spawn(local("t", None)).await.unwrap();
+    let row = h.db.get_session(&d).unwrap();
+    assert_eq!(
+        row.work_dir.as_deref(),
+        std::fs::canonicalize(root.path()).unwrap().to_str()
+    );
+    let c =
+        h.o.spawn(SpawnRequest {
+            task: "child".into(),
+            parent: Some(id.clone()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let crow = h.db.get_session(&c).unwrap();
+    assert_eq!(crow.location, "local");
+    assert_eq!(crow.work_dir.as_deref(), canon.to_str());
+}
+
+#[tokio::test]
+async fn local_dir_outside_work_dirs_or_on_cloud_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let h = harness(cfg_with(root.path(), ""), vec![]);
+    let e =
+        h.o.spawn(local("x", Some(outside.path())))
+            .await
+            .unwrap_err();
+    assert!(e.to_string().contains("outside"), "{e}");
+    #[cfg(unix)]
+    {
+        let link = root.path().join("esc");
+        std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+        assert!(h.o.spawn(local("x", Some(&link))).await.is_err());
+    }
+    let e =
+        h.o.spawn(SpawnRequest {
+            task: "x".into(),
+            location: Some(Location::Cloud),
+            dir: Some(root.path().to_path_buf()),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("only for local"), "{e}");
+    assert!(h.fake.spawned().is_empty(), "nothing started");
+}
+
+#[tokio::test]
+async fn mixed_fleet_and_profile_defaults() {
+    let root = tempfile::tempdir().unwrap();
+    let h = harness(
+        cfg_with(
+            root.path(),
+            "default_location = \"local\"\npermission_mode = \"acceptEdits\"\n",
+        ),
+        vec![],
+    );
+    let l = h.o.spawn(req("default is local")).await.unwrap();
+    let c =
+        h.o.spawn(SpawnRequest {
+            task: "explicit cloud".into(),
+            location: Some(Location::Cloud),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let specs = h.fake.spawned();
+    let ls = specs.iter().find(|s| s.session_id == l).unwrap();
+    let cs = specs.iter().find(|s| s.session_id == c).unwrap();
+    assert_eq!(ls.location, Location::Local);
+    assert_eq!(ls.permission_mode, PermissionMode::AcceptEdits);
+    assert_eq!(cs.location, Location::Cloud);
+    assert_eq!(h.db.get_session(&c).unwrap().location, "cloud");
+    assert_eq!(h.db.get_session(&c).unwrap().work_dir, None);
+}
+
+#[test]
+fn later_layer_cannot_loosen_permission_mode_or_widen_local_env() {
+    use neil_core::config::{Profile, merge_narrowing};
+    let mut base = Config::default();
+    base.profiles.insert(
+        "w".into(),
+        Profile {
+            permission_mode: Some(PermissionMode::Default),
+            local_env: vec!["GOPATH".into()],
+            default_location: Some(Location::Cloud),
+            ..Default::default()
+        },
+    );
+    let mut over = Config::default();
+    over.profiles.insert(
+        "w".into(),
+        Profile {
+            permission_mode: Some(PermissionMode::BypassPermissions),
+            local_env: vec!["GOPATH".into(), "AWS_SECRET_ACCESS_KEY".into()],
+            default_location: Some(Location::Local),
+            ..Default::default()
+        },
+    );
+    let m = merge_narrowing(base.clone(), over);
+    let p = &m.profiles["w"];
+    assert_eq!(p.permission_mode, Some(PermissionMode::Default));
+    assert_eq!(p.local_env, vec!["GOPATH".to_string()]);
+    assert_eq!(p.default_location, Some(Location::Cloud));
+    let mut stricter = Config::default();
+    stricter.profiles.insert(
+        "w".into(),
+        Profile {
+            permission_mode: Some(PermissionMode::Plan),
+            ..Default::default()
+        },
+    );
+    let m = merge_narrowing(base, stricter);
+    assert_eq!(m.profiles["w"].permission_mode, Some(PermissionMode::Plan));
+}
+
+#[test]
+fn reserved_local_env_is_a_config_error() {
+    let root = tempfile::tempdir().unwrap();
+    let src = format!(
+        "{}\n[profiles.work]\nwork_dirs = [{:?}]\nlocal_env = [\"ANTHROPIC_API_KEY\"]\n",
+        include_str!("../../../examples/neil.toml"),
+        root.path().to_str().unwrap()
+    );
+    let cfg = load_str(&src).unwrap();
+    let ok = |_: &str| Ok(());
+    let errs = neil_core::config::validate(
+        &cfg,
+        &neil_core::config::ValidateCtx {
+            ceiling: &CEIL,
+            compile_expr: &ok,
+        },
+    )
+    .unwrap_err();
+    assert!(format!("{errs:?}").contains("local_env"), "{errs:?}");
+}

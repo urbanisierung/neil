@@ -1,0 +1,21 @@
+# The website (landing page + docs). A separate workspace so the app build never compiles it.
+# Build: `cargo run --locked --manifest-path site/Cargo.toml -- build` (see site/README.md).
+[package]
+name = "neil-site"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+cascivo-html = "=0.4.0"
+cascivo-web = "=0.2.1"
+pulldown-cmark = { version = "=0.13.6", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+
+[lints.clippy]
+all = "warn"

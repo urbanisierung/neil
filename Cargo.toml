@@ -1,0 +1,54 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/neil-desktop"]
+exclude = ["site"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.lints.clippy]
+all = "warn"
+
+[workspace.dependencies]
+hex = { version = "0.4.3" }
+regex = { version = "1.13.2" }
+rusqlite = { version = "0.43.0", features = ["bundled", "backup"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154" }
+sha2 = { version = "0.11.3" }
+tempfile = { version = "3.27.0" }
+thiserror = { version = "2.0.21" }
+time = { version = "0.3.55", features = ["serde","formatting","parsing"] }
+tokio = { version = "1.54.1", features = ["sync"] }
+toml = { version = "1.2.3" }
+uuid = { version = "1.29.3", features = ["v7","serde"] }
+vt100 = "0.18.1"
+portable-pty = "0.9.0"
+async-trait = "0.1.92"
+bytes = "1.12.2"
+neil-vt = { path = "crates/neil-vt" }
+neil-core = { path = "crates/neil-core" }
+cel-interpreter = "0.10"
+proptest = "1"
+neil-rules = { path = "crates/neil-rules" }
+zeroize = "1"
+static_assertions = "1"
+neil-runner = { path = "crates/neil-runner" }
+keyring = { version = "3", features = ["apple-native","windows-native","linux-native"] }
+neil-storage = { path = "crates/neil-storage" }
+neil-backend = { path = "crates/neil-backend" }
+neil-board = { path = "crates/neil-board" }
+neil-bridge = { path = "crates/neil-bridge" }
+neil-orchestrator = { path = "crates/neil-orchestrator" }
+tokio-util = "0.7"
+neil-github = { path = "crates/neil-github" }
+neil-ui = { path = "crates/neil-ui" }
+neil-narro = { path = "crates/neil-narro" }
+neil-update = { path = "crates/neil-update" }
+neil-plugin = { path = "crates/neil-plugin", default-features = false }
+neil-workflow = { path = "crates/neil-workflow" }
+neil-tools = { path = "crates/neil-tools" }
+jiff = { version = "1.1.0", default-features = false, features = ["std", "tzdb-bundle-always"] }
+neil-anu = { path = "crates/neil-anu" }

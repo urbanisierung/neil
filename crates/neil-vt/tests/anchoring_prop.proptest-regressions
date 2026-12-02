@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 420a1aad024aced522e7c7c22abc1c59bf15d5624aa8dea8bbb9291eb27461c4 # shrinks to s = "Do you want to Do you want to Do you want to (y/n)(y/n)Do you want to Do you want to  \r❯ 1. Do you want to \t(y/n)\u{1b}[9L  2.   2. 𛅐0", rows = 4, cols = 17
+cc b6eed43ce6a1cbcfaf21bbabfb39e1232a023c6be023dd738a578a454598d3b5 # shrinks to s = "Do you want to (y/n)(y/n)(y/n)(y/n)│(y/n)Do you want to (y/n)│(y/n)\r(y/n)│││❯ 1. !  2. Do you want to ", rows = 5, cols = 7
+cc e85b31b3f49197d5ef855a169bd997cb8c34391d4d34b3e4ef478bb9707a00e5 # shrinks to p = Prompt { lines: ["a?", "❯ 1. A", "  2. A"], kind: Numbered(2) }, a = 0, b = 10, cols = 15

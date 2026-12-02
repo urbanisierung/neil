@@ -1,0 +1,143 @@
+//! dioxus-native shell (feature `gui`). All logic lives in the feature-free modules.
+mod app;
+mod fleet;
+mod inspector;
+mod terminal;
+mod triage;
+mod widgets;
+
+use crate::{BrowserLink, Layout, SessionDetail, SlackAct, SlackThreadItem, TermSnap, Why};
+use neil_board::{Board, BoardFilter, SessionView};
+use neil_core::{EventBus, SessionId, config::Config};
+use neil_orchestrator::Orchestrator;
+use std::sync::{Arc, OnceLock};
+
+pub const CSS: &str = include_str!("../../assets/neil.css");
+
+pub type ViewsFn = dyn Fn() -> Vec<SessionView> + Send + Sync;
+pub type BuildFn = dyn Fn(&[SessionView], BoardFilter) -> Board + Send + Sync;
+pub type TermFn = dyn Fn(&SessionId, usize) -> Option<TermSnap> + Send + Sync;
+pub type NoticesFn = dyn Fn() -> Vec<crate::Notice> + Send + Sync;
+pub type ToolsFn = dyn Fn() -> Vec<crate::ToolLine> + Send + Sync;
+pub type WorkflowsFn = dyn Fn() -> Vec<String> + Send + Sync;
+/// Starts a workflow in the background; `Err` when it cannot start (untrusted, invalid).
+pub type RunWorkflowFn = dyn Fn(&str) -> Result<(), String> + Send + Sync;
+pub type SchedulesFn = dyn Fn() -> Vec<crate::ScheduleLine> + Send + Sync;
+/// Acts on a schedule; `Ok` carries the toast text.
+pub type ScheduleFn = dyn Fn(&str, crate::ScheduleOp) -> Result<String, String> + Send + Sync;
+pub type WfLogFn = dyn Fn() -> Vec<String> + Send + Sync;
+pub type DetailFn = dyn Fn(&SessionId) -> SessionDetail + Send + Sync;
+pub type WhyFn = dyn Fn(&SessionId) -> Why + Send + Sync;
+pub type OpenFn = dyn Fn(&BrowserLink) -> Result<(), String> + Send + Sync;
+pub type SwitchProfileFn = dyn Fn(&str) -> Result<(), String> + Send + Sync;
+/// Queues a plugin command (plugin, command, selected session); never blocks.
+pub type PluginRunFn = dyn Fn(&str, &str, Option<SessionId>) -> Result<(), String> + Send + Sync;
+
+/// Plugin palette commands and how to run them (empty when no plugin is loaded).
+#[derive(Clone, Default)]
+pub struct PluginHooks {
+    pub commands: Vec<crate::PluginCommand>,
+    pub run: Option<Arc<PluginRunFn>>,
+}
+
+pub type SlackListFn = dyn Fn() -> Vec<SlackThreadItem> + Send + Sync;
+/// The outcome of one Slack act: the line for an ok toast, or the (safe) error text.
+pub type SlackFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>>;
+pub type SlackActFn = dyn Fn(SlackAct) -> SlackFuture + Send + Sync;
+
+/// Slack thread following, when the app has it on and a token: the followed threads of the
+/// active profile (a DB read) and one entry point for every act. The act future runs on
+/// `GuiHandle::rt`, never on the UI thread.
+pub struct SlackHandle {
+    pub list: Arc<SlackListFn>,
+    pub act: Arc<SlackActFn>,
+}
+
+pub type AnuListFn = dyn Fn() -> Vec<crate::AnuLine> + Send + Sync;
+pub type AnuUseFn = dyn Fn(&str) -> Result<(), String> + Send + Sync;
+/// Compose text → (rendered preview, confirm code). Local only: no network.
+pub type AnuPreviewFn = dyn Fn(&str) -> Result<(String, String), String> + Send + Sync;
+/// (text, code) the user confirmed in the preview → the ok toast line (with the record
+/// link) or the error. Runs on `GuiHandle::rt`.
+pub type AnuPostFn = dyn Fn(String, String) -> SlackFuture + Send + Sync;
+
+/// anu.network for the active profile: its identities, switching the active one, the
+/// compose preview and the post (only ever with a code a preview showed).
+pub struct AnuHandle {
+    pub list: Arc<AnuListFn>,
+    pub use_identity: Arc<AnuUseFn>,
+    pub preview: Arc<AnuPreviewFn>,
+    pub post: Arc<AnuPostFn>,
+}
+
+/// Everything the GUI needs; built by `neil-desktop::wire`.
+pub struct GuiHandle {
+    pub cfg: Arc<Config>,
+    pub orch: Arc<Orchestrator>,
+    pub bus: EventBus,
+    pub rt: tokio::runtime::Handle,
+    /// Session views for the current filter (DB read).
+    pub views: Arc<ViewsFn>,
+    pub build: Arc<BuildFn>,
+    /// Terminal snapshot for a session, scrolled back by this many lines (`None` = no
+    /// frame to show).
+    pub term: Arc<TermFn>,
+    /// Notifications sent so far, newest first (read-only).
+    pub notices: Arc<NoticesFn>,
+    /// Registered CLI tools (read-only; listed in the palette).
+    pub tools: Arc<ToolsFn>,
+    /// Runnable workflows for the palette, the run hook and the live log (read-only).
+    pub workflows: Arc<WorkflowsFn>,
+    pub run_workflow: Arc<RunWorkflowFn>,
+    /// Scheduled workflows with their next run, and the run-now / toggle hook.
+    pub schedules: Arc<SchedulesFn>,
+    pub schedule: Arc<ScheduleFn>,
+    pub wf_log: Arc<WfLogFn>,
+    /// Live flag, event log and PR trackers of one session (read-only).
+    pub detail: Arc<DetailFn>,
+    /// Rule trace of one session (read-only; only asked for while the trace is shown).
+    pub why: Arc<WhyFn>,
+    /// Opens a pull request or a claude.ai page in the system browser (validated links only).
+    pub open: Arc<OpenFn>,
+    /// Switches the profile new sessions run under (`Orchestrator::set_active_profile`;
+    /// in memory, running sessions keep theirs).
+    pub switch_profile: Arc<SwitchProfileFn>,
+    /// Slack thread following (`None` = off: no palette entries, no overlay).
+    pub slack: Option<SlackHandle>,
+    /// anu.network posting (`None` = off: no palette entries).
+    pub anu: Option<AnuHandle>,
+    /// Where the view preferences live (`prefs.rs`): the configured data dir, or the
+    /// demo's throwaway dir. `None` = nothing is loaded or saved.
+    pub prefs_dir: Option<std::path::PathBuf>,
+    /// Commands contributed by enabled plugins.
+    pub plugins: PluginHooks,
+}
+
+static HANDLE: OnceLock<GuiHandle> = OnceLock::new();
+static START_INBOX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `--inbox`: the window opens with the inbox up, once the first board is there (the hook a
+/// notification click calls). It is the same action as the inbox key, hold included.
+pub fn start_in_inbox() {
+    START_INBOX.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// True once, when [`start_in_inbox`] was asked for.
+pub(crate) fn take_start_inbox() -> bool {
+    START_INBOX.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn handle() -> &'static GuiHandle {
+    HANDLE.get().expect("gui handle")
+}
+
+pub fn launch(h: GuiHandle) {
+    let _ = HANDLE.set(h);
+    let (w, hgt) = Layout::WINDOW;
+    let attrs = dioxus_native::WindowAttributes::default()
+        .with_title("Neil")
+        .with_surface_size(dioxus_native::LogicalSize::new(w, hgt))
+        .with_min_surface_size(dioxus_native::LogicalSize::new(480, 320));
+    dioxus_native::launch_cfg(app::App, vec![], vec![Box::new(attrs)]);
+}

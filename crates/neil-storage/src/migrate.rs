@@ -1,0 +1,33 @@
+use crate::StorageError;
+use rusqlite::Connection;
+
+pub(crate) const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_init.sql"),
+    include_str!("../migrations/0002_profiles.sql"),
+    include_str!("../migrations/0003_slack_threads.sql"),
+    include_str!("../migrations/0004_local_sessions.sql"),
+];
+
+/// Idempotent, transactional; refuses a database newer than this binary. Returns resulting version.
+pub fn migrate(conn: &mut Connection) -> crate::Result<u32> {
+    let cur: u32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let target = MIGRATIONS.len() as u32;
+    if cur > target {
+        return Err(StorageError::Migration {
+            from: cur,
+            to: target,
+            msg: "database is newer than this binary".into(),
+        });
+    }
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(cur as usize) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql).map_err(|e| StorageError::Migration {
+            from: i as u32,
+            to: i as u32 + 1,
+            msg: e.to_string(),
+        })?;
+        tx.pragma_update(None, "user_version", i as u32 + 1)?;
+        tx.commit()?;
+    }
+    Ok(target)
+}

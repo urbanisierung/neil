@@ -1,0 +1,24 @@
+[package]
+name = "neil-backend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+neil-core.workspace = true
+thiserror.workspace = true
+portable-pty.workspace = true
+async-trait.workspace = true
+bytes.workspace = true
+zeroize.workspace = true
+tokio = { workspace = true, features = ["rt","sync","time","macros","rt-multi-thread"] }
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.28", default-features = false, features = ["signal"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+zeroize.workspace = true

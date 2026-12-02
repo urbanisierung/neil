@@ -1,0 +1,7 @@
+# cascivo-web settings for the Neil site. Built by `neil-site build` (site/src/main.rs).
+title = "Neil"
+lang = "en"
+theme = "dark"
+
+[assets]
+dir = "../assets"

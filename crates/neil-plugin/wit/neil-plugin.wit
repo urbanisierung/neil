@@ -1,0 +1,71 @@
+// The neil plugin API. A plugin is a WebAssembly component (wasm32-wasip2) that
+// exports `plugin` below. Every host import is checked against the capabilities the
+// user granted; an ungranted call returns `host-error::denied`. Plugins never get
+// direct write access: `request-write` only queues a request that the app routes
+// through the same guarded write shapes as a person would (or drops).
+package neil:plugin@0.1.0;
+
+interface types {
+    /// One event from the bus (already redacted by the orchestrator).
+    record event {
+        session-id: string,
+        kind: string,
+        /// The event data as JSON text.
+        data-json: string,
+        ts-unix: s64,
+    }
+
+    /// A read-only summary of one session (capability `read-fleet`).
+    record session-summary {
+        id: string,
+        title: string,
+        repo: option<string>,
+        status: string,
+        state: string,
+        light: string,
+    }
+
+    /// A palette command the user ran, with the selected session if any.
+    record command-context {
+        command: string,
+        session-id: option<string>,
+    }
+
+    enum host-error {
+        /// The capability for this call was not granted.
+        denied,
+        /// An argument was empty, too long or malformed.
+        invalid,
+        /// Too many calls of this kind in the last minute.
+        rate-limited,
+    }
+}
+
+interface host {
+    use types.{session-summary, host-error};
+
+    /// Capability `read-fleet`: the latest fleet snapshot (never touches the database).
+    fleet: func() -> result<list<session-summary>, host-error>;
+    /// Capability `notify`: a local desktop notice (redacted, cut, rate limited).
+    notify: func(title: string, body: string) -> result<_, host-error>;
+    /// Capability `inbox`: an item in the plugin inbox (redacted, cut, rate limited).
+    add-inbox-item: func(session-id: option<string>, title: string, body: string) -> result<_, host-error>;
+    /// Capability `request-write`: ask for a guarded write (`shape` names a compiled
+    /// write shape). Nothing is written here; the app routes or drops the request.
+    request-write: func(shape: string, session-id: string, args-json: string) -> result<_, host-error>;
+    /// Always allowed: a line in neil's log (redacted, cut, rate limited).
+    log: func(msg: string);
+}
+
+world plugin {
+    use types.{event, command-context};
+    import host;
+
+    /// Called for every bus event matching the manifest's `events` (capability `events`).
+    export on-event: func(ev: event) -> result<_, string>;
+    /// Called when the user runs one of the manifest's `[[command]]`s (capability `palette`).
+    export on-command: func(ctx: command-context) -> result<_, string>;
+    /// Runs one workflow step of a kind from the manifest's `[[step]]`s (capability
+    /// `workflow-steps`). Input and output are JSON text.
+    export run-step: func(kind: string, input-json: string) -> result<string, string>;
+}

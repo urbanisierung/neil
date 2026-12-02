@@ -1,0 +1,15 @@
+#![forbid(unsafe_code)]
+//! Session lifecycle, FIFO spawn queue, zero-token watchdog, auto-archive.
+pub mod archive;
+pub mod narro;
+mod orchestrator;
+pub mod queue;
+pub mod tree;
+pub mod watchdog;
+
+pub use orchestrator::{
+    Clock, Deps, OrchError, Orchestrator, OverlayEdit, SpawnRequest, SystemClock, TestClock,
+};
+
+/// Policy verdicts for display ([`Orchestrator::policy_verdicts`]).
+pub use neil_github::{GhAction, PolicyVerdict};

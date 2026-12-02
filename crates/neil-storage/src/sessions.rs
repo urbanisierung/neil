@@ -1,0 +1,207 @@
+use crate::{Db, Result, StorageError, db::now};
+use neil_core::{Light, SessionId};
+use rusqlite::{OptionalExtension, Row, params};
+use std::str::FromStr;
+
+macro_rules! status_enum {
+    ($($v:ident = $s:literal),*) => {
+        #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+        pub enum SessionStatus { $($v),* }
+        impl SessionStatus {
+            pub fn as_str(self) -> &'static str { match self { $(Self::$v => $s),* } }
+        }
+        impl FromStr for SessionStatus {
+            type Err = StorageError;
+            fn from_str(s: &str) -> Result<Self> {
+                match s { $($s => Ok(Self::$v),)* _ => Err(StorageError::Migration { from: 0, to: 0, msg: format!("bad status {s}") }) }
+            }
+        }
+    };
+}
+status_enum!(
+    Queued = "queued",
+    Spawning = "spawning",
+    Running = "running",
+    Exited = "exited",
+    Failed = "failed",
+    Terminated = "terminated",
+    Archived = "archived"
+);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SessionRow {
+    pub id: SessionId,
+    pub parent_id: Option<SessionId>,
+    pub env_id: String,
+    pub repo: Option<String>,
+    pub title: String,
+    pub status: SessionStatus,
+    pub state: String,
+    pub light: Light,
+    pub pid: Option<u32>,
+    pub cloud_session_id: Option<String>,
+    pub prompt_sha: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub archived_at: Option<i64>,
+    /// Profile (Claude login) the session runs under; fixed at spawn.
+    pub profile: String,
+    /// `cloud` | `local` (`neil_core::Location`); fixed at spawn.
+    pub location: String,
+    /// Canonical working directory of a local session.
+    pub work_dir: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SessionFilter {
+    pub include_archived: bool,
+    pub parent: Option<SessionId>,
+}
+
+fn sid(s: String) -> SessionId {
+    s.parse().expect("non-empty id column")
+}
+
+fn row(r: &Row) -> rusqlite::Result<SessionRow> {
+    let bad = |m: &str| rusqlite::Error::InvalidParameterName(m.into());
+    Ok(SessionRow {
+        id: sid(r.get(0)?),
+        parent_id: r.get::<_, Option<String>>(1)?.map(sid),
+        env_id: r.get(2)?,
+        repo: r.get(3)?,
+        title: r.get(4)?,
+        status: r.get::<_, String>(5)?.parse().map_err(|_| bad("status"))?,
+        state: r.get(6)?,
+        light: r.get::<_, String>(7)?.parse().map_err(|_| bad("light"))?,
+        pid: r.get::<_, Option<i64>>(8)?.map(|p| p as u32),
+        cloud_session_id: r.get(9)?,
+        prompt_sha: r.get(10)?,
+        created_at: r.get(11)?,
+        updated_at: r.get(12)?,
+        archived_at: r.get(13)?,
+        profile: r.get(14)?,
+        location: r.get(15)?,
+        work_dir: r.get(16)?,
+    })
+}
+
+/// Why a conditional update touched no row.
+fn conflict_or_missing(c: &rusqlite::Connection, id: &SessionId) -> Result<StorageError> {
+    let exists: bool = c.query_row(
+        "SELECT COUNT(*) FROM sessions WHERE id=?1",
+        [id.as_str()],
+        |r| r.get::<_, i64>(0),
+    )? > 0;
+    Ok(if exists {
+        StorageError::Conflict
+    } else {
+        StorageError::NotFound
+    })
+}
+
+const COLS: &str = "id,parent_id,env_id,repo,title,status,state,light,pid,cloud_session_id,prompt_sha,created_at,updated_at,archived_at,profile,location,work_dir";
+
+impl Db {
+    pub fn insert_session(&self, s: &SessionRow) -> Result<()> {
+        self.conn().execute(
+            &format!("INSERT INTO sessions({COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)"),
+            params![
+                s.id.as_str(), s.parent_id.as_ref().map(|p| p.as_str()), s.env_id, s.repo, s.title,
+                s.status.as_str(), s.state, s.light.as_str(), s.pid, s.cloud_session_id, s.prompt_sha,
+                s.created_at, s.updated_at, s.archived_at, s.profile, s.location, s.work_dir
+            ],
+        )?;
+        Ok(())
+    }
+    pub fn get_session(&self, id: &SessionId) -> Result<SessionRow> {
+        self.conn()
+            .query_row(
+                &format!("SELECT {COLS} FROM sessions WHERE id=?1"),
+                [id.as_str()],
+                row,
+            )
+            .optional()?
+            .ok_or(StorageError::NotFound)
+    }
+    pub fn list_sessions(&self, f: SessionFilter) -> Result<Vec<SessionRow>> {
+        let c = self.conn();
+        let mut st = c.prepare(&format!(
+            "SELECT {COLS} FROM sessions WHERE (?1 OR archived_at IS NULL) AND (?2 IS NULL OR parent_id=?2) ORDER BY created_at, id"
+        ))?;
+        let v = st
+            .query_map(
+                params![f.include_archived, f.parent.as_ref().map(|p| p.as_str())],
+                row,
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(v)
+    }
+    /// Compare-and-swap status.
+    pub fn update_status(
+        &self,
+        id: &SessionId,
+        expect: SessionStatus,
+        new: SessionStatus,
+    ) -> Result<()> {
+        let c = self.conn();
+        let n = c.execute(
+            "UPDATE sessions SET status=?1, updated_at=?2 WHERE id=?3 AND status=?4",
+            params![new.as_str(), now(), id.as_str(), expect.as_str()],
+        )?;
+        if n == 1 {
+            return Ok(());
+        }
+        Err(conflict_or_missing(&c, id)?)
+    }
+    pub fn set_rule_state(&self, id: &SessionId, state: &str, light: Light) -> Result<()> {
+        self.touch(id, "state=?1, light=?2", &[&state, &light.as_str()])
+    }
+    /// Record the claude.ai session id once (never overwritten: the first one seen wins, so
+    /// later screen text cannot repoint a session's jump link).
+    pub fn set_cloud_session_id(&self, id: &SessionId, csid: &str) -> Result<bool> {
+        let n = self.conn().execute(
+            "UPDATE sessions SET cloud_session_id=?1 WHERE id=?2 AND cloud_session_id IS NULL",
+            params![csid, id.as_str()],
+        )?;
+        Ok(n == 1)
+    }
+    pub fn set_pid(&self, id: &SessionId, pid: Option<u32>) -> Result<()> {
+        self.touch(id, "pid=?1", &[&pid])
+    }
+    pub fn archive(&self, id: &SessionId, now: i64) -> Result<()> {
+        self.touch(id, "status='archived', archived_at=?1", &[&now])
+    }
+    /// Undo [`Self::archive`]: back to `restore`, which must be an ended status. Only an
+    /// archived row changes (`Conflict` otherwise).
+    pub fn unarchive(&self, id: &SessionId, restore: SessionStatus) -> Result<()> {
+        use SessionStatus::*;
+        if !matches!(restore, Exited | Failed | Terminated) {
+            return Err(StorageError::Conflict);
+        }
+        let c = self.conn();
+        let n = c.execute(
+            "UPDATE sessions SET status=?1, archived_at=NULL, updated_at=?2 WHERE id=?3 AND archived_at IS NOT NULL",
+            params![restore.as_str(), now(), id.as_str()],
+        )?;
+        if n == 1 {
+            return Ok(());
+        }
+        Err(conflict_or_missing(&c, id)?)
+    }
+    /// `set` uses params ?1..?n; the id is bound last.
+    fn touch(&self, id: &SessionId, set: &str, p: &[&dyn rusqlite::ToSql]) -> Result<()> {
+        let idx = p.len() + 1;
+        let mut all: Vec<&dyn rusqlite::ToSql> = p.to_vec();
+        let id = id.as_str();
+        all.push(&id);
+        let n = self.conn().execute(
+            &format!("UPDATE sessions SET {set}, updated_at=strftime('%s','now') WHERE id=?{idx}"),
+            all.as_slice(),
+        )?;
+        if n == 0 {
+            Err(StorageError::NotFound)
+        } else {
+            Ok(())
+        }
+    }
+}

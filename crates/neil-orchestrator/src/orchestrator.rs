@@ -1,0 +1,1281 @@
+use crate::{
+    archive::should_archive,
+    queue::{SpawnQueue, admit},
+    tree::subtree,
+    watchdog::{WatchEvent, WatchState, assess},
+};
+use bytes::Bytes;
+use neil_backend::{BackendError, ExitStatus, PtySize, SessionBackend, SpawnSpec, prompt_text_ok};
+use neil_board::{Gate, Surface, Verb};
+use neil_bridge::{CommBridge, Inbound, Outbound};
+use neil_core::{
+    ConfigError, EnvId, EventBus, NewEvent, RepoSlug, SessionId,
+    config::Config,
+    prompt::{PromptInput, compile_prompt},
+};
+use neil_rules::{RuleError, Rules, SessionFacts};
+use neil_runner::{
+    Answer, GuardError, GuardSource, PtyGuard, Redactor, check_guard, sanitize_line,
+};
+use neil_storage::{Db, SessionFilter, SessionRow, SessionStatus, StorageError, ThreadRow};
+use neil_vt::{DecisionKind, ProbePatterns, Size, VtEngine, decision, render_html_trimmed};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
+};
+use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
+
+const GUARD_MAX_AGE: Duration = Duration::from_secs(30);
+/// Length of the question in a desktop notification (cut after redaction).
+const NOTIFY_QUESTION_CHARS: usize = 140;
+
+#[derive(Debug, thiserror::Error)]
+pub enum OrchError {
+    #[error(transparent)]
+    Storage(#[from] StorageError),
+    #[error(transparent)]
+    Backend(#[from] BackendError),
+    #[error(transparent)]
+    Rules(#[from] RuleError),
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    #[error(transparent)]
+    Guard(#[from] GuardError),
+    #[error("denied: {0}")]
+    Denied(&'static str),
+    #[error("no pending decision")]
+    NoDecision,
+    #[error("session not running")]
+    NotRunning,
+    #[error("session still active: {0}")]
+    Active(SessionId),
+    #[error(transparent)]
+    Narro(#[from] neil_narro::NarroError),
+}
+
+pub trait Clock: Send + Sync {
+    fn now(&self) -> i64;
+    fn instant(&self) -> Instant;
+}
+
+pub struct SystemClock;
+impl Clock for SystemClock {
+    fn now(&self) -> i64 {
+        time::OffsetDateTime::now_utc().unix_timestamp()
+    }
+    fn instant(&self) -> Instant {
+        Instant::now()
+    }
+}
+
+/// Manually advanced clock for tests.
+pub struct TestClock {
+    base: Instant,
+    now: Mutex<i64>,
+}
+impl TestClock {
+    pub fn new(start: i64) -> Self {
+        Self {
+            base: Instant::now(),
+            now: Mutex::new(start),
+        }
+    }
+    pub fn advance(&self, secs: i64) {
+        *self.now.lock().unwrap_or_else(|e| e.into_inner()) += secs;
+    }
+}
+impl Clock for TestClock {
+    fn now(&self) -> i64 {
+        *self.now.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn instant(&self) -> Instant {
+        self.base
+    }
+}
+
+pub struct Deps {
+    pub cfg: Arc<Config>,
+    pub db: Db,
+    pub bus: EventBus,
+    pub backend: Arc<dyn SessionBackend>,
+    pub rules: Arc<Rules>,
+    pub gate: Gate,
+    pub bridges: Vec<Arc<dyn CommBridge>>,
+    pub clock: Arc<dyn Clock>,
+    pub redactor: Arc<Redactor>,
+    /// Initially active profile (already resolved: `--profile` > `NEIL_PROFILE` > config).
+    pub profile: String,
+}
+
+/// One edit of a session's personal overlay. Closed set; every kind is gated by `overlay.allow`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OverlayEdit {
+    Pin(bool),
+    Mute(bool),
+    /// Silence for this many seconds from now, any value in `1..=MAX_SNOOZE_SECS` (the
+    /// window picks it); `None` wakes it.
+    Snooze(Option<u32>),
+    /// Short personal note (`None` or blank clears it). Stored redacted.
+    Note(Option<String>),
+}
+
+impl OverlayEdit {
+    pub const MAX_NOTE_CHARS: usize = 200;
+    /// 30 days.
+    pub const MAX_SNOOZE_SECS: u32 = 30 * 86_400;
+
+    /// The `overlay.allow` entry that must be present for this edit.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Pin(_) => "pin",
+            Self::Mute(_) => "mute",
+            Self::Snooze(_) => "snooze",
+            Self::Note(_) => "note",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SpawnRequest {
+    pub repo: Option<RepoSlug>,
+    pub env: Option<EnvId>,
+    pub task: String,
+    pub title: Option<String>,
+    pub parent: Option<SessionId>,
+    /// Profile to run under. `None` ⇒ the parent's profile for a child, else the active one.
+    /// A child always runs under its parent's profile (a different one is refused).
+    pub profile: Option<String>,
+    /// Cloud or local. `None` ⇒ the parent's for a child, else the profile's
+    /// `default_location` (default cloud).
+    pub location: Option<neil_core::Location>,
+    /// Working directory of a local session (absolute or `~/…`), validated against the
+    /// profile's `work_dirs`. `None` ⇒ the parent's for a child, else the first `work_dirs`.
+    /// Refused for a cloud session.
+    pub dir: Option<std::path::PathBuf>,
+}
+
+struct Live {
+    vt: Arc<Mutex<Box<dyn VtEngine>>>,
+    out: mpsc::Receiver<Bytes>,
+    exit: Option<oneshot::Receiver<ExitStatus>>,
+    pid: u32,
+    watch: WatchState,
+    active: bool,
+    /// Fingerprint of the prompt rows (`DecisionPrompt::fp`, not the whole screen) at the
+    /// time of the last answer; that prompt is not re-reported and not answered again.
+    ack_fp: Option<[u8; 32]>,
+    terminating: bool,
+    /// The claude.ai session id has been read off the screen (or is already stored).
+    csid_known: bool,
+    /// claude.ai ids in the task prompt: echoed by Claude Code, never this session's own.
+    csid_ignore: Vec<String>,
+}
+
+impl Live {
+    fn pump(&mut self) {
+        while let Ok(b) = self.out.try_recv() {
+            self.vt.lock().unwrap_or_else(|e| e.into_inner()).feed(&b);
+        }
+    }
+}
+
+/// Session a bridge thread belongs to + the guard captured at notify time.
+type ThreadEntry = (SessionId, Option<PtyGuard>);
+
+/// A remote line that a menu, a yes / no prompt or the agent's input would act on as a choice
+/// or a command rather than as text: a lone digit, `y` / `n` (any case), or a line starting
+/// with `!` (shell) or `/` (slash command).
+fn remote_line_refused(line: &str) -> bool {
+    let t = line.trim();
+    let lone = |c: char| c.is_ascii_digit() || matches!(c.to_ascii_lowercase(), 'y' | 'n');
+    let mut cs = t.chars();
+    matches!((cs.next(), cs.next()), (Some(c), None) if lone(c))
+        || t.starts_with('!')
+        || t.starts_with('/')
+}
+
+pub struct Orchestrator {
+    pub(crate) d: Deps,
+    live: Mutex<HashMap<SessionId, Live>>,
+    queue: Mutex<SpawnQueue>,
+    notified: Mutex<HashSet<(SessionId, String, i64)>>,
+    /// (bridge, thread) → session + the guard captured when the notification went out.
+    threads: Mutex<HashMap<(String, String), ThreadEntry>>,
+    pats: ProbePatterns,
+    /// Browser checks (`crate::narro`); unset ⇒ every check is refused.
+    pub(crate) narro: crate::narro::NarroSlot,
+    /// Profile new top-level sessions run under (switchable at runtime).
+    active_profile: Mutex<String>,
+}
+
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl GuardSource for Orchestrator {
+    fn current(&self, id: &SessionId) -> Option<(u32, String, u64)> {
+        let g = lock(&self.live);
+        let l = g.get(id)?;
+        let state = self.d.db.get_session(id).ok()?.state;
+        let generation = lock(&l.vt).generation();
+        Some((l.pid, state, generation))
+    }
+}
+
+impl Orchestrator {
+    pub fn new(deps: Deps) -> Arc<Self> {
+        Arc::new(Self {
+            live: Mutex::default(),
+            queue: Mutex::default(),
+            notified: Mutex::default(),
+            threads: Mutex::default(),
+            pats: ProbePatterns::default(),
+            narro: Default::default(),
+            active_profile: Mutex::new(deps.profile.clone()),
+            d: deps,
+        })
+    }
+
+    /// Profile that new top-level sessions run under.
+    pub fn active_profile(&self) -> String {
+        lock(&self.active_profile).clone()
+    }
+
+    /// Switch the profile for future spawns. Running sessions keep theirs.
+    pub fn set_active_profile(&self, name: &str) -> Result<(), OrchError> {
+        if neil_core::config::profile(&self.d.cfg, name).is_none() {
+            return Err(ConfigError::invalid("profile", format!("unknown {name:?}")).into());
+        }
+        *lock(&self.active_profile) = name.to_string();
+        Ok(())
+    }
+
+    // ---------- spawn / queue ----------
+
+    pub async fn spawn(&self, r: SpawnRequest) -> Result<SessionId, OrchError> {
+        // The task may carry untrusted text (a workflow can template a PR body into it) and
+        // it is typed into the session's terminal: a control character would be a keystroke.
+        // Refused before anything is stored or started.
+        if !prompt_text_ok(&r.task) || r.title.as_deref().is_some_and(|t| !prompt_text_ok(t)) {
+            return Err(OrchError::Denied("control character in task or title"));
+        }
+        let cfg = &self.d.cfg;
+        let parent_row = match &r.parent {
+            Some(p) => Some(self.d.db.get_session(p)?),
+            None => None,
+        };
+        let parent_profile = parent_row.as_ref().map(|p| p.profile.clone());
+        let profile_name = match (&r.profile, parent_profile) {
+            (Some(a), Some(b)) if *a != b => {
+                return Err(ConfigError::invalid(
+                    "profile",
+                    format!("a child runs under its parent's profile {b:?}, not {a:?}"),
+                )
+                .into());
+            }
+            (_, Some(b)) => b,
+            (Some(a), None) => a.clone(),
+            (None, None) => self.active_profile(),
+        };
+        let profile = neil_core::config::profile(cfg, &profile_name)
+            .ok_or_else(|| ConfigError::invalid("profile", format!("unknown {profile_name:?}")))?;
+        if let Some(s) = &r.repo
+            && !profile.allows_repo(s.as_str())
+        {
+            return Err(ConfigError::invalid(
+                "repo",
+                format!("{s} is not allowed for profile {profile_name:?}"),
+            )
+            .into());
+        }
+        let repo_env = r
+            .repo
+            .as_ref()
+            .and_then(|s| cfg.repos.iter().find(|x| &x.slug == s))
+            .map(|x| x.environment.clone());
+        let env: EnvId = match (&r.env, repo_env) {
+            (Some(e), _) => e.clone(),
+            (None, Some(e)) => e.parse()?,
+            (None, None) => profile.default_environment(cfg).parse()?,
+        };
+        if !profile.allows_env(env.as_str()) {
+            return Err(ConfigError::invalid(
+                "environment",
+                format!("{env} is not allowed for profile {profile_name:?}"),
+            )
+            .into());
+        }
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let location = r
+            .location
+            .or_else(|| parent_row.as_ref().and_then(|p| p.location.parse().ok()))
+            .unwrap_or_else(|| profile.default_location());
+        let work_dir = match location {
+            neil_core::Location::Cloud => {
+                if r.dir.is_some() {
+                    return Err(ConfigError::invalid(
+                        "dir",
+                        "a working directory is only for local sessions (use --local)",
+                    )
+                    .into());
+                }
+                None
+            }
+            neil_core::Location::Local => {
+                let req = r
+                    .dir
+                    .clone()
+                    .or_else(|| {
+                        parent_row
+                            .as_ref()
+                            .and_then(|p| p.work_dir.as_ref().map(std::path::PathBuf::from))
+                    })
+                    .or_else(|| profile.work_dir(home.as_deref()))
+                    .ok_or_else(|| {
+                        ConfigError::invalid(
+                            "dir",
+                            "a local session needs a working directory (--dir or the profile's work_dirs)",
+                        )
+                    })?;
+                let roots = neil_core::local::local_roots(&profile.work_dirs, home.as_deref());
+                Some(
+                    neil_core::local::resolve_local_dir(&req, &roots, home.as_deref())
+                        .map_err(|m| ConfigError::invalid("dir", m))?,
+                )
+            }
+        };
+        let cloud_env_id = cfg
+            .environments
+            .iter()
+            .find(|e| e.id == env.as_str())
+            .map(|e| e.cloud_env_id.clone())
+            .ok_or_else(|| ConfigError::invalid("environment", format!("unknown {env}")))?;
+        let prompt = compile_prompt(&PromptInput {
+            cfg,
+            env: &env,
+            repo: r.repo.as_ref(),
+            task: &r.task,
+            parent: r.parent.as_ref(),
+        })?;
+        if !prompt_text_ok(&prompt.text) {
+            return Err(OrchError::Denied("control character in prompt"));
+        }
+        let id = SessionId::new();
+        let now = self.d.clock.now();
+        self.d.db.insert_session(&SessionRow {
+            id: id.clone(),
+            parent_id: r.parent.clone(),
+            env_id: env.to_string(),
+            repo: r.repo.as_ref().map(|s| s.to_string()),
+            // redact the whole text before truncating so a cut can't hide a secret from the patterns
+            title: match &r.title {
+                Some(t) => self.d.redactor.redact(t),
+                None => self.d.redactor.redact(&r.task).chars().take(40).collect(),
+            },
+            status: SessionStatus::Queued,
+            state: "pending".into(),
+            light: self.d.rules.states.light_of("pending"),
+            pid: None,
+            cloud_session_id: None,
+            prompt_sha: hex::encode(Sha256::digest(prompt.text.as_bytes())),
+            created_at: now,
+            updated_at: now,
+            archived_at: None,
+            profile: profile_name.clone(),
+            location: location.as_str().into(),
+            work_dir: work_dir.as_ref().map(|d| d.to_string_lossy().into_owned()),
+        })?;
+        lock(&self.queue).push(
+            id.clone(),
+            SpawnSpec {
+                session_id: id.clone(),
+                env,
+                cloud_env_id,
+                prompt: prompt.text,
+                cwd: work_dir.or_else(|| profile.work_dir(home.as_deref())),
+                size: PtySize {
+                    rows: 40,
+                    cols: 120,
+                },
+                claude_bin: profile.claude_bin(cfg).to_string(),
+                profile_env: profile.launch_env(home.as_deref()),
+                profile: profile_name,
+                extra: Default::default(),
+                location,
+                permission_mode: profile.permission_mode(),
+                granted_env: profile.local_env.clone(),
+            },
+        );
+        self.start_ready().await;
+        Ok(id)
+    }
+
+    async fn start_ready(&self) {
+        let max = self.d.cfg.global.max_concurrent_sessions as usize;
+        loop {
+            if admit(lock(&self.live).len(), max) == 0 {
+                break;
+            }
+            let Some((id, spec)) = lock(&self.queue).pop() else {
+                break;
+            };
+            self.start_one(id, spec).await;
+        }
+    }
+
+    async fn start_one(&self, id: SessionId, spec: SpawnSpec) {
+        use SessionStatus::*;
+        if self.d.db.update_status(&id, Queued, Spawning).is_err() {
+            return; // terminated/archived while queued
+        }
+        let size = spec.size;
+        let csid_ignore = neil_core::claude_ai::find_session_ids(&spec.prompt);
+        match self.d.backend.spawn(spec).await {
+            Ok(sp) => {
+                let _ = self.d.db.set_pid(&id, Some(sp.pid));
+                let _ = self.d.db.update_status(&id, Spawning, Running);
+                lock(&self.live).insert(
+                    id.clone(),
+                    Live {
+                        vt: Arc::new(Mutex::new(neil_vt::new_engine(Size {
+                            rows: size.rows,
+                            cols: size.cols,
+                        }))),
+                        out: sp.output,
+                        exit: Some(sp.exit),
+                        pid: sp.pid,
+                        watch: WatchState::default(),
+                        active: false,
+                        ack_fp: None,
+                        terminating: false,
+                        csid_known: false,
+                        csid_ignore,
+                    },
+                );
+                self.emit(&id, "session.spawned", json!({"pid": sp.pid}))
+                    .await;
+            }
+            Err(e) => {
+                let _ = self.d.db.update_status(&id, Spawning, Failed);
+                self.emit(&id, "session.failed", json!({"error": e.to_string()}))
+                    .await;
+            }
+        }
+    }
+
+    // ---------- events / rules / notify ----------
+
+    fn facts(&self, row: &SessionRow) -> SessionFacts {
+        SessionFacts {
+            id: row.id.clone(),
+            repo: row.repo.clone(),
+            status: row.status.as_str().into(),
+            state: row.state.clone(),
+            light: row.light,
+            age_secs: self.d.clock.now().saturating_sub(row.created_at).max(0) as u64,
+            unread: self.d.db.unread_count(&row.id).unwrap_or(0),
+            context_pct: lock(&self.live)
+                .get(&row.id)
+                .and_then(|l| l.watch.context_pct),
+        }
+    }
+
+    /// Append (redacted) → bus → state machine → attention → bridges. Failures never panic.
+    pub(crate) async fn emit(&self, id: &SessionId, kind: &str, mut data: Value) {
+        self.d.redactor.redact_json(&mut data);
+        let Ok(ev) = self.d.db.append_event(
+            &NewEvent {
+                session_id: id.clone(),
+                kind: kind.into(),
+                data,
+            },
+            self.d.clock.now(),
+        ) else {
+            return;
+        };
+        self.d.bus.publish(ev.clone());
+        let Ok(mut row) = self.d.db.get_session(id) else {
+            return;
+        };
+        let Ok(t) = self.d.rules.states.step(&row.state, &ev, &self.facts(&row)) else {
+            return;
+        };
+        if t.to == row.state {
+            return;
+        }
+        let light = self.d.rules.states.light_of(&t.to);
+        if self.d.db.set_rule_state(id, &t.to, light).is_err() {
+            return;
+        }
+        row.state = t.to;
+        row.light = light;
+        let hits = self
+            .d
+            .rules
+            .attention(&self.facts(&row))
+            .unwrap_or_default();
+        for h in hits {
+            if h.notify.is_empty()
+                || !lock(&self.notified).insert((id.clone(), h.name.clone(), ev.id))
+            {
+                continue;
+            }
+            self.notify(&row, &h.name, &h.notify).await;
+        }
+    }
+
+    async fn notify(&self, row: &SessionRow, what: &str, targets: &[String]) {
+        // What the remote human sees is this moment's screen; replies are checked against it.
+        let guard = self.issue_guard(&row.id);
+        let m = Outbound {
+            session_id: row.id.clone(),
+            title: row.title.clone(),
+            text: self.d.redactor.redact(&format!("{what}: {}", row.state)),
+            light: row.light,
+            thread: None,
+            detail: None,
+        };
+        // The question is shown on this machine only (desktop notification).
+        let local = Outbound {
+            detail: self.pending_question(&row.id),
+            ..m.clone()
+        };
+        let profile = neil_core::config::profile(&self.d.cfg, &row.profile);
+        for b in &self.d.bridges {
+            if !targets.iter().any(|t| t == b.name()) {
+                continue;
+            }
+            // A profile's notifications only go over the bridges it allows; an unknown
+            // profile (removed from config) gets none.
+            if !profile.as_ref().is_some_and(|p| p.allows_bridge(b.name())) {
+                continue;
+            }
+            let sent = b.notify(if b.local() { &local } else { &m }).await;
+            // trace: bridge + rule name only, never the text
+            let kind = if sent.is_ok() {
+                "notify.sent"
+            } else {
+                "notify.failed"
+            };
+            self.record(&row.id, kind, json!({"bridge": b.name(), "reason": what}));
+            if let Ok(Some(ext)) = sent {
+                let _ = self.d.db.upsert_thread(&ThreadRow {
+                    session_id: row.id.clone(),
+                    bridge: b.name().into(),
+                    external_id: ext.clone(),
+                    unread: 1,
+                    updated_at: self.d.clock.now(),
+                });
+                lock(&self.threads).insert((b.name().into(), ext), (row.id.clone(), guard.clone()));
+            }
+        }
+    }
+
+    /// Question of the decision the session is waiting on, as recorded by `vt.decision`:
+    /// redacted again, then cut to `NOTIFY_QUESTION_CHARS` (140).
+    fn pending_question(&self, id: &SessionId) -> Option<String> {
+        let evs = self.d.db.events_since(id, 0).ok()?;
+        let last = evs.iter().rev().find(|e| {
+            matches!(
+                e.kind.as_str(),
+                "vt.decision" | "vt.decision_cleared" | "user.answered" | "session.exited"
+            )
+        })?;
+        let q = last
+            .data
+            .get("question")
+            .and_then(Value::as_str)
+            .filter(|_| last.kind == "vt.decision")?;
+        let q = self.d.redactor.redact(q.trim());
+        let max = NOTIFY_QUESTION_CHARS;
+        match q.chars().count() {
+            0 => None,
+            n if n > max => Some(q.chars().take(max).chain(['…']).collect()),
+            _ => Some(q),
+        }
+    }
+
+    /// Log-only event (redacted, appended, published) that bypasses the state machine.
+    fn record(&self, id: &SessionId, kind: &str, mut data: Value) {
+        self.d.redactor.redact_json(&mut data);
+        if let Ok(ev) = self.d.db.append_event(
+            &NewEvent {
+                session_id: id.clone(),
+                kind: kind.into(),
+                data,
+            },
+            self.d.clock.now(),
+        ) {
+            self.d.bus.publish(ev);
+        }
+    }
+
+    // ---------- guarded input ----------
+
+    /// A guard for what the session's terminal shows right now. The decision fingerprint is
+    /// taken from the screen at this moment (not from the last watchdog tick) and is `None`
+    /// when there is no prompt or the prompt on screen was already answered.
+    pub fn issue_guard(&self, id: &SessionId) -> Option<PtyGuard> {
+        self.issue_guard_with_question(id).map(|(g, _)| g)
+    }
+
+    /// [`Self::issue_guard`] plus the question of the pending prompt, read from the same
+    /// screen the guard is bound to (under the same lock), extracted and redacted exactly as
+    /// the `vt.decision` event records it. `None` when there is no unanswered prompt. A
+    /// caller that decided what to answer from a recorded question compares it with this one
+    /// before answering with the guard (a newer prompt may be on screen).
+    pub fn issue_guard_with_question(&self, id: &SessionId) -> Option<(PtyGuard, Option<String>)> {
+        let (pid, generation, fingerprint, question) = {
+            let mut g = lock(&self.live);
+            let l = g.get_mut(id)?;
+            l.pump();
+            let vt = lock(&l.vt);
+            let p = neil_vt::probe(&**vt, &self.pats);
+            let pending = p.decision.is_some_and(|d| l.ack_fp != Some(d.fp));
+            let question = pending.then(|| self.decision_question(&vt.screen_text()));
+            (
+                l.pid,
+                vt.generation(),
+                pending.then_some(p.fingerprint),
+                question,
+            )
+        };
+        let state = self.d.db.get_session(id).ok()?.state;
+        let g = PtyGuard {
+            session_id: id.clone(),
+            pid,
+            state,
+            generation,
+            fingerprint,
+            issued_at: Instant::now(),
+        };
+        Some((g, question))
+    }
+
+    /// What a prompt on `screen` asks (the probe line of a menu is only its cursor row).
+    /// Redacted before the question is cut to length, so a secret can never survive as a
+    /// fragment at the cut, and again as `emit` does for the recorded event.
+    fn decision_question(&self, screen: &str) -> String {
+        let screen = self.d.redactor.redact(screen);
+        let q = decision::extract(&screen)
+            .map(|a| a.question)
+            .unwrap_or_default();
+        self.d.redactor.redact(&q)
+    }
+
+    fn allow(&self, via: Surface, v: Verb) -> Result<(), OrchError> {
+        if self.d.gate.allow(via, v) {
+            Ok(())
+        } else {
+            Err(OrchError::Denied("gate"))
+        }
+    }
+
+    fn guard(&self, g: &PtyGuard) -> Result<(), OrchError> {
+        if let Some(l) = lock(&self.live).get_mut(&g.session_id) {
+            l.pump(); // generation must reflect everything received so far
+        }
+        Ok(check_guard(g, self, GUARD_MAX_AGE)?)
+    }
+
+    pub async fn answer(&self, g: PtyGuard, a: Answer, via: Surface) -> Result<(), OrchError> {
+        self.allow(via, Verb::Answer)?;
+        self.guard(&g)?;
+        {
+            // One lock for everything the answer depends on: all output received so far is
+            // on the screen, the screen is the one the guard was issued for, it shows a
+            // prompt, and that prompt has not been answered yet. The watchdog's last tick
+            // is deliberately not trusted here (it can be seconds old).
+            let mut live = lock(&self.live);
+            let l = live.get_mut(&g.session_id).ok_or(OrchError::NotRunning)?;
+            l.pump();
+            let vt = lock(&l.vt);
+            if vt.generation() != g.generation {
+                return Err(GuardError::Stale("screen changed".into()).into());
+            }
+            let p = neil_vt::probe(&**vt, &self.pats);
+            // "Already answered" is about the prompt's own rows: the status line below it
+            // may tick (41% → 42% context) without making it a new prompt.
+            let Some(prompt) = p.decision.as_ref().filter(|d| l.ack_fp != Some(d.fp)) else {
+                return Err(OrchError::NoDecision);
+            };
+            if g.fingerprint != Some(p.fingerprint) {
+                return Err(GuardError::Stale("decision changed".into()).into());
+            }
+            // `y` / `n` are only typed into a yes / no line. In a menu `n` is not "no" (and
+            // the Enter after it confirms the highlighted option); a free-text question
+            // takes a line, not a letter. Enter stays allowed for every pending prompt.
+            if matches!(a, Answer::Yes | Answer::No) && prompt.kind != DecisionKind::YesNo {
+                return Err(OrchError::Denied("yes / no only answers a yes / no prompt"));
+            }
+            if let Answer::Option(n) = a {
+                // A digit is only typed into a numbered menu that is unmistakably the
+                // active prompt and offers that number, and only from the local window.
+                if via != Surface::Local {
+                    return Err(OrchError::Denied("numbered answers are local only"));
+                }
+                let numbered = matches!(prompt.kind, DecisionKind::Numbered(_));
+                let offered = decision::extract_vt(&**vt).is_some_and(|d| d.has_option(n.get()));
+                if !numbered || !offered {
+                    return Err(OrchError::Denied("no such option on screen"));
+                }
+            }
+            let answered = prompt.fp;
+            drop(vt);
+            l.ack_fp = Some(answered);
+        }
+        self.d.backend.send_input(&g.session_id, a.bytes()).await?;
+        self.emit(
+            &g.session_id,
+            "user.answered",
+            json!({"via": format!("{via:?}"), "answer": a.name()}),
+        )
+        .await;
+        Ok(())
+    }
+
+    /// A free-text line. Same single-lock re-probe as [`Self::answer`]: the screen is the one
+    /// the guard was issued for, and a pending prompt must be a free-text question the guard
+    /// was bound to and not answered yet (it is answered by this line). From the local window
+    /// only, a line may also go to a session that shows no prompt at all (typing into its
+    /// input). From any other surface a pending free-text question is required, and a line
+    /// that a menu, a yes / no prompt or the agent's input would read as a choice or a command
+    /// (a lone digit, `y`, `n`, or a leading `!` / `/`) is refused.
+    pub async fn send_line(&self, g: PtyGuard, line: &str, via: Surface) -> Result<(), OrchError> {
+        self.allow(via, Verb::SendLine)?;
+        let bytes = sanitize_line(line)?;
+        if via != Surface::Local && remote_line_refused(line) {
+            return Err(OrchError::Denied("line reads as a choice or a command"));
+        }
+        self.guard(&g)?;
+        {
+            let mut live = lock(&self.live);
+            let l = live.get_mut(&g.session_id).ok_or(OrchError::NotRunning)?;
+            l.pump();
+            let vt = lock(&l.vt);
+            if vt.generation() != g.generation {
+                return Err(GuardError::Stale("screen changed".into()).into());
+            }
+            let p = neil_vt::probe(&**vt, &self.pats);
+            match p.decision.as_ref() {
+                Some(prompt) if l.ack_fp != Some(prompt.fp) => {
+                    if g.fingerprint != Some(p.fingerprint) {
+                        return Err(GuardError::Stale("decision changed".into()).into());
+                    }
+                    if prompt.kind != DecisionKind::FreeText {
+                        return Err(OrchError::Denied(
+                            "a line only answers a free-text question",
+                        ));
+                    }
+                    let answered = prompt.fp;
+                    drop(vt);
+                    l.ack_fp = Some(answered);
+                }
+                // An answered prompt still on screen: wait for the session to move on.
+                Some(_) => return Err(OrchError::NoDecision),
+                None if via == Surface::Local && g.fingerprint.is_none() => {}
+                None => return Err(OrchError::NoDecision),
+            }
+        }
+        self.d.backend.send_input(&g.session_id, &bytes).await?;
+        // only the length is recorded, never the content
+        self.emit(&g.session_id, "user.line", json!({"len": line.len()}))
+            .await;
+        Ok(())
+    }
+
+    pub async fn compact(&self, g: PtyGuard) -> Result<(), OrchError> {
+        self.allow(Surface::Local, Verb::Compact)?;
+        self.guard(&g)?;
+        self.d
+            .backend
+            .send_input(&g.session_id, b"/compact\r")
+            .await?;
+        self.emit(&g.session_id, "user.compact", json!({})).await;
+        Ok(())
+    }
+
+    /// Inbound bridge text is data: mapped to a closed set, then Gate(Remote) + the guard stored at notify time.
+    pub async fn handle_inbound(&self, bridge: &str, i: Inbound) -> Result<(), OrchError> {
+        let thread = match &i {
+            Inbound::Answer { thread, .. }
+            | Inbound::Line { thread, .. }
+            | Inbound::Read { thread } => thread.clone(),
+        };
+        let (id, guard) = lock(&self.threads)
+            .get(&(bridge.to_string(), thread))
+            .cloned()
+            .ok_or(OrchError::NotRunning)?;
+        let notified = || guard.clone().ok_or(OrchError::NotRunning);
+        match i {
+            Inbound::Answer { answer, .. } => {
+                let a = match answer.trim().to_lowercase().as_str() {
+                    "y" | "yes" => Answer::Yes,
+                    "n" | "no" => Answer::No,
+                    "" | "enter" => Answer::Enter,
+                    _ => return Ok(()),
+                };
+                self.answer(notified()?, a, Surface::Remote).await
+            }
+            Inbound::Line { text, .. } => self.send_line(notified()?, &text, Surface::Remote).await,
+            Inbound::Read { .. } => Ok(self.d.db.mark_read(&id)?),
+        }
+    }
+
+    // ---------- lifecycle ----------
+
+    pub async fn terminate(&self, id: &SessionId) -> Result<(), OrchError> {
+        self.allow(Surface::Local, Verb::Terminate)?;
+        if lock(&self.queue).remove(id) {
+            self.d
+                .db
+                .update_status(id, SessionStatus::Queued, SessionStatus::Terminated)?;
+            self.emit(id, "session.terminated", json!({})).await;
+            return Ok(());
+        }
+        match lock(&self.live).get_mut(id) {
+            Some(l) => l.terminating = true,
+            None => return Err(OrchError::NotRunning),
+        }
+        self.d.backend.terminate(id).await?;
+        Ok(())
+    }
+
+    /// Archive on a person's request (gated like every other verb).
+    pub async fn archive_by(&self, id: &SessionId, via: Surface) -> Result<(), OrchError> {
+        self.allow(via, Verb::Archive)?;
+        self.archive(id).await
+    }
+
+    /// Undo an archive on a person's request: same gate as [`Self::archive_by`], only for an
+    /// archived session, only that session (not its subtree). The session goes back to the
+    /// ended status it had; nothing is spawned or typed. The event records the kind only.
+    pub async fn unarchive_by(&self, id: &SessionId, via: Surface) -> Result<(), OrchError> {
+        self.allow(via, Verb::Archive)?;
+        if self.d.db.get_session(id)?.archived_at.is_none() {
+            return Err(OrchError::Denied("session is not archived"));
+        }
+        let restore = self.status_before_archive(id);
+        self.d.db.unarchive(id, restore)?;
+        self.emit(id, "session.unarchived", json!({})).await;
+        Ok(())
+    }
+
+    /// [`Self::unarchive_by`] for `id` and every archived session below it (the inverse of
+    /// [`Self::archive_by`], which archives the whole subtree). Same gate; `id` itself must be
+    /// archived. Each session goes back to the ended status it had, through the same
+    /// compare-and-set as `unarchive_by` (a row unarchived meanwhile is skipped, not an
+    /// error); descendants that are not archived are left alone. Nothing is spawned or typed;
+    /// events record the kind only. Returns the sessions brought back, root first.
+    pub async fn unarchive_subtree_by(
+        &self,
+        id: &SessionId,
+        via: Surface,
+    ) -> Result<Vec<SessionId>, OrchError> {
+        self.allow(via, Verb::Archive)?;
+        if self.d.db.get_session(id)?.archived_at.is_none() {
+            return Err(OrchError::Denied("session is not archived"));
+        }
+        let mut done = vec![];
+        for (k, s) in subtree(&self.d.db, id).into_iter().enumerate() {
+            if self.d.db.get_session(&s)?.archived_at.is_none() {
+                continue;
+            }
+            let restore = self.status_before_archive(&s);
+            match self.d.db.unarchive(&s, restore) {
+                Ok(()) => {}
+                // the root must succeed; a descendant raced by another unarchive is skipped
+                Err(StorageError::Conflict) if k > 0 => continue,
+                Err(e) => return Err(e.into()),
+            }
+            self.emit(&s, "session.unarchived", json!({})).await;
+            done.push(s);
+        }
+        Ok(done)
+    }
+
+    /// From the last `session.archived` event (`from`), else from how the session ended.
+    fn status_before_archive(&self, id: &SessionId) -> SessionStatus {
+        use SessionStatus::*;
+        let evs = self.d.db.events_since(id, 0).unwrap_or_default();
+        let from = evs
+            .iter()
+            .rev()
+            .find(|e| e.kind == "session.archived")
+            .and_then(|e| e.data.get("from")?.as_str()?.parse().ok());
+        if let Some(s @ (Exited | Failed | Terminated)) = from {
+            return s;
+        }
+        let ended = evs.iter().rev().find(|e| {
+            matches!(
+                e.kind.as_str(),
+                "session.exited" | "session.terminated" | "session.failed" | "session.lost"
+            )
+        });
+        match ended {
+            Some(e) if e.kind == "session.terminated" => Terminated,
+            Some(e) if e.kind == "session.exited" && e.data.get("code") == Some(&json!(0)) => {
+                Exited
+            }
+            _ => Failed,
+        }
+    }
+
+    /// Edit the personal overlay of a session (pin / mute / snooze / note). Local window
+    /// only, each kind only if `overlay.allow` lists it; it never touches the session's
+    /// terminal. The note is validated and stored redacted; the event log records the kind,
+    /// never the text.
+    pub async fn set_overlay(
+        &self,
+        id: &SessionId,
+        edit: OverlayEdit,
+        via: Surface,
+    ) -> Result<(), OrchError> {
+        if via != Surface::Local {
+            return Err(OrchError::Denied("overlay edits are local only"));
+        }
+        if !self.d.cfg.overlay.allow.iter().any(|a| a == edit.kind()) {
+            return Err(OrchError::Denied("overlay kind not allowed by config"));
+        }
+        self.d.db.get_session(id)?; // unknown session → error, nothing written
+        let mut row = self.d.db.get_overlay(id)?;
+        let on = match &edit {
+            OverlayEdit::Pin(on) => {
+                row.pinned = *on;
+                *on
+            }
+            OverlayEdit::Mute(on) => {
+                row.muted = *on;
+                *on
+            }
+            OverlayEdit::Snooze(None) => {
+                row.snooze_until = None;
+                false
+            }
+            OverlayEdit::Snooze(Some(secs)) => {
+                // Judged against this process's clock, not the window's.
+                if *secs == 0 {
+                    return Err(GuardError::Invalid("snooze must end in the future".into()).into());
+                }
+                if *secs > OverlayEdit::MAX_SNOOZE_SECS {
+                    return Err(GuardError::Invalid("snooze is longer than 30 days".into()).into());
+                }
+                row.snooze_until = Some(self.d.clock.now().saturating_add(i64::from(*secs)));
+                true
+            }
+            OverlayEdit::Note(text) => {
+                let t = text.as_deref().map(str::trim).unwrap_or_default();
+                if t.chars()
+                    .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+                {
+                    return Err(GuardError::Invalid("control character".into()).into());
+                }
+                if t.chars().count() > OverlayEdit::MAX_NOTE_CHARS {
+                    return Err(GuardError::Invalid("note too long".into()).into());
+                }
+                row.note = (!t.is_empty()).then(|| self.d.redactor.redact(t));
+                row.note.is_some()
+            }
+        };
+        self.d.db.set_overlay(&row)?;
+        self.emit(id, "user.overlay", json!({"kind": edit.kind(), "on": on}))
+            .await;
+        Ok(())
+    }
+
+    /// Context-window usage last seen on the session's screen (read-only).
+    pub fn context_pct(&self, id: &SessionId) -> Option<u8> {
+        lock(&self.live).get(id).and_then(|l| l.watch.context_pct)
+    }
+
+    pub async fn archive(&self, id: &SessionId) -> Result<(), OrchError> {
+        let ids = subtree(&self.d.db, id);
+        let mut rows = vec![];
+        for i in &ids {
+            let r = self.d.db.get_session(i)?;
+            if matches!(
+                r.status,
+                SessionStatus::Queued | SessionStatus::Spawning | SessionStatus::Running
+            ) {
+                return Err(OrchError::Active(i.clone()));
+            }
+            rows.push(r);
+        }
+        for r in rows.into_iter().filter(|r| r.archived_at.is_none()) {
+            self.d.db.archive(&r.id, self.d.clock.now())?;
+            // the status it had, so an unarchive can put it back
+            self.emit(
+                &r.id,
+                "session.archived",
+                json!({"from": r.status.as_str()}),
+            )
+            .await;
+        }
+        Ok(())
+    }
+
+    pub fn vt_html(&self, id: &SessionId) -> Option<String> {
+        self.vt_html_at(id, 0).map(|(html, _)| html)
+    }
+
+    /// Like [`Self::vt_html`] for the view whose last row is `back` lines above the live
+    /// bottom (clamped), plus the largest useful `back`. Read-only: the terminal is never
+    /// scrolled, so probes, guards and answers keep judging the live screen.
+    pub fn vt_html_at(&self, id: &SessionId, back: usize) -> Option<(String, usize)> {
+        let vt = {
+            let mut g = lock(&self.live);
+            let l = g.get_mut(id)?;
+            l.pump();
+            l.vt.clone()
+        };
+        let vt = lock(&vt);
+        let o = Default::default();
+        // The live view (every ordinary render) must not copy the screen and its history.
+        let view = (back > 0).then(|| vt.scrollback_view(back)).flatten();
+        let html = match view {
+            Some((view, _)) => render_html_trimmed(&*view, &o),
+            None => render_html_trimmed(&**vt, &o),
+        };
+        Some((html, vt.scrollback_len()))
+    }
+
+    /// Lines of the session's terminal history (scrollback + live screen) that contain
+    /// `query` (case-insensitive), newest first, as `back` offsets for [`Self::vt_html_at`] /
+    /// [`Self::vt_text_at`] that show the match on the view's top row (live screen: `0`).
+    /// Read-only, on frozen copies: the live screen is never scrolled. Empty when the session
+    /// is not hosted here or nothing matches (see `neil_vt::search`).
+    pub fn vt_search(&self, id: &SessionId, query: &str) -> Vec<usize> {
+        let Some(vt) = self.live_vt(id) else {
+            return vec![];
+        };
+        // Copy the rows out under the lock (one copy of the screen), match without it.
+        let (lines, rows) = {
+            let g = lock(&vt);
+            (g.history_lines(), usize::from(g.size().rows))
+        };
+        neil_vt::search::search_lines(&lines, lines.len().saturating_sub(rows), query)
+    }
+
+    /// Plain text of the view whose last row is `back` lines above the live bottom (clamped),
+    /// for copying; `back == 0` is [`Self::screen_text`]. Same stance as `screen_text` /
+    /// `vt_html_at`: what the terminal pane shows, read-only, never the probe's input.
+    pub fn vt_text_at(&self, id: &SessionId, back: usize) -> Option<String> {
+        let vt = self.live_vt(id)?;
+        Some(neil_vt::search::text_at(&**lock(&vt), back))
+    }
+
+    /// What the repo's policy (keelstack / bosun / none) says about each GitHub action for
+    /// `pr`, for display only: allowed / blocked plus a short fixed reason. Writes are still
+    /// decided by the review flow and the runner when they happen.
+    pub fn policy_verdicts(&self, pr: &neil_core::PrRef) -> Vec<neil_github::PolicyVerdict> {
+        let repo = self.d.cfg.repos.iter().find(|r| r.slug == pr.repo);
+        neil_github::verdicts(repo)
+    }
+
+    fn live_vt(&self, id: &SessionId) -> Option<Arc<Mutex<Box<dyn VtEngine>>>> {
+        let mut g = lock(&self.live);
+        let l = g.get_mut(id)?;
+        l.pump();
+        Some(l.vt.clone())
+    }
+
+    /// Whether this process hosts the session's terminal (read-only).
+    pub fn is_live(&self, id: &SessionId) -> bool {
+        lock(&self.live).contains_key(id)
+    }
+
+    /// Plain text of the current screen (read-only; same content the terminal pane shows).
+    pub fn screen_text(&self, id: &SessionId) -> Option<String> {
+        let vt = {
+            let mut g = lock(&self.live);
+            let l = g.get_mut(id)?;
+            l.pump();
+            l.vt.clone()
+        };
+        Some(lock(&vt).screen_text())
+    }
+
+    pub async fn resize(&self, id: &SessionId, rows: u16, cols: u16) -> Result<(), OrchError> {
+        let vt = lock(&self.live)
+            .get(id)
+            .ok_or(OrchError::NotRunning)?
+            .vt
+            .clone();
+        lock(&vt).resize(Size { rows, cols });
+        self.d.backend.resize(id, rows, cols).await?;
+        Ok(())
+    }
+
+    /// Rows left in Queued/Spawning/Running without a live PTY (previous run died) → Failed.
+    pub async fn recover(&self) -> Result<(), OrchError> {
+        for r in self.d.db.list_sessions(SessionFilter::default())? {
+            let orphan = matches!(
+                r.status,
+                SessionStatus::Queued | SessionStatus::Spawning | SessionStatus::Running
+            ) && !lock(&self.live).contains_key(&r.id)
+                && !lock(&self.queue).contains(&r.id);
+            if orphan {
+                self.d
+                    .db
+                    .update_status(&r.id, r.status, SessionStatus::Failed)?;
+                let _ = self.d.db.set_pid(&r.id, None);
+                self.emit(&r.id, "session.lost", json!({})).await;
+            }
+        }
+        Ok(())
+    }
+
+    // ---------- watchdog tick ----------
+
+    pub fn pump_all(&self) {
+        lock(&self.live).values_mut().for_each(Live::pump);
+    }
+
+    pub async fn tick(&self) {
+        let now = self.d.clock.now();
+        let th = &self.d.cfg.thresholds;
+        let mut exits = vec![];
+        let mut probes = vec![];
+        let mut csids = vec![];
+        {
+            let mut g = lock(&self.live);
+            for (id, l) in g.iter_mut() {
+                l.pump();
+                if !l.csid_known {
+                    let text = lock(&l.vt).screen_text();
+                    if let Some(c) = neil_core::claude_ai::own_session_id(&text, &l.csid_ignore) {
+                        l.csid_known = true;
+                        csids.push((id.clone(), c));
+                    }
+                }
+                let code = match l.exit.as_mut().map(|r| r.try_recv()) {
+                    Some(Ok(s)) => Some(s.code),
+                    Some(Err(oneshot::error::TryRecvError::Closed)) => Some(None),
+                    _ => None,
+                };
+                if let Some(code) = code {
+                    l.exit = None;
+                    exits.push((id.clone(), code, l.terminating));
+                    continue;
+                }
+                let mut p = neil_vt::probe(&**lock(&l.vt), &self.pats);
+                match (l.ack_fp, &p.decision) {
+                    (Some(fp), Some(d)) if fp == d.fp => p.decision = None,
+                    _ => l.ack_fp = None,
+                }
+                let prev = l.watch.clone();
+                let (ns, evs) = assess(&prev, &p, now, th);
+                let changed = prev.fp != ns.fp;
+                l.watch = ns.clone();
+                let mut out: Vec<(&str, Value)> = vec![];
+                for e in evs {
+                    out.push(match e {
+                        WatchEvent::Stall { secs } => {
+                            l.active = false;
+                            ("vt.stall", json!({"secs": secs}))
+                        }
+                        WatchEvent::Resumed => ("vt.resumed", json!({})),
+                        WatchEvent::Decision(d) => {
+                            l.active = false;
+                            let question = self.decision_question(&lock(&l.vt).screen_text());
+                            (
+                                "vt.decision",
+                                json!({"line": d.line, "kind": format!("{:?}", d.kind), "question": question}),
+                            )
+                        }
+                        WatchEvent::DecisionCleared => ("vt.decision_cleared", json!({})),
+                        WatchEvent::ContextHigh(p) => ("vt.context_high", json!({"pct": p})),
+                    });
+                }
+                if changed && ns.decision.is_none() && !l.active {
+                    l.active = true;
+                    out.push(("vt.activity", json!({})));
+                }
+                probes.push((id.clone(), out));
+            }
+        }
+        // claude.ai jump target: first id seen wins, never overwritten (storage enforces it).
+        for (id, c) in csids {
+            let _ = self.d.db.set_cloud_session_id(&id, &c);
+        }
+        for (id, code, terminating) in exits {
+            self.finish(&id, code, terminating).await;
+        }
+        for (id, evs) in probes {
+            for (k, d) in evs {
+                self.emit(&id, k, d).await;
+            }
+        }
+        self.start_ready().await;
+        self.auto_archive().await;
+    }
+
+    async fn finish(&self, id: &SessionId, code: Option<i32>, terminating: bool) {
+        use SessionStatus::*;
+        let st = match code {
+            Some(0) => Exited,
+            _ if terminating => Terminated,
+            _ => Failed,
+        };
+        lock(&self.live).remove(id);
+        let _ = self.d.db.update_status(id, Running, st);
+        let _ = self.d.db.set_pid(id, None);
+        self.emit(id, "session.exited", json!({"code": code})).await;
+    }
+
+    async fn auto_archive(&self) {
+        let now = self.d.clock.now();
+        let Ok(rows) = self.d.db.list_sessions(SessionFilter::default()) else {
+            return;
+        };
+        for r in rows {
+            let Some(pid) = r.parent_id.clone() else {
+                continue;
+            };
+            let parent = self.d.db.get_session(&pid).ok();
+            let evs = self.d.db.events_since(&r.id, 0).unwrap_or_default();
+            if evs.iter().any(|e| e.kind == "session.unarchived") {
+                continue; // a person brought it back; it stays until they archive it again
+            }
+            let ended = evs
+                .iter()
+                .rev()
+                .find(|e| e.kind == "session.exited")
+                .map(|e| e.ts.unix_timestamp());
+            if should_archive(&r, parent.as_ref(), ended, now, &self.d.cfg.thresholds) {
+                let _ = self.archive(&r.id).await;
+            }
+        }
+    }
+
+    pub async fn run(self: Arc<Self>, shutdown: CancellationToken) {
+        for b in &self.d.bridges {
+            if let Some(mut rx) = b.inbound().await {
+                let (me, name) = (self.clone(), b.name());
+                tokio::spawn(async move {
+                    while let Some(i) = rx.recv().await {
+                        let _ = me.handle_inbound(name, i).await;
+                    }
+                });
+            }
+        }
+        let poll = Duration::from_secs(self.d.cfg.thresholds.poll_secs.max(1));
+        let mut last = tokio::time::Instant::now() - poll;
+        loop {
+            tokio::select! {
+                _ = shutdown.cancelled() => break,
+                _ = tokio::time::sleep(Duration::from_millis(200)) => {
+                    self.pump_all();
+                    if last.elapsed() >= poll {
+                        last = tokio::time::Instant::now();
+                        self.tick().await;
+                    }
+                }
+            }
+        }
+    }
+}

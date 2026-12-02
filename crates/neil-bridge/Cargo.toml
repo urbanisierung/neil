@@ -1,0 +1,30 @@
+[package]
+name = "neil-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+neil-core.workspace = true
+neil-runner.workspace = true
+neil-storage.workspace = true
+async-trait.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"], optional = true }
+futures-util = { version = "0.3", optional = true }
+notify-rust = { version = "4", optional = true }
+time = { workspace = true, features = ["local-offset"] }
+
+[features]
+slack-net = ["dep:tokio-tungstenite", "dep:futures-util"]
+os-notify = ["dep:notify-rust"]
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "sync", "time", "net"] }
+axum = "0.8"

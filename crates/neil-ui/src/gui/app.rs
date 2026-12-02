@@ -1,0 +1,994 @@
+use super::{
+    CSS,
+    fleet::Fleet,
+    handle,
+    inspector::InspectorPane,
+    terminal::Terminal,
+    triage::{EndedPane, InboxOverlay},
+    widgets::{
+        AnuCompose, ConfirmDialog, DecisionCard, Dot, Empty, Hints, Notices, Palette, PillView,
+        SlackThreads, WfLog,
+    },
+};
+use crate::{
+    Action, Cmd, KeyChord, Keymap, Mode, ReduceCtx, SessionDetail, TermSnap, UiState, backspace,
+    header, reduce, set_board, type_text, view,
+};
+use dioxus::prelude::*;
+use dioxus_native::winit::{
+    event::{MouseScrollDelta, WindowEvent},
+    keyboard::{Key, KeyCode, PhysicalKey},
+};
+use neil_board::{SessionView, Surface};
+use neil_core::SessionId;
+use neil_orchestrator::Orchestrator;
+use std::{collections::HashMap, sync::Arc, time::Duration};
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Every command goes to the orchestrator, which gates and guards it; nothing is done here.
+async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<(), String> {
+    let r = match c {
+        Cmd::Answer { guard, a } => o.answer(guard, a, Surface::Local).await,
+        Cmd::SendLine { guard, line } => o.send_line(guard, &line, Surface::Local).await,
+        Cmd::Compact { guard } => o.compact(guard).await,
+        Cmd::Spawn(r) => o.spawn(r).await.map(|_| ()),
+        Cmd::Archive(id) => o.archive_by(&id, Surface::Local).await,
+        Cmd::Unarchive(id) => o.unarchive_by(&id, Surface::Local).await,
+        Cmd::Terminate(id) => o.terminate(&id).await,
+        Cmd::Overlay { id, edit } => o.set_overlay(&id, edit, Surface::Local).await,
+        Cmd::OpenPr(l) => return open(&crate::BrowserLink::Pr(l)),
+        Cmd::OpenClaude { link, .. } => return open(&crate::BrowserLink::Claude(link)),
+        // The verdict is shown on the result card; only a check that could not complete
+        // (or was refused) becomes an error toast.
+        Cmd::Narro { id, kind, url } => {
+            return match o.narro_check(&id, kind, &url, Surface::Local).await {
+                Ok(r) => match r.error {
+                    Some(e) => Err(format!("{} did not complete: {e}", kind.label())),
+                    None => Ok(()),
+                },
+                Err(e) => Err(e.to_string()),
+            };
+        }
+        // Batches run through `bulk::run` (see `dispatch`).
+        Cmd::Batch(_)
+        | Cmd::Slack(_)
+        | Cmd::Anu(_)
+        | Cmd::CopyTerm { .. }
+        | Cmd::CopyQuestion(_)
+        | Cmd::CopyMatch { .. }
+        | Cmd::SwitchProfile(_)
+        | Cmd::Plugin { .. }
+        | Cmd::Refresh
+        | Cmd::RunWorkflow(_)
+        | Cmd::Schedule(..) => Ok(()),
+    };
+    r.map_err(|e| e.to_string())
+}
+
+#[component]
+pub fn App() -> Element {
+    let h = handle();
+    let keymap = use_hook(|| {
+        Arc::new(
+            Keymap::defaults()
+                .with_config(&h.cfg.bind, &h.cfg.wizard)
+                .unwrap_or_else(|_| Keymap::defaults()),
+        )
+    });
+    // View preferences (theme, order, auto-advance) come back from the data dir; a missing
+    // or broken file means defaults (`prefs.rs`).
+    let mut ui = use_signal(|| {
+        let mut st = UiState {
+            profiles: crate::profiles::tags(&h.cfg),
+            profile: h.orch.active_profile(),
+            plugin_commands: h.plugins.commands.clone(),
+            ..UiState::default()
+        };
+        if let Some(dir) = h.prefs_dir.as_deref() {
+            crate::prefs::load(dir).apply(&mut st);
+        }
+        st.slack_on = h.slack.is_some();
+        st
+    });
+    // Window height in logical px at 100 % zoom: pages the help overlay.
+    let mut win_h_px = use_signal(|| crate::Layout::WINDOW.1 as f32);
+    let mut views = use_signal(Vec::<SessionView>::new);
+    // The snapshot with the session it was taken for (`model::snap_for`).
+    let mut term = use_signal(|| None::<(SessionId, TermSnap)>);
+    let mut detail = use_signal(SessionDetail::default);
+    let mut fit = use_signal(|| view::fit(crate::Layout::WINDOW.0 as f32));
+    let mut fleet_px = use_signal(|| view::fleet_px(crate::Layout::WINDOW.1 as f32));
+    // Inspector height and footer width, both in logical px at 100 % zoom (`zoom::logical`).
+    let mut insp_px = use_signal(|| view::inspector_px(crate::Layout::WINDOW.1 as f32));
+    let mut foot_w = use_signal(|| crate::Layout::WINDOW.0 as f32);
+    // Bumped by the UI when the board should be re-read at once (filter toggles).
+    let mut kick = use_signal(|| 0u32);
+    // `--inbox`: set once by the first completed board read (see the effect below).
+    let mut boot_inbox = use_signal(|| false);
+    let win = dioxus_native::use_window();
+
+    // Terminal at ≤25 fps. The board is re-read when the event bus reports something (or the
+    // UI asks), with a 1 Hz fallback for changes that come without an event (PR trackers,
+    // ages); signals only change on real diffs.
+    use_future(move || {
+        let win = win.clone();
+        async move {
+            let mut tick = 0u32;
+            let mut shown: Option<SessionId> = None;
+            let (mut toast_seen, mut toast_left) = (None::<crate::Toast>, 0u32);
+            let mut sized = HashMap::<SessionId, (u16, u16)>::new();
+            let mut events = h.bus.subscribe();
+            let (mut kicked, mut shown_why) = (0u32, false);
+            let (mut moved_seen, mut moved_left) = (Vec::<SessionId>::new(), 0u32);
+            let mut jumped_left = 0u32;
+            let mut jump_seen = 0u64;
+            let mut prefs_saved = crate::prefs::Prefs::of(&ui.peek());
+            let mut last_tick = std::time::Instant::now();
+            loop {
+                // A changed preference is written once (three fixed words, nothing else);
+                // a failure is reported without content and not retried until the next change.
+                if let Some(dir) = h.prefs_dir.as_deref() {
+                    let now = crate::prefs::Prefs::of(&ui.peek());
+                    if crate::prefs::changed(&mut prefs_saved, now) {
+                        // The write (with its fsync) runs off the UI thread.
+                        let dir = dir.to_path_buf();
+                        h.rt.spawn_blocking(move || {
+                            if let Err(e) = crate::prefs::save(&dir, now) {
+                                eprintln!("neil: view preferences not saved ({:?})", e.kind());
+                            }
+                        });
+                    }
+                }
+                // A clicked notification: bring the window up with the inbox open.
+                if neil_core::notify_rt::take_inbox_request() {
+                    win.focus_window();
+                    boot_inbox.set(true);
+                }
+                // Anything on the bus (or a lagged receiver) means the board may have changed.
+                let mut dirty = tick == 0;
+                loop {
+                    use tokio::sync::broadcast::error::TryRecvError::*;
+                    match events.try_recv() {
+                        Ok(_) | Err(Lagged(_)) => dirty = true,
+                        Err(Empty) | Err(Closed) => break,
+                    }
+                }
+                if *kick.peek() != kicked {
+                    kicked = *kick.peek();
+                    dirty = true;
+                }
+                // After the app moved the selection, answers are held back for 0.8 s.
+                {
+                    let (j, seq) = (ui.peek().jumped, ui.peek().jump_seq);
+                    // Real elapsed time: a slow tick must not stretch the hold.
+                    let dt = crate::model::tick_dt(last_tick.elapsed().as_millis());
+                    last_tick = std::time::Instant::now();
+                    if crate::model::hold_step(j, seq, &mut jump_seen, &mut jumped_left, dt) {
+                        let mut w = ui.write();
+                        w.jumped = false;
+                        w.advanced_from = None;
+                    }
+                }
+                // A moved row stays marked for 3 s.
+                let mv = ui.peek().moved.clone();
+                if mv != moved_seen {
+                    moved_left = if mv.is_empty() { 0 } else { 3000 };
+                    moved_seen = mv;
+                } else if moved_left > 0 {
+                    moved_left = moved_left.saturating_sub(40);
+                    if moved_left == 0 {
+                        ui.write().moved.clear();
+                        moved_seen.clear();
+                    }
+                }
+                // Toasts auto-dismiss; the countdown lives here so it costs no re-render.
+                let cur = ui.peek().toast.clone();
+                if cur != toast_seen {
+                    toast_left = cur.as_ref().map_or(0, |t| t.ttl_ms);
+                    toast_seen = cur;
+                } else if toast_seen.is_some() {
+                    toast_left = toast_left.saturating_sub(40);
+                    if toast_left == 0 {
+                        ui.write().toast = None;
+                        toast_seen = None;
+                    }
+                }
+                if dirty || tick.is_multiple_of(25) {
+                    let v = (h.views)();
+                    let archived: std::collections::BTreeSet<SessionId> = v
+                        .iter()
+                        .filter(|s| s.archived)
+                        .map(|s| s.facts.id.clone())
+                        .collect();
+                    // Archived sessions (only listed while the drawer is open) get a
+                    // group of their own at the end of the rail.
+                    // "This profile only" narrows what the board is built from.
+                    let shown = crate::profiles::narrow(&v, &ui.peek());
+                    let b = view::archive_drawer((h.build)(&shown, ui.peek().filter), &archived);
+                    if ui.peek().archived != archived {
+                        ui.write().archived = archived;
+                    }
+                    let tl = (h.tools)();
+                    if ui.peek().tools != tl {
+                        ui.write().tools = tl;
+                    }
+                    let wf = (h.workflows)();
+                    if ui.peek().workflows != wf {
+                        ui.write().workflows = wf;
+                    }
+                    let sc = (h.schedules)();
+                    if ui.peek().schedules != sc {
+                        ui.write().schedules = sc;
+                    }
+                    let wl = (h.wf_log)();
+                    if ui.peek().wf_log != wl {
+                        ui.write().wf_log = wl;
+                    }
+                    if let Some(an) = h.anu.as_ref() {
+                        let al = (an.list)();
+                        if ui.peek().anu != al {
+                            ui.write().anu = al;
+                        }
+                    }
+                    if let Some(sl) = h.slack.as_ref() {
+                        let items = crate::slack_sorted((sl.list)());
+                        if ui.peek().slack != items {
+                            crate::set_slack(&mut ui.write(), items);
+                        }
+                    }
+                    let n = (h.notices)();
+                    if ui.peek().notices != n && !matches!(ui.peek().mode, Mode::Notices) {
+                        ui.write().notices = n;
+                    }
+                    let changed = {
+                        let st = ui.peek();
+                        view::fleet_rows(&b, None) != view::fleet_rows(&st.all, None)
+                            || b.needs_me != st.all.needs_me
+                    };
+                    if changed {
+                        set_board(&mut ui.write(), b);
+                    }
+                    // Views carry ages, overlay flags and PRs: refresh when a read differs
+                    // (an unconditional set would re-render the whole app on every read).
+                    if !crate::model::same_views(&views.peek(), &v) {
+                        views.set(v);
+                    }
+                    // The start flag is used up by the first board read, empty or not.
+                    if super::take_start_inbox() {
+                        boot_inbox.set(true);
+                    }
+                }
+                // Since when each needs-you session waits (inbox order, auto-advance): 1 Hz.
+                if tick.is_multiple_of(25) {
+                    let ids = ui.peek().all.needs_me.clone();
+                    let waits: std::collections::BTreeMap<SessionId, i64> = ids
+                        .iter()
+                        .filter_map(|id| {
+                            let t = crate::inbox::waiting_since(&(h.detail)(id).events)?;
+                            Some((id.clone(), t))
+                        })
+                        .collect();
+                    if ui.peek().inbox_waits != waits {
+                        ui.write().inbox_waits = waits;
+                    }
+                }
+                let (sz, sf) = (win.surface_size(), win.scale_factor() as f32);
+                // One scale: the window size at 100 % zoom drives every layout decision.
+                let (win_w, win_h) = crate::zoom::logical(
+                    sz.width as f32 / sf,
+                    sz.height as f32 / sf,
+                    ui.peek().zoom,
+                );
+                if *win_h_px.peek() != win_h.round() {
+                    win_h_px.set(win_h.round());
+                }
+                if *foot_w.peek() != win_w.round() {
+                    foot_w.set(win_w.round());
+                }
+                if *insp_px.peek() != view::inspector_px(win_h) {
+                    insp_px.set(view::inspector_px(win_h));
+                }
+                if *fit.peek() != view::fit(win_w) {
+                    fit.set(view::fit(win_w));
+                }
+                if *fleet_px.peek() != view::fleet_px(win_h) {
+                    fleet_px.set(view::fleet_px(win_h));
+                }
+                let sel = ui.peek().selected.clone();
+                // Search over the terminal history: matches are re-read at 4 Hz and when the
+                // query changes (output moves the offsets); the first match is jumped to once.
+                let (query, jump) = {
+                    let st = ui.peek();
+                    (st.search.clone(), st.search_jump)
+                };
+                if let (false, Some(id)) = (query.is_empty(), sel.as_ref())
+                    && (jump || tick.is_multiple_of(6))
+                {
+                    let m = h.orch.vt_search(id, &query);
+                    let changed = ui.peek().search_matches != m;
+                    if changed || jump {
+                        let mut st = ui.write();
+                        st.search_jump = false;
+                        if jump && let Some(first) = m.first() {
+                            st.term_back = *first;
+                            st.search_hit = 0;
+                        }
+                        if st.search_hit >= m.len() {
+                            st.search_hit = 0;
+                        }
+                        st.search_matches = m;
+                    }
+                }
+                let back = ui.peek().term_back;
+                let t = sel
+                    .as_ref()
+                    .and_then(|id| (h.term)(id, back).map(|t| (id.clone(), t)));
+                // The terminal says how far back it really went: keep the state honest.
+                let real = t.as_ref().map_or(0, |t| t.1.back);
+                if real != back {
+                    ui.write().term_back = real;
+                }
+                if *term.peek() != t {
+                    term.set(t);
+                }
+                // Detail (events, PRs, live flag): at once on selection change, else 4 Hz.
+                let why = ui.peek().why;
+                if sel != shown || why != shown_why || dirty || tick.is_multiple_of(6) {
+                    let mut d = sel.as_ref().map(|id| (h.detail)(id)).unwrap_or_default();
+                    // The rule trace replays the whole event log: only while it is shown.
+                    if let (Some(id), true) = (sel.as_ref(), why) {
+                        d.why = (h.why)(id);
+                    }
+                    shown_why = why;
+                    // Keep the PTY grid equal to the pane so the snapshot is never clipped sideways.
+                    if let (Some(id), true) = (sel.as_ref(), d.live) {
+                        let grid = view::term_grid(win_w, win_h);
+                        if sized.get(id) != Some(&grid) {
+                            sized.insert(id.clone(), grid);
+                            let (o, id) = (h.orch.clone(), id.clone());
+                            h.rt.spawn(async move {
+                                let _ = o.resize(&id, grid.0, grid.1).await;
+                            });
+                        }
+                    }
+                    if *detail.peek() != d {
+                        detail.set(d);
+                    }
+                    shown = sel;
+                }
+                tick = tick.wrapping_add(1);
+                // `unconstrained`: the winit loop runs inside one never-yielding `block_on` poll, so
+                // tokio's coop budget is never refilled; a budgeted timer would self-wake forever
+                // (UI thread spins, input dies) after ~128 ticks.
+                tokio::task::unconstrained(tokio::time::sleep(Duration::from_millis(40))).await;
+            }
+        }
+    });
+
+    let undo_km = keymap.clone();
+    let dispatch = use_callback(move |a: Action| {
+        let cmds = {
+            let mut st = ui.write();
+            let ctx = ReduceCtx {
+                cfg: &h.cfg,
+                guard: &|id| h.orch.issue_guard(id),
+                has_decision: &|id| {
+                    views
+                        .peek()
+                        .iter()
+                        .any(|v| &v.facts.id == id && v.facts.state == "needs_me")
+                },
+                view: &|id| views.peek().iter().find(|v| &v.facts.id == id).cloned(),
+                screen: &|id| (h.term)(id, 0).map(|t| t.text),
+                now: now(),
+            };
+            reduce(&mut st, a, &ctx)
+        };
+        for cmd in cmds {
+            if matches!(cmd, Cmd::Refresh) {
+                kick += 1;
+                continue;
+            }
+            // Plugin commands are queued to the plugin's own thread; nothing waits here.
+            if let Cmd::Plugin {
+                plugin,
+                command,
+                session,
+            } = cmd
+            {
+                let r = match &h.plugins.run {
+                    Some(run) => run(&plugin, &command, session),
+                    None => Err("plugins are not loaded".into()),
+                };
+                ui.write().toast = Some(match r {
+                    Ok(()) => crate::Toast::ok(format!("Sent to plugin {plugin}")),
+                    Err(e) => crate::Toast::warn(format!("Plugin {plugin}: {e}")),
+                });
+                kick += 1;
+                continue;
+            }
+            // A Slack act may hit the network: it runs on the runtime, and its outcome (the
+            // app's own words, never message text or a token) comes back as a toast.
+            if let Cmd::Slack(act) = cmd {
+                let Some(sl) = h.slack.as_ref() else {
+                    continue;
+                };
+                let task = h.rt.spawn((sl.act)(act));
+                spawn(async move {
+                    let t = match tokio::task::unconstrained(task).await {
+                        Ok(Ok(m)) => crate::Toast::ok(m),
+                        Ok(Err(e)) => crate::Toast::error(view::slack_error(&e)),
+                        Err(e) => crate::Toast::error(format!("Slack: not done — {e}")),
+                    };
+                    ui.write().toast = Some(t);
+                    kick += 1;
+                });
+                continue;
+            }
+            // anu: switching identity and the preview are local and quick; only the post
+            // (which the reducer emits from the preview alone) goes to the network, on the
+            // runtime, and its outcome comes back as a toast.
+            if let Cmd::Anu(act) = cmd {
+                let Some(an) = h.anu.as_ref() else {
+                    ui.write().toast = Some(crate::Toast::warn("anu is not available"));
+                    continue;
+                };
+                match act {
+                    crate::AnuAct::Use(name) => {
+                        ui.write().toast = Some(match (an.use_identity)(&name) {
+                            Ok(()) => crate::Toast::ok(format!("anu: posting as {name}")),
+                            Err(e) => crate::Toast::error(format!("anu: not switched — {e}")),
+                        });
+                        ui.write().anu = (an.list)();
+                    }
+                    crate::AnuAct::Preview(text) => match (an.preview)(&text) {
+                        Ok((render, code)) => {
+                            crate::anu_previewed(&mut ui.write(), text, code, render)
+                        }
+                        Err(e) => {
+                            ui.write().toast =
+                                Some(crate::Toast::error(format!("anu: no preview — {e}")))
+                        }
+                    },
+                    crate::AnuAct::Post { text, code } => {
+                        let task = h.rt.spawn((an.post)(text, code));
+                        ui.write().toast = Some(crate::Toast::ok("anu: posting…"));
+                        spawn(async move {
+                            let t = match tokio::task::unconstrained(task).await {
+                                Ok(Ok(m)) => crate::Toast::ok(m),
+                                Ok(Err(e)) => crate::Toast::error(format!("anu: not posted — {e}")),
+                                Err(e) => crate::Toast::error(format!("anu: not posted — {e}")),
+                            };
+                            ui.write().toast = Some(t);
+                        });
+                    }
+                }
+                continue;
+            }
+            // A batch is one orchestrator verb per session; the toast counts the outcome.
+            if let Cmd::Batch(b) = cmd {
+                let (o, verb) = (h.orch.clone(), crate::bulk::verb(&b));
+                let archive = matches!(b, crate::bulk::Batch::Archive(_));
+                let undo_key = undo_km.key_for(&Action::Undo);
+                let task = h.rt.spawn(async move { crate::bulk::run(&o, b).await });
+                spawn(async move {
+                    let t = match tokio::task::unconstrained(task).await {
+                        Ok(r) => crate::bulk::toast(verb, archive, undo_key.as_deref(), &r),
+                        Err(e) => crate::Toast::error(format!("Not done — {e}")),
+                    };
+                    ui.write().toast = Some(t);
+                    kick += 1;
+                });
+                continue;
+            }
+            // Copy: plain text of the visible terminal page to the system clipboard through an
+            // external helper (argv only, text on stdin; see `clip.rs`). Reads, never types.
+            if let Cmd::CopyTerm { id, back } = cmd {
+                let o = h.orch.clone();
+                let task = h.rt.spawn_blocking(move || match o.vt_text_at(&id, back) {
+                    None => Err("Terminal not attached here — nothing to copy".to_string()),
+                    Some(t) => {
+                        let n = crate::search::line_count(&t);
+                        crate::clip::copy(&t)
+                            .map(|()| n)
+                            .map_err(|e| format!("Not copied — {e}"))
+                    }
+                });
+                spawn(async move {
+                    let t = match tokio::task::unconstrained(task).await {
+                        Ok(Ok(n)) => crate::Toast::ok(format!(
+                            "Copied {n} {} (raw terminal text)",
+                            if n == 1 { "line" } else { "lines" }
+                        )),
+                        Ok(Err(e)) => crate::Toast::warn(e),
+                        Err(e) => crate::Toast::error(format!("Not copied — {e}")),
+                    };
+                    ui.write().toast = Some(t);
+                });
+                continue;
+            }
+            // Copy of the highlighted inbox question (redacted, as displayed) or of the one
+            // line a search match sits on. Same helper path as above: reads, never types.
+            if matches!(cmd, Cmd::CopyQuestion(_) | Cmd::CopyMatch { .. }) {
+                let o = h.orch.clone();
+                let task = h.rt.spawn_blocking(move || {
+                    let (text, done, none) = match &cmd {
+                        Cmd::CopyQuestion(id) => (
+                            o.screen_text(id)
+                                .and_then(|t| crate::inbox::question_text(&t)),
+                            "Copied question",
+                            "No question text to copy",
+                        ),
+                        Cmd::CopyMatch { id, back } => (
+                            o.vt_text_at(id, *back)
+                                .and_then(|t| crate::clip::matched_line(&t)),
+                            "Copied matched line (raw terminal text)",
+                            "No matched line to copy",
+                        ),
+                        _ => (None, "", "Nothing to copy"),
+                    };
+                    match text {
+                        None => Err(none.to_string()),
+                        Some(t) => crate::clip::copy(&t)
+                            .map(|()| done)
+                            .map_err(|e| format!("Not copied — {e}")),
+                    }
+                });
+                spawn(async move {
+                    let t = match tokio::task::unconstrained(task).await {
+                        Ok(Ok(m)) => crate::Toast::ok(m),
+                        Ok(Err(e)) => crate::Toast::warn(e),
+                        Err(e) => crate::Toast::error(format!("Not copied — {e}")),
+                    };
+                    ui.write().toast = Some(t);
+                });
+                continue;
+            }
+            // Profile switch: an in-memory orchestrator setting, checked there again.
+            if let Cmd::SwitchProfile(name) = &cmd {
+                let res = (h.switch_profile)(name);
+                let mut st = ui.write();
+                let label = crate::profiles::label_of(&st, name);
+                if res.is_ok() {
+                    st.profile = h.orch.active_profile();
+                }
+                st.toast = Some(crate::profiles::switched(&label, res));
+                drop(st);
+                kick += 1;
+                continue;
+            }
+            // claude.ai: the opener takes only a validated link; the toast names the profile.
+            if let Cmd::OpenClaude { link, profile } = cmd {
+                let res = (h.open)(&crate::BrowserLink::Claude(link.clone()));
+                ui.write().toast = Some(crate::profiles::opened(&link, &profile, res));
+                continue;
+            }
+            if let Cmd::RunWorkflow(n) = &cmd {
+                ui.write().toast = Some(match (h.run_workflow)(n) {
+                    Ok(()) => crate::Toast::ok(format!("Workflow {n} started")),
+                    Err(e) => crate::Toast::error(format!("Workflow {n} not started — {e}")),
+                });
+                continue;
+            }
+            if let Cmd::Schedule(n, op) = &cmd {
+                ui.write().toast = Some(match (h.schedule)(n, *op) {
+                    Ok(m) => crate::Toast::ok(m),
+                    Err(e) => crate::Toast::error(format!("Schedule {n}: {e}")),
+                });
+                continue;
+            }
+            let label = view::cmd_label(&cmd, &ui.peek().all);
+            let types = view::cmd_types(&cmd);
+            let task = h.rt.spawn(exec(h.orch.clone(), h.open.clone(), cmd));
+            spawn(async move {
+                let res = match tokio::task::unconstrained(task).await {
+                    Ok(r) => r,
+                    Err(e) => Err(e.to_string()),
+                };
+                // Every command reports back: "… ✓" or why nothing happened.
+                if let Some(l) = label {
+                    ui.write().toast = Some(view::cmd_feedback_for(&l, types, res));
+                }
+                kick += 1;
+            });
+        }
+    });
+
+    // `--inbox`: once the first board is in, open the inbox through the ordinary action
+    // (top row selected, answers held like after any move the app makes).
+    use_effect(move || {
+        if boot_inbox() {
+            boot_inbox.set(false);
+            if matches!(ui.peek().mode, Mode::Normal) {
+                dispatch.call(Action::ToggleInbox);
+            }
+        }
+    });
+
+    // Keys come from the window, not the DOM: blitz only delivers `keydown` to the focused
+    // node and loses that focus after pointer clicks, which would leave the keyboard dead.
+    let km = keymap.clone();
+    let mut mods = use_signal(|| (false, false, false));
+    let mut meta = use_signal(|| false);
+    // Pointer position in logical px, to know which pane the wheel is over.
+    let pointer = use_hook(|| Arc::new(std::sync::Mutex::new((0.0f32, 0.0f32))));
+    let wheel_win = dioxus_native::use_window();
+    dioxus_native::use_window_event(move |e, _| match e {
+        WindowEvent::PointerMoved { position, .. } => {
+            let sf = wheel_win.scale_factor() as f32;
+            let p = (position.x as f32 / sf, position.y as f32 / sf);
+            *pointer.lock().unwrap_or_else(|e| e.into_inner()) = p;
+        }
+        WindowEvent::MouseWheel { delta, .. } => {
+            // No scroll containers in blitz: the wheel moves our own windows instead.
+            let notches = match delta {
+                MouseScrollDelta::LineDelta(_, y) => *y,
+                MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
+                _ => 0.0,
+            };
+            if notches == 0.0 || !matches!(ui.peek().mode, Mode::Normal) || ui.peek().help {
+                return;
+            }
+            let up = notches > 0.0;
+            let steps = (notches.abs().ceil() as i32).clamp(1, 10) * view::WHEEL_ROWS;
+            let z = ui.peek().zoom;
+            let (x, _) = *pointer.lock().unwrap_or_else(|e| e.into_inner());
+            let x = crate::zoom::unzoom(x, z);
+            let rail = if fit.peek().compact {
+                200.0
+            } else {
+                crate::Layout::LEFT_PX as f32
+            };
+            let sz = wheel_win.surface_size();
+            let w = crate::zoom::unzoom(sz.width as f32 / wheel_win.scale_factor() as f32, z);
+            let inspector = fit.peek().inspector && x > w - crate::Layout::RIGHT_PX as f32;
+            if x < rail {
+                let px = *fleet_px.peek();
+                view::scroll_fleet(&mut ui.write(), px, if up { -steps } else { steps });
+            } else if inspector {
+                dispatch.call(Action::InspScroll(if up { -steps } else { steps }));
+            } else {
+                dispatch.call(Action::ScrollTerm(if up { steps } else { -steps }));
+            }
+        }
+        WindowEvent::Focused(f) => neil_core::notify_rt::set_focused(*f),
+        WindowEvent::ModifiersChanged(m) => {
+            let s = m.state();
+            mods.set((s.control_key(), s.shift_key(), s.alt_key()));
+            meta.set(s.meta_key());
+        }
+        WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
+            let name = match &event.logical_key {
+                Key::Named(n) => format!("{n:?}"),
+                Key::Character(c) => c.to_string(),
+                _ => return,
+            };
+            let (ctrl, shift, alt) = *mods.peek();
+            // blitz zooms the document itself on these physical keys (Ctrl / Super, ±0.1);
+            // the model replays the same step so layout maths and renderer share one level.
+            if ctrl || *meta.peek() {
+                let z = match event.physical_key {
+                    PhysicalKey::Code(KeyCode::Equal) => Some(Action::ZoomIn),
+                    PhysicalKey::Code(KeyCode::Minus) => Some(Action::ZoomOut),
+                    PhysicalKey::Code(KeyCode::Digit0) => Some(Action::ZoomReset),
+                    _ => None,
+                };
+                if let Some(z) = z {
+                    dispatch.call(z);
+                    return;
+                }
+            }
+            // Super / Cmd chords are the system's (zoom aside, handled above): never keys here.
+            if *meta.peek() {
+                return;
+            }
+            let c = KeyChord::from_key_name(&name, ctrl, shift, alt);
+            let action = km.resolve_meta(&c, &ui.peek(), event.repeat, false);
+            match action {
+                Some(a) => dispatch.call(a),
+                // Backspace on an empty wizard input steps back.
+                None if c.key == "backspace"
+                    && !event.repeat
+                    && matches!(ui.peek().mode, Mode::Wizard)
+                    && ui.peek().input.is_empty() =>
+                {
+                    dispatch.call(Action::WizardBack)
+                }
+                None if c.key == "backspace" => backspace(&mut ui.write()),
+                // Behind the help overlay a key that is not close / page is search text
+                // (never on auto-repeat: a held `?` must not write into the search).
+                None if !ctrl
+                    && !alt
+                    && (!matches!(ui.peek().mode, Mode::Normal)
+                        || (ui.peek().help && !event.repeat)) =>
+                {
+                    let text = event.text.as_deref().unwrap_or_default();
+                    if !text.is_empty() && !text.chars().any(char::is_control) {
+                        type_text(&mut ui.write(), text);
+                    }
+                }
+                None => {}
+            }
+        }
+        _ => {}
+    });
+
+    let st = ui.read();
+    let sel = st.selected.clone();
+    let view = sel
+        .as_ref()
+        .and_then(|id| views.read().iter().find(|v| &v.facts.id == id).cloned());
+    let det = detail.read().clone();
+    let live = view.is_some() && det.live;
+    let hdr = view.as_ref().map(header);
+    // Fitted to the window: whole quiet chips go before anything is clipped.
+    let bar = crate::hints::fit_top_bar(view::top_bar_for(&st), foot_w());
+    // Only the rows of the visible window are annotated and rendered.
+    let mut rows = view::fleet_window_at(view::fleet_rows_for(&st), fleet_px(), st.fleet_top);
+    view::annotate_rows(&mut rows.rows, &views.read(), det.now, &st.moved);
+    crate::profiles::tag_rows(&mut rows.rows, &views.read(), &st);
+    let inbox = matches!(st.mode, Mode::Inbox).then(|| {
+        let vs = views.read();
+        let live = |id: &SessionId| h.orch.is_live(id);
+        let screen = |id: &SessionId| (h.term)(id, 0).map(|t| t.text);
+        crate::inbox::inbox_view(&st, &vs, &screen, &live, &keymap, now())
+    });
+    let notices = view::notices_view(&st, det.now.max(now()));
+    let slack = view::slack_threads_view(&st, det.now.max(now()));
+    let anu = view::anu_view(&st);
+    let theme = if st.light_theme { " theme-light" } else { "" };
+    let palette = view::palette_view(&st, &keymap);
+    let wf_log = st.wf_log_open.then(|| st.wf_log.clone());
+    let confirm = view::confirm_view(&st);
+    let why = (st.why && view.is_some()).then(|| view::why_view(&det.why, 6));
+    let acts = view
+        .as_ref()
+        .map(|v| view::session_actions(v, &h.cfg, &keymap, det.now, st.why))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|mut c| {
+            if !st.marked.is_empty() && crate::bulk::targets_marks(&c.action) {
+                c.label = format!("{} ({} marked)", c.label, st.marked.len());
+            }
+            c
+        })
+        .collect::<Vec<_>>();
+    let fit = fit();
+    let foot = crate::hints::fit_hints(
+        view::footer_hints(&st, &keymap, &h.cfg, view.as_ref(), live),
+        view::mode_label(&st),
+        foot_w(),
+        true,
+    );
+    let details = view
+        .as_ref()
+        .map(|v| {
+            let mut d = view::session_details(v, live);
+            crate::profiles::detail_rows(&mut d, v, &st);
+            d
+        })
+        .unwrap_or_default();
+    let attention: Vec<String> = view
+        .as_ref()
+        .map(|v| {
+            v.attention
+                .iter()
+                .map(|a| a.name.replace('_', " "))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut prs = view::pr_cards(&det.prs, &h.cfg, det.now);
+    for c in &mut prs {
+        // Read-only: what the repo's policy would allow; the write path decides again.
+        if let Ok(repo) = c.repo.parse() {
+            let r = neil_core::PrRef {
+                repo,
+                number: c.number,
+            };
+            c.policy = view::policy_tags(&h.orch.policy_verdicts(&r));
+        }
+    }
+    let tl = view::timeline(&det.events, det.now, 14);
+    let checks = crate::narro::cards(&det.events, det.now);
+    let mut blocks = view::inspector_blocks(
+        &details,
+        !attention.is_empty(),
+        acts.len(),
+        why.as_ref(),
+        &prs,
+        &tl.iter().map(|t| !t.detail.is_empty()).collect::<Vec<_>>(),
+    );
+    crate::narro::insert_blocks(&mut blocks, crate::narro::blocks(&checks));
+    let (page, top) = view::inspector_page(&blocks, st.insp_top, insp_px());
+    if top != st.insp_top {
+        // A scroll position is view state: write the clamped value back.
+        spawn(async move {
+            if ui.peek().insp_top != top {
+                ui.write().insp_top = top;
+            }
+        });
+    }
+    let prompt = view::prompt_view(&st, &h.cfg);
+    let wizard_problem = crate::wizard::inline_problem(&st, &h.cfg);
+    let help = (st.help && matches!(st.mode, Mode::Normal))
+        .then(|| crate::help::view(&keymap, &h.cfg, &st.help_query, st.help_page, win_h_px()));
+    if let Some(page) = help.as_ref().map(|v| v.page).filter(|p| *p != st.help_page) {
+        // The page is clamped against the real content and written back.
+        spawn(async move {
+            if ui.peek().help_page != page {
+                ui.write().help_page = page;
+            }
+        });
+    }
+    // Never the previous session's terminal or prompt under a new selection.
+    let snap = crate::model::snap_for(term.read().as_ref(), sel.as_ref()).cloned();
+    let decision = view.as_ref().and_then(|v| {
+        view::decision_view(v, snap.as_ref().map(|t| t.text.as_str()), live, &keymap)
+    });
+    let toast = st.toast.clone();
+    rsx! {
+        style { {CSS} }
+        div {
+            class: if fit.compact { "app compact{theme}" } else { "app{theme}" },
+            div { class: "topbar",
+                span { class: "brand", "Neil" }
+                for p in bar.pills {
+                    PillView { key: "{p.label}", pill: p, chip: false, onaction: move |a| dispatch.call(a) }
+                }
+                span { class: "spacer" }
+                for p in bar.filters {
+                    PillView { key: "{p.label}", pill: p, chip: true, onaction: move |a| dispatch.call(a) }
+                }
+            }
+            div { class: "body",
+                div { class: "left",
+                    div { class: "section-label", "Fleet" }
+                    Fleet {
+                        win: rows,
+                        compact: fit.compact,
+                        empty: view::empty_fleet(&st.filter, &st.query, &keymap, &h.cfg),
+                        onaction: move |a| dispatch.call(a),
+                    }
+                }
+                div { class: "center",
+                    if let Some(hd) = hdr {
+                        div { class: "header",
+                            Dot { light: hd.light }
+                            span { class: "header-title", "{hd.title}" }
+                            span { class: if hd.needs_me { "tag tag-red" } else { "tag" }, "{view::state_label(&hd.state)}" }
+                            if !live && hd.status == "running" { span { class: "tag", "not attached" } }
+                            if let Some(l) = snap.as_ref().and_then(|t| view::scroll_label(t.back, t.max_back, keymap.key_for(&Action::TermLive).as_deref())) {
+                                span {
+                                    class: "tag tag-scroll click",
+                                    onclick: move |_| dispatch.call(Action::TermLive),
+                                    "{l}"
+                                }
+                            }
+                            if let Some(l) = crate::search::label(&st.search, st.search_hit, st.search_matches.len(), None) {
+                                span { class: "tag tag-scroll", "{l}" }
+                            }
+                            span { class: "spacer" }
+                            if !fit.compact {
+                                if let Some(r) = hd.repo { span { class: "meta", "{r}" } }
+                                if let Some(p) = hd.context_pct {
+                                    span { class: view::context_class(p, &h.cfg), "context {p}%" }
+                                }
+                                span { class: "meta", "{hd.status}" }
+                                span { class: "meta", "{hd.age}" }
+                            }
+                        }
+                    }
+                    if let Some(d) = decision {
+                        DecisionCard { d, onaction: move |a| dispatch.call(a) }
+                    }
+                    if let Some(t) = snap {
+                        Terminal { html: view::mark_match(t.html, &st.search, &st.search_matches, st.search_hit, t.back) }
+                    } else if let Some(v) = view.as_ref().filter(|v| crate::next_steps::ended(&v.facts.status)) {
+                        EndedPane {
+                            state: view::empty_terminal(v, &det, &keymap, &h.cfg),
+                            steps: crate::next_steps::next_steps(v, &det.prs, &keymap, &h.cfg),
+                            onaction: move |a| dispatch.call(a),
+                        }
+                    } else if let Some(v) = view.as_ref() {
+                        Empty { state: view::empty_terminal(v, &det, &keymap, &h.cfg) }
+                    } else {
+                        Empty { state: view::empty_center(&st, &keymap, &h.cfg) }
+                    }
+                    if let Some(p) = prompt {
+                        div { class: "prompt",
+                            div { class: "prompt-line",
+                                if let Some(s) = p.step { span { class: "tag", "{s}" } }
+                                for (k, v) in p.done.iter() {
+                                    span { class: "prompt-done", key: "{k}", "{k} {v}" }
+                                }
+                                span { class: "prompt-label", "{p.label}" }
+                                span { class: "prompt-buf", "{p.buf}" }
+                                span { class: "caret" }
+                            }
+                            if let Some(msg) = wizard_problem {
+                                div { class: "prompt-problem", "{msg}" }
+                            }
+                            if !p.choices.is_empty() {
+                                div { class: "choices",
+                                    for (i, c) in p.choices.into_iter().enumerate() {
+                                        span {
+                                            class: if p.picked == Some(i) { "chip on click" } else { "chip click" },
+                                            key: "{c}",
+                                            onclick: {
+                                                let c = c.clone();
+                                                move |_| dispatch.call(Action::PickChoice(c.clone()))
+                                            },
+                                            "{c}"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if fit.inspector {
+                  div { class: "right",
+                    InspectorPane {
+                        selected: view.is_some(),
+                        details,
+                        attention,
+                        actions: acts,
+                        why,
+                        prs,
+                        checks,
+                        page,
+                        page_keys: (keymap.key_for(&Action::InspScroll(-crate::keymap::INSP_PAGE)), keymap.key_for(&Action::InspScroll(crate::keymap::INSP_PAGE))),
+                        open_key: keymap.key_for(&Action::OpenPr),
+                        timeline: tl,
+                        onaction: move |a| dispatch.call(a),
+                    }
+                  }
+                }
+            }
+            div { class: "footer",
+                span { class: "mode", "{view::mode_label(&st)}" }
+                Hints { hints: foot.hints, show: foot.show }
+            }
+            if let Some(t) = toast {
+                div {
+                    class: if t.undo.is_empty() { "toast toast-{t.class()}" } else { "toast toast-{t.class()} click" },
+                    onclick: {
+                        let undo = !t.undo.is_empty();
+                        move |_| if undo { dispatch.call(Action::Undo) }
+                    },
+                    span { class: "toast-dot" }
+                    span { "{t.text}" }
+                }
+            }
+            if let Some(p) = palette {
+                Palette { p, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some(iv) = inbox {
+                InboxOverlay { v: iv, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some(n) = notices {
+                Notices { n, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some(lines) = wf_log {
+                WfLog { lines, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some(sv) = slack {
+                SlackThreads { v: sv, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some(av) = anu {
+                AnuCompose { v: av }
+            }
+            if let Some(c) = confirm {
+                ConfirmDialog { c, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some(hv) = help {
+                super::widgets::HelpOverlay { v: hv }
+            }
+        }
+    }
+}

@@ -1,0 +1,79 @@
+use crate::decision::{Form, locate_vt};
+use crate::engine::VtEngine;
+use regex::Regex;
+use sha2::{Digest, Sha256};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DecisionKind {
+    YesNo,
+    Numbered(u8),
+    FreeText,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecisionPrompt {
+    pub kind: DecisionKind,
+    pub line: String,
+    /// Hash of the prompt's own rows only (question through last option, or the yes / no
+    /// line). Chrome below the prompt (hints, the `N% context` status line) is not part of
+    /// it, so it identifies "this prompt" across status-line redraws. The whole-screen
+    /// [`Probe::fingerprint`] is what guards are bound to.
+    pub fp: [u8; 32],
+}
+
+#[derive(Clone, Debug)]
+pub struct Probe {
+    pub decision: Option<DecisionPrompt>,
+    pub context_pct: Option<u8>,
+    pub fingerprint: [u8; 32],
+}
+
+/// Screen patterns that are not prompts. What counts as a pending prompt is deliberately not
+/// a pattern: [`crate::decision`] alone decides it (one parser for probe, card and event).
+pub struct ProbePatterns {
+    pub context: Regex,
+}
+
+impl Default for ProbePatterns {
+    fn default() -> Self {
+        Self {
+            context: Regex::new(r"(\d{1,3})% context").expect("static regex"),
+        }
+    }
+}
+
+/// Probe the live screen. `decision` is only set for a prompt that is *pending* by the
+/// anchoring rule of [`crate::decision`]: prompt-shaped, the last meaningful content on
+/// screen (only blank lines, box borders, known key-hint footers and the context status
+/// line may follow), not the wrapped tail of a longer line (judged with the engine's wrap flags and width)
+/// and with the terminal cursor at or just below it. An old prompt that
+/// scrolled up above later output, or a `(y/n)` inside a diff or a log, is not a decision.
+pub fn probe(vt: &dyn VtEngine, pats: &ProbePatterns) -> Probe {
+    let text = vt.screen_text();
+    let mut fp = [0u8; 32];
+    fp.copy_from_slice(&Sha256::digest(text.as_bytes()));
+    let context_pct = pats
+        .context
+        .captures(&text)
+        .and_then(|c| c.get(1)?.as_str().parse::<u32>().ok())
+        .map(|v| v.min(100) as u8);
+    let decision = locate_vt(vt, &text)
+        .filter(|f| f.decision.pending)
+        .map(|f| DecisionPrompt {
+            kind: match f.form {
+                Form::YesNo => DecisionKind::YesNo,
+                Form::Free => DecisionKind::FreeText,
+                Form::Menu => {
+                    let max = f.decision.options.iter().map(|o| o.number).max();
+                    DecisionKind::Numbered(max.unwrap_or(1))
+                }
+            },
+            line: f.line,
+            fp: Sha256::digest(f.rows.join("\n").as_bytes()).into(),
+        });
+    Probe {
+        decision,
+        context_pct,
+        fingerprint: fp,
+    }
+}

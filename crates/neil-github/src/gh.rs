@@ -1,0 +1,152 @@
+use crate::policy::PolicyError;
+use neil_core::{PrRef, RepoSlug};
+use neil_runner::{BranchName, Exec, Runner, RunnerError, Shape};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::sync::Arc;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum GhError {
+    #[error(transparent)]
+    Runner(#[from] RunnerError),
+    #[error("parse: {0}")]
+    Parse(String),
+    #[error(transparent)]
+    Policy(#[from] PolicyError),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrSnapshot {
+    pub number: u64,
+    pub url: String,
+    pub state: String,
+    pub is_draft: bool,
+    pub review_decision: Option<String>,
+    pub review_requested: bool,
+    pub approved: bool,
+    /// success | failure | pending | none
+    pub checks: String,
+    pub auto_merge: bool,
+    pub mergeable: Option<String>,
+    pub head_sha: String,
+    pub comments: u32,
+}
+
+fn parse(json: &str) -> Result<Value, GhError> {
+    serde_json::from_str(json).map_err(|e| GhError::Parse(e.to_string()))
+}
+fn opt_str(v: &Value) -> Option<String> {
+    v.as_str().filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+/// Parses `gh pr view --json PR_VIEW_FIELDS`. `checks` is `"none"` until filled
+/// from `gh pr checks`.
+pub fn parse_pr_view(json: &str) -> Result<PrSnapshot, GhError> {
+    let v = parse(json)?;
+    let req = |k: &str| {
+        v.get(k)
+            .ok_or_else(|| GhError::Parse(format!("missing {k}")))
+    };
+    let review_decision = opt_str(&v["reviewDecision"]);
+    Ok(PrSnapshot {
+        number: req("number")?
+            .as_u64()
+            .ok_or_else(|| GhError::Parse("number".into()))?,
+        url: v["url"].as_str().unwrap_or_default().into(),
+        state: req("state")?
+            .as_str()
+            .ok_or_else(|| GhError::Parse("state".into()))?
+            .into(),
+        is_draft: v["isDraft"].as_bool().unwrap_or(false),
+        approved: review_decision.as_deref() == Some("APPROVED"),
+        review_decision,
+        review_requested: v["reviewRequests"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty()),
+        checks: "none".into(),
+        auto_merge: !req("autoMergeRequest")?.is_null(),
+        mergeable: opt_str(&v["mergeable"]),
+        head_sha: v["headRefOid"].as_str().unwrap_or_default().into(),
+        comments: v["comments"].as_array().map_or(0, |a| a.len() as u32),
+    })
+}
+
+/// Aggregates `gh pr checks --json name,state,bucket`: any fail/cancel ⇒ failure,
+/// else any pending ⇒ pending, else success; empty ⇒ none.
+pub fn parse_checks(json: &str) -> Result<String, GhError> {
+    if json.trim().is_empty() {
+        return Ok("none".into());
+    }
+    let v = parse(json)?;
+    let a = v
+        .as_array()
+        .ok_or_else(|| GhError::Parse("checks not an array".into()))?;
+    let buckets: Vec<&str> = a
+        .iter()
+        .map(|c| c["bucket"].as_str().unwrap_or("pending"))
+        .collect();
+    Ok(if buckets.is_empty() {
+        "none"
+    } else if buckets.iter().any(|b| matches!(*b, "fail" | "cancel")) {
+        "failure"
+    } else if buckets.iter().any(|b| !matches!(*b, "pass" | "skipping")) {
+        "pending"
+    } else {
+        "success"
+    }
+    .into())
+}
+
+pub struct GhClient<E: Exec> {
+    runner: Arc<Runner<E>>,
+}
+
+impl<E: Exec> GhClient<E> {
+    pub fn new(runner: Arc<Runner<E>>) -> Self {
+        Self { runner }
+    }
+    pub fn runner(&self) -> &Arc<Runner<E>> {
+        &self.runner
+    }
+
+    pub async fn snapshot(&self, pr: &PrRef) -> Result<PrSnapshot, GhError> {
+        let (repo, number) = (pr.repo.clone(), pr.number);
+        let o = self
+            .runner
+            .run(Shape::GhPrView {
+                repo: repo.clone(),
+                number,
+            })
+            .await?;
+        let mut s = parse_pr_view(&o.stdout)?;
+        let c = self.runner.run(Shape::GhPrChecks { repo, number }).await?;
+        // Exit 1 with no JSON is only "none" when gh says so; else (auth/network) error.
+        if c.stdout.trim().is_empty() && c.code != 0 && !c.stderr.contains("no checks") {
+            return Err(GhError::Runner(RunnerError::Exit {
+                code: c.code,
+                stderr: c.stderr,
+            }));
+        }
+        s.checks = parse_checks(&c.stdout)?;
+        Ok(s)
+    }
+
+    pub async fn find_pr(
+        &self,
+        repo: &RepoSlug,
+        head: &BranchName,
+    ) -> Result<Option<u64>, GhError> {
+        let o = self
+            .runner
+            .run(Shape::GhPrList {
+                repo: repo.clone(),
+                head: head.clone(),
+            })
+            .await?;
+        let v = parse(&o.stdout)?;
+        let a = v
+            .as_array()
+            .ok_or_else(|| GhError::Parse("list not an array".into()))?;
+        Ok(a.first().and_then(|p| p["number"].as_u64()))
+    }
+}

@@ -1,0 +1,77 @@
+# Changelog
+
+All notable changes to this project are documented here.
+
+## [0.1.0] - 2026-12-02
+
+### Features
+
+- Workspace scaffold, CI, neil-core, neil-storage (WP1)
+- **neil-ui,neil-desktop:** View-model, keymap, wizard, reducer, gui (feature), CLI, web surface, sources, docs (WP6)
+- **neil-ui:** UX iteration 1 — working input, visual system, empty states, demo + screenshot harness
+- **neil-ui:** UX iteration 2 — decision card, typed toasts, live demo, richer inspector
+- **neil-ui,neil-orchestrator:** UX iteration 3 — palette, lifecycle, overlay edits, numbered answers, safer answer path
+- **neil-ui,neil-vt,neil-orchestrator:** UX iteration 4 — anchored probe, scrollback, drawer, marks, notices, light theme
+- **neil-ui:** UX iteration 5 — inbox, next steps, bulk marks + undo, zoom, fitted footer, inspector paging, history search, contrast checker
+- **neil-ui:** UX iteration 6 — inbox depth, persisted prefs, searchable help, wizard validation, follow-up note
+- **release:** Versioning, release workflows, installers and `neil update`
+- **core,orchestrator,storage:** Profiles — several Claude logins, isolated process env, per-profile allowlists and secrets
+- **storage,cli:** Neil backup / neil restore, app lock, automatic rotation
+- **tools:** Neil tools add|list|test|remove|preview, MCP stdio server, spawn-time Claude config
+- **neil-narro:** Browser checks through Narro (screenshot, smoke UI test)
+- **notify:** Configurable native OS notifications with sound, quiet hours, dedupe, click-to-inbox, neil notify test
+- **slack-threads:** Follow Claude Tag threads in Slack
+- **tools:** Palette entries for registered tools, docs/TOOLS.md, security rows
+- **plugins:** Neil plugin CLI, app wiring, palette commands, rules, benches, docs
+- **ui:** Slack threads overlay in the desktop app
+- **workflows:** Neil wf CLI, host adapter, palette entry + live log overlay, scheduler in the app
+- **neil-ui,board,desktop:** Profile chip, picker, filter and grouping; claude.ai jump points
+
+### Bug fixes
+
+- Safety review — echoed web guard + fingerprint, narrowing-only config merge, redacted titles, notify-time inbound guard, Slack sender allowlist, Host/Origin checks
+- **demo:** Profile field on the demo spawn request
+- **core,storage,backend,desktop:** Close the safety review findings
+
+### Anu
+
+- Neil anu id/status/set/post/drafts/mcp CLI; anu MCP server merged into session tooling (opt-in, keychain-only key)
+- Window palette (Post to anu, use identity), compose -> preview -> Enter to post, toast with link
+
+### Desktop
+
+- Register plugin workflow step kinds in the app's workflow engine
+- Scheduled runs under the schedule's own profile, neil wf schedule ls|enable|disable|reset|next, palette run-now / toggle with next run
+
+### Env
+
+- Sessions inherit an allowlist; profile secret variables use an unambiguous separator; workflows refuse templating into wrappers and options
+
+### Merge
+
+- Integrate parallel work (profiles, tools, workflows, release) with Narro checks
+- Integrate Slack thread following with Narro checks
+
+### Secrets
+
+- Scope workflow NEIL_SECRET_* env overrides by profile, shared with Slack
+
+### Tools
+
+- Flag-aware deny patterns, star no longer admits flags, capped output masked before the cut, keychain-only secrets for MCP tools
+
+### Ui
+
+- Local/cloud fleet badge, inspector where/dir, spawn-local wizard and palette entries; storage tests for migration 4
+
+### Ui-shots
+
+- Retake all shots; local session, schedules and anu in the demo; web surface shots
+
+### Workflows
+
+- Claude step profile is a reviewed literal, default pinned to the run's
+- Notify step honours the run profile's notify bridges
+- Run steps get the run's profile as NEIL_PROFILE
+
+

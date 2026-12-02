@@ -1,0 +1,525 @@
+use neil_core::RepoSlug;
+use neil_runner::*;
+use proptest::prelude::*;
+use std::collections::BTreeSet;
+
+fn repo() -> RepoSlug {
+    "acme/api".parse().unwrap()
+}
+fn s(v: &[&str]) -> Vec<String> {
+    v.iter().map(|x| x.to_string()).collect()
+}
+const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+fn sha() -> shape::CommitSha {
+    shape::CommitSha::new(SHA).unwrap()
+}
+fn dir() -> (tempfile::TempDir, SafeDir) {
+    let t = tempfile::tempdir().unwrap();
+    let d = SafeDir::new(t.path(), &[t.path().to_path_buf()]).unwrap();
+    (t, d)
+}
+
+fn all(d: &SafeDir) -> Vec<Shape> {
+    let r = repo();
+    vec![
+        Shape::GhPrView {
+            repo: r.clone(),
+            number: 7,
+        },
+        Shape::GhPrChecks {
+            repo: r.clone(),
+            number: 7,
+        },
+        Shape::GhPrList {
+            repo: r.clone(),
+            head: BranchName::new("feat/x").unwrap(),
+        },
+        Shape::GhPrComment {
+            repo: r.clone(),
+            number: 7,
+            body: Body::new("hi; rm -rf / --force").unwrap(),
+        },
+        Shape::GhPrReviewRequest {
+            repo: r.clone(),
+            number: 7,
+            reviewers: vec![Login::new("octo").unwrap(), Login::new("cat-1").unwrap()],
+        },
+        Shape::GhPrReady {
+            repo: r.clone(),
+            number: 7,
+        },
+        Shape::GhPrAutoMerge {
+            repo: r.clone(),
+            number: 7,
+            head: sha(),
+        },
+        Shape::GhPrLastComment { repo: r, number: 7 },
+        Shape::GitRevParse { dir: d.clone() },
+        Shape::GitStatus { dir: d.clone() },
+    ]
+}
+
+// Exhaustive: adding a variant without updating NAMES breaks this match.
+fn _exhaustive(x: &Shape) {
+    match x {
+        Shape::GhPrView { .. }
+        | Shape::GhPrChecks { .. }
+        | Shape::GhPrList { .. }
+        | Shape::GhPrComment { .. }
+        | Shape::GhPrReviewRequest { .. }
+        | Shape::GhPrReady { .. }
+        | Shape::GhPrAutoMerge { .. }
+        | Shape::GhPrLastComment { .. }
+        | Shape::GitRevParse { .. }
+        | Shape::GitStatus { .. } => {}
+    }
+}
+
+#[test]
+fn names_cover_all_variants() {
+    let (_t, d) = dir();
+    let got: BTreeSet<_> = all(&d).iter().map(Shape::name).collect();
+    let want: BTreeSet<_> = Shape::NAMES.iter().copied().collect();
+    assert_eq!(got, want);
+    assert_eq!(Shape::NAMES.len(), 10);
+    for w in Shape::WRITE_NAMES {
+        assert!(Shape::NAMES.contains(w));
+    }
+}
+
+#[test]
+fn golden_argv() {
+    let (_t, d) = dir();
+    let p = d.as_str().to_string();
+    let git = |rest: &[&str]| {
+        let mut v = s(&[
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-C",
+            &p,
+        ]);
+        v.extend(s(rest));
+        v
+    };
+    let want: Vec<(&str, Vec<String>, bool)> = vec![
+        (
+            "gh",
+            s(&[
+                "pr",
+                "view",
+                "7",
+                "-R",
+                "acme/api",
+                "--json",
+                neil_runner::shape::PR_VIEW_FIELDS,
+            ]),
+            false,
+        ),
+        (
+            "gh",
+            s(&[
+                "pr",
+                "checks",
+                "7",
+                "-R",
+                "acme/api",
+                "--json",
+                "name,state,bucket",
+            ]),
+            false,
+        ),
+        (
+            "gh",
+            s(&[
+                "pr",
+                "list",
+                "-R",
+                "acme/api",
+                "--head",
+                "feat/x",
+                "--json",
+                "number,url,state",
+            ]),
+            false,
+        ),
+        (
+            "gh",
+            s(&["pr", "comment", "7", "-R", "acme/api", "--body-file", "-"]),
+            true,
+        ),
+        (
+            "gh",
+            s(&[
+                "pr",
+                "edit",
+                "7",
+                "-R",
+                "acme/api",
+                "--add-reviewer",
+                "octo,cat-1",
+            ]),
+            true,
+        ),
+        ("gh", s(&["pr", "ready", "7", "-R", "acme/api"]), true),
+        (
+            "gh",
+            s(&[
+                "pr",
+                "merge",
+                "7",
+                "-R",
+                "acme/api",
+                "--auto",
+                "--squash",
+                "--match-head-commit",
+                SHA,
+            ]),
+            true,
+        ),
+        (
+            "gh",
+            s(&["pr", "view", "7", "-R", "acme/api", "--json", "comments"]),
+            false,
+        ),
+        ("git", git(&["rev-parse", "HEAD"]), false),
+        ("git", git(&["status", "--porcelain=v1"]), false),
+    ];
+    for (sh, (prog, argv, w)) in all(&d).iter().zip(want) {
+        let r = sh.render();
+        assert_eq!(r.program(), prog, "{}", sh.name());
+        assert_eq!(r.argv(), argv.as_slice(), "{}", sh.name());
+        assert_eq!(sh.is_write(), w, "{}", sh.name());
+        assert_eq!(r.shape(), sh.name());
+        deny_scan(&r).unwrap();
+    }
+}
+
+#[test]
+fn comment_body_goes_to_stdin_only() {
+    let sh = Shape::GhPrComment {
+        repo: repo(),
+        number: 1,
+        body: Body::new("push --force tag").unwrap(),
+    };
+    let r = sh.render();
+    assert_eq!(r.stdin(), Some(&b"push --force tag"[..]));
+    assert!(r.argv().iter().all(|a| !a.contains("push")));
+    deny_scan(&r).unwrap();
+}
+
+#[test]
+fn no_variant_renders_merge_without_auto() {
+    let (_t, d) = dir();
+    for sh in all(&d) {
+        let a = sh.render().argv().to_vec();
+        if a.iter().any(|x| x == "merge") {
+            assert!(a.iter().any(|x| x == "--auto"));
+        }
+    }
+}
+
+#[test]
+fn newtype_rejections() {
+    for b in [
+        "--force", "-f", ";rm", "a..b", "", "a b", "x;y", "$(id)", "-x",
+    ] {
+        assert!(BranchName::new(b).is_err(), "{b:?}");
+    }
+    assert!(BranchName::new(&"a".repeat(201)).is_err());
+    for l in ["-octo", "a,b", "a b", "", "--force", &"a".repeat(40)] {
+        assert!(Login::new(l).is_err(), "{l:?}");
+    }
+    assert!(Body::new("a\0b").is_err());
+    assert!(Body::new("  ").is_err());
+    assert!(Body::new(&"a".repeat(Body::MAX + 1)).is_err());
+    assert!(Body::new(&"a".repeat(Body::MAX)).is_ok());
+    let t = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    assert!(SafeDir::new(t.path(), &[other.path().to_path_buf()]).is_err());
+    assert!(SafeDir::new(&t.path().join("nope"), &[t.path().to_path_buf()]).is_err());
+    assert!(SafeDir::new(&t.path().join(".."), &[t.path().to_path_buf()]).is_err());
+}
+
+#[test]
+fn commit_sha_is_full_lowercase_hex() {
+    assert!(shape::CommitSha::new(SHA).is_ok());
+    assert!(shape::CommitSha::new(&"ab".repeat(32)).is_ok());
+    for bad in [
+        "",
+        "0123456",
+        &SHA.to_uppercase(),
+        &format!("{SHA}0"),
+        &format!("-{}", &SHA[1..]),
+        &format!("{} ", &SHA[1..]),
+        &"g".repeat(40),
+        &"a".repeat(63),
+        &"a".repeat(65),
+        "--force",
+    ] {
+        assert!(shape::CommitSha::new(bad).is_err(), "{bad:?}");
+    }
+}
+
+proptest! {
+    // Any accepted head sha renders as exactly the value after --match-head-commit and
+    // the argv passes deny_scan.
+    #[test]
+    fn auto_merge_head_is_one_argv_slot(raw in "([0-9a-f]{40}|[0-9a-f]{64}|[0-9a-fA-F -]{0,70})") {
+        if let Ok(h) = shape::CommitSha::new(&raw) {
+            let r = Shape::GhPrAutoMerge { repo: repo(), number: 1, head: h.clone() }.render();
+            prop_assert_eq!(r.argv().len(), 9);
+            prop_assert_eq!(&r.argv()[7], "--match-head-commit");
+            prop_assert_eq!(&r.argv()[8], h.as_str());
+            prop_assert!(deny_scan(&r).is_ok());
+        }
+    }
+}
+
+#[test]
+fn deny_scan_catches_each_forbidden_token() {
+    for bad in [
+        &["push"][..],
+        &["push", "--force"],
+        &["--force-with-lease"],
+        &["--force=true"],
+        &["-f"],
+        &["-fd"],
+        &["-d"],
+        &["--delete-branch"],
+        &["--admin"],
+        &["release", "create"],
+        &["tag", "v1"],
+        &["pr", "merge", "1"],
+        &["pr", "merge", "1", "--squash"],
+        &["PUSH"],
+    ] {
+        assert!(deny_scan_argv("gh", &s(bad)).is_err(), "{bad:?}");
+    }
+    assert!(deny_scan_argv("sh", &s(&["-c", "id"])).is_err());
+    assert!(deny_scan_argv("gh", &s(&["pr", "merge", "1", "--auto"])).is_ok());
+}
+
+#[test]
+fn validate_rejects_zero_and_empty_reviewers() {
+    assert!(
+        Shape::GhPrView {
+            repo: repo(),
+            number: 0
+        }
+        .validate()
+        .is_err()
+    );
+    assert!(
+        Shape::GhPrReviewRequest {
+            repo: repo(),
+            number: 1,
+            reviewers: vec![]
+        }
+        .validate()
+        .is_err()
+    );
+}
+
+const FORBIDDEN: &[&str] = &[
+    "--force",
+    "--force-with-lease",
+    "--delete-branch",
+    "--admin",
+    "release",
+    "tag",
+    "push",
+    "-f",
+    "-d",
+];
+
+proptest! {
+    // Accepted newtype values occupy exactly one argv slot, never look like a flag,
+    // and any argv that passes deny_scan contains no forbidden token.
+    #[test]
+    fn newtypes_never_smuggle_flags(raw in "\\PC{0,40}", raw2 in "[-a-zA-Z0-9.,_/ ;]{0,20}") {
+        for cand in [raw.as_str(), raw2.as_str()] {
+            if let Ok(b) = BranchName::new(cand) {
+                prop_assert!(!b.as_str().starts_with('-'));
+                let r = Shape::GhPrList { repo: repo(), head: b.clone() }.render();
+                prop_assert_eq!(r.argv().len(), 8);
+                prop_assert_eq!(&r.argv()[5], b.as_str());
+                if deny_scan(&r).is_ok() {
+                    prop_assert!(r.argv().iter().all(|a| !FORBIDDEN.contains(&a.to_ascii_lowercase().as_str())));
+                }
+            }
+            if let Ok(l) = Login::new(cand) {
+                prop_assert!(!l.as_str().starts_with('-'));
+                let r = Shape::GhPrReviewRequest { repo: repo(), number: 1, reviewers: vec![l] }.render();
+                prop_assert_eq!(r.argv().len(), 7);
+                if deny_scan(&r).is_ok() {
+                    prop_assert!(r.argv().iter().all(|a| !FORBIDDEN.contains(&a.to_ascii_lowercase().as_str())));
+                }
+            }
+        }
+    }
+
+    // Arbitrary argv containing any forbidden token anywhere is always denied.
+    #[test]
+    fn arbitrary_argv_with_forbidden_token_denied(
+        pre in proptest::collection::vec("[a-z0-9-]{0,8}", 0..5),
+        post in proptest::collection::vec("[a-z0-9-]{0,8}", 0..5),
+        idx in 0usize..FORBIDDEN.len(),
+    ) {
+        let mut v = pre;
+        v.push(FORBIDDEN[idx].to_string());
+        v.extend(post);
+        prop_assert!(deny_scan_argv("gh", &v).is_err());
+    }
+}
+
+// ---- runner policy ----
+
+fn runner(p: RunnerPolicy) -> Runner<MockExec> {
+    Runner::new(MockExec::new(), p, Redactor::default())
+}
+
+#[tokio::test]
+async fn default_policy_denies_writes_without_exec() {
+    let r = runner(RunnerPolicy::default());
+    for sh in [
+        Shape::GhPrAutoMerge {
+            repo: repo(),
+            number: 1,
+            head: sha(),
+        },
+        Shape::GhPrReady {
+            repo: repo(),
+            number: 1,
+        },
+        Shape::GhPrComment {
+            repo: repo(),
+            number: 1,
+            body: Body::new("x").unwrap(),
+        },
+    ] {
+        assert!(matches!(r.run(sh).await, Err(RunnerError::Denied { .. })));
+    }
+    assert!(r.exec().calls().is_empty());
+    assert!(RunnerPolicy::with_writes(&["gh_pr_force_push"]).is_err());
+}
+
+#[tokio::test]
+async fn output_redacted_and_exit_mapped() {
+    let r = runner(RunnerPolicy::default());
+    r.exec().ok(
+        "gh_pr_view",
+        "token ghp_abcdefghijklmnopqrstuvwxyz0123456789 here",
+    );
+    let o = r
+        .run(Shape::GhPrView {
+            repo: repo(),
+            number: 1,
+        })
+        .await
+        .unwrap();
+    assert!(!o.stdout.contains("ghp_"), "{}", o.stdout);
+    let r2 = Runner::new(
+        MockExec::new(),
+        RunnerPolicy::with_writes(&["gh_pr_ready"]).unwrap(),
+        Redactor::default(),
+    );
+    r2.exec().script(
+        "gh_pr_ready",
+        Ok(Output {
+            code: 1,
+            stdout: String::new(),
+            stderr: "bad xoxb-1234567890-abc".into(),
+        }),
+    );
+    match r2
+        .run(Shape::GhPrReady {
+            repo: repo(),
+            number: 1,
+        })
+        .await
+    {
+        Err(RunnerError::Exit { code: 1, stderr }) => assert!(!stderr.contains("xoxb-")),
+        o => panic!("{o:?}"),
+    }
+    // gh pr checks: exit 8 (pending) is not an error.
+    r.exec().script(
+        "gh_pr_checks",
+        Ok(Output {
+            code: 8,
+            stdout: "[]".into(),
+            stderr: String::new(),
+        }),
+    );
+    assert!(
+        r.run(Shape::GhPrChecks {
+            repo: repo(),
+            number: 1
+        })
+        .await
+        .is_ok()
+    );
+}
+
+#[test]
+fn process_env_is_allowlisted() {
+    let p = ProcessExec::from_env(
+        [
+            ("PATH", "/bin"),
+            ("HOME", "/h"),
+            ("GH_HOST", "x"),
+            ("AWS_SECRET_ACCESS_KEY", "s"),
+            ("GITHUB_TOKEN", "t"),
+        ]
+        .map(|(a, b)| (a.to_string(), b.to_string())),
+    );
+    let n = p.env_names();
+    for k in [
+        "PATH",
+        "HOME",
+        "GH_HOST",
+        "GH_PROMPT_DISABLED",
+        "GIT_TERMINAL_PROMPT",
+    ] {
+        assert!(n.contains(&k), "{k}");
+    }
+    assert!(!n.contains(&"AWS_SECRET_ACCESS_KEY"));
+    assert!(!n.contains(&"GITHUB_TOKEN"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn process_exec_clears_env_no_shell() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = tempfile::tempdir().unwrap();
+    let gh = t.path().join("gh");
+    std::fs::write(&gh, "#!/bin/sh\nprintf '%s|' \"$@\"; env; cat\n").unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", t.path().display());
+    let exec = ProcessExec::from_env(
+        [("PATH", path.as_str()), ("LEAKME", "1")].map(|(a, b)| (a.to_string(), b.to_string())),
+    );
+    let r = Runner::new(
+        exec,
+        RunnerPolicy::with_writes(&["gh_pr_comment"]).unwrap(),
+        Redactor::default(),
+    );
+    let o = r
+        .run(Shape::GhPrComment {
+            repo: repo(),
+            number: 3,
+            body: Body::new("$(id) `id`").unwrap(),
+        })
+        .await
+        .unwrap();
+    assert!(
+        o.stdout
+            .starts_with("pr|comment|3|-R|acme/api|--body-file|-|"),
+        "{}",
+        o.stdout
+    );
+    assert!(!o.stdout.contains("LEAKME"));
+    assert!(o.stdout.contains("GH_PROMPT_DISABLED=1"));
+    assert!(o.stdout.ends_with("$(id) `id`"), "{}", o.stdout);
+}

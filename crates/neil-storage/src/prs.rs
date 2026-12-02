@@ -1,0 +1,56 @@
+use crate::{Db, Result};
+use neil_core::SessionId;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PrTrackerRow {
+    pub session_id: SessionId,
+    pub repo: String,
+    pub number: u64,
+    pub stage: String,
+    pub problems: serde_json::Value,
+    pub snapshot: serde_json::Value,
+    pub updated_at: i64,
+}
+
+impl Db {
+    pub fn upsert_pr(&self, p: &PrTrackerRow) -> Result<()> {
+        self.conn().execute(
+            "INSERT INTO pr_trackers(session_id,repo,number,stage,problems,snapshot,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7)
+             ON CONFLICT(repo,number) DO UPDATE SET session_id=excluded.session_id, stage=excluded.stage,
+               problems=excluded.problems, snapshot=excluded.snapshot, updated_at=excluded.updated_at",
+            rusqlite::params![p.session_id.as_str(), p.repo, p.number as i64, p.stage,
+                serde_json::to_string(&p.problems)?, serde_json::to_string(&p.snapshot)?, p.updated_at],
+        )?;
+        Ok(())
+    }
+    pub fn prs_for(&self, id: &SessionId) -> Result<Vec<PrTrackerRow>> {
+        let c = self.conn();
+        let mut st = c.prepare("SELECT session_id,repo,number,stage,problems,snapshot,updated_at FROM pr_trackers WHERE session_id=?1 ORDER BY id")?;
+        let rows = st
+            .query_map([id.as_str()], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get(6)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows.into_iter()
+            .map(|(s, repo, n, stage, pr, sn, u)| {
+                Ok(PrTrackerRow {
+                    session_id: s.parse().expect("id"),
+                    repo,
+                    number: n as u64,
+                    stage,
+                    problems: serde_json::from_str(&pr)?,
+                    snapshot: serde_json::from_str(&sn)?,
+                    updated_at: u,
+                })
+            })
+            .collect()
+    }
+}
