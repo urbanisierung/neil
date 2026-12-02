@@ -9,6 +9,7 @@ use crate::{
 };
 use neil_board::SessionView;
 use neil_core::{Event, Light, SessionId};
+use neil_runner::Redactor;
 
 /// Unix time of the newest `vt.decision` event: since when the session has been waiting.
 pub fn waiting_since(events: &[Event]) -> Option<i64> {
@@ -65,14 +66,99 @@ pub fn step(order: &[SessionId], cur: Option<&SessionId>, by: i32) -> Option<Ses
 /// Rows shown at once (the highlighted one is expanded).
 pub const ROWS: usize = 5;
 
+/// How loud the wait time of a row is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitTone {
+    Normal,
+    /// Waiting five minutes or more.
+    Warn,
+    /// Waiting a quarter of an hour or more.
+    Hot,
+}
+
+pub const WAIT_WARN_SECS: u64 = 5 * 60;
+pub const WAIT_HOT_SECS: u64 = 15 * 60;
+
+/// Tone of a wait of `secs` seconds.
+pub fn wait_tone(secs: u64) -> WaitTone {
+    match secs {
+        s if s >= WAIT_HOT_SECS => WaitTone::Hot,
+        s if s >= WAIT_WARN_SECS => WaitTone::Warn,
+        _ => WaitTone::Normal,
+    }
+}
+
+impl WaitTone {
+    /// CSS class of the wait label (`neil.css`).
+    pub fn class(self) -> &'static str {
+        match self {
+            Self::Normal => "inbox-wait",
+            Self::Warn => "inbox-wait warn",
+            Self::Hot => "inbox-wait hot",
+        }
+    }
+}
+
+/// Terminal lines shown under the highlighted question.
+pub const CONTEXT_LINES: usize = 4;
+/// Columns a context line is cut to (mono 11 px in the 700 px overlay; the renderer paints
+/// no ellipsis, so the cut is made here).
+pub const CONTEXT_COLS: usize = 92;
+
+fn cut(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut t: String = s.chars().take(max.saturating_sub(1)).collect();
+    t.push('…');
+    t
+}
+
+/// The last few non-blank lines of the live `screen` above the prompt that asks `question`
+/// (the whole screen when the question is not found on it), redacted and cut to width.
+/// Display only: context for reading the question, never input to anything.
+pub fn context_lines(screen: &str, question: &str) -> Vec<String> {
+    let lines: Vec<&str> = screen.lines().collect();
+    let q = question.lines().map(str::trim).find(|l| !l.is_empty());
+    let end = q
+        .and_then(|q| lines.iter().rposition(|l| l.contains(q)))
+        .unwrap_or(lines.len());
+    // Redacted as one text, before any line is picked: a secret that spans lines (a PEM
+    // block) is only recognised whole.
+    let above = Redactor::default().redact(&lines[..end].join("\n"));
+    let mut v: Vec<String> = above
+        .lines()
+        .rev()
+        // Blank lines and bare box borders carry nothing to read.
+        .filter(|l| l.chars().any(char::is_alphanumeric))
+        .take(CONTEXT_LINES)
+        .map(|l| cut(l.trim_end(), CONTEXT_COLS))
+        .collect();
+    v.reverse();
+    v
+}
+
+/// The pending question of `screen` as the inbox shows it (redacted): what "copy question"
+/// puts on the clipboard. `None` when the screen holds no question text.
+pub fn question_text(screen: &str) -> Option<String> {
+    let q = crate::decision::extract(screen)?.question;
+    let q = Redactor::default().redact(q.trim());
+    (!q.trim().is_empty()).then_some(q)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InboxRow {
     pub id: SessionId,
     pub title: String,
     pub repo: Option<String>,
     pub light: Light,
+    /// 1-based place in the inbox order (1 = waiting longest), shown in front of the row.
+    pub pos: usize,
     /// "12m" — how long it has waited; `None` when no decision event is on record.
     pub wait: Option<String>,
+    pub wait_tone: WaitTone,
+    /// Highlighted row only: the last lines of its live terminal above the prompt.
+    pub context: Vec<String>,
     pub question: String,
     /// Offered answers, as text only (no key) for rows that are not highlighted.
     pub options: Vec<String>,
@@ -104,6 +190,7 @@ pub fn inbox_view(
 ) -> InboxView {
     let find = |id: &SessionId| views.iter().find(|v| &v.facts.id == id).cloned();
     let ids = order(st);
+    let red = Redactor::default();
     let at = st
         .selected
         .as_ref()
@@ -121,11 +208,18 @@ pub fn inbox_view(
             let v = find(id)?;
             let sel = i == at;
             let text = screen(id);
-            let card = decision_view(&v, text.as_deref(), live(id), km)?;
-            let wait = st
+            let mut card = decision_view(&v, text.as_deref(), live(id), km)?;
+            // Terminal text on display goes through the redactor first.
+            card.question = red.redact(&card.question);
+            let waited = st
                 .inbox_waits
                 .get(id)
-                .map(|t| fmt_age(now.saturating_sub(*t).max(0) as u64));
+                .map(|t| now.saturating_sub(*t).max(0) as u64);
+            let wait = waited.map(fmt_age);
+            let context = match (sel, text.as_deref()) {
+                (true, Some(t)) => context_lines(t, &card.question),
+                _ => vec![],
+            };
             let label = format!(
                 "{}, {}, waiting {}",
                 v.title,
@@ -137,7 +231,10 @@ pub fn inbox_view(
                 title: v.title.clone(),
                 repo: v.facts.repo.clone(),
                 light: v.facts.light,
+                pos: i + 1,
                 wait,
+                wait_tone: waited.map_or(WaitTone::Normal, wait_tone),
+                context,
                 question: card.question.clone(),
                 options: card.options.iter().map(|o| o.label.clone()).collect(),
                 selected: sel,
@@ -179,6 +276,9 @@ pub fn footer_hints(km: &Keymap) -> Vec<Hint> {
         one(&Action::AnswerNo, "no"),
         one(&Action::AnswerEnter, "confirm"),
         mv,
+        one(&Action::ToggleStable, "skip"),
+        one(&Action::Snooze, "snooze 1h"),
+        one(&Action::CopyTerm, "copy question"),
         one(&Action::ToggleInbox, "close"),
     ]
     .into_iter()

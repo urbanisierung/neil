@@ -767,6 +767,7 @@ pub fn footer_hints(
         Mode::Search => vec![
             hint(km, &Action::SearchNext, "older match"),
             hint(km, &Action::SearchPrev, "newer match"),
+            hint(km, &Action::CopyMatch, "copy match"),
             fixed("Enter", "keep place"),
             fixed("Esc", "cancel"),
         ],
@@ -972,6 +973,7 @@ pub fn help_sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
                     ),
                 ),
                 hint(km, &Action::CopyTerm, "copy the visible terminal page"),
+                hint(km, &Action::CopyMatch, "copy the matched line of a search"),
                 hint(
                     km,
                     &Action::ZoomIn,
@@ -2052,7 +2054,9 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
                 .map(|r| format!(" for {r}"))
                 .unwrap_or_default()
         ),
-        Cmd::Batch(_) | Cmd::CopyTerm { .. } => return None,
+        Cmd::Batch(_) | Cmd::CopyTerm { .. } | Cmd::CopyQuestion(_) | Cmd::CopyMatch { .. } => {
+            return None;
+        }
         Cmd::Refresh => return None,
     })
 }

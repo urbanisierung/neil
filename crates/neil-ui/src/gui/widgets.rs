@@ -249,3 +249,63 @@ pub fn Notices(n: NoticesView, onaction: EventHandler<Action>) -> Element {
         }
     }
 }
+
+/// Help overlay: maps `help::view` (sections, page, search) one to one.
+#[component]
+pub fn HelpOverlay(v: crate::help::HelpView) -> Element {
+    use crate::help::HelpLine;
+    rsx! {
+        div { class: "overlay",
+            div { class: "modal help",
+                div { class: "help-head",
+                    span { class: "modal-title", "Keyboard shortcuts" }
+                    if let Some(m) = v.marker.as_ref() {
+                        span { class: "tag", "{m}" }
+                    }
+                }
+                div { class: "help-search",
+                    span { class: "prompt-label", "search ›" }
+                    span { class: "prompt-buf", "{v.query}" }
+                    span { class: "caret" }
+                    if !v.query.is_empty() {
+                        span { class: "help-count", "{v.matches} of {v.total}" }
+                    }
+                }
+                if let Some(e) = v.empty.as_ref() {
+                    div { class: "help-empty", "{e}" }
+                } else {
+                    div { class: "help-grid",
+                        for (ci, col) in v.cols.iter().enumerate() {
+                            div { class: "help-col", key: "{ci}",
+                                for line in col.iter() {
+                                    {match line {
+                                        HelpLine::Title(t) => rsx! {
+                                            div { class: "help-line help-title", "{t}" }
+                                        },
+                                        HelpLine::Key(hn) => rsx! {
+                                            div { class: "help-line",
+                                                span { class: "kbd", "{hn.keys}" }
+                                                span { class: "hint-label", "{hn.label}" }
+                                            }
+                                        },
+                                        HelpLine::Blank => rsx! {
+                                            div { class: "help-line" }
+                                        },
+                                    }}
+                                }
+                            }
+                        }
+                    }
+                }
+                div { class: "help-foot",
+                    for hn in v.hints.iter() {
+                        span { class: "hint", key: "{hn.keys}",
+                            span { class: "kbd", "{hn.keys}" }
+                            span { class: "hint-label", "{hn.label}" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -238,7 +238,7 @@ fn inbox_keys_are_the_card_keys_and_movement_only() {
     assert_eq!(r("k"), Some(InboxMove(-1)));
     assert_eq!(r("Escape"), Some(Cancel));
     // nothing destructive or editing works behind the list
-    for k in ["a", "x", "p", "m", "z", "e", "i", "o", "f", " "] {
+    for k in ["a", "x", "p", "m", "e", "i", "o", "f", " "] {
         assert_eq!(r(k), None, "{k}");
     }
     let inbox_key = KeyChord::from_key_name("I", false, true, false);
@@ -345,7 +345,8 @@ fn follow_up_opens_the_wizard_prefilled_at_the_task_step() {
     match &cmds[..] {
         [Cmd::Spawn(r)] => {
             assert_eq!(r.repo.as_ref().unwrap().to_string(), "acme/api");
-            assert_eq!(r.task, "tidy up");
+            // since iteration 6 the task starts with the visible follow-up note
+            assert!(r.task.ends_with(": tidy up"), "{}", r.task);
             assert!(r.parent.is_none());
         }
         o => panic!("{o:?}"),

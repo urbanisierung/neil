@@ -11,6 +11,10 @@ pub struct Cli {
     /// Config file (highest-priority layer)
     #[arg(long, global = true)]
     pub config: Option<PathBuf>,
+    /// Open the GUI with the inbox up (what needs you, longest waiting first)
+    #[cfg(feature = "gui")]
+    #[arg(long, global = true)]
+    pub inbox: bool,
     #[command(subcommand)]
     pub cmd: Option<Cmd>,
 }

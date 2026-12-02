@@ -210,6 +210,37 @@ Session → Pull requests → Timeline.
   the keypress, every app-driven move restarts the full 0.8 s hold (`UiState::mark_jumped` /
   `model::hold_step`), opening or moving returns the terminal to live, and only answer keys,
   movement and close resolve in this mode.
+- **Inbox depth** (it. 6): opening the inbox highlights row 1 — the longest-waiting session —
+  and rows are numbered, so the header ("longest waiting first") and the highlight agree. That
+  open is an app-driven move: full hold, terminal back to live. Under the question the
+  highlighted row shows the last ≤ 4 non-blank lines of the live screen above the prompt
+  (redacted, cut in the view-model; display only). `s` skips to the next item without
+  answering (wraps), `z` snoozes the highlighted session 1 h through the gated overlay verb
+  and moves on (never the marks), `Ctrl+Y` copies the redacted question. Skip / snooze restart
+  the hold and do not auto-repeat. The wait is tinted from 5 min (warn) and 15 min (red).
+  `neil --inbox` (and `neil demo --inbox`) starts with the inbox open: the hook for a
+  notification click; it dispatches the ordinary `ToggleInbox` once the board is in.
+- **Copy the matched line**: `Ctrl+Shift+Y` during a history search copies the matched row
+  only (same helper path as `Ctrl+Y`).
+- **Preferences** (`prefs.rs`): theme, fleet order and auto-advance survive a restart in
+  `<data_dir>/ui-prefs.toml` (three enumerated lines, nothing else). Loading is strict and
+  fail-safe (missing, odd, oversized or not a regular file → defaults); saving happens only
+  when a value changes, off the UI tick, through a fresh temp file that never follows a
+  symlink, then a rename. Zoom is *not* restored: blitz has no API to set it, and a model
+  zoom the renderer does not share would break the one-scale rule. `neil demo` keeps its
+  prefs in its own throwaway dir.
+- **Help** (`help.rs`): sections Triage / Session / Fleet / View / Terminal (anything else
+  under "More"), generated from the live keymap, two columns paged to the logical window
+  height (`]` / `[`, `PgDn` / `PgUp`, "page 1/3"). Typing searches keys and labels;
+  `Backspace` edits; `Esc` clears the query first, then closes. Behind help only close and
+  paging resolve — every other key is query text, never an action.
+- **Wizard validation** (`wizard::check`): a line under the input says what is wrong (no
+  repo matches, only spaces, too long); `Enter` then refuses in the same words and the text
+  stays for editing. UI-side only — `WizardRun::submit` and the spawn path still decide.
+- **Follow-up note**: `f` prefills the task with `Follow-up to #88 “<title>” (merged): `
+  (session title, first PR number and stage; control characters stripped, then redacted,
+  then clipped). It is ordinary input: what is shown is what is sent, through the same
+  spawn path. `Enter` on the untouched note is refused as an empty task.
 - **Ended session → next steps**: the pane of a done / failed session shows the PR state and
   buttons: `o` open PR, `f` follow-up in the same repo (the spawn wizard at the task step with
   the repo prefilled — same spawn path), `a` archive.
@@ -259,8 +290,8 @@ Two seeded rows have no terminal on purpose (a stalled session hosted elsewhere,
 | `03-not-attached` | stalled session without a terminal here: stated in words + its history |
 | `04-refused-toast` | `i` on it → warn toast "nothing was sent" |
 | `05-working-pr-problem` | working session; PR card with a `checks failed` tag |
-| `06-help` | `?` overlay generated from the keymap |
-| `07-wizard` / `07b-wizard-task` / `07d-wizard-back` | `Ctrl+K`: preselected choice; step 2; `Backspace` back to step 1 |
+| `06-help` / `06b-help-search` | `?` overlay: grouped, paged; typed search |
+| `07-wizard` / `07e-wizard-invalid` / `07b-wizard-task` / `07d-wizard-back` | `Ctrl+K`: preselected choice; inline "no repo matches"; step 2; `Backspace` back to step 1 |
 | `07c-filter` | `/web`: fleet narrowed, filter chip, counts stay global |
 | `08-unread-filter` | `u`: chip active, board filtered |
 | `09-line-input` / `10-line-sent` | `i`, typed line (target named) → ok toast, agent reply, timeline entry |
@@ -281,7 +312,7 @@ Two seeded rows have no terminal on purpose (a stalled session hosted elsewhere,
 | `36-scrollback` | `PgUp`: history, header tag "scrolled back … · End for live" |
 | `37-notices` | `Shift+N`: notification trace |
 | `38-light` / `39-light-palette` / `40-light-why` | light theme: decision card, palette, rule trace |
-| `41-inbox` / `42-inbox-older` / `43-inbox-advanced` | `Shift+I`: waiting list, the highlighted row carries the card; after `y` the next one is up |
+| `41-inbox` / `42-inbox-skip` / `43-inbox-advanced` | `Shift+I`: opens on row 1 with terminal context; `s` skips; after `y` the next one is up |
 | `44-ended-next-steps` / `45-follow-up-wizard` | ended session: PR state + next steps; `f` opens the wizard with the repo set |
 | `46-bulk-pin` | `Shift+J` ×2 then `p`: chips say "(2 marked)", toast "Pinned 2" |
 | `47-archive-undo` / `48-undone` | archive toast with `Ctrl+Z`; restored |
@@ -291,8 +322,14 @@ Two seeded rows have no terminal on purpose (a stalled session hosted elsewhere,
 | `56-search` / `57-copied` | `Ctrl+F` history search prompt + match tag; `Ctrl+Y` copy toast |
 
 `CHECK=1 scripts/ui-shots.sh` is the visual regression gate: it renders into a temp dir,
-masks the clock-driven regions (header age, timeline "ago" column) and fails when a shot
-differs from the committed one by more than `CHECK_BUDGET` px (default 9000).
+masks the clock-driven regions (header age, timeline "ago" column, plus per-shot rectangles
+in `MASKS[shot]`; `BUDGETS[shot]` overrides the budget for one shot) and fails when a shot
+differs from the committed one by more than `CHECK_BUDGET` px (default 9000). `BIN=…` skips
+the build, `KEEP=dir` keeps the failing renders. **Not in CI**, on purpose: measured over
+repeated runs of one unchanged binary, clock text ("1m", "44s ago", the 3 s "moved" tint)
+moves 0.1–3 k px in most shots, and under CPU load a late key step flips a whole shot
+(> 100 k px). It also depends on the exact font packages. Run it locally before a UI push
+and rerun a failure once before believing it.
 
 ## 8. Iteration log
 
@@ -627,7 +664,7 @@ tinted row.
 row (the whole row is tinted); ghostty engine cursor visibility / history (fails closed);
 per-shot masks for the visual gate; clipboard shot shows "no helper" in the container.
 
-**Top priorities for iteration 6**
+**Top priorities for iteration 6** (see the iteration 6 log for what was done)
 1. Inbox depth: show the last lines of terminal context under the question, "skip" (`s`)
    and "snooze from inbox", a per-item timer colour after N minutes; open automatically from
    a notification click.
@@ -641,3 +678,76 @@ per-shot masks for the visual gate; clipboard shot shows "no helper" in the cont
    and the question text.
 6. Visual gate: per-shot masks, smaller budget; run it in CI.
 7. Wizard inline validation; follow-up prefilled with the parent's PR context as a note.
+
+### Iteration 6 (2026-12-02)
+
+**Done**
+- *Parent review:* the inbox opens on row 1 (longest waiting), rows are numbered — header
+  and highlight agree.
+- *Priority 1, inbox depth:* terminal context under the question, skip (`s`), snooze from the
+  inbox (`z`), wait tinted after 5 / 15 min, copy the question (`Ctrl+Y`), `--inbox` start
+  flag as the notification-click hook (`inbox.rs`, `gui/triage.rs`).
+- *Priority 3:* theme, order and auto-advance persist (`prefs.rs`); zoom deliberately not.
+- *Priority 4:* help grouped, paged and searchable (`help.rs`).
+- *Priority 5 (part):* copy the matched line (`Ctrl+Shift+Y`) and the question.
+- *Priority 6 (part):* per-shot masks and budgets, `BIN` / `KEEP`; CI evaluated and declined
+  with numbers (§7).
+- *Priority 7:* wizard inline validation; follow-up note with the parent's PR context.
+- Harness: `06-help` had been committed without its overlay (shot taken before the first
+  paint of the modal) — the step waits now; new shots `06b`, `07e`, `42-inbox-skip`.
+- Tests: `neil-ui/tests/iter6_{triage,polish}.rs`.
+
+**Safety review** (two adversarial subagents, inbox diff and prefs / help / wizard diff;
+confirmed findings fixed with regression tests before the push)
+- *Medium:* opening the inbox on a row that was already selected started no hold — with
+  `--inbox` (window appears with the card live) or over a scrolled-back terminal a key in
+  flight could answer a question that had not been on screen. Opening always starts the hold.
+- *Low:* a second `z` during the hold snoozed the next, unseen session — refused while held;
+  the `--inbox` one-shot stayed armed on an empty fleet and could replace a text mode later —
+  consumed on the first board, opens from `NORMAL` only; context lines were redacted per
+  line, so a multi-line key block was not masked — redacted as one text, then split.
+- *Low–Medium:* the prefs temp file followed a symlink planted at its fixed name (the demo
+  dir is a predictable `/tmp` path) — fresh file, no-follow, demo dir not reused.
+- *Low:* the follow-up note stripped control characters after redaction, re-joining a split
+  token; prefs were fsynced on the UI tick; `f` + `Enter` spawned a task that was only the
+  note.
+- Checked and sound: inbox whitelist and `[[bind]]` isolation, no auto-repeat on the new
+  keys, Super chords, guard target, snooze gate (`overlay.allow`, highlighted row only),
+  copy path (no text in `Cmd`, nothing logged), help key isolation and paging bounds,
+  prefs parsing (total, no panic), wizard check only ever refuses more, shown == sent.
+
+**Learnings**
+- "The user was already looking at it" is not something the model can know: a mode that
+  puts answer keys in front of the user must start the hold on *every* open.
+- A one-shot startup flag needs a deadline and a mode guard, or it fires minutes later.
+- Redact text as a whole before cutting it into lines; strip control characters first.
+- A shot that never changes can be wrong since the day it was committed — the gate only
+  proves "same as before". Look at every shot after a change in the harness.
+- The visual gate's noise is dominated by clock text and key timing, not by rendering.
+
+**Not done**: real PTY captures (no agent CLI, no network login in the container — the
+fixtures stay modelled); ghostty parity; clipboard without helpers; zoom persistence; the
+visual gate in CI; a real notification action (the bridge would have to pass `--inbox`).
+
+## 9. State at the end of iteration 6
+
+A keyboard-first supervisor for 3–20 sessions: glance (pills, lights, two-line rows), triage
+(`g`, inbox with context / skip / snooze / answer-and-next), answer through the guarded
+path (`y` `n` `Enter` `1`–`9`, 0.8 s hold after every app-driven move), talk (`i`), spawn
+(`Ctrl+K` with validation, `f` follow-up), read (scrollback, search, copy), understand (`w`
+rule trace, PR stepper, policy tags, notices), keep house (pin / mute / snooze / note,
+marks + bulk, archive with undo, drawer). Light / dark, zoom, responsive down to 480 px,
+contrast-checked, preferences persisted, help searchable. Every write goes through an
+orchestrator verb with its own gate; the GUI holds no PTY handle.
+
+**Remaining backlog**
+1. Real PTY captures from live agents as fixtures; ghostty engine parity (cursor
+   visibility, wrap flags, scrollback).
+2. Notification click → `neil --inbox` (single-instance hand-over to the running window).
+3. Zoom persistence and bounds once blitz exposes its zoom; pointer text selection and an
+   in-row match highlight once blitz has a selection API.
+4. Clipboard without helper binaries.
+5. Visual gate in CI: freeze the demo clock and replace sleeps with "wait for paint", then
+   pin the font packages.
+6. Inbox: skip / snooze buttons for the pointer, per-item snooze duration, palette entry for
+   copy-match. Long task text wraps past the one-line prompt bar on narrow windows.

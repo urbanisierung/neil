@@ -101,3 +101,42 @@ pub fn prefilled_wizard(cfg: &Config, repo: &str) -> Option<WizardRun> {
         .unwrap_or(w.steps.len().saturating_sub(1));
     Some(run)
 }
+
+/// Longest follow-up note (it is part of the task text).
+pub const NOTE_CHARS: usize = 120;
+
+/// The note a follow-up starts with: which session and pull request it follows. Built only
+/// from what the session already tracks (title, first PR number and stage), redacted like
+/// every other session text and clipped. It is plain text in the wizard's task input —
+/// visible, editable, removable — and travels as part of the task, on the same spawn path.
+pub fn follow_up_note(v: &SessionView) -> String {
+    let red = neil_runner::Redactor::default();
+    // Control characters go first (one inside a token must not hide it from the
+    // redaction), then the redaction, then the cut.
+    let clean = |s: &str| -> String { s.chars().filter(|c| !c.is_control()).collect() };
+    let clip = |s: &str, max: usize| -> String {
+        if s.chars().count() <= max {
+            s.to_string()
+        } else {
+            let mut t: String = s.chars().take(max - 1).collect();
+            t.push('…');
+            t
+        }
+    };
+    let title = clip(red.redact(clean(&v.title).trim()).trim(), 60);
+    let what = match v.prs.first() {
+        Some(p) => {
+            let stage = clip(&red.redact(&clean(&p.stage).replace('_', " ")), 20);
+            if title.is_empty() {
+                format!("#{} ({stage})", p.number)
+            } else {
+                format!("#{} “{title}” ({stage})", p.number)
+            }
+        }
+        None if title.is_empty() => return String::new(),
+        None => format!("“{title}”"),
+    };
+    // Once more over the whole line, then the final cut.
+    let note = red.redact(&format!("Follow-up to {what}"));
+    format!("{}: ", clip(&note, NOTE_CHARS))
+}

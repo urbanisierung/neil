@@ -110,6 +110,12 @@ pub struct UiState {
     pub toast: Option<Toast>,
     /// Keyboard help overlay.
     pub help: bool,
+    /// Search text typed into the help overlay, and the page shown (`help.rs`).
+    pub help_query: String,
+    pub help_page: usize,
+    /// The note a follow-up prefilled into the wizard's task input (`next_steps.rs`): the
+    /// untouched note alone is not a task.
+    pub follow_note: String,
     /// Collapsed fleet groups (by group key).
     pub collapsed: BTreeSet<String>,
     /// Fleet order: by name (rows never move when a light changes) instead of by urgency.

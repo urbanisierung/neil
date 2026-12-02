@@ -43,6 +43,14 @@ pub enum Cmd {
         id: SessionId,
         back: usize,
     },
+    /// Copy the pending question of this session, redacted as displayed (read-only; the
+    /// shell reads the screen, the text never travels in the command or a log).
+    CopyQuestion(SessionId),
+    /// Copy the one line of the terminal history the search match at `back` sits on.
+    CopyMatch {
+        id: SessionId,
+        back: usize,
+    },
     Refresh,
 }
 
@@ -303,6 +311,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             Some(w) => {
                 st.wizard = Some(WizardRun::start(w));
                 st.input.clear();
+                st.follow_note.clear();
                 st.mode = Mode::Wizard;
                 vec![]
             }
@@ -536,6 +545,10 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 st.mode = Mode::Normal;
                 return vec![];
             }
+            // Only from the plain view: never over a prompt, a wizard or a line being typed.
+            if !matches!(st.mode, Mode::Normal) {
+                return vec![];
+            }
             // A filter must never hide something that needs you (as with `g`).
             if st.board.needs_me.is_empty() && !st.all.needs_me.is_empty() {
                 set_query(st, String::new());
@@ -551,13 +564,82 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.search_matches.clear();
             st.search_hit = 0;
             st.mode = Mode::Inbox;
-            // The list opens on the session that waited longest; the app moved the
-            // selection, so answers are held for a moment (see `jumped`).
-            if st.selected.as_ref().is_none_or(|s| !order.contains(s)) {
+            // The list always opens on its top row, the session that waited longest (the
+            // header says so). Opening is always held like a move the app made (`jumped`):
+            // the overlay just came up over the screen (possibly from `--inbox`, possibly
+            // over history that was scrolled back), so no answer lands before it was read.
+            if st.selected.as_ref() != Some(&first) {
                 select(st, first);
-                st.mark_jumped();
             }
+            st.mark_jumped();
             vec![]
+        }
+        // Skip: on to the next waiting session, nothing is answered. An app-driven move:
+        // the full answer hold starts again and the terminal is back at live.
+        Action::InboxSkip => {
+            if !matches!(st.mode, Mode::Inbox) {
+                return vec![];
+            }
+            st.term_back = 0;
+            let order = crate::inbox::order(st);
+            let next = match st.selected.as_ref() {
+                Some(cur) => crate::inbox::next_after(&order, cur),
+                None => order.first().cloned(),
+            };
+            match next {
+                Some(n) => {
+                    select(st, n);
+                    st.mark_jumped();
+                    vec![]
+                }
+                None => toast(st, "Nothing else is waiting"),
+            }
+        }
+        // Snooze the highlighted row for an hour through the gated overlay verb (the same
+        // command `z` issues), then go on like after an answer. Never an answer itself.
+        Action::InboxSnooze => {
+            if !matches!(st.mode, Mode::Inbox) {
+                return vec![];
+            }
+            // Inside the hold the highlight just moved: a second press would snooze a row
+            // nobody has looked at.
+            if st.jumped {
+                return toast(
+                    st,
+                    "The selection just changed — check the session, then snooze",
+                );
+            }
+            if !inbox_row_is_selected(st) {
+                return toast(st, "Pick a session in the list first");
+            }
+            let cmds = overlay(st, ctx, |_| OverlayEdit::Snooze(Some(3600)));
+            if let (false, Some(cur)) = (cmds.is_empty(), st.selected.clone()) {
+                st.term_back = 0;
+                let order = crate::inbox::order(st);
+                if let Some(n) = crate::inbox::next_after(&order, &cur) {
+                    select(st, n);
+                    st.mark_jumped();
+                }
+            }
+            cmds
+        }
+        Action::CopyQuestion => {
+            if !matches!(st.mode, Mode::Inbox) {
+                return vec![];
+            }
+            match st.selected.clone().filter(|_| inbox_row_is_selected(st)) {
+                Some(id) => vec![Cmd::CopyQuestion(id)],
+                None => toast(st, "Pick a session in the list first"),
+            }
+        }
+        Action::CopyMatch => {
+            let hit = st.search_matches.get(st.search_hit).copied();
+            match (st.selected.clone(), hit) {
+                (Some(id), Some(back)) if !st.search.is_empty() => {
+                    vec![Cmd::CopyMatch { id, back }]
+                }
+                _ => toast(st, "No search match to copy"),
+            }
         }
         Action::InboxMove(by) => {
             let order = crate::inbox::order(st);
@@ -588,8 +670,25 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             };
             match crate::next_steps::prefilled_wizard(ctx.cfg, &repo) {
                 Some(run) => {
+                    // At the task step the input starts with a note on what this follows:
+                    // plain text the user sees, edits or deletes before Enter.
+                    let at_task = ctx
+                        .cfg
+                        .wizard
+                        .iter()
+                        .find(|w| w.id == run.id)
+                        .is_some_and(|w| {
+                            w.steps
+                                .get(run.step)
+                                .is_some_and(|s| s.ask == "task" && s.kind != "choice")
+                        });
                     st.wizard = Some(run);
                     st.input.clear();
+                    st.follow_note.clear();
+                    if at_task {
+                        st.input = crate::next_steps::follow_up_note(&v);
+                        st.follow_note = st.input.clone();
+                    }
                     st.choice = 0;
                     st.mode = Mode::Wizard;
                     vec![]
@@ -662,6 +761,15 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             vec![]
         }
         Action::ScrollTerm(by) => {
+            // Behind the help overlay these keys page the help, nothing else.
+            if st.help && matches!(st.mode, Mode::Normal) {
+                st.help_page = if -by > 0 {
+                    st.help_page.saturating_add(1)
+                } else {
+                    st.help_page.saturating_sub(1)
+                };
+                return vec![];
+            }
             // The shell clamps to what the terminal actually keeps (`TermSnap::max_back`).
             st.term_back = (st.term_back as i64 + i64::from(by)).clamp(0, 100_000) as usize;
             vec![]
@@ -827,6 +935,8 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         }
         Action::ToggleHelp => {
             st.help = !st.help;
+            st.help_query.clear();
+            st.help_page = 0;
             vec![]
         }
         Action::ZoomIn | Action::ZoomOut | Action::ZoomReset => {
@@ -879,6 +989,15 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             None => toast(st, "No session selected"),
         },
         Action::InspScroll(by) => {
+            // Behind the help overlay these keys page the help, nothing else.
+            if st.help && matches!(st.mode, Mode::Normal) {
+                st.help_page = if by > 0 {
+                    st.help_page.saturating_add(1)
+                } else {
+                    st.help_page.saturating_sub(1)
+                };
+                return vec![];
+            }
             // The shell clamps against the real content (`paging::scroll`) and writes back.
             st.insp_top = (st.insp_top as i64 + i64::from(by)).clamp(0, 100_000) as usize;
             vec![]
@@ -897,6 +1016,12 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         Action::Cancel => {
             // Esc peels one layer: help, then an open prompt, then terminal scrollback,
             // the fleet filter, the marks.
+            if st.help && matches!(st.mode, Mode::Normal) && !st.help_query.is_empty() {
+                st.help_query.clear();
+                st.help_page = 0;
+                return vec![];
+            }
+            st.help_page = 0;
             let plain = !st.help && matches!(st.mode, Mode::Normal);
             if matches!(st.mode, Mode::Search) {
                 st.search.clear();
@@ -981,6 +1106,12 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             }
             Mode::Wizard => {
                 // Enter on a choice step takes the highlighted match (default: the first).
+                // Invalid input is refused in words and stays in the field to be fixed.
+                if let Some(msg) = crate::wizard::check_state(st, ctx.cfg).message() {
+                    st.mode = Mode::Wizard;
+                    st.toast = Some(Toast::warn(msg));
+                    return vec![];
+                }
                 let picks = wizard_matches(st, ctx.cfg);
                 let typed = std::mem::take(&mut st.input);
                 let input = match picks.get(st.choice.min(picks.len().saturating_sub(1))) {
@@ -1117,6 +1248,12 @@ pub fn set_board(st: &mut UiState, all: Board) {
 
 /// Text typed while in `LineInput` / `Wizard` / `Filter`.
 pub fn type_text(st: &mut UiState, text: &str) {
+    if st.help && matches!(st.mode, Mode::Normal) {
+        if crate::help::type_text(&mut st.help_query, text) {
+            st.help_page = 0;
+        }
+        return;
+    }
     match &mut st.mode {
         Mode::LineInput { buf, .. } => buf.push_str(text),
         Mode::Note { buf, .. } => buf.push_str(text),
@@ -1146,6 +1283,11 @@ pub fn type_text(st: &mut UiState, text: &str) {
 }
 
 pub fn backspace(st: &mut UiState) {
+    if st.help && matches!(st.mode, Mode::Normal) {
+        st.help_query.pop();
+        st.help_page = 0;
+        return;
+    }
     match &mut st.mode {
         Mode::LineInput { buf, .. } => {
             buf.pop();

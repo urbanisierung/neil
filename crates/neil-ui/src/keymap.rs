@@ -220,6 +220,15 @@ pub enum Action {
     SearchPrev,
     /// Copy the visible terminal page to the system clipboard as plain text.
     CopyTerm,
+    /// Inbox: move the highlight to the next waiting session without answering (wraps).
+    /// Only resolved while the inbox is open (the stable-order key there); not bindable.
+    InboxSkip,
+    /// Inbox: snooze the highlighted session for an hour, then go on (not bindable).
+    InboxSnooze,
+    /// Inbox: copy the highlighted question, as displayed (redacted), to the clipboard.
+    CopyQuestion,
+    /// History search: copy only the matched line the view sits on.
+    CopyMatch,
 }
 
 impl Action {
@@ -265,6 +274,7 @@ impl Action {
             "term_page_up" => Self::ScrollTerm(TERM_PAGE),
             "term_page_down" => Self::ScrollTerm(-TERM_PAGE),
             "term_live" => Self::TermLive,
+            "copy_match" => Self::CopyMatch,
             _ => {
                 if let Some(n) = s.strip_prefix("answer_option:") {
                     return n
@@ -348,6 +358,7 @@ impl Keymap {
             ("ctrl+g", SearchNext),
             ("ctrl+shift+g", SearchPrev),
             ("ctrl+y", CopyTerm),
+            ("ctrl+shift+y", CopyMatch),
             ("[", InspScroll(-INSP_PAGE)),
             ("]", InspScroll(INSP_PAGE)),
         ];
@@ -437,11 +448,17 @@ impl Keymap {
                 | Action::InboxMove(_)
                 | Action::InspScroll(_)
         );
-        if repeat && !moves {
-            return None;
-        }
+        // Behind the help overlay only closing it and paging it work (the page keys are the
+        // inspector / terminal page keys); every other key is search text for the shell.
         let covered = st.help && matches!(st.mode, Mode::Normal);
-        if covered && !matches!(a, Action::Cancel | Action::ToggleHelp) {
+        if covered {
+            return match a {
+                Action::Cancel | Action::ToggleHelp if !repeat => Some(a),
+                Action::InspScroll(_) | Action::ScrollTerm(_) => Some(a),
+                _ => None,
+            };
+        }
+        if repeat && !moves {
             return None;
         }
         Some(a)
@@ -466,6 +483,10 @@ impl Keymap {
                 Action::SelectDown | Action::NextNeedsMe => Some(Action::InboxMove(1)),
                 Action::SelectUp => Some(Action::InboxMove(-1)),
                 Action::ToggleInbox | Action::Cancel => Some(Action::Cancel),
+                // Skip / snooze / copy never answer: they move on, or only read.
+                Action::ToggleStable => Some(Action::InboxSkip),
+                Action::Snooze => Some(Action::InboxSnooze),
+                Action::CopyTerm => Some(Action::CopyQuestion),
                 _ => None,
             },
             Mode::Confirm(q) => match (c.key.as_str(), c.ctrl || c.alt) {
@@ -485,6 +506,12 @@ impl Keymap {
                     .0
                     .get(c)
                     .filter(|a| matches!(a, Action::SearchNext | Action::SearchPrev))
+                    .cloned(),
+                // Same whitelist for copying the matched line (read-only).
+                _ if matches!(mode, Mode::Search) && c.ctrl && !c.alt && c.key == "y" => self
+                    .0
+                    .get(c)
+                    .filter(|a| matches!(a, Action::CopyMatch))
                     .cloned(),
                 ("down" | "tab", false) if list => Some(Action::ChoiceNext),
                 ("up", false) if list => Some(Action::ChoicePrev),

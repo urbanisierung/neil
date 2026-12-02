@@ -271,9 +271,17 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .pal.on .pal-kind { color: var(--cv-accent); }
 .pal-notice .pal-kind { width: 12px; }
 .pal-notice .pal-detail { flex: 1; text-align: right; }
-.help-grid { display: flex; flex-direction: row; flex-wrap: wrap; }
-.help-sec { width: 50%; display: flex; flex-direction: column; gap: 6px; }
-.help-sec .section-label { padding-left: 0; padding-top: var(--cv-s4); }
+.help-grid { display: flex; flex-direction: row; }
+/* one fixed line height: `help::rows` pages by it (LINE_PX) */
+.help-col { width: 50%; display: flex; flex-direction: column; }
+.help-line { height: 24px; flex: none; display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); white-space: nowrap; overflow: hidden; }
+.help-title { align-items: flex-end; padding-bottom: 2px; color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); font-weight: 600; }
+.help-head { display: flex; flex-direction: row; align-items: center; justify-content: space-between; height: 28px; }
+.help-search { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); height: 28px; font-family: var(--cv-mono); border-bottom: 1px solid var(--cv-border); }
+.help-count { color: var(--cv-fg-dim); margin-left: var(--cv-s3); }
+.help-empty { height: 48px; display: flex; align-items: center; color: var(--cv-fg-dim); }
+.help-foot { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s4); height: 28px; margin-top: var(--cv-s2); }
+.prompt-problem { color: var(--cv-warn-fg); font-size: var(--cv-fs-sm); }
 
 /* responsive: decided in `view::fit` and rendered conditionally (no display:none subtrees,
    see the note there); `.compact` only restyles what stays in the DOM */
@@ -308,6 +316,11 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .inbox-head { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); }
 .inbox-title { font-weight: 600; }
 .inbox-wait { color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); }
+.inbox-wait.warn { color: var(--cv-warn-fg); font-weight: 600; }
+.inbox-wait.hot { color: var(--cv-red-fg); font-weight: 700; }
+.inbox-pos { color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); font-family: var(--cv-mono); min-width: 18px; }
+.inbox-ctx { display: flex; flex-direction: column; margin-top: var(--cv-s1); padding: var(--cv-s1) var(--cv-s2); border-left: 2px solid var(--cv-border-strong); }
+.inbox-ctx-line { font-family: var(--cv-mono); font-size: var(--cv-fs-xs); color: var(--cv-fg-dim); white-space: pre; overflow: hidden; }
 .inbox-q { color: var(--cv-fg-dim); padding-left: var(--cv-s5); }
 .inbox-opts { display: flex; flex-direction: row; flex-wrap: wrap; gap: var(--cv-s2); padding-left: var(--cv-s5); }
 .inbox-opt { color: var(--cv-fg-faint); font-size: var(--cv-fs-sm); }

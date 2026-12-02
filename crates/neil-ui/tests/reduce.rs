@@ -120,6 +120,9 @@ fn line_input_and_wizard() {
     type_text(&mut s, "bad");
     assert!(reduce(&mut s, Submit, &ctx).is_empty());
     assert!(s.toast.is_some() && matches!(s.mode, Mode::Wizard));
+    // since iteration 6 a refused input stays in the field to be fixed
+    assert_eq!(s.input, "bad");
+    s.input.clear();
     type_text(&mut s, "acme/api");
     reduce(&mut s, Submit, &ctx);
     type_text(&mut s, "do it");

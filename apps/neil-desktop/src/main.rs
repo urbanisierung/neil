@@ -37,6 +37,10 @@ where
 
 async fn run(cli: Cli) -> Result<ExitCode> {
     let paths = wire::config_paths(cli.config.as_deref());
+    #[cfg(feature = "gui")]
+    if cli.inbox {
+        neil_ui::gui::start_in_inbox();
+    }
     match cli.cmd {
         Some(Cmd::Config(ConfigCmd::Check { path })) => {
             let paths = path.map(|p| vec![p]).unwrap_or(paths);
@@ -158,6 +162,7 @@ async fn run_app(paths: &[std::path::PathBuf]) -> Result<ExitCode> {
             detail: Arc::new(move |id| d.detail(id)),
             why: Arc::new(move |id| y.why(id)),
             open: Arc::new(wire::open_in_browser),
+            prefs_dir: Some(wire::data_dir(&w.cfg)),
         });
         stop.cancel();
     }

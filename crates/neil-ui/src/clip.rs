@@ -91,6 +91,13 @@ pub fn copy(text: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The line a history-search match sits on: by contract (`Orchestrator::vt_search`) the
+/// page read at the match's `back` offset shows it on its top row. `None` for a blank row.
+pub fn matched_line(page: &str) -> Option<String> {
+    let l = page.lines().next()?.trim_end();
+    (!l.trim().is_empty()).then(|| l.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

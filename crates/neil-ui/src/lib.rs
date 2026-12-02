@@ -8,6 +8,7 @@ pub mod decision;
 pub mod duration;
 #[cfg(feature = "gui")]
 pub mod gui;
+pub mod help;
 pub mod hints;
 pub mod inbox;
 pub mod keymap;
@@ -15,6 +16,7 @@ pub mod model;
 pub mod next_steps;
 pub mod paging;
 pub mod palette;
+pub mod prefs;
 pub mod render;
 pub mod search;
 pub mod view;

@@ -42,9 +42,24 @@ pub struct GuiHandle {
     pub why: Arc<WhyFn>,
     /// Opens a pull request in the system browser.
     pub open: Arc<OpenFn>,
+    /// Where the view preferences live (`prefs.rs`): the configured data dir, or the
+    /// demo's throwaway dir. `None` = nothing is loaded or saved.
+    pub prefs_dir: Option<std::path::PathBuf>,
 }
 
 static HANDLE: OnceLock<GuiHandle> = OnceLock::new();
+static START_INBOX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `--inbox`: the window opens with the inbox up, once the first board is there (the hook a
+/// notification click calls). It is the same action as the inbox key, hold included.
+pub fn start_in_inbox() {
+    START_INBOX.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// True once, when [`start_in_inbox`] was asked for.
+pub(crate) fn take_start_inbox() -> bool {
+    START_INBOX.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
 
 pub(crate) fn handle() -> &'static GuiHandle {
     HANDLE.get().expect("gui handle")

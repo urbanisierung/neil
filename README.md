@@ -23,10 +23,53 @@ Binary: `neil`.
 
 Cargo features: `gui`, `ghostty` (needs Zig), `web` (default), `keychain`, `full`.
 
+## Desktop app
+
+`cargo run -p neil-desktop --features gui` — three panes: fleet, terminal, inspector.
+Design, interaction model and safety invariants: [docs/UX.md](docs/UX.md).
+
+![Fleet with a decision card](docs/screenshots/02-fleet.png)
+
+- **Triage**: red means "needs you" and nothing else is loud. `g` jumps to the next one;
+  the inbox (`Shift+I`) lists them longest waiting first with the question, its terminal
+  context and the answer keys, then moves on after each answer.
+- **Answer safely**: `y` / `n` / `Enter` / `1`–`9` are only sent to a prompt that is pending
+  on the live screen, through a fresh guard; a toast says "sent ✓" or why not.
+- **Everything by keyboard, everything by pointer**: footer hints for the current mode,
+  searchable help (`?`), command palette (`Ctrl+P`).
+- **Housekeeping**: pin, mute, snooze, notes, marks for bulk actions, archive with undo.
+- **Read**: scrollback, history search, copy; rule trace (`w`), PR flow and policy tags.
+- Light / dark theme, zoom, responsive layout; theme, order and auto-advance are remembered.
+
+| | |
+|---|---|
+| ![Inbox](docs/screenshots/41-inbox.png) | ![Command palette](docs/screenshots/16-palette.png) |
+| ![Ended session: next steps](docs/screenshots/44-ended-next-steps.png) | ![Light theme](docs/screenshots/38-light.png) |
+
+| Key | Action | Key | Action |
+|---|---|---|---|
+| `j` / `k` | move | `g` | next session that needs you |
+| `y` `n` `Enter` `1`–`9` | answer the prompt | `i` | send a line |
+| `Shift+I` | inbox (`s` skip, `z` snooze, `Ctrl+Y` copy question) | `Shift+A` | answer-and-next everywhere |
+| `Ctrl+K` | new session | `f` | follow-up on an ended session |
+| `Ctrl+P` | command palette | `/` · `u` | filter · unread only |
+| `p` `m` `z` `e` | pin · mute · snooze · note | `Space` | mark (bulk `p` `m` `z` `a`) |
+| `a` · `x` | archive (`Ctrl+Z` undo) · terminate | `Ctrl+Shift+A` | archived drawer |
+| `PgUp` / `PgDn` / `End` | terminal history / live | `Ctrl+F` · `Ctrl+G` | search history · next match |
+| `Ctrl+Y` · `Ctrl+Shift+Y` | copy page · matched line | `w` · `o` | why this state · open PR |
+| `s` · `c` · `h` / `l` | order by name · fold group · fold children | `Shift+N` | notification trace |
+| `Ctrl+T` · `Ctrl+=` / `-` / `0` | theme · zoom | `?` | help (type to search) |
+
+Try it without any setup: `neil demo` (feature `gui`) runs scripted in-memory sessions
+through the real orchestrator in a throwaway directory; `neil demo --inbox` starts in the
+inbox. `scripts/ui-shots.sh` (`INSTALL_DEPS=1` the first time) drives that demo under Xvfb
+and writes `docs/screenshots/`; `CHECK=1` compares against the committed shots.
+
 ## CLI
 
 ```
-neil [--config PATH]                 # GUI (or headless host without `gui`)
+neil [--config PATH] [--inbox]       # GUI (or headless host without `gui`); --inbox opens the inbox
+neil demo [--inbox]                  # GUI on scripted in-memory sessions (feature `gui`)
 neil spawn --repo o/r --task "..." [--env ID] [--parent SID] [--title T]
 neil explain <SESSION_ID> [--json]
 neil config check [PATH]             # exit 0 ok / 2 with all errors

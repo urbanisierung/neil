@@ -33,16 +33,24 @@ pub fn InboxOverlay(v: InboxView, onaction: EventHandler<Action>) -> Element {
                             move |_| if !sel { onaction.call(Action::Select(id.clone())) }
                         },
                         div { class: "inbox-head",
+                            span { class: "inbox-pos", "{r.pos}." }
                             Dot { light: r.light }
                             span { class: "inbox-title", "{r.title}" }
                             if let Some(repo) = r.repo.clone() { span { class: "tag", "{repo}" } }
                             span { class: "spacer" }
-                            span { class: "inbox-wait",
+                            span { class: r.wait_tone.class(),
                                 if let Some(w) = r.wait.clone() { "waiting {w}" } else { "waiting" }
                             }
                         }
                         if let Some(card) = r.card.clone() {
                             DecisionCard { d: card, onaction: move |a| onaction.call(a) }
+                            if !r.context.is_empty() {
+                                div { class: "inbox-ctx", aria_label: "Terminal above the prompt",
+                                    for (i, l) in r.context.iter().enumerate() {
+                                        div { class: "inbox-ctx-line", key: "{i}", "{l}" }
+                                    }
+                                }
+                            }
                         } else {
                             div { class: "inbox-q", "{r.question}" }
                             if !r.options.is_empty() {

@@ -126,11 +126,16 @@ key i                            # refused in words: nothing was sent
 shot 04-refused-toast
 click 120 252; park              # "Paginate list endpoints": live, working, PR with a problem
 shot 05-working-pr-problem
-key question
-shot 06-help
-key Escape
+key question; sleep 1.0
+shot 06-help                     # grouped sections, paged to the window height
+typ "arch"                       # typing searches keys and labels; nothing reaches an action
+shot 06b-help-search
+key Escape; key Escape           # first Esc clears the query, the second closes
 key ctrl+k                       # wizard: first choice is highlighted, Enter takes it
 shot 07-wizard
+typ "zzz"                        # inline validation: no repo matches, Enter would refuse in words
+shot 07e-wizard-invalid
+key BackSpace BackSpace BackSpace
 key Return; typ "Add rate limiting to /login"
 shot 07b-wizard-task
 key ctrl+a 2>/dev/null || true
@@ -217,11 +222,10 @@ key End
 pick "Add token"                 # a working child: tell the scripted agent to ask something
 key i; typ "ask me before re-running"
 key Return; sleep 1.4            # a second pending y/n prompt: the inbox now has two items
-key shift+i; sleep 0.8           # inbox: longest waiting first, only the selected row has keys
+key shift+i; sleep 0.8           # inbox: opens on row 1, the longest-waiting one; context under the question
 shot 41-inbox
-key k; sleep 0.5                 # highlight the older one: the card moves with it
-shot 42-inbox-older
-key j; sleep 0.5                 # back on the new prompt
+key s; sleep 1.0                 # skip: on to the next item, nothing is answered (keys held 0.8 s)
+shot 42-inbox-skip
 key y; sleep 1.0                 # answer it: Neil goes on to the next waiting session, keys held
 shot 43-inbox-advanced
 key Escape; sleep 0.4

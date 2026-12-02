@@ -40,7 +40,11 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         Cmd::Overlay { id, edit } => o.set_overlay(&id, edit, Surface::Local).await,
         Cmd::OpenPr(l) => return open(&l),
         // Batches run through `bulk::run` (see `dispatch`).
-        Cmd::Batch(_) | Cmd::CopyTerm { .. } | Cmd::Refresh => Ok(()),
+        Cmd::Batch(_)
+        | Cmd::CopyTerm { .. }
+        | Cmd::CopyQuestion(_)
+        | Cmd::CopyMatch { .. }
+        | Cmd::Refresh => Ok(()),
     };
     r.map_err(|e| e.to_string())
 }
@@ -55,7 +59,17 @@ pub fn App() -> Element {
                 .unwrap_or_else(|_| Keymap::defaults()),
         )
     });
-    let mut ui = use_signal(UiState::default);
+    // View preferences (theme, order, auto-advance) come back from the data dir; a missing
+    // or broken file means defaults (`prefs.rs`).
+    let mut ui = use_signal(|| {
+        let mut st = UiState::default();
+        if let Some(dir) = h.prefs_dir.as_deref() {
+            crate::prefs::load(dir).apply(&mut st);
+        }
+        st
+    });
+    // Window height in logical px at 100 % zoom: pages the help overlay.
+    let mut win_h_px = use_signal(|| crate::Layout::WINDOW.1 as f32);
     let mut views = use_signal(Vec::<SessionView>::new);
     let mut term = use_signal(|| None::<TermSnap>);
     let mut detail = use_signal(SessionDetail::default);
@@ -66,6 +80,8 @@ pub fn App() -> Element {
     let mut foot_w = use_signal(|| crate::Layout::WINDOW.0 as f32);
     // Bumped by the UI when the board should be re-read at once (filter toggles).
     let mut kick = use_signal(|| 0u32);
+    // `--inbox`: set once by the first completed board read (see the effect below).
+    let mut boot_inbox = use_signal(|| false);
     let win = dioxus_native::use_window();
 
     // Terminal at ≤25 fps. The board is re-read when the event bus reports something (or the
@@ -83,7 +99,22 @@ pub fn App() -> Element {
             let (mut moved_seen, mut moved_left) = (Vec::<SessionId>::new(), 0u32);
             let mut jumped_left = 0u32;
             let mut jump_seen = 0u64;
+            let mut prefs_saved = crate::prefs::Prefs::of(&ui.peek());
             loop {
+                // A changed preference is written once (three fixed words, nothing else);
+                // a failure is reported without content and not retried until the next change.
+                if let Some(dir) = h.prefs_dir.as_deref() {
+                    let now = crate::prefs::Prefs::of(&ui.peek());
+                    if crate::prefs::changed(&mut prefs_saved, now) {
+                        // The write (with its fsync) runs off the UI thread.
+                        let dir = dir.to_path_buf();
+                        h.rt.spawn_blocking(move || {
+                            if let Err(e) = crate::prefs::save(&dir, now) {
+                                eprintln!("neil: view preferences not saved ({:?})", e.kind());
+                            }
+                        });
+                    }
+                }
                 // Anything on the bus (or a lagged receiver) means the board may have changed.
                 let mut dirty = tick == 0;
                 loop {
@@ -157,6 +188,10 @@ pub fn App() -> Element {
                     }
                     // Views carry ages, overlay flags and PRs: refresh with every read.
                     views.set(v);
+                    // The start flag is used up by the first board read, empty or not.
+                    if super::take_start_inbox() {
+                        boot_inbox.set(true);
+                    }
                 }
                 // Since when each needs-you session waits (inbox order, auto-advance): 1 Hz.
                 if tick.is_multiple_of(25) {
@@ -179,6 +214,9 @@ pub fn App() -> Element {
                     sz.height as f32 / sf,
                     ui.peek().zoom,
                 );
+                if *win_h_px.peek() != win_h.round() {
+                    win_h_px.set(win_h.round());
+                }
                 if *foot_w.peek() != win_w.round() {
                     foot_w.set(win_w.round());
                 }
@@ -326,6 +364,43 @@ pub fn App() -> Element {
                 });
                 continue;
             }
+            // Copy of the highlighted inbox question (redacted, as displayed) or of the one
+            // line a search match sits on. Same helper path as above: reads, never types.
+            if matches!(cmd, Cmd::CopyQuestion(_) | Cmd::CopyMatch { .. }) {
+                let o = h.orch.clone();
+                let task = h.rt.spawn_blocking(move || {
+                    let (text, done, none) = match &cmd {
+                        Cmd::CopyQuestion(id) => (
+                            o.screen_text(id)
+                                .and_then(|t| crate::inbox::question_text(&t)),
+                            "Copied question",
+                            "No question text to copy",
+                        ),
+                        Cmd::CopyMatch { id, back } => (
+                            o.vt_text_at(id, *back)
+                                .and_then(|t| crate::clip::matched_line(&t)),
+                            "Copied matched line (raw terminal text)",
+                            "No matched line to copy",
+                        ),
+                        _ => (None, "", "Nothing to copy"),
+                    };
+                    match text {
+                        None => Err(none.to_string()),
+                        Some(t) => crate::clip::copy(&t)
+                            .map(|()| done)
+                            .map_err(|e| format!("Not copied — {e}")),
+                    }
+                });
+                spawn(async move {
+                    let t = match tokio::task::unconstrained(task).await {
+                        Ok(Ok(m)) => crate::Toast::ok(m),
+                        Ok(Err(e)) => crate::Toast::warn(e),
+                        Err(e) => crate::Toast::error(format!("Not copied — {e}")),
+                    };
+                    ui.write().toast = Some(t);
+                });
+                continue;
+            }
             let label = view::cmd_label(&cmd, &ui.peek().all);
             let types = view::cmd_types(&cmd);
             let task = h.rt.spawn(exec(h.orch.clone(), h.open.clone(), cmd));
@@ -340,6 +415,17 @@ pub fn App() -> Element {
                 }
                 kick += 1;
             });
+        }
+    });
+
+    // `--inbox`: once the first board is in, open the inbox through the ordinary action
+    // (top row selected, answers held like after any move the app makes).
+    use_effect(move || {
+        if boot_inbox() {
+            boot_inbox.set(false);
+            if matches!(ui.peek().mode, Mode::Normal) {
+                dispatch.call(Action::ToggleInbox);
+            }
         }
     });
 
@@ -432,7 +518,13 @@ pub fn App() -> Element {
                     dispatch.call(Action::WizardBack)
                 }
                 None if c.key == "backspace" => backspace(&mut ui.write()),
-                None if !ctrl && !alt && !matches!(ui.peek().mode, Mode::Normal) => {
+                // Behind the help overlay a key that is not close / page is search text
+                // (never on auto-repeat: a held `?` must not write into the search).
+                None if !ctrl
+                    && !alt
+                    && (!matches!(ui.peek().mode, Mode::Normal)
+                        || (ui.peek().help && !event.repeat)) =>
+                {
                     let text = event.text.as_deref().unwrap_or_default();
                     if !text.is_empty() && !text.chars().any(char::is_control) {
                         type_text(&mut ui.write(), text);
@@ -529,7 +621,17 @@ pub fn App() -> Element {
         });
     }
     let prompt = view::prompt_view(&st, &h.cfg);
-    let help = st.help.then(|| view::help_sections(&keymap, &h.cfg));
+    let wizard_problem = crate::wizard::inline_problem(&st, &h.cfg);
+    let help = (st.help && matches!(st.mode, Mode::Normal))
+        .then(|| crate::help::view(&keymap, &h.cfg, &st.help_query, st.help_page, win_h_px()));
+    if let Some(page) = help.as_ref().map(|v| v.page).filter(|p| *p != st.help_page) {
+        // The page is clamped against the real content and written back.
+        spawn(async move {
+            if ui.peek().help_page != page {
+                ui.write().help_page = page;
+            }
+        });
+    }
     let snap = term();
     let decision = view.as_ref().and_then(|v| {
         view::decision_view(v, snap.as_ref().map(|t| t.text.as_str()), live, &keymap)
@@ -614,6 +716,9 @@ pub fn App() -> Element {
                                 span { class: "prompt-buf", "{p.buf}" }
                                 span { class: "caret" }
                             }
+                            if let Some(msg) = wizard_problem {
+                                div { class: "prompt-problem", "{msg}" }
+                            }
                             if !p.choices.is_empty() {
                                 div { class: "choices",
                                     for (i, c) in p.choices.into_iter().enumerate() {
@@ -677,25 +782,8 @@ pub fn App() -> Element {
             if let Some(c) = confirm {
                 ConfirmDialog { c, onaction: move |a| dispatch.call(a) }
             }
-            if let Some(sections) = help {
-                div { class: "overlay",
-                    div { class: "modal",
-                        div { class: "modal-title", "Keyboard shortcuts" }
-                        div { class: "help-grid",
-                            for s in sections {
-                                div { class: "help-sec", key: "{s.title}",
-                                    div { class: "section-label", "{s.title}" }
-                                    for hn in s.hints {
-                                        div { class: "help-row", key: "{hn.keys}{hn.label}",
-                                            span { class: "kbd", "{hn.keys}" }
-                                            span { class: "hint-label", "{hn.label}" }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            if let Some(hv) = help {
+                super::widgets::HelpOverlay { v: hv }
             }
         }
     }

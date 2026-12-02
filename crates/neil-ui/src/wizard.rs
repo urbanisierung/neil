@@ -124,3 +124,134 @@ impl WizardRun {
         }))
     }
 }
+
+/// Longest free-text answer the wizard takes (the prompt bar is one line; the spawn path
+/// itself sets no limit and stays the authority on everything else).
+pub const MAX_TEXT: usize = 2000;
+
+/// What is wrong with the text typed into the current step, if anything. Advisory: Enter
+/// refuses with the same words, and `submit` / the spawn path validate again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InputCheck {
+    Ok,
+    /// Nothing typed on a free-text step (quiet until Enter).
+    Empty {
+        step: String,
+    },
+    /// Only spaces typed.
+    Blank {
+        step: String,
+    },
+    TooLong {
+        step: String,
+        len: usize,
+        max: usize,
+    },
+    /// A choice step: nothing configured matches the fragment.
+    NoMatch {
+        step: String,
+        typed: String,
+    },
+}
+
+fn cut(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut t: String = s.chars().take(max.saturating_sub(1)).collect();
+    t.push('…');
+    t
+}
+
+impl InputCheck {
+    pub fn is_ok(&self) -> bool {
+        matches!(self, Self::Ok)
+    }
+
+    /// The words Enter refuses with (`None` = valid).
+    pub fn message(&self) -> Option<String> {
+        match self {
+            Self::Ok => None,
+            Self::Empty { step } => Some(format!("{step} is empty — type it, then Enter")),
+            Self::Blank { step } => Some(format!("{step} cannot be only spaces")),
+            Self::TooLong { step, len, max } => {
+                Some(format!("{step} is too long ({len} of {max} characters)"))
+            }
+            // The typed text is the user's own, shown back clipped.
+            Self::NoMatch { step, typed } => {
+                Some(format!("no {step} matches '{}'", cut(typed, 40)))
+            }
+        }
+    }
+
+    /// The line under the input while typing: as [`message`](Self::message), but an
+    /// untouched input says nothing.
+    pub fn inline(&self) -> Option<String> {
+        match self {
+            Self::Empty { .. } => None,
+            c => c.message(),
+        }
+    }
+}
+
+impl WizardRun {
+    /// Check `typed` against the current step.
+    pub fn check(&self, w: &Wizard, cfg: &Config, typed: &str) -> InputCheck {
+        let Some(v) = self.current(w, cfg) else {
+            return InputCheck::Ok;
+        };
+        let step = v.prompt;
+        if v.kind == "choice" {
+            // No input = the highlighted (first) choice; a step without choices is refused
+            // by `submit` in its own words.
+            return if !v.choices.is_empty() && self.matches(w, cfg, typed).is_empty() {
+                InputCheck::NoMatch {
+                    step,
+                    typed: typed.trim().to_string(),
+                }
+            } else {
+                InputCheck::Ok
+            };
+        }
+        let len = typed.trim().chars().count();
+        if typed.is_empty() {
+            InputCheck::Empty { step }
+        } else if len == 0 {
+            InputCheck::Blank { step }
+        } else if len > MAX_TEXT {
+            InputCheck::TooLong {
+                step,
+                len,
+                max: MAX_TEXT,
+            }
+        } else {
+            InputCheck::Ok
+        }
+    }
+}
+
+/// Check of the wizard input as the state stands (`Ok` outside the wizard).
+pub fn check_state(st: &crate::model::UiState, cfg: &Config) -> InputCheck {
+    let Some(run) = st.wizard.as_ref() else {
+        return InputCheck::Ok;
+    };
+    let Some(w) = cfg.wizard.iter().find(|w| w.id == run.id) else {
+        return InputCheck::Ok;
+    };
+    // A follow-up's prefilled note alone says nothing to do: it counts as empty.
+    let note = st.follow_note.trim();
+    if !note.is_empty()
+        && st.input.trim() == note
+        && let Some(v) = run.current(w, cfg).filter(|v| v.kind != "choice")
+    {
+        return InputCheck::Empty { step: v.prompt };
+    }
+    run.check(w, cfg, &st.input)
+}
+
+/// Inline message under the wizard input (`None` = nothing to say).
+pub fn inline_problem(st: &crate::model::UiState, cfg: &Config) -> Option<String> {
+    matches!(st.mode, crate::model::Mode::Wizard)
+        .then(|| check_state(st, cfg).inline())
+        .flatten()
+}

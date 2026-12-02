@@ -243,7 +243,21 @@ fn reply(input: &[u8]) -> String {
 
 pub async fn run() -> Result<ExitCode> {
     let dir = std::env::temp_dir().join(format!("neil-demo-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
+    // The dir must be ours: created now, private. One that is already there (a name in the
+    // shared temp dir can be planted) still runs the demo, but no preferences are read from
+    // or written to it.
+    let fresh = {
+        let mut b = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            b.mode(0o700);
+        }
+        b.create(&dir).is_ok()
+    };
+    if !fresh {
+        std::fs::create_dir_all(&dir)?;
+    }
     let fake = FakeBackend::new(vec![]);
     let mut cfg = neil_core::config::load_str(CONFIG)?;
     // A second repository, so a follow-up on the web sessions can carry its repo over.
@@ -409,6 +423,9 @@ pub async fn run() -> Result<ExitCode> {
         why: Arc::new(move |id| y.why(id)),
         // The demo starts no process: "open in browser" only reports what it would open.
         open: Arc::new(|_| Ok(())),
+        // View preferences live in the demo's own throwaway dir (fresh on every run, removed
+        // below): the demo never reads or writes the real data dir, so shots stay the same.
+        prefs_dir: fresh.then(|| dir.clone()),
     });
     stop.cancel();
     let _ = std::fs::remove_dir_all(&dir);
