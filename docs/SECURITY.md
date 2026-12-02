@@ -12,6 +12,10 @@
 | Plugins never write; capabilities granted per sha256 | `neil-plugin` (closed `Capability` enum, grant bound to component sha256, `request-write` only queues an effect) | `neil-plugin/tests/{registry,host}.rs` |
 | Plugins never block the app | `PluginHost::dispatch` = `try_send` to a bounded queue; fuel + epoch budget per call; suspend after repeated failures | `neil-plugin/tests/host.rs`, `benches/budgets.rs` |
 | Browser checks (Narro): local window only, explicit URL, host allowlist, closed CLI shapes, screenshots only as checked files under the data dir | `neil-narro`, `Orchestrator::narro_check` | `neil-narro/tests/narro.rs`, `neil-orchestrator/tests/narro.rs`, [NARRO.md](NARRO.md) |
+| Local web needs the per-launch token on every route; guards are server-side, single use, ≤30 s | `neil-desktop::web` (`/auth/<token>` → cookie, or `X-Neil-Token`) | `web.rs` tests |
+| Session prompt: no control characters, typed as one bracketed paste | `Orchestrator::spawn`, `neil-backend::cloud_cli::prompt_bytes` | `neil-backend/tests/cloud_cli.rs`, `e2e_fake.rs` |
+| Session environment: allowlist of inherited variables + the profile's own | `neil-core::config::process_env` | `neil-core/tests/profiles.rs` |
+| Data directory 0700, database and lock files 0600, no symlinked database (Unix) | `neil-storage::db` | `neil-storage/tests/db_perms.rs` |
 | Local web binds 127.0.0.1 only | `neil-desktop::web::LoopbackAddr` (sole ctor) | `web.rs` tests |
 | Workflows: repository files run only with a sha256 trust pin; `run` steps argv only (no implicit shell, no templating into a shell script, cleared env + baseline); secrets only `NEIL_SECRET_*`/keychain refs, redacted everywhere; GitHub writes only via compiled shapes + repo policy + persistent CAS journal, never retried; answers only into the run's own sessions via the guarded path; invalid ⇒ nothing runs | `neil-workflow` (`discover`, `validate`, `kinds`, `proc`, `engine`), `neil-desktop::workflows` | `neil-workflow/tests/*`, `neil-desktop/tests/wf_cli.rs` |
 | Registered CLI tools: argv only within allow patterns (deny wins, none ⇒ denied), no shell, cleared env; auth only as `keychain:`/`env:` refs; MCP-only tools' secrets never in the Claude process; values masked in output; unresolvable ⇒ spawn/call refused | `neil-tools` (`pattern`, `registry`, `run`, `mcp`), `neil-desktop::tools::ToolingBackend` | `neil-tools/tests/*`, `neil-desktop/tests/tools_cli.rs` |
@@ -26,3 +30,5 @@
 - Plugins are untrusted code: wasm sandbox with an empty WASI context (no files, env, args, sockets), memory cap, fuel and wall-clock budgets. Their text output is redacted, cut and rate limited. See [PLUGINS.md](PLUGINS.md).
 - Narro browser checks: the host allowlist covers the URL a check starts on. A page that is opened can still reach other hosts; this is reported (`off-allowlist`) but not blocked. See [NARRO.md](NARRO.md).
 - Packaging/signing (v0.4) is not part of this release.
+
+The last full review, with every finding and its fix, is in [SECURITY-REVIEW.md](SECURITY-REVIEW.md).
