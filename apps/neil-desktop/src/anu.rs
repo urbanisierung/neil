@@ -534,3 +534,119 @@ async fn mcp(file: &Path, profile: &str, identity: Option<&str>) -> Result<ExitC
         .await?;
     Ok(ExitCode::SUCCESS)
 }
+
+// ---------- window (palette / compose) ----------
+
+/// One identity as the window lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IdentityLine {
+    pub name: String,
+    pub handle: Option<String>,
+    pub active: bool,
+}
+
+/// Identities of `profile` (empty when `anu.toml` is missing or invalid).
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub fn identity_lines(file: &Path, profile: &str) -> Vec<IdentityLine> {
+    let Ok(f) = AnuFile::load(file) else {
+        return vec![];
+    };
+    let active = f.pick(profile, None).ok().map(|i| i.name.clone());
+    f.for_profile(profile)
+        .into_iter()
+        .map(|i| IdentityLine {
+            name: i.name.clone(),
+            handle: i.handle.clone(),
+            active: active.as_deref() == Some(i.name.as_str()),
+        })
+        .collect()
+}
+
+/// Palette "anu: use identity …".
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub fn use_identity(file: &Path, profile: &str, name: &str) -> Result<(), String> {
+    let mut f = AnuFile::load(file).map_err(|e| e.to_string())?;
+    f.set_active(profile, name).map_err(|e| e.to_string())?;
+    f.save(file).map_err(|e| e.to_string())
+}
+
+fn compose_draft(f: &AnuFile, profile: &str, text: &str) -> Result<Draft, String> {
+    let ident = f.pick(profile, None)?;
+    Ok(Draft::from_compose(
+        profile,
+        &ident.name,
+        text,
+        &f.settings(profile).default_topics,
+    ))
+}
+
+/// The compose box's preview: rendered text and its confirm code. No network, no key
+/// needed (the key, when available, is masked too).
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub fn compose_preview(file: &Path, profile: &str, text: &str) -> Result<(String, String), String> {
+    let f = AnuFile::load(file).map_err(|e| e.to_string())?;
+    let d = compose_draft(&f, profile, text)?;
+    let key = cli_key(profile, &d.identity).ok();
+    let p = prepare(&d, key.as_deref().map(|k| k.as_str())).map_err(|e| e.to_string())?;
+    Ok((p.render(), p.code))
+}
+
+/// Posts the compose text the user confirmed in the preview showing `code`. Refused when
+/// the text (or identity, profile, settings) no longer yields that exact preview.
+/// `Ok` = the line for a toast (with the record link when anu returned one).
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub async fn compose_post(
+    file: &Path,
+    profile: &str,
+    text: &str,
+    code: &str,
+) -> Result<String, String> {
+    let f = AnuFile::load(file).map_err(|e| e.to_string())?;
+    let d = compose_draft(&f, profile, text)?;
+    let key = cli_key(profile, &d.identity)?;
+    let p = prepare(&d, Some(&key)).map_err(|e| e.to_string())?;
+    let c = p.confirm(code).map_err(|e| e.to_string())?;
+    if p.body.to_string().contains(key.as_str()) {
+        return Err("refused: the post contains the identity's key".into());
+    }
+    let r = api()
+        .map_err(|e| e.to_string())?
+        .publish(&key, &c)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(match r.link {
+        Some(l) => format!("Posted to anu as {}: {l}", p.identity),
+        None => format!("Posted to anu as {}", p.identity),
+    })
+}
+
+/// The window's anu handle. The profile is read from the orchestrator at every call: a
+/// profile switch in the window applies to the next list / preview / post.
+#[cfg(feature = "gui")]
+pub fn gui_handle(o: std::sync::Arc<neil_orchestrator::Orchestrator>) -> neil_ui::gui::AnuHandle {
+    use std::sync::Arc;
+    let file = AnuFile::default_path();
+    let (f1, o1) = (file.clone(), o.clone());
+    let (f2, o2) = (file.clone(), o.clone());
+    let (f3, o3) = (file.clone(), o.clone());
+    neil_ui::gui::AnuHandle {
+        list: Arc::new(move || {
+            identity_lines(&f1, &o1.active_profile())
+                .into_iter()
+                .map(|l| neil_ui::AnuLine {
+                    name: l.name,
+                    handle: l.handle,
+                    active: l.active,
+                })
+                .collect()
+        }),
+        use_identity: Arc::new(move |name: &str| use_identity(&f2, &o2.active_profile(), name)),
+        preview: Arc::new(move |text: &str| compose_preview(&f3, &o3.active_profile(), text)),
+        post: Arc::new(
+            move |text: String, code: String| -> neil_ui::gui::SlackFuture {
+                let (file, profile) = (file.clone(), o.active_profile());
+                Box::pin(async move { compose_post(&file, &profile, &text, &code).await })
+            },
+        ),
+    }
+}

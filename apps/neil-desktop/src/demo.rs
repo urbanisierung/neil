@@ -520,6 +520,8 @@ pub async fn run() -> Result<ExitCode> {
         switch_profile: wire::profile_switcher(w.orchestrator.clone()),
         // The demo never talks to Slack.
         slack: None,
+        // Nor to anu.network.
+        anu: None,
         // View preferences live in the demo's own throwaway dir (fresh on every run, removed
         // below): the demo never reads or writes the real data dir, so shots stay the same.
         prefs_dir: Some(dir.clone()),

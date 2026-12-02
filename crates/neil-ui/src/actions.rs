@@ -2,7 +2,8 @@ use crate::{
     bulk::Batch,
     keymap::Action,
     model::{
-        ClaudeLink, Confirm, ConfirmKind, Mode, PrLink, SlackAct, SlackThreadItem, Toast, UiState,
+        AnuAct, ClaudeLink, Confirm, ConfirmKind, Mode, PrLink, SlackAct, SlackThreadItem, Toast,
+        UiState,
     },
     palette,
     wizard::{WizardProgress, WizardRun},
@@ -48,6 +49,9 @@ pub enum Cmd {
     /// A Slack thread act (open / mark read / unfollow / reply / follow); the app runs it
     /// off the UI thread and the outcome comes back as a toast.
     Slack(SlackAct),
+    /// An anu.network act (use identity / preview / post). `Post` only comes from Enter
+    /// in `Mode::AnuPreview`; the app runs it off the UI thread and answers with a toast.
+    Anu(AnuAct),
     /// Browser check through Narro, on the URL the user typed / confirmed (gated, checked
     /// against the host allowlist and run by the orchestrator).
     Narro {
@@ -952,6 +956,23 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             })]
         }
         Action::SlackRead | Action::SlackUnfollow => vec![],
+        Action::AnuComposeOpen => {
+            if st.anu.is_empty() {
+                return toast(st, ANU_OFF);
+            }
+            st.help = false;
+            st.mode = Mode::AnuCompose { buf: String::new() };
+            vec![]
+        }
+        Action::AnuUse(name) => vec![Cmd::Anu(AnuAct::Use(name))],
+        Action::AnuNewline => {
+            if let Mode::AnuCompose { buf } = &mut st.mode
+                && buf.chars().count() < ANU_MAX_TEXT
+            {
+                buf.push('\n');
+            }
+            vec![]
+        }
         Action::ToolInfo(name) => {
             let line = st.tools.iter().find(|t| t.name == name);
             let text = match line {
@@ -1319,8 +1340,13 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 st.marked.clear();
             }
             st.help = false;
-            // A reply being typed leaves to the list it came from.
-            st.mode = if matches!(st.mode, Mode::SlackReply { .. }) {
+            // A reply being typed leaves to the list it came from; the anu preview goes
+            // back to editing the same text.
+            st.mode = if let Mode::AnuPreview { text, .. } = &mut st.mode {
+                Mode::AnuCompose {
+                    buf: std::mem::take(text),
+                }
+            } else if matches!(st.mode, Mode::SlackReply { .. }) {
                 st.choice = st
                     .slack
                     .iter()
@@ -1443,6 +1469,18 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 }
                 vec![Cmd::Slack(SlackAct::Follow(buf.trim().to_string()))]
             }
+            // Enter in the compose box only asks for the preview; the text stays here
+            // until the app answers (`anu_previewed`) or reports why it cannot.
+            Mode::AnuCompose { buf } => {
+                if buf.trim().is_empty() {
+                    st.mode = Mode::AnuCompose { buf };
+                    return toast(st, "Nothing to post — write something first");
+                }
+                st.mode = Mode::AnuCompose { buf: buf.clone() };
+                vec![Cmd::Anu(AnuAct::Preview(buf))]
+            }
+            // The one place a post is emitted: the text and code the preview showed.
+            Mode::AnuPreview { text, code, .. } => vec![Cmd::Anu(AnuAct::Post { text, code })],
             Mode::Notices => {
                 let hit = st.notices.get(st.choice).map(|n| n.session.clone());
                 match hit {
@@ -1492,6 +1530,18 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             }
             Mode::Normal | Mode::Inbox => vec![],
         },
+    }
+}
+
+const ANU_OFF: &str = "No anu identity for this profile (add one with `neil anu`)";
+/// Longest compose text the box takes.
+const ANU_MAX_TEXT: usize = 8000;
+
+/// The app's answer to `AnuAct::Preview(text)`: show the preview, but only while the
+/// compose box still holds exactly that text (an edit meanwhile asks again at Enter).
+pub fn anu_previewed(st: &mut UiState, text: String, code: String, render: String) {
+    if matches!(&st.mode, Mode::AnuCompose { buf } if *buf == text) {
+        st.mode = Mode::AnuPreview { text, code, render };
     }
 }
 
@@ -1697,7 +1747,17 @@ pub fn type_text(st: &mut UiState, text: &str) {
                 buf.push_str(text);
             }
         }
-        Mode::Normal | Mode::Confirm(_) | Mode::Notices | Mode::Inbox | Mode::Slack => {}
+        Mode::AnuCompose { buf } => {
+            if buf.chars().count() + text.chars().count() <= ANU_MAX_TEXT {
+                buf.push_str(text);
+            }
+        }
+        Mode::Normal
+        | Mode::Confirm(_)
+        | Mode::Notices
+        | Mode::Inbox
+        | Mode::Slack
+        | Mode::AnuPreview { .. } => {}
     }
 }
 
@@ -1715,7 +1775,8 @@ pub fn backspace(st: &mut UiState) {
         | Mode::Snooze { buf, .. }
         | Mode::Narro { buf, .. }
         | Mode::SlackReply { buf, .. }
-        | Mode::SlackFollow { buf } => {
+        | Mode::SlackFollow { buf }
+        | Mode::AnuCompose { buf } => {
             buf.pop();
         }
         Mode::Wizard | Mode::Palette => {
@@ -1737,6 +1798,11 @@ pub fn backspace(st: &mut UiState) {
                 st.search_jump = false;
             }
         }
-        Mode::Normal | Mode::Confirm(_) | Mode::Notices | Mode::Inbox | Mode::Slack => {}
+        Mode::Normal
+        | Mode::Confirm(_)
+        | Mode::Notices
+        | Mode::Inbox
+        | Mode::Slack
+        | Mode::AnuPreview { .. } => {}
     }
 }

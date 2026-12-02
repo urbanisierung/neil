@@ -51,6 +51,23 @@ pub struct SlackHandle {
     pub act: Arc<SlackActFn>,
 }
 
+pub type AnuListFn = dyn Fn() -> Vec<crate::AnuLine> + Send + Sync;
+pub type AnuUseFn = dyn Fn(&str) -> Result<(), String> + Send + Sync;
+/// Compose text → (rendered preview, confirm code). Local only: no network.
+pub type AnuPreviewFn = dyn Fn(&str) -> Result<(String, String), String> + Send + Sync;
+/// (text, code) the user confirmed in the preview → the ok toast line (with the record
+/// link) or the error. Runs on `GuiHandle::rt`.
+pub type AnuPostFn = dyn Fn(String, String) -> SlackFuture + Send + Sync;
+
+/// anu.network for the active profile: its identities, switching the active one, the
+/// compose preview and the post (only ever with a code a preview showed).
+pub struct AnuHandle {
+    pub list: Arc<AnuListFn>,
+    pub use_identity: Arc<AnuUseFn>,
+    pub preview: Arc<AnuPreviewFn>,
+    pub post: Arc<AnuPostFn>,
+}
+
 /// Everything the GUI needs; built by `neil-desktop::wire`.
 pub struct GuiHandle {
     pub cfg: Arc<Config>,
@@ -82,6 +99,8 @@ pub struct GuiHandle {
     pub switch_profile: Arc<SwitchProfileFn>,
     /// Slack thread following (`None` = off: no palette entries, no overlay).
     pub slack: Option<SlackHandle>,
+    /// anu.network posting (`None` = off: no palette entries).
+    pub anu: Option<AnuHandle>,
     /// Where the view preferences live (`prefs.rs`): the configured data dir, or the
     /// demo's throwaway dir. `None` = nothing is loaded or saved.
     pub prefs_dir: Option<std::path::PathBuf>,

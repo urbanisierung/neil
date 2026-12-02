@@ -56,6 +56,18 @@ pub enum Mode {
     SlackFollow {
         buf: String,
     },
+    /// Writing a post for anu.network (multi-line; `Shift+Enter` breaks the line). `Enter`
+    /// only asks the app for a preview: nothing is posted from here.
+    AnuCompose {
+        buf: String,
+    },
+    /// The app's rendered preview of `text` (redaction notes and confirm `code` included).
+    /// Only `Enter` here posts, with exactly this text and code; `Esc` goes back to editing.
+    AnuPreview {
+        text: String,
+        code: String,
+        render: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +129,27 @@ pub enum SlackAct {
         mention: bool,
     },
     Follow(String),
+}
+
+/// One anu.network identity of the active profile as the window lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AnuLine {
+    pub name: String,
+    pub handle: Option<String>,
+    pub active: bool,
+}
+
+/// What the anu compose flow asks the app to do. `Post` is only ever emitted from
+/// `Mode::AnuPreview`, carrying the text and confirm code that preview showed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AnuAct {
+    /// Make the active identity the one posts go out as (local file write).
+    Use(String),
+    /// Render the preview of this compose text (no network). Answered through
+    /// `actions::anu_previewed` (or a toast with the error; the text stays in compose).
+    Preview(String),
+    /// Post the confirmed text; the outcome comes back as a toast.
+    Post { text: String, code: String },
 }
 
 /// A pull-request address that may be handed to the system browser. It can only be built
@@ -235,6 +268,9 @@ pub struct UiState {
     pub narro_url: std::collections::HashMap<SessionId, String>,
     /// Registered CLI tools (palette "Tool: …" entries).
     pub tools: Vec<ToolLine>,
+    /// anu.network identities of the active profile (palette "Post to anu" / "anu: use
+    /// identity …"; refreshed by the shell like `tools`).
+    pub anu: Vec<AnuLine>,
     /// Runnable workflows without required inputs (palette "Run workflow: …").
     pub workflows: Vec<String>,
     /// Live workflow log (newest last) and whether its overlay is open.

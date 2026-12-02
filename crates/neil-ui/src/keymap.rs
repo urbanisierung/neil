@@ -267,6 +267,12 @@ pub enum Action {
     NarroShot,
     /// A registered CLI tool picked in the palette: show its summary (not bindable).
     ToolInfo(String),
+    /// Write a post for anu.network (palette "Post to anu"; not bindable).
+    AnuComposeOpen,
+    /// Make this anu identity the active one (palette; not bindable).
+    AnuUse(String),
+    /// Line break in the anu compose box (`Shift+Enter`).
+    AnuNewline,
 }
 
 impl Action {
@@ -554,6 +560,12 @@ impl Keymap {
                 _ => None,
             },
             _ => match (c.key.as_str(), c.ctrl || c.alt) {
+                // The anu compose box is multi-line: Shift+Enter breaks the line, Enter
+                // asks for the preview. In the preview only a plain Enter posts.
+                ("enter", false) if c.shift && matches!(mode, Mode::AnuCompose { .. }) => {
+                    Some(Action::AnuNewline)
+                }
+                ("enter", false) if c.shift && matches!(mode, Mode::AnuPreview { .. }) => None,
                 ("enter", false) => Some(Action::Submit),
                 ("esc", _) => Some(Action::Cancel),
                 // Search: next / previous match on chords only; every plain key is text.

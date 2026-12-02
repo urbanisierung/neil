@@ -349,6 +349,29 @@ pub fn snapshot(
         action: Action::ToolInfo(t.name.clone()),
         light: None,
     }));
+    if !st.anu.is_empty() {
+        let active = st.anu.iter().find(|a| a.active).map(|a| a.name.as_str());
+        all.push(PaletteItem {
+            label: "Post to anu".into(),
+            detail: match active {
+                Some(n) => format!("anu · as {n} · preview before posting"),
+                None => "anu · preview before posting".into(),
+            },
+            keys: None,
+            action: Action::AnuComposeOpen,
+            light: None,
+        });
+    }
+    all.extend(st.anu.iter().filter(|a| !a.active).map(|a| PaletteItem {
+        label: format!("anu: use identity {}", a.name),
+        detail: match &a.handle {
+            Some(h) => format!("anu · {h}"),
+            None => "anu".into(),
+        },
+        keys: None,
+        action: Action::AnuUse(a.name.clone()),
+        light: None,
+    }));
     all.extend(sessions(st));
     all
 }

@@ -442,6 +442,7 @@ async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<
             open: Arc::new(wire::open_in_browser),
             switch_profile: wire::profile_switcher(w.orchestrator.clone()),
             slack: slack_threads::gui_handle(&w, profile),
+            anu: Some(anu::gui_handle(w.orchestrator.clone())),
             // The active profile's own data_dir when it has one, else the shared one.
             prefs_dir: Some(wire::prefs_dir(&w.cfg, &w.orchestrator.active_profile())),
             #[cfg(feature = "plugins")]

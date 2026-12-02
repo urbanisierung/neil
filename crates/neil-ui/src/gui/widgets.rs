@@ -330,6 +330,35 @@ pub fn SlackThreads(v: crate::SlackView, onaction: EventHandler<Action>) -> Elem
     }
 }
 
+/// anu compose box / preview. Lines are shown verbatim (the preview already carries the
+/// redaction notes and the confirm code); keys do the rest (Enter / Esc).
+#[component]
+pub fn AnuCompose(v: crate::AnuView) -> Element {
+    let last = v.lines.len().saturating_sub(1);
+    rsx! {
+        div { class: "overlay overlay-top",
+            div { class: "palette", role: "dialog", aria_label: "{v.title}",
+                div { class: "palette-input",
+                    span { class: "modal-title", "{v.title}" }
+                    span { class: "spacer" }
+                    span { class: "palette-count", "{v.identity}" }
+                }
+                div { class: if v.preview { "anu-body anu-preview" } else { "anu-body" },
+                    for (i, l) in v.lines.iter().enumerate() {
+                        div { class: "anu-line", key: "{i}",
+                            span { class: "prompt-buf", "{l}" }
+                            if !v.preview && i == last {
+                                span { class: "caret" }
+                            }
+                        }
+                    }
+                }
+                div { class: "palette-empty", "{v.hint}" }
+            }
+        }
+    }
+}
+
 /// Help overlay: maps `help::view` (sections, page, search) one to one.
 #[component]
 pub fn HelpOverlay(v: crate::help::HelpView) -> Element {

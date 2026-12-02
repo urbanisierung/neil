@@ -724,6 +724,52 @@ fn slack_text(r: &Redactor, s: &str, max: usize) -> String {
     )
 }
 
+/// The anu compose / preview overlay. `lines` is the compose text or the app's rendered
+/// preview, one entry per line, shown verbatim.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnuView {
+    pub title: String,
+    /// The identity posts go out as (with its handle when known).
+    pub identity: String,
+    /// What the box takes (compose) or what happens next (preview).
+    pub hint: String,
+    pub lines: Vec<String>,
+    /// The preview (Enter posts) rather than the editable compose box.
+    pub preview: bool,
+}
+
+pub const ANU_COMPOSE_HINT: &str = "First line: headline; the rest: summary. Optional lines: \
+     `kind: release`, `url: https://…`, `topics: a, b`, `products: x`, fields like \
+     `version: 1.2.0`. Enter: preview (nothing is posted yet) · Shift+Enter: new line";
+
+pub fn anu_view(st: &UiState) -> Option<AnuView> {
+    let identity = match st.anu.iter().find(|a| a.active) {
+        Some(a) => match &a.handle {
+            Some(h) => format!("as {} ({h})", a.name),
+            None => format!("as {}", a.name),
+        },
+        None => "no active identity".into(),
+    };
+    let split = |t: &str| t.split('\n').map(str::to_string).collect::<Vec<_>>();
+    match &st.mode {
+        Mode::AnuCompose { buf } => Some(AnuView {
+            title: "Post to anu".into(),
+            identity,
+            hint: ANU_COMPOSE_HINT.into(),
+            lines: split(buf),
+            preview: false,
+        }),
+        Mode::AnuPreview { render, .. } => Some(AnuView {
+            title: "Post to anu — preview".into(),
+            identity,
+            hint: "Enter: post · Esc: edit".into(),
+            lines: split(render),
+            preview: true,
+        }),
+        _ => None,
+    }
+}
+
 /// An error line from the app for a toast: redacted, one line, clipped.
 pub fn slack_error(e: &str) -> String {
     format!(
@@ -911,6 +957,12 @@ pub fn footer_hints(
             fixed("Esc", "cancel"),
         ],
         Mode::SlackFollow { .. } => vec![fixed("Enter", "follow"), fixed("Esc", "cancel")],
+        Mode::AnuCompose { .. } => vec![
+            fixed("Enter", "preview"),
+            fixed("Shift+Enter", "new line"),
+            fixed("Esc", "cancel"),
+        ],
+        Mode::AnuPreview { .. } => vec![fixed("Enter", "post"), fixed("Esc", "edit")],
         Mode::Confirm(c) => vec![
             fixed(
                 "y",
@@ -981,6 +1033,7 @@ pub fn mode_label(st: &UiState) -> &'static str {
         Mode::Snooze { .. } => "SNOOZE",
         Mode::Notices => "NOTICES",
         Mode::Slack | Mode::SlackReply { .. } | Mode::SlackFollow { .. } => "SLACK",
+        Mode::AnuCompose { .. } | Mode::AnuPreview { .. } => "ANU",
         Mode::Inbox => "INBOX",
         Mode::Confirm(_) => "CONFIRM",
     }
@@ -1272,7 +1325,9 @@ pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
         | Mode::Confirm(_)
         | Mode::Notices
         | Mode::Inbox
-        | Mode::Slack => None,
+        | Mode::Slack
+        | Mode::AnuCompose { .. }
+        | Mode::AnuPreview { .. } => None,
         Mode::SlackReply { buf, id, mention } => Some(PromptView {
             label: format!(
                 "reply to “{}” ({}) ›",
@@ -2269,6 +2324,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         ),
         Cmd::Batch(_)
         | Cmd::Slack(_)
+        | Cmd::Anu(_)
         | Cmd::CopyTerm { .. }
         | Cmd::CopyQuestion(_)
         | Cmd::CopyMatch { .. }

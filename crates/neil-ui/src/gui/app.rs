@@ -6,8 +6,8 @@ use super::{
     terminal::Terminal,
     triage::{EndedPane, InboxOverlay},
     widgets::{
-        ConfirmDialog, DecisionCard, Dot, Empty, Hints, Notices, Palette, PillView, SlackThreads,
-        WfLog,
+        AnuCompose, ConfirmDialog, DecisionCard, Dot, Empty, Hints, Notices, Palette, PillView,
+        SlackThreads, WfLog,
     },
 };
 use crate::{
@@ -57,6 +57,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         // Batches run through `bulk::run` (see `dispatch`).
         Cmd::Batch(_)
         | Cmd::Slack(_)
+        | Cmd::Anu(_)
         | Cmd::CopyTerm { .. }
         | Cmd::CopyQuestion(_)
         | Cmd::CopyMatch { .. }
@@ -222,6 +223,12 @@ pub fn App() -> Element {
                     let wl = (h.wf_log)();
                     if ui.peek().wf_log != wl {
                         ui.write().wf_log = wl;
+                    }
+                    if let Some(an) = h.anu.as_ref() {
+                        let al = (an.list)();
+                        if ui.peek().anu != al {
+                            ui.write().anu = al;
+                        }
                     }
                     if let Some(sl) = h.slack.as_ref() {
                         let items = crate::slack_sorted((sl.list)());
@@ -416,6 +423,46 @@ pub fn App() -> Element {
                     ui.write().toast = Some(t);
                     kick += 1;
                 });
+                continue;
+            }
+            // anu: switching identity and the preview are local and quick; only the post
+            // (which the reducer emits from the preview alone) goes to the network, on the
+            // runtime, and its outcome comes back as a toast.
+            if let Cmd::Anu(act) = cmd {
+                let Some(an) = h.anu.as_ref() else {
+                    ui.write().toast = Some(crate::Toast::warn("anu is not available"));
+                    continue;
+                };
+                match act {
+                    crate::AnuAct::Use(name) => {
+                        ui.write().toast = Some(match (an.use_identity)(&name) {
+                            Ok(()) => crate::Toast::ok(format!("anu: posting as {name}")),
+                            Err(e) => crate::Toast::error(format!("anu: not switched — {e}")),
+                        });
+                        ui.write().anu = (an.list)();
+                    }
+                    crate::AnuAct::Preview(text) => match (an.preview)(&text) {
+                        Ok((render, code)) => {
+                            crate::anu_previewed(&mut ui.write(), text, code, render)
+                        }
+                        Err(e) => {
+                            ui.write().toast =
+                                Some(crate::Toast::error(format!("anu: no preview — {e}")))
+                        }
+                    },
+                    crate::AnuAct::Post { text, code } => {
+                        let task = h.rt.spawn((an.post)(text, code));
+                        ui.write().toast = Some(crate::Toast::ok("anu: posting…"));
+                        spawn(async move {
+                            let t = match tokio::task::unconstrained(task).await {
+                                Ok(Ok(m)) => crate::Toast::ok(m),
+                                Ok(Err(e)) => crate::Toast::error(format!("anu: not posted — {e}")),
+                                Err(e) => crate::Toast::error(format!("anu: not posted — {e}")),
+                            };
+                            ui.write().toast = Some(t);
+                        });
+                    }
+                }
                 continue;
             }
             // A batch is one orchestrator verb per session; the toast counts the outcome.
@@ -681,6 +728,7 @@ pub fn App() -> Element {
     });
     let notices = view::notices_view(&st, det.now.max(now()));
     let slack = view::slack_threads_view(&st, det.now.max(now()));
+    let anu = view::anu_view(&st);
     let theme = if st.light_theme { " theme-light" } else { "" };
     let palette = view::palette_view(&st, &keymap);
     let wf_log = st.wf_log_open.then(|| st.wf_log.clone());
@@ -919,6 +967,9 @@ pub fn App() -> Element {
             }
             if let Some(sv) = slack {
                 SlackThreads { v: sv, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some(av) = anu {
+                AnuCompose { v: av }
             }
             if let Some(c) = confirm {
                 ConfirmDialog { c, onaction: move |a| dispatch.call(a) }
