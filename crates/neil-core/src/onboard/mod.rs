@@ -2,6 +2,7 @@
 
 pub mod detect;
 pub mod probe;
+pub mod write;
 
 pub use detect::{
     Availability, BuildFeatures, Claude, Detected, DirHit, Gh, LayerHit, Limits, Login, detect,

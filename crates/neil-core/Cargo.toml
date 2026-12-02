@@ -17,6 +17,7 @@ thiserror.workspace = true
 time.workspace = true
 tokio.workspace = true
 toml.workspace = true
+toml_edit = "0.25.21"
 uuid.workspace = true
 
 [dev-dependencies]
