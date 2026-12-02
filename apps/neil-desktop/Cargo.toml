@@ -23,8 +23,13 @@ neil-github.workspace = true
 neil-bridge.workspace = true
 neil-orchestrator.workspace = true
 neil-ui.workspace = true
+neil-narro.workspace = true
 neil-update.workspace = true
 neil-plugin.workspace = true
+neil-workflow = { workspace = true, optional = true }
+toml.workspace = true
+neil-tools.workspace = true
+zeroize.workspace = true
 anyhow = "1"
 async-trait.workspace = true
 clap = { version = "4", features = ["derive"] }
@@ -40,14 +45,15 @@ axum = { version = "0.8", optional = true }
 keyring = { workspace = true, optional = true }
 
 [features]
-default = ["web", "plugins"]
+default = ["web", "os-notify", "plugins"]
+os-notify = ["neil-bridge/os-notify"]
 web = ["dep:axum"]
 gui = ["neil-ui/gui"]
 ghostty = ["neil-vt/ghostty"]
 keychain = ["neil-runner/keychain", "dep:keyring"]
 ## WebAssembly plugins (wasmtime). Off: `neil plugin` still manages the registry, nothing runs.
-plugins = ["neil-plugin/runtime"]
-full = ["web", "gui", "ghostty", "keychain", "plugins"]
+plugins = ["neil-plugin/runtime", "dep:neil-workflow"]
+full = ["web", "os-notify", "gui", "ghostty", "keychain", "plugins"]
 
 [dev-dependencies]
 assert_cmd = "2"

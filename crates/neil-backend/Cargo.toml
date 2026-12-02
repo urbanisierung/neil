@@ -13,7 +13,9 @@ thiserror.workspace = true
 portable-pty.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
+zeroize.workspace = true
 tokio = { workspace = true, features = ["rt","sync","time","macros","rt-multi-thread"] }
 
 [dev-dependencies]
 tempfile.workspace = true
+zeroize.workspace = true

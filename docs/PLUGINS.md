@@ -187,6 +187,8 @@ The runtime is the `plugins` cargo feature of `neil-desktop` (on by default, in 
 - Inbox items show as local notices; a dedicated plugin inbox panel is a follow-up.
 - `request-write` is logged and dropped; routing it to an approval card on the guarded
   write path is a follow-up.
-- Workflow step kinds are runnable through `PluginHost::run_step`; the workflow engine
-  calls them once it lands.
+- Workflow step kinds: `plugin::register_steps` adds them to a `neil_workflow::Registry`
+  (built-in kinds win on a name clash; input `{"params":…,"ctx":…}`, a JSON object answer
+  becomes the step outputs). The app calls it once the workflow engine is wired into
+  `neil` itself.
 - Changes need a restart (no hot reload).

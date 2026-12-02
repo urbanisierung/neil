@@ -17,6 +17,8 @@ neil-board.workspace = true
 neil-bridge.workspace = true
 neil-runner.workspace = true
 neil-github.workspace = true
+neil-narro.workspace = true
+uuid.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
 hex.workspace = true
@@ -28,4 +30,6 @@ tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 tokio-util.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
+tempfile.workspace = true
 neil-core = { workspace = true }

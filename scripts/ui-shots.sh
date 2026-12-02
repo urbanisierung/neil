@@ -284,6 +284,12 @@ key ctrl+y; sleep 0.8                             # copy the visible page (toast
 shot 57-copied
 key Escape; key Escape; park                      # clear the search again
 pick "Dark mode"                                  # back to the session that was selected
+key bracketright; park                            # browser checks (Narro, scripted adapter): verdict, findings, thumbnail
+shot 58-narro-result
+key bracketleft
+key b; typ "https://pr-212.preview.acme.dev/settings"   # `b`: the URL prompt; nothing runs before Enter
+shot 59-narro-prompt
+key Escape; park
 fit 1000 700
 key g; key j; key k              # selection changes at a narrow width (inspector not rendered)
 shot 14-narrow

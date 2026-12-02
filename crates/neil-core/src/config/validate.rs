@@ -1,4 +1,7 @@
-use super::{narrow::GuardCeiling, schema::Config};
+use super::{
+    narrow::GuardCeiling,
+    schema::{Config, NOTIFY_KINDS, NOTIFY_URGENCIES, NotifyCfg},
+};
 use crate::{error::ConfigError, light::LightRank};
 use std::collections::HashSet;
 
@@ -109,6 +112,13 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
             "must be webhook|socket",
         ));
     }
+    if let Some(t) = &cfg.bridges.slack_threads {
+        slack_threads(t, &mut e);
+    }
+
+    if let Some(n) = &cfg.integrations.narro {
+        validate_narro(n, &mut e);
+    }
 
     validate_profiles(cfg, &envs, &mut e);
     if let Some(b) = &cfg.backup {
@@ -130,6 +140,8 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
             ));
         }
     }
+
+    validate_notify(&cfg.notify, &mut e);
 
     // CEL expressions
     let mut exprs: Vec<(String, &str)> = vec![];
@@ -194,6 +206,109 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
     widen("write.*.shape".into(), &shapes, c.shapes);
 
     if e.is_empty() { Ok(()) } else { Err(e) }
+}
+
+fn validate_narro(n: &super::schema::Narro, e: &mut Vec<ConfigError>) {
+    let p = "integrations.narro";
+    // `narro` (looked up on PATH) or an absolute path: never relative to a run directory.
+    let bin_ok = n.bin == "narro"
+        || (std::path::Path::new(&n.bin).is_absolute() && !n.bin.chars().any(char::is_control));
+    if !bin_ok {
+        e.push(ConfigError::invalid(
+            format!("{p}.bin"),
+            "must be \"narro\" or an absolute path",
+        ));
+    }
+    if !(5..=900).contains(&n.timeout_secs) {
+        e.push(ConfigError::invalid(
+            format!("{p}.timeout_secs"),
+            "must be 5..=900",
+        ));
+    }
+    let vp = n
+        .viewport
+        .split_once('x')
+        .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)));
+    if !vp.is_some_and(|(w, h)| (240..=3840).contains(&w) && (240..=4320).contains(&h)) {
+        e.push(ConfigError::invalid(
+            format!("{p}.viewport"),
+            "must be WxH, e.g. 1280x800",
+        ));
+    }
+    for h in &n.allowed_hosts {
+        let name = h.strip_prefix("*.").unwrap_or(h);
+        let ok = name == "[::1]"
+            || (!name.is_empty()
+                && name.split('.').all(|l| {
+                    !l.is_empty()
+                        && l.bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                }));
+        // A bare `*.tld` would allow every site under a public suffix.
+        let too_wide = h.starts_with("*.") && !name.contains('.');
+        if !ok || too_wide {
+            e.push(ConfigError::invalid(
+                format!("{p}.allowed_hosts"),
+                format!("{h:?}: lower-case host or *.domain.tld"),
+            ));
+        }
+    }
+}
+
+fn slack_id(s: &str, first: &[char]) -> bool {
+    s.len() >= 2
+        && s.starts_with(first)
+        && s.chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+}
+
+fn slack_threads(t: &crate::config::SlackThreads, e: &mut Vec<ConfigError>) {
+    let k = "bridges.slack_threads";
+    let cred_ok = match t.credential.split_once(':') {
+        Some(("keychain", n)) => !n.is_empty() && !n.contains(char::is_whitespace),
+        Some(("env", n)) => {
+            !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        }
+        _ => false,
+    };
+    if !cred_ok {
+        e.push(ConfigError::invalid(
+            format!("{k}.credential"),
+            "must be keychain:<name> or env:<VAR>",
+        ));
+    }
+    if !t.claude_user_id.is_empty() && !slack_id(&t.claude_user_id, &['U', 'W', 'B']) {
+        e.push(ConfigError::invalid(
+            format!("{k}.claude_user_id"),
+            "must be a Slack user id (U…)",
+        ));
+    }
+    if t.claude_user_id.is_empty() && !t.channels.is_empty() {
+        e.push(ConfigError::invalid(
+            format!("{k}.claude_user_id"),
+            "required when channels are watched",
+        ));
+    }
+    for c in &t.channels {
+        if !slack_id(c, &['C', 'G', 'D']) {
+            e.push(ConfigError::invalid(
+                format!("{k}.channels"),
+                format!("{c:?} is not a channel id (C…)"),
+            ));
+        }
+    }
+    if t.poll_secs < 15 {
+        e.push(ConfigError::invalid(
+            format!("{k}.poll_secs"),
+            "must be >= 15 (Slack rate limits)",
+        ));
+    }
+    if t.workspace_host.contains(['/', ':', ' ']) {
+        e.push(ConfigError::invalid(
+            format!("{k}.workspace_host"),
+            "host only, e.g. acme.slack.com",
+        ));
+    }
 }
 
 fn validate_profiles(cfg: &Config, envs: &HashSet<&str>, e: &mut Vec<ConfigError>) {
@@ -265,6 +380,72 @@ fn validate_profiles(cfg: &Config, envs: &HashSet<&str>, e: &mut Vec<ConfigError
                     format!("unknown bridge {b:?} (os|slack)"),
                 ));
             }
+        }
+    }
+}
+
+fn hhmm(s: &str) -> bool {
+    let Some((h, m)) = s.split_once(':') else {
+        return false;
+    };
+    matches!((h.parse::<u32>(), m.parse::<u32>()), (Ok(h), Ok(m)) if h < 24 && m < 60 && m.to_string().len() <= 2)
+}
+
+fn validate_notify(n: &NotifyCfg, e: &mut Vec<ConfigError>) {
+    let urg = |path: String, u: &str, e: &mut Vec<ConfigError>| {
+        if !NOTIFY_URGENCIES.contains(&u) {
+            e.push(ConfigError::invalid(&path, "must be low|normal|critical"));
+        }
+    };
+    urg("notify.urgency".into(), &n.urgency, e);
+    let (qs, qe) = (n.quiet.start.as_str(), n.quiet.end.as_str());
+    if qs.is_empty() != qe.is_empty() || (!qs.is_empty() && !(hhmm(qs) && hhmm(qe))) {
+        e.push(ConfigError::invalid(
+            "notify.quiet",
+            "start and end must both be HH:MM (24h) or both empty",
+        ));
+    }
+    if n.quiet
+        .utc_offset_minutes
+        .is_some_and(|o| o.abs() > 14 * 60)
+    {
+        e.push(ConfigError::invalid(
+            "notify.quiet.utc_offset_minutes",
+            "out of range",
+        ));
+    }
+    if !n.sound_file.is_empty() && !std::path::Path::new(&n.sound_file).is_absolute() {
+        e.push(ConfigError::invalid(
+            "notify.sound_file",
+            "must be an absolute path",
+        ));
+    }
+    for (k, c) in &n.kinds {
+        if !NOTIFY_KINDS.contains(&k.as_str()) {
+            e.push(ConfigError::invalid(
+                format!("notify.kinds.{k}"),
+                format!("unknown kind (one of {})", NOTIFY_KINDS.join(" ")),
+            ));
+        }
+        if let Some(u) = &c.urgency {
+            urg(format!("notify.kinds.{k}.urgency"), u, e);
+        }
+        if c.sound_file
+            .as_deref()
+            .is_some_and(|f| !f.is_empty() && !std::path::Path::new(f).is_absolute())
+        {
+            e.push(ConfigError::invalid(
+                format!("notify.kinds.{k}.sound_file"),
+                "must be an absolute path",
+            ));
+        }
+    }
+    for (r, k) in &n.rules {
+        if !NOTIFY_KINDS.contains(&k.as_str()) {
+            e.push(ConfigError::invalid(
+                format!("notify.rules.{r}"),
+                format!("unknown kind {k:?}"),
+            ));
         }
     }
 }

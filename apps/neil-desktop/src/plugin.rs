@@ -122,7 +122,9 @@ pub fn cli(paths: &[PathBuf], c: PluginCmd) -> Result<ExitCode> {
 }
 
 #[cfg(feature = "plugins")]
-pub use runtime::start;
+#[allow(unused_imports)]
+// `register_steps` is called once the workflow engine is wired into the app
+pub use runtime::{register_steps, start};
 
 /// Adds the `[[rule]]`s of enabled, untampered plugins granted `rules` as attention
 /// rules named `plugin.<plugin>.<rule>`. They notify no bridge (they only raise
@@ -188,6 +190,68 @@ mod runtime {
     use neil_runner::Redactor;
     use std::{sync::Arc, time::Duration};
     use tokio_util::sync::CancellationToken;
+
+    /// A plugin `[[step]]` kind as a workflow step kind. The step's params and run
+    /// context go to the plugin as JSON (`{"params":…,"ctx":…}`); a JSON object answer
+    /// becomes the step's outputs, anything else lands in `output`. Never a write.
+    // Used once the workflow engine is wired into the app (see docs/PLUGINS.md).
+    #[cfg_attr(not(test), allow(dead_code))]
+    struct PluginStep {
+        host: Arc<PluginHost>,
+        plugin: String,
+        kind: &'static str,
+    }
+
+    #[async_trait::async_trait]
+    impl neil_workflow::StepKind for PluginStep {
+        fn name(&self) -> &'static str {
+            self.kind
+        }
+        fn validate(&self, _params: &toml::Table) -> Result<(), String> {
+            Ok(())
+        }
+        fn describe(&self, _params: &toml::Table) -> String {
+            format!("plugin {} step {}", self.plugin, self.kind)
+        }
+        async fn run(
+            &self,
+            cx: &neil_workflow::StepCx<'_>,
+        ) -> Result<neil_workflow::Outputs, String> {
+            let params = serde_json::to_value(cx.params).map_err(|e| e.to_string())?;
+            let input = serde_json::json!({ "params": params, "ctx": cx.ctx }).to_string();
+            let rx = self
+                .host
+                .run_step(self.kind, &input)
+                .map_err(|e| e.to_string())?;
+            let out = tokio::time::timeout(Duration::from_secs(10), rx)
+                .await
+                .map_err(|_| format!("plugin {} step {} timed out", self.plugin, self.kind))?
+                .map_err(|_| format!("plugin {} stopped", self.plugin))??;
+            Ok(match serde_json::from_str::<serde_json::Value>(&out) {
+                Ok(serde_json::Value::Object(m)) => m,
+                Ok(v) => [("output".to_string(), v)].into_iter().collect(),
+                Err(_) => [("output".to_string(), out.into())].into_iter().collect(),
+            })
+        }
+    }
+
+    /// Adds the step kinds of plugins granted `workflow-steps` to a workflow registry.
+    /// A kind that clashes with an existing one is skipped (built-ins win).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn register_steps(host: &Arc<PluginHost>, reg: &mut neil_workflow::Registry) {
+        for (plugin, s) in host.step_kinds() {
+            // Leaked once per kind at startup: the registry keys are `&'static str`.
+            let kind: &'static str = Box::leak(s.kind.into_boxed_str());
+            let step = PluginStep {
+                host: host.clone(),
+                plugin: plugin.clone(),
+                kind,
+            };
+            if let Err(e) = reg.register(Arc::new(step)) {
+                tracing::warn!(plugin, "plugin step skipped: {e}");
+            }
+        }
+    }
 
     /// Loads the enabled, granted, untampered plugins and wires them to the bus.
     /// `None` when there is nothing to run.
@@ -378,5 +442,44 @@ mod tests {
         let names: Vec<_> = cfg.attention.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["plugin.r.stale"]);
         assert!(cfg.attention[0].notify.is_empty());
+    }
+}
+
+#[cfg(all(test, feature = "plugins"))]
+mod runtime_tests {
+    use super::*;
+    use neil_plugin::host::{HostConfig, PluginHost};
+    use std::{fs, sync::Arc};
+
+    const FIXTURE: &[u8] =
+        include_bytes!("../../../crates/neil-plugin/tests/fixtures/test-plugin.wasm");
+
+    #[tokio::test]
+    async fn plugin_steps_register_as_workflow_kinds() {
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(
+            src.join("plugin.toml"),
+            "name = \"fx\"\nversion = \"1\"\napi = 1\ncapabilities = [\"workflow-steps\"]\n\
+             [[step]]\nkind = \"echo\"\n[[step]]\nkind = \"run\"\n",
+        )
+        .unwrap();
+        fs::write(src.join("plugin.wasm"), FIXTURE).unwrap();
+        let reg = Registry::open(t.path().join("plugins"));
+        reg.install(&src).unwrap();
+        reg.enable("fx", &[Capability::WorkflowSteps].into())
+            .unwrap();
+        let (host, _rx, errs) = PluginHost::start(reg.loadable().0, HostConfig::default());
+        assert!(errs.is_empty());
+        let host = Arc::new(host);
+        let mut wf = neil_workflow::Registry::builtin();
+        register_steps(&host, &mut wf);
+        // `run` is a built-in: the plugin cannot shadow it.
+        assert!(wf.get("echo").is_some());
+        let run = wf.get("run").unwrap().describe(&toml::Table::new());
+        assert!(!run.starts_with("plugin"), "{run}");
+        let rx = host.run_step("echo", "{}").unwrap();
+        assert_eq!(rx.await.unwrap().unwrap(), "{\"kind\":\"echo\",\"len\":2}");
     }
 }

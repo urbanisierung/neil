@@ -13,6 +13,7 @@ pub mod hints;
 pub mod inbox;
 pub mod keymap;
 pub mod model;
+pub mod narro;
 pub mod next_steps;
 pub mod paging;
 pub mod palette;
@@ -27,7 +28,7 @@ pub use actions::{Cmd, ReduceCtx, backspace, reduce, set_board, type_text};
 pub use keymap::{Action, KeyChord, Keymap};
 pub use model::{
     Confirm, ConfirmKind, HeaderBar, Layout, Mode, Notice, PluginCommand, PrInfo, PrLink,
-    SessionDetail, TermSnap, Toast, ToastKind, UiState, Why, header,
+    SessionDetail, TermSnap, Toast, ToastKind, ToolLine, UiState, Why, header,
 };
 pub use palette::PaletteItem;
 pub use render::{fleet_html, light_class, light_glyph};

@@ -130,6 +130,14 @@ fn commands(
         if allowed(cfg, "note") {
             add("Edit note…", "session", Action::EditNote);
         }
+        if cfg.integrations.narro.as_ref().is_some_and(|n| n.enabled) {
+            add(
+                "Run UI test in a browser (Narro)…",
+                "session",
+                Action::NarroTest,
+            );
+            add("Capture screenshot (Narro)…", "session", Action::NarroShot);
+        }
         add("Explain state (rule trace)", "session", Action::ToggleWhy);
         if !running && !s.archived && s.facts.repo.is_some() {
             add(
@@ -196,6 +204,15 @@ fn commands(
         },
         "view",
         Action::ToggleAdvance,
+    );
+    add(
+        if neil_core::notify_rt::muted() {
+            "Desktop notifications: unmute"
+        } else {
+            "Desktop notifications: mute until restart"
+        },
+        "settings",
+        Action::ToggleNotifyMute,
     );
     add("Filter sessions…", "view", Action::Filter);
     if !st.query.is_empty() {
@@ -287,6 +304,13 @@ pub fn snapshot(
             light: None,
         })
         .collect();
+    all.extend(st.tools.iter().map(|t| PaletteItem {
+        label: format!("Tool: {}", t.name),
+        detail: format!("tool · {}", t.detail),
+        keys: None,
+        action: Action::ToolInfo(t.name.clone()),
+        light: None,
+    }));
     all.extend(sessions(st));
     all
 }

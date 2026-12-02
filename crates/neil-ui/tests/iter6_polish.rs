@@ -570,3 +570,15 @@ fn the_untouched_follow_up_note_is_not_a_task() {
         [Cmd::Spawn(_)]
     ));
 }
+
+#[test]
+fn notify_mute_toggles_the_process_flag_and_palette_label() {
+    let (c, v) = (cfg(), views());
+    let mut st = state(&v);
+    neil_core::notify_rt::set_muted(false);
+    reduce(&mut st, Action::ToggleNotifyMute, &ctx!(c, v));
+    assert!(neil_core::notify_rt::muted());
+    assert!(st.toast.is_some());
+    reduce(&mut st, Action::ToggleNotifyMute, &ctx!(c, v));
+    assert!(!neil_core::notify_rt::muted());
+}

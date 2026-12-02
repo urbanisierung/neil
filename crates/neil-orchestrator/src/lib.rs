@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Session lifecycle, FIFO spawn queue, zero-token watchdog, auto-archive.
 pub mod archive;
+pub mod narro;
 mod orchestrator;
 pub mod queue;
 pub mod tree;

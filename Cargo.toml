@@ -44,5 +44,8 @@ neil-orchestrator = { path = "crates/neil-orchestrator" }
 tokio-util = "0.7"
 neil-github = { path = "crates/neil-github" }
 neil-ui = { path = "crates/neil-ui" }
+neil-narro = { path = "crates/neil-narro" }
 neil-update = { path = "crates/neil-update" }
 neil-plugin = { path = "crates/neil-plugin", default-features = false }
+neil-workflow = { path = "crates/neil-workflow" }
+neil-tools = { path = "crates/neil-tools" }

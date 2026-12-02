@@ -10,6 +10,8 @@ pub fn InspectorPane(
     actions: Vec<Choice>,
     why: Option<WhyView>,
     prs: Vec<PrCard>,
+    /// Browser-check results (`narro::cards`), newest first.
+    checks: Vec<crate::narro::NarroCard>,
     /// Key that opens the first pull request in the browser.
     open_key: Option<String>,
     timeline: Vec<TimelineItem>,
@@ -157,6 +159,34 @@ pub fn InspectorPane(
                         if let Some(k) = open_key.clone() { span { class: "kbd", "{k}" } }
                     }
                     span { class: "pr-url-text", "{c.url}" }
+                }
+            }
+        }
+        if p.has(B::Narro(0)) {
+            div { class: "section-label", "Browser checks" }
+        }
+        for (_, c) in checks.into_iter().enumerate().filter(|(i, _)| p.has(B::Narro(*i))) {
+            div { class: "card narro", key: "{c.run}",
+                div { class: "pr-head",
+                    span { class: "tl-dot tl-{c.tone.class()}" }
+                    span { class: "pr-num", "{c.kind}" }
+                    span { class: "tag verdict verdict-{c.verdict}", "{c.verdict}" }
+                    span { class: "pr-age", "{c.ago} ago" }
+                }
+                div { class: "narro-url", "{c.url}" }
+                div { class: "narro-sum", "{c.summary}" }
+                for (j, f) in c.findings.iter().enumerate() {
+                    div { class: "why why-eval", key: "f{j}",
+                        div { class: "why-line",
+                            span { class: "tl-dot tl-{f.tone.class()}" }
+                            span { class: "why-step", "{f.rule}" }
+                        }
+                        span { class: "why-expr", "{f.evidence}" }
+                    }
+                }
+                if c.more > 0 { div { class: "muted narro-more", "+{c.more} more in the run's findings" } }
+                if let Some(src) = c.thumb.clone() {
+                    img { class: "thumb", src: "{src}", alt: "Screenshot of {c.url}" }
                 }
             }
         }

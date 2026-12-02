@@ -11,7 +11,9 @@
 | Secrets only stdin/keychain; never logged/stored | `Secret` (no Debug/Serialize), `Redactor` on events, logs, bridge text | `redact.rs` |
 | Plugins never write; capabilities granted per sha256 | `neil-plugin` (closed `Capability` enum, grant bound to component sha256, `request-write` only queues an effect) | `neil-plugin/tests/{registry,host}.rs` |
 | Plugins never block the app | `PluginHost::dispatch` = `try_send` to a bounded queue; fuel + epoch budget per call; suspend after repeated failures | `neil-plugin/tests/host.rs`, `benches/budgets.rs` |
+| Browser checks (Narro): local window only, explicit URL, host allowlist, closed CLI shapes, screenshots only as checked files under the data dir | `neil-narro`, `Orchestrator::narro_check` | `neil-narro/tests/narro.rs`, `neil-orchestrator/tests/narro.rs`, [NARRO.md](NARRO.md) |
 | Local web binds 127.0.0.1 only | `neil-desktop::web::LoopbackAddr` (sole ctor) | `web.rs` tests |
+| Registered CLI tools: argv only within allow patterns (deny wins, none ⇒ denied), no shell, cleared env; auth only as `keychain:`/`env:` refs; MCP-only tools' secrets never in the Claude process; values masked in output; unresolvable ⇒ spawn/call refused | `neil-tools` (`pattern`, `registry`, `run`, `mcp`), `neil-desktop::tools::ToolingBackend` | `neil-tools/tests/*`, `neil-desktop/tests/tools_cli.rs` |
 
 ## Threat notes
 
@@ -21,4 +23,5 @@
 - Remote surface has no listening socket in this release (Slack inbound only).
 - The `gui` build pulls pre-release dependencies; treat it as experimental.
 - Plugins are untrusted code: wasm sandbox with an empty WASI context (no files, env, args, sockets), memory cap, fuel and wall-clock budgets. Their text output is redacted, cut and rate limited. See [PLUGINS.md](PLUGINS.md).
+- Narro browser checks: the host allowlist covers the URL a check starts on. A page that is opened can still reach other hosts; this is reported (`off-allowlist`) but not blocked. See [NARRO.md](NARRO.md).
 - Packaging/signing (v0.4) is not part of this release.

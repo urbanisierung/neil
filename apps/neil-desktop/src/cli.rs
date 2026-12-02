@@ -1,4 +1,4 @@
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -58,10 +58,17 @@ pub enum Cmd {
     #[command(subcommand)]
     Config(ConfigCmd),
     #[command(subcommand)]
+    Notify(NotifyCmd),
+    #[command(subcommand)]
     Secret(SecretCmd),
     /// Install, grant and manage WebAssembly plugins (see docs/PLUGINS.md)
     #[command(subcommand)]
     Plugin(PluginCmd),
+    /// Follow Slack threads where Claude is active (see docs/SLACK_THREADS.md)
+    #[command(subcommand)]
+    Slack(SlackCmd),
+    /// Registered CLI tools Claude sessions may use (gh, kubectl, scripts…)
+    Tools(ToolsArgs),
     /// Update neil to the latest GitHub release (sha256-verified, atomic replace)
     Update {
         /// Only report whether a newer release exists
@@ -80,6 +87,112 @@ pub enum ConfigCmd {
 pub enum SecretCmd {
     /// Read one line from stdin into the OS keychain
     Set { name: String },
+}
+
+#[derive(Subcommand)]
+pub enum SlackCmd {
+    /// List followed threads (unread first)
+    List {
+        #[arg(long)]
+        json: bool,
+        /// Every profile, not only the active one
+        #[arg(long)]
+        all: bool,
+    },
+    /// Follow a thread by its Slack link (`Copy link` on any message in it); uses the
+    /// active profile's Slack token
+    Follow { link: String },
+    /// Post a follow-up into a followed thread (`-` reads the text from stdin)
+    Reply {
+        id: i64,
+        text: String,
+        /// @-mention Claude so it picks the thread back up
+        #[arg(long)]
+        mention: bool,
+    },
+    /// Open the thread in Slack and mark it read
+    Open { id: i64 },
+    /// Mark a thread read
+    Read { id: i64 },
+    /// Stop following a thread (auto-discovery will not bring it back)
+    Unfollow { id: i64 },
+    /// Poll once now (discover + fetch new replies)
+    Poll,
+}
+
+#[derive(Subcommand)]
+pub enum NotifyCmd {
+    /// Show a test notification (ignores focus, quiet hours and dedupe; uses your sound and urgency settings)
+    Test {
+        /// One of: question_waiting session_done session_failed ci_failed review_comment workflow_done slack_reply
+        kind: Option<String>,
+    },
+}
+
+#[derive(Args)]
+pub struct ToolsArgs {
+    /// Registry file (default: $NEIL_TOOLS_FILE or <config dir>/neil/tools.toml)
+    #[arg(long, global = true)]
+    pub file: Option<PathBuf>,
+    #[command(subcommand)]
+    pub cmd: ToolsCmd,
+}
+
+#[derive(Subcommand)]
+pub enum ToolsCmd {
+    /// Register (or replace) a tool
+    Add(Box<AddTool>),
+    /// List registered tools
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Health check: run each tool's test argv (default --version) with its auth
+    Test { name: Option<String> },
+    /// Unregister a tool
+    Remove { name: String },
+    /// Show the Claude config a new session of the active profile gets (no secret values)
+    Preview,
+    /// Serve the tools over MCP on stdio (started by Claude, not by hand)
+    #[command(hide = true)]
+    Mcp,
+}
+
+#[derive(Args)]
+pub struct AddTool {
+    /// Tool name: 1-32 of a-z 0-9 - _ (also the MCP tool name)
+    pub name: String,
+    /// Program on PATH or absolute path
+    #[arg(long)]
+    pub bin: String,
+    /// When Claude should use it
+    #[arg(long)]
+    pub purpose: String,
+    /// Allowed argv pattern, e.g. "pr view *" (repeatable; none = every call refused)
+    #[arg(long)]
+    pub allow: Vec<String>,
+    /// Denied argv pattern (repeatable; deny wins)
+    #[arg(long)]
+    pub deny: Vec<String>,
+    /// Auth var: NAME=keychain:<entry> or NAME=env:<VAR> (repeatable; never a literal)
+    #[arg(long)]
+    pub env: Vec<String>,
+    /// Non-secret variable passed through from Neil's env (repeatable)
+    #[arg(long)]
+    pub pass_env: Vec<String>,
+    /// How Claude reaches it: mcp (enforced, default) | bash | both
+    #[arg(long, default_value = "mcp")]
+    pub expose: String,
+    #[arg(long)]
+    pub cwd: Option<String>,
+    #[arg(long, default_value_t = 60)]
+    pub timeout: u64,
+    /// Health-check arguments (default "--version"), e.g. "auth status"
+    #[arg(long)]
+    pub test: Option<String>,
+    /// Offer only in this profile (repeatable; none = all profiles)
+    #[arg(long = "only-profile")]
+    pub only_profile: Vec<String>,
 }
 
 #[derive(Subcommand)]

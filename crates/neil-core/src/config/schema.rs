@@ -353,11 +353,104 @@ cfg!(
         pub allowed_user_ids: Vec<String>,
     }
 );
+fn d_slack_credential() -> String {
+    "keychain:slack-user".into()
+}
+fn d_slack_poll() -> u32 {
+    60
+}
+fn d_slack_lookback() -> u32 {
+    72
+}
+
+cfg!(
+    /// Follow Slack threads where Claude (the Claude Slack app) is mentioned or replying.
+    /// Polls the Slack Web API; no public webhook. The token lives in the OS keychain or
+    /// an environment variable named by `credential`, never in config.
+    pub struct SlackThreads {
+        #[serde(default)]
+        pub enabled: bool,
+        /// Slack user id of the Claude app's bot user (`U…`). Needed for auto-discovery
+        /// and for @-mentioning Claude in follow-ups.
+        #[serde(default)]
+        pub claude_user_id: String,
+        /// Channel ids (`C…`/`G…`) scanned for threads Claude replied in. Empty ⇒ links only.
+        #[serde(default)]
+        pub channels: Vec<String>,
+        /// `keychain:<name>` or `env:<VAR>`; a non-default profile appends `.<profile>`
+        /// (keychain) or `_<PROFILE>` (env).
+        #[serde(default = "d_slack_credential")]
+        pub credential: String,
+        #[serde(default = "d_slack_poll")]
+        pub poll_secs: u32,
+        /// How far back auto-discovery looks for thread roots.
+        #[serde(default = "d_slack_lookback")]
+        pub lookback_hours: u32,
+        /// Workspace host for "open in Slack" links, e.g. `acme.slack.com`.
+        #[serde(default)]
+        pub workspace_host: String,
+    }
+);
+impl Default for SlackThreads {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            claude_user_id: String::new(),
+            channels: vec![],
+            credential: d_slack_credential(),
+            poll_secs: d_slack_poll(),
+            lookback_hours: d_slack_lookback(),
+            workspace_host: String::new(),
+        }
+    }
+}
+
 cfg!(
     #[derive(Default)]
     pub struct Bridges {
         #[serde(default)]
         pub slack: Option<Slack>,
+        #[serde(default)]
+        pub slack_threads: Option<SlackThreads>,
+    }
+);
+
+fn d_narro_bin() -> String {
+    "narro".into()
+}
+fn d_viewport() -> String {
+    "1280x800".into()
+}
+fn d_narro_timeout() -> u64 {
+    120
+}
+
+cfg!(
+    /// Browser checks through the local Narro CLI (`docs/NARRO.md`). Off unless `enabled`;
+    /// targets must be on `allowed_hosts` (empty ⇒ none). Runs only on an explicit user
+    /// action in the local window.
+    pub struct Narro {
+        #[serde(default)]
+        pub enabled: bool,
+        /// The `narro` executable (fixed by the first layer that sets it).
+        #[serde(default = "d_narro_bin")]
+        pub bin: String,
+        /// Hosts a check may open: exact names or `*.suffix`; plain http only for localhost.
+        #[serde(default)]
+        pub allowed_hosts: Vec<String>,
+        /// Browser viewport `WxH`.
+        #[serde(default = "d_viewport")]
+        pub viewport: String,
+        /// Per Narro command.
+        #[serde(default = "d_narro_timeout")]
+        pub timeout_secs: u64,
+    }
+);
+cfg!(
+    #[derive(Default)]
+    pub struct Integrations {
+        #[serde(default)]
+        pub narro: Option<Narro>,
     }
 );
 
@@ -400,6 +493,10 @@ cfg!(
         /// Absent ⇒ all configured bridges.
         #[serde(default)]
         pub notify: Option<Vec<String>>,
+        /// Browser checks (`[integrations.narro]`) for this profile's sessions: only these
+        /// of the global `allowed_hosts`. Absent ⇒ the global list; `[]` ⇒ no checks.
+        #[serde(default)]
+        pub narro_hosts: Option<Vec<String>>,
     }
 );
 
@@ -453,7 +550,115 @@ pub struct Config {
     pub wizard: Vec<Wizard>,
     pub write: BTreeMap<String, WriteCfg>,
     pub bridges: Bridges,
+    pub integrations: Integrations,
     pub profiles: BTreeMap<String, Profile>,
     pub backup: Option<BackupCfg>,
     pub update: UpdateCfg,
+    pub notify: NotifyCfg,
+}
+
+/// Event kinds a native notification can announce (`[notify.kinds.<kind>]`).
+pub const NOTIFY_KINDS: [&str; 8] = [
+    "question_waiting",
+    "session_done",
+    "session_failed",
+    "ci_failed",
+    "review_comment",
+    "workflow_done",
+    "slack_reply",
+    "test",
+];
+pub const NOTIFY_URGENCIES: [&str; 3] = ["low", "normal", "critical"];
+
+cfg!(
+    /// `[notify.quiet]`: no notifications between `start` and `end` (local `HH:MM`, may wrap
+    /// midnight). Both empty = no quiet hours.
+    #[derive(Default)]
+    pub struct NotifyQuiet {
+        #[serde(default)]
+        pub start: String,
+        #[serde(default)]
+        pub end: String,
+        /// Offset from UTC in minutes for the quiet window. Unset = system local time.
+        #[serde(default)]
+        pub utc_offset_minutes: Option<i32>,
+        /// `critical` notifications still pass during quiet hours.
+        #[serde(default)]
+        pub allow_critical: bool,
+    }
+);
+cfg!(
+    /// `[notify.kinds.<kind>]`: per-kind overrides of the `[notify]` defaults.
+    #[derive(Default)]
+    pub struct NotifyKind {
+        #[serde(default)]
+        pub enabled: Option<bool>,
+        #[serde(default)]
+        pub sound: Option<bool>,
+        #[serde(default)]
+        pub sound_name: Option<String>,
+        #[serde(default)]
+        pub sound_file: Option<String>,
+        #[serde(default)]
+        pub urgency: Option<String>,
+    }
+);
+fn d_dedupe() -> u64 {
+    60
+}
+fn d_per_min() -> u32 {
+    6
+}
+fn d_normal() -> String {
+    "normal".into()
+}
+cfg!(
+    /// `[notify]`: native OS notifications (see docs/NOTIFICATIONS.md).
+    pub struct NotifyCfg {
+        #[serde(default = "d_true")]
+        pub enabled: bool,
+        /// Stay silent while the neil window has focus.
+        #[serde(default = "d_true")]
+        pub only_when_unfocused: bool,
+        /// The same (kind, session) is shown at most once per this many seconds. 0 = off.
+        #[serde(default = "d_dedupe")]
+        pub dedupe_secs: u64,
+        /// Hard cap on notifications per minute across all kinds. 0 = unlimited.
+        #[serde(default = "d_per_min")]
+        pub max_per_minute: u32,
+        #[serde(default = "d_normal")]
+        pub urgency: String,
+        #[serde(default = "d_true")]
+        pub sound: bool,
+        /// OS sound name (empty = the OS default notification sound).
+        #[serde(default)]
+        pub sound_name: String,
+        /// Custom sound file (absolute path; wav/ogg/mp3 as far as the OS player takes it).
+        #[serde(default)]
+        pub sound_file: String,
+        #[serde(default)]
+        pub quiet: NotifyQuiet,
+        #[serde(default)]
+        pub kinds: BTreeMap<String, NotifyKind>,
+        /// Attention-rule name → kind, for rules the built-in name matching gets wrong.
+        #[serde(default)]
+        pub rules: BTreeMap<String, String>,
+    }
+);
+impl Default for NotifyCfg {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            only_when_unfocused: true,
+            dedupe_secs: d_dedupe(),
+            max_per_minute: d_per_min(),
+            urgency: d_normal(),
+            sound: true,
+            sound_name: String::new(),
+            sound_file: String::new(),
+            quiet: NotifyQuiet::default(),
+            kinds: BTreeMap::new(),
+            rules: BTreeMap::new(),
+        }
+    }
 }

@@ -39,6 +39,17 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         Cmd::Terminate(id) => o.terminate(&id).await,
         Cmd::Overlay { id, edit } => o.set_overlay(&id, edit, Surface::Local).await,
         Cmd::OpenPr(l) => return open(&l),
+        // The verdict is shown on the result card; only a check that could not complete
+        // (or was refused) becomes an error toast.
+        Cmd::Narro { id, kind, url } => {
+            return match o.narro_check(&id, kind, &url, Surface::Local).await {
+                Ok(r) => match r.error {
+                    Some(e) => Err(format!("{} did not complete: {e}", kind.label())),
+                    None => Ok(()),
+                },
+                Err(e) => Err(e.to_string()),
+            };
+        }
         // Batches run through `bulk::run` (see `dispatch`).
         Cmd::Batch(_)
         | Cmd::CopyTerm { .. }
@@ -121,6 +132,11 @@ pub fn App() -> Element {
                         });
                     }
                 }
+                // A clicked notification: bring the window up with the inbox open.
+                if neil_core::notify_rt::take_inbox_request() {
+                    win.focus_window();
+                    boot_inbox.set(true);
+                }
                 // Anything on the bus (or a lagged receiver) means the board may have changed.
                 let mut dirty = tick == 0;
                 loop {
@@ -182,6 +198,10 @@ pub fn App() -> Element {
                     let b = view::archive_drawer((h.build)(&v, ui.peek().filter), &archived);
                     if ui.peek().archived != archived {
                         ui.write().archived = archived;
+                    }
+                    let tl = (h.tools)();
+                    if ui.peek().tools != tl {
+                        ui.write().tools = tl;
                     }
                     let n = (h.notices)();
                     if ui.peek().notices != n && !matches!(ui.peek().mode, Mode::Notices) {
@@ -507,6 +527,7 @@ pub fn App() -> Element {
                 dispatch.call(Action::ScrollTerm(if up { steps } else { -steps }));
             }
         }
+        WindowEvent::Focused(f) => neil_core::notify_rt::set_focused(*f),
         WindowEvent::ModifiersChanged(m) => {
             let s = m.state();
             mods.set((s.control_key(), s.shift_key(), s.alt_key()));
@@ -635,7 +656,8 @@ pub fn App() -> Element {
         }
     }
     let tl = view::timeline(&det.events, det.now, 14);
-    let blocks = view::inspector_blocks(
+    let checks = crate::narro::cards(&det.events, det.now);
+    let mut blocks = view::inspector_blocks(
         &details,
         !attention.is_empty(),
         acts.len(),
@@ -643,6 +665,7 @@ pub fn App() -> Element {
         &prs,
         &tl.iter().map(|t| !t.detail.is_empty()).collect::<Vec<_>>(),
     );
+    crate::narro::insert_blocks(&mut blocks, crate::narro::blocks(&checks));
     let (page, top) = view::inspector_page(&blocks, st.insp_top, insp_px());
     if top != st.insp_top {
         // A scroll position is view state: write the clamped value back.
@@ -779,6 +802,7 @@ pub fn App() -> Element {
                         actions: acts,
                         why,
                         prs,
+                        checks,
                         page,
                         page_keys: (keymap.key_for(&Action::InspScroll(-crate::keymap::INSP_PAGE)), keymap.key_for(&Action::InspScroll(crate::keymap::INSP_PAGE))),
                         open_key: keymap.key_for(&Action::OpenPr),

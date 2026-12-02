@@ -30,6 +30,13 @@ pub enum Mode {
         buf: String,
         id: SessionId,
     },
+    /// Typing / confirming the URL of a browser check (Narro) for session `id`. Nothing runs
+    /// until Enter; the URL is never picked by Neil.
+    Narro {
+        buf: String,
+        id: SessionId,
+        kind: neil_narro::CheckKind,
+    },
     /// Notification trace: what Neil told you and when; `UiState::choice` is the row.
     Notices,
     /// Inbox: what needs you across the fleet, longest waiting first. The highlighted
@@ -92,8 +99,20 @@ impl PrLink {
     }
 }
 
+/// One registered CLI tool as the UI lists it (`neil tools`; read-only here).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ToolLine {
+    pub name: String,
+    /// Purpose, exposure and pattern counts (`tools::summary` in the app).
+    pub detail: String,
+}
+
 #[derive(Debug, Default)]
 pub struct UiState {
+    /// Last URL checked per session (prefills the next browser check; this window only).
+    pub narro_url: std::collections::HashMap<SessionId, String>,
+    /// Registered CLI tools (palette "Tool: …" entries).
+    pub tools: Vec<ToolLine>,
     /// The board as shown (narrowed by `query`).
     pub board: Board,
     /// The board before the text filter; counts in the top bar come from here.

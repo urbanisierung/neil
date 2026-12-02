@@ -1,17 +1,451 @@
+//! Native OS notifications: policy (pure, tested) + a thin OS backend.
+//!
+//! Everything a notification may show goes through [`Notifier::send`]: redacted, control
+//! characters stripped, clipped. Policy (enabled, per kind, mute, focus, quiet hours,
+//! dedupe, rate limit) is decided in [`Notifier::decide`] from plain data so it is testable
+//! without a desktop. Features (workflows, slack, plugins) call [`send_notification`].
 use crate::bridge::*;
 use async_trait::async_trait;
+use neil_core::{
+    Light, SessionId,
+    config::{NotifyCfg, NotifyKind},
+    notify_rt,
+};
 use neil_runner::Redactor;
+use std::{
+    collections::{HashMap, VecDeque},
+    path::PathBuf,
+    sync::{Arc, Mutex, OnceLock},
+    time::{SystemTime, UNIX_EPOCH},
+};
 use tokio::sync::mpsc;
 
-/// Desktop notification (feature `os-notify`); otherwise a no-op.
+const MAX_TITLE: usize = 80;
+const MAX_BODY: usize = 160;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    QuestionWaiting,
+    SessionDone,
+    SessionFailed,
+    CiFailed,
+    ReviewComment,
+    WorkflowDone,
+    SlackReply,
+    Test,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 8] = [
+        Kind::QuestionWaiting,
+        Kind::SessionDone,
+        Kind::SessionFailed,
+        Kind::CiFailed,
+        Kind::ReviewComment,
+        Kind::WorkflowDone,
+        Kind::SlackReply,
+        Kind::Test,
+    ];
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::QuestionWaiting => "question_waiting",
+            Kind::SessionDone => "session_done",
+            Kind::SessionFailed => "session_failed",
+            Kind::CiFailed => "ci_failed",
+            Kind::ReviewComment => "review_comment",
+            Kind::WorkflowDone => "workflow_done",
+            Kind::SlackReply => "slack_reply",
+            Kind::Test => "test",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Kind> {
+        Self::ALL.into_iter().find(|k| k.as_str() == s)
+    }
+    /// Kind for an attention rule: explicit `[notify.rules]` entry first, then the rule
+    /// name, then the light (red ⇒ somebody is waiting).
+    pub fn for_rule(cfg: &NotifyCfg, rule: &str, light: Light) -> Kind {
+        if let Some(k) = cfg.rules.get(rule).and_then(|k| Kind::parse(k)) {
+            return k;
+        }
+        let r = rule.to_lowercase();
+        let has = |w: &[&str]| w.iter().any(|w| r.contains(w));
+        if has(&["ci"]) && has(&["fail", "red"]) {
+            Kind::CiFailed
+        } else if has(&["review", "comment"]) {
+            Kind::ReviewComment
+        } else if has(&["workflow"]) {
+            Kind::WorkflowDone
+        } else if has(&["slack"]) {
+            Kind::SlackReply
+        } else if has(&["fail", "error", "crash"]) {
+            Kind::SessionFailed
+        } else if has(&["done", "finish", "complete", "exit", "idle"]) {
+            Kind::SessionDone
+        } else if has(&["question", "wait", "need", "ask", "decision", "input"])
+            || light == Light::Red
+        {
+            Kind::QuestionWaiting
+        } else {
+            Kind::SessionDone
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Urgency {
+    Low,
+    Normal,
+    Critical,
+}
+
+impl Urgency {
+    fn parse(s: &str) -> Urgency {
+        match s {
+            "low" => Urgency::Low,
+            "critical" => Urgency::Critical,
+            _ => Urgency::Normal,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Sound {
+    Silent,
+    /// The platform's default notification sound.
+    Default,
+    /// A named OS sound.
+    Name(String),
+    /// A file played by the OS player (`paplay`/`afplay`/PowerShell).
+    File(PathBuf),
+}
+
+/// What the user wants to announce. Text is redacted and clipped by [`Notifier::send`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotifyRequest {
+    pub kind: Kind,
+    pub title: String,
+    pub body: String,
+    pub session: Option<SessionId>,
+}
+
+impl NotifyRequest {
+    pub fn new(kind: Kind, title: impl Into<String>, body: impl Into<String>) -> Self {
+        Self {
+            kind,
+            title: title.into(),
+            body: body.into(),
+            session: None,
+        }
+    }
+    pub fn session(mut self, id: SessionId) -> Self {
+        self.session = Some(id);
+        self
+    }
+}
+
+/// A notification ready for the OS.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Toast {
+    pub title: String,
+    pub body: String,
+    pub urgency: Urgency,
+    pub sound: Sound,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Skip {
+    Disabled,
+    KindDisabled,
+    Muted,
+    Focused,
+    QuietHours,
+    Duplicate,
+    RateLimited,
+}
+
+impl Skip {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Skip::Disabled => "notifications are off ([notify] enabled = false)",
+            Skip::KindDisabled => "this kind is off ([notify.kinds.<kind>] enabled = false)",
+            Skip::Muted => "muted from the palette",
+            Skip::Focused => "neil has focus (only_when_unfocused)",
+            Skip::QuietHours => "quiet hours",
+            Skip::Duplicate => "same notification shown within dedupe_secs",
+            Skip::RateLimited => "over max_per_minute",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Shown,
+    Skipped(Skip),
+}
+
+/// The OS side. `on_click` runs when the user activates the notification, where the OS
+/// reports that (freedesktop: yes; macOS/Windows: not reported — graceful no-op).
+pub trait ToastBackend: Send + Sync {
+    fn show(&self, t: &Toast, on_click: Box<dyn FnOnce() + Send>) -> Result<(), BridgeError>;
+}
+
+/// Backend for builds without the `os-notify` feature: shows nothing.
+pub struct NoBackend;
+impl ToastBackend for NoBackend {
+    fn show(&self, _: &Toast, _: Box<dyn FnOnce() + Send>) -> Result<(), BridgeError> {
+        Err(BridgeError::NotSupported(
+            "built without the `os-notify` feature",
+        ))
+    }
+}
+
+/// Moment the policy is evaluated at.
+#[derive(Clone, Copy, Debug)]
+pub struct Ctx {
+    pub now: i64,
+    pub minute_of_day: u32,
+    pub focused: bool,
+    pub muted: bool,
+}
+
+impl Ctx {
+    pub fn live(cfg: &NotifyCfg) -> Ctx {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let off = cfg.quiet.utc_offset_minutes.map(i64::from).or_else(|| {
+            time::OffsetDateTime::now_local()
+                .ok()
+                .map(|t| i64::from(t.offset().whole_seconds()) / 60)
+        });
+        let local = now + off.unwrap_or(0) * 60;
+        Ctx {
+            now,
+            minute_of_day: (local.rem_euclid(86_400) / 60) as u32,
+            focused: notify_rt::focused(),
+            muted: notify_rt::muted(),
+        }
+    }
+}
+
+fn minutes(hhmm: &str) -> Option<u32> {
+    let (h, m) = hhmm.split_once(':')?;
+    Some(h.parse::<u32>().ok()? * 60 + m.parse::<u32>().ok()?)
+}
+
+/// `[start, end)` on a 24 h clock, wrapping midnight when `start > end`.
+pub fn in_quiet(start: &str, end: &str, minute: u32) -> bool {
+    let (Some(s), Some(e)) = (minutes(start), minutes(end)) else {
+        return false;
+    };
+    match s.cmp(&e) {
+        std::cmp::Ordering::Equal => false,
+        std::cmp::Ordering::Less => (s..e).contains(&minute),
+        std::cmp::Ordering::Greater => minute >= s || minute < e,
+    }
+}
+
+/// Strip control characters, collapse whitespace, clip on a char boundary.
+fn clean(s: &str, max: usize) -> String {
+    let s: String = s
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.chars().count() <= max {
+        s
+    } else {
+        let mut t: String = s.chars().take(max.saturating_sub(1)).collect();
+        t.push('…');
+        t
+    }
+}
+
 #[derive(Default)]
-pub struct OsNotifyBridge {
+struct History {
+    seen: HashMap<(Kind, String), i64>,
+    recent: VecDeque<i64>,
+}
+
+pub struct Notifier {
+    cfg: NotifyCfg,
     redactor: Redactor,
+    backend: Arc<dyn ToastBackend>,
+    hist: Mutex<History>,
+}
+
+impl Notifier {
+    pub fn new(cfg: NotifyCfg, redactor: Redactor, backend: Arc<dyn ToastBackend>) -> Self {
+        Self {
+            cfg,
+            redactor,
+            backend,
+            hist: Mutex::default(),
+        }
+    }
+
+    /// Notifier on the real OS backend (a no-op backend without `os-notify`).
+    pub fn os(cfg: NotifyCfg, redactor: Redactor) -> Self {
+        #[cfg(feature = "os-notify")]
+        let b: Arc<dyn ToastBackend> = Arc::new(os::OsBackend);
+        #[cfg(not(feature = "os-notify"))]
+        let b: Arc<dyn ToastBackend> = Arc::new(NoBackend);
+        Self::new(cfg, redactor, b)
+    }
+
+    pub fn cfg(&self) -> &NotifyCfg {
+        &self.cfg
+    }
+
+    fn kind_cfg(&self, k: Kind) -> Option<&NotifyKind> {
+        self.cfg.kinds.get(k.as_str())
+    }
+
+    fn sound(&self, k: Kind) -> Sound {
+        let kc = self.kind_cfg(k);
+        if !kc.and_then(|c| c.sound).unwrap_or(self.cfg.sound) {
+            return Sound::Silent;
+        }
+        let pick = |kind: Option<&String>, global: &String| {
+            kind.filter(|s| !s.is_empty()).cloned().or_else(|| {
+                // A per-kind name overrides a global file and vice versa.
+                (!global.is_empty()).then(|| global.clone())
+            })
+        };
+        let kind_file = kc.and_then(|c| c.sound_file.as_ref());
+        let kind_name = kc.and_then(|c| c.sound_name.as_ref());
+        if let Some(f) = pick(kind_file, &String::new()) {
+            return Sound::File(f.into());
+        }
+        if let Some(n) = pick(kind_name, &String::new()) {
+            return Sound::Name(n);
+        }
+        if !self.cfg.sound_file.is_empty() {
+            return Sound::File(self.cfg.sound_file.clone().into());
+        }
+        if !self.cfg.sound_name.is_empty() {
+            return Sound::Name(self.cfg.sound_name.clone());
+        }
+        Sound::Default
+    }
+
+    /// Policy only: what would happen, without showing anything. Records the notification
+    /// in the dedupe / rate history when it passes.
+    pub fn decide(&self, r: &NotifyRequest, ctx: Ctx) -> Result<Toast, Skip> {
+        let kc = self.kind_cfg(r.kind);
+        let urgency = Urgency::parse(
+            kc.and_then(|c| c.urgency.as_deref())
+                .unwrap_or(&self.cfg.urgency),
+        );
+        let test = r.kind == Kind::Test;
+        if !test {
+            if !self.cfg.enabled {
+                return Err(Skip::Disabled);
+            }
+            if !kc.and_then(|c| c.enabled).unwrap_or(true) {
+                return Err(Skip::KindDisabled);
+            }
+            if ctx.muted {
+                return Err(Skip::Muted);
+            }
+            if self.cfg.only_when_unfocused && ctx.focused {
+                return Err(Skip::Focused);
+            }
+            let q = &self.cfg.quiet;
+            if in_quiet(&q.start, &q.end, ctx.minute_of_day)
+                && !(q.allow_critical && urgency == Urgency::Critical)
+            {
+                return Err(Skip::QuietHours);
+            }
+            let mut h = self.hist.lock().unwrap_or_else(|e| e.into_inner());
+            let key = (
+                r.kind,
+                r.session
+                    .as_ref()
+                    .map_or_else(|| clean(&r.title, MAX_TITLE), |s| s.to_string()),
+            );
+            let win = i64::try_from(self.cfg.dedupe_secs).unwrap_or(i64::MAX);
+            if win > 0 && h.seen.get(&key).is_some_and(|t| ctx.now - t < win) {
+                return Err(Skip::Duplicate);
+            }
+            while h.recent.front().is_some_and(|t| ctx.now - t >= 60) {
+                h.recent.pop_front();
+            }
+            if self.cfg.max_per_minute > 0 && h.recent.len() >= self.cfg.max_per_minute as usize {
+                return Err(Skip::RateLimited);
+            }
+            h.recent.push_back(ctx.now);
+            h.seen.retain(|_, t| ctx.now - *t < win.max(60));
+            h.seen.insert(key, ctx.now);
+        }
+        Ok(Toast {
+            title: clean(&self.redactor.redact(&r.title), MAX_TITLE),
+            body: clean(&self.redactor.redact(&r.body), MAX_BODY),
+            urgency,
+            sound: self.sound(r.kind),
+        })
+    }
+
+    /// Show a notification if the policy allows. A click asks the GUI to open the inbox.
+    pub fn send(&self, r: &NotifyRequest) -> Result<Outcome, BridgeError> {
+        self.send_with(r, Ctx::live(&self.cfg), Box::new(notify_rt::request_inbox))
+    }
+
+    pub fn send_with(
+        &self,
+        r: &NotifyRequest,
+        ctx: Ctx,
+        on_click: Box<dyn FnOnce() + Send>,
+    ) -> Result<Outcome, BridgeError> {
+        match self.decide(r, ctx) {
+            Err(s) => Ok(Outcome::Skipped(s)),
+            Ok(t) => {
+                self.backend.show(&t, on_click)?;
+                Ok(Outcome::Shown)
+            }
+        }
+    }
+}
+
+static GLOBAL: OnceLock<Arc<Notifier>> = OnceLock::new();
+
+/// Install the process notifier (done once at startup by the app).
+pub fn install(n: Arc<Notifier>) {
+    let _ = GLOBAL.set(n);
+}
+
+/// The send API for other features (workflows, slack, plugins). Fails with `NotSupported`
+/// when no notifier is installed (headless tools, tests).
+pub fn send_notification(r: &NotifyRequest) -> Result<Outcome, BridgeError> {
+    GLOBAL
+        .get()
+        .ok_or(BridgeError::NotSupported("no notifier installed"))?
+        .send(r)
+}
+
+/// Desktop notification bridge for attention rules (`notify = ["os"]`).
+pub struct OsNotifyBridge {
+    notifier: Arc<Notifier>,
+}
+
+impl Default for OsNotifyBridge {
+    fn default() -> Self {
+        Self::new(Redactor::default())
+    }
 }
 
 impl OsNotifyBridge {
     pub fn new(redactor: Redactor) -> Self {
-        Self { redactor }
+        Self::with_config(NotifyCfg::default(), redactor)
+    }
+    pub fn with_config(cfg: NotifyCfg, redactor: Redactor) -> Self {
+        Self::with_notifier(Arc::new(Notifier::os(cfg, redactor)))
+    }
+    pub fn with_notifier(notifier: Arc<Notifier>) -> Self {
+        Self { notifier }
+    }
+    pub fn notifier(&self) -> Arc<Notifier> {
+        self.notifier.clone()
     }
 }
 
@@ -24,22 +458,139 @@ impl CommBridge for OsNotifyBridge {
         true
     }
     async fn notify(&self, m: &Outbound) -> Result<Option<String>, BridgeError> {
+        // The orchestrator words `text` as "<rule>: <state>".
+        let rule = m.text.split(':').next().unwrap_or_default();
+        let kind = Kind::for_rule(self.notifier.cfg(), rule, m.light);
         let body = match &m.detail {
             Some(d) => format!("{}\n{d}", m.text),
             None => m.text.clone(),
         };
-        let (title, text) = (self.redactor.redact(&m.title), self.redactor.redact(&body));
-        #[cfg(feature = "os-notify")]
-        notify_rust::Notification::new()
-            .summary(&title)
-            .body(&text)
-            .show()
-            .map_err(|e| BridgeError::Transport(e.to_string()))?;
-        #[cfg(not(feature = "os-notify"))]
-        let _ = (title, text);
+        let r = NotifyRequest {
+            kind,
+            title: m.title.clone(),
+            body,
+            session: Some(m.session_id.clone()),
+        };
+        let n = self.notifier.clone();
+        // The OS call can block (D-Bus round trip): keep it off the async worker.
+        tokio::task::spawn_blocking(move || n.send(&r))
+            .await
+            .map_err(|e| BridgeError::Transport(e.to_string()))??;
         Ok(None)
     }
     async fn inbound(&self) -> Option<mpsc::Receiver<Inbound>> {
         None
+    }
+}
+
+/// Play a sound file with the platform's player. Detached, errors ignored: a missing
+/// player must never break a notification. The path travels as an argument / env value,
+/// never through a shell.
+pub fn play_file(path: &std::path::Path) {
+    use std::process::{Command, Stdio};
+    #[cfg(target_os = "macos")]
+    let mut c = Command::new("afplay");
+    #[cfg(target_os = "windows")]
+    let mut c = {
+        let mut c = Command::new("powershell");
+        c.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "(New-Object Media.SoundPlayer $env:NEIL_SOUND_FILE).PlaySync()",
+        ])
+        .env("NEIL_SOUND_FILE", path);
+        c
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut c = Command::new("paplay");
+    #[cfg(not(target_os = "windows"))]
+    c.arg(path);
+    c.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Ok(mut child) = c.spawn() {
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+}
+
+#[cfg(feature = "os-notify")]
+mod os {
+    use super::*;
+
+    pub struct OsBackend;
+
+    fn default_sound() -> &'static str {
+        if cfg!(target_os = "macos") {
+            "Ping"
+        } else if cfg!(target_os = "windows") {
+            "Default"
+        } else {
+            "message-new-instant"
+        }
+    }
+
+    impl ToastBackend for OsBackend {
+        #[allow(unused_variables, unused_mut)]
+        fn show(&self, t: &Toast, on_click: Box<dyn FnOnce() + Send>) -> Result<(), BridgeError> {
+            let mut n = notify_rust::Notification::new();
+            n.summary(&t.title).body(&t.body).appname("neil");
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                use notify_rust::{Hint, Urgency as U};
+                n.urgency(match t.urgency {
+                    Urgency::Low => U::Low,
+                    Urgency::Normal => U::Normal,
+                    Urgency::Critical => U::Critical,
+                });
+                n.action("default", "Open inbox");
+                if t.sound == Sound::Silent {
+                    n.hint(Hint::SuppressSound(true));
+                }
+            }
+            match &t.sound {
+                Sound::Silent | Sound::File(_) => {}
+                Sound::Default => {
+                    n.sound_name(default_sound());
+                }
+                Sound::Name(s) => {
+                    n.sound_name(s);
+                }
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                if let Sound::File(_) = &t.sound {
+                    n.hint(notify_rust::Hint::SuppressSound(true));
+                }
+                let h = n
+                    .show()
+                    .map_err(|e| BridgeError::Transport(e.to_string()))?;
+                if let Sound::File(p) = &t.sound {
+                    play_file(p);
+                }
+                // Blocks until the notification is closed: own thread, one per toast.
+                std::thread::spawn(move || {
+                    h.wait_for_action(|a| {
+                        if a == "default" {
+                            on_click();
+                        }
+                    });
+                });
+                Ok(())
+            }
+            #[cfg(not(all(unix, not(target_os = "macos"))))]
+            {
+                n.show()
+                    .map_err(|e| BridgeError::Transport(e.to_string()))?;
+                if let Sound::File(p) = &t.sound {
+                    play_file(p);
+                }
+                // macOS / Windows: notify-rust reports no click; nothing to do.
+                let _ = on_click;
+                Ok(())
+            }
+        }
     }
 }

@@ -4065,6 +4065,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -4084,13 +4085,16 @@ name = "neil-bridge"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "axum",
  "futures-util",
  "neil-core",
  "neil-runner",
+ "neil-storage",
  "notify-rust",
  "reqwest 0.12.28",
  "serde_json",
  "thiserror 2.0.21",
+ "time",
  "tokio",
  "tokio-tungstenite",
 ]
@@ -4127,14 +4131,17 @@ dependencies = [
  "neil-bridge",
  "neil-core",
  "neil-github",
+ "neil-narro",
  "neil-orchestrator",
  "neil-plugin",
  "neil-rules",
  "neil-runner",
  "neil-storage",
+ "neil-tools",
  "neil-ui",
  "neil-update",
  "neil-vt",
+ "neil-workflow",
  "serde",
  "serde_json",
  "tempfile",
@@ -4142,9 +4149,11 @@ dependencies = [
  "time",
  "tokio",
  "tokio-util",
+ "toml",
  "tower",
  "tracing",
  "tracing-subscriber",
+ "zeroize",
 ]
 
 [[package]]
@@ -4155,6 +4164,19 @@ dependencies = [
  "neil-runner",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "neil-narro"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -4171,16 +4193,19 @@ dependencies = [
  "neil-bridge",
  "neil-core",
  "neil-github",
+ "neil-narro",
  "neil-rules",
  "neil-runner",
  "neil-storage",
  "neil-vt",
  "serde_json",
  "sha2 0.11.3",
+ "tempfile",
  "thiserror 2.0.21",
  "time",
  "tokio",
  "tokio-util",
+ "uuid",
 ]
 
 [[package]]
@@ -4249,6 +4274,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "neil-tools"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "zeroize",
+]
+
+[[package]]
 name = "neil-ui"
 version = "0.1.0"
 dependencies = [
@@ -4257,6 +4295,7 @@ dependencies = [
  "dioxus-native",
  "neil-board",
  "neil-core",
+ "neil-narro",
  "neil-orchestrator",
  "neil-rules",
  "neil-runner",
@@ -4296,6 +4335,30 @@ dependencies = [
  "sha2 0.11.3",
  "thiserror 2.0.21",
  "vt100",
+]
+
+[[package]]
+name = "neil-workflow"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "hex",
+ "neil-core",
+ "neil-rules",
+ "neil-runner",
+ "neil-storage",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "toml",
+ "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -4427,6 +4490,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "num_threads"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cabcc654086861f9e1bc5115258de62ef92c79b20f4615a1b0cc57c4e82027d4"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
@@ -7029,7 +7101,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
 dependencies = [
  "deranged",
+ "libc",
  "num-conv",
+ "num_threads",
  "powerfmt",
  "serde_core",
  "time-core",

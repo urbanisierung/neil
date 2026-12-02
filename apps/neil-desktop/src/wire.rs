@@ -86,7 +86,27 @@ pub fn build_wire(paths: &[PathBuf], profile: Option<&str>) -> Result<Wire> {
     let dir = data_dir(&cfg);
     crate::plugin::merge_rules(&mut cfg, &dir.join("plugins"));
     let profile = resolve_profile(&cfg, profile)?;
-    wire_from(cfg, &dir, Arc::new(CloudCliBackend::new()), profile)
+    let backend = Arc::new(crate::tools::ToolingBackend {
+        inner: Arc::new(CloudCliBackend::new()),
+        file: neil_tools::Registry::default_path(),
+    });
+    let w = wire_from(cfg, &dir, backend, profile)?;
+    install_narro(&w, &dir);
+    Ok(w)
+}
+
+/// The real Narro adapter (local `narro` CLI), only when `integrations.narro.enabled`.
+/// Runs are written under `<data_dir>/narro/<run>/`.
+fn install_narro(w: &Wire, dir: &Path) {
+    if let Some(n) = w.cfg.integrations.narro.as_ref().filter(|n| n.enabled) {
+        w.orchestrator.set_narro(
+            Arc::new(neil_narro::CliNarro::new(
+                &n.bin,
+                std::time::Duration::from_secs(n.timeout_secs),
+            )),
+            dir.join("narro"),
+        );
+    }
 }
 
 /// Validate + wire an already-loaded config against an explicit data dir.
@@ -119,8 +139,10 @@ fn wire_from(
         RunnerPolicy::with_writes(&writes)?,
         Redactor::default(),
     ));
-    let bridges: Vec<Arc<dyn CommBridge>> =
-        vec![Arc::new(OsNotifyBridge::new(Redactor::default()))];
+    let os_bridge = OsNotifyBridge::with_config(cfg.notify.clone(), Redactor::default());
+    // Other features send through `neil_bridge::send_notification`.
+    neil_bridge::install_notifier(os_bridge.notifier());
+    let bridges: Vec<Arc<dyn CommBridge>> = vec![Arc::new(os_bridge)];
     let orchestrator = Orchestrator::new(Deps {
         cfg: cfg.clone(),
         db: db.clone(),
