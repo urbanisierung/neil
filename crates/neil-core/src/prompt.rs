@@ -26,14 +26,9 @@ fn sha(s: &str) -> String {
 
 /// Layers concatenated in configured order; the task is always appended last, verbatim.
 pub fn compile_prompt(i: &PromptInput) -> Result<CompiledPrompt, ConfigError> {
-    let env = i
-        .cfg
-        .environments
-        .iter()
-        .find(|e| e.id == i.env.as_str())
-        .ok_or_else(|| {
-            ConfigError::invalid("environment", format!("unknown environment {}", i.env))
-        })?;
+    let env = crate::config::environment(i.cfg, i.env.as_str()).ok_or_else(|| {
+        ConfigError::invalid("environment", format!("unknown environment {}", i.env))
+    })?;
     let mut parts: Vec<(String, String)> = vec![];
     for l in &i.cfg.prompts.layers {
         let t = match l.as_str() {

@@ -348,10 +348,7 @@ impl Orchestrator {
                 )
             }
         };
-        let cloud_env_id = cfg
-            .environments
-            .iter()
-            .find(|e| e.id == env.as_str())
+        let cloud_env_id = neil_core::config::environment(cfg, env.as_str())
             .map(|e| e.cloud_env_id.clone())
             .ok_or_else(|| ConfigError::invalid("environment", format!("unknown {env}")))?;
         let prompt = compile_prompt(&PromptInput {

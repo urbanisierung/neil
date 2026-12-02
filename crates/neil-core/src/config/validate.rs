@@ -46,7 +46,8 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
     );
     dups("bind", cfg.bind.iter().map(|x| x.key.as_str()), &mut e);
 
-    let envs: HashSet<&str> = cfg.environments.iter().map(|x| x.id.as_str()).collect();
+    let env_names = super::profile::environment_names(cfg);
+    let envs: HashSet<&str> = env_names.iter().map(String::as_str).collect();
     let queues: HashSet<&str> = cfg.queue.iter().map(|x| x.name.as_str()).collect();
     if !envs.contains(cfg.global.default_environment.as_str()) {
         e.push(ConfigError::invalid(
