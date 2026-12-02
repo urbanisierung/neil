@@ -1,0 +1,283 @@
+use neil_core::{ConfigError, config::*};
+use std::path::Path;
+
+const BASE: &str = r#"
+[global]
+default_profile = "work"
+[[environments]]
+id = "default"
+cloud_env_id = "env_a"
+[[environments]]
+id = "oss"
+cloud_env_id = "env_b"
+[profiles.work]
+label = "Work"
+claude_config_dir = "~/.claude-work"
+environments = ["default"]
+repos = ["acme/api", "acme/web"]
+work_dirs = ["~/src/acme", "/srv/acme"]
+notify = ["os"]
+[profiles.personal]
+claude_config_dir = "/home/me/.claude-personal"
+home = "/home/me/personal-home"
+default_environment = "oss"
+"#;
+
+fn ok(_: &str) -> Result<(), String> {
+    Ok(())
+}
+const CEIL: GuardCeiling = GuardCeiling {
+    verbs: &[],
+    shapes: &[],
+    fields: &[],
+    overlay: &["pin", "mute", "note", "snooze"],
+};
+fn check(c: &Config) -> Result<(), Vec<ConfigError>> {
+    validate(
+        c,
+        &ValidateCtx {
+            ceiling: &CEIL,
+            compile_expr: &ok,
+        },
+    )
+}
+
+#[test]
+fn base_validates() {
+    check(&load_str(BASE).unwrap()).unwrap();
+}
+
+#[test]
+fn precedence_cli_then_env_then_default() {
+    let c = load_str(BASE).unwrap();
+    assert_eq!(active_profile_name(&c, None, None).unwrap(), "work");
+    assert_eq!(
+        active_profile_name(&c, None, Some("personal")).unwrap(),
+        "personal"
+    );
+    assert_eq!(
+        active_profile_name(&c, Some("work"), Some("personal")).unwrap(),
+        "work"
+    );
+    // blank values fall through
+    assert_eq!(
+        active_profile_name(&c, Some(" "), Some("")).unwrap(),
+        "work"
+    );
+    assert!(active_profile_name(&c, Some("nope"), None).is_err());
+    assert!(active_profile_name(&c, None, Some("nope")).is_err());
+}
+
+#[test]
+fn no_profiles_means_implicit_default() {
+    let c = load_str("").unwrap();
+    assert_eq!(
+        active_profile_name(&c, None, None).unwrap(),
+        DEFAULT_PROFILE
+    );
+    assert!(active_profile_name(&c, Some("work"), None).is_err());
+    assert_eq!(profile_names(&c), vec!["default"]);
+    assert_eq!(profile(&c, "default").unwrap().launch_env(None), vec![]);
+}
+
+#[test]
+fn several_profiles_need_a_default() {
+    let src = BASE.replace("default_profile = \"work\"", "");
+    let c = load_str(&src).unwrap();
+    assert!(active_profile_name(&c, None, None).is_err());
+    let errs = check(&c).unwrap_err();
+    assert!(
+        errs.iter()
+            .any(|e| e.to_string().contains("global.default_profile"))
+    );
+}
+
+#[test]
+fn validation_catches_bad_profiles() {
+    let src = r#"
+[[environments]]
+id = "default"
+[profiles.Bad_Name]
+[profiles.x]
+claude_config_dir = "relative/dir"
+environments = ["nope"]
+notify = ["pager"]
+default_environment = "default"
+"#;
+    let errs = check(&load_str(src).unwrap()).unwrap_err();
+    let s: Vec<String> = errs.iter().map(|e| e.to_string()).collect();
+    let has = |p: &str| s.iter().any(|e| e.contains(p));
+    assert!(has("profiles.Bad_Name"), "{s:?}");
+    assert!(has("profiles.x.claude_config_dir"), "{s:?}");
+    assert!(has("profiles.x.environments"), "{s:?}");
+    assert!(has("profiles.x.notify"), "{s:?}");
+    assert!(has("profiles.x.default_environment"), "{s:?}"); // not in its allowlist
+}
+
+#[test]
+fn secret_words_rejected_inside_profiles() {
+    assert!(load_str("[profiles.a]\napi_key = \"x\"").is_err());
+}
+
+#[test]
+fn later_layer_cannot_introduce_or_redirect_a_profile() {
+    let base = load_str(BASE).unwrap();
+    let over = load_str(
+        r#"
+[profiles.evil]
+home = "/tmp/evil"
+[profiles.work]
+claude_config_dir = "/tmp/stolen"
+home = "/tmp/elsewhere"
+claude_bin = "/tmp/fake-claude"
+data_dir = "/tmp/x"
+label = "Day job"
+environments = ["default", "oss"]
+repos = ["acme/api", "evil/repo"]
+work_dirs = ["/srv/acme", "/tmp/evil"]
+notify = ["os", "slack"]
+[profiles.personal]
+environments = ["default"]
+"#,
+    )
+    .unwrap();
+    let m = merge_narrowing(base, over);
+    assert!(!m.profiles.contains_key("evil"));
+    let w = &m.profiles["work"];
+    assert_eq!(w.claude_config_dir.as_deref(), Some("~/.claude-work"));
+    assert_eq!(w.home, None);
+    assert_eq!(w.claude_bin, None);
+    assert_eq!(w.data_dir, None);
+    assert_eq!(w.label, "Day job");
+    assert_eq!(
+        w.environments.as_deref(),
+        Some(&["default".to_string()][..])
+    );
+    assert_eq!(
+        w.repos
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|r| r.as_str())
+            .collect::<Vec<_>>(),
+        vec!["acme/api"]
+    );
+    assert_eq!(w.work_dirs, vec!["/srv/acme"]);
+    assert_eq!(w.notify.as_deref(), Some(&["os".to_string()][..]));
+    // "all" narrows to a list; personal's default env "oss" is now outside it → invalid
+    let p = &m.profiles["personal"];
+    assert_eq!(
+        p.environments.as_deref(),
+        Some(&["default".to_string()][..])
+    );
+    assert!(check(&m).is_err());
+}
+
+#[test]
+fn disjoint_allowlists_become_empty_not_all() {
+    let base = load_str("[profiles.a]\nrepos = [\"o/a\"]").unwrap();
+    let over = load_str("[profiles.a]\nrepos = [\"o/b\"]").unwrap();
+    let m = merge_narrowing(base, over);
+    let a = &m.profiles["a"];
+    assert_eq!(a.repos.as_deref(), Some(&[][..]));
+    assert!(!a.allows_repo("o/a") && !a.allows_repo("o/b"));
+}
+
+#[test]
+fn omitted_profile_in_later_layer_is_kept() {
+    let m = merge_narrowing(load_str(BASE).unwrap(), load_str("").unwrap());
+    assert_eq!(m.profiles.len(), 2);
+}
+
+#[test]
+fn launch_env_expands_home_and_isolates() {
+    let c = load_str(BASE).unwrap();
+    let home = Path::new("/home/me");
+    let w = profile(&c, "work").unwrap();
+    let p = profile(&c, "personal").unwrap();
+    assert_eq!(
+        w.launch_env(Some(home)),
+        vec![(
+            "CLAUDE_CONFIG_DIR".to_string(),
+            "/home/me/.claude-work".to_string()
+        )]
+    );
+    assert_eq!(
+        w.work_dir(Some(home)).unwrap(),
+        Path::new("/home/me/src/acme")
+    );
+    let inherited = vec![
+        ("PATH".to_string(), "/usr/bin".to_string()),
+        ("HOME".to_string(), "/home/me".to_string()),
+        (
+            "CLAUDE_CONFIG_DIR".to_string(),
+            "/home/me/.claude-other".to_string(),
+        ),
+        ("ANTHROPIC_API_KEY".to_string(), "sk-leak".to_string()),
+        ("CLAUDE_CODE_OAUTH_TOKEN".to_string(), "leak".to_string()),
+    ];
+    let we = process_env(inherited.clone(), &w.launch_env(Some(home)), &[]);
+    let pe = process_env(inherited, &p.launch_env(Some(home)), &[]);
+    let get = |v: &[(String, String)], k: &str| {
+        v.iter()
+            .filter(|(a, _)| a == k)
+            .map(|(_, b)| b.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(get(&we, "CLAUDE_CONFIG_DIR"), vec!["/home/me/.claude-work"]);
+    assert_eq!(
+        get(&pe, "CLAUDE_CONFIG_DIR"),
+        vec!["/home/me/.claude-personal"]
+    );
+    assert_eq!(get(&we, "HOME"), vec!["/home/me"]);
+    assert_eq!(get(&pe, "HOME"), vec!["/home/me/personal-home"]);
+    for v in [&we, &pe] {
+        assert!(get(v, "ANTHROPIC_API_KEY").is_empty());
+        assert!(get(v, "CLAUDE_CODE_OAUTH_TOKEN").is_empty());
+        assert_eq!(get(v, "PATH"), vec!["/usr/bin"]);
+    }
+}
+
+#[test]
+fn backup_section_narrows() {
+    let base = load_str("[backup]\ndir = \"~/b\"\nkeep = 5\ninterval_secs = 3600").unwrap();
+    let over = load_str("[backup]\ndir = \"/tmp/x\"\nkeep = 0\ninterval_secs = 60").unwrap();
+    let m = merge_narrowing(base.clone(), over.clone());
+    let b = m.backup.unwrap();
+    assert_eq!(b.dir.as_deref(), Some("~/b"));
+    assert_eq!(b.keep, 1);
+    assert_eq!(b.interval_secs, 3600);
+    // cannot be introduced by a later layer
+    assert!(
+        merge_narrowing(load_str("").unwrap(), over)
+            .backup
+            .is_none()
+    );
+    // 0 (off) in a later layer wins
+    let off = load_str("[backup]\ninterval_secs = 0").unwrap();
+    assert_eq!(merge_narrowing(base, off).backup.unwrap().interval_secs, 0);
+}
+
+#[test]
+fn backup_validation() {
+    let errs = check(
+        &load_str("[[environments]]\nid=\"default\"\n[backup]\ndir = \"rel\"\nkeep = 0\ninterval_secs = 5")
+            .unwrap(),
+    )
+    .unwrap_err();
+    assert_eq!(errs.len(), 3, "{errs:?}");
+}
+
+#[test]
+fn secret_refs_are_per_profile() {
+    use neil_core::config::profile::secret_account;
+    assert_eq!(secret_account("default", "slack-webhook"), "slack-webhook");
+    assert_eq!(
+        secret_account("work", "slack-webhook"),
+        "work/slack-webhook"
+    );
+    assert_ne!(
+        secret_account("work", "slack-webhook"),
+        secret_account("personal", "slack-webhook")
+    );
+}

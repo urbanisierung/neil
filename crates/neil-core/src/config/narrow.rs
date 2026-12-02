@@ -1,4 +1,5 @@
 use super::schema::*;
+use std::collections::BTreeMap;
 
 /// Compiled-in upper bounds. Config sets must be subsets.
 pub struct GuardCeiling {
@@ -87,6 +88,71 @@ fn merge_slack(base: Option<Slack>, over: Option<Slack>) -> Option<Slack> {
     })
 }
 
+/// `None` = everything; `Some` lists intersect, so a later layer can only remove entries.
+fn inter_opt<T: Clone + PartialEq>(b: Option<Vec<T>>, o: Option<Vec<T>>) -> Option<Vec<T>> {
+    match (b, o) {
+        (None, x) | (x, None) => x,
+        (Some(b), Some(o)) => Some(o.into_iter().filter(|x| b.contains(x)).collect()),
+    }
+}
+
+/// Profiles merge per name. A later layer cannot introduce a profile (put profiles in your
+/// user config), cannot change its identity (`claude_bin`, `claude_config_dir`, `home`,
+/// `data_dir`: fixed by the introducing layer), and can only narrow its allowlists
+/// (`environments`, `repos`, `notify`, `work_dirs`). `label` and `default_environment` may
+/// change (validation keeps the latter inside the allowlist).
+fn merge_profiles(
+    base: BTreeMap<String, Profile>,
+    mut over: BTreeMap<String, Profile>,
+) -> BTreeMap<String, Profile> {
+    base.into_iter()
+        .map(|(name, b)| {
+            let Some(o) = over.remove(&name) else {
+                return (name, b);
+            };
+            let work_dirs = if o.work_dirs.is_empty() {
+                b.work_dirs.clone()
+            } else {
+                o.work_dirs
+                    .into_iter()
+                    .filter(|d| b.work_dirs.contains(d))
+                    .collect()
+            };
+            let p = Profile {
+                label: if o.label.is_empty() { b.label } else { o.label },
+                claude_bin: b.claude_bin,
+                claude_config_dir: b.claude_config_dir,
+                home: b.home,
+                data_dir: b.data_dir,
+                default_environment: o.default_environment.or(b.default_environment),
+                environments: inter_opt(b.environments, o.environments),
+                repos: inter_opt(b.repos, o.repos),
+                work_dirs,
+                notify: inter_opt(b.notify, o.notify),
+            };
+            (name, p)
+        })
+        .collect()
+}
+
+/// `[backup]` writes copies of the database to disk, so a later layer can neither introduce
+/// it nor move it: `dir` is fixed by the first layer that has the section, `keep` ≥ 1,
+/// `interval_secs` = the longer of the two (0 = off wins).
+fn merge_backup(base: Option<BackupCfg>, over: Option<BackupCfg>) -> Option<BackupCfg> {
+    let b = base?;
+    let Some(o) = over else { return Some(b) };
+    let interval_secs = if b.interval_secs == 0 || o.interval_secs == 0 {
+        0
+    } else {
+        b.interval_secs.max(o.interval_secs)
+    };
+    Some(BackupCfg {
+        dir: b.dir,
+        keep: o.keep.max(1),
+        interval_secs,
+    })
+}
+
 /// Allowlists intersect, numeric limits take min, lists replace when set, scalars last-wins.
 pub fn merge_narrowing(base: Config, over: Config) -> Config {
     let mut c = over.clone();
@@ -118,6 +184,8 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     c.wizard = pick(base.wizard, over.wizard);
     c.web.view = pick(base.web.view, over.web.view);
     c.bridges.slack = merge_slack(base.bridges.slack, over.bridges.slack);
+    c.profiles = merge_profiles(base.profiles, over.profiles);
+    c.backup = merge_backup(base.backup, over.backup);
     let mut flow = base.flow;
     flow.extend(over.flow);
     c.flow = flow;

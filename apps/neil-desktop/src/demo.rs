@@ -318,6 +318,7 @@ pub async fn run() -> Result<ExitCode> {
                     created_at: now - age,
                     updated_at: now,
                     archived_at: None,
+                    profile: "default".into(),
                 })?;
                 for (ago, kind, data) in *events {
                     w.db.append_event(
