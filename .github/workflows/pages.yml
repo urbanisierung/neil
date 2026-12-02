@@ -14,19 +14,18 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    defaults:
-      run: { working-directory: site }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: site/package-lock.json
-      - run: npm ci
-      - run: npm test
-      - run: npm run build
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with: { components: "rustfmt, clippy" }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with: { workspaces: "site -> target" }
+      # site/ is its own Cargo workspace (cascivo-html + cascivo-web, pinned in site/Cargo.lock).
+      - run: cargo fmt --manifest-path site/Cargo.toml --check
+      - run: cargo clippy --locked --manifest-path site/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --locked --manifest-path site/Cargo.toml
+      - run: cargo run --locked --manifest-path site/Cargo.toml -- build
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: site
