@@ -50,7 +50,13 @@ jobs:
           Set-Content "$w/rel/v$ver/$name.zip.sha256" "$h  $name.zip"
           Set-Content "$w/latest.json" "{`"tag_name`": `"v$ver`"}"
           $srv = Start-Process python -ArgumentList '-m','http.server','8765','--bind','127.0.0.1','--directory',$w -PassThru
-          Start-Sleep 2
+          # Wait until the server answers (a fixed sleep was flaky on Windows runners).
+          $up = $false
+          for ($i = 0; $i -lt 60 -and -not $up; $i++) {
+            try { Invoke-WebRequest -Uri 'http://127.0.0.1:8765/latest.json' -UseBasicParsing -TimeoutSec 2 | Out-Null; $up = $true }
+            catch { Start-Sleep -Milliseconds 500 }
+          }
+          if (-not $up) { throw 'test server did not start' }
           $env:NEIL_API_URL = 'http://127.0.0.1:8765/latest.json'
           $env:NEIL_DOWNLOAD_URL = 'http://127.0.0.1:8765/rel'
           $env:NEIL_INSTALL_DIR = "$w/bin"
