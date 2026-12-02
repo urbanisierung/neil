@@ -1,0 +1,20 @@
+//! Plugin host for neil.
+//!
+//! A plugin is a WebAssembly component (see `wit/neil-plugin.wit`) plus a
+//! `plugin.toml` manifest that names the capabilities it wants. The user grants
+//! capabilities explicitly; the grant is bound to the sha256 of the component, so a
+//! changed binary loses its grant (fail closed). Plugins run on their own threads,
+//! off the UI and orchestrator paths: the app only ever does a non-blocking
+//! `try_send` into a bounded queue, and every call into a plugin runs under a fuel
+//! and wall-clock (epoch) budget.
+#![deny(unsafe_code)]
+
+pub mod capability;
+#[cfg(feature = "runtime")]
+pub mod host;
+pub mod manifest;
+pub mod registry;
+
+pub use capability::{Capability, CapabilitySet};
+pub use manifest::{CommandDecl, ManifestError, PluginManifest, RuleDecl, StepDecl};
+pub use registry::{InstalledPlugin, Registry, RegistryError};
