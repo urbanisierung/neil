@@ -24,6 +24,7 @@ neil-bridge.workspace = true
 neil-orchestrator.workspace = true
 neil-ui.workspace = true
 neil-update.workspace = true
+neil-workflow.workspace = true
 neil-tools.workspace = true
 zeroize.workspace = true
 anyhow = "1"

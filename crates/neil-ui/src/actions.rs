@@ -52,6 +52,9 @@ pub enum Cmd {
         back: usize,
     },
     Refresh,
+    /// Start a workflow (the shell runs it through the workflow engine; trust and
+    /// validation are checked there, fail closed).
+    RunWorkflow(String),
 }
 
 pub struct ReduceCtx<'a> {
@@ -800,6 +803,14 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.notices_seen = st.notices.iter().map(|n| n.at).max().unwrap_or(0);
             vec![]
         }
+        Action::RunWorkflow(name) => {
+            st.wf_log_open = true;
+            vec![Cmd::RunWorkflow(name)]
+        }
+        Action::ToggleWfLog => {
+            st.wf_log_open = !st.wf_log_open;
+            vec![]
+        }
         Action::ToolInfo(name) => {
             let line = st.tools.iter().find(|t| t.name == name);
             let text = match line {
@@ -1093,6 +1104,10 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             vec![]
         }
         Action::Cancel => {
+            if st.wf_log_open && matches!(st.mode, Mode::Normal) {
+                st.wf_log_open = false;
+                return vec![];
+            }
             // Esc peels one layer: help, then an open prompt, then terminal scrollback,
             // the fleet filter, the marks.
             if st.help && matches!(st.mode, Mode::Normal) && !st.help_query.is_empty() {

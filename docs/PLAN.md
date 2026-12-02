@@ -228,6 +228,7 @@ Narrowing (`narrow.rs`): compiled-in `GuardCeiling { verbs: &[..], shapes: &[..]
 | Scrollback is a frozen copy; probes / guards / answers see only the live screen | `VtEngine::scrollback_view`, `Orchestrator::vt_html_at` | `neil-vt/tests/scrollback.rs`, `e2e_lifecycle.rs` |
 | Question in a notification: redacted then cut (140), local bridges only; trace logs bridge + rule only | `Orchestrator::notify` / `pending_question`, `CommBridge::local` | `e2e_lifecycle.rs`, `slack.rs` |
 | Browser only ever gets a GitHub pull URL | `neil_ui::PrLink` | `neil-ui/tests/iter3.rs` |
+| Workflows fail closed: untrusted repo file / validation error ⇒ no step runs; no implicit shell; write steps never retried; secrets never stored | `neil_workflow::{discover, validate, engine}`, `kinds::Run`, `proc` | `neil-workflow/tests/engine.rs`, `discover_sched.rs`, `neil-desktop/tests/wf_cli.rs` |
 | Local web binds 127.0.0.1 only | `neil-desktop::web::LoopbackAddr` (only ctor: `LoopbackAddr::new(port)`) | `cli.rs` / unit test |
 | Registered CLI tools run only within allow/deny argv patterns, without a shell, with secrets resolved only into the child env | `neil-tools`, `neil-desktop::tools` | `neil-tools/tests/{pattern,run,mcp,claude}.rs`, `tools_cli.rs` |
 

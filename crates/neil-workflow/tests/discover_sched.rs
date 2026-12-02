@@ -130,6 +130,7 @@ async fn real_process_argv_env_and_exit_code() {
         argv: vec!["cargo".into(), "--version".into()],
         cwd: None,
         env: vec![("NEIL_WF_TEST".into(), EnvVal::Plain("1".into()))],
+        inherit: vec![],
     })
     .await
     .unwrap();
@@ -139,6 +140,7 @@ async fn real_process_argv_env_and_exit_code() {
         argv: vec!["definitely-not-a-program-xyz".into()],
         cwd: None,
         env: vec![],
+        inherit: vec![],
     })
     .await;
     assert!(e.is_err());
@@ -153,6 +155,7 @@ async fn timeout_kills_child() {
         argv: vec!["sh".into(), "-c".into(), "sleep 2; touch \"$M\"".into()],
         cwd: None,
         env: vec![("M".into(), EnvVal::Plain(marker.display().to_string()))],
+        inherit: vec![],
     };
     let r = tokio::time::timeout(
         std::time::Duration::from_millis(200),
@@ -162,4 +165,31 @@ async fn timeout_kills_child() {
     assert!(r.is_err());
     tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
     assert!(!marker.exists(), "child was killed on timeout");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn child_env_is_cleared_except_baseline_and_inherit() {
+    // cargo sets CARGO_PKG_NAME for test processes; it is not in the baseline.
+    let run = |inherit: Vec<String>| {
+        neil_workflow::proc::run(ProcSpec {
+            argv: vec![
+                "sh".into(),
+                "-c".into(),
+                "echo \"${CARGO_PKG_NAME:-none} ${PATH:+path}\"".into(),
+            ],
+            cwd: None,
+            env: vec![],
+            inherit,
+        })
+    };
+    assert_eq!(run(vec![]).await.unwrap().stdout.trim(), "none path");
+    assert_eq!(
+        run(vec!["CARGO_PKG_NAME".into()])
+            .await
+            .unwrap()
+            .stdout
+            .trim(),
+        "neil-workflow path"
+    );
 }

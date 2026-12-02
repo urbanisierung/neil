@@ -19,6 +19,10 @@ pub type BuildFn = dyn Fn(&[SessionView], BoardFilter) -> Board + Send + Sync;
 pub type TermFn = dyn Fn(&SessionId, usize) -> Option<TermSnap> + Send + Sync;
 pub type NoticesFn = dyn Fn() -> Vec<crate::Notice> + Send + Sync;
 pub type ToolsFn = dyn Fn() -> Vec<crate::ToolLine> + Send + Sync;
+pub type WorkflowsFn = dyn Fn() -> Vec<String> + Send + Sync;
+/// Starts a workflow in the background; `Err` when it cannot start (untrusted, invalid).
+pub type RunWorkflowFn = dyn Fn(&str) -> Result<(), String> + Send + Sync;
+pub type WfLogFn = dyn Fn() -> Vec<String> + Send + Sync;
 pub type DetailFn = dyn Fn(&SessionId) -> SessionDetail + Send + Sync;
 pub type WhyFn = dyn Fn(&SessionId) -> Why + Send + Sync;
 pub type OpenFn = dyn Fn(&PrLink) -> Result<(), String> + Send + Sync;
@@ -39,6 +43,10 @@ pub struct GuiHandle {
     pub notices: Arc<NoticesFn>,
     /// Registered CLI tools (read-only; listed in the palette).
     pub tools: Arc<ToolsFn>,
+    /// Runnable workflows for the palette, the run hook and the live log (read-only).
+    pub workflows: Arc<WorkflowsFn>,
+    pub run_workflow: Arc<RunWorkflowFn>,
+    pub wf_log: Arc<WfLogFn>,
     /// Live flag, event log and PR trackers of one session (read-only).
     pub detail: Arc<DetailFn>,
     /// Rule trace of one session (read-only; only asked for while the trace is shown).

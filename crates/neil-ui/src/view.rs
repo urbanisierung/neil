@@ -2058,6 +2058,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
             return None;
         }
         Cmd::Refresh => return None,
+        Cmd::RunWorkflow(n) => format!("Workflow {n} started"),
     })
 }
 

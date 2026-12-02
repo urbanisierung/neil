@@ -3892,6 +3892,7 @@ dependencies = [
  "neil-ui",
  "neil-update",
  "neil-vt",
+ "neil-workflow",
  "serde",
  "serde_json",
  "tempfile",

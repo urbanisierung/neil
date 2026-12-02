@@ -6,6 +6,35 @@ use tokio::io::AsyncReadExt;
 
 pub const CAP: usize = 64 * 1024;
 
+/// The only variables a child gets from neil's environment unless a step lists more in
+/// `inherit_env`: what programs need to start on Linux, macOS and Windows.
+pub const BASELINE: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "LANG",
+    "LC_ALL",
+    "TERM",
+    "TMPDIR",
+    "TZ",
+    "USERPROFILE",
+    "USERNAME",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PROGRAMDATA",
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "CARGO_HOME",
+    "RUSTUP_HOME",
+];
+
 /// Keep the last `CAP` bytes (on a char boundary).
 pub fn tail(b: &[u8]) -> String {
     let s = String::from_utf8_lossy(b);
@@ -43,7 +72,17 @@ pub async fn run(p: ProcSpec) -> Result<ProcOut, String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .kill_on_drop(true)
+        .env_clear();
+    for k in BASELINE
+        .iter()
+        .copied()
+        .chain(p.inherit.iter().map(String::as_str))
+    {
+        if let Some(v) = std::env::var_os(k) {
+            c.env(k, v);
+        }
+    }
     if let Some(d) = &p.cwd {
         c.current_dir(d);
     }
