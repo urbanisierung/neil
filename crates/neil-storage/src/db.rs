@@ -1,0 +1,179 @@
+use rusqlite::{Connection, OpenFlags, config::DbConfig};
+use std::{
+    fs::{self, File, OpenOptions},
+    io,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard},
+};
+
+#[derive(Debug, thiserror::Error)]
+pub enum StorageError {
+    #[error("sqlite: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("migration {from}->{to}: {msg}")]
+    Migration { from: u32, to: u32, msg: String },
+    #[error("not found")]
+    NotFound,
+    #[error("conflict")]
+    Conflict,
+    #[error("json: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("the database is being restored — try again when `neil restore` has finished")]
+    Restoring,
+    #[error("refusing to open {0}: {1}")]
+    Unsafe(PathBuf, &'static str),
+}
+
+#[derive(Clone)]
+pub struct Db(
+    Arc<Mutex<Connection>>,
+    #[allow(dead_code)] Option<Arc<File>>,
+);
+
+/// The lock file guarding `db_path` against a concurrent restore: every opener holds it
+/// shared for the life of its [`Db`]; [`crate::restore`] takes it exclusively.
+pub fn use_lock_path(db_path: &Path) -> PathBuf {
+    let base = db_path.file_name().unwrap_or_default().to_string_lossy();
+    db_path.with_file_name(format!("{base}.use-lock"))
+}
+
+/// Create `d` (and missing parents) with mode 0700 on unix. An existing `d` that is
+/// group/other accessible is tightened to 0700 when we may (we own it); a failed chmod is
+/// not an error (the files inside are 0600 regardless). No-op beyond `create_dir_all`
+/// elsewhere.
+pub fn private_data_dir(d: &Path) -> io::Result<()> {
+    let mut b = fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(d)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let m = fs::metadata(d)?;
+        if m.permissions().mode() & 0o077 != 0 {
+            let _ = fs::set_permissions(d, fs::Permissions::from_mode(0o700));
+        }
+    }
+    Ok(())
+}
+
+/// Open (creating with 0600 on unix) a lock/marker file Neil owns.
+pub(crate) fn open_private(p: &Path) -> io::Result<File> {
+    let mut o = OpenOptions::new();
+    o.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(p)
+}
+
+pub(crate) fn open_lock_file(db_path: &Path) -> std::io::Result<File> {
+    if let Some(dir) = db_path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        // New dirs are 0700; an existing one is left as the user set it up.
+        if fs::symlink_metadata(dir).is_err() {
+            private_data_dir(dir)?;
+        }
+    }
+    open_private(&use_lock_path(db_path))
+}
+
+fn sidecar(p: &Path, sfx: &str) -> PathBuf {
+    PathBuf::from(format!("{}{sfx}", p.display()))
+}
+
+/// Before SQLite touches `path`: refuse symlinks (db and sidecars), pre-create the db
+/// 0600 so SQLite's `-wal`/`-shm` inherit that mode, and tighten an existing looser db
+/// and sidecars to 0600. Unix only; elsewhere a no-op.
+fn prepare_db_file(path: &Path) -> crate::Result<()> {
+    for sfx in ["", "-wal", "-shm", "-journal"] {
+        let p = sidecar(path, sfx);
+        if let Ok(m) = fs::symlink_metadata(&p)
+            && m.file_type().is_symlink()
+        {
+            return Err(StorageError::Unsafe(p, "it is a symbolic link"));
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let io_err = |p: &Path| {
+            let p = p.to_path_buf();
+            move |_| StorageError::Unsafe(p, "cannot set owner-only permissions")
+        };
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+        {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(io_err(path)(e)),
+        }
+        for sfx in ["", "-wal", "-shm", "-journal"] {
+            let p = sidecar(path, sfx);
+            let Ok(m) = fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if m.file_type().is_symlink() {
+                return Err(StorageError::Unsafe(p, "it is a symbolic link"));
+            }
+            if m.permissions().mode() & 0o077 != 0 {
+                fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).map_err(io_err(&p))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+impl Db {
+    /// Open (and migrate) the database. Fails closed with [`StorageError::Restoring`] while a
+    /// restore holds the use lock, so no CLI path (spawn, explain, wf, slack) can open the
+    /// file mid-swap; the shared lock is held until the last clone is dropped.
+    pub fn open(path: &Path) -> crate::Result<Self> {
+        let lock = open_lock_file(path).map_err(|_| StorageError::Restoring)?;
+        lock.try_lock_shared()
+            .map_err(|_| StorageError::Restoring)?;
+        prepare_db_file(path)?;
+        let c = Connection::open_with_flags(
+            path,
+            OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        let mut db = Self::init(c)?;
+        db.1 = Some(Arc::new(lock));
+        Ok(db)
+    }
+    pub fn open_in_memory() -> crate::Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+    fn init(mut c: Connection) -> crate::Result<Self> {
+        harden(&c)?;
+        c.busy_timeout(std::time::Duration::from_millis(5000))?;
+        c.pragma_update(None, "journal_mode", "WAL")?;
+        c.pragma_update(None, "synchronous", "NORMAL")?;
+        c.pragma_update(None, "foreign_keys", "ON")?;
+        crate::migrate(&mut c)?;
+        Ok(Self(Arc::new(Mutex::new(c)), None))
+    }
+    pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+    /// Run raw access (tests/diagnostics).
+    pub fn with_conn<T>(&self, f: impl FnOnce(&Connection) -> T) -> T {
+        f(&self.conn())
+    }
+}
+
+/// Every connection Neil opens: schema SQL (views, triggers, defaults) may not call
+/// application-defined or side-effecting functions, and defensive mode blocks writes that
+/// could corrupt the file (writable_schema, raw shadow-table writes).
+pub(crate) fn harden(c: &Connection) -> rusqlite::Result<()> {
+    c.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
+    c.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
+    c.pragma_update(None, "trusted_schema", "OFF")?;
+    Ok(())
+}
+
+pub(crate) fn now() -> i64 {
+    time::OffsetDateTime::now_utc().unix_timestamp()
+}

@@ -1,0 +1,479 @@
+use super::{
+    narrow::GuardCeiling,
+    schema::{Config, NOTIFY_KINDS, NOTIFY_URGENCIES, NotifyCfg},
+};
+use crate::{error::ConfigError, light::LightRank};
+use std::collections::HashSet;
+
+pub struct ValidateCtx<'a> {
+    pub ceiling: &'a GuardCeiling,
+    pub compile_expr: &'a dyn Fn(&str) -> Result<(), String>,
+}
+
+fn dups<'a>(what: &str, it: impl Iterator<Item = &'a str>, errs: &mut Vec<ConfigError>) {
+    let mut seen = HashSet::new();
+    for x in it {
+        if !seen.insert(x) {
+            errs.push(ConfigError::invalid(what, format!("duplicate id {x:?}")));
+        }
+    }
+}
+
+pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>> {
+    let mut e: Vec<ConfigError> = vec![];
+    if let Err(x) = LightRank::from_config(&cfg.light.rank) {
+        e.push(x);
+    }
+    dups(
+        "environments",
+        cfg.environments.iter().map(|x| x.id.as_str()),
+        &mut e,
+    );
+    dups("repos", cfg.repos.iter().map(|x| x.slug.as_str()), &mut e);
+    dups("source", cfg.source.iter().map(|x| x.id.as_str()), &mut e);
+    dups("state", cfg.state.iter().map(|x| x.name.as_str()), &mut e);
+    dups(
+        "attention",
+        cfg.attention.iter().map(|x| x.name.as_str()),
+        &mut e,
+    );
+    dups("queue", cfg.queue.iter().map(|x| x.name.as_str()), &mut e);
+    dups("wizard", cfg.wizard.iter().map(|x| x.id.as_str()), &mut e);
+    dups(
+        "web.view",
+        cfg.web.view.iter().map(|x| x.id.as_str()),
+        &mut e,
+    );
+    dups("bind", cfg.bind.iter().map(|x| x.key.as_str()), &mut e);
+
+    let envs: HashSet<&str> = cfg.environments.iter().map(|x| x.id.as_str()).collect();
+    let queues: HashSet<&str> = cfg.queue.iter().map(|x| x.name.as_str()).collect();
+    if !envs.contains(cfg.global.default_environment.as_str()) {
+        e.push(ConfigError::invalid(
+            "global.default_environment",
+            "unknown environment",
+        ));
+    }
+    for r in &cfg.repos {
+        if !envs.contains(r.environment.as_str()) {
+            e.push(ConfigError::invalid(
+                format!("repos[{}].environment", r.slug),
+                "unknown environment",
+            ));
+        }
+        if !["keelstack", "bosun", "none"].contains(&r.policy.as_str()) {
+            e.push(ConfigError::invalid(
+                format!("repos[{}].policy", r.slug),
+                "must be keelstack|bosun|none",
+            ));
+        }
+    }
+    for v in &cfg.web.view {
+        if !queues.contains(v.queue.as_str()) {
+            e.push(ConfigError::invalid(
+                format!("web.view[{}].queue", v.id),
+                "unknown queue",
+            ));
+        }
+    }
+    for w in &cfg.wizard {
+        for s in &w.steps {
+            if let Some(f) = &s.from
+                && !["repos", "environments", "queues", "locations"].contains(&f.as_str())
+            {
+                e.push(ConfigError::invalid(
+                    format!("wizard[{}].from", w.id),
+                    format!("unknown source {f:?}"),
+                ));
+            }
+        }
+    }
+    for q in &cfg.queue {
+        if !["oldest", "newest", "priority"].contains(&q.order.as_str()) {
+            e.push(ConfigError::invalid(
+                format!("queue[{}].order", q.name),
+                "must be oldest|newest|priority",
+            ));
+        }
+    }
+    for g in cfg.group.values() {
+        if !["repo", "environment", "state", "light", "parent", "profile"].contains(&g.by.as_str())
+        {
+            e.push(ConfigError::invalid(
+                "group.by",
+                format!("unknown {:?}", g.by),
+            ));
+        }
+    }
+    if let Some(s) = &cfg.bridges.slack
+        && !["webhook", "socket"].contains(&s.mode.as_str())
+    {
+        e.push(ConfigError::invalid(
+            "bridges.slack.mode",
+            "must be webhook|socket",
+        ));
+    }
+    if let Some(t) = &cfg.bridges.slack_threads {
+        slack_threads(t, &mut e);
+    }
+
+    if let Some(n) = &cfg.integrations.narro {
+        validate_narro(n, &mut e);
+    }
+
+    validate_profiles(cfg, &envs, &mut e);
+    if let Some(b) = &cfg.backup {
+        if b.keep == 0 {
+            e.push(ConfigError::invalid("backup.keep", "must be at least 1"));
+        }
+        if let Some(d) = &b.dir
+            && !super::profile::path_ok(d)
+        {
+            e.push(ConfigError::invalid(
+                "backup.dir",
+                "must be absolute or ~/…",
+            ));
+        }
+        if b.interval_secs != 0 && b.interval_secs < 60 {
+            e.push(ConfigError::invalid(
+                "backup.interval_secs",
+                "0 (off) or at least 60",
+            ));
+        }
+    }
+
+    validate_notify(&cfg.notify, &mut e);
+
+    // CEL expressions
+    let mut exprs: Vec<(String, &str)> = vec![];
+    for s in &cfg.state {
+        exprs.push((format!("state[{}].enter", s.name), &s.enter));
+        if let Some(x) = &s.exit {
+            exprs.push((format!("state[{}].exit", s.name), x));
+        }
+    }
+    for (fname, f) in &cfg.flow {
+        for (n, st) in &f.stage {
+            exprs.push((format!("flow.{fname}.stage.{n}.when"), &st.when));
+        }
+        for p in &f.problems {
+            exprs.push((format!("flow.{fname}.problems[{}].when", p.name), &p.when));
+        }
+    }
+    for a in &cfg.attention {
+        exprs.push((format!("attention[{}].when", a.name), &a.when));
+    }
+    for q in &cfg.queue {
+        exprs.push((format!("queue[{}].filter", q.name), &q.filter));
+    }
+    for (path, x) in exprs {
+        if !x.is_empty()
+            && let Err(m) = (ctx.compile_expr)(x)
+        {
+            e.push(ConfigError::invalid(path, m));
+        }
+    }
+
+    // guard ceiling: config may only narrow
+    let c = ctx.ceiling;
+    let mut widen = |path: String, items: &[String], ceil: &[&str]| {
+        for i in items {
+            if !ceil.contains(&i.as_str()) {
+                e.push(ConfigError::WidensGuard {
+                    path: path.clone(),
+                    msg: format!("{i:?} not permitted by compiled ceiling"),
+                });
+            }
+        }
+    };
+    widen("surface.web.verbs".into(), &cfg.surface.web.verbs, c.verbs);
+    widen(
+        "surface.remote.verbs".into(),
+        &cfg.surface.remote.verbs,
+        c.verbs,
+    );
+    widen(
+        "surface.web.fields".into(),
+        &cfg.surface.web.fields,
+        c.fields,
+    );
+    widen(
+        "surface.remote.fields".into(),
+        &cfg.surface.remote.fields,
+        c.fields,
+    );
+    widen("overlay.allow".into(), &cfg.overlay.allow, c.overlay);
+    let shapes: Vec<String> = cfg.write.values().map(|w| w.shape.clone()).collect();
+    widen("write.*.shape".into(), &shapes, c.shapes);
+
+    if e.is_empty() { Ok(()) } else { Err(e) }
+}
+
+fn validate_narro(n: &super::schema::Narro, e: &mut Vec<ConfigError>) {
+    let p = "integrations.narro";
+    // `narro` (looked up on PATH) or an absolute path: never relative to a run directory.
+    let bin_ok = n.bin == "narro"
+        || (std::path::Path::new(&n.bin).is_absolute() && !n.bin.chars().any(char::is_control));
+    if !bin_ok {
+        e.push(ConfigError::invalid(
+            format!("{p}.bin"),
+            "must be \"narro\" or an absolute path",
+        ));
+    }
+    if !(5..=900).contains(&n.timeout_secs) {
+        e.push(ConfigError::invalid(
+            format!("{p}.timeout_secs"),
+            "must be 5..=900",
+        ));
+    }
+    let vp = n
+        .viewport
+        .split_once('x')
+        .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)));
+    if !vp.is_some_and(|(w, h)| (240..=3840).contains(&w) && (240..=4320).contains(&h)) {
+        e.push(ConfigError::invalid(
+            format!("{p}.viewport"),
+            "must be WxH, e.g. 1280x800",
+        ));
+    }
+    for h in &n.allowed_hosts {
+        let name = h.strip_prefix("*.").unwrap_or(h);
+        let ok = name == "[::1]"
+            || (!name.is_empty()
+                && name.split('.').all(|l| {
+                    !l.is_empty()
+                        && l.bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                }));
+        // A bare `*.tld` would allow every site under a public suffix.
+        let too_wide = h.starts_with("*.") && !name.contains('.');
+        if !ok || too_wide {
+            e.push(ConfigError::invalid(
+                format!("{p}.allowed_hosts"),
+                format!("{h:?}: lower-case host or *.domain.tld"),
+            ));
+        }
+    }
+}
+
+fn slack_id(s: &str, first: &[char]) -> bool {
+    s.len() >= 2
+        && s.starts_with(first)
+        && s.chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+}
+
+fn slack_threads(t: &crate::config::SlackThreads, e: &mut Vec<ConfigError>) {
+    let k = "bridges.slack_threads";
+    let cred_ok = match t.credential.split_once(':') {
+        Some(("keychain", n)) => !n.is_empty() && !n.contains(char::is_whitespace),
+        Some(("env", n)) => {
+            !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        }
+        _ => false,
+    };
+    if !cred_ok {
+        e.push(ConfigError::invalid(
+            format!("{k}.credential"),
+            "must be keychain:<name> or env:<VAR>",
+        ));
+    }
+    if !t.claude_user_id.is_empty() && !slack_id(&t.claude_user_id, &['U', 'W', 'B']) {
+        e.push(ConfigError::invalid(
+            format!("{k}.claude_user_id"),
+            "must be a Slack user id (U…)",
+        ));
+    }
+    if t.claude_user_id.is_empty() && !t.channels.is_empty() {
+        e.push(ConfigError::invalid(
+            format!("{k}.claude_user_id"),
+            "required when channels are watched",
+        ));
+    }
+    for c in &t.channels {
+        if !slack_id(c, &['C', 'G', 'D']) {
+            e.push(ConfigError::invalid(
+                format!("{k}.channels"),
+                format!("{c:?} is not a channel id (C…)"),
+            ));
+        }
+    }
+    if t.poll_secs < 15 {
+        e.push(ConfigError::invalid(
+            format!("{k}.poll_secs"),
+            "must be >= 15 (Slack rate limits)",
+        ));
+    }
+    if t.workspace_host.contains(['/', ':', ' ']) {
+        e.push(ConfigError::invalid(
+            format!("{k}.workspace_host"),
+            "host only, e.g. acme.slack.com",
+        ));
+    }
+}
+
+fn validate_profiles(cfg: &Config, envs: &HashSet<&str>, e: &mut Vec<ConfigError>) {
+    use super::profile::{NOTIFY_BRIDGES, path_ok, profile_env_suffix, valid_profile_name};
+    let dp = cfg.global.default_profile.as_str();
+    if !dp.is_empty() && !cfg.profiles.contains_key(dp) {
+        e.push(ConfigError::invalid(
+            "global.default_profile",
+            format!("unknown profile {dp:?}"),
+        ));
+    }
+    if dp.is_empty() && cfg.profiles.len() > 1 {
+        e.push(ConfigError::invalid(
+            "global.default_profile",
+            "required when more than one profile is configured",
+        ));
+    }
+    // Env overrides are scoped `<VAR>__<SUFFIX>`: each profile needs its own suffix.
+    let mut suffixes: std::collections::HashMap<String, &str> = Default::default();
+    for (name, p) in &cfg.profiles {
+        let at = |k: &str| format!("profiles.{name}.{k}");
+        if !valid_profile_name(name) {
+            e.push(ConfigError::invalid(
+                format!("profiles.{name}"),
+                "name must match [a-z0-9][a-z0-9_-]{0,31}",
+            ));
+        } else {
+            match profile_env_suffix(name) {
+                None => e.push(ConfigError::invalid(
+                    format!("profiles.{name}"),
+                    "name must not contain consecutive '-' / '_'",
+                )),
+                Some(s) => {
+                    if let Some(other) = suffixes.insert(s.clone(), name) {
+                        e.push(ConfigError::invalid(
+                            format!("profiles.{name}"),
+                            format!(
+                                "same env-var suffix {s:?} as profile {other:?} ('-' and '_' are the same there)"
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        for (k, v) in [
+            ("claude_config_dir", &p.claude_config_dir),
+            ("home", &p.home),
+            ("data_dir", &p.data_dir),
+        ] {
+            if let Some(v) = v
+                && !path_ok(v)
+            {
+                e.push(ConfigError::invalid(at(k), "must be absolute or ~/…"));
+            }
+        }
+        for d in &p.work_dirs {
+            if !path_ok(d) {
+                e.push(ConfigError::invalid(
+                    at("work_dirs"),
+                    "must be absolute or ~/…",
+                ));
+            }
+        }
+        for k in &p.local_env {
+            if !crate::local::grantable_env_name(k) {
+                e.push(ConfigError::invalid(
+                    at("local_env"),
+                    format!("{k:?} is not a plain variable name, or is reserved (HOME, NEIL_*, CLAUDE_*, ANTHROPIC_*)"),
+                ));
+            }
+        }
+        if let Some(b) = &p.claude_bin
+            && b.trim().is_empty()
+        {
+            e.push(ConfigError::invalid(at("claude_bin"), "must not be empty"));
+        }
+        for env in p.environments.iter().flatten() {
+            if !envs.contains(env.as_str()) {
+                e.push(ConfigError::invalid(
+                    at("environments"),
+                    format!("unknown environment {env:?}"),
+                ));
+            }
+        }
+        let de = p.default_environment(cfg);
+        if !envs.contains(de) || !p.allows_env(de) {
+            e.push(ConfigError::invalid(
+                at("default_environment"),
+                format!("{de:?} is not an environment this profile may use"),
+            ));
+        }
+        for b in p.notify.iter().flatten() {
+            if !NOTIFY_BRIDGES.contains(&b.as_str()) {
+                e.push(ConfigError::invalid(
+                    at("notify"),
+                    format!("unknown bridge {b:?} (os|slack)"),
+                ));
+            }
+        }
+    }
+}
+
+fn hhmm(s: &str) -> bool {
+    let Some((h, m)) = s.split_once(':') else {
+        return false;
+    };
+    matches!((h.parse::<u32>(), m.parse::<u32>()), (Ok(h), Ok(m)) if h < 24 && m < 60 && m.to_string().len() <= 2)
+}
+
+fn validate_notify(n: &NotifyCfg, e: &mut Vec<ConfigError>) {
+    let urg = |path: String, u: &str, e: &mut Vec<ConfigError>| {
+        if !NOTIFY_URGENCIES.contains(&u) {
+            e.push(ConfigError::invalid(&path, "must be low|normal|critical"));
+        }
+    };
+    urg("notify.urgency".into(), &n.urgency, e);
+    let (qs, qe) = (n.quiet.start.as_str(), n.quiet.end.as_str());
+    if qs.is_empty() != qe.is_empty() || (!qs.is_empty() && !(hhmm(qs) && hhmm(qe))) {
+        e.push(ConfigError::invalid(
+            "notify.quiet",
+            "start and end must both be HH:MM (24h) or both empty",
+        ));
+    }
+    if n.quiet
+        .utc_offset_minutes
+        .is_some_and(|o| o.abs() > 14 * 60)
+    {
+        e.push(ConfigError::invalid(
+            "notify.quiet.utc_offset_minutes",
+            "out of range",
+        ));
+    }
+    if !n.sound_file.is_empty() && !std::path::Path::new(&n.sound_file).is_absolute() {
+        e.push(ConfigError::invalid(
+            "notify.sound_file",
+            "must be an absolute path",
+        ));
+    }
+    for (k, c) in &n.kinds {
+        if !NOTIFY_KINDS.contains(&k.as_str()) {
+            e.push(ConfigError::invalid(
+                format!("notify.kinds.{k}"),
+                format!("unknown kind (one of {})", NOTIFY_KINDS.join(" ")),
+            ));
+        }
+        if let Some(u) = &c.urgency {
+            urg(format!("notify.kinds.{k}.urgency"), u, e);
+        }
+        if c.sound_file
+            .as_deref()
+            .is_some_and(|f| !f.is_empty() && !std::path::Path::new(f).is_absolute())
+        {
+            e.push(ConfigError::invalid(
+                format!("notify.kinds.{k}.sound_file"),
+                "must be an absolute path",
+            ));
+        }
+    }
+    for (r, k) in &n.rules {
+        if !NOTIFY_KINDS.contains(&k.as_str()) {
+            e.push(ConfigError::invalid(
+                format!("notify.rules.{r}"),
+                format!("unknown kind {k:?}"),
+            ));
+        }
+    }
+}

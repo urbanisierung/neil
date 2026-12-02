@@ -1,0 +1,137 @@
+name: bench
+# PRs: quick criterion profile of head vs base on the same runner, critcmp diff (>10% is
+# flagged in the job summary and a PR comment), per-frame budgets fail the job.
+# main: full profile, results stored as an artifact (history) for later comparison.
+#
+# Security: the jobs that build and run pull request code (`budgets`, `compare`) hold a
+# read-only token and no persisted credentials. The PR comment is posted by `comment`,
+# which has `pull-requests: write` but never checks out or runs repository code: it only
+# reads the text file `compare` uploaded, and posts it as data inside a code fence.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+  # PR: quick profile (noisy but cheap). main: criterion defaults.
+  QUICK: ${{ github.event_name == 'pull_request' && '--warm-up-time 1 --measurement-time 2 --sample-size 20' || '' }}
+  BASELINE: ${{ github.event_name == 'pull_request' && 'pr' || 'main' }}
+
+jobs:
+  budgets:
+    name: budgets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # Each budgets bench exits non-zero when an op is over its budget.
+      - run: |
+          for p in neil-vt neil-storage neil-ui neil-plugin; do
+            cargo bench -p "$p" --bench budgets | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+  compare:
+    name: criterion
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
+        with: { tool: critcmp@0.1.8 }
+
+      - name: Base (PR only)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git worktree add ../base "$BASE_SHA"
+          if ls ../base/crates/*/benches >/dev/null 2>&1; then
+            (cd ../base && cargo bench --workspace --bench vt --bench board --bench rules --bench storage --bench ui -- $QUICK --save-baseline base)
+          else
+            echo "base has no benches; nothing to compare" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Head
+        run: |
+          cargo bench --workspace --bench vt --bench board --bench rules --bench storage --bench ui -- $QUICK --save-baseline "$BASELINE"
+
+      - name: Compare (PR only)
+        if: github.event_name == 'pull_request'
+        run: |
+          if find target/criterion -type d -name base 2>/dev/null | grep -q .; then
+            critcmp base pr --threshold 10 > diff.txt || true
+          else
+            echo "no base results" > diff.txt
+          fi
+          # Bench names come from the pull request: drop backticks so the text cannot
+          # close the code fence, and cap the size.
+          tr -d '`' < diff.txt | head -c 20000 > diff.clean
+          {
+            echo '### Benchmark diff vs base (only benches that changed by more than 10%)'
+            echo '````'
+            if [ -s diff.clean ]; then cat diff.clean; else echo 'no change above 10%'; fi
+            echo
+            echo '````'
+            echo 'Quick profile on a shared runner: re-run before trusting a single outlier.'
+          } | tee comment.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: bench-comment
+          path: comment.md
+          retention-days: 1
+
+      - name: Export results
+        if: always()
+        run: critcmp "$BASELINE" --export > bench-results.json || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: bench-${{ github.event_name == 'pull_request' && 'pr' || 'main' }}-${{ github.sha }}
+          path: bench-results.json
+          retention-days: ${{ github.event_name == 'pull_request' && 14 || 90 }}
+
+  comment:
+    name: comment
+    needs: compare
+    # Same-repository PRs only: a fork PR's token is read-only anyway.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      # No checkout: this job never runs code from the pull request.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: bench-comment }
+      - name: Comment on PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.number }}
+        run: |
+          # The file is data from a job that ran PR code: check its shape before posting.
+          [ "$(head -n1 comment.md)" = '### Benchmark diff vs base (only benches that changed by more than 10%)' ] || { echo "unexpected comment file"; exit 1; }
+          [ "$(wc -c < comment.md)" -le 30000 ] || { echo "comment too large"; exit 1; }
+          # one sticky comment, updated in place
+          id=$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" \
+               --jq '.[] | select(.user.login == "github-actions[bot]") | select(.body | startswith("### Benchmark diff")) | .id' | head -n1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@comment.md
+          else
+            gh api -X POST "repos/$REPO/issues/$PR/comments" -F body=@comment.md
+          fi

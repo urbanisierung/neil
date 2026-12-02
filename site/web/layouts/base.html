@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="{{ site.lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ site.title }}{% endblock %}</title>
+<meta name="description" content="{% block description %}{% endblock %}">
+<meta property="og:title" content="{{ self.title() }}">
+<meta property="og:description" content="{{ self.description() }}">
+<meta property="og:type" content="website">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="{{ asset('site.css') }}">
+<script src="{{ asset('site.js') }}"></script>
+{% block head %}{% endblock %}
+</head>
+<body class="page-{% block active %}plain{% endblock %}">
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar"><div class="topbar-in">
+  <a class="brand" href="/"><span class="dot dot-red" aria-hidden="true"></span>Neil</a>
+  <nav aria-label="Site">
+    <a href="/#features"{% if self.active() != "home" %} class="wide"{% endif %}>Features</a>
+    <a href="/#safety" class="wide">Safety</a>
+    <a href="/#install">Install</a>
+    <a href="/docs/"{% if self.active() == "docs" %} aria-current="true"{% endif %}>Docs</a>
+    <a href="https://github.com/urbanisierung/neil">GitHub</a>
+  </nav>
+  <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch between light and dark theme"><span aria-hidden="true"></span></button>
+</div></header>
+{% block body %}{% endblock %}
+<footer class="foot"><div class="foot-in">
+  <span><span class="mode">NEIL</span> Pure Rust. Open source.</span>
+  <span class="foot-links"><a href="/docs/">Docs</a><a href="https://github.com/urbanisierung/neil">GitHub</a><a href="https://github.com/urbanisierung/neil/releases">Releases</a><a href="https://github.com/urbanisierung/neil/issues">Issues</a></span>
+</div></footer>
+</body>
+</html>

@@ -1,0 +1,628 @@
+use crate::wizard::WizardRun;
+use neil_board::{Board, BoardFilter, SessionView};
+use neil_core::{Light, RepoSlug, SessionId};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug, Default)]
+pub enum Mode {
+    #[default]
+    Normal,
+    /// Typing a line for session `id`. No guard is held while typing: it is issued at
+    /// Enter, and only while `id` is still the selected session.
+    LineInput {
+        buf: String,
+        id: SessionId,
+    },
+    Wizard,
+    /// Typing a fleet filter (`UiState::query`); the board narrows as you type.
+    Filter,
+    /// Command palette: `UiState::input` is the query, `UiState::choice` the highlighted hit.
+    Palette,
+    /// Editing the personal note of a session.
+    Note {
+        buf: String,
+        id: SessionId,
+    },
+    /// A yes / no question before something that cannot be undone from here.
+    Confirm(Confirm),
+    /// Typing a snooze duration (`90m`, `2h`, `3d`) for a session.
+    Snooze {
+        buf: String,
+        id: SessionId,
+    },
+    /// Typing / confirming the URL of a browser check (Narro) for session `id`. Nothing runs
+    /// until Enter; the URL is never picked by Neil.
+    Narro {
+        buf: String,
+        id: SessionId,
+        kind: neil_narro::CheckKind,
+    },
+    /// Notification trace: what Neil told you and when; `UiState::choice` is the row.
+    Notices,
+    /// Inbox: what needs you across the fleet, longest waiting first. The highlighted
+    /// row is the selected session; only its question is answerable.
+    Inbox,
+    /// Typing a search over the terminal history (`UiState::search`).
+    Search,
+    /// Followed Slack threads (`UiState::slack`); `UiState::choice` is the row.
+    Slack,
+    /// Typing a reply to one followed thread; `mention` puts `@Claude` in front.
+    SlackReply {
+        buf: String,
+        id: i64,
+        mention: bool,
+    },
+    /// Typing the link of a Slack thread to follow.
+    SlackFollow {
+        buf: String,
+    },
+    /// Writing a post for anu.network (multi-line; `Shift+Enter` breaks the line). `Enter`
+    /// only asks the app for a preview: nothing is posted from here.
+    AnuCompose {
+        buf: String,
+    },
+    /// The app's rendered preview of `text` (redaction notes and confirm `code` included).
+    /// Only `Enter` here posts, with exactly this text and code; `Esc` goes back to editing.
+    AnuPreview {
+        text: String,
+        code: String,
+        render: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfirmKind {
+    Archive,
+    Terminate,
+    /// Archive every marked session that has ended (`Confirm::ids`).
+    ArchiveMany,
+    /// `a` on an archived session whose children are archived too (`Confirm::ids`): bring
+    /// back the whole subtree (`y`) or only this one (`t`).
+    Unarchive,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Confirm {
+    pub kind: ConfirmKind,
+    pub id: SessionId,
+    /// Bulk confirm: every session the answer applies to (empty for a single one).
+    pub ids: Vec<SessionId>,
+}
+
+/// One notification Neil sent (OS / Slack), for the in-app trace. No free text from the
+/// terminal: only which session, through which bridge, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub session: SessionId,
+    pub at: i64,
+    pub bridge: String,
+    pub reason: String,
+}
+
+/// One followed Slack thread as the list shows it. Plain data from the app: `last_text` is
+/// the stored, already redacted one-line preview; nothing else of the message is kept.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SlackThreadItem {
+    pub id: i64,
+    pub title: String,
+    pub unread: u32,
+    pub claude_active: bool,
+    pub last_author: String,
+    pub last_text: String,
+    /// The link is a Slack thread link the app will open (the app checks; this only
+    /// switches "open" off for a row that cannot be opened).
+    pub link_ok: bool,
+    pub updated_at: i64,
+}
+
+/// What the Slack threads list asks the app to do. The app runs it (network work off the
+/// UI thread) and answers with one line for a toast.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SlackAct {
+    /// Open in Slack and mark read.
+    Open(i64),
+    Read(i64),
+    Unfollow(i64),
+    Reply {
+        id: i64,
+        text: String,
+        mention: bool,
+    },
+    Follow(String),
+}
+
+/// One anu.network identity of the active profile as the window lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AnuLine {
+    pub name: String,
+    pub handle: Option<String>,
+    pub active: bool,
+}
+
+/// What the anu compose flow asks the app to do. `Post` is only ever emitted from
+/// `Mode::AnuPreview`, carrying the text and confirm code that preview showed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AnuAct {
+    /// Make the active identity the one posts go out as (local file write).
+    Use(String),
+    /// Render the preview of this compose text (no network). Answered through
+    /// `actions::anu_previewed` (or a toast with the error; the text stays in compose).
+    Preview(String),
+    /// Post the confirmed text; the outcome comes back as a toast.
+    Post { text: String, code: String },
+}
+
+/// A pull-request address that may be handed to the system browser. It can only be built
+/// from a valid `owner/name` slug and a number, so the URL is always
+/// `https://github.com/<owner>/<name>/pull/<n>` — never free text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrLink {
+    repo: RepoSlug,
+    number: u64,
+}
+
+impl PrLink {
+    pub fn new(repo: &str, number: u64) -> Option<Self> {
+        Some(Self {
+            repo: repo.parse().ok()?,
+            number: (number > 0).then_some(number)?,
+        })
+    }
+    pub fn url(&self) -> String {
+        format!("https://github.com/{}/pull/{}", self.repo, self.number)
+    }
+    pub fn label(&self) -> String {
+        format!("{}#{}", self.repo, self.number)
+    }
+}
+
+/// A claude.ai address that may be handed to the system browser. It can only be built by
+/// `neil_core::claude_ai` (the one place those URLs are made): the session page
+/// `https://claude.ai/code/session_…` of a well-formed id, or the session list
+/// `https://claude.ai/code`. Never free text, never another host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClaudeLink {
+    url: String,
+}
+
+impl ClaudeLink {
+    /// The page of one cloud session (`None` for anything that is not a valid id).
+    pub fn session(cloud_session_id: &str) -> Option<Self> {
+        neil_core::claude_ai::session_url(cloud_session_id).map(|url| Self { url })
+    }
+    /// The session list of whoever is signed in to the browser.
+    pub fn home() -> Self {
+        Self {
+            url: neil_core::claude_ai::home_url(),
+        }
+    }
+    pub fn url(&self) -> String {
+        self.url.clone()
+    }
+    /// A session page (not the list).
+    pub fn is_session(&self) -> bool {
+        self.url != neil_core::claude_ai::home_url()
+    }
+}
+
+/// Everything Neil ever hands to the system browser: a GitHub pull request or a claude.ai
+/// page, each only from its validating constructor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BrowserLink {
+    Pr(PrLink),
+    Claude(ClaudeLink),
+}
+
+impl BrowserLink {
+    pub fn url(&self) -> String {
+        match self {
+            Self::Pr(l) => l.url(),
+            Self::Claude(l) => l.url(),
+        }
+    }
+    /// The last check before a URL leaves the app: a github pull URL of a valid slug and
+    /// number, or a URL `neil_core::claude_ai` accepts. Anything else is refused.
+    pub fn checked_url(&self) -> Option<String> {
+        let u = self.url();
+        let ok = match self {
+            Self::Pr(_) => is_github_pull_url(&u),
+            Self::Claude(_) => neil_core::claude_ai::is_claude_ai_url(&u),
+        };
+        ok.then_some(u)
+    }
+}
+
+/// `https://github.com/<owner>/<name>/pull/<n>` with a valid slug and a positive number.
+pub fn is_github_pull_url(u: &str) -> bool {
+    let Some(rest) = u.strip_prefix("https://github.com/") else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    match (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) {
+        (Some(o), Some(n), Some("pull"), Some(num), None) => {
+            format!("{o}/{n}").parse::<RepoSlug>().is_ok()
+                && num.bytes().all(|b| b.is_ascii_digit())
+                && num.parse::<u64>().is_ok_and(|n| n > 0)
+        }
+        _ => false,
+    }
+}
+
+/// One registered CLI tool as the UI lists it (`neil tools`; read-only here).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ToolLine {
+    pub name: String,
+    /// Purpose, exposure and pattern counts (`tools::summary` in the app).
+    pub detail: String,
+}
+
+/// A scheduled workflow as the palette shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ScheduleLine {
+    pub name: String,
+    pub enabled: bool,
+    /// Next run, already formatted (`2026-12-03 08:30 Europe/Berlin`), or why there is none.
+    pub next: String,
+}
+
+/// What the palette asks of a schedule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScheduleOp {
+    RunNow,
+    Enable,
+    Disable,
+}
+
+#[derive(Debug, Default)]
+pub struct UiState {
+    /// Last URL checked per session (prefills the next browser check; this window only).
+    pub narro_url: std::collections::HashMap<SessionId, String>,
+    /// Registered CLI tools (palette "Tool: …" entries).
+    pub tools: Vec<ToolLine>,
+    /// anu.network identities of the active profile (palette "Post to anu" / "anu: use
+    /// identity …"; refreshed by the shell like `tools`).
+    pub anu: Vec<AnuLine>,
+    /// Runnable workflows without required inputs (palette "Run workflow: …").
+    pub workflows: Vec<String>,
+    /// Scheduled workflows (palette "Schedule: …" entries with the next run).
+    pub schedules: Vec<ScheduleLine>,
+    /// Live workflow log (newest last) and whether its overlay is open.
+    pub wf_log: Vec<String>,
+    pub wf_log_open: bool,
+    /// The board as shown (narrowed by `query`).
+    pub board: Board,
+    /// The board before the text filter; counts in the top bar come from here.
+    pub all: Board,
+    /// Fleet text filter (title / repo / state), case-insensitive.
+    pub query: String,
+    /// Highlighted wizard choice (index into the choices matching the input).
+    pub choice: usize,
+    pub selected: Option<SessionId>,
+    pub filter: BoardFilter,
+    pub mode: Mode,
+    pub wizard: Option<WizardRun>,
+    /// Text buffer while `Mode::Wizard`.
+    pub input: String,
+    pub toast: Option<Toast>,
+    /// Keyboard help overlay.
+    pub help: bool,
+    /// Search text typed into the help overlay, and the page shown (`help.rs`).
+    pub help_query: String,
+    pub help_page: usize,
+    /// The note a follow-up prefilled into the wizard's task input (`next_steps.rs`): the
+    /// untouched note alone is not a task.
+    pub follow_note: String,
+    /// Collapsed fleet groups (by group key).
+    pub collapsed: BTreeSet<String>,
+    /// Fleet order: by name (rows never move when a light changes) instead of by urgency.
+    pub stable: bool,
+    /// Sessions whose row just moved because their light changed (marked briefly).
+    pub moved: Vec<SessionId>,
+    /// What the open palette lists (taken when it opened; see `palette::snapshot`).
+    pub palette: Vec<crate::palette::PaletteItem>,
+    /// The session that was selected when the palette opened: its "session" commands were
+    /// listed for that one and run for no other.
+    pub palette_for: Option<SessionId>,
+    /// The selection was just moved by the app, not by you (the selected session left
+    /// the board): answers are held back for a moment so a key cannot land on a session
+    /// you were not looking at.
+    pub jumped: bool,
+    /// Bumped on EVERY app-driven selection move: the shell restarts the full hold
+    /// whenever it changes (see [`hold_step`]).
+    pub jump_seq: u64,
+    /// The session an answer just advanced away from: a click on it during the hold
+    /// (the bubbling click of the card's own button) must not pull the selection back.
+    pub advanced_from: Option<SessionId>,
+    /// Inspector shows the rule trace ("why is it in this state?").
+    pub why: bool,
+    /// Sessions whose child sessions are folded away in the rail.
+    pub folded: BTreeSet<SessionId>,
+    /// Sessions marked for a bulk action (`Space`).
+    pub marked: BTreeSet<SessionId>,
+    /// Sessions that are archived (they sit in the "Archived" drawer of the rail).
+    pub archived: BTreeSet<SessionId>,
+    /// Rail scrolled by the wheel: index of the first row shown. `None` = the page that
+    /// holds the selection. Any selection change returns to `None`.
+    pub fleet_top: Option<usize>,
+    /// Terminal scrolled back by this many lines (0 = live tail).
+    pub term_back: usize,
+    /// Light theme instead of dark.
+    pub light_theme: bool,
+    /// Notification trace as listed while it is open (newest first).
+    pub notices: Vec<Notice>,
+    /// Timestamp of the newest notification the trace has shown (bell badge counts newer).
+    pub notices_seen: i64,
+    /// Slack thread following is available (the app has it on and a token): palette entries
+    /// and the top-bar badge only exist then.
+    pub slack_on: bool,
+    /// Followed threads, unread first (set through `actions::set_slack`).
+    pub slack: Vec<SlackThreadItem>,
+    /// The thread the highlight is on: it stays on it when the list reorders.
+    pub slack_pick: Option<i64>,
+    /// Auto-advance: after an answer the selection moves to the next session that needs
+    /// you (always on while the inbox is open). The answer hold applies after the move.
+    pub advance: bool,
+    /// Since when each needs-you session has been waiting (unix secs; fed by the shell).
+    pub inbox_waits: std::collections::BTreeMap<SessionId, i64>,
+    /// `Shift+Z` with marks: the sessions the typed duration applies to.
+    pub bulk_snooze: Vec<SessionId>,
+    /// The one zoom level (see `zoom.rs`): layout maths use the window size divided by it.
+    pub zoom: crate::zoom::Zoom,
+    /// Inspector paged by the wheel / keys: index of the first inspector line shown
+    /// (see `paging.rs`). Reset when the selection changes.
+    pub insp_top: usize,
+    /// Search over the selected session's terminal history (kept after `Enter`).
+    pub search: String,
+    /// Matches as `back` offsets, newest first; refreshed by the shell, never by keys.
+    pub search_matches: Vec<usize>,
+    /// Current match (index into `search_matches`).
+    pub search_hit: usize,
+    /// The query changed: the shell jumps to the first match once it has them.
+    pub search_jump: bool,
+    /// Configured profiles in display order (`profiles::tags`; set by the shell once).
+    pub profiles: Vec<crate::profiles::ProfileTag>,
+    /// The active profile: new sessions run under it (the orchestrator's, mirrored here).
+    pub profile: String,
+    /// Fleet narrowed to sessions of the active profile.
+    pub profile_only: bool,
+    /// Palette commands contributed by enabled plugins granted `palette`.
+    pub plugin_commands: Vec<PluginCommand>,
+}
+
+/// A palette command a plugin contributed (from its manifest; listing it never calls
+/// into the plugin).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginCommand {
+    pub plugin: String,
+    pub command: String,
+    pub title: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastKind {
+    /// Confirmation of something that happened.
+    Ok,
+    /// Nothing happened, by design (not live, no prompt, ...).
+    Warn,
+    /// A command was refused or failed.
+    Error,
+}
+
+/// Transient feedback line. Auto-dismisses; errors stay longest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Toast {
+    pub kind: ToastKind,
+    pub text: String,
+    pub ttl_ms: u32,
+    /// Sessions an archive just moved to the drawer: the undo key restores exactly these,
+    /// while this toast is alive. Empty = no undo offered.
+    pub undo: Vec<SessionId>,
+}
+
+impl Toast {
+    pub fn ok(text: impl Into<String>) -> Self {
+        Self {
+            kind: ToastKind::Ok,
+            text: text.into(),
+            ttl_ms: 2500,
+            undo: vec![],
+        }
+    }
+    pub fn warn(text: impl Into<String>) -> Self {
+        Self {
+            kind: ToastKind::Warn,
+            text: text.into(),
+            ttl_ms: 4000,
+            undo: vec![],
+        }
+    }
+    pub fn error(text: impl Into<String>) -> Self {
+        Self {
+            kind: ToastKind::Error,
+            text: text.into(),
+            ttl_ms: 8000,
+            undo: vec![],
+        }
+    }
+    pub fn class(&self) -> &'static str {
+        match self.kind {
+            ToastKind::Ok => "ok",
+            ToastKind::Warn => "warn",
+            ToastKind::Error => "error",
+        }
+    }
+}
+
+/// Raw per-session data for the center pane and inspector (read-only DB / orchestrator reads).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SessionDetail {
+    /// This process hosts the session's terminal (answers and lines are possible).
+    pub live: bool,
+    /// Oldest first.
+    pub events: Vec<neil_core::Event>,
+    pub prs: Vec<PrInfo>,
+    pub now: i64,
+    /// Why the session is in its state (rule engine explanation, newest transition last).
+    pub why: Why,
+}
+
+/// The rule engine's explanation of a session, as plain data.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Why {
+    /// `(from, to, rule, expr)` for every state change.
+    pub trace: Vec<(String, String, String, String)>,
+    /// `(rule, expr, outcome)` evaluated for the last event.
+    pub considered: Vec<(String, String, Result<bool, String>)>,
+    pub queues: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrInfo {
+    pub repo: String,
+    pub number: u64,
+    pub stage: String,
+    pub light: Light,
+    pub problems: Vec<String>,
+    pub updated_at: i64,
+    /// From the last PR snapshot; `None` = not known.
+    pub checks: Option<String>,
+    pub approved: Option<bool>,
+    pub review_requested: Option<bool>,
+    pub auto_merge: Option<bool>,
+    pub mergeable: Option<String>,
+    pub draft: Option<bool>,
+}
+
+impl Default for PrInfo {
+    fn default() -> Self {
+        Self {
+            repo: String::new(),
+            number: 0,
+            stage: String::new(),
+            light: Light::Unknown,
+            problems: vec![],
+            updated_at: 0,
+            checks: None,
+            approved: None,
+            review_requested: None,
+            auto_merge: None,
+            mergeable: None,
+            draft: None,
+        }
+    }
+}
+
+/// Terminal snapshot: styled HTML for the pane, plain text for prompt extraction.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TermSnap {
+    pub html: String,
+    /// Always the live screen (bottom), also while `html` shows scrollback.
+    pub text: String,
+    /// Lines the view is scrolled back, and how far it can go.
+    pub back: usize,
+    pub max_back: usize,
+}
+
+/// The snapshot to paint: only one taken for the session that is selected now. For a tick
+/// after a selection change the last snapshot still belongs to the previous session — its
+/// terminal and its prompt must not show (or be answerable) under the new one.
+pub fn snap_for<'a>(
+    snap: Option<&'a (SessionId, TermSnap)>,
+    selected: Option<&SessionId>,
+) -> Option<&'a TermSnap> {
+    snap.filter(|(id, _)| Some(id) == selected).map(|(_, t)| t)
+}
+
+/// Length of one shell tick for the timers, from the time that really passed: at least the
+/// nominal tick, at most 250 ms — a slow tick counts as slow, but the 0.8 s hold still
+/// spans several ticks, so a frame is painted before answers are released.
+pub fn tick_dt(elapsed_ms: u128) -> u32 {
+    elapsed_ms.clamp(40, 250) as u32
+}
+
+/// Whether two board reads show the same sessions (the types are not `PartialEq`; their
+/// `Debug` form covers every field).
+pub fn same_views(a: &[SessionView], b: &[SessionView]) -> bool {
+    a.len() == b.len() && format!("{a:?}") == format!("{b:?}")
+}
+
+pub struct Layout;
+impl Layout {
+    pub const LEFT_PX: u32 = 280;
+    pub const RIGHT_PX: u32 = 300;
+    /// Default logical window size.
+    pub const WINDOW: (u32, u32) = (1400, 900);
+    /// Below this width the inspector is hidden (see `neil.css` media queries).
+    pub const HIDE_RIGHT_BELOW_PX: u32 = 1100;
+    /// Below this width only the fleet rail and terminal stack remain.
+    pub const NARROW_BELOW_PX: u32 = 760;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeaderBar {
+    pub title: String,
+    pub light: Light,
+    pub state: String,
+    pub repo: Option<String>,
+    pub context_pct: Option<u8>,
+    pub age: String,
+    pub status: String,
+    pub needs_me: bool,
+}
+
+impl UiState {
+    /// The app (not the user) moved the selection: hold answers for a fresh 0.8 s.
+    pub fn mark_jumped(&mut self) {
+        self.jumped = true;
+        self.jump_seq = self.jump_seq.wrapping_add(1);
+    }
+}
+
+/// How long answers are held after an app-driven selection move.
+pub const HOLD_MS: u32 = 800;
+
+/// One shell tick (`dt_ms` long) of the answer hold. `seen` is the last `jump_seq` the
+/// hold was started for, `left` the time remaining. A new `jump_seq` restarts the full
+/// hold. Returns true when the hold is over and `jumped` may be cleared.
+pub fn hold_step(jumped: bool, seq: u64, seen: &mut u64, left: &mut u32, dt_ms: u32) -> bool {
+    if !jumped {
+        *left = 0;
+        *seen = seq;
+        return false;
+    }
+    if seq != *seen || *left == 0 {
+        *seen = seq;
+        *left = HOLD_MS;
+        return false;
+    }
+    *left = left.saturating_sub(dt_ms);
+    *left == 0
+}
+
+pub fn fmt_age(secs: u64) -> String {
+    match secs {
+        0..60 => format!("{secs}s"),
+        60..3600 => format!("{}m", secs / 60),
+        3600..86400 => format!("{}h", secs / 3600),
+        _ => format!("{}d", secs / 86400),
+    }
+}
+
+pub fn header(s: &SessionView) -> HeaderBar {
+    HeaderBar {
+        title: s.title.clone(),
+        light: s.facts.light,
+        state: s.facts.state.clone(),
+        repo: s.facts.repo.clone(),
+        context_pct: s.facts.context_pct,
+        age: fmt_age(s.facts.age_secs),
+        status: s.facts.status.clone(),
+        needs_me: s.facts.state == "needs_me",
+    }
+}

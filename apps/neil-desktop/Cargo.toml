@@ -1,0 +1,67 @@
+[package]
+name = "neil-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "neil"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+neil-core.workspace = true
+neil-storage.workspace = true
+neil-vt.workspace = true
+neil-backend.workspace = true
+neil-rules.workspace = true
+neil-board.workspace = true
+neil-runner.workspace = true
+neil-github.workspace = true
+neil-bridge.workspace = true
+neil-orchestrator.workspace = true
+neil-ui.workspace = true
+neil-narro.workspace = true
+neil-update.workspace = true
+neil-plugin.workspace = true
+neil-workflow.workspace = true
+toml.workspace = true
+neil-tools.workspace = true
+neil-anu.workspace = true
+zeroize.workspace = true
+# OS RNG for the web surface token and the demo dir name (already in the lockfile).
+getrandom = "0.4.3"
+anyhow = "1"
+async-trait.workspace = true
+clap = { version = "4", features = ["derive"] }
+serde_json.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time", "net"] }
+tokio-util.workspace = true
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt"] }
+axum = { version = "0.8", optional = true }
+keyring = { workspace = true, optional = true }
+
+[features]
+default = ["web", "os-notify", "plugins"]
+os-notify = ["neil-bridge/os-notify"]
+web = ["dep:axum"]
+gui = ["neil-ui/gui"]
+ghostty = ["neil-vt/ghostty"]
+keychain = ["neil-runner/keychain", "dep:keyring"]
+## WebAssembly plugins (wasmtime). Off: `neil plugin` still manages the registry, nothing runs.
+plugins = ["neil-plugin/runtime"]
+full = ["web", "os-notify", "gui", "ghostty", "keychain", "plugins"]
+
+[dev-dependencies]
+neil-anu.workspace = true
+assert_cmd = "2"
+tempfile.workspace = true
+neil-core.workspace = true
+serde_json.workspace = true
+tower = { version = "0.5", features = ["util"] }

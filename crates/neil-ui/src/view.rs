@@ -1,0 +1,2532 @@
+//! Feature-free screen view-model: everything the GUI shell renders is computed here.
+use crate::{
+    actions::Cmd,
+    decision,
+    keymap::{Action, Keymap},
+    model::{ConfirmKind, Mode, PrInfo, SessionDetail, Toast, UiState, Why, fmt_age},
+    palette::{self, PaletteItem},
+};
+use neil_board::{Board, BoardFilter, SessionView, TreeNode};
+use neil_core::{Event, Light, Location, SessionId, config::Config};
+use neil_orchestrator::OverlayEdit;
+use neil_runner::Redactor;
+use std::collections::BTreeSet;
+
+/// One line of the fleet rail (group header or session).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FleetRow {
+    /// `None` = group header (not selectable).
+    pub id: Option<SessionId>,
+    pub depth: u8,
+    pub title: String,
+    pub light: Light,
+    pub state: String,
+    pub unread: u32,
+    /// Sessions under a group header.
+    pub count: usize,
+    pub selected: bool,
+    pub pinned: bool,
+    /// Secondary line (state · age · PR); filled by [`annotate_rows`].
+    pub sub: String,
+    /// Group key (headers only).
+    pub key: String,
+    /// Folded group header: its sessions are not listed.
+    pub collapsed: bool,
+    /// Sessions needing you under a group header (shown while it is folded).
+    pub needs: usize,
+    /// The row just changed place because its light changed.
+    pub moved: bool,
+    /// Personal overlay marks: `pinned`, `muted`, `snoozed`, `note`.
+    pub marks: Vec<&'static str>,
+    /// Sessions below this one in the tree.
+    pub kids: usize,
+    /// Its child sessions are folded away.
+    pub folded: bool,
+    /// Marked for a bulk action.
+    pub marked: bool,
+    /// Archived (the row, or the drawer's header).
+    pub archived: bool,
+    /// `local` / `cloud` badge: session rows only, and only while the fleet has a local
+    /// session ([`crate::render::mixed_fleet`]). Never the working directory.
+    pub location: Option<Location>,
+}
+
+fn count(n: &TreeNode) -> usize {
+    1 + n.children.iter().map(count).sum::<usize>()
+}
+
+fn needs(n: &TreeNode) -> usize {
+    (n.state == "needs_me") as usize + n.children.iter().map(needs).sum::<usize>()
+}
+
+pub fn fleet_rows(b: &Board, selected: Option<&SessionId>) -> Vec<FleetRow> {
+    fleet_rows_in(b, selected, &BTreeSet::new())
+}
+
+/// Fleet rows with folded groups reduced to their header.
+pub fn fleet_rows_in(
+    b: &Board,
+    selected: Option<&SessionId>,
+    collapsed: &BTreeSet<String>,
+) -> Vec<FleetRow> {
+    fleet_rows_with(b, selected, collapsed, &BTreeSet::new())
+}
+
+/// The rail for the whole UI state: folded groups and subtrees, marks, archived drawer.
+pub fn fleet_rows_for(st: &UiState) -> Vec<FleetRow> {
+    let mut rows = fleet_rows_with(&st.board, st.selected.as_ref(), &st.collapsed, &st.folded);
+    for r in rows.iter_mut() {
+        if let Some(id) = &r.id {
+            r.marked = st.marked.contains(id);
+            r.archived = st.archived.contains(id);
+        }
+    }
+    rows
+}
+
+/// Fleet rows with folded groups reduced to their header and folded sessions to their
+/// own row (which then says how many sessions hang below it).
+pub fn fleet_rows_with(
+    b: &Board,
+    selected: Option<&SessionId>,
+    collapsed: &BTreeSet<String>,
+    folded: &BTreeSet<SessionId>,
+) -> Vec<FleetRow> {
+    struct Cx<'a> {
+        sel: Option<&'a SessionId>,
+        folded: &'a BTreeSet<SessionId>,
+        badge: bool,
+    }
+    fn go(n: &TreeNode, depth: u8, cx: &Cx, out: &mut Vec<FleetRow>) {
+        let is_folded = !n.children.is_empty() && cx.folded.contains(&n.id);
+        out.push(FleetRow {
+            id: Some(n.id.clone()),
+            depth,
+            title: n.title.clone(),
+            // A folded parent stands in for its subtree: it shows the worst light below.
+            light: if is_folded { n.light } else { n.own_light },
+            state: n.state.clone(),
+            unread: n.unread,
+            count: 0,
+            selected: cx.sel == Some(&n.id),
+            pinned: n.pinned,
+            sub: String::new(),
+            key: String::new(),
+            collapsed: false,
+            needs: if is_folded {
+                n.children.iter().map(needs).sum()
+            } else {
+                0
+            },
+            moved: false,
+            marks: vec![],
+            kids: count(n) - 1,
+            folded: is_folded,
+            marked: false,
+            archived: false,
+            location: cx.badge.then_some(n.location),
+        });
+        if !is_folded {
+            n.children
+                .iter()
+                .for_each(|c| go(c, depth.saturating_add(1), cx, out));
+        }
+    }
+    let cx = Cx {
+        sel: selected,
+        folded,
+        badge: crate::render::mixed_fleet(b),
+    };
+    let mut out = vec![];
+    for g in &b.groups {
+        out.push(FleetRow {
+            id: None,
+            depth: 0,
+            title: g.title.clone(),
+            light: g.light,
+            state: String::new(),
+            unread: 0,
+            count: g.roots.iter().map(count).sum(),
+            selected: false,
+            pinned: false,
+            sub: String::new(),
+            key: g.key.clone(),
+            collapsed: collapsed.contains(&g.key),
+            needs: g.roots.iter().map(needs).sum(),
+            moved: false,
+            marks: vec![],
+            kids: 0,
+            folded: false,
+            marked: false,
+            archived: g.key == ARCHIVED_KEY,
+            location: None,
+        });
+        if !collapsed.contains(&g.key) {
+            g.roots.iter().for_each(|r| go(r, 0, &cx, &mut out));
+        }
+    }
+    out
+}
+
+/// Group key of the "Archived" drawer (sorts after every real key; never a config value).
+pub const ARCHIVED_KEY: &str = "\u{10ffff}archived";
+
+/// Move archived sessions into one "Archived" group at the end of the rail, so showing
+/// them never mixes finished history into the working fleet. An archived session takes
+/// its subtree along; nothing in the drawer counts as "needs you".
+pub fn archive_drawer(mut b: Board, archived: &BTreeSet<SessionId>) -> Board {
+    if archived.is_empty() {
+        return b;
+    }
+    fn split(
+        v: Vec<TreeNode>,
+        arch: &BTreeSet<SessionId>,
+        out: &mut Vec<TreeNode>,
+    ) -> Vec<TreeNode> {
+        let mut keep = vec![];
+        for mut n in v {
+            if arch.contains(&n.id) {
+                out.push(n);
+            } else {
+                n.children = split(std::mem::take(&mut n.children), arch, out);
+                keep.push(n);
+            }
+        }
+        keep
+    }
+    let mut drawer = vec![];
+    for g in b.groups.iter_mut() {
+        g.roots = split(std::mem::take(&mut g.roots), archived, &mut drawer);
+    }
+    b.groups.retain(|g| !g.roots.is_empty());
+    if drawer.is_empty() {
+        return b;
+    }
+    drawer.sort_by(|a, b| {
+        a.title
+            .to_lowercase()
+            .cmp(&b.title.to_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    let gone = Board {
+        groups: vec![neil_board::GroupNode {
+            by: String::new(),
+            key: ARCHIVED_KEY.into(),
+            title: "Archived".into(),
+            light: Light::Grey,
+            roots: drawer,
+        }],
+        needs_me: vec![],
+    };
+    b.needs_me.retain(|id| gone.find(id).is_none());
+    b.groups.extend(gone.groups);
+    b
+}
+
+/// The session a row hangs under (`None` for a root).
+pub fn parent_of(b: &Board, id: &SessionId) -> Option<SessionId> {
+    fn go(n: &TreeNode, id: &SessionId) -> Option<SessionId> {
+        if n.children.iter().any(|c| &c.id == id) {
+            return Some(n.id.clone());
+        }
+        n.children.iter().find_map(|c| go(c, id))
+    }
+    b.groups
+        .iter()
+        .flat_map(|g| &g.roots)
+        .find_map(|r| go(r, id))
+}
+
+/// Key of the group a session is listed under.
+pub fn group_of(b: &Board, id: &SessionId) -> Option<String> {
+    fn has(n: &TreeNode, id: &SessionId) -> bool {
+        &n.id == id || n.children.iter().any(|c| has(c, id))
+    }
+    b.groups
+        .iter()
+        .find(|g| g.roots.iter().any(|r| has(r, id)))
+        .map(|g| g.key.clone())
+}
+
+/// Order siblings by pin, then name: a row keeps its place when its light changes.
+pub fn sort_stable(b: &mut Board) {
+    fn go(v: &mut [TreeNode]) {
+        v.sort_by(|a, b| {
+            b.pinned
+                .cmp(&a.pinned)
+                .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        v.iter_mut().for_each(|n| go(&mut n.children));
+    }
+    b.groups.iter_mut().for_each(|g| go(&mut g.roots));
+}
+
+/// Session ids the rail lists right now (folded groups excluded), in display order.
+pub fn visible_ids(st: &UiState) -> Vec<SessionId> {
+    fleet_rows_with(&st.board, None, &st.collapsed, &st.folded)
+        .into_iter()
+        .filter_map(|r| r.id)
+        .collect()
+}
+
+/// The part of the rail that fits, plus how many sessions are cut off on either side.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FleetWindow {
+    pub rows: Vec<FleetRow>,
+    pub above: usize,
+    pub below: usize,
+    /// Index of `rows[0]` in the whole rail.
+    pub first: usize,
+}
+
+const ROW_PX: f32 = 42.0;
+const GROUP_PX: f32 = 30.0;
+const MORE_PX: f32 = 24.0;
+/// Rows one wheel notch moves the rail.
+pub const WHEEL_ROWS: i32 = 3;
+
+/// Height left for fleet rows in a window `h` logical px tall (bars, section label, padding).
+pub fn fleet_px(h: f32) -> f32 {
+    h - 40.0 - 28.0 - 36.0 - 8.0
+}
+
+/// Keep the selected row on screen without a scroll API: when the rail is taller than
+/// `avail` px, it is cut into pages and the page holding the selection is shown. Moving
+/// inside a page never shifts the list; "more" markers say what is cut off.
+pub fn fleet_window(rows: Vec<FleetRow>, avail: f32) -> FleetWindow {
+    fleet_window_at(rows, avail, None)
+}
+
+fn row_px(r: &FleetRow) -> f32 {
+    if r.id.is_some() { ROW_PX } else { GROUP_PX }
+}
+
+/// As [`fleet_window`], or — when the wheel scrolled the rail — the rows from `top` on.
+/// Only the returned rows are rendered (and annotated), so the cost of a frame does not
+/// grow with the fleet.
+pub fn fleet_window_at(rows: Vec<FleetRow>, avail: f32, top: Option<usize>) -> FleetWindow {
+    if rows.iter().map(row_px).sum::<f32>() <= avail {
+        return FleetWindow {
+            rows,
+            above: 0,
+            below: 0,
+            first: 0,
+        };
+    }
+    let page_px = (avail - 2.0 * MORE_PX).max(ROW_PX);
+    let (a, b) = match top {
+        Some(t) => {
+            // Never scroll past the end: the last window is as full as the first.
+            let mut last = rows.len();
+            let mut used = 0.0;
+            while last > 0 && used + row_px(&rows[last - 1]) <= page_px {
+                last -= 1;
+                used += row_px(&rows[last]);
+            }
+            let a = t.min(last.min(rows.len().saturating_sub(1)));
+            let (mut b, mut used) = (a, 0.0);
+            while b < rows.len() && (used + row_px(&rows[b]) <= page_px || b == a) {
+                used += row_px(&rows[b]);
+                b += 1;
+            }
+            (a, b)
+        }
+        None => {
+            let mut pages: Vec<(usize, usize)> = vec![];
+            let (mut start, mut used) = (0, 0.0);
+            for (i, r) in rows.iter().enumerate() {
+                if used + row_px(r) > page_px && i > start {
+                    pages.push((start, i));
+                    (start, used) = (i, 0.0);
+                }
+                used += row_px(r);
+            }
+            pages.push((start, rows.len()));
+            let sel = rows.iter().position(|r| r.selected).unwrap_or(0);
+            pages
+                .into_iter()
+                .find(|(a, b)| (*a..*b).contains(&sel))
+                .unwrap_or((0, rows.len()))
+        }
+    };
+    let count = |v: &[FleetRow]| v.iter().filter(|r| r.id.is_some()).count();
+    FleetWindow {
+        above: count(&rows[..a]),
+        below: count(&rows[b..]),
+        rows: rows[a..b].to_vec(),
+        first: a,
+    }
+}
+
+/// Wheel over the rail: move the window by `by` rows without touching the selection.
+pub fn scroll_fleet(st: &mut UiState, avail: f32, by: i32) {
+    let rows = fleet_rows_for(st);
+    let n = rows.len();
+    let now = fleet_window_at(rows.clone(), avail, st.fleet_top);
+    if now.above == 0 && now.below == 0 {
+        st.fleet_top = None;
+        return;
+    }
+    let want = (now.first as i64 + i64::from(by)).clamp(0, n as i64 - 1) as usize;
+    // Store the clamped position, so scrolling back from the end reacts at once.
+    st.fleet_top = Some(fleet_window_at(rows, avail, Some(want)).first);
+}
+
+/// Fill each session row's secondary line from the session views: `state · age · #PR stage`.
+/// "needs you" is left out (the row already carries the red tag).
+pub fn annotate_rows(rows: &mut [FleetRow], views: &[SessionView], now: i64, moved: &[SessionId]) {
+    let by_id: std::collections::HashMap<&SessionId, &SessionView> =
+        views.iter().map(|v| (&v.facts.id, v)).collect();
+    for r in rows.iter_mut() {
+        r.moved = r.id.as_ref().is_some_and(|id| moved.contains(id));
+        let Some(v) = r.id.as_ref().and_then(|id| by_id.get(id).copied()) else {
+            continue;
+        };
+        let mut parts = vec![];
+        // A session that is not running says so (queued, failed, ...) instead of its rule state.
+        if v.facts.status != "running" {
+            parts.push(v.facts.status.clone());
+        } else if v.facts.state != "needs_me" {
+            parts.push(state_label(&v.facts.state));
+        }
+        parts.push(fmt_age(v.facts.age_secs));
+        if let Some(p) = v.prs.first() {
+            parts.push(format!("#{} {}", p.number, p.stage));
+        }
+        // Pin is a chip; the quieter overlay flags are words on the second line.
+        let asleep = v.overlay.snooze_until.is_some_and(|t| t > now);
+        r.marks = [
+            (r.pinned, "pinned"),
+            (v.overlay.muted, "muted"),
+            (asleep, "snoozed"),
+            (v.overlay.note.is_some(), "note"),
+        ]
+        .iter()
+        .filter(|m| m.0)
+        .map(|m| m.1)
+        .collect();
+        parts.extend(
+            r.marks
+                .iter()
+                .filter(|m| **m != "pinned")
+                .map(|m| m.to_string()),
+        );
+        r.sub = parts.join(" · ");
+    }
+}
+
+/// The board narrowed to sessions whose title, repo or state contains `q` (case-insensitive).
+/// A matching session keeps its whole subtree; a parent stays when a descendant matches.
+pub fn filter_board(b: &Board, q: &str) -> Board {
+    let q = q.trim().to_lowercase();
+    if q.is_empty() {
+        return b.clone();
+    }
+    fn keep(n: &TreeNode, q: &str) -> Option<TreeNode> {
+        let hit = n.title.to_lowercase().contains(q)
+            || n.repo
+                .as_ref()
+                .is_some_and(|r| r.to_lowercase().contains(q))
+            || state_label(&n.state).contains(q);
+        if hit {
+            return Some(n.clone());
+        }
+        let children: Vec<_> = n.children.iter().filter_map(|c| keep(c, q)).collect();
+        (!children.is_empty()).then(|| TreeNode {
+            children,
+            ..n.clone()
+        })
+    }
+    let groups: Vec<_> = b
+        .groups
+        .iter()
+        .filter_map(|g| {
+            let roots: Vec<_> = g.roots.iter().filter_map(|r| keep(r, &q)).collect();
+            (!roots.is_empty()).then(|| neil_board::GroupNode { roots, ..g.clone() })
+        })
+        .collect();
+    let mut out = Board {
+        groups,
+        needs_me: vec![],
+    };
+    out.needs_me = b
+        .needs_me
+        .iter()
+        .filter(|id| out.find(id).is_some())
+        .cloned()
+        .collect();
+    out
+}
+
+/// Session ids in display order.
+pub fn flat_ids(b: &Board) -> Vec<SessionId> {
+    fleet_rows(b, None)
+        .into_iter()
+        .filter_map(|r| r.id)
+        .collect()
+}
+
+/// Keep the selection valid: a vanished selection (or none) falls to the first
+/// session needing attention, else the first row. Returns true if it changed.
+pub fn ensure_selection(st: &mut UiState) -> bool {
+    if st
+        .selected
+        .as_ref()
+        .is_some_and(|s| st.board.find(s).is_some())
+    {
+        return false;
+    }
+    let next = st
+        .board
+        .needs_me
+        .first()
+        .cloned()
+        .or_else(|| flat_ids(&st.board).into_iter().next());
+    let changed = next != st.selected;
+    st.selected = next;
+    changed
+}
+
+/// A count shown as a pill in the top bar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pill {
+    pub light: Option<Light>,
+    pub label: String,
+    pub active: bool,
+    /// What a click does (`None` = not clickable).
+    pub action: Option<Action>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TopBar {
+    pub pills: Vec<Pill>,
+    pub filters: Vec<Pill>,
+}
+
+pub fn top_bar(b: &Board, f: &BoardFilter, query: &str) -> TopBar {
+    let rows = fleet_rows(b, None);
+    let sessions: Vec<_> = rows.iter().filter(|r| r.id.is_some()).collect();
+    let n = |l: Light| sessions.iter().filter(|r| r.light == l).count();
+    let mut pills = vec![];
+    let mut push = |light, count: usize, label: &str| {
+        if count > 0 {
+            pills.push(Pill {
+                light: Some(light),
+                label: format!("{count} {label}"),
+                active: light == Light::Red,
+                action: Some(match light {
+                    Light::Red => Action::NextNeedsMe,
+                    l => Action::JumpLight(l),
+                }),
+            });
+        }
+    };
+    push(Light::Red, b.needs_me.len().max(n(Light::Red)), "need you");
+    push(Light::Blue, n(Light::Blue), "review");
+    push(Light::Yellow, n(Light::Yellow), "stalled");
+    push(Light::Green, n(Light::Green), "working");
+    if !sessions.is_empty() {
+        pills.push(Pill {
+            light: None,
+            label: match sessions.len() {
+                1 => "1 session".into(),
+                n => format!("{n} sessions"),
+            },
+            active: false,
+            action: None,
+        });
+    }
+    let chip = |label: &str, active, action| Pill {
+        light: None,
+        label: label.into(),
+        active,
+        action: Some(action),
+    };
+    let mut filters = vec![];
+    if !query.trim().is_empty() {
+        // An active text filter is always visible and one click from gone.
+        filters.push(chip(
+            &format!("filter: {} ✕", clip(query.trim(), 24)),
+            true,
+            Action::ClearFilter,
+        ));
+    }
+    filters.push(chip("unread only", f.unread_only, Action::ToggleUnread));
+    filters.push(chip("archived", f.show_archived, Action::ToggleArchived));
+    TopBar { pills, filters }
+}
+
+/// Top bar for the whole UI state: the order chip appears while rows are kept by name.
+pub fn top_bar_for(st: &UiState) -> TopBar {
+    let mut bar = top_bar(&st.all, &st.filter, &st.query);
+    if st.stable {
+        bar.filters.insert(
+            0,
+            Pill {
+                light: None,
+                label: "by name".into(),
+                active: true,
+                action: Some(Action::ToggleStable),
+            },
+        );
+    }
+    if !st.marked.is_empty() {
+        bar.filters.insert(
+            0,
+            Pill {
+                light: None,
+                label: format!("{} marked", st.marked.len()),
+                active: true,
+                action: None,
+            },
+        );
+    }
+    // Profiles (only with more than one): who new sessions run as, and the fleet filter.
+    let (who, only) = crate::profiles::chips(st);
+    if let Some(only) = only {
+        let at = bar
+            .filters
+            .iter()
+            .position(|p| p.action == Some(Action::ToggleArchived))
+            .map_or(bar.filters.len(), |i| i + 1);
+        bar.filters.insert(at, only);
+    }
+    if let Some(who) = who {
+        bar.filters.insert(0, who);
+    }
+    if st.slack_on && slack_unread_total(st) > 0 {
+        bar.filters.push(Pill {
+            light: None,
+            label: format!("slack {}", slack_unread_total(st)),
+            active: true,
+            action: Some(Action::ToggleSlack),
+        });
+    }
+    // The bell: quiet until Neil has notified you about something you have not looked at.
+    let unseen = unseen_notices(st);
+    bar.filters.push(Pill {
+        light: None,
+        label: match unseen {
+            0 => "notices".into(),
+            n => format!("notices {n}"),
+        },
+        active: unseen > 0 || matches!(st.mode, Mode::Notices),
+        action: Some(Action::ToggleNotices),
+    });
+    bar
+}
+
+/// Notifications sent since the trace was last opened.
+pub fn unseen_notices(st: &UiState) -> usize {
+    st.notices.iter().filter(|n| n.at > st.notices_seen).count()
+}
+
+/// One line of the notification trace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoticeRow {
+    pub ago: String,
+    /// Session title (or "session gone").
+    pub title: String,
+    pub light: Option<Light>,
+    /// `OS notification` / `Slack`.
+    pub bridge: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoticesView {
+    pub rows: Vec<NoticeRow>,
+    pub picked: usize,
+    pub start: usize,
+    pub total: usize,
+}
+
+pub const NOTICE_ROWS: usize = 10;
+
+/// The open notification trace: what Neil told you, through which channel and why —
+/// never text from a terminal. Enter jumps to the session.
+pub fn notices_view(st: &UiState, now: i64) -> Option<NoticesView> {
+    if !matches!(st.mode, Mode::Notices) {
+        return None;
+    }
+    let red = Redactor::default();
+    let total = st.notices.len();
+    let at = st.choice.min(total.saturating_sub(1));
+    let start = at.saturating_sub(NOTICE_ROWS - 1);
+    let rows = st
+        .notices
+        .iter()
+        .skip(start)
+        .take(NOTICE_ROWS)
+        .map(|n| {
+            let node = st.all.find(&n.session);
+            NoticeRow {
+                ago: format!("{} ago", fmt_age((now - n.at).max(0) as u64)),
+                title: node.map_or_else(
+                    || "session no longer on the board".into(),
+                    |t| clip(&t.title, 48),
+                ),
+                light: node.map(|t| t.own_light),
+                bridge: match n.bridge.as_str() {
+                    "os" => "desktop notification".into(),
+                    "slack" => "Slack".into(),
+                    b => clip(&red.redact(b), 24),
+                },
+                reason: clip(&red.redact(&state_label(&n.reason)), 40),
+            }
+        })
+        .collect();
+    Some(NoticesView {
+        rows,
+        picked: at - start,
+        start,
+        total,
+    })
+}
+
+/// One line of the Slack threads list. Every text is from Slack, so untrusted: redacted
+/// again, flattened to one line and clipped here, whatever the app stored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlackRow {
+    pub id: i64,
+    pub ago: String,
+    pub title: String,
+    pub unread: u32,
+    pub claude_active: bool,
+    pub author: String,
+    pub preview: String,
+    pub link_ok: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlackView {
+    pub rows: Vec<SlackRow>,
+    pub picked: usize,
+    pub start: usize,
+    pub total: usize,
+    pub unread_total: u32,
+}
+
+pub const SLACK_ROWS: usize = 8;
+
+/// Unread replies over all followed threads (the top-bar badge).
+pub fn slack_unread_total(st: &UiState) -> u32 {
+    st.slack.iter().map(|t| t.unread).sum()
+}
+
+/// One redacted, one-line, clipped piece of Slack text (control characters become spaces).
+fn slack_text(r: &Redactor, s: &str, max: usize) -> String {
+    let flat: String = s
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    clip(
+        r.redact(&flat)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .as_str(),
+        max,
+    )
+}
+
+/// The anu compose / preview overlay. `lines` is the compose text or the app's rendered
+/// preview, one entry per line, shown verbatim.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnuView {
+    pub title: String,
+    /// The identity posts go out as (with its handle when known).
+    pub identity: String,
+    /// What the box takes (compose) or what happens next (preview).
+    pub hint: String,
+    pub lines: Vec<String>,
+    /// The preview (Enter posts) rather than the editable compose box.
+    pub preview: bool,
+}
+
+pub const ANU_COMPOSE_HINT: &str = "First line: headline; the rest: summary. Optional lines: \
+     `kind: release`, `url: https://…`, `topics: a, b`, `products: x`, fields like \
+     `version: 1.2.0`. Enter: preview (nothing is posted yet) · Shift+Enter: new line";
+
+pub fn anu_view(st: &UiState) -> Option<AnuView> {
+    let identity = match st.anu.iter().find(|a| a.active) {
+        Some(a) => match &a.handle {
+            Some(h) => format!("as {} ({h})", a.name),
+            None => format!("as {}", a.name),
+        },
+        None => "no active identity".into(),
+    };
+    let split = |t: &str| t.split('\n').map(str::to_string).collect::<Vec<_>>();
+    match &st.mode {
+        Mode::AnuCompose { buf } => Some(AnuView {
+            title: "Post to anu".into(),
+            identity,
+            hint: ANU_COMPOSE_HINT.into(),
+            lines: split(buf),
+            preview: false,
+        }),
+        Mode::AnuPreview { render, .. } => Some(AnuView {
+            title: "Post to anu — preview".into(),
+            identity,
+            hint: "Enter: post · Esc: edit".into(),
+            lines: split(render),
+            preview: true,
+        }),
+        _ => None,
+    }
+}
+
+/// An error line from the app for a toast: redacted, one line, clipped.
+pub fn slack_error(e: &str) -> String {
+    format!(
+        "Slack: not done — {}",
+        slack_text(&Redactor::default(), e, 140)
+    )
+}
+
+/// The open Slack threads list (also behind the reply prompt): unread first (the order
+/// `set_slack` keeps), the age of the last activity, the stored preview. Paged like the
+/// notification trace.
+pub fn slack_threads_view(st: &UiState, now: i64) -> Option<SlackView> {
+    if !matches!(st.mode, Mode::Slack | Mode::SlackReply { .. }) {
+        return None;
+    }
+    let red = Redactor::default();
+    let total = st.slack.len();
+    let at = st.choice.min(total.saturating_sub(1));
+    let start = at.saturating_sub(SLACK_ROWS - 1);
+    let rows = st
+        .slack
+        .iter()
+        .skip(start)
+        .take(SLACK_ROWS)
+        .map(|t| SlackRow {
+            id: t.id,
+            ago: format!("{} ago", fmt_age((now - t.updated_at).max(0) as u64)),
+            title: slack_text(&red, &t.title, 48),
+            unread: t.unread,
+            claude_active: t.claude_active,
+            author: slack_text(&red, &t.last_author, 24),
+            preview: slack_text(&red, &t.last_text, 90),
+            link_ok: t.link_ok,
+        })
+        .collect();
+    Some(SlackView {
+        rows,
+        picked: at - start,
+        start,
+        total,
+        unread_total: slack_unread_total(st),
+    })
+}
+
+/// Accessible name of a fleet row: everything the row shows, as one sentence.
+pub fn row_a11y(r: &FleetRow) -> String {
+    if r.id.is_none() {
+        let fold = if r.collapsed { ", folded" } else { "" };
+        return format!("Group {}, {} sessions{fold}", r.title, r.count);
+    }
+    let mut v = vec![r.title.clone()];
+    if !r.sub.is_empty() {
+        v.push(r.sub.replace(" · ", ", "));
+    }
+    if let Some(l) = r.location {
+        v.push(l.to_string());
+    }
+    if r.state == "needs_me" {
+        v.push("needs you".into());
+    }
+    if r.folded {
+        v.push(format!("{} child sessions folded", r.kids));
+    }
+    if r.unread > 0 {
+        v.push(format!("{} unread", r.unread));
+    }
+    for (on, word) in [
+        (r.pinned, "pinned"),
+        (r.archived, "archived"),
+        (r.marked, "marked"),
+        (r.selected, "selected"),
+    ] {
+        if on {
+            v.push(word.into());
+        }
+    }
+    v.join(", ")
+}
+
+/// Words for the header while the terminal shows history instead of its live tail.
+pub fn scroll_label(back: usize, max_back: usize, live_key: Option<&str>) -> Option<String> {
+    (back > 0).then(|| {
+        let key = live_key
+            .map(|k| format!(" · {k} for live"))
+            .unwrap_or_default();
+        format!("scrolled back {back} of {max_back} lines{key}")
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hint {
+    pub keys: String,
+    pub label: String,
+}
+
+fn hint(km: &Keymap, a: &Action, label: &str) -> Option<Hint> {
+    km.key_for(a).map(|keys| Hint {
+        keys,
+        label: label.into(),
+    })
+}
+
+fn fixed(keys: &str, label: &str) -> Option<Hint> {
+    Some(Hint {
+        keys: keys.into(),
+        label: label.into(),
+    })
+}
+
+fn spawn_action(cfg: &Config) -> Action {
+    Action::OpenWizard(
+        cfg.wizard
+            .first()
+            .map(|w| w.id.clone())
+            .unwrap_or_else(|| "spawn".into()),
+    )
+}
+
+fn nav_hint(km: &Keymap) -> Option<Hint> {
+    let (d, u) = (
+        km.key_for(&Action::SelectDown)?,
+        km.key_for(&Action::SelectUp)?,
+    );
+    Some(Hint {
+        keys: format!("{d}/{u}"),
+        label: "move".into(),
+    })
+}
+
+/// Context-sensitive footer hints: only what is useful right now.
+pub fn footer_hints(
+    st: &UiState,
+    km: &Keymap,
+    cfg: &Config,
+    sel: Option<&SessionView>,
+    live: bool,
+) -> Vec<Hint> {
+    let h = match &st.mode {
+        Mode::LineInput { .. } => vec![fixed("Enter", "send line"), fixed("Esc", "cancel")],
+        Mode::Wizard => {
+            let mut v = vec![fixed("↑/↓", "choose"), fixed("Enter", "next")];
+            if st.wizard.as_ref().is_some_and(|w| w.step > 0) {
+                v.push(fixed("Backspace", "back"));
+            }
+            v.push(fixed("Esc", "cancel"));
+            v
+        }
+        Mode::Filter => vec![fixed("Enter", "keep filter"), fixed("Esc", "clear")],
+        Mode::Palette => vec![
+            fixed("↑/↓", "choose"),
+            fixed("Enter", "run"),
+            fixed("Esc", "close"),
+        ],
+        Mode::Note { .. } => vec![fixed("Enter", "save note"), fixed("Esc", "cancel")],
+        Mode::Narro { .. } => vec![fixed("Enter", "run check"), fixed("Esc", "cancel")],
+        Mode::Search => vec![
+            hint(km, &Action::SearchNext, "older match"),
+            hint(km, &Action::SearchPrev, "newer match"),
+            hint(km, &Action::CopyMatch, "copy match"),
+            fixed("Enter", "keep place"),
+            fixed("Esc", "cancel"),
+        ],
+        Mode::Snooze { .. } => vec![
+            fixed("↑/↓", "preset"),
+            fixed("Enter", "snooze"),
+            fixed("Esc", "cancel"),
+        ],
+        Mode::Inbox => crate::inbox::footer_hints(km)
+            .into_iter()
+            .map(Some)
+            .collect(),
+        Mode::Notices => vec![
+            fixed("↑/↓", "choose"),
+            fixed("Enter", "go to session"),
+            fixed("Esc", "close"),
+        ],
+        Mode::Slack => vec![
+            fixed("↑/↓", "choose"),
+            fixed("Enter/o", "open in Slack"),
+            fixed("r", "reply"),
+            fixed("m", "mark read"),
+            fixed("x", "unfollow"),
+            fixed("Esc", "close"),
+        ],
+        Mode::SlackReply { .. } => vec![
+            fixed("Enter", "send reply"),
+            fixed("Tab", "@Claude on / off"),
+            fixed("Esc", "cancel"),
+        ],
+        Mode::SlackFollow { .. } => vec![fixed("Enter", "follow"), fixed("Esc", "cancel")],
+        Mode::AnuCompose { .. } => vec![
+            fixed("Enter", "preview"),
+            fixed("Shift+Enter", "new line"),
+            fixed("Esc", "cancel"),
+        ],
+        Mode::AnuPreview { .. } => vec![fixed("Enter", "post"), fixed("Esc", "edit")],
+        Mode::Confirm(c) => vec![
+            fixed(
+                "y",
+                match c.kind {
+                    ConfirmKind::Archive => "archive",
+                    ConfirmKind::ArchiveMany => "archive all",
+                    ConfirmKind::Unarchive => "with its children",
+                    ConfirmKind::Terminate => "terminate",
+                },
+            ),
+            fixed("n", "keep it"),
+        ],
+        Mode::Normal if st.help => vec![fixed("Esc", "close help")],
+        Mode::Normal => {
+            let mut v = vec![];
+            if live && sel.is_some_and(|s| s.facts.state == "needs_me") {
+                v.push(hint(km, &Action::AnswerYes, "yes"));
+                v.push(hint(km, &Action::AnswerNo, "no"));
+                v.push(hint(km, &Action::AnswerEnter, "confirm"));
+            }
+            if sel.is_some() {
+                v.push(nav_hint(km));
+            }
+            if sel.is_some() && live {
+                v.push(hint(km, &Action::LineInput, "send line"));
+            }
+            // The claude.ai page, once the session printed its link.
+            if sel.is_some_and(|s| crate::profiles::session_link(s).is_some()) {
+                v.push(hint(km, &Action::OpenClaude, "claude.ai"));
+            }
+            if !st.marked.is_empty() {
+                v.push(hint(km, &Action::Archive, "archive marked"));
+                v.push(hint(km, &Action::Cancel, "clear marks"));
+            }
+            if st.term_back > 0 {
+                v.push(hint(km, &Action::TermLive, "live terminal"));
+            }
+            if !st.search.is_empty() {
+                v.push(hint(km, &Action::SearchNext, "next match"));
+            }
+            if !st.board.needs_me.is_empty() {
+                v.push(hint(km, &Action::NextNeedsMe, "next needs-me"));
+                v.push(hint(km, &Action::ToggleInbox, "inbox"));
+            }
+            if sel.is_some() || !st.query.is_empty() {
+                v.push(hint(km, &Action::Filter, "filter"));
+            }
+            v.push(hint(km, &spawn_action(cfg), "new session"));
+            v.push(hint(km, &Action::Palette, "commands"));
+            v.push(hint(km, &Action::ToggleHelp, "help"));
+            v
+        }
+    };
+    h.into_iter().flatten().collect()
+}
+
+pub fn mode_label(st: &UiState) -> &'static str {
+    match st.mode {
+        Mode::Normal if st.help => "HELP",
+        Mode::Normal => "NORMAL",
+        Mode::LineInput { .. } => "INPUT",
+        Mode::Wizard => "WIZARD",
+        Mode::Filter => "FILTER",
+        Mode::Palette => "COMMAND",
+        Mode::Note { .. } => "NOTE",
+        Mode::Narro { .. } => "CHECK",
+        Mode::Search => "SEARCH",
+        Mode::Snooze { .. } => "SNOOZE",
+        Mode::Notices => "NOTICES",
+        Mode::Slack | Mode::SlackReply { .. } | Mode::SlackFollow { .. } => "SLACK",
+        Mode::AnuCompose { .. } | Mode::AnuPreview { .. } => "ANU",
+        Mode::Inbox => "INBOX",
+        Mode::Confirm(_) => "CONFIRM",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HelpSection {
+    pub title: String,
+    pub hints: Vec<Hint>,
+}
+
+/// Full keyboard reference, generated from the live keymap (config overrides included).
+pub fn help_sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
+    let sec = |title: &str, items: Vec<Option<Hint>>| HelpSection {
+        title: title.into(),
+        hints: items.into_iter().flatten().collect(),
+    };
+    let mut spawn: Vec<Option<Hint>> = cfg
+        .wizard
+        .iter()
+        .map(|w| {
+            hint(
+                km,
+                &Action::OpenWizard(w.id.clone()),
+                &format!("wizard: {}", w.id),
+            )
+        })
+        .collect();
+    if spawn.is_empty() {
+        spawn.push(hint(km, &spawn_action(cfg), "new session"));
+    }
+    vec![
+        sec(
+            "Navigate",
+            vec![
+                hint(km, &Action::SelectDown, "next session"),
+                hint(km, &Action::SelectUp, "previous session"),
+                hint(
+                    km,
+                    &Action::NextNeedsMe,
+                    "jump to next session that needs you",
+                ),
+                hint(
+                    km,
+                    &Action::ToggleInbox,
+                    "inbox: everything that needs you, longest waiting first",
+                ),
+                hint(
+                    km,
+                    &Action::ToggleAdvance,
+                    "after an answer, go on to the next one",
+                ),
+                fixed("Click", "select a session"),
+            ],
+        ),
+        sec(
+            "Answer (guarded)",
+            vec![
+                hint(km, &Action::AnswerYes, "answer yes to the pending prompt"),
+                hint(km, &Action::AnswerNo, "answer no"),
+                hint(km, &Action::AnswerEnter, "confirm the default"),
+                fixed("1–9", "pick that option of a numbered prompt"),
+                hint(km, &Action::LineInput, "type a line to send"),
+                hint(km, &Action::Compact, "send /compact"),
+            ],
+        ),
+        sec("Sessions", {
+            spawn.extend([
+                hint(km, &Action::TogglePin, "pin / unpin (marked: all of them)"),
+                hint(km, &Action::ToggleMute, "mute / unmute (marked: all)"),
+                hint(km, &Action::Snooze, "snooze 1 h / wake (marked: all)"),
+                hint(km, &Action::SnoozeCustom, "snooze for… (45m, 2h, 3d)"),
+                hint(km, &Action::ToggleMark, "mark for a bulk action"),
+                hint(km, &Action::MarkDown, "mark and extend down (range)"),
+                hint(km, &Action::MarkUp, "mark and extend up (range)"),
+                hint(
+                    km,
+                    &Action::Undo,
+                    "undo the last archive (while its toast shows)",
+                ),
+                hint(
+                    km,
+                    &Action::FollowUp,
+                    "ended session: follow-up in same repo",
+                ),
+                hint(km, &Action::EditNote, "edit note"),
+                hint(km, &Action::OpenPr, "open pull request in browser"),
+                hint(km, &Action::OpenClaude, "open session on claude.ai"),
+                hint(
+                    km,
+                    &Action::ProfilePicker,
+                    "switch profile for new sessions",
+                ),
+                hint(
+                    km,
+                    &Action::Archive,
+                    "archive / unarchive (marked: all of them)",
+                ),
+                hint(km, &Action::Terminate, "terminate (asks first)"),
+            ]);
+            spawn
+        }),
+        sec(
+            "View",
+            vec![
+                hint(
+                    km,
+                    &Action::Palette,
+                    "command palette: any action or session",
+                ),
+                hint(km, &Action::Filter, "filter sessions by text"),
+                hint(km, &Action::ToggleCollapse, "fold / unfold group"),
+                hint(km, &Action::FoldTree, "fold child sessions / go to parent"),
+                hint(km, &Action::UnfoldTree, "unfold / go to first child"),
+                hint(
+                    km,
+                    &Action::ScrollTerm(crate::keymap::TERM_PAGE),
+                    "terminal: scroll back",
+                ),
+                hint(km, &Action::TermLive, "terminal: back to live"),
+                hint(
+                    km,
+                    &Action::SearchOpen,
+                    &format!(
+                        "search history (older / newer match: {} / {})",
+                        km.key_for(&Action::SearchNext).unwrap_or_default(),
+                        km.key_for(&Action::SearchPrev).unwrap_or_default()
+                    ),
+                ),
+                hint(km, &Action::CopyTerm, "copy the visible terminal page"),
+                hint(km, &Action::CopyMatch, "copy the matched line of a search"),
+                hint(
+                    km,
+                    &Action::ZoomIn,
+                    &format!(
+                        "zoom in ({} out, {} reset)",
+                        km.key_for(&Action::ZoomOut).unwrap_or_default(),
+                        km.key_for(&Action::ZoomReset).unwrap_or_default()
+                    ),
+                ),
+                hint(
+                    km,
+                    &Action::InspScroll(crate::keymap::INSP_PAGE),
+                    &format!(
+                        "inspector: page down ({} up)",
+                        km.key_for(&Action::InspScroll(-crate::keymap::INSP_PAGE))
+                            .unwrap_or_default()
+                    ),
+                ),
+                hint(km, &Action::ToggleNotices, "notification trace"),
+                hint(km, &Action::ToggleTheme, "light / dark theme"),
+                hint(km, &Action::ToggleStable, "order by name / by urgency"),
+                hint(km, &Action::ToggleWhy, "why is it in this state?"),
+                hint(km, &Action::ToggleUnread, "unread only"),
+                hint(km, &Action::ToggleArchived, "archived drawer"),
+                hint(km, &Action::ToggleProfileFilter, "this profile only"),
+                hint(km, &Action::ToggleHelp, "this help"),
+                hint(km, &Action::Cancel, "close / cancel"),
+            ],
+        ),
+    ]
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EmptyState {
+    pub title: String,
+    pub body: String,
+    pub hints: Vec<Hint>,
+}
+
+pub fn empty_fleet(f: &BoardFilter, query: &str, km: &Keymap, cfg: &Config) -> EmptyState {
+    if !query.trim().is_empty() {
+        return EmptyState {
+            title: "No match".into(),
+            body: format!("No session matches “{}”.", clip(query.trim(), 40)),
+            hints: fixed("Esc", "clear filter").into_iter().collect(),
+        };
+    }
+    if f.unread_only {
+        return EmptyState {
+            title: "Nothing unread".into(),
+            body: "The unread filter is hiding every session.".into(),
+            hints: hint(km, &Action::ToggleUnread, "show all")
+                .into_iter()
+                .collect(),
+        };
+    }
+    EmptyState {
+        title: "No sessions yet".into(),
+        body: "Spawn a cloud session and it shows up here with a traffic light.".into(),
+        hints: hint(km, &spawn_action(cfg), "new session")
+            .into_iter()
+            .collect(),
+    }
+}
+
+/// Center pane when nothing is selected.
+pub fn empty_center(st: &UiState, km: &Keymap, cfg: &Config) -> EmptyState {
+    if flat_ids(&st.board).is_empty() {
+        return EmptyState {
+            title: "Welcome to Neil".into(),
+            body: "Mission control for your cloud coding sessions. Red means a session is \
+                   waiting on you; everything else can run unattended."
+                .into(),
+            hints: [
+                hint(km, &spawn_action(cfg), "spawn your first session"),
+                hint(km, &Action::NextNeedsMe, "jump to whatever needs you"),
+                hint(km, &Action::ToggleHelp, "all keyboard shortcuts"),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+        };
+    }
+    EmptyState {
+        title: "No session selected".into(),
+        body: "Pick a session on the left to see its terminal.".into(),
+        hints: [
+            nav_hint(km),
+            hint(km, &Action::NextNeedsMe, "next needs-me"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+    }
+}
+
+/// Center pane when the selected session has no terminal frame to show. Says why in words
+/// (never "connecting" for a terminal that is not hosted here) and what still works.
+pub fn empty_terminal(s: &SessionView, d: &SessionDetail, km: &Keymap, cfg: &Config) -> EmptyState {
+    let (title, body) = match (s.facts.status.as_str(), d.live) {
+        ("queued", _) => (
+            "Queued",
+            "Waiting for a free slot; the terminal attaches when the session starts.",
+        ),
+        ("spawning", _) => ("Starting", "The cloud session is being created."),
+        ("running", true) => ("Connecting", "Waiting for the first terminal frame."),
+        ("running", false) => (
+            "Terminal not attached",
+            "This session is running, but its terminal is not hosted by this Neil window, so \
+             there is nothing to show or answer here. State, events and pull requests on the \
+             right keep updating.",
+        ),
+        ("failed", _) => (
+            "Session failed",
+            "The session ended with an error; its terminal is gone. The timeline on the right \
+             shows what happened.",
+        ),
+        _ => (
+            "Session ended",
+            "The session finished; its terminal is gone. The timeline on the right shows what \
+             happened.",
+        ),
+    };
+    let mut body = body.to_string();
+    if let Some(last) = timeline(&d.events, d.now, 1).first() {
+        body.push_str(&format!(" Last event: {} ({} ago).", last.label, last.ago));
+    }
+    EmptyState {
+        title: title.into(),
+        body,
+        hints: [
+            hint(km, &Action::NextNeedsMe, "next session that needs you"),
+            hint(km, &spawn_action(cfg), "new session"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+    }
+}
+
+/// Bottom prompt bar (line input or wizard step).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PromptView {
+    pub label: String,
+    pub step: Option<String>,
+    pub buf: String,
+    pub choices: Vec<String>,
+    /// Index of the highlighted choice (`Enter` takes it).
+    pub picked: Option<usize>,
+    /// Steps already answered, in order.
+    pub done: Vec<(String, String)>,
+}
+
+pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
+    match &st.mode {
+        Mode::Normal
+        | Mode::Palette
+        | Mode::Confirm(_)
+        | Mode::Notices
+        | Mode::Inbox
+        | Mode::Slack
+        | Mode::AnuCompose { .. }
+        | Mode::AnuPreview { .. } => None,
+        Mode::SlackReply { buf, id, mention } => Some(PromptView {
+            label: format!(
+                "reply to “{}” ({}) ›",
+                st.slack.iter().find(|t| t.id == *id).map_or_else(
+                    || "thread".to_string(),
+                    |t| slack_text(&Redactor::default(), &t.title, 32)
+                ),
+                if *mention {
+                    "@Claude on"
+                } else {
+                    "@Claude off"
+                }
+            ),
+            step: None,
+            buf: buf.clone(),
+            choices: vec![],
+            picked: None,
+            done: vec![],
+        }),
+        Mode::SlackFollow { buf } => Some(PromptView {
+            label: "follow Slack thread link ›".into(),
+            step: None,
+            buf: buf.clone(),
+            choices: vec![],
+            picked: None,
+            done: vec![],
+        }),
+        Mode::Snooze { buf, id } => Some(PromptView {
+            label: match st.all.find(id) {
+                _ if st.bulk_snooze.len() > 1 => {
+                    format!("snooze {} marked sessions for ›", st.bulk_snooze.len())
+                }
+                Some(n) => format!("snooze “{}” for ›", clip(&n.title, 40)),
+                None => "snooze for ›".into(),
+            },
+            step: None,
+            buf: buf.clone(),
+            choices: crate::duration::SNOOZE_PRESETS
+                .iter()
+                .map(|p| p.to_string())
+                .collect(),
+            // A preset is only taken while nothing is typed.
+            picked: buf
+                .trim()
+                .is_empty()
+                .then(|| st.choice.min(crate::duration::SNOOZE_PRESETS.len() - 1)),
+            done: vec![],
+        }),
+        Mode::Search => Some(PromptView {
+            label: "search history ›".into(),
+            step: None,
+            buf: st.search.clone(),
+            choices: vec![],
+            picked: None,
+            done: vec![],
+        }),
+        Mode::Narro { buf, id, kind } => Some(PromptView {
+            label: match st.all.find(id) {
+                Some(n) => format!("{} URL for “{}” ›", kind.label(), clip(&n.title, 32)),
+                None => format!("{} URL ›", kind.label()),
+            },
+            step: None,
+            buf: buf.clone(),
+            choices: vec![],
+            picked: None,
+            done: vec![],
+        }),
+        Mode::Note { buf, id } => Some(PromptView {
+            label: match st.all.find(id) {
+                Some(n) => format!("note for “{}” ›", clip(&n.title, 40)),
+                None => "note ›".into(),
+            },
+            step: None,
+            buf: buf.clone(),
+            choices: vec![],
+            picked: None,
+            done: vec![],
+        }),
+        Mode::LineInput { buf, id } => Some(PromptView {
+            label: match st.all.find(id) {
+                Some(n) => format!("send line to “{}” ›", clip(&n.title, 40)),
+                None => "send line ›".into(),
+            },
+            step: None,
+            buf: buf.clone(),
+            choices: vec![],
+            picked: None,
+            done: vec![],
+        }),
+        Mode::Filter => Some(PromptView {
+            label: "filter ›".into(),
+            step: None,
+            buf: st.query.clone(),
+            choices: vec![],
+            picked: None,
+            done: vec![],
+        }),
+        Mode::Wizard => {
+            let run = st.wizard.as_ref()?;
+            let w = cfg.wizard.iter().find(|w| w.id == run.id)?;
+            let v = run.current(w, cfg)?;
+            let choices = run.matches(w, cfg, &st.input);
+            Some(PromptView {
+                label: v.prompt,
+                // With several profiles the step tag says which one the session runs as.
+                step: Some(match run.profile.as_deref() {
+                    Some(p) if crate::profiles::multi(st) => format!(
+                        "{}/{} · as {}",
+                        run.step + 1,
+                        w.steps.len(),
+                        crate::profiles::label_of(st, p)
+                    ),
+                    _ => format!("{}/{}", run.step + 1, w.steps.len()),
+                }),
+                buf: st.input.clone(),
+                picked: (!choices.is_empty()).then(|| st.choice.min(choices.len() - 1)),
+                choices,
+                done: w.steps[..run.step.min(w.steps.len())]
+                    .iter()
+                    .filter_map(|s| Some((s.ask.clone(), run.answers.get(&s.ask)?.clone())))
+                    .collect(),
+            })
+        }
+    }
+}
+
+/// Human wording for a rule state (`needs_me` reads as "needs you" from the app's side).
+pub fn state_label(state: &str) -> String {
+    match state {
+        "needs_me" => "needs you".into(),
+        s => s.replace('_', " "),
+    }
+}
+
+/// Label/value facts for the inspector's session card.
+pub fn session_details(s: &SessionView, live: bool) -> Vec<(String, String)> {
+    let mut v = vec![
+        ("State".to_string(), state_label(&s.facts.state)),
+        ("Status".into(), s.facts.status.clone()),
+    ];
+    if let Some(r) = &s.facts.repo {
+        v.push(("Repo".into(), r.clone()));
+    }
+    v.push(("Where".into(), s.location.to_string()));
+    // This machine's own path, shown on this machine only (boards and bridges never get it).
+    if s.location == Location::Local
+        && let Some(d) = &s.work_dir
+    {
+        v.push(("Directory".into(), d.clone()));
+    }
+    v.push(("Age".into(), fmt_age(s.facts.age_secs)));
+    v.push((
+        "Terminal".into(),
+        if live { "live" } else { "not attached" }.into(),
+    ));
+    if let Some(p) = s.facts.context_pct {
+        v.push(("Context".into(), format!("{p}%")));
+    }
+    if s.facts.unread > 0 {
+        v.push(("Unread".into(), s.facts.unread.to_string()));
+    }
+    // Pin / mute / snooze are the toggle chips below the card.
+    if s.archived {
+        v.push(("Flags".into(), "archived".into()));
+    }
+    if let Some(n) = &s.overlay.note {
+        v.push(("Note".into(), n.clone()));
+    }
+    v
+}
+
+/// Clickable chips under the session card: overlay toggles (only kinds the config allows),
+/// the rule trace, and archive or terminate — the same actions as the keys.
+pub fn session_actions(
+    s: &SessionView,
+    cfg: &Config,
+    km: &Keymap,
+    now: i64,
+    why: bool,
+) -> Vec<Choice> {
+    let allowed = |k: &str| cfg.overlay.allow.iter().any(|a| a == k);
+    let asleep = s.overlay.snooze_until.is_some_and(|t| t > now);
+    let running = matches!(s.facts.status.as_str(), "queued" | "spawning" | "running");
+    let mut v = vec![];
+    let mut add = |a: Action, label: &str, on: bool| {
+        if let Some(keys) = km.key_for(&a) {
+            v.push(Choice {
+                keys,
+                label: label.into(),
+                action: a,
+                primary: on,
+            });
+        }
+    };
+    if allowed("pin") {
+        add(
+            Action::TogglePin,
+            if s.overlay.pinned { "pinned" } else { "pin" },
+            s.overlay.pinned,
+        );
+    }
+    if allowed("mute") {
+        add(
+            Action::ToggleMute,
+            if s.overlay.muted { "muted" } else { "mute" },
+            s.overlay.muted,
+        );
+    }
+    if allowed("snooze") {
+        let left = s
+            .overlay
+            .snooze_until
+            .map(|t| fmt_age((t - now).max(0) as u64));
+        let label = match (asleep, left) {
+            (true, Some(l)) => format!("snoozed {l}"),
+            _ => "snooze".into(),
+        };
+        add(Action::Snooze, &label, asleep);
+    }
+    if allowed("note") {
+        add(Action::EditNote, "note", s.overlay.note.is_some());
+    }
+    add(Action::ToggleWhy, "why", why);
+    // The claude.ai page: always offered (the key says in words when there is no link yet).
+    add(Action::OpenClaude, "claude.ai", false);
+    if running {
+        add(Action::Terminate, "terminate", false);
+    } else if s.archived {
+        add(Action::Archive, "unarchive", false);
+    } else {
+        add(Action::Archive, "archive", false);
+    }
+    v
+}
+
+/// Tone of a timeline entry (colours the marker; mirrors the light semantics).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Neutral,
+    Good,
+    Attention,
+    Warn,
+    You,
+}
+
+impl Tone {
+    pub fn class(self) -> &'static str {
+        match self {
+            Tone::Neutral => "neutral",
+            Tone::Good => "good",
+            Tone::Attention => "attention",
+            Tone::Warn => "warn",
+            Tone::You => "you",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TimelineItem {
+    pub ago: String,
+    pub label: String,
+    pub detail: String,
+    pub tone: Tone,
+}
+
+pub(crate) fn clip(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut t: String = s.chars().take(max.saturating_sub(1)).collect();
+    t.push('…');
+    t
+}
+
+/// Approximate advance of a character in the UI font, in em (Inter / DejaVu Sans).
+pub(crate) fn char_em(c: char) -> f32 {
+    match c {
+        'i' | 'j' | 'l' | '.' | ',' | ':' | ';' | '\'' | '|' | '!' => 0.27,
+        'f' | 't' | 'r' | ' ' | '(' | ')' | '[' | ']' | '/' | '-' => 0.36,
+        'm' | 'w' | 'M' | 'W' | '@' | '%' => 0.86,
+        c if c.is_uppercase() => 0.68,
+        c if c.is_ascii() => 0.57,
+        // CJK and emoji take about a full em.
+        _ => 1.0,
+    }
+}
+
+/// `s` cut with an ellipsis so that it fits `px` at `font_px` (bold runs ~6% wider).
+/// The renderer clips overflowing text but paints no ellipsis, so the cut is made here.
+pub fn ellipsize(s: &str, px: f32, font_px: f32, bold: bool) -> String {
+    let k = font_px * if bold { 1.06 } else { 1.0 };
+    let width = |t: &str| t.chars().map(char_em).sum::<f32>() * k;
+    if width(s) <= px {
+        return s.to_string();
+    }
+    let room = px - char_em('…') * k;
+    let (mut used, mut out) = (0.0, String::new());
+    for c in s.chars() {
+        used += char_em(c) * k;
+        if used > room {
+            break;
+        }
+        out.push(c);
+    }
+    format!("{}…", out.trim_end())
+}
+
+/// A row's secondary line cut to `px` at 11 px: whole ` · ` parts go from the end first
+/// (the profile tag, then overlay words), and only the first part is ever cut mid-text.
+pub fn fit_sub(sub: &str, px: f32) -> String {
+    let font = 11.0;
+    let width = |t: &str| t.chars().map(char_em).sum::<f32>() * font;
+    let mut parts: Vec<&str> = sub.split(" · ").collect();
+    while parts.len() > 1 && width(&parts.join(" · ")) > px {
+        parts.pop();
+    }
+    ellipsize(&parts.join(" · "), px, font, false)
+}
+
+/// Width left for a fleet row's title, mirroring the row layout in `neil.css`.
+pub fn title_px(r: &FleetRow, compact: bool) -> f32 {
+    let rail = if compact {
+        200.0
+    } else {
+        crate::model::Layout::LEFT_PX as f32
+    };
+    // border 2 + padding 10 / 12 + dot 8 + gap 8
+    let mut px = rail - 2.0 - 10.0 - 12.0 - 8.0 - 8.0;
+    px -= f32::from(r.depth) * (13.0 + 8.0);
+    let mut take = |on: bool, w: f32| {
+        if on {
+            px -= w + 8.0;
+        }
+    };
+    take(r.marked, 8.0);
+    take(r.kids > 0, 10.0);
+    take(r.folded, 24.0);
+    take(r.moved, 36.0);
+    take(r.pinned && !compact, 30.0);
+    take(r.location.is_some(), 38.0);
+    take(r.state == "needs_me" && !compact, 64.0);
+    take(r.folded && r.needs > 0 && !compact, 52.0);
+    take(r.unread > 0, 12.0 + 7.0 * r.unread.to_string().len() as f32);
+    px.max(40.0)
+}
+
+/// Channel of a `notify.*` event in words (the event carries no other text).
+fn bridge_label(e: &Event) -> String {
+    match e.data.get("bridge").and_then(|v| v.as_str()) {
+        Some("os") => "desktop notification".into(),
+        Some("slack") => "Slack".into(),
+        Some(b) => clip(&Redactor::default().redact(b), 24),
+        None => String::new(),
+    }
+}
+
+/// Newest-first, human wording for the event log. Free text from events is redacted.
+pub fn timeline(events: &[Event], now: i64, max: usize) -> Vec<TimelineItem> {
+    let red = Redactor::default();
+    let text = |e: &Event, k: &str| {
+        e.data
+            .get(k)
+            .and_then(|v| v.as_str())
+            .map(|s| clip(&red.redact(s), 120))
+            .unwrap_or_default()
+    };
+    let num = |e: &Event, k: &str| e.data.get(k).and_then(|v| v.as_i64());
+    events
+        .iter()
+        .rev()
+        .take(max)
+        .map(|e| {
+            let (label, detail, tone) = match e.kind.as_str() {
+                k if k.starts_with("narro.") => crate::narro::timeline_label(e).unwrap_or((
+                    k.replace(['.', '_'], " "),
+                    String::new(),
+                    Tone::Neutral,
+                )),
+                "session.spawned" => ("Started".to_string(), String::new(), Tone::Good),
+                "session.failed" => ("Failed to start".into(), text(e, "error"), Tone::Attention),
+                "session.exited" => (
+                    match num(e, "code") {
+                        Some(0) => "Finished".into(),
+                        Some(c) => format!("Exited with code {c}"),
+                        None => "Exited".into(),
+                    },
+                    String::new(),
+                    if num(e, "code") == Some(0) {
+                        Tone::Neutral
+                    } else {
+                        Tone::Attention
+                    },
+                ),
+                "session.archived" => ("Archived".into(), String::new(), Tone::Neutral),
+                "session.unarchived" => ("Back in the fleet".into(), String::new(), Tone::Neutral),
+                "notify.sent" => ("Notified you".into(), bridge_label(e), Tone::Neutral),
+                "notify.failed" => ("Notification failed".into(), bridge_label(e), Tone::Warn),
+                "session.terminated" => ("Terminated".into(), String::new(), Tone::Neutral),
+                "user.overlay" => {
+                    let on = e.data.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let what = match (text(e, "kind").as_str(), on) {
+                        ("pin", true) => "pinned it",
+                        ("pin", false) => "unpinned it",
+                        ("mute", true) => "muted it",
+                        ("mute", false) => "unmuted it",
+                        ("snooze", true) => "snoozed it",
+                        ("snooze", false) => "woke it",
+                        ("note", true) => "saved a note",
+                        ("note", false) => "cleared the note",
+                        _ => "changed a flag",
+                    };
+                    (format!("You {what}"), String::new(), Tone::You)
+                }
+                "session.lost" => ("Lost contact".into(), String::new(), Tone::Warn),
+                // The question when it was recorded; else the probe line (not a bare menu row).
+                "vt.decision" => (
+                    "Asked you".into(),
+                    match text(e, "question") {
+                        q if q.is_empty() => decision::tidy(&text(e, "line")),
+                        q => q,
+                    },
+                    Tone::Attention,
+                ),
+                "vt.decision_cleared" => ("Prompt cleared".into(), String::new(), Tone::Neutral),
+                "vt.stall" => (
+                    "Stalled".into(),
+                    num(e, "secs")
+                        .map(|s| format!("no output for {}", fmt_age(s.max(0) as u64)))
+                        .unwrap_or_default(),
+                    Tone::Warn,
+                ),
+                "vt.resumed" => ("Resumed".into(), String::new(), Tone::Good),
+                "vt.activity" => ("Working".into(), String::new(), Tone::Good),
+                "vt.context_high" => (
+                    "Context high".into(),
+                    num(e, "pct").map(|p| format!("{p}%")).unwrap_or_default(),
+                    Tone::Warn,
+                ),
+                "user.answered" => (
+                    format!("You answered {}", text(e, "answer").to_lowercase()),
+                    match text(e, "via").as_str() {
+                        "" | "Local" => String::new(),
+                        v => format!("via {}", v.to_lowercase()),
+                    },
+                    Tone::You,
+                ),
+                "user.line" => (
+                    "You sent a line".into(),
+                    num(e, "len")
+                        .map(|n| format!("{n} chars"))
+                        .unwrap_or_default(),
+                    Tone::You,
+                ),
+                "user.compact" => ("You sent /compact".into(), String::new(), Tone::You),
+                k => (k.replace(['.', '_'], " "), String::new(), Tone::Neutral),
+            };
+            TimelineItem {
+                ago: fmt_age(now.saturating_sub(e.ts.unix_timestamp()).max(0) as u64),
+                label,
+                detail,
+                tone,
+            }
+        })
+        .collect()
+}
+
+/// One step of the PR flow stepper.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub name: String,
+    pub done: bool,
+    pub current: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrCard {
+    pub repo: String,
+    pub number: u64,
+    pub url: String,
+    pub stage: String,
+    pub light: Light,
+    /// Configured flow stages; empty when the stage is not part of the flow.
+    pub steps: Vec<Step>,
+    pub problems: Vec<String>,
+    pub updated: String,
+    /// Checks / review / auto-merge / mergeability, as far as the last snapshot knows.
+    pub indicators: Vec<Indicator>,
+    /// What the repo's policy says about the review-flow actions (quiet tags; filled by the
+    /// shell from `Orchestrator::policy_verdicts`, empty until then).
+    pub policy: Vec<PolicyTag>,
+}
+
+/// One quiet policy tag on a PR card: `merge ✓` or `auto-merge — needs review_flow.auto_merge`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PolicyTag {
+    pub label: String,
+    pub allowed: bool,
+}
+
+/// Tags for the review-flow actions only (`GhAction::FLOW`, in flow order); the forbidden
+/// actions are never shown as choices. Allowed ones are a bare check, blocked ones say why.
+pub fn policy_tags(v: &[neil_orchestrator::PolicyVerdict]) -> Vec<PolicyTag> {
+    neil_orchestrator::GhAction::FLOW
+        .iter()
+        .filter_map(|a| v.iter().find(|x| x.action == *a))
+        .map(|x| PolicyTag {
+            label: if x.allowed {
+                format!("{} ✓", x.action.label())
+            } else {
+                format!("{} — {}", x.action.label(), x.reason)
+            },
+            allowed: x.allowed,
+        })
+        .collect()
+}
+
+/// One small status chip on a PR card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Indicator {
+    pub label: String,
+    pub tone: Tone,
+}
+
+fn indicators(p: &PrInfo) -> Vec<Indicator> {
+    let mut v = vec![];
+    let mut add = |label: &str, tone| {
+        v.push(Indicator {
+            label: label.into(),
+            tone,
+        })
+    };
+    match p.checks.as_deref() {
+        Some("success") => add("checks passed", Tone::Good),
+        Some("failure") => add("checks failed", Tone::Attention),
+        Some("pending") => add("checks running", Tone::Warn),
+        Some("none") | Some("") | None => {}
+        Some(_) => add("checks unknown", Tone::Neutral),
+    }
+    match (p.approved, p.review_requested) {
+        (Some(true), _) => add("approved", Tone::Good),
+        (_, Some(true)) => add("review requested", Tone::You),
+        _ => {}
+    }
+    match p.auto_merge {
+        Some(true) => add("auto-merge on", Tone::Good),
+        Some(false) => add("auto-merge off", Tone::Neutral),
+        None => {}
+    }
+    match p.mergeable.as_deref() {
+        Some("CONFLICTING") => add("conflicts", Tone::Attention),
+        Some("MERGEABLE") => add("mergeable", Tone::Neutral),
+        _ => {}
+    }
+    if p.draft == Some(true) {
+        add("draft", Tone::Neutral);
+    }
+    v
+}
+
+/// PR cards with the stage placed on the configured `flow.pr.stages` track.
+pub fn pr_cards(prs: &[PrInfo], cfg: &Config, now: i64) -> Vec<PrCard> {
+    let stages = cfg
+        .flow
+        .get("pr")
+        .map(|f| f.stages.as_slice())
+        .unwrap_or(&[]);
+    prs.iter()
+        .map(|p| {
+            let at = stages.iter().position(|s| s == &p.stage);
+            PrCard {
+                repo: p.repo.clone(),
+                number: p.number,
+                url: format!("github.com/{}/pull/{}", p.repo, p.number),
+                stage: p.stage.clone(),
+                light: p.light,
+                steps: at
+                    .map(|at| {
+                        stages
+                            .iter()
+                            .enumerate()
+                            .map(|(i, s)| Step {
+                                name: s.clone(),
+                                done: i < at,
+                                current: i == at,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                problems: p.problems.iter().map(|s| s.replace('_', " ")).collect(),
+                updated: fmt_age(now.saturating_sub(p.updated_at).max(0) as u64),
+                indicators: indicators(p),
+                policy: vec![],
+            }
+        })
+        .collect()
+}
+
+/// A button on the decision card: the key that triggers it, its meaning, the action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub keys: String,
+    pub label: String,
+    pub action: Action,
+    pub primary: bool,
+}
+
+/// One option of a numbered prompt; clickable (and keyed) when it can be answered here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OptionView {
+    pub label: String,
+    /// The option the terminal cursor is on; `Enter` confirms it.
+    pub current: bool,
+    pub keys: Option<String>,
+    pub action: Option<Action>,
+}
+
+/// The pending question of a needs-you session, lifted out of the terminal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecisionView {
+    pub question: String,
+    pub options: Vec<OptionView>,
+    /// Empty when the terminal is not hosted here (nothing can be answered).
+    pub choices: Vec<Choice>,
+    pub note: Option<String>,
+}
+
+/// Card above the terminal for a session that needs you. `screen` is the terminal text.
+/// A numbered menu is answered by its numbers (`1`–`9`); a yes / no prompt by `y` / `n`.
+pub fn decision_view(
+    s: &SessionView,
+    screen: Option<&str>,
+    live: bool,
+    km: &Keymap,
+) -> Option<DecisionView> {
+    if s.facts.state != "needs_me" {
+        return None;
+    }
+    let d = screen.and_then(decision::extract);
+    let anchored = d.as_ref().is_some_and(|d| d.anchored);
+    // The orchestrator only types into a prompt that is the last thing on screen; the
+    // card offers no answer for anything else. (The card reads the text without the
+    // cursor position, so the orchestrator can still refuse — it has the last word.)
+    let pending = screen.is_none() || d.as_ref().is_some_and(|d| d.pending);
+    let (question, opts) = match d {
+        Some(d) if !d.question.is_empty() => (d.question, d.options),
+        Some(d) => ("This session is waiting for your answer.".into(), d.options),
+        None => ("This session is waiting for your answer.".into(), vec![]),
+    };
+    let confirm = match opts.iter().find(|o| o.current) {
+        Some(o) => format!("confirm “{}”", clip(&o.label, 40)),
+        None => "confirm default".into(),
+    };
+    let options: Vec<OptionView> = opts
+        .iter()
+        .map(|o| {
+            // Clickable only when the menu is unmistakably the active prompt.
+            let action = (live && anchored && (1..=9).contains(&o.number))
+                .then_some(Action::AnswerOption(o.number));
+            OptionView {
+                label: o.label.clone(),
+                current: o.current,
+                keys: action.as_ref().and_then(|a| km.key_for(a)),
+                action,
+            }
+        })
+        .collect();
+    let menu = !options.is_empty();
+    let choice = |a: Action, label: String, primary| {
+        km.key_for(&a).map(|keys| Choice {
+            keys,
+            label,
+            action: a,
+            primary,
+        })
+    };
+    let choices = match (live, menu) {
+        (false, _) => vec![],
+        (true, _) if !pending => vec![choice(Action::LineInput, "reply…".into(), false)],
+        // The numbers are the answers; yes / no would be a guess about the menu.
+        (true, true) => vec![
+            choice(Action::AnswerEnter, confirm, true),
+            choice(Action::LineInput, "reply…".into(), false),
+        ],
+        // A free-text question takes no y / n (the orchestrator refuses them there).
+        (true, false) if screen.is_some() && !question.to_lowercase().contains("y/n") => vec![
+            choice(Action::LineInput, "reply…".into(), true),
+            choice(Action::AnswerEnter, confirm, false),
+        ],
+        (true, false) => vec![
+            choice(Action::AnswerYes, "yes".into(), true),
+            choice(Action::AnswerNo, "no".into(), false),
+            choice(Action::AnswerEnter, confirm, false),
+            choice(Action::LineInput, "reply…".into(), false),
+        ],
+    };
+    Some(DecisionView {
+        question,
+        options,
+        choices: choices.into_iter().flatten().collect(),
+        note: if !live {
+            Some("Terminal not attached here — answer where it is hosted.".into())
+        } else if !pending {
+            Some(
+                "The terminal moved on after this prompt — read it below; y / n / Enter \
+                 are not sent."
+                    .into(),
+            )
+        } else {
+            None
+        },
+    })
+}
+
+/// The open command palette: the hits around the highlighted one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaletteView {
+    pub query: String,
+    pub items: Vec<PaletteItem>,
+    /// Index of the highlighted hit inside `items`.
+    pub picked: usize,
+    /// Index of `items[0]` among all hits.
+    pub start: usize,
+    /// All hits (the list shows a window of them).
+    pub total: usize,
+}
+
+pub const PALETTE_ROWS: usize = 9;
+
+pub fn palette_view(st: &UiState, km: &Keymap) -> Option<PaletteView> {
+    if !matches!(st.mode, Mode::Palette) {
+        return None;
+    }
+    let mut hits = palette::search(&st.palette, &st.input);
+    hits.iter_mut().for_each(|h| h.keys = km.key_for(&h.action));
+    let total = hits.len();
+    let at = st.choice.min(total.saturating_sub(1));
+    let start = at.saturating_sub(PALETTE_ROWS - 1);
+    Some(PaletteView {
+        query: st.input.clone(),
+        items: hits.into_iter().skip(start).take(PALETTE_ROWS).collect(),
+        picked: at - start,
+        start,
+        total,
+    })
+}
+
+/// The yes / no question in front of archive and terminate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfirmView {
+    pub title: String,
+    pub body: String,
+    pub yes: String,
+    /// Terminate stops work in progress: the confirm button is red.
+    pub danger: bool,
+    /// A second way to say yes, on `t` (unarchive: "this one only").
+    pub alt: Option<String>,
+}
+
+pub fn confirm_view(st: &UiState) -> Option<ConfirmView> {
+    let Mode::Confirm(c) = &st.mode else {
+        return None;
+    };
+    let name = st
+        .all
+        .find(&c.id)
+        .map(|n| clip(&n.title, 48))
+        .unwrap_or_else(|| "this session".into());
+    Some(match c.kind {
+        ConfirmKind::Archive => ConfirmView {
+            title: format!("Archive “{name}”?"),
+            body: "It leaves the fleet together with its child sessions. Nothing is deleted: \
+                   the Archived drawer brings it back."
+                .into(),
+            yes: "archive".into(),
+            danger: false,
+            alt: None,
+        },
+        ConfirmKind::ArchiveMany => {
+            let n = c.ids.len();
+            let skipped = st.marked.len().saturating_sub(n);
+            let skip = match skipped {
+                0 => String::new(),
+                1 => " 1 marked session is still running or already archived and stays.".into(),
+                k => {
+                    format!(" {k} marked sessions are still running or already archived and stay.")
+                }
+            };
+            ConfirmView {
+                title: match n {
+                    1 => format!("Archive “{name}”?"),
+                    _ => format!("Archive {n} ended sessions?"),
+                },
+                body: format!(
+                    "They leave the fleet together with their child sessions. Nothing is \
+                     deleted: the Archived drawer brings them back.{skip}"
+                ),
+                yes: "archive all".into(),
+                danger: false,
+                alt: None,
+            }
+        }
+        ConfirmKind::Terminate => ConfirmView {
+            title: format!("Terminate “{name}”?"),
+            body: "The cloud session is stopped and its terminal closes. Work that was not \
+                   pushed is lost. This cannot be undone."
+                .into(),
+            yes: "terminate".into(),
+            danger: true,
+            alt: None,
+        },
+        ConfirmKind::Unarchive => {
+            let n = c.ids.len();
+            ConfirmView {
+                title: format!("Bring back “{name}”?"),
+                body: format!(
+                    "{n} archived child {} below it.",
+                    if n == 1 {
+                        "session sits"
+                    } else {
+                        "sessions sit"
+                    }
+                ),
+                yes: format!("with its {n} {}", if n == 1 { "child" } else { "children" }),
+                danger: false,
+                alt: Some("this one only".into()),
+            }
+        }
+    })
+}
+
+/// "Why is it in this state?" — the rule engine's trace in words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WhyView {
+    /// Newest first: one line per state change.
+    pub trace: Vec<WhyLine>,
+    /// Rules looked at for the last event.
+    pub considered: Vec<WhyLine>,
+    pub queues: Vec<String>,
+}
+
+/// One rule in words: what it means first, the verdict, and the expression as fine print.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WhyLine {
+    /// `stalled → working`, or `Enter needs you`.
+    pub label: String,
+    /// `held` / `no` / `error`; for a state change the rule that fired.
+    pub verdict: String,
+    /// The rule's expression (redacted; wraps in the pane).
+    pub expr: String,
+    pub tone: Tone,
+}
+
+/// `needs_me.enter` → `Enter needs you`.
+pub fn rule_label(rule: &str) -> String {
+    let words = match rule.rsplit_once('.') {
+        Some((state, verb)) if !state.is_empty() => {
+            format!("{} {}", verb.replace('_', " "), state_label(state))
+        }
+        _ => rule.replace(['_', '.'], " "),
+    };
+    let mut c = words.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => words,
+    }
+}
+
+pub fn why_view(w: &Why, max: usize) -> WhyView {
+    let red = Redactor::default();
+    let expr = |e: &str| clip(&red.redact(e), 160);
+    WhyView {
+        trace: w
+            .trace
+            .iter()
+            .rev()
+            .take(max)
+            .map(|(from, to, rule, e)| WhyLine {
+                label: format!("{} → {}", state_label(from), state_label(to)),
+                verdict: clip(&red.redact(rule), 32),
+                expr: expr(e),
+                tone: Tone::Good,
+            })
+            .collect(),
+        considered: w
+            .considered
+            .iter()
+            .take(max)
+            .map(|(rule, e, res)| {
+                let (mark, tone) = match res {
+                    Ok(true) => ("held", Tone::Good),
+                    Ok(false) => ("no", Tone::Neutral),
+                    Err(_) => ("error", Tone::Attention),
+                };
+                WhyLine {
+                    label: clip(&red.redact(&rule_label(rule)), 40),
+                    verdict: mark.into(),
+                    expr: expr(e),
+                    tone,
+                }
+            })
+            .collect(),
+        queues: w.queues.clone(),
+    }
+}
+
+/// Class of the context-usage pill: quiet until the configured warning threshold.
+pub fn context_class(pct: u8, cfg: &Config) -> &'static str {
+    if pct >= cfg.thresholds.context_warn_pct {
+        "tag tag-warn"
+    } else {
+        "tag"
+    }
+}
+
+/// What fits at a logical window width. Decided here and rendered conditionally: hiding a
+/// pane with a CSS media query leaves it in the DOM, and blitz mis-tracks layout children
+/// of `display: none` subtrees that keep changing (selection change at a narrow width).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fit {
+    pub inspector: bool,
+    /// Narrow rail, no header meta, footer hints as keys only.
+    pub compact: bool,
+}
+
+pub fn fit(w: f32) -> Fit {
+    use crate::model::Layout as L;
+    Fit {
+        inspector: w > L::HIDE_RIGHT_BELOW_PX as f32,
+        compact: w <= L::NARROW_BELOW_PX as f32,
+    }
+}
+
+/// Terminal grid (rows, cols) that fills the center pane of a `w`×`h` logical-px window.
+/// Mirrors the layout constants in `neil.css` (bars, rail widths, padding, mono cell size).
+pub fn term_grid(w: f32, h: f32) -> (u16, u16) {
+    use crate::model::Layout as L;
+    const CELL_W: f32 = 7.83; // 13px mono, 0.602em advance
+    const CELL_H: f32 = 17.55; // 13px * 1.35 line-height
+    let f = fit(w);
+    let left = if f.compact { 200.0 } else { L::LEFT_PX as f32 };
+    let right = if f.inspector { L::RIGHT_PX as f32 } else { 0.0 };
+    let pane_w = w - left - right - 2.0 - 2.0 * 16.0;
+    let pane_h = h - 40.0 - 40.0 - 28.0 - 2.0 * 12.0;
+    (
+        (pane_h / CELL_H).floor().clamp(8.0, 200.0) as u16,
+        (pane_w / CELL_W).floor().clamp(20.0, 400.0) as u16,
+    )
+}
+
+/// What a command will have done once it succeeds, e.g. `Sent yes to “Rotate auth tokens”`.
+pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
+    let title = |id: &SessionId| {
+        b.find(id)
+            .map(|n| format!(" to “{}”", clip(&n.title, 40)))
+            .unwrap_or_default()
+    };
+    let name = |id: &SessionId| {
+        b.find(id)
+            .map(|n| format!(" “{}”", clip(&n.title, 40)))
+            .unwrap_or_default()
+    };
+    Some(match c {
+        Cmd::Answer { guard, a } => format!(
+            "Sent {}{}",
+            match a {
+                neil_runner::Answer::Yes => "yes".to_string(),
+                neil_runner::Answer::No => "no".into(),
+                neil_runner::Answer::Enter => "Enter".into(),
+                neil_runner::Answer::Option(d) => format!("option {}", d.get()),
+            },
+            title(&guard.session_id)
+        ),
+        Cmd::Archive(id) => format!("Archived{}", name(id)),
+        Cmd::Unarchive(id) => format!("Back in the fleet:{}", name(id)),
+        Cmd::Terminate(id) => format!("Terminating{}", name(id)),
+        Cmd::Overlay { id, edit } => format!(
+            "{}{}",
+            match edit {
+                OverlayEdit::Pin(true) => "Pinned".to_string(),
+                OverlayEdit::Pin(false) => "Unpinned".into(),
+                OverlayEdit::Mute(true) => "Muted".into(),
+                OverlayEdit::Mute(false) => "Unmuted".into(),
+                OverlayEdit::Snooze(Some(s)) => format!("Snoozed for {}:", fmt_age(u64::from(*s))),
+                OverlayEdit::Snooze(None) => "Woke".into(),
+                OverlayEdit::Note(Some(n)) if !n.trim().is_empty() => "Note saved for".into(),
+                OverlayEdit::Note(_) => "Note cleared for".into(),
+            },
+            name(id)
+        ),
+        Cmd::OpenPr(l) => format!("Opened {} in the browser", l.label()),
+        Cmd::Narro { id, kind, .. } => {
+            format!("{} finished{} (see the inspector)", kind.label(), name(id))
+        }
+        Cmd::SendLine { guard, .. } => format!("Line sent{}", title(&guard.session_id)),
+        Cmd::Compact { guard } => format!("Sent /compact{}", title(&guard.session_id)),
+        Cmd::Spawn(r) => format!(
+            "Session queued{}",
+            r.repo
+                .as_ref()
+                .map(|r| format!(" for {r}"))
+                .unwrap_or_default()
+        ),
+        Cmd::Batch(_)
+        | Cmd::Slack(_)
+        | Cmd::Anu(_)
+        | Cmd::CopyTerm { .. }
+        | Cmd::CopyQuestion(_)
+        | Cmd::CopyMatch { .. }
+        | Cmd::OpenClaude { .. }
+        | Cmd::SwitchProfile(_) => {
+            return None;
+        }
+        Cmd::Plugin { plugin, .. } => format!("Sent to plugin {plugin}"),
+        Cmd::Refresh => return None,
+        Cmd::RunWorkflow(n) => format!("Workflow {n} started"),
+        Cmd::Schedule(n, op) => format!("Schedule {n}: {op:?}"),
+    })
+}
+
+/// Whether a command types into a terminal (its refusal reads "Not sent").
+pub fn cmd_types(c: &Cmd) -> bool {
+    matches!(
+        c,
+        Cmd::Answer { .. } | Cmd::SendLine { .. } | Cmd::Compact { .. }
+    )
+}
+
+/// Toast for a finished command. Errors are redacted and say plainly that nothing was sent.
+pub fn cmd_feedback(label: &str, res: Result<(), String>) -> Toast {
+    cmd_feedback_for(label, true, res)
+}
+
+/// As [`cmd_feedback`]; commands that type nothing fail with "Not done".
+pub fn cmd_feedback_for(label: &str, types: bool, res: Result<(), String>) -> Toast {
+    match res {
+        Ok(()) => Toast::ok(format!("{label} ✓")),
+        Err(e) => Toast::error(format!(
+            "{} — {}",
+            if types { "Not sent" } else { "Not done" },
+            clip(&Redactor::default().redact(&e), 140)
+        )),
+    }
+}
+
+/// Highlight the matched row: by contract `Orchestrator::vt_search` offsets show the match on
+/// the view's top row, so when the view sits exactly on the current match the first row of
+/// the page gets the `vt-match` class. A live view (`back == 0`) is left alone.
+pub fn mark_match(html: String, query: &str, matches: &[usize], hit: usize, back: usize) -> String {
+    if query.is_empty() || back == 0 || matches.get(hit) != Some(&back) {
+        return html;
+    }
+    html.replacen(
+        "<div class=\"vt-row\">",
+        "<div class=\"vt-row vt-match\">",
+        1,
+    )
+}
+
+// ---- inspector paging (it. 5) -------------------------------------------------------------
+
+/// One pageable block of the inspector, with the height it takes (px at 100 % zoom).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InspBlock {
+    /// The session card (details, attention, actions).
+    Session,
+    /// A rule-trace entry (`why_view` trace line `i`).
+    WhyTrace(usize),
+    /// Rules checked on the last event, entry `i`.
+    WhyEval(usize),
+    WhyNone,
+    Pr(usize),
+    PrNone,
+    Timeline(usize),
+    TimelineNone,
+    /// A browser-check result card (`narro::cards` entry `i`).
+    Narro(usize),
+}
+
+/// The blocks of one inspector page and what is cut off (rendered with "more" markers).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct InspPage {
+    pub shown: Vec<InspBlock>,
+    pub above: usize,
+    pub below: usize,
+}
+
+impl InspPage {
+    pub fn has(&self, b: InspBlock) -> bool {
+        self.shown.contains(&b)
+    }
+    /// Everything (no paging).
+    pub fn all(blocks: &[(InspBlock, f32)]) -> Self {
+        Self {
+            shown: blocks.iter().map(|b| b.0).collect(),
+            above: 0,
+            below: 0,
+        }
+    }
+}
+
+/// The page of `blocks` starting at `top` in `avail` px, plus the clamped `top` to write back.
+pub fn inspector_page(blocks: &[(InspBlock, f32)], top: usize, avail: f32) -> (InspPage, usize) {
+    let h: Vec<f32> = blocks.iter().map(|b| b.1).collect();
+    let p = crate::paging::page(&h, top, avail);
+    (
+        InspPage {
+            shown: blocks[p.from..p.to].iter().map(|b| b.0).collect(),
+            above: p.above,
+            below: p.below,
+        },
+        p.from,
+    )
+}
+
+/// Heights follow `neil.css` (section label 34, card padding + margin 26, kv row 22, why
+/// row ~26 + wrapped expression, timeline row ~30).
+pub fn inspector_blocks(
+    details: &[(String, String)],
+    attention: bool,
+    actions: usize,
+    why: Option<&WhyView>,
+    prs: &[PrCard],
+    timeline: &[bool],
+) -> Vec<(InspBlock, f32)> {
+    use crate::paging::text_h;
+    const SECTION: f32 = 34.0;
+    let mut v = vec![];
+    let mut h = SECTION + 26.0;
+    for (_, val) in details {
+        h += 6.0 + text_h(val, 12.0, 160.0, 16.0);
+    }
+    if attention {
+        h += 24.0;
+    }
+    h += (actions as f32 / 2.0).ceil() * 30.0;
+    v.push((InspBlock::Session, h));
+    if let Some(w) = why {
+        if w.trace.is_empty() {
+            v.push((InspBlock::WhyNone, SECTION + 14.0 + 30.0));
+        }
+        for (i, l) in w.trace.iter().enumerate() {
+            let lead = if i == 0 { SECTION + 14.0 } else { 0.0 };
+            v.push((
+                InspBlock::WhyTrace(i),
+                lead + 12.0 + 18.0 + text_h(&l.expr, 10.0, 250.0, 14.5),
+            ));
+        }
+        for (i, l) in w.considered.iter().enumerate() {
+            let lead = if i == 0 { 24.0 } else { 0.0 };
+            v.push((
+                InspBlock::WhyEval(i),
+                lead + 6.0 + 18.0 + text_h(&l.expr, 10.0, 236.0, 14.5),
+            ));
+        }
+    }
+    if prs.is_empty() {
+        v.push((InspBlock::PrNone, SECTION + 24.0));
+    }
+    for (i, c) in prs.iter().enumerate() {
+        let lead = if i == 0 { SECTION } else { 0.0 };
+        // measured on 55-inspector-paged: head 22 + steps 32 + tags 28 per row + url 30 + padding
+        let mut h = lead + 26.0 + 22.0 + 30.0 + 30.0; // + policy line
+        if !c.steps.is_empty() {
+            h += 32.0;
+        }
+        if !c.problems.is_empty() || !c.indicators.is_empty() {
+            h += 28.0 * (((c.problems.len() + c.indicators.len()) as f32) / 3.0).ceil();
+        }
+        v.push((InspBlock::Pr(i), h));
+    }
+    if timeline.is_empty() {
+        v.push((InspBlock::TimelineNone, SECTION + 24.0));
+    }
+    for (i, detail) in timeline.iter().enumerate() {
+        let lead = if i == 0 { SECTION } else { 0.0 };
+        // 33 px for a label, 44 with its detail line (measured)
+        v.push((
+            InspBlock::Timeline(i),
+            lead + if *detail { 45.0 } else { 34.0 },
+        ));
+    }
+    // Estimates stay a little wide: a cut must always show its marker.
+    for b in &mut v {
+        b.1 *= 1.04;
+    }
+    v
+}
+
+/// Height the inspector may use in a window `h` logical px tall (bars, padding).
+pub fn inspector_px(h: f32) -> f32 {
+    h - 40.0 - 28.0 - 12.0
+}

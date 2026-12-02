@@ -1,0 +1,1 @@
+{"autoMergeRequest":null,"comments":[{"author":{"login":"octo"},"body":"nice"},{"author":{"login":"bot"},"body":"ci ok"}],"headRefOid":"0123456789abcdef0123456789abcdef01234567","isDraft":false,"mergeable":"MERGEABLE","number":42,"reviewDecision":"REVIEW_REQUIRED","reviewRequests":[{"__typename":"User","login":"octo"}],"state":"OPEN","url":"https://github.com/acme/api/pull/42"}

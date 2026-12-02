@@ -1,0 +1,7 @@
+# The `docs` collection. Its entries are not files in this folder: the build reads every
+# docs/*.md and site/docs/*.md and fills the front matter below (see site/src/lib.rs).
+[fields]
+title = { type = "string", required = true }
+description = { type = "string", required = true }
+edit = { type = "string", required = true }
+sidebar = { type = "array", required = true }

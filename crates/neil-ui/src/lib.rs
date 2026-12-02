@@ -1,0 +1,44 @@
+#![forbid(unsafe_code)]
+//! Feature-free UI core: view-model, keymap, wizard, reducer, HTML. GUI is behind `gui`.
+pub mod actions;
+pub mod bulk;
+pub mod clip;
+pub mod contrast;
+pub mod decision;
+pub mod duration;
+#[cfg(feature = "gui")]
+pub mod gui;
+pub mod help;
+pub mod hints;
+pub mod inbox;
+pub mod keymap;
+pub mod model;
+pub mod narro;
+pub mod next_steps;
+pub mod paging;
+pub mod palette;
+pub mod prefs;
+pub mod profiles;
+pub mod render;
+pub mod search;
+pub mod view;
+pub mod wizard;
+pub mod zoom;
+
+pub use actions::{
+    Cmd, ReduceCtx, anu_previewed, backspace, reduce, set_board, set_slack, slack_sorted, type_text,
+};
+pub use keymap::{Action, KeyChord, Keymap};
+pub use model::{
+    AnuAct, AnuLine, BrowserLink, ClaudeLink, Confirm, ConfirmKind, HeaderBar, Layout, Mode,
+    Notice, PluginCommand, PrInfo, PrLink, ScheduleLine, ScheduleOp, SessionDetail, SlackAct,
+    SlackThreadItem, TermSnap, Toast, ToastKind, ToolLine, UiState, Why, header,
+};
+pub use palette::PaletteItem;
+pub use render::{fleet_html, light_class, light_glyph};
+pub use view::{
+    AnuView, Choice, ConfirmView, DecisionView, EmptyState, FleetRow, FleetWindow, HelpSection,
+    Hint, Indicator, NoticeRow, NoticesView, PaletteView, Pill, PrCard, PromptView, SlackRow,
+    SlackView, Step, TimelineItem, Tone, TopBar, WhyLine, WhyView,
+};
+pub use wizard::{StepView, WizardProgress, WizardRun};

@@ -1,0 +1,1 @@
+[{"bucket":"pass","name":"build","state":"SUCCESS"},{"bucket":"fail","name":"test","state":"FAILURE"},{"bucket":"pending","name":"lint","state":"IN_PROGRESS"}]

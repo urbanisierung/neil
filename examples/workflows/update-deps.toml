@@ -1,0 +1,52 @@
+# Update Rust dependencies in a local checkout, run the tests, and hand any
+# failure to Claude. Same on Linux, macOS and Windows: argv only, no shell.
+#   neil wf run update-deps --input dir=/path/to/checkout --input repo=owner/repo
+name = "update-deps"
+description = "cargo update + tests; on failure ask Claude to fix it on a branch"
+
+[inputs.dir]
+description = "Local checkout"
+required = true
+
+[inputs.repo]
+description = "owner/repo of the checkout"
+required = true
+
+[[trigger]]
+kind = "manual"
+
+[[step]]
+id = "update"
+kind = "run"
+argv = ["cargo", "update"]
+cwd = "${{ inputs.dir }}"
+timeout = "10m"
+retries = 2
+backoff = "30s"
+
+[[step]]
+id = "test"
+kind = "run"
+argv = ["cargo", "test", "--workspace"]
+cwd = "${{ inputs.dir }}"
+timeout = "45m"
+continue_on_error = true
+
+[[step]]
+id = "fix"
+kind = "claude"
+if = "steps.test.status == 'failed'"
+repo = "${{ inputs.repo }}"
+title = "fix after dependency update"
+prompt = """
+`cargo update` broke the tests. On a new branch `deps/update`, run
+`cargo update`, fix the build and tests, push the branch and open a draft
+pull request describing which crates changed.
+"""
+timeout = "2h"
+
+[[step]]
+id = "tell"
+kind = "notify"
+title = "update-deps"
+text = "tests: ${{ steps.test.status }}; fix session: ${{ steps.fix.status }}"

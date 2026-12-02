@@ -1,0 +1,387 @@
+#!/usr/bin/env bash
+# Build the GUI, drive it under Xvfb and save screenshots to docs/screenshots/.
+# Fails (non-zero) when the app dies or paints a blank frame; reports per-shot pixel diffs.
+#   CHECK=1 scripts/ui-shots.sh    # visual regression gate: nothing is overwritten; fails
+#                                  # when a shot differs from the committed one by more than
+#                                  # CHECK_BUDGET px (default 9000 ≈ 0.7 %) outside the masks
+# Deps (Debian/Ubuntu): xvfb xdotool imagemagick mesa-vulkan-drivers libegl1 libegl-mesa0 libxkbcommon-x11-0
+#   fonts: fonts-inter fonts-jetbrains-mono (else DejaVu is used and the shots differ)
+#   scripts/ui-shots.sh            # all shots
+#   INSTALL_DEPS=1 scripts/ui-shots.sh   # apt-get the deps first
+set -euo pipefail
+cd "$(dirname "$0")/.."
+OUT=docs/screenshots
+DISP=${DISP:-:99}
+W=${W:-1440}; H=${H:-900}
+
+if [[ "${INSTALL_DEPS:-0}" == 1 ]]; then
+  apt-get update -qq && apt-get install -y xvfb xdotool imagemagick mesa-vulkan-drivers libegl1 libegl-mesa0 libxkbcommon-x11-0 fonts-inter fonts-jetbrains-mono
+fi
+# BIN=path/to/neil skips the build (CI: build once, then run the gate with that binary).
+if [[ -z "${BIN:-}" ]]; then
+  cargo build -p neil-desktop --features gui
+  BIN=target/debug/neil
+fi
+mkdir -p "$OUT"
+TMP=$(mktemp -d)
+APP=""; XVFB=""
+# Never changes the exit status (under `set -e` a failed kill of an already-gone process did).
+cleanup() { [[ -n "$APP" ]] && kill "$APP" 2>/dev/null || true; [[ -n "$XVFB" ]] && kill "$XVFB" 2>/dev/null || true; rm -rf "$TMP" || true; }
+trap cleanup EXIT
+
+start_x() { # width height
+  [[ -n "$XVFB" ]] && { kill "$XVFB" 2>/dev/null; wait "$XVFB" 2>/dev/null || true; }
+  Xvfb "$DISP" -screen 0 "${1}x${2}x24" -nolisten tcp >/dev/null 2>&1 &
+  XVFB=$!
+  sleep 1
+}
+launch() { # args...
+  DISPLAY=$DISP "$BIN" "$@" >"$TMP/app.log" 2>&1 &
+  APP=$!
+  for _ in $(seq 50); do
+    WIN=$(DISPLAY=$DISP xdotool search --onlyvisible --name . 2>/dev/null | head -1 || true)
+    [[ -n "$WIN" ]] && break
+    sleep 0.2
+  done
+  [[ -n "${WIN:-}" ]] || { echo "no window; log:"; cat "$TMP/app.log"; exit 1; }
+  # No window manager under Xvfb: place, size and focus the window by hand.
+  DISPLAY=$DISP xdotool windowmove "$WIN" 0 0 2>/dev/null || true
+  DISPLAY=$DISP xdotool windowfocus "$WIN"
+  sleep 1.5
+}
+stop() { kill "$APP" 2>/dev/null || true; wait "$APP" 2>/dev/null || true; APP=""; }
+# A crashed app leaves a black frame that still "succeeds": every step checks that the process
+# and its window are alive, and the run fails with the app log if not.
+alive() {
+  if ! kill -0 "$APP" 2>/dev/null || ! DISPLAY=$DISP xdotool getwindowname "$WIN" >/dev/null 2>&1; then
+    echo "FAIL: the app died before '$1'; log:" >&2; cat "$TMP/app.log" >&2; exit 1
+  fi
+}
+key() { alive "key $*"; DISPLAY=$DISP xdotool key --delay 80 "$@"; sleep 0.6; }
+typ() { alive "type $*"; DISPLAY=$DISP xdotool type --delay 40 "$1"; sleep 1.2; }   # debug builds repaint a modal in ~1 s
+click() { alive "click $*"; DISPLAY=$DISP xdotool mousemove "$1" "$2" click 1; sleep 0.6; }
+CHANGED=0; FAILED=()
+CHECK=${CHECK:-0}; CHECK_BUDGET=${CHECK_BUDGET:-9000}
+COMMITTED=$OUT
+if [[ "$CHECK" == 1 ]]; then OUT="$TMP/new"; mkdir -p "$OUT"; fi
+# Regions that change with the clock, not with the code: masked before comparing.
+# Every shot: the session header's age (top right of the center pane) and the timeline's
+# "ago" column. Per shot (MASKS): extra rectangles "x0,y0,x1,y1 ..." in window px, negative
+# values count from the right / bottom edge. Per shot (BUDGETS): its own px budget.
+declare -A MASKS=() BUDGETS=()
+# The "moved" tint (3 s) on a rail row and the "(Ns ago)" sentence of an ended session:
+MASKS[44-ended-next-steps]="0,236,280,278 480,400,920,440"
+MASKS[45-follow-up-wizard]="0,236,280,278 480,400,920,440"
+MASKS[37-notices]="426,150,1020,240"      # "sent Ns ago" column of the trace
+mask() { # in out shot
+  local w h; read -r w h < <(identify -format '%w %h\n' "$1")
+  local args=(-draw "rectangle $((w-420)),44 $((w-322)),78" -draw "rectangle $((w-60)),90 $w $((h-30))")
+  local r x0 y0 x1 y1
+  for r in ${MASKS[$3]:-}; do
+    IFS=, read -r x0 y0 x1 y1 <<<"$r"
+    (( x0 < 0 )) && x0=$((w + x0)); (( x1 <= 0 )) && x1=$((w + x1))
+    (( y0 < 0 )) && y0=$((h + y0)); (( y1 <= 0 )) && y1=$((h + y1))
+    args+=(-draw "rectangle $x0,$y0 $x1,$y1")
+  done
+  convert "$1" -fill black "${args[@]}" "$2"
+}
+shot() {
+  alive "shot $1"
+  local old="$TMP/old-$1.png"
+  [[ -f "$COMMITTED/$1.png" ]] && cp "$COMMITTED/$1.png" "$old"
+  DISPLAY=$DISP import -window root "$OUT/$1.png"
+  # An all-black frame means nothing was painted.
+  local peak; peak=$(convert "$OUT/$1.png" -colorspace Gray -format '%[fx:maxima*1000]' info: | cut -d. -f1)
+  (( peak > 300 )) || { echo "FAIL: $1 is blank (brightest pixel $peak/1000)" >&2; cat "$TMP/app.log" >&2; exit 1; }
+  # Per-shot pixel diff against the committed PNG (report only; ages and carets move).
+  local diff="new"
+  if [[ -f "$old" ]]; then
+    mask "$old" "$TMP/a.png" "$1"; mask "$OUT/$1.png" "$TMP/b.png" "$1"
+    diff=$(compare -metric AE -fuzz 4% "$TMP/a.png" "$TMP/b.png" null: 2>&1 | awk '{print int($1)}' || true)
+    [[ "$diff" == "0" ]] || CHANGED=$((CHANGED + 1))
+    if [[ "$CHECK" == 1 ]] && (( ${diff:-0} > ${BUDGETS[$1]:-$CHECK_BUDGET} )); then
+      FAILED+=("$1:$diff"); [[ -n "${KEEP:-}" ]] && { mkdir -p "$KEEP"; cp "$OUT/$1.png" "$KEEP/"; }
+    fi
+  else
+    CHANGED=$((CHANGED + 1))
+  fi
+  echo "saved $OUT/$1.png  (changed px: $diff)"
+}
+fit() { DISPLAY=$DISP xdotool windowsize "$WIN" "$1" "$2"; sleep 1; }
+park() { DISPLAY=$DISP xdotool mousemove 700 640; sleep 0.4; }   # move the pointer off hover targets
+
+# 1. Empty state: real app, example config, fresh data dir.
+start_x "$W" "$H"
+sed "s|^data_dir = .*|data_dir = \"$TMP/data\"|" examples/neil.toml >"$TMP/neil.toml"
+launch --config "$TMP/neil.toml"; fit "$W" "$H"
+shot 01-empty
+stop
+
+# 2. Demo fleet (`neil demo`: in-memory sessions on the fake backend, real orchestrator,
+#    so answers and lines travel the real guarded path and a scripted agent reacts).
+launch demo; fit "$W" "$H"
+shot 02-fleet                    # auto-selected needs-you session: numbered decision card + terminal
+click 120 210; park              # stalled session whose terminal is not hosted here
+shot 03-not-attached
+key i                            # refused in words: nothing was sent
+shot 04-refused-toast
+click 120 252; park              # "Paginate list endpoints": live, working, PR with a problem
+sleep 1.0                        # let the terminal settle at the pane's size
+shot 05-working-pr-problem
+key question; sleep 1.0
+shot 06-help                     # grouped sections, paged to the window height
+typ "arch"                       # typing searches keys and labels; nothing reaches an action
+sleep 1.5                        # the debug build needs ~1 s to lay the modal out again
+shot 06b-help-search
+key Escape; key Escape           # first Esc clears the query, the second closes
+sleep 1.0                        # the debug build closes the modal before the next chord
+key ctrl+k; sleep 0.6       # wizard: first choice is highlighted, Enter takes it
+shot 07-wizard
+typ "zzz"                        # inline validation: no repo matches, Enter would refuse in words
+shot 07e-wizard-invalid
+key BackSpace BackSpace BackSpace
+key Return                       # repo taken: where does it run? the profile's default first
+shot 70-spawn-where
+key Return; typ "Add rate limiting to /login"
+shot 07b-wizard-task
+key ctrl+a 2>/dev/null || true
+for _ in $(seq 27); do DISPLAY=$DISP xdotool key BackSpace; done; sleep 1.5   # all 27 land before the next one
+key BackSpace                    # Backspace on the empty input: one step back, old pick highlighted
+shot 07d-wizard-back
+key Escape
+key slash; typ "web"
+shot 07c-filter                  # `/` narrows the fleet as you type; the chip clears it
+key Escape
+key u
+shot 08-unread-filter
+key u                            # unread filter off again
+click 120 168; park              # a working child (context pill is past the warning threshold)
+key i; typ "keep the old refresh token valid for 60s"
+shot 09-line-input
+key Return; sleep 0.8
+shot 10-line-sent
+key ctrl+p                       # command palette: actions for this session, then every session
+shot 16-palette
+typ "sno"
+shot 17-palette-query            # fuzzy: snooze commands first
+key Escape
+click 120 252; park              # "Paginate list endpoints"
+key p; key m; sleep 0.5          # pin + mute through the overlay verb: marks in the rail
+key e; typ "waiting for the infra fix"
+shot 18-note-input
+key Return; sleep 0.6
+shot 19-pinned-muted-note
+key m; key p; sleep 0.6          # back to normal
+click 120 168; park
+key w; sleep 0.6                 # rule trace in the inspector
+shot 20-why
+key w
+key x                            # terminate asks first
+shot 21-confirm-terminate
+key n
+key g                            # first session in the needs-you queue
+DISPLAY=$DISP xdotool mousemove 420 262; sleep 0.4   # hover option 2 of the menu
+shot 11-decision-hover
+park
+key 1; sleep 1.2                 # number key = that option; the row moves and is marked
+shot 12-answered                 # toast "Sent option 1 ✓", card gone, session working
+key s; sleep 0.4                 # order by name: rows stay put from now on
+shot 22-stable-order
+key s
+key c; sleep 0.4                 # fold the selected session's group
+shot 23-group-folded
+key c
+click 120 406; park              # finished session: last events instead of a terminal
+shot 13-ended
+key a                            # archive asks first
+shot 24-confirm-archive
+key y; sleep 0.8
+shot 25-archived
+pick() { key ctrl+p; typ "$1"; key Return; park; }   # select a session by name
+key ctrl+shift+a; sleep 0.8      # Archived drawer: its own group at the end of the rail
+pick "Document"
+shot 29-archived-drawer
+key a; sleep 0.8                 # `a` on an archived session brings it back, no question
+shot 30-unarchived
+key ctrl+shift+a; sleep 0.6
+pick "Bump dep"
+key space; key space; sleep 0.3  # Space marks and walks down
+shot 31-marks
+key a                            # one question for all marked; running ones are skipped
+shot 32-confirm-bulk
+key n; key Escape
+pick "Rotate auth"
+key h; sleep 0.4                 # fold the child sessions into their parent
+shot 33-subtree-folded
+key l
+key shift+z                      # snooze for…: presets or a typed duration
+typ "90m"
+shot 34-snooze-prompt
+key Return; sleep 0.8
+shot 35-snoozed
+key z; sleep 0.5                 # wake again
+pick "Paginate"
+key Prior; sleep 0.6             # PgUp: terminal history; the header says so
+shot 36-scrollback
+key End
+# --- it5 triage (agent B): inbox, answer-and-go, ended next steps, bulk marks, undo --------
+pick "Add token"                 # a working child: tell the scripted agent to ask something
+key i; typ "ask me before re-running"
+key Return; sleep 1.4            # a second pending y/n prompt: the inbox now has two items
+key shift+i; sleep 0.8           # inbox: opens on row 1, the longest-waiting one; context under the question
+shot 41-inbox
+key s; sleep 1.6                 # skip: on to the next item, nothing is answered (keys held 0.8 s)
+shot 42-inbox-skip
+key y; sleep 1.0                 # answer it: Neil goes on to the next waiting session, keys held
+shot 43-inbox-advanced
+key Escape; sleep 0.4
+pick "Document"                  # ended session with a merged PR: next steps instead of a dead end
+shot 44-ended-next-steps
+key f; sleep 0.5                 # follow-up: the spawn wizard with the repo already chosen
+shot 45-follow-up-wizard
+key Escape
+pick "Bump dep"
+key shift+j; key shift+j; sleep 0.3   # range mark: Shift+J extends the marks while moving
+key p; sleep 1.0                 # pin every marked session through the overlay verb
+shot 46-bulk-pin
+key p; key Escape; sleep 0.5     # unpin, clear the marks
+pick "Document"
+key a; key y; sleep 1.0          # archive: the toast offers an undo for 8 s
+shot 47-archive-undo
+key ctrl+z; sleep 1.0            # Ctrl+Z restores exactly what was archived
+shot 48-undone
+pick "Paginate"
+key shift+n; sleep 0.4           # what Neil notified you about
+shot 37-notices
+key Escape
+key ctrl+t; sleep 0.6            # light theme
+key g
+shot 38-light
+key ctrl+p
+shot 39-light-palette
+key Escape
+key w; sleep 0.6
+shot 40-light-why
+key w
+key ctrl+t; sleep 0.4
+# --- it5 polish (agent C): footer fitting, zoom, inspector paging -------------------------
+fit 1100 700; park
+shot 50-footer-1100              # hint bar fitted to the width (labels dropped, never clipped)
+fit 760 600
+shot 51-footer-760
+fit "$W" "$H"; park
+key ctrl+equal; key ctrl+equal; key ctrl+equal    # zoom 130 %: layout maths follow (no inspector below 1100 logical px)
+shot 52-zoom-130
+key ctrl+0
+key ctrl+minus; key ctrl+minus; park              # zoom 80 %
+shot 53-zoom-80
+key ctrl+0; park
+key w; sleep 0.6                                  # rule trace overflows the inspector: paged
+shot 54-inspector-why
+key bracketright                                  # `]` pages the inspector down
+shot 55-inspector-paged
+key w; park
+pick "Paginate"                                   # the session with a long log behind it
+key ctrl+f; typ "case_0"                          # 9 matches in its scrollback
+key Return; key ctrl+g; park                      # second match: header tag "match 2/7", row highlighted
+shot 56-search
+key ctrl+y; sleep 0.8                             # copy the visible page (toast says how many lines, or why not)
+shot 57-copied
+key Escape; key Escape; park                      # clear the search again
+# --- it7: profiles (the demo has "Work" and "Personal") and claude.ai jump points ---------
+key shift+p; sleep 0.6           # profile picker: the palette narrowed to the profiles
+shot 60-profile-picker
+key Return; sleep 0.8            # first hit: Personal; new sessions run as it, running ones keep theirs
+shot 61-profile-switched
+key ctrl+k; sleep 0.6            # the wizard says who it spawns as and offers only what Personal allows
+shot 62-wizard-profile
+key Escape
+key ctrl+shift+p; sleep 0.8      # fleet: this profile only
+shot 63-profile-filter
+key ctrl+shift+p; sleep 0.6
+key shift+p; key Down; key Return; sleep 0.6   # back to Work
+pick "Rotate auth"               # a session that printed its claude.ai link: inspector button
+key shift+o; sleep 0.6           # opened (the demo opens nothing; the link is checked and reported)
+shot 64-claude-opened
+pick "Add token"                 # no link yet: honest, nothing opened
+key shift+o; sleep 0.6
+shot 65-claude-no-link
+key ctrl+p; typ "claude"         # palette: the session page and claude.ai itself
+shot 66-palette-claude
+key Escape; park
+pick "Dark mode"                                  # back to the session that was selected
+key bracketright; park                            # browser checks (Narro, scripted adapter): verdict, findings, thumbnail
+shot 58-narro-result
+key bracketleft
+key b; typ "https://pr-212.preview.acme.dev/settings"   # `b`: the URL prompt; nothing runs before Enter
+shot 59-narro-prompt
+key Escape; park
+# --- it8: local sessions, schedules, anu (the demo has one local session) ------------------
+pick "Fix flaky"                 # local + cloud badges in the rail; the inspector says where and in which dir
+shot 71-local-inspector
+key ctrl+shift+k; sleep 0.6      # spawn-local wizard: repo, task, then the directory on this machine
+key Return; typ "Reproduce the upload flake locally"
+key Return; typ "~/code/acme-api"
+shot 72-spawn-local-dir
+key Escape; park
+key ctrl+p; typ "schedule"       # scheduled workflows: run now, enable / disable, next run in the detail
+shot 73-palette-schedules
+typ " enable"; key Return; sleep 0.6   # enable weekly-triage: toast
+shot 74-schedule-enabled
+key ctrl+p; typ "anu"            # Post to anu (as the active identity) and the other identity
+shot 75-palette-anu
+key BackSpace BackSpace BackSpace; typ "post to anu"
+key Return; sleep 0.6            # the compose box: first line is the headline, `key: value` lines are fields
+typ "kind: release"; key shift+Return
+typ "url: https://acme.dev/releases/1.4"; key shift+Return
+typ "version: 1.4.0"; key shift+Return
+typ "Acme API 1.4: cursor pagination on every list endpoint"; key shift+Return
+typ "List endpoints page with an opaque cursor; offsets still work until 2.0."
+shot 76-anu-compose
+key Return; sleep 1.0            # Enter only previews (local, redacted, with a confirm code)
+shot 77-anu-preview
+key Return; sleep 1.0            # Enter in the preview posts; the demo sends nothing and says so
+shot 78-anu-posted
+key Escape; park
+fit 1000 700
+key g; key j; key k              # selection changes at a narrow width (inspector not rendered)
+shot 14-narrow
+fit 700 520                      # the rail no longer fits: the page holding the selection is shown
+shot 15-compact
+fit 700 360                      # shorter still: "more" markers page the rail
+shot 27-fleet-window
+key g; sleep 0.4
+shot 28-fleet-window-next
+fit 700 520
+key ctrl+p; typ "bump"
+shot 26-compact-palette
+key Escape
+stop
+# Fleet grouped by profile (demo-only knob: the group rule's `by = "profile"`).
+NEIL_DEMO_GROUP=profile launch demo; fit "$W" "$H"
+shot 67-fleet-by-profile
+stop
+# The loopback web surface on the same demo fleet, in a browser (Playwright, scale 2, desktop
+# 375 phone width, light and dark): docs/screenshots/web-*.png. Skipped in CHECK mode or without playwright.
+if [[ "$CHECK" != 1 ]] && node -e "require('playwright')" >/dev/null 2>&1; then
+  NEIL_DEMO_WEB=${WEB_PORT:-7399} launch demo
+  URL=""
+  for _ in $(seq 50); do
+    URL=$(grep -o 'http://127.0.0.1:[0-9]*/auth/[0-9a-f]*' "$TMP/app.log" | head -1 || true)
+    [[ -n "$URL" ]] && break
+    sleep 0.2
+  done
+  [[ -n "$URL" ]] || { echo "FAIL: no web surface URL; log:" >&2; cat "$TMP/app.log" >&2; exit 1; }
+  node scripts/web-shots.cjs "$URL" "$OUT"
+  stop
+else
+  echo "web shots skipped (CHECK mode or no playwright)"
+fi
+echo "done: $CHANGED shot(s) differ from the committed ones"
+if [[ "$CHECK" == 1 ]]; then
+  if (( ${#FAILED[@]} )); then
+    echo "FAIL: visual regression (budget $CHECK_BUDGET px): ${FAILED[*]}" >&2
+    exit 1
+  fi
+  echo "visual regression gate: ok"
+fi

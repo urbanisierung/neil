@@ -1,0 +1,286 @@
+//! Registered CLI tools (`neil tools …`) and the spawn-time hook that points each
+//! Claude session at them. See docs/TOOLS.md.
+use anyhow::{Result, anyhow};
+use async_trait::async_trait;
+use neil_backend::{BackendError, LaunchExtras, SessionBackend, SpawnSpec, SpawnedSession};
+use neil_core::{SessionId, config::profile::secret_account};
+use neil_tools::{
+    EnvRef, Expose, Registry, SecretSource, ToolDef, ToolEnv,
+    claude::{McpLaunch, mcp_config, prompt_note, session_tooling, session_tooling_with, settings},
+    mcp::Server,
+    run::health,
+};
+use std::{path::PathBuf, process::ExitCode, sync::Arc};
+use zeroize::Zeroizing;
+
+/// `env:` refs from Neil's environment; `keychain:` refs from the OS keychain (service
+/// `neil`, account per profile like `neil secret set`). Without the keychain feature a
+/// keychain ref fails, and with it the spawn / call (fail closed).
+pub struct Secrets {
+    pub profile: String,
+    /// Whether `env:` refs resolve. Off in the MCP server: it is started by the Claude
+    /// session, so its environment is the session's, never Neil's.
+    pub env: bool,
+}
+
+impl SecretSource for Secrets {
+    fn resolve(&self, r: &EnvRef) -> Result<Zeroizing<String>, String> {
+        match r {
+            EnvRef::Env(v) if !self.env => Err(format!(
+                "env:{v}: not resolved by the MCP server (it runs inside the session); \
+                 use a keychain: ref"
+            )),
+            EnvRef::Env(v) => std::env::var(v)
+                .map(Zeroizing::new)
+                .map_err(|_| format!("env var {v} is not set")),
+            EnvRef::Keychain(n) => keychain(&secret_account(&self.profile, n)),
+        }
+    }
+}
+
+#[cfg(feature = "keychain")]
+fn keychain(account: &str) -> Result<Zeroizing<String>, String> {
+    keyring::Entry::new("neil", account)
+        .and_then(|e| e.get_password())
+        .map(Zeroizing::new)
+        .map_err(|e| format!("keychain entry {account:?}: {e}"))
+}
+
+#[cfg(not(feature = "keychain"))]
+fn keychain(account: &str) -> Result<Zeroizing<String>, String> {
+    Err(format!(
+        "keychain entry {account:?}: keychain support not compiled in (rebuild with --features keychain)"
+    ))
+}
+
+fn neil_exe() -> String {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.to_str().map(String::from))
+        .unwrap_or_else(|| "neil".into())
+}
+
+/// Wraps the real backend: at spawn, loads `tools.toml`, adds the generated
+/// `--settings` / `--mcp-config` / `--append-system-prompt` argv and resolves the auth
+/// vars of Bash-exposed tools into the child env. Any failure refuses the spawn.
+pub struct ToolingBackend {
+    pub inner: Arc<dyn SessionBackend>,
+    pub file: PathBuf,
+    /// `anu.toml`: adds the anu MCP server for profiles that opted in (docs/ANU.md).
+    pub anu_file: PathBuf,
+}
+
+impl ToolingBackend {
+    pub fn extras(&self, profile: &str) -> Result<LaunchExtras, String> {
+        let reg = Registry::load(&self.file).map_err(|e| format!("tools.toml: {e}"))?;
+        let launch = McpLaunch::new(&neil_exe(), &self.file.to_string_lossy(), Some(profile));
+        let extra: Vec<_> = crate::anu::session_extra(&self.anu_file, profile, &neil_exe())?
+            .into_iter()
+            .collect();
+        let st = session_tooling_with(&reg, Some(profile), &launch, &extra);
+        let src = Secrets {
+            profile: profile.into(),
+            env: true,
+        };
+        let mut env = vec![];
+        for (name, r) in st.bash_env {
+            let v = src
+                .resolve(&r)
+                .map_err(|e| format!("tool env {name}: {e}"))?;
+            env.push((name, v));
+        }
+        Ok(LaunchExtras { args: st.args, env })
+    }
+}
+
+#[async_trait]
+impl SessionBackend for ToolingBackend {
+    async fn spawn(&self, mut spec: SpawnSpec) -> Result<SpawnedSession, BackendError> {
+        spec.extra = self.extras(&spec.profile).map_err(BackendError::Spawn)?;
+        self.inner.spawn(spec).await
+    }
+    async fn send_input(&self, id: &SessionId, bytes: &[u8]) -> Result<(), BackendError> {
+        self.inner.send_input(id, bytes).await
+    }
+    async fn resize(&self, id: &SessionId, rows: u16, cols: u16) -> Result<(), BackendError> {
+        self.inner.resize(id, rows, cols).await
+    }
+    async fn terminate(&self, id: &SessionId) -> Result<(), BackendError> {
+        self.inner.terminate(id).await
+    }
+    fn pid(&self, id: &SessionId) -> Option<u32> {
+        self.inner.pid(id)
+    }
+}
+
+/// One line per tool for lists (CLI and UI): `name — purpose [expose] (n allow / m deny)`.
+pub fn summary(t: &ToolDef) -> String {
+    let exp = match t.expose {
+        Expose::Mcp => "mcp",
+        Expose::Bash => "bash",
+        Expose::Both => "mcp+bash",
+    };
+    let mut s = format!(
+        "{} — {} [{exp}] ({} allow / {} deny) bin={}",
+        t.name,
+        t.purpose,
+        t.allow.len(),
+        t.deny.len(),
+        t.bin
+    );
+    if !t.profiles.is_empty() {
+        s.push_str(&format!(" profiles={}", t.profiles.join(",")));
+    }
+    if !t.env.is_empty() {
+        let names: Vec<&str> = t.env.iter().map(|e| e.name.as_str()).collect();
+        s.push_str(&format!(" env={}", names.join(",")));
+    }
+    s
+}
+
+/// Registry as UI lines (empty when the file is missing or invalid; the CLI reports why).
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub fn lines() -> Vec<neil_ui::ToolLine> {
+    Registry::load(&Registry::default_path())
+        .map(|r| {
+            r.tools
+                .iter()
+                .map(|t| neil_ui::ToolLine {
+                    name: t.name.clone(),
+                    detail: summary(t)
+                        .split_once(" — ")
+                        .map_or(String::new(), |x| x.1.to_string()),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn parse_env(s: &str) -> Result<ToolEnv> {
+    let (name, from) = s
+        .split_once('=')
+        .ok_or_else(|| anyhow!("--env {s:?}: expected NAME=keychain:<entry> or NAME=env:<VAR>"))?;
+    EnvRef::parse(from).map_err(|e| anyhow!("--env {name}: {e}"))?;
+    Ok(ToolEnv {
+        name: name.into(),
+        from: from.into(),
+        profile: None,
+    })
+}
+
+pub fn file_or_default(f: Option<PathBuf>) -> PathBuf {
+    f.unwrap_or_else(Registry::default_path)
+}
+
+pub fn list(file: &std::path::Path, json: bool) -> Result<ExitCode> {
+    let reg = Registry::load(file)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&reg.tools)?);
+    } else if reg.tools.is_empty() {
+        println!(
+            "no tools registered ({}); add one with `neil tools add`",
+            file.display()
+        );
+    } else {
+        reg.tools.iter().for_each(|t| println!("{}", summary(t)));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+pub async fn test(file: &std::path::Path, name: Option<&str>, profile: &str) -> Result<ExitCode> {
+    let reg = Registry::load(file)?;
+    let tools: Vec<&ToolDef> = match name {
+        Some(n) => vec![reg.get(n).ok_or_else(|| anyhow!("no tool named {n:?}"))?],
+        None => reg.tools.iter().collect(),
+    };
+    let src = Secrets {
+        profile: profile.into(),
+        env: true,
+    };
+    let mut failed = 0;
+    for t in tools {
+        let argv = t.test.join(" ");
+        match health(t, Some(profile), &src).await {
+            Ok(o) if o.ok() => {
+                let first = o
+                    .stdout
+                    .lines()
+                    .chain(o.stderr.lines())
+                    .next()
+                    .unwrap_or("");
+                println!("ok   {} ({} {argv}): {first}", t.name, t.bin);
+            }
+            Ok(o) => {
+                failed += 1;
+                let why = o
+                    .stderr
+                    .lines()
+                    .chain(o.stdout.lines())
+                    .next()
+                    .unwrap_or("");
+                let code = o.code.map_or("none".into(), |c| c.to_string());
+                println!("FAIL {} ({} {argv}): exit {code}: {why}", t.name, t.bin);
+            }
+            Err(e) => {
+                failed += 1;
+                println!("FAIL {}: {e}", t.name);
+            }
+        }
+    }
+    Ok(if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(2)
+    })
+}
+
+/// Prints what a new session of `profile` gets (no secret values: refs and names only).
+pub fn preview(file: &std::path::Path, profile: &str) -> Result<ExitCode> {
+    let reg = Registry::load(file)?;
+    let tools = reg.for_profile(Some(profile));
+    let launch = McpLaunch::new(&neil_exe(), &file.to_string_lossy(), Some(profile));
+    println!(
+        "# --settings\n{}",
+        serde_json::to_string_pretty(&settings(&tools))?
+    );
+    if let Some(m) = mcp_config(&tools, &launch) {
+        println!("# --mcp-config\n{}", serde_json::to_string_pretty(&m)?);
+    }
+    println!("# --append-system-prompt\n{}", prompt_note(&tools));
+    let anu_file = neil_anu::AnuFile::default_path();
+    if let Some(e) =
+        crate::anu::session_extra(&anu_file, profile, &neil_exe()).map_err(|e| anyhow!(e))?
+    {
+        println!(
+            "# --mcp-config (anu, from {}): {} {}\n# allowed: {}\n# note:\n{}",
+            anu_file.display(),
+            e.launch.command,
+            e.launch.args.join(" "),
+            e.allow.join(", "),
+            e.note
+        );
+    }
+    let st = session_tooling(&reg, Some(profile), &launch);
+    for (n, r) in st.bash_env {
+        println!("# env (Claude process): {n} <- {r}");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+pub async fn mcp(file: &std::path::Path, profile: &str) -> Result<ExitCode> {
+    let server = Server {
+        registry: Registry::load(file)?,
+        profile: Some(profile.into()),
+        secrets: Box::new(Secrets {
+            profile: profile.into(),
+            env: false,
+        }),
+    };
+    server
+        .serve(
+            tokio::io::BufReader::new(tokio::io::stdin()),
+            tokio::io::stdout(),
+        )
+        .await?;
+    Ok(ExitCode::SUCCESS)
+}

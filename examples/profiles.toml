@@ -1,0 +1,31 @@
+# Two Claude logins in one Neil (see docs/PROFILES.md). Layer this as your user config
+# (~/.config/neil/neil.toml): a later layer cannot introduce profiles.
+[global]
+default_profile = "work"
+default_environment = "default"
+
+[[environments]]
+id = "default"
+cloud_env_id = "env_work_xxx"
+
+[[environments]]
+id = "oss"
+cloud_env_id = "env_oss_xxx"
+
+[profiles.work]
+label = "Work"
+claude_config_dir = "~/.claude-work"
+environments = ["default"]
+repos = ["acme/api", "acme/web"]
+work_dirs = ["~/src/acme"]
+notify = ["os", "slack"]
+
+[profiles.personal]
+label = "Personal"
+claude_config_dir = "~/.claude-personal"
+default_environment = "oss"
+notify = ["os"]
+
+[group.by_profile]
+by = "profile"
+title = "Profile"

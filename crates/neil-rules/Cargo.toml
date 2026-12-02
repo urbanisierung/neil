@@ -1,0 +1,24 @@
+[package]
+name = "neil-rules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cel-interpreter.workspace = true
+neil-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+
+[dev-dependencies]
+criterion = { version = "0.5", default-features = false }
+proptest.workspace = true
+
+[[bench]]
+name = "rules"
+harness = false

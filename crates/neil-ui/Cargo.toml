@@ -1,0 +1,37 @@
+[package]
+name = "neil-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+neil-core.workspace = true
+neil-board.workspace = true
+neil-rules.workspace = true
+neil-vt.workspace = true
+neil-orchestrator.workspace = true
+neil-runner.workspace = true
+neil-narro.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time"], optional = true }
+dioxus = { version = "=0.8.0-alpha.4", optional = true }
+dioxus-native = { version = "=0.8.0-alpha.4", optional = true }
+
+[features]
+gui = ["dep:dioxus", "dep:dioxus-native", "dep:tokio"]
+
+[dev-dependencies]
+criterion = { version = "0.5", default-features = false }
+neil-core.workspace = true
+serde_json.workspace = true
+time.workspace = true
+
+[[bench]]
+name = "ui"
+harness = false
+
+[[bench]]
+name = "budgets"
+harness = false

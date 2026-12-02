@@ -1,0 +1,117 @@
+//! System clipboard through an external helper, argv only: no shell, the text goes to the
+//! helper's stdin, never into an argument, a log or an error message. No clipboard crate is
+//! available offline, and winit exposes none.
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+/// `(program, args)` candidates, best first for the session type.
+pub fn candidates(wayland: bool) -> Vec<(&'static str, &'static [&'static str])> {
+    let wl: (&str, &[&str]) = ("wl-copy", &[]);
+    let x = [
+        ("xclip", &["-selection", "clipboard", "-in"][..]),
+        ("xsel", &["--clipboard", "--input"][..]),
+    ];
+    let mac: (&str, &[&str]) = ("pbcopy", &[]);
+    let mut v = vec![];
+    if wayland {
+        v.push(wl);
+    }
+    v.extend(x);
+    if !wayland {
+        v.push(wl);
+    }
+    v.push(mac);
+    v
+}
+
+/// The first candidate `exists` accepts.
+pub fn choose(
+    wayland: bool,
+    exists: &dyn Fn(&str) -> bool,
+) -> Option<(&'static str, &'static [&'static str])> {
+    candidates(wayland).into_iter().find(|(p, _)| exists(p))
+}
+
+/// The helper's absolute path, searched in absolute PATH entries only (a relative or empty
+/// entry would mean "the current directory": never executed).
+pub fn resolve(prog: &str, path: &std::ffi::OsStr) -> Option<std::path::PathBuf> {
+    std::env::split_paths(path)
+        .filter(|d| d.is_absolute())
+        .map(|d| d.join(prog))
+        .find(|f| f.is_file())
+}
+
+fn on_path(prog: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|p| resolve(prog, &p).is_some())
+}
+
+/// Put `text` on the clipboard. The error says only which helper failed, never the text.
+pub fn copy(text: &str) -> Result<(), String> {
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+    let Some((prog, args)) = choose(wayland, &on_path) else {
+        return Err("no clipboard helper found (install wl-clipboard or xclip)".into());
+    };
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let Some(exe) = resolve(prog, &path) else {
+        return Err(format!("could not start {prog}"));
+    };
+    let mut child = Command::new(exe)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| format!("could not start {prog}"))?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| format!("{prog}: no stdin"))?;
+    if stdin.write_all(text.as_bytes()).is_err() {
+        // Reap the helper: no zombie on a failed write.
+        drop(stdin);
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!("{prog} did not take the text"));
+    }
+    // Closing stdin ends the input. The helpers keep serving the selection from a forked
+    // process, so only a bounded wait; a slow one is left running.
+    drop(stdin);
+    for _ in 0..40 {
+        match child.try_wait() {
+            Ok(Some(s)) if s.success() => return Ok(()),
+            Ok(Some(_)) => return Err(format!("{prog} failed")),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(_) => break,
+        }
+    }
+    // Still running: reap it when it ends, so it never stays a zombie.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// The line a history-search match sits on: by contract (`Orchestrator::vt_search`) the
+/// page read at the match's `back` offset shows it on its top row. `None` for a blank row.
+pub fn matched_line(page: &str) -> Option<String> {
+    let l = page.lines().next()?.trim_end();
+    (!l.trim().is_empty()).then(|| l.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_absolute_path_entries_resolve() {
+        let d = std::env::temp_dir().join(format!("neil-clip-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("xclip"), "").unwrap();
+        let abs = std::env::join_paths([d.clone()]).unwrap();
+        assert_eq!(resolve("xclip", &abs), Some(d.join("xclip")));
+        // relative and empty entries are skipped even when the file exists there
+        let rel = std::env::join_paths(["", ".", "relative/bin"]).unwrap();
+        assert_eq!(resolve("xclip", &rel), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

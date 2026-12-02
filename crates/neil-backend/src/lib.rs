@@ -1,0 +1,21 @@
+#![forbid(unsafe_code)]
+//! Session backends: PTY host, `claude --cloud` CLI, local `claude`, fleet router, fake,
+//! direct-API stub.
+mod backend;
+mod cloud_cli;
+mod direct_api;
+mod fake;
+mod fleet;
+mod local_claude;
+mod pty;
+mod tree;
+
+pub use backend::*;
+pub use cloud_cli::{
+    CLOUD_ARGS, CLOUD_ENV_VAR, CloudCliBackend, CommandLine, prompt_bytes, prompt_text_ok,
+};
+pub use direct_api::DirectApiBackend;
+pub use fake::FakeBackend;
+pub use fleet::FleetBackend;
+pub use local_claude::{LOCAL_FORBIDDEN_ARGS, LocalClaudeBackend};
+pub use pty::PtyHost;
