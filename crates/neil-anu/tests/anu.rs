@@ -424,3 +424,24 @@ fn session_entry_is_opt_in_and_keyless() {
     assert!(s.note.contains("untrusted"));
     assert!(session_anu(&f, "personal", "/bin/neil", "/c/anu.toml").is_none());
 }
+
+#[test]
+fn compose_box_parses_meta_lines() {
+    let d = Draft::from_compose(
+        "work",
+        "acme",
+        "Neil 1.2 released\nkind: release\nurl: https://a.dev/r\nversion: 1.2.0\nFaster: really.\nproducts: crate:neil\n",
+        &["rust".into()],
+    );
+    assert_eq!(d.kind, Some(Kind::Release));
+    assert_eq!(d.url.as_deref(), Some("https://a.dev/r"));
+    assert_eq!(d.fields.get("version").map(String::as_str), Some("1.2.0"));
+    assert_eq!(d.headline, "Neil 1.2 released");
+    assert_eq!(d.summary, "Faster: really.", "unknown keys stay text");
+    assert_eq!(d.topics, vec!["rust".to_string()], "default topics");
+    assert_eq!(d.products, vec!["crate:neil".to_string()]);
+    assert!(d.prepare(&Redactor::default()).is_ok());
+    let d = Draft::from_compose("w", "a", "hi\ntopics: x, y", &["rust".into()]);
+    assert_eq!(d.kind, Some(Kind::Other));
+    assert_eq!(d.topics, vec!["x".to_string(), "y".to_string()]);
+}

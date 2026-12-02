@@ -239,6 +239,62 @@ fn one_line(s: &str) -> String {
 }
 
 impl Draft {
+    /// The compose box of the window: free text plus optional `key: value` lines —
+    /// `kind:`, `url:`, `topics: a, b`, `products: …` and any payload field of the kind
+    /// (`version: 1.2.0`). Every other line is text (first = headline, rest = summary).
+    /// Topics default to `default_topics`.
+    pub fn from_compose(
+        profile: &str,
+        identity: &str,
+        text: &str,
+        default_topics: &[String],
+    ) -> Self {
+        let meta = |l: &str| {
+            let (k, v) = l.split_once(':')?;
+            let k = k.trim().to_ascii_lowercase();
+            (!k.is_empty() && k.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
+                .then(|| (k, v.trim().to_string()))
+        };
+        let kind = text
+            .lines()
+            .filter_map(meta)
+            .find(|(k, _)| k == "kind")
+            .and_then(|(_, v)| Kind::parse(&v));
+        let fields_of = kind.unwrap_or(Kind::Other).fields();
+        let list = |v: &str| {
+            v.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+        let mut d = Self::default();
+        let mut rest = vec![];
+        for l in text.lines() {
+            match meta(l) {
+                Some((k, _)) if k == "kind" => {}
+                Some((k, v)) if k == "url" => d.url = Some(v),
+                Some((k, v)) if k == "topics" => d.topics = list(&v),
+                Some((k, v)) if k == "products" => d.products = list(&v),
+                Some((k, v)) if fields_of.iter().any(|(n, ..)| *n == k) => {
+                    d.fields.insert(k, v);
+                }
+                _ => rest.push(l),
+            }
+        }
+        let mut out = Self::from_text(profile, identity, &rest.join("\n"));
+        out.kind = Some(kind.unwrap_or(Kind::Other));
+        out.url = d.url;
+        out.topics = if d.topics.is_empty() {
+            default_topics.to_vec()
+        } else {
+            d.topics
+        };
+        out.products = d.products;
+        out.fields = d.fields;
+        out
+    }
+
     /// First line → headline, the rest → summary (blank lines collapsed).
     pub fn from_text(profile: &str, identity: &str, text: &str) -> Self {
         let mut lines = text.lines().filter(|l| !l.trim().is_empty());

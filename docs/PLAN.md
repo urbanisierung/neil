@@ -231,6 +231,7 @@ Narrowing (`narrow.rs`): compiled-in `GuardCeiling { verbs: &[..], shapes: &[..]
 | Workflows fail closed: untrusted repo file / validation error ⇒ no step runs; no implicit shell; write steps never retried; secrets never stored | `neil_workflow::{discover, validate, engine}`, `kinds::Run`, `proc` | `neil-workflow/tests/engine.rs`, `discover_sched.rs`, `neil-desktop/tests/wf_cli.rs` |
 | Local web binds 127.0.0.1 only | `neil-desktop::web::LoopbackAddr` (only ctor: `LoopbackAddr::new(port)`) | `cli.rs` / unit test |
 | Registered CLI tools run only within allow/deny argv patterns, without a shell, with secrets resolved only into the child env | `neil-tools`, `neil-desktop::tools` | `neil-tools/tests/{pattern,run,mcp,claude}.rs`, `tools_cli.rs` |
+| anu: keys only in the keychain (never `anu.toml`/sqlite/backups/argv); nothing is posted without a confirmed preview (code = hash of the redacted body) or an explicit per-workflow opt-in; the session MCP proxy is opt-in, keychain-only, read-only unless `mcp_write`, and fails closed on unknown methods/tools; API host pinned (loopback only for tests), no redirects | `neil-anu::{draft::Confirmed, mcp::Proxy, client::Base}`, `neil-desktop::anu` | `neil-anu/tests/anu.rs`, `anu_cli.rs` |
 
 ---
 
