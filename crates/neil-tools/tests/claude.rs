@@ -120,3 +120,48 @@ fn note_lists_purpose_and_patterns() {
     assert!(n.contains("`pr view *`"));
     assert!(n.contains("mcp__neil-tools__gh"));
 }
+
+#[test]
+fn extra_servers_merge_into_one_settings_and_mcp_config() {
+    use neil_tools::claude::{ExtraServer, session_tooling_with};
+    let extra = ExtraServer {
+        name: "anu".into(),
+        launch: McpLaunch {
+            command: "/bin/neil".into(),
+            args: vec!["anu".into(), "mcp".into()],
+        },
+        allow: vec!["mcp__anu__anu_feed".into()],
+        note: "## anu note".into(),
+    };
+    // Without registered tools the extra server alone is configured.
+    let st = session_tooling_with(
+        &Registry::default(),
+        Some("work"),
+        &McpLaunch::new("n", "f", Some("work")),
+        std::slice::from_ref(&extra),
+    );
+    let i = |f: &str| st.args.iter().position(|a| a == f).unwrap();
+    assert_eq!(st.args.iter().filter(|a| *a == "--mcp-config").count(), 1);
+    let mcp: serde_json::Value = serde_json::from_str(&st.args[i("--mcp-config") + 1]).unwrap();
+    assert_eq!(
+        mcp["mcpServers"]["anu"]["args"],
+        serde_json::json!(["anu", "mcp"])
+    );
+    assert!(mcp["mcpServers"].get("neil-tools").is_none());
+    let set: serde_json::Value = serde_json::from_str(&st.args[i("--settings") + 1]).unwrap();
+    assert_eq!(
+        set["permissions"]["allow"],
+        serde_json::json!(["mcp__anu__anu_feed"])
+    );
+    assert_eq!(st.args[i("--append-system-prompt") + 1], "## anu note");
+    // An extra may not take neil's own server name.
+    let mut clash = extra.clone();
+    clash.name = "neil-tools".into();
+    let st = session_tooling_with(
+        &Registry::default(),
+        None,
+        &McpLaunch::new("n", "f", None),
+        &[clash],
+    );
+    assert!(st.args.is_empty());
+}
