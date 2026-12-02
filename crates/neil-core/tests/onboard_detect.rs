@@ -453,3 +453,46 @@ fn fixtures() {
     assert!(matches!(m.claude, Claude::Missing { .. }));
     serde_json::to_string(&a).unwrap();
 }
+
+#[test]
+fn home_repo_does_not_climb_and_deadline_stops_scans() {
+    // $HOME itself is a repository: cwd inside it must not yield `/home`.
+    let mut p = FakeProbe::default();
+    p.dir(HOME, &[".git", "sub"]).dir("/home/u/.git", &[]);
+    p.dir("/home/u/sub", &[]).dir("/home", &["u"]);
+    let d = detect(
+        &p,
+        &Config::default(),
+        Path::new(HOME),
+        Path::new("/home/u/sub"),
+        limits(),
+    );
+    assert!(d.work_dirs.is_empty(), "{:?}", d.work_dirs);
+    // A zero budget scans nothing.
+    let mut p = FakeProbe::default();
+    p.repos("/home/u/src", 5);
+    let l = Limits {
+        total: Duration::ZERO,
+        ..Limits::default()
+    };
+    let d = detect(&p, &Config::default(), Path::new(HOME), Path::new("/w"), l);
+    assert!(d.work_dirs.is_empty());
+}
+
+#[test]
+fn layers_follow_env_paths() {
+    let mut p = FakeProbe::default();
+    p.env.insert("XDG_CONFIG_HOME".into(), "/xdg".into());
+    let d = detect(
+        &p,
+        &Config::default(),
+        Path::new(HOME),
+        Path::new("/w"),
+        limits(),
+    );
+    assert!(
+        d.existing_layers
+            .iter()
+            .any(|l| l.path == Path::new("/xdg/neil/neil.toml"))
+    );
+}

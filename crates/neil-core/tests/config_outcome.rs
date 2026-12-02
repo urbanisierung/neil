@@ -128,3 +128,17 @@ fn user_config_path_prefers_xdg_then_home() {
     );
     assert_eq!(p(&[]), None);
 }
+
+#[test]
+fn relative_env_dirs_are_ignored() {
+    let env = envf(&[("XDG_CONFIG_HOME", "rel"), ("HOME", "h"), ("APPDATA", "ad")]);
+    let v = default_paths_from(None, &env);
+    assert_eq!(
+        v,
+        vec![
+            PathBuf::from("/etc/neil/neil.toml"),
+            PathBuf::from("neil.toml")
+        ]
+    );
+    assert_eq!(user_config_path(&env), None);
+}

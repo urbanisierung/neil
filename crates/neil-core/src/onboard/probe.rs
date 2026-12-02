@@ -87,12 +87,16 @@ impl Probe for SystemProbe {
             .spawn()
             .ok()?;
         let mut out = child.stdout.take()?;
-        let reader = std::thread::spawn(move || {
+        let start = Instant::now();
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        // Keep the first OUTPUT_CAP bytes, then drain the rest so the child never sees a
+        // closed pipe. The thread is detached: it ends when every writer closes the pipe.
+        std::thread::spawn(move || {
             let mut buf = Vec::new();
             let _ = (&mut out).take(OUTPUT_CAP as u64).read_to_end(&mut buf);
-            buf
+            let _ = tx.send(buf);
+            let _ = std::io::copy(&mut out, &mut std::io::sink());
         });
-        let start = Instant::now();
         let status = loop {
             match child.try_wait() {
                 Ok(Some(s)) => break Some(s),
@@ -110,7 +114,8 @@ impl Probe for SystemProbe {
             }
         };
         let status = status?;
-        let buf = reader.join().ok()?;
+        let left = timeout.saturating_sub(start.elapsed());
+        let buf = rx.recv_timeout(left).ok()?;
         Some((
             status.code().unwrap_or(-1),
             String::from_utf8_lossy(&buf).into_owned(),
@@ -171,5 +176,34 @@ mod tests {
             .is_none()
         );
         assert!(t.elapsed() < Duration::from_secs(2));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_not_blocked_by_grandchild_holding_pipe() {
+        let t = Instant::now();
+        let r = SystemProbe.run(
+            Path::new("/bin/sh"),
+            &["-c", "echo hi; (sleep 5) & exit 0"],
+            Duration::from_millis(500),
+        );
+        assert!(t.elapsed() < Duration::from_secs(3));
+        if let Some((c, out)) = r {
+            assert_eq!((c, out.trim()), (0, "hi"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_keeps_first_4k_and_drains_rest() {
+        let (c, out) = SystemProbe
+            .run(
+                Path::new("/bin/sh"),
+                &["-c", "head -c 20000 /dev/zero | tr '\\0' a"],
+                Duration::from_secs(5),
+            )
+            .unwrap();
+        assert_eq!(c, 0);
+        assert_eq!(out.len(), OUTPUT_CAP);
     }
 }

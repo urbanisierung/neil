@@ -239,8 +239,12 @@ pub fn load_layered(paths: &[PathBuf]) -> Result<Config, ConfigError> {
 
 type EnvFn<'a> = &'a dyn Fn(&str) -> Option<OsString>;
 
+/// Non-empty and absolute only: relative values are ignored (XDG base directory spec).
 fn non_empty(env: EnvFn<'_>, k: &str) -> Option<PathBuf> {
-    env(k).filter(|v| !v.is_empty()).map(PathBuf::from)
+    env(k)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
 }
 
 /// User-level config candidates in precedence order (weakest first).
@@ -272,8 +276,8 @@ pub fn default_paths_from(explicit: Option<&Path>, env: EnvFn<'_>) -> Vec<PathBu
     let mut v = vec![PathBuf::from("/etc/neil/neil.toml")];
     v.extend(user_paths(env));
     v.push(PathBuf::from("neil.toml"));
-    if let Some(c) = non_empty(env, "NEIL_CONFIG") {
-        v.push(c);
+    if let Some(c) = env("NEIL_CONFIG").filter(|v| !v.is_empty()) {
+        v.push(PathBuf::from(c));
     }
     if let Some(e) = explicit {
         v.push(e.to_path_buf());

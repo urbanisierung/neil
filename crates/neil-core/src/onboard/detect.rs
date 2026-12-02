@@ -225,8 +225,8 @@ pub fn detect(p: &dyn Probe, cfg: &Config, home: &Path, cwd: &Path, limits: Limi
             )
         });
         let dirs = s.spawn(|| {
-            let work_dirs = work_dirs(p, home, cwd, l);
-            let repos = repos(p, &work_dirs, l, deadline);
+            let (work_dirs, dirs) = work_dirs(p, home, cwd, l, deadline);
+            let repos = repos(p, &dirs, l, deadline);
             (work_dirs, repos)
         });
         let misc = s.spawn(|| {
@@ -431,11 +431,14 @@ fn is_repo(p: &dyn Probe, dir: &Path) -> bool {
 }
 
 /// Git repositories under `root` at depth <= 2, reading at most `cap` folders.
-fn repo_dirs(p: &dyn Probe, root: &Path, cap: usize) -> Vec<PathBuf> {
+fn repo_dirs(p: &dyn Probe, root: &Path, cap: usize, deadline: Instant) -> Vec<PathBuf> {
     let mut reads = 0usize;
     let mut out = Vec::new();
     reads += 1;
     for n in p.read_dir_names(root, cap) {
+        if Instant::now() >= deadline {
+            break;
+        }
         if n.starts_with('.') {
             continue;
         }
@@ -445,6 +448,9 @@ fn repo_dirs(p: &dyn Probe, root: &Path, cap: usize) -> Vec<PathBuf> {
         } else if reads < cap && p.is_dir(&child) {
             reads += 1;
             for n2 in p.read_dir_names(&child, cap) {
+                if Instant::now() >= deadline {
+                    break;
+                }
                 let grand = child.join(&n2);
                 if !n2.starts_with('.') && is_repo(p, &grand) {
                     out.push(grand);
@@ -455,40 +461,73 @@ fn repo_dirs(p: &dyn Probe, root: &Path, cap: usize) -> Vec<PathBuf> {
     out
 }
 
-fn work_dirs(p: &dyn Probe, home: &Path, cwd: &Path, l: &Limits) -> Vec<DirHit> {
+/// Ranked work folders plus the repository folders found in each (computed once).
+fn work_dirs(
+    p: &dyn Probe,
+    home: &Path,
+    cwd: &Path,
+    l: &Limits,
+    deadline: Instant,
+) -> (Vec<DirHit>, Vec<PathBuf>) {
     let mut cands: Vec<PathBuf> = Vec::new();
-    if let Some(parent) = cwd
-        .ancestors()
-        .find(|a| is_repo(p, a))
-        .and_then(Path::parent)
-    {
-        cands.push(parent.to_path_buf());
+    if let Some(parent) = cwd_repo_parent(p, home, cwd) {
+        cands.push(parent);
     }
     cands.extend(WORK_DIR_NAMES.iter().map(|n| home.join(n)));
-    let mut hits: Vec<DirHit> = Vec::new();
+    let mut hits: Vec<(DirHit, Vec<PathBuf>)> = Vec::new();
     for c in cands {
-        if c == home || is_hidden(&c) || !p.is_dir(&c) || hits.iter().any(|h| h.path == c) {
+        if Instant::now() >= deadline {
+            break;
+        }
+        if c == home || is_hidden(&c) || !p.is_dir(&c) || hits.iter().any(|h| h.0.path == c) {
             continue;
         }
-        let repos = repo_dirs(p, &c, l.max_repo_dirs).len();
-        hits.push(DirHit { path: c, repos });
+        let found = repo_dirs(p, &c, l.max_repo_dirs, deadline);
+        hits.push((
+            DirHit {
+                path: c,
+                repos: found.len(),
+            },
+            found,
+        ));
     }
-    hits.sort_by_key(|h| std::cmp::Reverse(h.repos));
-    hits
-}
-
-fn repos(p: &dyn Probe, dirs: &[DirHit], l: &Limits, deadline: Instant) -> Vec<RepoSlug> {
-    let Some(git) = p.which("git") else {
-        return Vec::new();
-    };
+    hits.sort_by_key(|h| std::cmp::Reverse(h.0.repos));
     let mut all: Vec<PathBuf> = Vec::new();
-    for h in dirs {
-        for r in repo_dirs(p, &h.path, l.max_repo_dirs) {
+    let mut dirs = Vec::new();
+    for (hit, found) in hits {
+        for r in found {
             if !all.contains(&r) {
                 all.push(r);
             }
         }
+        dirs.push(hit);
     }
+    (dirs, all)
+}
+
+/// Parent of the repository containing `cwd`. The search never reaches `home` or above it:
+/// a repository at `$HOME` (or higher) yields nothing.
+fn cwd_repo_parent(p: &dyn Probe, home: &Path, cwd: &Path) -> Option<PathBuf> {
+    for a in cwd.ancestors() {
+        if a == home || home.starts_with(a) {
+            return None;
+        }
+        if is_repo(p, a) {
+            let parent = a.parent()?;
+            if parent == home || home.starts_with(parent) {
+                return None;
+            }
+            return Some(parent.to_path_buf());
+        }
+    }
+    None
+}
+
+fn repos(p: &dyn Probe, all: &[PathBuf], l: &Limits, deadline: Instant) -> Vec<RepoSlug> {
+    let Some(git) = p.which("git") else {
+        return Vec::new();
+    };
+    let mut all: Vec<PathBuf> = all.to_vec();
     all.truncate(l.max_repo_dirs);
     // Most recently changed first; unknown times last.
     let mut keyed: Vec<_> = all
@@ -547,6 +586,7 @@ fn github_slug(url: &str) -> Option<RepoSlug> {
         let after = s.split_once("://")?.1;
         let (host, path) = after.split_once('/')?;
         let host = host.rsplit('@').next()?;
+        let host = host.split_once(':').map_or(host, |(h, _)| h);
         if !host.eq_ignore_ascii_case("github.com") {
             return None;
         }
@@ -558,18 +598,24 @@ fn github_slug(url: &str) -> Option<RepoSlug> {
 }
 
 fn layers(p: &dyn Probe, home: &Path, cwd: &Path) -> Vec<LayerHit> {
-    [
-        (PathBuf::from("/etc/neil/neil.toml"), false),
-        (home.join(".config/neil/neil.toml"), false),
-        (cwd.join("neil.toml"), true),
-    ]
-    .into_iter()
-    .map(|(path, restricted)| LayerHit {
-        exists: p.is_file(&path),
-        path,
-        restricted,
-    })
-    .collect()
+    let env = |k: &str| {
+        p.env(k)
+            .or_else(|| (k == "HOME").then(|| home.to_string_lossy().into_owned()))
+            .map(std::ffi::OsString::from)
+    };
+    crate::config::default_paths_from(None, &env)
+        .into_iter()
+        .map(|path| {
+            // The bare relative `neil.toml` is the working-directory layer.
+            let local = path == Path::new("neil.toml");
+            let path = if local { cwd.join(path) } else { path };
+            LayerHit {
+                exists: p.is_file(&path),
+                path,
+                restricted: local,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -583,6 +629,9 @@ mod tests {
             ("https://github.com/a/b", Some("a/b")),
             ("https://tok@github.com/a/b.git\n", Some("a/b")),
             ("ssh://git@github.com/a/b.git", Some("a/b")),
+            ("ssh://git@github.com:22/a/b.git", Some("a/b")),
+            ("https://github.com:443/a/b", Some("a/b")),
+            ("https://gitlab.com:443/a/b", None),
             ("https://gitlab.com/a/b.git", None),
             ("https://github.com/a", None),
             ("garbage", None),
