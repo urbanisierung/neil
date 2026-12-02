@@ -129,6 +129,7 @@ shot 05-working-pr-problem
 key question; sleep 1.0
 shot 06-help                     # grouped sections, paged to the window height
 typ "arch"                       # typing searches keys and labels; nothing reaches an action
+sleep 1.5                        # the debug build needs ~1 s to lay the modal out again
 shot 06b-help-search
 key Escape; key Escape           # first Esc clears the query, the second closes
 key ctrl+k                       # wizard: first choice is highlighted, Enter takes it
@@ -224,7 +225,7 @@ key i; typ "ask me before re-running"
 key Return; sleep 1.4            # a second pending y/n prompt: the inbox now has two items
 key shift+i; sleep 0.8           # inbox: opens on row 1, the longest-waiting one; context under the question
 shot 41-inbox
-key s; sleep 1.0                 # skip: on to the next item, nothing is answered (keys held 0.8 s)
+key s; sleep 1.6                 # skip: on to the next item, nothing is answered (keys held 0.8 s)
 shot 42-inbox-skip
 key y; sleep 1.0                 # answer it: Neil goes on to the next waiting session, keys held
 shot 43-inbox-advanced
