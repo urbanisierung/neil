@@ -12,7 +12,7 @@ mod threads;
 pub use backup::{
     AppLock, BackupError, Busy, backup_file, backup_name, restore, rotate, schema_version, verify,
 };
-pub use db::{Db, StorageError};
+pub use db::{Db, StorageError, use_lock_path};
 pub use migrate::migrate;
 pub use overlay::OverlayRow;
 pub use prs::PrTrackerRow;

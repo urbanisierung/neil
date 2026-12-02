@@ -218,3 +218,31 @@ fn restore_rejects_foreign_databases_and_backup_never_overwrites() {
     assert!(db.backup_to(&dest).is_err());
     assert_eq!(std::fs::read(&dest).unwrap(), b"keep me");
 }
+
+#[test]
+fn restore_refuses_while_db_open_and_open_fails_during_restore() {
+    let d = tempfile::tempdir().unwrap();
+    let dbp = d.path().join("neil.db");
+    let db = populated(d.path());
+    let b = d.path().join("good.db");
+    db.backup_to(&b).unwrap();
+    // A live opener (e.g. `neil spawn`) blocks restore.
+    let e = restore(&b, &dbp).unwrap_err();
+    assert!(matches!(e, neil_storage::BackupError::InUse), "{e}");
+    drop(db);
+    // A restore in progress (exclusive use lock) makes every open fail closed.
+    let held = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(neil_storage::use_lock_path(&dbp))
+        .unwrap();
+    held.try_lock().unwrap();
+    assert!(matches!(
+        neil_storage::Db::open(&dbp),
+        Err(neil_storage::StorageError::Restoring)
+    ));
+    drop(held);
+    restore(&b, &dbp).unwrap();
+    neil_storage::Db::open(&dbp).unwrap();
+}

@@ -79,7 +79,7 @@ WantedBy=timers.target
 
 ## Restore
 
-1. Quit Neil. `neil restore` refuses with "Neil is running — quit it first" while the app holds `<data_dir>/neil.lock`.
+1. Quit Neil. `neil restore` refuses with "Neil is running — quit it first" while the app holds `<data_dir>/neil.lock`. It also takes `<data_dir>/neil.db.use-lock` exclusively: it refuses while any `neil` command that opens the database (`spawn`, `explain`, `wf`, `slack`) is running, and while the swap is in progress those commands fail closed ("the database is being restored") instead of opening the file.
 2. `neil restore ~/Backups/neil/neil-20260101T120000Z.db`
 3. The backup is verified first (`PRAGMA integrity_check` must be `ok`, schema version must not be newer than this binary); a bad file is rejected and the current db is left untouched.
 4. The current db (and its `-wal`/`-shm`) is moved aside to `neil.db.pre-restore-<UTC timestamp>` next to it, and its path is printed. Neil never deletes it; remove it yourself once satisfied.

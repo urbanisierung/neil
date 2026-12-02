@@ -20,6 +20,8 @@ pub enum BackupError {
     Invalid(String),
     #[error("{0} already exists")]
     Exists(PathBuf),
+    #[error("the database is in use (Neil or a `neil` command is running) — quit it first")]
+    InUse,
 }
 
 type Res<T> = std::result::Result<T, BackupError>;
@@ -191,10 +193,14 @@ pub fn verify(path: &Path) -> Res<()> {
 }
 
 /// Replace `db_path` with `backup`. Returns where the previous db was moved (never deleted).
-/// The caller must hold the [`AppLock`].
+/// The caller must hold the [`AppLock`]; this also takes the database's use lock
+/// exclusively, so it refuses while any [`Db`] (app or CLI) has the file open, and every
+/// `Db::open` fails closed until the swap is done.
 pub fn restore(backup: &Path, db_path: &Path) -> Res<PathBuf> {
     let dir = parent(db_path);
     fs::create_dir_all(dir)?;
+    let use_lock = crate::db::open_lock_file(db_path)?;
+    use_lock.try_lock().map_err(|_| BackupError::InUse)?;
     let tmp = tmp_path(db_path);
     let _ = fs::remove_file(&tmp);
     let copied = (|| -> Res<()> {
