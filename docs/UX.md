@@ -695,7 +695,7 @@ per-shot masks for the visual gate; clipboard shot shows "no helper" in the cont
 - *Priority 7:* wizard inline validation; follow-up note with the parent's PR context.
 - Harness: `06-help` had been committed without its overlay (shot taken before the first
   paint of the modal) — the step waits now; new shots `06b`, `07e`, `42-inbox-skip`.
-- Tests: `neil-ui/tests/iter6_{triage,polish}.rs`.
+- Tests: workspace 394 → 440+ (`neil-ui/tests/iter6_{triage,polish,hardening_a,hardening_b}.rs`).
 
 **Safety review** (two adversarial subagents, inbox diff and prefs / help / wizard diff;
 confirmed findings fixed with regression tests before the push)
@@ -716,7 +716,39 @@ confirmed findings fixed with regression tests before the push)
   copy path (no text in `Cmd`, nothing logged), help key isolation and paging bounds,
   prefs parsing (total, no panic), wizard check only ever refuses more, shown == sent.
 
+**Holistic review** (one adversarial subagent over all of `neil-ui` and the shell, then a
+verification pass over the fixes; all confirmed findings fixed with tests in
+`tests/iter6_hardening_{a,b}.rs`)
+- *High (older than this iteration):* a typed line kept the guard taken at `i`. A click on
+  another row, or a board change that moved the selection, left the prompt open and `Enter`
+  sent the line to the session that was no longer on screen; and a line typed for more than
+  30 s was refused as expired and lost. `LineInput` now holds only the session id: the
+  guard is issued at `Enter`, only for the selected session; a selection change closes the
+  prompt in words; a refusal keeps the text.
+- *Medium:* `/compact` and opening the line prompt skipped the 0.8 s hold and the
+  scrolled-back hold — both are held now, as is `Enter` on a typed line; a palette opened on
+  one session ran its "session" rows against whatever was selected at `Enter` — refused when
+  the selection changed. The snooze prompt / notices list left their highlight index behind,
+  so `Ctrl+K` preselected the second repo — reset on open and cancel.
+- *Low:* `y` / `n` on a numbered menu went out and was denied by the orchestrator while the
+  inbox advanced anyway — refused in the reducer, fails closed without a screen; "reply…" in
+  the inbox now needs a listed row; inbox option labels are redacted; terminal and card are
+  not painted for one tick with the previous session's snapshot; the search query no longer
+  follows the selection to another session; the hold counts real time (it assumed 40 ms
+  ticks and lasted seconds in a slow frame; clamped so at least four ticks pass); the board
+  signal is written only when it changed; the stylesheet lost `overflow: auto` and
+  `text-overflow` (lint test next to the contrast test).
+- Open (backlog): board and detail reads run on the UI thread and grow with the fleet
+  (three queries per session per read, full event log for the inbox waits).
+
 **Learnings**
+- A guard taken when a mode opens is a promise about a screen the user may no longer see
+  when they press `Enter`: issue it at the keypress that sends, and tie text modes to the
+  session they were opened for.
+- Every "send" needs the same gates as an answer (hold, live terminal, listed row) — a gate
+  that enumerates four actions silently misses the fifth.
+- A debug build repaints a modal in about a second: harness steps after typing wait for it
+  (three shots had been taken one frame early, one of them since iteration 5).
 - "The user was already looking at it" is not something the model can know: a mode that
   puts answer keys in front of the user must start the hold on *every* open.
 - A one-shot startup flag needs a deadline and a mode guard, or it fires minutes later.
@@ -741,6 +773,8 @@ contrast-checked, preferences persisted, help searchable. Every write goes throu
 orchestrator verb with its own gate; the GUI holds no PTY handle.
 
 **Remaining backlog**
+0. Move board / detail reads off the UI thread (`spawn_blocking`, a "last decision" query
+   for the inbox waits, a tail query for events); measure with a 2000-session demo.
 1. Real PTY captures from live agents as fixtures; ghostty engine parity (cursor
    visibility, wrap flags, scrollback).
 2. Notification click → `neil --inbox` (single-instance hand-over to the running window).
@@ -749,5 +783,7 @@ orchestrator verb with its own gate; the GUI holds no PTY handle.
 4. Clipboard without helper binaries.
 5. Visual gate in CI: freeze the demo clock and replace sleeps with "wait for paint", then
    pin the font packages.
-6. Inbox: skip / snooze buttons for the pointer, per-item snooze duration, palette entry for
+6. The decision card still draws `y` / `n` when no screen text is available; the reducer
+   refuses them in words (fails closed) — hide the buttons too.
+7. Inbox: skip / snooze buttons for the pointer, per-item snooze duration, palette entry for
    copy-match. Long task text wraps past the one-line prompt bar on narrow windows.

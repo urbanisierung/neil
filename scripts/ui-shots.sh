@@ -57,7 +57,7 @@ alive() {
   fi
 }
 key() { alive "key $*"; DISPLAY=$DISP xdotool key --delay 80 "$@"; sleep 0.6; }
-typ() { alive "type $*"; DISPLAY=$DISP xdotool type --delay 40 "$1"; sleep 0.5; }
+typ() { alive "type $*"; DISPLAY=$DISP xdotool type --delay 40 "$1"; sleep 1.2; }   # debug builds repaint a modal in ~1 s
 click() { alive "click $*"; DISPLAY=$DISP xdotool mousemove "$1" "$2" click 1; sleep 0.6; }
 CHANGED=0; FAILED=()
 CHECK=${CHECK:-0}; CHECK_BUDGET=${CHECK_BUDGET:-9000}
