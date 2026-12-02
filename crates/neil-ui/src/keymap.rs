@@ -229,6 +229,8 @@ pub enum Action {
     CopyQuestion,
     /// History search: copy only the matched line the view sits on.
     CopyMatch,
+    /// A registered CLI tool picked in the palette: show its summary (not bindable).
+    ToolInfo(String),
 }
 
 impl Action {

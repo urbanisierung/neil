@@ -179,6 +179,10 @@ pub fn App() -> Element {
                     if ui.peek().archived != archived {
                         ui.write().archived = archived;
                     }
+                    let tl = (h.tools)();
+                    if ui.peek().tools != tl {
+                        ui.write().tools = tl;
+                    }
                     let n = (h.notices)();
                     if ui.peek().notices != n && !matches!(ui.peek().mode, Mode::Notices) {
                         ui.write().notices = n;

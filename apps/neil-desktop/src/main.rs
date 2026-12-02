@@ -344,6 +344,7 @@ async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<
             build: Arc::new(move |s, f| b.board(s, f)),
             term: Arc::new(move |id, back| t.term(id, back)),
             notices: Arc::new(move || n.notices()),
+            tools: Arc::new(tools::lines),
             detail: Arc::new(move |id| d.detail(id)),
             why: Arc::new(move |id| y.why(id)),
             open: Arc::new(wire::open_in_browser),

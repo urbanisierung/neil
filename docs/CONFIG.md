@@ -30,3 +30,5 @@ Layering (`/etc` → `~/.config` → `./neil.toml` → `--config`; later layers 
 Web surface: requests must carry `Host: 127.0.0.1:<port>` or `localhost:<port>`; a POST with an `Origin` must be same-origin. `POST /api/answer` needs `{id, answer, guard}` where `guard` is echoed unchanged from `GET /api/guard/{id}` (pid/state/generation/decision fingerprint, ≤30 s old).
 
 Compiled ceiling (config may only narrow): verbs `view answer send_line compact archive spawn terminate`; fields `id title light state repo unread pinned`; write shapes = `neil_runner::Shape::NAMES`.
+
+Registered CLI tools live in a separate file, `tools.toml` (`neil tools …`): see [TOOLS.md](TOOLS.md).

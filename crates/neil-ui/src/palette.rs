@@ -277,6 +277,13 @@ pub fn snapshot(
             light: None,
         })
         .collect();
+    all.extend(st.tools.iter().map(|t| PaletteItem {
+        label: format!("Tool: {}", t.name),
+        detail: format!("tool · {}", t.detail),
+        keys: None,
+        action: Action::ToolInfo(t.name.clone()),
+        light: None,
+    }));
     all.extend(sessions(st));
     all
 }

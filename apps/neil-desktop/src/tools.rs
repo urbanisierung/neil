@@ -125,6 +125,24 @@ pub fn summary(t: &ToolDef) -> String {
     s
 }
 
+/// Registry as UI lines (empty when the file is missing or invalid; the CLI reports why).
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub fn lines() -> Vec<neil_ui::ToolLine> {
+    Registry::load(&Registry::default_path())
+        .map(|r| {
+            r.tools
+                .iter()
+                .map(|t| neil_ui::ToolLine {
+                    name: t.name.clone(),
+                    detail: summary(t)
+                        .split_once(" — ")
+                        .map_or(String::new(), |x| x.1.to_string()),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 pub fn parse_env(s: &str) -> Result<ToolEnv> {
     let (name, from) = s
         .split_once('=')

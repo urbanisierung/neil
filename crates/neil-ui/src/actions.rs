@@ -790,6 +790,21 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.notices_seen = st.notices.iter().map(|n| n.at).max().unwrap_or(0);
             vec![]
         }
+        Action::ToolInfo(name) => {
+            let line = st.tools.iter().find(|t| t.name == name);
+            let text = match line {
+                Some(t) => format!(
+                    "{}: {} · health check: neil tools test {}",
+                    t.name, t.detail, t.name
+                ),
+                None => format!("{name} is no longer registered"),
+            };
+            st.toast = Some(Toast {
+                ttl_ms: 8000,
+                ..Toast::ok(text)
+            });
+            vec![]
+        }
         Action::ToggleTheme => {
             st.light_theme = !st.light_theme;
             vec![]

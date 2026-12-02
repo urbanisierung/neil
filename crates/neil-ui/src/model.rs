@@ -92,8 +92,18 @@ impl PrLink {
     }
 }
 
+/// One registered CLI tool as the UI lists it (`neil tools`; read-only here).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ToolLine {
+    pub name: String,
+    /// Purpose, exposure and pattern counts (`tools::summary` in the app).
+    pub detail: String,
+}
+
 #[derive(Debug, Default)]
 pub struct UiState {
+    /// Registered CLI tools (palette "Tool: …" entries).
+    pub tools: Vec<ToolLine>,
     /// The board as shown (narrowed by `query`).
     pub board: Board,
     /// The board before the text filter; counts in the top bar come from here.
