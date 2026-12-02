@@ -130,6 +130,14 @@ fn commands(
         if allowed(cfg, "note") {
             add("Edit note…", "session", Action::EditNote);
         }
+        if cfg.integrations.narro.as_ref().is_some_and(|n| n.enabled) {
+            add(
+                "Run UI test in a browser (Narro)…",
+                "session",
+                Action::NarroTest,
+            );
+            add("Capture screenshot (Narro)…", "session", Action::NarroShot);
+        }
         add("Explain state (rule trace)", "session", Action::ToggleWhy);
         if !running && !s.archived && s.facts.repo.is_some() {
             add(

@@ -89,7 +89,23 @@ pub fn build_wire(paths: &[PathBuf], profile: Option<&str>) -> Result<Wire> {
         inner: Arc::new(CloudCliBackend::new()),
         file: neil_tools::Registry::default_path(),
     });
-    wire_from(cfg, &dir, backend, profile)
+    let w = wire_from(cfg, &dir, backend, profile)?;
+    install_narro(&w, &dir);
+    Ok(w)
+}
+
+/// The real Narro adapter (local `narro` CLI), only when `integrations.narro.enabled`.
+/// Runs are written under `<data_dir>/narro/<run>/`.
+fn install_narro(w: &Wire, dir: &Path) {
+    if let Some(n) = w.cfg.integrations.narro.as_ref().filter(|n| n.enabled) {
+        w.orchestrator.set_narro(
+            Arc::new(neil_narro::CliNarro::new(
+                &n.bin,
+                std::time::Duration::from_secs(n.timeout_secs),
+            )),
+            dir.join("narro"),
+        );
+    }
 }
 
 /// Validate + wire an already-loaded config against an explicit data dir.

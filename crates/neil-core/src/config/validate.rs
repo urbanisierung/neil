@@ -116,6 +116,10 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
         slack_threads(t, &mut e);
     }
 
+    if let Some(n) = &cfg.integrations.narro {
+        validate_narro(n, &mut e);
+    }
+
     validate_profiles(cfg, &envs, &mut e);
     if let Some(b) = &cfg.backup {
         if b.keep == 0 {
@@ -202,6 +206,53 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
     widen("write.*.shape".into(), &shapes, c.shapes);
 
     if e.is_empty() { Ok(()) } else { Err(e) }
+}
+
+fn validate_narro(n: &super::schema::Narro, e: &mut Vec<ConfigError>) {
+    let p = "integrations.narro";
+    // `narro` (looked up on PATH) or an absolute path: never relative to a run directory.
+    let bin_ok = n.bin == "narro"
+        || (std::path::Path::new(&n.bin).is_absolute() && !n.bin.chars().any(char::is_control));
+    if !bin_ok {
+        e.push(ConfigError::invalid(
+            format!("{p}.bin"),
+            "must be \"narro\" or an absolute path",
+        ));
+    }
+    if !(5..=900).contains(&n.timeout_secs) {
+        e.push(ConfigError::invalid(
+            format!("{p}.timeout_secs"),
+            "must be 5..=900",
+        ));
+    }
+    let vp = n
+        .viewport
+        .split_once('x')
+        .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)));
+    if !vp.is_some_and(|(w, h)| (240..=3840).contains(&w) && (240..=4320).contains(&h)) {
+        e.push(ConfigError::invalid(
+            format!("{p}.viewport"),
+            "must be WxH, e.g. 1280x800",
+        ));
+    }
+    for h in &n.allowed_hosts {
+        let name = h.strip_prefix("*.").unwrap_or(h);
+        let ok = name == "[::1]"
+            || (!name.is_empty()
+                && name.split('.').all(|l| {
+                    !l.is_empty()
+                        && l.bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                }));
+        // A bare `*.tld` would allow every site under a public suffix.
+        let too_wide = h.starts_with("*.") && !name.contains('.');
+        if !ok || too_wide {
+            e.push(ConfigError::invalid(
+                format!("{p}.allowed_hosts"),
+                format!("{h:?}: lower-case host or *.domain.tld"),
+            ));
+        }
+    }
 }
 
 fn slack_id(s: &str, first: &[char]) -> bool {

@@ -30,6 +30,13 @@ pub enum Mode {
         buf: String,
         id: SessionId,
     },
+    /// Typing / confirming the URL of a browser check (Narro) for session `id`. Nothing runs
+    /// until Enter; the URL is never picked by Neil.
+    Narro {
+        buf: String,
+        id: SessionId,
+        kind: neil_narro::CheckKind,
+    },
     /// Notification trace: what Neil told you and when; `UiState::choice` is the row.
     Notices,
     /// Inbox: what needs you across the fleet, longest waiting first. The highlighted
@@ -146,6 +153,8 @@ pub struct ToolLine {
 
 #[derive(Debug, Default)]
 pub struct UiState {
+    /// Last URL checked per session (prefills the next browser check; this window only).
+    pub narro_url: std::collections::HashMap<SessionId, String>,
     /// Registered CLI tools (palette "Tool: …" entries).
     pub tools: Vec<ToolLine>,
     /// The board as shown (narrowed by `query`).

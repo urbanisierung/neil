@@ -23,6 +23,7 @@ neil-github.workspace = true
 neil-bridge.workspace = true
 neil-orchestrator.workspace = true
 neil-ui.workspace = true
+neil-narro.workspace = true
 neil-update.workspace = true
 neil-tools.workspace = true
 zeroize.workspace = true

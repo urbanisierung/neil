@@ -415,6 +415,45 @@ cfg!(
     }
 );
 
+fn d_narro_bin() -> String {
+    "narro".into()
+}
+fn d_viewport() -> String {
+    "1280x800".into()
+}
+fn d_narro_timeout() -> u64 {
+    120
+}
+
+cfg!(
+    /// Browser checks through the local Narro CLI (`docs/NARRO.md`). Off unless `enabled`;
+    /// targets must be on `allowed_hosts` (empty ⇒ none). Runs only on an explicit user
+    /// action in the local window.
+    pub struct Narro {
+        #[serde(default)]
+        pub enabled: bool,
+        /// The `narro` executable (fixed by the first layer that sets it).
+        #[serde(default = "d_narro_bin")]
+        pub bin: String,
+        /// Hosts a check may open: exact names or `*.suffix`; plain http only for localhost.
+        #[serde(default)]
+        pub allowed_hosts: Vec<String>,
+        /// Browser viewport `WxH`.
+        #[serde(default = "d_viewport")]
+        pub viewport: String,
+        /// Per Narro command.
+        #[serde(default = "d_narro_timeout")]
+        pub timeout_secs: u64,
+    }
+);
+cfg!(
+    #[derive(Default)]
+    pub struct Integrations {
+        #[serde(default)]
+        pub narro: Option<Narro>,
+    }
+);
+
 cfg!(
     /// One Claude login. Everything a spawned `claude` process of this profile sees that
     /// differs from another profile lives here. Identity fields (`claude_bin`,
@@ -454,6 +493,10 @@ cfg!(
         /// Absent ⇒ all configured bridges.
         #[serde(default)]
         pub notify: Option<Vec<String>>,
+        /// Browser checks (`[integrations.narro]`) for this profile's sessions: only these
+        /// of the global `allowed_hosts`. Absent ⇒ the global list; `[]` ⇒ no checks.
+        #[serde(default)]
+        pub narro_hosts: Option<Vec<String>>,
     }
 );
 
@@ -507,6 +550,7 @@ pub struct Config {
     pub wizard: Vec<Wizard>,
     pub write: BTreeMap<String, WriteCfg>,
     pub bridges: Bridges,
+    pub integrations: Integrations,
     pub profiles: BTreeMap<String, Profile>,
     pub backup: Option<BackupCfg>,
     pub update: UpdateCfg,

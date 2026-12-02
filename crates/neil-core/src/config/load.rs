@@ -59,7 +59,13 @@ pub fn load_layered(paths: &[PathBuf]) -> Result<Config, ConfigError> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(ConfigError::Io(format!("{}: {e}", p.display()))),
         };
-        let c = load_str(&s)?;
+        let mut c = load_str(&s)?;
+        // A `neil.toml` in the working directory (e.g. inside a cloned repository) may not
+        // configure programs Neil runs on a key press: browser checks come from your own
+        // config (`/etc`, `~/.config` or an explicit `--config`).
+        if p.as_path() == Path::new("neil.toml") {
+            c.integrations.narro = None;
+        }
         acc = Some(match acc {
             Some(b) => merge_narrowing(b, c),
             None => c,
