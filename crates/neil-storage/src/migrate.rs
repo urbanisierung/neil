@@ -5,6 +5,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_profiles.sql"),
     include_str!("../migrations/0003_slack_threads.sql"),
+    include_str!("../migrations/0004_local_sessions.sql"),
 ];
 
 /// Idempotent, transactional; refuses a database newer than this binary. Returns resulting version.

@@ -53,7 +53,35 @@ fn choices(cfg: &Config, from: &str, profile: Option<&str>) -> Vec<String> {
             .filter(|e| env_ok(e))
             .collect(),
         "queues" => cfg.queue.iter().map(|q| q.name.clone()).collect(),
+        // Where the session runs; the profile's default first.
+        "locations" => {
+            let d = p
+                .as_ref()
+                .and_then(|p| p.as_ref().map(|p| p.default_location()))
+                .unwrap_or_default();
+            let o = match d {
+                neil_core::Location::Cloud => neil_core::Location::Local,
+                neil_core::Location::Local => neil_core::Location::Cloud,
+            };
+            vec![d.to_string(), o.to_string()]
+        }
         _ => vec![],
+    }
+}
+
+/// A spawn wizard that asks for a directory but not where: its sessions run locally.
+pub fn is_local(w: &Wizard) -> bool {
+    let asks = |k: &str| w.steps.iter().any(|s| s.ask == k);
+    w.run == "spawn" && asks("dir") && !asks("where") && !asks("location")
+}
+
+/// The palette's entry for a wizard.
+pub fn palette_label(w: &Wizard) -> String {
+    match (w.run.as_str(), w.id.as_str()) {
+        ("spawn", _) if is_local(w) => "Spawn local session (this machine)…".into(),
+        ("spawn", "spawn") => "Spawn session…".into(),
+        ("spawn", id) => format!("Spawn session ({id})…"),
+        (_, id) => format!("New session ({id})…"),
     }
 }
 
@@ -138,9 +166,21 @@ impl WizardRun {
             .or(a("environment"))
             .map(|e| e.parse::<EnvId>().map_err(|e| e.to_string()))
             .transpose()?;
+        let location = a("where")
+            .or(a("location"))
+            .map(|l| l.parse::<neil_core::Location>())
+            .transpose()?
+            // A wizard that asks for a directory but not where is a local-spawn wizard.
+            .or_else(|| a("dir").map(|_| neil_core::Location::Local));
+        // A working directory only means something for a local session.
+        let dir = a("dir")
+            .filter(|_| location == Some(neil_core::Location::Local))
+            .map(std::path::PathBuf::from);
         Ok(WizardProgress::Done(SpawnRequest {
             repo,
             env,
+            location,
+            dir,
             task: a("task").cloned().unwrap_or_default(),
             title: a("title").cloned(),
             parent: None,

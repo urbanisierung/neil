@@ -42,6 +42,8 @@ pub struct RunOpts {
     /// At most one run per (workflow, dedupe), e.g. the event id.
     pub dedupe: Option<String>,
     pub dry_run: bool,
+    /// Whole-run limit (`[schedule] max_runtime`); exceeded ⇒ the run fails.
+    pub max_runtime: Option<Duration>,
     pub sink: Option<UnboundedSender<LogLine>>,
 }
 
@@ -232,7 +234,18 @@ impl Engine {
             "run": {"id": run_id},
             "workflow": {"name": l.wf.name},
         });
-        let (status, steps, error) = self.steps(l, ctx, &o, &log, &redact).await;
+        let (status, steps, error) = match o.max_runtime {
+            None => self.steps(l, ctx, &o, &log, &redact).await,
+            Some(d) => tokio::time::timeout(d, self.steps(l, ctx, &o, &log, &redact))
+                .await
+                .unwrap_or_else(|_| {
+                    (
+                        "failed".into(),
+                        vec![],
+                        Some(format!("max runtime of {}s exceeded", d.as_secs())),
+                    )
+                }),
+        };
         log.line(
             None,
             &format!(

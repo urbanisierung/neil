@@ -84,8 +84,13 @@ pub fn next_steps(v: &SessionView, prs: &[PrInfo], km: &Keymap, cfg: &Config) ->
 
 /// Start the spawn wizard with the repository already chosen, at the next step. Only a
 /// repository the config lists is accepted; the rest of the wizard is untouched, so the
-/// spawn still goes through the same request, gate and limits as any other.
-pub fn prefilled_wizard(cfg: &Config, repo: &str) -> Option<WizardRun> {
+/// spawn still goes through the same request, gate and limits as any other. A follow-up
+/// runs where the ended session ran: `place` answers a `locations` step, if there is one.
+pub fn prefilled_wizard(
+    cfg: &Config,
+    repo: &str,
+    place: Option<neil_core::Location>,
+) -> Option<WizardRun> {
     let w: &Wizard = cfg.wizard.iter().find(|w| w.run == "spawn")?;
     let mut run = WizardRun::start(w);
     let pos = w.steps.iter().position(|s| s.ask == "repo")?;
@@ -95,6 +100,14 @@ pub fn prefilled_wizard(cfg: &Config, repo: &str) -> Option<WizardRun> {
         return None;
     }
     run.answers.insert("repo".into(), repo.into());
+    if let Some(l) = place
+        && let Some(s) = w
+            .steps
+            .iter()
+            .find(|s| s.from.as_deref() == Some("locations"))
+    {
+        run.answers.insert(s.ask.clone(), l.to_string());
+    }
     // Steps before the repo step (if any) stay to be answered; start at the first open one.
     run.step = (0..w.steps.len())
         .find(|i| !run.answers.contains_key(&w.steps[*i].ask))

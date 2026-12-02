@@ -168,7 +168,7 @@ fn prompt_view_tracks_wizard_and_filters_choices() {
     st.mode = Mode::Wizard;
     st.wizard = Some(WizardRun::start(&c.wizard[0]));
     let p = prompt_view(&st, &c).unwrap();
-    assert_eq!((p.label.as_str(), p.step.as_deref()), ("repo", Some("1/2")));
+    assert_eq!((p.label.as_str(), p.step.as_deref()), ("repo", Some("1/3")));
     assert_eq!(p.choices, ["acme/api"]);
     st.input = "zzz".into();
     assert!(prompt_view(&st, &c).unwrap().choices.is_empty());
@@ -502,4 +502,72 @@ fn wizard_prompt_highlights_a_default_choice() {
     let p = prompt_view(&st, &c).unwrap();
     assert_eq!((p.label.as_str(), p.buf.as_str()), ("filter ›", "api"));
     assert_eq!(mode_label(&st), "FILTER");
+}
+
+#[test]
+fn mixed_fleet_rows_carry_a_location_badge_and_the_card_names_the_dir() {
+    // An all-cloud fleet looks as it always did: no badge anywhere.
+    let v = fleet();
+    let st = state(&v);
+    let rows = fleet_rows(&st.board, None);
+    assert!(rows.iter().all(|r| r.location.is_none()));
+    assert!(!fleet_html(&st.board, None).contains("class=\"where"));
+
+    let mut v = fleet();
+    v[0].location = neil_core::Location::Local;
+    v[0].work_dir = Some("/work/api".into());
+    v[2].work_dir = Some("/never/shown".into()); // a cloud session's dir is ignored
+    let st = state(&v);
+    let mut rows = fleet_rows(&st.board, None);
+    annotate_rows(&mut rows, &v, 0, &[]);
+    let row = |id: &str| rows.iter().find(|r| r.id == Some(sid(id))).unwrap();
+    assert_eq!(row("a").location, Some(neil_core::Location::Local));
+    assert_eq!(row("b").location, Some(neil_core::Location::Cloud));
+    assert_eq!(rows[0].location, None, "group headers carry no badge");
+    assert!(row_a11y(row("a")).contains(", local"));
+    assert_eq!(
+        row("a").sub,
+        "working · 2m · #7 open",
+        "the badge is not in the sub line"
+    );
+    let html = fleet_html(&st.board, None);
+    assert!(html.contains("<span class=\"where where-local\">local</span>"));
+    assert!(html.contains("<span class=\"where where-cloud\">cloud</span>"));
+    assert!(
+        !html.contains("/work/api"),
+        "the fleet never shows the directory"
+    );
+
+    let d = session_details(&v[0], true);
+    assert!(d.contains(&("Where".to_string(), "local".to_string())));
+    assert!(d.contains(&("Directory".to_string(), "/work/api".to_string())));
+    let d = session_details(&v[2], true);
+    assert!(d.contains(&("Where".to_string(), "cloud".to_string())));
+    assert!(!d.iter().any(|r| r.0 == "Directory"));
+}
+
+#[test]
+fn the_palette_offers_both_spawn_wizards() {
+    let c = cfg();
+    let st = state(&fleet());
+    let items = neil_ui::palette::snapshot(&st, &c, None, None, 0);
+    let find = |l: &str| {
+        items
+            .iter()
+            .find(|i| i.label == l)
+            .map(|i| i.action.clone())
+    };
+    assert_eq!(
+        find("Spawn session…"),
+        Some(Action::OpenWizard("spawn".into()))
+    );
+    assert_eq!(
+        find("Spawn local session (this machine)…"),
+        Some(Action::OpenWizard("spawn-local".into()))
+    );
+    let km = Keymap::defaults().with_config(&c.bind, &c.wizard).unwrap();
+    assert!(
+        km.key_for(&Action::OpenWizard("spawn-local".into()))
+            .is_some()
+    );
 }

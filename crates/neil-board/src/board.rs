@@ -1,5 +1,5 @@
 use crate::{group, overlay::Overlay};
-use neil_core::{Light, LightRank, SessionId, config::Config};
+use neil_core::{Light, LightRank, Location, SessionId, config::Config};
 use neil_rules::{AttentionHit, SessionFacts};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,6 +24,11 @@ pub struct SessionView {
     pub profile: String,
     /// `session_…` id on claude.ai, once the session printed it (validated on use).
     pub cloud_session_id: Option<String>,
+    /// Where the session runs (cloud or this machine); fixed at spawn.
+    pub location: Location,
+    /// Working directory of a local session. Local-only information: never put it on a
+    /// board, a bridge or any remote surface.
+    pub work_dir: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -52,6 +57,8 @@ pub struct TreeNode {
     pub unread: u32,
     pub pinned: bool,
     pub silenced: bool,
+    /// Where the session runs (never its directory).
+    pub location: Location,
     pub children: Vec<TreeNode>,
 }
 
@@ -126,6 +133,7 @@ impl Ctx<'_> {
             unread: s.facts.unread,
             pinned: s.overlay.pinned(self.i.cfg),
             silenced,
+            location: s.location,
             children,
         }
     }

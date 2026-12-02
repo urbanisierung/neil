@@ -140,6 +140,12 @@ impl Profile {
         }
         v
     }
+    pub fn default_location(&self) -> crate::local::Location {
+        self.default_location.unwrap_or_default()
+    }
+    pub fn permission_mode(&self) -> crate::local::PermissionMode {
+        self.permission_mode.unwrap_or_default()
+    }
     pub fn work_dir(&self, home: Option<&Path>) -> Option<PathBuf> {
         self.work_dirs.first().map(|d| expand_home(d, home))
     }
@@ -224,12 +230,23 @@ pub fn process_env(
     profile_env: &[(String, String)],
     extra: &[(String, String)],
 ) -> Vec<(String, String)> {
+    process_env_granted(inherited, &[], profile_env, extra)
+}
+
+/// [`process_env`] that also inherits the `granted` names (a profile's `local_env`, already
+/// checked by [`crate::local::grantable_env_name`]; a login-bearing name is still dropped).
+pub fn process_env_granted(
+    inherited: impl IntoIterator<Item = (String, String)>,
+    granted: &[String],
+    profile_env: &[(String, String)],
+    extra: &[(String, String)],
+) -> Vec<(String, String)> {
     let overridden =
         |k: &str| profile_env.iter().any(|(p, _)| p == k) || extra.iter().any(|(p, _)| p == k);
     let mut v: Vec<(String, String)> = inherited
         .into_iter()
         .filter(|(k, _)| {
-            inherited_env_ok(k)
+            (inherited_env_ok(k) || granted.iter().any(|g| g == k))
                 && !SCRUBBED_PREFIXES.iter().any(|p| k.starts_with(p))
                 && !overridden(k)
         })

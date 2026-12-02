@@ -7,7 +7,7 @@ use crate::{
     palette::{self, PaletteItem},
 };
 use neil_board::{Board, BoardFilter, SessionView, TreeNode};
-use neil_core::{Event, Light, SessionId, config::Config};
+use neil_core::{Event, Light, Location, SessionId, config::Config};
 use neil_orchestrator::OverlayEdit;
 use neil_runner::Redactor;
 use std::collections::BTreeSet;
@@ -46,6 +46,9 @@ pub struct FleetRow {
     pub marked: bool,
     /// Archived (the row, or the drawer's header).
     pub archived: bool,
+    /// `local` / `cloud` badge: session rows only, and only while the fleet has a local
+    /// session ([`crate::render::mixed_fleet`]). Never the working directory.
+    pub location: Option<Location>,
 }
 
 fn count(n: &TreeNode) -> usize {
@@ -92,6 +95,7 @@ pub fn fleet_rows_with(
     struct Cx<'a> {
         sel: Option<&'a SessionId>,
         folded: &'a BTreeSet<SessionId>,
+        badge: bool,
     }
     fn go(n: &TreeNode, depth: u8, cx: &Cx, out: &mut Vec<FleetRow>) {
         let is_folded = !n.children.is_empty() && cx.folded.contains(&n.id);
@@ -120,6 +124,7 @@ pub fn fleet_rows_with(
             folded: is_folded,
             marked: false,
             archived: false,
+            location: cx.badge.then_some(n.location),
         });
         if !is_folded {
             n.children
@@ -130,6 +135,7 @@ pub fn fleet_rows_with(
     let cx = Cx {
         sel: selected,
         folded,
+        badge: crate::render::mixed_fleet(b),
     };
     let mut out = vec![];
     for g in &b.groups {
@@ -153,6 +159,7 @@ pub fn fleet_rows_with(
             folded: false,
             marked: false,
             archived: g.key == ARCHIVED_KEY,
+            location: None,
         });
         if !collapsed.contains(&g.key) {
             g.roots.iter().for_each(|r| go(r, 0, &cx, &mut out));
@@ -777,6 +784,9 @@ pub fn row_a11y(r: &FleetRow) -> String {
     let mut v = vec![r.title.clone()];
     if !r.sub.is_empty() {
         v.push(r.sub.replace(" · ", ", "));
+    }
+    if let Some(l) = r.location {
+        v.push(l.to_string());
     }
     if r.state == "needs_me" {
         v.push("needs you".into());
@@ -1416,6 +1426,13 @@ pub fn session_details(s: &SessionView, live: bool) -> Vec<(String, String)> {
     if let Some(r) = &s.facts.repo {
         v.push(("Repo".into(), r.clone()));
     }
+    v.push(("Where".into(), s.location.to_string()));
+    // This machine's own path, shown on this machine only (boards and bridges never get it).
+    if s.location == Location::Local
+        && let Some(d) = &s.work_dir
+    {
+        v.push(("Directory".into(), d.clone()));
+    }
     v.push(("Age".into(), fmt_age(s.facts.age_secs)));
     v.push((
         "Terminal".into(),
@@ -1605,6 +1622,7 @@ pub fn title_px(r: &FleetRow, compact: bool) -> f32 {
     take(r.folded, 24.0);
     take(r.moved, 36.0);
     take(r.pinned && !compact, 30.0);
+    take(r.location.is_some(), 38.0);
     take(r.state == "needs_me" && !compact, 64.0);
     take(r.folded && r.needs > 0 && !compact, 52.0);
     take(r.unread > 0, 12.0 + 7.0 * r.unread.to_string().len() as f32);
@@ -2279,6 +2297,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         Cmd::Plugin { plugin, .. } => format!("Sent to plugin {plugin}"),
         Cmd::Refresh => return None,
         Cmd::RunWorkflow(n) => format!("Workflow {n} started"),
+        Cmd::Schedule(n, op) => format!("Schedule {n}: {op:?}"),
     })
 }
 

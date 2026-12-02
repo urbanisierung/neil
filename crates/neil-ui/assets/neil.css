@@ -118,6 +118,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 /* personal overlay marks; muted / snoozed rows step back */
 .mark { flex: none; padding: 0 5px; border-radius: 3px; border: 1px solid var(--cv-border); color: var(--cv-fg-faint); font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; }
 .mark-pinned { border-color: var(--cv-pin-border); color: var(--cv-accent); }
+.mark-local { border-color: var(--cv-accent); color: var(--cv-accent); }
 .row.quiet .row-title, .row.quiet .row-sub { color: var(--cv-fg-faint); }
 .row.quiet .dot { opacity: 0.45; }
 /* a row that just changed place because its light changed */

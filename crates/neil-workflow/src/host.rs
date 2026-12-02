@@ -12,6 +12,10 @@ pub struct ClaudeReq {
     pub env: Option<String>,
     pub title: Option<String>,
     pub profile: Option<String>,
+    /// `where = "local" | "cloud"`; `None` ⇒ the profile's `default_location`.
+    pub location: Option<neil_core::Location>,
+    /// Working directory of a local session (literal, validated by the orchestrator).
+    pub dir: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -126,7 +126,11 @@ impl PtyHost {
         self.map.lock().ok()?.get(id).map(|e| e.pid)
     }
 
-    /// Hangup (drop master → kernel SIGHUP), then SIGKILL after 2s.
+    /// Stops the whole process tree: the descendants are listed first (they would be
+    /// re-parented once the leader exits), then hangup (drop master → SIGHUP) and SIGTERM to
+    /// the session's process group and every descendant, then SIGKILL after 2s. On Windows
+    /// `taskkill /T /F` ends the tree. A local session's agent may have started dev servers
+    /// or other CLIs; none may outlive the session.
     pub fn terminate(&self, id: &SessionId) -> Result<(), BackendError> {
         let e = self
             .map
@@ -135,15 +139,18 @@ impl PtyHost {
             .remove(id)
             .ok_or_else(|| BackendError::NotFound(id.clone()))?;
         let Entry {
+            pid,
             master,
             writer,
             mut killer,
-            ..
         } = e;
+        let tree = crate::tree::descendants(pid);
         drop(writer);
         drop(master);
+        crate::tree::signal_tree(pid, &tree, false);
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(2));
+            crate::tree::signal_tree(pid, &tree, true);
             let _ = killer.kill();
         });
         Ok(())

@@ -16,6 +16,9 @@ bytes.workspace = true
 zeroize.workspace = true
 tokio = { workspace = true, features = ["rt","sync","time","macros","rt-multi-thread"] }
 
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.28", default-features = false, features = ["signal"] }
+
 [dev-dependencies]
 tempfile.workspace = true
 zeroize.workspace = true

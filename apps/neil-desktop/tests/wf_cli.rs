@@ -84,3 +84,68 @@ fn list_trust_run_history() {
     assert_ne!(code, 0);
     assert!(s.contains("required"), "{s}");
 }
+
+#[test]
+fn schedule_ls_toggle_next_and_unconfigured_profile() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path();
+    let dir = home.join(".neil/workflows");
+    std::fs::create_dir_all(&dir).unwrap();
+    let ex = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/workflows");
+    for f in ["morning-triage.toml", "hourly-ci-watch.toml"] {
+        std::fs::copy(ex.join(f), dir.join(f)).unwrap();
+    }
+    // examples/neil.toml has no [profiles.*]: only `default` exists.
+    std::fs::write(
+        dir.join("bad.toml"),
+        "name = \"bad\"\n[schedule]\nevery = \"1h\"\nprofile = \"nope\"\n\
+         [[step]]\nid = \"a\"\nkind = \"run\"\nargv = [\"cargo\", \"--version\"]\n",
+    )
+    .unwrap();
+
+    let (code, s) = out(neil(home, home).args(["wf", "schedule", "ls"]));
+    assert_eq!(code, 0, "{s}");
+    let line = |n: &str| {
+        s.lines()
+            .find(|l| l.starts_with(n))
+            .unwrap_or("")
+            .to_string()
+    };
+    assert!(line("morning-triage").contains(" on "), "{s}");
+    assert!(line("morning-triage").contains("Europe/Berlin"), "{s}");
+    assert!(line("hourly-ci-watch").contains(" off "), "{s}");
+    assert!(
+        line("bad").contains("invalid") && line("bad").contains("not configured"),
+        "{s}"
+    );
+
+    let (code, s) = out(neil(home, home).args(["wf", "schedule", "enable", "hourly-ci-watch"]));
+    assert_eq!(code, 0, "{s}");
+    assert!(s.contains("next "), "{s}");
+    let (_, s) = out(neil(home, home).args(["wf", "schedule", "ls", "--json"]));
+    let v: serde_json::Value = serde_json::from_str(&s).unwrap();
+    let hc = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "hourly-ci-watch")
+        .unwrap();
+    assert_eq!(hc["state"], "on", "{s}");
+    let (code, s) = out(neil(home, home).args(["wf", "schedule", "disable", "hourly-ci-watch"]));
+    assert_eq!(code, 0, "{s}");
+    assert!(s.contains("off"), "{s}");
+
+    let (code, s) =
+        out(neil(home, home).args(["wf", "schedule", "next", "morning-triage", "-n", "3"]));
+    assert_eq!(code, 0, "{s}");
+    assert_eq!(
+        s.lines().filter(|l| l.contains("Europe/Berlin")).count(),
+        3,
+        "{s}"
+    );
+
+    // A scheduled run never starts for an invalid workflow, not even "now".
+    let (code, s) = out(neil(home, home).args(["wf", "schedule", "next", "bad"]));
+    assert_ne!(code, 0, "{s}");
+    assert!(s.contains("not configured"), "{s}");
+}

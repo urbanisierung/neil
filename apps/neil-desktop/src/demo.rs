@@ -350,6 +350,7 @@ pub async fn run() -> Result<ExitCode> {
                         title: Some(s.title.into()),
                         parent,
                         profile: Some(s.profile.into()),
+                        ..Default::default()
                     })
                     .await?;
                 if let Some(c) = s.cloud {
@@ -389,6 +390,8 @@ pub async fn run() -> Result<ExitCode> {
                     updated_at: now,
                     archived_at: None,
                     profile: s.profile.into(),
+                    location: "cloud".into(),
+                    work_dir: None,
                 })?;
                 for (ago, kind, data) in *events {
                     w.db.append_event(
@@ -508,6 +511,8 @@ pub async fn run() -> Result<ExitCode> {
         // Nor workflows: nothing runs in the demo.
         workflows: Arc::new(Vec::new),
         run_workflow: Arc::new(|_: &str| Err("not available in the demo".into())),
+        schedules: Arc::new(Vec::new),
+        schedule: Arc::new(|_: &str, _| Err("not available in the demo".into())),
         wf_log: Arc::new(Vec::new),
         detail: Arc::new(move |id| d.detail(id)),
         why: Arc::new(move |id| y.why(id)),

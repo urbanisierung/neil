@@ -385,6 +385,9 @@ fn wizard_says_inline_what_is_wrong_and_enter_refuses_in_words() {
     assert_eq!(wizard::inline_problem(&st, &c), None);
     reduce(&mut st, Submit, &ctx!(c, v));
     assert_eq!(st.wizard.as_ref().unwrap().step, 1);
+    // where step: the highlighted location
+    reduce(&mut st, Submit, &ctx!(c, v));
+    assert_eq!(st.wizard.as_ref().unwrap().step, 2);
 
     // task step: untouched says nothing, Enter refuses in words
     assert_eq!(wizard::inline_problem(&st, &c), None);
@@ -563,6 +566,7 @@ fn the_untouched_follow_up_note_is_not_a_task() {
     reduce(&mut st, FollowUp, &ctx!(c, v));
     reduce(&mut st, Cancel, &ctx!(c, v));
     open_wizard(&mut st, &c, &v);
+    reduce(&mut st, Submit, &ctx!(c, v));
     reduce(&mut st, Submit, &ctx!(c, v));
     st.input = note.trim().to_string();
     assert!(matches!(

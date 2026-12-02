@@ -1,0 +1,29 @@
+# Every 2 hours during a fixed window: look for red CI on my pull requests.
+# Disabled by default — turn it on with `neil wf schedule enable hourly-ci-watch`
+# or from the palette.
+name = "hourly-ci-watch"
+description = "Every two hours: list my pull requests with failing checks"
+
+[schedule]
+every = "2h"                       # absolute interval, anchored at `start`
+timezone = "UTC"                   # needed because of start / end
+start = "2027-01-04T07:00"
+end = "2027-06-30"
+enabled = false
+profile = "default"
+overlap = "queue"                  # a slot during a live run starts right after it
+missed = "skip"
+max_runtime = "20m"
+
+[[step]]
+id = "list"
+kind = "run"
+argv = ["gh", "search", "prs", "--author", "@me", "--state", "open", "--checks", "failure"]
+timeout = "2m"
+
+[[step]]
+id = "tell"
+kind = "notify"
+if = "steps.list.outputs.stdout != ''"
+title = "Failing checks"
+text = "${{ steps.list.outputs.stdout }}"

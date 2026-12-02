@@ -149,6 +149,13 @@ pub struct SpawnRequest {
     /// Profile to run under. `None` ⇒ the parent's profile for a child, else the active one.
     /// A child always runs under its parent's profile (a different one is refused).
     pub profile: Option<String>,
+    /// Cloud or local. `None` ⇒ the parent's for a child, else the profile's
+    /// `default_location` (default cloud).
+    pub location: Option<neil_core::Location>,
+    /// Working directory of a local session (absolute or `~/…`), validated against the
+    /// profile's `work_dirs`. `None` ⇒ the parent's for a child, else the first `work_dirs`.
+    /// Refused for a cloud session.
+    pub dir: Option<std::path::PathBuf>,
 }
 
 struct Live {
@@ -257,10 +264,11 @@ impl Orchestrator {
             return Err(OrchError::Denied("control character in task or title"));
         }
         let cfg = &self.d.cfg;
-        let parent_profile = match &r.parent {
-            Some(p) => Some(self.d.db.get_session(p)?.profile),
+        let parent_row = match &r.parent {
+            Some(p) => Some(self.d.db.get_session(p)?),
             None => None,
         };
+        let parent_profile = parent_row.as_ref().map(|p| p.profile.clone());
         let profile_name = match (&r.profile, parent_profile) {
             (Some(a), Some(b)) if *a != b => {
                 return Err(ConfigError::invalid(
@@ -301,6 +309,45 @@ impl Orchestrator {
             )
             .into());
         }
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let location = r
+            .location
+            .or_else(|| parent_row.as_ref().and_then(|p| p.location.parse().ok()))
+            .unwrap_or_else(|| profile.default_location());
+        let work_dir = match location {
+            neil_core::Location::Cloud => {
+                if r.dir.is_some() {
+                    return Err(ConfigError::invalid(
+                        "dir",
+                        "a working directory is only for local sessions (use --local)",
+                    )
+                    .into());
+                }
+                None
+            }
+            neil_core::Location::Local => {
+                let req = r
+                    .dir
+                    .clone()
+                    .or_else(|| {
+                        parent_row
+                            .as_ref()
+                            .and_then(|p| p.work_dir.as_ref().map(std::path::PathBuf::from))
+                    })
+                    .or_else(|| profile.work_dir(home.as_deref()))
+                    .ok_or_else(|| {
+                        ConfigError::invalid(
+                            "dir",
+                            "a local session needs a working directory (--dir or the profile's work_dirs)",
+                        )
+                    })?;
+                let roots = neil_core::local::local_roots(&profile.work_dirs, home.as_deref());
+                Some(
+                    neil_core::local::resolve_local_dir(&req, &roots, home.as_deref())
+                        .map_err(|m| ConfigError::invalid("dir", m))?,
+                )
+            }
+        };
         let cloud_env_id = cfg
             .environments
             .iter()
@@ -339,8 +386,9 @@ impl Orchestrator {
             updated_at: now,
             archived_at: None,
             profile: profile_name.clone(),
+            location: location.as_str().into(),
+            work_dir: work_dir.as_ref().map(|d| d.to_string_lossy().into_owned()),
         })?;
-        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
         lock(&self.queue).push(
             id.clone(),
             SpawnSpec {
@@ -348,7 +396,7 @@ impl Orchestrator {
                 env,
                 cloud_env_id,
                 prompt: prompt.text,
-                cwd: profile.work_dir(home.as_deref()),
+                cwd: work_dir.or_else(|| profile.work_dir(home.as_deref())),
                 size: PtySize {
                     rows: 40,
                     cols: 120,
@@ -357,6 +405,9 @@ impl Orchestrator {
                 profile_env: profile.launch_env(home.as_deref()),
                 profile: profile_name,
                 extra: Default::default(),
+                location,
+                permission_mode: profile.permission_mode(),
+                granted_env: profile.local_env.clone(),
             },
         );
         self.start_ready().await;

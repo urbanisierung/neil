@@ -209,11 +209,18 @@ async fn view(State(s): State<S>, Path(id): Path<String>) -> impl IntoResponse {
         .flatten()
         .flat_map(|g| g["roots"].as_array().into_iter().flatten())
         .for_each(|r| collect(r, &mut nodes));
+    // `local` / `cloud` badges only for a mixed fleet, and only if the surface allows the field.
+    let badge = nodes.iter().any(|n| n["location"] == "local");
     let mut h = format!("<h1>{}</h1><ul class=\"fleet\">", esc(&v.title));
     for n in nodes
         .iter()
         .filter(|n| n["id"].as_str().is_some_and(|i| ids.iter().any(|x| x == i)))
     {
+        let place = n["location"]
+            .as_str()
+            .filter(|_| badge)
+            .map(|l| format!(" <span class=\"where\">{}</span>", esc(l)))
+            .unwrap_or_default();
         let l: neil_core::Light =
             serde_json::from_value(n["light"].clone()).unwrap_or(neil_core::Light::Unknown);
         let glyph = if n.get("light").is_some() {
@@ -222,7 +229,7 @@ async fn view(State(s): State<S>, Path(id): Path<String>) -> impl IntoResponse {
             ""
         };
         h.push_str(&format!(
-            "<li>{} {}</li>",
+            "<li>{} {}{place}</li>",
             glyph,
             esc(n["title"].as_str().unwrap_or(""))
         ));
@@ -742,6 +749,8 @@ mod tests {
                 updated_at: 1,
                 archived_at: None,
                 profile: "default".into(),
+                location: "cloud".into(),
+                work_dir: None,
             })
             .unwrap();
         let r = send(&w, get_req(&w, "/api/board")).await;

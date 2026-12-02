@@ -37,6 +37,15 @@ pub enum Cmd {
         parent: Option<String>,
         #[arg(long)]
         title: Option<String>,
+        /// Run `claude` locally on this machine (it can run local CLIs) instead of `--cloud`
+        #[arg(long, conflicts_with = "cloud")]
+        local: bool,
+        /// Run in the cloud even if the profile defaults to local
+        #[arg(long)]
+        cloud: bool,
+        /// Working directory of a local session (inside the profile's work_dirs)
+        #[arg(long, conflicts_with = "cloud")]
+        dir: Option<std::path::PathBuf>,
     },
     /// Show why a session is in its current state
     Explain {
@@ -124,8 +133,32 @@ pub enum WfCmd {
     Trust { path: PathBuf },
     /// Remove a trust pin
     Untrust { path: PathBuf },
-    /// Fire cron and event triggers until Ctrl-C
+    /// Fire schedules and event triggers until Ctrl-C
     Serve,
+    /// Schedules (`[schedule]` in a workflow file): list, toggle, upcoming runs
+    #[command(subcommand)]
+    Schedule(WfScheduleCmd),
+}
+
+#[derive(Subcommand)]
+pub enum WfScheduleCmd {
+    /// Every scheduled workflow: on/off, next run, profile, policies
+    Ls {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Turn a schedule on (overrides `enabled` in the file)
+    Enable { name: String },
+    /// Turn a schedule off (overrides `enabled` in the file)
+    Disable { name: String },
+    /// Forget the on/off override; follow `enabled` in the file again
+    Reset { name: String },
+    /// The next runs of one workflow
+    Next {
+        name: String,
+        #[arg(long, short = 'n', default_value_t = 5)]
+        count: usize,
+    },
 }
 
 #[derive(Subcommand)]
