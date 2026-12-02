@@ -54,6 +54,25 @@ URLs, and `NEIL_INSTALL_ALLOW_INSECURE_LOOPBACK=1` lets `install.ps1` use `http:
 
 From source: `cargo install --git https://github.com/urbanisierung/neil neil-desktop --features gui,web,keychain`.
 
+## First run
+
+Run `neil`. You do not need a config file: Neil opens on built-in defaults and, in the GUI, shows a setup plan once. On the command line it prints `neil: no config file, using defaults. Set up: neil init`.
+
+```sh
+neil init            # detect Claude, git, gh; show the file; ask before writing
+neil init --yes      # same, no questions (exit 3 if the file exists; add --merge or --force)
+neil init --print    # show the config, write nothing
+neil doctor          # check the setup; every failure has a fix line
+neil config path     # where the config is read from and where `init` writes
+```
+
+Environment:
+
+- `NEIL_CONFIG`: path of the config file (same as `--config`).
+- `NEIL_NO_SETUP=1`: never show the setup plan or the setup badge (kiosks, tests).
+
+Neil remembers that setup was shown in `<data_dir>/onboarding.toml` (default data dir: `~/.local/share/neil` on Linux; see `neil doctor`). Delete the file to see the plan again. If the config is invalid, Neil starts in safe mode and lists every problem; see [SECURITY.md](SECURITY.md). Setup never asks for or stores secrets.
+
 ## Update
 
 ```sh
@@ -102,7 +121,7 @@ Linux / macOS:
 
 ```sh
 rm ~/.local/bin/neil            # or "$NEIL_INSTALL_DIR/neil"
-rm -rf ~/.local/share/neil      # optional: data (sessions database, prefs, update cache)
+rm -rf ~/.local/share/neil      # optional: data (sessions database, prefs, update cache, onboarding.toml)
 rm -rf ~/.config/neil           # optional: config
 ```
 

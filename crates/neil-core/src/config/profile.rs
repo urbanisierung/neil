@@ -1,11 +1,13 @@
 //! Profiles: several Claude logins in one Neil. Resolution, allowlists and the exact
 //! environment a spawned process of a profile gets.
-use super::schema::{Config, Profile};
+use super::schema::{Config, Environment, Profile};
 use crate::error::ConfigError;
 use std::path::{Path, PathBuf};
 
 /// Name of the implicit profile when no `[profiles.*]` is configured.
 pub const DEFAULT_PROFILE: &str = "default";
+/// Name of the implicit environment that exists when no `[[environments]]` are configured.
+pub const DEFAULT_ENVIRONMENT: &str = "default";
 /// Environment variable that selects a profile (below `--profile`).
 pub const PROFILE_ENV: &str = "NEIL_PROFILE";
 /// Bridges a profile may name in `notify`.
@@ -67,6 +69,33 @@ pub fn profile<'a>(cfg: &'a Config, name: &str) -> Option<std::borrow::Cow<'a, P
         return (name == DEFAULT_PROFILE).then(|| std::borrow::Cow::Owned(Profile::default()));
     }
     cfg.profiles.get(name).map(std::borrow::Cow::Borrowed)
+}
+
+/// The environment of that id. With no `[[environments]]`, only an implicit `default` exists
+/// (empty `cloud_env_id` and `prompt`).
+pub fn environment<'a>(cfg: &'a Config, id: &str) -> Option<std::borrow::Cow<'a, Environment>> {
+    if cfg.environments.is_empty() {
+        return (id == DEFAULT_ENVIRONMENT).then(|| {
+            std::borrow::Cow::Owned(Environment {
+                id: DEFAULT_ENVIRONMENT.to_string(),
+                cloud_env_id: String::new(),
+                prompt: String::new(),
+            })
+        });
+    }
+    cfg.environments
+        .iter()
+        .find(|e| e.id == id)
+        .map(std::borrow::Cow::Borrowed)
+}
+
+/// Environment ids in configured order (the implicit `default` when none are configured).
+pub fn environment_names(cfg: &Config) -> Vec<String> {
+    if cfg.environments.is_empty() {
+        vec![DEFAULT_ENVIRONMENT.to_string()]
+    } else {
+        cfg.environments.iter().map(|e| e.id.clone()).collect()
+    }
 }
 
 /// Profile names in display order (the implicit `default` when none are configured).

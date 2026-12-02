@@ -1,0 +1,252 @@
+//! One source of truth for per-key copy and defaults (onboarding D8).
+//!
+//! The table is seeded from `docs/design/onboarding.md` section 7, with the combined rows
+//! split into one entry per key. Paths use the normalised form described on [`normalize`]:
+//! map keys become `<p>`, `<n>`, `<s>`, `<id>`, `<kind>` and arrays of tables add no segment
+//! (`[[repos]] slug` is `repos.slug`).
+
+use serde::{Deserialize, Serialize};
+
+/// A setup step. The first-pass wizard and the `Setup: ...` palette entries use these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    Claude,
+    Location,
+    Repos,
+    Notify,
+    Gh,
+    Slack,
+    Narro,
+    Web,
+    Backup,
+    Profile,
+}
+
+/// How a key is reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Tier {
+    /// Required to start a session.
+    Required,
+    /// Asked in the first-pass wizard (optional).
+    Wizard,
+    /// Reachable later through "Setup: ..." or "Settings: explain".
+    Later,
+    /// File only; still explained.
+    Advanced,
+}
+
+/// Copy for one config key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FieldDoc {
+    /// Normalised key path, for example `profiles.<p>.work_dirs`.
+    pub path: &'static str,
+    /// One sentence, at most 90 characters, saying what the setting does for the user.
+    pub summary: &'static str,
+    /// The default, as text for people.
+    pub default: &'static str,
+    pub tier: Tier,
+    pub step: Option<Step>,
+}
+
+const fn f(
+    path: &'static str,
+    summary: &'static str,
+    default: &'static str,
+    tier: Tier,
+    step: Option<Step>,
+) -> FieldDoc {
+    FieldDoc {
+        path,
+        summary,
+        default,
+        tier,
+        step,
+    }
+}
+
+use Step as S;
+use Tier::{Advanced as A, Later as L, Required as R, Wizard as W};
+
+#[rustfmt::skip]
+pub static FIELDS: &[FieldDoc] = &[
+    f("global.claude_bin", "The Claude Code program Neil runs for every session.", "`claude` (on PATH)", R, Some(S::Claude)),
+    f("global.data_dir", "Folder for Neil's database, logs and backups.", "`~/.local/share/neil`", L, None),
+    f("global.max_concurrent_sessions", "How many sessions run at once; more wait in line.", "`4`", L, None),
+    f("global.default_environment", "The environment a new session uses when you name none.", "`default`", A, None),
+    f("global.default_profile", "The Claude login used when you name none; needed with several profiles.", "the only profile", L, Some(S::Profile)),
+    f("profiles.<p>.label", "Name shown for this login in the window.", "the profile name", L, Some(S::Profile)),
+    f("profiles.<p>.claude_bin", "A different Claude program for this login.", "`global.claude_bin`", A, None),
+    f("profiles.<p>.claude_config_dir", "Folder holding this login's Claude settings and credentials.", "`~/.claude`", L, Some(S::Profile)),
+    f("profiles.<p>.home", "Home folder sessions of this login see.", "your home", A, None),
+    f("profiles.<p>.data_dir", "Separate Neil data folder for this login.", "`global.data_dir`", A, None),
+    f("profiles.<p>.default_environment", "Environment new sessions of this login use.", "`global.default_environment`", A, None),
+    f("profiles.<p>.environments", "Environments this login may use.", "all", A, None),
+    f("profiles.<p>.repos", "Repositories this login may use.", "all", A, None),
+    f("profiles.<p>.default_location", "Where a new session runs when you do not say: `cloud` or `local`.", "`cloud`", W, Some(S::Location)),
+    f("profiles.<p>.work_dirs", "Folders local sessions may work in; the first is the default.", "your home", W, Some(S::Location)),
+    f("profiles.<p>.permission_mode", "How much a local session may do without asking you.", "`default` (ask)", L, None),
+    f("profiles.<p>.local_env", "Extra environment variables local sessions may see.", "none", A, None),
+    f("profiles.<p>.notify", "Where this login's notifications go: `os`, `slack`.", "all configured", L, None),
+    f("profiles.<p>.narro_hosts", "Sites this login's browser checks may open.", "integration list", A, None),
+    f("repos.slug", "A repository offered in the new-session picker (`owner/name`).", "none", W, Some(S::Repos)),
+    f("repos.environment", "Environment sessions for this repository use.", "`default`", A, None),
+    f("repos.match", "Folder patterns that count as this repository.", "none", A, None),
+    f("repos.prompt", "Extra instructions added for sessions in this repository.", "empty", L, None),
+    f("repos.policy", "A stricter review rule set for this repository.", "`none`", A, None),
+    f("repos.review_flow.steps", "Review steps a pull request must pass.", "none", A, None),
+    f("repos.review_flow.reviewers", "Who reviews a pull request in this repository.", "none", A, None),
+    f("repos.review_flow.auto_merge", "Whether a pull request merges by itself once it passes.", "`false`", A, None),
+    f("environments.id", "Short name of a place sessions run in.", "implicit `default`", A, None),
+    f("environments.cloud_env_id", "The Claude cloud environment behind that name.", "Claude's own default", L, None),
+    f("environments.prompt", "Extra instructions for sessions in this environment.", "empty", A, None),
+    f("prompts.base", "Instructions added to every session.", "empty", L, None),
+    f("prompts.layers", "Order in which instruction parts are joined.", "`base, environment, repo, task`", A, None),
+    f("notify.enabled", "Desktop notifications when a session needs you.", "`true`", W, Some(S::Notify)),
+    f("notify.only_when_unfocused", "Stay silent while the Neil window is in front.", "`true`", L, Some(S::Notify)),
+    f("notify.dedupe_secs", "Do not repeat the same notification within this time.", "`60`", A, None),
+    f("notify.max_per_minute", "Upper limit of notifications per minute.", "`6`", A, None),
+    f("notify.urgency", "How insistent notifications are: `low`, `normal`, `critical`.", "`normal`", L, Some(S::Notify)),
+    f("notify.sound", "Play a sound with each notification.", "`true`", L, Some(S::Notify)),
+    f("notify.sound_name", "Which system sound to play.", "system", L, None),
+    f("notify.sound_file", "A sound file of your own to play instead.", "none", L, None),
+    f("notify.quiet.start", "Time of day when quiet hours begin, as `HH:MM`.", "none", L, None),
+    f("notify.quiet.end", "Time of day when quiet hours end, as `HH:MM`.", "none", L, None),
+    f("notify.quiet.utc_offset_minutes", "Time zone of quiet hours, as minutes from UTC.", "local", L, None),
+    f("notify.quiet.allow_critical", "Whether critical notifications still come through in quiet hours.", "`false`", L, None),
+    f("notify.kinds.<kind>.enabled", "Turn notifications for this kind of event on or off.", "inherit", L, None),
+    f("notify.kinds.<kind>.sound", "Play a sound for this kind of event.", "inherit", L, None),
+    f("notify.kinds.<kind>.sound_name", "Which system sound to play for this kind of event.", "inherit", L, None),
+    f("notify.kinds.<kind>.sound_file", "A sound file of your own for this kind of event.", "inherit", L, None),
+    f("notify.kinds.<kind>.urgency", "How insistent notifications of this kind are.", "inherit", L, None),
+    f("notify.rules.<n>", "Which rule name raises which kind of notification.", "built-in", A, None),
+    f("thresholds.watchdog_secs", "A session with no screen change for this long is marked stalled.", "`900`", L, None),
+    f("thresholds.context_warn_pct", "Warn when a session's context is this full.", "`80`", L, None),
+    f("thresholds.poll_secs", "How often Neil reads each session's screen.", "`5`", A, None),
+    f("thresholds.auto_archive_after_secs", "A finished session leaves the list after this long.", "`3600`", L, None),
+    f("light.rank", "Which status colour wins when a group mixes several, worst first.", "red ... grey", A, None),
+    f("overlay.allow", "Personal marks you may put on a session.", "`pin, mute, note, snooze`", A, None),
+    f("source.id", "Short name of an outside feed Neil reads (pull requests).", "none", L, Some(S::Gh)),
+    f("source.kind", "The kind of outside feed, for example `github_pr`.", "none", L, Some(S::Gh)),
+    f("source.every_secs", "How often Neil reads that feed.", "`60`", L, Some(S::Gh)),
+    f("state.name", "Name of a session state.", "built-in set", A, None),
+    f("state.light", "The status colour of that state.", "none", A, None),
+    f("state.enter", "The rule that puts a session into that state.", "empty", A, None),
+    f("state.exit", "The rule that takes a session out of that state.", "none", A, None),
+    f("flow.<n>.stages", "Stages a pull request moves through, in order.", "none", A, None),
+    f("flow.<n>.stage.<s>.when", "The rule that detects this stage of a pull request.", "none", A, None),
+    f("flow.<n>.problems.name", "Name of a problem a pull request can have.", "none", A, None),
+    f("flow.<n>.problems.when", "The rule that detects that problem.", "none", A, None),
+    f("flow.<n>.problems.light", "The status colour shown for that problem.", "none", A, None),
+    f("attention.name", "Name of a rule for \"this needs you\".", "built-in set", A, None),
+    f("attention.when", "The condition under which a session needs you.", "none", A, None),
+    f("attention.priority", "How urgent this rule is; higher comes first.", "`0`", A, None),
+    f("attention.notify", "Where to announce this rule, for example `os` or `slack`.", "none", A, None),
+    f("queue.name", "Name of a saved list of sessions.", "none", A, None),
+    f("queue.filter", "The rule choosing which sessions are in that list.", "none", A, None),
+    f("queue.order", "How that list is sorted.", "`oldest`", A, None),
+    f("group.<id>.by", "What the fleet list is grouped by.", "by repository", L, None),
+    f("group.<id>.title", "Title shown for each group.", "empty", L, None),
+    f("group.<id>.order", "Position of this grouping among the others.", "`0`", L, None),
+    f("bind.key", "Your own key for an action.", "built-in keys", L, None),
+    f("bind.action", "The action that key runs.", "none", L, None),
+    f("wizard.id", "Short name of your own \"new session\" form.", "built-in form", A, None),
+    f("wizard.key", "The key that opens your own form.", "none", A, None),
+    f("wizard.steps.ask", "What this form step asks for.", "none", A, None),
+    f("wizard.steps.kind", "How this form step takes its answer: `choice` or `text`.", "none", A, None),
+    f("wizard.steps.from", "Where a choice step takes its options from.", "none", A, None),
+    f("wizard.run", "What the form does when you finish it.", "none", A, None),
+    f("write.<n>.shape", "A kind of text Neil may type into a session.", "built-in set", A, None),
+    f("write.<n>.verify", "The check Neil runs after typing that kind of text.", "built-in set", A, None),
+    f("surface.web.enabled", "A read-only page of your fleet on this computer only.", "`false`", L, Some(S::Web)),
+    f("surface.web.port", "Port of that page (always 127.0.0.1).", "none", L, Some(S::Web)),
+    f("surface.web.fields", "What the page may show; can only be less than the built-in limit.", "none", A, None),
+    f("surface.web.verbs", "What the page may do; can only be less than the built-in limit.", "none", A, None),
+    f("surface.remote.enabled", "Remote control through bridges.", "`false`", A, None),
+    f("surface.remote.port", "Port for remote control.", "none", A, None),
+    f("surface.remote.fields", "What remote control may show; can only be less than the built-in limit.", "none", A, None),
+    f("surface.remote.verbs", "What remote control may do; can only be less than the built-in limit.", "none", A, None),
+    f("web.view.id", "Short name of a tab on the web page.", "none", A, None),
+    f("web.view.title", "Title of that tab.", "none", A, None),
+    f("web.view.queue", "The saved list that tab shows.", "none", A, None),
+    f("bridges.slack.enabled", "Send notifications to Slack.", "`false`", L, Some(S::Slack)),
+    f("bridges.slack.mode", "How notifications are sent to Slack.", "empty", L, Some(S::Slack)),
+    f("bridges.slack.channel", "The Slack channel notifications go to.", "empty", L, Some(S::Slack)),
+    f("bridges.slack.allowed_user_ids", "Slack users whose replies count; empty means none.", "none", L, Some(S::Slack)),
+    f("bridges.slack_threads.enabled", "Follow Slack threads where Claude is active.", "`false`", L, Some(S::Slack)),
+    f("bridges.slack_threads.claude_user_id", "Slack user id of the Claude app.", "none", L, Some(S::Slack)),
+    f("bridges.slack_threads.channels", "Slack channels scanned for threads Claude replied in.", "none", L, Some(S::Slack)),
+    f("bridges.slack_threads.credential", "Where the stored Slack login is kept: `keychain:<name>` or `env:<VAR>`.", "`keychain:slack-user`", L, Some(S::Slack)),
+    f("bridges.slack_threads.poll_secs", "How often Neil checks Slack for new replies.", "`60`", L, Some(S::Slack)),
+    f("bridges.slack_threads.lookback_hours", "How far back Neil looks for threads to follow.", "`72`", L, Some(S::Slack)),
+    f("bridges.slack_threads.workspace_host", "Your Slack address, used for \"open in Slack\" links.", "none", L, Some(S::Slack)),
+    f("integrations.narro.enabled", "Browser checks through the Narro program.", "`false`", L, Some(S::Narro)),
+    f("integrations.narro.bin", "The Narro program to run.", "`narro`", L, Some(S::Narro)),
+    f("integrations.narro.allowed_hosts", "Sites a browser check may open.", "none", L, Some(S::Narro)),
+    f("integrations.narro.viewport", "Window size of the browser, as width x height.", "`1280x800`", L, Some(S::Narro)),
+    f("integrations.narro.timeout_secs", "Time limit for each browser check.", "`120`", L, Some(S::Narro)),
+    f("backup.dir", "Where database copies go.", "`<data_dir>/backups`", L, Some(S::Backup)),
+    f("backup.keep", "How many database copies are kept.", "`7`", L, Some(S::Backup)),
+    f("backup.interval_secs", "How often a database copy is made, in seconds; 0 is off.", "off", L, Some(S::Backup)),
+    f("update.auto", "Check for a new Neil version at start.", "`true`", L, None),
+];
+
+/// Parents whose children are user-chosen map keys, with the placeholder they become.
+const MAP_PARENTS: &[(&str, &str)] = &[
+    ("profiles", "<p>"),
+    ("flow", "<n>"),
+    ("flow.<n>.stage", "<s>"),
+    ("group", "<id>"),
+    ("write", "<n>"),
+    ("notify.kinds", "<kind>"),
+    ("notify.rules", "<n>"),
+];
+
+/// Normalise a concrete key path: map keys become placeholders (`profiles.work.x` is
+/// `profiles.<p>.x`) and array indexes are dropped.
+pub fn normalize(path: &str) -> String {
+    let mut out = String::new();
+    for seg in path.split('.') {
+        if seg.is_empty() || seg.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let seg = match MAP_PARENTS.iter().find(|(parent, _)| *parent == out) {
+            Some((_, ph)) => ph,
+            None => seg,
+        };
+        if !out.is_empty() {
+            out.push('.');
+        }
+        out.push_str(seg);
+    }
+    out
+}
+
+/// The entry for a key path, concrete or normalised.
+pub fn get(path: &str) -> Option<&'static FieldDoc> {
+    let key = normalize(path);
+    FIELDS.iter().find(|d| d.path == key)
+}
+
+/// Entries belonging to one setup step, in table order.
+pub fn for_step(step: Step) -> impl Iterator<Item = &'static FieldDoc> {
+    FIELDS.iter().filter(move |d| d.step == Some(step))
+}
+
+fn cell(s: &str) -> String {
+    s.replace('|', "\\|")
+}
+
+/// The docs as a markdown table (`Key | Explanation | Default`), for `docs/CONFIG.md`.
+pub fn markdown_table() -> String {
+    let mut out = String::from("| Key | Explanation | Default |\n|---|---|---|\n");
+    for d in FIELDS {
+        out.push_str(&format!(
+            "| `{}` | {} | {} |\n",
+            cell(d.path),
+            cell(d.summary),
+            cell(d.default)
+        ));
+    }
+    out
+}

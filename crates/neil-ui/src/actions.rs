@@ -89,6 +89,19 @@ pub enum Cmd {
     RunWorkflow(String),
     /// Act on a workflow's schedule (the shell checks trust, validation and the profile).
     Schedule(String, crate::model::ScheduleOp),
+    /// Open setup at this step (`None`: where it left off). The shell builds the `SetupUi`.
+    OpenSetup(Option<neil_core::onboard::Step>),
+    /// Open the config file in the editor, at this line when known.
+    OpenConfigFile(Option<usize>),
+    /// Ask which setting to explain, then show its `config::docs` entry.
+    ExplainSetting,
+    /// Load the config again and report (`neil config check`).
+    CheckConfig,
+    /// The badge and rail checklist were dismissed: the shell remembers it.
+    DismissSetup,
+    /// Safe mode: apply this fix after the confirm. The shell reads the file, calls
+    /// `QuickFix::render`, writes with `write::write` (backup, atomic) and reloads.
+    ApplyQuickFix(crate::model::QuickFix),
 }
 
 pub struct ReduceCtx<'a> {
@@ -238,6 +251,69 @@ fn archived_below(st: &UiState, ctx: &ReduceCtx, root: &SessionId) -> Vec<Sessio
         .collect()
 }
 
+/// Safe mode: a session cannot start while the config does not load. The wizard is never
+/// opened (and a wizard already open never submits) - the toast names the problem instead.
+/// `None` lets the action through.
+fn safe_mode_gate(st: &mut UiState, a: &Action) -> Option<Vec<Cmd>> {
+    let sm = st.safe_mode.as_mut()?;
+    match a {
+        Action::OpenWizard(_) | Action::FollowUp => {
+            let msg = format!(
+                "Safe mode: sessions cannot start until the config is fixed. {}",
+                sm.first_line()
+            );
+            st.toast = Some(Toast::error(msg));
+            if matches!(st.mode, Mode::Wizard) {
+                st.mode = Mode::Normal;
+                st.wizard = None;
+            }
+            Some(vec![])
+        }
+        Action::Submit if matches!(st.mode, Mode::Wizard) => {
+            let msg = format!(
+                "Safe mode: sessions cannot start until the config is fixed. {}",
+                sm.first_line()
+            );
+            st.toast = Some(Toast::error(msg));
+            st.mode = Mode::Normal;
+            st.wizard = None;
+            Some(vec![])
+        }
+        Action::QuickFix(n) => {
+            if sm.pick(usize::from(*n)) {
+                let what = sm.pending_fix().map(|f| f.summary).unwrap_or_default();
+                st.toast = Some(Toast::warn(format!(
+                    "Fix: {what}. Enter applies it, Esc keeps the file as it is."
+                )));
+            } else {
+                st.toast = Some(Toast::warn(format!(
+                    "Problem {n} has no certain fix: edit the file (e)"
+                )));
+            }
+            Some(vec![])
+        }
+        Action::ConfirmFix => match sm.pending_fix() {
+            Some(f) => {
+                sm.pending = None;
+                Some(vec![Cmd::ApplyQuickFix(f)])
+            }
+            None => {
+                st.toast = Some(Toast::warn("No fix is waiting for a confirm"));
+                Some(vec![])
+            }
+        },
+        Action::Cancel if sm.pending.is_some() => {
+            sm.pending = None;
+            st.toast = Some(Toast::ok("Nothing was changed"));
+            Some(vec![])
+        }
+        Action::OpenConfigFile => Some(vec![Cmd::OpenConfigFile(
+            sm.problems.iter().find_map(|p| p.line),
+        )]),
+        _ => None,
+    }
+}
+
 fn spawn_wizard_id(cfg: &Config) -> String {
     cfg.wizard
         .iter()
@@ -340,6 +416,11 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
     if !keep {
         st.toast = None;
     }
+    if st.safe_mode.is_some()
+        && let Some(out) = safe_mode_gate(st, &a)
+    {
+        return out;
+    }
     // The app just moved the selection: an answer now could hit a session nobody looked at.
     if st.jumped
         && matches!(
@@ -391,6 +472,22 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             }
             None => toast(st, "unknown wizard"),
         },
+        Action::OpenSetup(step) => vec![Cmd::OpenSetup(step)],
+        Action::OpenConfigFile => vec![Cmd::OpenConfigFile(None)],
+        Action::ExplainSetting => vec![Cmd::ExplainSetting],
+        Action::CheckConfig => vec![Cmd::CheckConfig],
+        Action::DismissSetup => {
+            if let Some(s) = st.setup.as_mut() {
+                s.dismissed = true;
+            }
+            st.toast = Some(Toast::ok(
+                "Setup hidden. It stays in the palette (Ctrl+P, type setup)",
+            ));
+            vec![Cmd::DismissSetup]
+        }
+        Action::QuickFix(_) | Action::ConfirmFix => {
+            toast(st, "Quick fixes exist only in safe mode")
+        }
         Action::NextNeedsMe => {
             // A filter must never hide something that needs you: drop it and jump.
             if st.board.needs_me.is_empty() && !st.all.needs_me.is_empty() {

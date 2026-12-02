@@ -121,7 +121,7 @@ main() {
       say "  export PATH=\"$INSTALL_DIR:\$PATH\""
       ;;
   esac
-  say "run 'neil --help' to get started; 'neil update' keeps it current"
+  say "Run: neil    ('neil update' keeps it current)"
 }
 
 main "$@"

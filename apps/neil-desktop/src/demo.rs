@@ -432,7 +432,11 @@ pub async fn run() -> Result<ExitCode> {
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let mut ids = HashMap::<&str, SessionId>::new();
     let mut live = vec![];
-    for s in SEEDS {
+    // `NEIL_DEMO_SETUP=plan|missing|empty|safe`: the onboarding screens on fixtures (no
+    // detection, nothing outside the demo dir is read or written), on an empty fleet.
+    let setup_kind = std::env::var("NEIL_DEMO_SETUP").ok();
+    let seeds: &[Seed] = if setup_kind.is_some() { &[] } else { SEEDS };
+    for s in seeds {
         let parent = s.parent.and_then(|p| ids.get(p).cloned());
         let id = match &s.kind {
             Kind::Live(screen) => {
@@ -634,10 +638,102 @@ pub async fn run() -> Result<ExitCode> {
         // below): the demo never reads or writes the real data dir, so shots stay the same.
         prefs_dir: Some(dir.clone()),
         plugins: Default::default(),
+        setup: setup_kind
+            .as_deref()
+            .map(|k| demo_setup(k, &dir))
+            .transpose()?,
     });
     stop.cancel();
     let _ = std::fs::remove_dir_all(&dir);
     Ok(ExitCode::SUCCESS)
+}
+
+/// Setup hooks on fixtures for `NEIL_DEMO_SETUP` (screenshots): detection is a fixture,
+/// writes go to the demo dir, the target is shown as the usual user path, nothing is opened
+/// or sent. `safe` loads two broken layers from the demo dir and shows them under the
+/// usual names.
+#[cfg(feature = "gui")]
+fn demo_setup(kind: &str, dir: &std::path::Path) -> Result<neil_ui::gui::SetupHooks> {
+    use neil_core::onboard::{Answers, Detected, State, SystemProbe, write};
+    use neil_ui::gui::ConfigStatus;
+    let det = match kind {
+        "missing" => Detected::fixture_claude_missing(),
+        _ => Detected::fixture_all_found(),
+    };
+    let status = match kind {
+        "safe" => {
+            let a = dir.join("user.toml");
+            let b = dir.join("local.toml");
+            std::fs::write(
+                &a,
+                "[global]\nmax_concurrent_sessions = 4\nclaude_bni = \"claude\"\n",
+            )?;
+            std::fs::write(
+                &b,
+                "[global]\nclaude_bin = \"claude\"\n\n[notify]\nsound = \"yes\"\n",
+            )?;
+            let problems = match wire::startup(&[a.clone(), b.clone()]) {
+                wire::Startup::Safe(p) => p,
+                wire::Startup::Ready(..) => vec![],
+            };
+            // The demo dir has a random name: show the paths a user would have.
+            let problems = problems
+                .into_iter()
+                .map(|mut p| {
+                    p.file = p.file.map(|f| {
+                        if f == a {
+                            "~/.config/neil/neil.toml".into()
+                        } else if f == b {
+                            "./neil.toml".into()
+                        } else {
+                            f
+                        }
+                    });
+                    p
+                })
+                .collect();
+            ConfigStatus {
+                safe: true,
+                problems,
+                ..Default::default()
+            }
+        }
+        _ => ConfigStatus {
+            defaults: true,
+            ..Default::default()
+        },
+    };
+    if kind == "empty" || kind == "safe" {
+        let mut st = State::default();
+        st.seen_plan = true;
+        st.save(dir)?;
+    }
+    let written = dir.join("neil.toml");
+    let check_status = status.clone();
+    Ok(neil_ui::gui::SetupHooks {
+        status: Arc::new(move || status.clone()),
+        detect: Arc::new(move || det.clone()),
+        check: Arc::new(|f, t| Answers::default().check(f, t, &SystemProbe)),
+        validator: neil_ui::setup::Validator::new(|c| {
+            neil_core::config::validate(
+                c,
+                &neil_core::config::ValidateCtx {
+                    ceiling: &wire::GUARD_CEILING,
+                    compile_expr: &neil_rules::compile_check,
+                },
+            )
+        }),
+        target: Some("~/.config/neil/neil.toml".into()),
+        write_config: Arc::new(move |t: &str| write::write(&written, t).map_err(|e| e.to_string())),
+        open_file: Arc::new(|_, _| Err("the demo opens nothing".into())),
+        check_config: Arc::new(move || match check_status.problems.is_empty() {
+            true => Ok(()),
+            false => Err(check_status.problems.clone()),
+        }),
+        test_notify: Arc::new(|| Err("the demo sends nothing".into())),
+        state_dir: Some(dir.to_path_buf()),
+        no_setup: false,
+    })
 }
 
 /// What the scripted UI test on the "Dark mode" session finds.

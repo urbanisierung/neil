@@ -4,8 +4,8 @@ use neil_backend::{CloudCliBackend, FleetBackend, LocalClaudeBackend, SessionBac
 use neil_board::{Board, BoardFilter, BoardInput, Gate, Overlay, PrView, SessionView, build};
 use neil_bridge::{CommBridge, OsNotifyBridge};
 use neil_core::{
-    ConfigError, EventBus, Light, LightRank,
-    config::{Config, GuardCeiling, ValidateCtx, default_paths, load_layered, validate},
+    ConfigError, EventBus, Light, LightRank, Located,
+    config::{Config, GuardCeiling, Source, ValidateCtx, default_paths, load_outcome, validate},
 };
 use neil_github::GhClient;
 use neil_orchestrator::{Deps, Orchestrator, SystemClock};
@@ -53,21 +53,415 @@ pub fn data_dir(cfg: &Config) -> PathBuf {
     neil_core::config::expand_home(&cfg.global.data_dir, home.as_deref())
 }
 
-/// Load layered config and run full validation; returns every error.
-pub fn load_validated(paths: &[PathBuf]) -> Result<Config, Vec<ConfigError>> {
-    let cfg = load_layered(paths).map_err(|e| vec![e])?;
-    let ctx = ValidateCtx {
+// ---------- startup outcome (D1, D3, D4) ----------
+
+/// How the app starts: on a valid config (built-in defaults when no file exists), or in
+/// safe mode with every problem found. Never an error.
+// Built once per start or file change: the size difference does not matter.
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone, Debug, PartialEq)]
+pub enum Startup {
+    Ready(Config, Source),
+    Safe(Vec<Located>),
+}
+
+fn validate_ctx() -> ValidateCtx<'static> {
+    ValidateCtx {
         ceiling: &GUARD_CEILING,
         compile_expr: &neil_rules::compile_check,
+    }
+}
+
+/// Load every layer and validate it. A broken config is [`Startup::Safe`], never an error.
+pub fn startup(paths: &[PathBuf]) -> Startup {
+    let l = match load_outcome(paths) {
+        Ok(l) => l,
+        Err(es) => return Startup::Safe(es),
     };
-    validate(&cfg, &ctx)?;
-    Ok(cfg)
+    match validate(&l.cfg, &validate_ctx()) {
+        Ok(()) => Startup::Ready(l.cfg, l.source),
+        Err(es) => Startup::Safe(locate_validation_errors(es, &l.layers)),
+    }
+}
+
+/// Load layered config and run full validation; returns every error, located when known.
+/// No file at all is `Ok` (the built-in defaults).
+pub fn load_validated(paths: &[PathBuf]) -> Result<Config, Vec<Located>> {
+    match startup(paths) {
+        Startup::Ready(cfg, _) => Ok(cfg),
+        Startup::Safe(es) => Err(es),
+    }
+}
+
+/// The one stderr hint when no config file exists (§9).
+pub const NO_CONFIG_HINT: &str = "neil: no config file, using defaults. Set up: neil init";
+
+/// Config for a CLI subcommand that acts (D4). No file: built-in defaults plus one stderr
+/// hint. Invalid: every problem on stderr, a fix line, and exit code 2 for the caller.
+pub fn cfg_for_cli(paths: &[PathBuf]) -> Result<Config, std::process::ExitCode> {
+    match startup(paths) {
+        Startup::Ready(cfg, Source::Defaults) => {
+            eprintln!("{NO_CONFIG_HINT}");
+            Ok(cfg)
+        }
+        Startup::Ready(cfg, Source::Files) => Ok(cfg),
+        Startup::Safe(es) => {
+            es.iter().for_each(|e| eprintln!("{e}"));
+            eprintln!("Fix the file or run: neil config check");
+            Err(std::process::ExitCode::from(2))
+        }
+    }
+}
+
+/// Segments of a validation key path: `repos[acme/api].environment` ⇒
+/// `[("repos", Some("acme/api")), ("environment", None)]`.
+fn key_segments(path: &str) -> Vec<(&str, Option<&str>)> {
+    let mut raw = Vec::new();
+    let (mut depth, mut start) = (0usize, 0usize);
+    for (i, b) in path.bytes().enumerate() {
+        match b {
+            b'[' => depth += 1,
+            b']' => depth = depth.saturating_sub(1),
+            b'.' if depth == 0 => {
+                raw.push(&path[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    raw.push(&path[start..]);
+    raw.into_iter()
+        .map(|s| match s.split_once('[') {
+            Some((n, id)) => (n, Some(id.trim_end_matches(']'))),
+            None => (s, None),
+        })
+        .collect()
+}
+
+/// `[a.b]` / `[[a.b]]` ⇒ `["a", "b"]`; `None` for a line that is not a table header.
+fn header_of(line: &str) -> Option<Vec<String>> {
+    let t = line.trim();
+    if !t.starts_with('[') {
+        return None;
+    }
+    let inner = t.trim_start_matches('[').split(']').next()?;
+    Some(
+        inner
+            .split('.')
+            .map(|s| s.trim().trim_matches('"').to_string())
+            .collect(),
+    )
+}
+
+/// Best-effort 1-based `(line, col)` of a validation key in `src` (a simple line scan:
+/// table headers, dotted keys, and `[id]` segments matched by a quoted id in the block).
+/// `None` when the key is not written in this file.
+pub fn locate_key(src: &str, path: &str) -> Option<(usize, usize)> {
+    let segs = key_segments(path);
+    let names: Vec<&str> = segs.iter().map(|(n, _)| *n).collect();
+    // Blocks: (header, header line index, lines of the block).
+    let lines: Vec<&str> = src.lines().collect();
+    let mut blocks: Vec<(Vec<String>, Option<usize>, usize, usize)> = vec![(vec![], None, 0, 0)];
+    for (i, l) in lines.iter().enumerate() {
+        if let Some(h) = header_of(l) {
+            blocks.push((h, Some(i), i + 1, i + 1));
+        }
+        if let Some(b) = blocks.last_mut() {
+            b.3 = i + 1;
+        }
+    }
+    let ids_ok = |k: usize, from: usize, to: usize| {
+        segs[..k].iter().filter_map(|(_, id)| *id).all(|id| {
+            let q = format!("\"{id}\"");
+            lines[from..to].iter().any(|l| l.contains(&q))
+        })
+    };
+    // Most specific first: a key line under its table, then the table header itself.
+    for k in (0..names.len()).rev() {
+        let (head, rest) = (&names[..k], names[k..].join("."));
+        for (h, _, from, to) in &blocks {
+            if h.len() != head.len() || h.iter().zip(head).any(|(a, b)| a != b) {
+                continue;
+            }
+            if !ids_ok(k, *from, *to) {
+                continue;
+            }
+            for (i, l) in lines.iter().enumerate().take(*to).skip(*from) {
+                let t = l.trim_start();
+                if let Some(after) = t.strip_prefix(rest.as_str())
+                    && after.trim_start().starts_with('=')
+                {
+                    return Some((i + 1, l.len() - t.len() + 1));
+                }
+            }
+        }
+    }
+    blocks.iter().find_map(|(h, at, from, to)| {
+        let same = h.len() == names.len() && h.iter().zip(&names).all(|(a, b)| a == b);
+        let at = (*at)?;
+        (same && ids_ok(names.len(), *from, *to)).then_some((at + 1, 1))
+    })
+}
+
+/// Attach a file and line to validation errors (AC19). The strongest layer that writes the
+/// key wins; with a single layer the file is named even when the key is not written there.
+pub fn locate_validation_errors(errs: Vec<ConfigError>, layers: &[PathBuf]) -> Vec<Located> {
+    let srcs: Vec<(PathBuf, String)> = layers
+        .iter()
+        .filter_map(|p| Some((p.clone(), std::fs::read_to_string(p).ok()?)))
+        .collect();
+    errs.into_iter()
+        .map(|err| {
+            let key = match &err {
+                ConfigError::Invalid { path, .. } | ConfigError::WidensGuard { path, .. } => {
+                    Some(path.clone())
+                }
+                _ => None,
+            };
+            let hit = key.as_deref().and_then(|k| {
+                srcs.iter()
+                    .rev()
+                    .find_map(|(p, s)| locate_key(s, k).map(|lc| (p.clone(), lc)))
+            });
+            match hit {
+                Some((file, (line, col))) => Located {
+                    file: Some(file),
+                    line: Some(line),
+                    col: Some(col),
+                    err,
+                },
+                None => Located {
+                    file: (layers.len() == 1).then(|| layers[0].clone()),
+                    line: None,
+                    col: None,
+                    err,
+                },
+            }
+        })
+        .collect()
+}
+
+// ---------- safe mode (D3) ----------
+
+/// What safe mode runs on: built-in defaults with everything that acts on its own off
+/// (surfaces, bridges, integrations, sources, backups, update check). Spawning is refused
+/// by the orchestrator on top of this.
+pub fn safe_config() -> Config {
+    let mut c = Config::default();
+    c.surface.web.enabled = false;
+    c.surface.remote.enabled = false;
+    c.bridges = Default::default();
+    c.integrations = Default::default();
+    c.source.clear();
+    c.backup = None;
+    c.update.auto = false;
+    c
+}
+
+/// One line naming the config problems, for the orchestrator's refusal and the banner.
+pub fn safe_reason(problems: &[Located]) -> String {
+    match problems {
+        [] => "the config is invalid".into(),
+        [one] => one.to_string(),
+        [first, rest @ ..] => format!("{first} (and {} more)", rest.len()),
+    }
+}
+
+/// Where safe mode keeps its database, plus a banner note when that differs from what the
+/// broken file asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SafeDataDir {
+    pub dir: PathBuf,
+    pub note: Option<String>,
+}
+
+/// The data dir in safe mode: the broken file's `global.data_dir` when it can still be
+/// read leniently (first layer that sets it, like the narrowing merge), else the default.
+/// `./neil.toml` is never trusted for this.
+pub fn safe_data_dir(paths: &[PathBuf]) -> SafeDataDir {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let default = neil_core::config::expand_home(&safe_config().global.data_dir, home.as_deref());
+    let mut unreadable = None;
+    for p in paths {
+        if p.as_path() == Path::new("neil.toml") {
+            continue;
+        }
+        let Ok(s) = std::fs::read_to_string(p) else {
+            continue;
+        };
+        match toml::from_str::<toml::Value>(&s) {
+            Ok(v) => {
+                if let Some(d) = v
+                    .get("global")
+                    .and_then(|g| g.get("data_dir"))
+                    .and_then(|d| d.as_str())
+                {
+                    return SafeDataDir {
+                        dir: neil_core::config::expand_home(d, home.as_deref()),
+                        note: None,
+                    };
+                }
+            }
+            Err(_) if s.lines().any(|l| l.trim_start().starts_with("data_dir")) => {
+                unreadable.get_or_insert_with(|| p.clone());
+            }
+            Err(_) => {}
+        }
+    }
+    SafeDataDir {
+        note: unreadable.map(|p| {
+            format!(
+                "{} sets data_dir but cannot be read; sessions stored there are not shown until it is fixed (using {})",
+                p.display(),
+                default.display()
+            )
+        }),
+        dir: default,
+    }
+}
+
+// ---------- file watch (D12) ----------
+
+/// The startup outcome as the app should show it, kept current by the config watch.
+/// T12 puts a `watch::Receiver` of this on the GUI handle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StartupStatus {
+    /// Safe mode is in effect (spawning and services are off).
+    pub safe: bool,
+    /// Running on built-in defaults: no config file exists.
+    pub defaults: bool,
+    /// Problems in the file as it is now (in safe mode, or after a running app's file
+    /// became invalid; then the running settings stay in effect).
+    pub problems: Vec<Located>,
+    /// The file changed after start; the new settings apply after a restart.
+    pub restart_needed: bool,
+    /// Safe mode could not use the broken file's `data_dir` (see [`safe_data_dir`]).
+    pub data_dir_note: Option<String>,
+}
+
+impl StartupStatus {
+    pub fn ready(source: Source) -> Self {
+        Self {
+            safe: false,
+            defaults: source == Source::Defaults,
+            problems: vec![],
+            restart_needed: false,
+            data_dir_note: None,
+        }
+    }
+
+    pub fn safe(problems: Vec<Located>, data_dir_note: Option<String>) -> Self {
+        Self {
+            safe: true,
+            defaults: false,
+            problems,
+            restart_needed: false,
+            data_dir_note,
+        }
+    }
+
+    /// Fold one watched change in. Leaving safe mode in a process that cannot re-wire
+    /// (the open window) reads as `restart_needed`; a headless host starts over instead.
+    pub fn apply(&mut self, c: &Change) {
+        match c {
+            Change::LeaveSafe(_, s) => {
+                self.problems.clear();
+                self.defaults = *s == Source::Defaults;
+                self.restart_needed = true;
+            }
+            Change::SafeChanged(p) | Change::BecameInvalid(p) => self.problems = p.clone(),
+            Change::RestartNeeded => {
+                self.problems.clear();
+                self.restart_needed = true;
+            }
+            Change::InEffect => {
+                self.problems.clear();
+                self.restart_needed = false;
+            }
+        }
+    }
+}
+
+/// A config change seen by [`ConfigWatch`].
+// Built once per start or file change: the size difference does not matter.
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    /// Safe mode ends: wire this config and start the deferred services.
+    LeaveSafe(Config, Source),
+    /// Still invalid, with a different problem list.
+    SafeChanged(Vec<Located>),
+    /// A running app's valid config changed: say a restart is needed (no live reload).
+    RestartNeeded,
+    /// A running app's config became invalid: banner only, nothing changes in effect.
+    BecameInvalid(Vec<Located>),
+    /// The file matches the config in effect again (clears an earlier report).
+    InEffect,
+}
+
+/// What moving from `prev` to `now` means for a running app; `None` when nothing does.
+pub fn change(prev: &Startup, now: &Startup) -> Option<Change> {
+    match (prev, now) {
+        (Startup::Safe(a), Startup::Safe(b)) => (a != b).then(|| Change::SafeChanged(b.clone())),
+        (Startup::Safe(_), Startup::Ready(c, s)) => Some(Change::LeaveSafe(c.clone(), *s)),
+        (Startup::Ready(a, _), Startup::Ready(b, _)) => (a != b).then_some(Change::RestartNeeded),
+        (Startup::Ready(..), Startup::Safe(p)) => Some(Change::BecameInvalid(p.clone())),
+    }
+}
+
+/// Polls the layer files (their bytes, so no timestamp granularity issue) and re-runs
+/// [`startup`] when any of them changed. No new dependency, no OS watcher.
+pub struct ConfigWatch {
+    paths: Vec<PathBuf>,
+    seen: Vec<Option<Vec<u8>>>,
+    effective: Startup,
+    reported: bool,
+}
+
+fn layer_bytes(paths: &[PathBuf]) -> Vec<Option<Vec<u8>>> {
+    paths.iter().map(|p| std::fs::read(p).ok()).collect()
+}
+
+impl ConfigWatch {
+    pub fn new(paths: &[PathBuf], current: Startup) -> Self {
+        Self {
+            paths: paths.to_vec(),
+            seen: layer_bytes(paths),
+            effective: current,
+            reported: false,
+        }
+    }
+
+    /// One poll: `Some` when a file changed in a way that matters. While safe, the watch
+    /// follows the file (after `LeaveSafe` the caller wires the new config). While ready,
+    /// it keeps comparing against the config in effect, which a running app never swaps.
+    pub fn poll(&mut self) -> Option<Change> {
+        let now = layer_bytes(&self.paths);
+        if now == self.seen {
+            return None;
+        }
+        self.seen = now;
+        let next = startup(&self.paths);
+        let c = change(&self.effective, &next);
+        if matches!(self.effective, Startup::Safe(_)) {
+            self.effective = next;
+            return c;
+        }
+        // Back to what is in effect after an edit that was reported: clear that report.
+        let c = match c {
+            None if self.reported => Some(Change::InEffect),
+            c => c,
+        };
+        self.reported = matches!(c, Some(Change::RestartNeeded | Change::BecameInvalid(_)));
+        c
+    }
 }
 
 pub fn config_paths(explicit: Option<&Path>) -> Vec<PathBuf> {
     default_paths(explicit)
 }
 
+#[cfg(feature = "gui")]
 fn join_errors(es: Vec<ConfigError>) -> anyhow::Error {
     anyhow!(
         es.iter()
@@ -93,12 +487,22 @@ pub fn resolve_profile(cfg: &Config, cli: Option<&str>) -> Result<String> {
     neil_core::config::active_profile_name(cfg, cli, env.as_deref()).map_err(|e| anyhow!("{e}"))
 }
 
+/// Load, validate and wire. Prefer [`build_wire_cfg`] when the config is already loaded.
+#[allow(dead_code)]
 pub fn build_wire(paths: &[PathBuf], profile: Option<&str>) -> Result<Wire> {
-    let mut cfg = load_validated(paths).map_err(join_errors)?;
-    let dir = data_dir(&cfg);
-    crate::plugin::merge_rules(&mut cfg, &dir.join("plugins"));
-    let profile = resolve_profile(&cfg, profile)?;
-    let backend = Arc::new(crate::tools::ToolingBackend {
+    let cfg = load_validated(paths).map_err(|es| {
+        anyhow!(
+            es.iter()
+                .map(|e| e.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
+    })?;
+    build_wire_cfg(cfg, profile)
+}
+
+fn fleet_backend() -> Arc<dyn SessionBackend> {
+    Arc::new(crate::tools::ToolingBackend {
         // Mixed fleet: `claude --cloud` sessions and local `claude` sessions side by side.
         inner: Arc::new(FleetBackend::new(
             Arc::new(CloudCliBackend::new()),
@@ -106,9 +510,28 @@ pub fn build_wire(paths: &[PathBuf], profile: Option<&str>) -> Result<Wire> {
         )),
         file: neil_tools::Registry::default_path(),
         anu_file: neil_anu::AnuFile::default_path(),
-    });
-    let w = wire_from(cfg, &dir, backend, profile)?;
+    })
+}
+
+/// Wire an already loaded and validated config (from [`startup`] or [`cfg_for_cli`]).
+pub fn build_wire_cfg(mut cfg: Config, profile: Option<&str>) -> Result<Wire> {
+    let dir = data_dir(&cfg);
+    crate::plugin::merge_rules(&mut cfg, &dir.join("plugins"));
+    let profile = resolve_profile(&cfg, profile)?;
+    let w = wire_from(cfg, &dir, fleet_backend(), profile, true)?;
     install_narro(&w, &dir);
+    Ok(w)
+}
+
+/// Safe mode (D3): [`safe_config`] over `dir`, no bridges, no browser checks, and an
+/// orchestrator that refuses every spawn with `reason`. Existing sessions stay visible
+/// and answerable.
+pub fn build_safe_wire(dir: &Path, reason: String) -> Result<Wire> {
+    let cfg = safe_config();
+    let profile = neil_core::config::active_profile_name(&cfg, None, None)
+        .unwrap_or_else(|_| neil_core::config::DEFAULT_PROFILE.into());
+    let w = wire_from(cfg, dir, fleet_backend(), profile, false)?;
+    w.orchestrator.set_safe_mode(Some(reason));
     Ok(w)
 }
 
@@ -129,13 +552,9 @@ fn install_narro(w: &Wire, dir: &Path) {
 /// Validate + wire an already-loaded config against an explicit data dir.
 #[cfg(feature = "gui")]
 pub fn build_wire_in(cfg: Config, dir: &Path, backend: Arc<dyn SessionBackend>) -> Result<Wire> {
-    let ctx = ValidateCtx {
-        ceiling: &GUARD_CEILING,
-        compile_expr: &neil_rules::compile_check,
-    };
-    validate(&cfg, &ctx).map_err(join_errors)?;
+    validate(&cfg, &validate_ctx()).map_err(join_errors)?;
     let profile = resolve_profile(&cfg, None)?;
-    wire_from(cfg, dir, backend, profile)
+    wire_from(cfg, dir, backend, profile, true)
 }
 
 fn wire_from(
@@ -143,6 +562,7 @@ fn wire_from(
     dir: &Path,
     backend: Arc<dyn SessionBackend>,
     profile: String,
+    with_bridges: bool,
 ) -> Result<Wire> {
     // Owner-only (0700 on unix); an existing looser data dir is tightened.
     neil_storage::private_data_dir(dir).with_context(|| format!("create {}", dir.display()))?;
@@ -157,10 +577,14 @@ fn wire_from(
         RunnerPolicy::with_writes(&writes)?,
         Redactor::default(),
     ));
-    let os_bridge = OsNotifyBridge::with_config(cfg.notify.clone(), Redactor::default());
-    // Other features send through `neil_bridge::send_notification`.
-    neil_bridge::install_notifier(os_bridge.notifier());
-    let bridges: Vec<Arc<dyn CommBridge>> = vec![Arc::new(os_bridge)];
+    // Safe mode runs without bridges (D3).
+    let mut bridges: Vec<Arc<dyn CommBridge>> = vec![];
+    if with_bridges {
+        let os_bridge = OsNotifyBridge::with_config(cfg.notify.clone(), Redactor::default());
+        // Other features send through `neil_bridge::send_notification`.
+        neil_bridge::install_notifier(os_bridge.notifier());
+        bridges.push(Arc::new(os_bridge));
+    }
     let orchestrator = Orchestrator::new(Deps {
         cfg: cfg.clone(),
         db: db.clone(),
@@ -485,5 +909,210 @@ mod tests {
         .unwrap();
         let _w = super::build_wire(&[cfg_path], None).unwrap();
         assert_eq!(mode(&loose), 0o700);
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    fn write(dir: &Path, name: &str, s: &str) -> PathBuf {
+        let p = dir.join(name);
+        std::fs::write(&p, s).unwrap();
+        p
+    }
+
+    #[test]
+    fn no_file_is_ready_on_defaults() {
+        let t = tempfile::tempdir().unwrap();
+        match startup(&[t.path().join("missing.toml")]) {
+            Startup::Ready(cfg, Source::Defaults) => assert_eq!(cfg, Config::default()),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn valid_file_is_ready_from_files() {
+        let t = tempfile::tempdir().unwrap();
+        let p = write(
+            t.path(),
+            "neil.toml",
+            "[global]\nmax_concurrent_sessions = 2\n",
+        );
+        assert!(matches!(startup(&[p]), Startup::Ready(_, Source::Files)));
+    }
+
+    #[test]
+    fn parse_error_is_safe_with_position() {
+        let t = tempfile::tempdir().unwrap();
+        let p = write(t.path(), "neil.toml", "[global]\nmax_sessions = 3\n");
+        let Startup::Safe(es) = startup(std::slice::from_ref(&p)) else {
+            panic!("expected safe mode");
+        };
+        assert_eq!(es[0].file.as_deref(), Some(p.as_path()));
+        assert_eq!(es[0].line, Some(2));
+        assert!(
+            es[0].to_string().contains("max_concurrent_sessions"),
+            "{}",
+            es[0]
+        );
+    }
+
+    #[test]
+    fn validation_error_is_safe_and_located() {
+        let t = tempfile::tempdir().unwrap();
+        let src = "# top\n[global]\nmax_concurrent_sessions = 2\ndefault_environment = \"nope\"\n\n[[environments]]\nid = \"a\"\ncloud_env_id = \"env_1\"\n";
+        let p = write(t.path(), "neil.toml", src);
+        let Startup::Safe(es) = startup(std::slice::from_ref(&p)) else {
+            panic!("expected safe mode");
+        };
+        let e = es
+            .iter()
+            .find(|e| e.to_string().contains("default_environment"))
+            .unwrap_or_else(|| panic!("{es:?}"));
+        assert_eq!(e.file.as_deref(), Some(p.as_path()));
+        assert_eq!((e.line, e.col), (Some(4), Some(1)));
+    }
+
+    #[test]
+    fn locate_key_shapes() {
+        let src = "[global]\n  data_dir = \"x\"\n\n[[repos]]\nslug = \"a/b\"\nenvironment = \"e1\"\n\n[[repos]]\nslug = \"c/d\"\nenvironment = \"e2\"\n\n[profiles.work]\nclaude_bin = \"c\"\n";
+        assert_eq!(locate_key(src, "global.data_dir"), Some((2, 3)));
+        assert_eq!(locate_key(src, "repos[c/d].environment"), Some((10, 1)));
+        assert_eq!(locate_key(src, "repos[a/b].environment"), Some((6, 1)));
+        assert_eq!(locate_key(src, "profiles.work.claude_bin"), Some((13, 1)));
+        // the table itself when the key is not written
+        assert_eq!(locate_key(src, "profiles.work"), Some((12, 1)));
+        // absent: best effort gives up
+        assert_eq!(locate_key(src, "global.max_concurrent_sessions"), None);
+        assert_eq!(locate_key(src, "backup.keep"), None);
+        // a dotted key in the root table
+        assert_eq!(locate_key("backup.keep = 0\n", "backup.keep"), Some((1, 1)));
+    }
+
+    #[test]
+    fn locate_validation_errors_names_file_without_line() {
+        let t = tempfile::tempdir().unwrap();
+        let p = write(t.path(), "neil.toml", "");
+        let es = locate_validation_errors(
+            vec![ConfigError::invalid("global.default_environment", "x")],
+            std::slice::from_ref(&p),
+        );
+        assert_eq!(es[0].file.as_deref(), Some(p.as_path()));
+        assert_eq!(es[0].line, None);
+        let none = locate_validation_errors(vec![ConfigError::invalid("a.b", "x")], &[]);
+        assert_eq!(none[0].file, None);
+    }
+
+    #[test]
+    fn safe_config_runs_nothing_on_its_own() {
+        let c = safe_config();
+        assert!(!c.surface.web.enabled && !c.surface.remote.enabled);
+        assert!(c.bridges.slack.is_none() && c.bridges.slack_threads.is_none());
+        assert!(c.integrations.narro.is_none());
+        assert!(c.source.is_empty() && c.backup.is_none() && !c.update.auto);
+        assert!(validate(&c, &validate_ctx()).is_ok());
+    }
+
+    #[test]
+    fn safe_data_dir_reads_broken_file_leniently() {
+        let t = tempfile::tempdir().unwrap();
+        let p = write(
+            t.path(),
+            "a.toml",
+            "[global]\ndata_dir = \"/srv/neil\"\nbogus = 1\n",
+        );
+        let d = safe_data_dir(std::slice::from_ref(&p));
+        assert_eq!(d.dir, PathBuf::from("/srv/neil"));
+        assert_eq!(d.note, None);
+        // unreadable file that sets data_dir: default dir plus a note
+        write(t.path(), "a.toml", "[global\ndata_dir = \"/srv/neil\"\n");
+        let d = safe_data_dir(std::slice::from_ref(&p));
+        assert_ne!(d.dir, PathBuf::from("/srv/neil"));
+        assert!(d.note.unwrap().contains("data_dir"));
+        // ./neil.toml is never trusted for it
+        let d = safe_data_dir(&[PathBuf::from("neil.toml")]);
+        assert_eq!(d.note, None);
+    }
+
+    fn bad(m: &str) -> Startup {
+        Startup::Safe(vec![Located {
+            file: None,
+            line: None,
+            col: None,
+            err: ConfigError::Io(m.into()),
+        }])
+    }
+
+    #[test]
+    fn changes_between_outcomes() {
+        let ready = Startup::Ready(Config::default(), Source::Defaults);
+        let mut other = Config::default();
+        other.global.max_concurrent_sessions = 1;
+        let ready2 = Startup::Ready(other, Source::Files);
+        assert!(matches!(
+            change(&bad("a"), &ready),
+            Some(Change::LeaveSafe(..))
+        ));
+        assert!(matches!(
+            change(&bad("a"), &bad("b")),
+            Some(Change::SafeChanged(_))
+        ));
+        assert_eq!(change(&bad("a"), &bad("a")), None);
+        assert_eq!(change(&ready, &ready2), Some(Change::RestartNeeded));
+        assert_eq!(change(&ready, &ready), None);
+        assert!(matches!(
+            change(&ready, &bad("a")),
+            Some(Change::BecameInvalid(_))
+        ));
+    }
+
+    #[test]
+    fn watch_follows_file() {
+        let t = tempfile::tempdir().unwrap();
+        let p = write(t.path(), "neil.toml", "[global]\nmax_sessions = 3\n");
+        let paths = vec![p.clone()];
+        let mut w = ConfigWatch::new(&paths, startup(&paths));
+        assert_eq!(w.poll(), None, "unchanged file");
+        write(
+            t.path(),
+            "neil.toml",
+            "[global]\nmax_concurrent_sessions = 3\n",
+        );
+        assert!(matches!(
+            w.poll(),
+            Some(Change::LeaveSafe(_, Source::Files))
+        ));
+        // running on that config now: an edit needs a restart, a revert clears it
+        write(
+            t.path(),
+            "neil.toml",
+            "[global]\nmax_concurrent_sessions = 2\n",
+        );
+        assert_eq!(w.poll(), Some(Change::RestartNeeded));
+        write(
+            t.path(),
+            "neil.toml",
+            "[global]\nmax_concurrent_sessions = 3\n",
+        );
+        assert_eq!(w.poll(), Some(Change::InEffect));
+        // breaking it on a running app is a banner only
+        write(t.path(), "neil.toml", "oops");
+        assert!(matches!(w.poll(), Some(Change::BecameInvalid(_))));
+        // the file disappearing means defaults, which differ from what runs
+        std::fs::remove_file(&p).unwrap();
+        assert_eq!(w.poll(), Some(Change::RestartNeeded));
+    }
+
+    #[test]
+    fn status_folds_changes() {
+        let mut s = StartupStatus::safe(vec![], None);
+        s.apply(&Change::LeaveSafe(Config::default(), Source::Defaults));
+        assert!(s.restart_needed && s.defaults && s.problems.is_empty());
+        let mut r = StartupStatus::ready(Source::Files);
+        r.apply(&Change::RestartNeeded);
+        assert!(r.restart_needed);
+        r.apply(&Change::InEffect);
+        assert!(!r.restart_needed && !r.safe);
     }
 }

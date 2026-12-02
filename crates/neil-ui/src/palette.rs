@@ -303,6 +303,61 @@ fn sessions(st: &UiState) -> Vec<PaletteItem> {
     out
 }
 
+/// The `Setup:` / `Settings:` group (onboarding §5 "Reopening later"). Always listed once the
+/// shell supplies setup info; done and skipped steps stay, with their state as the detail.
+fn setup_items(info: &crate::model::SetupInfo, km: Option<&Keymap>) -> Vec<PaletteItem> {
+    use neil_core::onboard::{Step, StepState};
+    let item = |label: String, detail: String, action: Action| PaletteItem {
+        keys: km.and_then(|k| k.key_for(&action)),
+        label,
+        detail,
+        action,
+        light: None,
+    };
+    let mut out = vec![item(
+        format!("Setup: continue ({} left)", info.left()),
+        "setup".into(),
+        Action::OpenSetup(None),
+    )];
+    let steps = [
+        (Step::Claude, "Claude"),
+        (Step::Location, "Where sessions run"),
+        (Step::Repos, "Repositories"),
+        (Step::Notify, "Notifications"),
+        (Step::Gh, "Pull requests (gh)"),
+        (Step::Slack, "Slack"),
+        (Step::Narro, "Browser checks (Narro)"),
+        (Step::Web, "Web page"),
+        (Step::Backup, "Backups"),
+        (Step::Profile, "add a profile"),
+    ];
+    for (step, name) in steps {
+        let state = match info.state.status(step, &info.detected) {
+            StepState::Open => "open",
+            StepState::Done => "done",
+            StepState::Skipped => "skipped",
+        };
+        out.push(item(
+            format!("Setup: {name}"),
+            format!("setup · {state}"),
+            Action::OpenSetup(Some(step)),
+        ));
+    }
+    out.push(item(
+        "Setup: hide the reminder".into(),
+        "setup".into(),
+        Action::DismissSetup,
+    ));
+    for (label, a) in [
+        ("Settings: open config file", Action::OpenConfigFile),
+        ("Settings: explain a setting…", Action::ExplainSetting),
+        ("Settings: check config", Action::CheckConfig),
+    ] {
+        out.push(item(label.into(), "settings".into(), a));
+    }
+    out
+}
+
 /// Everything the palette can list at this moment: commands, then sessions. Taken once
 /// when the palette opens (`UiState::palette`), so what Enter runs is what was on screen
 /// even if a session changes state underneath.
@@ -335,6 +390,9 @@ pub fn snapshot(
             light: None,
         })
         .collect();
+    if let Some(info) = &st.setup {
+        all.extend(setup_items(info, km));
+    }
     all.extend(st.workflows.iter().map(|w| PaletteItem {
         label: format!("Run workflow: {w}"),
         detail: "workflow".into(),

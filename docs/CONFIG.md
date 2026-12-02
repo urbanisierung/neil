@@ -29,6 +29,136 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 | `[bridges.slack_threads]` | `enabled`, `claude_user_id`, `channels`, `credential` (`keychain:<name>` / `env:<VAR>`; `<VAR>__<PROFILE>` outside `default`), `poll_secs` (≥15), `lookback_hours`, `workspace_host` — see [Slack threads](SLACK_THREADS.md); narrows like `[bridges.slack]` (channels intersect, slower poll wins) |
 | `[notify]` | `enabled`, `only_when_unfocused`, `dedupe_secs`, `max_per_minute`, `urgency`, `sound`, `sound_name`, `sound_file`, `[notify.quiet]` `start end utc_offset_minutes allow_critical`, `[notify.kinds.<kind>]` `enabled sound sound_name sound_file urgency`, `[notify.rules]` rule → kind; see NOTIFICATIONS.md |
 
+## Every setting: what it does and its default
+
+No file is needed: with no config Neil runs on these defaults. `neil config explain [KEY]` prints the same text with the current value and the layer that set it; `neil init` writes only the keys you change. This table is generated from the code (`neil_core::config::docs`) and a test keeps it current.
+
+<!-- config-docs:begin -->
+| Key | Explanation | Default |
+|---|---|---|
+| `global.claude_bin` | The Claude Code program Neil runs for every session. | `claude` (on PATH) |
+| `global.data_dir` | Folder for Neil's database, logs and backups. | `~/.local/share/neil` |
+| `global.max_concurrent_sessions` | How many sessions run at once; more wait in line. | `4` |
+| `global.default_environment` | The environment a new session uses when you name none. | `default` |
+| `global.default_profile` | The Claude login used when you name none; needed with several profiles. | the only profile |
+| `profiles.<p>.label` | Name shown for this login in the window. | the profile name |
+| `profiles.<p>.claude_bin` | A different Claude program for this login. | `global.claude_bin` |
+| `profiles.<p>.claude_config_dir` | Folder holding this login's Claude settings and credentials. | `~/.claude` |
+| `profiles.<p>.home` | Home folder sessions of this login see. | your home |
+| `profiles.<p>.data_dir` | Separate Neil data folder for this login. | `global.data_dir` |
+| `profiles.<p>.default_environment` | Environment new sessions of this login use. | `global.default_environment` |
+| `profiles.<p>.environments` | Environments this login may use. | all |
+| `profiles.<p>.repos` | Repositories this login may use. | all |
+| `profiles.<p>.default_location` | Where a new session runs when you do not say: `cloud` or `local`. | `cloud` |
+| `profiles.<p>.work_dirs` | Folders local sessions may work in; the first is the default. | your home |
+| `profiles.<p>.permission_mode` | How much a local session may do without asking you. | `default` (ask) |
+| `profiles.<p>.local_env` | Extra environment variables local sessions may see. | none |
+| `profiles.<p>.notify` | Where this login's notifications go: `os`, `slack`. | all configured |
+| `profiles.<p>.narro_hosts` | Sites this login's browser checks may open. | integration list |
+| `repos.slug` | A repository offered in the new-session picker (`owner/name`). | none |
+| `repos.environment` | Environment sessions for this repository use. | `default` |
+| `repos.match` | Folder patterns that count as this repository. | none |
+| `repos.prompt` | Extra instructions added for sessions in this repository. | empty |
+| `repos.policy` | A stricter review rule set for this repository. | `none` |
+| `repos.review_flow.steps` | Review steps a pull request must pass. | none |
+| `repos.review_flow.reviewers` | Who reviews a pull request in this repository. | none |
+| `repos.review_flow.auto_merge` | Whether a pull request merges by itself once it passes. | `false` |
+| `environments.id` | Short name of a place sessions run in. | implicit `default` |
+| `environments.cloud_env_id` | The Claude cloud environment behind that name. | Claude's own default |
+| `environments.prompt` | Extra instructions for sessions in this environment. | empty |
+| `prompts.base` | Instructions added to every session. | empty |
+| `prompts.layers` | Order in which instruction parts are joined. | `base, environment, repo, task` |
+| `notify.enabled` | Desktop notifications when a session needs you. | `true` |
+| `notify.only_when_unfocused` | Stay silent while the Neil window is in front. | `true` |
+| `notify.dedupe_secs` | Do not repeat the same notification within this time. | `60` |
+| `notify.max_per_minute` | Upper limit of notifications per minute. | `6` |
+| `notify.urgency` | How insistent notifications are: `low`, `normal`, `critical`. | `normal` |
+| `notify.sound` | Play a sound with each notification. | `true` |
+| `notify.sound_name` | Which system sound to play. | system |
+| `notify.sound_file` | A sound file of your own to play instead. | none |
+| `notify.quiet.start` | Time of day when quiet hours begin, as `HH:MM`. | none |
+| `notify.quiet.end` | Time of day when quiet hours end, as `HH:MM`. | none |
+| `notify.quiet.utc_offset_minutes` | Time zone of quiet hours, as minutes from UTC. | local |
+| `notify.quiet.allow_critical` | Whether critical notifications still come through in quiet hours. | `false` |
+| `notify.kinds.<kind>.enabled` | Turn notifications for this kind of event on or off. | inherit |
+| `notify.kinds.<kind>.sound` | Play a sound for this kind of event. | inherit |
+| `notify.kinds.<kind>.sound_name` | Which system sound to play for this kind of event. | inherit |
+| `notify.kinds.<kind>.sound_file` | A sound file of your own for this kind of event. | inherit |
+| `notify.kinds.<kind>.urgency` | How insistent notifications of this kind are. | inherit |
+| `notify.rules.<n>` | Which rule name raises which kind of notification. | built-in |
+| `thresholds.watchdog_secs` | A session with no screen change for this long is marked stalled. | `900` |
+| `thresholds.context_warn_pct` | Warn when a session's context is this full. | `80` |
+| `thresholds.poll_secs` | How often Neil reads each session's screen. | `5` |
+| `thresholds.auto_archive_after_secs` | A finished session leaves the list after this long. | `3600` |
+| `light.rank` | Which status colour wins when a group mixes several, worst first. | red ... grey |
+| `overlay.allow` | Personal marks you may put on a session. | `pin, mute, note, snooze` |
+| `source.id` | Short name of an outside feed Neil reads (pull requests). | none |
+| `source.kind` | The kind of outside feed, for example `github_pr`. | none |
+| `source.every_secs` | How often Neil reads that feed. | `60` |
+| `state.name` | Name of a session state. | built-in set |
+| `state.light` | The status colour of that state. | none |
+| `state.enter` | The rule that puts a session into that state. | empty |
+| `state.exit` | The rule that takes a session out of that state. | none |
+| `flow.<n>.stages` | Stages a pull request moves through, in order. | none |
+| `flow.<n>.stage.<s>.when` | The rule that detects this stage of a pull request. | none |
+| `flow.<n>.problems.name` | Name of a problem a pull request can have. | none |
+| `flow.<n>.problems.when` | The rule that detects that problem. | none |
+| `flow.<n>.problems.light` | The status colour shown for that problem. | none |
+| `attention.name` | Name of a rule for "this needs you". | built-in set |
+| `attention.when` | The condition under which a session needs you. | none |
+| `attention.priority` | How urgent this rule is; higher comes first. | `0` |
+| `attention.notify` | Where to announce this rule, for example `os` or `slack`. | none |
+| `queue.name` | Name of a saved list of sessions. | none |
+| `queue.filter` | The rule choosing which sessions are in that list. | none |
+| `queue.order` | How that list is sorted. | `oldest` |
+| `group.<id>.by` | What the fleet list is grouped by. | by repository |
+| `group.<id>.title` | Title shown for each group. | empty |
+| `group.<id>.order` | Position of this grouping among the others. | `0` |
+| `bind.key` | Your own key for an action. | built-in keys |
+| `bind.action` | The action that key runs. | none |
+| `wizard.id` | Short name of your own "new session" form. | built-in form |
+| `wizard.key` | The key that opens your own form. | none |
+| `wizard.steps.ask` | What this form step asks for. | none |
+| `wizard.steps.kind` | How this form step takes its answer: `choice` or `text`. | none |
+| `wizard.steps.from` | Where a choice step takes its options from. | none |
+| `wizard.run` | What the form does when you finish it. | none |
+| `write.<n>.shape` | A kind of text Neil may type into a session. | built-in set |
+| `write.<n>.verify` | The check Neil runs after typing that kind of text. | built-in set |
+| `surface.web.enabled` | A read-only page of your fleet on this computer only. | `false` |
+| `surface.web.port` | Port of that page (always 127.0.0.1). | none |
+| `surface.web.fields` | What the page may show; can only be less than the built-in limit. | none |
+| `surface.web.verbs` | What the page may do; can only be less than the built-in limit. | none |
+| `surface.remote.enabled` | Remote control through bridges. | `false` |
+| `surface.remote.port` | Port for remote control. | none |
+| `surface.remote.fields` | What remote control may show; can only be less than the built-in limit. | none |
+| `surface.remote.verbs` | What remote control may do; can only be less than the built-in limit. | none |
+| `web.view.id` | Short name of a tab on the web page. | none |
+| `web.view.title` | Title of that tab. | none |
+| `web.view.queue` | The saved list that tab shows. | none |
+| `bridges.slack.enabled` | Send notifications to Slack. | `false` |
+| `bridges.slack.mode` | How notifications are sent to Slack. | empty |
+| `bridges.slack.channel` | The Slack channel notifications go to. | empty |
+| `bridges.slack.allowed_user_ids` | Slack users whose replies count; empty means none. | none |
+| `bridges.slack_threads.enabled` | Follow Slack threads where Claude is active. | `false` |
+| `bridges.slack_threads.claude_user_id` | Slack user id of the Claude app. | none |
+| `bridges.slack_threads.channels` | Slack channels scanned for threads Claude replied in. | none |
+| `bridges.slack_threads.credential` | Where the stored Slack login is kept: `keychain:<name>` or `env:<VAR>`. | `keychain:slack-user` |
+| `bridges.slack_threads.poll_secs` | How often Neil checks Slack for new replies. | `60` |
+| `bridges.slack_threads.lookback_hours` | How far back Neil looks for threads to follow. | `72` |
+| `bridges.slack_threads.workspace_host` | Your Slack address, used for "open in Slack" links. | none |
+| `integrations.narro.enabled` | Browser checks through the Narro program. | `false` |
+| `integrations.narro.bin` | The Narro program to run. | `narro` |
+| `integrations.narro.allowed_hosts` | Sites a browser check may open. | none |
+| `integrations.narro.viewport` | Window size of the browser, as width x height. | `1280x800` |
+| `integrations.narro.timeout_secs` | Time limit for each browser check. | `120` |
+| `backup.dir` | Where database copies go. | `<data_dir>/backups` |
+| `backup.keep` | How many database copies are kept. | `7` |
+| `backup.interval_secs` | How often a database copy is made, in seconds; 0 is off. | off |
+| `update.auto` | Check for a new Neil version at start. | `true` |
+<!-- config-docs:end -->
+
+Where the file lives: `neil config path` lists every layer, marks which exist and shows where `neil init` writes. Lookup order, each later layer only narrowing the earlier ones: `/etc/neil/neil.toml`, `$XDG_CONFIG_HOME/neil/neil.toml`, `~/.config/neil/neil.toml`, `%APPDATA%\neil\neil.toml` (Windows), `./neil.toml` (restricted), the file named by `NEIL_CONFIG`, then `--config`. An invalid file puts Neil in safe mode (see [SECURITY.md](SECURITY.md)).
+
 Layering (`/etc` → `~/.config` → `./neil.toml` → `--config`; later layers may only narrow): surfaces stay enabled only if every layer enables them; `[write.*]` entries survive only if identical in the earlier layer; `[[repos]]` merge per slug — `policy` may only stay or drop to `none`, `auto_merge` = earlier ∧ later, slugs new in a later layer get `none`/no auto-merge; `claude_bin` is fixed by the first layer that sets it; `[bridges.slack]` can only be narrowed — a later layer cannot introduce it (put it in your user config), `enabled` = earlier ∧ later, `mode` may drop socket → webhook but never upgrade (omitted ⇒ kept), `channel` is fixed by the first layer that sets it, `allowed_user_ids` intersect; omitting the section keeps the earlier one.
 
 Web surface: requests must carry `Host: 127.0.0.1:<port>` or `localhost:<port>`; a POST with an `Origin` must be same-origin. Every request also needs this launch's random token (new on each start, never written to disk or the log); without it the answer is `401`. At start Neil prints `neil: open the web surface at http://127.0.0.1:<port>/auth/<token>` once on stderr: opening it sets an `HttpOnly; SameSite=Strict` cookie `neil_token_<port>` and redirects to `/`, a list of the `[[web.view]]` pages. Scripts send the token as the `X-Neil-Token` header instead. `POST /api/answer` needs `{id, answer, guard}` where `guard` is the single-use nonce from `GET /api/guard/{id}` (response `{guard, session_id, state, expires_in_secs}`); the server keeps the guard itself, so a nonce is refused (`409`) once used, after 30 s, or if unknown. Responses carry `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and a `default-src 'none'; style-src 'self'` content security policy (the one stylesheet, `/assets/web.css`, is same-origin and needs the token like every route).

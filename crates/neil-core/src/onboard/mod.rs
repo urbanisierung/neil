@@ -1,0 +1,15 @@
+//! First-run onboarding: read-only environment detection (spec §6).
+
+pub mod answers;
+pub mod detect;
+pub mod probe;
+pub mod state;
+pub mod write;
+
+pub use answers::{Answers, Field, FieldCheck};
+pub use detect::{
+    Availability, BuildFeatures, Claude, Detected, DirHit, Gh, LayerHit, Limits, Login, detect,
+    detect_claude,
+};
+pub use probe::{Probe, SystemProbe};
+pub use state::{State, Step, StepState, should_show_plan};

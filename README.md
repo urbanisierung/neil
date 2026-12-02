@@ -4,6 +4,16 @@ Desktop mission control for Claude Code cloud sessions: a fleet tree with traffi
 
 Website and docs: built from [`site/`](site/README.md), deployed to Cloudflare Pages.
 
+## Quick start
+
+```sh
+neil                 # opens on built-in defaults; the setup plan appears on first start
+neil init --yes      # or: detect your setup and write a minimal config, no questions
+neil doctor          # check Claude, git, gh, the data folder and the config
+```
+
+No config file is needed. Without one, `neil` prints `neil: no config file, using defaults. Set up: neil init` and runs. A broken config never stops it: Neil starts in safe mode ([docs/SECURITY.md](docs/SECURITY.md)).
+
 ## Build & run
 
 ```sh
@@ -82,7 +92,11 @@ neil [--config PATH] [--inbox]       # GUI (or headless host without `gui`); --i
 neil demo [--inbox]                  # GUI on scripted in-memory sessions (feature `gui`)
 neil spawn --repo o/r --task "..." [--env ID] [--parent SID] [--title T]
 neil explain <SESSION_ID> [--json]
+neil init [--yes] [--print] [--merge|--force]   # detect, show, write a minimal config (exit 3: file exists and --yes)
+neil doctor [--json]                 # every failure has a fix line
 neil config check [PATH]             # exit 0 ok / 2 with all errors
+neil config explain [KEY]            # what a setting does, its default, current value, which layer set it
+neil config path                     # the config layers, which exist, where `neil init` writes
 neil backup [--out PATH]             # consistent db snapshot (safe while running)
 neil restore PATH                    # replace the db from a backup (Neil must be quit)
 neil secret set slack-webhook        # stdin -> keychain (feature `keychain`)
@@ -91,7 +105,7 @@ neil plugin install DIR | list [--json] | enable NAME --grant a,b|--grant-all | 
 
 ## Config
 
-`neil.toml`, layered `/etc/neil` < `~/.config/neil` < `./neil.toml` < `--config`. Layers can only narrow guards. See [docs/CONFIG.md](docs/CONFIG.md), [examples/neil.toml](examples/neil.toml), [docs/SECURITY.md](docs/SECURITY.md).
+`neil.toml` is optional. Layers, lowest first: `/etc/neil`, `$XDG_CONFIG_HOME/neil`, `~/.config/neil`, `%APPDATA%\neil` (Windows), `./neil.toml`, `NEIL_CONFIG`, `--config`. Layers can only narrow guards. See [docs/CONFIG.md](docs/CONFIG.md), [examples/neil.toml](examples/neil.toml), [docs/SECURITY.md](docs/SECURITY.md).
 
 CLI tools for sessions (gh, kubectl, psql, scripts): `neil tools add|list|test|preview|remove`, with allow/deny argv patterns and keychain-backed auth. See [docs/TOOLS.md](docs/TOOLS.md).
 

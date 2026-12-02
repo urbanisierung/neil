@@ -138,6 +138,17 @@ fn pairs() -> Vec<(String, String, f64)> {
     for l in ["light-green", "light-red"] {
         add(l, "bg-raised", 4.5);
     }
+    // onboarding: step states as text in the setup rail and checklist (panel, card, the
+    // current step's selection tint, where "done" turns to plain fg), the plan's tags, the
+    // safe-mode banner
+    for s in ["bg-panel", "bg-raised"] {
+        add("light-green", s, 4.5);
+    }
+    for s in ["bg-panel", "bg-raised", "sel"] {
+        add("red-fg", s, 4.5);
+    }
+    add("warn-fg", "bg-raised", 4.5);
+    add("accent", "sel", 4.5);
     // terminal
     add("term-fg", "bg", 7.0);
     for n in (1..=7).chain(9..=15) {

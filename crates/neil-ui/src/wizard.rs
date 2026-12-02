@@ -46,10 +46,8 @@ fn choices(cfg: &Config, from: &str, profile: Option<&str>) -> Vec<String> {
             .map(|r| r.slug.to_string())
             .filter(|s| repo_ok(s))
             .collect(),
-        "environments" => cfg
-            .environments
-            .iter()
-            .map(|e| e.id.clone())
+        "environments" => neil_core::config::environment_names(cfg)
+            .into_iter()
             .filter(|e| env_ok(e))
             .collect(),
         "queues" => cfg.queue.iter().map(|q| q.name.clone()).collect(),

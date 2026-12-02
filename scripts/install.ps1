@@ -110,7 +110,7 @@ function Install-Neil {
             $env:Path = "$env:Path;$installDir"
             Write-Host "neil-install: added $installDir to your user PATH (restart your terminal)"
         }
-        Write-Host "neil-install: run 'neil --help' to get started; 'neil update' keeps it current"
+        Write-Host "neil-install: Run: neil    ('neil update' keeps it current)"
     }
     finally {
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmp
