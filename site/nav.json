@@ -1,7 +1,7 @@
 {
   "groups": [
     { "title": "Start", "items": ["getting-started", "install"] },
-    { "title": "Use", "items": ["desktop-app", "keyboard", "profiles", "backup", "slack-threads"] },
+    { "title": "Use", "items": ["desktop-app", "keyboard", "profiles", "local", "backup", "slack-threads"] },
     { "title": "Configure", "items": ["config", "security"] },
     { "title": "Project", "items": ["faq", "spec", "ux", "plan"] }
   ],
@@ -10,6 +10,7 @@
     "config": "Configuration",
     "security": "Security model",
     "profiles": "Profiles",
+    "local": "Local sessions",
     "backup": "Backup",
     "spec": "Architecture",
     "ux": "UX design",
