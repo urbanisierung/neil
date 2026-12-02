@@ -182,9 +182,11 @@ pub fn render(
         }
         check_secret_value(p, v)?;
     }
+    // A new file starts empty; the header is prepended at the end so it stays on top.
+    let fresh = !matches!((mode, existing), (Mode::Edit | Mode::Merge, Some(_)));
     let base = match (mode, existing) {
         (Mode::Edit | Mode::Merge, Some(t)) => t.to_string(),
-        _ => HEADER.to_string(),
+        _ => String::new(),
     };
     let mut doc: DocumentMut = base
         .parse()
@@ -233,7 +235,12 @@ pub fn render(
         }
     }
 
-    let text = doc.to_string();
+    let body = doc.to_string();
+    let text = if fresh {
+        format!("{HEADER}{}", body.trim_start_matches('\n'))
+    } else {
+        body
+    };
     let cfg = load_str(&text).map_err(|e| WriteError::Invalid(vec![e]))?;
     validate(&cfg).map_err(WriteError::Invalid)?;
     Ok(text)

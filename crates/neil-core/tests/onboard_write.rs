@@ -181,3 +181,15 @@ fn repos_array_of_tables() {
     let slugs: Vec<_> = c.repos.iter().map(|r| r.slug.as_str()).collect();
     assert_eq!(slugs, ["mine/handwritten", "acme/web"]);
 }
+
+#[test]
+fn header_is_first_line() {
+    use neil_core::onboard::write::{Edits, HEADER, Mode, render};
+    let e = Edits {
+        sets: vec![("notify.enabled".into(), toml::Value::Boolean(false))],
+        add_repos: vec!["o/r".into()],
+        remove_repos: vec![],
+    };
+    let t = render(None, &e, Mode::New, &|_| Ok(())).unwrap();
+    assert!(t.starts_with(HEADER), "{t}");
+}
