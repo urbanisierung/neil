@@ -77,9 +77,13 @@ neil demo [--inbox]                  # GUI on scripted in-memory sessions (featu
 neil spawn --repo o/r --task "..." [--env ID] [--parent SID] [--title T]
 neil explain <SESSION_ID> [--json]
 neil config check [PATH]             # exit 0 ok / 2 with all errors
+neil backup [--out PATH]             # consistent db snapshot (safe while running)
+neil restore PATH                    # replace the db from a backup (Neil must be quit)
 neil secret set slack-webhook        # stdin -> keychain (feature `keychain`)
 ```
 
 ## Config
 
 `neil.toml`, layered `/etc/neil` < `~/.config/neil` < `./neil.toml` < `--config`. Layers can only narrow guards. See [docs/CONFIG.md](docs/CONFIG.md), [examples/neil.toml](examples/neil.toml), [docs/SECURITY.md](docs/SECURITY.md).
+
+CLI tools for sessions (gh, kubectl, psql, scripts): `neil tools add|list|test|preview|remove`, with allow/deny argv patterns and keychain-backed auth. See [docs/TOOLS.md](docs/TOOLS.md).

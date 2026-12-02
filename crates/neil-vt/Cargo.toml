@@ -1,6 +1,6 @@
 [package]
 name = "neil-vt"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
 
@@ -22,4 +22,13 @@ version = "0.2.2"
 optional = true
 
 [dev-dependencies]
+criterion = { version = "0.5", default-features = false }
 proptest.workspace = true
+
+[[bench]]
+name = "vt"
+harness = false
+
+[[bench]]
+name = "budgets"
+harness = false

@@ -302,7 +302,7 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let p = d.join("neil.toml");
         std::fs::write(&p, cfg).unwrap();
-        (Arc::new(crate::wire::build_wire(&[p]).unwrap()), d)
+        (Arc::new(crate::wire::build_wire(&[p], None).unwrap()), d)
     }
 
     async fn call(w: &Arc<Wire>, r: Request<Body>) -> StatusCode {
@@ -407,7 +407,7 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let p = d.join("neil.toml");
         std::fs::write(&p, cfg).unwrap();
-        let w = Arc::new(crate::wire::build_wire(&[p]).unwrap());
+        let w = Arc::new(crate::wire::build_wire(&[p], None).unwrap());
         w.db.insert_session(&SessionRow {
             id: SessionId::new(),
             parent_id: None,
@@ -423,6 +423,7 @@ mod tests {
             created_at: 1,
             updated_at: 1,
             archived_at: None,
+            profile: "default".into(),
         })
         .unwrap();
         let r = router(w.clone())

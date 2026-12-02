@@ -1,0 +1,64 @@
+# Test the one-command installers against a fake release (no network to GitHub).
+name: release-install-test
+on:
+  push:
+    paths: ["scripts/install*", "scripts/test-install.sh", ".github/workflows/release-install-test.yml"]
+  pull_request:
+    paths: ["scripts/install*", "scripts/test-install.sh", ".github/workflows/release-install-test.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sh:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: shellcheck scripts/install.sh scripts/test-install.sh
+      - if: runner.os == 'macOS'
+        # macOS has shasum, not sha256sum; the test fixture uses sha256sum.
+        run: mkdir -p "$RUNNER_TEMP/bin" && printf '#!/bin/sh\nexec shasum -a 256 "$@"\n' > "$RUNNER_TEMP/bin/sha256sum" && chmod +x "$RUNNER_TEMP/bin/sha256sum" && echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: sh scripts/test-install.sh
+
+  ps1:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          $r = Invoke-ScriptAnalyzer -Path scripts/install.ps1 -Severity Warning,Error -ExcludeRule PSAvoidUsingWriteHost
+          $r | Format-Table
+          if ($r) { exit 1 }
+      - name: Install from a fake release
+        shell: pwsh
+        run: |
+          $w = Join-Path $env:RUNNER_TEMP 'fake'
+          $ver = '9.8.7'; $name = "neil-$ver-x86_64-pc-windows-msvc"
+          New-Item -ItemType Directory -Force "$w/rel/v$ver", "$w/pkg/$name" | Out-Null
+          Copy-Item "$env:WINDIR/System32/whoami.exe" "$w/pkg/$name/neil.exe"
+          Compress-Archive -Path "$w/pkg/$name" -DestinationPath "$w/rel/v$ver/$name.zip"
+          $h = (Get-FileHash -Algorithm SHA256 "$w/rel/v$ver/$name.zip").Hash.ToLowerInvariant()
+          Set-Content "$w/rel/v$ver/$name.zip.sha256" "$h  $name.zip"
+          Set-Content "$w/latest.json" "{`"tag_name`": `"v$ver`"}"
+          $srv = Start-Process python -ArgumentList '-m','http.server','8765','--bind','127.0.0.1','--directory',$w -PassThru
+          Start-Sleep 2
+          $env:NEIL_API_URL = 'http://127.0.0.1:8765/latest.json'
+          $env:NEIL_DOWNLOAD_URL = 'http://127.0.0.1:8765/rel'
+          $env:NEIL_INSTALL_DIR = "$w/bin"
+          try {
+            ./scripts/install.ps1
+            if (-not (Test-Path "$w/bin/neil.exe")) { throw 'not installed' }
+            # Mismatch must fail and keep the installed binary.
+            Set-Content "$w/rel/v$ver/$name.zip.sha256" ('0' * 64)
+            $failed = $false
+            try { ./scripts/install.ps1 } catch { $failed = $true; Write-Host "expected failure: $_" }
+            if (-not $failed) { throw 'checksum mismatch accepted' }
+            if (-not (Test-Path "$w/bin/neil.exe")) { throw 'binary removed on mismatch' }
+          } finally { Stop-Process -Id $srv.Id -Force }

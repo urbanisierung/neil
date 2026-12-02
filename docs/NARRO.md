@@ -125,5 +125,7 @@ reachable from it.
 has a failing UI test with three findings and a screenshot
 (`docs/screenshots/58-narro-result.png`, `59-narro-prompt.png`).
 
-Profiles: there is no `profiles` concept in this release. When one lands, the section can
-move under a profile with the same narrowing rules.
+**Profiles.** `[profiles.<name>] narro_hosts = ["localhost"]` limits checks for that
+profile's sessions to those hosts of the global `allowed_hosts` (intersection). `[]` turns
+checks off for the profile, and leaving it out keeps the global list. Later config layers
+can only intersect it.

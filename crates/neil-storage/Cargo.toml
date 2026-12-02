@@ -1,6 +1,6 @@
 [package]
 name = "neil-storage"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
 
@@ -16,4 +16,13 @@ thiserror.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+criterion = { version = "0.5", default-features = false }
 tempfile.workspace = true
+
+[[bench]]
+name = "storage"
+harness = false
+
+[[bench]]
+name = "budgets"
+harness = false

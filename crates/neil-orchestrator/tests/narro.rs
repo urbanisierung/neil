@@ -348,3 +348,41 @@ async fn one_check_at_a_time() {
     slow.0.notify_one();
     assert!(first.await.unwrap().is_ok());
 }
+
+#[tokio::test]
+async fn a_profile_narrows_the_hosts_for_its_sessions() {
+    let mut c = on();
+    c.global.default_profile = "work".into();
+    c.profiles.insert(
+        "work".into(),
+        neil_core::config::Profile {
+            narro_hosts: Some(vec!["localhost".into()]),
+            ..Default::default()
+        },
+    );
+    let h = harness(c, vec![]);
+    let dir = tempfile::tempdir().unwrap();
+    h.o.set_narro(Arc::new(FakeNarro::default()), dir.path().to_path_buf());
+    let id = session(&h).await;
+    assert!(
+        h.o.narro_check(
+            &id,
+            CheckKind::Screenshot,
+            "http://localhost/",
+            Surface::Local
+        )
+        .await
+        .is_ok()
+    );
+    // Globally allowed, but not for this profile.
+    assert!(matches!(
+        h.o.narro_check(
+            &id,
+            CheckKind::Screenshot,
+            "https://pr-1.preview.dev/",
+            Surface::Local
+        )
+        .await,
+        Err(OrchError::Narro(NarroError::Target(_)))
+    ));
+}

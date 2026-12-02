@@ -229,6 +229,7 @@ Narrowing (`narrow.rs`): compiled-in `GuardCeiling { verbs: &[..], shapes: &[..]
 | Question in a notification: redacted then cut (140), local bridges only; trace logs bridge + rule only | `Orchestrator::notify` / `pending_question`, `CommBridge::local` | `e2e_lifecycle.rs`, `slack.rs` |
 | Browser only ever gets a GitHub pull URL | `neil_ui::PrLink` | `neil-ui/tests/iter3.rs` |
 | Local web binds 127.0.0.1 only | `neil-desktop::web::LoopbackAddr` (only ctor: `LoopbackAddr::new(port)`) | `cli.rs` / unit test |
+| Registered CLI tools run only within allow/deny argv patterns, without a shell, with secrets resolved only into the child env | `neil-tools`, `neil-desktop::tools` | `neil-tools/tests/{pattern,run,mcp,claude}.rs`, `tools_cli.rs` |
 
 ---
 

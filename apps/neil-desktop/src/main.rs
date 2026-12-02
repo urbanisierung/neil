@@ -3,13 +3,14 @@ mod cli;
 #[cfg(feature = "gui")]
 mod demo;
 mod source;
+mod tools;
 #[cfg(feature = "web")]
 mod web;
 mod wire;
 
 use anyhow::{Result, anyhow};
 use clap::Parser;
-use cli::{Cli, Cmd, ConfigCmd, SecretCmd};
+use cli::{Cli, Cmd, ConfigCmd, NotifyCmd, SecretCmd, ToolsCmd};
 use neil_core::{EnvId, RepoSlug, SessionId};
 use neil_orchestrator::SpawnRequest;
 use neil_storage::SessionStatus;
@@ -55,9 +56,93 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 }
             })
         }
-        Some(Cmd::Secret(SecretCmd::Set { name })) => secret_set(&name),
+        Some(Cmd::Notify(NotifyCmd::Test { kind })) => notify_test(&paths, kind.as_deref()),
+        Some(Cmd::Secret(SecretCmd::Set { name })) => {
+            // Secrets are per profile: resolve the profile like the app does.
+            let profile = match wire::load_validated(&paths) {
+                Ok(cfg) => wire::resolve_profile(&cfg, cli.profile.as_deref())?,
+                Err(_) => cli
+                    .profile
+                    .clone()
+                    .unwrap_or_else(|| neil_core::config::DEFAULT_PROFILE.into()),
+            };
+            if !neil_core::config::valid_profile_name(&profile) {
+                return Err(anyhow!("invalid profile name {profile:?}"));
+            }
+            secret_set(&neil_core::config::profile::secret_account(&profile, &name))
+        }
+        Some(Cmd::Tools(t)) => {
+            let file = tools::file_or_default(t.file);
+            let profile = || -> Result<String> {
+                let p = match wire::load_validated(&paths) {
+                    Ok(cfg) => wire::resolve_profile(&cfg, cli.profile.as_deref())?,
+                    Err(_) => cli
+                        .profile
+                        .clone()
+                        .unwrap_or_else(|| neil_core::config::DEFAULT_PROFILE.into()),
+                };
+                if !neil_core::config::valid_profile_name(&p) {
+                    return Err(anyhow!("invalid profile name {p:?}"));
+                }
+                Ok(p)
+            };
+            match t.cmd {
+                ToolsCmd::Add(add) => {
+                    let cli::AddTool {
+                        name,
+                        bin,
+                        purpose,
+                        allow,
+                        deny,
+                        env,
+                        pass_env,
+                        expose,
+                        cwd,
+                        timeout,
+                        test,
+                        only_profile,
+                    } = *add;
+                    let mut d = neil_tools::ToolDef::new(&name, &bin, &purpose);
+                    d.allow = allow;
+                    d.deny = deny;
+                    d.env = env
+                        .iter()
+                        .map(|e| tools::parse_env(e))
+                        .collect::<Result<_>>()?;
+                    d.pass_env = pass_env;
+                    d.expose = match expose.as_str() {
+                        "mcp" => neil_tools::Expose::Mcp,
+                        "bash" => neil_tools::Expose::Bash,
+                        "both" => neil_tools::Expose::Both,
+                        x => return Err(anyhow!("--expose {x:?}: use mcp | bash | both")),
+                    };
+                    d.cwd = cwd;
+                    d.timeout_secs = timeout;
+                    if let Some(t) = test {
+                        d.test = t.split_whitespace().map(String::from).collect();
+                    }
+                    d.profiles = only_profile;
+                    let mut reg = neil_tools::Registry::load(&file)?;
+                    reg.upsert(d)?;
+                    reg.save(&file)?;
+                    println!("registered {name} in {}", file.display());
+                    Ok(ExitCode::SUCCESS)
+                }
+                ToolsCmd::List { json } => tools::list(&file, json),
+                ToolsCmd::Test { name } => tools::test(&file, name.as_deref(), &profile()?).await,
+                ToolsCmd::Remove { name } => {
+                    let mut reg = neil_tools::Registry::load(&file)?;
+                    reg.remove(&name)?;
+                    reg.save(&file)?;
+                    println!("removed {name}");
+                    Ok(ExitCode::SUCCESS)
+                }
+                ToolsCmd::Preview => tools::preview(&file, &profile()?),
+                ToolsCmd::Mcp => tools::mcp(&file, &profile()?).await,
+            }
+        }
         Some(Cmd::Explain { session, json }) => {
-            let w = wire::build_wire(&paths)?;
+            let w = wire::build_wire(&paths, cli.profile.as_deref())?;
             let id: SessionId = parse(&session)?;
             let row = w.db.get_session(&id)?;
             let events = w.db.events_since(&id, 0)?;
@@ -85,13 +170,14 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             parent,
             title,
         }) => {
-            let w = wire::build_wire(&paths)?;
+            let w = wire::build_wire(&paths, cli.profile.as_deref())?;
             let req = SpawnRequest {
                 repo: repo.as_deref().map(parse::<RepoSlug>).transpose()?,
                 env: env.as_deref().map(parse::<EnvId>).transpose()?,
                 task,
                 title,
                 parent: parent.as_deref().map(parse::<SessionId>).transpose()?,
+                profile: None, // the orchestrator's active profile (resolved from --profile)
             };
             let id = w.orchestrator.spawn(req).await?;
             println!("{id}");
@@ -116,7 +202,51 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         }
         #[cfg(feature = "gui")]
         Some(Cmd::Demo) => demo::run().await,
-        None => run_app(&paths).await,
+        Some(Cmd::Update { check }) => self_update(check).await,
+        Some(Cmd::Backup { out }) => backup_cmd(&paths, out),
+        Some(Cmd::Restore { path }) => restore_cmd(&paths, &path),
+        None => run_app(&paths, cli.profile.as_deref()).await,
+    }
+}
+
+/// `neil notify test [kind]`: needs only the config, not the database.
+fn notify_test(paths: &[std::path::PathBuf], kind: Option<&str>) -> Result<ExitCode> {
+    use neil_bridge::{Notifier, NotifyKind, NotifyOutcome, NotifyRequest};
+    let cfg = wire::load_validated(paths).map_err(|es| {
+        anyhow!(
+            es.iter()
+                .map(|e| e.to_string())
+                .collect::<Vec<_>>()
+                .join("; ")
+        )
+    })?;
+    let kind = match kind {
+        None => NotifyKind::Test,
+        Some(k) => NotifyKind::parse(k).ok_or_else(|| anyhow!("unknown kind {k:?}"))?,
+    };
+    let n = Notifier::os(cfg.notify.clone(), neil_runner::Redactor::default());
+    let r = NotifyRequest::new(
+        kind,
+        "neil test notification",
+        format!("This is a test ({}).", kind.as_str()),
+    );
+    // The test kind skips the policy; other kinds are the real thing, so say if one is held back.
+    let ctx = neil_bridge::NotifyCtx::live(n.cfg());
+    match n.send_with(&r, ctx, Box::new(|| println!("clicked"))) {
+        Ok(NotifyOutcome::Shown) => {
+            println!("sent {} notification", kind.as_str());
+            // Give a click on the notification a moment to report back.
+            std::thread::sleep(Duration::from_secs(2));
+            Ok(ExitCode::SUCCESS)
+        }
+        Ok(NotifyOutcome::Skipped(s)) => {
+            println!("not shown: {}", s.as_str());
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(e) => {
+            eprintln!("notification failed: {e}");
+            Ok(ExitCode::from(1))
+        }
     }
 }
 
@@ -138,10 +268,107 @@ fn secret_set(name: &str) -> Result<ExitCode> {
     }
 }
 
-async fn run_app(paths: &[std::path::PathBuf]) -> Result<ExitCode> {
-    let w = Arc::new(wire::build_wire(paths)?);
+fn backup_dir(cfg: &neil_core::config::Config) -> std::path::PathBuf {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    match cfg.backup.as_ref().and_then(|b| b.dir.as_deref()) {
+        Some(d) => neil_core::config::expand_home(d, home.as_deref()),
+        None => wire::data_dir(cfg).join("backups"),
+    }
+}
+
+fn backup_cmd(paths: &[std::path::PathBuf], out: Option<std::path::PathBuf>) -> Result<ExitCode> {
+    let cfg = wire::load_validated(paths).map_err(|es| anyhow!("{}", es[0]))?;
+    let db = wire::data_dir(&cfg).join("neil.db");
+    if !db.exists() {
+        return Err(anyhow!("no database at {}", db.display()));
+    }
+    let out = out.unwrap_or_else(|| {
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        backup_dir(&cfg).join(neil_storage::backup_name(now))
+    });
+    neil_storage::backup_file(&db, &out)?;
+    println!("{}", out.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+fn restore_cmd(paths: &[std::path::PathBuf], backup: &std::path::Path) -> Result<ExitCode> {
+    let cfg = wire::load_validated(paths).map_err(|es| anyhow!("{}", es[0]))?;
+    let dir = wire::data_dir(&cfg);
+    let _lock = neil_storage::AppLock::acquire(&dir)?;
+    let aside = neil_storage::restore(backup, &dir.join("neil.db"))?;
+    println!(
+        "restored {}; previous database kept at {}",
+        backup.display(),
+        aside.display()
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Periodic backup + rotation while the app runs; errors are logged, never fatal.
+fn spawn_auto_backup(w: &wire::Wire, stop: CancellationToken) {
+    let Some(b) = w.cfg.backup.clone().filter(|b| b.interval_secs > 0) else {
+        return;
+    };
+    let dir = backup_dir(&w.cfg);
+    let db = w.db.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(b.interval_secs));
+        tick.tick().await;
+        loop {
+            tokio::select! {
+                _ = stop.cancelled() => return,
+                _ = tick.tick() => {}
+            }
+            let (db, dir) = (db.clone(), dir.clone());
+            let keep = b.keep.max(1) as usize;
+            let r = tokio::task::spawn_blocking(move || {
+                let now = time::OffsetDateTime::now_utc().unix_timestamp();
+                let dest = dir.join(neil_storage::backup_name(now));
+                if !dest.exists() {
+                    db.backup_to(&dest)?;
+                }
+                neil_storage::rotate(&dir, keep).map(|_| ())
+            })
+            .await;
+            match r {
+                Ok(Ok(())) => tracing::info!("database backup written"),
+                Ok(Err(e)) => tracing::error!("database backup failed: {e}"),
+                Err(e) => tracing::error!("database backup task failed: {e}"),
+            }
+        }
+    });
+}
+
+async fn self_update(check: bool) -> Result<ExitCode> {
+    use neil_update::Outcome;
+    match neil_update::update(env!("CARGO_PKG_VERSION"), check).await? {
+        Outcome::UpToDate(v) => println!("neil {v} is up to date"),
+        Outcome::Available(v) => println!("neil {v} is available; run `neil update`"),
+        Outcome::Updated { from, to } => println!("updated neil {from} -> {to}"),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<ExitCode> {
+    // Lock before the database is opened or migrated, so `neil restore` can never swap the
+    // file under a starting app.
+    let cfg = wire::load_validated(paths).map_err(|es| {
+        anyhow!(
+            es.iter()
+                .map(|e| e.to_string())
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
+    })?;
+    let _app_lock = neil_storage::AppLock::acquire(&wire::data_dir(&cfg))
+        .map_err(|_| anyhow!("Neil is already running (or its data dir is not writable)"))?;
+    let w = Arc::new(wire::build_wire(paths, profile)?);
+    if neil_update::auto_check_allowed(w.cfg.update.auto, |k| std::env::var(k).ok()) {
+        neil_update::spawn_startup_check(env!("CARGO_PKG_VERSION"), wire::data_dir(&w.cfg));
+    }
     w.orchestrator.recover().await?;
     let stop = CancellationToken::new();
+    spawn_auto_backup(&w, stop.clone());
     #[cfg(feature = "web")]
     tokio::spawn(web::serve(w.clone(), stop.clone()));
     source::spawn_all(&w, stop.clone());
@@ -159,6 +386,7 @@ async fn run_app(paths: &[std::path::PathBuf]) -> Result<ExitCode> {
             build: Arc::new(move |s, f| b.board(s, f)),
             term: Arc::new(move |id, back| t.term(id, back)),
             notices: Arc::new(move || n.notices()),
+            tools: Arc::new(tools::lines),
             detail: Arc::new(move |id| d.detail(id)),
             why: Arc::new(move |id| y.why(id)),
             open: Arc::new(wire::open_in_browser),

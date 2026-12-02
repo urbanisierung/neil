@@ -293,6 +293,7 @@ pub async fn run() -> Result<ExitCode> {
                         task: s.title.into(),
                         title: Some(s.title.into()),
                         parent,
+                        profile: None,
                     })
                     .await?;
                 // Queued sessions (over the concurrency cap) have no terminal yet.
@@ -328,6 +329,7 @@ pub async fn run() -> Result<ExitCode> {
                     created_at: now - age,
                     updated_at: now,
                     archived_at: None,
+                    profile: "default".into(),
                 })?;
                 for (ago, kind, data) in *events {
                     w.db.append_event(
@@ -442,6 +444,8 @@ pub async fn run() -> Result<ExitCode> {
         build: Arc::new(move |s, f| b.board(s, f)),
         term: Arc::new(move |id, back| t.term(id, back)),
         notices: Arc::new(move || n.notices()),
+        // The demo never reads the real tool registry.
+        tools: Arc::new(Vec::new),
         detail: Arc::new(move |id| d.detail(id)),
         why: Arc::new(move |id| y.why(id)),
         // The demo starts no process: "open in browser" only reports what it would open.

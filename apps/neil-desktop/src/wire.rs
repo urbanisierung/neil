@@ -47,11 +47,8 @@ pub struct Wire {
 }
 
 pub fn data_dir(cfg: &Config) -> PathBuf {
-    let d = &cfg.global.data_dir;
-    match (d.strip_prefix("~/"), std::env::var_os("HOME")) {
-        (Some(rest), Some(h)) => Path::new(&h).join(rest),
-        _ => PathBuf::from(d),
-    }
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    neil_core::config::expand_home(&cfg.global.data_dir, home.as_deref())
 }
 
 /// Load layered config and run full validation; returns every error.
@@ -78,10 +75,21 @@ fn join_errors(es: Vec<ConfigError>) -> anyhow::Error {
     )
 }
 
-pub fn build_wire(paths: &[PathBuf]) -> Result<Wire> {
+/// `--profile` > `NEIL_PROFILE` > `global.default_profile` (see `neil_core::config::profile`).
+pub fn resolve_profile(cfg: &Config, cli: Option<&str>) -> Result<String> {
+    let env = std::env::var(neil_core::config::PROFILE_ENV).ok();
+    neil_core::config::active_profile_name(cfg, cli, env.as_deref()).map_err(|e| anyhow!("{e}"))
+}
+
+pub fn build_wire(paths: &[PathBuf], profile: Option<&str>) -> Result<Wire> {
     let cfg = load_validated(paths).map_err(join_errors)?;
     let dir = data_dir(&cfg);
-    let w = wire_from(cfg, &dir, Arc::new(CloudCliBackend::new()))?;
+    let profile = resolve_profile(&cfg, profile)?;
+    let backend = Arc::new(crate::tools::ToolingBackend {
+        inner: Arc::new(CloudCliBackend::new()),
+        file: neil_tools::Registry::default_path(),
+    });
+    let w = wire_from(cfg, &dir, backend, profile)?;
     install_narro(&w, &dir);
     Ok(w)
 }
@@ -108,10 +116,16 @@ pub fn build_wire_in(cfg: Config, dir: &Path, backend: Arc<dyn SessionBackend>) 
         compile_expr: &neil_rules::compile_check,
     };
     validate(&cfg, &ctx).map_err(join_errors)?;
-    wire_from(cfg, dir, backend)
+    let profile = resolve_profile(&cfg, None)?;
+    wire_from(cfg, dir, backend, profile)
 }
 
-fn wire_from(cfg: Config, dir: &Path, backend: Arc<dyn SessionBackend>) -> Result<Wire> {
+fn wire_from(
+    cfg: Config,
+    dir: &Path,
+    backend: Arc<dyn SessionBackend>,
+    profile: String,
+) -> Result<Wire> {
     std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     let db = Db::open(&dir.join("neil.db"))?;
     let cfg = Arc::new(cfg);
@@ -124,8 +138,10 @@ fn wire_from(cfg: Config, dir: &Path, backend: Arc<dyn SessionBackend>) -> Resul
         RunnerPolicy::with_writes(&writes)?,
         Redactor::default(),
     ));
-    let bridges: Vec<Arc<dyn CommBridge>> =
-        vec![Arc::new(OsNotifyBridge::new(Redactor::default()))];
+    let os_bridge = OsNotifyBridge::with_config(cfg.notify.clone(), Redactor::default());
+    // Other features send through `neil_bridge::send_notification`.
+    neil_bridge::install_notifier(os_bridge.notifier());
+    let bridges: Vec<Arc<dyn CommBridge>> = vec![Arc::new(os_bridge)];
     let orchestrator = Orchestrator::new(Deps {
         cfg: cfg.clone(),
         db: db.clone(),
@@ -136,6 +152,7 @@ fn wire_from(cfg: Config, dir: &Path, backend: Arc<dyn SessionBackend>) -> Resul
         bridges,
         clock: Arc::new(SystemClock),
         redactor: Arc::new(Redactor::default()),
+        profile,
     });
     Ok(Wire {
         gh: GhClient::new(runner.clone()),

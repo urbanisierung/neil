@@ -11,6 +11,7 @@
 | Secrets only stdin/keychain; never logged/stored | `Secret` (no Debug/Serialize), `Redactor` on events, logs, bridge text | `redact.rs` |
 | Browser checks (Narro): local window only, explicit URL, host allowlist, closed CLI shapes, screenshots only as checked files under the data dir | `neil-narro`, `Orchestrator::narro_check` | `neil-narro/tests/narro.rs`, `neil-orchestrator/tests/narro.rs`, [NARRO.md](NARRO.md) |
 | Local web binds 127.0.0.1 only | `neil-desktop::web::LoopbackAddr` (sole ctor) | `web.rs` tests |
+| Registered CLI tools: argv only within allow patterns (deny wins, none ⇒ denied), no shell, cleared env; auth only as `keychain:`/`env:` refs; MCP-only tools' secrets never in the Claude process; values masked in output; unresolvable ⇒ spawn/call refused | `neil-tools` (`pattern`, `registry`, `run`, `mcp`), `neil-desktop::tools::ToolingBackend` | `neil-tools/tests/*`, `neil-desktop/tests/tools_cli.rs` |
 
 ## Threat notes
 

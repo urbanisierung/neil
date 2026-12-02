@@ -96,8 +96,20 @@ impl Orchestrator {
         let Some((client, root)) = self.narro.client.get() else {
             return Err(OrchError::Denied("no Narro adapter installed"));
         };
-        self.d.db.get_session(id)?;
-        let url = TargetUrl::new(url, &cfg.allowed_hosts)?;
+        let row = self.d.db.get_session(id)?;
+        // A profile can narrow the hosts for its sessions (`profiles.<p>.narro_hosts`).
+        let allowed: Vec<String> = match neil_core::config::profile(&self.d.cfg, &row.profile)
+            .and_then(|p| p.narro_hosts.clone())
+        {
+            Some(only) => cfg
+                .allowed_hosts
+                .iter()
+                .filter(|h| only.contains(h))
+                .cloned()
+                .collect(),
+            None => cfg.allowed_hosts.clone(),
+        };
+        let url = TargetUrl::new(url, &allowed)?;
         let viewport = Viewport::parse(&cfg.viewport)?;
         {
             // One check at a time in this process: each one is a browser.
@@ -162,10 +174,7 @@ impl Orchestrator {
                 })
                 .collect();
             // The allowlist governs where a check starts; say so when the page went elsewhere.
-            for host in off_allowlist(&findings, &cfg.allowed_hosts)
-                .into_iter()
-                .take(5)
-            {
+            for host in off_allowlist(&findings, &allowed).into_iter().take(5) {
                 findings.insert(
                     0,
                     Finding {

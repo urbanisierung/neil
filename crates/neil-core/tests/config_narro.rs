@@ -150,3 +150,16 @@ fn working_directory_layer_cannot_configure_narro() {
     assert!(only_cwd.unwrap().integrations.narro.is_none());
     assert!(with_explicit.unwrap().integrations.narro.unwrap().enabled);
 }
+
+#[test]
+fn profile_narro_hosts_only_narrow_across_layers() {
+    let base =
+        load_str("[profiles.work]\nnarro_hosts = [\"localhost\", \"a.example.com\"]\n").unwrap();
+    let over =
+        load_str("[profiles.work]\nnarro_hosts = [\"a.example.com\", \"evil.com\"]\n").unwrap();
+    let m = merge_narrowing(base, over);
+    assert_eq!(
+        m.profiles["work"].narro_hosts.as_deref(),
+        Some(&["a.example.com".to_string()][..])
+    );
+}

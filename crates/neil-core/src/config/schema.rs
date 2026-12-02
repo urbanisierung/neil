@@ -51,6 +51,10 @@ cfg!(
         pub claude_bin: String,
         #[serde(default = "d_env")]
         pub default_environment: String,
+        /// Profile used when neither `--profile` nor `NEIL_PROFILE` names one. Required as
+        /// soon as more than one `[profiles.*]` exists.
+        #[serde(default)]
+        pub default_profile: String,
     }
 );
 impl Default for Global {
@@ -60,6 +64,7 @@ impl Default for Global {
             max_concurrent_sessions: d_max(),
             claude_bin: d_claude(),
             default_environment: d_env(),
+            default_profile: String::new(),
         }
     }
 }
@@ -281,6 +286,22 @@ cfg!(
         pub queue: String,
     }
 );
+fn d_true() -> bool {
+    true
+}
+cfg!(
+    /// `[update]`: self-update behaviour of the `neil` binary.
+    pub struct UpdateCfg {
+        /// Check GitHub for a newer release at startup (at most daily). `false` opts out.
+        #[serde(default = "d_true")]
+        pub auto: bool,
+    }
+);
+impl Default for UpdateCfg {
+    fn default() -> Self {
+        Self { auto: true }
+    }
+}
 cfg!(
     #[derive(Default)]
     pub struct WebCfg {
@@ -379,6 +400,80 @@ cfg!(
     }
 );
 
+cfg!(
+    /// One Claude login. Everything a spawned `claude` process of this profile sees that
+    /// differs from another profile lives here. Identity fields (`claude_bin`,
+    /// `claude_config_dir`, `home`, `data_dir`) are fixed by the layer that introduces the
+    /// profile; allowlists only narrow in later layers (see `narrow.rs`).
+    #[derive(Default)]
+    pub struct Profile {
+        /// Shown in the top bar and palette; defaults to the profile name.
+        #[serde(default)]
+        pub label: String,
+        /// Program for this profile (default: `global.claude_bin`).
+        #[serde(default)]
+        pub claude_bin: Option<String>,
+        /// `CLAUDE_CONFIG_DIR` for this profile's processes (absolute or `~/…`).
+        #[serde(default)]
+        pub claude_config_dir: Option<String>,
+        /// `HOME` override for this profile's processes (absolute or `~/…`).
+        #[serde(default)]
+        pub home: Option<String>,
+        /// Directory for this profile's own files (UI preferences). The session database
+        /// stays in `global.data_dir` so one window sees every profile.
+        #[serde(default)]
+        pub data_dir: Option<String>,
+        /// Environment for spawns of this profile (default: `global.default_environment`).
+        #[serde(default)]
+        pub default_environment: Option<String>,
+        /// `[[environments]]` ids this profile may use. Absent ⇒ all.
+        #[serde(default)]
+        pub environments: Option<Vec<String>>,
+        /// Repo slugs this profile may spawn on (and the wizard offers). Absent ⇒ all.
+        #[serde(default)]
+        pub repos: Option<Vec<RepoSlug>>,
+        /// Working directories for spawned processes; the first is used.
+        #[serde(default)]
+        pub work_dirs: Vec<String>,
+        /// Bridges that may carry this profile's notifications (`os`, `slack`).
+        /// Absent ⇒ all configured bridges.
+        #[serde(default)]
+        pub notify: Option<Vec<String>>,
+        /// Browser checks (`[integrations.narro]`) for this profile's sessions: only these
+        /// of the global `allowed_hosts`. Absent ⇒ the global list; `[]` ⇒ no checks.
+        #[serde(default)]
+        pub narro_hosts: Option<Vec<String>>,
+    }
+);
+
+fn d_keep() -> u32 {
+    7
+}
+
+cfg!(
+    /// Automatic database backups while the app runs (`neil backup` works without it).
+    pub struct BackupCfg {
+        /// Where rotated backups go (absolute or `~/…`). Default: `<data_dir>/backups`.
+        #[serde(default)]
+        pub dir: Option<String>,
+        /// Backups kept by rotation (oldest removed first), at least 1.
+        #[serde(default = "d_keep")]
+        pub keep: u32,
+        /// Seconds between automatic backups; 0 = off.
+        #[serde(default)]
+        pub interval_secs: u64,
+    }
+);
+impl Default for BackupCfg {
+    fn default() -> Self {
+        Self {
+            dir: None,
+            keep: d_keep(),
+            interval_secs: 0,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
@@ -402,4 +497,114 @@ pub struct Config {
     pub write: BTreeMap<String, WriteCfg>,
     pub bridges: Bridges,
     pub integrations: Integrations,
+    pub profiles: BTreeMap<String, Profile>,
+    pub backup: Option<BackupCfg>,
+    pub update: UpdateCfg,
+    pub notify: NotifyCfg,
+}
+
+/// Event kinds a native notification can announce (`[notify.kinds.<kind>]`).
+pub const NOTIFY_KINDS: [&str; 8] = [
+    "question_waiting",
+    "session_done",
+    "session_failed",
+    "ci_failed",
+    "review_comment",
+    "workflow_done",
+    "slack_reply",
+    "test",
+];
+pub const NOTIFY_URGENCIES: [&str; 3] = ["low", "normal", "critical"];
+
+cfg!(
+    /// `[notify.quiet]`: no notifications between `start` and `end` (local `HH:MM`, may wrap
+    /// midnight). Both empty = no quiet hours.
+    #[derive(Default)]
+    pub struct NotifyQuiet {
+        #[serde(default)]
+        pub start: String,
+        #[serde(default)]
+        pub end: String,
+        /// Offset from UTC in minutes for the quiet window. Unset = system local time.
+        #[serde(default)]
+        pub utc_offset_minutes: Option<i32>,
+        /// `critical` notifications still pass during quiet hours.
+        #[serde(default)]
+        pub allow_critical: bool,
+    }
+);
+cfg!(
+    /// `[notify.kinds.<kind>]`: per-kind overrides of the `[notify]` defaults.
+    #[derive(Default)]
+    pub struct NotifyKind {
+        #[serde(default)]
+        pub enabled: Option<bool>,
+        #[serde(default)]
+        pub sound: Option<bool>,
+        #[serde(default)]
+        pub sound_name: Option<String>,
+        #[serde(default)]
+        pub sound_file: Option<String>,
+        #[serde(default)]
+        pub urgency: Option<String>,
+    }
+);
+fn d_dedupe() -> u64 {
+    60
+}
+fn d_per_min() -> u32 {
+    6
+}
+fn d_normal() -> String {
+    "normal".into()
+}
+cfg!(
+    /// `[notify]`: native OS notifications (see docs/NOTIFICATIONS.md).
+    pub struct NotifyCfg {
+        #[serde(default = "d_true")]
+        pub enabled: bool,
+        /// Stay silent while the neil window has focus.
+        #[serde(default = "d_true")]
+        pub only_when_unfocused: bool,
+        /// The same (kind, session) is shown at most once per this many seconds. 0 = off.
+        #[serde(default = "d_dedupe")]
+        pub dedupe_secs: u64,
+        /// Hard cap on notifications per minute across all kinds. 0 = unlimited.
+        #[serde(default = "d_per_min")]
+        pub max_per_minute: u32,
+        #[serde(default = "d_normal")]
+        pub urgency: String,
+        #[serde(default = "d_true")]
+        pub sound: bool,
+        /// OS sound name (empty = the OS default notification sound).
+        #[serde(default)]
+        pub sound_name: String,
+        /// Custom sound file (absolute path; wav/ogg/mp3 as far as the OS player takes it).
+        #[serde(default)]
+        pub sound_file: String,
+        #[serde(default)]
+        pub quiet: NotifyQuiet,
+        #[serde(default)]
+        pub kinds: BTreeMap<String, NotifyKind>,
+        /// Attention-rule name → kind, for rules the built-in name matching gets wrong.
+        #[serde(default)]
+        pub rules: BTreeMap<String, String>,
+    }
+);
+impl Default for NotifyCfg {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            only_when_unfocused: true,
+            dedupe_secs: d_dedupe(),
+            max_per_minute: d_per_min(),
+            urgency: d_normal(),
+            sound: true,
+            sound_name: String::new(),
+            sound_file: String::new(),
+            quiet: NotifyQuiet::default(),
+            kinds: BTreeMap::new(),
+            rules: BTreeMap::new(),
+        }
+    }
 }

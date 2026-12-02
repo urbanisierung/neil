@@ -1,6 +1,6 @@
 [package]
 name = "neil-desktop"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
 
@@ -24,6 +24,9 @@ neil-bridge.workspace = true
 neil-orchestrator.workspace = true
 neil-ui.workspace = true
 neil-narro.workspace = true
+neil-update.workspace = true
+neil-tools.workspace = true
+zeroize.workspace = true
 anyhow = "1"
 async-trait.workspace = true
 clap = { version = "4", features = ["derive"] }
@@ -39,12 +42,13 @@ axum = { version = "0.8", optional = true }
 keyring = { workspace = true, optional = true }
 
 [features]
-default = ["web"]
+default = ["web", "os-notify"]
+os-notify = ["neil-bridge/os-notify"]
 web = ["dep:axum"]
 gui = ["neil-ui/gui"]
 ghostty = ["neil-vt/ghostty"]
 keychain = ["neil-runner/keychain", "dep:keyring"]
-full = ["web", "gui", "ghostty", "keychain"]
+full = ["web", "os-notify", "gui", "ghostty", "keychain"]
 
 [dev-dependencies]
 assert_cmd = "2"
