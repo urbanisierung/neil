@@ -172,7 +172,10 @@ fn findings_parse_and_verdict() {
         r#"[{{"rule":"x","severity":"info","evidence":"{}"}}]"#,
         "é".repeat(500)
     );
-    assert!(parse_findings(&long).unwrap()[0].evidence.chars().count() <= 201);
+    assert!(
+        parse_findings(&long).unwrap()[0].evidence.chars().count()
+            <= neil_narro::findings::MAX_RAW_EVIDENCE + 1
+    );
 }
 
 #[test]
@@ -225,4 +228,36 @@ async fn fake_writes_a_png_and_scripts_findings() {
     assert_eq!(o.findings.len(), 1);
     assert!(check_shot(d.path(), &o.shots[0]).is_ok());
     assert_eq!(f.seen().len(), 1);
+}
+
+#[test]
+fn numeric_last_label_is_refused() {
+    let allowed = vec!["*.0.10".to_string(), "127.0.0.1".to_string()];
+    assert!(TargetUrl::new("https://1.0.10/", &allowed).is_err());
+    assert!(TargetUrl::new("http://127.0.0.1:8080/", &allowed).is_ok());
+}
+
+#[test]
+fn query_is_dropped_for_display_and_off_allowlist_hosts_are_found() {
+    let u = TargetUrl::new("https://app.example.com/a?code=s3cret#x", &hosts()).unwrap();
+    assert_eq!(u.without_query(), "https://app.example.com/a");
+    let f = |url: &str| Finding {
+        rule: "request-failed".into(),
+        severity: Severity::Warning,
+        step: 1,
+        url: url.into(),
+        evidence: String::new(),
+    };
+    let found = off_allowlist(
+        &[
+            f("https://app.example.com/x"),
+            f("https://evil.test/steal"),
+            f("http://169.254.169.254/latest"),
+            f("https://u@EVIL.test./y"),
+            f("about:blank"),
+            f(""),
+        ],
+        &hosts(),
+    );
+    assert_eq!(found, ["169.254.169.254", "evil.test"]);
 }

@@ -6,8 +6,11 @@ use serde::{Deserialize, Serialize};
 pub const MAX_FINDINGS: usize = 500;
 /// At most this many are kept in the session event.
 pub const KEEP_FINDINGS: usize = 20;
-/// Evidence is cut to this many characters.
+/// Evidence is cut to this many characters for storage (after redaction, by the caller).
 pub const MAX_EVIDENCE: usize = 200;
+/// Evidence kept when parsing: long enough that a secret is still whole when the caller
+/// redacts it before cutting to [`MAX_EVIDENCE`].
+pub const MAX_RAW_EVIDENCE: usize = 4000;
 /// Largest `findings.json` read (bytes).
 pub const MAX_FINDINGS_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -31,7 +34,8 @@ pub struct Finding {
     pub evidence: String,
 }
 
-fn cut(s: &str, n: usize) -> String {
+/// Control characters become spaces; cut to `n` characters with an ellipsis.
+pub fn cut(s: &str, n: usize) -> String {
     let clean: String = s
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -49,8 +53,8 @@ impl Finding {
             rule: cut(&self.rule, 64),
             severity: self.severity,
             step: self.step,
-            url: cut(&self.url, 300),
-            evidence: cut(&self.evidence, MAX_EVIDENCE),
+            url: cut(&self.url, MAX_RAW_EVIDENCE),
+            evidence: cut(&self.evidence, MAX_RAW_EVIDENCE),
         }
     }
 }

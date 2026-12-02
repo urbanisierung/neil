@@ -19,4 +19,5 @@
 - Web surface: fields not allowlisted are absent from JSON; verbs default to none; no bind-address setting exists.
 - Remote surface has no listening socket in this release (Slack inbound only).
 - The `gui` build pulls pre-release dependencies; treat it as experimental.
+- Narro browser checks: the host allowlist covers the URL a check starts on. A page that is opened can still reach other hosts; this is reported (`off-allowlist`) but not blocked. See [NARRO.md](NARRO.md).
 - Packaging/signing (v0.4) is not part of this release.

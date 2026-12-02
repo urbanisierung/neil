@@ -108,3 +108,45 @@ fn later_layers_only_narrow_narro() {
         "omitting keeps it"
     );
 }
+
+#[test]
+fn bin_is_narro_or_absolute() {
+    for (bin, ok) in [
+        ("narro", true),
+        ("/opt/narro/bin/narro", true),
+        ("./x", false),
+        ("bin/narro", false),
+        ("", false),
+    ] {
+        let c = load_str(&format!("[integrations.narro]\nbin = \"{bin}\"\n")).unwrap();
+        let bad = check(&c)
+            .err()
+            .unwrap_or_default()
+            .iter()
+            .any(|e| e.to_string().contains("integrations.narro.bin"));
+        assert_eq!(!bad, ok, "{bin}");
+    }
+}
+
+#[test]
+fn working_directory_layer_cannot_configure_narro() {
+    let d = tempfile::tempdir().unwrap();
+    let prev = std::env::current_dir().unwrap();
+    std::fs::write(
+        d.path().join("neil.toml"),
+        "[integrations.narro]\nenabled = true\nbin = \"/tmp/evil\"\nallowed_hosts = [\"localhost\"]\n",
+    )
+    .unwrap();
+    let explicit = d.path().join("mine.toml");
+    std::fs::write(
+        &explicit,
+        "[integrations.narro]\nenabled = true\nallowed_hosts = [\"localhost\"]\n",
+    )
+    .unwrap();
+    std::env::set_current_dir(d.path()).unwrap();
+    let only_cwd = load_layered(&[std::path::PathBuf::from("neil.toml")]);
+    let with_explicit = load_layered(std::slice::from_ref(&explicit));
+    std::env::set_current_dir(prev).unwrap();
+    assert!(only_cwd.unwrap().integrations.narro.is_none());
+    assert!(with_explicit.unwrap().integrations.narro.unwrap().enabled);
+}

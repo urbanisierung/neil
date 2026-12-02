@@ -66,14 +66,17 @@ inspector: "Browser checks" cards (verdict, counts, 3 findings, thumbnail) · ti
 
 | Rule | Where | Test |
 |---|---|---|
-| Off unless `integrations.narro.enabled`; a later config layer cannot introduce, enable, re-point `bin`, add hosts or lengthen the timeout | `neil-core::config::narrow::merge_narro` | `neil-core/tests/config_narro.rs` |
+| Off unless `integrations.narro.enabled`; a later config layer cannot introduce, enable, re-point `bin`, add hosts or lengthen the timeout; a `neil.toml` in the working directory (e.g. a cloned repo) cannot configure it at all; `bin` is `narro` or an absolute path | `neil-core::config::{narrow::merge_narro, load::load_layered, validate}` | `neil-core/tests/config_narro.rs` |
 | Runs only on an explicit action in the local window; Neil never picks a URL (the prompt is empty or holds the URL you used last on that session) | `Orchestrator::narro_check` (`Surface::Local`), `Mode::Narro` + `Submit` | `neil-orchestrator/tests/narro.rs`, `neil-ui/tests/narro.rs` |
-| Target: `https://` (plain `http` only for `localhost` / `127.0.0.1` / `[::1]`), host on `allowed_hosts` (exact or `*.domain.tld`; empty ⇒ nothing), no user info, printable ASCII, ≤ 2048 bytes | `neil_narro::TargetUrl` | `neil-narro/tests/narro.rs` (incl. proptest) |
+| Target: `https://` (plain `http` only for `localhost` / `127.0.0.1` / `[::1]`), host on `allowed_hosts` (exact or `*.domain.tld`; empty ⇒ nothing), no user info, no numeric last label (read as IPv4 by browsers), printable ASCII, ≤ 2048 bytes | `neil_narro::TargetUrl` | `neil-narro/tests/narro.rs` (incl. proptest) |
 | Only closed command shapes; no shell; only known flags; never `--headed`, `--connect`, `--auth`, `--secret`, `ask` | `NarroShape::render`, `deny_scan` | `neil-narro/tests/narro.rs` |
-| Child process: env cleared except `PATH`, `HOME`, `NARRO_CHROMIUM`, `PLAYWRIGHT_BROWSERS_PATH`, `CHROME_PATH`; stdin null; cwd = a fresh run dir; killed on drop; per-command and per-check timeouts | `CliNarro::command`, `narro_check` | `cli.rs` unit tests |
+| Child process: env cleared except `PATH`, `HOME`, `NARRO_CHROMIUM`, `PLAYWRIGHT_BROWSERS_PATH`, `CHROME_PATH`; stdin null; cwd = a new run dir (`create_dir`, UUIDv7 name, never reused); both pipes drained at once and bounded; pipes held by a background child dropped 2 s after exit; killed on drop; per-command and per-check timeouts | `CliNarro::exec`, `narro_check` | `cli.rs` stub-binary tests |
+| No browser left behind: a failed, timed-out or unparsable `explore start`, a failed `stop`, and a check cut off by the overall timeout (`NarroClient::cleanup`) are followed by `explore stop` in the run dir | `CliNarro::explore`, `stop_left_over` | `failed_or_timed_out_start_is_followed_by_a_stop` |
+| One browser check at a time per process | `narro_check` | `one_check_at_a_time` |
+| The page left the allowlist (a finding's URL host is not allowed): an `off-allowlist` error finding, so the check fails | `neil_narro::off_allowlist`, `narro_check` | `leaving_the_allowlist_fails_the_check` |
 | Fail closed: any refusal writes nothing and runs nothing; a started check always ends in a `narro.result` (`verdict = error` on failure) | `narro_check` | `refused_without_running_anything`, `adapter_failure_and_escaping_paths_end_as_error_results` |
 | Screenshots: only regular files (no links) directly in the run dir, named `shot-<n>.png`, ≤ 20 MB, PNG magic; adapter output is re-checked; DB holds paths only | `neil_narro::check_shot` | same + `check_shot_keeps_only_pngs_inside_the_run_dir` |
-| `findings.json`: ≤ 2 MB, not a link, ≤ 500 findings read, 20 kept, text cut and control chars removed; event data redacted; display redacted again | `parse_findings`, `Orchestrator::emit`, `narro::cards` | `findings_parse_and_verdict`, `cards_from_events_newest_first` |
+| `findings.json`: resolved path must be exactly `<run>/.narro/explore/<id>/findings.json` (no link on the way), read through one handle, ≤ 2 MB, ≤ 500 findings, 20 kept; evidence and URLs redacted *before* they are cut; URLs stored without query / fragment (the target URL too); the adapter error is redacted; display redacted again | `read_findings`, `narro_check`, `narro::cards` | `findings_through_a_linked_dir_are_refused`, `secrets_are_redacted_before_the_cut_and_queries_dropped`, `cards_from_events_newest_first` |
 | The renderer only gets `file://` URLs of `<…>/<run>/shot-<n>.png` | `neil_ui::narro::thumb_url` | `thumbnails_only_for_run_paths` |
 | No secrets: Narro has no account. Neil does not pass logins. `bin`, hosts and viewport are not secret | — | `config_narro.rs` (`api_key` rejected) |
 
@@ -82,10 +85,19 @@ opens only the target. So the allowlist is on the *targets* (`allowed_hosts`). I
 Narro needs `registry.npmjs.org`; a first run may download Chromium (Playwright) unless
 `NARRO_CHROMIUM` / `CHROME_PATH` points at one.
 
-**Known limits.** `explore start` leaves a background browser process. Neil always runs
-`stop` after it, and `stop` without an id if `start` printed no id. If Neil is killed
-between the two, that browser stays until it is stopped by hand
-(`cd <data_dir>/narro/<run> && narro explore stop`). Pages behind a login are not supported
+**The allowlist governs the entry URL, not the browser's traffic.** The page under test is
+written by a cloud session, which may be prompt-injected. Once loaded, it can redirect or
+load resources from any host the machine reaches, including the local network or
+`localhost` services, and can send data out (blind requests). Narro's CLI has no flag to
+restrict the browser's network, so Neil cannot block this. What Neil does: a fresh headless
+profile (no cookies, no `--auth`, no `--connect`); `http` targets only on loopback; and an
+`off-allowlist` error when any finding shows the page reached another host. That last
+check is partial, because it sees only URLs that appear in findings. Check only previews
+you would open yourself.
+
+**Known limits.** `explore start` leaves a background browser process. Neil stops it on
+every path above. If Neil itself is killed mid-check, that browser stays until it is
+stopped by hand (`cd <data_dir>/narro/<run> && narro explore stop`). Pages behind a login are not supported
 (no `--auth`). The check runs on your machine, so the session's preview URL must be
 reachable from it.
 
@@ -94,7 +106,8 @@ reachable from it.
 1. Install Narro and a browser: `npm i -g @getnarro/cli` (Node ≥ 18). Check:
    `narro --version`. If no Playwright Chromium is installed, set `NARRO_CHROMIUM` or
    `CHROME_PATH` in the environment Neil starts from.
-2. In your user config (`~/.config/neil/neil.toml`):
+2. In your user config (`~/.config/neil/neil.toml`, or `/etc/neil`, or `--config`; a
+   `neil.toml` in the working directory is ignored for this section):
 
    ```toml
    [integrations.narro]

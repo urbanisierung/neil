@@ -5,7 +5,10 @@ use crate::orchestrator::{OrchError, Orchestrator, lock};
 use neil_board::Surface;
 use neil_core::SessionId;
 use neil_narro::{
-    CheckKind, Job, NarroClient, NarroError, Summary, TargetUrl, Verdict, Viewport, check_shot,
+    CheckKind, Finding, Job, NarroClient, NarroError, Severity, Summary, TargetUrl, Verdict,
+    Viewport, check_shot,
+    findings::{MAX_EVIDENCE, cut as fcut},
+    off_allowlist, strip_query,
 };
 use serde_json::json;
 use std::{
@@ -25,7 +28,6 @@ pub const MAX_SHOTS: usize = 4;
 pub(crate) struct NarroSlot {
     client: OnceLock<(Arc<dyn NarroClient>, PathBuf)>,
     busy: Mutex<HashSet<SessionId>>,
-    seq: Mutex<u64>,
 }
 
 /// What a finished check reported (the same facts as the `narro.result` event).
@@ -97,24 +99,29 @@ impl Orchestrator {
         self.d.db.get_session(id)?;
         let url = TargetUrl::new(url, &cfg.allowed_hosts)?;
         let viewport = Viewport::parse(&cfg.viewport)?;
-        if !lock(&self.narro.busy).insert(id.clone()) {
-            return Err(OrchError::Denied(
-                "a check is already running for this session",
-            ));
+        {
+            // One check at a time in this process: each one is a browser.
+            let mut busy = lock(&self.narro.busy);
+            if !busy.is_empty() {
+                return Err(OrchError::Denied(
+                    "another browser check is running; one at a time",
+                ));
+            }
+            busy.insert(id.clone());
         }
         let _busy = Busy(&self.narro.busy, id.clone());
-        let run = {
-            let mut n = lock(&self.narro.seq);
-            *n += 1;
-            format!("{}-{}", self.d.clock.now(), *n)
-        };
+        // Unique and never reused: `create_dir` fails if the directory already exists.
+        let run = uuid::Uuid::now_v7().simple().to_string();
         let work_dir = root.join(&run);
-        std::fs::create_dir_all(&work_dir)
+        std::fs::create_dir_all(root)
+            .and_then(|_| std::fs::create_dir(&work_dir))
             .map_err(|e| NarroError::Failed(format!("run directory: {e}")))?;
+        // A query can carry a token or signature: stored and shown without it.
+        let shown = self.d.redactor.redact(url.without_query());
         self.emit(
             id,
             EV_REQUESTED,
-            json!({"run": run, "kind": kind.as_str(), "url": url.as_str()}),
+            json!({"run": run, "kind": kind.as_str(), "url": shown}),
         )
         .await;
         let job = Job {
@@ -129,8 +136,13 @@ impl Orchestrator {
         let total = Duration::from_secs(cfg.timeout_secs.saturating_mul(3).saturating_add(10));
         let res = match tokio::time::timeout(total, client.run(&job)).await {
             Ok(r) => r,
-            Err(_) => Err(NarroError::Timeout(total.as_secs())),
+            Err(_) => {
+                // The run was cut off mid-way: stop whatever browser it left behind.
+                client.cleanup(&job).await;
+                Err(NarroError::Timeout(total.as_secs()))
+            }
         };
+        let red = &self.d.redactor;
         let report = match res.and_then(|o| {
             // Trust nothing the adapter reports: every path is checked again.
             let shots = o
@@ -139,7 +151,36 @@ impl Orchestrator {
                 .take(MAX_SHOTS)
                 .map(|p| check_shot(&work_dir, p))
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok((o.findings, shots))
+            // Redact whole values first, then cut (a cut token would escape the patterns).
+            let mut findings: Vec<Finding> = o
+                .findings
+                .into_iter()
+                .map(|mut f| {
+                    f.evidence = fcut(&red.redact(&f.evidence), MAX_EVIDENCE);
+                    f.url = fcut(&red.redact(strip_query(&f.url)), 300);
+                    f
+                })
+                .collect();
+            // The allowlist governs where a check starts; say so when the page went elsewhere.
+            for host in off_allowlist(&findings, &cfg.allowed_hosts)
+                .into_iter()
+                .take(5)
+            {
+                findings.insert(
+                    0,
+                    Finding {
+                        rule: "off-allowlist".into(),
+                        severity: Severity::Error,
+                        step: 0,
+                        url: String::new(),
+                        evidence: fcut(
+                            &format!("the page reached {host}, which is not in allowed_hosts"),
+                            MAX_EVIDENCE,
+                        ),
+                    },
+                );
+            }
+            Ok((findings, shots))
         }) {
             Ok((findings, shots)) => NarroReport {
                 run: run.clone(),
@@ -153,7 +194,7 @@ impl Orchestrator {
                 verdict: Verdict::Error,
                 summary: Summary::default(),
                 shots: vec![],
-                error: Some(cut(&e.to_string(), 160)),
+                error: Some(cut(&red.redact(&e.to_string()), 160)),
             },
         };
         let s = &report.summary;
@@ -163,7 +204,7 @@ impl Orchestrator {
             json!({
                 "run": run,
                 "kind": kind.as_str(),
-                "url": url.as_str(),
+                "url": shown,
                 "verdict": report.verdict.as_str(),
                 "errors": s.errors,
                 "warnings": s.warnings,

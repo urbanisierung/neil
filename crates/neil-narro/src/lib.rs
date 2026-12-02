@@ -15,7 +15,7 @@ pub use cli::CliNarro;
 pub use fake::{DEMO_PNG, FakeNarro, FakeStep};
 pub use findings::{Finding, Severity, Summary, Verdict, parse_findings};
 pub use shape::{ExploreId, NarroShape, ShotName, deny_scan};
-pub use target::{TargetUrl, Viewport};
+pub use target::{TargetUrl, Viewport, http_host, off_allowlist, strip_query};
 
 use std::path::{Path, PathBuf};
 
@@ -90,6 +90,8 @@ pub struct Outcome {
 pub trait NarroClient: Send + Sync {
     fn name(&self) -> &'static str;
     async fn run(&self, job: &Job) -> Result<Outcome, NarroError>;
+    /// Called when a run was cut off (overall timeout): stop anything it left running.
+    async fn cleanup(&self, _job: &Job) {}
 }
 
 /// Largest screenshot kept (bytes).

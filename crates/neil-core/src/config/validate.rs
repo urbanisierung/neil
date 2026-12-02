@@ -181,10 +181,13 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
 
 fn validate_narro(n: &super::schema::Narro, e: &mut Vec<ConfigError>) {
     let p = "integrations.narro";
-    if n.bin.trim().is_empty() || n.bin.chars().any(char::is_control) {
+    // `narro` (looked up on PATH) or an absolute path: never relative to a run directory.
+    let bin_ok = n.bin == "narro"
+        || (std::path::Path::new(&n.bin).is_absolute() && !n.bin.chars().any(char::is_control));
+    if !bin_ok {
         e.push(ConfigError::invalid(
             format!("{p}.bin"),
-            "must name the narro executable",
+            "must be \"narro\" or an absolute path",
         ));
     }
     if !(5..=900).contains(&n.timeout_secs) {

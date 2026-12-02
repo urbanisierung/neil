@@ -221,3 +221,130 @@ async fn adapter_failure_and_escaping_paths_end_as_error_results() {
         .is_ok()
     );
 }
+
+#[tokio::test]
+async fn secrets_are_redacted_before_the_cut_and_queries_dropped() {
+    let h = harness(on(), vec![]);
+    let dir = tempfile::tempdir().unwrap();
+    let mut f = err("console-error");
+    f.evidence = format!(
+        "{} ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        "x".repeat(190)
+    );
+    f.url = "http://localhost:5173/cb?code=s3cret-value".into();
+    h.o.set_narro(
+        Arc::new(FakeNarro::new([FakeStep::Ok(vec![f])])),
+        dir.path().to_path_buf(),
+    );
+    let id = session(&h).await;
+    h.o.narro_check(
+        &id,
+        CheckKind::UiTest,
+        "http://localhost:5173/?token=abc123",
+        Surface::Local,
+    )
+    .await
+    .unwrap();
+    let text = kinds(&h, &id)
+        .iter()
+        .map(|(_, d)| d.to_string())
+        .collect::<String>();
+    assert!(!text.contains("ghp_abcdef"), "{text}");
+    assert!(
+        !text.contains("s3cret") && !text.contains("abc123"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn leaving_the_allowlist_fails_the_check() {
+    let h = harness(on(), vec![]);
+    let dir = tempfile::tempdir().unwrap();
+    let mut f = err("request-failed");
+    f.severity = Severity::Warning;
+    f.url = "https://evil.test/collect".into();
+    h.o.set_narro(
+        Arc::new(FakeNarro::new([FakeStep::Ok(vec![f])])),
+        dir.path().to_path_buf(),
+    );
+    let id = session(&h).await;
+    let r =
+        h.o.narro_check(&id, CheckKind::UiTest, "http://localhost/", Surface::Local)
+            .await
+            .unwrap();
+    assert_eq!(r.verdict, Verdict::Failed);
+    assert_eq!(r.summary.top[0].rule, "off-allowlist");
+    assert!(r.summary.top[0].evidence.contains("evil.test"));
+}
+
+#[tokio::test]
+async fn runs_get_their_own_new_directory() {
+    let h = harness(on(), vec![]);
+    let dir = tempfile::tempdir().unwrap();
+    h.o.set_narro(Arc::new(FakeNarro::default()), dir.path().to_path_buf());
+    let id = session(&h).await;
+    let mut runs = vec![];
+    for _ in 0..3 {
+        let r =
+            h.o.narro_check(
+                &id,
+                CheckKind::Screenshot,
+                "http://localhost/",
+                Surface::Local,
+            )
+            .await
+            .unwrap();
+        runs.push(r.run);
+    }
+    runs.dedup();
+    assert_eq!(runs.len(), 3);
+}
+
+/// Holds its run until released, so a second check can be tried meanwhile.
+struct Slow(tokio::sync::Notify);
+#[async_trait::async_trait]
+impl neil_narro::NarroClient for Slow {
+    fn name(&self) -> &'static str {
+        "slow"
+    }
+    async fn run(&self, _: &neil_narro::Job) -> Result<neil_narro::Outcome, NarroError> {
+        self.0.notified().await;
+        Ok(Default::default())
+    }
+}
+
+#[tokio::test]
+async fn one_check_at_a_time() {
+    let h = harness(on(), vec![]);
+    let dir = tempfile::tempdir().unwrap();
+    let slow = Arc::new(Slow(tokio::sync::Notify::new()));
+    h.o.set_narro(slow.clone(), dir.path().to_path_buf());
+    let a = session(&h).await;
+    let b = session(&h).await;
+    let o = h.o.clone();
+    let first = tokio::spawn(async move {
+        o.narro_check(
+            &a,
+            CheckKind::Screenshot,
+            "http://localhost/",
+            Surface::Local,
+        )
+        .await
+    });
+    tokio::task::yield_now().await;
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    assert!(matches!(
+        h.o.narro_check(
+            &b,
+            CheckKind::Screenshot,
+            "http://localhost/",
+            Surface::Local
+        )
+        .await,
+        Err(OrchError::Denied(_))
+    ));
+    slow.0.notify_one();
+    assert!(first.await.unwrap().is_ok());
+}

@@ -24,7 +24,7 @@ fn bad(why: impl Into<String>) -> NarroError {
 }
 
 /// `host` matches an allowlist entry: equal, or `*.suffix` matching a strict subdomain.
-fn host_allowed(host: &str, allowed: &[String]) -> bool {
+pub fn host_allowed(host: &str, allowed: &[String]) -> bool {
     allowed.iter().any(|a| {
         let a = a.trim().to_ascii_lowercase();
         match a.strip_prefix("*.") {
@@ -37,8 +37,15 @@ fn host_allowed(host: &str, allowed: &[String]) -> bool {
 }
 
 fn valid_host(h: &str) -> bool {
-    if h == "[::1]" {
+    if h == "[::1]" || h == "127.0.0.1" {
         return true;
+    }
+    // A numeric last label makes a browser read the host as an IPv4 address.
+    if h.rsplit('.')
+        .next()
+        .is_some_and(|l| l.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return false;
     }
     !h.is_empty()
         && h.len() <= 253
@@ -125,6 +132,46 @@ impl TargetUrl {
     pub fn host(&self) -> &str {
         &self.host
     }
+
+    /// The URL without query and fragment (what is stored and shown: a query may carry a
+    /// token or signature).
+    pub fn without_query(&self) -> &str {
+        strip_query(&self.raw)
+    }
+}
+
+/// `u` up to its first `?` or `#`.
+pub fn strip_query(u: &str) -> &str {
+    &u[..u.find(['?', '#']).unwrap_or(u.len())]
+}
+
+/// Lower-case host of an `http(s)` URL, `None` for other schemes (`about:`, `data:`, …).
+pub fn http_host(u: &str) -> Option<String> {
+    let rest = u
+        .strip_prefix("https://")
+        .or_else(|| u.strip_prefix("http://"))?;
+    let auth = &rest[..rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len())];
+    let auth = auth.rsplit('@').next().unwrap_or(auth);
+    let host = if auth.starts_with('[') {
+        &auth[..auth.find(']').map_or(auth.len(), |i| i + 1)]
+    } else {
+        auth.split(':').next().unwrap_or(auth)
+    };
+    Some(host.trim_end_matches('.').to_ascii_lowercase())
+}
+
+/// Hosts the page reached (per the findings' URLs) that are not on the allowlist. The
+/// allowlist only governs the URL a check starts on; a page can navigate or redirect
+/// elsewhere, and this makes that visible.
+pub fn off_allowlist(findings: &[crate::Finding], allowed: &[String]) -> Vec<String> {
+    let mut v: Vec<String> = findings
+        .iter()
+        .filter_map(|f| http_host(&f.url))
+        .filter(|h| !h.is_empty() && !host_allowed(h, allowed))
+        .collect();
+    v.sort();
+    v.dedup();
+    v
 }
 
 impl fmt::Display for TargetUrl {
