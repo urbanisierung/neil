@@ -62,6 +62,11 @@ impl WfHost {
     }
 }
 
+/// A `claude` step's profile: the step's own literal (shown in review), else the run's.
+fn step_profile(step: Option<String>, run: &str) -> String {
+    step.unwrap_or_else(|| run.to_string())
+}
+
 fn sid(s: &str) -> Result<SessionId, String> {
     s.parse().map_err(|e| format!("session {s:?}: {e}"))
 }
@@ -88,7 +93,9 @@ impl Host for WfHost {
                 task: r.prompt,
                 title: r.title,
                 parent: None,
-                profile: r.profile,
+                // Explicit: the step's (reviewed, literal) profile, else the one this run
+                // was started with — never whatever the window has switched to since.
+                profile: Some(step_profile(r.profile, &self.profile)),
             })
             .await
             .map(|id| id.to_string())
@@ -637,5 +644,15 @@ impl Live {
         };
         self.rt
             .spawn(sched.serve(async move { stop.cancelled().await }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::step_profile;
+    #[test]
+    fn claude_step_profile_is_explicit_or_the_runs() {
+        assert_eq!(step_profile(None, "work"), "work");
+        assert_eq!(step_profile(Some("personal".into()), "work"), "personal");
     }
 }

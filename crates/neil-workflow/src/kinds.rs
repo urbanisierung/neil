@@ -130,6 +130,11 @@ impl StepKind for Claude {
         if c.prompt.trim().is_empty() {
             return Err("prompt is empty".into());
         }
+        // The profile is part of what a trust review approves: a literal, never chosen at
+        // run time by an input or event.
+        if c.profile.as_deref().is_some_and(|p| p.contains("${{")) {
+            return Err("profile must be a literal name (templating refused)".into());
+        }
         Ok(())
     }
     fn describe(&self, p: &toml::Table) -> String {
@@ -138,8 +143,11 @@ impl StepKind for Claude {
             Err(e) => return e,
         };
         format!(
-            "start a Claude session in {} and wait: {:?}",
+            "start a Claude session in {} under {} and wait: {:?}",
             c.repo.as_deref().unwrap_or("(no repo)"),
+            opt(c.profile)
+                .map(|p| format!("profile {p:?}"))
+                .unwrap_or_else(|| "the run's profile".into()),
             c.prompt
         )
     }
@@ -648,6 +656,29 @@ mod tests {
     use super::*;
     fn t(s: &str) -> toml::Table {
         toml::from_str(s).unwrap()
+    }
+    #[test]
+    fn claude_profile_is_literal_and_shown_in_review() {
+        let c = Claude;
+        assert!(
+            c.validate(&t(r#"prompt = "x"
+profile = "work""#))
+                .is_ok()
+        );
+        let e = c
+            .validate(&t(r#"prompt = "x"
+profile = "${{ inputs.p }}""#))
+            .unwrap_err();
+        assert!(e.contains("literal"), "{e}");
+        assert!(
+            c.describe(&t(r#"prompt = "x"
+profile = "work""#))
+                .contains("profile \"work\"")
+        );
+        assert!(
+            c.describe(&t(r#"prompt = "x""#))
+                .contains("the run's profile")
+        );
     }
     #[test]
     fn run_refuses_shell_templating() {
