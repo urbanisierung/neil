@@ -55,9 +55,22 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 }
             })
         }
-        Some(Cmd::Secret(SecretCmd::Set { name })) => secret_set(&name),
+        Some(Cmd::Secret(SecretCmd::Set { name })) => {
+            // Secrets are per profile: resolve the profile like the app does.
+            let profile = match wire::load_validated(&paths) {
+                Ok(cfg) => wire::resolve_profile(&cfg, cli.profile.as_deref())?,
+                Err(_) => cli
+                    .profile
+                    .clone()
+                    .unwrap_or_else(|| neil_core::config::DEFAULT_PROFILE.into()),
+            };
+            if !neil_core::config::valid_profile_name(&profile) {
+                return Err(anyhow!("invalid profile name {profile:?}"));
+            }
+            secret_set(&neil_core::config::profile::secret_account(&profile, &name))
+        }
         Some(Cmd::Explain { session, json }) => {
-            let w = wire::build_wire(&paths)?;
+            let w = wire::build_wire(&paths, cli.profile.as_deref())?;
             let id: SessionId = parse(&session)?;
             let row = w.db.get_session(&id)?;
             let events = w.db.events_since(&id, 0)?;
@@ -85,13 +98,14 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             parent,
             title,
         }) => {
-            let w = wire::build_wire(&paths)?;
+            let w = wire::build_wire(&paths, cli.profile.as_deref())?;
             let req = SpawnRequest {
                 repo: repo.as_deref().map(parse::<RepoSlug>).transpose()?,
                 env: env.as_deref().map(parse::<EnvId>).transpose()?,
                 task,
                 title,
                 parent: parent.as_deref().map(parse::<SessionId>).transpose()?,
+                profile: None, // the orchestrator's active profile (resolved from --profile)
             };
             let id = w.orchestrator.spawn(req).await?;
             println!("{id}");
@@ -117,7 +131,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         #[cfg(feature = "gui")]
         Some(Cmd::Demo) => demo::run().await,
         Some(Cmd::Update { check }) => self_update(check).await,
-        None => run_app(&paths).await,
+        None => run_app(&paths, cli.profile.as_deref()).await,
     }
 }
 
@@ -149,8 +163,8 @@ async fn self_update(check: bool) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-async fn run_app(paths: &[std::path::PathBuf]) -> Result<ExitCode> {
-    let w = Arc::new(wire::build_wire(paths)?);
+async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<ExitCode> {
+    let w = Arc::new(wire::build_wire(paths, profile)?);
     if neil_update::auto_check_allowed(w.cfg.update.auto, |k| std::env::var(k).ok()) {
         neil_update::spawn_startup_check(env!("CARGO_PKG_VERSION"), wire::data_dir(&w.cfg));
     }

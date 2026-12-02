@@ -11,6 +11,10 @@ pub struct Cli {
     /// Config file (highest-priority layer)
     #[arg(long, global = true)]
     pub config: Option<PathBuf>,
+    /// Profile (Claude login) for new sessions; overrides NEIL_PROFILE and
+    /// global.default_profile
+    #[arg(long, global = true)]
+    pub profile: Option<String>,
     /// Open the GUI with the inbox up (what needs you, longest waiting first)
     #[cfg(feature = "gui")]
     #[arg(long, global = true)]
