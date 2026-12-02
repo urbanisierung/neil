@@ -1,0 +1,455 @@
+use neil_core::config::Config;
+use neil_core::onboard::{
+    Availability, BuildFeatures, Claude, Detected, Gh, Limits, Login, Probe, detect, detect_claude,
+};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const HOME: &str = "/home/u";
+const GIT: &str = "/usr/bin/git";
+
+#[derive(Default)]
+struct FakeProbe {
+    files: HashSet<PathBuf>,
+    dirs: HashMap<PathBuf, Vec<String>>,
+    path_bins: HashMap<String, PathBuf>,
+    cmds: HashMap<String, (i32, String)>,
+    env: HashMap<String, String>,
+    delay: Duration,
+}
+
+impl FakeProbe {
+    fn file(&mut self, p: &str) -> &mut Self {
+        self.files.insert(p.into());
+        self
+    }
+    fn dir(&mut self, p: &str, names: &[&str]) -> &mut Self {
+        self.dirs
+            .insert(p.into(), names.iter().map(|s| s.to_string()).collect());
+        self
+    }
+    fn bin(&mut self, name: &str, at: &str) -> &mut Self {
+        self.path_bins.insert(name.into(), at.into());
+        self.files.insert(at.into());
+        self
+    }
+    fn cmd(&mut self, line: &str, code: i32, out: &str) -> &mut Self {
+        self.cmds.insert(line.into(), (code, out.into()));
+        self
+    }
+    /// `n` repos directly under `root`, each with a `.git` dir.
+    fn repos(&mut self, root: &str, n: usize) -> &mut Self {
+        let names: Vec<String> = (0..n).map(|i| format!("r{i}")).collect();
+        for nm in &names {
+            self.dirs
+                .insert(format!("{root}/{nm}").into(), vec![".git".into()]);
+            self.dirs.insert(format!("{root}/{nm}/.git").into(), vec![]);
+        }
+        self.dirs.insert(root.into(), names);
+        self
+    }
+}
+
+impl Probe for FakeProbe {
+    fn env(&self, k: &str) -> Option<String> {
+        self.env.get(k).cloned()
+    }
+    fn is_file(&self, p: &Path) -> bool {
+        self.files.contains(p)
+    }
+    fn is_dir(&self, p: &Path) -> bool {
+        self.dirs.contains_key(p)
+    }
+    fn read_dir_names(&self, p: &Path, max: usize) -> Vec<String> {
+        self.dirs
+            .get(p)
+            .map(|v| v.iter().take(max).cloned().collect())
+            .unwrap_or_default()
+    }
+    fn which(&self, name: &str) -> Option<PathBuf> {
+        self.path_bins.get(name).cloned()
+    }
+    fn run(&self, bin: &Path, args: &[&str], timeout: Duration) -> Option<(i32, String)> {
+        if self.delay > timeout {
+            std::thread::sleep(timeout);
+            return None;
+        }
+        std::thread::sleep(self.delay);
+        let line = format!("{} {}", bin.display(), args.join(" "));
+        self.cmds.get(line.trim()).cloned()
+    }
+}
+
+fn limits() -> Limits {
+    Limits::default()
+}
+
+fn run(p: &FakeProbe) -> Detected {
+    detect(
+        p,
+        &Config::default(),
+        Path::new(HOME),
+        Path::new("/tmp/x"),
+        limits(),
+    )
+}
+
+fn claude_probe() -> FakeProbe {
+    let mut p = FakeProbe::default();
+    p.bin("claude", "/usr/local/bin/claude").cmd(
+        "/usr/local/bin/claude --version",
+        0,
+        "2.4.1 (Claude Code)\n",
+    );
+    p
+}
+
+#[test]
+fn claude_on_path() {
+    let p = claude_probe();
+    let c = detect_claude(&p, "claude", Path::new(HOME), &limits());
+    assert_eq!(
+        c,
+        Claude::Found {
+            path: "/usr/local/bin/claude".into(),
+            version: Some("2.4.1".into()),
+            on_path: true
+        }
+    );
+}
+
+#[test]
+fn claude_in_known_place() {
+    let mut p = FakeProbe::default();
+    p.file("/home/u/.claude/local/claude").cmd(
+        "/home/u/.claude/local/claude --version",
+        0,
+        "2.4.1\n",
+    );
+    match detect_claude(&p, "claude", Path::new(HOME), &limits()) {
+        Claude::Found {
+            path,
+            on_path,
+            version,
+        } => {
+            assert_eq!(path, PathBuf::from("/home/u/.claude/local/claude"));
+            assert!(!on_path);
+            assert_eq!(version.as_deref(), Some("2.4.1"));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn claude_missing_lists_searched() {
+    let p = FakeProbe::default();
+    match detect_claude(&p, "claude", Path::new(HOME), &limits()) {
+        Claude::Missing {
+            searched,
+            did_you_mean,
+        } => {
+            assert!(searched.len() >= 4, "{searched:?}");
+            assert!(did_you_mean.is_none());
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn claude_configured_wins() {
+    let mut p = claude_probe();
+    p.file("/opt/x/claude-code")
+        .cmd("/opt/x/claude-code --version", 0, "9.9.9");
+    match detect_claude(&p, "/opt/x/claude-code", Path::new(HOME), &limits()) {
+        Claude::Found { path, on_path, .. } => {
+            assert_eq!(path, PathBuf::from("/opt/x/claude-code"));
+            assert!(!on_path);
+        }
+        other => panic!("{other:?}"),
+    }
+    let mut p = FakeProbe::default();
+    p.dir("/opt/x", &["claude-code"]).file("/opt/x/claude-code");
+    match detect_claude(&p, "/opt/x/claude-cdoe", Path::new(HOME), &limits()) {
+        Claude::Missing { did_you_mean, .. } => {
+            assert_eq!(did_you_mean, Some(PathBuf::from("/opt/x/claude-code")));
+        }
+        other => panic!("{other:?}"),
+    }
+    // Too far away: no suggestion.
+    let mut p = FakeProbe::default();
+    p.dir("/opt/x", &["totally-different"]);
+    match detect_claude(&p, "/opt/x/claude-code", Path::new(HOME), &limits()) {
+        Claude::Missing { did_you_mean, .. } => assert!(did_you_mean.is_none()),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn login_states() {
+    let mut p = FakeProbe::default();
+    p.file("/home/u/.claude/.credentials.json");
+    assert_eq!(run(&p).login, Login::Present);
+    assert_eq!(run(&FakeProbe::default()).login, Login::Unknown);
+    // CLAUDE_CONFIG_DIR is honoured.
+    let mut p = FakeProbe::default();
+    p.file("/cfg/.credentials.json");
+    p.env.insert("CLAUDE_CONFIG_DIR".into(), "/cfg".into());
+    assert_eq!(run(&p).login, Login::Present);
+}
+
+#[test]
+fn extra_logins() {
+    let mut p = FakeProbe::default();
+    p.dir(
+        HOME,
+        &[".claude", ".claude-work", ".claude-empty", ".bashrc"],
+    )
+    .file("/home/u/.claude-work/.credentials.json");
+    assert_eq!(run(&p).extra_logins, vec!["work".to_string()]);
+}
+
+#[test]
+fn work_dirs_ranked() {
+    let mut p = FakeProbe::default();
+    p.dir(HOME, &["src", "Developer", ".hidden"]);
+    p.repos("/home/u/src", 14).repos("/home/u/Developer", 2);
+    let d = run(&p);
+    let paths: Vec<_> = d.work_dirs.iter().map(|h| h.path.clone()).collect();
+    assert_eq!(
+        paths,
+        vec![
+            PathBuf::from("/home/u/src"),
+            PathBuf::from("/home/u/Developer")
+        ]
+    );
+    assert_eq!(d.work_dirs[0].repos, 14);
+    assert_eq!(d.work_dirs[1].repos, 2);
+}
+
+#[test]
+fn work_dirs_never_home_or_hidden_and_cwd_parent_included() {
+    let mut p = FakeProbe::default();
+    p.dir(HOME, &[".code"]);
+    p.dir("/home/u/.code", &[]);
+    // cwd inside a repo whose parent is /srv/work.
+    p.dir("/srv/work/app/sub", &[])
+        .dir("/srv/work/app", &[".git", "sub"]);
+    p.dir("/srv/work/app/.git", &[]);
+    p.dir("/srv/work", &["app"]);
+    let d = detect(
+        &p,
+        &Config::default(),
+        Path::new(HOME),
+        Path::new("/srv/work/app/sub"),
+        limits(),
+    );
+    let paths: Vec<_> = d.work_dirs.iter().map(|h| h.path.clone()).collect();
+    assert_eq!(paths, vec![PathBuf::from("/srv/work")]);
+    // A repo directly under home: its parent is home, which is never returned.
+    let mut p = FakeProbe::default();
+    p.dir("/home/u/app", &[".git"]).dir("/home/u/app/.git", &[]);
+    p.dir(HOME, &["app"]);
+    let d = detect(
+        &p,
+        &Config::default(),
+        Path::new(HOME),
+        Path::new("/home/u/app"),
+        limits(),
+    );
+    assert!(d.work_dirs.is_empty(), "{:?}", d.work_dirs);
+}
+
+#[test]
+fn repos_from_remotes() {
+    let mut p = FakeProbe::default();
+    p.bin("git", GIT);
+    p.dir(HOME, &["src"]);
+    p.repos("/home/u/src", 6);
+    p.cmd(
+        &format!("{GIT} -C /home/u/src/r0 remote get-url origin"),
+        0,
+        "git@github.com:acme/api.git\n",
+    )
+    .cmd(
+        &format!("{GIT} -C /home/u/src/r1 remote get-url origin"),
+        0,
+        "https://github.com/acme/web\n",
+    )
+    .cmd(
+        &format!("{GIT} -C /home/u/src/r2 remote get-url origin"),
+        0,
+        "https://gitlab.com/acme/nope.git\n",
+    )
+    .cmd(
+        &format!("{GIT} -C /home/u/src/r3 remote get-url origin"),
+        0,
+        "https://github.com/acme/api.git\n",
+    )
+    .cmd(
+        &format!("{GIT} -C /home/u/src/r4 remote get-url origin"),
+        0,
+        "ssh://git@github.com/acme/cli.git\n",
+    )
+    .cmd(
+        &format!("{GIT} -C /home/u/src/r5 remote get-url origin"),
+        1,
+        "",
+    );
+    let d = run(&p);
+    let mut got: Vec<String> = d.repos.iter().map(|r| r.to_string()).collect();
+    got.sort();
+    assert_eq!(got, vec!["acme/api", "acme/cli", "acme/web"]);
+    assert_eq!(d.git, Some(PathBuf::from(GIT)));
+
+    let mut l = limits();
+    l.max_repos = 2;
+    let d = detect(
+        &p,
+        &Config::default(),
+        Path::new(HOME),
+        Path::new("/tmp/x"),
+        l,
+    );
+    assert_eq!(d.repos.len(), 2);
+}
+
+#[test]
+fn gh_states() {
+    assert_eq!(run(&FakeProbe::default()).gh, Gh::Missing);
+    let mut p = FakeProbe::default();
+    p.bin("gh", "/usr/bin/gh")
+        .cmd("/usr/bin/gh auth status", 1, "");
+    assert_eq!(run(&p).gh, Gh::NotLoggedIn);
+    p.cmd("/usr/bin/gh auth status", 0, "");
+    assert_eq!(run(&p).gh, Gh::Ready);
+    // No answer in time: unknown, not an error.
+    let mut p = FakeProbe::default();
+    p.bin("gh", "/usr/bin/gh");
+    assert_eq!(run(&p).gh, Gh::Unknown);
+}
+
+#[test]
+fn budget() {
+    let mut p = claude_probe();
+    p.bin("gh", "/usr/bin/gh")
+        .cmd("/usr/bin/gh auth status", 0, "");
+    p.delay = Duration::from_millis(400);
+    let l = Limits {
+        per_probe: Duration::from_millis(20),
+        total: Duration::from_millis(100),
+        ..Limits::default()
+    };
+    let t = Instant::now();
+    let d = detect(
+        &p,
+        &Config::default(),
+        Path::new(HOME),
+        Path::new("/tmp/x"),
+        l,
+    );
+    assert!(
+        t.elapsed() < Duration::from_millis(300),
+        "{:?}",
+        t.elapsed()
+    );
+    assert_eq!(d.gh, Gh::Unknown);
+    match d.claude {
+        Claude::Found { version, .. } => assert_eq!(version, None),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn read_only() {
+    // The trait has no write methods: this impl lists every method it can have. Adding a
+    // write method to `Probe` without a default would break this compile.
+    struct Ro;
+    impl Probe for Ro {
+        fn env(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn is_file(&self, _: &Path) -> bool {
+            false
+        }
+        fn is_dir(&self, _: &Path) -> bool {
+            false
+        }
+        fn read_dir_names(&self, _: &Path, _: usize) -> Vec<String> {
+            vec![]
+        }
+        fn which(&self, _: &str) -> Option<PathBuf> {
+            None
+        }
+        fn run(&self, _: &Path, _: &[&str], _: Duration) -> Option<(i32, String)> {
+            None
+        }
+    }
+    let d = detect(
+        &Ro,
+        &Config::default(),
+        Path::new(HOME),
+        Path::new("/tmp"),
+        limits(),
+    );
+    assert!(matches!(d.claude, Claude::Missing { .. }));
+}
+
+#[test]
+fn env_cloud_id() {
+    let mut p = FakeProbe::default();
+    p.env
+        .insert("CLAUDE_CODE_REMOTE_ENVIRONMENT_ID".into(), "abc".into());
+    assert_eq!(run(&p).cloud_env_id.as_deref(), Some("abc"));
+    assert_eq!(run(&FakeProbe::default()).cloud_env_id, None);
+}
+
+#[test]
+fn misc_flags_and_layers() {
+    let mut p = FakeProbe::default();
+    p.bin("narro", "/usr/bin/narro")
+        .file("/home/u/.config/neil/neil.toml");
+    p.env.insert("WAYLAND_DISPLAY".into(), "wayland-0".into());
+    let l = Limits {
+        features: BuildFeatures {
+            keychain: true,
+            os_notify: false,
+            gui: true,
+        },
+        ..Limits::default()
+    };
+    let d = detect(&p, &Config::default(), Path::new(HOME), Path::new("/w"), l);
+    assert_eq!(d.narro, Some(PathBuf::from("/usr/bin/narro")));
+    assert_eq!(d.keychain, Availability::Available);
+    assert_eq!(d.notify, Availability::Unavailable);
+    assert!(!d.tty);
+    assert!(
+        d.existing_layers
+            .iter()
+            .any(|l| l.path == Path::new("/home/u/.config/neil/neil.toml") && l.exists)
+    );
+    let local = d
+        .existing_layers
+        .iter()
+        .find(|l| l.path == Path::new("/w/neil.toml"))
+        .expect("local layer listed");
+    assert!(local.restricted && !local.exists);
+}
+
+#[test]
+fn fixtures() {
+    let a = Detected::fixture_all_found();
+    assert!(matches!(
+        a.claude,
+        Claude::Found {
+            version: Some(_),
+            on_path: true,
+            ..
+        }
+    ));
+    assert_eq!(a.gh, Gh::Ready);
+    assert_eq!(a.work_dirs[0].repos, 14);
+    let m = Detected::fixture_claude_missing();
+    assert!(matches!(m.claude, Claude::Missing { .. }));
+    serde_json::to_string(&a).unwrap();
+}
