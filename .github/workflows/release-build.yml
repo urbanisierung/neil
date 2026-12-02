@@ -1,7 +1,8 @@
 # Build `neil` for every supported target from a release tag, package it as
 # neil-<version>-<target>.tar.gz (.zip on Windows) + .sha256, and attach the
 # files to the GitHub Release (created if missing, assets replaced if present,
-# so re-running is safe). Called by release.yml; run it by hand
+# so re-running is safe), then publish it if release-plz left it as a draft.
+# Called by release.yml after release-plz tags a release; run it by hand
 # (Actions -> release-build -> Run workflow) to rebuild an existing tag.
 name: release-build
 on:
@@ -131,6 +132,10 @@ jobs:
           git cliff --latest --strip all > notes.md || true
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
+            # release-plz creates the release as a draft; publish it now that it has assets.
+            if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = "true" ]; then
+              gh release edit "$TAG" --draft=false --latest
+            fi
           else
             gh release create "$TAG" dist/* --title "neil $TAG" --notes-file notes.md --verify-tag
           fi

@@ -1,5 +1,7 @@
-# git-cliff config: CHANGELOG.md and the next version from conventional commits.
-# Used by .github/workflows/release.yml.
+# git-cliff config: CHANGELOG.md sections from conventional commits.
+# Used by release-plz (release-plz.toml `changelog_config`) for the release PR.
+# The version bump is computed by release-plz; [bump] only affects a local
+# `git cliff --bumped-version`.
 
 [changelog]
 header = "# Changelog\n\nAll notable changes to this project are documented here.\n\n"

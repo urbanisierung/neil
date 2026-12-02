@@ -119,23 +119,33 @@ Secrets saved with `neil secret set` stay in the OS keychain under the service n
 
 ## How releases are made
 
-Every push to `main` runs `.github/workflows/release.yml`. It uses
-[git-cliff](https://git-cliff.org) (`cliff.toml`) and the conventional-commit messages
-since the last `vX.Y.Z` tag to find the next version. Then it:
+Releases use [release-plz](https://release-plz.dev) (`release-plz.toml`) in
+`.github/workflows/release.yml`. Nothing is published to crates.io.
 
-1. sets `workspace.package.version` in `Cargo.toml` (all crates inherit it) and refreshes `Cargo.lock`;
-2. updates `CHANGELOG.md`;
-3. commits `chore(release): vX.Y.Z`, tags `vX.Y.Z`, and pushes both;
-4. runs `release-build.yml`: builds every target, packages
-   `neil-<version>-<target>.tar.gz|zip` + `.sha256`, and creates the GitHub Release.
+1. Every push to `main` opens or updates one release PR, `chore(release): vX.Y.Z`. It sets
+   `workspace.package.version` in `Cargo.toml` (all crates inherit it), refreshes
+   `Cargo.lock`, and updates `CHANGELOG.md` from the conventional-commit messages since the
+   last `vX.Y.Z` tag ([git-cliff](https://git-cliff.org) template in `cliff.toml`).
+2. Review the PR (edit the version or changelog on its branch if needed) and merge it.
+3. The merge tags `vX.Y.Z` and creates a draft GitHub Release with the changelog section.
+4. `release-build.yml` builds every target, attaches `neil-<version>-<target>.tar.gz|zip` +
+   `.sha256`, and publishes the release.
 
-While the version is `0.x`, `feat` and breaking changes bump the minor version and all
-other changes bump the patch version. The run does nothing if no commits can be
-released. To rebuild an existing tag, run **release-build** by hand from the Actions tab.
+Merging other PRs does not release; only merging the release PR does. A push that changes
+no crate (for example only `docs/` or `.github/`) does not open a release PR. While the
+version is `0.x`, `feat` and breaking changes bump the minor version and all other changes
+bump the patch version. The first release PR proposes the current version, `v0.1.0`. To
+rebuild an existing tag, run **release-build** by hand from the Actions tab.
 
 Repository settings this needs:
 
-- *Settings → Actions → General → Workflow permissions*: **Read and write**.
-- If `main` is protected, add a `RELEASE_TOKEN` secret (a fine-grained PAT or GitHub App
-  token with `contents: write` that can bypass the protection). Without it, the release
-  commit push is rejected.
+- A `RELEASE_TOKEN` secret: a fine-grained PAT (or GitHub App token) for this repository
+  with **Contents** and **Pull requests** read/write. PRs opened with the default
+  `GITHUB_TOKEN` do not trigger workflows, so without it the release PR gets no CI run.
+  If `main` or `v*` tags are protected, the token must be allowed to push the release
+  branch and the tag.
+- Without `RELEASE_TOKEN`, the workflow falls back to `GITHUB_TOKEN`. Then enable
+  *Settings → Actions → General → Allow GitHub Actions to create and approve pull
+  requests*, and close and reopen the release PR to run CI on it.
+- *Settings → Actions → General → Workflow permissions* can stay **Read repository
+  contents**: each job asks for the write scopes it needs.

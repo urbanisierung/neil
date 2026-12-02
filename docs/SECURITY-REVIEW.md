@@ -238,9 +238,9 @@ workflow-wide and passed all secrets to the build workflow.
 Fix: every workflow defaults to `contents: read`. Checkouts in jobs that run repository code
 use `persist-credentials: false`. The bench comment is posted by a separate job that checks
 out nothing; it reads a text artifact, checks its first line and size, and posts it inside a
-code fence from which backticks were removed. `release.yml` grants write only to `bump` and
-`build`, runs only on `main`, and no longer uses `secrets: inherit`. In `release-build.yml`
-only `publish` can write.
+code fence from which backticks were removed. `release.yml` (now release-plz) grants write
+only to `release`, `release-pr` and `build`, runs only on `main`, and does not use
+`secrets: inherit`. In `release-build.yml` only `publish` can write.
 
 No `pull_request_target` or `workflow_run` trigger exists. No test: checked by YAML parse and
 review; the first CI run on this branch is the confirmation.
@@ -428,8 +428,8 @@ corruption, not a compromised release or account. Action: sign releases (see bel
 ## Actions for the repository owner
 
 1. Settings → Actions → General → Workflow permissions: set "Read repository contents".
-2. Protect `main` (required review, no force push): every push to `main` releases.
-3. Scope `RELEASE_TOKEN`, if used, to this repository with contents write only.
+2. Protect `main` (required review, no force push): merging the release PR releases.
+3. Scope `RELEASE_TOKEN`, if used, to this repository with contents and pull-requests write only.
 4. Add release signing or build provenance (`actions/attest-build-provenance`) and verify
    it in the installers and the updater (SR-30).
 5. Enable Dependabot for `github-actions` so the pinned SHAs stay current.

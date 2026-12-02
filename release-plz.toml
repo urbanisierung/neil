@@ -1,0 +1,127 @@
+# release-plz: https://release-plz.dev. Used by .github/workflows/release.yml.
+#
+# Every push to `main` opens or updates one release PR. It bumps
+# `workspace.package.version` (all crates inherit it) + Cargo.lock and updates
+# the root CHANGELOG.md (rendered with cliff.toml). Merging that PR tags
+# `vX.Y.Z` and creates a draft GitHub Release; release-build.yml then attaches
+# the binaries and publishes it.
+#
+# Nothing goes to crates.io: `publish = false`, and `git_only = true` takes the
+# last released version from the `vX.Y.Z` git tags, not from a registry.
+
+[workspace]
+publish = false
+git_only = true
+semver_check = false
+# Release only when a release PR (branch `release-plz-*`) is merged.
+release_always = false
+changelog_config = "cliff.toml"
+# 0.x: `feat` bumps the minor version (as the old git-cliff bump did).
+features_always_increment_minor = true
+pr_name = "chore(release): v{{ version }}"
+# All crates read their last release from the shared `vX.Y.Z` tag, but only
+# `neil-desktop` (the `neil` binary) creates it, the release and the changelog.
+git_tag_name = "v{{ version }}"
+git_tag_enable = false
+git_release_enable = false
+changelog_update = false
+
+[[package]]
+name = "neil-desktop"
+version_group = "neil"
+git_tag_enable = true
+git_release_enable = true
+git_release_name = "neil v{{ version }}"
+# Published by release-build.yml once the binaries are attached, so
+# `releases/latest` never points at a release without assets.
+git_release_draft = true
+changelog_update = true
+changelog_path = "./CHANGELOG.md"
+changelog_include = [
+  "neil-anu",
+  "neil-backend",
+  "neil-board",
+  "neil-bridge",
+  "neil-core",
+  "neil-github",
+  "neil-narro",
+  "neil-orchestrator",
+  "neil-plugin",
+  "neil-rules",
+  "neil-runner",
+  "neil-storage",
+  "neil-tools",
+  "neil-ui",
+  "neil-update",
+  "neil-vt",
+  "neil-workflow",
+]
+
+# Every other workspace crate shares the version of `neil-desktop`.
+[[package]]
+name = "neil-anu"
+version_group = "neil"
+
+[[package]]
+name = "neil-backend"
+version_group = "neil"
+
+[[package]]
+name = "neil-board"
+version_group = "neil"
+
+[[package]]
+name = "neil-bridge"
+version_group = "neil"
+
+[[package]]
+name = "neil-core"
+version_group = "neil"
+
+[[package]]
+name = "neil-github"
+version_group = "neil"
+
+[[package]]
+name = "neil-narro"
+version_group = "neil"
+
+[[package]]
+name = "neil-orchestrator"
+version_group = "neil"
+
+[[package]]
+name = "neil-plugin"
+version_group = "neil"
+
+[[package]]
+name = "neil-rules"
+version_group = "neil"
+
+[[package]]
+name = "neil-runner"
+version_group = "neil"
+
+[[package]]
+name = "neil-storage"
+version_group = "neil"
+
+[[package]]
+name = "neil-tools"
+version_group = "neil"
+
+[[package]]
+name = "neil-ui"
+version_group = "neil"
+
+[[package]]
+name = "neil-update"
+version_group = "neil"
+
+[[package]]
+name = "neil-vt"
+version_group = "neil"
+
+[[package]]
+name = "neil-workflow"
+version_group = "neil"
