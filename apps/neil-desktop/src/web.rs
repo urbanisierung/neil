@@ -14,7 +14,15 @@ use axum::{
     routing::{get, post},
 };
 use neil_board::{BoardFilter, Surface, Verb};
-use neil_core::SessionId;
+use neil_core::{
+    SessionId,
+    config::{Config, Source},
+    onboard::{
+        Claude, Probe, State as SetupState, StepState, SystemProbe,
+        detect::detect_claude,
+        state::{ALL_STEPS, step_name, step_required},
+    },
+};
 use neil_runner::{Answer, PtyGuard};
 use neil_ui::render::{esc, light_class};
 use serde_json::{Value, json};
@@ -22,7 +30,7 @@ use std::{
     collections::HashMap,
     net::{Ipv4Addr, SocketAddr},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Only constructor binds 127.0.0.1; there is no way to pick another address.
@@ -97,16 +105,80 @@ pub struct Web {
     w: Arc<Wire>,
     token: String,
     guards: Guards,
+    /// Where the config came from; derived from the config when the app does not say.
+    source: Source,
+    /// Finds Claude; replaceable so tests need no real binary.
+    claude_probe: fn(&str) -> bool,
+    /// Last Claude lookup, reused for a few seconds.
+    claude_cache: Mutex<Option<(Instant, bool)>>,
+}
+
+/// How long a Claude lookup is reused (the setup status is polled, probing is a subprocess).
+const CLAUDE_TTL: Duration = Duration::from_secs(5);
+
+fn probe_claude(bin: &str) -> bool {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let home = home.unwrap_or_default();
+    let l = neil_core::onboard::Limits::default();
+    matches!(
+        detect_claude(&SystemProbe as &dyn Probe, bin, &home, &l),
+        Claude::Found { .. }
+    )
 }
 
 impl Web {
     /// Fresh 256-bit token from the OS RNG; fails (server not started) if there is none.
     pub fn new(w: Arc<Wire>) -> anyhow::Result<Arc<Self>> {
+        let source = if *w.cfg == Config::default() {
+            Source::Defaults
+        } else {
+            Source::Files
+        };
         Ok(Arc::new(Self {
             w,
             token: random_hex(32)?,
             guards: Guards::default(),
+            source,
+            claude_probe: probe_claude,
+            claude_cache: Mutex::new(None),
         }))
+    }
+    /// Claude found on this machine (cached, probed off the async threads).
+    async fn claude_found(self: &Arc<Self>) -> bool {
+        let cached = {
+            let c = self.claude_cache.lock().unwrap_or_else(|p| p.into_inner());
+            c.filter(|(t, _)| t.elapsed() < CLAUDE_TTL).map(|(_, f)| f)
+        };
+        if let Some(f) = cached {
+            return f;
+        }
+        let (probe, bin) = (self.claude_probe, self.w.cfg.global.claude_bin.clone());
+        let f = tokio::task::spawn_blocking(move || probe(&bin))
+            .await
+            .unwrap_or(false);
+        *self.claude_cache.lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), f));
+        f
+    }
+    /// `(step name, state)` per step plus whether Claude was found. Read-only.
+    async fn setup_status(self: &Arc<Self>) -> (Vec<(&'static str, StepState)>, bool) {
+        let found = self.claude_found().await;
+        let st = SetupState::load(&crate::wire::data_dir(&self.w.cfg));
+        let steps = ALL_STEPS
+            .iter()
+            .map(|s| {
+                let state = if step_required(*s) {
+                    if found {
+                        StepState::Done
+                    } else {
+                        StepState::Open
+                    }
+                } else {
+                    st.step(*s)
+                };
+                (step_name(*s), state)
+            })
+            .collect();
+        (steps, found)
     }
     fn port(&self) -> u16 {
         port(&self.w)
@@ -202,10 +274,68 @@ fn light_word(l: neil_core::Light) -> &'static str {
     }
 }
 
+fn state_word(s: StepState) -> &'static str {
+    match s {
+        StepState::Open => "open",
+        StepState::Done => "done",
+        StepState::Skipped => "skipped",
+    }
+}
+
+/// `GET /api/setup`: step states, whether Claude was found and where the config came from.
+/// Nothing else: no paths, no config values. Read-only (D7).
+async fn api_setup(State(s): State<S>) -> impl IntoResponse {
+    if !s.w.gate.allow(Surface::Web, Verb::View) {
+        return (StatusCode::FORBIDDEN, Json(Value::Null));
+    }
+    let (steps, found) = s.setup_status().await;
+    let steps: Vec<Value> = steps
+        .iter()
+        .map(|(id, st)| json!({"id": id, "state": state_word(*st)}))
+        .collect();
+    (
+        StatusCode::OK,
+        Json(json!({
+            "steps": steps,
+            "claude": if found { "found" } else { "missing" },
+            "source": if s.source == Source::Defaults { "defaults" } else { "files" },
+        })),
+    )
+}
+
+/// Status card for an empty fleet while setup is open: step words and the commands to run.
+fn setup_card(steps: &[(&'static str, StepState)], found: bool) -> String {
+    let mut h = String::from("<h2>Setup</h2>");
+    if !found {
+        h.push_str("<p class=\"empty\">Claude Code was not found. Install it, then run <code>neil doctor</code>.</p>");
+    }
+    h.push_str("<ul class=\"cards\">");
+    for (id, st) in steps {
+        h.push_str(&format!(
+            "<li class=\"card\"><span class=\"card-title\">{}</span><span class=\"where\">{}</span></li>",
+            esc(id),
+            state_word(*st)
+        ));
+    }
+    h.push_str(
+        "</ul><p class=\"foot\">Change settings in a terminal: <code>neil init</code> \
+         · check with <code>neil doctor</code>. This page never changes them.</p>",
+    );
+    h
+}
+
 /// Index of the configured views (links only, no script).
 async fn index(State(s): State<S>) -> impl IntoResponse {
     if !s.w.gate.allow(Surface::Web, Verb::View) {
         return (StatusCode::FORBIDDEN, Html(String::new()));
+    }
+    let mut card = String::new();
+    if s.w.views().is_empty() {
+        let (steps, found) = s.setup_status().await;
+        let open = !found || steps.iter().any(|(_, st)| *st == StepState::Open);
+        if open {
+            card = setup_card(&steps, found);
+        }
     }
     let mut h = String::from("<h1>Views</h1><ul class=\"cards\">");
     for v in &s.w.cfg.web.view {
@@ -216,7 +346,9 @@ async fn index(State(s): State<S>) -> impl IntoResponse {
             esc(&v.title)
         ));
     }
-    h.push_str("</ul><p class=\"foot\"><a href=\"/api/board\">Board as JSON</a></p>");
+    h.push_str("</ul>");
+    h.push_str(&card);
+    h.push_str("<p class=\"foot\"><a href=\"/api/board\">Board as JSON</a></p>");
     (StatusCode::OK, Html(page("Views", false, &h)))
 }
 
@@ -459,6 +591,7 @@ pub fn router(s: Arc<Web>) -> Router {
         .route(CSS_PATH, get(css))
         .route("/auth/{token}", get(auth))
         .route("/api/board", get(api_board))
+        .route("/api/setup", get(api_setup))
         .route("/view/{id}", get(view))
         .route("/api/guard/{id}", get(api_guard))
         .route("/api/answer", post(api_answer))
@@ -942,5 +1075,123 @@ mod tests {
                 assert_eq!(v, want, "{k}");
             }
         }
+    }
+
+    fn with_claude(s: Arc<Web>, found: bool) -> Arc<Web> {
+        let mut s = s;
+        Arc::get_mut(&mut s).unwrap().claude_probe = if found { |_| true } else { |_| false };
+        s
+    }
+
+    fn done_state(d: &std::path::Path) {
+        let mut st = SetupState::default();
+        ALL_STEPS.iter().for_each(|s| st.mark_done(*s));
+        st.save(d).unwrap();
+    }
+
+    #[tokio::test]
+    async fn api_setup_reports_steps_only() {
+        let (w, d) = wire(r#"["view"]"#);
+        let w = with_claude(w, false);
+        let r = send(&w, get_req(&w, "/api/setup")).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let t = body(r).await;
+        let v: Value = serde_json::from_str(&t).unwrap();
+        assert_eq!(v["claude"], "missing");
+        assert_eq!(v["source"], "files");
+        assert_eq!(v["steps"].as_array().unwrap().len(), ALL_STEPS.len());
+        assert_eq!(v["steps"][0], json!({"id": "claude", "state": "open"}));
+        let mut keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, ["claude", "source", "steps"]);
+        let home = std::env::var("HOME").unwrap_or_default();
+        assert!(!t.contains(d.to_str().unwrap()));
+        assert!(home.is_empty() || !t.contains(&home));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[tokio::test]
+    async fn setup_has_no_write_routes() {
+        let (w, d) = wire(r#"["view", "answer"]"#);
+        for path in ["/api/setup", "/api/config", "/setup"] {
+            for m in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
+                let r = Request::builder()
+                    .method(m)
+                    .uri(path)
+                    .header("host", "127.0.0.1:7341")
+                    .header(TOKEN_HEADER, &w.token)
+                    .body(Body::empty())
+                    .unwrap();
+                let c = call(&w, r).await;
+                assert!(
+                    c == StatusCode::NOT_FOUND || c == StatusCode::METHOD_NOT_ALLOWED,
+                    "{path} {c}"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[tokio::test]
+    async fn status_card_follows_setup_state() {
+        let (w, d) = wire(r#"["view"]"#);
+        let w = with_claude(w, true);
+        let t = body(send(&w, get_req(&w, "/")).await).await;
+        assert!(t.contains("neil init") && t.contains("Setup"), "{t}");
+        assert!(!t.contains(d.to_str().unwrap()));
+        done_state(&crate::wire::data_dir(&w.w.cfg));
+        let t = body(send(&w, get_req(&w, "/")).await).await;
+        assert!(!t.contains("neil init"), "{t}");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[tokio::test]
+    async fn status_card_absent_with_sessions() {
+        let (w, d) = wire(r#"["view"]"#);
+        let w = with_claude(w, false);
+        w.w.db
+            .insert_session(&SessionRow {
+                id: SessionId::new(),
+                parent_id: None,
+                env_id: "default".into(),
+                repo: None,
+                title: "t".into(),
+                status: SessionStatus::Running,
+                state: "unknown".into(),
+                light: Light::Green,
+                pid: None,
+                cloud_session_id: None,
+                prompt_sha: "x".into(),
+                created_at: 1,
+                updated_at: 1,
+                archived_at: None,
+                profile: "default".into(),
+                location: "cloud".into(),
+                work_dir: None,
+            })
+            .unwrap();
+        assert!(!w.w.views().is_empty());
+        let t = body(send(&w, get_req(&w, "/")).await).await;
+        assert!(!t.contains("neil init"), "{t}");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[tokio::test]
+    async fn api_setup_needs_token_and_host() {
+        let (w, d) = wire(r#"["view"]"#);
+        let w = with_claude(w, true);
+        let no_tok = Request::get("/api/setup")
+            .header("host", "127.0.0.1:7341")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(call(&w, no_tok).await, StatusCode::UNAUTHORIZED);
+        let bad_host = Request::get("/api/setup")
+            .header("host", "evil.example:7341")
+            .header(TOKEN_HEADER, &w.token)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(call(&w, bad_host).await, StatusCode::FORBIDDEN);
+        assert_eq!(call(&w, get_req(&w, "/api/setup")).await, StatusCode::OK);
+        let _ = std::fs::remove_dir_all(d);
     }
 }
