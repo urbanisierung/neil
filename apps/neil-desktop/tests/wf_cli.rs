@@ -149,3 +149,22 @@ fn schedule_ls_toggle_next_and_unconfigured_profile() {
     assert_ne!(code, 0, "{s}");
     assert!(s.contains("not configured"), "{s}");
 }
+
+/// A `run` step's child knows the run's profile, so `neil …` inside it (e.g. `neil anu
+/// post --auto`) acts as that profile, not whatever is the default.
+#[cfg(unix)]
+#[test]
+fn run_step_gets_the_runs_profile() {
+    let d = tempfile::tempdir().unwrap();
+    let (home, cwd) = (d.path(), d.path().join("w"));
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(home.join(".neil/workflows")).unwrap();
+    std::fs::write(
+        home.join(".neil/workflows/p.toml"),
+        "name = \"p\"\n[[step]]\nid = \"a\"\nkind = \"run\"\nargv = [\"printenv\", \"NEIL_PROFILE\"]\n",
+    )
+    .unwrap();
+    let (code, s) = out(neil(home, &cwd).args(["wf", "run", "p"]));
+    assert_eq!(code, 0, "{s}");
+    assert!(s.contains("[a] default"), "{s}");
+}

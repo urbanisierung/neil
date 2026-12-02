@@ -16,8 +16,8 @@ use neil_runner::{
 };
 use neil_storage::{Db, SessionStatus};
 use neil_workflow::{
-    ClaudeReq, Engine, GhRead, GhWrite, History, Host, Loaded, Origin, Registry, RunOpts,
-    SessionState, discover,
+    ClaudeReq, Engine, GhRead, GhWrite, History, Host, Loaded, Origin, ProcOut, ProcSpec, Registry,
+    RunOpts, SessionState, discover,
     engine::now_unix,
     host::parse_pr,
     sched::sched_opts,
@@ -84,6 +84,17 @@ fn step_profile(step: Option<String>, run: &str) -> String {
     step.unwrap_or_else(|| run.to_string())
 }
 
+/// A `run` step's child gets the run's profile as `NEIL_PROFILE` (a step itself cannot set
+/// `NEIL_*`), so `neil …` inside it (e.g. `neil anu post --auto`) acts as the profile the
+/// run — or the schedule — is under, never the default one.
+fn with_run_profile(mut p: ProcSpec, profile: &str) -> ProcSpec {
+    let k = neil_core::config::PROFILE_ENV;
+    p.env.retain(|(n, _)| n != k);
+    p.env
+        .push((k.into(), neil_workflow::host::EnvVal::Plain(profile.into())));
+    p
+}
+
 fn sid(s: &str) -> Result<SessionId, String> {
     s.parse().map_err(|e| format!("session {s:?}: {e}"))
 }
@@ -120,6 +131,10 @@ impl Host for WfHost {
             .await
             .map(|id| id.to_string())
             .map_err(|e| e.to_string())
+    }
+
+    async fn run_process(&self, p: ProcSpec) -> Result<ProcOut, String> {
+        neil_workflow::proc::run(with_run_profile(p, &self.profile)).await
     }
 
     async fn session_state(&self, id: &str) -> Result<SessionState, String> {
@@ -956,7 +971,26 @@ impl Live {
 
 #[cfg(test)]
 mod tests {
-    use super::{os_notify_allowed, secret_env_var, step_profile};
+    use super::{os_notify_allowed, secret_env_var, step_profile, with_run_profile};
+    #[test]
+    fn run_steps_get_the_runs_profile() {
+        let p = neil_workflow::ProcSpec {
+            argv: vec!["neil".into()],
+            cwd: None,
+            env: vec![(
+                "NEIL_PROFILE".into(),
+                neil_workflow::host::EnvVal::Plain("default".into()),
+            )],
+            inherit: vec![],
+        };
+        let p = with_run_profile(p, "work");
+        let v: Vec<(&str, &str)> = p
+            .env
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.expose()))
+            .collect();
+        assert_eq!(v, [("NEIL_PROFILE", "work")]);
+    }
     #[test]
     fn workflow_notify_follows_profile_bridges() {
         let cfg: neil_core::config::Config = toml::from_str(

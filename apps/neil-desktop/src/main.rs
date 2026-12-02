@@ -232,8 +232,11 @@ async fn run(cli: Cli) -> Result<ExitCode> {
 fn loose_profile(paths: &[std::path::PathBuf], flag: Option<&str>) -> Result<String> {
     let p = match wire::load_validated(paths) {
         Ok(cfg) => wire::resolve_profile(&cfg, flag)?,
+        // Like `resolve_profile`: the flag, then `NEIL_PROFILE` (a workflow `run` step's
+        // child gets the run's profile there), then `default`.
         Err(_) => flag
             .map(String::from)
+            .or_else(|| std::env::var(neil_core::config::PROFILE_ENV).ok())
             .unwrap_or_else(|| neil_core::config::DEFAULT_PROFILE.into()),
     };
     if !neil_core::config::valid_profile_name(&p) {

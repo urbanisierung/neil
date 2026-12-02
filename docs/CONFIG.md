@@ -21,7 +21,7 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 | `[surface.web]` / `[surface.remote]` | `enabled`, `port` (web; always 127.0.0.1), `fields`, `verbs` ⊆ compiled ceiling |
 | `[[web.view]]` | `id`, `title`, `queue` |
 | `[[bind]]` | `key` (e.g. `ctrl+shift+c`), `action` (`next_needs_me toggle_unread answer_yes answer_no answer_enter line_input compact toggle_archived select_up select_down cancel open_wizard:<id>`) |
-| `[[wizard]]` | `id`, `key`, `steps` (`ask`, `kind` = `choice\|text`, `from` = `repos\|environments\|queues`), `run = "spawn"` |
+| `[[wizard]]` | `id`, `key`, `steps` (`ask`, `kind` = `choice\|text`, `from` = `repos\|environments\|queues\|locations`; `ask = "where"` (`local\|cloud`) and `ask = "dir"` (a local working directory), see [LOCAL.md](LOCAL.md)), `run = "spawn"` |
 | `[write.<name>]` | `shape` (compiled shape name), `verify` |
 | `[profiles.<name>]` | `label`, `claude_bin`, `claude_config_dir`, `home`, `data_dir`, `default_environment`, `environments`, `repos`, `work_dirs`, `notify` (`os\|slack`), `default_location` (`cloud\|local`), `permission_mode`, `local_env` — see [PROFILES.md](PROFILES.md) and [LOCAL.md](LOCAL.md). Names: `[a-z0-9][a-z0-9_-]{0,31}`, no consecutive `-`/`_`, unique after `-` → `_` (env overrides are `<VAR>__<PROFILE>`). A session inherits only an allowlist of Neil's environment (PROFILES.md, "What a session inherits") |
 | `[integrations.narro]` | `enabled` (default off), `bin` (the `narro` CLI; fixed by the first layer), `allowed_hosts` (exact or `*.domain.tld`; empty ⇒ none), `viewport` (`WxH`), `timeout_secs` (5–900, per command). Later layers can only disable, intersect hosts, shorten the timeout; they cannot introduce it. See [NARRO.md](NARRO.md) |
