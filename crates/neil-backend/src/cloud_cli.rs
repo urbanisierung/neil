@@ -28,6 +28,7 @@ impl CloudCliBackend {
 
     /// Pure. The prompt is deliberately absent: it is written to the PTY after spawn.
     /// `env` lists only what Neil sets; see [`Self::command_with_env`] for the full set.
+    /// `spec.extra.env` is deliberately absent too (secrets): it is set in `spawn` only.
     pub fn command_for(spec: &SpawnSpec) -> CommandLine {
         Self::command_with_env(spec, std::iter::empty())
     }
@@ -46,7 +47,11 @@ impl CloudCliBackend {
         ];
         CommandLine {
             program: spec.claude_bin.clone(),
-            args: CLOUD_ARGS.iter().map(|s| s.to_string()).collect(),
+            args: CLOUD_ARGS
+                .iter()
+                .map(|s| s.to_string())
+                .chain(spec.extra.args.iter().cloned())
+                .collect(),
             env: neil_core::config::process_env(inherited, &spec.profile_env, &own),
         }
     }
@@ -63,6 +68,10 @@ impl SessionBackend for CloudCliBackend {
         cmd.args(&cl.args);
         for (k, v) in &cl.env {
             cmd.env(k, v);
+        }
+        // Secret-bearing extras go straight onto the child, never into `CommandLine`.
+        for (k, v) in &spec.extra.env {
+            cmd.env(k, v.as_str());
         }
         if let Some(cwd) = &spec.cwd {
             cmd.cwd(cwd);
