@@ -6,7 +6,7 @@ use neil_backend::{BackendError, LaunchExtras, SessionBackend, SpawnSpec, Spawne
 use neil_core::{SessionId, config::profile::secret_account};
 use neil_tools::{
     EnvRef, Expose, Registry, SecretSource, ToolDef, ToolEnv,
-    claude::{McpLaunch, mcp_config, prompt_note, session_tooling, settings},
+    claude::{McpLaunch, mcp_config, prompt_note, session_tooling, session_tooling_with, settings},
     mcp::Server,
     run::health,
 };
@@ -66,13 +66,18 @@ fn neil_exe() -> String {
 pub struct ToolingBackend {
     pub inner: Arc<dyn SessionBackend>,
     pub file: PathBuf,
+    /// `anu.toml`: adds the anu MCP server for profiles that opted in (docs/ANU.md).
+    pub anu_file: PathBuf,
 }
 
 impl ToolingBackend {
     pub fn extras(&self, profile: &str) -> Result<LaunchExtras, String> {
         let reg = Registry::load(&self.file).map_err(|e| format!("tools.toml: {e}"))?;
         let launch = McpLaunch::new(&neil_exe(), &self.file.to_string_lossy(), Some(profile));
-        let st = session_tooling(&reg, Some(profile), &launch);
+        let extra: Vec<_> = crate::anu::session_extra(&self.anu_file, profile, &neil_exe())?
+            .into_iter()
+            .collect();
+        let st = session_tooling_with(&reg, Some(profile), &launch, &extra);
         let src = Secrets {
             profile: profile.into(),
             env: true,
@@ -242,6 +247,19 @@ pub fn preview(file: &std::path::Path, profile: &str) -> Result<ExitCode> {
         println!("# --mcp-config\n{}", serde_json::to_string_pretty(&m)?);
     }
     println!("# --append-system-prompt\n{}", prompt_note(&tools));
+    let anu_file = neil_anu::AnuFile::default_path();
+    if let Some(e) =
+        crate::anu::session_extra(&anu_file, profile, &neil_exe()).map_err(|e| anyhow!(e))?
+    {
+        println!(
+            "# --mcp-config (anu, from {}): {} {}\n# allowed: {}\n# note:\n{}",
+            anu_file.display(),
+            e.launch.command,
+            e.launch.args.join(" "),
+            e.allow.join(", "),
+            e.note
+        );
+    }
     let st = session_tooling(&reg, Some(profile), &launch);
     for (n, r) in st.bash_env {
         println!("# env (Claude process): {n} <- {r}");

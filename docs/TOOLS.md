@@ -121,3 +121,7 @@ account `<profile>/<entry>` (bare `<entry>` for `default`), i.e. what
   local session.
 - `neil tools test` runs with Neil's `HOME`; the MCP server inherits the session's (profile)
   `HOME`, so a CLI login stored under a profile `home` is seen by sessions but not by `test`.
+
+## anu.network
+
+The anu MCP server (read tech signals and hiring intents; posting stays with `neil anu post`) is added to the same `--mcp-config` per profile, opt-in: see [ANU.md](ANU.md).

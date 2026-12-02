@@ -50,3 +50,4 @@ neil-update = { path = "crates/neil-update" }
 neil-plugin = { path = "crates/neil-plugin", default-features = false }
 neil-workflow = { path = "crates/neil-workflow" }
 neil-tools = { path = "crates/neil-tools" }
+neil-anu = { path = "crates/neil-anu" }

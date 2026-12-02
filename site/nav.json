@@ -1,7 +1,7 @@
 {
   "groups": [
     { "title": "Start", "items": ["getting-started", "install"] },
-    { "title": "Use", "items": ["desktop-app", "keyboard", "profiles", "backup", "slack-threads"] },
+    { "title": "Use", "items": ["desktop-app", "keyboard", "profiles", "backup", "slack-threads", "anu"] },
     { "title": "Configure", "items": ["config", "security"] },
     { "title": "Project", "items": ["faq", "spec", "ux", "plan"] }
   ],
@@ -14,6 +14,7 @@
     "spec": "Architecture",
     "ux": "UX design",
     "plan": "Implementation plan",
-    "slack-threads": "Slack threads"
+    "slack-threads": "Slack threads",
+    "anu": "anu.network"
   }
 }
