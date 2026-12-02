@@ -9,6 +9,7 @@
 #   NEIL_API_URL       "latest release" JSON endpoint (testing; default GitHub API)
 #   NEIL_DOWNLOAD_URL  base for <tag>/<asset> downloads (testing; default GitHub releases)
 #   NEIL_TARGET        override the detected target triple (testing)
+#   NEIL_INSTALL_ALLOW_FILE_URLS=1  also accept file:// URLs (tests only)
 #
 # The archive is verified against its published .sha256 before anything is
 # installed; a mismatch aborts. Nothing downloaded is ever executed.
@@ -25,11 +26,17 @@ die() { say "error: $*"; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "'$1' is required"; }
 
 fetch() { # url dest
+  proto='=https'
   case "$1" in
-    https://* | file://*) ;;
+    https://*) ;;
+    file://*)
+      # Local fake releases for scripts/test-install.sh only.
+      [ "${NEIL_INSTALL_ALLOW_FILE_URLS:-}" = 1 ] || die "refusing file: URL: $1"
+      proto='=https,file'
+      ;;
     *) die "refusing non-https URL: $1" ;;
   esac
-  curl --proto '=https,file' --tlsv1.2 -fsSL --retry 3 -o "$2" "$1"
+  curl --proto "$proto" --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 -o "$2" "$1"
 }
 
 sha256_of() {

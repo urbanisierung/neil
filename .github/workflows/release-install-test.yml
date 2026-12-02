@@ -55,6 +55,12 @@ jobs:
           $env:NEIL_DOWNLOAD_URL = 'http://127.0.0.1:8765/rel'
           $env:NEIL_INSTALL_DIR = "$w/bin"
           try {
+            # Plain http is refused unless the loopback test switch is set.
+            $failed = $false
+            try { ./scripts/install.ps1 } catch { $failed = $true; Write-Host "expected failure: $_" }
+            if (-not $failed) { throw 'http URL accepted without NEIL_INSTALL_ALLOW_INSECURE_LOOPBACK' }
+            if (Test-Path "$w/bin/neil.exe") { throw 'installed from a refused URL' }
+            $env:NEIL_INSTALL_ALLOW_INSECURE_LOOPBACK = '1'
             ./scripts/install.ps1
             if (-not (Test-Path "$w/bin/neil.exe")) { throw 'not installed' }
             # Mismatch must fail and keep the installed binary.

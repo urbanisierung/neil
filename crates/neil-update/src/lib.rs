@@ -26,6 +26,8 @@ pub const ALLOWED_HOSTS: &[&str] = &[
 ];
 /// Hard cap on any download (archive or checksum).
 const MAX_DOWNLOAD: u64 = 256 * 1024 * 1024;
+/// Hard cap on the extracted binary (a decompression bomb in a bad release stops here).
+pub const MAX_BINARY: u64 = 512 * 1024 * 1024;
 /// Startup check runs at most once per this many seconds.
 pub const CHECK_INTERVAL_SECS: i64 = 24 * 60 * 60;
 
@@ -47,6 +49,8 @@ pub enum Error {
     TooLarge,
     #[error("archive has no {0} entry")]
     NoBinary(&'static str),
+    #[error("archive entry larger than {0} bytes")]
+    EntryTooLarge(u64),
     #[error("http: {0}")]
     Http(#[from] reqwest::Error),
     #[error("io: {0}")]
@@ -256,33 +260,45 @@ fn basename(p: &str) -> &str {
     p.rsplit(['/', '\\']).next().unwrap_or(p)
 }
 
-/// Pull the `neil` executable (any directory depth) out of a release archive.
+/// Read at most `limit` bytes; more is an error (never a silently cut binary).
+fn read_capped(r: impl Read, limit: u64) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    r.take(limit.saturating_add(1)).read_to_end(&mut out)?;
+    if out.len() as u64 > limit {
+        return Err(Error::EntryTooLarge(limit));
+    }
+    Ok(out)
+}
+
+/// Pull the `neil` executable (any directory depth) out of a release archive. Only the
+/// entry's bytes are read (into memory); entry names never become filesystem paths.
 pub fn extract_binary(archive: &[u8], target: &str) -> Result<Vec<u8>> {
+    extract_binary_capped(archive, target, MAX_BINARY)
+}
+
+/// [`extract_binary`] with an explicit size cap on the extracted entry.
+pub fn extract_binary_capped(archive: &[u8], target: &str, limit: u64) -> Result<Vec<u8>> {
     let want = binary_name(target);
     if target.contains("windows") {
         let mut z = zip::ZipArchive::new(std::io::Cursor::new(archive))?;
         for i in 0..z.len() {
-            let mut f = z.by_index(i)?;
+            let f = z.by_index(i)?;
             let hit = f.is_file() && f.name().is_ok_and(|n| basename(&n) == want);
             if hit {
-                let mut out = Vec::new();
-                f.read_to_end(&mut out)?;
-                return Ok(out);
+                return read_capped(f, limit);
             }
         }
     } else {
         let gz = flate2::read::GzDecoder::new(archive);
         let mut t = tar::Archive::new(gz);
         for e in t.entries()? {
-            let mut e = e?;
+            let e = e?;
             if !e.header().entry_type().is_file() {
                 continue;
             }
             let p = e.path()?.to_string_lossy().into_owned();
             if basename(&p) == want {
-                let mut out = Vec::new();
-                e.read_to_end(&mut out)?;
-                return Ok(out);
+                return read_capped(e, limit);
             }
         }
     }
@@ -400,10 +416,24 @@ pub fn replace_current_exe(bin: &[u8]) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o755))?;
+        let old = std::fs::metadata(&exe).ok().map(|m| m.permissions().mode());
+        std::fs::set_permissions(
+            tmp.path(),
+            std::fs::Permissions::from_mode(install_mode(old)),
+        )?;
     }
     self_replace::self_replace(tmp.path())?;
     Ok(())
+}
+
+/// Unix mode for the new binary: the old binary's permission bits, minus group/world
+/// write and setuid/setgid/sticky, plus owner execute. `0o755` when the old mode is
+/// unknown.
+pub fn install_mode(old: Option<u32>) -> u32 {
+    match old {
+        Some(m) => (m & 0o755) | 0o100,
+        None => 0o755,
+    }
 }
 
 // ---- startup check ------------------------------------------------------

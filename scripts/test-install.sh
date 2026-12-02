@@ -16,9 +16,23 @@ tar -czf "$w/rel/v$ver/$name.tar.gz" -C "$w/pkg" "$name"
 printf '{\n  "url": "x",\n  "tag_name": "v%s",\n  "name": "neil"\n}\n' "$ver" > "$w/latest.json"
 
 run() {
-  NEIL_API_URL="file://$w/latest.json" NEIL_DOWNLOAD_URL="file://$w/rel" \
+  NEIL_INSTALL_ALLOW_FILE_URLS=1 \
+    NEIL_API_URL="file://$w/latest.json" NEIL_DOWNLOAD_URL="file://$w/rel" \
     NEIL_TARGET="$target" NEIL_INSTALL_DIR="$w/bin" sh "$here/install.sh" 2>"$w/log"
 }
+
+# 0. file: URLs are refused unless the test switch is set; http: always.
+if NEIL_API_URL="file://$w/latest.json" NEIL_DOWNLOAD_URL="file://$w/rel" \
+  NEIL_TARGET="$target" NEIL_INSTALL_DIR="$w/bin" sh "$here/install.sh" 2>"$w/log"; then
+  echo "FAIL: file: URL accepted without NEIL_INSTALL_ALLOW_FILE_URLS"; exit 1
+fi
+grep -q "refusing file: URL" "$w/log" || { echo "FAIL: file: refusal message"; cat "$w/log"; exit 1; }
+[ ! -e "$w/bin/neil" ] || { echo "FAIL: installed from a refused URL"; exit 1; }
+if NEIL_INSTALL_ALLOW_FILE_URLS=1 NEIL_API_URL="http://127.0.0.1:9/latest.json" \
+  NEIL_TARGET="$target" NEIL_INSTALL_DIR="$w/bin" sh "$here/install.sh" 2>"$w/log"; then
+  echo "FAIL: http: URL accepted"; exit 1
+fi
+grep -q "refusing non-https URL" "$w/log" || { echo "FAIL: http: refusal message"; cat "$w/log"; exit 1; }
 
 # 1. happy path: latest lookup, verify, install, PATH hint.
 run || { cat "$w/log"; exit 1; }

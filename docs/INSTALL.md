@@ -46,6 +46,12 @@ Options (environment variables):
 
 Example: `curl -fsSL .../install.sh | NEIL_VERSION=v0.2.0 NEIL_INSTALL_DIR=/usr/local/bin sh`.
 
+The scripts download over HTTPS only (TLS 1.2 or newer). `NEIL_API_URL` and
+`NEIL_DOWNLOAD_URL` (used by the installer tests) must also be `https://` URLs. Only the
+tests can relax this: `NEIL_INSTALL_ALLOW_FILE_URLS=1` lets `install.sh` read `file://`
+URLs, and `NEIL_INSTALL_ALLOW_INSECURE_LOOPBACK=1` lets `install.ps1` use `http://` to
+`127.0.0.1` or `localhost`. The scripts take only the `neil` binary from the archive.
+
 From source: `cargo install --git https://github.com/urbanisierung/neil neil-desktop --features gui,web,keychain`.
 
 ## Update
@@ -58,7 +64,8 @@ neil update --check  # only report if a newer release exists
 `neil update` replaces the running binary atomically. It talks only to `api.github.com`,
 `github.com` and GitHub's release-asset hosts over HTTPS. It refuses the update if the
 archive's SHA-256 does not match the published `.sha256` file, and it never runs
-anything it downloads.
+anything it downloads. The new binary keeps the file mode of the old one (never group- or
+world-writable), and a binary larger than 512 MiB in the archive is refused.
 
 ### Startup check
 

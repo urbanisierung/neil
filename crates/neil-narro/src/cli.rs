@@ -217,11 +217,17 @@ pub(crate) async fn read_findings(
     if real != want {
         return Err(bad("is outside the run directory"));
     }
+    // lstat before open: a FIFO or device is refused without opening it (open would block).
+    let before = std::fs::symlink_metadata(&want).map_err(|_| bad("missing"))?;
+    if !before.file_type().is_file() || before.len() > MAX_FINDINGS_BYTES {
+        return Err(bad("is not a small regular file"));
+    }
     let f = tokio::fs::File::open(&want)
         .await
         .map_err(|_| bad("unreadable"))?;
     let meta = f.metadata().await.map_err(|_| bad("unreadable"))?;
-    if !meta.is_file() || meta.len() > MAX_FINDINGS_BYTES {
+    // The opened handle must be the file just checked (no swap in between).
+    if !meta.is_file() || meta.len() > MAX_FINDINGS_BYTES || !crate::same_file(&before, &meta) {
         return Err(bad("is not a small regular file"));
     }
     let mut buf = Vec::new();
@@ -382,6 +388,22 @@ mod tests {
             let log = std::fs::read_to_string(bin_dir.path().join("calls.log")).unwrap();
             assert!(log.lines().any(|l| l == "explore stop"), "{body}: {log}");
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn findings_fifo_is_refused_without_blocking() {
+        let d = tempfile::tempdir().unwrap();
+        let id = ExploreId::new("abc").unwrap();
+        let dir = d.path().join(".narro/explore/abc");
+        std::fs::create_dir_all(&dir).unwrap();
+        let st = std::process::Command::new("mkfifo")
+            .arg(dir.join("findings.json"))
+            .status()
+            .unwrap();
+        assert!(st.success());
+        let r = tokio::time::timeout(Duration::from_secs(5), read_findings(d.path(), &id)).await;
+        assert!(r.expect("read_findings blocked on a FIFO").is_err());
     }
 
     #[cfg(unix)]

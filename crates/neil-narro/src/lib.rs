@@ -101,11 +101,16 @@ const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
 /// A screenshot is kept only if it is a regular file (not a link) directly inside
 /// `work_dir`, named like a [`ShotName`], at most [`MAX_SHOT_BYTES`], and starts like a PNG.
 /// Returns the canonical path.
+///
+/// The file that is read is the file that was checked: it is opened once, and (on unix)
+/// the open handle must be the same inode as the regular, non-link file seen at `p` and at
+/// its canonical path, so a swap between the checks is refused.
 pub fn check_shot(work_dir: &Path, p: &Path) -> Result<PathBuf, NarroError> {
     let bad = |w: &str| NarroError::Output(format!("screenshot {}: {w}", p.display()));
     let root = work_dir
         .canonicalize()
         .map_err(|_| bad("work dir is gone"))?;
+    // lstat first: a link, FIFO or device is refused before anything opens it.
     let meta = std::fs::symlink_metadata(p).map_err(|_| bad("missing"))?;
     if !meta.file_type().is_file() {
         return Err(bad("not a regular file"));
@@ -125,13 +130,38 @@ pub fn check_shot(work_dir: &Path, p: &Path) -> Result<PathBuf, NarroError> {
     if !ok_name {
         return Err(bad("unexpected file name"));
     }
+    let f = std::fs::File::open(&real).map_err(|_| bad("unreadable"))?;
+    let opened = f.metadata().map_err(|_| bad("unreadable"))?;
+    let real_meta = std::fs::symlink_metadata(&real).map_err(|_| bad("missing"))?;
+    if !opened.is_file()
+        || opened.len() > MAX_SHOT_BYTES
+        || !real_meta.file_type().is_file()
+        || !same_file(&meta, &opened)
+        || !same_file(&real_meta, &opened)
+    {
+        return Err(bad("changed while being checked"));
+    }
     let mut head = [0u8; 8];
     use std::io::Read;
-    std::fs::File::open(&real)
-        .and_then(|mut f| f.read_exact(&mut head))
+    f.take(8)
+        .read_exact(&mut head)
         .map_err(|_| bad("unreadable"))?;
     if head != PNG_MAGIC {
         return Err(bad("not a PNG"));
     }
     Ok(real)
+}
+
+/// Same file (device + inode) on unix; elsewhere the type/size checks have to do.
+pub(crate) fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        a.dev() == b.dev() && a.ino() == b.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (a, b);
+        true
+    }
 }

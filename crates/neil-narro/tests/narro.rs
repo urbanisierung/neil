@@ -203,6 +203,20 @@ fn check_shot_keeps_only_pngs_inside_the_run_dir() {
     assert!(check_shot(d.path(), &d.path().join("shot-9.png")).is_err());
 }
 
+#[cfg(unix)]
+#[test]
+fn check_shot_refuses_a_fifo_without_opening_it() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("shot-4.png");
+    let st = std::process::Command::new("mkfifo")
+        .arg(&p)
+        .status()
+        .unwrap();
+    assert!(st.success());
+    // Would block forever if it were opened.
+    assert!(check_shot(d.path(), &p).is_err());
+}
+
 mod fake {
     pub const DEMO_PNG_FOR_TESTS: &[u8] = neil_narro::DEMO_PNG;
 }

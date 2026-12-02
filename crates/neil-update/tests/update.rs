@@ -168,3 +168,41 @@ fn startup_gating_and_cache() {
     assert_eq!(notice("0.2.0", None), None);
     assert_eq!(notice("0.2.0", Some("junk")), None);
 }
+
+#[test]
+fn extract_caps_the_entry_size() {
+    let t = "x86_64-unknown-linux-gnu";
+    let big = vec![0u8; 4096];
+    let a = tar_gz(&[("neil-0.3.0-x/neil", &big)]);
+    assert_eq!(extract_binary_capped(&a, t, 4096).unwrap().len(), 4096);
+    assert!(matches!(
+        extract_binary_capped(&a, t, 4095),
+        Err(Error::EntryTooLarge(4095))
+    ));
+
+    let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let o = zip::write::SimpleFileOptions::default();
+    z.start_file("neil.exe", o).unwrap();
+    z.write_all(&big).unwrap();
+    let a = z.finish().unwrap().into_inner();
+    let w = "x86_64-pc-windows-msvc";
+    assert!(extract_binary_capped(&a, w, 4096).is_ok());
+    assert!(matches!(
+        extract_binary_capped(&a, w, 100),
+        Err(Error::EntryTooLarge(100))
+    ));
+    assert_eq!(MAX_BINARY, 512 * 1024 * 1024);
+}
+
+#[test]
+fn install_mode_never_widens() {
+    assert_eq!(install_mode(None), 0o755);
+    assert_eq!(install_mode(Some(0o100755)), 0o755);
+    assert_eq!(install_mode(Some(0o100700)), 0o700);
+    assert_eq!(install_mode(Some(0o100750)), 0o750);
+    // group/world write and setuid/setgid/sticky are dropped.
+    assert_eq!(install_mode(Some(0o100777)), 0o755);
+    assert_eq!(install_mode(Some(0o106775)), 0o755);
+    // owner execute is always kept so the new binary runs.
+    assert_eq!(install_mode(Some(0o100600)), 0o700);
+}
