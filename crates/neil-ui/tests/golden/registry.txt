@@ -1,0 +1,250 @@
+## default_bindings (64)
+/ => Filter
+? => ToggleHelp
+[ => InspScroll(-3)
+] => InspScroll(3)
+a => Archive
+b => NarroTest
+c => ToggleCollapse
+ctrl+, => OpenIntegrations(None)
+ctrl+- => ZoomOut
+ctrl+0 => ZoomReset
+ctrl+= => ZoomIn
+ctrl+f => SearchOpen
+ctrl+g => SearchNext
+ctrl+k => OpenWizard("spawn")
+ctrl+o => OpenWizard("spawn")
+ctrl+p => Palette
+ctrl+shift+a => ToggleArchived
+ctrl+shift+g => SearchPrev
+ctrl+shift+h => OpenCapabilities
+ctrl+shift+m => Compact
+ctrl+shift+p => ToggleProfileFilter
+ctrl+shift+t => TermLeave
+ctrl+shift+y => CopyMatch
+ctrl+t => ToggleTheme
+ctrl+y => CopyTerm
+ctrl+z => Undo
+down => SelectDown
+e => EditNote
+end => TermLive
+enter => AnswerEnter
+esc => Cancel
+f => FollowUp
+g => NextNeedsMe
+h => FoldTree
+i => LineInput
+j => SelectDown
+k => SelectUp
+l => UnfoldTree
+left => FoldTree
+m => ToggleMute
+n => AnswerNo
+o => OpenPr
+p => TogglePin
+pagedown => ScrollTerm(-20)
+pageup => ScrollTerm(20)
+right => UnfoldTree
+s => ToggleStable
+shift+a => ToggleAdvance
+shift+b => NarroShot
+shift+i => ToggleInbox
+shift+j => MarkDown
+shift+k => MarkUp
+shift+n => ToggleNotices
+shift+o => OpenClaude
+shift+p => ProfilePicker
+shift+s => ToggleInfo
+shift+z => SnoozeCustom
+t => TermFocus
+u => ToggleUnread
+up => SelectUp
+w => ToggleWhy
+x => Terminate
+y => AnswerYes
+z => Snooze
+## palette commands (none)
+"Spawn session…" | fleet | Some("Ctrl+K") | OpenWizard("spawn")
+"Spawn local session (this machine)…" | fleet | None | OpenWizard("spawn-local")
+"Jump to next session that needs you" | fleet | Some("g") | NextNeedsMe
+"Auto-advance after an answer: turn on" | view | Some("Shift+A") | ToggleAdvance
+"Open claude.ai" | fleet | None | OpenClaudeHome
+"Desktop notifications: mute until restart" | settings | None | ToggleNotifyMute
+"Filter sessions…" | view | Some("/") | Filter
+"Toggle unread only" | view | Some("u") | ToggleUnread
+"Open the Archived drawer" | view | Some("Ctrl+Shift+A") | ToggleArchived
+"Notification trace" | view | Some("Shift+N") | ToggleNotices
+"Workflow log" | view | None | ToggleWfLog
+"Switch to light theme" | view | Some("Ctrl+T") | ToggleTheme
+"Order fleet by name (rows stay put)" | view | Some("s") | ToggleStable
+"Keyboard shortcuts" | view | Some("?") | ToggleHelp
+"What can I do" | overview | Some("Ctrl+Shift+H") | OpenCapabilities
+## palette commands (selected+marked)
+"Send a line…" | session | Some("i") | LineInput
+"Send /compact" | session | Some("Ctrl+Shift+M") | Compact
+"Session info: refresh /context" | session | None | RefreshContext
+"Open pull request in browser" | session | Some("o") | OpenPr
+"Pin 1 marked session to the top" | session | Some("p") | TogglePin
+"Mute 1 marked session" | session | Some("m") | ToggleMute
+"Snooze session for 1 hour" | session | None | SnoozeFor(3600)
+"Snooze session for 4 hours" | session | None | SnoozeFor(14400)
+"Snooze session until tomorrow" | session | None | SnoozeFor(86400)
+"Snooze 1 marked session for…" | session | Some("Shift+Z") | SnoozeCustom
+"Edit note…" | session | Some("e") | EditNote
+"Explain state (rule trace)" | session | Some("w") | ToggleWhy
+"Session info (environment, context, pull request)" | session | Some("Shift+S") | ToggleInfo
+"Open session on claude.ai" | session | Some("Shift+O") | OpenClaude
+"Terminate session…" | session | Some("x") | Terminate
+"Unmark session" | session | Some("Space") | ToggleMark
+"Archive / unarchive 1 marked sessions…" | fleet | Some("a") | Archive
+"Spawn session…" | fleet | Some("Ctrl+K") | OpenWizard("spawn")
+"Spawn local session (this machine)…" | fleet | None | OpenWizard("spawn-local")
+"Jump to next session that needs you" | fleet | Some("g") | NextNeedsMe
+"Auto-advance after an answer: turn on" | view | Some("Shift+A") | ToggleAdvance
+"Open claude.ai" | fleet | None | OpenClaudeHome
+"Desktop notifications: mute until restart" | settings | None | ToggleNotifyMute
+"Filter sessions…" | view | Some("/") | Filter
+"Toggle unread only" | view | Some("u") | ToggleUnread
+"Open the Archived drawer" | view | Some("Ctrl+Shift+A") | ToggleArchived
+"Notification trace" | view | Some("Shift+N") | ToggleNotices
+"Workflow log" | view | None | ToggleWfLog
+"Switch to light theme" | view | Some("Ctrl+T") | ToggleTheme
+"Order fleet by name (rows stay put)" | view | Some("s") | ToggleStable
+"Fold / unfold this group" | view | Some("c") | ToggleCollapse
+"Fold child sessions" | view | Some("h") | FoldTree
+"Unfold child sessions" | view | Some("l") | UnfoldTree
+"Search terminal history…" | view | Some("Ctrl+F") | SearchOpen
+"Copy the visible terminal page" | view | Some("Ctrl+Y") | CopyTerm
+"Keyboard shortcuts" | view | Some("?") | ToggleHelp
+"What can I do" | overview | Some("Ctrl+Shift+H") | OpenCapabilities
+## help::sections
+# Triage
+g | next session that needs you
+Shift+I | inbox: all that needs you
+Shift+A | after an answer, go to the next
+y | answer yes (guarded)
+n | answer no
+Enter | confirm the default
+1–9 | pick option of a numbered prompt
+i | type a line to send
+t | type straight into the terminal
+Ctrl+Shift+T | leave the terminal (typing in it)
+Ctrl+Shift+M | send /compact
+# Session
+Ctrl+K | wizard: spawn
+f | ended: follow-up in the same repo
+o | open pull request in browser
+Shift+O | open session on claude.ai
+e | edit note
+b | browser UI test of a URL (Narro)
+Shift+B | screenshot of a URL (Narro)
+p | pin / unpin (marked: all)
+m | mute / unmute (marked: all)
+z | snooze 1 h / wake (marked: all)
+Shift+Z | snooze for… (45m, 2h, 3d)
+a | archive / unarchive (marked: all)
+Ctrl+Z | undo archive (while its toast shows)
+x | terminate (asks first)
+# Sessions
+j | next session
+k | previous session
+Click | select a session
+/ | filter sessions by text
+c | fold / unfold group
+h | fold children / go to parent
+l | unfold / go to first child
+Space | mark for a bulk action
+Shift+J | mark and extend down
+Shift+K | mark and extend up
+s | order by name / by urgency
+u | unread only
+Ctrl+Shift+A | archived drawer
+# View
+Ctrl+P | command palette
+w | why is it in this state?
+Shift+S | session info panel
+] | inspector: page down ([ up)
+Shift+N | notification trace
+Ctrl+, | integrations: connect and test
+Ctrl+T | light / dark theme
+Ctrl+= | zoom in (Ctrl+- out, Ctrl+0 reset)
+? | this help
+Esc | close / cancel
+# Terminal
+PgUp | scroll back
+PgDn | scroll forward
+End | back to live
+Ctrl+F | search history
+Ctrl+G | search: older match
+Ctrl+Shift+G | search: newer match
+Ctrl+Y | copy the visible page
+# New session dialog
+Enter | take the field, go on (prompt: start)
+Ctrl+Enter | start with the defaults of open fields
+Shift+Enter | new line in the prompt
+↑ ↓ Tab | move through the choices
+→ | directory: open the highlighted folder
+Backspace | empty field: back one field
+Alt+P | run as the next profile
+Esc | close, nothing is started
+# Profiles
+Shift+P | switch profile for new sessions
+Ctrl+Shift+P | fleet: this profile only
+# More
+Ctrl+Shift+Y | copy the matched line of a search
+## view::help_sections (sorted)
+# Navigate
+Click | select a session
+Shift+A | after an answer, go on to the next one
+Shift+I | inbox: everything that needs you, longest waiting first
+g | jump to next session that needs you
+j | next session
+k | previous session
+# Answer (guarded)
+1–9 | pick that option of a numbered prompt
+Ctrl+Shift+M | send /compact
+Ctrl+Shift+T | leave the terminal (while typing in it)
+Enter | confirm the default
+i | type a line to send
+n | answer no
+t | type straight into the terminal
+y | answer yes to the pending prompt
+# Sessions
+Ctrl+K | wizard: spawn
+Ctrl+Z | undo the last archive (while its toast shows)
+Shift+J | mark and extend down (range)
+Shift+K | mark and extend up (range)
+Shift+O | open session on claude.ai
+Shift+P | switch profile for new sessions
+Shift+Z | snooze for… (45m, 2h, 3d)
+Space | mark for a bulk action
+a | archive / unarchive (marked: all of them)
+e | edit note
+f | ended session: follow-up in same repo
+m | mute / unmute (marked: all)
+o | open pull request in browser
+p | pin / unpin (marked: all of them)
+x | terminate (asks first)
+z | snooze 1 h / wake (marked: all)
+# View
+/ | filter sessions by text
+? | this help
+Ctrl+= | zoom in (Ctrl+- out, Ctrl+0 reset)
+Ctrl+F | search history (older / newer match: Ctrl+G / Ctrl+Shift+G)
+Ctrl+P | command palette: any action or session
+Ctrl+Shift+A | archived drawer
+Ctrl+Shift+P | this profile only
+Ctrl+Shift+Y | copy the matched line of a search
+Ctrl+T | light / dark theme
+Ctrl+Y | copy the visible terminal page
+End | terminal: back to live
+Esc | close / cancel
+PgUp | terminal: scroll back
+Shift+N | notification trace
+] | inspector: page down ([ up)
+c | fold / unfold group
+h | fold child sessions / go to parent
+l | unfold / go to first child
+s | order by name / by urgency
+u | unread only
+w | why is it in this state?
