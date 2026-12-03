@@ -273,6 +273,23 @@ fn written_by_setup(t: &Table) -> bool {
         .is_some_and(|p| !marker.is_empty() && p.contains(marker))
 }
 
+/// Slugs of the `[[repos]]` blocks setup wrote (the only ones [`Edits::remove_repos`] removes).
+pub fn setup_repos(text: &str) -> Vec<String> {
+    let Ok(doc) = text.parse::<DocumentMut>() else {
+        return vec![];
+    };
+    doc.get("repos")
+        .and_then(Item::as_array_of_tables)
+        .map(|a| {
+            a.iter()
+                .filter(|t| written_by_setup(t))
+                .filter_map(slug_of)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Pure: compute the new file text. `validate` is injected so core does not depend on the
 /// rule compiler; it runs on the parsed result.
 ///
