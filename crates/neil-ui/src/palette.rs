@@ -150,6 +150,22 @@ fn commands(
             Action::ToggleInfo,
         );
         add("Open session on claude.ai", "session", Action::OpenClaude);
+        if !running
+            && !s.archived
+            && s.location == neil_core::Location::Cloud
+            && s.cloud_session_id.is_some()
+        {
+            add(
+                "Attach to cloud session (follow live)",
+                "session",
+                Action::CloudAttach,
+            );
+            add(
+                "Teleport cloud session to this machine",
+                "session",
+                Action::CloudTeleport,
+            );
+        }
         if !running && !s.archived && s.facts.repo.is_some() {
             add(
                 "Follow-up in the same repository…",

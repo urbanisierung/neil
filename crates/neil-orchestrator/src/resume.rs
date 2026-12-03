@@ -41,10 +41,24 @@ impl Orchestrator {
         if r.agent != "claude" {
             return no("only Claude Code sessions can be resumed");
         }
+        if r.location == "cloud" {
+            // re-attached with `claude --cloud <id>` (crate::cloud_follow)
+            return match crate::cloud_follow::followable_id(r) {
+                Ok(_) => (ResumeState::Resumable, String::new()),
+                Err(why) => (ResumeState::NotResumable, why),
+            };
+        }
         if r.location != "local" {
-            return no("cloud sessions cannot be resumed from Neil");
+            return no("unknown session location");
         }
         let info = self.d.db.resume_info(&r.id).ok().flatten();
+        if r.cloud_session_id.is_some()
+            && info.as_ref().is_none_or(|i| i.claude_session_id.is_empty())
+        {
+            return no(
+                "it was teleported from the cloud; teleport it again from claude.ai or `claude --teleport`",
+            );
+        }
         if info.is_none_or(|i| i.claude_session_id.is_empty()) {
             return no("it started before resume support (no Claude session id stored)");
         }
@@ -141,6 +155,11 @@ impl Orchestrator {
             || lock(&self.queue).contains(id)
         {
             return Err(OrchError::Active(id.clone()));
+        }
+        if row.location == "cloud" {
+            return self
+                .follow_cloud(id, crate::cloud_follow::CloudFollow::Attach)
+                .await;
         }
         if let Some((p, c)) = self.old_process_alive(&info) {
             return Err(OrchError::NotResumable(old_running_msg(p, c)));

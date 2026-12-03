@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Session lifecycle, FIFO spawn queue, zero-token watchdog, auto-archive.
 pub mod archive;
+mod cloud_follow;
 mod csid;
 pub mod narro;
 mod orchestrator;
@@ -10,6 +11,7 @@ pub mod resume;
 pub mod tree;
 pub mod watchdog;
 
+pub use cloud_follow::CloudFollow;
 pub use orchestrator::{
     Clock, Deps, OrchError, Orchestrator, OverlayEdit, ProcProbe, SpawnRequest, SystemClock,
     TestClock, error_chain, no_checkout_message,

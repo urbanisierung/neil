@@ -14,6 +14,8 @@ use neil_runner::{Answer, MenuDigit, PtyGuard};
 pub enum Cmd {
     /// `claude --resume` for a session left by a restart.
     Resume(SessionId),
+    /// Follow an ended cloud session again: attach live or teleport it here.
+    FollowCloud(SessionId, neil_orchestrator::CloudFollow),
     Answer {
         guard: PtyGuard,
         a: Answer,
@@ -1030,6 +1032,26 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             vec![]
         }
         Action::ResumeSession(id) => vec![Cmd::Resume(id)],
+        Action::CloudAttach | Action::CloudTeleport => {
+            let Some(v) = selected_view(st, ctx) else {
+                return vec![];
+            };
+            if v.location != neil_core::Location::Cloud || v.cloud_session_id.is_none() {
+                return toast(
+                    st,
+                    "Only a cloud session with a known claude.ai id can be followed",
+                );
+            }
+            if active(&v.facts.status) || v.archived {
+                return toast(st, "The session is still running here (or archived)");
+            }
+            let how = if matches!(a, Action::CloudAttach) {
+                neil_orchestrator::CloudFollow::Attach
+            } else {
+                neil_orchestrator::CloudFollow::Teleport
+            };
+            vec![Cmd::FollowCloud(v.facts.id, how)]
+        }
         Action::RunWorkflow(name) => {
             st.wf_log_open = true;
             vec![Cmd::RunWorkflow(name)]

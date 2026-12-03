@@ -117,6 +117,10 @@ pub enum Action {
     OpenWizard(String),
     /// Resume a session left by a restart (palette; not bindable).
     ResumeSession(SessionId),
+    /// Re-attach to the selected cloud session with `claude --cloud <id>` (palette).
+    CloudAttach,
+    /// Continue the selected cloud session here with `claude --teleport <id>` (palette).
+    CloudTeleport,
     /// Start a workflow by name (palette; not bindable).
     RunWorkflow(String),
     /// Run now / enable / disable a workflow's schedule (palette; not bindable).

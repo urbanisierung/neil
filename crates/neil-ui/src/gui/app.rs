@@ -56,6 +56,15 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
             }
             Err(e) => Err(e),
         },
+        Cmd::FollowCloud(id, how) => match o.follow_cloud(&id, how).await {
+            Ok(()) => {
+                return match o.take_start_failure(&id) {
+                    Some(why) => Err(format!("session could not start: {why}")),
+                    None => Ok(()),
+                };
+            }
+            Err(e) => Err(e),
+        },
         Cmd::Archive(id) => o.archive_by(&id, Surface::Local).await,
         Cmd::Unarchive(id) => o.unarchive_by(&id, Surface::Local).await,
         Cmd::Terminate(id) => o.terminate(&id).await,

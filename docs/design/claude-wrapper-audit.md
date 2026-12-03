@@ -49,7 +49,8 @@ Status words: **fixed** (commit), **not fixed** (why), **decision** (needs the o
 | 4.1 | A URL wrapped at the right margin gave a truncated id, stored forever (first wins). | `screen_text` joins rows with newlines; ids of 8+ characters were accepted. | fixed `e24e342`, `185604f` |
 | 4.2 | Local sessions took any claude.ai session URL the agent printed as their own link. | Harvest ran for every claude session. | fixed `e24e342` (cloud only) |
 | 4.3 | Real ids may contain `-`/`_` and start with `cse_`. | Regexes in the binary. | fixed `048c6b2` |
-| 4.4 | What `claude --cloud` prints on a successful create was not captured (would need a login). | — | unverified |
+| 4.4 | What `claude --cloud` prints on a successful create was not captured (would need a login). | Binary strings: `Cloud session created · code here or at <url>` (create), `Attached to cloud session · …` (attach by id). | unverified on screen |
+| 4.5 | A cloud session could not be followed once its `claude --cloud` process ended: no progress, result or PR came back. | `--cloud <id>` attaches to an existing session; `--teleport <id>` pulls it here; no CLI status/transcript command exists (docs, `--help`). | fixed: `follow_cloud` (Attach / Teleport), palette entries, restart re-attach; see `docs/CLOUD_FOLLOW.md`. Unverified against a real login. |
 
 ## 5. Exit, stop, restart
 
@@ -113,7 +114,7 @@ Status words: **fixed** (commit), **not fixed** (why), **decision** (needs the o
 ## 11. Unverified
 
 * Everything macOS: Finder PATH import, Keychain login through `claude auth status`, PTY buffer size.
-* A real cloud create or attach (needs a login): what `--cloud` prints, the id format on screen, the MCP consent dialog.
+* A real cloud create or attach (needs a login): what `--cloud` prints, the id format on screen, the MCP consent dialog, whether create stays attached, re-attach to a finished session, `--teleport` dialogs in Neil's PTY (`docs/CLOUD_FOLLOW.md`).
 * The login screen patterns (`select login method`, `paste code here`): no capture.
 * `auto-compact next` read as 100 % used.
 * opencode: not installed here; its paths were read only.

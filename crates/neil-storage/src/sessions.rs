@@ -168,6 +168,10 @@ impl Db {
         )?;
         Ok(n == 1)
     }
+    /// Where the session now runs (a cloud session teleported here becomes `local`).
+    pub fn set_location(&self, id: &SessionId, location: &str) -> Result<()> {
+        self.touch(id, "location=?1", &[&location])
+    }
     pub fn set_pid(&self, id: &SessionId, pid: Option<u32>) -> Result<()> {
         self.touch(id, "pid=?1", &[&pid])
     }

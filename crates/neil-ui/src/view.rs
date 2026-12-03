@@ -2482,6 +2482,12 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
             title(&guard.session_id)
         ),
         Cmd::Resume(id) => format!("Resuming{}", name(id)),
+        Cmd::FollowCloud(id, neil_orchestrator::CloudFollow::Attach) => {
+            format!("Attaching to the cloud session{}", name(id))
+        }
+        Cmd::FollowCloud(id, neil_orchestrator::CloudFollow::Teleport) => {
+            format!("Teleporting here{}", name(id))
+        }
         Cmd::Archive(id) => format!("Archived{}", name(id)),
         Cmd::Unarchive(id) => format!("Back in the fleet:{}", name(id)),
         Cmd::Terminate(id) => format!("Terminating{}", name(id)),
