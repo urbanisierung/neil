@@ -1550,6 +1550,8 @@ impl Orchestrator {
                 };
                 if let Some(code) = code {
                     l.exit = None;
+                    // Output that arrived while the exit was being noticed: the last words.
+                    l.pump();
                     // Why it stopped, in the agent's own words (e.g. a refused argument).
                     let reason = (code != Some(0) && !l.terminating)
                         .then(|| exit_reason(&lock(&l.vt).screen_text()))
