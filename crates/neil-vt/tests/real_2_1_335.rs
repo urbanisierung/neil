@@ -239,3 +239,25 @@ fn quoted_first_run_words_in_a_transcript_do_not_block() {
     assert_eq!(s.blocked, None);
     assert!(s.turn_idle);
 }
+
+fn ctx(text: &str) -> Option<u8> {
+    let mut e = Vt100Engine::new(Size {
+        rows: 24,
+        cols: 100,
+    });
+    e.feed(text.replace('\n', "\r\n").as_bytes());
+    probe(&e, &ProbePatterns::default()).context_pct
+}
+
+#[test]
+fn context_until_auto_compact_and_the_bottom_most_figure() {
+    let footer = "────────\n❯ \n────────\n  ⏸ manual mode on · 12% until auto-compact";
+    assert_eq!(ctx(footer), Some(88));
+    assert_eq!(ctx("x\n  ⏵⏵ auto mode on · auto-compact next"), Some(100));
+    // an old figure in the transcript above the live footer does not win
+    assert_eq!(
+        ctx("the log said 41% context used yesterday\n...\n  3% until auto-compact"),
+        Some(97)
+    );
+    assert_eq!(ctx("87% context left\nlater\n41% context used"), Some(41));
+}
