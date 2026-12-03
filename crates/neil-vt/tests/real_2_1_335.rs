@@ -145,3 +145,97 @@ fn a_rule_between_options_needs_a_known_footer() {
     let d = extract_vt(&e).unwrap();
     assert!(d.anchored && d.has_option(3), "{d:?}");
 }
+
+fn state(name: &str) -> ScreenState {
+    screen_state(&engine(name))
+}
+
+#[test]
+fn first_run_screens_are_blocked_not_decisions() {
+    for (name, kind, summary) in [
+        (
+            "theme_100x35.txt",
+            BlockedKind::ThemePicker,
+            "Choose the text style that looks best with your terminal",
+        ),
+        (
+            "security_notes_100x35.txt",
+            BlockedKind::PressEnter,
+            "Security notes: Press Enter to continue",
+        ),
+        (
+            "trust_100x35.txt",
+            BlockedKind::TrustFolder,
+            "Trust this folder? /tmp/claude-0/-home-user-neil/cda4da07-aa4f-55e9-ba40-3f5f18bf49ad/scratchpad/work",
+        ),
+    ] {
+        let (kind_now, _) = judge(name);
+        assert_eq!(kind_now, None, "{name}");
+        let s = state(name);
+        assert_eq!(
+            s.blocked,
+            Some(Blocked {
+                kind,
+                summary: summary.to_string()
+            }),
+            "{name}"
+        );
+        assert!(!s.input_ready && !s.turn_idle && !s.working, "{name} {s:?}");
+    }
+}
+
+#[test]
+fn idle_input_box_is_ready() {
+    for name in [
+        "main_idle_100x35.txt",
+        "long_output_idle_120x45.txt",
+        "context_120x45.txt",
+        "context_idle_120x45.bin",
+        "turn_done_120x45.bin",
+    ] {
+        let s = state(name);
+        assert!(s.input_ready && s.turn_idle && !s.working, "{name} {s:?}");
+        assert_eq!(s.blocked, None, "{name}");
+    }
+    let done = Some("✻ Cooked for 1s · done 11:59 AM".to_string());
+    assert_eq!(state("long_output_idle_120x45.txt").turn_done, done);
+    assert_eq!(state("turn_done_120x45.bin").turn_done, done);
+    assert_eq!(state("main_idle_100x35.txt").turn_done, None);
+    let text = std::fs::read_to_string(format!(
+        "{}/tests/screens/real-2.1.335/main_idle_100x35.txt",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    assert!(screen::input_ready(&text) && screen::turn_idle(&text));
+    assert!(!screen::working(&text) && screen::blocked(&text).is_none());
+}
+
+#[test]
+fn a_running_turn_is_working_not_idle() {
+    let s = state("working_120x45.bin");
+    assert!(s.working && s.input_ready && !s.turn_idle, "{s:?}");
+    assert_eq!(s.turn_done, None);
+}
+
+#[test]
+fn dialogs_are_neither_ready_nor_blocked() {
+    for name in [
+        "perm_bash_100x35.bin",
+        "perm_write_120x40.bin",
+        "perm_bash_200x40.bin",
+        "askuserquestion_120x45.txt",
+    ] {
+        let s = state(name);
+        assert!(!s.input_ready && !s.turn_idle, "{name} {s:?}");
+        assert_eq!(s.blocked, None, "{name}");
+    }
+}
+
+#[test]
+fn quoted_first_run_words_in_a_transcript_do_not_block() {
+    let mut e = engine("main_idle_100x35.txt");
+    e.feed(b"\x1b[11;1H\x1b[2K  Press Enter to continue");
+    let s = screen_state(&e);
+    assert_eq!(s.blocked, None);
+    assert!(s.turn_idle);
+}
