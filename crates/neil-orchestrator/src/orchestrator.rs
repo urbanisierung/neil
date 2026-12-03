@@ -604,9 +604,9 @@ impl Orchestrator {
             light: row.light,
             age_secs: self.d.clock.now().saturating_sub(row.created_at).max(0) as u64,
             unread: self.d.db.unread_count(&row.id).unwrap_or(0),
-            context_pct: lock(&self.live)
+            context: lock(&self.live)
                 .get(&row.id)
-                .and_then(|l| l.watch.context_pct),
+                .and_then(|l| l.watch.context_usage()),
         }
     }
 
@@ -1114,8 +1114,10 @@ impl Orchestrator {
     }
 
     /// Context-window usage last seen on the session's screen (read-only).
-    pub fn context_pct(&self, id: &SessionId) -> Option<u8> {
-        lock(&self.live).get(id).and_then(|l| l.watch.context_pct)
+    pub fn context_usage(&self, id: &SessionId) -> Option<neil_rules::ContextUsage> {
+        lock(&self.live)
+            .get(id)
+            .and_then(|l| l.watch.context_usage())
     }
 
     pub async fn archive(&self, id: &SessionId) -> Result<(), OrchError> {

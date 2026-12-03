@@ -22,7 +22,7 @@ fn sv(i: &str, parent: Option<&str>, repo: &str, light: Light) -> SessionView {
             light,
             age_secs: 10,
             unread: 1,
-            context_pct: None,
+            context: None,
         },
         parent: parent.map(id),
         title: i.into(),

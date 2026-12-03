@@ -1621,8 +1621,8 @@ pub fn session_details(s: &SessionView, live: bool) -> Vec<(String, String)> {
         "Terminal".into(),
         if live { "live" } else { "not attached" }.into(),
     ));
-    if let Some(p) = s.facts.context_pct {
-        v.push(("Context".into(), format!("{p}%")));
+    if let Some(u) = s.facts.context {
+        v.push(("Context".into(), u.label()));
     }
     if s.facts.unread > 0 {
         v.push(("Unread".into(), s.facts.unread.to_string()));

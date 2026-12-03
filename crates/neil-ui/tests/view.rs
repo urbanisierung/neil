@@ -571,3 +571,37 @@ fn the_palette_offers_both_spawn_wizards() {
             .is_some()
     );
 }
+
+#[test]
+fn context_label_agrees_across_surfaces() {
+    use neil_rules::ContextUsage;
+    for (u, want) in [
+        (
+            ContextUsage {
+                percent: 42,
+                is_estimate: true,
+            },
+            "~42%",
+        ),
+        (
+            ContextUsage {
+                percent: 42,
+                is_estimate: false,
+            },
+            "42%",
+        ),
+    ] {
+        let mut v = view("a", Light::Red, "needs_me", None);
+        v.facts.context = Some(u);
+        let panel = session_details(&v, true)
+            .into_iter()
+            .find(|(k, _)| k == "Context")
+            .unwrap()
+            .1;
+        let header = header(&v).context.unwrap().label();
+        let api = serde_json::to_value(&v.facts).unwrap()["context"].clone();
+        assert_eq!((panel.as_str(), header.as_str()), (want, want));
+        assert_eq!(api["percent"], 42);
+        assert_eq!(api["is_estimate"], u.is_estimate);
+    }
+}

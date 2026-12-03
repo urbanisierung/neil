@@ -12,7 +12,7 @@ fn header_and_inspector() {
         (Light::Red, "needs_me", "2m")
     );
     assert_eq!(
-        (h.repo.as_deref(), h.context_pct),
+        (h.repo.as_deref(), h.context.map(|c| c.percent)),
         (Some("acme/api"), Some(40))
     );
     assert_eq!((Layout::LEFT_PX, Layout::RIGHT_PX), (280, 300));

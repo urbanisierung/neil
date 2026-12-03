@@ -13,7 +13,10 @@ fn facts(i: usize, state: &str) -> SessionFacts {
         light: Light::Green,
         age_secs: (i as u64 * 37) % 4000,
         unread: (i % 4) as u32,
-        context_pct: Some((i % 100) as u8),
+        context: Some(neil_rules::ContextUsage {
+            percent: (i % 100) as u8,
+            is_estimate: false,
+        }),
     }
 }
 

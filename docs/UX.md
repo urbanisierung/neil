@@ -543,7 +543,7 @@ terminal explain themselves. The right pane is now dense but ordered (facts → 
   number keys / clickable options. `decision::extract` moved to `neil-vt` (shared by card,
   event and the orchestrator's check). The probe now recognises menus inside a box border.
 - *Inspector:* rule trace (`w`), PR indicators (checks, review, auto-merge, mergeability,
-  draft), context-% pill (`Orchestrator::context_pct`), `o` opens the PR (`PrLink`: only
+  draft), context-% pill (`Orchestrator::context_usage`; the `/context` report is canonical, the status-line `N% context` is an estimate shown as `~N%` until a report is seen; one resolver, `neil_rules::ContextUsage`, feeds the pill, the session panel and the serialized facts), `o` opens the PR (`PrLink`: only
   `https://github.com/<owner>/<name>/pull/<n>`, one argv entry, no shell; no-op in the demo).
 - *Harness:* fails when the app or its window dies or a frame is blank; per-shot pixel diff.
 - *Refresh:* event bus + 1 Hz fallback instead of 4 Hz polling.

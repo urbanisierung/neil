@@ -33,7 +33,10 @@ pub fn fleet(n: usize) -> Vec<SessionView> {
                     light: lights[k],
                     age_secs: (i as u64 * 37) % 4000,
                     unread: (i % 3) as u32,
-                    context_pct: Some((i % 100) as u8),
+                    context: Some(neil_rules::ContextUsage {
+                        percent: (i % 100) as u8,
+                        is_estimate: false,
+                    }),
                 },
                 parent: (i % 10 != 0).then(|| format!("s{:05}", i - i % 10).parse().unwrap()),
                 title: format!("session {i}: refactor module {}", i % 37),

@@ -402,7 +402,7 @@ Built with `dioxus-native` / `blitz` and styled with `cascivo` (`--target blitz`
 | Pane | Width | Purpose & Contents |
 | :--- | :--- | :--- |
 | **Left Rail (Fleet Board)** | 240px | Hierarchical tree of **Root Sessions → Active Children** + virtual groups (`Other PRs`, `Slack Threads`), with traffic-light status dots and worst-light roll-up. Toggle at bottom for **Archived Children**. |
-| **Center Stage (Live VT)** | Flexible | Embedded `libghostty-vt` viewport rendering **only** Claude Code's cloud stream, topped by a slim header bar (Repo, Cloud Env, Model badge, Context % pill, one-click `/compact`, and `Open PR`). |
+| **Center Stage (Live VT)** | Flexible | Embedded `libghostty-vt` viewport rendering **only** Claude Code's cloud stream, topped by a slim header bar (Repo, Cloud Env, Model badge, Context % pill (canonical from `/context`; `~N%` estimate from the status line until one exists), one-click `/compact`, and `Open PR`). |
 | **Right Drawer (Collapsible)** | 280px | **PR & Review Inspector:** Single-PR progress, CI & `bosun` check badges, `keelstack` mode indicator, 15-min watchdog timeline, and Slack thread status. |
 
 ### `libghostty-vt` Rendering Strategy

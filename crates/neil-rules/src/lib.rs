@@ -10,7 +10,7 @@ pub use attention::AttentionHit;
 pub use explain::{Explanation, RuleEval, explain};
 pub use expr::{Expr, Vars, compile_check};
 pub use flow::{FlowEngine, FlowResult, Problem};
-pub use state::{SessionFacts, StateMachine, Transition};
+pub use state::{ContextUsage, SessionFacts, StateMachine, Transition};
 
 use neil_core::config::Config;
 

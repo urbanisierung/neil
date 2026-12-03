@@ -1,4 +1,5 @@
 use neil_core::config::Thresholds;
+use neil_rules::ContextUsage;
 use neil_vt::{DecisionPrompt, Probe};
 
 #[derive(Clone, Debug, Default)]
@@ -8,7 +9,16 @@ pub struct WatchState {
     pub stalled: bool,
     pub decision: Option<DecisionPrompt>,
     pub context_high: bool,
+    /// Last status-line percent (estimate).
     pub context_pct: Option<u8>,
+    /// Last `/context` report percent (canonical); sticky: the report scrolls off screen.
+    pub context_report_pct: Option<u8>,
+}
+
+impl WatchState {
+    pub fn context_usage(&self) -> Option<ContextUsage> {
+        ContextUsage::resolve(self.context_report_pct, self.context_pct)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,7 +62,10 @@ pub fn assess(
         ev.push(WatchEvent::Stall { secs: quiet });
     }
     s.context_pct = probe.context_pct;
-    match probe.context_pct {
+    if probe.context_report_pct.is_some() {
+        s.context_report_pct = probe.context_report_pct;
+    }
+    match s.context_usage().map(|u| u.percent) {
         Some(p) if p >= th.context_warn_pct => {
             if !prev.context_high {
                 ev.push(WatchEvent::ContextHigh(p));

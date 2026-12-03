@@ -299,3 +299,15 @@ fn prompt_fp_covers_the_prompt_rows_only() {
     assert_ne!(fp(menu), fp("Run it?\n  1. Yes\n❯ 2. No\n"));
     assert_ne!(fp("Proceed? (y/n)"), fp("Delete? (y/n)"));
 }
+
+#[test]
+fn context_report_pct() {
+    let r = p("claude-opus · 52k/200k tokens (26%)\n87% context left");
+    assert_eq!(r.context_report_pct, Some(26));
+    assert_eq!(r.context_pct, Some(87));
+    assert!(
+        p("working...\n87% context left")
+            .context_report_pct
+            .is_none()
+    );
+}

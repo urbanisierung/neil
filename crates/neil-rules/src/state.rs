@@ -15,6 +15,39 @@ pub struct Transition {
     pub expr: String,
 }
 
+/// Context-window usage as shown everywhere (session panel, sidebar/header pill, API).
+/// The `/context` report is canonical; the status-line `N% context` is only an estimate
+/// until a report has been seen for the session. This is the one place that decides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ContextUsage {
+    pub percent: u8,
+    pub is_estimate: bool,
+}
+
+impl ContextUsage {
+    /// `report` = last `/context` report percent, `status_line` = last status-line percent.
+    /// A report always wins, whichever was seen more recently.
+    pub fn resolve(report: Option<u8>, status_line: Option<u8>) -> Option<Self> {
+        match (report, status_line) {
+            (Some(p), _) => Some(Self {
+                percent: p.min(100),
+                is_estimate: false,
+            }),
+            (None, Some(p)) => Some(Self {
+                percent: p.min(100),
+                is_estimate: true,
+            }),
+            (None, None) => None,
+        }
+    }
+
+    /// Display text: `42%` canonical, `~42%` estimate.
+    pub fn label(&self) -> String {
+        let tilde = if self.is_estimate { "~" } else { "" };
+        format!("{tilde}{}%", self.percent)
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct SessionFacts {
     pub id: SessionId,
@@ -24,7 +57,7 @@ pub struct SessionFacts {
     pub light: Light,
     pub age_secs: u64,
     pub unread: u32,
-    pub context_pct: Option<u8>,
+    pub context: Option<ContextUsage>,
 }
 
 impl SessionFacts {

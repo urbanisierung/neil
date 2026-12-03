@@ -25,6 +25,8 @@ pub struct DecisionPrompt {
 pub struct Probe {
     pub decision: Option<DecisionPrompt>,
     pub context_pct: Option<u8>,
+    /// Percent from a `/context` report on screen (`52k/200k tokens (26%)`); canonical.
+    pub context_report_pct: Option<u8>,
     pub fingerprint: [u8; 32],
 }
 
@@ -32,6 +34,7 @@ pub struct Probe {
 /// a pattern: [`crate::decision`] alone decides it (one parser for probe, card and event).
 pub struct ProbePatterns {
     pub context: Regex,
+    pub context_report: Regex,
 }
 
 impl Default for ProbePatterns {
@@ -41,6 +44,8 @@ impl Default for ProbePatterns {
                 r"(?i)(?:(\d{1,3})% context(?: (used|left|remaining))?|context left until auto-compact: (\d{1,3})%|context low \((\d{1,3})% remaining\))",
             )
             .expect("static regex"),
+            context_report: Regex::new(r"(?i)tokens\s*\((\d{1,3})(?:\.\d+)?%\)")
+                .expect("static regex"),
         }
     }
 }
@@ -66,6 +71,12 @@ pub fn probe(vt: &dyn VtEngine, pats: &ProbePatterns) -> Probe {
         };
         Some(used.min(100) as u8)
     });
+    let context_report_pct = pats
+        .context_report
+        .captures_iter(&text)
+        .last()
+        .and_then(|c| c.get(1)?.as_str().parse::<u32>().ok())
+        .map(|v| v.min(100) as u8);
     let decision = locate_vt(vt, &text)
         .filter(|f| f.decision.pending)
         .map(|f| DecisionPrompt {
@@ -83,6 +94,7 @@ pub fn probe(vt: &dyn VtEngine, pats: &ProbePatterns) -> Probe {
     Probe {
         decision,
         context_pct,
+        context_report_pct,
         fingerprint: fp,
     }
 }

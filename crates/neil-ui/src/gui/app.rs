@@ -1129,8 +1129,8 @@ fn Main() -> Element {
                             span { class: "spacer" }
                             if !fit.compact {
                                 if let Some(r) = hd.repo { span { class: "meta", "{r}" } }
-                                if let Some(p) = hd.context_pct {
-                                    span { class: view::context_class(p, &h.cfg), "context {p}%" }
+                                if let Some(u) = hd.context {
+                                    span { class: view::context_class(u.percent, &h.cfg), "context {u.label()}" }
                                 }
                                 span { class: "meta", "{hd.status}" }
                                 span { class: "meta", "{hd.age}" }

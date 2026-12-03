@@ -30,7 +30,7 @@ fn board() -> Board {
             light: Light::Red,
             age_secs: 1,
             unread: 7,
-            context_pct: None,
+            context: None,
         },
         parent: p.map(|p| p.parse().unwrap()),
         title: format!("title-{i}"),

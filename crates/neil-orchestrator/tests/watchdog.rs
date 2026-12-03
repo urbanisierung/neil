@@ -18,6 +18,7 @@ fn p(fp: u8, d: bool, ctx: Option<u8>) -> Probe {
             fp: [7; 32],
         }),
         context_pct: ctx,
+        context_report_pct: None,
         fingerprint: [fp; 32],
     }
 }
@@ -71,6 +72,7 @@ fn decision_fires_again_when_the_prompt_changes() {
             fp: [prompt; 32],
         }),
         context_pct: None,
+        context_report_pct: None,
         fingerprint: [screen; 32],
     };
     let (s, e) = assess(&WatchState::default(), &q(1, 10), 0, &th());
@@ -82,4 +84,18 @@ fn decision_fires_again_when_the_prompt_changes() {
         matches!(e.as_slice(), [WatchEvent::Decision(d)] if d.fp == [11; 32]),
         "{e:?}"
     );
+}
+
+#[test]
+fn report_is_sticky_and_beats_status_line() {
+    let mut pr = p(1, false, Some(70));
+    let (s, _) = assess(&WatchState::default(), &pr, 0, &th());
+    assert!(s.context_usage().unwrap().is_estimate);
+    pr.context_report_pct = Some(20);
+    let (s, _) = assess(&s, &pr, 1, &th());
+    pr.context_report_pct = None; // report scrolled off; status line ticks
+    pr.context_pct = Some(75);
+    let (s, _) = assess(&s, &pr, 2, &th());
+    let u = s.context_usage().unwrap();
+    assert_eq!((u.percent, u.is_estimate), (20, false));
 }

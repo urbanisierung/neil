@@ -636,7 +636,7 @@ impl Wire {
             age_secs: now.saturating_sub(r.created_at).max(0) as u64,
             unread: self.db.unread_count(&r.id).unwrap_or(0),
             // read-only: what the watchdog last saw on a terminal hosted here
-            context_pct: self.orchestrator.context_pct(&r.id),
+            context: self.orchestrator.context_usage(&r.id),
         }
     }
 
