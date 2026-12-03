@@ -458,7 +458,7 @@ pub async fn run() -> Result<ExitCode> {
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let mut ids = HashMap::<&str, SessionId>::new();
     let mut live = vec![];
-    // `NEIL_DEMO_SETUP=plan|missing|empty|safe`: the onboarding screens on fixtures (no
+    // `NEIL_DEMO_SETUP=plan|missing|empty|safe|nogh|partial|broken`: the onboarding screens on fixtures (no
     // detection, nothing outside the demo dir is read or written), on an empty fleet.
     let setup_kind = std::env::var("NEIL_DEMO_SETUP").ok();
     let seeds: &[Seed] = if setup_kind.is_some() { &[] } else { SEEDS };
@@ -722,21 +722,49 @@ fn demo_integrations() -> Option<neil_ui::gui::IntegrationsHooks> {
 /// Setup hooks on fixtures for `NEIL_DEMO_SETUP` (screenshots): detection is a fixture,
 /// writes go to the demo dir, the target is shown as the usual user path, nothing is opened
 /// or sent. `safe` loads two broken layers from the demo dir and shows them under the
-/// usual names.
+/// usual names. `partial` starts on a valid file with a local profile without work folders
+/// and a repository whose clone is found; `broken` on a file with an unknown key and a
+/// removed notification bridge (safe mode until setup repairs it).
 #[cfg(feature = "gui")]
 fn demo_setup(kind: &str, dir: &std::path::Path) -> Result<neil_ui::gui::SetupHooks> {
     use neil_core::onboard::{Answers, Detected, State, SystemProbe, write};
     use neil_ui::gui::ConfigStatus;
+    use std::path::{Path, PathBuf};
+    const SHOWN: &str = "~/.config/neil/neil.toml";
     let det = match kind {
         "missing" => Detected::fixture_claude_missing(),
-        // gh installed but not logged in: the repositories step says how to sign in.
+        // gh installed but not logged in: the repositories page says how to sign in.
         "nogh" => Detected {
             gh: neil_core::onboard::Gh::NotLoggedIn,
             ..Detected::fixture_all_found()
         },
         _ => Detected::fixture_all_found(),
     };
-    let status = match kind {
+    let written = dir.join("neil.toml");
+    match kind {
+        "partial" => std::fs::write(
+            &written,
+            "# My Neil settings\n\n[profiles.work]\nlabel = \"Work\"\ndefault_location = \"local\"\n\n\
+             # The API, cloned locally\n[[repos]]\nslug = \"acme/api\"\n",
+        )?,
+        "broken" => std::fs::write(
+            &written,
+            "# My Neil settings\n[global]\nclaude_bni = \"claude\"\n\n[profiles.work]\n\
+             default_location = \"local\"\nwork_dirs = [\"~/src\"]\n\
+             notify = [\"os\", \"slack\"]  # slack was removed\n",
+        )?,
+        _ => {}
+    }
+    let validator = neil_ui::setup::Validator::new(|c| {
+        neil_core::config::validate(
+            c,
+            &neil_core::config::ValidateCtx {
+                ceiling: &wire::GUARD_CEILING,
+                compile_expr: &neil_rules::compile_check,
+            },
+        )
+    });
+    let fixed = match kind {
         "safe" => {
             let a = dir.join("user.toml");
             let b = dir.join("local.toml");
@@ -758,7 +786,7 @@ fn demo_setup(kind: &str, dir: &std::path::Path) -> Result<neil_ui::gui::SetupHo
                 .map(|mut p| {
                     p.file = p.file.map(|f| {
                         if f == a {
-                            "~/.config/neil/neil.toml".into()
+                            SHOWN.into()
                         } else if f == b {
                             "./neil.toml".into()
                         } else {
@@ -768,43 +796,54 @@ fn demo_setup(kind: &str, dir: &std::path::Path) -> Result<neil_ui::gui::SetupHo
                     p
                 })
                 .collect();
-            ConfigStatus {
+            Some(ConfigStatus {
                 safe: true,
                 problems,
                 ..Default::default()
-            }
+            })
         }
-        _ => ConfigStatus {
+        "partial" | "broken" => None,
+        _ => Some(ConfigStatus {
             defaults: true,
             ..Default::default()
-        },
+        }),
     };
-    if kind == "empty" || kind == "safe" {
+    if kind != "plan" && kind != "missing" && kind != "nogh" {
         let mut st = State::default();
         st.seen_plan = true;
         st.save(dir)?;
     }
-    let written = dir.join("neil.toml");
+    // `partial` / `broken`: the status follows the file, like the real watch does.
+    let read_file = written.clone();
+    let v = validator.clone();
+    let status = move || {
+        fixed.clone().unwrap_or_else(|| {
+            let text = std::fs::read_to_string(&read_file).unwrap_or_default();
+            let (_, problems) =
+                neil_core::onboard::status::load(Path::new(SHOWN), &text, &|c| v.check(c));
+            ConfigStatus {
+                safe: !problems.is_empty(),
+                problems,
+                ..Default::default()
+            }
+        })
+    };
     let check_status = status.clone();
+    let read_from = written.clone();
     Ok(neil_ui::gui::SetupHooks {
-        status: Arc::new(move || status.clone()),
+        status: Arc::new(status),
         detect: Arc::new(move || det.clone()),
         check: Arc::new(|f, t| Answers::default().check(f, t, &SystemProbe)),
-        validator: neil_ui::setup::Validator::new(|c| {
-            neil_core::config::validate(
-                c,
-                &neil_core::config::ValidateCtx {
-                    ceiling: &wire::GUARD_CEILING,
-                    compile_expr: &neil_rules::compile_check,
-                },
-            )
-        }),
-        target: Some("~/.config/neil/neil.toml".into()),
+        validator,
+        target: Some(SHOWN.into()),
         write_config: Arc::new(move |t: &str| write::write(&written, t).map_err(|e| e.to_string())),
         open_file: Arc::new(|_, _| Err("the demo opens nothing".into())),
-        check_config: Arc::new(move || match check_status.problems.is_empty() {
-            true => Ok(()),
-            false => Err(check_status.problems.clone()),
+        check_config: Arc::new(move || {
+            let s = check_status();
+            match s.problems.is_empty() {
+                true => Ok(()),
+                false => Err(s.problems),
+            }
         }),
         test_notify: Arc::new(|| Err("the demo sends nothing".into())),
         state_dir: Some(dir.to_path_buf()),
@@ -841,8 +880,48 @@ fn demo_setup(kind: &str, dir: &std::path::Path) -> Result<neil_ui::gui::SetupHo
                 .collect(),
             )
         }),
-        pick_folder: Arc::new(|| Ok(Some(std::path::PathBuf::from("~/clients/acme")))),
+        pick_folder: Arc::new(|| Ok(Some(PathBuf::from("~/clients/acme")))),
+        read_config: Arc::new(move || {
+            let text = std::fs::read_to_string(&read_from).ok()?;
+            Some((PathBuf::from(SHOWN), text))
+        }),
+        probe: Arc::new(DemoProbe),
+        home: None,
+        find_checkout: Arc::new(|slug: &str| {
+            (slug == "acme/billing").then(|| PathBuf::from("~/src/billing"))
+        }),
     })
+}
+
+/// The demo's machine: every folder a config names exists, except ones named `gone`.
+#[cfg(feature = "gui")]
+struct DemoProbe;
+
+#[cfg(feature = "gui")]
+impl neil_core::onboard::Probe for DemoProbe {
+    fn env(&self, _: &str) -> Option<String> {
+        None
+    }
+    fn is_file(&self, _: &std::path::Path) -> bool {
+        false
+    }
+    fn is_dir(&self, p: &std::path::Path) -> bool {
+        !p.to_string_lossy().contains("gone")
+    }
+    fn read_dir_names(&self, _: &std::path::Path, _: usize) -> Vec<String> {
+        vec![]
+    }
+    fn which(&self, _: &str) -> Option<std::path::PathBuf> {
+        None
+    }
+    fn run(
+        &self,
+        _: &std::path::Path,
+        _: &[&str],
+        _: std::time::Duration,
+    ) -> Option<(i32, String)> {
+        None
+    }
 }
 
 /// What the scripted UI test on the "Dark mode" session finds.
