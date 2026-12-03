@@ -145,6 +145,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("subscription.target", "What to read with it, for example a channel name.", "none", L, None),
     f("subscription.tools", "Read tools of that connector Claude may use.", "Slack read tools", A, None),
     f("subscription.model", "The Claude model for each look.", "`haiku`", A, None),
+    f("subscription.max_budget_usd", "Most US dollars one look may spend.", "`0.05`", L, None),
     f("subscription.max_runs_per_day", "Most looks per day; it stops for the day after that.", "`48`", L, None),
     f("state.name", "Name of a session state.", "built-in set", A, None),
     f("state.light", "The status colour of that state.", "none", A, None),

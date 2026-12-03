@@ -26,6 +26,9 @@ pub const CLAUDE_DEFAULT_SECS: u64 = 900;
 pub const CLAUDE_DEFAULT_RUNS: u32 = 48;
 pub const CLAUDE_MAX_RUNS: u32 = 288;
 pub const CLAUDE_DEFAULT_MODEL: &str = "haiku";
+/// Default and highest per-run spend of a `claude` subscription, in US dollars.
+pub const CLAUDE_DEFAULT_BUDGET_USD: f64 = 0.05;
+pub const CLAUDE_MAX_BUDGET_USD: f64 = 5.0;
 /// Read tools of the Slack connector, allowed when `tools` is empty and the connector's
 /// name contains "slack".
 pub const SLACK_READ_TOOLS: [&str; 4] = [
@@ -86,6 +89,9 @@ pub struct Subscription {
     pub model: String,
     #[serde(default)]
     pub max_runs_per_day: Option<u32>,
+    /// claude: most US dollars one run may spend (`claude --max-budget-usd`).
+    #[serde(default)]
+    pub max_budget_usd: Option<f64>,
 }
 
 impl Subscription {
@@ -100,6 +106,9 @@ impl Subscription {
         self.max_runs_per_day
             .unwrap_or(CLAUDE_DEFAULT_RUNS)
             .min(CLAUDE_MAX_RUNS)
+    }
+    pub fn budget_usd(&self) -> f64 {
+        self.max_budget_usd.unwrap_or(CLAUDE_DEFAULT_BUDGET_USD)
     }
     pub fn model_or_default(&self) -> &str {
         if self.model.is_empty() {
@@ -227,6 +236,14 @@ pub fn validate_subscription(s: &Subscription) -> Vec<ConfigError> {
                     ));
                 }
             }
+            if let Some(b) = s.max_budget_usd
+                && !(b.is_finite() && b > 0.0 && b <= CLAUDE_MAX_BUDGET_USD)
+            {
+                e.push(ConfigError::invalid(
+                    p("max_budget_usd"),
+                    format!("more than 0 and at most {CLAUDE_MAX_BUDGET_USD}"),
+                ));
+            }
             if s.max_runs_per_day == Some(0) {
                 e.push(ConfigError::invalid(
                     p("max_runs_per_day"),
@@ -294,6 +311,18 @@ mod tests {
     fn claude_needs_tools_for_unknown_connector_and_one_line_target() {
         let s = sub("id='s'\nkind='claude'\nconnector='linear'\ntarget=\"a\\nb\"");
         assert_eq!(validate_subscription(&s).len(), 2);
+    }
+
+    #[test]
+    fn claude_per_run_budget_defaults_and_bounds() {
+        let s = sub("id='s'\nkind='claude'\nconnector='slack'\ntarget='#x'");
+        assert_eq!(s.budget_usd(), CLAUDE_DEFAULT_BUDGET_USD);
+        for bad in ["0", "-1", "50"] {
+            let s = sub(&format!(
+                "id='s'\nkind='claude'\nconnector='slack'\ntarget='#x'\nmax_budget_usd={bad}"
+            ));
+            assert_eq!(validate_subscription(&s).len(), 1, "{bad}");
+        }
     }
 
     #[test]

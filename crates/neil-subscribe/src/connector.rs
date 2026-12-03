@@ -36,6 +36,8 @@ pub fn argv(sub: &Subscription, since: &str) -> Vec<String> {
         "json",
         "--max-turns",
         "6",
+        "--max-budget-usd",
+        &format!("{}", sub.budget_usd()),
         // No built-in tool (Bash, files, web): only the connector's read tools below.
         "--tools",
         "",
@@ -478,6 +480,7 @@ mod tests {
     fn argv_limits_settings_and_denies_slack_writes() {
         let a = argv(&sub(), "1.0").join(" ");
         assert!(a.contains("--setting-sources user"), "{a}");
+        assert!(a.contains("--max-budget-usd 0.05"), "{a}");
         assert!(a.contains("--permission-mode dontAsk"), "{a}");
         assert!(a.contains("slack_send_message"), "{a}");
     }

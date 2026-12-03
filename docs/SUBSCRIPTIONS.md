@@ -37,6 +37,7 @@ tools = ["slack_read_channel"]      # read tools only; empty + a Slack connector
 model = "haiku"
 every_secs = 900                    # minimum 300
 max_runs_per_day = 32               # default 48, at most 288
+max_budget_usd = 0.05               # per look, passed as --max-budget-usd (default 0.05)
 notify = true
 ```
 
@@ -186,6 +187,7 @@ Each look runs:
 
 ```
 claude -p "<fixed prompt>" --model haiku --output-format json --max-turns 6 \
+  --max-budget-usd 0.05 \
   --tools "" --no-session-persistence \
   --allowedTools mcp__slack__slack_read_channel,… \
   --setting-sources user --permission-mode dontAsk \
@@ -203,7 +205,7 @@ claude -p "<fixed prompt>" --model haiku --output-format json --max-turns 6 \
 - Tools: only the listed tools of that one connector. Built-in tools are off (`--tools ""`).
   A tool name with a word such as `send`, `post`, `write`, `update`, `delete` or `react` is a
   config error.
-- Cost: at most one look per `every_secs` (300 s or more) and `max_runs_per_day` looks per UTC
-  day. A new subscription starts at "now", without a model run. Messages already seen
+- Cost: at most one look per `every_secs` (300 s or more), `max_runs_per_day` looks per UTC
+  day, and `max_budget_usd` per look (Claude stops the look when it is spent). A new subscription starts at "now", without a model run. Messages already seen
   are skipped by id.
 - A look has a 3 minute time limit.

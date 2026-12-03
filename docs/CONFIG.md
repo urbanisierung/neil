@@ -118,6 +118,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `subscription.target` | What to read with it, for example a channel name. | none |
 | `subscription.tools` | Read tools of that connector Claude may use. | Slack read tools |
 | `subscription.model` | The Claude model for each look. | `haiku` |
+| `subscription.max_budget_usd` | Most US dollars one look may spend. | `0.05` |
 | `subscription.max_runs_per_day` | Most looks per day; it stops for the day after that. | `48` |
 | `state.name` | Name of a session state. | built-in set |
 | `state.light` | The status colour of that state. | none |
