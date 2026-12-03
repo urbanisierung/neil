@@ -37,6 +37,28 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 `[[source]]`, `[surface]`, `[web]`, `[[bind]]`, `[[wizard]]`, `[write]`, `[bridges]`,
 `[integrations]`, `[backup]` or `[update]` applies after a restart (the window says so).
 
+## Editing from the command line
+
+These commands change only your user config file (`neil config path` shows it; never a
+`./neil.toml`). Each one checks the result, prints the changed lines and writes the file
+with mode 0600. An invalid result, or a file that changed while the command ran, writes
+nothing and exits 1.
+
+```
+neil config set <key> <value>          # neil config set ledger.daily_warn_usd 20
+neil config unset <key>
+neil config add <section> [--id x] [k=v …]   # environments, repos, subscription, profiles
+neil config rm <section> <id> [--reassign-to y]
+neil config rename <section> <old> <new>
+```
+
+A value is read as TOML when it is one (`6`, `true`, `["a", "b"]`), else as text. `rename`
+also rewrites every key that names the entry: `global.default_environment`,
+`repos[].environment`, `profiles.<p>.default_environment`, `profiles.<p>.environments`,
+`global.default_profile` and `profiles.<p>.repos`. `rm` refuses while such keys exist and
+lists them; `--reassign-to` moves them to another entry first. Keys named like a secret are
+refused. `cloud_env_id` is an identifier, not a secret, and is shown in the diff.
+
 ## Which environment a session gets
 
 A default never names something an edit can remove. `global.default_environment` and

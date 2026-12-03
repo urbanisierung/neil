@@ -2,6 +2,7 @@
 mod anu;
 mod capabilities;
 mod cli;
+mod config_cmd;
 mod connect;
 #[cfg(feature = "gui")]
 mod demo;
@@ -142,6 +143,13 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             cli.config.as_deref(),
         )),
         Some(Cmd::Config(ConfigCmd::Path)) => Ok(doctor::config_path(cli.config.as_deref())),
+        Some(Cmd::Config(
+            c @ (ConfigCmd::Set { .. }
+            | ConfigCmd::Unset { .. }
+            | ConfigCmd::Add { .. }
+            | ConfigCmd::Rm { .. }
+            | ConfigCmd::Rename { .. }),
+        )) => Ok(config_cmd::run(c)),
         Some(Cmd::Doctor { json }) => Ok(doctor::run(json, &paths)),
         Some(Cmd::Capabilities { json }) => Ok(capabilities::run(json, &paths)),
         Some(Cmd::Connect(a)) => {

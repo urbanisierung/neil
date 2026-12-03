@@ -820,7 +820,7 @@ pub static ALL: &[Capability] = &[
     Capability {
         id: "cli.config",
         title: "Config commands",
-        summary: "Check a file, see what a setting does and which file set it, list config paths.",
+        summary: "Check, explain and edit settings: set, add, rename or remove entries with a diff.",
         category: Category::Cli,
         sections: &[],
         files: &[ConfigFile::NeilToml],

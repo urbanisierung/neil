@@ -190,6 +190,38 @@ pub enum ConfigCmd {
         #[arg(long)]
         file: Option<PathBuf>,
     },
+    /// Set one key in your user config (`global.max_concurrent_sessions 6`); prints the diff
+    Set {
+        /// Dotted key path
+        key: String,
+        /// A TOML value (`6`, `true`, `["a"]`), else taken as text
+        #[arg(allow_hyphen_values = true)]
+        value: String,
+    },
+    /// Remove one key from your user config
+    Unset { key: String },
+    /// Add an entry to environments, repos, subscription or profiles
+    Add {
+        section: String,
+        /// The new entry's id (repos: its owner/name)
+        #[arg(long)]
+        id: Option<String>,
+        /// Fields as key=value
+        fields: Vec<String>,
+    },
+    /// Remove an entry; refused while other keys use it unless --reassign-to names another
+    Rm {
+        section: String,
+        id: String,
+        #[arg(long)]
+        reassign_to: Option<String>,
+    },
+    /// Rename an entry and every key that refers to it
+    Rename {
+        section: String,
+        old: String,
+        new: String,
+    },
 }
 
 #[derive(Subcommand)]
