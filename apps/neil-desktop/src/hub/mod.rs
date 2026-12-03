@@ -31,6 +31,8 @@ pub struct HubCtx {
     pub runner: Arc<Runner<ProcessExec>>,
     /// "Data of this view changed": the window reloads it.
     pub changed: tokio::sync::broadcast::Sender<ViewId>,
+    /// "Poll the external PRs now" (`r` in the PRs view).
+    pub prs_poke: tokio::sync::Notify,
 }
 
 /// The started hub of one wiring.
@@ -53,6 +55,7 @@ pub fn start(
         redactor,
         runner,
         changed: tokio::sync::broadcast::channel(64).0,
+        prs_poke: tokio::sync::Notify::new(),
     });
     prs::spawn(&ctx);
     feed::spawn(&ctx);
@@ -91,12 +94,17 @@ impl Hub {
     /// The window's hooks onto this hub.
     pub fn hooks(self) -> neil_ui::gui::HubHooks {
         let hub = Arc::new(self);
-        let (l, s) = (hub.clone(), hub.clone());
+        let (l, s, k) = (hub.clone(), hub.clone(), hub.clone());
         neil_ui::gui::HubHooks {
             load: Arc::new(move |v| l.load(v)),
             changed: hub.ctx.changed.clone(),
             last_view: hub.last_view(),
             save_view: Arc::new(move |v| s.save_view(v)),
+            set_kv: Arc::new(move |key, v| {
+                if let Err(e) = k.ctx.db.ui_kv_set(key, v) {
+                    tracing::warn!(error = %e, "view setting not saved");
+                }
+            }),
         }
     }
 }

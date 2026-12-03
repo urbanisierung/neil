@@ -114,6 +114,8 @@ pub enum Cmd {
     ConfigureWithClaude(Option<&'static str>),
     /// Load view `ViewId`'s data again (`r`; the shell calls the view's loader).
     ReloadView(crate::registry::ViewId),
+    /// Remember a view setting in `ui_kv` (the shell writes it; a view's own keys only).
+    SetUiKv(String, String),
     /// Safe mode: apply this fix after the confirm. The shell reads the file, calls
     /// `QuickFix::render`, writes with `write::write` (backup, atomic) and reloads.
     ApplyQuickFix(crate::model::QuickFix),
@@ -1788,6 +1790,14 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 };
                 match run.submit(w, ctx.cfg, &input) {
                     Ok(WizardProgress::Next) => {
+                        // A note prefilled by a view (PRs: `PR #n: title`) lands in the
+                        // task step when it is reached.
+                        let task_next = run
+                            .current(w, ctx.cfg)
+                            .is_some_and(|v| v.prompt == "task" && v.kind != "choice");
+                        if task_next && !st.follow_note.is_empty() {
+                            st.input = st.follow_note.clone();
+                        }
                         st.wizard = Some(run);
                         st.mode = Mode::Wizard;
                         vec![]

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 //! GitHub routing, policy (keelstack/bosun), PR snapshots, review flow, tracker.
+pub mod ext_prs;
 pub mod gh;
 pub mod policy;
 pub mod review_flow;

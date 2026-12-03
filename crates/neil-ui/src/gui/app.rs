@@ -93,6 +93,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::Plugin { .. }
         | Cmd::Refresh
         | Cmd::ReloadView(_)
+        | Cmd::SetUiKv(..)
         | Cmd::RunWorkflow(_)
         | Cmd::Schedule(..)
         | Cmd::SubPause(..)
@@ -668,6 +669,12 @@ fn Main() -> Element {
         for cmd in cmds {
             if matches!(cmd, Cmd::Refresh) {
                 kick += 1;
+                continue;
+            }
+            if let Cmd::SetUiKv(k, v) = &cmd {
+                if let Some(x) = super::hub() {
+                    (x.set_kv)(k, v);
+                }
                 continue;
             }
             if let Cmd::ReloadView(v) = cmd {
