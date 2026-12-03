@@ -20,6 +20,18 @@ pub struct ResumeEntry {
     pub old_pid: Option<u32>,
 }
 
+fn old_running_msg(pid: u32, certain: bool) -> String {
+    if certain {
+        format!(
+            "the previous claude process ({pid}) is still running; close it first, Neil does not stop it"
+        )
+    } else {
+        format!(
+            "a process with the previous claude pid ({pid}) exists and its start time is unknown, so it may still be running; close it first, Neil does not stop it"
+        )
+    }
+}
+
 impl Orchestrator {
     pub(crate) fn classify_lost(&self, r: &SessionRow) -> (ResumeState, String) {
         let no = |m: &str| (ResumeState::NotResumable, m.to_string());
@@ -43,24 +55,40 @@ impl Orchestrator {
         (ResumeState::Resumable, String::new())
     }
 
-    fn old_process_alive(&self, i: &ResumeRow) -> Option<u32> {
-        let (pid, start) = (i.pid?, i.pid_start?);
-        let probe = lock(&self.probe).clone();
-        (probe(pid) == Some(start)).then_some(pid)
+    /// The previous claude process, if it may still run: `(pid, certain)`. Certain when the
+    /// recorded start time matches; uncertain when the start time is unknown (not readable on
+    /// this platform) but the pid exists. A reused pid with another start time is not it.
+    fn old_process_alive(&self, i: &ResumeRow) -> Option<(u32, bool)> {
+        let pid = i.pid?;
+        let now = (lock(&self.probe).clone())(pid);
+        match (i.pid_start, now) {
+            (Some(start), Some(n)) => (n == start).then_some((pid, true)),
+            // start unknown at spawn or now: the pid existing is all we can tell
+            (None, _) | (Some(_), None) => {
+                (lock(&self.exists).clone())(pid).then_some((pid, false))
+            }
+        }
     }
 
-    /// Replace how process liveness is read (tests).
+    /// Replace how process liveness is read (tests). A pid is taken to exist exactly when the
+    /// probe knows its start time; see [`Self::set_pid_exists_probe`].
     pub fn set_proc_probe(&self, p: std::sync::Arc<crate::orchestrator::ProcProbe>) {
+        let q = p.clone();
         *lock(&self.probe) = p;
+        *lock(&self.exists) = std::sync::Arc::new(move |pid| q(pid).is_some());
+    }
+
+    /// Replace the plain "does this pid exist" check (tests).
+    pub fn set_pid_exists_probe(&self, p: std::sync::Arc<dyn Fn(u32) -> bool + Send + Sync>) {
+        *lock(&self.exists) = p;
     }
 
     fn entry(&self, row: &SessionRow, i: &ResumeRow) -> ResumeEntry {
-        let old_pid = self.old_process_alive(i);
+        let old = self.old_process_alive(i);
+        let old_pid = old.map(|(p, _)| p);
         let resumable = i.state == ResumeState::Resumable;
-        let reason = match (resumable, old_pid) {
-            (true, Some(p)) => format!(
-                "the previous claude process ({p}) is still running; close it first, Neil does not stop it"
-            ),
+        let reason = match (resumable, old) {
+            (true, Some((p, c))) => old_running_msg(p, c),
             _ => i.reason.clone(),
         };
         ResumeEntry {
@@ -114,10 +142,8 @@ impl Orchestrator {
         {
             return Err(OrchError::Active(id.clone()));
         }
-        if let Some(p) = self.old_process_alive(&info) {
-            return Err(OrchError::NotResumable(format!(
-                "the previous claude process ({p}) is still running; close it first, Neil does not stop it"
-            )));
+        if let Some((p, c)) = self.old_process_alive(&info) {
+            return Err(OrchError::NotResumable(old_running_msg(p, c)));
         }
         let agent: neil_core::Agent = row.agent.parse().unwrap_or_default();
         let cfg_arc = self.cfg();

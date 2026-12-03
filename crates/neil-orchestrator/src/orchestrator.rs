@@ -268,6 +268,8 @@ pub struct Orchestrator {
     pub(crate) queue: Mutex<SpawnQueue>,
     /// Start time of a pid (liveness check; replaced in tests).
     pub(crate) probe: Mutex<Arc<ProcProbe>>,
+    /// Whether a pid exists at all (used when its start time is unknown; replaced in tests).
+    pub(crate) exists: Mutex<Arc<dyn Fn(u32) -> bool + Send + Sync>>,
     notified: Mutex<HashSet<(SessionId, String, i64)>>,
     /// (bridge, thread) → session + the guard captured when the notification went out.
     threads: Mutex<HashMap<(String, String), ThreadEntry>>,
@@ -417,6 +419,7 @@ impl Orchestrator {
             live: Mutex::default(),
             queue: Mutex::default(),
             probe: Mutex::new(Arc::new(neil_core::local::proc_start_time)),
+            exists: Mutex::new(Arc::new(neil_core::local::pid_exists)),
             notified: Mutex::default(),
             threads: Mutex::default(),
             pats: ProbePatterns::default(),

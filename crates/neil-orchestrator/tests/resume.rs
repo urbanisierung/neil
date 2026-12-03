@@ -114,6 +114,24 @@ async fn live_old_process_blocks_resume_and_is_never_signalled() {
 }
 
 #[tokio::test]
+async fn unknown_start_time_but_existing_pid_blocks_resume() {
+    let root = tempfile::tempdir().unwrap();
+    let h = harness(cfg_with(root.path()), vec![]);
+    h.o.set_proc_probe(Arc::new(|_| None)); // start time unreadable (e.g. unsupported OS)
+    let id = leave_behind(&h, root.path()).await;
+    h.o.recover().await.unwrap();
+    h.o.set_pid_exists_probe(Arc::new(|pid| pid == 4242));
+    let e = &h.o.resume_entries().unwrap()[0];
+    assert_eq!(e.old_pid, Some(4242));
+    assert!(e.reason.contains("may still be running"), "{}", e.reason);
+    let r = h.o.resume(&id).await;
+    assert!(matches!(r, Err(OrchError::NotResumable(_))), "{r:?}");
+    // the pid is gone → resume is offered
+    h.o.set_pid_exists_probe(Arc::new(|_| false));
+    h.o.resume(&id).await.unwrap();
+}
+
+#[tokio::test]
 async fn not_resumable_keeps_record_with_reason() {
     let root = tempfile::tempdir().unwrap();
     let h = harness(cfg_with(root.path()), vec![]);

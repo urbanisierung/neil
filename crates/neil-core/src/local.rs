@@ -481,13 +481,69 @@ pub fn grantable_env_name(k: &str) -> bool {
         && !crate::config::profile::reserved_env_key(k)
 }
 
-/// Start time of process `pid` in clock ticks since boot, to tell a live process from a reused
-/// pid. Linux only (`/proc/<pid>/stat`); `None` where unknown or the process is gone.
+/// Start time of process `pid`, to tell a live process from a reused pid. The value is only
+/// comparable with one read on the same platform (Linux: clock ticks since boot). `None`
+/// where unknown or the process is gone.
+#[cfg(target_os = "linux")]
 pub fn proc_start_time(pid: u32) -> Option<u64> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // Field 2 (comm) may hold spaces and parens: parse after the last ')'. Field 22 = starttime.
     let rest = stat.get(stat.rfind(')')? + 1..)?;
     rest.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// Other unix (macOS, BSD): the process start time from `ps -o lstart=` (second resolution,
+/// `LC_ALL=C`), folded into a hash: only equality with an earlier reading is meaningful. No
+/// `unsafe` or libc needed (this crate forbids `unsafe`).
+#[cfg(all(unix, not(target_os = "linux")))]
+pub fn proc_start_time(pid: u32) -> Option<u64> {
+    let out = ps(pid, "lstart=")?;
+    let t = out.trim();
+    if t.is_empty() {
+        return None;
+    }
+    // FNV-1a
+    Some(t.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    }))
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn ps(pid: u32, field: &str) -> Option<String> {
+    let o = std::process::Command::new("ps")
+        .env("LC_ALL", "C")
+        .args(["-o", field, "-p", &pid.to_string()])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    o.status
+        .success()
+        .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+/// Windows: not implemented (`GetProcessTimes` would need a Windows binding): `None`.
+#[cfg(not(unix))]
+pub fn proc_start_time(_pid: u32) -> Option<u64> {
+    None
+}
+
+/// A process with this pid exists. Linux: `/proc/<pid>`; other unix: `ps -p`. Never signals.
+/// Windows: `false` (not implemented, so a leftover claude there is not detected). Used when
+/// the start time is unknown, to avoid assuming the process is gone.
+#[cfg(target_os = "linux")]
+pub fn pid_exists(pid: u32) -> bool {
+    std::path::Path::new(&format!("/proc/{pid}")).exists()
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+pub fn pid_exists(pid: u32) -> bool {
+    ps(pid, "pid=").is_some_and(|o| !o.trim().is_empty())
+}
+
+#[cfg(not(unix))]
+pub fn pid_exists(_pid: u32) -> bool {
+    false
 }
 
 #[cfg(test)]
@@ -508,7 +564,17 @@ mod tests {
             let me = proc_start_time(std::process::id()).expect("own start time");
             assert_eq!(proc_start_time(std::process::id()), Some(me));
         }
+        if cfg!(unix) {
+            assert!(proc_start_time(std::process::id()).is_some());
+        }
         assert_eq!(proc_start_time(u32::MAX - 1), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pid_exists_self_and_gone() {
+        assert!(pid_exists(std::process::id()));
+        assert!(!pid_exists(u32::MAX - 1));
     }
 
     #[test]
