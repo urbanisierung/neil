@@ -97,7 +97,7 @@ fn start_with(
         settings::spawn(&ctx);
         crate::summarise::spawn(&ctx)
     } else {
-        crate::summarise::Queue::default()
+        tokio::sync::mpsc::unbounded_channel().0 // nothing receives: "summarise now" is a no-op
     };
     Hub { ctx, summarise }
 }

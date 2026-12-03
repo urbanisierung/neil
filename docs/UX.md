@@ -239,6 +239,7 @@ Sessions by week and day (or by area / topic), with the summary and note of each
 | `n` | reject a proposed topic or summary |
 | `shift+l` | add a learning (rule: … for a rule) |
 | `shift+m` | memory files of the repo |
+| `shift+s` | summarise session now (needs `profiles.<p>.summarise`) |
 | `shift+t` | assign a topic (area / topic) |
 | `y` | accept a proposed topic or summary |
 
