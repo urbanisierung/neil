@@ -96,6 +96,88 @@ impl SecretSpec {
     }
 }
 
+/// The steps of adding a CLI tool (`neil tools add`, the hub's "Add a tool"): one field per
+/// flag, the same keys. Used by `neil connect tools --set key=value`.
+static TOOL_ADD_FIELDS: &[FieldSpec] = &[
+    own(
+        field("name", None, "Name", true, K::Text),
+        "1-32 of a-z 0-9 - _ ; also the tool's name for Claude.",
+        "none",
+        "e.g. gh or kctl",
+    ),
+    own(
+        field("bin", None, "Program", true, K::Text),
+        "The program: a name on PATH, or an absolute path. Run without a shell.",
+        "none",
+        "e.g. gh or /usr/local/bin/kubectl",
+    ),
+    own(
+        field("purpose", None, "Purpose", true, K::Text),
+        "When Claude should use it, in one sentence.",
+        "none",
+        "e.g. GitHub: read pull requests and CI runs",
+    ),
+    own(
+        field("allow", None, "Allowed calls", false, K::List),
+        "Argument patterns Claude may use after the program; none means every call is refused.",
+        "none",
+        "e.g. pr view *, pr list *",
+    ),
+    own(
+        field("deny", None, "Denied calls", false, K::List),
+        "Argument patterns that are always refused (they win over allowed ones).",
+        "none",
+        "e.g. pr view * --web",
+    ),
+    own(
+        field("env", None, "Login variables", false, K::List),
+        "Variables the program needs, as NAME=keychain:<entry> or NAME=env:<VAR>; never a value.",
+        "none",
+        "e.g. GH_TOKEN=keychain:gh-token; store the value afterwards on the Tools card",
+    ),
+    own(
+        field("pass_env", None, "Passed-through variables", false, K::List),
+        "Non-secret variables handed on from Neil's environment.",
+        "none",
+        "e.g. KUBECONFIG",
+    ),
+    own(
+        field("expose", None, "How Claude reaches it", false, K::Text),
+        "mcp (enforced, default), bash or both.",
+        "mcp",
+        "",
+    ),
+    own(
+        field("test", None, "Health check", false, K::Text),
+        "Arguments for the health check; `neil tools test` runs them.",
+        "--version",
+        "e.g. auth status",
+    ),
+    own(
+        field("cwd", None, "Working folder", false, K::Path),
+        "Where the program runs.",
+        "none",
+        "",
+    ),
+    own(
+        field("timeout", None, "Time limit (seconds)", false, K::Number),
+        "How long one call may run.",
+        "60",
+        "",
+    ),
+    own(
+        field("only_profile", None, "Only in profiles", false, K::List),
+        "Offer the tool only in these profiles; empty means all.",
+        "all",
+        "",
+    ),
+];
+
+/// The fields of adding a CLI tool, the same steps as `neil tools add`.
+pub fn tool_add_fields() -> &'static [FieldSpec] {
+    TOOL_ADD_FIELDS
+}
+
 /// The static description of one integration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Spec {
@@ -466,6 +548,35 @@ mod tests {
                 assert!(docs::get(k).is_some(), "{k}");
             }
         }
+    }
+
+    #[test]
+    fn tool_add_fields_mirror_the_cli_flags() {
+        let keys: Vec<&str> = tool_add_fields().iter().map(|f| f.key).collect();
+        assert_eq!(
+            keys,
+            [
+                "name",
+                "bin",
+                "purpose",
+                "allow",
+                "deny",
+                "env",
+                "pass_env",
+                "expose",
+                "test",
+                "cwd",
+                "timeout",
+                "only_profile"
+            ]
+        );
+        let req: Vec<&str> = tool_add_fields()
+            .iter()
+            .filter(|f| f.required)
+            .map(|f| f.key)
+            .collect();
+        assert_eq!(req, ["name", "bin", "purpose"]);
+        assert!(tool_add_fields().iter().all(|f| !f.help().is_empty()));
     }
 
     #[test]

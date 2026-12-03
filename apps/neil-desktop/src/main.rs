@@ -162,44 +162,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             let profile = || loose_profile(&paths, cli.profile.as_deref());
             match t.cmd {
                 ToolsCmd::Add(add) => {
-                    let cli::AddTool {
-                        name,
-                        bin,
-                        purpose,
-                        allow,
-                        deny,
-                        env,
-                        pass_env,
-                        expose,
-                        cwd,
-                        timeout,
-                        test,
-                        only_profile,
-                    } = *add;
-                    let mut d = neil_tools::ToolDef::new(&name, &bin, &purpose);
-                    d.allow = allow;
-                    d.deny = deny;
-                    d.env = env
-                        .iter()
-                        .map(|e| tools::parse_env(e))
-                        .collect::<Result<_>>()?;
-                    d.pass_env = pass_env;
-                    d.expose = match expose.as_str() {
-                        "mcp" => neil_tools::Expose::Mcp,
-                        "bash" => neil_tools::Expose::Bash,
-                        "both" => neil_tools::Expose::Both,
-                        x => return Err(anyhow!("--expose {x:?}: use mcp | bash | both")),
-                    };
-                    d.cwd = cwd;
-                    d.timeout_secs = timeout;
-                    if let Some(t) = test {
-                        d.test = t.split_whitespace().map(String::from).collect();
-                    }
-                    d.profiles = only_profile;
-                    let mut reg = neil_tools::Registry::load(&file)?;
-                    reg.upsert(d)?;
-                    reg.save(&file)?;
-                    println!("registered {name} in {}", file.display());
+                    println!("{}", tools::register(&file, *add)?);
                     Ok(ExitCode::SUCCESS)
                 }
                 ToolsCmd::List { json } => tools::list(&file, json),

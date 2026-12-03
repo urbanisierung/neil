@@ -89,6 +89,22 @@ impl Shell {
         self.exec_all(cmds);
     }
 
+    /// Open the hub on the "Add a tool" form (`Cmd::OpenAddTool`).
+    pub fn open_add_tool(&mut self) {
+        if hooks().is_none() {
+            self.toast(Toast::warn("Integrations are not available here"));
+            return;
+        }
+        let mut h = HubUi::loading();
+        if let Some(prev) = self.hub.peek().as_ref() {
+            h.reports.clone_from(&prev.reports);
+        }
+        let cmds = h.open_add_tool();
+        self.hub.set(Some(h));
+        self.recheck();
+        self.exec_all(cmds);
+    }
+
     /// One event into the reducer, then its commands.
     pub fn feed(&mut self, ev: HubEvent) {
         let (cmds, closed) = {
@@ -243,12 +259,16 @@ impl Shell {
     /// whether the key was the hub's.
     ///
     /// A focused box takes what is typed, and `Ctrl+V` pastes into it. While the box is
-    /// empty the card's letters (`o` `t` `m` `d` `y` `e` `?`) act instead, so the hints work
+    /// empty the card's letters (`o` `t` `m` `d` `y` `e` `?`) act instead (not on the "Add a tool" form), so the hints work
     /// before typing starts; `x` always types.
     pub fn key(&mut self, c: &KeyChord, text: Option<&str>) -> bool {
-        let (screen, empty) = match self.hub.peek().as_ref() {
+        let (screen, empty, adding) = match self.hub.peek().as_ref() {
             None => return false,
-            Some(h) => (h.screen, h.card.as_ref().and_then(|c| c.focused_empty())),
+            Some(h) => (
+                h.screen,
+                h.card.as_ref().and_then(|c| c.focused_empty()),
+                h.card.as_ref().is_some_and(|c| c.adding),
+            ),
         };
         if screen == Screen::Closed {
             return false;
@@ -265,7 +285,9 @@ impl Shell {
                 }
                 let typed = text.filter(|t| !t.is_empty() && !t.chars().any(char::is_control));
                 if let Some(t) = typed {
-                    let acts = empty && matches!(t, "o" | "t" | "m" | "d" | "y" | "e" | "?");
+                    // The "Add a tool" form is all typing: no card letter acts there.
+                    let acts =
+                        empty && !adding && matches!(t, "o" | "t" | "m" | "d" | "y" | "e" | "?");
                     if !acts {
                         self.feed(HubEvent::Type(t.to_string()));
                         return true;

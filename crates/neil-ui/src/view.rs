@@ -2481,6 +2481,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         | Cmd::ShowPaths
         | Cmd::DismissSetup
         | Cmd::OpenIntegrations(_)
+        | Cmd::OpenAddTool
         | Cmd::ApplyQuickFix(_) => {
             return None;
         }

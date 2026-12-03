@@ -21,7 +21,9 @@ pub use facts::{
     ToolsFacts, UpdateFacts, WebFacts, WorkflowFacts, WorkflowFile, WorkflowSecret,
 };
 pub use secret::{ShapeError, check_shape, percent_encode};
-pub use spec::{FieldKind, FieldSpec, SecretSpec, Shape, Spec, WEB_DEFAULT_PORT, spec};
+pub use spec::{
+    FieldKind, FieldSpec, SecretSpec, Shape, Spec, WEB_DEFAULT_PORT, spec, tool_add_fields,
+};
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;

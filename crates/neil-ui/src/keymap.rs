@@ -283,6 +283,8 @@ pub enum Action {
     /// Integrations hub: the list, or one integration's card (`open_integrations` /
     /// `open_integrations:<id>`).
     OpenIntegrations(Option<neil_core::integrations::Id>),
+    /// The hub's "Add a tool" form: the steps of `neil tools add` (`add_tool`).
+    AddTool,
     /// Safe mode: ask about quick fix `n` (1-9; the row's number key, not bindable).
     QuickFix(u8),
     /// Safe mode: apply the fix that was asked about.
@@ -344,6 +346,7 @@ impl Action {
             "open_claude_home" => Self::OpenClaudeHome,
             "open_setup" => Self::OpenSetup(None),
             "open_integrations" => Self::OpenIntegrations(None),
+            "add_tool" => Self::AddTool,
             _ => {
                 if let Some(n) = s.strip_prefix("open_integrations:") {
                     return neil_core::integrations::Id::parse(n)

@@ -158,6 +158,7 @@ pub fn sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
                     Action::OpenIntegrations(None),
                     "integrations: connect and test",
                 ),
+                h(Action::AddTool, "add a CLI tool (in the integrations hub)"),
                 h(Action::ToggleTheme, "light / dark theme"),
                 h(
                     Action::ZoomIn,

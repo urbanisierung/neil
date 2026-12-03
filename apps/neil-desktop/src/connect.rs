@@ -1250,6 +1250,7 @@ pub fn save(ctx: &Ctx, id: Id, sets: &[(String, String)]) -> Result<String, Stri
     match id {
         Id::Slack => return Err(slack_read_only()),
         Id::Anu => return save_anu(ctx, sets),
+        Id::Tools => return save_tool(ctx, sets),
         Id::Github => {
             if let Some((k, _)) = sets.first() {
                 return Err(format!(
@@ -1319,6 +1320,21 @@ fn add_github_source(ctx: &Ctx) -> Result<String, String> {
         "added the pull request source to {}",
         target.display()
     ))
+}
+
+/// Add (or replace) a CLI tool: the steps of `neil tools add`, with the same keys
+/// (`neil connect tools --set name=kc --set bin=kubectl --set purpose=…`).
+fn save_tool(ctx: &Ctx, sets: &[(String, String)]) -> Result<String, String> {
+    let add = crate::tools::add_from_sets(sets).map_err(|e| e.to_string())?;
+    let name = add.name.clone();
+    let has_keychain_env = add.env.iter().any(|e| e.contains("keychain:"));
+    let mut msg = crate::tools::register(&ctx.tools_file, add).map_err(|e| e.to_string())?;
+    if has_keychain_env {
+        msg.push_str(&format!(
+            "; store its secret next: neil connect tools {name}"
+        ));
+    }
+    Ok(msg)
 }
 
 fn save_anu(ctx: &Ctx, sets: &[(String, String)]) -> Result<String, String> {

@@ -615,3 +615,114 @@ fn top_bar_pill_only_when_something_needs_you() {
     assert_eq!(info.need_you, 3);
     assert_eq!(info.status(Id::Narro), Some(Status::Error));
 }
+
+// ----- Add a tool (the steps of `neil tools add`) ---------------------------------------
+
+fn fill(ui: &mut HubUi, key_: &'static str, text: &str) {
+    ui.card.as_mut().unwrap().focus = Some(Focus::Field(key_));
+    typ(ui, text);
+}
+
+#[test]
+fn add_tool_form_registers_with_the_cli_steps() {
+    let mut ui = hub();
+    // `a` on the CLI tools row opens the form; on other rows it does nothing.
+    assert!(key(&mut ui, "a").is_empty());
+    assert_eq!(ui.screen, Screen::List);
+    ui.cursor = ui.reports.iter().position(|r| r.id == Id::Tools).unwrap();
+    assert!(key(&mut ui, "a").is_empty());
+    assert_eq!(ui.screen, Screen::Card(Id::Tools));
+    let v = card_view(&ui).unwrap();
+    assert_eq!(v.name, "Add a tool");
+    assert!(!v.loading && v.problems.is_empty());
+    let req: Vec<&str> = v.required.iter().map(|f| f.key.as_str()).collect();
+    assert_eq!(req, ["name", "bin", "purpose"]);
+    let opt: Vec<&str> = v.optional.iter().map(|f| f.key.as_str()).collect();
+    assert_eq!(opt[..3], ["allow", "deny", "env"]);
+    assert_eq!(
+        v.hints.iter().map(|h| h.keys.as_str()).collect::<Vec<_>>(),
+        ["Tab", "Enter", "Esc"]
+    );
+    // Card letters do not act while the form is open; nothing is saved without the required.
+    assert!(key(&mut ui, "t").is_empty() && key(&mut ui, "d").is_empty());
+    assert!(ui.testing.is_empty());
+    fill(&mut ui, "name", "kctl");
+    assert!(key(&mut ui, "enter").is_empty());
+    let v = card_view(&ui).unwrap();
+    assert_eq!(
+        v.required[1].problem.as_deref(),
+        Some("Program is required")
+    );
+    assert_eq!(ui.card.as_ref().unwrap().focus, Some(Focus::Field("bin")));
+    fill(&mut ui, "bin", "kubectl");
+    fill(&mut ui, "purpose", "Inspect the staging cluster");
+    fill(&mut ui, "allow", "get **, describe **");
+    fill(&mut ui, "env", "KUBE_TOKEN=keychain:kube");
+    let cmds = key(&mut ui, "enter");
+    assert_eq!(
+        cmds,
+        [HubCmd::Save {
+            id: Id::Tools,
+            sets: vec![
+                ("name".into(), "kctl".into()),
+                ("bin".into(), "kubectl".into()),
+                ("purpose".into(), "Inspect the staging cluster".into()),
+                ("allow".into(), "get **, describe **".into()),
+                ("env".into(), "KUBE_TOKEN=keychain:kube".into()),
+            ]
+        }]
+    );
+    assert_eq!(
+        ui.card.as_ref().unwrap().busy.as_deref(),
+        Some("Registering…")
+    );
+    // Registered: the CLI tools card opens (it shows any secret the tool still needs).
+    let after = reduce(
+        &mut ui,
+        HubEvent::Saved(Id::Tools, Ok("registered kctl".into())),
+    );
+    assert_eq!(after, [HubCmd::LoadCard(Id::Tools), HubCmd::Reload]);
+    let c = ui.card.as_ref().unwrap();
+    assert!(!c.adding);
+    assert_eq!(c.note.as_ref().unwrap().0, "registered kctl");
+}
+
+#[test]
+fn add_tool_refusal_keeps_the_form() {
+    let mut ui = hub();
+    ui.open_add_tool();
+    fill(&mut ui, "name", "Bad Name");
+    fill(&mut ui, "bin", "x");
+    fill(&mut ui, "purpose", "p");
+    assert!(matches!(
+        key(&mut ui, "enter").as_slice(),
+        [HubCmd::Save { .. }]
+    ));
+    let out = reduce(
+        &mut ui,
+        HubEvent::Saved(Id::Tools, Err("name: use a-z 0-9 - _".into())),
+    );
+    assert!(out.is_empty());
+    let c = ui.card.as_ref().unwrap();
+    assert!(c.adding && c.busy.is_none());
+    assert_eq!(c.note.as_ref().unwrap().0, "name: use a-z 0-9 - _");
+    // Esc leaves without registering anything.
+    assert!(key(&mut ui, "esc").is_empty());
+    assert_eq!(ui.screen, Screen::List);
+}
+
+#[test]
+fn add_tool_has_a_palette_entry_and_an_action() {
+    assert_eq!(Action::parse("add_tool"), Some(Action::AddTool));
+    let c = cfg();
+    let km = Keymap::defaults();
+    let mut st = with_hub(0, false);
+    let all = palette::snapshot(&st, &c, None, Some(&km), 0);
+    let e = all.iter().find(|p| p.label == "Tools: add a tool").unwrap();
+    let cmds = neil_ui::reduce(&mut st, e.action.clone(), &ctx(&c));
+    assert!(matches!(cmds.as_slice(), [Cmd::OpenAddTool]));
+    // Without a hub (kiosk, tests) it says so instead of doing nothing.
+    let mut plain = UiState::default();
+    let cmds = neil_ui::reduce(&mut plain, Action::AddTool, &ctx(&c));
+    assert!(cmds.is_empty() && plain.toast.is_some());
+}

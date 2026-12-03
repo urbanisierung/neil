@@ -21,6 +21,7 @@ use crate::{
 };
 use neil_core::integrations::{
     FieldKind, FieldSpec, Fix, Id, Report, Shape, Status, TestOutcome, check_shape, spec,
+    tool_add_fields,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -153,9 +154,30 @@ pub struct CardState {
     pub note: Option<(String, Tone)>,
     /// Something is being written ("Saving…").
     pub busy: Option<String>,
+    /// This is the "Add a tool" form (`neil tools add`), not an integration's own card.
+    pub adding: bool,
 }
 
 impl CardState {
+    /// The "Add a tool" form: the steps of `neil tools add`, every field shown.
+    fn new_add_tool() -> Self {
+        let mut c = Self::new(Id::Tools);
+        c.adding = true;
+        c.more = true;
+        c.fields = tool_add_fields()
+            .iter()
+            .map(|f| FieldState {
+                spec: f,
+                text: String::new(),
+                original: String::new(),
+                problem: None,
+            })
+            .collect();
+        c.data = Some(CardData::default());
+        c.focus = Some(Focus::Field("name"));
+        c
+    }
+
     fn new(id: Id) -> Self {
         Self {
             id,
@@ -177,6 +199,7 @@ impl CardState {
             focus_missing: false,
             note: None,
             busy: None,
+            adding: false,
         }
     }
 
@@ -416,6 +439,17 @@ impl HubUi {
         vec![HubCmd::LoadCard(id)]
     }
 
+    /// The "Add a tool" form (the palette entry, `a` on the CLI tools row or card): the same
+    /// steps as `neil tools add`; `Enter` registers the tool.
+    pub fn open_add_tool(&mut self) -> Vec<HubCmd> {
+        if let Some(i) = self.reports.iter().position(|r| r.id == Id::Tools) {
+            self.cursor = i;
+        }
+        self.card = Some(CardState::new_add_tool());
+        self.screen = Screen::Card(Id::Tools);
+        vec![]
+    }
+
     /// Back to the list. Whatever was typed is dropped (a secret is wiped).
     fn leave_card(&mut self) {
         if let Some(mut c) = self.card.take() {
@@ -543,6 +577,28 @@ pub fn reduce(ui: &mut HubUi, ev: HubEvent) -> Vec<HubCmd> {
                 return v;
             }
             vec![]
+        }
+        HubEvent::Saved(id, r) if ui.card.as_ref().is_some_and(|c| c.id == id && c.adding) => {
+            // "Add a tool": on success the CLI tools card shows the new tool (and any
+            // secret it still needs); on failure the form stays with the reason.
+            match r {
+                Ok(m) => {
+                    let mut v = ui.open_card(id);
+                    v.push(HubCmd::Reload);
+                    if let Some(c) = ui.card.as_mut() {
+                        c.note = Some((m, Tone::Good));
+                    }
+                    v
+                }
+                Err(e) => {
+                    if let Some(c) = ui.card.as_mut() {
+                        c.busy = None;
+                        c.note = Some((e, Tone::Attention));
+                        c.focus = Some(Focus::Field("name"));
+                    }
+                    vec![]
+                }
+            }
         }
         HubEvent::SecretStored(id, r) | HubEvent::Saved(id, r) => {
             let failed = r.is_err();
@@ -679,6 +735,7 @@ fn on_list_key(ui: &mut HubUi, k: K) -> Vec<HubCmd> {
             Some(id) => ui.test(id),
             None => vec![],
         },
+        K::Char('a') if ui.selected() == Some(Id::Tools) => ui.open_add_tool(),
         K::Char('T') => {
             let ids: Vec<Id> = ui
                 .reports
@@ -743,7 +800,8 @@ fn submit(ui: &mut HubUi, id: Id) -> Vec<HubCmd> {
             return vec![];
         }
     }
-    let any_field = c.fields.iter().any(FieldState::dirty);
+    let adding = c.adding;
+    let any_field = adding || c.fields.iter().any(FieldState::dirty);
     if any_field {
         let mut first_bad = None;
         for f in &mut c.fields {
@@ -777,14 +835,31 @@ fn submit(ui: &mut HubUi, id: Id) -> Vec<HubCmd> {
         let sets = c
             .fields
             .iter()
-            .filter(|f| f.dirty())
+            .filter(|f| {
+                if adding {
+                    !f.text.trim().is_empty()
+                } else {
+                    f.dirty()
+                }
+            })
             .map(|f| (f.spec.key.to_string(), f.text.trim().to_string()))
             .collect();
         cmds.push(HubCmd::Save { id, sets });
     }
-    c.busy = Some("Saving…".into());
+    c.busy = Some(
+        if adding {
+            "Registering…"
+        } else {
+            "Saving…"
+        }
+        .into(),
+    );
     c.note = None;
     c.focus = None;
+    if adding {
+        // Registering is not followed by a test: the new tool's card is opened instead.
+        return cmds;
+    }
     ui.reload_after.insert(id);
     ui.testing.insert(id);
     cmds.push(HubCmd::Test(id));
@@ -822,7 +897,9 @@ fn on_card_key(ui: &mut HubUi, id: Id, k: K) -> Vec<HubCmd> {
             c.focus = Some(order[next]);
             vec![]
         }
-        K::Enter if c.has_edits() => submit(ui, id),
+        K::Enter if c.adding || c.has_edits() => submit(ui, id),
+        K::Char('a') if id == Id::Tools && !c.adding && c.focus.is_none() => ui.open_add_tool(),
+        K::Char(_) | K::Up | K::Down if c.adding => vec![],
         K::Enter => first_fix(ui, id),
         K::Char('t') => ui.test(id),
         K::Char('r') => {
@@ -1184,6 +1261,7 @@ pub fn card_view(ui: &HubUi) -> Option<CardView> {
     let r = ui.report(id);
     let status = r.map_or(Status::Off, |r| r.status);
     let problems = r
+        .filter(|_| !c.adding)
         .map(|r| {
             r.problems
                 .iter()
@@ -1286,11 +1364,27 @@ pub fn card_view(ui: &HubUi) -> Option<CardView> {
     };
     Some(CardView {
         id,
-        name: sp.name.into(),
-        tag: status_tag(status),
-        purpose: sp.purpose.into(),
-        summary: r.map(|r| r.summary.clone()).unwrap_or_default(),
+        name: if c.adding { "Add a tool" } else { sp.name }.into(),
+        tag: if c.adding {
+            Tag {
+                text: "new".into(),
+                tone: Tone::Neutral,
+            }
+        } else {
+            status_tag(status)
+        },
+        purpose: if c.adding {
+            "Register a command-line tool for sessions to use, like `neil tools add`."
+        } else {
+            sp.purpose
+        }
+        .into(),
+        summary: r
+            .filter(|_| !c.adding)
+            .map(|r| r.summary.clone())
+            .unwrap_or_default(),
         facts: r
+            .filter(|_| !c.adding)
             .map(|r| {
                 r.facts
                     .iter()
@@ -1344,6 +1438,9 @@ pub fn hints(ui: &HubUi) -> Vec<Hint> {
             if ui.reports.iter().any(|r| r.status == Status::Connected) {
                 v.push(h("T", "test all connected"));
             }
+            if ui.selected() == Some(Id::Tools) {
+                v.push(h("a", "add a tool"));
+            }
             v.push(h("r", "re-check"));
             v.push(h("Esc", "close"));
             v
@@ -1354,6 +1451,13 @@ pub fn hints(ui: &HubUi) -> Vec<Hint> {
             };
             if c.busy.is_some() {
                 return vec![h("Esc", "back")];
+            }
+            if c.adding {
+                return vec![
+                    h("Tab", "next field"),
+                    h("Enter", "register the tool"),
+                    h("Esc", "cancel"),
+                ];
             }
             let sp = spec(id);
             let r = ui.report(id);
@@ -1377,6 +1481,9 @@ pub fn hints(ui: &HubUi) -> Vec<Hint> {
                 v.push(h("Enter", "test"));
             }
             v.push(h("t", "test"));
+            if id == Id::Tools && c.focus.is_none() {
+                v.push(h("a", "add a tool"));
+            }
             if open_target(ui, id).is_some() {
                 v.push(h("o", "open page"));
             }

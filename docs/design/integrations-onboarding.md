@@ -154,6 +154,18 @@ focused field takes typed text and `Ctrl+V` (paste); while it is empty the card 
 field shows bullets and a length, never a character; the buffer is moved out of the state on
 submit and wiped when the card is left.
 
+### Add a tool — H07
+
+`a` on the CLI tools row or card, or the palette entry "Tools: add a tool" (`add_tool`,
+bindable), opens a card-shaped form whose fields are `neil_core::integrations::tool_add_fields()`:
+the same keys as the `neil tools add` flags (`name bin purpose` required; `allow deny env
+pass_env expose test cwd timeout only_profile` optional, all shown). `Enter` checks the required
+ones, then sends `HubCmd::Save { id: tools, sets }`; the app maps it to `connect::save` →
+`tools::add_from_sets` → `tools::register`, the function `neil tools add` calls, so the entry
+is identical (tested). No test follows. On success the CLI tools card opens with the result
+line (a `keychain:` login variable shows as a secret to store); on failure the form stays with
+the reason. Card letters (`t d m o y e ?`) do not act on this form: it is all typing.
+
 ### Terminal — H05
 
 ```
@@ -255,4 +267,5 @@ hub, the terminal table and the docs:
 ## 10. Open decisions
 
 * O1. Slack of Neil's own (sign-in, notifications, thread following) is removed for now; Slack goes through Claude's connector. Bring back a Neil-side Slack only with a reason Claude's connector cannot meet.
-* O3. `neil tools add` guided from the hub (today: registration by CLI/file, secrets by hub).
+* O3. *Resolved:* `neil tools add` is guided from the hub (§5, "Add a tool"). One function
+  (`tools::register`) serves the CLI, `neil connect tools --set …` and the hub form.

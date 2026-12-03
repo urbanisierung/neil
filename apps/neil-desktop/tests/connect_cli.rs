@@ -390,6 +390,98 @@ fn tools_from_registry() {
 }
 
 #[test]
+fn tools_added_by_connect_equal_neil_tools_add() {
+    // The hub's "Add a tool" saves through `neil connect tools --set …`, which must give the
+    // same registry entry as `neil tools add` with the same flags.
+    let e = Env::new();
+    let a = e.home.path().join("a.toml");
+    let b = e.home.path().join("b.toml");
+    let o = Command::cargo_bin("neil")
+        .unwrap()
+        .args([
+            "tools",
+            "--file",
+            a.to_str().unwrap(),
+            "add",
+            "kctl",
+            "--bin",
+            "kubectl",
+            "--purpose",
+            "Inspect the cluster",
+            "--allow",
+            "get **",
+            "--allow",
+            "describe **",
+            "--env",
+            "KUBE_TOKEN=keychain:kube",
+            "--pass-env",
+            "KUBECONFIG",
+            "--test",
+            "version",
+        ])
+        .env("HOME", e.home.path())
+        .env("PATH", &e.bin)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", both(&o));
+    let o = e
+        .cmd(&[
+            "tools",
+            "--set",
+            "name=kctl",
+            "--set",
+            "bin=kubectl",
+            "--set",
+            "purpose=Inspect the cluster",
+            "--set",
+            "allow=get **, describe **",
+            "--set",
+            "env=KUBE_TOKEN=keychain:kube",
+            "--set",
+            "pass_env=KUBECONFIG",
+            "--set",
+            "test=version",
+        ])
+        .env("NEIL_TOOLS_FILE", &b)
+        .write_stdin("")
+        .output()
+        .unwrap();
+    assert!(
+        out(&o).contains("registered kctl") && out(&o).contains("neil connect tools kctl"),
+        "{}",
+        both(&o)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&a).unwrap(),
+        std::fs::read_to_string(&b).unwrap()
+    );
+    // Missing required steps and bad values are refused, nothing is written.
+    let c = e.home.path().join("c.toml");
+    for args in [
+        vec!["tools", "--set", "name=x", "--set", "bin=y"],
+        vec![
+            "tools",
+            "--set",
+            "name=Bad Name",
+            "--set",
+            "bin=y",
+            "--set",
+            "purpose=p",
+        ],
+        vec!["tools", "--set", "nope=1"],
+    ] {
+        let o = e
+            .cmd(&args)
+            .env("NEIL_TOOLS_FILE", &c)
+            .write_stdin("")
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", both(&o));
+    }
+    assert!(!c.exists());
+}
+
+#[test]
 fn github_yes_adds_the_source_when_signed_in() {
     let e = Env::new();
     fake(&e.bin, "gh", "echo 'gh: not logged in' >&2; exit 1");

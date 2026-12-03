@@ -21,6 +21,7 @@ The list is sorted worst first: error, needs setup, connected, off. The header c
 | `t` | run the live test of the highlighted row |
 | `T` | test every connected integration |
 | `r` | check again |
+| `a` | on the CLI tools row: add a tool (the form below) |
 | `Esc` | close |
 
 A card shows **Found** (what was detected and where: `PATH`, `keychain`, `neil.toml`, …),
@@ -51,6 +52,18 @@ Screenshots (`ONLY=integrations scripts/ui-shots.sh`): `docs/screenshots/100-int
 `NEIL_DEMO_INTEGRATIONS=mixed neil demo` (or `=<id>` to open on that card); it stores,
 writes, opens and sends nothing.
 
+## Add a tool (hub)
+
+`a` on the CLI tools row or card, or `Ctrl+P` → "Tools: add a tool", opens a form with the
+steps of `neil tools add`: name, program and purpose (required), then allowed and denied
+calls, login variables (`NAME=keychain:<entry>` or `NAME=env:<VAR>`, never a value),
+passed-through variables, how Claude reaches it, the health check, folder, time limit and
+profiles. Every field says what it is and gives an example. `Tab` moves, `Enter` registers,
+`Esc` cancels; no card letters act on this form, so every key types. After it is registered
+the CLI tools card opens: a login variable that points at the keychain shows up there as a
+secret to store. The registration is the same code as `neil tools add`
+(`apps/neil-desktop/src/tools.rs`), so the file is identical. See [TOOLS.md](TOOLS.md).
+
 ## `neil connect` (terminal)
 
 ```
@@ -66,6 +79,9 @@ neil connect --json                  # reports as JSON
 
 `<name>` is the id or an alias (`gh`, `notifications`, `browser`, `schedules`).
 `neil connect tools <tool>` and `neil connect anu <identity>` address one entry.
+`neil connect tools --set name=… --set bin=… --set purpose=…` adds a tool (same keys as the
+`neil tools add` flags: `name bin purpose allow deny env pass_env expose test cwd timeout
+only_profile`; lists are comma-separated); it writes the same `tools.toml` entry.
 `neil connect slack` only reports (see below).
 
 | Exit | Meaning |
@@ -88,7 +104,7 @@ neil connect --json                  # reports as JSON
 | `notify` | the build has desktop notifications and they are on | on/off and per-kind settings |
 | `anu` | an identity with a stored key | identity name, handle, API key (`anu join --github` prints it) |
 | `narro` | on, the program found, at least one allowed site | allowed sites |
-| `tools` | every registered tool's program and secrets are there | each missing tool secret (register tools with `neil tools add`) |
+| `tools` | every registered tool's program and secrets are there | each missing tool secret. Register a tool from the hub (`a`, or `Ctrl+P` → "Tools: add a tool"), `neil connect tools --set …` or `neil tools add` |
 | `web` | on | port (default 7341) |
 | `plugins` | every enabled plugin is intact | nothing; see `neil plugin` |
 | `workflows` | every file parses, every secret it uses exists | each missing secret |

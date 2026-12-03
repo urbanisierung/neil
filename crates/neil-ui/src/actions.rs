@@ -98,6 +98,8 @@ pub enum Cmd {
     /// Open the integrations hub, on this integration's card when given. The shell runs
     /// the re-check off the UI thread.
     OpenIntegrations(Option<neil_core::integrations::Id>),
+    /// Open the hub on the "Add a tool" form.
+    OpenAddTool,
     /// Safe mode: apply this fix after the confirm. The shell reads the file, calls
     /// `QuickFix::render`, writes with `write::write` (backup, atomic) and reloads.
     ApplyQuickFix(crate::model::QuickFix),
@@ -489,6 +491,8 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         }
         Action::OpenSetup(step) => vec![Cmd::OpenSetup(step)],
         Action::OpenIntegrations(id) => vec![Cmd::OpenIntegrations(id)],
+        Action::AddTool if st.integrations.is_some() => vec![Cmd::OpenAddTool],
+        Action::AddTool => toast(st, "Integrations are not available here"),
         Action::OpenConfigFile => vec![Cmd::OpenConfigFile(None)],
         Action::ExplainSetting => vec![Cmd::ExplainSetting],
         Action::CheckConfig => vec![Cmd::CheckConfig],

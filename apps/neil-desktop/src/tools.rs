@@ -171,6 +171,103 @@ pub fn parse_env(s: &str) -> Result<ToolEnv> {
     })
 }
 
+/// Register (or replace) a tool: what `neil tools add` does, and the hub's "Add a tool".
+/// Checks the definition like the registry does; returns the line to print.
+pub fn register(file: &std::path::Path, add: crate::cli::AddTool) -> Result<String> {
+    let crate::cli::AddTool {
+        name,
+        bin,
+        purpose,
+        allow,
+        deny,
+        env,
+        pass_env,
+        expose,
+        cwd,
+        timeout,
+        test,
+        only_profile,
+    } = add;
+    let mut d = ToolDef::new(&name, &bin, &purpose);
+    d.allow = allow;
+    d.deny = deny;
+    d.env = env.iter().map(|e| parse_env(e)).collect::<Result<_>>()?;
+    d.pass_env = pass_env;
+    d.expose = match expose.as_str() {
+        "mcp" => Expose::Mcp,
+        "bash" => Expose::Bash,
+        "both" => Expose::Both,
+        x => return Err(anyhow!("--expose {x:?}: use mcp | bash | both")),
+    };
+    d.cwd = cwd;
+    d.timeout_secs = timeout;
+    if let Some(t) = test {
+        d.test = t.split_whitespace().map(String::from).collect();
+    }
+    d.profiles = only_profile;
+    let mut reg = Registry::load(file)?;
+    reg.upsert(d)?;
+    reg.save(file)?;
+    Ok(format!("registered {name} in {}", file.display()))
+}
+
+/// The flags of `neil tools add` from `key=value` pairs named like the flags (`name`, `bin`,
+/// `purpose`, `allow`, `deny`, `env`, `pass_env`, `expose`, `cwd`, `timeout`, `test`,
+/// `only_profile`; lists comma- or newline-separated). Used by the hub and
+/// `neil connect tools --set …`.
+pub fn add_from_sets(sets: &[(String, String)]) -> Result<crate::cli::AddTool> {
+    let list = |v: &str| -> Vec<String> {
+        v.split([',', '\n'])
+            .map(str::trim)
+            .filter(|x| !x.is_empty())
+            .map(String::from)
+            .collect()
+    };
+    let mut a = crate::cli::AddTool {
+        name: String::new(),
+        bin: String::new(),
+        purpose: String::new(),
+        allow: vec![],
+        deny: vec![],
+        env: vec![],
+        pass_env: vec![],
+        expose: "mcp".into(),
+        cwd: None,
+        timeout: 60,
+        test: None,
+        only_profile: vec![],
+    };
+    for (k, v) in sets {
+        let v = v.trim();
+        match k.as_str() {
+            "name" => a.name = v.into(),
+            "bin" => a.bin = v.into(),
+            "purpose" => a.purpose = v.into(),
+            "allow" => a.allow = list(v),
+            "deny" => a.deny = list(v),
+            "env" => a.env = list(v),
+            "pass_env" => a.pass_env = list(v),
+            "expose" if !v.is_empty() => a.expose = v.into(),
+            "test" if !v.is_empty() => a.test = Some(v.into()),
+            "cwd" if !v.is_empty() => a.cwd = Some(v.into()),
+            "timeout" if !v.is_empty() => {
+                a.timeout = v
+                    .parse()
+                    .map_err(|_| anyhow!("timeout: use a whole number of seconds"))?;
+            }
+            "only_profile" => a.only_profile = list(v),
+            "expose" | "test" | "cwd" | "timeout" => {}
+            other => return Err(anyhow!("tools has no setting {other:?}")),
+        }
+    }
+    for (k, v) in [("name", &a.name), ("bin", &a.bin), ("purpose", &a.purpose)] {
+        if v.is_empty() {
+            return Err(anyhow!("{k} is required"));
+        }
+    }
+    Ok(a)
+}
+
 pub fn file_or_default(f: Option<PathBuf>) -> PathBuf {
     f.unwrap_or_else(Registry::default_path)
 }

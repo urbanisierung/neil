@@ -73,6 +73,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::ShowPaths
         | Cmd::DismissSetup
         | Cmd::OpenIntegrations(_)
+        | Cmd::OpenAddTool
         | Cmd::ApplyQuickFix(_) => Ok(()),
     };
     r.map_err(|e| e.to_string())
@@ -536,6 +537,10 @@ fn Main() -> Element {
                 }
                 Cmd::OpenIntegrations(id) => {
                     hsh.open(id);
+                    continue;
+                }
+                Cmd::OpenAddTool => {
+                    hsh.open_add_tool();
                     continue;
                 }
                 Cmd::OpenConfigFile(line) => {

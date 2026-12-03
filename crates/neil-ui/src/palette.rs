@@ -379,6 +379,11 @@ fn integration_items(info: &crate::integrations::HubInfo, km: Option<&Keymap>) -
         },
         Action::OpenIntegrations(None),
     )];
+    out.push(item(
+        "Tools: add a tool".into(),
+        "connect · neil tools add".into(),
+        Action::AddTool,
+    ));
     for id in Id::ALL {
         let detail = match info.status(id) {
             Some(s) => format!("connect · {}", s.label()),
