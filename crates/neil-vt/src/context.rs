@@ -41,7 +41,7 @@ fn pats() -> &'static Pats {
             r"(?:(\S+)\s+·\s+)?([\d.,]+[kKmM]?)\s*/\s*([\d.,]+[kKmM]?)\s+tokens\s+\((\d{1,3})%\)",
         )
         .expect("static regex"),
-        row: Regex::new(r"([A-Z][A-Za-z ]*?):\s+([\d.,]+[kKmM]?)(?:\s+tokens)?\s+\(([\d.]+)%\)")
+        row: Regex::new(r"([A-Z][A-Za-z ]*?):\s+([\d.,]+[kKmM]?)(?:\s+tokens)?\s+\(<?([\d.]+)%\)")
             .expect("static regex"),
         section: Regex::new(r"^\s*(MCP tools|Memory files|[A-Z][A-Za-z ]+?) · /")
             .expect("static regex"),
@@ -61,6 +61,29 @@ fn tokens(s: &str) -> Option<u64> {
     Some((v * mul).round() as u64)
 }
 
+/// Newer reports print the model on its own line(s) above the totals, right of the grid:
+/// `Sonnet 5.5`, then `claude-sonnet-5-5`. The nearest one-word name wins (the id), else the
+/// nearest text. Only the two rows above are looked at.
+fn model_above(above: &[&str]) -> Option<String> {
+    let texts: Vec<&str> = above
+        .iter()
+        .rev()
+        .take(2)
+        .map(|l| l.trim_matches(|c: char| c.is_whitespace() || matches!(c, '⛁' | '⛀' | '⛶' | '⛝')))
+        .filter(|t| {
+            !t.is_empty()
+                && t.chars().count() <= 64
+                && !t.contains([':', '%', '⎿', '❯', '>'])
+                && !t.eq_ignore_ascii_case("context usage")
+        })
+        .collect();
+    texts
+        .iter()
+        .find(|t| !t.contains(char::is_whitespace))
+        .or(texts.first())
+        .map(|t| t.to_string())
+}
+
 /// The newest `/context` report in `text` (`None` when none is visible).
 pub fn parse_context_usage(text: &str) -> Option<ContextUsage> {
     let p = pats();
@@ -68,7 +91,10 @@ pub fn parse_context_usage(text: &str) -> Option<ContextUsage> {
     let start = lines.iter().rposition(|l| p.head.is_match(l))?;
     let h = p.head.captures(lines[start])?;
     let mut c = ContextUsage {
-        model: h.get(1).map(|m| m.as_str().to_string()),
+        model: h
+            .get(1)
+            .map(|m| m.as_str().to_string())
+            .or_else(|| model_above(&lines[..start])),
         used: tokens(&h[2])?,
         max: tokens(&h[3])?,
         pct: h[4].parse::<u32>().ok()?.min(100) as u8,

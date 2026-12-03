@@ -261,3 +261,35 @@ fn context_until_auto_compact_and_the_bottom_most_figure() {
     );
     assert_eq!(ctx("87% context left\nlater\n41% context used"), Some(41));
 }
+
+#[test]
+fn context_report_of_2_1_335() {
+    for name in ["context_120x45.txt", "context_idle_120x45.bin"] {
+        let e = engine(name);
+        let c = neil_vt::context::parse_context_usage(&e.screen_text())
+            .unwrap_or_else(|| panic!("{name}"));
+        assert_eq!(c.model.as_deref(), Some("claude-sonnet-5-5"), "{name}");
+        assert_eq!((c.used, c.max, c.pct), (28_000, 400_000, 7), "{name}");
+        let labels: Vec<_> = c.rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "System prompt",
+                "System tools",
+                "MCP server instructions",
+                "Skills",
+                "Messages",
+                "Free space",
+                "Autocompact buffer"
+            ],
+            "{name}"
+        );
+        assert_eq!(c.rows[2].tokens, 39);
+        assert!((c.rows[2].pct - 0.1).abs() < 1e-6);
+        assert_eq!(c.rows[4].tokens, 10);
+        assert_eq!(
+            probe(&e, &ProbePatterns::default()).context_report_pct,
+            Some(7)
+        );
+    }
+}
