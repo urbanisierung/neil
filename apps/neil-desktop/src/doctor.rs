@@ -2,10 +2,13 @@
 
 use crate::wire;
 use neil_core::config::docs::{self, FieldDoc};
-use neil_core::config::{Config, expand_home, user_config_path};
+use neil_core::config::{Config, ValidateCtx, expand_home, user_config_path, validate};
+use neil_core::error::{ConfigError, Located};
 use neil_core::onboard::{
-    Claude, Detected, Gh, Limits, Login, SystemProbe, detect,
+    Checklist, Claude, Detected, Fix, Gh, Inputs, Item, ItemState, Limits, Login, Need, Page,
+    State, SystemProbe, detect,
     detect::{Availability, BuildFeatures},
+    evaluate, status,
 };
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -151,23 +154,131 @@ fn local_check(paths: &[PathBuf]) -> Option<Check> {
     })
 }
 
-/// Every check, in a stable order. Never fails; a broken config does not stop the others.
-pub fn checks(paths: &[PathBuf]) -> Vec<Check> {
-    let (config, cfg) = config_check(paths);
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/"));
-    let cwd = std::env::current_dir().unwrap_or_else(|_| home.clone());
-    let limits = Limits {
+/// Everything the setup checklist is built from: the user's config file (the layer setup
+/// writes), what parsed of it, every problem, and the merged config detection looks at.
+pub struct Snapshot {
+    pub target: Option<PathBuf>,
+    /// The target file's text, when it exists and can be read.
+    pub text: Option<String>,
+    /// The parsed config, even when validation failed; `None` only when nothing parses.
+    pub cfg: Option<Config>,
+    pub problems: Vec<Located>,
+    /// The merged config of every layer (defaults when it does not load).
+    pub merged: Config,
+}
+
+/// The file `neil init` writes: `--config`, else `NEIL_CONFIG`, else the user level file.
+/// `paths` is the layer list, strongest last; `--config` and `NEIL_CONFIG` end it.
+pub fn write_target(paths: &[PathBuf]) -> Option<PathBuf> {
+    let env = |k: &str| std::env::var_os(k);
+    match paths.last() {
+        Some(l) if l != Path::new("neil.toml") && l != Path::new("/etc/neil/neil.toml") => {
+            Some(l.clone())
+        }
+        _ => user_config_path(&env),
+    }
+}
+
+/// Validation with the app's guard ceiling and rule compiler.
+pub fn validator(c: &Config) -> Result<(), Vec<ConfigError>> {
+    validate(
+        c,
+        &ValidateCtx {
+            ceiling: &wire::GUARD_CEILING,
+            compile_expr: &neil_rules::compile_check,
+        },
+    )
+}
+
+impl Snapshot {
+    pub fn load(paths: &[PathBuf], target: Option<&Path>) -> Self {
+        let text = target.and_then(|t| std::fs::read_to_string(t).ok());
+        let own = match (target, &text) {
+            (Some(t), Some(x)) => Some(status::load(t, x, &validator)),
+            _ => None,
+        };
+        let (merged, layer_problems) = match wire::startup(paths) {
+            wire::Startup::Ready(c, _) => (Some(c), vec![]),
+            wire::Startup::Safe(es) => (None, es),
+        };
+        let (own_cfg, mut problems) = own.unwrap_or((None, vec![]));
+        if problems.is_empty() {
+            problems = layer_problems;
+        } else {
+            problems.extend(
+                layer_problems
+                    .into_iter()
+                    .filter(|p| p.file.as_deref() != target),
+            );
+        }
+        // A valid merged config is what runs; otherwise judge what parsed of the file.
+        let cfg = merged.clone().or(own_cfg);
+        Self {
+            target: target.map(Path::to_path_buf),
+            text,
+            cfg,
+            problems,
+            merged: merged.unwrap_or_default(),
+        }
+    }
+
+    /// The checklist for this snapshot.
+    pub fn checklist(&self, det: &Detected, state: &State, home: &Path) -> Checklist {
+        let file = match (&self.target, &self.text) {
+            (Some(t), Some(x)) => Some((t.as_path(), x.as_str())),
+            _ => None,
+        };
+        evaluate(&Inputs {
+            file,
+            problems: &self.problems,
+            cfg: self.cfg.as_ref(),
+            det,
+            state,
+            // The keymap crate lists no conflicts; the page then shows none.
+            key_conflicts: &[],
+            probe: &SystemProbe,
+            home: Some(home),
+        })
+    }
+}
+
+pub fn build_limits() -> Limits {
+    Limits {
         features: BuildFeatures {
             keychain: cfg!(feature = "keychain"),
             os_notify: cfg!(feature = "os-notify"),
             gui: cfg!(feature = "gui"),
         },
         ..Limits::default()
-    };
-    let det = detect(&SystemProbe, &cfg, &home, &cwd, limits);
-    let data = expand_home(&cfg.global.data_dir, Some(&home));
+    }
+}
+
+pub fn home_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/"))
+}
+
+/// The machine checks (the legacy rows included: JSON keeps them) and the setup checklist.
+pub struct Report {
+    pub checks: Vec<Check>,
+    pub list: Checklist,
+}
+
+/// Checks the checklist already shows (text output leaves them out).
+const COVERED: [&str; 6] = ["config", "claude", "login", "git", "gh", "opencode"];
+
+/// Every check, in a stable order. Never fails; a broken config does not stop the others.
+pub fn report(paths: &[PathBuf]) -> Report {
+    let target = write_target(paths);
+    let snap = Snapshot::load(paths, target.as_deref());
+    let (config, _) = config_check(paths);
+    let home = home_dir();
+    let cwd = std::env::current_dir().unwrap_or_else(|_| home.clone());
+    let det = detect(&SystemProbe, &snap.merged, &home, &cwd, build_limits());
+    let data = expand_home(&snap.merged.global.data_dir, Some(&home));
+    let state = State::load(&data);
+    let list = snap.checklist(&det, &state, &home);
     let log = crate::detach::log_file(&data);
     let rows = crate::detach::path_rows(
         crate::detach::config_file(paths).as_deref(),
@@ -197,6 +308,99 @@ pub fn checks(paths: &[PathBuf]) -> Vec<Check> {
                 fix,
             }),
     );
+    Report { checks: v, list }
+}
+
+/// How a fix reads in the terminal.
+pub fn fix_line(f: &Fix) -> String {
+    match f {
+        Fix::Edit { label, edits } => {
+            let what = if edits.sets.is_empty() && !edits.remove.is_empty() {
+                format!("remove {}", edits.remove.join(", "))
+            } else {
+                label.clone()
+            };
+            format!("{what} (neil init fixes this)")
+        }
+        Fix::Command(c) => format!("run: {c}"),
+        Fix::Page(p) => format!("neil init --step {}", p.name()),
+        Fix::Hub => "open the integrations hub (Ctrl+, in the app)".into(),
+        Fix::OpenFile { path, line } => match (path, line) {
+            (Some(p), Some(l)) => format!("edit {}:{l}", p.display()),
+            (Some(p), None) => format!("edit {}", p.display()),
+            _ => "edit your config file (neil config path)".into(),
+        },
+    }
+}
+
+fn marker(s: ItemState) -> &'static str {
+    match s {
+        ItemState::Done => "ok",
+        ItemState::Missing => "missing",
+        ItemState::Broken => "broken",
+        ItemState::Optional => "optional",
+        ItemState::Skipped => "skipped",
+        ItemState::Blocked => "blocked",
+    }
+}
+
+/// The checklist as text, grouped by page.
+pub fn render_checklist(list: &Checklist) -> String {
+    let mut out = String::new();
+    for p in Page::ALL {
+        let items: Vec<&Item> = list.items.iter().filter(|i| i.page == p).collect();
+        if items.is_empty() {
+            continue;
+        }
+        let mut name = p.name().to_string();
+        name[..1].make_ascii_uppercase();
+        out.push_str(&format!("{name}\n"));
+        for i in items {
+            let mut lines = i.detail.lines();
+            let first = lines.next().unwrap_or("");
+            let head = if first.is_empty() {
+                i.title.clone()
+            } else {
+                format!("{}: {first}", i.title)
+            };
+            out.push_str(&format!("  {:<9}{:<20} {head}\n", marker(i.state), i.id));
+            for l in lines {
+                out.push_str(&format!("{:31}{l}\n", ""));
+            }
+            if let Some(f) = &i.fix
+                && i.state != ItemState::Done
+            {
+                out.push_str(&format!("{:31}fix: {}\n", "", fix_line(f)));
+            }
+        }
+    }
+    out
+}
+
+/// One setup item in the JSON output, next to the legacy checks.
+fn setup_row(i: &Item) -> serde_json::Value {
+    let status = match i.state {
+        ItemState::Done => Status::Ok,
+        ItemState::Broken => Status::Fail,
+        ItemState::Missing if i.need == Need::Required => Status::Fail,
+        ItemState::Missing => Status::Warn,
+        _ => Status::Skip,
+    };
+    let mut v = serde_json::to_value(i).unwrap_or_default();
+    if let Some(o) = v.as_object_mut() {
+        o.insert("kind".into(), "setup".into());
+        o.insert(
+            "status".into(),
+            serde_json::to_value(status).unwrap_or_default(),
+        );
+        o.insert(
+            "fix_text".into(),
+            i.fix
+                .as_ref()
+                .map(fix_line)
+                .map_or(serde_json::Value::Null, Into::into),
+        );
+    }
     v
 }
 
@@ -303,11 +507,21 @@ fn detected_checks(det: &Detected, data: &Path) -> Vec<Check> {
     ]
 }
 
-/// `neil doctor [--json]`: exit 0 when no check failed, else 1.
+/// `neil doctor [--json]`: exit 1 when setup needs attention (a required item is missing or
+/// anything is broken) or a machine check failed, else 0.
 pub fn run(json: bool, paths: &[PathBuf]) -> ExitCode {
-    let cs = checks(paths);
+    let Report { checks: cs, list } = report(paths);
+    let failed = cs
+        .iter()
+        .any(|c| c.status == Status::Fail && !COVERED.contains(&c.id));
+    let bad = list.needs_attention() || failed;
     if json {
-        match serde_json::to_string_pretty(&cs) {
+        let mut rows: Vec<serde_json::Value> = cs
+            .iter()
+            .map(|c| serde_json::to_value(c).unwrap_or_default())
+            .collect();
+        rows.extend(list.items.iter().map(setup_row));
+        match serde_json::to_string_pretty(&rows) {
             Ok(s) => println!("{s}"),
             Err(e) => {
                 eprintln!("neil: {e}");
@@ -315,7 +529,9 @@ pub fn run(json: bool, paths: &[PathBuf]) -> ExitCode {
             }
         }
     } else {
-        for c in &cs {
+        print!("{}", render_checklist(&list));
+        println!("Machine");
+        for c in cs.iter().filter(|c| !COVERED.contains(&c.id)) {
             let tag = match c.status {
                 Status::Ok => "ok  ",
                 Status::Warn => "warn",
@@ -323,18 +539,21 @@ pub fn run(json: bool, paths: &[PathBuf]) -> ExitCode {
                 Status::Skip => "skip",
             };
             let mut lines = c.detail.lines();
-            println!("{tag} {:<9} {}", c.id, lines.next().unwrap_or(""));
+            println!("  {tag} {:<9} {}", c.id, lines.next().unwrap_or(""));
             for l in lines {
-                println!("{:15}{l}", "");
+                println!("{:17}{l}", "");
             }
             if let Some(f) = &c.fix
                 && c.status != Status::Ok
             {
-                println!("     fix: {f}");
+                println!("{:17}fix: {f}", "");
             }
         }
+        if list.needs_attention() {
+            println!("\nSetup needs attention: run `neil init`");
+        }
     }
-    if cs.iter().any(|c| c.status == Status::Fail) {
+    if bad {
         ExitCode::from(1)
     } else {
         ExitCode::SUCCESS
