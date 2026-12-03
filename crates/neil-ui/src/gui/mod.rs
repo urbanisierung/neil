@@ -1,6 +1,7 @@
 //! dioxus-native shell (feature `gui`). All logic lives in the feature-free modules.
 mod app;
 mod fleet;
+mod info;
 mod inspector;
 mod setup;
 mod terminal;

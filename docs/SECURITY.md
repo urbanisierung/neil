@@ -24,7 +24,7 @@
 
 - **Safe mode (invalid config).** If any config layer fails to parse or validate, Neil still starts instead of exiting, so you can still see and answer sessions that are already running. Everything that could act on a bad config is off: spawning sessions, workflows, bridges (Slack), the web surface and plugins. Reason: a half-read config could widen a guard or point at the wrong target, so the only safe reading is "nothing new runs". Fix the file and Neil leaves safe mode (the GUI may need a restart). `neil config check` lists every problem.
 - **Setup never handles secrets.** `neil init` and the GUI setup write no tokens, passwords or keys, and offer no field for one. Secrets stay stdin/keychain only (`neil secret set`).
-- **The web status page is read-only.** `/api/setup` reports setup state only; it takes no input and changes nothing. It needs the per-launch token like every route.
+- **The web status page is read-only.** `/api/setup` reports setup state only; it takes no input and changes nothing. `/api/session/{id}/info` is GET only and follows `[surface.web].fields` (no repository, branch or PR without `repo`; never a local path). It needs the per-launch token like every route.
 
 ## Threat notes
 

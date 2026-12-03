@@ -11,6 +11,7 @@ pub mod gui;
 pub mod help;
 pub mod hints;
 pub mod inbox;
+pub mod info;
 pub mod keymap;
 pub mod model;
 pub mod narro;

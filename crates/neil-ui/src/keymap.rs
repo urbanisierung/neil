@@ -173,6 +173,8 @@ pub enum Action {
     ToggleStable,
     /// Rule trace in the inspector.
     ToggleWhy,
+    /// Session info panel (environment, context, connectors, pull request).
+    ToggleInfo,
     /// Pointer pick of the palette hit at this index of the current hits (not bindable).
     PickHit(usize),
     /// One wizard step back (Backspace on an empty wizard input; not bindable).
@@ -324,6 +326,7 @@ impl Action {
             "toggle_collapse" => Self::ToggleCollapse,
             "toggle_stable_order" => Self::ToggleStable,
             "explain" => Self::ToggleWhy,
+            "session_info" => Self::ToggleInfo,
             "fold_tree" => Self::FoldTree,
             "unfold_tree" => Self::UnfoldTree,
             "toggle_mark" => Self::ToggleMark,
@@ -423,6 +426,7 @@ impl Keymap {
             ("c", ToggleCollapse),
             ("s", ToggleStable),
             ("w", ToggleWhy),
+            ("shift+s", ToggleInfo),
             ("left", FoldTree),
             ("h", FoldTree),
             ("right", UnfoldTree),

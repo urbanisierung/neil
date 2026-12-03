@@ -701,8 +701,7 @@ impl Wire {
             .collect()
     }
 
-    /// Read-only detail for the GUI's center pane and inspector.
-    #[cfg(feature = "gui")]
+    /// Read-only detail for the GUI's center pane and inspector (and the web info route).
     pub fn detail(&self, id: &neil_core::SessionId) -> neil_ui::SessionDetail {
         let mut events = self.db.events_since(id, 0).unwrap_or_default();
         let skip = events.len().saturating_sub(40);
@@ -719,6 +718,15 @@ impl Wire {
                 auto_merge: snap_bool(&p.snapshot, "auto_merge"),
                 mergeable: snap_str(&p.snapshot, "mergeable"),
                 draft: snap_bool(&p.snapshot, "is_draft"),
+                title: snap_str(&p.snapshot, "title").filter(|t| !t.is_empty()),
+                additions: p.snapshot.get("additions").and_then(|x| x.as_u64()),
+                deletions: p.snapshot.get("deletions").and_then(|x| x.as_u64()),
+                head_ref: snap_str(&p.snapshot, "head_ref"),
+                checks_failing: p
+                    .snapshot
+                    .get("checks_failing")
+                    .and_then(|x| x.as_u64())
+                    .map(|n| n.min(u32::MAX as u64) as u32),
                 light: self
                     .rules
                     .flows
@@ -746,6 +754,7 @@ impl Wire {
             prs,
             now: time::OffsetDateTime::now_utc().unix_timestamp(),
             why: Default::default(),
+            environment: self.db.get_session(id).ok().map(|r| r.env_id),
         }
     }
 
@@ -816,12 +825,10 @@ impl Wire {
     }
 }
 
-#[cfg(feature = "gui")]
 fn snap_str(v: &serde_json::Value, k: &str) -> Option<String> {
     v.get(k).and_then(|x| x.as_str()).map(str::to_string)
 }
 
-#[cfg(feature = "gui")]
 fn snap_bool(v: &serde_json::Value, k: &str) -> Option<bool> {
     v.get(k).and_then(|x| x.as_bool())
 }

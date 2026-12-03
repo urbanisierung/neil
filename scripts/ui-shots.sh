@@ -9,6 +9,7 @@
 #   scripts/ui-shots.sh            # all shots
 #   INSTALL_DEPS=1 scripts/ui-shots.sh   # apt-get the deps first
 #   ONLY=setup scripts/ui-shots.sh # only the onboarding shots (80-89)
+#   ONLY=info scripts/ui-shots.sh  # only the session info panel shots (90-91)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=docs/screenshots
@@ -113,7 +114,7 @@ park() { DISPLAY=$DISP xdotool mousemove 700 640; sleep 0.4; }   # move the poin
 
 ONLY=${ONLY:-}
 start_x "$W" "$H"
-if [[ "$ONLY" != setup ]]; then
+if [[ -z "$ONLY" ]]; then
 # 1. Empty state: real app, example config, fresh data dir. NEIL_NO_SETUP: no setup badge
 #    (it would depend on this machine's detection).
 sed "s|^data_dir = .*|data_dir = \"$TMP/data\"|" examples/neil.toml >"$TMP/neil.toml"
@@ -366,6 +367,7 @@ NEIL_DEMO_GROUP=profile launch demo; fit "$W" "$H"
 shot 67-fleet-by-profile
 stop
 fi
+if [[ -z "$ONLY" || "$ONLY" == setup ]]; then
 # --- onboarding (`NEIL_DEMO_SETUP`: fixture detection, writes only into the demo dir) -------
 NEIL_DEMO_SETUP=plan launch demo; fit "$W" "$H"; sleep 0.8
 shot 80-setup-plan               # first start without a config: the plan opens by itself
@@ -395,9 +397,20 @@ stop
 NEIL_DEMO_SETUP=safe launch demo; fit "$W" "$H"; sleep 0.8
 shot 88-safe-mode                # two broken layers: every problem, quick fix where certain
 stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == info ]]; then
+# --- session info panel (`NEIL_DEMO_INFO`: "Paginate list endpoints" printed `/context`) ----
+NEIL_DEMO_INFO=1 launch demo; fit "$W" "$H"
+click 120 252; park; sleep 1.0   # live session with a PR (7 failing checks) and a /context report
+key shift+s; sleep 1.0
+shot 90-session-info             # environment, context bar + legend, connectors (—), the PR
+key shift+s; key ctrl+p; typ "session info"
+shot 91-palette-info             # the same panel from the palette
+stop
+fi
 # The loopback web surface on the same demo fleet, in a browser (Playwright, scale 2, desktop
 # 375 phone width, light and dark): docs/screenshots/web-*.png. Skipped in CHECK mode or without playwright.
-if [[ "$CHECK" != 1 && "$ONLY" != setup ]] && node -e "require('playwright')" >/dev/null 2>&1; then
+if [[ "$CHECK" != 1 && -z "$ONLY" ]] && node -e "require('playwright')" >/dev/null 2>&1; then
   NEIL_DEMO_WEB=${WEB_PORT:-7399} launch demo
   URL=""
   for _ in $(seq 50); do

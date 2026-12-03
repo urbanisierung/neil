@@ -109,6 +109,24 @@ const AFTER_YES: &str = "\x1b[2J\x1b[H\x1b[1m● Bash\x1b[0m cargo test -p auth\
 const AFTER_NO: &str = "\x1b[2J\x1b[H\x1b[1m●\x1b[0m Okay, I will not run that.\r\n\r\n\
 \x1b[35m✻\x1b[0m Looking for another way to verify the change… \x1b[90m(2s · esc to interrupt)\x1b[0m\r\n";
 
+/// What `/context` prints (the info panel reads it off the screen; `NEIL_DEMO_INFO=1`).
+const CONTEXT: &str = "\r\n> /context\r\n\
+  \x1b[90m⎿\x1b[0m  \x1b[1mContext Usage\x1b[0m\r\n\
+     claude-sonnet-4-5 · 92k/200k tokens (46%)\r\n\
+     ⛁ System prompt: 2.6k tokens (1.3%)\r\n\
+     ⛁ System tools: 13.4k tokens (6.7%)\r\n\
+     ⛁ MCP tools: 4.1k tokens (2.1%)\r\n\
+     ⛁ Memory files: 3.6k tokens (1.8%)\r\n\
+     ⛁ Messages: 68.3k tokens (34.2%)\r\n\
+     ⛶ Free space: 63k (31.4%)\r\n\
+     ⛝ Autocompact buffer: 45.0k tokens (22.5%)\r\n\r\n\
+     MCP tools · /mcp\r\n\
+     └ mcp__github__get_pull_request (github): 1.4k tokens\r\n\
+     └ mcp__github__list_checks (github): 1.3k tokens\r\n\
+     └ mcp__linear__get_issue (linear): 1.4k tokens\r\n\r\n\
+     Memory files · /memory\r\n\
+     └ Project (CLAUDE.md): 3.6k tokens\r\n";
+
 fn none() -> Value {
     json!({})
 }
@@ -149,12 +167,11 @@ const SEEDS: &[Seed] = &[
         repo: "acme/api",
         title: "Paginate list endpoints",
         unread: 0,
-        pr: Some(Pr(
-            479,
-            "open",
-            &["checks_failed"],
-            || json!({"review_requested": false, "approved": false, "checks": "failure", "auto_merge": false, "mergeable": "CONFLICTING"}),
-        )),
+        pr: Some(Pr(479, "open", &["checks_failed"], || {
+            json!({"review_requested": false, "approved": false, "checks": "failure", "auto_merge": false, "mergeable": "CONFLICTING",
+                "title": "Paginate list endpoints with opaque cursors", "additions": 214, "deletions": 38,
+                "head_ref": "feat/list-pagination", "checks_failing": 7})
+        })),
         kind: Kind::Live(WORKING),
     },
     Seed {
@@ -459,6 +476,10 @@ pub async fn run() -> Result<ExitCode> {
                 // One session has a long log behind it, so scrollback has something to show.
                 if *screen == WORKING {
                     let _ = fake.push_output(&id, history().as_bytes());
+                }
+                // `NEIL_DEMO_INFO=1` (info panel screenshot): the session printed `/context`.
+                if s.key == "page" && std::env::var_os("NEIL_DEMO_INFO").is_some() {
+                    let _ = fake.push_output(&id, CONTEXT.as_bytes());
                 }
                 if fake.push_output(&id, screen.as_bytes()).is_ok() {
                     live.push(id.clone());

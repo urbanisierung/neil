@@ -173,7 +173,7 @@ pub enum Shape {
 }
 
 /// Fields requested by `GhPrView`. Fixed; never config-driven.
-pub const PR_VIEW_FIELDS: &str = "number,url,state,isDraft,reviewDecision,reviewRequests,autoMergeRequest,mergeable,headRefOid,comments";
+pub const PR_VIEW_FIELDS: &str = "number,url,state,isDraft,reviewDecision,reviewRequests,autoMergeRequest,mergeable,headRefOid,comments,title,additions,deletions,headRefName";
 
 /// Rendered command. Only constructible via `Shape::render`.
 #[derive(Clone, Debug, PartialEq, Eq)]

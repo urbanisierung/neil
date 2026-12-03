@@ -398,6 +398,10 @@ pub struct UiState {
     pub setup: Option<SetupInfo>,
     /// The config failed to load: sessions cannot start (onboarding S06).
     pub safe_mode: Option<SafeMode>,
+    /// Session info panel (`Shift+S`) instead of the inspector.
+    pub info: bool,
+    /// Newest `/context` report read off each session's screen, and when.
+    pub ctx_seen: std::collections::HashMap<SessionId, crate::info::SeenContext>,
 }
 
 /// A palette command a plugin contributed (from its manifest; listing it never calls
@@ -475,6 +479,8 @@ pub struct SessionDetail {
     pub now: i64,
     /// Why the session is in its state (rule engine explanation, newest transition last).
     pub why: Why,
+    /// Configured environment the session was started in (`None`: not recorded).
+    pub environment: Option<String>,
 }
 
 /// The rule engine's explanation of a session, as plain data.
@@ -502,6 +508,12 @@ pub struct PrInfo {
     pub auto_merge: Option<bool>,
     pub mergeable: Option<String>,
     pub draft: Option<bool>,
+    /// From the last PR snapshot (older snapshots lack them: `None`).
+    pub title: Option<String>,
+    pub additions: Option<u64>,
+    pub deletions: Option<u64>,
+    pub head_ref: Option<String>,
+    pub checks_failing: Option<u32>,
 }
 
 impl Default for PrInfo {
@@ -519,6 +531,11 @@ impl Default for PrInfo {
             auto_merge: None,
             mergeable: None,
             draft: None,
+            title: None,
+            additions: None,
+            deletions: None,
+            head_ref: None,
+            checks_failing: None,
         }
     }
 }

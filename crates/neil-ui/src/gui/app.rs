@@ -2,6 +2,7 @@ use super::{
     CSS,
     fleet::Fleet,
     handle,
+    info::InfoPane,
     inspector::InspectorPane,
     terminal::Terminal,
     triage::{EndedPane, InboxOverlay},
@@ -404,6 +405,14 @@ fn Main() -> Element {
                     ui.write().term_back = real;
                 }
                 if *term.peek() != t {
+                    // A `/context` report on the live screen feeds the info panel (kept
+                    // after it scrolls away; stamped when first seen).
+                    if let Some((id, snap)) = t.as_ref()
+                        && let Some(c) = neil_vt::context::parse_context_usage(&snap.text)
+                        && ui.peek().ctx_seen.get(id).map(|s| &s.0) != Some(&c)
+                    {
+                        ui.write().ctx_seen.insert(id.clone(), (c, now()));
+                    }
                     term.set(t);
                 }
                 // Detail (events, PRs, live flag): at once on selection change, else 4 Hz.
@@ -1123,7 +1132,15 @@ fn Main() -> Element {
                         }
                     }
                 }
-                if fit.inspector {
+                if fit.inspector && st.info {
+                  div { class: "right info",
+                    InfoPane {
+                        info: view.as_ref().map(|v| crate::info::session_info(v, &det, sel.as_ref().and_then(|id| st.ctx_seen.get(id)))),
+                        close_key: keymap.key_for(&Action::ToggleInfo),
+                        onaction: move |a| dispatch.call(a),
+                    }
+                  }
+                } else if fit.inspector {
                   div { class: "right",
                     InspectorPane {
                         selected: view.is_some(),

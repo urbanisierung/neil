@@ -447,6 +447,68 @@ async fn view(State(s): State<S>, Path(id): Path<String>) -> impl IntoResponse {
 
 /// Guard for the decision currently on screen, as a single-use nonce valid for
 /// [`GUARD_TTL`]; 404 unless the session is live and waiting on a decision.
+/// `GET /api/session/{id}/info`: the GUI's session info panel (`Shift+S`) as JSON.
+/// Read-only. Unknown fields are `null` with a `why`. Title, repository, branch and pull
+/// request only when `[surface.web].fields` lists `title` / `repo`; never a local path.
+async fn api_session_info(State(s): State<S>, Path(id): Path<String>) -> impl IntoResponse {
+    if !s.w.gate.allow(Surface::Web, Verb::View) {
+        return (StatusCode::FORBIDDEN, Json(Value::Null));
+    }
+    let Ok(id) = id.parse::<SessionId>() else {
+        return (StatusCode::BAD_REQUEST, Json(Value::Null));
+    };
+    let Some(v) = s.w.views().into_iter().find(|v| v.facts.id == id) else {
+        return (StatusCode::NOT_FOUND, Json(Value::Null));
+    };
+    let d = s.w.detail(&id);
+    // A `/context` report on the live screen right now.
+    let seen =
+        s.w.orchestrator
+            .screen_text(&id)
+            .and_then(|t| neil_vt::context::parse_context_usage(&t))
+            .map(|c| (c, d.now));
+    let fields = &s.w.cfg.surface.web.fields;
+    let allow = |f: &str| fields.iter().any(|x| x == f);
+    (
+        StatusCode::OK,
+        Json(info_json(
+            &neil_ui::info::session_info(&v, &d, seen.as_ref()),
+            allow("title"),
+            allow("repo"),
+        )),
+    )
+}
+
+fn info_json(i: &neil_ui::info::SessionInfo, title: bool, repo: bool) -> Value {
+    let field = |f: &neil_ui::info::InfoField| {
+        let hidden = !repo && matches!(f.label, "Repository" | "Branch");
+        json!({
+            "label": f.label,
+            "value": if hidden { None } else { f.value.clone() },
+            "why": if hidden { "not shared with this surface" } else { f.why },
+        })
+    };
+    let c = &i.context;
+    json!({
+        "title": title.then(|| i.title.clone()),
+        "environment": i.environment.iter().map(field).collect::<Vec<_>>(),
+        "context": {
+            "pct_used": c.pct_used,
+            "totals": c.totals,
+            "model": c.model,
+            "source": c.source,
+            "rows": c.rows.iter().map(|r| json!({"label": r.label, "tokens": r.tokens, "pct": r.pct})).collect::<Vec<_>>(),
+            "mcp_tools": c.mcp_tools,
+            "memory_files": c.memory_files.len(),
+        },
+        "connectors": field(&i.connectors),
+        "pr": i.pr.as_ref().filter(|_| repo).map(|p| json!({
+            "repo": p.repo, "number": p.number, "title": p.title,
+            "additions": p.additions, "deletions": p.deletions, "ci": p.ci, "more": p.more,
+        })),
+    })
+}
+
 async fn api_guard(State(s): State<S>, Path(id): Path<String>) -> impl IntoResponse {
     if !s.w.gate.allow(Surface::Web, Verb::Answer) {
         return (StatusCode::FORBIDDEN, Json(Value::Null));
@@ -594,6 +656,7 @@ pub fn router(s: Arc<Web>) -> Router {
         .route("/api/setup", get(api_setup))
         .route("/view/{id}", get(view))
         .route("/api/guard/{id}", get(api_guard))
+        .route("/api/session/{id}/info", get(api_session_info))
         .route("/api/answer", post(api_answer))
         .layer(middleware::from_fn_with_state(s.clone(), gatekeeper))
         .with_state(s)
@@ -1173,6 +1236,61 @@ mod tests {
         assert!(!w.w.views().is_empty());
         let t = body(send(&w, get_req(&w, "/")).await).await;
         assert!(!t.contains("neil init"), "{t}");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[tokio::test]
+    async fn session_info_is_read_only_json_with_dashes_and_redaction() {
+        let (w, d) = wire(r#"["view"]"#);
+        let id = SessionId::new();
+        w.w.db
+            .insert_session(&SessionRow {
+                id: id.clone(),
+                parent_id: None,
+                env_id: "default".into(),
+                repo: Some("acme/api".into()),
+                title: "t".into(),
+                status: SessionStatus::Running,
+                state: "unknown".into(),
+                light: Light::Green,
+                pid: None,
+                cloud_session_id: None,
+                prompt_sha: "x".into(),
+                created_at: 1,
+                updated_at: 1,
+                archived_at: None,
+                profile: "default".into(),
+                location: "local".into(),
+                work_dir: Some("/home/me/secret".into()),
+            })
+            .unwrap();
+        let path = format!("/api/session/{id}/info");
+        let r = send(&w, get_req(&w, &path)).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let t = body(r).await;
+        let v: Value = serde_json::from_str(&t).unwrap();
+        assert_eq!(v["title"], "t");
+        assert_eq!(v["environment"][0]["value"], "default");
+        // `repo` is not in this surface's fields: repository withheld, with the reason.
+        assert!(v["environment"][1]["value"].is_null());
+        assert_eq!(v["environment"][1]["why"], "not shared with this surface");
+        assert!(v["connectors"]["value"].is_null());
+        assert!(v["pr"].is_null());
+        assert!(!t.contains("/home/me/secret"), "{t}");
+        // Read-only, token required, unknown ids are 404.
+        let post = Request::post(path.as_str())
+            .header("host", "127.0.0.1:7341")
+            .header(TOKEN_HEADER, &w.token)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(call(&w, post).await, StatusCode::METHOD_NOT_ALLOWED);
+        let no_tok = Request::get(path.as_str())
+            .header("host", "127.0.0.1:7341")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(call(&w, no_tok).await, StatusCode::UNAUTHORIZED);
+        let other = format!("/api/session/{}/info", SessionId::new());
+        assert_eq!(call(&w, get_req(&w, &other)).await, StatusCode::NOT_FOUND);
         let _ = std::fs::remove_dir_all(d);
     }
 

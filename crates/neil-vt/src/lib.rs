@@ -1,5 +1,6 @@
 #![cfg_attr(not(feature = "ghostty"), forbid(unsafe_code))]
 //! Terminal emulation behind one trait, HTML snapshot renderer, screen probes.
+pub mod context;
 pub mod decision;
 mod engine;
 #[cfg(feature = "ghostty")]

@@ -139,6 +139,11 @@ fn commands(
             add("Capture screenshot (Narro)…", "session", Action::NarroShot);
         }
         add("Explain state (rule trace)", "session", Action::ToggleWhy);
+        add(
+            "Session info (environment, context, pull request)",
+            "session",
+            Action::ToggleInfo,
+        );
         add("Open session on claude.ai", "session", Action::OpenClaude);
         if !running && !s.archived && s.facts.repo.is_some() {
             add(

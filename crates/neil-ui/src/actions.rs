@@ -1200,6 +1200,10 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.why = !st.why;
             vec![]
         }
+        Action::ToggleInfo => {
+            st.info = !st.info;
+            vec![]
+        }
         Action::WizardBack => {
             let Some(run) = st.wizard.as_mut() else {
                 return vec![];

@@ -145,6 +145,7 @@ pub fn sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
             vec![
                 h(Action::Palette, "command palette"),
                 h(Action::ToggleWhy, "why is it in this state?"),
+                h(Action::ToggleInfo, "session info panel"),
                 h(
                     Action::InspScroll(INSP_PAGE),
                     &format!(
