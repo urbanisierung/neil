@@ -34,6 +34,8 @@ pub struct HubCtx {
     pub changed: tokio::sync::broadcast::Sender<ViewId>,
     /// "Poll the external PRs now" (`r` in the PRs view).
     pub prs_poke: tokio::sync::Notify,
+    /// Demo only: the `XDG_CONFIG_HOME` the Settings view reads and writes (never the real one).
+    pub config_home: Option<std::path::PathBuf>,
 }
 
 /// The started hub of one wiring.
@@ -51,6 +53,31 @@ pub fn start(
     redactor: Arc<Redactor>,
     runner: Arc<Runner<ProcessExec>>,
 ) -> Hub {
+    start_with(db, bus, cfg, redactor, runner, None)
+}
+
+/// The hub of `neil demo`: the seeded data only. No background task runs (no `gh`, no
+/// transcript scan of the real home) and Settings uses `config_home` instead of the real one.
+#[cfg(feature = "gui")]
+pub fn start_demo(
+    db: Db,
+    bus: EventBus,
+    cfg: Arc<Config>,
+    redactor: Arc<Redactor>,
+    runner: Arc<Runner<ProcessExec>>,
+    config_home: std::path::PathBuf,
+) -> Hub {
+    start_with(db, bus, cfg, redactor, runner, Some(config_home))
+}
+
+fn start_with(
+    db: Db,
+    bus: EventBus,
+    cfg: Arc<Config>,
+    redactor: Arc<Redactor>,
+    runner: Arc<Runner<ProcessExec>>,
+    config_home: Option<std::path::PathBuf>,
+) -> Hub {
     let ctx = Arc::new(HubCtx {
         db,
         bus,
@@ -59,13 +86,19 @@ pub fn start(
         runner,
         changed: tokio::sync::broadcast::channel(64).0,
         prs_poke: tokio::sync::Notify::new(),
+        config_home,
     });
-    prs::spawn(&ctx);
-    feed::spawn(&ctx);
-    ledger::spawn(&ctx);
-    diary::spawn(&ctx);
-    settings::spawn(&ctx);
-    let summarise = crate::summarise::spawn(&ctx);
+    // The demo starts no task: no `gh`, no transcript scan, no `claude -p` summariser.
+    let summarise = if ctx.config_home.is_none() {
+        prs::spawn(&ctx);
+        feed::spawn(&ctx);
+        ledger::spawn(&ctx);
+        diary::spawn(&ctx);
+        settings::spawn(&ctx);
+        crate::summarise::spawn(&ctx)
+    } else {
+        crate::summarise::Queue::default()
+    };
     Hub { ctx, summarise }
 }
 

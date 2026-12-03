@@ -41,7 +41,10 @@ pub fn spawn(_ctx: &Arc<HubCtx>) {}
 /// The view's data now, after carrying out what the view asked for. Called on a blocking
 /// thread.
 pub fn load(ctx: &HubCtx) -> Data {
-    let env = |k: &str| std::env::var_os(k);
+    let env = |k: &str| match (&ctx.config_home, k) {
+        (Some(h), "XDG_CONFIG_HOME") => Some(h.clone().into_os_string()),
+        _ => std::env::var_os(k),
+    };
     let mut done = None;
     for r in io::take() {
         done = Some(perform(&env, &ctx.cfg, r));

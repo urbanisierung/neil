@@ -467,7 +467,16 @@ pub fn title(ui: &UiState) -> String {
 pub fn detail(ui: &UiState) -> Vec<String> {
     let d = &ui.hub.data.prs;
     let Some((repo, n)) = selected_pr(ui) else {
-        return vec![];
+        // A group header is selected (the first row): say what to do rather than leave the
+        // pane blank.
+        return if d.neil.is_empty() && d.ext.is_empty() {
+            vec![]
+        } else {
+            vec![
+                "A group is selected.".into(),
+                "j / k move to a pull request; Enter folds or unfolds the group.".into(),
+            ]
+        };
     };
     let age = |t: i64| fmt_age(d.now.saturating_sub(t).max(0) as u64);
     if let Some(p) = d.neil.iter().find(|p| p.repo == repo && p.number == n) {

@@ -480,7 +480,16 @@ fn ago(d: &Data, ts: i64) -> String {
 pub fn detail(ui: &UiState) -> Vec<String> {
     let d = data(ui);
     let Some(e) = selected(ui).and_then(|r| event_of(ui, &r).cloned()) else {
-        return vec![];
+        // A day header is selected (the first row): say what to do rather than leave the pane
+        // blank.
+        return if d.events.is_empty() {
+            vec![]
+        } else {
+            vec![
+                "A day is selected.".into(),
+                "j / k move to an event; Enter folds or unfolds the day.".into(),
+            ]
+        };
     };
     let mut v = vec![
         one_line(&e.title),
