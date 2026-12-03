@@ -31,7 +31,8 @@ fn ev(id: i64, kind: &str) -> Event {
 }
 
 fn rules(c: &mut Criterion) {
-    let cfg = load_str(include_str!("../../../examples/neil.toml")).unwrap();
+    // Fixed fixture (a copy of the example config): doc edits to examples/ must not move numbers.
+    let cfg = load_str(include_str!("fixtures/neil.toml")).unwrap();
     let r = Rules::compile(&cfg).unwrap();
     c.bench_function("rules/compile_example_config", |b| {
         b.iter(|| black_box(Rules::compile(&cfg).unwrap()))

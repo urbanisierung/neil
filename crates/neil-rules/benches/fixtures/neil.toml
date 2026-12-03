@@ -1,0 +1,176 @@
+[global]
+data_dir = "~/.local/share/neil"
+max_concurrent_sessions = 4
+claude_bin = "claude"
+default_environment = "default"
+
+[light]
+rank = ["red", "blue", "yellow", "unknown", "pending", "green", "grey"]
+
+[thresholds]
+watchdog_secs = 900
+context_warn_pct = 80
+poll_secs = 5
+auto_archive_after_secs = 3600
+
+[overlay]
+allow = ["pin", "mute", "note", "snooze"]
+
+[prompts]
+base = "You are a child session managed by Neil."
+layers = ["base", "environment", "repo", "task"]
+
+[[environments]]
+id = "default"
+cloud_env_id = "env_xxx"
+prompt = ""
+
+[[repos]]
+slug = "acme/api"
+environment = "default"
+match = ["acme/api*"]
+prompt = "Follow CONTRIBUTING.md."
+policy = "keelstack"
+[repos.review_flow]
+steps = ["self_review", "request_review", "address_comments", "enable_auto_merge"]
+reviewers = ["octo"]
+auto_merge = true
+
+[[source]]
+id = "prs"
+kind = "github_pr"
+every_secs = 60
+
+# A prompt waits for you (`vt.decision`), or a first-run / trust / login / "Press Enter"
+# screen does (`vt.blocked`).
+[[state]]
+name = "needs_me"
+light = "red"
+enter = 'event.kind == "vt.decision" || event.kind == "vt.blocked"'
+# left when Neil answered it, or when the prompt left the live screen without Neil
+# (answered directly in the terminal): `vt.decision_cleared` / `vt.blocked_cleared`
+exit = 'event.kind == "user.answered" || event.kind == "vt.decision_cleared" || event.kind == "vt.blocked_cleared"'
+
+[[state]]
+name = "stalled"
+light = "yellow"
+enter = 'event.kind == "vt.stall"'
+exit = 'event.kind == "vt.activity" || event.kind == "vt.working"'
+
+[[state]]
+name = "working"
+light = "green"
+enter = 'event.kind == "vt.activity" || event.kind == "vt.working"'
+
+# The turn finished and claude waits for your next message (`vt.idle`; never stalls).
+[[state]]
+name = "idle"
+light = "blue"
+enter = 'event.kind == "vt.idle"'
+
+[[state]]
+name = "pending"
+light = "pending"
+enter = 'event.kind == "session.spawned"'
+
+# The agent could not start (`session.failed`) or exited with an error. Checked before
+# "done": the session's status is already `failed` when the event is seen (a stop you asked
+# for is `terminated`, whatever the exit code).
+[[state]]
+name = "failed"
+light = "red"
+enter = '(event.kind == "session.failed" || event.kind == "session.exited") && session.status == "failed"'
+
+[[state]]
+name = "done"
+light = "grey"
+enter = 'event.kind == "session.exited"'
+
+[[state]]
+name = "unknown"
+light = "unknown"
+enter = 'event.kind == "session.lost"'
+
+[flow.pr]
+stages = ["draft", "open", "review", "approved", "merged"]
+[flow.pr.stage.review]
+when = 'pr.review_requested && !pr.approved'
+[[flow.pr.problems]]
+name = "checks_failed"
+when = 'pr.checks == "failure"'
+light = "red"
+
+[[attention]]
+name = "decision"
+when = 'session.state == "needs_me"'
+priority = 100
+notify = ["os"]
+
+[[queue]]
+name = "needs-me"
+filter = 'session.light == "red"'
+order = "oldest"
+
+[group.by_repo]
+by = "repo"
+title = "{repo}"
+order = 1
+
+[surface.web]
+enabled = false
+port = 7341
+fields = ["title", "light", "state", "repo"]
+verbs = []
+
+[surface.remote]
+enabled = false
+fields = ["title", "light"]
+verbs = ["answer"]
+
+[[web.view]]
+id = "fleet"
+title = "Fleet"
+queue = "needs-me"
+
+[[bind]]
+key = "g"
+action = "next_needs_me"
+
+[[wizard]]
+id = "spawn"
+key = "ctrl+k"
+steps = [
+  { ask = "repo", kind = "choice", from = "repos" },
+  { ask = "where", kind = "choice", from = "locations" },
+  { ask = "task", kind = "text" },
+]
+run = "spawn"
+
+# A local session (`claude` on this machine) in a directory you name. Asking for "dir"
+# without "where" makes the spawn local.
+[[wizard]]
+id = "spawn-local"
+key = "ctrl+shift+k"
+steps = [
+  { ask = "repo", kind = "choice", from = "repos" },
+  { ask = "task", kind = "text" },
+  { ask = "dir", kind = "text" },
+]
+run = "spawn"
+
+[write.pr_comment]
+shape = "gh_pr_comment"
+verify = "gh_pr_last_comment_matches"
+
+[write.enable_auto_merge]
+shape = "gh_pr_auto_merge"
+verify = "gh_pr_auto_merge_enabled"
+
+# Browser checks through the local Narro CLI (docs/NARRO.md). Off by default; a check only
+# runs when you start it on a session, and only against these hosts.
+[integrations.narro]
+enabled = false
+bin = "narro"
+allowed_hosts = ["localhost", "127.0.0.1"]
+viewport = "1280x800"
+timeout_secs = 120
