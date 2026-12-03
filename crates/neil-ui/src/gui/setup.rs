@@ -259,6 +259,9 @@ impl Shell {
         if !self.boot.swap(false, Ordering::Relaxed) || self.setup.peek().is_some() {
             return;
         }
+        if let Some(t) = setup::config_warnings_toast(&snap.checklist) {
+            self.toast(Toast::warn(t));
+        }
         let Some(h) = hooks() else { return };
         if h.no_setup {
             return;
@@ -742,6 +745,7 @@ pub(crate) fn checklist(info: &SetupInfo) -> Option<Vec<setup::RailItem>> {
                         neil_core::onboard::ItemState::Broken
                             | neil_core::onboard::ItemState::Missing
                     )
+                    || setup::config_warnings(c).is_some()
             })
             .map(|p| {
                 let t = setup::state_tag(c.page_state(p));

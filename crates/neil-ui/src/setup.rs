@@ -209,6 +209,28 @@ fn tilde(p: &Path, home: Option<&Path>) -> String {
     }
 }
 
+/// The config warnings (non-fatal: the file loads, the entries are ignored), one per line,
+/// from the `config.warnings` item. `None` when there are none.
+pub fn config_warnings(checklist: &Checklist) -> Option<&str> {
+    checklist
+        .items
+        .iter()
+        .find(|i| i.id == "config.warnings" && !i.detail.is_empty())
+        .map(|i| i.detail.as_str())
+}
+
+/// The toast shown once at start when the config has warnings.
+pub fn config_warnings_toast(checklist: &Checklist) -> Option<String> {
+    let w = config_warnings(checklist)?;
+    let n = w.lines().count();
+    let first = w.lines().next().unwrap_or_default();
+    Some(if n == 1 {
+        format!("Config warning: {first} (Setup > Config)")
+    } else {
+        format!("{n} config warnings, first: {first} (Setup > Config)")
+    })
+}
+
 /// Whether setup opens by itself: the first-run plan, or something needs attention (a
 /// required item missing, anything broken). A dismissed reminder only keeps it closed while
 /// the config itself is valid.

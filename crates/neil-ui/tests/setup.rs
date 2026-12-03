@@ -565,3 +565,29 @@ fn missing_required_item_opens_setup_at_its_page() {
     assert!(!ok.checklist.needs_attention());
     assert!(!setup::should_open(false, &ok.checklist, false, false));
 }
+
+#[test]
+fn config_warnings_toast_text() {
+    use neil_core::onboard::status::{Checklist, Item, ItemState, Need};
+    let mk = |detail: &str| Checklist {
+        items: vec![Item {
+            id: "config.warnings".into(),
+            page: Page::Config,
+            need: Need::Optional,
+            state: ItemState::Optional,
+            title: "Config warnings".into(),
+            detail: detail.into(),
+            fix: None,
+        }],
+    };
+    assert_eq!(
+        setup::config_warnings_toast(&Checklist { items: vec![] }),
+        None
+    );
+    assert_eq!(
+        setup::config_warnings_toast(&mk("unknown channel x")).unwrap(),
+        "Config warning: unknown channel x (Setup > Config)"
+    );
+    let t = setup::config_warnings_toast(&mk("a\nb")).unwrap();
+    assert!(t.starts_with("2 config warnings, first: a"), "{t}");
+}
