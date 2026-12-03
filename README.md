@@ -7,12 +7,12 @@ Website and docs: built from [`site/`](site/README.md), deployed to Cloudflare P
 ## Quick start
 
 ```sh
-neil                 # opens on built-in defaults; the setup plan appears on first start
-neil init --yes      # or: detect your setup and write a minimal config, no questions
-neil doctor          # check Claude, git, gh, the data folder and the config
+neil                 # opens on built-in defaults; setup opens on first start
+neil init            # or set up in the terminal (--yes: no questions)
+neil doctor          # the same setup checklist, with a fix per item
 ```
 
-No config file is needed. Without one, `neil` prints `neil: no config file, using defaults. Set up: neil init` and runs. A broken config never stops it: Neil starts in safe mode ([docs/SECURITY.md](docs/SECURITY.md)).
+No config file is needed. Without one, `neil` prints `neil: no config file, using defaults. Set up: neil init` and runs. A broken config never stops it: Neil starts in safe mode ([docs/SECURITY.md](docs/SECURITY.md)) and setup offers a fix for each problem. You never have to edit `neil.toml` by hand: see [docs/ONBOARDING.md](docs/ONBOARDING.md).
 
 ## Build & run
 
@@ -113,8 +113,8 @@ neil [--config PATH] [--inbox]       # GUI (or headless host without `gui`); --i
 neil demo [--inbox]                  # GUI on scripted in-memory sessions (feature `gui`)
 neil spawn --repo o/r --task "..." [--env ID] [--parent SID] [--title T]
 neil explain <SESSION_ID> [--json]
-neil init [--yes] [--print] [--merge|--force]   # detect, show, write a minimal config (exit 3: file exists and --yes)
-neil doctor [--json]                 # every failure has a fix line
+neil init [--step PAGE|--all] [--yes] [--print] [--merge|--force]   # ask only what is missing or broken; saves per page
+neil doctor [--json]                 # setup checklist; exit 1 when something needs attention
 neil config check [PATH]             # exit 0 ok / 2 with all errors
 neil config explain [KEY]            # what a setting does, its default, current value, which layer set it
 neil config path                     # the config layers, which exist, where `neil init` writes

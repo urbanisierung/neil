@@ -380,12 +380,16 @@ shot 82-setup-where
 key Return; sleep 1.2            # saved (into the demo dir): toast with undo, on to Agents
 shot 86-setup-written-undo
 key Return; sleep 0.6            # Work folders: the best detected folder is prefilled
+shot 110-setup-workdirs
 key Return; sleep 1.2            # saved; Repositories: detected ones, GitHub ones loading
 shot 83-setup-repos
-key Return; sleep 1.2            # saved; Integrations
+key Return; sleep 1.2            # saved; Integrations: gh / Narro state, the hub is one key away
+shot 111-setup-integrations
 key Return; sleep 0.6            # Notifications
 shot 84-setup-notify
-key Return; sleep 0.6; key Return; sleep 0.8   # Keys, then the summary
+key Return; sleep 0.6            # Keys: bindings that shadow a built-in key
+shot 112-setup-keys
+key Return; sleep 0.8            # the summary
 shot 85-setup-review
 stop
 NEIL_DEMO_SETUP=missing launch demo; fit "$W" "$H"; sleep 0.8

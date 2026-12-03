@@ -1,6 +1,6 @@
 # Setup status: one checklist for the GUI, `neil init` and `neil doctor`
 
-Status: in progress. Extends [onboarding.md](onboarding.md) (D1–D12 stay valid).
+Status: implemented. User guide: [../ONBOARDING.md](../ONBOARDING.md). Extends [onboarding.md](onboarding.md) (D1–D12 stay valid).
 
 ## Goal
 
