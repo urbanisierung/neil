@@ -366,3 +366,17 @@ async fn cloud_start_failure_is_kept_with_its_cause() {
         neil_storage::SessionStatus::Failed
     );
 }
+
+#[tokio::test]
+async fn local_session_never_takes_a_claude_ai_id_from_its_screen() {
+    // a local agent printing a PR body or `git log` is not a cloud session
+    let root = tempfile::tempdir().unwrap();
+    let h = harness(
+        cfg_with(root.path(), ""),
+        vec![b"Claude-Session: https://claude.ai/code/session_01AbCdEfGh (x)\r\n".to_vec()],
+    );
+    let id = h.o.spawn(local("a", None)).await.unwrap();
+    h.o.tick().await;
+    h.o.tick().await;
+    assert_eq!(h.db.get_session(&id).unwrap().cloud_session_id, None);
+}

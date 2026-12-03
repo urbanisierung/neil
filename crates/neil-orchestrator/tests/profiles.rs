@@ -171,6 +171,8 @@ async fn cloud_session_id_read_from_screen_once() {
         vec![b"Session started: https://claude.ai/code/session_01AbCdEfGh\r\n".to_vec()],
     );
     let id = h.o.spawn(req("a")).await.unwrap();
+    // at the end of a line it may still be printing: kept after two identical reads
+    h.o.tick().await;
     h.o.tick().await;
     assert_eq!(
         h.db.get_session(&id).unwrap().cloud_session_id.as_deref(),
@@ -202,8 +204,52 @@ async fn claude_ai_id_in_the_task_prompt_is_not_captured() {
             .await
             .unwrap();
     h.o.tick().await;
+    h.o.tick().await;
     assert_eq!(
         h.db.get_session(&id).unwrap().cloud_session_id.as_deref(),
         Some("session_bbbbbbbb")
     );
+}
+
+#[tokio::test]
+async fn claude_ai_id_followed_by_text_is_read_at_once() {
+    let h = harness(
+        cfg(),
+        vec![b"Session https://claude.ai/code/session_01AbCdEfGh (open)\r\n".to_vec()],
+    );
+    let id = h.o.spawn(req("a")).await.unwrap();
+    h.o.tick().await;
+    assert_eq!(
+        h.db.get_session(&id).unwrap().cloud_session_id.as_deref(),
+        Some("session_01AbCdEfGh")
+    );
+}
+
+#[tokio::test]
+async fn claude_ai_id_cut_at_the_right_margin_is_not_kept() {
+    // claude wraps lines itself: the id fills the row to the last column and goes on below
+    let line = format!(
+        "{}https://claude.ai/code/session_01AbCdEf",
+        " ".repeat(120 - "https://claude.ai/code/session_01AbCdEf".len())
+    );
+    assert_eq!(line.len(), 120);
+    let h = harness(cfg(), vec![format!("{line}\r\nGh12\r\n").into_bytes()]);
+    let id = h.o.spawn(req("a")).await.unwrap();
+    for _ in 0..3 {
+        h.o.tick().await;
+    }
+    assert_eq!(h.db.get_session(&id).unwrap().cloud_session_id, None);
+}
+
+#[tokio::test]
+async fn claude_ai_id_cut_at_a_dash_is_not_kept() {
+    // claude's ids may hold `-`; Neil cannot store such an id, and must not keep its prefix
+    let h = harness(
+        cfg(),
+        vec![b"Session https://claude.ai/code/session_01AbCdEfGh-xyz (open)\r\n".to_vec()],
+    );
+    let id = h.o.spawn(req("a")).await.unwrap();
+    h.o.tick().await;
+    h.o.tick().await;
+    assert_eq!(h.db.get_session(&id).unwrap().cloud_session_id, None);
 }

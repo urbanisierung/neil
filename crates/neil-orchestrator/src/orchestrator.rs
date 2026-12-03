@@ -197,6 +197,10 @@ struct Live {
     csid_known: bool,
     /// claude.ai ids in the task prompt: echoed by Claude Code, never this session's own.
     csid_ignore: Vec<String>,
+    /// A cloud session: only those have a claude.ai id of their own on screen.
+    cloud: bool,
+    /// An id seen at the end of a line on the last read (see [`crate::csid::harvest`]).
+    csid_pending: Option<String>,
 }
 
 impl Live {
@@ -768,6 +772,7 @@ impl Orchestrator {
         let size = spec.size;
         let csid_ignore = neil_core::claude_ai::find_session_ids(&spec.prompt);
         let agent = spec.agent;
+        let cloud = spec.location == neil_core::Location::Cloud;
         match self.d.backend.spawn(spec).await {
             Ok(sp) => {
                 let _ = self.d.db.set_pid(&id, Some(sp.pid));
@@ -789,6 +794,8 @@ impl Orchestrator {
                         terminating: false,
                         csid_known: false,
                         csid_ignore,
+                        cloud,
+                        csid_pending: None,
                     },
                 );
                 self.emit(&id, "session.spawned", json!({"pid": sp.pid}))
@@ -1505,9 +1512,10 @@ impl Orchestrator {
             let mut g = lock(&self.live);
             for (id, l) in g.iter_mut() {
                 l.pump();
-                if !l.csid_known && l.agent.screen_signals() {
-                    let text = lock(&l.vt).screen_text();
-                    if let Some(c) = neil_core::claude_ai::own_session_id(&text, &l.csid_ignore) {
+                if !l.csid_known && l.cloud && l.agent.screen_signals() {
+                    let found =
+                        crate::csid::harvest(&**lock(&l.vt), &l.csid_ignore, &mut l.csid_pending);
+                    if let Some(c) = found {
                         l.csid_known = true;
                         csids.push((id.clone(), c));
                     }
