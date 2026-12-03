@@ -67,6 +67,9 @@ jobs:
 
       - name: Head
         run: |
+          # The base build shares this target dir and its sources are newer, so Cargo would
+          # reuse base artifacts for head crates; touch head sources to force a rebuild.
+          git ls-files -z | xargs -0 touch
           cargo bench --workspace --bench vt --bench board --bench rules --bench storage --bench ui -- $QUICK --save-baseline "$BASELINE"
 
       - name: Compare (PR only)

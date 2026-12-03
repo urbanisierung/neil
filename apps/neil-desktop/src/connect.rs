@@ -1897,7 +1897,7 @@ pub async fn cli(a: ConnectArgs, explicit: Option<&Path>, profile: Option<&str>)
     if a.test {
         let t = test(&ctx, id, entry).await;
         if a.json {
-            print_json(&t);
+            let _ = print_json(&t);
         } else {
             for l in &t.lines {
                 println!("{l}");
@@ -1997,7 +1997,7 @@ pub async fn cli(a: ConnectArgs, explicit: Option<&Path>, profile: Option<&str>)
     if !tty || a.json {
         let r = tokio::task::block_in_place(|| report_for(&ctx, id));
         if a.json {
-            print_json(&r);
+            let _ = print_json(&r);
         } else {
             print_card(&r);
         }
@@ -2023,7 +2023,7 @@ pub async fn cli(a: ConnectArgs, explicit: Option<&Path>, profile: Option<&str>)
 fn finish(ctx: &Ctx, id: Id, entry: Option<&str>, json: bool) -> ExitCode {
     let r = tokio::task::block_in_place(|| report_for(ctx, id));
     if json {
-        print_json(&r);
+        let _ = print_json(&r);
     } else {
         println!("{}: {} — {}", id, r.status.label(), r.summary);
         for p in &r.problems {
