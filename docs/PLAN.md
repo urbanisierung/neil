@@ -342,7 +342,7 @@ impl CloudCliBackend { pub fn new() -> Self; pub fn command_for(spec: &SpawnSpec
 pub struct DirectApiBackend;   // v0.4 stub: every method → NotSupported("direct api backend: v0.4")
 pub struct FakeBackend;        // fake.rs (pub, not cfg(test)): scripted output, records inputs; used by WP5/WP6 tests
 ```
-`command_for`: `[claude_bin, "--cloud"]`, env `CLAUDE_CODE_REMOTE_ENVIRONMENT_ID=<cloud_env_id>` + `NEIL_SESSION_ID`; prompt is **written to PTY stdin after spawn**, never placed in argv/env. Exact CLI flag for env id is unverified: keep it in one const block with a `// VERIFY against claude --help` note and expose `[global].claude_args` passthrough? **No** — passthrough would widen guards; instead constant only.
+`command_for`: `[claude_bin, "--cloud"]` plus `--settings '{"remote":{"defaultEnvironmentId":"<cloud_env_id>"}}'` (merged into the tooling's one `--settings` object), env `NEIL_SESSION_ID`; prompt is **written to PTY stdin after spawn**, never placed in argv/env. Exact CLI flag for env id is unverified: keep it in one const block with a `// VERIFY against claude --help` note and expose `[global].claude_args` passthrough? **No** — passthrough would widen guards; instead constant only.
 **Tests:** `pty` (unix: spawn `sh -c 'printf hi; read x; printf "got:%s" "$x"'`, assert output, send_input, exit code; resize ok; terminate kills `sleep 100` and exit resolves; unknown id → NotFound), `cloud_cli` (command_for golden; prompt absent from argv/env; spawn with `claude_bin` pointing at a temp shell script echoing its env id), fake backend unit, DirectApi → NotSupported.
 
 **Accept:** §0.4 + `cargo test -p neil-vt -p neil-backend`.

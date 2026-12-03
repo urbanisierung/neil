@@ -4,10 +4,48 @@ use async_trait::async_trait;
 use neil_core::ids::SessionId;
 use portable_pty::CommandBuilder;
 
-// VERIFY against `claude --help`: `--cloud [description|session_id|url]` exists; `--environment <id>`
-// is documented for *self-hosted* environments only. The env-var name below is unverified.
+// Checked against claude's `--help` and binary: `--cloud [description|session_id|url]` exists;
+// the cloud environment is the `remote.defaultEnvironmentId` setting (no environment variable
+// is read for it). `--environment <id>` takes only self-hosted `ccpool_` ids and refuses
+// `--cloud <session>`, while a `ccpool_` default from `--settings` is trusted and maps to the
+// same pool, so every id goes through the setting.
 pub const CLOUD_ARGS: &[&str] = &["--cloud"];
-pub const CLOUD_ENV_VAR: &str = "CLAUDE_CODE_REMOTE_ENVIRONMENT_ID";
+
+/// `extra` with `remote.defaultEnvironmentId = env_id` merged into its one `--settings` JSON
+/// object (added when there is none). Err when that `--settings` is not a JSON object (a
+/// file): a second `--settings` flag would silently lose one of the two.
+fn with_cloud_env(extra: &[String], env_id: &str) -> Result<Vec<String>, String> {
+    let mut args = extra.to_vec();
+    if env_id.is_empty() {
+        return Ok(args);
+    }
+    let set = |v: &mut serde_json::Value| -> Option<()> {
+        let remote = v
+            .as_object_mut()?
+            .entry("remote")
+            .or_insert_with(|| serde_json::json!({}));
+        remote
+            .as_object_mut()?
+            .insert("defaultEnvironmentId".into(), env_id.into());
+        Some(())
+    };
+    match args.iter().position(|a| a == "--settings") {
+        Some(i) => {
+            let raw = args.get(i + 1).ok_or("--settings without a value")?;
+            let mut v: serde_json::Value = serde_json::from_str(raw)
+                .map_err(|_| "--settings is not a JSON object; cannot add the cloud environment")?;
+            set(&mut v)
+                .ok_or("--settings is not a JSON object; cannot add the cloud environment")?;
+            args[i + 1] = v.to_string();
+        }
+        None => {
+            let mut v = serde_json::json!({});
+            set(&mut v);
+            args.extend(["--settings".to_string(), v.to_string()]);
+        }
+    }
+    Ok(args)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandLine {
@@ -122,16 +160,16 @@ impl CloudCliBackend {
         spec: &SpawnSpec,
         inherited: impl IntoIterator<Item = (String, String)>,
     ) -> CommandLine {
-        let own = [
-            (CLOUD_ENV_VAR.to_string(), spec.cloud_env_id.clone()),
-            ("NEIL_SESSION_ID".to_string(), spec.session_id.to_string()),
-        ];
+        let own = [("NEIL_SESSION_ID".to_string(), spec.session_id.to_string())];
+        // `spawn` refuses an unmergeable `--settings` before this is used.
+        let extra = with_cloud_env(&spec.extra.args, &spec.cloud_env_id)
+            .unwrap_or_else(|_| spec.extra.args.clone());
         CommandLine {
             program: spec.agent_bin.clone(),
             args: CLOUD_ARGS
                 .iter()
                 .map(|s| s.to_string())
-                .chain(spec.extra.args.iter().cloned())
+                .chain(extra)
                 .collect(),
             env: neil_core::config::process_env(inherited, &spec.profile_env, &own),
         }
@@ -151,6 +189,7 @@ impl SessionBackend for CloudCliBackend {
                     .into(),
             ));
         }
+        with_cloud_env(&spec.extra.args, &spec.cloud_env_id).map_err(BackendError::Spawn)?;
         let inherited = std::env::vars_os()
             .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)));
         let cl = Self::command_with_env(&spec, inherited);

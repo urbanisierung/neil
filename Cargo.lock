@@ -4209,6 +4209,7 @@ dependencies = [
  "neil-core",
  "nix 0.28.0",
  "portable-pty",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
