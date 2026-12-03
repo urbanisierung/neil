@@ -638,6 +638,8 @@ fn the_inbox_still_resolves_only_its_own_small_set_of_actions() {
                         | Cancel
                         | InboxSkip
                         | InboxSnooze
+                        // Go to a view works in every mode (plan 3 §3.1).
+                        | GoView(_)
                         | CopyQuestion
                 ),
                 "{ch:?} -> {a:?}"

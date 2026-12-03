@@ -1,14 +1,21 @@
-## default_bindings (64)
+## default_bindings (75)
 / => Filter
 ? => ToggleHelp
 [ => InspScroll(-3)
 ] => InspScroll(3)
+` => ViewBack
 a => Archive
 b => NarroTest
 c => ToggleCollapse
-ctrl+, => OpenIntegrations(None)
+ctrl+, => GoView(Settings)
 ctrl+- => ZoomOut
 ctrl+0 => ZoomReset
+ctrl+1 => GoView(Sessions)
+ctrl+2 => GoView(Prs)
+ctrl+3 => GoView(Feed)
+ctrl+4 => GoView(Ledger)
+ctrl+5 => GoView(Diary)
+ctrl+6 => GoView(Settings)
 ctrl+= => ZoomIn
 ctrl+f => SearchOpen
 ctrl+g => SearchNext
@@ -44,6 +51,7 @@ o => OpenPr
 p => TogglePin
 pagedown => ScrollTerm(-20)
 pageup => ScrollTerm(20)
+r => Refresh
 right => UnfoldTree
 s => ToggleStable
 shift+a => ToggleAdvance
@@ -55,10 +63,13 @@ shift+n => ToggleNotices
 shift+o => OpenClaude
 shift+p => ProfilePicker
 shift+s => ToggleInfo
+shift+tab => ViewPrev
 shift+z => SnoozeCustom
 t => TermFocus
+tab => ViewNext
 u => ToggleUnread
 up => SelectUp
+v => ListMode
 w => ToggleWhy
 x => Terminate
 y => AnswerYes
@@ -79,6 +90,12 @@ z => Snooze
 "Order fleet by name (rows stay put)" | view | Some("s") | ToggleStable
 "Keyboard shortcuts" | view | Some("?") | ToggleHelp
 "What can I do" | overview | Some("Ctrl+Shift+H") | OpenCapabilities
+"Go to Sessions" | view | Some("Ctrl+1") | GoView(Sessions)
+"Go to PRs" | view | Some("Ctrl+2") | GoView(Prs)
+"Go to Feed" | view | Some("Ctrl+3") | GoView(Feed)
+"Go to Ledger" | view | Some("Ctrl+4") | GoView(Ledger)
+"Go to Diary" | view | Some("Ctrl+5") | GoView(Diary)
+"Go to Settings" | view | Some("Ctrl+,") | GoView(Settings)
 ## palette commands (selected+marked)
 "Send a line…" | session | Some("i") | LineInput
 "Send /compact" | session | Some("Ctrl+Shift+M") | Compact
@@ -117,6 +134,12 @@ z => Snooze
 "Copy the visible terminal page" | view | Some("Ctrl+Y") | CopyTerm
 "Keyboard shortcuts" | view | Some("?") | ToggleHelp
 "What can I do" | overview | Some("Ctrl+Shift+H") | OpenCapabilities
+"Go to Sessions" | view | Some("Ctrl+1") | GoView(Sessions)
+"Go to PRs" | view | Some("Ctrl+2") | GoView(Prs)
+"Go to Feed" | view | Some("Ctrl+3") | GoView(Feed)
+"Go to Ledger" | view | Some("Ctrl+4") | GoView(Ledger)
+"Go to Diary" | view | Some("Ctrl+5") | GoView(Diary)
+"Go to Settings" | view | Some("Ctrl+,") | GoView(Settings)
 ## help::sections
 # Triage
 g | next session that needs you
@@ -165,7 +188,6 @@ w | why is it in this state?
 Shift+S | session info panel
 ] | inspector: page down ([ up)
 Shift+N | notification trace
-Ctrl+, | integrations: connect and test
 Ctrl+T | light / dark theme
 Ctrl+= | zoom in (Ctrl+- out, Ctrl+0 reset)
 ? | this help
@@ -190,6 +212,18 @@ Esc | close, nothing is started
 # Profiles
 Shift+P | switch profile for new sessions
 Ctrl+Shift+P | fleet: this profile only
+# Views
+Ctrl+1 | go to Sessions
+Ctrl+2 | go to PRs
+Ctrl+3 | go to Feed
+Ctrl+4 | go to Ledger
+Ctrl+5 | go to Diary
+Ctrl+, | go to Settings
+Tab | next view
+Shift+Tab | previous view
+` | back to the previous view
+v | cycle the list mode of a view
+r | refresh the view
 # More
 Ctrl+Shift+Y | copy the matched line of a search
 ## view::help_sections (sorted)

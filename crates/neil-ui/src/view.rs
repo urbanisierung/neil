@@ -505,8 +505,19 @@ pub struct Pill {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TopBar {
+    /// The view tabs (plan 3 §3.1), in order.
+    pub tabs: Vec<Tab>,
     pub pills: Vec<Pill>,
     pub filters: Vec<Pill>,
+}
+
+/// One view tab: `1 Sessions 3`. `label` is empty when the bar only has room for digits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tab {
+    pub view: crate::registry::ViewId,
+    pub label: String,
+    pub badge: Option<String>,
+    pub active: bool,
 }
 
 pub fn top_bar(b: &Board, f: &BoardFilter, query: &str) -> TopBar {
@@ -559,12 +570,25 @@ pub fn top_bar(b: &Board, f: &BoardFilter, query: &str) -> TopBar {
     }
     filters.push(chip("unread only", f.unread_only, Action::ToggleUnread));
     filters.push(chip("archived", f.show_archived, Action::ToggleArchived));
-    TopBar { pills, filters }
+    TopBar {
+        tabs: vec![],
+        pills,
+        filters,
+    }
 }
 
 /// Top bar for the whole UI state: the order chip appears while rows are kept by name.
 pub fn top_bar_for(st: &UiState) -> TopBar {
     let mut bar = top_bar(&st.all, &st.filter, &st.query);
+    bar.tabs = crate::registry::ViewId::ALL
+        .iter()
+        .map(|v| Tab {
+            view: *v,
+            label: v.label().into(),
+            badge: crate::views::badge(st, *v),
+            active: st.view == *v,
+        })
+        .collect();
     if st.stable {
         bar.filters.insert(
             0,
@@ -599,28 +623,6 @@ pub fn top_bar_for(st: &UiState) -> TopBar {
     }
     if let Some(who) = who {
         bar.filters.insert(0, who);
-    }
-    // Setup: only while optional steps are open (never with NEIL_NO_SETUP or once dismissed).
-    if let Some(label) = st.setup.as_ref().and_then(crate::model::SetupInfo::badge) {
-        bar.filters.push(Pill {
-            light: None,
-            label,
-            active: true,
-            action: Some(Action::OpenSetup(None)),
-        });
-    }
-    // Integrations: only while one needs you (an error, or something missing).
-    if let Some(label) = st
-        .integrations
-        .as_ref()
-        .and_then(crate::integrations::HubInfo::pill)
-    {
-        bar.filters.push(Pill {
-            light: None,
-            label,
-            active: true,
-            action: Some(Action::OpenIntegrations(None)),
-        });
     }
     // The bell: quiet until Neil has notified you about something you have not looked at.
     let unseen = unseen_notices(st);
@@ -843,6 +845,7 @@ pub fn footer_hints(
     live: bool,
 ) -> Vec<Hint> {
     let h = match &st.mode {
+        Mode::ViewEdit => vec![fixed("Enter", "apply"), fixed("Esc", "clear")],
         Mode::LineInput { .. } => vec![fixed("Enter", "send line"), fixed("Esc", "cancel")],
         // Every other key is the terminal's (Esc included): only the way out and paste.
         Mode::Terminal { .. } => vec![
@@ -953,6 +956,10 @@ pub fn footer_hints(
 
 pub fn mode_label(st: &UiState) -> &'static str {
     match st.mode {
+        Mode::Normal if !st.help && st.view != crate::registry::ViewId::Sessions => {
+            crate::views::mode_label(st.view)
+        }
+        Mode::ViewEdit => "EDIT",
         Mode::Normal if st.help => "HELP",
         Mode::Normal => "NORMAL",
         Mode::LineInput { .. } => "INPUT",
@@ -1357,7 +1364,8 @@ pub fn prompt_view(st: &UiState, _cfg: &Config) -> Option<PromptView> {
         | Mode::Notices
         | Mode::Inbox
         | Mode::AnuCompose { .. }
-        | Mode::AnuPreview { .. } => None,
+        | Mode::AnuPreview { .. }
+        | Mode::ViewEdit => None,
         Mode::Snooze { buf, id } => Some(PromptView {
             label: match st.all.find(id) {
                 _ if st.bulk_snooze.len() > 1 => {
@@ -2361,7 +2369,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
             return None;
         }
         Cmd::Plugin { plugin, .. } => format!("Sent to plugin {plugin}"),
-        Cmd::Refresh => return None,
+        Cmd::Refresh | Cmd::ReloadView(_) => return None,
         Cmd::RunWorkflow(n) => format!("Workflow {n} started"),
         Cmd::Schedule(n, op) => format!("Schedule {n}: {op:?}"),
         Cmd::SubPause(id, p) => {

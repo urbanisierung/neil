@@ -501,10 +501,9 @@ fn bindable_with_a_free_default_key() {
     );
     assert_eq!(Action::parse("open_integrations:nope"), None);
     let km = Keymap::defaults();
-    assert_eq!(
-        km.key_for(&Action::OpenIntegrations(None)).as_deref(),
-        Some("Ctrl+,")
-    );
+    // Ctrl+, is the Settings view now (plan 3 §3.1); the hub is reached from Settings →
+    // Integrations, the palette, or a `[[bind]]`. It has no default key of its own.
+    assert_eq!(km.key_for(&Action::OpenIntegrations(None)), None);
     let c = KeyChord {
         ctrl: true,
         ..KeyChord::plain(",")
@@ -517,7 +516,21 @@ fn bindable_with_a_free_default_key() {
     assert_eq!(km.resolve(&old, &neil_ui::Mode::Normal), None);
     assert_eq!(
         km.resolve(&c, &neil_ui::Mode::Normal),
-        Some(Action::OpenIntegrations(None))
+        Some(Action::GoView(neil_ui::registry::ViewId::Settings))
+    );
+    let bound = Keymap::defaults()
+        .with_config(
+            &[neil_core::config::Bind {
+                key: "ctrl+shift+i".into(),
+                action: "open_integrations".into(),
+                view: None,
+            }],
+            &[],
+        )
+        .unwrap();
+    assert_eq!(
+        bound.key_for(&Action::OpenIntegrations(None)).as_deref(),
+        Some("Ctrl+Shift+I")
     );
     // `I` stays the inbox.
     let i = KeyChord {
@@ -528,12 +541,12 @@ fn bindable_with_a_free_default_key() {
         km.resolve(&i, &neil_ui::Mode::Normal),
         Some(Action::ToggleInbox)
     );
-    // In the help overlay.
+    // In the help overlay, Ctrl+, is the way to Settings.
     let help = neil_ui::help::sections(&km, &cfg());
     assert!(
         help.iter()
             .flat_map(|s| &s.hints)
-            .any(|h| h.keys == "Ctrl+," && h.label.contains("integrations"))
+            .any(|h| h.keys == "Ctrl+," && h.label.contains("Settings"))
     );
 }
 
@@ -550,7 +563,7 @@ fn palette_lists_the_hub_and_every_integration() {
     let mut st = with_hub(2, false);
     let all = palette::snapshot(&st, &c, None, Some(&km), 0);
     let hub = all.iter().find(|p| p.label == "Integrations").unwrap();
-    assert_eq!(hub.keys.as_deref(), Some("Ctrl+,"));
+    assert_eq!(hub.keys, None);
     assert_eq!(hub.detail, "connect · 2 need you");
     let connect: Vec<&palette::PaletteItem> = all
         .iter()
@@ -604,18 +617,24 @@ fn setup_steps_that_are_integrations_open_their_card() {
 
 #[test]
 fn top_bar_pill_only_when_something_needs_you() {
-    let pill = |st: &UiState| {
+    // The pill became the Settings tab's `!` badge (plan 3 §3.1).
+    let badge = |st: &UiState| {
         view::top_bar_for(st)
-            .filters
+            .tabs
             .into_iter()
-            .find(|p| p.label.starts_with("Integrations"))
+            .find(|t| t.view == neil_ui::registry::ViewId::Settings)
+            .and_then(|t| t.badge)
     };
-    let p = pill(&with_hub(3, false)).unwrap();
-    assert_eq!(p.label, "Integrations · 3 need you");
-    assert_eq!(p.action, Some(Action::OpenIntegrations(None)));
-    assert!(pill(&with_hub(0, false)).is_none());
-    assert!(pill(&with_hub(3, true)).is_none());
-    assert!(pill(&UiState::default()).is_none());
+    assert!(
+        view::top_bar_for(&with_hub(3, false))
+            .filters
+            .iter()
+            .all(|p| !p.label.starts_with("Integrations"))
+    );
+    assert_eq!(badge(&with_hub(3, false)).as_deref(), Some("!"));
+    assert!(badge(&with_hub(0, false)).is_none());
+    assert!(badge(&with_hub(3, true)).is_none());
+    assert!(badge(&UiState::default()).is_none());
     // Counts come from the reports.
     let info = HubInfo::from_reports(&assess_all(&Facts::fixture_mixed()), false);
     assert_eq!(info.need_you, 3);

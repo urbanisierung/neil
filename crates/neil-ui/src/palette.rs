@@ -465,6 +465,17 @@ pub fn snapshot(
             light: None,
         })
         .collect();
+    all.extend(
+        crate::views::palette(st)
+            .into_iter()
+            .map(|(label, action)| PaletteItem {
+                keys: km.and_then(|k| k.key_for(&action)),
+                label,
+                detail: "view".into(),
+                action,
+                light: None,
+            }),
+    );
     if let Some(info) = &st.setup {
         all.extend(setup_items(info, km));
     }

@@ -80,6 +80,7 @@ impl KeyChord {
             "pageup" => "PgUp".into(),
             "pagedown" => "PgDn".into(),
             "end" => "End".into(),
+            "tab" => "Tab".into(),
             k if self.ctrl || self.alt || self.shift => k.to_uppercase(),
             k => k.into(),
         };
@@ -324,6 +325,24 @@ pub enum Action {
     QuickFix(u8),
     /// Safe mode: apply the fix that was asked about.
     ConfirmFix,
+    /// Show this view (`view.go:<name>`; `ctrl+1..6`, `ctrl+,` for Settings). Works in
+    /// every mode, terminal focus included.
+    GoView(crate::registry::ViewId),
+    /// Next / previous view in tab order (`tab` / `shift+tab`, Normal mode only).
+    ViewNext,
+    ViewPrev,
+    /// Back to the view shown before this one (`` ` ``).
+    ViewBack,
+    /// Cycle the list mode of the current view (`v`; Sessions has one mode).
+    ListMode,
+    /// Reload the current view's data (`r`).
+    Refresh,
+    /// View-local actions (hub plan 3, D15): each view owns its `Act` enum and `SPECS`.
+    Prs(crate::views::prs::Act),
+    Feed(crate::views::feed::Act),
+    Ledger(crate::views::ledger::Act),
+    Diary(crate::views::diary::Act),
+    Settings(crate::views::settings::Act),
 }
 
 impl Action {
@@ -373,12 +392,13 @@ fn chord(s: &str) -> KeyChord {
     s.parse().expect("static chord")
 }
 
-/// The chord of the integrations hub. Ctrl is held so no plain letter is taken, and a comma
-/// is a control code in no terminal or shell (readline, Emacs-style keys, copy / paste and
-/// Alt+b/f/d are all other keys); it is the usual "preferences" chord in other apps.
-/// Alt is avoided on purpose: Option on a Mac types another character, so the chord would
-/// never arrive. `Shift+C` held this place before.
-pub const INTEGRATIONS_KEY: &str = "ctrl+,";
+/// The chord of the Settings view (plan 3 §3.1; it opened the integrations hub before the
+/// views, and Settings → Integrations reaches the hub now). Ctrl is held so no plain letter
+/// is taken, and a comma is a control code in no terminal or shell (readline, Emacs-style
+/// keys, copy / paste and Alt+b/f/d are all other keys); it is the usual "preferences" chord
+/// in other apps. Alt is avoided on purpose: Option on a Mac types another character, so the
+/// chord would never arrive.
+pub const SETTINGS_KEY: &str = "ctrl+,";
 /// "What can I do" (`open_capabilities`).
 pub const CAPABILITIES_KEY: &str = "ctrl+shift+h";
 
@@ -450,13 +470,26 @@ impl Keymap {
             views: HashMap::new(),
         };
         for (k, a) in default_bindings() {
-            m.insert(chord(k), a);
+            m.insert_default(chord(k), a);
         }
         for n in 1..=9u8 {
-            m.insert(KeyChord::plain(&n.to_string()), AnswerOption(n));
+            m.insert_default(KeyChord::plain(&n.to_string()), AnswerOption(n));
         }
-        m.insert(KeyChord::plain(" "), ToggleMark);
+        m.insert_default(KeyChord::plain(" "), ToggleMark);
         m
+    }
+
+    /// A built-in chord, in the scope of its action. Views may share a chord (each view's
+    /// own keys), so nothing else is replaced.
+    fn insert_default(&mut self, c: KeyChord, a: Action) {
+        match scope_of(&a) {
+            Scope::Global => {
+                self.global.insert(c, a);
+            }
+            Scope::View(v) => {
+                self.views.insert((v, c), a);
+            }
+        }
     }
 
     /// Bind a chord in the scope of its action, replacing whatever the chord meant in any
@@ -486,13 +519,20 @@ impl Keymap {
         let mut seen = std::collections::HashSet::new();
         let entries = binds
             .iter()
-            .map(|b| (&b.key, Action::parse(&b.action), &b.action))
+            .map(|b| {
+                (
+                    &b.key,
+                    Action::parse(&b.action),
+                    &b.action,
+                    b.view.as_deref(),
+                )
+            })
             .chain(
                 wizards
                     .iter()
-                    .map(|w| (&w.key, Some(Action::OpenWizard(w.id.clone())), &w.id)),
+                    .map(|w| (&w.key, Some(Action::OpenWizard(w.id.clone())), &w.id, None)),
             );
-        for (key, action, name) in entries {
+        for (key, action, name, view) in entries {
             let c: KeyChord = key.parse()?;
             let a = action.ok_or_else(|| {
                 ConfigError::invalid(
@@ -500,13 +540,38 @@ impl Keymap {
                     format!("unknown action {name:?}"),
                 )
             })?;
-            if !seen.insert(c.clone()) {
+            if !seen.insert((c.clone(), view.map(str::to_string))) {
                 return Err(ConfigError::invalid(
                     format!("bind[{key}]"),
                     "duplicate chord",
                 ));
             }
-            self.insert(c, a);
+            match view {
+                None => self.insert(c, a),
+                // Only in that view: its own meaning of the chord is replaced, every other
+                // view keeps its own. A global chord cannot be shadowed by one view.
+                Some(v) => {
+                    let v = ViewId::parse(v).ok_or_else(|| {
+                        ConfigError::invalid(
+                            format!("bind[{key}].view"),
+                            format!(
+                                "unknown view {v:?} (one of {})",
+                                neil_core::config::VIEWS.join(", ")
+                            ),
+                        )
+                    })?;
+                    if let Some(g) = self.global.get(&c) {
+                        return Err(ConfigError::invalid(
+                            format!("bind[{key}].view"),
+                            format!(
+                                "{key} is a global chord ({}); a view cannot shadow it",
+                                action_name(g).unwrap_or("built-in")
+                            ),
+                        ));
+                    }
+                    self.views.insert((v, c), a);
+                }
+            }
         }
         Ok(self)
     }
@@ -559,7 +624,11 @@ impl Keymap {
         {
             return (!repeat).then_some(Action::OpenCapabilities);
         }
-        let a = self.resolve(c, &st.mode)?;
+        let a = self.resolve_for(c, &st.mode, st.view)?;
+        // The go-to-view chords work behind every overlay.
+        if matches!(a, Action::GoView(_)) {
+            return (!repeat).then_some(a);
+        }
         let moves = matches!(
             a,
             Action::SelectUp
@@ -594,6 +663,13 @@ impl Keymap {
 
     /// [`resolve`](Self::resolve) in a view: its chords first, then the global ones.
     pub fn resolve_for(&self, c: &KeyChord, mode: &Mode, view: ViewId) -> Option<Action> {
+        // Go to a view: in every mode (terminal focus, text fields, overlays). Only chords
+        // with Ctrl or Alt held, so typing never switches.
+        if let Some(a @ Action::GoView(_)) = self.global.get(c)
+            && (c.ctrl || c.alt)
+        {
+            return Some(a.clone());
+        }
         let list = matches!(
             mode,
             Mode::Wizard | Mode::Palette | Mode::Snooze { .. } | Mode::Notices

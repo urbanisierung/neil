@@ -1,10 +1,8 @@
-//! The integrations hub's key (`Ctrl+,`) conflicts with nothing: not another binding, not a
+//! The Settings key (`Ctrl+,`; the integrations hub's key before the views) conflicts with nothing: not another binding, not a
 //! mode's own chord, not a key Neil sends to a session, not a terminal or shell key.
 mod common;
 use common::*;
-use neil_ui::{
-    Action, INTEGRATIONS_KEY, KeyChord, Keymap, Mode, UiState, default_bindings, palette,
-};
+use neil_ui::{Action, KeyChord, Keymap, Mode, SETTINGS_KEY, UiState, default_bindings, palette};
 use std::collections::{BTreeSet, HashSet};
 
 fn k(s: &str) -> KeyChord {
@@ -69,15 +67,16 @@ fn no_default_chord_is_bound_twice() {
 
 #[test]
 fn the_hub_key_has_ctrl_or_alt_and_resolves_to_the_hub() {
-    let c = k(INTEGRATIONS_KEY);
-    assert!(c.ctrl || c.alt, "{INTEGRATIONS_KEY}");
+    let c = k(SETTINGS_KEY);
+    assert!(c.ctrl || c.alt, "{SETTINGS_KEY}");
     let km = Keymap::defaults();
     assert_eq!(
         km.resolve(&c, &Mode::Normal),
-        Some(Action::OpenIntegrations(None))
+        Some(Action::GoView(neil_ui::registry::ViewId::Settings))
     );
     assert_eq!(
-        km.key_for(&Action::OpenIntegrations(None)).as_deref(),
+        km.key_for(&Action::GoView(neil_ui::registry::ViewId::Settings))
+            .as_deref(),
         Some("Ctrl+,")
     );
     // Exactly one binding uses it.
@@ -90,7 +89,7 @@ fn the_hub_key_has_ctrl_or_alt_and_resolves_to_the_hub() {
 
 #[test]
 fn the_hub_key_conflicts_with_nothing() {
-    let c = k(INTEGRATIONS_KEY);
+    let c = k(SETTINGS_KEY);
     // Terminal and shell keys (compared as parsed chords, so spelling does not matter).
     for t in terminal_and_shell_keys() {
         assert_ne!(k(&t), c, "{t} is a terminal / shell key");
@@ -104,7 +103,7 @@ fn the_hub_key_conflicts_with_nothing() {
     // Every other default binding, including the Ctrl ones.
     for (key, a) in default_bindings() {
         if k(key) == c {
-            assert_eq!(a, Action::OpenIntegrations(None));
+            assert_eq!(a, Action::GoView(neil_ui::registry::ViewId::Settings));
         }
     }
     // No other chord reads like it once Shift is folded in (`Ctrl+Shift+,` is a different key
@@ -118,9 +117,9 @@ fn the_hub_key_conflicts_with_nothing() {
 
 #[test]
 fn the_hub_key_does_nothing_while_typing() {
-    // In every text or list mode the chord resolves to nothing, so it can never swallow
-    // text or open the hub over a prompt.
-    let c = k(INTEGRATIONS_KEY);
+    // In every text or list mode the chord goes to Settings (a go-to-view chord works
+    // everywhere); with Ctrl held it is never text.
+    let c = k(SETTINGS_KEY);
     let km = Keymap::defaults();
     for m in [
         Mode::Wizard,
@@ -130,7 +129,11 @@ fn the_hub_key_does_nothing_while_typing() {
         Mode::Notices,
         Mode::Inbox,
     ] {
-        assert_eq!(km.resolve(&c, &m), None, "{m:?}");
+        assert_eq!(
+            km.resolve(&c, &m),
+            Some(Action::GoView(neil_ui::registry::ViewId::Settings)),
+            "{m:?}"
+        );
     }
 }
 

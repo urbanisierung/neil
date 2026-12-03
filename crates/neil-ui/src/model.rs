@@ -62,6 +62,9 @@ pub enum Mode {
         code: String,
         render: String,
     },
+    /// A `LineEdit` of the current view is in edit (its list filter, a form field): every
+    /// key goes to it (`views::edit_key`) until it commits or cancels.
+    ViewEdit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -383,6 +386,12 @@ pub struct UiState {
     pub info: bool,
     /// Newest `/context` report read off each session's screen, and when.
     pub ctx_seen: std::collections::HashMap<SessionId, crate::info::SeenContext>,
+    /// The view on screen (hub plan 3 §3.1) and the one before it (`` ` `` returns).
+    pub view: crate::registry::ViewId,
+    pub prev_view: crate::registry::ViewId,
+    /// State and data of the views other than Sessions (Sessions is the fields above).
+    /// Kept for the life of the process: nothing reloads on a switch.
+    pub hub: crate::views::Hub,
 }
 
 /// A palette command a plugin contributed (from its manifest; listing it never calls

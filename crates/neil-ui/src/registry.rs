@@ -6,19 +6,85 @@
 //!
 //! Scope: a chord resolves in the current view first, then in `Global`. Only the Sessions
 //! view exists today, so every chord resolves exactly as before.
-use crate::keymap::{
-    Action, CAPABILITIES_KEY, INSP_PAGE, INTEGRATIONS_KEY, TERM_LEAVE_KEY, TERM_PAGE,
-};
+use crate::keymap::{Action, CAPABILITIES_KEY, INSP_PAGE, SETTINGS_KEY, TERM_LEAVE_KEY, TERM_PAGE};
 
-/// The views of the hub window (plan 3 §3.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// The views of the hub window (plan 3 §3.1), in tab order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ViewId {
+    #[default]
     Sessions,
     Prs,
     Feed,
     Ledger,
     Diary,
     Settings,
+}
+
+impl ViewId {
+    /// Tab order; the digit of a view is its place here plus one.
+    pub const ALL: [ViewId; 6] = [
+        ViewId::Sessions,
+        ViewId::Prs,
+        ViewId::Feed,
+        ViewId::Ledger,
+        ViewId::Diary,
+        ViewId::Settings,
+    ];
+
+    /// Config name (`[[bind]] view = "prs"`, `ui.last_view`, `view.go:<name>`).
+    pub fn name(self) -> &'static str {
+        match self {
+            ViewId::Sessions => "sessions",
+            ViewId::Prs => "prs",
+            ViewId::Feed => "feed",
+            ViewId::Ledger => "ledger",
+            ViewId::Diary => "diary",
+            ViewId::Settings => "settings",
+        }
+    }
+
+    /// Tab label.
+    pub fn label(self) -> &'static str {
+        match self {
+            ViewId::Sessions => "Sessions",
+            ViewId::Prs => "PRs",
+            ViewId::Feed => "Feed",
+            ViewId::Ledger => "Ledger",
+            ViewId::Diary => "Diary",
+            ViewId::Settings => "Settings",
+        }
+    }
+
+    /// Tab label below 1100 px.
+    pub fn short(self) -> &'static str {
+        match self {
+            ViewId::Sessions => "Ses",
+            ViewId::Prs => "PRs",
+            ViewId::Feed => "Feed",
+            ViewId::Ledger => "Led",
+            ViewId::Diary => "Dia",
+            ViewId::Settings => "Set",
+        }
+    }
+
+    /// The key hint of the tab (`ctrl+<digit>`).
+    pub fn digit(self) -> u8 {
+        Self::ALL.iter().position(|v| *v == self).unwrap_or(0) as u8 + 1
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.name() == s)
+    }
+
+    /// The next view in tab order (wraps).
+    pub fn next(self) -> Self {
+        Self::ALL[self.digit() as usize % Self::ALL.len()]
+    }
+
+    /// The previous view in tab order (wraps).
+    pub fn prev(self) -> Self {
+        Self::ALL[(self.digit() as usize + Self::ALL.len() - 2) % Self::ALL.len()]
+    }
 }
 
 /// Where a chord works: in every view, or only in one.
@@ -52,12 +118,16 @@ pub struct ActionSpec {
     pub why_hidden: Option<&'static str>,
 }
 
+use crate::action_spec as sp;
+
 const SESSIONS: Scope = Scope::View(ViewId::Sessions);
 const G: Scope = Scope::Global;
 
-macro_rules! sp {
+/// Builds an [`ActionSpec`] (also used by the view modules for their `SPECS`).
+#[macro_export]
+macro_rules! action_spec {
     ($a:expr, $name:expr, $label:expr, $chords:expr, $scope:expr, $pal:expr, $sec:expr, $legacy:expr, $hidden:expr) => {
-        ActionSpec {
+        $crate::registry::ActionSpec {
             action: || $a,
             name: $name,
             label: $label,
@@ -77,8 +147,8 @@ const PTR: Option<&str> = Some("pointer or mode-internal; it has no command to r
 const OVERLAY: Option<&str> = Some("a row inside an overlay, not a command");
 const KEYONLY: Option<&str> = Some("only meaningful as a key in its mode");
 
-/// Every action. The order is the order of the help overlay (section by section).
-pub static SPECS: &[ActionSpec] = &[
+/// The shell's own actions. [`SPECS`] is this table followed by each view's `SPECS`.
+const CORE: &[ActionSpec] = &[
     // --- Triage
     sp!(
         Action::NextNeedsMe,
@@ -143,7 +213,7 @@ pub static SPECS: &[ActionSpec] = &[
         "answer_enter",
         "confirm the default",
         &["enter"],
-        SESSIONS,
+        G,
         false,
         Some("Triage"),
         Some(("Answer (guarded)", "confirm the default")),
@@ -224,7 +294,7 @@ pub static SPECS: &[ActionSpec] = &[
         "open_pr",
         "open pull request in browser",
         &["o"],
-        SESSIONS,
+        G,
         true,
         Some("Session"),
         Some(("Sessions", "open pull request in browser")),
@@ -357,7 +427,7 @@ pub static SPECS: &[ActionSpec] = &[
         "select_down",
         "next session",
         &["j", "down"],
-        SESSIONS,
+        G,
         false,
         Some("Sessions"),
         Some(("Navigate", "next session")),
@@ -368,7 +438,7 @@ pub static SPECS: &[ActionSpec] = &[
         "select_up",
         "previous session",
         &["k", "up"],
-        SESSIONS,
+        G,
         false,
         Some("Sessions"),
         Some(("Navigate", "previous session")),
@@ -379,7 +449,7 @@ pub static SPECS: &[ActionSpec] = &[
         "filter",
         "filter sessions by text",
         &["/"],
-        SESSIONS,
+        G,
         true,
         Some("Sessions"),
         Some(("View", "filter sessions by text")),
@@ -401,7 +471,7 @@ pub static SPECS: &[ActionSpec] = &[
         "fold_tree",
         "fold children / go to parent",
         &["left", "h"],
-        SESSIONS,
+        G,
         true,
         Some("Sessions"),
         Some(("View", "fold child sessions / go to parent")),
@@ -412,7 +482,7 @@ pub static SPECS: &[ActionSpec] = &[
         "unfold_tree",
         "unfold / go to first child",
         &["right", "l"],
-        SESSIONS,
+        G,
         true,
         Some("Sessions"),
         Some(("View", "unfold / go to first child")),
@@ -523,7 +593,7 @@ pub static SPECS: &[ActionSpec] = &[
         "",
         "inspector: page down ({insp_up} up)",
         &["]"],
-        SESSIONS,
+        G,
         false,
         Some("View"),
         Some(("View", "inspector: page down ({insp_up} up)")),
@@ -544,7 +614,7 @@ pub static SPECS: &[ActionSpec] = &[
         Action::OpenIntegrations(None),
         "open_integrations",
         "integrations: connect and test",
-        &[INTEGRATIONS_KEY],
+        &[],
         G,
         true,
         Some("View"),
@@ -727,7 +797,7 @@ pub static SPECS: &[ActionSpec] = &[
         "",
         "inspector: page up",
         &["["],
-        SESSIONS,
+        G,
         false,
         NO,
         NOL,
@@ -1311,7 +1381,169 @@ pub static SPECS: &[ActionSpec] = &[
     ),
     sp!(Action::QuickFix(1), "", "", &[], G, false, NO, NOL, OVERLAY),
     sp!(Action::ConfirmFix, "", "", &[], G, false, NO, NOL, OVERLAY),
+    // --- Views (plan 3 §3.1)
+    sp!(
+        Action::GoView(ViewId::Sessions),
+        "view.go:sessions",
+        "go to Sessions",
+        &["ctrl+1"],
+        G,
+        true,
+        Some("Views"),
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::GoView(ViewId::Prs),
+        "view.go:prs",
+        "go to PRs",
+        &["ctrl+2"],
+        G,
+        true,
+        Some("Views"),
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::GoView(ViewId::Feed),
+        "view.go:feed",
+        "go to Feed",
+        &["ctrl+3"],
+        G,
+        true,
+        Some("Views"),
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::GoView(ViewId::Ledger),
+        "view.go:ledger",
+        "go to Ledger",
+        &["ctrl+4"],
+        G,
+        true,
+        Some("Views"),
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::GoView(ViewId::Diary),
+        "view.go:diary",
+        "go to Diary",
+        &["ctrl+5"],
+        G,
+        true,
+        Some("Views"),
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::GoView(ViewId::Settings),
+        "view.go:settings",
+        "go to Settings",
+        &["ctrl+6", SETTINGS_KEY],
+        G,
+        true,
+        Some("Views"),
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::ViewNext,
+        "view.next",
+        "next view",
+        &["tab"],
+        G,
+        false,
+        Some("Views"),
+        NOL,
+        Some("a key for stepping through the views; the palette has \"Go to\" entries")
+    ),
+    sp!(
+        Action::ViewPrev,
+        "view.prev",
+        "previous view",
+        &["shift+tab"],
+        G,
+        false,
+        Some("Views"),
+        NOL,
+        Some("a key for stepping through the views; the palette has \"Go to\" entries")
+    ),
+    sp!(
+        Action::ViewBack,
+        "view.back",
+        "back to the previous view",
+        &["`"],
+        G,
+        false,
+        Some("Views"),
+        NOL,
+        Some("a key for returning; the palette has \"Go to\" entries")
+    ),
+    sp!(
+        Action::ListMode,
+        "list_mode",
+        "cycle the list mode of a view",
+        &["v"],
+        G,
+        false,
+        Some("Views"),
+        NOL,
+        KEYONLY
+    ),
+    sp!(
+        Action::Refresh,
+        "refresh",
+        "refresh the view",
+        &["r"],
+        G,
+        false,
+        Some("Views"),
+        NOL,
+        KEYONLY
+    ),
 ];
+
+const fn concat<const N: usize>(parts: &[&[ActionSpec]]) -> [ActionSpec; N] {
+    let mut out = [parts[0][0]; N];
+    let (mut i, mut n) = (0, 0);
+    while i < parts.len() {
+        let mut j = 0;
+        while j < parts[i].len() {
+            out[n] = parts[i][j];
+            n += 1;
+            j += 1;
+        }
+        i += 1;
+    }
+    assert!(n == N, "SPECS length");
+    out
+}
+
+const PARTS: &[&[ActionSpec]] = &[
+    CORE,
+    crate::views::prs::SPECS,
+    crate::views::feed::SPECS,
+    crate::views::ledger::SPECS,
+    crate::views::diary::SPECS,
+    crate::views::settings::SPECS,
+];
+
+const fn total(parts: &[&[ActionSpec]]) -> usize {
+    let (mut i, mut n) = (0, 0);
+    while i < parts.len() {
+        n += parts[i].len();
+        i += 1;
+    }
+    n
+}
+
+static ALL: [ActionSpec; total(PARTS)] = concat(PARTS);
+
+/// Every action: the shell's, then each view's. The order is the order of the help overlay
+/// (section by section).
+pub static SPECS: &[ActionSpec] = &ALL;
 
 /// One name per [`Action`] variant. The `match` has no wildcard, so a new variant does not
 /// compile until it is listed here, and [`KINDS`] (generated from the same list) is what the
@@ -1439,6 +1671,17 @@ kinds! {
     Action::OpenDocs(_) => "OpenDocs",
     Action::QuickFix(_) => "QuickFix",
     Action::ConfirmFix => "ConfirmFix",
+    Action::GoView(_) => "GoView",
+    Action::ViewNext => "ViewNext",
+    Action::ViewPrev => "ViewPrev",
+    Action::ViewBack => "ViewBack",
+    Action::ListMode => "ListMode",
+    Action::Refresh => "Refresh",
+    Action::Prs(_) => "Prs",
+    Action::Feed(_) => "Feed",
+    Action::Ledger(_) => "Ledger",
+    Action::Diary(_) => "Diary",
+    Action::Settings(_) => "Settings",
 }
 
 /// The spec of an action: the one whose representative is equal, else the first of its
@@ -1521,6 +1764,12 @@ pub fn help_sections(
             "Terminal",
             "New session dialog",
             "Profiles",
+            "Views",
+            "PRs",
+            "Feed",
+            "Ledger",
+            "Diary",
+            "Settings",
         ]
     };
     let spawn = Action::OpenWizard("spawn".into());
@@ -1592,5 +1841,7 @@ pub fn help_sections(
                 hints: hints.into_iter().flatten().collect(),
             }
         })
+        // A view section is listed once the view has keys of its own.
+        .filter(|s| !s.hints.is_empty() || ViewId::ALL.iter().all(|v| v.label() != s.title))
         .collect()
 }

@@ -109,6 +109,17 @@ pub fn sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
     out
 }
 
+/// [`sections`] as the current view shows them: outside Sessions the view's own section
+/// (its keys, then the list keys) comes first.
+pub fn sections_for(km: &Keymap, cfg: &Config, st: &crate::model::UiState) -> Vec<HelpSection> {
+    let mut out = sections(km, cfg);
+    if st.view != crate::registry::ViewId::Sessions {
+        out.retain(|s| s.title != st.view.label());
+        out.insert(0, crate::views::help_section(km, cfg, st.view));
+    }
+    out
+}
+
 /// Sections narrowed to the entries whose key or label contains `query` (case-insensitive).
 pub fn filter(sections: Vec<HelpSection>, query: &str) -> Vec<HelpSection> {
     let q = query.trim().to_lowercase();

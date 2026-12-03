@@ -31,12 +31,13 @@ pub mod search;
 pub mod setup;
 pub mod termkeys;
 pub mod view;
+pub mod views;
 pub mod wizard;
 pub mod zoom;
 
 pub use actions::{Cmd, ReduceCtx, anu_previewed, backspace, reduce, set_board, type_text};
 pub use keymap::{
-    Action, CAPABILITIES_KEY, INTEGRATIONS_KEY, KeyChord, Keymap, TERM_LEAVE_KEY, default_bindings,
+    Action, CAPABILITIES_KEY, KeyChord, Keymap, SETTINGS_KEY, TERM_LEAVE_KEY, default_bindings,
 };
 pub use model::{
     AnuAct, AnuLine, BrowserLink, ClaudeLink, Confirm, ConfirmKind, HeaderBar, Layout, Mode,

@@ -221,6 +221,18 @@ fn the_config_names_are_the_ones_users_already_have() {
         "open_capabilities",
         // the spawn wizard, by its parameterised name
         "open_wizard:spawn",
+        // the view shell (plan 3 §3.1)
+        "view.go:sessions",
+        "view.go:prs",
+        "view.go:feed",
+        "view.go:ledger",
+        "view.go:diary",
+        "view.go:settings",
+        "view.next",
+        "view.prev",
+        "view.back",
+        "list_mode",
+        "refresh",
     ];
     want.sort();
     assert_eq!(got, want);

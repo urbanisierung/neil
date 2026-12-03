@@ -112,6 +112,8 @@ pub enum Cmd {
     /// "Configure with Claude" for one capability or (`None`) everything. Slice 5 starts the
     /// session; until then the shell shows the command line to run.
     ConfigureWithClaude(Option<&'static str>),
+    /// Load view `ViewId`'s data again (`r`; the shell calls the view's loader).
+    ReloadView(crate::registry::ViewId),
     /// Safe mode: apply this fix after the confirm. The shell reads the file, calls
     /// `QuickFix::render`, writes with `write::write` (backup, atomic) and reloads.
     ApplyQuickFix(crate::model::QuickFix),
@@ -195,6 +197,12 @@ fn select(st: &mut UiState, id: SessionId) {
     st.selected = Some(id);
 }
 
+/// Select a session from another view (a row that belongs to it): its group and parents
+/// unfold, as for any selection.
+pub(crate) fn select_session(st: &mut UiState, id: SessionId) {
+    select(st, id);
+}
+
 fn toast(st: &mut UiState, m: &str) -> Vec<Cmd> {
     st.toast = Some(Toast::warn(m));
     vec![]
@@ -220,8 +228,17 @@ fn drop_stale_line(st: &mut UiState) {
 
 /// Pure reducer: side effects are returned as commands.
 pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
+    reduce_from(st, a, ctx, false)
+}
+
+/// [`reduce`]; `palette`: the action was picked in the palette (a session command picked
+/// there runs from any view).
+fn reduce_from(st: &mut UiState, a: Action, ctx: &ReduceCtx, palette: bool) -> Vec<Cmd> {
     let was = st.selected.clone();
-    let cmds = reduce_inner(st, a, ctx);
+    let cmds = match crate::views::reduce(st, &a, ctx, palette) {
+        Some(cmds) => cmds,
+        None => reduce_inner(st, a, ctx),
+    };
     drop_stale_line(st);
     if st.selected != was {
         on_selection_changed(st);
@@ -521,6 +538,18 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         );
     }
     match a {
+        // Handled by `views::reduce` before this; nothing reaches here.
+        Action::GoView(_)
+        | Action::ViewNext
+        | Action::ViewPrev
+        | Action::ViewBack
+        | Action::ListMode
+        | Action::Prs(_)
+        | Action::Feed(_)
+        | Action::Ledger(_)
+        | Action::Diary(_)
+        | Action::Settings(_) => vec![],
+        Action::Refresh => vec![Cmd::Refresh],
         Action::OpenWizard(id) => match ctx.cfg.wizard.iter().find(|w| w.id == id) {
             Some(w) => {
                 let run = fresh_run(st, ctx.cfg, w, None);
@@ -1628,6 +1657,8 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             vec![]
         }
         Action::Submit => match std::mem::take(&mut st.mode) {
+            // A view field commits through `views::reduce`; nothing to do here.
+            Mode::ViewEdit => vec![],
             Mode::LineInput { buf, id } => {
                 if st.selected.as_ref() != Some(&id) {
                     return toast(st, "Selection changed — line not sent");
@@ -1820,7 +1851,7 @@ fn run_palette(st: &mut UiState, hit: Option<palette::PaletteItem>, ctx: &Reduce
             st,
             "The selection changed while the palette was open — nothing was done",
         ),
-        Some(i) => reduce(st, i.action, ctx),
+        Some(i) => reduce_from(st, i.action, ctx, true),
         None => toast(st, "No matching command"),
     }
 }
@@ -1923,7 +1954,12 @@ pub fn type_text(st: &mut UiState, text: &str) {
         }
         return;
     }
+    if matches!(st.mode, Mode::ViewEdit) {
+        crate::views::edit_paste(st, text);
+        return;
+    }
     match &mut st.mode {
+        Mode::ViewEdit => {}
         Mode::LineInput { buf, .. } => buf.push_str(text),
         Mode::Note { buf, .. } => buf.push_str(text),
         Mode::Narro { buf, .. } => {
@@ -1972,7 +2008,13 @@ pub fn backspace(st: &mut UiState) {
         st.help_page = 0;
         return;
     }
+    if matches!(st.mode, Mode::ViewEdit) {
+        let b = crate::keymap::KeyChord::plain("backspace");
+        crate::views::edit_key(st, &b, None);
+        return;
+    }
     match &mut st.mode {
+        Mode::ViewEdit => {}
         Mode::LineInput { buf, .. } => {
             buf.pop();
         }
