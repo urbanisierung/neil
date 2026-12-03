@@ -41,17 +41,14 @@ pub struct ResumeRow {
     pub reason: String,
 }
 
-const SEL: &str = "SELECT session_id,claude_session_id,pid,pid_start,state,reason FROM session_resume";
+const SEL: &str =
+    "SELECT session_id,claude_session_id,pid,pid_start,state,reason FROM session_resume";
 
 impl Db {
     pub fn resume_info(&self, id: &SessionId) -> Result<Option<ResumeRow>> {
         Ok(self
             .conn()
-            .query_row(
-                &format!("{SEL} WHERE session_id=?1"),
-                [id.as_str()],
-                to_row,
-            )
+            .query_row(&format!("{SEL} WHERE session_id=?1"), [id.as_str()], to_row)
             .optional()?)
     }
     pub fn list_resume(&self, state: ResumeState) -> Result<Vec<ResumeRow>> {

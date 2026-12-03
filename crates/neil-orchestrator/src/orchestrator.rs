@@ -17,7 +17,9 @@ use neil_rules::{RuleError, Rules, SessionFacts};
 use neil_runner::{
     Answer, GuardError, GuardSource, PtyGuard, Redactor, check_guard, sanitize_line,
 };
-use neil_storage::{Db, SessionFilter, SessionRow, SessionStatus, StorageError, ThreadRow};
+use neil_storage::{
+    Db, ResumeState, SessionFilter, SessionRow, SessionStatus, StorageError, ThreadRow,
+};
 use neil_vt::{DecisionKind, ProbePatterns, Size, VtEngine, decision, render_html_trimmed};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -51,6 +53,9 @@ pub enum OrchError {
     NoDecision,
     #[error("session not running")]
     NotRunning,
+    /// A resume was asked for a session that cannot be resumed (the reason is plain words).
+    #[error("cannot resume: {0}")]
+    NotResumable(String),
     #[error("session still active: {0}")]
     Active(SessionId),
     #[error(transparent)]
@@ -181,7 +186,10 @@ fn probe_for(agent: neil_core::Agent, vt: &dyn VtEngine, pats: &ProbePatterns) -
     p
 }
 
-struct Live {
+/// `pid` → process start time, `None` when unknown or gone.
+pub type ProcProbe = dyn Fn(u32) -> Option<u64> + Send + Sync;
+
+pub(crate) struct Live {
     agent: neil_core::Agent,
     vt: Arc<Mutex<Box<dyn VtEngine>>>,
     out: mpsc::Receiver<Bytes>,
@@ -256,8 +264,10 @@ struct Settings {
 pub struct Orchestrator {
     pub(crate) d: Deps,
     settings: RwLock<Arc<Settings>>,
-    live: Mutex<HashMap<SessionId, Live>>,
-    queue: Mutex<SpawnQueue>,
+    pub(crate) live: Mutex<HashMap<SessionId, Live>>,
+    pub(crate) queue: Mutex<SpawnQueue>,
+    /// Start time of a pid (liveness check; replaced in tests).
+    pub(crate) probe: Mutex<Arc<ProcProbe>>,
     notified: Mutex<HashSet<(SessionId, String, i64)>>,
     /// (bridge, thread) → session + the guard captured when the notification went out.
     threads: Mutex<HashMap<(String, String), ThreadEntry>>,
@@ -406,6 +416,7 @@ impl Orchestrator {
         Arc::new(Self {
             live: Mutex::default(),
             queue: Mutex::default(),
+            probe: Mutex::new(Arc::new(neil_core::local::proc_start_time)),
             notified: Mutex::default(),
             threads: Mutex::default(),
             pats: ProbePatterns::default(),
@@ -729,6 +740,13 @@ impl Orchestrator {
             work_dir: work_dir.as_ref().map(|d| d.to_string_lossy().into_owned()),
             agent: agent.as_str().into(),
         })?;
+        // A local claude gets this session's id (a UUID) so `claude --resume` can find it after
+        // a restart of Neil.
+        let mut extra = neil_backend::LaunchExtras::default();
+        if location == neil_core::Location::Local {
+            extra.args = vec!["--session-id".into(), id.to_string()];
+            self.d.db.set_resume_claude_id(&id, id.as_str())?;
+        }
         lock(&self.queue).push(
             id.clone(),
             SpawnSpec {
@@ -745,7 +763,7 @@ impl Orchestrator {
                 agent,
                 profile_env: profile.launch_env(home.as_deref()),
                 profile: profile_name,
-                extra: Default::default(),
+                extra,
                 location,
                 permission_mode: profile.permission_mode(),
                 granted_env: profile.local_env.clone(),
@@ -768,18 +786,27 @@ impl Orchestrator {
         }
     }
 
+    pub(crate) async fn start_ready_now(&self) {
+        self.start_ready().await;
+    }
+
     async fn start_one(&self, id: SessionId, spec: SpawnSpec) {
         use SessionStatus::*;
         if self.d.db.update_status(&id, Queued, Spawning).is_err() {
             return; // terminated/archived while queued
         }
         let size = spec.size;
+        let local = spec.location == neil_core::Location::Local;
         let csid_ignore = neil_core::claude_ai::find_session_ids(&spec.prompt);
         let agent = spec.agent;
         let cloud = spec.location == neil_core::Location::Cloud;
         match self.d.backend.spawn(spec).await {
             Ok(sp) => {
                 let _ = self.d.db.set_pid(&id, Some(sp.pid));
+                if local {
+                    let start = (lock(&self.probe).clone())(sp.pid);
+                    let _ = self.d.db.set_resume_proc(&id, sp.pid, start);
+                }
                 let _ = self.d.db.update_status(&id, Spawning, Running);
                 lock(&self.live).insert(
                     id.clone(),
@@ -1490,7 +1517,8 @@ impl Orchestrator {
         Ok(())
     }
 
-    /// Rows left in Queued/Spawning/Running without a live PTY (previous run died) → Failed.
+    /// Rows left in Queued/Spawning/Running without a live PTY (previous run died) → Failed,
+    /// each marked resumable or not (with the reason). Nothing is ever signalled or killed.
     pub async fn recover(&self) -> Result<(), OrchError> {
         for r in self.d.db.list_sessions(SessionFilter::default())? {
             let orphan = matches!(
@@ -1503,7 +1531,14 @@ impl Orchestrator {
                     .db
                     .update_status(&r.id, r.status, SessionStatus::Failed)?;
                 let _ = self.d.db.set_pid(&r.id, None);
-                self.emit(&r.id, "session.lost", json!({})).await;
+                let (state, reason) = self.classify_lost(&r);
+                self.d.db.set_resume_state(&r.id, state, &reason)?;
+                self.emit(
+                    &r.id,
+                    "session.lost",
+                    json!({"resumable": state == ResumeState::Resumable, "reason": reason}),
+                )
+                .await;
             }
         }
         Ok(())

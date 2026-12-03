@@ -6,13 +6,15 @@ pub mod narro;
 mod orchestrator;
 mod pr_urls;
 pub mod queue;
+pub mod resume;
 pub mod tree;
 pub mod watchdog;
 
 pub use orchestrator::{
-    Clock, Deps, OrchError, Orchestrator, OverlayEdit, SpawnRequest, SystemClock, TestClock,
-    error_chain, no_checkout_message,
+    Clock, Deps, OrchError, Orchestrator, OverlayEdit, ProcProbe, SpawnRequest, SystemClock,
+    TestClock, error_chain, no_checkout_message,
 };
+pub use resume::ResumeEntry;
 
 /// Policy verdicts for display ([`Orchestrator::policy_verdicts`]).
 pub use neil_github::{GhAction, PolicyVerdict};
