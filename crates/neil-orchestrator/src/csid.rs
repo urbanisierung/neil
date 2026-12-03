@@ -6,10 +6,7 @@
 // TODO: use the VT's unwrapped-text accessor once neil-vt has one.
 use neil_vt::VtEngine;
 
-/// Characters claude's session ids are made of (`session_` / `cse_` + `[A-Za-z0-9_-]`).
-fn id_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_' || c == '-'
-}
+use neil_core::claude_ai::session_id_char as id_char;
 
 /// Logical lines of the screen (rows the terminal auto-wrapped are joined), each with
 /// whether its last row reaches the right margin.
@@ -38,8 +35,8 @@ fn lines(vt: &dyn VtEngine) -> Vec<(String, bool)> {
 /// The session's own id on `vt`, once it is known to be whole. An id followed on its line by
 /// a character that cannot be part of an id is whole. An id that ends its line is whole only
 /// when the line stops short of the right margin and the same id was `pending` on the
-/// previous read (the line may still be printing). An id that runs to the right margin or
-/// is followed by `-` (claude ids may hold one, Neil's cannot) is never taken. `pending` is
+/// previous read (the line may still be printing) and does not end in `-` (where claude may
+/// have broken the line). An id that runs to the right margin is never taken. `pending` is
 /// updated for the next read.
 pub(crate) fn harvest(
     vt: &dyn VtEngine,
@@ -55,7 +52,7 @@ pub(crate) fn harvest(
             let start = from + i + NEEDLE.len();
             from = start;
             let len = line[start..]
-                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .find(|c: char| !id_char(c))
                 .unwrap_or(line.len() - start);
             let end = start + len;
             let id = &line[start..end];
@@ -66,12 +63,11 @@ pub(crate) fn harvest(
                 continue;
             }
             match line[end..].chars().next() {
-                Some(c) if id_char(c) => {}
                 Some(_) => {
                     found = Some(id.to_string());
                     break 'lines;
                 }
-                None if full => {}
+                None if full || id.ends_with('-') => {}
                 None => {
                     if pending.as_deref() == Some(id) {
                         found = Some(id.to_string());
@@ -152,10 +148,26 @@ mod tests {
     }
 
     #[test]
-    fn dash_ids_lookalike_hosts_and_ignored_ids_are_skipped() {
+    fn dash_ids_are_read_whole_and_never_cut_at_a_dash() {
         let mut p = None;
         let v = vt(80, b"claude.ai/code/session_01AbCdEfGh-x1 .\r\n");
-        assert_eq!(harvest(&v, &[], &mut p), None);
+        assert_eq!(
+            harvest(&v, &[], &mut p).as_deref(),
+            Some("session_01AbCdEfGh-x1")
+        );
+        let v = vt(80, b"claude.ai/code/cse_01AbCd_EfGh .\r\n");
+        assert_eq!(harvest(&v, &[], &mut p).as_deref(), Some("cse_01AbCd_EfGh"));
+        // a line ending in `-` may continue on the next row: never taken
+        let v = vt(80, b"https://claude.ai/code/session_01AbCdEfGh-\r\nx1\r\n");
+        let mut p = None;
+        for _ in 0..3 {
+            assert_eq!(harvest(&v, &[], &mut p), None);
+        }
+    }
+
+    #[test]
+    fn lookalike_hosts_and_ignored_ids_are_skipped() {
+        let mut p = None;
         let v = vt(80, b"xclaude.ai/code/session_01AbCdEfGh .\r\n");
         assert_eq!(harvest(&v, &[], &mut p), None);
         let v = vt(

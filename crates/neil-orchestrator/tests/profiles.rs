@@ -242,8 +242,8 @@ async fn claude_ai_id_cut_at_the_right_margin_is_not_kept() {
 }
 
 #[tokio::test]
-async fn claude_ai_id_cut_at_a_dash_is_not_kept() {
-    // claude's ids may hold `-`; Neil cannot store such an id, and must not keep its prefix
+async fn claude_ai_id_with_a_dash_is_kept_whole() {
+    // claude's ids may hold `-`: the whole id is kept, never the prefix before the `-`
     let h = harness(
         cfg(),
         vec![b"Session https://claude.ai/code/session_01AbCdEfGh-xyz (open)\r\n".to_vec()],
@@ -251,5 +251,8 @@ async fn claude_ai_id_cut_at_a_dash_is_not_kept() {
     let id = h.o.spawn(req("a")).await.unwrap();
     h.o.tick().await;
     h.o.tick().await;
-    assert_eq!(h.db.get_session(&id).unwrap().cloud_session_id, None);
+    assert_eq!(
+        h.db.get_session(&id).unwrap().cloud_session_id.as_deref(),
+        Some("session_01AbCdEfGh-xyz")
+    );
 }
