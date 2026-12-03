@@ -507,3 +507,16 @@ pub fn HelpOverlay(v: crate::help::HelpView, onaction: EventHandler<crate::Actio
         }
     }
 }
+
+/// Draws a `LineEdit`'s text with a caret at its cursor. Newlines are kept
+/// (`white-space: pre-wrap` on `.prompt-buf` is the stylesheet's call).
+#[component]
+pub fn LineEditView(edit: crate::lineedit::LineEdit) -> Element {
+    let (before, after) = edit.split_at_cursor();
+    let (before, after) = (before.to_string(), after.to_string());
+    rsx! {
+        span { class: "prompt-buf", "{before}" }
+        span { class: "caret" }
+        span { class: "prompt-buf", "{after}" }
+    }
+}
