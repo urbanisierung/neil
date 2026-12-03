@@ -331,11 +331,11 @@ fn resume_info_roundtrip() {
     db.insert_session(&s).unwrap();
     assert!(db.resume_info(&s.id).unwrap().is_none());
     db.set_resume_claude_id(&s.id, "abc").unwrap();
-    db.set_resume_pid_start(&s.id, Some(77)).unwrap();
+    db.set_resume_proc(&s.id, 12, Some(77)).unwrap();
     let r = db.resume_info(&s.id).unwrap().unwrap();
     assert_eq!(
-        (r.claude_session_id.as_str(), r.pid_start, r.state),
-        ("abc", Some(77), ResumeState::None)
+        (r.claude_session_id.as_str(), r.pid, r.pid_start, r.state),
+        ("abc", Some(12), Some(77), ResumeState::None)
     );
     db.set_resume_state(&s.id, ResumeState::Resumable, "")
         .unwrap();
