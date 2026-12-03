@@ -289,8 +289,8 @@ pub struct Data {
     /// `content_hash` of that text, for the writer's "changed on disk" check.
     pub hash: String,
     /// The layered config in effect (`None`: it does not load, safe mode).
-    pub layered: Option<Config>,
-    pub origins: Origins,
+    pub layered: Option<Box<Config>>,
+    pub origins: Box<Origins>,
     /// Keys a project `./neil.toml` tried to set (ignored).
     pub ignored: Vec<String>,
     /// Why the layered config does not load.
@@ -299,7 +299,7 @@ pub struct Data {
     pub read_only: Option<String>,
     pub validator: Validator,
     /// The outcome of the last request.
-    pub done: Option<io::Done>,
+    pub done: Option<Box<io::Done>>,
     /// The last save can be undone.
     pub can_undo: bool,
 }
@@ -318,7 +318,7 @@ fn data(ui: &UiState) -> &Data {
 /// the state).
 pub fn edits(ui: &UiState) -> Edits {
     let s = st(ui);
-    match (&data(ui).done, s.pending) {
+    match (data(ui).done.as_deref(), s.pending) {
         (Some(d), Some(p)) if d.seq == p && matches!(d.outcome, io::Outcome::Saved { .. }) => {
             Edits::default()
         }
@@ -359,7 +359,15 @@ fn sync(ui: &mut UiState) {
     let Some(p) = ui.hub.settings.pending else {
         return;
     };
-    let Some(d) = ui.hub.data.settings.done.clone().filter(|d| d.seq == p) else {
+    let Some(d) = ui
+        .hub
+        .data
+        .settings
+        .done
+        .as_deref()
+        .cloned()
+        .filter(|d| d.seq == p)
+    else {
         return;
     };
     let s = &mut ui.hub.settings;

@@ -47,7 +47,7 @@ pub fn load(ctx: &HubCtx) -> Data {
         done = Some(perform(&env, &ctx.cfg, r));
     }
     let mut d = read(&env);
-    d.done = done;
+    d.done = done.map(Box::new);
     d
 }
 
@@ -82,8 +82,8 @@ pub fn read(env: Env<'_>) -> Data {
             if let Err(errs) = check(&l.cfg) {
                 d.problems = errs.iter().map(ToString::to_string).collect();
             }
-            d.layered = Some(l.cfg);
-            d.origins = l.origins;
+            d.layered = Some(Box::new(l.cfg));
+            d.origins = Box::new(l.origins);
             d.ignored = l.ignored;
         }
         Err(errs) => d.problems = errs.iter().map(ToString::to_string).collect(),
@@ -185,7 +185,7 @@ mod tests {
 
     /// What the app runs with before the save (the loaded config, built-in wizard included).
     fn running(env: Env<'_>) -> Config {
-        read(env).layered.unwrap_or_default()
+        read(env).layered.map(|b| *b).unwrap_or_default()
     }
 
     fn add_env(id: &str) -> Edits {

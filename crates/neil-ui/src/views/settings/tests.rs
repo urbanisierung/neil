@@ -280,12 +280,12 @@ fn a_stronger_layer_is_read_only_with_its_origin() {
         .settings
         .origins
         .push(Layer::Env, std::path::PathBuf::from("/etc/ci/neil.toml"), t);
-    u.hub.data.settings.layered = Some(
+    u.hub.data.settings.layered = Some(Box::new(
         neil_core::config::load_str(
             "[[environments]]\nid = \"dev\"\n[[environments]]\nid = \"ci\"\n",
         )
         .unwrap(),
-    );
+    ));
     run(&mut u, s(Act::Go(Sec::Environments)));
     let es = entries(&u, Sec::Environments);
     let ci = es.iter().find(|e| e.id == "ci").unwrap();
@@ -312,10 +312,10 @@ fn a_changed_file_offers_reload_and_reapply() {
     run(&mut u, s(Act::Save));
     let seq = u.hub.settings.pending.unwrap();
     io::take_seq(seq);
-    u.hub.data.settings.done = Some(io::Done {
+    u.hub.data.settings.done = Some(Box::new(io::Done {
         seq,
         outcome: io::Outcome::Changed,
-    });
+    }));
     run(&mut u, Action::SelectDown);
     assert!(u.hub.settings.stale);
     assert_eq!(badge(&u).as_deref(), Some("!"));
@@ -405,20 +405,20 @@ fn restart_banner_for_web_not_for_notify() {
         .edits
         .sets
         .push(("notify.sound".into(), toml::Value::Boolean(false)));
-    u.hub.data.settings.done = Some(io::Done {
+    u.hub.data.settings.done = Some(Box::new(io::Done {
         seq: 7,
         outcome: io::Outcome::Saved { restart: vec![] },
-    });
+    }));
     assert_eq!(changes(&u), 0, "a saved draft is gone at once");
     run(&mut u, Action::SelectDown);
     assert_eq!(badge(&u), None);
     u.hub.settings.pending = Some(8);
-    u.hub.data.settings.done = Some(io::Done {
+    u.hub.data.settings.done = Some(Box::new(io::Done {
         seq: 8,
         outcome: io::Outcome::Saved {
             restart: vec!["web".into()],
         },
-    });
+    }));
     run(&mut u, Action::SelectDown);
     assert_eq!(badge(&u).as_deref(), Some("!"));
     assert!(error(&u).unwrap().contains("Restart to apply: web"));
