@@ -100,6 +100,8 @@ pub enum Cmd {
     /// Subscriptions: GitHub repositories and Claude connectors Neil watches (docs/SUBSCRIPTIONS.md)
     #[command(subcommand)]
     Sub(SubCmd),
+    /// Token usage and a labelled USD estimate per day, session, model, repo or profile (docs/LEDGER.md)
+    Ledger(LedgerArgs),
     /// Check Claude, git, gh, the data folder and the config; every failure has a fix line
     Doctor {
         #[arg(long)]
@@ -494,6 +496,19 @@ pub enum PluginCmd {
     Disable { name: String },
     /// Delete a plugin and its grants
     Remove { name: String },
+}
+
+#[derive(clap::Args)]
+pub struct LedgerArgs {
+    /// The period to show: the current day, week (Monday first), month, or everything
+    #[arg(long, value_parser = ["day", "week", "month", "all"], default_value = "week")]
+    pub period: String,
+    /// What to group by
+    #[arg(long, value_parser = ["day", "model", "session", "repo", "profile"], default_value = "day")]
+    pub by: String,
+    /// Machine-readable output (tokens, the estimate and reported cost kept apart)
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Subcommand)]

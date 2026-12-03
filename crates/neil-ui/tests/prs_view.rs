@@ -138,13 +138,13 @@ fn toggle_scope_persists_and_reloads() {
     let mut st = ui(data());
     let cmds = run(&mut st, Action::Prs(Act::ToggleScope));
     assert!(
-        matches!(cmds.as_slice(), [Cmd::SetUiKv(k, v), Cmd::ReloadView(ViewId::Prs)]
+        matches!(cmds.as_slice(), [Cmd::HubKv(k, v), Cmd::ReloadView(ViewId::Prs)]
             if k == "prs.external_all" && v == "1"),
         "{cmds:?}"
     );
     assert!(keys(&st).contains(&"other/zzz#3".to_string()));
     let cmds = run(&mut st, Action::Prs(Act::ToggleScope));
-    assert!(matches!(cmds.first(), Some(Cmd::SetUiKv(_, v)) if v == "0"));
+    assert!(matches!(cmds.first(), Some(Cmd::HubKv(_, v)) if v == "0"));
     assert!(!keys(&st).contains(&"other/zzz#3".to_string()));
 }
 

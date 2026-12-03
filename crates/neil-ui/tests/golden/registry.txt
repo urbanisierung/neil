@@ -1,10 +1,14 @@
-## default_bindings (77)
+## default_bindings (87)
+$ => Ledger(ToggleUsd)
+, => Ledger(PeriodPrev)
+. => Ledger(PeriodNext)
 / => Filter
 ? => ToggleHelp
 [ => InspScroll(-3)
 ] => InspScroll(3)
 ` => ViewBack
 a => Archive
+a => Feed(AddSub)
 b => NarroTest
 c => ToggleCollapse
 ctrl+, => GoView(Settings)
@@ -45,6 +49,7 @@ j => SelectDown
 k => SelectUp
 l => UnfoldTree
 left => FoldTree
+m => Feed(TogglePause)
 m => ToggleMute
 n => AnswerNo
 o => OpenPr
@@ -53,8 +58,11 @@ pagedown => ScrollTerm(-20)
 pageup => ScrollTerm(20)
 r => Refresh
 right => UnfoldTree
+s => Feed(StartSession)
 s => Prs(Spawn)
 s => ToggleStable
+shift+, => Ledger(SizeSmaller)
+shift+. => Ledger(SizeLarger)
 shift+a => ToggleAdvance
 shift+b => NarroShot
 shift+f => Prs(ToggleScope)
@@ -65,8 +73,10 @@ shift+n => ToggleNotices
 shift+o => OpenClaude
 shift+p => ProfilePicker
 shift+s => ToggleInfo
+shift+space => Feed(MarkAllRead)
 shift+tab => ViewPrev
 shift+z => SnoozeCustom
+space => Feed(MarkRead)
 t => TermFocus
 tab => ViewNext
 u => ToggleUnread
@@ -98,6 +108,13 @@ z => Snooze
 "Go to Ledger" | view | Some("Ctrl+4") | GoView(Ledger)
 "Go to Diary" | view | Some("Ctrl+5") | GoView(Diary)
 "Go to Settings" | view | Some("Ctrl+,") | GoView(Settings)
+"Feed: mark all read" | view | Some("Shift+Space") | Feed(MarkAllRead)
+"Feed: add a subscription" | view | Some("a") | Feed(AddSub)
+"Ledger: previous period" | view | Some(",") | Ledger(PeriodPrev)
+"Ledger: next period" | view | Some(".") | Ledger(PeriodNext)
+"Ledger: longer period (day, week, month, all)" | view | Some("Shift+.") | Ledger(SizeLarger)
+"Ledger: shorter period" | view | Some("Shift+,") | Ledger(SizeSmaller)
+"Ledger: show or hide the USD estimate" | view | Some("$") | Ledger(ToggleUsd)
 ## palette commands (selected+marked)
 "Send a line…" | session | Some("i") | LineInput
 "Send /compact" | session | Some("Ctrl+Shift+M") | Compact
@@ -142,6 +159,13 @@ z => Snooze
 "Go to Ledger" | view | Some("Ctrl+4") | GoView(Ledger)
 "Go to Diary" | view | Some("Ctrl+5") | GoView(Diary)
 "Go to Settings" | view | Some("Ctrl+,") | GoView(Settings)
+"Feed: mark all read" | view | Some("Shift+Space") | Feed(MarkAllRead)
+"Feed: add a subscription" | view | Some("a") | Feed(AddSub)
+"Ledger: previous period" | view | Some(",") | Ledger(PeriodPrev)
+"Ledger: next period" | view | Some(".") | Ledger(PeriodNext)
+"Ledger: longer period (day, week, month, all)" | view | Some("Shift+.") | Ledger(SizeLarger)
+"Ledger: shorter period" | view | Some("Shift+,") | Ledger(SizeSmaller)
+"Ledger: show or hide the USD estimate" | view | Some("$") | Ledger(ToggleUsd)
 ## help::sections
 # Triage
 g | next session that needs you
@@ -229,6 +253,18 @@ r | refresh the view
 # PRs
 s | start a session for this pull request
 Shift+F | other people's PRs: configured repos only / all
+# Feed
+Space | mark read (this and older)
+Shift+Space | mark all read
+m | pause / resume the subscription
+s | start a session about this
+a | add a subscription (Settings)
+# Ledger
+, | ledger: previous period
+. | ledger: next period
+Shift+. | ledger: longer period (day, week, month, all)
+Shift+, | ledger: shorter period
+$ | ledger: show or hide the USD estimate
 # More
 Ctrl+Shift+Y | copy the matched line of a search
 ## view::help_sections (sorted)

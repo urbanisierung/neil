@@ -422,7 +422,7 @@ pub fn reduce(ui: &mut UiState, a: &Action, ctx: &ReduceCtx) -> Option<Vec<Cmd>>
             let v = if d.external_all { "1" } else { "0" };
             ui.hub.prs.list.sel = 0;
             Some(vec![
-                Cmd::SetUiKv(SCOPE_KEY.into(), v.into()),
+                Cmd::HubKv(SCOPE_KEY.into(), v.into()),
                 Cmd::ReloadView(VIEW),
             ])
         }

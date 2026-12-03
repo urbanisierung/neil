@@ -11,6 +11,7 @@ mod doctor;
 #[cfg(feature = "gui")]
 mod hub;
 mod init;
+mod ledger_cmd;
 mod plugin;
 mod sessions;
 mod source;
@@ -283,6 +284,13 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             subscribe::cmd(w, c)
                 .await
                 .map(|()| std::process::ExitCode::SUCCESS)
+        }
+        Some(Cmd::Ledger(a)) => {
+            let w = Arc::new(wire::build_wire_cfg(
+                cli_cfg!(&paths),
+                cli.profile.as_deref(),
+            )?);
+            ledger_cmd::run(&w, &a)
         }
         Some(Cmd::Sessions(c)) => {
             let w = Arc::new(wire::build_wire_cfg(

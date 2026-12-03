@@ -202,3 +202,57 @@ impl Db {
         Ok(rows)
     }
 }
+
+impl Db {
+    /// Every stored `usage_day` row for days `from..=to` (`YYYY-MM-DD`), in a stable order.
+    /// The ledger view and `neil ledger` group and price them themselves.
+    pub fn usage_rows(&self, from: &str, to: &str) -> Result<Vec<UsageDayRow>> {
+        let c = self.conn();
+        let mut st = c.prepare(
+            "SELECT owner_kind,owner_id,day,model,sidechain,input,output,cache_read,cache_write_5m,cache_write_1h,messages,usd_actual
+             FROM usage_day WHERE day>=?1 AND day<=?2 ORDER BY day,owner_kind,owner_id,model,sidechain",
+        )?;
+        let rows = st
+            .query_map(params![from, to], |r| {
+                Ok(UsageDayRow {
+                    owner_kind: r.get(0)?,
+                    owner_id: r.get(1)?,
+                    day: r.get(2)?,
+                    model: r.get(3)?,
+                    sidechain: r.get::<_, i64>(4)? != 0,
+                    input: r.get::<_, i64>(5)? as u64,
+                    output: r.get::<_, i64>(6)? as u64,
+                    cache_read: r.get::<_, i64>(7)? as u64,
+                    cache_write_5m: r.get::<_, i64>(8)? as u64,
+                    cache_write_1h: r.get::<_, i64>(9)? as u64,
+                    messages: r.get::<_, i64>(10)? as u64,
+                    usd_actual: r.get(11)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Every `usage_file` row (coverage and skipped-line counts per transcript file).
+    pub fn usage_files(&self) -> Result<Vec<UsageFileRow>> {
+        let c = self.conn();
+        let mut st = c.prepare(
+            "SELECT path,session_id,size,mtime,skipped,cli_version,coverage,parsed_at FROM usage_file ORDER BY path",
+        )?;
+        let rows = st
+            .query_map([], |r| {
+                Ok(UsageFileRow {
+                    path: r.get(0)?,
+                    session_id: r.get(1)?,
+                    size: r.get::<_, i64>(2)? as u64,
+                    mtime: r.get(3)?,
+                    skipped: r.get::<_, i64>(4)? as u64,
+                    cli_version: r.get(5)?,
+                    coverage: r.get(6)?,
+                    parsed_at: r.get(7)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+}
