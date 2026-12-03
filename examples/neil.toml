@@ -79,12 +79,19 @@ enter = 'event.kind == "session.spawned"'
 [[state]]
 name = "failed"
 light = "red"
-enter = '(event.kind == "session.failed" || event.kind == "session.exited") && session.status == "failed"'
+enter = '(event.kind == "session.failed" || event.kind == "session.exited" || event.kind == "session.cloud_follow_stopped") && session.status == "failed"'
 
 [[state]]
 name = "done"
 light = "grey"
-enter = 'event.kind == "session.exited"'
+enter = 'event.kind == "session.exited" || event.kind == "session.cloud_follow_stopped"'
+
+# The attached claude of a cloud session exited while the cloud session was still busy:
+# Neil re-attaches with `claude --cloud <id>` after a short wait (docs/CLOUD_FOLLOW.md).
+[[state]]
+name = "following"
+light = "pending"
+enter = 'event.kind == "session.cloud_follow_wait"'
 
 [[state]]
 name = "unknown"

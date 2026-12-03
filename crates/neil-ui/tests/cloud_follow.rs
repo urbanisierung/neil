@@ -75,3 +75,33 @@ fn ended_cloud_session_offers_attach_and_teleport() {
         );
     }
 }
+
+#[test]
+fn following_session_offers_stop() {
+    let c = cfg();
+    let id = "01890000-0000-7000-8000-000000000002";
+    let mut v = view(id, Light::Grey, "following", None);
+    v.location = Location::Cloud;
+    v.facts.status = "exited".into();
+    let mut st = UiState {
+        selected: Some(sid(id)),
+        ..Default::default()
+    };
+    assert!(
+        labels(&st, &v)
+            .iter()
+            .any(|x| x == "Stop following cloud session (no re-attach)")
+    );
+    let vv = v.clone();
+    let view_of = move |_: &SessionId| Some(vv.clone());
+    let ctx = ReduceCtx {
+        cfg: &c,
+        guard: &no_guard,
+        has_decision: &|_| false,
+        view: &view_of,
+        screen: &|_| None,
+        now: 0,
+    };
+    let cmds = reduce(&mut st, Action::CloudStopFollow, &ctx);
+    assert!(matches!(&cmds[..], [Cmd::Terminate(i)] if *i == sid(id)));
+}

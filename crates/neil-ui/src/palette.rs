@@ -150,6 +150,13 @@ fn commands(
             Action::ToggleInfo,
         );
         add("Open session on claude.ai", "session", Action::OpenClaude);
+        if s.facts.state == "following" {
+            add(
+                "Stop following cloud session (no re-attach)",
+                "session",
+                Action::CloudStopFollow,
+            );
+        }
         if !running
             && !s.archived
             && s.location == neil_core::Location::Cloud

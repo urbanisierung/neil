@@ -1032,6 +1032,10 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             vec![]
         }
         Action::ResumeSession(id) => vec![Cmd::Resume(id)],
+        Action::CloudStopFollow => match selected_view(st, ctx) {
+            Some(v) => vec![Cmd::Terminate(v.facts.id)],
+            None => vec![],
+        },
         Action::CloudAttach | Action::CloudTeleport => {
             let Some(v) = selected_view(st, ctx) else {
                 return vec![];

@@ -121,6 +121,8 @@ pub enum Action {
     CloudAttach,
     /// Continue the selected cloud session here with `claude --teleport <id>` (palette).
     CloudTeleport,
+    /// Cancel the automatic re-attach of the selected cloud session (palette).
+    CloudStopFollow,
     /// Start a workflow by name (palette; not bindable).
     RunWorkflow(String),
     /// Run now / enable / disable a workflow's schedule (palette; not bindable).

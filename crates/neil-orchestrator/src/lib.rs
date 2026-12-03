@@ -11,7 +11,7 @@ pub mod resume;
 pub mod tree;
 pub mod watchdog;
 
-pub use cloud_follow::CloudFollow;
+pub use cloud_follow::{CloudFollow, MAX_REATTACH};
 pub use orchestrator::{
     Clock, Deps, OrchError, Orchestrator, OverlayEdit, ProcProbe, SpawnRequest, SystemClock,
     TestClock, error_chain, no_checkout_message,

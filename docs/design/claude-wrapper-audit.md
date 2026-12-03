@@ -50,7 +50,7 @@ Status words: **fixed** (commit), **not fixed** (why), **decision** (needs the o
 | 4.2 | Local sessions took any claude.ai session URL the agent printed as their own link. | Harvest ran for every claude session. | fixed `e24e342` (cloud only) |
 | 4.3 | Real ids may contain `-`/`_` and start with `cse_`. | Regexes in the binary. | fixed `048c6b2` |
 | 4.4 | What `claude --cloud` prints on a successful create was not captured (would need a login). | Binary strings: `Cloud session created · code here or at <url>` (create), `Attached to cloud session · …` (attach by id). | unverified on screen |
-| 4.5 | A cloud session could not be followed once its `claude --cloud` process ended: no progress, result or PR came back. | `--cloud <id>` attaches to an existing session; `--teleport <id>` pulls it here; no CLI status/transcript command exists (docs, `--help`). | fixed: `follow_cloud` (Attach / Teleport), palette entries, restart re-attach; see `docs/CLOUD_FOLLOW.md`. Unverified against a real login. |
+| 4.5 | A cloud session could not be followed once its `claude --cloud` process ended: no progress, result or PR came back. | `--cloud <id>` attaches to an existing session; `--teleport <id>` pulls it here; no CLI status/transcript command exists (docs, `--help`). | fixed: `follow_cloud` (Attach / Teleport), automatic re-attach with backoff (state `following`), palette entries, restart re-attach, teleport resumable via `--session-id`, PR links deduplicated; see `docs/CLOUD_FOLLOW.md`. Unverified against a real login. |
 
 ## 5. Exit, stop, restart
 

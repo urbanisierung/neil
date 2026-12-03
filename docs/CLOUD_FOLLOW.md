@@ -31,7 +31,17 @@ Sources: `claude --help` of 2.1.335, strings in its binary, and the official doc
     session's checkout as cwd when it still exists). Live transcript, prompts, PR links,
     state lights and notifications work as for the first run.
   * `Teleport`: `claude --teleport <id>` as a local session in the session's checkout
-    (re-validated against the profile's `work_dirs`). Refused when the checkout is gone. The row becomes `local`; a teleported session is not resumable after a Neil restart (no local Claude id is known; teleport again).
+    (re-validated against the profile's `work_dirs`). Refused when the checkout is gone. The row becomes `local`, and `--session-id <neil id>` is passed so a Neil restart can offer `claude --resume` for it (rows teleported before this are not resumable, with the reason).
+* **Automatic re-attach.** When the attached claude of a cloud session exits while the
+  session was not idle (still working, or waiting on you) and you did not stop it, Neil
+  re-attaches with `claude --cloud <id>` after 5, 10, 20, 40, 80 s (at most
+  `MAX_REATTACH` = 5 attempts). Meanwhile the session shows the state `following`
+  (event `session.cloud_follow_wait`). It ends when the session is idle at exit (its turn
+  is over and the result is on screen), on Terminate / palette "Stop following cloud
+  session", on a manual attach or teleport, or after the last attempt
+  (`session.cloud_follow_stopped`).
+* PR links already recorded for the session are not recorded again when a re-attach
+  replays the transcript.
 * After a restart of Neil, a cloud session that was attached is marked resumable when its id
   is known; "Resume session" re-attaches it. Without an id it is not resumable, with the reason.
 * Events: `session.cloud_attached`, `session.teleported`.
@@ -48,3 +58,24 @@ Sources: `claude --help` of 2.1.335, strings in its binary, and the official doc
 * Why the user saw "nothing comes back": if `--cloud "<task>"` exits right after create in
   some setups, the session now shows as ended and can be re-attached; if it stays attached,
   progress is in the session's terminal. A capture of a real create is still needed.
+* That `--teleport <id> --session-id <uuid>` is accepted together and the local copy is
+  then found by `--resume <uuid>`.
+* That "idle at exit" is the right "finished" signal for a cloud session.
+
+## How to verify on a logged-in machine
+
+1. `neil spawn --cloud --task "add a line to README and open a PR"` in a pushed repo.
+   Expect: the session's terminal shows `Cloud session created · code here or at
+   https://claude.ai/code/…`, then live progress; Session info shows the claude.ai link.
+   Capture the screen (`crates/neil-vt/tests/screens/real-<version>/cloud-create.txt`).
+2. While it works, kill the local claude (`kill <pid>` from Session info). Expect: state
+   `following`, then a re-attach within 5 s that prints `Attached to cloud session …` and
+   shows the transcript so far.
+3. Let the turn finish. Expect: the PR link is recorded once (Open pull request works) and
+   the state goes to idle; `/exit` in the terminal ends it as done with no re-attach.
+4. Palette "Attach to cloud session (follow live)" on the ended session: transcript is back.
+5. Palette "Teleport cloud session to this machine": stash prompt if dirty, then the branch
+   is checked out and the conversation continues locally. Restart Neil: "Resume session"
+   is offered for it and `claude --resume` opens the same conversation.
+6. Stop a session while it is `following`: no further attempt.
+Report any difference as a row in `docs/design/claude-wrapper-audit.md` section 4.

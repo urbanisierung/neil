@@ -80,7 +80,20 @@ async fn teleport_runs_local_claude_teleport_in_the_checkout() {
     let sp = last_spawn(&h, &id);
     assert_eq!(sp.location, Location::Local);
     assert!(sp.prompt.is_empty());
-    assert_eq!(sp.extra.args, vec!["--teleport".to_string(), CSID.into()]);
+    assert_eq!(
+        sp.extra.args,
+        vec![
+            "--teleport".to_string(),
+            CSID.into(),
+            "--session-id".into(),
+            id.to_string()
+        ]
+    );
+    // resumable as a local session after a restart
+    assert_eq!(
+        h.db.resume_info(&id).unwrap().unwrap().claude_session_id,
+        id.as_str()
+    );
     assert_eq!(
         sp.cwd.as_deref().map(|p| p.canonicalize().unwrap()),
         Some(root.path().canonicalize().unwrap())
@@ -92,6 +105,9 @@ async fn teleport_runs_local_claude_teleport_in_the_checkout() {
     row.status = SessionStatus::Running;
     row.id = "77777777-7777-7777-8777-777777777777".parse().unwrap();
     h.db.insert_session(&row).unwrap();
+    h.o.recover().await.unwrap();
+    // a row teleported before `--session-id` was stored is not resumable, with the reason
+    h.db.set_resume_claude_id(&row.id, "").unwrap();
     h.o.recover().await.unwrap();
     let i = h.db.resume_info(&row.id).unwrap().unwrap();
     assert_eq!(i.state, ResumeState::NotResumable);
@@ -136,4 +152,94 @@ async fn restart_makes_a_known_cloud_session_resumable_by_reattaching() {
     let sp = last_spawn(&h, &id);
     assert_eq!((sp.location, sp.prompt.as_str()), (Location::Cloud, CSID));
     assert!(h.o.resume_entries().unwrap().is_empty());
+}
+
+fn spawns(h: &H, id: &neil_core::SessionId) -> usize {
+    h.fake
+        .spawned()
+        .iter()
+        .filter(|s| &s.session_id == id)
+        .count()
+}
+
+fn kinds(h: &H, id: &neil_core::SessionId) -> Vec<String> {
+    h.db.events_since(id, 0)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.kind)
+        .collect()
+}
+
+#[tokio::test]
+async fn exit_while_busy_reattaches_with_backoff_then_gives_up() {
+    let root = tempfile::tempdir().unwrap();
+    let h = harness(cfg_with(root.path()), vec![]);
+    let id = ended_cloud(&h, root.path(), Some(CSID)).await;
+    h.o.follow_cloud(&id, CloudFollow::Attach).await.unwrap();
+    for n in 1..=neil_orchestrator::MAX_REATTACH {
+        let before = spawns(&h, &id);
+        h.fake.exit(&id, 1).unwrap();
+        h.o.tick().await; // exit seen → re-attach scheduled
+        assert_eq!(h.db.get_session(&id).unwrap().state, "following");
+        h.o.tick().await;
+        assert_eq!(spawns(&h, &id), before, "not before the wait");
+        h.clock.advance(5 << (n - 1));
+        h.o.tick().await;
+        assert_eq!(spawns(&h, &id), before + 1, "attempt {n}");
+        assert_eq!(last_spawn(&h, &id).prompt, CSID);
+    }
+    h.fake.exit(&id, 1).unwrap();
+    h.o.tick().await;
+    assert!(kinds(&h, &id).contains(&"session.cloud_follow_stopped".into()));
+    assert_ne!(h.db.get_session(&id).unwrap().state, "following");
+}
+
+#[tokio::test]
+async fn stop_does_not_reattach_and_cancels_a_pending_one() {
+    let root = tempfile::tempdir().unwrap();
+    let h = harness(cfg_with(root.path()), vec![]);
+    let id = ended_cloud(&h, root.path(), Some(CSID)).await;
+    h.o.follow_cloud(&id, CloudFollow::Attach).await.unwrap();
+    // the user stops the attached claude
+    h.o.terminate(&id).await.unwrap();
+    h.o.tick().await;
+    h.clock.advance(600);
+    h.o.tick().await;
+    assert_eq!(spawns(&h, &id), 1); // the manual attach only
+    // a pending re-attach is cancelled by a stop
+    h.o.follow_cloud(&id, CloudFollow::Attach).await.unwrap();
+    h.fake.exit(&id, 1).unwrap();
+    h.o.tick().await;
+    assert_eq!(h.db.get_session(&id).unwrap().state, "following");
+    h.o.terminate(&id).await.unwrap();
+    h.clock.advance(600);
+    h.o.tick().await;
+    assert_eq!(spawns(&h, &id), 2);
+    assert_ne!(h.db.get_session(&id).unwrap().state, "following");
+}
+
+#[tokio::test]
+async fn reattach_does_not_record_known_pr_links_again() {
+    let root = tempfile::tempdir().unwrap();
+    let h = harness(cfg_with(root.path()), vec![]);
+    let id = ended_cloud(&h, root.path(), Some(CSID)).await;
+    let pr = b"PR: https://github.com/acme/api/pull/7 opened\r\n";
+    let count = |h: &H| {
+        kinds(h, &id)
+            .iter()
+            .filter(|k| *k == "session.pr_url")
+            .count()
+    };
+    h.o.follow_cloud(&id, CloudFollow::Attach).await.unwrap();
+    h.fake.push_output(&id, pr).unwrap();
+    h.o.tick().await;
+    h.o.tick().await;
+    assert_eq!(count(&h), 1);
+    h.o.terminate(&id).await.unwrap();
+    h.o.tick().await;
+    h.o.follow_cloud(&id, CloudFollow::Attach).await.unwrap();
+    h.fake.push_output(&id, pr).unwrap();
+    h.o.tick().await;
+    h.o.tick().await;
+    assert_eq!(count(&h), 1);
 }

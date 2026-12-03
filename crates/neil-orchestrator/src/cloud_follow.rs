@@ -33,6 +33,20 @@ impl CloudFollow {
     }
 }
 
+/// Automatic re-attach attempts after the attached claude exits while the cloud session was
+/// not idle (still working, or waiting on a person): at most [`MAX_REATTACH`], waiting
+/// `5 s · 2^(n-1)` before attempt `n`. A stop by the user, an idle cloud session (the turn
+/// ended: its result is on screen) or a manual attach / teleport ends it.
+pub const MAX_REATTACH: u32 = 5;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Reattach {
+    /// Attempts started so far.
+    pub tries: u32,
+    /// When the next attempt is due (`Clock::now`), or `None` while one is attached.
+    pub due: Option<i64>,
+}
+
 /// The session's claude.ai id when it can be followed: a cloud session with a valid id.
 pub(crate) fn followable_id(r: &SessionRow) -> Result<String, String> {
     if r.location != "cloud" {
@@ -50,6 +64,11 @@ impl Orchestrator {
     /// session view. Refused while the session is queued or running, for local sessions, and
     /// when no valid claude.ai id was seen.
     pub async fn follow_cloud(&self, id: &SessionId, how: CloudFollow) -> Result<(), OrchError> {
+        lock(&self.reattach).remove(id);
+        self.follow_cloud_inner(id, how).await
+    }
+
+    async fn follow_cloud_inner(&self, id: &SessionId, how: CloudFollow) -> Result<(), OrchError> {
         if let Some(reason) = self.safe_mode() {
             return Err(OrchError::SafeMode(reason));
         }
@@ -88,10 +107,16 @@ impl Orchestrator {
                         "teleport needs the session's checkout, and it is gone".into(),
                     ));
                 }
+                // `--session-id` so `claude --resume` finds the local copy after a restart.
                 (
                     Location::Local,
                     String::new(),
-                    vec!["--teleport".to_string(), csid],
+                    vec![
+                        "--teleport".to_string(),
+                        csid,
+                        "--session-id".to_string(),
+                        id.to_string(),
+                    ],
                 )
             }
         };
@@ -105,6 +130,7 @@ impl Orchestrator {
         if how == CloudFollow::Teleport {
             // From here the work is local: a restart must not re-attach to the cloud copy.
             self.d.db.set_location(id, Location::Local.as_str())?;
+            self.d.db.set_resume_claude_id(id, id.as_str())?;
         }
         self.d
             .db
@@ -134,5 +160,107 @@ impl Orchestrator {
         self.emit(id, how.event(), json!({})).await;
         self.start_ready_now().await;
         Ok(())
+    }
+
+    /// PR links already recorded for `id` (a re-attach replays the transcript: no duplicates).
+    pub(crate) fn recorded_pr_urls(&self, id: &SessionId) -> std::collections::HashSet<String> {
+        self.d
+            .db
+            .events_since(id, 0)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| e.kind == "session.pr_url")
+            .filter_map(|e| e.data.get("url")?.as_str().map(str::to_string))
+            .collect()
+    }
+
+    /// After the attached claude of a cloud session exited: schedule the next automatic
+    /// re-attach (see [`Reattach`]) or give up.
+    pub(crate) async fn after_cloud_exit(
+        &self,
+        id: &SessionId,
+        was_cloud: bool,
+        terminating: bool,
+        prev_state: &str,
+    ) {
+        let row = self.d.db.get_session(id).ok();
+        let follow = was_cloud
+            && !terminating
+            && prev_state != "idle"
+            && row
+                .as_ref()
+                .is_some_and(|r| r.archived_at.is_none() && followable_id(r).is_ok());
+        if !follow {
+            lock(&self.reattach).remove(id);
+            return;
+        }
+        let tries = lock(&self.reattach).get(id).map_or(0, |r| r.tries);
+        if tries >= MAX_REATTACH {
+            lock(&self.reattach).remove(id);
+            self.emit(
+                id,
+                "session.cloud_follow_stopped",
+                json!({"reason": format!("gave up after {tries} re-attach attempts")}),
+            )
+            .await;
+            return;
+        }
+        let wait = 5i64 << tries;
+        lock(&self.reattach).insert(
+            id.clone(),
+            Reattach {
+                tries,
+                due: Some(self.d.clock.now() + wait),
+            },
+        );
+        self.emit(
+            id,
+            "session.cloud_follow_wait",
+            json!({"attempt": tries + 1, "max": MAX_REATTACH, "in_secs": wait}),
+        )
+        .await;
+    }
+
+    /// Start the re-attaches that are due (from `tick`).
+    pub(crate) async fn reattach_due(&self) {
+        let now = self.d.clock.now();
+        let due: Vec<SessionId> = lock(&self.reattach)
+            .iter_mut()
+            .filter(|(_, r)| r.due.is_some_and(|d| d <= now))
+            .map(|(id, r)| {
+                r.due = None;
+                r.tries += 1;
+                id.clone()
+            })
+            .collect();
+        for id in due {
+            if let Err(e) = self.follow_cloud_inner(&id, CloudFollow::Attach).await {
+                lock(&self.reattach).remove(&id);
+                self.emit(
+                    &id,
+                    "session.cloud_follow_stopped",
+                    json!({"reason": e.to_string()}),
+                )
+                .await;
+            }
+        }
+    }
+
+    /// Cancel a pending automatic re-attach (the user's stop). True when one was pending.
+    pub(crate) async fn stop_following(&self, id: &SessionId) -> bool {
+        let pending = lock(&self.reattach)
+            .get(id)
+            .is_some_and(|r| r.due.is_some());
+        if !pending {
+            return false;
+        }
+        lock(&self.reattach).remove(id);
+        self.emit(
+            id,
+            "session.cloud_follow_stopped",
+            json!({"reason": "stopped"}),
+        )
+        .await;
+        true
     }
 }

@@ -285,6 +285,8 @@ pub struct Orchestrator {
     checkouts: Mutex<CheckoutFinder>,
     /// Why a session could not be started, until [`Orchestrator::take_start_failure`] reads it.
     start_failures: Mutex<HashMap<SessionId, String>>,
+    /// Cloud sessions waiting to be re-attached automatically (`crate::cloud_follow`).
+    pub(crate) reattach: Mutex<HashMap<SessionId, crate::cloud_follow::Reattach>>,
 }
 
 /// `(repo, profile work_dirs, HOME)` → a local checkout of the repository, if any.
@@ -428,6 +430,7 @@ impl Orchestrator {
             safe_mode: Mutex::default(),
             checkouts: Mutex::new(Arc::new(system_checkout)),
             start_failures: Mutex::new(HashMap::new()),
+            reattach: Mutex::new(HashMap::new()),
             settings: RwLock::new(Arc::new(Settings {
                 cfg: deps.cfg.clone(),
                 rules: deps.rules.clone(),
@@ -830,7 +833,7 @@ impl Orchestrator {
                         csid_ignore,
                         cloud,
                         csid_pending: None,
-                        pr_seen: Default::default(),
+                        pr_seen: self.recorded_pr_urls(&id),
                         pr_pending: vec![],
                     },
                 );
@@ -1243,6 +1246,9 @@ impl Orchestrator {
                 .db
                 .update_status(id, SessionStatus::Queued, SessionStatus::Terminated)?;
             self.emit(id, "session.terminated", json!({})).await;
+            return Ok(());
+        }
+        if self.stop_following(id).await {
             return Ok(());
         }
         match lock(&self.live).get_mut(id) {
@@ -1675,6 +1681,7 @@ impl Orchestrator {
                 self.emit(&id, k, d).await;
             }
         }
+        self.reattach_due().await;
         self.start_ready().await;
         self.auto_archive().await;
     }
@@ -1687,6 +1694,13 @@ impl Orchestrator {
         reason: Option<String>,
     ) {
         use SessionStatus::*;
+        let was_cloud = lock(&self.live).get(id).is_some_and(|l| l.cloud);
+        let prev_state = self
+            .d
+            .db
+            .get_session(id)
+            .map(|r| r.state)
+            .unwrap_or_default();
         // A stop is checked first: claude exits 0 on the hangup that ends it.
         let st = match code {
             _ if terminating => Terminated,
@@ -1701,6 +1715,8 @@ impl Orchestrator {
             data["reason"] = json!(r);
         }
         self.emit(id, "session.exited", data).await;
+        self.after_cloud_exit(id, was_cloud, terminating, &prev_state)
+            .await;
     }
 
     async fn auto_archive(&self) {
