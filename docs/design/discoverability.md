@@ -89,7 +89,7 @@ of secret-like keys replaced by "set">
 ```
 
 The prompt contains no secret values: it is built from docs + effective config, passed
-through the process-wide redactor (`neil_core::redact`) before it leaves Neil.
+through the process-wide redactor (`neil_runner` redact) before it leaves Neil.
 
 ### Flow
 

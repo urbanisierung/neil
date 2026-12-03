@@ -154,6 +154,8 @@ pub struct Loaded {
     pub source: Source,
     /// Keys of a working-directory `neil.toml` that were ignored (see [`CWD_ALLOWED`]).
     pub ignored: Vec<String>,
+    /// Which layer set each key (see [`super::origin::Origins`]).
+    pub origins: super::origin::Origins,
 }
 
 /// What a `neil.toml` in the working directory (e.g. inside a cloned repository) may set:
@@ -182,7 +184,7 @@ pub const CWD_ALLOWED: &[&str] = &[
     "notify.quiet.*",
 ];
 
-fn cwd_allowed(path: &str) -> bool {
+pub(crate) fn cwd_allowed(path: &str) -> bool {
     CWD_ALLOWED.iter().any(|a| match a.strip_suffix(".*") {
         Some(t) => path == t || path.starts_with(&format!("{t}.")),
         None => path == *a,
@@ -257,11 +259,18 @@ pub fn ignored_note(ignored: &[String]) -> Option<String> {
 /// Loads every existing layer, collecting one error per broken layer. No file at all yields
 /// the built-in defaults. Later paths narrow earlier ones.
 pub fn load_outcome(paths: &[PathBuf]) -> Result<Loaded, Vec<Located>> {
+    load_outcome_with(paths, &|k| std::env::var_os(k))
+}
+
+/// [`load_outcome`] with an explicit environment (decides which layer each path is).
+pub fn load_outcome_with(paths: &[PathBuf], env: EnvFn<'_>) -> Result<Loaded, Vec<Located>> {
+    let kinds = super::origin::classify_paths(paths, env);
+    let mut origins = super::origin::Origins::default();
     let mut acc: Option<Config> = None;
     let mut layers = Vec::new();
     let mut errs = Vec::new();
     let mut ignored = Vec::new();
-    for p in paths {
+    for (p, kind) in paths.iter().zip(kinds) {
         let located = |line, col, err| Located {
             file: Some(p.clone()),
             line,
@@ -300,6 +309,9 @@ pub fn load_outcome(paths: &[PathBuf]) -> Result<Loaded, Vec<Located>> {
                 }
             }
         }
+        if let Ok(t) = toml::from_str::<toml::Table>(&s) {
+            origins.push(kind, p.clone(), t);
+        }
         layers.push(p.clone());
         acc = Some(match acc {
             Some(b) => merge_narrowing(b, c),
@@ -319,6 +331,7 @@ pub fn load_outcome(paths: &[PathBuf]) -> Result<Loaded, Vec<Located>> {
         layers,
         source,
         ignored,
+        origins,
     })
 }
 
@@ -382,7 +395,7 @@ fn non_empty(env: EnvFn<'_>, k: &str) -> Option<PathBuf> {
 }
 
 /// User-level config candidates in precedence order (weakest first).
-fn user_paths(env: EnvFn<'_>) -> Vec<PathBuf> {
+pub(crate) fn user_paths(env: EnvFn<'_>) -> Vec<PathBuf> {
     let mut v = Vec::new();
     if let Some(x) = non_empty(env, "XDG_CONFIG_HOME") {
         v.push(x.join("neil/neil.toml"));

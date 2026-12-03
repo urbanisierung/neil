@@ -631,22 +631,23 @@ fn walk<'a>(v: &'a toml::Value, key: &str) -> Option<&'a toml::Value> {
     Some(cur)
 }
 
-/// The last layer that contains `key`, with its value there.
-fn layer_value(layers: &[PathBuf], key: &str) -> Option<(PathBuf, toml::Value)> {
-    layers.iter().rev().find_map(|p| {
-        let v: toml::Value = toml::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
-        walk(&v, key).map(|x| (p.clone(), x.clone()))
-    })
+/// The origin of `key` (the layer whose value is effective) and its value there.
+fn layer_value(
+    origins: &neil_core::config::Origins,
+    key: &str,
+) -> Option<(neil_core::config::Origin, toml::Value)> {
+    let o = origins.of(key);
+    let p = o.path.clone()?;
+    let v: toml::Value = toml::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
+    let x = walk(&v, key)?.clone();
+    Some((o, x))
 }
 
-fn print_one(d: &FieldDoc, layers: &[PathBuf]) {
-    println!("{}", d.path);
-    println!("  {}", d.summary);
-    println!("  default: {}", d.default);
-    match layer_value(layers, d.path) {
-        Some((p, v)) => {
+fn print_value(d: &FieldDoc, key: &str, origins: &neil_core::config::Origins) {
+    match layer_value(origins, key) {
+        Some((o, v)) => {
             println!("  current: {v}");
-            println!("  set by: {}", p.display());
+            println!("  set by: {}", o.describe());
         }
         None => {
             println!("  current: {}", d.default);
@@ -655,9 +656,19 @@ fn print_one(d: &FieldDoc, layers: &[PathBuf]) {
     }
 }
 
+fn print_one(d: &FieldDoc, origins: &neil_core::config::Origins) {
+    println!("{}", d.path);
+    println!("  {}", d.summary);
+    println!("  default: {}", d.default);
+    print_value(d, d.path, origins);
+}
+
 /// `neil config explain [KEY]`.
 pub fn explain(key: Option<&str>, explicit: Option<&Path>) -> ExitCode {
     let layers = wire::config_paths(explicit);
+    let origins = neil_core::config::load_outcome(&layers)
+        .map(|l| l.origins)
+        .unwrap_or_default();
     let Some(key) = key else {
         let mut sections: Vec<&str> = Vec::new();
         for d in docs::FIELDS {
@@ -688,18 +699,9 @@ pub fn explain(key: Option<&str>, explicit: Option<&Path>) -> ExitCode {
                 println!("{key}");
                 println!("  {}", d.summary);
                 println!("  default: {}", d.default);
-                match layer_value(&layers, key) {
-                    Some((p, v)) => {
-                        println!("  current: {v}");
-                        println!("  set by: {}", p.display());
-                    }
-                    None => {
-                        println!("  current: {}", d.default);
-                        println!("  set by: default");
-                    }
-                }
+                print_value(d, key, &origins);
             } else {
-                print_one(d, &layers);
+                print_one(d, &origins);
             }
             ExitCode::SUCCESS
         }

@@ -16,7 +16,9 @@ pub mod template;
 pub mod validate;
 
 pub use def::{Step, Trigger, Workflow};
-pub use discover::{LoadError, Loaded, Origin, discover, load_file, repo_dir, user_dir};
+pub use discover::{
+    LoadError, Loaded, Origin, discover, load_file, repo_dir, user_dir, user_dirs, user_dirs_from,
+};
 pub use engine::{Engine, LogLine, RunOpts, RunReport, StepReport};
 pub use history::History;
 pub use host::{ClaudeReq, GhRead, GhWrite, Host, ProcOut, ProcSpec, SessionState};

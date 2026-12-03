@@ -28,6 +28,7 @@ or from triggers. Each scheduled workflow also gets **Schedule: run \<name\> now
 
 | Location | Trust |
 |---|---|
+| `~/.config/neil/workflows/*.toml` (`$XDG_CONFIG_HOME/neil/workflows`, `%APPDATA%\neil\workflows`) | yours: trusted; next to your `neil.toml`; wins over `~/.neil/workflows` on a name clash |
 | `~/.neil/workflows/*.toml` | yours: trusted |
 | `<repo>/.neil/workflows/*.toml` | **untrusted** until `neil wf trust <file>`; the trust is the file's sha256, so any edit makes it untrusted again |
 

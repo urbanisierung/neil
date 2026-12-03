@@ -422,10 +422,10 @@ fn check_profiles(ls: &mut [Loaded], cfg: &neil_core::config::Config) {
     }
 }
 
-/// User dir first (wins on a name clash), then the repository of the working directory.
+/// User dirs first (config dir, then `~/.neil`; the first wins on a name clash), then the repository of the working directory.
 pub fn dirs() -> Vec<(PathBuf, Origin)> {
     let mut v = vec![];
-    if let Some(u) = neil_workflow::user_dir() {
+    for u in neil_workflow::user_dirs() {
         v.push((u, Origin::User));
     }
     if let Some(r) = std::env::current_dir()
