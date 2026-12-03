@@ -469,7 +469,14 @@ fn command_feedback_confirms_or_explains() {
 #[test]
 fn spawn_refusal_toast_shows_the_whole_reason() {
     let slug: neil_core::RepoSlug = "acme/api".parse().unwrap();
-    let why = neil_orchestrator::no_checkout_message(&slug);
+    let why = neil_orchestrator::no_checkout_message(
+        &slug,
+        &[
+            "/home/u/code".into(),
+            "/home/u/src".into(),
+            "/home/u".into(),
+        ],
+    );
     let t = cmd_feedback_for(
         "Session queued for acme/api",
         false,
@@ -481,7 +488,9 @@ fn spawn_refusal_toast_shows_the_whole_reason() {
             .starts_with("Not done — invalid repo: no local clone of acme/api")
     );
     assert!(
-        t.text.ends_with("under [[repos]] in neil.toml"),
+        t.text
+            .contains("searched /home/u/code, /home/u/src, /home/u")
+            && t.text.ends_with("to the profile's work_dirs"),
         "{}",
         t.text
     );

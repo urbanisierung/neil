@@ -341,3 +341,230 @@ impl std::fmt::Debug for RepoFinder {
             .finish_non_exhaustive()
     }
 }
+
+// ---- a known repository's checkout (cloud sessions start in it) ---------------------------
+
+/// Extra folders under HOME searched for a repository's checkout, besides
+/// [`detect::WORK_DIR_NAMES`] (case matters on Linux; `ghq` and Go keep `host/owner/repo`).
+const EXTRA_CHECKOUT_DIRS: [&str; 10] = [
+    "workspace",
+    "Workspace",
+    "Projects",
+    "Code",
+    "Dev",
+    "github",
+    "GitHub",
+    "Documents/GitHub",
+    "ghq",
+    "go/src",
+];
+/// Folders below each searched folder (3 reaches `ghq` / Go's `github.com/owner/repo`).
+const CHECKOUT_DEPTH: usize = 3;
+/// Folders read in all, and the time the search may take.
+const CHECKOUT_MAX_DIRS: usize = 4000;
+const CHECKOUT_BUDGET: Duration = Duration::from_secs(5);
+
+/// Where [`find_checkout`] looks, in order: `configured` (a profile's `work_dirs`, `~`
+/// expanded), then the common checkout folders under `home` that exist, then `home` itself
+/// (its direct children only). De-duplicated.
+pub fn checkout_search_dirs(p: &dyn Probe, configured: &[String], home: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = configured.iter().map(|d| expand(d, home)).collect();
+    for n in detect::WORK_DIR_NAMES
+        .iter()
+        .chain(EXTRA_CHECKOUT_DIRS.iter())
+    {
+        let d = home.join(n);
+        if p.is_dir(&d) && !out.contains(&d) {
+            out.push(d);
+        }
+    }
+    if !out.iter().any(|d| d == home) {
+        out.push(home.to_path_buf());
+    }
+    out
+}
+
+/// Whether a remote URL names `slug` on GitHub (ssh, https, an ssh host alias such as
+/// `github.com-work`; owner and name compared without case, as GitHub does).
+pub fn remote_names(url: &str, slug: &RepoSlug) -> bool {
+    let s = url.trim();
+    // `git@github.com-work:owner/repo` (an ssh-config alias) → read as github.com.
+    let norm = match s.split_once(':') {
+        Some((h, rest))
+            if !s.contains("://")
+                && h.rsplit('@').next().is_some_and(|h| {
+                    h.eq_ignore_ascii_case("github.com")
+                        || h.to_ascii_lowercase().starts_with("github.com-")
+                }) =>
+        {
+            format!("git@github.com:{}", rest.trim_start_matches('/'))
+        }
+        _ => s.to_string(),
+    };
+    detect::github_slug(&norm).is_some_and(|f| f.as_str().eq_ignore_ascii_case(slug.as_str()))
+}
+
+/// The checkout of `slug` under `dirs` (see [`checkout_search_dirs`]): a git repository, up
+/// to [`CHECKOUT_DEPTH`] folders down (`home`: 1), any of whose remotes names `slug`.
+/// Folders named like the repository are tried first. `None` when not found in time.
+pub fn find_checkout(
+    p: &dyn Probe,
+    slug: &RepoSlug,
+    dirs: &[PathBuf],
+    home: Option<&Path>,
+) -> Option<PathBuf> {
+    let deadline = Instant::now() + CHECKOUT_BUDGET;
+    let git = p.which("git")?;
+    let name = slug.as_str().rsplit('/').next().unwrap_or_default();
+    let mut repos: Vec<PathBuf> = Vec::new();
+    let mut reads = 0usize;
+    for root in dirs {
+        let depth = if Some(root.as_path()) == home {
+            1
+        } else {
+            CHECKOUT_DEPTH
+        };
+        if detect::is_repo(p, root) {
+            repos.push(root.clone());
+            continue;
+        }
+        let mut level = vec![root.clone()];
+        for _ in 0..depth {
+            let mut next = Vec::new();
+            for d in level {
+                if Instant::now() >= deadline || reads >= CHECKOUT_MAX_DIRS {
+                    break;
+                }
+                reads += 1;
+                for n in p.read_dir_names(&d, CHECKOUT_MAX_DIRS) {
+                    if n.starts_with('.') || n == "node_modules" || n == "target" {
+                        continue;
+                    }
+                    let c = d.join(&n);
+                    if detect::is_repo(p, &c) {
+                        if !repos.contains(&c) {
+                            repos.push(c);
+                        }
+                    } else if p.is_dir(&c) {
+                        next.push(c);
+                    }
+                }
+            }
+            level = next;
+        }
+    }
+    // Likely matches first: the folder is named like the repository.
+    repos.sort_by_key(|r| {
+        !r.file_name()
+            .is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case(name))
+    });
+    for r in repos {
+        let left = deadline.checked_duration_since(Instant::now())?;
+        let ds = r.to_string_lossy();
+        let args = ["-C", &ds, "config", "--get-regexp", r"^remote\..*\.url$"];
+        if let Some((0, out)) = p.run(&git, &args, left.min(Duration::from_millis(500)))
+            && out
+                .lines()
+                .filter_map(|l| l.split_once(' ').map(|(_, u)| u))
+                .any(|u| remote_names(u, slug))
+        {
+            return Some(r);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod checkout_tests {
+    use super::*;
+    use crate::onboard::SystemProbe;
+
+    fn slug(s: &str) -> RepoSlug {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn remote_forms() {
+        let s = slug("Owner/Repo");
+        for u in [
+            "git@github.com:owner/repo.git",
+            "git@github.com:Owner/Repo",
+            "https://github.com/owner/repo.git",
+            "https://user@github.com/OWNER/repo/",
+            "ssh://git@github.com/owner/repo.git",
+            "git@github.com-work:owner/repo.git",
+        ] {
+            assert!(remote_names(u, &s), "{u}");
+        }
+        for u in [
+            "git@gitlab.com:owner/repo.git",
+            "https://github.com/owner/repo2.git",
+            "git@example.com:owner/repo.git",
+        ] {
+            assert!(!remote_names(u, &s), "{u}");
+        }
+    }
+
+    fn git_repo(dir: &Path, remotes: &[(&str, &str)]) {
+        std::fs::create_dir_all(dir).unwrap();
+        let ok = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        for (n, u) in remotes {
+            std::process::Command::new("git")
+                .args(["remote", "add", n, u])
+                .current_dir(dir)
+                .status()
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn finds_deep_case_insensitive_and_non_origin_checkouts() {
+        if SystemProbe.which("git").is_none() {
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        // ghq layout, three levels down, ssh remote in another case.
+        git_repo(
+            &h.join("ghq/github.com/acme/api"),
+            &[("origin", "git@github.com:ACME/API.git")],
+        );
+        // A fork: the picked repository is `upstream`, the folder named differently.
+        git_repo(
+            &h.join("Projects/my-web"),
+            &[
+                ("origin", "https://github.com/me/web.git"),
+                ("upstream", "https://github.com/acme/web.git"),
+            ],
+        );
+        // A clone directly under HOME.
+        git_repo(
+            &h.join("tool"),
+            &[("origin", "https://github.com/acme/tool")],
+        );
+        let dirs = checkout_search_dirs(&SystemProbe, &[], h);
+        let f = |s| find_checkout(&SystemProbe, &slug(s), &dirs, Some(h));
+        assert_eq!(f("acme/api"), Some(h.join("ghq/github.com/acme/api")));
+        assert_eq!(f("acme/web"), Some(h.join("Projects/my-web")));
+        assert_eq!(f("acme/tool"), Some(h.join("tool")));
+        assert_eq!(f("acme/missing"), None);
+    }
+
+    #[test]
+    fn configured_dirs_come_first_then_defaults() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        std::fs::create_dir(h.join("code")).unwrap();
+        let d = checkout_search_dirs(&SystemProbe, &["~/work-here".into()], h);
+        assert_eq!(
+            d,
+            vec![h.join("work-here"), h.join("code"), h.to_path_buf()]
+        );
+    }
+}

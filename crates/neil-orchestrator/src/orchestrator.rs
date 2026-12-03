@@ -264,12 +264,19 @@ pub fn error_chain(e: &(dyn std::error::Error + 'static)) -> String {
     out
 }
 
-/// The refusal for a cloud session whose repository has no checkout on this machine.
-pub fn no_checkout_message(slug: &RepoSlug) -> String {
+/// The refusal for a cloud session whose repository has no checkout on this machine;
+/// `searched` are the folders the search looked in.
+pub fn no_checkout_message(slug: &RepoSlug, searched: &[std::path::PathBuf]) -> String {
+    let where_ = if searched.is_empty() {
+        String::new()
+    } else {
+        let l: Vec<String> = searched.iter().map(|d| d.display().to_string()).collect();
+        format!(" (searched {})", l.join(", "))
+    };
     format!(
-        "no local clone of {slug}: a cloud session starts in the repository's checkout \
-         (claude --cloud uses its GitHub remote and branch). Clone it into a work folder, \
-         or set `path` for {slug} under [[repos]] in neil.toml"
+        "no local clone of {slug} found{where_}: a cloud session starts in the repository's \
+         checkout (claude --cloud uses its GitHub remote and branch). Set `path` for {slug} \
+         under [[repos]] in neil.toml, or add its parent folder to the profile's work_dirs"
     )
 }
 
@@ -329,12 +336,18 @@ pub fn system_checkout(
     home: Option<&std::path::Path>,
 ) -> Option<std::path::PathBuf> {
     use neil_core::onboard::{SystemProbe, pick};
-    let dirs = pick::search_dirs(&SystemProbe, work_dirs, home?);
-    pick::RepoFinder::new(Box::new(SystemProbe), dirs, None)
-        .local()
-        .into_iter()
-        .find(|r| &r.slug == slug)
-        .map(|r| r.path)
+    let home = home?;
+    let dirs = pick::checkout_search_dirs(&SystemProbe, work_dirs, home);
+    let t = std::time::Instant::now();
+    let found = pick::find_checkout(&SystemProbe, slug, &dirs, Some(home));
+    tracing::debug!(
+        %slug,
+        ?dirs,
+        found = ?found,
+        ms = t.elapsed().as_millis() as u64,
+        "checkout search"
+    );
+    found
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -538,7 +551,16 @@ impl Orchestrator {
                 if let (None, None, Some(slug)) = (&r.dir, &repo_dir, &r.repo) {
                     return Err(ConfigError::invalid(
                         "repo",
-                        no_checkout_message(slug),
+                        no_checkout_message(
+                            slug,
+                            &home.as_deref().map_or_else(Vec::new, |h| {
+                                neil_core::onboard::pick::checkout_search_dirs(
+                                    &neil_core::onboard::SystemProbe,
+                                    &profile.work_dirs,
+                                    h,
+                                )
+                            }),
+                        ),
                     )
                     .into());
                 }
