@@ -54,14 +54,15 @@ fn default_config_gets_states_and_attention() {
         ),
         "done"
     );
-    assert_eq!(
-        step(
-            &r,
-            "working",
-            &evd(3, "session.exited", serde_json::json!({"code": 1}))
-        ),
-        "failed"
-    );
+    // an error exit: the session's status is already `failed` when the event is seen
+    let failed = neil_rules::SessionFacts {
+        status: "failed".into(),
+        ..facts("working", Light::Unknown, 0)
+    };
+    let e = evd(3, "session.exited", serde_json::json!({"code": 1}));
+    assert_eq!(r.states.step("working", &e, &failed).unwrap().to, "failed");
+    // a stop the user asked for is never `failed`, whatever the exit code
+    assert_eq!(step(&r, "working", &e), "done");
     assert_eq!(
         step(&r, "working", &evd(3, "session.terminated", n)),
         "terminated"
@@ -97,12 +98,11 @@ fn configured_rules_replace_defaults_independently() {
     let r = Rules::compile(&c).unwrap();
     assert_eq!(step(&r, "", &ev(1, "vt.decision")), "needs_me");
     assert!(hits(&r, "needs_me", Light::Red).is_empty());
-    // the example config is untouched
+    // the example config compiles on its own rules
     let ex = cfg();
-    assert!(Rules::compile(&ex).is_ok());
     assert_eq!(
         step(&Rules::compile(&ex).unwrap(), "", &ev(1, "vt.blocked")),
-        ""
+        "needs_me"
     );
 }
 

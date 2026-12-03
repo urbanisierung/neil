@@ -6,7 +6,7 @@
 name = "needs_me"
 light = "red"
 enter = 'event.kind == "vt.decision" || event.kind == "vt.blocked"'
-exit = 'event.kind == "user.answered" || event.kind == "vt.decision_cleared"'
+exit = 'event.kind == "user.answered" || event.kind == "vt.decision_cleared" || event.kind == "vt.blocked_cleared"'
 
 [[state]]
 name = "stalled"
@@ -32,7 +32,7 @@ enter = 'event.kind == "session.spawned"'
 [[state]]
 name = "failed"
 light = "red"
-enter = 'event.kind == "session.failed" || (event.kind == "session.exited" && event.data.code != 0)'
+enter = '(event.kind == "session.failed" || event.kind == "session.exited") && session.status == "failed"'
 
 [[state]]
 name = "done"
