@@ -145,3 +145,41 @@ fn status_never_carries_secret_words() {
         assert!(!s.contains("sk-") && !s.contains("password"), "{}", c.id);
     }
 }
+
+#[test]
+fn prompt_has_target_rules_and_only_item_sections() {
+    use neil_core::capabilities::{claude_prompt, find};
+    use neil_core::config::docs::schema_markdown;
+    let c = find("notifications").unwrap();
+    let target = Path::new("/home/u/.config/neil/neil.toml");
+    let md = schema_markdown(Some(c.sections));
+    let p = claude_prompt(Some(c), target, "user", &md, "notify.sound = true");
+    assert!(p.contains("/home/u/.config/neil/neil.toml (user)"));
+    assert!(p.contains("Goal: Notifications"));
+    assert!(p.contains("neil secret set"));
+    assert!(p.contains("neil config check /home/u/.config/neil/neil.toml"));
+    assert!(p.contains("`notify.sound`"));
+    assert!(!p.contains("`surface.web.enabled`"));
+    let g = claude_prompt(None, target, "user", &schema_markdown(None), "");
+    assert!(!g.contains("Goal:"));
+    assert!(g.contains("`surface.web.enabled`"));
+}
+
+#[test]
+fn schema_json_shape() {
+    let v = neil_core::config::docs::schema_json();
+    assert!(v["layer_order"].is_string());
+    assert!(v["cwd_allowed"].as_array().unwrap().len() > 3);
+    assert!(
+        v["secret_rule"]
+            .as_str()
+            .unwrap()
+            .contains("neil secret set")
+    );
+    let f = v["fields"].as_array().unwrap();
+    assert_eq!(f.len(), FIELDS.len());
+    let n = f.iter().find(|x| x["path"] == "notify.sound").unwrap();
+    for k in ["summary", "default", "tier"] {
+        assert!(n[k].is_string());
+    }
+}

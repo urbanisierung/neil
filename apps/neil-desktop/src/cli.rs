@@ -173,6 +173,20 @@ pub enum ConfigCmd {
     Explain { key: Option<String> },
     /// The config layer paths, marking which exist and where `neil init` writes
     Path,
+    /// Every setting with its default and tier, for tools and Claude (`--format md|json`)
+    Schema {
+        #[arg(long, default_value = "md", value_parser = ["md", "json"])]
+        format: String,
+    },
+    /// A ready prompt asking Claude to edit your config (optionally for one capability)
+    Prompt {
+        /// Capability id (see `neil capabilities`)
+        #[arg(long)]
+        item: Option<String>,
+        /// File to edit (default: your user config)
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]

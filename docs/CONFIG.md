@@ -37,7 +37,7 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 
 ## Every setting: what it does and its default
 
-No file is needed: with no config Neil runs on these defaults. `neil config explain [KEY]` prints the same text with the current value and the layer that set it; `neil init` writes only the keys you change. This table is generated from the code (`neil_core::config::docs`) and a test keeps it current.
+No file is needed: with no config Neil runs on these defaults. `neil config explain [KEY]` prints the same text with the current value and the layer that set it; `neil init` writes only the keys you change. This table is generated from the code (`neil_core::config::docs`) and a test keeps it current. `neil config schema [--format md|json]` prints the whole schema for tools, and `neil config prompt [--item ID] [--file PATH]` prints a ready prompt for asking Claude to edit your config (secret-like values shown as "set", output redacted).
 
 <!-- config-docs:begin -->
 | Key | Explanation | Default |

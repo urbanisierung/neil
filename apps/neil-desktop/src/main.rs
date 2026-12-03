@@ -134,6 +134,12 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Some(Cmd::Config(ConfigCmd::Explain { key })) => {
             Ok(doctor::explain(key.as_deref(), cli.config.as_deref()))
         }
+        Some(Cmd::Config(ConfigCmd::Schema { format })) => Ok(doctor::schema(&format)),
+        Some(Cmd::Config(ConfigCmd::Prompt { item, file })) => Ok(doctor::prompt(
+            item.as_deref(),
+            file.as_deref(),
+            cli.config.as_deref(),
+        )),
         Some(Cmd::Config(ConfigCmd::Path)) => Ok(doctor::config_path(cli.config.as_deref())),
         Some(Cmd::Doctor { json }) => Ok(doctor::run(json, &paths)),
         Some(Cmd::Capabilities { json }) => Ok(capabilities::run(json, &paths)),

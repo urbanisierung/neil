@@ -229,6 +229,68 @@ fn cell(s: &str) -> String {
     s.replace('|', "\\|")
 }
 
+impl Tier {
+    pub fn word(self) -> &'static str {
+        match self {
+            Tier::Required => "required",
+            Tier::Wizard => "wizard",
+            Tier::Later => "later",
+            Tier::Advanced => "advanced",
+        }
+    }
+}
+
+/// Layer order, weakest first (what `neil config schema` states).
+pub const LAYER_ORDER: &str = "default < /etc/neil/neil.toml (system) < user config < ./neil.toml (project, restricted to CWD_ALLOWED) < $NEIL_CONFIG < --config";
+
+/// The rule that keeps credentials out of files.
+pub const SECRET_RULE: &str = "Never write tokens, passwords or API keys into any config file; store them with `neil secret set`.";
+
+fn in_sections(d: &FieldDoc, sections: Option<&[&str]>) -> bool {
+    match sections {
+        None => true,
+        Some(s) => s.contains(&d.path.split('.').next().unwrap_or(d.path)),
+    }
+}
+
+/// The schema as markdown, optionally limited to the given top-level sections.
+pub fn schema_markdown(sections: Option<&[&str]>) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("Layer order (weakest first): {LAYER_ORDER}\n"));
+    out.push_str(&format!(
+        "A project `./neil.toml` may only set: {}\n",
+        super::CWD_ALLOWED.join(", ")
+    ));
+    out.push_str(&format!("{SECRET_RULE}\n"));
+    out.push_str("Workflow files: see docs/WORKFLOWS.md.\n\n");
+    out.push_str("| Key | Explanation | Default | Tier |\n|---|---|---|---|\n");
+    for d in FIELDS.iter().filter(|d| in_sections(d, sections)) {
+        out.push_str(&format!(
+            "| `{}` | {} | {} | {} |\n",
+            cell(d.path),
+            cell(d.summary),
+            cell(d.default),
+            d.tier.word()
+        ));
+    }
+    out
+}
+
+/// The schema as stable JSON for tools.
+pub fn schema_json() -> serde_json::Value {
+    serde_json::json!({
+        "layer_order": LAYER_ORDER,
+        "cwd_allowed": super::CWD_ALLOWED,
+        "secret_rule": SECRET_RULE,
+        "fields": FIELDS.iter().map(|d| serde_json::json!({
+            "path": d.path,
+            "summary": d.summary,
+            "default": d.default,
+            "tier": d.tier.word(),
+        })).collect::<Vec<_>>(),
+    })
+}
+
 /// The docs as a markdown table (`Key | Explanation | Default`), for `docs/CONFIG.md`.
 pub fn markdown_table() -> String {
     let mut out = String::from("| Key | Explanation | Default |\n|---|---|---|\n");

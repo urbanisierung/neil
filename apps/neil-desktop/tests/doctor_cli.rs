@@ -364,3 +364,53 @@ fn unknown_notify_channel_warns_but_config_loads() {
         err(&o)
     );
 }
+
+#[test]
+fn config_schema_json_lists_notify_sound() {
+    let e = Env::new(true);
+    let o = e.neil(&["config", "schema", "--format", "json"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let v: serde_json::Value = serde_json::from_str(&out(&o)).unwrap();
+    assert!(
+        v["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["path"] == "notify.sound")
+    );
+    let md = out(&e.neil(&["config", "schema"]));
+    assert!(md.contains("`notify.sound`"));
+}
+
+#[test]
+fn config_prompt_item_is_scoped() {
+    let e = Env::new(true);
+    e.write_cfg("[notify]\nsound = false\n");
+    let o = e.neil(&["config", "prompt", "--item", "notifications"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let t = out(&o);
+    assert!(t.contains("notify.sound"), "{t}");
+    assert!(!t.contains("surface."), "{t}");
+    assert!(t.contains(&e.cfg().display().to_string()), "{t}");
+    assert!(t.contains("neil secret set"));
+}
+
+#[test]
+fn config_prompt_unknown_item_exits_2() {
+    let e = Env::new(true);
+    let o = e.neil(&["config", "prompt", "--item", "notificatons"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(err(&o).contains("notifications"), "{}", err(&o));
+}
+
+#[test]
+fn config_prompt_redacts_token_in_prompts_base() {
+    let e = Env::new(true);
+    let tok = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    e.write_cfg(&format!("[prompts]\nbase = \"use {tok} please\"\n"));
+    let o = e.neil(&["config", "prompt", "--item", "prompts"]);
+    let t = out(&o);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(t.contains("prompts.base"), "{t}");
+    assert!(!t.contains(tok), "{t}");
+}

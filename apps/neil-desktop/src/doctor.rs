@@ -717,6 +717,96 @@ pub fn explain(key: Option<&str>, explicit: Option<&Path>) -> ExitCode {
     }
 }
 
+// ---------- config schema / prompt ----------
+
+/// `neil config schema [--format md|json]`.
+pub fn schema(format: &str) -> ExitCode {
+    if format == "json" {
+        println!("{:#}", docs::schema_json());
+    } else {
+        print!("{}", docs::schema_markdown(None));
+    }
+    ExitCode::SUCCESS
+}
+
+fn secret_like(key: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    [
+        "token", "secret", "password", "passwd", "api_key", "api-key", "apikey",
+    ]
+    .iter()
+    .any(|w| k.contains(w))
+}
+
+/// Effective values of the given sections, like `neil config explain`, secret-like keys as "set".
+fn current_values(sections: Option<&[&str]>, origins: &neil_core::config::Origins) -> String {
+    let mut out = String::new();
+    for d in docs::FIELDS.iter().filter(|d| {
+        sections.is_none_or(|s| s.contains(&d.path.split('.').next().unwrap_or(d.path)))
+    }) {
+        let (val, by) = match layer_value(origins, d.path) {
+            Some((o, v)) => (v.to_string(), o.describe()),
+            None => (d.default.to_string(), "default".to_string()),
+        };
+        let val = if secret_like(d.path) && by != "default" {
+            "\"set\"".to_string()
+        } else {
+            val
+        };
+        out.push_str(&format!("{} = {val}  (set by: {by})\n", d.path));
+    }
+    out
+}
+
+/// `neil config prompt [--item ID] [--file PATH]`.
+pub fn prompt(item: Option<&str>, file: Option<&Path>, explicit: Option<&Path>) -> ExitCode {
+    use neil_core::capabilities;
+    let cap = match item {
+        None => None,
+        Some(id) => match capabilities::find(id) {
+            Some(c) => Some(c),
+            None => {
+                eprintln!("neil: {id}: unknown capability");
+                let mut near: Vec<&str> = capabilities::ALL
+                    .iter()
+                    .map(|c| c.id)
+                    .filter(|c| c.contains(id) || id.contains(c) || lev(c, id) <= 4)
+                    .collect();
+                if near.is_empty() {
+                    near = capabilities::ALL.iter().map(|c| c.id).take(8).collect();
+                }
+                eprintln!("Did you mean: {}", near.join(", "));
+                eprintln!("List every capability with: neil capabilities");
+                return ExitCode::from(2);
+            }
+        },
+    };
+    let env = |k: &str| std::env::var_os(k);
+    let target = file
+        .map(Path::to_path_buf)
+        .or_else(|| user_config_path(&env))
+        .unwrap_or_else(|| PathBuf::from("neil.toml"));
+    let layers = wire::config_paths(explicit);
+    let origins = neil_core::config::load_outcome(&layers)
+        .map(|l| l.origins)
+        .unwrap_or_default();
+    let sections = cap.map(|c| c.sections);
+    let label = if file.is_some() {
+        "chosen file"
+    } else {
+        "user config"
+    };
+    let text = capabilities::claude_prompt(
+        cap,
+        &target,
+        label,
+        &docs::schema_markdown(sections),
+        &current_values(sections, &origins),
+    );
+    print!("{}", neil_runner::Redactor::default().redact(&text));
+    ExitCode::SUCCESS
+}
+
 // ---------- config path ----------
 
 /// `neil config path`: every layer, weakest first, and the file `neil init` writes.

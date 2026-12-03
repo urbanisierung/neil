@@ -311,6 +311,45 @@ pub fn markdown_table() -> String {
     s
 }
 
+/// The prompt that asks Claude to edit Neil's configuration (design: discoverability section 2).
+/// Pure. `schema_md` and `current` must already be filtered to the item and free of secret
+/// values; the caller passes the result through the process-wide redactor.
+pub fn claude_prompt(
+    item: Option<&Capability>,
+    target: &std::path::Path,
+    layer_label: &str,
+    schema_md: &str,
+    current: &str,
+) -> String {
+    let mut p = format!(
+        "You are editing Neil's configuration. Target file: {} ({layer_label}).\n",
+        target.display()
+    );
+    if let Some(c) = item {
+        let _ = writeln!(p, "Goal: {} \u{2014} {}", c.title, c.summary);
+    }
+    let dir = target.parent().unwrap_or(target);
+    let _ = writeln!(
+        p,
+        "Rules: edit only {} (and files under {}/workflows for workflows); keep comments; never write tokens/passwords/API keys (use `neil secret set`); after editing run `neil config check {}` and fix every error.",
+        target.display(),
+        dir.display(),
+        target.display()
+    );
+    let _ = writeln!(p, "Schema:\n{}", schema_md.trim_end());
+    let _ = writeln!(
+        p,
+        "Current effective values and their origin:\n{}",
+        current.trim_end()
+    );
+    p
+}
+
+/// The capability with this id.
+pub fn find(id: &str) -> Option<&'static Capability> {
+    ALL.iter().find(|c| c.id == id)
+}
+
 pub static ALL: &[Capability] = &[
     Capability {
         id: "sessions.cloud",
