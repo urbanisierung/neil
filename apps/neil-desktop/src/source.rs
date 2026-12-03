@@ -60,7 +60,7 @@ struct Lookup {
 ///
 /// PRs are registered (discovery) only from exact data: a
 /// `https://github.com/<owner>/<repo>/pull/<n>` link for the session's own repository in
-/// the session's recorded events, or the open PR whose head is the branch checked out in a
+/// the session's recorded events (a cloud session's screen gives `session.pr_url`), or the open PR whose head is the branch checked out in a
 /// local session's working directory. A PR already tracked by another session is never
 /// taken over.
 pub struct GithubPrSource<E: Exec> {
@@ -527,6 +527,28 @@ mod tests {
         // Other-repo link ignored; another session never gets it; no repeat `pr.seen`.
         assert!(db.prs_for(&other).unwrap().is_empty());
         assert!(src.poll().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn pr_link_read_off_a_cloud_screen_is_tracked() {
+        // what the orchestrator records when a cloud session prints its PR link
+        let db = Db::open_in_memory().unwrap();
+        let id = session(&db, "cloud", None);
+        db.append_event(
+            &NewEvent {
+                session_id: id.clone(),
+                kind: "session.pr_url".into(),
+                data: serde_json::json!({"url": "https://github.com/acme/api/pull/42"}),
+            },
+            5,
+        )
+        .unwrap();
+        let m = MockExec::new();
+        m.ok("gh_pr_view", VIEW).ok("gh_pr_checks", "[]");
+        let src = source(m, &db, Arc::new(AtomicI64::new(10)));
+        assert_eq!(kinds(&src.poll().await.unwrap()), ["pr.seen"]);
+        let rows = db.prs_for(&id).unwrap();
+        assert_eq!((rows[0].repo.as_str(), rows[0].number), ("acme/api", 42));
     }
 
     #[tokio::test]

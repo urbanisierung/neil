@@ -201,6 +201,10 @@ struct Live {
     cloud: bool,
     /// An id seen at the end of a line on the last read (see [`crate::csid::harvest`]).
     csid_pending: Option<String>,
+    /// PR links already recorded (`session.pr_url`), and those seen at the end of a line on
+    /// the last read (see [`crate::pr_urls::harvest`]).
+    pr_seen: std::collections::HashSet<String>,
+    pr_pending: Vec<String>,
 }
 
 impl Live {
@@ -796,6 +800,8 @@ impl Orchestrator {
                         csid_ignore,
                         cloud,
                         csid_pending: None,
+                        pr_seen: Default::default(),
+                        pr_pending: vec![],
                     },
                 );
                 self.emit(&id, "session.spawned", json!({"pid": sp.pid}))
@@ -1515,6 +1521,7 @@ impl Orchestrator {
         let mut exits = vec![];
         let mut probes = vec![];
         let mut csids = vec![];
+        let mut pr_urls = vec![];
         {
             let mut g = lock(&self.live);
             for (id, l) in g.iter_mut() {
@@ -1525,6 +1532,15 @@ impl Orchestrator {
                     if let Some(c) = found {
                         l.csid_known = true;
                         csids.push((id.clone(), c));
+                    }
+                }
+                // PR links the cloud session prints (its PR tracker reads them from events).
+                if l.cloud && l.agent.screen_signals() {
+                    let urls = crate::pr_urls::harvest(&**lock(&l.vt), &mut l.pr_pending);
+                    for url in urls {
+                        if l.pr_seen.insert(url.clone()) {
+                            pr_urls.push((id.clone(), url));
+                        }
                     }
                 }
                 let code = match l.exit.as_mut().map(|r| r.try_recv()) {
@@ -1606,6 +1622,10 @@ impl Orchestrator {
         // claude.ai jump target: first id seen wins, never overwritten (storage enforces it).
         for (id, c) in csids {
             let _ = self.d.db.set_cloud_session_id(&id, &c);
+        }
+        // Log-only: a link says nothing about the session's state.
+        for (id, url) in pr_urls {
+            self.record(&id, "session.pr_url", json!({"url": url}));
         }
         for (id, code, terminating, reason) in exits {
             self.finish(&id, code, terminating, reason).await;

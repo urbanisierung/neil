@@ -131,3 +131,45 @@ async fn blocking_screen_needs_the_user_and_notifies() {
     assert!(kinds(&h, &id).contains(&"vt.blocked_cleared".to_string()));
     assert_eq!(h.db.get_session(&id).unwrap().state, "working");
 }
+
+#[tokio::test]
+async fn pr_links_on_a_cloud_screen_are_recorded_once_each() {
+    let h = harness(
+        cfg(),
+        vec![b"Created https://github.com/acme/api/pull/42 for you.\r\n".to_vec()],
+    );
+    let id = h.o.spawn(req("x")).await.unwrap();
+    h.o.tick().await;
+    h.o.tick().await;
+    // cut at the right margin (claude breaks the line itself): never recorded
+    h.fake
+        .push_output(
+            &id,
+            format!(
+                "{:>width$}\r\n3\r\n",
+                "https://github.com/acme/api/pull/4",
+                width = 120
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    h.fake
+        .push_output(&id, b"and https://github.com/acme/web/pull/7 too\r\n")
+        .unwrap();
+    h.o.tick().await;
+    h.o.tick().await;
+    let urls: Vec<String> =
+        h.db.events_since(&id, 0)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.kind == "session.pr_url")
+            .map(|e| e.data["url"].as_str().unwrap().to_string())
+            .collect();
+    assert_eq!(
+        urls,
+        [
+            "https://github.com/acme/api/pull/42",
+            "https://github.com/acme/web/pull/7"
+        ]
+    );
+}

@@ -4,6 +4,7 @@ pub mod archive;
 mod csid;
 pub mod narro;
 mod orchestrator;
+mod pr_urls;
 pub mod queue;
 pub mod tree;
 pub mod watchdog;

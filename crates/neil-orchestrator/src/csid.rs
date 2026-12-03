@@ -10,7 +10,7 @@ use neil_core::claude_ai::session_id_char as id_char;
 
 /// Logical lines of the screen (rows the terminal auto-wrapped are joined), each with
 /// whether its last row reaches the right margin.
-fn lines(vt: &dyn VtEngine) -> Vec<(String, bool)> {
+pub(crate) fn lines(vt: &dyn VtEngine) -> Vec<(String, bool)> {
     let size = vt.size();
     let mut out: Vec<(String, bool)> = vec![];
     let mut joined = false;
