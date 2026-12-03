@@ -67,6 +67,9 @@ fn all(d: &SafeDir) -> Vec<Shape> {
         },
         Shape::GitRevParse { dir: d.clone() },
         Shape::GitStatus { dir: d.clone() },
+        Shape::GhSearchPrs {
+            role: PrSearchRole::Author,
+        },
     ]
 }
 
@@ -84,7 +87,8 @@ fn _exhaustive(x: &Shape) {
         | Shape::GhPrLastComment { .. }
         | Shape::GhApiGet { .. }
         | Shape::GitRevParse { .. }
-        | Shape::GitStatus { .. } => {}
+        | Shape::GitStatus { .. }
+        | Shape::GhSearchPrs { .. } => {}
     }
 }
 
@@ -94,7 +98,7 @@ fn names_cover_all_variants() {
     let got: BTreeSet<_> = all(&d).iter().map(Shape::name).collect();
     let want: BTreeSet<_> = Shape::NAMES.iter().copied().collect();
     assert_eq!(got, want);
-    assert_eq!(Shape::NAMES.len(), 12);
+    assert_eq!(Shape::NAMES.len(), 13);
     for w in Shape::WRITE_NAMES {
         assert!(Shape::NAMES.contains(w));
     }
@@ -670,4 +674,33 @@ fn api_get_paths_etag_and_scan() {
             assert!(sh.validate().is_err(), "{bad}");
         }
     }
+}
+
+#[test]
+fn gh_search_prs_argv() {
+    for (role, flag) in [
+        (PrSearchRole::Author, "--author=@me"),
+        (PrSearchRole::ReviewRequested, "--review-requested=@me"),
+    ] {
+        let sh = Shape::GhSearchPrs { role };
+        let r = sh.render();
+        assert_eq!(r.program(), "gh");
+        assert_eq!(
+            r.argv(),
+            s(&[
+                "search",
+                "prs",
+                flag,
+                "--state=open",
+                "--json",
+                neil_runner::shape::SEARCH_PRS_FIELDS,
+                "--limit",
+                "100",
+            ])
+        );
+        assert_eq!(sh.name(), "gh_search_prs");
+        assert!(!sh.is_write());
+        assert!(sh.validate().is_ok());
+    }
+    assert!(!Shape::WRITE_NAMES.contains(&"gh_search_prs"));
 }
