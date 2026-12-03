@@ -313,7 +313,46 @@ pub fn launch(h: GuiHandle) {
         .with_title("Neil")
         .with_surface_size(dioxus_native::LogicalSize::new(w, hgt))
         .with_min_surface_size(dioxus_native::LogicalSize::new(480, 320));
-    dioxus_native::launch_cfg(app::App, vec![], vec![Box::new(attrs)]);
+    // `launch_cfg` builds its own tokio runtime and drops it when the window closes. Called
+    // from the app's async `main`, that drop panics ("Cannot drop a runtime in a context where
+    // blocking is not allowed"), so leave the async context first.
+    outside_async(|| dioxus_native::launch_cfg(app::App, vec![], vec![Box::new(attrs)]));
+}
+
+/// Run blocking code that may build and drop a tokio runtime of its own. Inside a
+/// multi-thread runtime (even on its `block_on` thread) the thread leaves the async
+/// context for the call; outside any runtime it just runs `f`.
+pub fn outside_async<R>(f: impl FnOnce() -> R) -> R {
+    if tokio::runtime::Handle::try_current().is_ok() {
+        tokio::task::block_in_place(f)
+    } else {
+        f()
+    }
+}
+
+#[cfg(test)]
+mod outside_async_tests {
+    use super::outside_async;
+
+    fn build_and_drop_runtime() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .build()
+            .expect("runtime");
+        drop(rt);
+    }
+
+    /// The window toolkit builds a runtime inside `launch`; from the async `main` that
+    /// drop used to panic.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn runtime_dropped_inside_async_context_is_allowed() {
+        assert!(std::panic::catch_unwind(build_and_drop_runtime).is_err());
+        outside_async(build_and_drop_runtime);
+    }
+
+    #[test]
+    fn runs_plainly_outside_a_runtime() {
+        assert_eq!(outside_async(|| 7), 7);
+    }
 }
 
 #[cfg(test)]
