@@ -120,7 +120,8 @@ impl Orchestrator {
             )));
         }
         let agent: neil_core::Agent = row.agent.parse().unwrap_or_default();
-        let cfg = &self.d.cfg;
+        let cfg_arc = self.cfg();
+        let cfg = &*cfg_arc;
         let profile = neil_core::config::profile(cfg, &row.profile)
             .ok_or_else(|| ConfigError::invalid("profile", format!("unknown {:?}", row.profile)))?;
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);

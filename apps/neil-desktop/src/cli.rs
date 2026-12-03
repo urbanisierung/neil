@@ -94,6 +94,9 @@ pub enum Cmd {
     Init(crate::init::InitArgs),
     /// Integrations: status table, guided setup, live tests (docs/design/integrations-onboarding.md)
     Connect(ConnectArgs),
+    /// Sessions a restart of Neil left behind: list them, resume one (claude --resume)
+    #[command(subcommand)]
+    Sessions(SessionsCmd),
     /// Check Claude, git, gh, the data folder and the config; every failure has a fix line
     Doctor {
         #[arg(long)]
@@ -139,6 +142,22 @@ pub struct ConnectArgs {
     /// Reports (or the test result) as JSON
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Subcommand)]
+pub enum SessionsCmd {
+    /// Sessions left from an earlier run, resumable or not (with the reason)
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Resume one (or --all, or pick interactively) with `claude --resume`; hosts it until it
+    /// ends. A leftover claude process is never stopped by Neil.
+    Resume {
+        id: Option<String>,
+        #[arg(long, conflicts_with = "id")]
+        all: bool,
+    },
 }
 
 #[derive(Subcommand)]

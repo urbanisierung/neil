@@ -8,6 +8,7 @@ mod detach;
 mod doctor;
 mod init;
 mod plugin;
+mod sessions;
 mod source;
 mod tools;
 #[cfg(feature = "web")]
@@ -252,6 +253,13 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 }
             }
             Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Sessions(c)) => {
+            let w = Arc::new(wire::build_wire_cfg(
+                cli_cfg!(&paths),
+                cli.profile.as_deref(),
+            )?);
+            sessions::run(w, c).await
         }
         Some(Cmd::Init(a)) => init::run(a, cli.config.as_deref()),
         #[cfg(feature = "gui")]
@@ -745,6 +753,7 @@ async fn start_ready(
         neil_update::spawn_startup_check(env!("CARGO_PKG_VERSION"), wire::data_dir(&w.cfg));
     }
     w.orchestrator.recover().await?;
+    sessions::announce(&w);
     let stop = CancellationToken::new();
     let mut status = wire::StartupStatus::ready(source);
     status.local_note = wire::local_note(paths);

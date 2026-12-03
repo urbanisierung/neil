@@ -107,7 +107,12 @@ impl SessionBackend for ToolingBackend {
     async fn spawn(&self, mut spec: SpawnSpec) -> Result<SpawnedSession, BackendError> {
         // Registered CLI tools are `claude` argv; opencode sessions get none (unsupported).
         if spec.agent == neil_core::Agent::Claude {
-            spec.extra = self.extras(&spec.profile).map_err(BackendError::Spawn)?;
+            // The orchestrator's own args (`--session-id` / `--resume`) stay first: a tool's
+            // argv may take several values and would swallow what follows.
+            let own = std::mem::take(&mut spec.extra.args);
+            let mut x = self.extras(&spec.profile).map_err(BackendError::Spawn)?;
+            x.args.splice(0..0, own);
+            spec.extra = x;
         }
         self.inner.spawn(spec).await
     }

@@ -106,3 +106,7 @@ Linux and macOS use a Unix PTY; Windows uses ConPTY through portable-pty. Proces
 uses `ps` + signals on Unix and `taskkill /T /F` on Windows. Tested here on Linux with a fake
 `claude` script (`crates/neil-backend/tests/local_claude.rs`); macOS and Windows are built
 by CI but the local backend has not been exercised against a real `claude` there.
+
+## After a restart
+
+Local Claude Code sessions run with `--session-id <neil id>` so they can be resumed (`neil sessions resume`, or the palette) after Neil restarted; see [UX.md](UX.md#sessions-left-after-a-restart). Nothing is configured for this; there is no setting.

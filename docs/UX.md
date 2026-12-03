@@ -314,6 +314,17 @@ Everything Neil talks to in one list, sorted worst first (spec: [design/integrat
 - **Error** (`103-integration-error`): each problem with why it matters and its one fix; `Enter` does the first (`y` copies a command, `o` opens a page, `e` opens a file); `t` tests again. `d` turns off/on, `x` forgets the stored secret, `?` names the docs page, `Esc` goes back.
 - Light theme (`104-integrations-light`), palette "connect" (`105-palette-connect`). `ONLY=integrations scripts/ui-shots.sh` makes these six on `NEIL_DEMO_INTEGRATIONS=mixed` (fixed reports, a failing fake test, nothing stored or written).
 
+### Sessions left after a restart
+
+When Neil stops (quit, crash, reboot) its sessions' terminals end with it. On the next start Neil keeps each such session's record (status `failed`, event `session.lost`) and marks it `resumable` or `not_resumable` with a reason:
+
+- **Resumable:** a local Claude Code session that was started with `--session-id <its Neil id>` and whose working directory still exists.
+- **Not resumable (record kept, reason shown):** cloud sessions, sessions that never started, sessions started before this feature (no stored id), opencode sessions, a missing working directory.
+
+Offer: one stderr line at start (`neil: N session(s) from the last run can be resumed`), a toast in the window and palette entries `Resume session: <title>`. CLI: `neil sessions list [--json]` and `neil sessions resume [<id> | --all]` (no argument on a terminal asks per session; the command hosts the sessions until they end, like `neil spawn`; it needs Neil not to be running, otherwise resume from the window). Resume runs `claude --resume <id>` in the stored directory, re-checked against the profile's `work_dirs`.
+
+Neil never kills a leftover process (a pid can be reused). It stores the pid and, on Linux, the process start time; if that same process still runs, resume is refused with the pid and you close it yourself. Where the start time is unknown (macOS, Windows) the check cannot tell, so close an old `claude` before resuming. Titles shown are the stored, redacted ones; no environment or secret is printed.
+
 ### Session info panel
 
 `Shift+S` (or palette "Session info") swaps the inspector for a panel like Claude Code's session sidebar (`90-session-info`, `91-palette-info`). It shows only what Neil really has; anything else is `—` with the reason:
