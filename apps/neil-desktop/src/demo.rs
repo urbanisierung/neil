@@ -1138,7 +1138,7 @@ fn demo_setup(kind: &str, dir: &std::path::Path) -> Result<neil_ui::gui::SetupHo
     match kind {
         "partial" => std::fs::write(
             &written,
-            "# My Neil settings\n\n[profiles.work]\nlabel = \"Work\"\ndefault_location = \"local\"\n\n\
+            "# My Neil settings\n\n[profiles.work]\nlabel = \"Work\"\ndefault_location = \"local\"\nwork_dirs = [\"~/src\"]\n\n\
              # The API, cloned locally\n[[repos]]\nslug = \"acme/api\"\n",
         )?,
         "broken" => std::fs::write(
