@@ -62,6 +62,31 @@ pub trait VtEngine: Send {
     /// Rows joined by `\n`, trailing blanks trimmed per row and at the end.
     fn screen_text(&self) -> String;
     fn title(&self) -> Option<String>;
+    /// [`Self::screen_text`] with every row the terminal wrapped ([`Self::row_wrapped`])
+    /// joined to the next one instead of a `\n`: one logical line per output line, so an
+    /// id or URL cut at the terminal width reads whole. Trailing blanks are trimmed per
+    /// logical line and at the end. Engines that report no wrap flags give the same text
+    /// as `screen_text`. For callers that scan for ids / URLs; not what probes judge.
+    fn screen_text_unwrapped(&self) -> String {
+        let size = self.size();
+        let mut out = String::new();
+        let mut line = String::new();
+        for r in 0..size.rows {
+            let t = self.row_text(r);
+            if self.row_wrapped(r) && r + 1 < size.rows {
+                // the wrapped row is full: put back the blanks `row_text` trimmed off
+                let pad = usize::from(size.cols).saturating_sub(crate::decision::cells(&t));
+                line.push_str(&t);
+                line.extend(std::iter::repeat_n(' ', pad));
+                continue;
+            }
+            line.push_str(&t);
+            out.push_str(line.trim_end());
+            out.push('\n');
+            line.clear();
+        }
+        out.trim_end().to_string()
+    }
     /// The terminal wrapped `row` onto the next row (auto-wrap: the two rows are one line of
     /// output). `false` when the engine does not know.
     fn row_wrapped(&self, _row: u16) -> bool {

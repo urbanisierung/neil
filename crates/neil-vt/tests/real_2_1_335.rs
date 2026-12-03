@@ -293,3 +293,30 @@ fn context_report_of_2_1_335() {
         );
     }
 }
+
+#[test]
+fn a_url_wrapped_at_the_terminal_width_reads_whole_unwrapped() {
+    let url = "https://claude.ai/code/session_0123456789abcdefABCDEFGH";
+    let mut e = Vt100Engine::new(Size { rows: 10, cols: 80 });
+    // starts at column 60: the terminal wraps it after 20 characters
+    let line = format!("{}{url} done", "x".repeat(59));
+    e.feed(format!("first line\r\n{line}\r\nlast").as_bytes());
+    assert!(!e.screen_text().contains(url));
+    let u = e.screen_text_unwrapped();
+    assert!(u.contains(url), "{u}");
+    assert_eq!(u, format!("first line\n{line}\nlast"));
+    // a wrap that falls on a space keeps the space
+    let mut e = Vt100Engine::new(Size { rows: 10, cols: 20 });
+    e.feed(format!("{} tail", "y".repeat(19)).as_bytes());
+    assert_eq!(
+        e.screen_text_unwrapped(),
+        format!("{} tail", "y".repeat(19))
+    );
+    // a full row that ends with a real newline is not joined
+    let mut e = Vt100Engine::new(Size { rows: 10, cols: 20 });
+    e.feed(format!("{}\r\nnext", "z".repeat(20)).as_bytes());
+    assert_eq!(
+        e.screen_text_unwrapped(),
+        format!("{}\nnext", "z".repeat(20))
+    );
+}

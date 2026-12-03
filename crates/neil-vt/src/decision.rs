@@ -559,7 +559,7 @@ fn label_col(l: &str) -> Option<usize> {
 
 /// Cells a row takes, exactly (wide characters two, nothing added): used to say a row is
 /// *full*, so it must not over-count.
-fn cells(l: &str) -> usize {
+pub(crate) fn cells(l: &str) -> usize {
     let wide = |c: &char| {
         matches!(
             u32::from(*c),
