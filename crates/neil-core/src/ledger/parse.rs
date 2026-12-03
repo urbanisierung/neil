@@ -1,0 +1,207 @@
+//! Transcript usage parser (plan §4.2). Reads only: `type`, `timestamp`, `isSidechain`,
+//! `version`, `message.id`, `message.model`, `message.usage.*`. Never `message.content`.
+use super::Tokens;
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::io::BufRead;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+
+/// Sums for one (local day, model, sidechain).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DaySum {
+    /// Local date `YYYY-MM-DD`.
+    pub day: String,
+    /// Empty when the message names none.
+    pub model: String,
+    pub sidechain: bool,
+    pub tokens: Tokens,
+    pub messages: u64,
+}
+
+/// What reading one file found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileStats {
+    /// Lines that did not parse (or had no usable timestamp).
+    pub skipped: u64,
+    /// Last `version` seen in the file.
+    pub cli_version: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Parsed {
+    pub sums: Vec<DaySum>,
+    pub skipped: u64,
+    pub cli_version: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Line {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    timestamp: Option<String>,
+    #[serde(rename = "isSidechain")]
+    is_sidechain: Option<bool>,
+    version: Option<String>,
+    message: Option<Msg>,
+}
+
+#[derive(Deserialize)]
+struct Msg {
+    id: Option<String>,
+    model: Option<String>,
+    usage: Option<Usage>,
+}
+
+#[derive(Deserialize)]
+struct Usage {
+    input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+    cache_read_input_tokens: Option<u64>,
+    cache_creation_input_tokens: Option<u64>,
+    cache_creation: Option<CacheCreation>,
+}
+
+#[derive(Deserialize)]
+struct CacheCreation {
+    ephemeral_5m_input_tokens: Option<u64>,
+    ephemeral_1h_input_tokens: Option<u64>,
+}
+
+impl Usage {
+    fn tokens(&self) -> Tokens {
+        let (w5, w1) = match &self.cache_creation {
+            Some(c) => (
+                c.ephemeral_5m_input_tokens.unwrap_or(0),
+                c.ephemeral_1h_input_tokens.unwrap_or(0),
+            ),
+            None => (self.cache_creation_input_tokens.unwrap_or(0), 0),
+        };
+        Tokens {
+            input: self.input_tokens.unwrap_or(0),
+            output: self.output_tokens.unwrap_or(0),
+            cache_read: self.cache_read_input_tokens.unwrap_or(0),
+            cache_write_5m: w5,
+            cache_write_1h: w1,
+        }
+    }
+}
+
+/// `YYYY-MM-DD` of a Unix time in a zone `offset_secs` east of UTC.
+pub fn day_string(unix: i64, offset_secs: i32) -> Option<String> {
+    let t = OffsetDateTime::from_unix_timestamp(unix.checked_add(i64::from(offset_secs))?).ok()?;
+    Some(format!(
+        "{:04}-{:02}-{:02}",
+        t.year(),
+        u8::from(t.month()),
+        t.day()
+    ))
+}
+
+struct Entry {
+    day: String,
+    model: String,
+    sidechain: bool,
+    tokens: Tokens,
+}
+
+/// Collects messages across the files of one session, one usage per `message.id`
+/// (the last one read wins), so overlapping files do not double count.
+pub struct Accumulator {
+    offset_secs: i32,
+    by_id: BTreeMap<String, Entry>,
+    /// Messages without an id are all counted.
+    anon: Vec<Entry>,
+}
+
+impl Accumulator {
+    /// `offset_secs`: the local zone, east of UTC, used to cut days.
+    pub fn new(offset_secs: i32) -> Self {
+        Self {
+            offset_secs,
+            by_id: BTreeMap::new(),
+            anon: vec![],
+        }
+    }
+
+    /// Read one transcript. `sidechain`: the file is a sub-agent file (every message counts
+    /// as sidechain even if a line does not say so).
+    pub fn read(&mut self, r: impl BufRead, sidechain: bool) -> FileStats {
+        let mut st = FileStats::default();
+        for line in r.split(b'\n') {
+            let Ok(line) = line else {
+                st.skipped += 1;
+                continue;
+            };
+            if line.iter().all(u8::is_ascii_whitespace) {
+                continue;
+            }
+            let Ok(l) = serde_json::from_slice::<Line>(&line) else {
+                st.skipped += 1;
+                continue;
+            };
+            if let Some(v) = l.version.filter(|v| !v.is_empty()) {
+                st.cli_version = Some(v);
+            }
+            if l.kind.as_deref() != Some("assistant") {
+                continue;
+            }
+            let day = l
+                .timestamp
+                .as_deref()
+                .and_then(|t| OffsetDateTime::parse(t, &Rfc3339).ok())
+                .and_then(|t| day_string(t.unix_timestamp(), self.offset_secs));
+            let (Some(day), Some(m)) = (day, l.message) else {
+                st.skipped += 1;
+                continue;
+            };
+            let e = Entry {
+                day,
+                model: m.model.unwrap_or_default(),
+                sidechain: sidechain || l.is_sidechain.unwrap_or(false),
+                tokens: m.usage.map(|u| u.tokens()).unwrap_or_default(),
+            };
+            match m.id.filter(|i| !i.is_empty()) {
+                Some(id) => {
+                    self.by_id.insert(id, e);
+                }
+                None => self.anon.push(e),
+            }
+        }
+        st
+    }
+
+    /// Sums per (day, model, sidechain), ordered.
+    pub fn finish(self) -> Vec<DaySum> {
+        let mut m: BTreeMap<(String, String, bool), DaySum> = BTreeMap::new();
+        for e in self.by_id.into_values().chain(self.anon) {
+            let s = m
+                .entry((e.day.clone(), e.model.clone(), e.sidechain))
+                .or_insert_with(|| DaySum {
+                    day: e.day,
+                    model: e.model,
+                    sidechain: e.sidechain,
+                    tokens: Tokens::default(),
+                    messages: 0,
+                });
+            s.messages += 1;
+            s.tokens.input += e.tokens.input;
+            s.tokens.output += e.tokens.output;
+            s.tokens.cache_read += e.tokens.cache_read;
+            s.tokens.cache_write_5m += e.tokens.cache_write_5m;
+            s.tokens.cache_write_1h += e.tokens.cache_write_1h;
+        }
+        m.into_values().collect()
+    }
+}
+
+/// Parse one transcript on its own.
+pub fn parse(r: impl BufRead, offset_secs: i32) -> Parsed {
+    let mut a = Accumulator::new(offset_secs);
+    let st = a.read(r, false);
+    Parsed {
+        sums: a.finish(),
+        skipped: st.skipped,
+        cli_version: st.cli_version,
+    }
+}

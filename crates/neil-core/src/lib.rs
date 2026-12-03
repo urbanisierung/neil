@@ -7,6 +7,7 @@ pub mod error;
 pub mod event;
 pub mod ids;
 pub mod integrations;
+pub mod ledger;
 pub mod light;
 pub mod local;
 pub mod notify_rt;
