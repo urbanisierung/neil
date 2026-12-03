@@ -454,7 +454,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .info-num { font-family: var(--cv-mono); font-size: var(--cv-fs-xs); color: var(--cv-fg-dim); width: 44px; text-align: right; flex: none; }
 .info-src { margin-top: var(--cv-s2); color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); }
 .info-exp { margin-top: var(--cv-s2); font-size: var(--cv-fs-sm); }
-.info-item { font-family: var(--cv-mono); font-size: var(--cv-fs-xs); color: var(--cv-fg-dim); padding: 1px 0 1px var(--cv-s3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.info-item { font-family: var(--cv-mono); font-size: var(--cv-fs-xs); color: var(--cv-fg-dim); padding: 1px 0 1px var(--cv-s3); overflow: hidden; white-space: nowrap; }
 .info-title { flex: 1; min-width: 0; font-size: var(--cv-fs-sm); }
 .info-diff { display: flex; flex-direction: row; gap: var(--cv-s2); align-items: center; margin-top: var(--cv-s2); font-family: var(--cv-mono); font-size: var(--cv-fs-xs); }
 .info-add { color: var(--cv-light-green); }
