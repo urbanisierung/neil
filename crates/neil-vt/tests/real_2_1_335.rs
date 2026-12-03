@@ -106,3 +106,42 @@ fn hard_broken_menu_without_a_known_footer_is_not_pending() {
     assert!(kind.is_none(), "{d:?}");
     assert!(d.is_none_or(|d| !d.anchored));
 }
+
+#[test]
+fn ask_user_question_with_descriptions_and_a_rule() {
+    let d = anchored("askuserquestion_120x45.txt", 4);
+    assert_eq!(d.question, "Do you prefer red or blue?");
+    let labels: Vec<_> = d.options.iter().map(|o| o.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "1. Red",
+            "2. Blue",
+            "3. Type something.",
+            "4. Chat about this"
+        ]
+    );
+    let descs: Vec<_> = d.options.iter().map(|o| o.description.as_deref()).collect();
+    assert_eq!(
+        descs,
+        [
+            Some("A warm, bold, energetic color."),
+            Some("A cool, calm, steady color."),
+            None,
+            None
+        ]
+    );
+}
+
+#[test]
+fn a_rule_between_options_needs_a_known_footer() {
+    let s = "Pick?\r\n❯ 1. Red\r\n  2. Blue\r\n────────────\r\n  3. Chat\r\n";
+    let mut e = Vt100Engine::new(Size { rows: 20, cols: 60 });
+    e.feed(s.as_bytes());
+    assert!(probe(&e, &ProbePatterns::default()).decision.is_none());
+    e.feed(
+        b"Enter to select \xc2\xb7 \xe2\x86\x91/\xe2\x86\x93 to navigate \xc2\xb7 Esc to cancel",
+    );
+    let d = extract_vt(&e).unwrap();
+    assert!(d.anchored && d.has_option(3), "{d:?}");
+}
