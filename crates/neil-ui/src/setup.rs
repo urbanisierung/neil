@@ -1551,6 +1551,10 @@ pub fn step_view(ui: &SetupUi) -> Option<StepView> {
                 let mut i = input_view(f, "Folder", "~/src");
                 i.completions.clone_from(&ui.completions);
                 i.completion = ui.completion_cursor;
+                // Half a folder name is not a mistake while completions are offered.
+                if !i.completions.is_empty() {
+                    i.problem = None;
+                }
                 i
             });
         }

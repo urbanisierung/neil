@@ -639,6 +639,7 @@ fn folder_box_completes_with_tab_and_arrows() {
     );
     let iv = step_view(&ui).unwrap().input.unwrap();
     assert_eq!(iv.completions, ["~/scratch/", "~/src/"]);
+    assert_eq!(iv.problem, None);
     assert_eq!(iv.completion, 0);
     assert!(hints(&ui).iter().any(|h| h.hint().label == "complete"));
     reduce(&mut ui, key("ArrowDown"));
