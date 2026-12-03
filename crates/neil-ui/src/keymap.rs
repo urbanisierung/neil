@@ -292,6 +292,9 @@ pub enum Action {
     ShowPaths,
     /// Hide the setup badge and checklist (palette only).
     DismissSetup,
+    /// Integrations hub: the list, or one integration's card (`open_integrations` /
+    /// `open_integrations:<id>`).
+    OpenIntegrations(Option<neil_core::integrations::Id>),
     /// Safe mode: ask about quick fix `n` (1-9; the row's number key, not bindable).
     QuickFix(u8),
     /// Safe mode: apply the fix that was asked about.
@@ -352,7 +355,12 @@ impl Action {
             "open_claude" => Self::OpenClaude,
             "open_claude_home" => Self::OpenClaudeHome,
             "open_setup" => Self::OpenSetup(None),
+            "open_integrations" => Self::OpenIntegrations(None),
             _ => {
+                if let Some(n) = s.strip_prefix("open_integrations:") {
+                    return neil_core::integrations::Id::parse(n)
+                        .map(|id| Self::OpenIntegrations(Some(id)));
+                }
                 if let Some(n) = s.strip_prefix("open_setup:") {
                     return neil_core::onboard::state::ALL_STEPS
                         .iter()
@@ -438,6 +446,7 @@ impl Keymap {
             ("shift+n", ToggleNotices),
             ("ctrl+t", ToggleTheme),
             ("shift+i", ToggleInbox),
+            ("shift+c", OpenIntegrations(None)),
             ("shift+a", ToggleAdvance),
             ("f", FollowUp),
             ("shift+j", MarkDown),

@@ -154,6 +154,10 @@ pub fn sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
                     ),
                 ),
                 h(Action::ToggleNotices, "notification trace"),
+                h(
+                    Action::OpenIntegrations(None),
+                    "integrations: connect and test",
+                ),
                 h(Action::ToggleTheme, "light / dark theme"),
                 h(
                     Action::ZoomIn,

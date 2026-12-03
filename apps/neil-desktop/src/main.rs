@@ -918,7 +918,52 @@ fn gui_handle(
         find_repos: Some(repo_finder(&w.cfg, &w.orchestrator.active_profile())),
         plugins,
         setup: Some(setup_hooks(w, status, paths)),
+        integrations: Some(integration_hooks(profile, paths)),
     }
+}
+
+/// The integrations hub on the real machine (`connect::Hooks::live`): it writes the same file
+/// setup writes, through `onboard::write`; secrets go to the keychain only.
+#[cfg(feature = "gui")]
+fn integration_hooks(
+    profile: Option<&str>,
+    paths: &[std::path::PathBuf],
+) -> neil_ui::gui::IntegrationsHooks {
+    let ctx = connect::Ctx {
+        paths: paths.to_vec(),
+        explicit: setup_target(paths),
+        profile_flag: profile.map(str::to_string),
+        tools_file: neil_tools::Registry::default_path(),
+        anu_file: neil_anu::AnuFile::default_path(),
+    };
+    let c = ctx.clone();
+    connect::gui_hooks(
+        connect::Hooks::live(ctx),
+        Arc::new(move |id| connect::card(&c, id)),
+        Arc::new(connect::open_url),
+        Arc::new(neil_ui::gui::open_file_os),
+        None,
+    )
+}
+
+/// The file setup writes and `e` opens: the highest-precedence config file in use (never
+/// the system file or `./neil.toml`), else where `neil init` would write.
+#[cfg(feature = "gui")]
+fn setup_target(paths: &[std::path::PathBuf]) -> Option<std::path::PathBuf> {
+    use std::path::{Path, PathBuf};
+    let env = |k: &str| std::env::var_os(k);
+    paths
+        .iter()
+        .rev()
+        .filter(|p| p.as_path() != Path::new("neil.toml") && !p.starts_with("/etc"))
+        .find(|p| p.is_file())
+        .cloned()
+        .or_else(|| {
+            env("NEIL_CONFIG")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        })
+        .or_else(|| neil_core::config::user_config_path(&env))
 }
 
 /// Repository search for the new-session picker: the profile's work folders (else the
@@ -955,22 +1000,8 @@ fn setup_hooks(
     paths: &[std::path::PathBuf],
 ) -> neil_ui::gui::SetupHooks {
     use neil_core::onboard::{Answers, SystemProbe, write};
-    use std::path::{Path, PathBuf};
-    let env = |k: &str| std::env::var_os(k);
-    // The file setup writes and `e` opens: the highest-precedence config file in use (never
-    // the system file or `./neil.toml`), else where `neil init` would write.
-    let target = paths
-        .iter()
-        .rev()
-        .filter(|p| p.as_path() != Path::new("neil.toml") && !p.starts_with("/etc"))
-        .find(|p| p.is_file())
-        .cloned()
-        .or_else(|| {
-            env("NEIL_CONFIG")
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-        })
-        .or_else(|| neil_core::config::user_config_path(&env));
+    use std::path::PathBuf;
+    let target = setup_target(paths);
     let cfg = w.cfg.clone();
     let ncfg = w.cfg.clone();
     let check_paths = paths.to_vec();

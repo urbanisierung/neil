@@ -617,6 +617,19 @@ pub fn top_bar_for(st: &UiState) -> TopBar {
             action: Some(Action::OpenSetup(None)),
         });
     }
+    // Integrations: only while one needs you (an error, or something missing).
+    if let Some(label) = st
+        .integrations
+        .as_ref()
+        .and_then(crate::integrations::HubInfo::pill)
+    {
+        bar.filters.push(Pill {
+            light: None,
+            label,
+            active: true,
+            action: Some(Action::OpenIntegrations(None)),
+        });
+    }
     // The bell: quiet until Neil has notified you about something you have not looked at.
     let unseen = unseen_notices(st);
     bar.filters.push(Pill {
@@ -2613,6 +2626,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         | Cmd::CheckConfig
         | Cmd::ShowPaths
         | Cmd::DismissSetup
+        | Cmd::OpenIntegrations(_)
         | Cmd::ApplyQuickFix(_) => {
             return None;
         }

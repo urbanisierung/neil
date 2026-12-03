@@ -129,9 +129,12 @@ A report never claims `connected` from a live call: status comes from cheap loca
 
 ### Hub (GUI) — H01…H04
 
-Open with `Ctrl+P` → "Integrations", or the key `I`. Palette also lists
-"Connect: <name>" for every integration, and the setup rail's later steps (`gh`, `slack`,
-`narro`, `web`, `backup`) open the matching card instead of a title-only screen.
+Open with `Ctrl+P` → "Integrations", or the key `Shift+C` (`I` was planned, but `Shift+I` is
+the inbox; bindable as `open_integrations[:<id>]`), or the top-bar pill
+"Integrations · N need you" (only while N > 0; hidden with `NEIL_NO_SETUP=1`). Palette also
+lists "Connect: <name>" for every integration (group `connect`, status as the detail), and the
+setup steps `gh`, `slack`, `narro`, `web`, `backup` open the matching card instead of a
+title-only screen (palette "Setup: …" entries and the empty states that point at them).
 
 | Screen | Keys |
 |---|---|
@@ -140,8 +143,16 @@ Open with `Ctrl+P` → "Integrations", or the key `I`. Palette also lists
 | H03 card, needs setup (Slack threads): link, scopes, masked token, required fields | `Tab` next field · `o` open token page · `Enter` save and test |
 | H04 card, error + test output (Narro missing, or token rejected) | `Enter` first fix · `y` copy command · `t` test again |
 
-Rules: the hub is modal like setup; re-check runs off the UI thread; a test shows a spinner
-line and never blocks keys; saving runs the test automatically and reports both.
+Rules: the hub is modal like setup; re-check runs off the UI thread; a test shows a
+"testing…" line and never blocks keys; saving runs the test automatically and reports both.
+
+As built: `Enter` on a card with edits stores the secret, saves the changed fields and tests,
+in that order, stopping at the first failure; without edits it does the first problem's fix
+(focus the missing field, copy the command, open the page, open the file), else tests. A
+focused field takes typed text and `Ctrl+V` (paste); while it is empty the card letters
+(`o t m d y e ?`) act instead, and `x` always types (Slack tokens start with it). The masked
+field shows bullets and a length, never a character; the buffer is moved out of the state on
+submit and wiped when the card is left.
 
 ### Terminal — H05
 
@@ -213,9 +224,9 @@ carries the same, with `"kind": "integration"` (built-in checks have `"kind": "c
 | Fact gathering, tests, secret store, config edits, `neil connect` | `apps/neil-desktop/src/connect.rs` | Uses `onboard::detect`/`Probe`, `onboard::write`, existing health code (`SlackApi::whoami`, `tools::health`, `HttpApi::me`, `Notifier`). |
 | Doctor lines | `apps/neil-desktop/src/doctor.rs` | Calls the same `assess`. |
 | Hub state, reducer, view model | `crates/neil-ui/src/integrations.rs` | `HubUi`, `HubEvent`, `HubCmd`, `reduce`; mirrors `setup.rs`. |
-| Hub shell and component | `crates/neil-ui/src/gui/integrations.rs` | `GuiHandle.integrations: Option<IntegrationsHooks>` with `reports`, `test`, `save`, `set_secret`, `forget_secret`, `set_enabled`, `open_url`. |
-| Demo fixture | `NEIL_DEMO_INTEGRATIONS=mixed` in `neil demo` | Fixed reports covering every status; fake test; writes nothing outside the demo folder. |
-| Screenshots | `docs/screenshots/92…97` via `scripts/ui-shots.sh` (`ONLY=integrations`) | |
+| Hub shell and component | `crates/neil-ui/src/gui/integrations.rs` | `GuiHandle.integrations: Option<IntegrationsHooks>` with `reports`, `card` (field values and secret presence, `connect::card`), `test`, `save`, `set_secret`, `forget_secret`, `set_enabled`, `open_url` (https only), `open_file`, `hidden`, `start`. The app adapts `connect::Hooks` with `connect::gui_hooks`. |
+| Demo fixture | `NEIL_DEMO_INTEGRATIONS=mixed` (or `=<id>`: opens on that card) in `neil demo` | Fixed reports covering every status; fake test (Narro and Slack threads fail); writes, stores, opens nothing. |
+| Screenshots | `docs/screenshots/100…105` via `scripts/ui-shots.sh` (`ONLY=integrations`) | 92…97 were already the picking shots. |
 
 Invariants kept: the web surface cannot open the hub or write anything; `./neil.toml` still
 cannot set bridges or integrations; setup and init still never handle secrets (the hub and

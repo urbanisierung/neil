@@ -11,6 +11,7 @@
 #   ONLY=setup scripts/ui-shots.sh # only the onboarding shots (80-89)
 #   ONLY=info scripts/ui-shots.sh  # only the session info panel shots (90-91)
 #   ONLY=pick scripts/ui-shots.sh  # only the folder / repository picking shots (92-97)
+#   ONLY=integrations scripts/ui-shots.sh  # only the integrations hub shots (100-105)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=docs/screenshots
@@ -424,6 +425,32 @@ key Return; key Return; typ "Fix the flaky test"; key Return; sleep 1.0   # spaw
 key ctrl+k; sleep 0.8
 park
 shot 96-new-session-repo-recent  # the last pick comes first, tagged recent
+key Escape
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == integrations ]]; then
+# --- integrations hub (`NEIL_DEMO_INTEGRATIONS`: fixed reports, fake tests and writes) ------
+NEIL_DEMO_INTEGRATIONS=mixed launch demo; fit "$W" "$H"; sleep 1.0
+park
+key shift+c; sleep 1.5           # the hub: worst first, header counts
+shot 100-integrations-hub
+key Escape; key ctrl+p; typ "connect github"; key Return; sleep 1.0
+key t; sleep 1.2                 # connected: what was found and where, then the live test
+shot 101-integration-connected
+key Escape; key Escape
+key ctrl+p; typ "connect slack threads"; key Return; sleep 1.2   # focus on the missing token
+typ "xoxb-1234567890-abcdef"     # masked; a bot token is refused while typing, with the reason
+shot 102-integration-token
+key Escape; key Escape
+key ctrl+p; typ "connect browser checks"; key Return; sleep 1.0
+key t; sleep 1.2                 # error: the problem, why, the fix command; the failed test
+shot 103-integration-error
+key Escape; key Escape
+key ctrl+t; sleep 0.6; key shift+c; sleep 1.2   # the list in the light theme
+shot 104-integrations-light
+key Escape; key ctrl+t; sleep 0.6
+key ctrl+p; typ "connect"        # every integration from the palette
+shot 105-palette-connect
 key Escape
 stop
 fi

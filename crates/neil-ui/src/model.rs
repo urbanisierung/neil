@@ -400,6 +400,9 @@ pub struct UiState {
     pub setup: Option<SetupInfo>,
     /// The config failed to load: sessions cannot start (onboarding S06).
     pub safe_mode: Option<SafeMode>,
+    /// The integrations hub as the shell knows it. `None` (the default): no hub, no palette
+    /// entries, no top-bar pill.
+    pub integrations: Option<crate::integrations::HubInfo>,
     /// Session info panel (`Shift+S`) instead of the inspector.
     pub info: bool,
     /// Newest `/context` report read off each session's screen, and when.

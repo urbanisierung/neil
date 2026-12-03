@@ -1426,9 +1426,9 @@ type Res = Result<String, String>;
 /// The hub's view of this module, as closures so a demo can swap in [`Hooks::fixture`].
 /// Every hook blocks: call it off the UI thread and off the async runtime's workers (a
 /// plain thread or `spawn_blocking`).
-// Wired into the hub by the GUI change; until then only tests use it.
+// The hub uses it with the `gui` feature; without it only tests do.
 #[derive(Clone)]
-#[allow(dead_code)]
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub struct Hooks {
     pub reports: Arc<ReportsFn>,
     pub test: Arc<TestFn>,
@@ -1461,7 +1461,7 @@ fn block_on<F: std::future::Future>(f: F) -> F::Output {
     }
 }
 
-#[allow(dead_code)]
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 impl Hooks {
     /// The real thing for `ctx`.
     pub fn live(ctx: Ctx) -> Self {
@@ -1507,6 +1507,159 @@ impl Hooks {
                 ))
             }),
         }
+    }
+}
+
+// ---------- the hub's card data and GUI hooks ----------
+
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+fn slot(t: SecretTarget, keychain: bool) -> neil_ui::integrations::SecretSlot {
+    neil_ui::integrations::SecretSlot {
+        stored: t.present.as_ref().map(SecretSource::describe),
+        name: t.name,
+        label: t.label,
+        shape: Some(t.shape),
+        storable: t.storable,
+        env_var: t.env_var,
+        keychain,
+        create_link: t.create_link,
+        create_command: t.create_command,
+        scopes: t.scopes,
+    }
+}
+
+/// What a hub card shows beyond the report: current field values (by key) and the secrets
+/// with their presence. Never a secret value.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub fn card(ctx: &Ctx, id: Id) -> neil_ui::integrations::CardData {
+    let cfg = ctx.config().unwrap_or_default();
+    let values = if id == Id::Anu {
+        let f = anu_facts(&SystemProbe, &ctx.anu_file, &ctx.profile(&cfg));
+        f.identities
+            .first()
+            .map(|i| {
+                vec![
+                    ("identity".to_string(), i.name.clone()),
+                    ("handle".to_string(), i.handle.clone().unwrap_or_default()),
+                ]
+            })
+            .unwrap_or_default()
+    } else {
+        current_values(&cfg, id)
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect()
+    };
+    let keychain = cfg!(feature = "keychain");
+    neil_ui::integrations::CardData {
+        values,
+        secrets: secrets(ctx, id, None)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|t| slot(t, keychain))
+            .collect(),
+    }
+}
+
+/// The demo's card data: the same facts as [`Facts::fixture_mixed`], nothing read.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub fn card_fixture(id: Id) -> neil_ui::integrations::CardData {
+    let target = |name: &str, label: &str, present: Option<SecretSource>| {
+        let mut t = target_from(
+            id,
+            name.into(),
+            present,
+            Some(format!(
+                "NEIL_SECRET_{}",
+                name.to_ascii_uppercase().replace('-', "_")
+            )),
+        );
+        t.label = label.into();
+        slot(t, true)
+    };
+    let kv = |v: &[(&str, &str)]| -> Vec<(String, String)> {
+        v.iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    };
+    let (values, secrets) = match id {
+        Id::SlackThreads => (
+            kv(&[("credential", "keychain:slack-user")]),
+            vec![target("slack-user", "Slack user token", None)],
+        ),
+        Id::Narro => (
+            kv(&[("allowed_hosts", "localhost"), ("bin", "narro")]),
+            vec![],
+        ),
+        Id::Notify => (kv(&[("urgency", "normal"), ("sound", "true")]), vec![]),
+        Id::Anu => (
+            kv(&[("identity", "octo"), ("handle", "github:octocat")]),
+            vec![target(
+                "anu-octo",
+                "anu API key of octo",
+                Some(SecretSource::Keychain {
+                    account: "anu-octo".into(),
+                }),
+            )],
+        ),
+        Id::Workflows => (
+            vec![],
+            vec![target("gh-token", "Workflow secret gh-token", None)],
+        ),
+        Id::Backup => (kv(&[("keep", "7"), ("interval_secs", "86400")]), vec![]),
+        _ => (vec![], vec![]),
+    };
+    neil_ui::integrations::CardData { values, secrets }
+}
+
+/// Hand an integration's page (a token page, an install page) to the system browser. Only
+/// `https://` addresses without spaces; one argv entry to a fixed program, no shell.
+#[cfg(feature = "gui")]
+pub fn open_url(u: &str) -> Result<(), String> {
+    if !u.starts_with("https://") || u.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("refusing to open an address that is not https://".into());
+    }
+    #[cfg(target_os = "macos")]
+    let (prog, args): (&str, Vec<&str>) = ("open", vec![u]);
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let (prog, args): (&str, Vec<&str>) = ("xdg-open", vec![u]);
+    #[cfg(windows)]
+    let (prog, args): (&str, Vec<&str>) = ("rundll32", vec!["url.dll,FileProtocolHandler", u]);
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(prog)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("could not start {prog}: {e}"))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// The hub's hooks from [`Hooks`] plus the card data, the opener and the editor.
+#[cfg(feature = "gui")]
+pub fn gui_hooks(
+    h: Hooks,
+    card: Arc<neil_ui::gui::HubCardFn>,
+    open_url: Arc<neil_ui::gui::OpenUrlFn>,
+    open_file: Arc<neil_ui::gui::OpenFileFn>,
+    start: Option<Option<Id>>,
+) -> neil_ui::gui::IntegrationsHooks {
+    neil_ui::gui::IntegrationsHooks {
+        reports: h.reports,
+        card,
+        test: h.test,
+        save: h.save,
+        set_secret: h.set_secret,
+        forget_secret: h.forget_secret,
+        set_enabled: h.set_enabled,
+        open_url,
+        open_file,
+        hidden: std::env::var("NEIL_NO_SETUP").as_deref() == Ok("1"),
+        start,
     }
 }
 

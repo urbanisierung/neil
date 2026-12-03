@@ -3,6 +3,7 @@ mod app;
 mod fleet;
 mod info;
 mod inspector;
+mod integrations;
 mod setup;
 mod terminal;
 mod triage;
@@ -158,6 +159,47 @@ pub struct SetupHooks {
     pub pick_folder: Arc<PickFolderFn>,
 }
 
+pub type HubReportsFn = dyn Fn() -> Vec<neil_core::integrations::Report> + Send + Sync;
+/// Current values and secrets of one card.
+pub type HubCardFn =
+    dyn Fn(neil_core::integrations::Id) -> crate::integrations::CardData + Send + Sync;
+/// `(id, entry)`: the live test.
+pub type HubTestFn = dyn Fn(neil_core::integrations::Id, Option<String>) -> neil_core::integrations::TestOutcome
+    + Send
+    + Sync;
+/// What was done, or why not (never a secret value).
+pub type HubRes = Result<String, String>;
+/// `(id, [(key, value)])`, keys as for `neil connect --set`.
+pub type HubSaveFn =
+    dyn Fn(neil_core::integrations::Id, Vec<(String, String)>) -> HubRes + Send + Sync;
+/// `(id, secret name, value)`: stored in the OS keychain only.
+pub type HubSetSecretFn =
+    dyn Fn(neil_core::integrations::Id, String, zeroize::Zeroizing<String>) -> HubRes + Send + Sync;
+pub type HubForgetFn = dyn Fn(neil_core::integrations::Id, Option<String>) -> HubRes + Send + Sync;
+pub type HubSetEnabledFn = dyn Fn(neil_core::integrations::Id, bool) -> HubRes + Send + Sync;
+/// Opens a web page (an integration's token page or install page) in the browser.
+pub type OpenUrlFn = dyn Fn(&str) -> Result<(), String> + Send + Sync;
+
+/// The integrations hub (docs/design/integrations-onboarding.md §5). Every hook blocks: the
+/// shell only calls them on `rt.spawn_blocking`. `None` on `GuiHandle` leaves the hub out
+/// (no key, no palette entries, no pill).
+pub struct IntegrationsHooks {
+    pub reports: Arc<HubReportsFn>,
+    pub card: Arc<HubCardFn>,
+    pub test: Arc<HubTestFn>,
+    pub save: Arc<HubSaveFn>,
+    pub set_secret: Arc<HubSetSecretFn>,
+    pub forget_secret: Arc<HubForgetFn>,
+    pub set_enabled: Arc<HubSetEnabledFn>,
+    pub open_url: Arc<OpenUrlFn>,
+    pub open_file: Arc<OpenFileFn>,
+    /// `NEIL_NO_SETUP=1`: no top-bar pill (the hub and its palette entries stay).
+    pub hidden: bool,
+    /// Open the hub when the window starts: `Some(None)` the list, `Some(Some(id))` a card
+    /// (the demo's `NEIL_DEMO_INTEGRATIONS=<id>`).
+    pub start: Option<Option<neil_core::integrations::Id>>,
+}
+
 /// Everything the GUI needs; built by `neil-desktop::wire`.
 pub struct GuiHandle {
     pub cfg: Arc<Config>,
@@ -203,6 +245,8 @@ pub struct GuiHandle {
     pub plugins: PluginHooks,
     /// First-run setup, safe mode and the config status (`None`: off).
     pub setup: Option<SetupHooks>,
+    /// The integrations hub (`None`: off).
+    pub integrations: Option<IntegrationsHooks>,
 }
 
 /// The handle the window draws from, swapped once safe mode ends (see [`reload`]).

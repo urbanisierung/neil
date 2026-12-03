@@ -302,6 +302,16 @@ Neil never needs a config to start. No config file means built-in defaults; the 
 - **Empty fleet** (`87-setup-empty`): "No sessions yet", primary action `n`, a dismissible setup checklist, and a "Setup" group in the palette.
 - **Safe mode** (`88-safe-mode`): shown when the config is invalid. A banner and every problem with file, line, key and a plain explanation. Existing sessions stay viewable and answerable; spawning, workflows, bridges, web and plugins are off. Fix the file (`e` opens it); when it is valid again Neil leaves safe mode (a restart may be needed in the GUI).
 
+### Integrations hub
+
+Everything Neil talks to in one list, sorted worst first (spec: [design/integrations-onboarding.md](design/integrations-onboarding.md), guide: [INTEGRATIONS.md](INTEGRATIONS.md)). Open it with `Shift+C`, palette "Integrations" / "Connect: <name>", or the top-bar pill "Integrations · N need you" (only while N > 0, never with `NEIL_NO_SETUP=1`). Modal like setup; re-checks and tests run off the UI thread and never block keys.
+
+- **List** (`100-integrations-hub`): header "3 need you · 7 connected · 3 off"; each row: name, what was found (mono), the purpose (dim), the status tag. `j`/`k` move, `Enter` opens (on the first missing field), `t` tests the row, `T` tests every connected one, `r` re-checks, `Esc` closes.
+- **Connected card** (`101-integration-connected`): Found, each fact with its source (`PATH`, `gh auth status`, `keychain`), and the test output.
+- **Needs setup** (`102-integration-token`): numbered steps to get the token, `o` opens the page (Slack: a new app with the scopes filled in), the scopes in words, a masked field (bullets and a length, never a character; `Ctrl+V` pastes; a bot token is refused while typing), required fields with their one-line help and where to find the value; optional fields under "More" (`m`). `Enter` stores the secret, saves the fields and runs the test.
+- **Error** (`103-integration-error`): each problem with why it matters and its one fix; `Enter` does the first (`y` copies a command, `o` opens a page, `e` opens a file); `t` tests again. `d` turns off/on, `x` forgets the stored secret, `?` names the docs page, `Esc` goes back.
+- Light theme (`104-integrations-light`), palette "connect" (`105-palette-connect`). `ONLY=integrations scripts/ui-shots.sh` makes these six on `NEIL_DEMO_INTEGRATIONS=mixed` (fixed reports, a failing fake test, nothing stored or written).
+
 ### Session info panel
 
 `Shift+S` (or palette "Session info") swaps the inspector for a panel like Claude Code's session sidebar (`90-session-info`, `91-palette-info`). It shows only what Neil really has; anything else is `—` with the reason:
@@ -389,6 +399,9 @@ the fleet by profile.
 | `67-fleet-by-profile` | `NEIL_DEMO_GROUP=profile neil demo`: groups "Personal" / "Work" |
 | `90-session-info` | `Shift+S`: session info panel (environment, `/context` breakdown, connectors `—`, PR with 7 failing checks) |
 | `91-palette-info` | palette "session info" |
+| `100-integrations-hub` | `Shift+C`: integrations hub, worst first, header counts |
+| `101-integration-connected` / `102-integration-token` / `103-integration-error` | cards: found facts + test; token steps, scopes, masked field with a refused bot token; problem with its fix + failed test |
+| `104-integrations-light` / `105-palette-connect` | the hub in the light theme; palette "connect" |
 
 `CHECK=1 scripts/ui-shots.sh` is the visual regression gate: it renders into a temp dir,
 masks the clock-driven regions (header age, timeline "ago" column, plus per-shot rectangles

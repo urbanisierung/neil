@@ -685,10 +685,31 @@ pub async fn run() -> Result<ExitCode> {
             .as_deref()
             .map(|k| demo_setup(k, &dir))
             .transpose()?,
+        integrations: demo_integrations(),
     });
     stop.cancel();
     let _ = std::fs::remove_dir_all(&dir);
     Ok(ExitCode::SUCCESS)
+}
+
+/// `NEIL_DEMO_INTEGRATIONS=mixed` (or `=<id>`: the hub opens on that card): the hub on fixed
+/// reports covering every status, a fake test (one fails), fake writes. Nothing is stored,
+/// written, opened or sent; no keychain, no network.
+#[cfg(feature = "gui")]
+fn demo_integrations() -> Option<neil_ui::gui::IntegrationsHooks> {
+    let v = std::env::var("NEIL_DEMO_INTEGRATIONS").ok()?;
+    let start = match v.as_str() {
+        "mixed" | "" => None,
+        id => Some(Some(neil_core::integrations::Id::parse(id)?)),
+    };
+    Some(crate::connect::gui_hooks(
+        crate::connect::Hooks::fixture(),
+        Arc::new(crate::connect::card_fixture),
+        // The demo opens nothing: the page is only named in the toast.
+        Arc::new(|_| Ok(())),
+        Arc::new(|_, _| Err("the demo opens nothing".into())),
+        start,
+    ))
 }
 
 /// Setup hooks on fixtures for `NEIL_DEMO_SETUP` (screenshots): detection is a fixture,

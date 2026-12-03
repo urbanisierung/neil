@@ -58,6 +58,8 @@ Cargo features: `gui`, `ghostty` (needs Zig), `web` (default), `plugins` (defaul
 
 `cargo run -p neil-desktop --features gui` — three panes: fleet, terminal, inspector.
 Design, interaction model and safety invariants: [docs/UX.md](docs/UX.md).
+Integrations (GitHub, Slack threads, Narro, tools, workflows, …) are set up and tested in one
+place: the hub (`Shift+C`) or `neil connect`, see [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 
 ![Sessions list with a decision card](docs/screenshots/02-fleet.png)
 
@@ -117,6 +119,7 @@ neil config path                     # the config layers, which exist, where `ne
 neil backup [--out PATH]             # consistent db snapshot (safe while running)
 neil restore PATH                    # replace the db from a backup (Neil must be quit)
 neil secret set slack-webhook        # stdin -> keychain (feature `keychain`)
+neil connect [NAME] [--test|--on|--off|--forget|--set k=v --token-stdin] [--json]   # integrations: see, set up, test
 neil plugin install DIR | list [--json] | enable NAME --grant a,b|--grant-all | disable NAME | remove NAME
 ```
 

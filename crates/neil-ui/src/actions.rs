@@ -101,6 +101,9 @@ pub enum Cmd {
     ShowPaths,
     /// The badge and rail checklist were dismissed: the shell remembers it.
     DismissSetup,
+    /// Open the integrations hub, on this integration's card when given. The shell runs
+    /// the re-check off the UI thread.
+    OpenIntegrations(Option<neil_core::integrations::Id>),
     /// Safe mode: apply this fix after the confirm. The shell reads the file, calls
     /// `QuickFix::render`, writes with `write::write` (backup, atomic) and reloads.
     ApplyQuickFix(crate::model::QuickFix),
@@ -484,7 +487,14 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             }
             None => toast(st, "unknown wizard"),
         },
+        // Setup steps that are an integration open its card in the hub (when there is one).
+        Action::OpenSetup(Some(step))
+            if st.integrations.is_some() && crate::integrations::step_card(step).is_some() =>
+        {
+            vec![Cmd::OpenIntegrations(crate::integrations::step_card(step))]
+        }
         Action::OpenSetup(step) => vec![Cmd::OpenSetup(step)],
+        Action::OpenIntegrations(id) => vec![Cmd::OpenIntegrations(id)],
         Action::OpenConfigFile => vec![Cmd::OpenConfigFile(None)],
         Action::ExplainSetting => vec![Cmd::ExplainSetting],
         Action::CheckConfig => vec![Cmd::CheckConfig],

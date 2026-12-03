@@ -442,6 +442,61 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .setup-rail-foot { display: flex; flex-direction: row; gap: var(--cv-s2); }
 .setup-problem > .setup-num { width: auto; min-width: 8px; padding: 0 6px; border: 1px solid transparent; font-size: var(--cv-fs-xs); }
 
+/* --- integrations hub (H01–H04): the setup card's look; rows, facts, problems, secrets ----
+   Flexbox only (no grid), colours only from --cv-* tokens, so both themes follow. */
+.hub-card { width: 820px; gap: var(--cv-s3); padding: var(--cv-s4) var(--cv-s5); }
+.hub-card.hub-wide { width: 1040px; }
+.hub-counts { font-family: var(--cv-mono); font-size: var(--cv-fs-sm); }
+.hub-rows { display: flex; flex-direction: column; border-top: 1px solid var(--cv-border); }
+.hub-row { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s3); flex: none; padding: 6px var(--cv-s2); border-bottom: 1px solid var(--cv-border); border-left: 2px solid transparent; }
+.hub-row.cur { background: var(--cv-sel); border-left-color: var(--cv-accent); }
+.hub-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.hub-row-head { display: flex; flex-direction: row; align-items: baseline; gap: var(--cv-s3); }
+.hub-name { flex: none; width: 190px; font-weight: 600; color: var(--cv-fg); overflow: hidden; white-space: nowrap; }
+.hub-summary { flex: 1; min-width: 0; color: var(--cv-fg); font-family: var(--cv-mono); font-size: var(--cv-fs-xs); overflow: hidden; white-space: nowrap; }
+.hub-purpose { color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); padding-left: 202px; overflow: hidden; white-space: nowrap; }
+.hub-tag { flex: none; min-width: 72px; justify-content: center; }
+.tag.setup-warn { background: var(--cv-warn-bg); border-color: var(--cv-warn-border); }
+.hub-test { flex: none; font-size: var(--cv-fs-xs); }
+.hub-empty { padding: var(--cv-s3) var(--cv-s2); }
+.hub-body { display: flex; flex-direction: row; align-items: flex-start; gap: var(--cv-s5); }
+/* Explicit column widths: Blitz measures wrapped text before a `flex: 1` column is sized. */
+.hub-main { width: 572px; flex: none; display: flex; flex-direction: column; gap: var(--cv-s2); }
+.hub-main.hub-solo { width: 992px; }
+.hub-side { width: 396px; flex: none; display: flex; flex-direction: column; gap: var(--cv-s2); }
+.hub-facts { display: flex; flex-direction: column; gap: 2px; }
+.hub-fact { display: flex; flex-direction: row; align-items: baseline; gap: var(--cv-s2); font-size: var(--cv-fs-sm); }
+.hub-fact-k { flex: none; width: 120px; color: var(--cv-fg-faint); overflow: hidden; white-space: nowrap; }
+.hub-fact-v { flex: 0 1 auto; min-width: 0; color: var(--cv-fg); font-family: var(--cv-mono); font-size: var(--cv-fs-xs); overflow-wrap: anywhere; }
+.hub-fact-src { flex: none; color: var(--cv-fg-dim); font-size: var(--cv-fs-xs); padding: 0 6px; border-radius: var(--cv-r-sm); border: 1px solid var(--cv-border); }
+.hub-problem { display: flex; flex-direction: column; gap: 3px; padding: var(--cv-s2) var(--cv-s3); border-radius: var(--cv-r); border: 1px solid var(--cv-warn-border); background: var(--cv-warn-bg); }
+.hub-problem-what { color: var(--cv-fg); font-size: var(--cv-fs-sm); font-weight: 600; }
+.hub-problem .hub-problem-what { color: var(--cv-warn-fg); }
+.hub-problem-why { color: var(--cv-warn-fg); font-size: var(--cv-fs-xs); }
+.hub-fix { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); margin-top: 2px; }
+.hub-fix-label { flex: none; color: var(--cv-warn-fg); font-size: var(--cv-fs-xs); font-weight: 600; }
+.hub-fix-cmd { flex: 1; min-width: 0; padding: 2px 6px; border-radius: var(--cv-r-sm); background: var(--cv-bg); border: 1px solid var(--cv-border); color: var(--cv-fg); font-family: var(--cv-mono); font-size: var(--cv-fs-xs); overflow-wrap: anywhere; }
+.hub-problem-line { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); }
+.hub-problem-line .hub-problem-what { font-weight: 400; }
+.hub-dot { display: block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--cv-light-yellow); }
+.hub-secret { display: flex; flex-direction: column; gap: var(--cv-s2); padding-bottom: var(--cv-s2); border-bottom: 1px solid var(--cv-border); }
+.hub-field-label { color: var(--cv-fg); font-size: var(--cv-fs-sm); font-weight: 600; }
+.hub-steps { display: flex; flex-direction: column; gap: 2px; }
+.hub-step { display: flex; flex-direction: row; align-items: baseline; gap: var(--cv-s2); font-size: var(--cv-fs-sm); }
+.hub-step-text { flex: 1; min-width: 0; color: var(--cv-fg-dim); }
+.hub-link { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); }
+.hub-link-text { color: var(--cv-accent); font-family: var(--cv-mono); font-size: var(--cv-fs-xs); }
+.hub-scopes { display: flex; flex-direction: column; gap: 1px; }
+.hub-scopes-k { color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); }
+.hub-scope { color: var(--cv-fg-dim); font-size: var(--cv-fs-xs); padding-left: var(--cv-s3); }
+.hub-count { margin-left: auto; color: var(--cv-fg-faint); font-family: var(--cv-font); font-size: var(--cv-fs-xs); }
+.hub-mask { letter-spacing: 0.1em; color: var(--cv-fg); }
+.setup-input.hub-focus { border-color: var(--cv-accent); }
+.hub-help { color: var(--cv-fg-dim); font-size: var(--cv-fs-xs); }
+.hub-hint { color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); }
+.hub-more { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); padding-top: var(--cv-s1); }
+.hub-code .setup-code-line { white-space: normal; overflow-wrap: anywhere; }
+
 /* Session info panel (Shift+S) */
 .info-head { display: flex; flex-direction: row; justify-content: space-between; align-items: center; }
 .info-close { text-transform: none; letter-spacing: 0; font-weight: 400; display: flex; gap: var(--cv-s1); align-items: center; }

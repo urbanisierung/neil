@@ -369,6 +369,39 @@ fn setup_items(info: &crate::model::SetupInfo, km: Option<&Keymap>) -> Vec<Palet
     out
 }
 
+/// "Integrations" and one "Connect: <name>" per integration (design §5), with the status
+/// as the detail once the first re-check is in.
+fn integration_items(info: &crate::integrations::HubInfo, km: Option<&Keymap>) -> Vec<PaletteItem> {
+    use neil_core::integrations::{Id, spec};
+    let item = |label: String, detail: String, action: Action| PaletteItem {
+        keys: km.and_then(|k| k.key_for(&action)),
+        label,
+        detail,
+        action,
+        light: None,
+    };
+    let mut out = vec![item(
+        "Integrations".into(),
+        match info.need_you {
+            0 => "connect".into(),
+            n => format!("connect · {n} need you"),
+        },
+        Action::OpenIntegrations(None),
+    )];
+    for id in Id::ALL {
+        let detail = match info.status(id) {
+            Some(s) => format!("connect · {}", s.label()),
+            None => "connect".into(),
+        };
+        out.push(item(
+            format!("Connect: {}", spec(id).name),
+            detail,
+            Action::OpenIntegrations(Some(id)),
+        ));
+    }
+    out
+}
+
 /// Everything the palette can list at this moment: commands, then sessions. Taken once
 /// when the palette opens (`UiState::palette`), so what Enter runs is what was on screen
 /// even if a session changes state underneath.
@@ -403,6 +436,9 @@ pub fn snapshot(
         .collect();
     if let Some(info) = &st.setup {
         all.extend(setup_items(info, km));
+    }
+    if let Some(info) = &st.integrations {
+        all.extend(integration_items(info, km));
     }
     all.extend(st.workflows.iter().map(|w| PaletteItem {
         label: format!("Run workflow: {w}"),

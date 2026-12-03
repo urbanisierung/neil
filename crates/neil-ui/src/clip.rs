@@ -91,6 +91,59 @@ pub fn copy(text: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// `(program, args)` that print the clipboard, best first for the session type.
+pub fn paste_candidates(wayland: bool) -> Vec<(&'static str, &'static [&'static str])> {
+    let wl: (&str, &[&str]) = ("wl-paste", &["--no-newline"]);
+    let x = [
+        ("xclip", &["-selection", "clipboard", "-out"][..]),
+        ("xsel", &["--clipboard", "--output"][..]),
+    ];
+    let mut v = vec![];
+    if wayland {
+        v.push(wl);
+    }
+    v.extend(x);
+    if !wayland {
+        v.push(wl);
+    }
+    v.push(("pbpaste", &[]));
+    v
+}
+
+/// The clipboard's text (for pasting a token into the integrations hub), in a buffer that
+/// is wiped when dropped. At most 8 KiB; the error never contains clipboard content.
+pub fn paste() -> Result<zeroize::Zeroizing<String>, String> {
+    use std::io::Read;
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let Some((prog, args)) = paste_candidates(wayland)
+        .into_iter()
+        .find(|(p, _)| on_path(p))
+    else {
+        return Err("no clipboard helper found (install wl-clipboard or xclip)".into());
+    };
+    let exe = resolve(prog, &path).ok_or_else(|| format!("could not start {prog}"))?;
+    let mut child = Command::new(exe)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| format!("could not start {prog}"))?;
+    let mut buf = zeroize::Zeroizing::new(Vec::with_capacity(256));
+    let mut out = child
+        .stdout
+        .take()
+        .ok_or_else(|| format!("{prog}: no stdout"))?;
+    let r = (&mut out).take(8 * 1024).read_to_end(&mut buf);
+    drop(out);
+    let _ = child.kill();
+    let _ = child.wait();
+    r.map_err(|_| format!("{prog} did not answer"))?;
+    let s = std::str::from_utf8(&buf).map_err(|_| "the clipboard holds no text".to_string())?;
+    Ok(zeroize::Zeroizing::new(s.to_string()))
+}
+
 /// The line a history-search match sits on: by contract (`Orchestrator::vt_search`) the
 /// page read at the match's `back` offset shows it on its top row. `None` for a blank row.
 pub fn matched_line(page: &str) -> Option<String> {

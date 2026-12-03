@@ -73,6 +73,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::CheckConfig
         | Cmd::ShowPaths
         | Cmd::DismissSetup
+        | Cmd::OpenIntegrations(_)
         | Cmd::ApplyQuickFix(_) => Ok(()),
     };
     r.map_err(|e| e.to_string())
@@ -124,6 +125,7 @@ fn Main() -> Element {
         st.slack_on = h.slack.is_some();
         // Setup info and safe mode (onboarding), when the shell supplies them.
         super::setup::initial(&mut st);
+        super::integrations::initial(&mut st);
         st
     });
     // Config status (safe mode, restart needed), polled from the watch at 1 Hz.
@@ -135,6 +137,12 @@ fn Main() -> Element {
     let setup_sig = use_signal(|| None::<crate::setup::SetupUi>);
     let (shell, setup_rx) = use_hook(|| {
         let (sh, rx) = super::setup::Shell::new(setup_sig, ui);
+        (sh, std::rc::Rc::new(std::cell::RefCell::new(Some(rx))))
+    });
+    // The integrations hub and its background results.
+    let hub_sig = use_signal(|| None::<crate::integrations::HubUi>);
+    let (hub_shell, hub_rx) = use_hook(|| {
+        let (sh, rx) = super::integrations::Shell::new(hub_sig, ui);
         (sh, std::rc::Rc::new(std::cell::RefCell::new(Some(rx))))
     });
     let mut safe_open = use_signal(|| ui.peek().safe_mode.is_some());
@@ -160,16 +168,26 @@ fn Main() -> Element {
     // UI asks), with a 1 Hz fallback for changes that come without an event (PR trackers,
     // ages); signals only change on real diffs.
     let loop_shell = shell.clone();
+    let loop_hub = hub_shell.clone();
     use_future(move || {
         let win = win.clone();
         let mut sh = loop_shell.clone();
+        let mut hsh = loop_hub.clone();
         let mut setup_rx = setup_rx.borrow_mut().take();
+        let mut hub_rx = hub_rx.borrow_mut().take();
         async move {
             if h.setup.is_some() {
                 // Never waits: detection runs on a blocking thread and reports back.
                 sh.detect();
                 if plan_boot {
                     sh.open(None);
+                }
+            }
+            // Integrations: one re-check for the top-bar pill (in the background).
+            if let Some(hk) = h.integrations.as_ref() {
+                match hk.start {
+                    Some(at) => hsh.open(at),
+                    None => hsh.recheck(),
                 }
             }
             let mut tick = 0u32;
@@ -238,6 +256,9 @@ fn Main() -> Element {
                 // Setup: background results, the clock, and the config watch (1 Hz).
                 if let Some(rx) = setup_rx.as_mut() {
                     sh.drain(rx);
+                }
+                if let Some(rx) = hub_rx.as_mut() {
+                    hsh.drain(rx);
                 }
                 if tick.is_multiple_of(25)
                     && let Some(hk) = h.setup.as_ref()
@@ -489,6 +510,7 @@ fn Main() -> Element {
 
     let undo_km = keymap.clone();
     let cmd_shell = shell.clone();
+    let cmd_hub = hub_shell.clone();
     let dispatch = use_callback(move |a: Action| {
         let cmds = {
             let mut st = ui.write();
@@ -508,6 +530,7 @@ fn Main() -> Element {
             reduce(&mut st, a, &ctx)
         };
         let mut sh = cmd_shell.clone();
+        let mut hsh = cmd_hub.clone();
         for cmd in cmds {
             if matches!(cmd, Cmd::Refresh) {
                 kick += 1;
@@ -517,6 +540,10 @@ fn Main() -> Element {
             match cmd {
                 Cmd::OpenSetup(step) => {
                     sh.open(step);
+                    continue;
+                }
+                Cmd::OpenIntegrations(id) => {
+                    hsh.open(id);
                     continue;
                 }
                 Cmd::OpenConfigFile(line) => {
@@ -765,6 +792,7 @@ fn Main() -> Element {
     // node and loses that focus after pointer clicks, which would leave the keyboard dead.
     let km = keymap.clone();
     let key_shell = shell.clone();
+    let key_hub = hub_shell.clone();
     let mut mods = use_signal(|| (false, false, false));
     let mut meta = use_signal(|| false);
     // Pointer position in logical px, to know which pane the wheel is over.
@@ -864,6 +892,10 @@ fn Main() -> Element {
             // Setup is modal while it is open (and `u` undoes a write for 10 s after it).
             let mut sh = key_shell.clone();
             if sh.key(&c, typed) {
+                return;
+            }
+            // The integrations hub is modal too.
+            if key_hub.clone().key(&c, typed) {
                 return;
             }
             // The safe-mode panel (S06): its own keys, modal while open.
@@ -1054,8 +1086,13 @@ fn Main() -> Element {
     let banner = super::setup::banner(&cfg_status.read(), st.safe_mode.as_ref());
     let data_note = cfg_status.read().data_dir_note.clone();
     let explain_q = explain.read().clone();
+    let hub_view = hub_sig
+        .read()
+        .as_ref()
+        .and_then(super::integrations::screen_view);
     // Over a modal the toast must stay readable: drawn after it.
-    let toast_top = setup_view.is_some() || safe_view.is_some() || explain_q.is_some();
+    let toast_top =
+        setup_view.is_some() || safe_view.is_some() || explain_q.is_some() || hub_view.is_some();
     let fleet_empty = view::fleet_rows(&st.all, None).is_empty() && st.query.trim().is_empty();
     let checklist = st
         .setup
@@ -1269,6 +1306,9 @@ fn Main() -> Element {
             }
             if let Some(v) = safe_view {
                 super::setup::SafePanel { v, note: data_note }
+            }
+            if let Some(v) = hub_view {
+                super::integrations::HubOverlay { v }
             }
             if let Some(v) = setup_view {
                 super::setup::SetupOverlay { v }
