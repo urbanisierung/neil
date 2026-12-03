@@ -435,6 +435,10 @@ pub async fn run() -> Result<ExitCode> {
         cfg.repos.push(web);
     }
     profiles(&mut cfg);
+    // The demo dir is the one work folder (see the checkout finder below).
+    for p in cfg.profiles.values_mut() {
+        p.work_dirs = vec![dir.display().to_string()];
+    }
     // Browser checks on the scripted Narro adapter (no browser, no network): the web
     // sessions' preview hosts are allowed, nothing else.
     if let Some(n) = cfg.integrations.narro.as_mut() {
@@ -446,6 +450,11 @@ pub async fn run() -> Result<ExitCode> {
         demo_findings(),
     )]));
     w.orchestrator.set_narro(narro, dir.join("narro"));
+    // Cloud sessions start in the repository's checkout: every demo repo has one (the demo
+    // dir itself), so seeding and the "new session" shots never depend on this machine.
+    let checkout = dir.clone();
+    w.orchestrator
+        .set_checkout_finder(Arc::new(move |_, _, _| Some(checkout.clone())));
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let mut ids = HashMap::<&str, SessionId>::new();
     let mut live = vec![];
