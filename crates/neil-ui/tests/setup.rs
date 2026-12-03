@@ -287,7 +287,7 @@ fn partial_config_asks_only_for_what_is_missing() {
 #[test]
 fn reopen_resumes_at_the_first_open_page() {
     let det = Detected::fixture_all_found();
-    let text = format!("{PARTIAL}");
+    let text = PARTIAL.to_string();
     let mut ui = open(Some(&text), det.clone(), State::default());
     let t = written(&reduce(&mut ui, key("Enter"))).unwrap();
     land(&mut ui, &t);
