@@ -225,3 +225,45 @@ fn the_config_names_are_the_ones_users_already_have() {
     want.sort();
     assert_eq!(got, want);
 }
+
+#[test]
+fn a_chord_resolves_in_its_view_first_then_global() {
+    use neil_ui::registry::ViewId;
+    use neil_ui::{Keymap, Mode};
+    let km = Keymap::defaults();
+    let n = Mode::Normal;
+    // A Sessions chord means nothing in another view; a global one works everywhere.
+    assert_eq!(
+        km.resolve_for(&chord("p"), &n, ViewId::Sessions),
+        Some(Action::TogglePin)
+    );
+    assert_eq!(km.resolve_for(&chord("p"), &n, ViewId::Prs), None);
+    assert_eq!(
+        km.resolve_for(&chord("ctrl+p"), &n, ViewId::Prs),
+        Some(Action::Palette)
+    );
+    assert_eq!(
+        km.resolve_for(&chord("?"), &n, ViewId::Settings),
+        Some(Action::ToggleHelp)
+    );
+    // With only Sessions in play `resolve` is `resolve_for(Sessions)`.
+    for s in SPECS.iter().flat_map(|s| s.default_chords) {
+        assert_eq!(
+            km.resolve(&chord(s), &n),
+            km.resolve_for(&chord(s), &n, ViewId::Sessions)
+        );
+    }
+}
+
+#[test]
+fn a_config_bind_replaces_the_default_of_its_chord_in_every_scope() {
+    use neil_ui::registry::ViewId;
+    use neil_ui::{Keymap, Mode};
+    let mut c = cfg();
+    c.bind = vec![toml::from_str("key = \"p\"\naction = \"palette\"").unwrap()];
+    let km = Keymap::defaults().with_config(&c.bind, &[]).unwrap();
+    assert_eq!(
+        km.resolve_for(&chord("p"), &Mode::Normal, ViewId::Sessions),
+        Some(Action::Palette)
+    );
+}

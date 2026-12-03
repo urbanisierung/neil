@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Refactor
+
+- UI: one action registry (`neil-ui::registry`) with key scopes now derives the default bindings, config action names, palette availability and both help references; new `LineEdit` line editor. No key or config changes.
+
 ### Breaking
 
 - Removed: `neil sessions cloud-hook` (also `--write`, `--setup-script`), the `refs/neil/*` status poller and the example states `cloud_busy`, `cloud_idle`, `cloud_done`. The cloud git proxy rejects the refs the hook pushed. If you installed it: in your repositories delete `.claude/hooks/neil-status.sh` and the three `UserPromptSubmit` / `Stop` / `SessionEnd` entries that run `neil-status.sh` in `.claude/settings.json` (added by `--write`), and remove the setup script from your cloud environment (it wrote `~/.claude/hooks/neil-status.sh` and the same entries in `~/.claude/settings.json` inside the container). Old state entries in your config are harmless and can be deleted.

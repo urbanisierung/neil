@@ -1,4 +1,7 @@
-use crate::model::Mode;
+use crate::{
+    model::Mode,
+    registry::{Scope, ViewId, scope_of},
+};
 use neil_core::SessionId;
 use neil_core::{
     ConfigError,
@@ -361,7 +364,10 @@ pub const TERM_PAGE: i32 = 20;
 pub const INSP_PAGE: i32 = 3;
 
 #[derive(Clone, Debug)]
-pub struct Keymap(HashMap<KeyChord, Action>);
+pub struct Keymap {
+    global: HashMap<KeyChord, Action>,
+    views: HashMap<(ViewId, KeyChord), Action>,
+}
 
 fn chord(s: &str) -> KeyChord {
     s.parse().expect("static chord")
@@ -439,13 +445,40 @@ fn action_name(a: &Action) -> Option<&'static str> {
 impl Keymap {
     pub fn defaults() -> Self {
         use Action::{AnswerOption, ToggleMark};
-        let d = default_bindings();
-        let mut m: HashMap<_, _> = d.into_iter().map(|(k, a)| (chord(k), a)).collect();
+        let mut m = Self {
+            global: HashMap::new(),
+            views: HashMap::new(),
+        };
+        for (k, a) in default_bindings() {
+            m.insert(chord(k), a);
+        }
         for n in 1..=9u8 {
             m.insert(KeyChord::plain(&n.to_string()), AnswerOption(n));
         }
         m.insert(KeyChord::plain(" "), ToggleMark);
-        Self(m)
+        m
+    }
+
+    /// Bind a chord in the scope of its action, replacing whatever the chord meant in any
+    /// scope (a config bind wins over every built-in meaning of its chord).
+    fn insert(&mut self, c: KeyChord, a: Action) {
+        self.global.remove(&c);
+        self.views.retain(|(_, k), _| *k != c);
+        match scope_of(&a) {
+            Scope::Global => {
+                self.global.insert(c, a);
+            }
+            Scope::View(v) => {
+                self.views.insert((v, c), a);
+            }
+        }
+    }
+
+    /// What a chord means in a view: the view's own chords first, then the global ones.
+    fn get(&self, c: &KeyChord, view: ViewId) -> Option<&Action> {
+        self.views
+            .get(&(view, c.clone()))
+            .or_else(|| self.global.get(c))
     }
 
     /// Config entries override defaults; duplicates among config entries are errors.
@@ -473,15 +506,16 @@ impl Keymap {
                     "duplicate chord",
                 ));
             }
-            self.0.insert(c, a);
+            self.insert(c, a);
         }
         Ok(self)
     }
 
     /// Display label of the preferred chord bound to `a` (fewest modifiers, then shortest).
     pub fn key_for(&self, a: &Action) -> Option<String> {
-        self.0
+        self.global
             .iter()
+            .chain(self.views.iter().map(|((_, c), v)| (c, v)))
             .filter(|(_, v)| *v == a)
             .map(|(c, _)| c)
             .min_by_key(|c| {
@@ -555,21 +589,25 @@ impl Keymap {
     /// In the text modes only enter+esc (and list movement) resolve; all else is text.
     /// A confirm question takes `y` / Enter and `n` / Esc, nothing else.
     pub fn resolve(&self, c: &KeyChord, mode: &Mode) -> Option<Action> {
+        self.resolve_for(c, mode, ViewId::Sessions)
+    }
+
+    /// [`resolve`](Self::resolve) in a view: its chords first, then the global ones.
+    pub fn resolve_for(&self, c: &KeyChord, mode: &Mode, view: ViewId) -> Option<Action> {
         let list = matches!(
             mode,
             Mode::Wizard | Mode::Palette | Mode::Snooze { .. } | Mode::Notices
         );
         match mode {
-            Mode::Normal => self.0.get(c).cloned(),
+            Mode::Normal => self.get(c, view).cloned(),
             // Terminal focus: everything is the terminal's but the leave key.
             Mode::Terminal { .. } => self
-                .0
-                .get(c)
+                .get(c, view)
                 .filter(|a| matches!(a, Action::TermLeave))
                 .cloned(),
             // The inbox is a list over the selected session's card: the answer keys of the
             // card, movement, close. Nothing else of the keymap works behind it.
-            Mode::Inbox => match self.0.get(c)? {
+            Mode::Inbox => match self.get(c, view)? {
                 a @ (Action::AnswerYes
                 | Action::AnswerNo
                 | Action::AnswerEnter
@@ -613,14 +651,12 @@ impl Keymap {
                 // Search: next / previous match on chords only; every plain key is text.
                 // Whitelist: a custom [[bind]] on the chord can never smuggle an answer in.
                 _ if matches!(mode, Mode::Search) && c.ctrl && !c.alt && c.key == "g" => self
-                    .0
-                    .get(c)
+                    .get(c, view)
                     .filter(|a| matches!(a, Action::SearchNext | Action::SearchPrev))
                     .cloned(),
                 // Same whitelist for copying the matched line (read-only).
                 _ if matches!(mode, Mode::Search) && c.ctrl && !c.alt && c.key == "y" => self
-                    .0
-                    .get(c)
+                    .get(c, view)
                     .filter(|a| matches!(a, Action::CopyMatch))
                     .cloned(),
                 ("down" | "tab", false) if list => Some(Action::ChoiceNext),
@@ -629,12 +665,14 @@ impl Keymap {
                 ("j", false) if matches!(mode, Mode::Notices) => Some(Action::ChoiceNext),
                 ("k", false) if matches!(mode, Mode::Notices) => Some(Action::ChoicePrev),
                 _ if matches!(mode, Mode::Notices)
-                    && self.0.get(c) == Some(&Action::ToggleNotices) =>
+                    && self.get(c, view) == Some(&Action::ToggleNotices) =>
                 {
                     Some(Action::Cancel)
                 }
                 // The palette key closes the palette again.
-                _ if matches!(mode, Mode::Palette) && self.0.get(c) == Some(&Action::Palette) => {
+                _ if matches!(mode, Mode::Palette)
+                    && self.get(c, view) == Some(&Action::Palette) =>
+                {
                     Some(Action::Cancel)
                 }
                 _ => None,
