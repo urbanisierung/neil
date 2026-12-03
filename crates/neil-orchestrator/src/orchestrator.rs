@@ -10,7 +10,7 @@ use neil_board::{Gate, Surface, Verb};
 use neil_bridge::{CommBridge, Inbound, Outbound};
 use neil_core::{
     ConfigError, EnvId, EventBus, NewEvent, RepoSlug, SessionId,
-    config::Config,
+    config::{Config, GuardCeiling},
     prompt::{PromptInput, compile_prompt},
 };
 use neil_rules::{RuleError, Rules, SessionFacts};
@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, RwLock},
     time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, oneshot};
@@ -101,6 +101,8 @@ impl Clock for TestClock {
 }
 
 pub struct Deps {
+    /// Config, rules and gate at start. A reload swaps them ([`Orchestrator::reload_config`]):
+    /// read the current ones with [`Orchestrator::cfg`] / [`Orchestrator::rules`].
     pub cfg: Arc<Config>,
     pub db: Db,
     pub bus: EventBus,
@@ -220,8 +222,16 @@ fn remote_line_refused(line: &str) -> bool {
         || t.starts_with('/')
 }
 
+/// What [`Orchestrator::reload_config`] swaps, together.
+struct Settings {
+    cfg: Arc<Config>,
+    rules: Arc<Rules>,
+    gate: Gate,
+}
+
 pub struct Orchestrator {
     pub(crate) d: Deps,
+    settings: RwLock<Arc<Settings>>,
     live: Mutex<HashMap<SessionId, Live>>,
     queue: Mutex<SpawnQueue>,
     notified: Mutex<HashSet<(SessionId, String, i64)>>,
@@ -377,8 +387,59 @@ impl Orchestrator {
             safe_mode: Mutex::default(),
             checkouts: Mutex::new(Arc::new(system_checkout)),
             start_failures: Mutex::new(HashMap::new()),
+            settings: RwLock::new(Arc::new(Settings {
+                cfg: deps.cfg.clone(),
+                rules: deps.rules.clone(),
+                gate: deps.gate.clone(),
+            })),
             d: deps,
         })
+    }
+
+    fn settings(&self) -> Arc<Settings> {
+        self.settings
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// The config in effect (the one at start, or the last [`Self::reload_config`]).
+    pub fn cfg(&self) -> Arc<Config> {
+        self.settings().cfg.clone()
+    }
+
+    /// The rules compiled from [`Self::cfg`].
+    pub fn rules(&self) -> Arc<Rules> {
+        self.settings().rules.clone()
+    }
+
+    /// Apply a changed, validated config in place (the caller checks with
+    /// `config::hot::classify` that only hot sections differ). Rules and gate are rebuilt as
+    /// at wiring; when that fails nothing changes. Running sessions keep their settings; the
+    /// active profile stays while it exists, else it is resolved as at startup.
+    pub fn reload_config(&self, cfg: Config, ceiling: &GuardCeiling) -> Result<(), OrchError> {
+        use neil_core::config::{PROFILE_ENV, active_profile_name, profile};
+        let rules = Arc::new(Rules::compile(&cfg)?);
+        let gate = Gate::from_config(&cfg, ceiling)?;
+        let mut active = lock(&self.active_profile);
+        let fallback = match profile(&cfg, &active) {
+            Some(_) => None,
+            None => {
+                let env = std::env::var(PROFILE_ENV).ok();
+                Some(
+                    active_profile_name(&cfg, None, env.as_deref())
+                        .or_else(|_| active_profile_name(&cfg, None, None))?,
+                )
+            }
+        };
+        let cfg = Arc::new(cfg);
+        *self.settings.write().unwrap_or_else(|e| e.into_inner()) =
+            Arc::new(Settings { cfg, rules, gate });
+        if let Some(p) = fallback {
+            tracing::info!(from = %active, to = %p, "active profile gone after a config change");
+            *active = p;
+        }
+        Ok(())
     }
 
     /// Replace how a repository's local checkout is found (tests; default [`system_checkout`]).
@@ -415,7 +476,7 @@ impl Orchestrator {
 
     /// Switch the profile for future spawns. Running sessions keep theirs.
     pub fn set_active_profile(&self, name: &str) -> Result<(), OrchError> {
-        if neil_core::config::profile(&self.d.cfg, name).is_none() {
+        if neil_core::config::profile(&self.cfg(), name).is_none() {
             return Err(ConfigError::invalid("profile", format!("unknown {name:?}")).into());
         }
         *lock(&self.active_profile) = name.to_string();
@@ -474,7 +535,7 @@ impl Orchestrator {
         if !prompt_text_ok(&r.task) || r.title.as_deref().is_some_and(|t| !prompt_text_ok(t)) {
             return Err(OrchError::Denied("control character in task or title"));
         }
-        let cfg = &self.d.cfg;
+        let cfg = &self.cfg();
         let parent_row = match &r.parent {
             Some(p) => Some(self.d.db.get_session(p)?),
             None => None,
@@ -629,7 +690,7 @@ impl Orchestrator {
             },
             status: SessionStatus::Queued,
             state: "pending".into(),
-            light: self.d.rules.states.light_of("pending"),
+            light: self.rules().states.light_of("pending"),
             pid: None,
             cloud_session_id: None,
             prompt_sha: hex::encode(Sha256::digest(prompt.text.as_bytes())),
@@ -668,7 +729,7 @@ impl Orchestrator {
     }
 
     async fn start_ready(&self) {
-        let max = self.d.cfg.global.max_concurrent_sessions as usize;
+        let max = self.cfg().global.max_concurrent_sessions as usize;
         loop {
             if admit(lock(&self.live).len(), max) == 0 {
                 break;
@@ -777,13 +838,14 @@ impl Orchestrator {
         let Ok(mut row) = self.d.db.get_session(id) else {
             return;
         };
-        let Ok(t) = self.d.rules.states.step(&row.state, &ev, &self.facts(&row)) else {
+        let rules = self.rules();
+        let Ok(t) = rules.states.step(&row.state, &ev, &self.facts(&row)) else {
             return;
         };
         if t.to == row.state {
             return;
         }
-        let light = self.d.rules.states.light_of(&t.to);
+        let light = rules.states.light_of(&t.to);
         if self.d.db.set_rule_state(id, &t.to, light).is_err() {
             return;
         }
@@ -820,7 +882,8 @@ impl Orchestrator {
             detail: self.pending_question(&row.id),
             ..m.clone()
         };
-        let profile = neil_core::config::profile(&self.d.cfg, &row.profile);
+        let cfg = self.cfg();
+        let profile = neil_core::config::profile(&cfg, &row.profile);
         for b in &self.d.bridges {
             if !targets.iter().any(|t| t == b.name()) {
                 continue;
@@ -944,7 +1007,7 @@ impl Orchestrator {
     }
 
     fn allow(&self, via: Surface, v: Verb) -> Result<(), OrchError> {
-        if self.d.gate.allow(via, v) {
+        if self.settings().gate.allow(via, v) {
             Ok(())
         } else {
             Err(OrchError::Denied("gate"))
@@ -1214,7 +1277,7 @@ impl Orchestrator {
         if via != Surface::Local {
             return Err(OrchError::Denied("overlay edits are local only"));
         }
-        if !self.d.cfg.overlay.allow.iter().any(|a| a == edit.kind()) {
+        if !self.cfg().overlay.allow.iter().any(|a| a == edit.kind()) {
             return Err(OrchError::Denied("overlay kind not allowed by config"));
         }
         self.d.db.get_session(id)?; // unknown session → error, nothing written
@@ -1350,8 +1413,8 @@ impl Orchestrator {
     /// `pr`, for display only: allowed / blocked plus a short fixed reason. Writes are still
     /// decided by the review flow and the runner when they happen.
     pub fn policy_verdicts(&self, pr: &neil_core::PrRef) -> Vec<neil_github::PolicyVerdict> {
-        let repo = self.d.cfg.repos.iter().find(|r| r.slug == pr.repo);
-        neil_github::verdicts(repo)
+        let cfg = self.cfg();
+        neil_github::verdicts(cfg.repos.iter().find(|r| r.slug == pr.repo))
     }
 
     fn live_vt(&self, id: &SessionId) -> Option<Arc<Mutex<Box<dyn VtEngine>>>> {
@@ -1415,7 +1478,7 @@ impl Orchestrator {
 
     pub async fn tick(&self) {
         let now = self.d.clock.now();
-        let th = &self.d.cfg.thresholds;
+        let th = &self.cfg().thresholds;
         let mut exits = vec![];
         let mut probes = vec![];
         let mut csids = vec![];
@@ -1524,7 +1587,7 @@ impl Orchestrator {
                 .rev()
                 .find(|e| e.kind == "session.exited")
                 .map(|e| e.ts.unix_timestamp());
-            if should_archive(&r, parent.as_ref(), ended, now, &self.d.cfg.thresholds) {
+            if should_archive(&r, parent.as_ref(), ended, now, &self.cfg().thresholds) {
                 let _ = self.archive(&r.id).await;
             }
         }
@@ -1541,14 +1604,15 @@ impl Orchestrator {
                 });
             }
         }
-        let poll = Duration::from_secs(self.d.cfg.thresholds.poll_secs.max(1));
-        let mut last = tokio::time::Instant::now() - poll;
+        let poll = || Duration::from_secs(self.cfg().thresholds.poll_secs.max(1));
+        let mut last = tokio::time::Instant::now() - poll();
         loop {
             tokio::select! {
                 _ = shutdown.cancelled() => break,
                 _ = tokio::time::sleep(Duration::from_millis(200)) => {
                     self.pump_all();
-                    if last.elapsed() >= poll {
+                    // Read each time: a reloaded config may change it.
+                    if last.elapsed() >= poll() {
                         last = tokio::time::Instant::now();
                         self.tick().await;
                     }
@@ -1563,7 +1627,7 @@ mod tests {
     use super::*;
     use neil_backend::FakeBackend;
     use neil_board::Surface;
-    use neil_core::config::{GuardCeiling, load_str};
+    use neil_core::config::load_str;
 
     const CEIL: GuardCeiling = GuardCeiling {
         verbs: &[
@@ -1629,5 +1693,41 @@ mod tests {
         // leaving safe mode allows spawning again
         o.set_safe_mode(None);
         assert!(o.spawn(req("again")).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn reload_config_swaps_settings_and_keeps_running_sessions() {
+        let (o, _fake) = orch(vec![]);
+        let id = o.spawn(req("before")).await.unwrap();
+        assert_eq!(o.active_profile(), "default");
+        // profiles appear (setup wrote them): the implicit `default` is gone, so the
+        // active profile falls back like at startup
+        let mut cfg = (*o.cfg()).clone();
+        cfg.global.max_concurrent_sessions = 7;
+        cfg.global.default_profile = "b".into();
+        for p in ["a", "b"] {
+            cfg.profiles.insert(p.into(), Default::default());
+        }
+        o.reload_config(cfg, &CEIL).unwrap();
+        assert_eq!(o.cfg().global.max_concurrent_sessions, 7);
+        assert_eq!(o.active_profile(), "b");
+        // a new profile is usable at once, and the active one stays while it exists
+        o.set_active_profile("a").unwrap();
+        let mut cfg = (*o.cfg()).clone();
+        cfg.profiles.insert("c".into(), Default::default());
+        o.reload_config(cfg, &CEIL).unwrap();
+        assert_eq!(o.active_profile(), "a");
+        // the running session keeps its settings
+        let row = o.d.db.get_session(&id).unwrap();
+        assert_eq!(row.profile, "default");
+        assert!(o.is_live(&id));
+        // a config whose rules do not compile is refused and changes nothing
+        let rules = o.rules();
+        let mut bad = (*o.cfg()).clone();
+        bad.attention[0].when = "((".into();
+        bad.global.max_concurrent_sessions = 1;
+        assert!(o.reload_config(bad, &CEIL).is_err());
+        assert_eq!(o.cfg().global.max_concurrent_sessions, 7);
+        assert!(Arc::ptr_eq(&rules, &o.rules()));
     }
 }
