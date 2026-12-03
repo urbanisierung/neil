@@ -11,6 +11,7 @@ use super::{
         WfLog,
     },
 };
+use crate::registry::ViewId;
 use crate::{
     Action, Cmd, KeyChord, Keymap, Mode, ReduceCtx, SessionDetail, TermSnap, UiState, backspace,
     header, reduce, set_board, type_text, view,
@@ -91,6 +92,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::SwitchProfile(_)
         | Cmd::Plugin { .. }
         | Cmd::Refresh
+        | Cmd::ReloadView(_)
         | Cmd::RunWorkflow(_)
         | Cmd::Schedule(..)
         | Cmd::SubPause(..)
@@ -108,6 +110,19 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::ApplyQuickFix(_) => Ok(()),
     };
     r.map_err(|e| neil_orchestrator::error_chain(&e))
+}
+
+/// Load view `v`'s data off the UI thread (the app's `hub::<v>::load`) and hand it to the
+/// view; its selection and filter stay. Without hub hooks (the demo) nothing happens.
+fn load_view(v: ViewId, mut ui: Signal<UiState>) {
+    let Some(x) = super::hub() else { return };
+    let load = x.load.clone();
+    let task = handle().rt.spawn_blocking(move || load(v));
+    spawn(async move {
+        if let Ok(Some(d)) = tokio::task::unconstrained(task).await {
+            ui.write().hub.set(d);
+        }
+    });
 }
 
 /// The window root. When safe mode ends the shell swaps in the fully wired handle
@@ -156,6 +171,12 @@ fn Main() -> Element {
         // Setup info and safe mode (onboarding), when the shell supplies them.
         super::setup::initial(&mut st);
         super::integrations::initial(&mut st);
+        // The view shown last; first run and safe mode open Settings.
+        st.view = crate::views::start_view(
+            super::hub().and_then(|x| x.last_view.as_deref()),
+            super::setup::status_now().defaults,
+            st.safe_mode.is_some(),
+        );
         st
     });
     // Config status (safe mode, restart needed), polled from the watch at 1 Hz.
@@ -237,7 +258,26 @@ fn Main() -> Element {
             let (mut typed_seen, mut typed_at) = (String::new(), std::time::Instant::now());
             let mut last_tick = std::time::Instant::now();
             let mut applied_seen = super::cfg_applied();
+            // Hub views: load each once, then reload one when the app says its data changed;
+            // remember the view on screen.
+            let mut views_rx = super::hub().map(|x| x.changed.subscribe());
+            for v in ViewId::ALL.into_iter().filter(|v| *v != ViewId::Sessions) {
+                load_view(v, ui);
+            }
+            let mut view_saved = ui.peek().view;
             loop {
+                if let Some(rx) = views_rx.as_mut() {
+                    while let Ok(v) = rx.try_recv() {
+                        load_view(v, ui);
+                    }
+                }
+                if ui.peek().view != view_saved {
+                    view_saved = ui.peek().view;
+                    if let Some(x) = super::hub() {
+                        let save = x.save_view.clone();
+                        h.rt.spawn_blocking(move || save(view_saved));
+                    }
+                }
                 // The handle may have been replaced by an applied config (`apply_config`).
                 let h = handle();
                 if super::cfg_applied() != applied_seen {
@@ -628,6 +668,10 @@ fn Main() -> Element {
         for cmd in cmds {
             if matches!(cmd, Cmd::Refresh) {
                 kick += 1;
+                continue;
+            }
+            if let Cmd::ReloadView(v) = cmd {
+                load_view(v, ui);
                 continue;
             }
             // Setup and config commands: carried out by the setup shell, off the UI thread.
@@ -1040,6 +1084,19 @@ fn Main() -> Element {
                 }
             }
             let c = KeyChord::from_key_name(&name, ctrl, shift, alt);
+            // Go to a view: before every overlay and terminal focus (plan 3 §3.1). The
+            // overlays stay open over the new view; terminal focus ends.
+            // (The view is copied out first: no borrow of the state may live across the
+            // dispatch, which writes it.)
+            let on_view = ui.peek().view;
+            if (ctrl || alt)
+                && !*meta.peek()
+                && !event.repeat
+                && let Some(a @ Action::GoView(_)) = km.resolve_for(&c, &Mode::Normal, on_view)
+            {
+                dispatch.call(a);
+                return;
+            }
             let focus = match &ui.peek().mode {
                 Mode::Terminal { id } => Some(id.clone()),
                 _ => None,
@@ -1104,6 +1161,27 @@ fn Main() -> Element {
                             dispatch.call(Action::QuickFix(n));
                         }
                     }
+                }
+                return;
+            }
+            // A view's field in edit (its filter, a form field) takes every key; Ctrl+V and
+            // Ctrl+Shift+V paste into it.
+            if matches!(ui.peek().mode, Mode::ViewEdit) {
+                if ctrl && !alt && c.key == "v" {
+                    let task =
+                        h.rt.spawn_blocking(|| crate::clip::paste_max(4096).map(|t| t.to_string()));
+                    spawn(async move {
+                        match tokio::task::unconstrained(task).await {
+                            Ok(Ok(t)) => crate::views::edit_paste(&mut ui.write(), &t),
+                            Ok(Err(e)) => {
+                                ui.write().toast =
+                                    Some(crate::Toast::warn(format!("Nothing pasted — {e}")))
+                            }
+                            Err(_) => {}
+                        }
+                    });
+                } else {
+                    crate::views::edit_key(&mut ui.write(), &c, typed);
                 }
                 return;
             }
@@ -1237,8 +1315,13 @@ fn Main() -> Element {
         })
         .collect::<Vec<_>>();
     let fit = fit();
+    // A view other than Sessions draws from its screen; its footer is its own.
+    let screen = (st.view != ViewId::Sessions).then(|| crate::views::screen(&st, st.view, &keymap));
     let foot = crate::hints::fit_hints(
-        view::footer_hints(&st, &keymap, &h.cfg, view.as_ref(), live),
+        match &screen {
+            Some(s) if !matches!(st.mode, Mode::ViewEdit) => s.footer.clone(),
+            _ => view::footer_hints(&st, &keymap, &h.cfg, view.as_ref(), live),
+        },
         view::mode_label(&st),
         foot_w(),
         true,
@@ -1294,7 +1377,7 @@ fn Main() -> Element {
     let prompt = view::prompt_view(&st, &h.cfg);
     let new_session = crate::wizard::form_view(&st, &h.cfg);
     let help = (st.help && matches!(st.mode, Mode::Normal))
-        .then(|| crate::help::view(&keymap, &h.cfg, &st.help_query, st.help_page, win_h_px()));
+        .then(|| crate::help::view_in(&keymap, &h.cfg, &st, st.help_page, win_h_px()));
     if let Some(page) = help.as_ref().map(|v| v.page).filter(|p| *p != st.help_page) {
         // The page is clamped against the real content and written back.
         spawn(async move {
@@ -1344,6 +1427,21 @@ fn Main() -> Element {
             class: if fit.compact { "app compact{theme}" } else { "app{theme}" },
             div { class: "topbar",
                 span { class: "brand", "Neil" }
+                for t in bar.tabs {
+                    span {
+                        class: if t.active { "tab on click" } else { "tab click" },
+                        key: "{t.view.name()}",
+                        onclick: {
+                            let v = t.view;
+                            move |_| dispatch.call(Action::GoView(v))
+                        },
+                        span { class: "tab-digit", "{t.view.digit()}" }
+                        if !t.label.is_empty() { span { "{t.label}" } }
+                        if let Some(b) = t.badge.clone() {
+                            span { class: if b == "!" { "tab-badge warn" } else { "tab-badge" }, "{b}" }
+                        }
+                    }
+                }
                 for p in bar.pills {
                     PillView { key: "{p.label}", pill: p, chip: false, onaction: move |a| dispatch.call(a) }
                 }
@@ -1374,6 +1472,9 @@ fn Main() -> Element {
                     },
                 }
             }
+            if let Some(scr) = screen {
+                {super::views::body(scr, fit.inspector, EventHandler::new(move |a| dispatch.call(a)))}
+            } else {
             div { class: "body",
                 div { class: "left",
                     div { class: "section-label", "Sessions" }
@@ -1526,6 +1627,7 @@ fn Main() -> Element {
                     }
                   }
                 }
+            }
             }
             div { class: "footer",
                 span { class: "mode", "{view::mode_label(&st)}" }

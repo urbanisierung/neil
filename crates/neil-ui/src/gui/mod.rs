@@ -9,6 +9,7 @@ mod integrations;
 mod setup;
 mod terminal;
 mod triage;
+mod views;
 mod widgets;
 
 use crate::{BrowserLink, Layout, SessionDetail, TermSnap, Why};
@@ -255,6 +256,34 @@ pub struct GuiHandle {
     pub setup: Option<SetupHooks>,
     /// The integrations hub (`None`: off).
     pub integrations: Option<IntegrationsHooks>,
+}
+
+/// Loads one view's data (`hub::<view>::load` in the app). Called on a blocking thread.
+pub type HubLoadFn =
+    dyn Fn(crate::registry::ViewId) -> Option<crate::views::ViewData> + Send + Sync;
+/// Remembers the view on screen (`ui_kv` `ui.last_view`). Called on a blocking thread.
+pub type SaveViewFn = dyn Fn(crate::registry::ViewId) + Send + Sync;
+
+/// The app's side of the hub views (plan 3 D16): loaders, the "data of view X changed"
+/// channel its background tasks publish on, and the remembered view.
+pub struct HubHooks {
+    pub load: Arc<HubLoadFn>,
+    pub changed: tokio::sync::broadcast::Sender<crate::registry::ViewId>,
+    /// `ui.last_view` as stored at start.
+    pub last_view: Option<String>,
+    pub save_view: Arc<SaveViewFn>,
+}
+
+static HUB: Slot<HubHooks> = Slot::new();
+
+/// Install the hub hooks (before [`launch`], and again when the app is rewired). Without
+/// them the views show their empty states.
+pub fn set_hub(h: HubHooks) {
+    HUB.replace(h);
+}
+
+pub(crate) fn hub() -> Option<&'static HubHooks> {
+    HUB.get()
 }
 
 /// The handle the window draws from, swapped once safe mode ends (see [`reload`]).

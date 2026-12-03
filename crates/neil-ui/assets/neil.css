@@ -575,3 +575,16 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .cap-status { min-width: 150px; justify-content: flex-start; }
 .cap-light { font-family: var(--cv-mono); }
 .cap-meta { padding-left: 202px; }
+
+/* View shell (plan 3 §3.1): tabs in the top bar, list filter and error line of a view. */
+.tab { display: flex; flex-direction: row; align-items: center; gap: 4px; padding: 2px 8px; border-bottom: 2px solid transparent; color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); }
+.tab.on { color: var(--cv-fg); border-bottom-color: var(--cv-accent); font-weight: 600; }
+.tab-digit { color: var(--cv-fg-faint); font-family: var(--cv-mono); font-size: var(--cv-fs-xs); }
+.tab-badge { color: var(--cv-accent); font-size: var(--cv-fs-xs); font-weight: 600; }
+.tab-badge.warn { color: var(--cv-red-fg); }
+.view-filter { flex: none; display: flex; flex-direction: row; gap: var(--cv-s2); padding: 0 var(--cv-s3) var(--cv-s2); color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); }
+.view-filter.on { color: var(--cv-fg); }
+.view-filter-label { color: var(--cv-fg-faint); font-family: var(--cv-mono); }
+.view-error { flex: none; padding: 0 var(--cv-s3) var(--cv-s2); color: var(--cv-red-fg); font-size: var(--cv-fs-sm); }
+.view-detail { flex: 1; overflow: hidden; padding: var(--cv-s3) var(--cv-s4); display: flex; flex-direction: column; gap: var(--cv-s2); }
+.view-line { color: var(--cv-fg-dim); }

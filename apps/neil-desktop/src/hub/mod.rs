@@ -1,0 +1,102 @@
+//! The app's side of the hub views (hub plan 3, D16). Each view other than Sessions has a
+//! file here with `spawn` (its background task, which may do nothing) and `load` (its data
+//! for the window). [`start`] is called once per wiring, from `wire.rs`; the window gets the
+//! loaders through [`Hub::hooks`].
+//!
+//! A background task says "the data of view X changed" with [`HubCtx::changed`]; the window
+//! then calls that view's `load` again, off the UI thread.
+mod diary;
+mod feed;
+mod ledger;
+mod prs;
+mod settings;
+
+use neil_core::{EventBus, config::Config};
+use neil_runner::{ProcessExec, Redactor, Runner};
+use neil_storage::Db;
+use neil_ui::registry::ViewId;
+use neil_ui::views::{LAST_VIEW_KEY, ViewData};
+use std::sync::Arc;
+
+/// Everything a view's loader and task may use. Text from GitHub, transcripts or the user
+/// passes `redactor` before it is stored or shown; GitHub reads go through `runner` (a
+/// compiled `Shape`, the local `gh`).
+// The view streams (S5-S8) read the fields their stubs do not yet.
+#[allow(dead_code)]
+pub struct HubCtx {
+    pub db: Db,
+    pub bus: EventBus,
+    pub cfg: Arc<Config>,
+    pub redactor: Arc<Redactor>,
+    pub runner: Arc<Runner<ProcessExec>>,
+    /// "Data of this view changed": the window reloads it.
+    pub changed: tokio::sync::broadcast::Sender<ViewId>,
+}
+
+/// The started hub of one wiring.
+pub struct Hub {
+    ctx: Arc<HubCtx>,
+}
+
+/// Start each view's background task (the single call site, from `wire.rs`).
+pub fn start(
+    db: Db,
+    bus: EventBus,
+    cfg: Arc<Config>,
+    redactor: Arc<Redactor>,
+    runner: Arc<Runner<ProcessExec>>,
+) -> Hub {
+    let ctx = Arc::new(HubCtx {
+        db,
+        bus,
+        cfg,
+        redactor,
+        runner,
+        changed: tokio::sync::broadcast::channel(64).0,
+    });
+    prs::spawn(&ctx);
+    feed::spawn(&ctx);
+    ledger::spawn(&ctx);
+    diary::spawn(&ctx);
+    settings::spawn(&ctx);
+    Hub { ctx }
+}
+
+impl Hub {
+    /// The data of view `v` now (`None` for Sessions, which draws from the board).
+    pub fn load(&self, v: ViewId) -> Option<ViewData> {
+        let c = &self.ctx;
+        Some(match v {
+            ViewId::Sessions => return None,
+            ViewId::Prs => ViewData::Prs(prs::load(c)),
+            ViewId::Feed => ViewData::Feed(feed::load(c)),
+            ViewId::Ledger => ViewData::Ledger(ledger::load(c)),
+            ViewId::Diary => ViewData::Diary(diary::load(c)),
+            ViewId::Settings => ViewData::Settings(settings::load(c)),
+        })
+    }
+
+    /// The view shown when the window last closed (`ui_kv` `ui.last_view`).
+    pub fn last_view(&self) -> Option<String> {
+        self.ctx.db.ui_kv_get(LAST_VIEW_KEY).ok().flatten()
+    }
+
+    /// Remember the view on screen; a failure is logged without content.
+    pub fn save_view(&self, v: ViewId) {
+        if let Err(e) = self.ctx.db.ui_kv_set(LAST_VIEW_KEY, v.name()) {
+            tracing::warn!(error = %e, "last view not saved");
+        }
+    }
+
+    /// The window's hooks onto this hub.
+    pub fn hooks(self) -> neil_ui::gui::HubHooks {
+        let hub = Arc::new(self);
+        let (l, s) = (hub.clone(), hub.clone());
+        neil_ui::gui::HubHooks {
+            load: Arc::new(move |v| l.load(v)),
+            changed: hub.ctx.changed.clone(),
+            last_view: hub.last_view(),
+            save_view: Arc::new(move |v| s.save_view(v)),
+        }
+    }
+}

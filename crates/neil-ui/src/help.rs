@@ -173,7 +173,21 @@ fn columns(sections: &[HelpSection], rows: usize) -> Vec<Vec<HelpLine>> {
 /// The overlay as shown: `query` typed so far, `page` asked for (clamped here), `height`
 /// of the window in logical px at 100 % zoom.
 pub fn view(km: &Keymap, cfg: &Config, query: &str, page: usize, height: f32) -> HelpView {
-    let all = sections(km, cfg);
+    view_of(km, sections(km, cfg), query, page, height)
+}
+
+/// [`view`] in the current view: its own section first ([`sections_for`]).
+pub fn view_in(
+    km: &Keymap,
+    cfg: &Config,
+    st: &crate::model::UiState,
+    page: usize,
+    height: f32,
+) -> HelpView {
+    view_of(km, sections_for(km, cfg, st), &st.help_query, page, height)
+}
+
+fn view_of(km: &Keymap, all: Vec<HelpSection>, query: &str, page: usize, height: f32) -> HelpView {
     let total = all.iter().map(|s| s.hints.len()).sum();
     let hit = filter(all, query);
     let matches = hit.iter().map(|s| s.hints.len()).sum();

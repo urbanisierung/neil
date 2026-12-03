@@ -8,6 +8,8 @@ mod connect;
 mod demo;
 mod detach;
 mod doctor;
+#[cfg(feature = "gui")]
+mod hub;
 mod init;
 mod plugin;
 mod sessions;
@@ -666,6 +668,7 @@ async fn rewire_on_fix(
     match start_ready(&paths, cfg, source, None).await {
         Ok(r) => {
             eprintln!("neil: config ok, leaving safe mode");
+            neil_ui::gui::set_hub(wire::start_hub(&r.w).hooks());
             neil_ui::gui::reload(gui_handle(
                 &r.w,
                 r.wf.clone(),
@@ -906,6 +909,7 @@ fn launch_gui(
     status: tokio::sync::watch::Receiver<wire::StartupStatus>,
     paths: &[std::path::PathBuf],
 ) {
+    neil_ui::gui::set_hub(wire::start_hub(w).hooks());
     neil_ui::gui::launch(gui_handle(w, wf, profile, plugins, status, paths));
 }
 
