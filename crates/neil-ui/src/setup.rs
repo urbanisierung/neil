@@ -2657,6 +2657,10 @@ pub fn page_view(ui: &SetupUi) -> Option<PageView> {
         v.choices.clear();
         v.empty = None;
     }
+    // While a box is open the page needs the room for its completions.
+    if ui.field.as_ref().is_some_and(|f| f.kind != BoxKind::Claude) {
+        v.keys.clear();
+    }
     Some(v)
 }
 
