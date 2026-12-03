@@ -1,0 +1,1487 @@
+//! The action registry: one table that says, for every [`Action`], what it is called in
+//! config, which chords it has by default, where it works (its scope) and how the palette and
+//! the help overlay present it. The hand-kept lists (default bindings, `Action::parse`, the
+//! name table, the palette's availability check, both help references) are derived from it,
+//! so a new action is one entry here and a test fails when one is missing.
+//!
+//! Scope: a chord resolves in the current view first, then in `Global`. Only the Sessions
+//! view exists today, so every chord resolves exactly as before.
+use crate::keymap::{
+    Action, CAPABILITIES_KEY, INSP_PAGE, INTEGRATIONS_KEY, TERM_LEAVE_KEY, TERM_PAGE,
+};
+
+/// The views of the hub window (plan 3 §3.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ViewId {
+    Sessions,
+    Prs,
+    Feed,
+    Ledger,
+    Diary,
+    Settings,
+}
+
+/// Where a chord works: in every view, or only in one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Scope {
+    Global,
+    View(ViewId),
+}
+
+/// Everything the UI knows about one action. Parameterised variants appear once, by a
+/// representative value (`action`); the parameter is parsed from the config name's suffix.
+#[derive(Clone, Copy)]
+pub struct ActionSpec {
+    /// The representative value.
+    pub action: fn() -> Action,
+    /// Config name (`[[bind]] action = "…"`). Empty: not bindable by name.
+    pub name: &'static str,
+    /// What the help overlay says. `{insp_up}`, `{zoom_out}`, `{zoom_reset}`, `{search_next}`
+    /// and `{search_prev}` stand for the live key of that action.
+    pub label: &'static str,
+    /// Built-in chords, in the config chord syntax.
+    pub default_chords: &'static [&'static str],
+    pub scope: Scope,
+    /// Offered by the command palette (when the state allows it).
+    pub palette: bool,
+    /// Section of the help overlay, if listed there.
+    pub help_section: Option<&'static str>,
+    /// (section, label) of the older flat reference (`view::help_sections`), if listed there.
+    pub legacy: Option<(&'static str, &'static str)>,
+    /// Why the palette does not offer it. Required when `palette` is false.
+    pub why_hidden: Option<&'static str>,
+}
+
+const SESSIONS: Scope = Scope::View(ViewId::Sessions);
+const G: Scope = Scope::Global;
+
+macro_rules! sp {
+    ($a:expr, $name:expr, $label:expr, $chords:expr, $scope:expr, $pal:expr, $sec:expr, $legacy:expr, $hidden:expr) => {
+        ActionSpec {
+            action: || $a,
+            name: $name,
+            label: $label,
+            default_chords: $chords,
+            scope: $scope,
+            palette: $pal,
+            help_section: $sec,
+            legacy: $legacy,
+            why_hidden: $hidden,
+        }
+    };
+}
+
+const NO: Option<&str> = None;
+const NOL: Option<(&str, &str)> = None;
+const PTR: Option<&str> = Some("pointer or mode-internal; it has no command to run");
+const OVERLAY: Option<&str> = Some("a row inside an overlay, not a command");
+const KEYONLY: Option<&str> = Some("only meaningful as a key in its mode");
+
+/// Every action. The order is the order of the help overlay (section by section).
+pub static SPECS: &[ActionSpec] = &[
+    // --- Triage
+    sp!(
+        Action::NextNeedsMe,
+        "next_needs_me",
+        "next session that needs you",
+        &["g"],
+        G,
+        true,
+        Some("Triage"),
+        Some(("Navigate", "jump to next session that needs you")),
+        NO
+    ),
+    sp!(
+        Action::ToggleInbox,
+        "inbox",
+        "inbox: all that needs you",
+        &["shift+i"],
+        SESSIONS,
+        true,
+        Some("Triage"),
+        Some((
+            "Navigate",
+            "inbox: everything that needs you, longest waiting first"
+        )),
+        NO
+    ),
+    sp!(
+        Action::ToggleAdvance,
+        "toggle_advance",
+        "after an answer, go to the next",
+        &["shift+a"],
+        SESSIONS,
+        true,
+        Some("Triage"),
+        Some(("Navigate", "after an answer, go on to the next one")),
+        NO
+    ),
+    sp!(
+        Action::AnswerYes,
+        "answer_yes",
+        "answer yes (guarded)",
+        &["y"],
+        SESSIONS,
+        false,
+        Some("Triage"),
+        Some(("Answer (guarded)", "answer yes to the pending prompt")),
+        Some("answers are given on the card, where the question is in view")
+    ),
+    sp!(
+        Action::AnswerNo,
+        "answer_no",
+        "answer no",
+        &["n"],
+        SESSIONS,
+        false,
+        Some("Triage"),
+        Some(("Answer (guarded)", "answer no")),
+        Some("answers are given on the card, where the question is in view")
+    ),
+    sp!(
+        Action::AnswerEnter,
+        "answer_enter",
+        "confirm the default",
+        &["enter"],
+        SESSIONS,
+        false,
+        Some("Triage"),
+        Some(("Answer (guarded)", "confirm the default")),
+        Some("answers are given on the card, where the question is in view")
+    ),
+    sp!(
+        Action::LineInput,
+        "line_input",
+        "type a line to send",
+        &["i"],
+        SESSIONS,
+        true,
+        Some("Triage"),
+        Some(("Answer (guarded)", "type a line to send")),
+        NO
+    ),
+    sp!(
+        Action::TermFocus,
+        "term_focus",
+        "type straight into the terminal",
+        &["t"],
+        SESSIONS,
+        false,
+        Some("Triage"),
+        Some(("Answer (guarded)", "type straight into the terminal")),
+        Some("a mode switch: the key is the way in")
+    ),
+    sp!(
+        Action::TermLeave,
+        "term_leave",
+        "leave the terminal (typing in it)",
+        &[TERM_LEAVE_KEY],
+        SESSIONS,
+        false,
+        Some("Triage"),
+        Some((
+            "Answer (guarded)",
+            "leave the terminal (while typing in it)"
+        )),
+        KEYONLY
+    ),
+    sp!(
+        Action::Compact,
+        "compact",
+        "send /compact",
+        &["ctrl+shift+m"],
+        SESSIONS,
+        true,
+        Some("Triage"),
+        Some(("Answer (guarded)", "send /compact")),
+        NO
+    ),
+    // --- Session
+    sp!(
+        Action::OpenWizard("spawn".into()),
+        "open_wizard:spawn",
+        "new session",
+        &["ctrl+k", "ctrl+o"],
+        G,
+        true,
+        Some("Session"),
+        Some(("Sessions", "new session")),
+        NO
+    ),
+    sp!(
+        Action::FollowUp,
+        "follow_up",
+        "ended: follow-up in the same repo",
+        &["f"],
+        SESSIONS,
+        true,
+        Some("Session"),
+        Some(("Sessions", "ended session: follow-up in same repo")),
+        NO
+    ),
+    sp!(
+        Action::OpenPr,
+        "open_pr",
+        "open pull request in browser",
+        &["o"],
+        SESSIONS,
+        true,
+        Some("Session"),
+        Some(("Sessions", "open pull request in browser")),
+        NO
+    ),
+    sp!(
+        Action::OpenClaude,
+        "open_claude",
+        "open session on claude.ai",
+        &["shift+o"],
+        SESSIONS,
+        true,
+        Some("Session"),
+        Some(("Sessions", "open session on claude.ai")),
+        NO
+    ),
+    sp!(
+        Action::EditNote,
+        "edit_note",
+        "edit note",
+        &["e"],
+        SESSIONS,
+        true,
+        Some("Session"),
+        Some(("Sessions", "edit note")),
+        NO
+    ),
+    sp!(
+        Action::NarroTest,
+        "ui_test",
+        "browser UI test of a URL (Narro)",
+        &["b"],
+        SESSIONS,
+        true,
+        Some("Session"),
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::NarroShot,
+        "screenshot",
+        "screenshot of a URL (Narro)",
+        &["shift+b"],
+        SESSIONS,
+        true,
+        Some("Session"),
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::TogglePin,
+        "toggle_pin",
+        "pin / unpin (marked: all)",
+        &["p"],
+        SESSIONS,
+        true,
+        Some("Session"),
+        Some(("Sessions", "pin / unpin (marked: all of them)")),
+        NO
+    ),
+    sp!(
+        Action::ToggleMute,
+        "toggle_mute",
+        "mute / unmute (marked: all)",
+        &["m"],
+        SESSIONS,
+        true,
+        Some("Session"),
+        Some(("Sessions", "mute / unmute (marked: all)")),
+        NO
+    ),
+    sp!(
+        Action::Snooze,
+        "snooze",
+        "snooze 1 h / wake (marked: all)",
+        &["z"],
+        SESSIONS,
+        true,
+        Some("Session"),
+        Some(("Sessions", "snooze 1 h / wake (marked: all)")),
+        NO
+    ),
+    sp!(
+        Action::SnoozeCustom,
+        "snooze_custom",
+        "snooze for… (45m, 2h, 3d)",
+        &["shift+z"],
+        SESSIONS,
+        true,
+        Some("Session"),
+        Some(("Sessions", "snooze for… (45m, 2h, 3d)")),
+        NO
+    ),
+    sp!(
+        Action::Archive,
+        "archive",
+        "archive / unarchive (marked: all)",
+        &["a"],
+        SESSIONS,
+        true,
+        Some("Session"),
+        Some(("Sessions", "archive / unarchive (marked: all of them)")),
+        NO
+    ),
+    sp!(
+        Action::Undo,
+        "undo",
+        "undo archive (while its toast shows)",
+        &["ctrl+z"],
+        SESSIONS,
+        false,
+        Some("Session"),
+        Some(("Sessions", "undo the last archive (while its toast shows)")),
+        Some("only possible while the archive toast is alive")
+    ),
+    sp!(
+        Action::Terminate,
+        "terminate",
+        "terminate (asks first)",
+        &["x"],
+        SESSIONS,
+        true,
+        Some("Session"),
+        Some(("Sessions", "terminate (asks first)")),
+        NO
+    ),
+    // --- Sessions
+    sp!(
+        Action::SelectDown,
+        "select_down",
+        "next session",
+        &["j", "down"],
+        SESSIONS,
+        false,
+        Some("Sessions"),
+        Some(("Navigate", "next session")),
+        Some("movement is on the arrow keys")
+    ),
+    sp!(
+        Action::SelectUp,
+        "select_up",
+        "previous session",
+        &["k", "up"],
+        SESSIONS,
+        false,
+        Some("Sessions"),
+        Some(("Navigate", "previous session")),
+        Some("movement is on the arrow keys")
+    ),
+    sp!(
+        Action::Filter,
+        "filter",
+        "filter sessions by text",
+        &["/"],
+        SESSIONS,
+        true,
+        Some("Sessions"),
+        Some(("View", "filter sessions by text")),
+        NO
+    ),
+    sp!(
+        Action::ToggleCollapse,
+        "toggle_collapse",
+        "fold / unfold group",
+        &["c"],
+        SESSIONS,
+        true,
+        Some("Sessions"),
+        Some(("View", "fold / unfold group")),
+        NO
+    ),
+    sp!(
+        Action::FoldTree,
+        "fold_tree",
+        "fold children / go to parent",
+        &["left", "h"],
+        SESSIONS,
+        true,
+        Some("Sessions"),
+        Some(("View", "fold child sessions / go to parent")),
+        NO
+    ),
+    sp!(
+        Action::UnfoldTree,
+        "unfold_tree",
+        "unfold / go to first child",
+        &["right", "l"],
+        SESSIONS,
+        true,
+        Some("Sessions"),
+        Some(("View", "unfold / go to first child")),
+        NO
+    ),
+    sp!(
+        Action::ToggleMark,
+        "toggle_mark",
+        "mark for a bulk action",
+        &[],
+        SESSIONS,
+        true,
+        Some("Sessions"),
+        Some(("Sessions", "mark for a bulk action")),
+        NO
+    ),
+    sp!(
+        Action::MarkDown,
+        "mark_down",
+        "mark and extend down",
+        &["shift+j"],
+        SESSIONS,
+        false,
+        Some("Sessions"),
+        Some(("Sessions", "mark and extend down (range)")),
+        KEYONLY
+    ),
+    sp!(
+        Action::MarkUp,
+        "mark_up",
+        "mark and extend up",
+        &["shift+k"],
+        SESSIONS,
+        false,
+        Some("Sessions"),
+        Some(("Sessions", "mark and extend up (range)")),
+        KEYONLY
+    ),
+    sp!(
+        Action::ToggleStable,
+        "toggle_stable_order",
+        "order by name / by urgency",
+        &["s"],
+        SESSIONS,
+        true,
+        Some("Sessions"),
+        Some(("View", "order by name / by urgency")),
+        NO
+    ),
+    sp!(
+        Action::ToggleUnread,
+        "toggle_unread",
+        "unread only",
+        &["u"],
+        SESSIONS,
+        true,
+        Some("Sessions"),
+        Some(("View", "unread only")),
+        NO
+    ),
+    sp!(
+        Action::ToggleArchived,
+        "toggle_archived",
+        "archived drawer",
+        &["ctrl+shift+a"],
+        SESSIONS,
+        true,
+        Some("Sessions"),
+        Some(("View", "archived drawer")),
+        NO
+    ),
+    // --- View
+    sp!(
+        Action::Palette,
+        "palette",
+        "command palette",
+        &["ctrl+p"],
+        G,
+        false,
+        Some("View"),
+        Some(("View", "command palette: any action or session")),
+        Some("it is the palette itself")
+    ),
+    sp!(
+        Action::ToggleWhy,
+        "explain",
+        "why is it in this state?",
+        &["w"],
+        SESSIONS,
+        true,
+        Some("View"),
+        Some(("View", "why is it in this state?")),
+        NO
+    ),
+    sp!(
+        Action::ToggleInfo,
+        "session_info",
+        "session info panel",
+        &["shift+s"],
+        SESSIONS,
+        true,
+        Some("View"),
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::InspScroll(INSP_PAGE),
+        "",
+        "inspector: page down ({insp_up} up)",
+        &["]"],
+        SESSIONS,
+        false,
+        Some("View"),
+        Some(("View", "inspector: page down ({insp_up} up)")),
+        KEYONLY
+    ),
+    sp!(
+        Action::ToggleNotices,
+        "notifications",
+        "notification trace",
+        &["shift+n"],
+        SESSIONS,
+        true,
+        Some("View"),
+        Some(("View", "notification trace")),
+        NO
+    ),
+    sp!(
+        Action::OpenIntegrations(None),
+        "open_integrations",
+        "integrations: connect and test",
+        &[INTEGRATIONS_KEY],
+        G,
+        true,
+        Some("View"),
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::AddTool,
+        "add_tool",
+        "add a CLI tool (in the integrations hub)",
+        &[],
+        G,
+        true,
+        Some("View"),
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::ToggleTheme,
+        "toggle_theme",
+        "light / dark theme",
+        &["ctrl+t"],
+        G,
+        true,
+        Some("View"),
+        Some(("View", "light / dark theme")),
+        NO
+    ),
+    sp!(
+        Action::ZoomIn,
+        "",
+        "zoom in ({zoom_out} out, {zoom_reset} reset)",
+        &["ctrl+="],
+        G,
+        false,
+        Some("View"),
+        Some(("View", "zoom in ({zoom_out} out, {zoom_reset} reset)")),
+        Some("the shell zooms on the physical keys")
+    ),
+    sp!(
+        Action::ToggleHelp,
+        "toggle_help",
+        "this help",
+        &["?"],
+        G,
+        true,
+        Some("View"),
+        Some(("View", "this help")),
+        NO
+    ),
+    sp!(
+        Action::Cancel,
+        "cancel",
+        "close / cancel",
+        &["esc"],
+        G,
+        false,
+        Some("View"),
+        Some(("View", "close / cancel")),
+        KEYONLY
+    ),
+    // --- Terminal
+    sp!(
+        Action::ScrollTerm(TERM_PAGE),
+        "term_page_up",
+        "scroll back",
+        &["pageup"],
+        SESSIONS,
+        false,
+        Some("Terminal"),
+        Some(("View", "terminal: scroll back")),
+        KEYONLY
+    ),
+    sp!(
+        Action::ScrollTerm(-TERM_PAGE),
+        "term_page_down",
+        "scroll forward",
+        &["pagedown"],
+        SESSIONS,
+        false,
+        Some("Terminal"),
+        NOL,
+        KEYONLY
+    ),
+    sp!(
+        Action::TermLive,
+        "term_live",
+        "back to live",
+        &["end"],
+        SESSIONS,
+        false,
+        Some("Terminal"),
+        Some(("View", "terminal: back to live")),
+        KEYONLY
+    ),
+    sp!(
+        Action::SearchOpen,
+        "",
+        "search history",
+        &["ctrl+f"],
+        SESSIONS,
+        true,
+        Some("Terminal"),
+        Some((
+            "View",
+            "search history (older / newer match: {search_next} / {search_prev})"
+        )),
+        NO
+    ),
+    sp!(
+        Action::SearchNext,
+        "",
+        "search: older match",
+        &["ctrl+g"],
+        SESSIONS,
+        false,
+        Some("Terminal"),
+        NOL,
+        KEYONLY
+    ),
+    sp!(
+        Action::SearchPrev,
+        "",
+        "search: newer match",
+        &["ctrl+shift+g"],
+        SESSIONS,
+        false,
+        Some("Terminal"),
+        NOL,
+        KEYONLY
+    ),
+    sp!(
+        Action::CopyTerm,
+        "",
+        "copy the visible page",
+        &["ctrl+y"],
+        SESSIONS,
+        true,
+        Some("Terminal"),
+        Some(("View", "copy the visible terminal page")),
+        NO
+    ),
+    // --- Profiles
+    sp!(
+        Action::ProfilePicker,
+        "profile_picker",
+        "switch profile for new sessions",
+        &["shift+p"],
+        SESSIONS,
+        false,
+        Some("Profiles"),
+        Some(("Sessions", "switch profile for new sessions")),
+        Some("the palette lists the profiles themselves")
+    ),
+    sp!(
+        Action::ToggleProfileFilter,
+        "toggle_profile_filter",
+        "fleet: this profile only",
+        &["ctrl+shift+p"],
+        SESSIONS,
+        true,
+        Some("Profiles"),
+        Some(("View", "this profile only")),
+        NO
+    ),
+    sp!(
+        Action::OpenClaudeHome,
+        "open_claude_home",
+        "open claude.ai",
+        &[],
+        SESSIONS,
+        true,
+        Some("Profiles"),
+        NOL,
+        NO
+    ),
+    // --- Bound or named, not in the help overlay
+    sp!(
+        Action::InspScroll(-INSP_PAGE),
+        "",
+        "inspector: page up",
+        &["["],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        KEYONLY
+    ),
+    sp!(
+        Action::ZoomOut,
+        "",
+        "zoom out",
+        &["ctrl+-"],
+        G,
+        false,
+        NO,
+        NOL,
+        Some("the shell zooms on the physical keys")
+    ),
+    sp!(
+        Action::ZoomReset,
+        "",
+        "zoom reset",
+        &["ctrl+0"],
+        G,
+        false,
+        NO,
+        NOL,
+        Some("the shell zooms on the physical keys")
+    ),
+    sp!(
+        Action::CopyMatch,
+        "copy_match",
+        "copy the matched line of a search",
+        &["ctrl+shift+y"],
+        SESSIONS,
+        false,
+        NO,
+        Some(("View", "copy the matched line of a search")),
+        KEYONLY
+    ),
+    sp!(
+        Action::RefreshContext,
+        "refresh_context",
+        "refresh /context",
+        &[],
+        SESSIONS,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::ClearFilter,
+        "clear_filter",
+        "drop the filter",
+        &[],
+        SESSIONS,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::ToggleNotifyMute,
+        "notify_mute",
+        "mute desktop notifications",
+        &[],
+        SESSIONS,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::OpenSetup(None),
+        "open_setup",
+        "setup",
+        &[],
+        G,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::OpenCapabilities,
+        "open_capabilities",
+        "what can I do",
+        &[CAPABILITIES_KEY],
+        G,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::OpenHelp,
+        "",
+        "keys tab of the help overlay",
+        &[],
+        G,
+        false,
+        NO,
+        NOL,
+        OVERLAY
+    ),
+    sp!(
+        Action::ToggleWfLog,
+        "",
+        "workflow log",
+        &[],
+        SESSIONS,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::CloudAttach,
+        "",
+        "attach to a cloud session",
+        &[],
+        SESSIONS,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::CloudTeleport,
+        "",
+        "teleport a cloud session",
+        &[],
+        SESSIONS,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::SnoozeFor(3600),
+        "",
+        "snooze for a fixed time",
+        &[],
+        SESSIONS,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::SwitchProfile(String::new()),
+        "",
+        "switch profile",
+        &[],
+        SESSIONS,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::RunPlugin {
+            plugin: String::new(),
+            command: String::new()
+        },
+        "",
+        "plugin command",
+        &[],
+        SESSIONS,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::ResumeSession("resume".parse().expect("id")),
+        "",
+        "resume a session",
+        &[],
+        SESSIONS,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::RunWorkflow(String::new()),
+        "",
+        "run a workflow",
+        &[],
+        SESSIONS,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::Schedule(String::new(), crate::model::ScheduleOp::RunNow),
+        "",
+        "schedule",
+        &[],
+        SESSIONS,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::SubPause(String::new(), true),
+        "",
+        "pause a subscription",
+        &[],
+        SESSIONS,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::ToolInfo(String::new()),
+        "",
+        "a CLI tool",
+        &[],
+        SESSIONS,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::AnuComposeOpen,
+        "",
+        "post to anu",
+        &[],
+        SESSIONS,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::AnuUse(String::new()),
+        "",
+        "use an anu identity",
+        &[],
+        SESSIONS,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::OpenSetupPage(neil_core::onboard::Page::Config),
+        "",
+        "setup page",
+        &[],
+        G,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::OpenConfigFile,
+        "",
+        "open the config file",
+        &[],
+        G,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::ExplainSetting,
+        "",
+        "explain a setting",
+        &[],
+        G,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::CheckConfig,
+        "",
+        "check the config",
+        &[],
+        G,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::ShowPaths,
+        "",
+        "show config and log paths",
+        &[],
+        G,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::DismissSetup,
+        "",
+        "hide the setup reminder",
+        &[],
+        G,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::Select("select".parse().expect("id")),
+        "",
+        "select a session",
+        &[],
+        SESSIONS,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    // --- Not commands
+    sp!(
+        Action::Submit,
+        "",
+        "",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        KEYONLY
+    ),
+    sp!(
+        Action::JumpLight(neil_core::Light::Red),
+        "",
+        "",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        PTR
+    ),
+    sp!(
+        Action::ChoiceNext,
+        "",
+        "",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        KEYONLY
+    ),
+    sp!(
+        Action::ChoicePrev,
+        "",
+        "",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        KEYONLY
+    ),
+    sp!(
+        Action::PickChoice(String::new()),
+        "",
+        "",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        PTR
+    ),
+    sp!(
+        Action::AnswerOption(1),
+        "",
+        "pick option of a numbered prompt",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        KEYONLY
+    ),
+    sp!(
+        Action::ToggleGroup(String::new()),
+        "",
+        "",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        PTR
+    ),
+    sp!(
+        Action::PickHit(0),
+        "",
+        "",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        PTR
+    ),
+    sp!(
+        Action::WizardBack,
+        "",
+        "",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        KEYONLY
+    ),
+    sp!(
+        Action::WizardNewline,
+        "",
+        "",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        KEYONLY
+    ),
+    sp!(
+        Action::WizardDescend,
+        "",
+        "",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        KEYONLY
+    ),
+    sp!(
+        Action::WizardProfile,
+        "",
+        "",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        KEYONLY
+    ),
+    sp!(
+        Action::WizardStart,
+        "",
+        "",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        KEYONLY
+    ),
+    sp!(
+        Action::SelectBy(0),
+        "",
+        "",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        PTR
+    ),
+    sp!(
+        Action::InboxMove(0),
+        "",
+        "",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        KEYONLY
+    ),
+    sp!(
+        Action::OpenPrNum(String::new(), 0),
+        "",
+        "",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        PTR
+    ),
+    sp!(
+        Action::SubmitAlt,
+        "",
+        "",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        KEYONLY
+    ),
+    sp!(
+        Action::InboxSkip,
+        "",
+        "",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        KEYONLY
+    ),
+    sp!(
+        Action::InboxSnooze,
+        "",
+        "",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        KEYONLY
+    ),
+    sp!(
+        Action::CopyQuestion,
+        "",
+        "",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        KEYONLY
+    ),
+    sp!(
+        Action::AnuNewline,
+        "",
+        "",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        KEYONLY
+    ),
+    sp!(
+        Action::ConfigureWithClaude(None),
+        "",
+        "",
+        &[],
+        G,
+        false,
+        NO,
+        NOL,
+        OVERLAY
+    ),
+    sp!(
+        Action::OpenDocs(""),
+        "",
+        "",
+        &[],
+        G,
+        false,
+        NO,
+        NOL,
+        OVERLAY
+    ),
+    sp!(Action::QuickFix(1), "", "", &[], G, false, NO, NOL, OVERLAY),
+    sp!(Action::ConfirmFix, "", "", &[], G, false, NO, NOL, OVERLAY),
+];
+
+/// One name per [`Action`] variant. The `match` has no wildcard, so a new variant does not
+/// compile until it is listed here, and [`KINDS`] (generated from the same list) is what the
+/// registry test checks the table against.
+macro_rules! kinds {
+    ($($pat:pat => $name:literal),* $(,)?) => {
+        /// The variant of an action, ignoring its parameters.
+        pub fn kind(a: &Action) -> &'static str {
+            #[allow(unused_variables)]
+            match a { $($pat => $name),* }
+        }
+        /// Every variant name.
+        pub const KINDS: &[&str] = &[$($name),*];
+    };
+}
+
+kinds! {
+    Action::OpenWizard(_) => "OpenWizard",
+    Action::ResumeSession(_) => "ResumeSession",
+    Action::CloudAttach => "CloudAttach",
+    Action::CloudTeleport => "CloudTeleport",
+    Action::RunWorkflow(_) => "RunWorkflow",
+    Action::Schedule(..) => "Schedule",
+    Action::SubPause(..) => "SubPause",
+    Action::ToggleWfLog => "ToggleWfLog",
+    Action::NextNeedsMe => "NextNeedsMe",
+    Action::ToggleUnread => "ToggleUnread",
+    Action::AnswerYes => "AnswerYes",
+    Action::AnswerNo => "AnswerNo",
+    Action::AnswerEnter => "AnswerEnter",
+    Action::LineInput => "LineInput",
+    Action::TermFocus => "TermFocus",
+    Action::TermLeave => "TermLeave",
+    Action::Compact => "Compact",
+    Action::RefreshContext => "RefreshContext",
+    Action::ToggleArchived => "ToggleArchived",
+    Action::SelectUp => "SelectUp",
+    Action::SelectDown => "SelectDown",
+    Action::Cancel => "Cancel",
+    Action::Submit => "Submit",
+    Action::ToggleHelp => "ToggleHelp",
+    Action::Select(_) => "Select",
+    Action::JumpLight(_) => "JumpLight",
+    Action::Filter => "Filter",
+    Action::ClearFilter => "ClearFilter",
+    Action::ChoiceNext => "ChoiceNext",
+    Action::ChoicePrev => "ChoicePrev",
+    Action::PickChoice(_) => "PickChoice",
+    Action::Palette => "Palette",
+    Action::Archive => "Archive",
+    Action::Terminate => "Terminate",
+    Action::TogglePin => "TogglePin",
+    Action::ToggleMute => "ToggleMute",
+    Action::Snooze => "Snooze",
+    Action::SnoozeFor(_) => "SnoozeFor",
+    Action::EditNote => "EditNote",
+    Action::AnswerOption(_) => "AnswerOption",
+    Action::OpenPr => "OpenPr",
+    Action::ToggleCollapse => "ToggleCollapse",
+    Action::ToggleGroup(_) => "ToggleGroup",
+    Action::ToggleStable => "ToggleStable",
+    Action::ToggleWhy => "ToggleWhy",
+    Action::ToggleInfo => "ToggleInfo",
+    Action::PickHit(_) => "PickHit",
+    Action::WizardBack => "WizardBack",
+    Action::WizardNewline => "WizardNewline",
+    Action::WizardDescend => "WizardDescend",
+    Action::WizardProfile => "WizardProfile",
+    Action::WizardStart => "WizardStart",
+    Action::SelectBy(_) => "SelectBy",
+    Action::RunPlugin { .. } => "RunPlugin",
+    Action::FoldTree => "FoldTree",
+    Action::UnfoldTree => "UnfoldTree",
+    Action::ToggleMark => "ToggleMark",
+    Action::SnoozeCustom => "SnoozeCustom",
+    Action::ToggleNotices => "ToggleNotices",
+    Action::ToggleTheme => "ToggleTheme",
+    Action::ToggleInbox => "ToggleInbox",
+    Action::InboxMove(_) => "InboxMove",
+    Action::ToggleAdvance => "ToggleAdvance",
+    Action::ToggleNotifyMute => "ToggleNotifyMute",
+    Action::FollowUp => "FollowUp",
+    Action::OpenPrNum(..) => "OpenPrNum",
+    Action::MarkDown => "MarkDown",
+    Action::MarkUp => "MarkUp",
+    Action::Undo => "Undo",
+    Action::SubmitAlt => "SubmitAlt",
+    Action::ScrollTerm(_) => "ScrollTerm",
+    Action::TermLive => "TermLive",
+    Action::ZoomIn => "ZoomIn",
+    Action::ZoomOut => "ZoomOut",
+    Action::ZoomReset => "ZoomReset",
+    Action::InspScroll(_) => "InspScroll",
+    Action::SearchOpen => "SearchOpen",
+    Action::SearchNext => "SearchNext",
+    Action::SearchPrev => "SearchPrev",
+    Action::CopyTerm => "CopyTerm",
+    Action::InboxSkip => "InboxSkip",
+    Action::InboxSnooze => "InboxSnooze",
+    Action::CopyQuestion => "CopyQuestion",
+    Action::CopyMatch => "CopyMatch",
+    Action::SwitchProfile(_) => "SwitchProfile",
+    Action::ProfilePicker => "ProfilePicker",
+    Action::ToggleProfileFilter => "ToggleProfileFilter",
+    Action::OpenClaude => "OpenClaude",
+    Action::OpenClaudeHome => "OpenClaudeHome",
+    Action::NarroTest => "NarroTest",
+    Action::NarroShot => "NarroShot",
+    Action::ToolInfo(_) => "ToolInfo",
+    Action::AnuComposeOpen => "AnuComposeOpen",
+    Action::AnuUse(_) => "AnuUse",
+    Action::AnuNewline => "AnuNewline",
+    Action::OpenSetup(_) => "OpenSetup",
+    Action::OpenSetupPage(_) => "OpenSetupPage",
+    Action::OpenConfigFile => "OpenConfigFile",
+    Action::ExplainSetting => "ExplainSetting",
+    Action::CheckConfig => "CheckConfig",
+    Action::ShowPaths => "ShowPaths",
+    Action::DismissSetup => "DismissSetup",
+    Action::OpenIntegrations(_) => "OpenIntegrations",
+    Action::AddTool => "AddTool",
+    Action::OpenCapabilities => "OpenCapabilities",
+    Action::OpenHelp => "OpenHelp",
+    Action::ConfigureWithClaude(_) => "ConfigureWithClaude",
+    Action::OpenDocs(_) => "OpenDocs",
+    Action::QuickFix(_) => "QuickFix",
+    Action::ConfirmFix => "ConfirmFix",
+}
+
+/// The spec of an action: the one whose representative is equal, else the first of its
+/// variant (a parameterised action stands for its representative).
+pub fn spec_of(a: &Action) -> Option<&'static ActionSpec> {
+    let k = kind(a);
+    SPECS
+        .iter()
+        .find(|s| (s.action)() == *a)
+        .or_else(|| SPECS.iter().find(|s| kind(&(s.action)()) == k))
+}
+
+/// The spec a config name belongs to (exact names only; `name:param` forms are parsed by
+/// [`crate::keymap::Action::parse`]).
+pub fn parse(name: &str) -> Option<Action> {
+    if name.is_empty() {
+        return None;
+    }
+    SPECS.iter().find(|s| s.name == name).map(|s| (s.action)())
+}
+
+/// The config name of an action that has one.
+pub fn name_of(a: &Action) -> Option<&'static str> {
+    SPECS
+        .iter()
+        .find(|s| !s.name.is_empty() && (s.action)() == *a)
+        .map(|s| s.name)
+}
+
+/// The built-in chords with their actions.
+pub fn default_bindings() -> Vec<(&'static str, Action)> {
+    SPECS
+        .iter()
+        .flat_map(|s| s.default_chords.iter().map(|c| (*c, (s.action)())))
+        .collect()
+}
+
+/// The scope of an action (`Global` for one the registry does not know).
+pub fn scope_of(a: &Action) -> Scope {
+    spec_of(a).map_or(Scope::Global, |s| s.scope)
+}
+
+/// Whether the palette may list this action.
+pub fn palette_allows(a: &Action) -> bool {
+    spec_of(a).is_none_or(|s| s.palette)
+}
