@@ -4,7 +4,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// A memory file.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MemFile {
     pub name: String,
     pub path: PathBuf,
@@ -62,4 +62,24 @@ pub fn read_capped(path: &Path, max_bytes: usize) -> std::io::Result<String> {
     s.truncate(cut);
     s.push_str(TRUNCATED);
     Ok(s)
+}
+
+/// The Claude config dir of a profile: its `CLAUDE_CONFIG_DIR`, else `<its HOME>/.claude`.
+pub fn profile_config_dir(
+    cfg: &crate::config::Config,
+    profile: &str,
+    real_home: Option<&Path>,
+) -> Option<PathBuf> {
+    let p = crate::config::profile(cfg, profile)?;
+    let env = p.launch_env(real_home);
+    let get = |k: &str| {
+        env.iter()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| PathBuf::from(v))
+    };
+    if let Some(d) = get("CLAUDE_CONFIG_DIR").filter(|d| !d.as_os_str().is_empty()) {
+        return Some(d);
+    }
+    let h = get("HOME").or_else(|| real_home.map(Into::into))?;
+    Some(crate::ledger::paths::config_dir(None, &h))
 }

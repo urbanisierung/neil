@@ -65,6 +65,24 @@ pub enum Mode {
     /// A `LineEdit` of the current view is in edit (its list filter, a form field): every
     /// key goes to it (`views::edit_key`) until it commits or cancels.
     ViewEdit,
+    /// Typing a topic path or a learning (`DiaryInput`) for session `id` (hub plan 3 §3.6).
+    /// Nothing is stored until Enter.
+    Diary {
+        kind: DiaryInput,
+        buf: String,
+        id: Option<SessionId>,
+    },
+}
+
+/// What a [`Mode::Diary`] prompt is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiaryInput {
+    /// `area / topic`.
+    Topic,
+    /// One line; `rule: …` / `todo: …` set the kind.
+    Learning,
+    /// New text of learning `id`.
+    EditLearning(i64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -382,6 +400,8 @@ pub struct UiState {
     pub integrations: Option<crate::integrations::HubInfo>,
     /// The "What can I do" overlay while it is open.
     pub capabilities: Option<crate::capabilities::CapUi>,
+    /// The memory overlay (read-only) while it is open.
+    pub memory: Option<crate::views::diary::memory::MemoryUi>,
     /// Session info panel (`Shift+S`) instead of the inspector.
     pub info: bool,
     /// Newest `/context` report read off each session's screen, and when.

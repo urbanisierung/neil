@@ -1,4 +1,4 @@
-## default_bindings (100)
+## default_bindings (115)
   => Settings(Toggle)
 $ => Ledger(ToggleUsd)
 * => Settings(MakeDefault)
@@ -41,11 +41,14 @@ ctrl+shift+t => TermLeave
 ctrl+shift+y => CopyMatch
 ctrl+t => ToggleTheme
 ctrl+y => CopyTerm
+ctrl+y => Ledger(LearnCopy)
 ctrl+z => Settings(Undo)
 ctrl+z => Undo
 d => Settings(Delete)
 down => SelectDown
+e => Diary(Note)
 e => EditNote
+e => Ledger(LearnEdit)
 end => TermLive
 enter => AnswerEnter
 esc => Cancel
@@ -61,6 +64,8 @@ m => Feed(TogglePause)
 m => Settings(Pause)
 m => ToggleMute
 n => AnswerNo
+n => Diary(Reject)
+n => Ledger(LearnReject)
 o => OpenPr
 p => TogglePin
 pagedown => ScrollTerm(-20)
@@ -72,6 +77,7 @@ s => Prs(Spawn)
 s => ToggleStable
 shift+, => Ledger(SizeSmaller)
 shift+. => Ledger(SizeLarger)
+shift+a => Ledger(LearnApply)
 shift+a => ToggleAdvance
 shift+b => NarroShot
 shift+d => Settings(Diff)
@@ -79,12 +85,19 @@ shift+f => Prs(ToggleScope)
 shift+i => ToggleInbox
 shift+j => MarkDown
 shift+k => MarkUp
+shift+l => AddLearning
+shift+l => Diary(Learning)
+shift+l => Ledger(LearnAdd)
+shift+m => Diary(Memory)
+shift+m => OpenMemory
 shift+n => ToggleNotices
 shift+o => OpenClaude
 shift+p => ProfilePicker
 shift+r => Settings(Rename)
 shift+s => ToggleInfo
 shift+space => Feed(MarkAllRead)
+shift+t => AssignTopic
+shift+t => Diary(Topic)
 shift+tab => ViewPrev
 shift+z => SnoozeCustom
 space => Feed(MarkRead)
@@ -98,6 +111,8 @@ w => ToggleWhy
 x => Settings(Reset)
 x => Terminate
 y => AnswerYes
+y => Diary(Accept)
+y => Ledger(LearnAccept)
 z => Snooze
 ## palette commands (none)
 "Spawn session…" | fleet | Some("Ctrl+K") | OpenWizard("spawn")
@@ -128,6 +143,10 @@ z => Snooze
 "Ledger: longer period (day, week, month, all)" | view | Some("Shift+.") | Ledger(SizeLarger)
 "Ledger: shorter period" | view | Some("Shift+,") | Ledger(SizeSmaller)
 "Ledger: show or hide the USD estimate" | view | Some("$") | Ledger(ToggleUsd)
+"Diary: assign a topic" | view | Some("Shift+T") | Diary(Topic)
+"Diary: add a learning" | view | Some("Shift+L") | Diary(Learning)
+"Diary: memory files of the repo" | view | Some("Shift+M") | Diary(Memory)
+"Diary: edit the note" | view | Some("e") | Diary(Note)
 "Go to Settings → Get started" | view | None | Settings(Go(GetStarted))
 "Go to Settings → Profiles" | view | None | Settings(Go(Profiles))
 "Go to Settings → Environments" | view | None | Settings(Go(Environments))
@@ -155,6 +174,9 @@ z => Snooze
 "Snooze session until tomorrow" | session | None | SnoozeFor(86400)
 "Snooze 1 marked session for…" | session | Some("Shift+Z") | SnoozeCustom
 "Edit note…" | session | Some("e") | EditNote
+"Assign a topic…" | session | Some("Shift+T") | AssignTopic
+"Add a learning…" | session | Some("Shift+L") | AddLearning
+"Memory files of this repo" | session | Some("Shift+M") | OpenMemory
 "Explain state (rule trace)" | session | Some("w") | ToggleWhy
 "Session info (environment, context, pull request)" | session | Some("Shift+S") | ToggleInfo
 "Open session on claude.ai" | session | Some("Shift+O") | OpenClaude
@@ -194,6 +216,10 @@ z => Snooze
 "Ledger: longer period (day, week, month, all)" | view | Some("Shift+.") | Ledger(SizeLarger)
 "Ledger: shorter period" | view | Some("Shift+,") | Ledger(SizeSmaller)
 "Ledger: show or hide the USD estimate" | view | Some("$") | Ledger(ToggleUsd)
+"Diary: assign a topic" | view | Some("Shift+T") | Diary(Topic)
+"Diary: add a learning" | view | Some("Shift+L") | Diary(Learning)
+"Diary: memory files of the repo" | view | Some("Shift+M") | Diary(Memory)
+"Diary: edit the note" | view | Some("e") | Diary(Note)
 "Go to Settings → Get started" | view | None | Settings(Go(GetStarted))
 "Go to Settings → Profiles" | view | None | Settings(Go(Profiles))
 "Go to Settings → Environments" | view | None | Settings(Go(Environments))
@@ -228,6 +254,9 @@ f | ended: follow-up in the same repo
 o | open pull request in browser
 Shift+O | open session on claude.ai
 e | edit note
+Shift+T | assign a topic (area / topic)
+Shift+L | add a learning (rule: … for a rule)
+Shift+M | memory: CLAUDE.md and Claude's memory files of this repo
 b | browser UI test of a URL (Narro)
 Shift+B | screenshot of a URL (Narro)
 p | pin / unpin (marked: all)
@@ -308,6 +337,19 @@ a | add a subscription (Settings)
 Shift+. | ledger: longer period (day, week, month, all)
 Shift+, | ledger: shorter period
 $ | ledger: show or hide the USD estimate
+y | ledger: accept the learning
+n | ledger: reject the learning
+e | ledger: edit the learning
+Ctrl+Y | ledger: copy the learning
+Shift+A | ledger: apply the learning to a profile prompt
+Shift+L | ledger: add a learning
+# Diary
+Shift+T | diary: assign a topic (area / topic)
+Shift+L | diary: add a learning (rule: … for a rule)
+Shift+M | diary: memory files of the repo
+y | diary: accept a proposed topic or summary
+n | diary: reject a proposed topic or summary
+e | diary: edit the note
 # Settings
 a | add an entry
 d | delete the entry (asks)
@@ -346,8 +388,11 @@ Ctrl+K | wizard: spawn
 Ctrl+Z | undo the last archive (while its toast shows)
 Shift+J | mark and extend down (range)
 Shift+K | mark and extend up (range)
+Shift+L | add a learning
+Shift+M | memory files of the repo
 Shift+O | open session on claude.ai
 Shift+P | switch profile for new sessions
+Shift+T | assign a topic
 Shift+Z | snooze for… (45m, 2h, 3d)
 Space | mark for a bulk action
 a | archive / unarchive (marked: all of them)

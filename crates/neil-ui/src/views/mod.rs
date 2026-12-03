@@ -120,7 +120,11 @@ fn overlay_mode(m: &Mode) -> bool {
 
 /// Nothing covers the view and nothing is in edit: `tab`, `shift+tab` and `` ` `` may switch.
 fn free(ui: &UiState) -> bool {
-    matches!(ui.mode, Mode::Normal) && !ui.help && ui.capabilities.is_none() && !ui.wf_log_open
+    matches!(ui.mode, Mode::Normal)
+        && !ui.help
+        && ui.capabilities.is_none()
+        && ui.memory.is_none()
+        && !ui.wf_log_open
 }
 
 /// Show `to`. Terminal focus, the Sessions text fields and the inbox end; an overlay stays

@@ -97,6 +97,10 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::RunWorkflow(_)
         | Cmd::Schedule(..)
         | Cmd::SubPause(..)
+        | Cmd::Diary(_)
+        | Cmd::CopyText(_)
+        | Cmd::OpenPath(_)
+        | Cmd::OpenMemory(_)
         | Cmd::OpenSetup(_)
         | Cmd::OpenSetupPage(_)
         | Cmd::OpenConfigFile(_)
@@ -940,6 +944,42 @@ fn Main() -> Element {
                 }
                 continue;
             }
+            if let Cmd::Diary(c) = &cmd {
+                if let Some(x) = super::hub() {
+                    let (run, c) = (x.diary.clone(), c.clone());
+                    let task = h.rt.spawn_blocking(move || run(c));
+                    spawn(async move {
+                        let t = match tokio::task::unconstrained(task).await {
+                            Ok(Ok(m)) => crate::Toast::ok(m),
+                            Ok(Err(e)) => crate::Toast::error(e),
+                            Err(_) => crate::Toast::error("Diary write failed"),
+                        };
+                        ui.write().toast = Some(t);
+                        load_view(ViewId::Diary, ui);
+                    });
+                }
+                continue;
+            }
+            if let Cmd::CopyText(t) = &cmd {
+                ui.write().toast = Some(match crate::clip::copy(t) {
+                    Ok(()) => crate::Toast::ok("Copied"),
+                    Err(e) => crate::Toast::warn(format!("Not copied — {e}")),
+                });
+                continue;
+            }
+            if let Cmd::OpenPath(p) = &cmd {
+                ui.write().toast = Some(
+                    match super::setup::open_file_os(std::path::Path::new(p), None) {
+                        Ok(()) => crate::Toast::ok("Opened"),
+                        Err(e) => crate::Toast::warn(format!("Not opened — {e}")),
+                    },
+                );
+                continue;
+            }
+            if let Cmd::OpenMemory(id) = &cmd {
+                super::memory::open(&mut ui.write(), id);
+                continue;
+            }
             if let Cmd::SubPause(id, p) = &cmd {
                 ui.write().toast = Some(match (h.sub_pause)(id, *p) {
                     Ok(m) => crate::Toast::ok(m),
@@ -1145,6 +1185,9 @@ fn Main() -> Element {
                 return;
             }
             // So is "What can I do" (its chord closes nothing: Esc does).
+            if super::memory::key(&mut ui, &c, &dispatch) {
+                return;
+            }
             if super::capabilities::key(&mut ui, &c, typed, &dispatch) {
                 return;
             }
@@ -1339,6 +1382,14 @@ fn Main() -> Element {
         .map(|v| {
             let mut d = view::session_details(v, live);
             crate::profiles::detail_rows(&mut d, v, &st);
+            let extra = crate::views::diary::sessions::rows(
+                &st,
+                v.facts.id.as_str(),
+                v.location == neil_core::Location::Cloud,
+                &det.events,
+                det.now,
+            );
+            crate::views::diary::sessions::insert(&mut d, extra);
             d
         })
         .unwrap_or_default();
@@ -1415,12 +1466,14 @@ fn Main() -> Element {
         .as_ref()
         .and_then(super::integrations::screen_view);
     let cap_view = super::capabilities::screen_view(&st);
+    let mem_view = super::memory::screen_view(&st);
     // Over a modal the toast must stay readable: drawn after it.
     let toast_top = setup_view.is_some()
         || safe_view.is_some()
         || explain_q.is_some()
         || hub_view.is_some()
-        || cap_view.is_some();
+        || cap_view.is_some()
+        || mem_view.is_some();
     let fleet_empty = view::fleet_rows(&st.all, None).is_empty() && st.query.trim().is_empty();
     let checklist = st
         .setup
@@ -1685,6 +1738,9 @@ fn Main() -> Element {
             }
             if let Some(v) = hub_view {
                 super::integrations::HubOverlay { v }
+            }
+            if let Some(v) = mem_view {
+                super::memory::MemoryOverlay { v }
             }
             if let Some(v) = cap_view {
                 super::capabilities::CapabilitiesOverlay { v, onaction: move |a| dispatch.call(a) }

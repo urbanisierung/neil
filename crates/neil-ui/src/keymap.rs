@@ -181,6 +181,12 @@ pub enum Action {
     /// Snooze for this many seconds (palette; not bindable).
     SnoozeFor(u32),
     EditNote,
+    /// `shift+t`: assign the selected session a topic (`area / topic`).
+    AssignTopic,
+    /// `shift+l`: capture a learning from the selected session.
+    AddLearning,
+    /// `shift+m`: the memory overlay of the selected session's repo.
+    OpenMemory,
     /// Pick option `n` (1–9) of a numbered prompt.
     AnswerOption(u8),
     /// Open the session's pull request in the browser.

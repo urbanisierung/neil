@@ -6,6 +6,7 @@ mod fleet;
 mod info;
 mod inspector;
 mod integrations;
+mod memory;
 mod setup;
 mod terminal;
 mod triage;
@@ -265,6 +266,9 @@ pub type HubLoadFn =
 pub type SaveViewFn = dyn Fn(crate::registry::ViewId) + Send + Sync;
 /// Stores one small view setting in `ui_kv` (`Cmd::HubKv`). Called on a blocking thread.
 pub type SetKvFn = dyn Fn(&str, &str) + Send + Sync;
+/// Stores one diary write (`Cmd::Diary`): the app redacts and saves it and answers with a
+/// toast text. Called on a blocking thread.
+pub type DiaryFn = dyn Fn(crate::views::diary::DiaryCmd) -> Result<String, String> + Send + Sync;
 
 /// The app's side of the hub views (plan 3 D16): loaders, the "data of view X changed"
 /// channel its background tasks publish on, and the remembered view.
@@ -275,6 +279,7 @@ pub struct HubHooks {
     pub last_view: Option<String>,
     pub save_view: Arc<SaveViewFn>,
     pub set_kv: Arc<SetKvFn>,
+    pub diary: Arc<DiaryFn>,
 }
 
 static HUB: Slot<HubHooks> = Slot::new();

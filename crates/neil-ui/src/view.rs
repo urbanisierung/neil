@@ -869,6 +869,7 @@ pub fn footer_hints(
             fixed("Esc", "close"),
         ],
         Mode::Note { .. } => vec![fixed("Enter", "save note"), fixed("Esc", "cancel")],
+        Mode::Diary { .. } => vec![fixed("Enter", "save"), fixed("Esc", "cancel")],
         Mode::Narro { .. } => vec![fixed("Enter", "run check"), fixed("Esc", "cancel")],
         Mode::Search => vec![
             hint(km, &Action::SearchNext, "older match"),
@@ -968,6 +969,7 @@ pub fn mode_label(st: &UiState) -> &'static str {
         Mode::Filter => "FILTER",
         Mode::Palette => "COMMAND",
         Mode::Note { .. } => "NOTE",
+        Mode::Diary { .. } => "DIARY",
         Mode::Narro { .. } => "CHECK",
         Mode::Search => "SEARCH",
         Mode::Snooze { .. } => "SNOOZE",
@@ -1409,6 +1411,41 @@ pub fn prompt_view(st: &UiState, _cfg: &Config) -> Option<PromptView> {
             done: vec![],
             ..Default::default()
         }),
+        Mode::Diary { kind, buf, id } => {
+            let title = id
+                .as_ref()
+                .and_then(|i| st.all.find(i))
+                .map(|n| clip(&n.title, 32))
+                .unwrap_or_default();
+            let (label, ph) = match kind {
+                crate::model::DiaryInput::Topic => (
+                    format!("topic for “{title}” ›"),
+                    "area / topic (typing a new one creates it)",
+                ),
+                crate::model::DiaryInput::Learning => (
+                    format!("learning from “{title}” ›"),
+                    "one line; rule: … for a rule, todo: … for a todo",
+                ),
+                crate::model::DiaryInput::EditLearning(_) => {
+                    ("edit learning ›".to_string(), "the learning")
+                }
+            };
+            let choices = if matches!(kind, crate::model::DiaryInput::Topic) {
+                crate::views::diary::topic_choices(st, buf)
+            } else {
+                vec![]
+            };
+            Some(PromptView {
+                label,
+                step: None,
+                buf: buf.clone(),
+                choices,
+                picked: None,
+                done: vec![],
+                placeholder: Some(ph.into()),
+                ..Default::default()
+            })
+        }
         Mode::Note { buf, id } => Some(PromptView {
             label: match st.all.find(id) {
                 Some(n) => format!("note for “{}” ›", clip(&n.title, 40)),
@@ -2354,6 +2391,10 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         | Cmd::CopyMatch { .. }
         | Cmd::OpenClaude { .. }
         | Cmd::SwitchProfile(_)
+        | Cmd::Diary(_)
+        | Cmd::CopyText(_)
+        | Cmd::OpenPath(_)
+        | Cmd::OpenMemory(_)
         | Cmd::OpenSetup(_)
         | Cmd::OpenSetupPage(_)
         | Cmd::OpenConfigFile(_)

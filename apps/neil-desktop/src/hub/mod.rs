@@ -98,16 +98,25 @@ impl Hub {
         }
     }
 
+    /// Store one diary write (`Cmd::Diary`) and tell the view to reload.
+    pub fn diary(&self, cmd: neil_ui::views::diary::DiaryCmd) -> Result<String, String> {
+        let now = crate::ledger_cmd::now_unix();
+        let r = diary::apply(&self.ctx.db, &self.ctx.redactor, cmd, now);
+        let _ = self.ctx.changed.send(ViewId::Diary);
+        r
+    }
+
     /// The window's hooks onto this hub.
     pub fn hooks(self) -> neil_ui::gui::HubHooks {
         let hub = Arc::new(self);
-        let (l, s, k) = (hub.clone(), hub.clone(), hub.clone());
+        let (l, s, k, d) = (hub.clone(), hub.clone(), hub.clone(), hub.clone());
         neil_ui::gui::HubHooks {
             load: Arc::new(move |v| l.load(v)),
             changed: hub.ctx.changed.clone(),
             last_view: hub.last_view(),
             save_view: Arc::new(move |v| s.save_view(v)),
             set_kv: Arc::new(move |key, value| k.set_kv(key, value)),
+            diary: Arc::new(move |c| d.diary(c)),
         }
     }
 }

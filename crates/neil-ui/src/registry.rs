@@ -323,6 +323,39 @@ const CORE: &[ActionSpec] = &[
         NO
     ),
     sp!(
+        Action::AssignTopic,
+        "assign_topic",
+        "assign a topic (area / topic)",
+        &["shift+t"],
+        SESSIONS,
+        true,
+        Some("Session"),
+        Some(("Sessions", "assign a topic")),
+        NO
+    ),
+    sp!(
+        Action::AddLearning,
+        "add_learning",
+        "add a learning (rule: … for a rule)",
+        &["shift+l"],
+        SESSIONS,
+        true,
+        Some("Session"),
+        Some(("Sessions", "add a learning")),
+        NO
+    ),
+    sp!(
+        Action::OpenMemory,
+        "open_memory",
+        "memory: CLAUDE.md and Claude's memory files of this repo",
+        &["shift+m"],
+        SESSIONS,
+        true,
+        Some("Session"),
+        Some(("Sessions", "memory files of the repo")),
+        NO
+    ),
+    sp!(
         Action::NarroTest,
         "ui_test",
         "browser UI test of a URL (Narro)",
@@ -1600,6 +1633,9 @@ kinds! {
     Action::Snooze => "Snooze",
     Action::SnoozeFor(_) => "SnoozeFor",
     Action::EditNote => "EditNote",
+    Action::AssignTopic => "AssignTopic",
+    Action::AddLearning => "AddLearning",
+    Action::OpenMemory => "OpenMemory",
     Action::AnswerOption(_) => "AnswerOption",
     Action::OpenPr => "OpenPr",
     Action::ToggleCollapse => "ToggleCollapse",

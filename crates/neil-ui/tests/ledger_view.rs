@@ -166,7 +166,7 @@ fn usd_toggle_hides_every_usd_cell_but_keeps_tokens() {
     d.rows[0].usd_actual = Some(1.5);
     ui.hub.data.ledger = d;
     ui.hub.ledger.period = Period::new(Size::All);
-    for mode in 0..ledger::MODES {
+    for mode in 0..ledger::LEARNINGS_MODE {
         ui.hub.ledger.list.mode = mode;
         let on = ledger::rows(&ui);
         assert!(
@@ -175,7 +175,7 @@ fn usd_toggle_hides_every_usd_cell_but_keeps_tokens() {
         );
     }
     run(&mut ui, Action::Ledger(Act::ToggleUsd));
-    for mode in 0..ledger::MODES {
+    for mode in 0..ledger::LEARNINGS_MODE {
         ui.hub.ledger.list.mode = mode;
         let rows = ledger::rows(&ui);
         assert!(

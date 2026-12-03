@@ -29,6 +29,14 @@ pub enum Act {
     SizeLarger,
     SizeSmaller,
     ToggleUsd,
+    /// Learnings mode: `y` accept, `n` reject, `e` edit, `ctrl+y` copy, `shift+a` apply,
+    /// `shift+l` capture a new one.
+    LearnAccept,
+    LearnReject,
+    LearnEdit,
+    LearnCopy,
+    LearnApply,
+    LearnAdd,
 }
 
 macro_rules! lsp {
@@ -80,6 +88,42 @@ pub const SPECS: &[ActionSpec] = &[
         "ledger: show or hide the USD estimate",
         &["$"]
     ),
+    lsp!(
+        Act::LearnAccept,
+        "ledger.learning_accept",
+        "ledger: accept the learning",
+        &["y"]
+    ),
+    lsp!(
+        Act::LearnReject,
+        "ledger.learning_reject",
+        "ledger: reject the learning",
+        &["n"]
+    ),
+    lsp!(
+        Act::LearnEdit,
+        "ledger.learning_edit",
+        "ledger: edit the learning",
+        &["e"]
+    ),
+    lsp!(
+        Act::LearnCopy,
+        "ledger.learning_copy",
+        "ledger: copy the learning",
+        &["ctrl+y"]
+    ),
+    lsp!(
+        Act::LearnApply,
+        "ledger.learning_apply",
+        "ledger: apply the learning to a profile prompt",
+        &["shift+a"]
+    ),
+    lsp!(
+        Act::LearnAdd,
+        "ledger.learning_add",
+        "ledger: add a learning",
+        &["shift+l"]
+    ),
 ];
 
 /// What this view keeps for the life of the process.
@@ -91,9 +135,16 @@ pub struct State {
     pub usd: Option<bool>,
 }
 
-/// How many list modes `v` cycles through: days, sessions, models, profiles, repos.
-/// (S8 appends Learnings.)
-pub const MODES: usize = 5;
+/// How many list modes `v` cycles through: days, sessions, models, profiles, repos, and the
+/// learnings (plan 3 D8: the same rows as the Diary inspector shows per topic).
+pub const MODES: usize = 6;
+
+/// The index of the Learnings list mode.
+pub const LEARNINGS_MODE: usize = 5;
+
+fn learnings_mode(ui: &UiState) -> bool {
+    ui.hub.ledger.list.mode == LEARNINGS_MODE
+}
 
 const BY: [By; 5] = [By::Day, By::Session, By::Model, By::Profile, By::Repo];
 
@@ -250,9 +301,57 @@ struct Built {
     report: Report,
 }
 
+fn learning_rows(ui: &UiState) -> (Vec<Row>, BTreeMap<String, Vec<String>>) {
+    let d = &ui.hub.data.diary;
+    let mut rows = vec![];
+    let mut details = BTreeMap::new();
+    for l in &d.learnings {
+        let key = format!("l:{}", l.id);
+        let mut r = Row::new(
+            key.clone(),
+            format!("{} {}", super::diary::learning_mark(l), l.text),
+        );
+        let topic = l
+            .topic_id
+            .and_then(|t| neil_core::diary::topic_path(&d.topics, t))
+            .unwrap_or_default();
+        r.detail = [l.kind.as_str(), l.origin.as_str(), topic.as_str()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        r.session = l.session_id.as_deref().and_then(|s| s.parse().ok());
+        details.insert(
+            key,
+            vec![
+                l.text.clone(),
+                format!(
+                    "kind {} · status {} · origin {}",
+                    l.kind, l.status, l.origin
+                ),
+                if topic.is_empty() {
+                    "no topic".to_string()
+                } else {
+                    format!("topic {topic}")
+                },
+            ],
+        );
+        rows.push(r);
+    }
+    (rows, details)
+}
+
 fn build(ui: &UiState) -> Built {
     let usd = usd_on(ui);
     let report = current(ui);
+    if learnings_mode(ui) {
+        let (rows, details) = learning_rows(ui);
+        return Built {
+            rows,
+            details,
+            report,
+        };
+    }
     let mut rows = vec![];
     let mut details = BTreeMap::new();
     for l in &report.lines {
@@ -320,6 +419,14 @@ pub fn reduce(ui: &mut UiState, a: &Action, _ctx: &ReduceCtx) -> Option<Vec<Cmd>
     let today = ui.hub.data.ledger.today.clone();
     let st = &mut ui.hub.ledger;
     match a {
+        Action::Ledger(
+            act @ (Act::LearnAccept
+            | Act::LearnReject
+            | Act::LearnEdit
+            | Act::LearnCopy
+            | Act::LearnApply
+            | Act::LearnAdd),
+        ) => Some(learning_act(ui, *act)),
         Action::Ledger(act) => {
             match act {
                 Act::PeriodPrev => st.period = st.period.prev(&today),
@@ -330,11 +437,76 @@ pub fn reduce(ui: &mut UiState, a: &Action, _ctx: &ReduceCtx) -> Option<Vec<Cmd>
                     let on = st.usd.unwrap_or(ui.hub.data.ledger.show_usd);
                     st.usd = Some(!on);
                 }
+                _ => {}
             }
             ui.hub.ledger.list.sel = 0;
             Some(vec![])
         }
         _ => super::list_reduce(ui, VIEW, &rows(ui), a, MODES),
+    }
+}
+
+/// The learning under the cursor.
+fn selected_learning(ui: &UiState) -> Option<neil_core::diary::Learning> {
+    let rows = rows(ui);
+    let r = list::selected(&rows, &ui.hub.ledger.list)?;
+    let id: i64 = r.key.strip_prefix("l:")?.parse().ok()?;
+    ui.hub
+        .data
+        .diary
+        .learnings
+        .iter()
+        .find(|l| l.id == id)
+        .cloned()
+}
+
+/// `y n e ctrl+y shift+a shift+l`: only meaningful in the Learnings list mode.
+fn learning_act(ui: &mut UiState, act: Act) -> Vec<Cmd> {
+    use crate::views::diary::DiaryCmd;
+    if !learnings_mode(ui) {
+        ui.toast = Some(crate::model::Toast::warn(
+            "Learnings keys work in the Learnings list mode (press v)",
+        ));
+        return vec![];
+    }
+    if act == Act::LearnAdd {
+        ui.mode = crate::model::Mode::Diary {
+            kind: crate::model::DiaryInput::Learning,
+            buf: String::new(),
+            id: None,
+        };
+        return vec![];
+    }
+    let Some(l) = selected_learning(ui) else {
+        return vec![];
+    };
+    match act {
+        Act::LearnAccept => vec![Cmd::Diary(DiaryCmd::DecideLearning {
+            id: l.id,
+            status: "accepted",
+        })],
+        Act::LearnReject => vec![Cmd::Diary(DiaryCmd::DecideLearning {
+            id: l.id,
+            status: "rejected",
+        })],
+        Act::LearnEdit => {
+            ui.mode = crate::model::Mode::Diary {
+                kind: crate::model::DiaryInput::EditLearning(l.id),
+                buf: l.text,
+                id: None,
+            };
+            vec![]
+        }
+        Act::LearnCopy => vec![Cmd::CopyText(l.text)],
+        // Apply opens a Settings draft that appends the text to `profiles.<p>.prompt`. The
+        // draft API of the Settings view is not reachable from outside it, so this copies
+        // the text instead (plan 3 S8 step 2 fallback).
+        _ => {
+            ui.toast = Some(crate::model::Toast::ok(
+                "Copied — paste it into profiles.<name>.prompt in Settings",
+            ));
+            vec![Cmd::CopyText(l.text)]
+        }
     }
 }
 
@@ -345,6 +517,9 @@ pub fn edit_key(ui: &mut UiState, c: &KeyChord, typed: Option<&str>) -> bool {
 
 pub fn title(ui: &UiState) -> String {
     let d: &ModelData = &ui.hub.data.ledger;
+    if learnings_mode(ui) {
+        return "Ledger · learnings".into();
+    }
     format!(
         "Ledger · {} · by {}",
         ui.hub.ledger.period.label(&d.today),
@@ -356,6 +531,14 @@ pub fn detail(ui: &UiState) -> Vec<String> {
     let b = build(ui);
     let usd = usd_on(ui);
     let mut v = vec![];
+    if learnings_mode(ui) {
+        if let Some(r) = list::selected(&b.rows, &ui.hub.ledger.list)
+            && let Some(d) = b.details.get(&r.key)
+        {
+            v.extend(d.iter().cloned());
+        }
+        return v;
+    }
     if usd {
         v.push(format!(
             "API-equivalent estimate (~), prices as of {}",
@@ -375,6 +558,15 @@ pub fn detail(ui: &UiState) -> Vec<String> {
 }
 
 pub fn inspector(ui: &UiState) -> Vec<(String, String)> {
+    if learnings_mode(ui) {
+        let ls = &ui.hub.data.diary.learnings;
+        let n = |s: &str| ls.iter().filter(|l| l.status == s).count().to_string();
+        return vec![
+            ("proposed".into(), n("proposed")),
+            ("accepted".into(), n("accepted")),
+            ("rejected".into(), n("rejected")),
+        ];
+    }
     let b = build(ui);
     let usd = usd_on(ui);
     let rep = &b.report;
@@ -433,6 +625,9 @@ pub fn inspector(ui: &UiState) -> Vec<(String, String)> {
 }
 
 pub fn error(ui: &UiState) -> Option<String> {
+    if learnings_mode(ui) {
+        return None;
+    }
     ui.hub
         .data
         .ledger
@@ -442,6 +637,13 @@ pub fn error(ui: &UiState) -> Option<String> {
 }
 
 pub fn empty(ui: &UiState, km: &Keymap) -> EmptyState {
+    if learnings_mode(ui) {
+        return EmptyState {
+            title: "No learnings".into(),
+            body: "No learnings yet. Press shift+l to add one.".into(),
+            hints: vec![],
+        };
+    }
     let d = &ui.hub.data.ledger;
     let (title, body) = if d.rows.is_empty() && d.sessions.iter().all(|s| !s.unmeasured()) {
         (
@@ -469,8 +671,26 @@ pub fn empty(ui: &UiState, km: &Keymap) -> EmptyState {
     EmptyState { title, body, hints }
 }
 
-pub fn footer(_ui: &UiState, km: &Keymap) -> Vec<Hint> {
+pub fn footer(ui: &UiState, km: &Keymap) -> Vec<Hint> {
     let mut h = super::list_hints(km, "open session");
+    if learnings_mode(ui) {
+        for (a, l) in [
+            (Act::LearnAccept, "accept"),
+            (Act::LearnReject, "reject"),
+            (Act::LearnEdit, "edit"),
+            (Act::LearnCopy, "copy"),
+            (Act::LearnApply, "apply"),
+            (Act::LearnAdd, "add"),
+        ] {
+            if let Some(keys) = km.key_for(&Action::Ledger(a)) {
+                h.push(Hint {
+                    keys,
+                    label: l.into(),
+                });
+            }
+        }
+        return super::footer_with(km, h);
+    }
     for (a, l) in [
         (Action::Ledger(Act::PeriodPrev), "earlier"),
         (Action::Ledger(Act::PeriodNext), "later"),

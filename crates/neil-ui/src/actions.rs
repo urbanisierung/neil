@@ -88,6 +88,14 @@ pub enum Cmd {
     /// Act on a workflow's schedule (the shell checks trust, validation and the profile).
     Schedule(String, crate::model::ScheduleOp),
     SubPause(String, bool),
+    /// A diary write (topic, learning, decision); the app redacts and stores it.
+    Diary(crate::views::diary::DiaryCmd),
+    /// Copy this text to the clipboard (a learning).
+    CopyText(String),
+    /// Open this file with the OS opener (`CLAUDE.md`).
+    OpenPath(String),
+    /// Open the memory overlay of this session's repo (the shell reads the folders).
+    OpenMemory(SessionId),
     /// Open setup at this step (`None`: where it left off). The shell builds the `SetupUi`.
     OpenSetup(Option<neil_core::onboard::Step>),
     /// Open setup on this page (the safe-mode panel's "Fix in setup", the rail checklist).
@@ -1223,6 +1231,34 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             };
             vec![]
         }
+        Action::AssignTopic | Action::AddLearning => {
+            let Some(v) = selected_view(st, ctx) else {
+                return vec![];
+            };
+            let kind = if matches!(a, Action::AssignTopic) {
+                crate::model::DiaryInput::Topic
+            } else {
+                crate::model::DiaryInput::Learning
+            };
+            let buf = match kind {
+                crate::model::DiaryInput::Topic => {
+                    crate::views::diary::sessions::topic_line(st, v.facts.id.as_str())
+                        .map(|t| t.trim_end_matches(" ?").to_string())
+                        .unwrap_or_default()
+                }
+                _ => String::new(),
+            };
+            st.mode = Mode::Diary {
+                kind,
+                buf,
+                id: Some(v.facts.id.clone()),
+            };
+            vec![]
+        }
+        Action::OpenMemory => match selected_view(st, ctx) {
+            Some(v) => vec![Cmd::OpenMemory(v.facts.id.clone())],
+            None => vec![],
+        },
         Action::NarroTest | Action::NarroShot => {
             let Some(v) = selected_view(st, ctx) else {
                 return vec![];
@@ -1699,6 +1735,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 st.narro_url.insert(id.clone(), url.clone());
                 vec![Cmd::Narro { id, kind, url }]
             }
+            Mode::Diary { kind, buf, id } => crate::views::diary::submit(st, kind, buf, id),
             Mode::Note { buf, id } => vec![Cmd::Overlay {
                 id,
                 edit: OverlayEdit::Note(Some(buf)),
@@ -1972,7 +2009,7 @@ pub fn type_text(st: &mut UiState, text: &str) {
     match &mut st.mode {
         Mode::ViewEdit => {}
         Mode::LineInput { buf, .. } => buf.push_str(text),
-        Mode::Note { buf, .. } => buf.push_str(text),
+        Mode::Note { buf, .. } | Mode::Diary { buf, .. } => buf.push_str(text),
         Mode::Narro { buf, .. } => {
             if buf.len() + text.len() <= neil_narro::target::MAX_URL {
                 buf.push_str(text);
@@ -2030,6 +2067,7 @@ pub fn backspace(st: &mut UiState) {
             buf.pop();
         }
         Mode::Note { buf, .. }
+        | Mode::Diary { buf, .. }
         | Mode::Snooze { buf, .. }
         | Mode::Narro { buf, .. }
         | Mode::AnuCompose { buf } => {

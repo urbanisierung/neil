@@ -139,6 +139,9 @@ fn commands(
         if allowed(cfg, "note") {
             add("Edit note…", "session", Action::EditNote);
         }
+        add("Assign a topic…", "session", Action::AssignTopic);
+        add("Add a learning…", "session", Action::AddLearning);
+        add("Memory files of this repo", "session", Action::OpenMemory);
         if cfg.integrations.narro.as_ref().is_some_and(|n| n.enabled) {
             add(
                 "Run UI test in a browser (Narro)…",
