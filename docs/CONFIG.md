@@ -169,6 +169,21 @@ do not notify. The two are independent: defining even one rule of a kind replace
 built-in rules of that kind, so existing configs behave as before. Source:
 `crates/neil-core/src/config/defaults.toml`.
 
+### Events the state rules see (`event.kind`)
+
+Read off the session's screen once per `poll_secs` tick, each reported once per edge:
+
+| Kind | When | `event.data` |
+|---|---|---|
+| `vt.decision` / `vt.decision_cleared` | a numbered or y/n prompt appears / leaves the screen | `line`, `kind`, `question` |
+| `vt.blocked` / `vt.blocked_cleared` | a first-run screen waits for you (theme, folder trust, login, "Press Enter to continue") / goes away | `kind` (`ThemePicker`, `TrustFolder`, `PressEnter`, `Login`), `summary` |
+| `vt.working` | a turn starts running (`esc to interrupt`), once per turn | |
+| `vt.idle` | the turn finished: the input box sat idle for two ticks after work was seen; a session idle like this is never reported as stalled | `turn_done` (the `✻ … for 3s` line, or null) |
+| `vt.activity` | the screen changed after a decision, block or stall | |
+| `vt.stall` / `vt.resumed` | no screen change for `watchdog_secs` while not idle, blocked or deciding / changed again | `secs` |
+| `vt.context_high` | context use crossed `context_warn_pct` | `pct` |
+| `session.spawned`, `session.failed`, `session.exited`, `session.terminated`, `session.lost` | lifecycle; `session.status` is already updated when the event is seen | `pid`; `error`; `code`, `reason` |
+
 
 Where the file lives: `neil config path` lists every layer, marks which exist and shows where `neil init` writes. Lookup order, each later layer only narrowing the earlier ones: `/etc/neil/neil.toml`, `$XDG_CONFIG_HOME/neil/neil.toml`, `~/.config/neil/neil.toml`, `%APPDATA%\neil\neil.toml` (Windows), `./neil.toml` (restricted), the file named by `NEIL_CONFIG`, then `--config`. An invalid file puts Neil in safe mode (see [SECURITY.md](SECURITY.md)).
 

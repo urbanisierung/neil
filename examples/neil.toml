@@ -41,24 +41,32 @@ id = "prs"
 kind = "github_pr"
 every_secs = 60
 
+# A prompt waits for you (`vt.decision`), or a first-run / trust / login / "Press Enter"
+# screen does (`vt.blocked`).
 [[state]]
 name = "needs_me"
 light = "red"
-enter = 'event.kind == "vt.decision"'
+enter = 'event.kind == "vt.decision" || event.kind == "vt.blocked"'
 # left when Neil answered it, or when the prompt left the live screen without Neil
-# (answered directly in the terminal): `vt.decision_cleared`
-exit = 'event.kind == "user.answered" || event.kind == "vt.decision_cleared"'
+# (answered directly in the terminal): `vt.decision_cleared` / `vt.blocked_cleared`
+exit = 'event.kind == "user.answered" || event.kind == "vt.decision_cleared" || event.kind == "vt.blocked_cleared"'
 
 [[state]]
 name = "stalled"
 light = "yellow"
 enter = 'event.kind == "vt.stall"'
-exit = 'event.kind == "vt.activity"'
+exit = 'event.kind == "vt.activity" || event.kind == "vt.working"'
 
 [[state]]
 name = "working"
 light = "green"
-enter = 'event.kind == "vt.activity"'
+enter = 'event.kind == "vt.activity" || event.kind == "vt.working"'
+
+# The turn finished and claude waits for your next message (`vt.idle`; never stalls).
+[[state]]
+name = "idle"
+light = "blue"
+enter = 'event.kind == "vt.idle"'
 
 [[state]]
 name = "pending"

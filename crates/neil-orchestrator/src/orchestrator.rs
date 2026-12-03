@@ -2,7 +2,7 @@ use crate::{
     archive::should_archive,
     queue::{SpawnQueue, admit},
     tree::subtree,
-    watchdog::{WatchEvent, WatchState, assess},
+    watchdog::{WatchEvent, WatchState, assess, assess_screen},
 };
 use bytes::Bytes;
 use neil_backend::{BackendError, ExitStatus, PtySize, SessionBackend, SpawnSpec, prompt_text_ok};
@@ -940,21 +940,28 @@ impl Orchestrator {
         }
     }
 
-    /// Question of the decision the session is waiting on, as recorded by `vt.decision`:
-    /// redacted again, then cut to `NOTIFY_QUESTION_CHARS` (140).
+    /// Question of the decision the session is waiting on, as recorded by `vt.decision` (or
+    /// the summary of the blocking screen, `vt.blocked`): redacted again, then cut to `NOTIFY_QUESTION_CHARS` (140).
     fn pending_question(&self, id: &SessionId) -> Option<String> {
         let evs = self.d.db.events_since(id, 0).ok()?;
         let last = evs.iter().rev().find(|e| {
             matches!(
                 e.kind.as_str(),
-                "vt.decision" | "vt.decision_cleared" | "user.answered" | "session.exited"
+                "vt.decision"
+                    | "vt.decision_cleared"
+                    | "vt.blocked"
+                    | "vt.blocked_cleared"
+                    | "user.answered"
+                    | "session.exited"
             )
         })?;
-        let q = last
-            .data
-            .get("question")
-            .and_then(Value::as_str)
-            .filter(|_| last.kind == "vt.decision")?;
+        // A blocking screen (trust, login, ...) has no question; its one-line summary is it.
+        let field = match last.kind.as_str() {
+            "vt.decision" => "question",
+            "vt.blocked" => "summary",
+            _ => return None,
+        };
+        let q = last.data.get(field).and_then(Value::as_str)?;
         let q = self.d.redactor.redact(q.trim());
         let max = NOTIFY_QUESTION_CHARS;
         match q.chars().count() {
@@ -1540,7 +1547,15 @@ impl Orchestrator {
                     _ => l.ack_fp = None,
                 }
                 let prev = l.watch.clone();
-                let (ns, evs) = assess(&prev, &p, now, th);
+                // Screen probes first: a blocking screen or a finished turn suppresses stall.
+                let (mid, evs) = if l.agent.screen_signals() {
+                    assess_screen(&prev, &neil_vt::screen_state(&**lock(&l.vt)))
+                } else {
+                    (prev.clone(), vec![])
+                };
+                let (ns, more) = assess(&mid, &p, now, th);
+                // Watch events first, then the screen's: a finished turn is the last word.
+                let evs: Vec<WatchEvent> = more.into_iter().chain(evs).collect();
                 let changed = prev.fp != ns.fp;
                 l.watch = ns.clone();
                 let mut out: Vec<(&str, Value)> = vec![];
@@ -1561,11 +1576,29 @@ impl Orchestrator {
                         }
                         WatchEvent::DecisionCleared => ("vt.decision_cleared", json!({})),
                         WatchEvent::ContextHigh(p) => ("vt.context_high", json!({"pct": p})),
+                        WatchEvent::Blocked(b) => {
+                            l.active = false;
+                            (
+                                "vt.blocked",
+                                json!({"kind": format!("{:?}", b.kind), "summary": b.summary}),
+                            )
+                        }
+                        WatchEvent::BlockedCleared => ("vt.blocked_cleared", json!({})),
+                        WatchEvent::Working => ("vt.working", json!({})),
+                        WatchEvent::Idle { turn_done } => {
+                            ("vt.idle", json!({"turn_done": turn_done}))
+                        }
                     });
                 }
-                if changed && ns.decision.is_none() && !l.active {
+                if changed && ns.decision.is_none() && ns.blocked.is_none() && !l.active {
                     l.active = true;
-                    out.push(("vt.activity", json!({})));
+                    // Before the screen's events of this tick (a turn that already finished
+                    // stays finished).
+                    let at = out
+                        .iter()
+                        .position(|(k, _)| matches!(*k, "vt.working" | "vt.idle"))
+                        .unwrap_or(out.len());
+                    out.insert(at, ("vt.activity", json!({})));
                 }
                 probes.push((id.clone(), out));
             }
