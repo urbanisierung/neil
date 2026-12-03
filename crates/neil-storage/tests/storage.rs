@@ -39,8 +39,8 @@ fn wal_on_file_db() {
 #[test]
 fn migrate_idempotent_and_newer_refused() {
     let mut c = rusqlite::Connection::open_in_memory().unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 7);
-    assert_eq!(migrate(&mut c).unwrap(), 7);
+    assert_eq!(migrate(&mut c).unwrap(), 10);
+    assert_eq!(migrate(&mut c).unwrap(), 10);
     c.pragma_update(None, "user_version", 99).unwrap();
     assert!(matches!(
         migrate(&mut c),
@@ -296,7 +296,7 @@ fn v1_database_migrates_to_default_profile() {
         [],
     )
     .unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 7);
+    assert_eq!(migrate(&mut c).unwrap(), 10);
     let p: String = c
         .query_row("SELECT profile FROM sessions WHERE id='s1'", [], |r| {
             r.get(0)
