@@ -428,7 +428,7 @@ pub fn default_bindings() -> Vec<(&'static str, Action)> {
         ("i", LineInput),
         ("t", TermFocus),
         (TERM_LEAVE_KEY, TermLeave),
-        ("ctrl+shift+c", Compact),
+        ("ctrl+shift+m", Compact),
         ("ctrl+shift+a", ToggleArchived),
         ("j", SelectDown),
         ("down", SelectDown),

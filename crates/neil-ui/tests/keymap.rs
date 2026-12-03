@@ -20,7 +20,7 @@ fn defaults() {
         ("n", AnswerNo),
         ("enter", AnswerEnter),
         ("i", LineInput),
-        ("ctrl+shift+c", Compact),
+        ("ctrl+shift+m", Compact),
         ("ctrl+shift+a", ToggleArchived),
         ("j", SelectDown),
         ("k", SelectUp),
@@ -30,8 +30,8 @@ fn defaults() {
     ] {
         assert_eq!(m.resolve(&k(c), &n), Some(a), "{c}");
     }
-    let c = k("Ctrl+Shift+C");
-    assert!(c.ctrl && c.shift && !c.alt && c.key == "c");
+    let c = k("Ctrl+Shift+M");
+    assert!(c.ctrl && c.shift && !c.alt && c.key == "m");
     assert!("ctrl+".parse::<KeyChord>().is_err());
 }
 
@@ -116,7 +116,7 @@ fn key_names_normalize_to_chords() {
         r("K", true, false),
         Some(Action::OpenWizard("spawn".into()))
     );
-    assert_eq!(r("C", true, true), Some(Action::Compact));
+    assert_eq!(r("M", true, true), Some(Action::Compact));
     assert_eq!(r("J", false, true), Some(Action::MarkDown));
     assert_eq!(r("Q", false, true), None);
     assert_eq!(
@@ -132,7 +132,7 @@ fn key_for_prefers_simplest_chord_and_labels_it() {
     assert_eq!(km.key_for(&Action::SelectDown).as_deref(), Some("j"));
     assert_eq!(
         km.key_for(&Action::Compact).as_deref(),
-        Some("Ctrl+Shift+C")
+        Some("Ctrl+Shift+M")
     );
     assert_eq!(km.key_for(&Action::Cancel).as_deref(), Some("Esc"));
     assert_eq!(km.key_for(&Action::Submit), None);

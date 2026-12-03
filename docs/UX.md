@@ -19,7 +19,7 @@ One developer supervising 3–20 cloud sessions while doing other work. They gla
 | W6 | **Inspect PRs / review flow** | right pane | stage stepper on the configured flow, problem tags, age (it. 2) |
 | W7 | **Filter**: unread only, archived, text | `u`, `Ctrl+Shift+A`, `/`, chips | done (it. 2) |
 | W8 | **Learn the keys** | `?`, footer hints, empty states | done (it. 1) |
-| W9 | **Housekeeping**: compact, archive, terminate, pin/mute/snooze/note | `Ctrl+Shift+C`, `a`, `x` (both ask first), `p` `m` `z` `e`, chips in the inspector | done (it. 3) |
+| W9 | **Housekeeping**: compact, archive, terminate, pin/mute/snooze/note | `Ctrl+Shift+M`, `a`, `x` (both ask first), `p` `m` `z` `e`, chips in the inspector | done (it. 3) |
 | W10 | **Why is it in this state?** (`neil explain`) | `w`, inspector | timeline + rule trace (it. 3) |
 | W10b | **Session info**: environment, context use, connectors, linked PR | `Shift+S`, palette "Session info", `GET /api/session/{id}/info` | replaces the inspector while on (`90-session-info`) |
 | W11 | **Notifications** (OS) → jump to session | bridge, `Shift+N`, `notices` chip | trace of what was sent, Enter jumps; the desktop notification carries the question (it. 4) |

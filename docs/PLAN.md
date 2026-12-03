@@ -537,7 +537,7 @@ pub fn header(s:&SessionView)->HeaderBar;  pub fn inspector(s:&SessionView)->Ins
 pub struct KeyChord { pub ctrl:bool, pub shift:bool, pub alt:bool, pub key:String }  impl FromStr /* "ctrl+shift+c" */
 pub enum Action { OpenWizard(String), NextNeedsMe, ToggleUnread, AnswerYes, AnswerNo, AnswerEnter, LineInput, Compact, ToggleArchived, SelectUp, SelectDown, Cancel }
 pub struct Keymap; impl Keymap { pub fn defaults()->Self; pub fn with_config(self, binds:&[Bind], wizards:&[Wizard]) -> Result<Self, ConfigError> /* unknown action / duplicate chord → error */; pub fn resolve(&self, c:&KeyChord, mode:&Mode)->Option<Action> }
-  // defaults: ctrl+k & ctrl+o → OpenWizard("spawn"); g → NextNeedsMe; u → ToggleUnread; y/n/enter → Answer*; i → LineInput; ctrl+shift+c → Compact; ctrl+shift+a → ToggleArchived; j/k/arrows; esc
+  // defaults: ctrl+k & ctrl+o → OpenWizard("spawn"); g → NextNeedsMe; u → ToggleUnread; y/n/enter → Answer*; i → LineInput; ctrl+shift+m → Compact; ctrl+shift+a → ToggleArchived; j/k/arrows; esc
   // in Mode::LineInput / Wizard only enter+esc resolve; all else is text
 // wizard.rs
 pub struct WizardRun { pub id:String, pub step:usize, pub answers:BTreeMap<String,String> }

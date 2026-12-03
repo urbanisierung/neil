@@ -44,6 +44,7 @@ Answer keys only go to a prompt that is pending on the live screen. If the termi
 | `x` | Terminate a running session (asks first) |
 | `Ctrl+Z` | Undo the last archive (while the toast shows) |
 | `Ctrl+Shift+A` | Archived drawer |
+| `Ctrl+Shift+M` | Send `/compact` to the session (Ctrl+Shift+C is left to the terminal for copy) |
 
 ## Housekeeping
 
