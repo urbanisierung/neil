@@ -7,7 +7,11 @@ use neil_board::{Board, BoardFilter, BoardInput, Gate, Overlay, PrView, SessionV
 use neil_bridge::{CommBridge, OsNotifyBridge};
 use neil_core::{
     ConfigError, EventBus, Light, LightRank, Located,
-    config::{Config, GuardCeiling, Source, ValidateCtx, default_paths, load_outcome, validate},
+    config::{
+        Config, GuardCeiling, Source, ValidateCtx, default_paths,
+        hot::{self, Reload},
+        load_outcome, validate,
+    },
 };
 use neil_github::GhClient;
 use neil_orchestrator::{Deps, Orchestrator, SystemClock};
@@ -39,12 +43,16 @@ pub const GUARD_CEILING: GuardCeiling = GuardCeiling {
 };
 
 pub struct Wire {
+    /// Config, rules and gate as wired. Hot sections (`config::hot`) may have changed since:
+    /// read those from `orchestrator.cfg()` / `orchestrator.rules()`.
     pub cfg: Arc<Config>,
     pub db: Db,
     pub bus: EventBus,
     pub orchestrator: Arc<Orchestrator>,
     pub rules: Arc<Rules>,
     pub gate: Gate,
+    /// The desktop notifier (`None` in safe mode), swapped on [`Wire::apply`].
+    pub notifier: Option<Arc<neil_bridge::Notifier>>,
     pub runner: Arc<Runner<ProcessExec>>,
     #[allow(dead_code)]
     pub gh: GhClient<ProcessExec>,
@@ -383,11 +391,11 @@ impl StartupStatus {
                 self.restart_needed = true;
             }
             Change::SafeChanged(p) | Change::BecameInvalid(p) => self.problems = p.clone(),
-            Change::RestartNeeded => {
+            Change::RestartNeeded(_) => {
                 self.problems.clear();
                 self.restart_needed = true;
             }
-            Change::InEffect => {
+            Change::Applied(_) | Change::InEffect => {
                 self.problems.clear();
                 self.restart_needed = false;
             }
@@ -404,8 +412,11 @@ pub enum Change {
     LeaveSafe(Config, Source),
     /// Still invalid, with a different problem list.
     SafeChanged(Vec<Located>),
-    /// A running app's valid config changed: say a restart is needed (no live reload).
-    RestartNeeded,
+    /// A running app's valid config changed only where it can swap in place
+    /// (`config::hot`): apply this config ([`Wire::apply`]); it is what runs from now on.
+    Applied(Config),
+    /// A running app's valid config changed in these sections, which only a restart applies.
+    RestartNeeded(Vec<&'static str>),
     /// A running app's config became invalid: banner only, nothing changes in effect.
     BecameInvalid(Vec<Located>),
     /// The file matches the config in effect again (clears an earlier report).
@@ -417,7 +428,11 @@ pub fn change(prev: &Startup, now: &Startup) -> Option<Change> {
     match (prev, now) {
         (Startup::Safe(a), Startup::Safe(b)) => (a != b).then(|| Change::SafeChanged(b.clone())),
         (Startup::Safe(_), Startup::Ready(c, s)) => Some(Change::LeaveSafe(c.clone(), *s)),
-        (Startup::Ready(a, _), Startup::Ready(b, _)) => (a != b).then_some(Change::RestartNeeded),
+        (Startup::Ready(a, _), Startup::Ready(b, _)) => match hot::classify(a, b) {
+            Reload::Same => None,
+            Reload::Hot => Some(Change::Applied(b.clone())),
+            Reload::Restart(s) => Some(Change::RestartNeeded(s)),
+        },
         (Startup::Ready(..), Startup::Safe(p)) => Some(Change::BecameInvalid(p.clone())),
     }
 }
@@ -447,7 +462,7 @@ impl ConfigWatch {
 
     /// One poll: `Some` when a file changed in a way that matters. While safe, the watch
     /// follows the file (after `LeaveSafe` the caller wires the new config). While ready,
-    /// it keeps comparing against the config in effect, which a running app never swaps.
+    /// it compares against the config in effect, which only `Applied` moves.
     pub fn poll(&mut self) -> Option<Change> {
         let now = layer_bytes(&self.paths);
         if now == self.seen {
@@ -456,8 +471,12 @@ impl ConfigWatch {
         self.seen = now;
         let next = startup(&self.paths);
         let c = change(&self.effective, &next);
-        if matches!(self.effective, Startup::Safe(_)) {
+        if matches!(
+            (&self.effective, &c),
+            (Startup::Safe(_), _) | (_, Some(Change::Applied(_)))
+        ) {
             self.effective = next;
+            self.reported = false;
             return c;
         }
         // Back to what is in effect after an edit that was reported: clear that report.
@@ -465,7 +484,7 @@ impl ConfigWatch {
             None if self.reported => Some(Change::InEffect),
             c => c,
         };
-        self.reported = matches!(c, Some(Change::RestartNeeded | Change::BecameInvalid(_)));
+        self.reported = matches!(c, Some(Change::RestartNeeded(_) | Change::BecameInvalid(_)));
         c
     }
 }
@@ -595,10 +614,12 @@ fn wire_from(
     ));
     // Safe mode runs without bridges (D3).
     let mut bridges: Vec<Arc<dyn CommBridge>> = vec![];
+    let mut notifier = None;
     if with_bridges {
         let os_bridge = OsNotifyBridge::with_config(cfg.notify.clone(), Redactor::default());
         // Other features send through `neil_bridge::send_notification`.
         neil_bridge::install_notifier(os_bridge.notifier());
+        notifier = Some(os_bridge.notifier());
         bridges.push(Arc::new(os_bridge));
     }
     let orchestrator = Orchestrator::new(Deps {
@@ -622,10 +643,24 @@ fn wire_from(
         rules,
         gate,
         runner,
+        notifier,
     })
 }
 
 impl Wire {
+    /// Apply a hot change ([`Change::Applied`]) in place: plugin rules merged as in
+    /// [`build_wire_cfg`], then the orchestrator (config, rules, gate) and the notifier swap.
+    pub fn apply(&self, mut cfg: Config) -> Result<()> {
+        let plugins = data_dir(&cfg).join("plugins");
+        crate::plugin::merge_rules(&mut cfg, &plugins);
+        let notify = cfg.notify.clone();
+        self.orchestrator.reload_config(cfg, &GUARD_CEILING)?;
+        if let Some(n) = &self.notifier {
+            n.set_cfg(notify);
+        }
+        Ok(())
+    }
+
     pub fn facts(&self, r: &SessionRow, now: i64) -> SessionFacts {
         SessionFacts {
             id: r.id.clone(),
@@ -649,6 +684,7 @@ impl Wire {
                 parent: None,
             })
             .unwrap_or_default();
+        let rules = self.orchestrator.rules();
         rows.iter()
             .map(|r| {
                 let facts = self.facts(r, now);
@@ -668,8 +704,7 @@ impl Wire {
                     .unwrap_or_default()
                     .into_iter()
                     .map(|p| PrView {
-                        light: self
-                            .rules
+                        light: rules
                             .flows
                             .evaluate("pr", &p.snapshot)
                             .map(|f| f.light)
@@ -680,7 +715,7 @@ impl Wire {
                     })
                     .collect();
                 SessionView {
-                    attention: self.rules.attention(&facts).unwrap_or_default(),
+                    attention: rules.attention(&facts).unwrap_or_default(),
                     facts,
                     parent: r.parent_id.clone(),
                     title: r.title.clone(),
@@ -713,6 +748,7 @@ impl Wire {
         let mut events = self.db.events_since(id, 0).unwrap_or_default();
         let skip = events.len().saturating_sub(40);
         events.drain(..skip);
+        let rules = self.orchestrator.rules();
         let prs = self
             .db
             .prs_for(id)
@@ -734,8 +770,7 @@ impl Wire {
                     .get("checks_failing")
                     .and_then(|x| x.as_u64())
                     .map(|n| n.min(u32::MAX as u64) as u32),
-                light: self
-                    .rules
+                light: rules
                     .flows
                     .evaluate("pr", &p.snapshot)
                     .map(|f| f.light)
@@ -773,7 +808,7 @@ impl Wire {
         };
         let events = self.db.events_since(id, 0).unwrap_or_default();
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
-        let x = neil_rules::explain(&self.rules, &events, &self.facts(&row, now));
+        let x = neil_rules::explain(&self.orchestrator.rules(), &events, &self.facts(&row, now));
         neil_ui::Why {
             trace: x
                 .trace
@@ -820,10 +855,11 @@ impl Wire {
     }
 
     pub fn board(&self, views: &[SessionView], filter: BoardFilter) -> Board {
-        let rank = LightRank::from_config(&self.cfg.light.rank)
-            .unwrap_or_else(|_| LightRank::default_rank());
+        let cfg = self.orchestrator.cfg();
+        let rank =
+            LightRank::from_config(&cfg.light.rank).unwrap_or_else(|_| LightRank::default_rank());
         build(&BoardInput {
-            cfg: &self.cfg,
+            cfg: &cfg,
             rank: &rank,
             sessions: views,
             now: time::OffsetDateTime::now_utc().unix_timestamp(),
@@ -1171,7 +1207,7 @@ mod startup_tests {
         let ready = Startup::Ready(Config::default(), Source::Defaults);
         let mut other = Config::default();
         other.global.max_concurrent_sessions = 1;
-        let ready2 = Startup::Ready(other, Source::Files);
+        let ready2 = Startup::Ready(other.clone(), Source::Files);
         assert!(matches!(
             change(&bad("a"), &ready),
             Some(Change::LeaveSafe(..))
@@ -1181,7 +1217,13 @@ mod startup_tests {
             Some(Change::SafeChanged(_))
         ));
         assert_eq!(change(&bad("a"), &bad("a")), None);
-        assert_eq!(change(&ready, &ready2), Some(Change::RestartNeeded));
+        assert_eq!(change(&ready, &ready2), Some(Change::Applied(other)));
+        let mut moved = Config::default();
+        moved.global.data_dir = "/elsewhere".into();
+        assert_eq!(
+            change(&ready, &Startup::Ready(moved, Source::Files)),
+            Some(Change::RestartNeeded(vec!["global.data_dir"]))
+        );
         assert_eq!(change(&ready, &ready), None);
         assert!(matches!(
             change(&ready, &bad("a")),
@@ -1205,25 +1247,41 @@ mod startup_tests {
             w.poll(),
             Some(Change::LeaveSafe(_, Source::Files))
         ));
-        // running on that config now: an edit needs a restart, a revert clears it
+        // running on that config now: a hot edit applies and becomes what runs
         write(
             t.path(),
             "neil.toml",
             "[global]\nmax_concurrent_sessions = 2\n",
         );
-        assert_eq!(w.poll(), Some(Change::RestartNeeded));
+        assert!(
+            matches!(w.poll(), Some(Change::Applied(c)) if c.global.max_concurrent_sessions == 2)
+        );
+        assert_eq!(w.poll(), None, "applied: nothing pending");
+        // a data_dir edit needs a restart, a revert clears it
+        let moved = "[global]\nmax_concurrent_sessions = 2\ndata_dir = \"/x\"\n";
+        write(t.path(), "neil.toml", moved);
+        assert_eq!(
+            w.poll(),
+            Some(Change::RestartNeeded(vec!["global.data_dir"]))
+        );
         write(
             t.path(),
             "neil.toml",
-            "[global]\nmax_concurrent_sessions = 3\n",
+            "[global]\nmax_concurrent_sessions = 2\n",
         );
         assert_eq!(w.poll(), Some(Change::InEffect));
-        // breaking it on a running app is a banner only
+        // breaking it on a running app is a banner only; fixing it with a hot edit applies
         write(t.path(), "neil.toml", "oops");
         assert!(matches!(w.poll(), Some(Change::BecameInvalid(_))));
-        // the file disappearing means defaults, which differ from what runs
+        write(
+            t.path(),
+            "neil.toml",
+            "[global]\nmax_concurrent_sessions = 5\n",
+        );
+        assert!(matches!(w.poll(), Some(Change::Applied(_))));
+        // the file disappearing means defaults: hot too (same data_dir)
         std::fs::remove_file(&p).unwrap();
-        assert_eq!(w.poll(), Some(Change::RestartNeeded));
+        assert_eq!(w.poll(), Some(Change::Applied(Config::default())));
     }
 
     /// AC5: a safe-mode host whose file gets fixed is re-wired in full on the same data dir
@@ -1264,9 +1322,13 @@ mod startup_tests {
         s.apply(&Change::LeaveSafe(Config::default(), Source::Defaults));
         assert!(s.restart_needed && s.defaults && s.problems.is_empty());
         let mut r = StartupStatus::ready(Source::Files);
-        r.apply(&Change::RestartNeeded);
+        r.apply(&Change::RestartNeeded(vec!["bind"]));
         assert!(r.restart_needed);
         r.apply(&Change::InEffect);
         assert!(!r.restart_needed && !r.safe);
+        // an applied change clears an earlier restart note
+        r.apply(&Change::RestartNeeded(vec!["bind"]));
+        r.apply(&Change::Applied(Config::default()));
+        assert!(!r.restart_needed && r.problems.is_empty());
     }
 }

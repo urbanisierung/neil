@@ -29,7 +29,6 @@ use std::{collections::BTreeMap, path::PathBuf, process::ExitCode, sync::Arc, ti
 pub struct WfHost {
     pub orch: Arc<Orchestrator>,
     pub db: Db,
-    pub cfg: Arc<neil_core::config::Config>,
     pub gh: GhClient<ProcessExec>,
     pub history: History,
     pub profile: String,
@@ -53,8 +52,8 @@ impl WfHost {
     }
     /// Repo policy gate for a write; a repository not in the config is refused.
     fn permitted(&self, pr: &PrRef, a: GhAction) -> Result<(), String> {
-        let repo = self
-            .cfg
+        let cfg = self.orch.cfg();
+        let repo = cfg
             .repos
             .iter()
             .find(|r| r.slug == pr.repo)
@@ -290,7 +289,7 @@ impl Host for WfHost {
 
     async fn notify(&self, title: &str, text: &str) -> Result<(), String> {
         // Like session notifications: only over the run profile's `notify` bridges.
-        if !os_notify_allowed(&self.cfg, &self.profile) {
+        if !os_notify_allowed(&self.orch.cfg(), &self.profile) {
             return Ok(());
         }
         let r = neil_bridge::NotifyRequest::new(neil_bridge::NotifyKind::WorkflowDone, title, text);
@@ -333,7 +332,6 @@ fn keychain(account: &str) -> Result<Secret, String> {
 struct Parts {
     orch: Arc<Orchestrator>,
     db: Db,
-    cfg: Arc<neil_core::config::Config>,
     runner: Arc<neil_runner::Runner<ProcessExec>>,
 }
 
@@ -342,7 +340,6 @@ impl Parts {
         Self {
             orch: w.orchestrator.clone(),
             db: w.db.clone(),
-            cfg: w.cfg.clone(),
             runner: w.runner.clone(),
         }
     }
@@ -350,7 +347,6 @@ impl Parts {
         WfHost {
             orch: self.orch.clone(),
             db: self.db.clone(),
-            cfg: self.cfg.clone(),
             gh: GhClient::new(self.runner.clone()),
             history,
             profile,
@@ -369,7 +365,7 @@ fn engines(w: &Wire, history: History, kinds: Registry, drive: bool) -> SharedEn
     let cache: std::sync::Mutex<std::collections::HashMap<String, Arc<Engine>>> =
         Default::default();
     Arc::new(move |p: &str| {
-        if neil_core::config::profile(&parts.cfg, p).is_none() {
+        if neil_core::config::profile(&parts.orch.cfg(), p).is_none() {
             return Err("not a configured profile".into());
         }
         let mut c = cache.lock().unwrap_or_else(|x| x.into_inner());
@@ -1076,7 +1072,6 @@ mod answer_binding_tests {
         let h = WfHost {
             orch,
             db: db.clone(),
-            cfg,
             gh: GhClient::new(runner),
             history: History::new(db).unwrap(),
             profile: "default".into(),

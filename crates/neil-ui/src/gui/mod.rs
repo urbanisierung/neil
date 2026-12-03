@@ -263,7 +263,8 @@ pub(crate) fn generation() -> u64 {
 }
 
 /// A value that can be replaced while readers hold `&'static` references to the old one.
-/// Each replaced value is leaked: it happens once per safe-mode exit, never in a loop.
+/// Each replaced value is leaked: it happens once per safe-mode exit or applied config edit
+/// (a person saving the file), never in a loop.
 pub(crate) struct Slot<T: 'static> {
     cur: std::sync::RwLock<Option<&'static T>>,
     generation: std::sync::atomic::AtomicU64,
@@ -283,16 +284,21 @@ impl<T: Send + Sync + 'static> Slot<T> {
 
     /// Installs `v`; the first install is generation 0, each replacement adds one.
     pub(crate) fn set(&self, v: T) {
+        if self.replace(v) {
+            self.generation
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// Installs `v` in the same generation; true when it replaced a value.
+    pub(crate) fn replace(&self, v: T) -> bool {
         let v: &'static T = Box::leak(Box::new(v));
         let old = self
             .cur
             .write()
             .unwrap_or_else(|e| e.into_inner())
             .replace(v);
-        if old.is_some() {
-            self.generation
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        }
+        old.is_some()
     }
 
     pub(crate) fn generation(&self) -> u64 {
@@ -304,6 +310,21 @@ impl<T: Send + Sync + 'static> Slot<T> {
 /// AC5, no restart). Before [`launch`] it only installs `h`.
 pub fn reload(h: GuiHandle) {
     HANDLE.set(h);
+}
+
+static CFG_APPLIED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A config change was applied in place (`config::hot`): `h` carries the new config. The
+/// window is not rebuilt (open screens keep their state); it reads `h` from the next frame.
+pub fn apply_config(h: GuiHandle) {
+    if HANDLE.replace(h) {
+        CFG_APPLIED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// How many config changes were applied in place.
+pub(crate) fn cfg_applied() -> u64 {
+    CFG_APPLIED.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 pub fn launch(h: GuiHandle) {
@@ -371,5 +392,14 @@ mod slot_tests {
         assert_eq!((*S.get().unwrap(), S.generation()), (2, 1));
         // a reference to the old value stays valid
         assert_eq!(*old, 1);
+    }
+
+    #[test]
+    fn quiet_replace_keeps_the_generation() {
+        static S: Slot<u32> = Slot::new();
+        S.set(1);
+        // a config applied in place: same window, new value
+        S.replace(2);
+        assert_eq!((*S.get().unwrap(), S.generation()), (2, 0));
     }
 }

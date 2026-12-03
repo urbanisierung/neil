@@ -28,7 +28,8 @@ pub struct GithubPrSource<E: Exec> {
     pub id: String,
     pub gh: GhClient<E>,
     pub db: Db,
-    pub rules: Arc<Rules>,
+    /// The rules in effect (they follow a config applied in place).
+    pub rules: Arc<dyn Fn() -> Arc<Rules> + Send + Sync>,
     pub now: Arc<dyn Fn() -> i64 + Send + Sync>,
 }
 
@@ -71,7 +72,7 @@ impl<E: Exec + 'static> Source for GithubPrSource<E> {
                     });
                 }
                 let subject = serde_json::to_value(&cur).map_err(|e| fail(&e))?;
-                let f = self.rules.flows.evaluate("pr", &subject).ok();
+                let f = (self.rules)().flows.evaluate("pr", &subject).ok();
                 self.db
                     .upsert_pr(&PrTrackerRow {
                         stage: f.as_ref().map(|f| f.stage.clone()).unwrap_or(row.stage),
@@ -116,7 +117,10 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
                 id: s.id.clone(),
                 gh: GhClient::new(w.runner.clone()),
                 db: w.db.clone(),
-                rules: w.rules.clone(),
+                rules: {
+                    let o = w.orchestrator.clone();
+                    Arc::new(move || o.rules())
+                },
                 now: Arc::new(|| time::OffsetDateTime::now_utc().unix_timestamp()),
             })
         } else {

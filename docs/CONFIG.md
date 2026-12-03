@@ -28,6 +28,13 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 | `[bridges.slack]`, `[bridges.slack_threads]` | Removed. Slack now comes through Claude's own Slack connector (see [INTEGRATIONS.md](INTEGRATIONS.md)). An old section still loads and is ignored. |
 | `[notify]` | `enabled`, `only_when_unfocused`, `dedupe_secs`, `max_per_minute`, `urgency`, `sound`, `sound_name`, `sound_file`, `[notify.quiet]` `start end utc_offset_minutes allow_critical`, `[notify.kinds.<kind>]` `enabled sound sound_name sound_file urgency`, `[notify.rules]` rule → kind; see NOTIFICATIONS.md |
 
+**Changes while Neil runs.** The files are watched. A change that touches only `[profiles]`,
+`[[repos]]`, `[[environments]]`, `[global]` (all but `data_dir`), `[notify]`, `[thresholds]`,
+`[light]`, `[overlay]`, `[prompts]` or the rules (`state`, `flow`, `attention`, `queue`,
+`group`) applies at once; running sessions keep their settings. A change to `data_dir`,
+`[[source]]`, `[surface]`, `[web]`, `[[bind]]`, `[[wizard]]`, `[write]`, `[bridges]`,
+`[integrations]`, `[backup]` or `[update]` applies after a restart (the window says so).
+
 ## Every setting: what it does and its default
 
 No file is needed: with no config Neil runs on these defaults. `neil config explain [KEY]` prints the same text with the current value and the layer that set it; `neil init` writes only the keys you change. This table is generated from the code (`neil_core::config::docs`) and a test keeps it current.

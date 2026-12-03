@@ -368,7 +368,8 @@ async fn view(State(s): State<S>, Path(id): Path<String>) -> impl IntoResponse {
             .map(|r| w.facts(r, now))
             .collect();
     let ids: Vec<String> = w
-        .rules
+        .orchestrator
+        .rules()
         .queue(&v.queue, &facts)
         .unwrap_or_default()
         .iter()

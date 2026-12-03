@@ -211,7 +211,19 @@ fn Main() -> Element {
             let mut recents_saved = ui.peek().recent_repos.clone();
             let (mut typed_seen, mut typed_at) = (String::new(), std::time::Instant::now());
             let mut last_tick = std::time::Instant::now();
+            let mut applied_seen = super::cfg_applied();
             loop {
+                // The handle may have been replaced by an applied config (`apply_config`).
+                let h = handle();
+                if super::cfg_applied() != applied_seen {
+                    applied_seen = super::cfg_applied();
+                    let mut st = ui.write();
+                    st.profiles = crate::profiles::tags(&h.cfg);
+                    st.profile = h.orch.active_profile();
+                    if st.toast.is_none() {
+                        st.toast = Some(crate::Toast::ok("Settings applied"));
+                    }
+                }
                 // Recent repository picks: written when they change, off the UI thread.
                 if let Some(dir) = h.prefs_dir.as_deref()
                     && ui.peek().recent_repos != recents_saved

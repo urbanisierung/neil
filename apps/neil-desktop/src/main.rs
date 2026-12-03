@@ -675,8 +675,12 @@ fn report_change(c: &wire::Change) {
             print_problems(p);
             eprintln!("neil: still in safe mode");
         }
-        wire::Change::RestartNeeded => {
-            eprintln!("neil: config changed; restart Neil to apply it")
+        wire::Change::Applied(_) => eprintln!("neil: config applied"),
+        wire::Change::RestartNeeded(s) => {
+            eprintln!(
+                "neil: config changed ({}); restart Neil to apply it",
+                s.join(", ")
+            )
         }
         wire::Change::BecameInvalid(p) => {
             print_problems(p);
@@ -737,17 +741,12 @@ async fn start_ready(
     let mut status = wire::StartupStatus::ready(source);
     status.local_note = wire::local_note(paths);
     let (status_tx, status_rx) = tokio::sync::watch::channel(status);
-    let mut changes = spawn_config_watch(
+    let changes = spawn_config_watch(
         paths,
         wire::Startup::Ready(cfg, source),
         status_tx,
         stop.clone(),
     );
-    tokio::spawn(async move {
-        while let Some(c) = changes.recv().await {
-            report_change(&c);
-        }
-    });
     spawn_auto_backup(&w, stop.clone());
     #[cfg(feature = "web")]
     tokio::spawn(web::serve(w.clone(), stop.clone()));
@@ -765,7 +764,7 @@ async fn start_ready(
     }
     let wf = workflows::Live::new(&w, profile_name, wf_kinds)?;
     wf.spawn_scheduler(stop.clone());
-    Ok(Ready {
+    let r = Ready {
         _lock: lock,
         w,
         wf,
@@ -774,7 +773,49 @@ async fn start_ready(
         #[cfg(feature = "plugins")]
         plugins,
         status_rx,
-    })
+    };
+    // Hot changes apply in place; the open window (if any) gets a handle on the new config
+    // and keeps its state.
+    #[cfg(feature = "gui")]
+    let window = gui_available().then(|| {
+        let (w, wf, hooks, st) = (
+            r.w.clone(),
+            r.wf.clone(),
+            r.plugin_hooks(),
+            r.status_rx.clone(),
+        );
+        let (profile, paths) = (profile.map(str::to_string), paths.to_vec());
+        Box::new(move || {
+            gui_handle(
+                &w,
+                wf.clone(),
+                profile.as_deref(),
+                hooks.clone(),
+                st.clone(),
+                &paths,
+            )
+        }) as Box<dyn Fn() -> neil_ui::gui::GuiHandle + Send>
+    });
+    let w = r.w.clone();
+    tokio::spawn(async move {
+        let mut changes = changes;
+        while let Some(c) = changes.recv().await {
+            let wire::Change::Applied(cfg) = c else {
+                report_change(&c);
+                continue;
+            };
+            if let Err(e) = w.apply(cfg) {
+                eprintln!("neil: config changed but not applied ({e:#}); restart Neil");
+                continue;
+            }
+            eprintln!("neil: config applied");
+            #[cfg(feature = "gui")]
+            if let Some(h) = &window {
+                neil_ui::gui::apply_config(h());
+            }
+        }
+    });
+    Ok(r)
 }
 
 async fn run_ready(
@@ -834,8 +875,10 @@ fn gui_handle(
 ) -> neil_ui::gui::GuiHandle {
     let (v, b, t, d, y) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone());
     let n = w.clone();
+    // The config in effect: hot sections may have changed since wiring (`Wire::apply`).
+    let cfg = w.orchestrator.cfg();
     neil_ui::gui::GuiHandle {
-        cfg: w.cfg.clone(),
+        cfg: cfg.clone(),
         orch: w.orchestrator.clone(),
         bus: w.bus.clone(),
         rt: tokio::runtime::Handle::current(),
@@ -870,8 +913,8 @@ fn gui_handle(
         switch_profile: wire::profile_switcher(w.orchestrator.clone()),
         anu: Some(anu::gui_handle(w.orchestrator.clone())),
         // The active profile's own data_dir when it has one, else the shared one.
-        prefs_dir: Some(wire::prefs_dir(&w.cfg, &w.orchestrator.active_profile())),
-        find_repos: Some(repo_finder(&w.cfg, &w.orchestrator.active_profile())),
+        prefs_dir: Some(wire::prefs_dir(&cfg, &w.orchestrator.active_profile())),
+        find_repos: Some(repo_finder(&cfg, &w.orchestrator.active_profile())),
         plugins,
         setup: Some(setup_hooks(w, status, paths)),
         integrations: Some(integration_hooks(profile, paths)),
@@ -958,8 +1001,8 @@ fn setup_hooks(
     use neil_core::onboard::{Answers, SystemProbe, write};
     use std::path::PathBuf;
     let target = setup_target(paths);
-    let cfg = w.cfg.clone();
-    let ncfg = w.cfg.clone();
+    let cfg = w.orchestrator.cfg();
+    let ncfg = cfg.clone();
     let check_paths = paths.to_vec();
     let write_to = target.clone();
     let path_rows = detach::path_rows(
