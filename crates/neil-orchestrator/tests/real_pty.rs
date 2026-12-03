@@ -4,7 +4,6 @@ mod common;
 use common::*;
 use neil_backend::CloudCliBackend;
 use neil_core::{config::Config, ids::SessionId};
-use neil_orchestrator::Orchestrator;
 use neil_storage::SessionStatus;
 use std::{os::unix::fs::PermissionsExt, path::Path, sync::Arc, time::Duration};
 
@@ -24,11 +23,8 @@ fn cfg_bin(bin: &str) -> Config {
 }
 
 /// Ticks until `id` is no longer running (or 10 s pass); its final status.
-async fn until_ended(
-    o: &Arc<Orchestrator>,
-    db: &neil_storage::Db,
-    id: &SessionId,
-) -> SessionStatus {
+async fn until_ended(h: &H, id: &SessionId) -> SessionStatus {
+    let (o, db) = (&h.o, &h.db);
     for _ in 0..200 {
         o.pump_all();
         o.tick().await;
@@ -48,20 +44,23 @@ async fn user_stop_of_a_child_that_exits_zero_on_hangup_is_terminated() {
         d.path(),
         "trap 'exit 0' HUP TERM\nwhile :; do sleep 1; done\n",
     );
-    let (o, db) = harness_backend(cfg_bin(&bin), Arc::new(CloudCliBackend::new()));
-    let id = o.spawn(req("stop me")).await.unwrap();
+    let h = harness_backend(cfg_bin(&bin), Arc::new(CloudCliBackend::new()));
+    let id = h.o.spawn(req("stop me")).await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
-    o.tick().await;
-    assert_eq!(db.get_session(&id).unwrap().status, SessionStatus::Running);
-    o.terminate(&id).await.unwrap();
-    assert_eq!(until_ended(&o, &db, &id).await, SessionStatus::Terminated);
+    h.o.tick().await;
+    assert_eq!(
+        h.db.get_session(&id).unwrap().status,
+        SessionStatus::Running
+    );
+    h.o.terminate(&id).await.unwrap();
+    assert_eq!(until_ended(&h, &id).await, SessionStatus::Terminated);
 }
 
 #[tokio::test]
 async fn exit_zero_without_stop_is_exited() {
     let d = tempfile::tempdir().unwrap();
     let bin = script(d.path(), "exit 0\n");
-    let (o, db) = harness_backend(cfg_bin(&bin), Arc::new(CloudCliBackend::new()));
-    let id = o.spawn(req("done")).await.unwrap();
-    assert_eq!(until_ended(&o, &db, &id).await, SessionStatus::Exited);
+    let h = harness_backend(cfg_bin(&bin), Arc::new(CloudCliBackend::new()));
+    let id = h.o.spawn(req("done")).await.unwrap();
+    assert_eq!(until_ended(&h, &id).await, SessionStatus::Exited);
 }
