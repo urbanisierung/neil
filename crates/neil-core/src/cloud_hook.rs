@@ -460,10 +460,10 @@ mod tests {
         assert_eq!(
             git(
                 &c.origin,
-                &["log", "-1", "--format=%an <%ae> %cn <%ce> %aI %cI", &head]
+                &["log", "-1", "--format=%an <%ae> %cn <%ce> %at %ct", &head]
             )
             .trim(),
-            "neil <neil@invalid> neil <neil@invalid> 2000-01-01T00:00:00+00:00 2000-01-01T00:00:00+00:00"
+            "neil <neil@invalid> neil <neil@invalid> 946684800 946684800"
         );
         let json = c.status(&head);
         assert_eq!(
