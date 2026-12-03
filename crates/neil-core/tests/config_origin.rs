@@ -65,12 +65,12 @@ fn run_all() {
     assert_eq!(o.describe(), format!("user ({})", r.user().display()));
     assert_eq!(l.origins.of("repos:other").layer, Layer::Default);
 
-    // Project sets attention (allowed): project. A project [[repos]] is ignored: still user.
+    // Project sets a queue (allowed): project. A project [[repos]] is ignored: still user.
     r.project(
-        "[[attention]]\nname = \"p\"\nwhen = \"true\"\n[[repos]]\nslug = \"a/b\"\npolicy = \"none\"\n[[repos]]\nslug = \"x/y\"\npolicy = \"none\"\n",
+        "[[queue]]\nname = \"p\"\nfilter = \"true\"\n[[repos]]\nslug = \"a/b\"\npolicy = \"none\"\n[[repos]]\nslug = \"x/y\"\npolicy = \"none\"\n",
     );
     let l = r.load(None, None);
-    assert_eq!(l.origins.of("attention:p").layer, Layer::Project);
+    assert_eq!(l.origins.of("queue:p").layer, Layer::Project);
     assert_eq!(l.origins.of("repos:a/b").layer, Layer::User);
     assert_eq!(l.origins.of("repos:x/y").layer, Layer::Default);
     std::fs::remove_file(r.root.join("proj/neil.toml")).unwrap();
@@ -78,12 +78,12 @@ fn run_all() {
     // Scalar keys; the project value wins when allowed, and is skipped when not.
     r.write(
         &r.user(),
-        "[notify]\nsound = true\nsound_file = \"/x.wav\"\n",
+        "[thresholds]\npoll_secs = 7\n[global]\ndata_dir = \"/x\"\n",
     );
-    r.project("[notify]\nsound = false\nsound_file = \"/evil.wav\"\n");
+    r.project("[thresholds]\npoll_secs = 3\n[global]\ndata_dir = \"/evil\"\n");
     let l = r.load(None, None);
-    assert_eq!(l.origins.of("notify.sound").layer, Layer::Project);
-    assert_eq!(l.origins.of("notify.sound_file").layer, Layer::User);
+    assert_eq!(l.origins.of("thresholds.poll_secs").layer, Layer::Project);
+    assert_eq!(l.origins.of("global.data_dir").layer, Layer::User);
     std::fs::remove_file(r.root.join("proj/neil.toml")).unwrap();
 
     // System + user define one slug: user wins. (/etc may not exist in the test box, so

@@ -299,6 +299,8 @@ fn behind_help_only_close_and_page_resolve_and_text_is_the_query() {
                     None => {}
                     Some(Cancel | ToggleHelp) if !repeat => {}
                     Some(InspScroll(_) | ScrollTerm(_)) => {}
+                    // Tab: the overlay's other tab.
+                    Some(OpenCapabilities) if k == "Tab" && !ctrl && !shift && !repeat => {}
                     o => panic!("{k:?} ctrl={ctrl} shift={shift} repeat={repeat} → {o:?}"),
                 }
             }

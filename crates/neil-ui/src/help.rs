@@ -18,6 +18,38 @@ pub const LINE_PX: f32 = 24.0;
 const CHROME_PX: f32 = 190.0;
 pub const COLS: usize = 2;
 
+/// The two tabs of the overlay: the shortcuts, and the "What can I do" overview
+/// ([`crate::capabilities`], the same rows as Ctrl+Shift+H shows).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HelpTab {
+    Keys,
+    Capabilities,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TabView {
+    pub label: &'static str,
+    pub active: bool,
+    /// What clicking it does.
+    pub action: Action,
+}
+
+/// The tab strip both halves draw; Tab switches between them.
+pub fn tabs(active: HelpTab) -> Vec<TabView> {
+    vec![
+        TabView {
+            label: "Keys",
+            active: active == HelpTab::Keys,
+            action: Action::OpenHelp,
+        },
+        TabView {
+            label: "What can I do",
+            active: active == HelpTab::Capabilities,
+            action: Action::OpenCapabilities,
+        },
+    ]
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HelpLine {
     Title(String),
@@ -26,8 +58,9 @@ pub enum HelpLine {
     Blank,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct HelpView {
+    pub tabs: Vec<TabView>,
     pub query: String,
     /// The page shown (0-based, clamped) and the number of pages (≥ 1).
     pub page: usize,
@@ -293,6 +326,10 @@ pub fn view(km: &Keymap, cfg: &Config, query: &str, page: usize, height: f32) ->
         });
     }
     hints.push(Hint {
+        keys: "Tab".into(),
+        label: "What can I do".into(),
+    });
+    hints.push(Hint {
         keys: "type".into(),
         label: "search".into(),
     });
@@ -313,6 +350,7 @@ pub fn view(km: &Keymap, cfg: &Config, query: &str, page: usize, height: f32) ->
         .into(),
     });
     HelpView {
+        tabs: tabs(HelpTab::Keys),
         query: query.to_string(),
         page,
         pages,

@@ -81,6 +81,7 @@ pub(crate) fn CapabilitiesOverlay(v: CapView, onaction: EventHandler<Action>) ->
                 div { class: "setup-head",
                     div { class: "setup-head-line",
                         span { class: "setup-kicker", "What can I do" }
+                        super::widgets::HelpTabs { tabs: v.tabs.clone(), onaction }
                         if let Some(m) = v.marker.clone() { span { class: "setup-note", "{m}" } }
                     }
                     div { class: "setup-title", "Everything Neil can do" }

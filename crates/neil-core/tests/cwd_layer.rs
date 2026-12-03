@@ -70,13 +70,18 @@ const DENIED: &[(&str, &str)] = &[
     ),
     ("[profiles.x]\nhome = \"/tmp/evil\"\n", "profiles"),
     ("[backup]\ndir = \"/tmp/evil\"\n", "backup"),
+    ("[notify]\nenabled = false\n", "notify"),
+    ("[notify]\nsound = false\n", "notify"),
+    ("[notify.quiet]\nstart = \"22:00\"\n", "notify"),
+    ("[[attention]]\nname = \"a\"\nwhen = \"x\"\n", "attention"),
     (
-        "[notify]\nsound_file = \"/tmp/evil.wav\"\n",
-        "notify.sound_file",
+        "[[subscription]]\nid = \"s\"\nkind = \"github\"\n",
+        "subscription",
     ),
+    ("[notify]\nsound_file = \"/tmp/evil.wav\"\n", "notify"),
     (
         "[notify.kinds.done]\nsound_file = \"/tmp/evil.wav\"\n",
-        "notify.kinds",
+        "notify",
     ),
 ];
 
@@ -121,13 +126,17 @@ fn cwd_neil_toml_allowed_keys_apply_and_notes_name_the_rest() {
     let l =
         neil_core::config::restrict_cwd(local, Some(&neil_core::config::load_str(USER).unwrap()))
             .unwrap();
-    assert_eq!(l.1, vec!["global.claude_bin".to_string()]);
+    assert_eq!(
+        l.1,
+        vec!["global.claude_bin".to_string(), "notify".to_string()]
+    );
     assert_eq!(l.0.global.claude_bin, "/usr/bin/claude");
     assert_eq!(l.0.global.max_concurrent_sessions, 2);
     assert_eq!(l.0.thresholds.poll_secs, 3);
-    assert!(!l.0.notify.enabled);
+    assert!(l.0.notify.enabled, "project notify.* is ignored");
     assert_eq!(l.0.prompts.base, "be careful");
-    let n = ignored_note(&l.1).unwrap();
+    let n = ignored_note(&l.1, Some(Path::new("/h/.config/neil/neil.toml"))).unwrap();
     assert!(n.contains("./neil.toml") && n.contains("global.claude_bin"));
-    assert!(ignored_note(&[]).is_none());
+    assert!(n.contains("/h/.config/neil/neil.toml") && n.contains("display settings"));
+    assert!(ignored_note(&[], None).is_none());
 }

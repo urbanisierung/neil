@@ -205,3 +205,68 @@ fn help_footer_links_to_it() {
     let v = neil_ui::help::view(&Keymap::defaults(), &c, "", 0, 900.0);
     assert!(v.hints.iter().any(|h| h.label == "what can I do"));
 }
+
+#[test]
+fn help_overlay_has_both_tabs_and_the_capabilities_tab_lists_every_row() {
+    use neil_ui::help::{self, HelpTab};
+    let c = cfg();
+    let km = Keymap::defaults();
+    let v = help::view(&km, &c, "", 0, 900.0);
+    let labels: Vec<_> = v.tabs.iter().map(|t| (t.label, t.active)).collect();
+    assert_eq!(labels, [("Keys", true), ("What can I do", false)]);
+    assert_eq!(v.tabs[1].action, Action::OpenCapabilities);
+    assert_eq!(
+        help::tabs(HelpTab::Capabilities)[0].action,
+        Action::OpenHelp
+    );
+
+    // The capabilities tab is the same view: every registry row, paged.
+    let mut ui = cap::CapUi::new(rows());
+    let cv = cap::view(&ui);
+    assert_eq!(
+        cv.tabs
+            .iter()
+            .map(|t| (t.label, t.active))
+            .collect::<Vec<_>>(),
+        [("Keys", false), ("What can I do", true)]
+    );
+    let mut ids = vec![];
+    let pages = ALL.len().div_ceil(cap::PAGE);
+    for p in 0..pages {
+        ui.cursor = p * cap::PAGE;
+        for g in cap::view(&ui).groups {
+            ids.extend(g.rows.into_iter().map(|r| r.row.id));
+        }
+    }
+    ids.sort_unstable();
+    let mut all: Vec<_> = ALL.iter().map(|c| c.id).collect();
+    all.sort_unstable();
+    assert_eq!(ids, all);
+
+    // Tab switches back from the capabilities tab.
+    assert_eq!(key(&mut ui, "tab"), vec![Action::OpenHelp]);
+}
+
+#[test]
+fn tab_in_the_help_overlay_opens_the_capabilities_tab_and_back() {
+    let c = cfg();
+    let mut st = UiState {
+        help: true,
+        ..UiState::default()
+    };
+    assert_eq!(
+        Keymap::defaults().resolve_in(&k("tab"), &st, false),
+        Some(Action::OpenCapabilities)
+    );
+    let ctx = ReduceCtx {
+        cfg: &c,
+        guard: &|_| None,
+        has_decision: &|_| false,
+        view: &|_| None,
+        screen: &|_| None,
+        now: 0,
+    };
+    st.capabilities = Some(cap::CapUi::new(rows()));
+    reduce(&mut st, Action::OpenHelp, &ctx);
+    assert!(st.help && st.capabilities.is_none());
+}

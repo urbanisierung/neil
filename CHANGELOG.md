@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## [Unreleased]
+
+### Breaking
+
+- A repository may change display settings only. `./neil.toml` no longer sets `[notify]` or `[[attention]]` (attention rules decide notifications); `<repo>/.neil/workflows` is no longer loaded (`neil wf trust` exits non-zero; `neil wf untrust` still removes old pins); `<repo>/.neil/subscriptions.toml` is no longer read. Migration: move `[notify]` and `[[attention]]` from a repository's `./neil.toml`, `.neil/workflows/*.toml` and `.neil/subscriptions.toml` into your own config (`neil config path`) or your own `workflows` dir (`~/.config/neil/workflows`). `neil doctor` (`warn local`) and the window banner list what was ignored.
+- The help overlay (`?`) has a second tab, "What can I do" (Tab key); Ctrl+Shift+H still opens it directly.
+
 ## [0.2.0] - 2026-12-02
 
 ### Features

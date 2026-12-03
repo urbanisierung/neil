@@ -161,6 +161,33 @@ mod tests {
     }
 
     #[test]
+    fn plan_keeps_the_profile_permission_mode() {
+        // SpawnRequest has no permission field: the plan sets only what it names, so the
+        // session asks before edits like any other of the profile.
+        let d = tempfile::tempdir().unwrap();
+        let p = plan(
+            None,
+            &Config::default(),
+            "default",
+            Some(d.path().join("neil.toml")),
+            &Origins::default(),
+        )
+        .unwrap();
+        let r = &p.req;
+        let named = neil_orchestrator::SpawnRequest {
+            task: r.task.clone(),
+            title: r.title.clone(),
+            profile: r.profile.clone(),
+            location: r.location,
+            dir: r.dir.clone(),
+            agent: r.agent,
+            extra_root: r.extra_root.clone(),
+            ..Default::default()
+        };
+        assert_eq!(format!("{r:?}"), format!("{named:?}"));
+    }
+
+    #[test]
     fn global_action_and_unknown_id() {
         let d = tempfile::tempdir().unwrap();
         let t = d.path().join("neil.toml");

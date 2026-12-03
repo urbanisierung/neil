@@ -211,93 +211,17 @@ pub fn repo_file(from: &Path) -> Option<PathBuf> {
         .map(|d| d.join(".neil").join("subscriptions.toml"))
 }
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RepoFile {
-    #[serde(default)]
-    subscription: Vec<Subscription>,
-}
-
-/// Subscriptions of a repository file: only `github` ones (they read through your own
-/// `gh` and cannot run anything); a `claude` one, an invalid one or a broken file is a
-/// warning.
-pub fn parse_repo_file(src: &str, path: &Path) -> (Vec<Subscription>, Vec<String>) {
-    let p = path.display();
-    let f: RepoFile = match toml::from_str(src) {
-        Ok(f) => f,
-        Err(e) => return (vec![], vec![format!("{p}: {}", e.message())]),
-    };
-    let (mut ok, mut warn) = (vec![], vec![]);
-    for s in f.subscription {
-        if s.kind != "github" {
-            warn.push(format!(
-                "{p}: subscription {:?} ignored: a repository file may only add `github` subscriptions",
-                s.id
-            ));
-            continue;
-        }
-        let errs = neil_core::config::validate_subscription(&s);
-        if errs.is_empty() {
-            ok.push(s);
-        } else {
-            for e in errs {
-                warn.push(format!("{p}: {e}"));
-            }
-        }
-    }
-    (ok, warn)
-}
-
-/// Where a subscription came from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Origin {
-    User,
-    Repo,
-}
-impl Origin {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Origin::User => "user",
-            Origin::Repo => "repo",
-        }
-    }
-}
-
-/// Your config's subscriptions, then the repository file's (from the working directory)
-/// whose ids you do not already use. Plus warnings.
-pub fn effective(
-    cfg_subs: &[Subscription],
-    cwd: Option<&Path>,
-) -> (Vec<(Subscription, Origin)>, Vec<String>) {
-    let mut v: Vec<(Subscription, Origin)> = cfg_subs
-        .iter()
-        .cloned()
-        .map(|s| (s, Origin::User))
-        .collect();
-    let mut warn = vec![];
-    if let Some(path) = cwd.and_then(repo_file)
-        && let Ok(src) = std::fs::read_to_string(&path)
-    {
-        let (subs, w) = parse_repo_file(&src, &path);
-        warn.extend(w);
-        for s in subs {
-            if v.iter().any(|(u, _)| u.id == s.id) {
-                warn.push(format!(
-                    "{}: subscription {:?} ignored: your config has the same id",
-                    path.display(),
-                    s.id
-                ));
-            } else {
-                v.push((s, Origin::Repo));
-            }
-        }
-    }
-    (v, warn)
-}
-
-/// [`effective`] for the current working directory.
-pub fn effective_here(cfg_subs: &[Subscription]) -> (Vec<(Subscription, Origin)>, Vec<String>) {
-    effective(cfg_subs, std::env::current_dir().ok().as_deref())
+/// Warning when the repository of `cwd` has a `.neil/subscriptions.toml`: Neil does not load
+/// it (a repository may not add subscriptions); say where they go instead.
+pub fn repo_file_warning(cwd: Option<&Path>, user_config: Option<&Path>) -> Option<String> {
+    let path = cwd.and_then(repo_file).filter(|p| p.is_file())?;
+    let to = user_config
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "your user config".into());
+    Some(format!(
+        "ignored {}: repository files may not add subscriptions; put them in {to}",
+        path.display()
+    ))
 }
 
 fn watch(s: &Subscription) -> String {
@@ -310,10 +234,10 @@ fn watch(s: &Subscription) -> String {
 
 #[cfg(feature = "gui")]
 /// Palette lines: enabled subscriptions with their state.
-pub fn lines(db: &Db, subs: &[(Subscription, Origin)]) -> Vec<neil_ui::SubLine> {
+pub fn lines(db: &Db, subs: &[Subscription]) -> Vec<neil_ui::SubLine> {
     subs.iter()
-        .filter(|(s, _)| s.enabled)
-        .map(|(s, _)| {
+        .filter(|s| s.enabled)
+        .map(|s| {
             let r = db.sub(&s.id).unwrap_or_default();
             let mut detail = format!("{} · {} · {} events", s.kind, watch(s), r.events_total);
             if !r.last_error.is_empty() {
@@ -332,11 +256,11 @@ pub fn lines(db: &Db, subs: &[(Subscription, Origin)]) -> Vec<neil_ui::SubLine> 
 /// Pause / resume from the window; the running loop sees it at its next tick.
 pub fn set_paused(
     db: &Db,
-    subs: &[(Subscription, Origin)],
+    subs: &[Subscription],
     id: &str,
     paused: bool,
 ) -> Result<String, String> {
-    if !subs.iter().any(|(s, _)| s.id == id) {
+    if !subs.iter().any(|s| s.id == id) {
         return Err("no such subscription".into());
     }
     db.set_sub_paused(id, paused).map_err(|e| e.to_string())?;
@@ -394,14 +318,12 @@ pub async fn record(w: &Wire, sub: &Subscription, evs: Vec<NewEvent>) {
 }
 
 pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
-    let (subs, warn) = effective_here(&w.cfg.subscription);
-    for m in warn {
-        tracing::warn!("subscriptions: {m}");
-    }
-    let subs: Vec<Subscription> = subs
-        .into_iter()
-        .filter(|(s, _)| s.enabled)
-        .map(|(s, _)| s)
+    let subs: Vec<Subscription> = w
+        .cfg
+        .subscription
+        .iter()
+        .filter(|s| s.enabled)
+        .cloned()
         .collect();
     if subs.is_empty() {
         return;
@@ -432,13 +354,16 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
 /// `neil sub …`.
 pub async fn cmd(w: Arc<Wire>, c: crate::cli::SubCmd) -> anyhow::Result<()> {
     use crate::cli::SubCmd;
-    let (subs, warn) = effective_here(&w.cfg.subscription);
-    for m in &warn {
+    let subs = &w.cfg.subscription;
+    if let Some(m) = repo_file_warning(
+        std::env::current_dir().ok().as_deref(),
+        neil_core::config::user_config_path(&|k| std::env::var_os(k)).as_deref(),
+    ) {
         eprintln!("warning: {m}");
     }
     let find = |id: &str| {
         subs.iter()
-            .find(|(s, _)| s.id == id)
+            .find(|s| s.id == id)
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("no subscription {id:?} (see `neil sub ls`)"))
     };
@@ -446,7 +371,7 @@ pub async fn cmd(w: Arc<Wire>, c: crate::cli::SubCmd) -> anyhow::Result<()> {
         SubCmd::Ls { json } => {
             let rows: Vec<Value> = subs
                 .iter()
-                .map(|(s, o)| {
+                .map(|s| {
                     let r = w.db.sub(&s.id).unwrap_or_default();
                     let state = if !s.enabled {
                         "disabled"
@@ -456,7 +381,7 @@ pub async fn cmd(w: Arc<Wire>, c: crate::cli::SubCmd) -> anyhow::Result<()> {
                         "on"
                     };
                     json!({
-                        "id": s.id, "kind": s.kind, "origin": o.as_str(), "state": state,
+                        "id": s.id, "kind": s.kind, "state": state,
                         "every_secs": s.interval_secs(),
                         "watch": watch(s),
                         "last_run": r.last_run, "runs_today": r.runs_today,
@@ -503,7 +428,7 @@ pub async fn cmd(w: Arc<Wire>, c: crate::cli::SubCmd) -> anyhow::Result<()> {
             println!("{id}: resumed");
         }
         SubCmd::Check { id } => {
-            let (sub, _) = find(&id)?;
+            let sub = find(&id)?;
             let host = w.db.sub_host(now())?;
             let evs: Vec<NewEvent> = tick(&w.db, &host, &sub, &live(&w), now())
                 .await
@@ -660,35 +585,21 @@ mod tests {
     }
 
     #[test]
-    fn repo_file_keeps_only_valid_github_subscriptions() {
-        let src = "[[subscription]]\nid='g'\nkind='github'\nrepos=['a/b']\n\n[[subscription]]\nid='c'\nkind='claude'\nconnector='slack'\ntarget='#x'\n\n[[subscription]]\nid='bad'\nkind='github'\n";
-        let (ok, warn) = parse_repo_file(src, Path::new(".neil/subscriptions.toml"));
-        assert_eq!(ok.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["g"]);
-        assert_eq!(warn.len(), 2, "{warn:?}");
-        assert!(warn[0].contains("may only add `github`"));
-    }
-
-    #[test]
-    fn user_config_wins_over_repo_file_on_same_id() {
+    fn repo_subscription_file_is_ignored_and_named() {
         let t = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(t.path().join(".git")).unwrap();
+        assert!(repo_file_warning(Some(t.path()), None).is_none());
         std::fs::create_dir_all(t.path().join(".neil")).unwrap();
         std::fs::write(
             t.path().join(".neil/subscriptions.toml"),
-            "[[subscription]]\nid='g'\nkind='github'\nrepos=['r/r']\n\n[[subscription]]\nid='h'\nkind='github'\nrepos=['r/r']\n",
+            "[[subscription]]\nid='g'\nkind='github'\nrepos=['r/r']\n",
         )
         .unwrap();
-        let mine = vec![sub("id='g'\nkind='github'\nrepos=['me/mine']")];
-        let (v, warn) = effective(&mine, Some(t.path()));
-        let got: Vec<_> = v
-            .iter()
-            .map(|(s, o)| (s.id.as_str(), s.repos[0].as_str(), *o))
-            .collect();
-        assert_eq!(
-            got,
-            [("g", "me/mine", Origin::User), ("h", "r/r", Origin::Repo)]
-        );
-        assert_eq!(warn.len(), 1);
+        let w = repo_file_warning(Some(t.path()), Some(Path::new("/h/.config/neil/neil.toml")))
+            .unwrap();
+        assert!(w.contains("subscriptions.toml"), "{w}");
+        assert!(w.contains("may not add subscriptions"), "{w}");
+        assert!(w.contains("/h/.config/neil/neil.toml"), "{w}");
     }
 
     #[test]

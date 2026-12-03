@@ -423,20 +423,27 @@ fn check_profiles(ls: &mut [Loaded], cfg: &neil_core::config::Config) {
     }
 }
 
-/// User dirs first (config dir, then `~/.neil`; the first wins on a name clash), then the repository of the working directory.
+/// User dirs only (config dir, then `~/.neil`; the first wins on a name clash). A
+/// repository's `.neil/workflows` is never loaded (see [`repo_warning`]).
 pub fn dirs() -> Vec<(PathBuf, Origin)> {
-    let mut v = vec![];
-    for u in neil_workflow::user_dirs() {
-        v.push((u, Origin::User));
-    }
-    if let Some(r) = std::env::current_dir()
-        .ok()
-        .and_then(|d| neil_workflow::repo_dir(&d))
-    {
-        v.push((r, Origin::Repo));
-    }
-    v
+    neil_workflow::user_dirs()
+        .into_iter()
+        .map(|u| (u, Origin::User))
+        .collect()
 }
+
+/// Warning naming the workflow files of the working directory's repository that are not
+/// loaded, and where to copy them.
+pub fn repo_warning() -> Option<String> {
+    let files = neil_workflow::ignored_repo_files(&std::env::current_dir().ok()?);
+    neil_workflow::repo_files_warning(
+        &files,
+        neil_workflow::user_dirs().first().map(|p| p.as_path()),
+    )
+}
+
+/// What `neil wf trust` says: repository workflows are no longer loaded.
+pub const TRUST_GONE: &str = "repository workflows (.neil/workflows) are no longer loaded, so there is nothing to trust; copy the file into your own workflows dir (neil wf list shows it) to use it";
 
 /// Built-in step kinds only (`neil wf …`: no plugin host runs in the CLI).
 pub fn load(
@@ -535,6 +542,9 @@ pub fn history_for(w: &Wire) -> Result<History> {
 }
 
 pub async fn cmd(c: WfCmd, w: Wire, profile: String) -> Result<ExitCode> {
+    if let Some(m) = repo_warning() {
+        eprintln!("warning: {m}");
+    }
     let h = history_for(&w)?;
     let (ls, errs) = load(&h, &w.cfg);
     match c {
@@ -677,20 +687,12 @@ pub async fn cmd(c: WfCmd, w: Wire, profile: String) -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        WfCmd::Trust { path } => {
-            let l = neil_workflow::load_file(&path, Origin::Repo, &Registry::builtin(), &|_| None)
-                .map_err(|e| anyhow!("{}: {}", e.path.display(), e.error))?;
-            if !l.errors.is_empty() {
-                return Err(anyhow!(
-                    "refusing to trust an invalid workflow:\n  {}",
-                    l.errors.join("\n  ")
-                ));
+        WfCmd::Trust { path: _ } => {
+            eprintln!("neil: {TRUST_GONE}");
+            if let Some(d) = neil_workflow::user_dirs().first() {
+                eprintln!("neil: copy to {}", d.display());
             }
-            let key = neil_workflow::discover::trust_key(&path);
-            h.pin(&key, &l.sha256, now_unix()).map_err(|e| anyhow!(e))?;
-            println!("trusted {} ({}) sha256 {}", l.wf.name, key, l.sha256);
-            println!("any edit to the file revokes this; review its `run` steps before trusting");
-            Ok(ExitCode::SUCCESS)
+            Ok(ExitCode::FAILURE)
         }
         WfCmd::Untrust { path } => {
             let key = neil_workflow::discover::trust_key(&path);

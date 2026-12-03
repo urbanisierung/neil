@@ -17,7 +17,8 @@ pub mod validate;
 
 pub use def::{Step, Trigger, Workflow};
 pub use discover::{
-    LoadError, Loaded, Origin, discover, load_file, repo_dir, user_dir, user_dirs, user_dirs_from,
+    LoadError, Loaded, Origin, discover, ignored_repo_files, load_file, repo_dir,
+    repo_files_warning, user_dir, user_dirs, user_dirs_from,
 };
 pub use engine::{Engine, LogLine, RunOpts, RunReport, StepReport};
 pub use history::History;

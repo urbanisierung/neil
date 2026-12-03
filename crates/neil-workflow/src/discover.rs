@@ -72,6 +72,37 @@ pub fn repo_dir(from: &Path) -> Option<PathBuf> {
         .map(|d| d.join(".neil").join("workflows"))
 }
 
+/// The `*.toml` files in the repository's `.neil/workflows` (sorted). Neil does not load
+/// them: workflows come from your own dirs only ([`user_dirs`]).
+pub fn ignored_repo_files(from: &Path) -> Vec<PathBuf> {
+    let Some(rd) = repo_dir(from).and_then(|d| std::fs::read_dir(d).ok()) else {
+        return vec![];
+    };
+    let mut v: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "toml") && p.is_file())
+        .collect();
+    v.sort();
+    v
+}
+
+/// One warning naming repository workflow files that are not loaded, and where to copy
+/// them. `None` when there are none.
+pub fn repo_files_warning(files: &[PathBuf], user_dir: Option<&Path>) -> Option<String> {
+    (!files.is_empty()).then(|| {
+        let names: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
+        let to = user_dir
+            .map(|d| d.display().to_string())
+            .unwrap_or_else(|| "your user workflows dir".into());
+        format!(
+            "ignored {}: repository workflows are no longer loaded; copy to {to} to use {}",
+            names.join(", "),
+            if files.len() == 1 { "it" } else { "them" }
+        )
+    })
+}
+
 /// Trust key of a file: its canonical path.
 pub fn trust_key(p: &Path) -> String {
     std::fs::canonicalize(p)

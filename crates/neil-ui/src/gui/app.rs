@@ -1564,7 +1564,7 @@ fn Main() -> Element {
                 ConfirmDialog { c, onaction: move |a| dispatch.call(a) }
             }
             if let Some(hv) = help {
-                super::widgets::HelpOverlay { v: hv }
+                super::widgets::HelpOverlay { v: hv, onaction: move |a| dispatch.call(a) }
             }
             if let Some(v) = safe_view {
                 super::setup::SafePanel {

@@ -310,6 +310,8 @@ pub enum Action {
     AddTool,
     /// "What can I do": every capability with its status and one action (`open_capabilities`).
     OpenCapabilities,
+    /// The `?` overlay on its "Keys" tab (the other tab of the "What can I do" overlay).
+    OpenHelp,
     /// "Configure with Claude" for one capability (its id) or globally (`None`). Palette /
     /// overlay only; not bindable.
     ConfigureWithClaude(Option<&'static str>),
@@ -699,6 +701,16 @@ impl Keymap {
         st: &crate::model::UiState,
         repeat: bool,
     ) -> Option<Action> {
+        // Behind the help overlay Tab switches to its "What can I do" tab.
+        if st.help
+            && matches!(st.mode, Mode::Normal)
+            && c.key == "tab"
+            && !c.ctrl
+            && !c.alt
+            && !c.shift
+        {
+            return (!repeat).then_some(Action::OpenCapabilities);
+        }
         let a = self.resolve(c, &st.mode)?;
         let moves = matches!(
             a,

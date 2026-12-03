@@ -2314,17 +2314,6 @@ async fn guided(ctx: &Ctx, id: Id, entry: Option<&str>) -> ExitCode {
             }
         }
     }
-    if id == Id::Workflows {
-        for w in gather(ctx)
-            .workflows
-            .files
-            .iter()
-            .filter(|w| w.repo && !w.trusted)
-        {
-            println!("Trust {} with: neil wf trust {}", w.name, w.path.display());
-        }
-    }
-
     let r = report_for(ctx, id);
     println!();
     println!("{}: {} — {}", id, r.status.label(), r.summary);

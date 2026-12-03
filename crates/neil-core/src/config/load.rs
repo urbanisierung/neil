@@ -159,7 +159,8 @@ pub struct Loaded {
 }
 
 /// What a `neil.toml` in the working directory (e.g. inside a cloned repository) may set:
-/// display and narrowing settings only. Everything else (programs Neil runs, the data and
+/// display and narrowing settings only (never `notify` or `attention`, which decide what
+/// interrupts you, and never `subscription`/`source`). Everything else (programs Neil runs, the data and
 /// backup dirs, logins, prompts, bridges, network surfaces, keys, wizards, sources, writes,
 /// repositories) comes from your own config (`/etc`, `~/.config` or `--config`) and is
 /// ignored here with a warning ([`Loaded::ignored`]). `prefix.*` allows the whole table.
@@ -170,18 +171,10 @@ pub const CWD_ALLOWED: &[&str] = &[
     "overlay.*",
     "state.*",
     "flow.*",
-    "attention.*",
     "queue.*",
     "group.*",
     "web.*",
     "update.auto",
-    "notify.enabled",
-    "notify.only_when_unfocused",
-    "notify.dedupe_secs",
-    "notify.max_per_minute",
-    "notify.urgency",
-    "notify.sound",
-    "notify.quiet.*",
 ];
 
 pub(crate) fn cwd_allowed(path: &str) -> bool {
@@ -247,10 +240,15 @@ pub fn restrict_cwd(
 }
 
 /// One line naming what a working-directory `neil.toml` tried to set and Neil ignored.
-pub fn ignored_note(ignored: &[String]) -> Option<String> {
+/// `user_config` (a path only) says where to put them instead.
+pub fn ignored_note(ignored: &[String], user_config: Option<&Path>) -> Option<String> {
     (!ignored.is_empty()).then(|| {
+        let own = match user_config {
+            Some(p) => format!("your user config {}", p.display()),
+            None => "your user config".to_string(),
+        };
         format!(
-            "./neil.toml: ignored {} (a project file may only set display settings; put these in your own config)",
+            "./neil.toml: ignored {} (a project file may only change display settings; put these in {own})",
             ignored.join(", ")
         )
     })

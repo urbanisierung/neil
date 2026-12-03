@@ -547,6 +547,13 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.help = false;
             vec![Cmd::OpenCapabilities]
         }
+        Action::OpenHelp => {
+            st.capabilities = None;
+            st.help = true;
+            st.help_query.clear();
+            st.help_page = 0;
+            vec![]
+        }
         Action::ConfigureWithClaude(id) => vec![Cmd::ConfigureWithClaude(id)],
         Action::OpenDocs(p) => toast(st, &format!("Documented in {p}")),
         Action::AddTool if st.integrations.is_some() => vec![Cmd::OpenAddTool],

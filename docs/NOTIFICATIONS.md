@@ -52,7 +52,7 @@ An attention rule's kind is its `[notify.rules]` entry, else guessed from its na
 red light ⇒ `question_waiting`, otherwise `session_done`.
 
 Layering: any layer can turn notifications off or lower `max_per_minute`; once an earlier
-layer sets `sound_file`, a later layer (e.g. a repo-local `neil.toml`) cannot change it.
+layer sets `sound_file`, a later layer cannot change it. A repo-local `./neil.toml` may not set `[notify]` or `[[attention]]` at all: it is ignored and named by `neil doctor`; put them in your user config.
 
 ## Unknown channels
 

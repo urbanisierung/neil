@@ -106,8 +106,7 @@ through the process-wide redactor (`neil_runner` redact) before it leaves Neil.
 5. Keys that need a restart (CONFIG.md "Changes while Neil runs") are named in the toast.
 
 Repository files: the action targets the **user** file by default; a project `./neil.toml`
-is offered only for items in `CWD_ALLOWED`; repository workflows need `neil wf trust` after
-any edit (unchanged).
+is offered only for items in `CWD_ALLOWED` (display settings only; no `notify`, `attention`, subscriptions); repository workflows are not loaded.
 
 ## 3. User-level config and origin
 
@@ -116,7 +115,7 @@ any edit (unchanged).
 | Kind | User level | Project level | Notes |
 |---|---|---|---|
 | `neil.toml` (all settings, rules, sources, notify, profiles, …) | `~/.config/neil/neil.toml` (XDG / `%APPDATA%`), full trust | `./neil.toml`, only `CWD_ALLOWED` | already complete |
-| Workflows | `~/.neil/workflows/*.toml` | `<repo>/.neil/workflows`, untrusted until pinned | **gap:** not under the config dir |
+| Workflows | `~/.neil/workflows/*.toml` | — (`<repo>/.neil/workflows` is not loaded; named in a warning) | done: `<config dir>/workflows` |
 | Tools | `~/.config/neil/tools.toml` | — | ok |
 | Plugins | `<data_dir>/plugins` | — | user data dir; ok |
 | Onboarding state | `<config dir>/onboarding.toml` | — | ok |
@@ -132,6 +131,9 @@ any edit (unchanged).
 * **Workflows**: add `<config dir>/workflows` (`~/.config/neil/workflows`, `%APPDATA%\neil\
   workflows`) as a user dir; `~/.neil/workflows` keeps working. Both are `Origin::User`; on a
   name clash the config-dir file wins, and `neil wf list` names the shadowed file.
+* **Repositories change display settings only** (decided): `CWD_ALLOWED` drops `notify.*` and
+  `attention.*`; `<repo>/.neil/workflows` and `<repo>/.neil/subscriptions.toml` are not loaded.
+  Each is named in `neil doctor` (`warn local`) and the window banner with where to move it.
 * **Origin** (`neil_core::config::origin`): from the raw layer tables compute, for each item
   key above and each scalar key, the last layer that set it → `Layer { System, User, Project,
   Env, Explicit, Default }` + path. Exposed on `Loaded::origins`; used by `neil config
@@ -148,8 +150,7 @@ any edit (unchanged).
 
 ## Open decisions
 
-* Shortcut `Ctrl+Shift+H` vs. putting the view as a tab of the `?` help overlay.
-* Permission mode for the Claude config session: ask (default) vs. `acceptEdits` limited to
+* Decided: both. `Ctrl+Shift+H` stays; the `?` overlay has a "What can I do" tab (Tab key).
+* Decided: Configure-with-Claude keeps the profile's permission mode (ask before edits); no override (tested). Earlier open question: ask vs. `acceptEdits` limited to
   the config dir.
-* Whether a project `./neil.toml` should ever be allowed more than display keys (today: no;
-  this design keeps the security boundary).
+* Decided: a project `./neil.toml` is never allowed more than display keys.

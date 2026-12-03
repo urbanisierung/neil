@@ -221,3 +221,40 @@ async fn child_env_is_cleared_except_baseline_and_inherit() {
         "neil-workflow path"
     );
 }
+
+#[test]
+fn repo_workflow_files_are_not_loaded_and_are_named() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(d.path().join(".git")).unwrap();
+    let wfdir = d.path().join(".neil/workflows");
+    std::fs::create_dir_all(&wfdir).unwrap();
+    let wf = "name = \"x\"\n[[step]]\nid = \"a\"\nkind = \"notify\"\ntitle = \"t\"\n";
+    std::fs::write(wfdir.join("x.toml"), wf).unwrap();
+    std::fs::write(wfdir.join("notes.txt"), "no").unwrap();
+    let sub = d.path().join("src/deep");
+    std::fs::create_dir_all(&sub).unwrap();
+
+    // The repo dir is not a discovery dir any more: only user dirs are.
+    let env = |k: &str| (k == "HOME").then(|| std::ffi::OsString::from("/nonexistent-home"));
+    let user = neil_workflow::user_dirs_from(&env);
+    assert!(user.iter().all(|u| !u.starts_with(d.path())));
+    let (ls, _) = discover(
+        &user
+            .iter()
+            .map(|u| (u.clone(), Origin::User))
+            .collect::<Vec<_>>(),
+        &Registry::builtin(),
+        &|_| None,
+    );
+    assert!(ls.is_empty());
+
+    let files = neil_workflow::ignored_repo_files(&sub);
+    assert_eq!(files, vec![wfdir.join("x.toml")]);
+    let w = neil_workflow::repo_files_warning(&files, user.first().map(|p| p.as_path())).unwrap();
+    assert!(
+        w.contains("x.toml") && w.contains("copy to") && w.contains("workflows"),
+        "{w}"
+    );
+    assert!(neil_workflow::repo_files_warning(&[], None).is_none());
+    assert!(neil_workflow::ignored_repo_files(Path::new("/nonexistent-zz")).is_empty());
+}

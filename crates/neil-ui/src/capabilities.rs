@@ -214,6 +214,8 @@ fn step(ui: &mut CapUi, ev: CapEvent) -> Vec<Action> {
             let n = ui.visible().len();
             let plain = !c.ctrl && !c.alt;
             match c.key.as_str() {
+                // The other tab of the help overlay.
+                "tab" if plain && !ui.filtering => vec![Action::OpenHelp],
                 "esc" => {
                     if ui.filtering || !ui.filter.is_empty() {
                         ui.filtering = false;
@@ -273,6 +275,8 @@ pub const PAGE: usize = 8;
 /// The overlay as drawn.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CapView {
+    /// The help overlay's tab strip, "What can I do" active.
+    pub tabs: Vec<crate::help::TabView>,
     pub filter: String,
     pub filtering: bool,
     pub groups: Vec<Group>,
@@ -313,6 +317,7 @@ pub fn view(ui: &CapUi) -> CapView {
         vec![
             h("↑/↓", "move"),
             h("Enter", "run the row's action"),
+            h("Tab", "keyboard shortcuts"),
             h("c", "configure with Claude"),
             h("Shift+C", "ask Claude about everything"),
             h("/", "filter"),
@@ -327,6 +332,7 @@ pub fn view(ui: &CapUi) -> CapView {
         ]
     };
     CapView {
+        tabs: crate::help::tabs(crate::help::HelpTab::Capabilities),
         filter: ui.filter.clone(),
         filtering: ui.filtering,
         count: if ui.filter.trim().is_empty() {

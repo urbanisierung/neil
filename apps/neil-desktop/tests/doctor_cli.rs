@@ -414,3 +414,36 @@ fn config_prompt_redacts_token_in_prompts_base() {
     assert!(t.contains("prompts.base"), "{t}");
     assert!(!t.contains(tok), "{t}");
 }
+
+#[test]
+fn doctor_warns_about_ignored_repo_files() {
+    let e = Env::new(true);
+    e.write_cfg("");
+    let repo = e.home.path().join("repo");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    std::fs::create_dir_all(repo.join(".neil/workflows")).unwrap();
+    std::fs::write(repo.join(".neil/workflows/w.toml"), "name = \"w\"\n").unwrap();
+    std::fs::write(repo.join(".neil/subscriptions.toml"), "").unwrap();
+    std::fs::write(
+        repo.join("neil.toml"),
+        "[[attention]]\nname = \"a\"\nwhen = \"true\"\n[notify]\nenabled = false\n",
+    )
+    .unwrap();
+    let o = Command::cargo_bin("neil")
+        .unwrap()
+        .args(["doctor"])
+        .current_dir(&repo)
+        .env("HOME", e.home.path())
+        .env("PATH", &e.bin)
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("NEIL_CONFIG")
+        .env_remove("NEIL_PROFILE")
+        .write_stdin("")
+        .output()
+        .unwrap();
+    let t = format!("{}{}", out(&o), err(&o));
+    assert!(t.contains("local"), "{t}");
+    assert!(t.contains("ignored attention, notify"), "{t}");
+    assert!(t.contains("w.toml") && t.contains("copy to"), "{t}");
+    assert!(t.contains("may not add subscriptions"), "{t}");
+}

@@ -913,7 +913,7 @@ fn gui_handle(
 ) -> neil_ui::gui::GuiHandle {
     let (v, b, t, d, y) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone());
     let n = w.clone();
-    let subs = Arc::new(subscribe::effective_here(&w.cfg.subscription).0);
+    let subs = Arc::new(w.cfg.subscription.clone());
     // The config in effect: hot sections may have changed since wiring (`Wire::apply`).
     let cfg = w.orchestrator.cfg();
     neil_ui::gui::GuiHandle {

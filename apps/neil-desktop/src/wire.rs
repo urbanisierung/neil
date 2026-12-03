@@ -94,11 +94,29 @@ pub fn startup(paths: &[PathBuf]) -> Startup {
     }
 }
 
-/// What a working-directory `./neil.toml` set that Neil ignored (one line), if anything.
+/// Everything in the working directory that Neil ignores, one line each: keys of
+/// `./neil.toml` that only your own config may set, repository workflow files, and a
+/// repository subscriptions file.
+pub fn local_notes(paths: &[PathBuf]) -> Vec<String> {
+    let env = |k: &str| std::env::var_os(k);
+    let user = neil_core::config::user_config_path(&env);
+    let cwd = std::env::current_dir().ok();
+    let mut v = Vec::new();
+    if let Ok(l) = load_outcome(paths) {
+        v.extend(neil_core::config::ignored_note(&l.ignored, user.as_deref()));
+    }
+    v.extend(crate::workflows::repo_warning());
+    v.extend(crate::subscribe::repo_file_warning(
+        cwd.as_deref(),
+        user.as_deref(),
+    ));
+    v
+}
+
+/// [`local_notes`] as one banner text (lines joined), if anything was ignored.
 pub fn local_note(paths: &[PathBuf]) -> Option<String> {
-    load_outcome(paths)
-        .ok()
-        .and_then(|l| neil_core::config::ignored_note(&l.ignored))
+    let v = local_notes(paths);
+    (!v.is_empty()).then(|| v.join("\n"))
 }
 
 /// Load layered config and run full validation; returns every error, located when known.

@@ -202,7 +202,7 @@ pub enum ConfigCmd {
 
 #[derive(Subcommand)]
 pub enum WfCmd {
-    /// Every workflow neil can see (~/.neil/workflows, <repo>/.neil/workflows) and its trust state
+    /// Every workflow neil can load (your own workflows dirs; repository files are not loaded)
     List {
         #[arg(long)]
         json: bool,
@@ -232,7 +232,7 @@ pub enum WfCmd {
         #[arg(long, short = 'f')]
         follow: bool,
     },
-    /// Pin a repository workflow by its sha256 so it may run (any edit revokes the pin)
+    /// Removed: repository workflows are no longer loaded (exits non-zero)
     Trust { path: PathBuf },
     /// Remove a trust pin
     Untrust { path: PathBuf },

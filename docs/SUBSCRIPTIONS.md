@@ -46,11 +46,10 @@ editing files, pause it (see [Use](#use)).
 
 ### Repository file
 
-A repository can add GitHub subscriptions in `<repo>/.neil/subscriptions.toml` (same
-`[[subscription]]` tables). Neil reads that file from the repository you start it in.
-Only `kind = "github"` is used from it: a `claude` subscription in a repository file is
-ignored with a warning, because it would run a model with your Slack login. When your own
-config has the same `id`, your own one is used.
+A repository can not add subscriptions. Neil does not read `<repo>/.neil/subscriptions.toml`;
+if the file exists, `neil doctor`, `neil sub ls` and the window banner say
+"ignored <path>: repository files may not add subscriptions; put them in <your config>".
+Move the `[[subscription]]` tables into your own config.
 
 ## Events
 
@@ -170,7 +169,7 @@ inputs = { pr = "${{ event.pr }}" }
 ## Use
 
 ```sh
-neil sub ls              # on / paused / disabled, where from (user or repo), events, last error
+neil sub ls              # on / paused / disabled, events, last error
 neil sub ls --json
 neil sub pause <id>      # kept across restarts; where it was is kept
 neil sub resume <id>

@@ -425,15 +425,38 @@ pub fn AnuCompose(v: crate::AnuView) -> Element {
     }
 }
 
+/// The tab strip shared by the help overlay and "What can I do" (`help::tabs`).
+#[component]
+pub fn HelpTabs(tabs: Vec<crate::help::TabView>, onaction: EventHandler<crate::Action>) -> Element {
+    rsx! {
+        div { class: "help-tabs",
+            for t in tabs.into_iter() {
+                {
+                    let a = t.action.clone();
+                    rsx! {
+                        span {
+                            class: if t.active { "chip on click" } else { "chip click" },
+                            key: "{t.label}",
+                            onclick: move |_| onaction.call(a.clone()),
+                            "{t.label}"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Help overlay: maps `help::view` (sections, page, search) one to one.
 #[component]
-pub fn HelpOverlay(v: crate::help::HelpView) -> Element {
+pub fn HelpOverlay(v: crate::help::HelpView, onaction: EventHandler<crate::Action>) -> Element {
     use crate::help::HelpLine;
     rsx! {
         div { class: "overlay",
             div { class: "modal help",
                 div { class: "help-head",
                     span { class: "modal-title", "Keyboard shortcuts" }
+                    HelpTabs { tabs: v.tabs.clone(), onaction }
                     if let Some(m) = v.marker.as_ref() {
                         span { class: "tag", "{m}" }
                     }

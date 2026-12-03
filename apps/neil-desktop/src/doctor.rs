@@ -154,17 +154,20 @@ fn config_check(paths: &[PathBuf]) -> (Check, Config) {
     }
 }
 
-/// Keys a working-directory `./neil.toml` may not set (binary paths, data dirs, bridges,
-/// surfaces, ...): ignored, and named here.
-fn local_check(paths: &[PathBuf]) -> Option<Check> {
-    wire::local_note(paths).map(|n| {
-        check(
-            "local",
-            Status::Warn,
-            n,
-            Some("Move these settings to your own config (neil config path)"),
-        )
-    })
+/// What the working directory asked for that Neil ignores (keys `./neil.toml` may not set,
+/// repository workflows, repository subscriptions): one `warn local` check per line.
+fn local_checks(paths: &[PathBuf]) -> Vec<Check> {
+    wire::local_notes(paths)
+        .into_iter()
+        .map(|n| {
+            check(
+                "local",
+                Status::Warn,
+                n,
+                Some("Move these to your own config or workflows dir (neil config path)"),
+            )
+        })
+        .collect()
 }
 
 /// Everything the setup checklist is built from: the user's config file (the layer setup
@@ -312,7 +315,7 @@ pub fn report(paths: &[PathBuf]) -> Report {
         None,
     );
     let mut v = vec![config, files];
-    v.extend(local_check(paths));
+    v.extend(local_checks(paths));
     v.extend(detected_checks(&det, &data));
     v.extend(
         crate::connect::doctor_lines(paths)
