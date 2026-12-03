@@ -228,14 +228,18 @@ impl Snapshot {
             (Some(t), Some(x)) => Some((t.as_path(), x.as_str())),
             _ => None,
         };
+        let key_conflicts = self
+            .cfg
+            .as_ref()
+            .map(|c| neil_ui::keymap::conflicts(&c.bind))
+            .unwrap_or_default();
         evaluate(&Inputs {
             file,
             problems: &self.problems,
             cfg: self.cfg.as_ref(),
             det,
             state,
-            // The keymap crate lists no conflicts; the page then shows none.
-            key_conflicts: &[],
+            key_conflicts: &key_conflicts,
             probe: &SystemProbe,
             home: Some(home),
         })
