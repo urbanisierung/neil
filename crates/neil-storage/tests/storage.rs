@@ -39,8 +39,8 @@ fn wal_on_file_db() {
 #[test]
 fn migrate_idempotent_and_newer_refused() {
     let mut c = rusqlite::Connection::open_in_memory().unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 5);
-    assert_eq!(migrate(&mut c).unwrap(), 5);
+    assert_eq!(migrate(&mut c).unwrap(), 6);
+    assert_eq!(migrate(&mut c).unwrap(), 6);
     c.pragma_update(None, "user_version", 99).unwrap();
     assert!(matches!(
         migrate(&mut c),
@@ -296,7 +296,7 @@ fn v1_database_migrates_to_default_profile() {
         [],
     )
     .unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 5);
+    assert_eq!(migrate(&mut c).unwrap(), 6);
     let p: String = c
         .query_row("SELECT profile FROM sessions WHERE id='s1'", [], |r| {
             r.get(0)
@@ -322,4 +322,41 @@ fn v3_database_migrates_to_cloud_location() {
         )
         .unwrap();
     assert_eq!((l.as_str(), d), ("cloud", None));
+}
+
+#[test]
+fn resume_info_roundtrip() {
+    let db = Db::open_in_memory().unwrap();
+    let s = sess(None);
+    db.insert_session(&s).unwrap();
+    assert!(db.resume_info(&s.id).unwrap().is_none());
+    db.set_resume_claude_id(&s.id, "abc").unwrap();
+    db.set_resume_pid_start(&s.id, Some(77)).unwrap();
+    let r = db.resume_info(&s.id).unwrap().unwrap();
+    assert_eq!(
+        (r.claude_session_id.as_str(), r.pid_start, r.state),
+        ("abc", Some(77), ResumeState::None)
+    );
+    db.set_resume_state(&s.id, ResumeState::Resumable, "")
+        .unwrap();
+    db.set_resume_state(&s.id, ResumeState::NotResumable, "still running")
+        .unwrap();
+    let r = db.resume_info(&s.id).unwrap().unwrap();
+    assert_eq!(
+        (r.state, r.reason.as_str()),
+        (ResumeState::NotResumable, "still running")
+    );
+    // a session without a claude id still gets a state row
+    let t = sess(None);
+    db.insert_session(&t).unwrap();
+    db.set_resume_state(&t.id, ResumeState::NotResumable, "cloud")
+        .unwrap();
+    assert!(
+        db.resume_info(&t.id)
+            .unwrap()
+            .unwrap()
+            .claude_session_id
+            .is_empty()
+    );
+    assert_eq!(db.list_resume(ResumeState::NotResumable).unwrap().len(), 2);
 }

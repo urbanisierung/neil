@@ -5,6 +5,7 @@ mod events;
 mod migrate;
 mod overlay;
 mod prs;
+mod resume;
 mod sessions;
 mod threads;
 
@@ -15,6 +16,7 @@ pub use db::{Db, StorageError, private_data_dir, use_lock_path};
 pub use migrate::migrate;
 pub use overlay::OverlayRow;
 pub use prs::PrTrackerRow;
+pub use resume::{ResumeRow, ResumeState};
 pub use sessions::{SessionFilter, SessionRow, SessionStatus};
 pub use threads::ThreadRow;
 
