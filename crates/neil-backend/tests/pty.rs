@@ -99,3 +99,41 @@ fn unknown_id_not_found() {
     ));
     assert_eq!(host.pid(&id), None);
 }
+
+fn sh_env(host: &PtyHost, id: &SessionId, env: &[(&str, &str)]) -> SpawnedSession {
+    let mut c = portable_pty::CommandBuilder::new("/bin/sh");
+    c.env_clear();
+    for (k, v) in env {
+        c.env(k, v);
+    }
+    c.args([
+        "-c",
+        "echo \"T=[$TERM] C=[$COLORTERM] L=[$LANG] A=[$LC_ALL] end\"",
+    ]);
+    host.spawn_command(id, c, PtySize { rows: 24, cols: 80 })
+        .unwrap()
+}
+
+#[tokio::test]
+async fn child_gets_a_utf8_locale_only_when_none_is_set() {
+    let host = PtyHost::new();
+    // launched from Finder: no LANG
+    let id = SessionId::new();
+    let mut s = sh_env(&host, &id, &[]);
+    let out = collect_until(&mut s, "end").await;
+    let lang = if cfg!(target_os = "macos") {
+        "en_US.UTF-8"
+    } else {
+        "C.UTF-8"
+    };
+    assert!(out.contains(&format!("L=[{lang}]")), "{out}");
+    // a person's own locale is kept; TERM is left to the caller's environment
+    let id = SessionId::new();
+    let mut s = sh_env(&host, &id, &[("TERM", "dumb"), ("LANG", "de_DE.UTF-8")]);
+    let out = collect_until(&mut s, "end").await;
+    assert!(out.contains("T=[dumb] C=[] L=[de_DE.UTF-8]"), "{out}");
+    let id = SessionId::new();
+    let mut s = sh_env(&host, &id, &[("LC_ALL", "fr_FR.UTF-8")]);
+    let out = collect_until(&mut s, "end").await;
+    assert!(out.contains("L=[] A=[fr_FR.UTF-8]"), "{out}");
+}

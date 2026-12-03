@@ -28,6 +28,21 @@ fn io<E: std::fmt::Display>(e: E) -> BackendError {
     BackendError::Io(e.to_string())
 }
 
+/// A UTF-8 `LANG` for the child when neither `LANG` nor `LC_ALL` is set (started from
+/// Finder or a desktop launcher). `TERM` / `COLORTERM` come from
+/// [`neil_core::config::process_env`] (`SESSION_TERM_ENV`), not from here.
+fn with_utf8_locale(mut cmd: CommandBuilder) -> CommandBuilder {
+    if cmd.get_env("LANG").is_none() && cmd.get_env("LC_ALL").is_none() {
+        let lang = if cfg!(target_os = "macos") {
+            "en_US.UTF-8"
+        } else {
+            "C.UTF-8"
+        };
+        cmd.env("LANG", lang);
+    }
+    cmd
+}
+
 impl PtyHost {
     pub fn new() -> Self {
         Self::default()
@@ -62,7 +77,7 @@ impl PtyHost {
             .map_err(|e| BackendError::Spawn(format!("could not open a terminal: {e:#}")))?;
         let mut child = pair
             .slave
-            .spawn_command(cmd)
+            .spawn_command(with_utf8_locale(cmd))
             // `{:#}`: the whole cause chain (e.g. "No such file or directory"), not just the top.
             .map_err(|e| BackendError::Spawn(format!("{e:#}")))?;
         drop(pair.slave);
