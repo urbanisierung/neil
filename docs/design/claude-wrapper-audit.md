@@ -58,8 +58,8 @@ Status words: **fixed** (commit), **not fixed** (why), **decision** (needs the o
 | 5.1 | A session the user stopped showed "done". | claude exits 0 on hangup; exit 0 was checked before "terminating". | fixed `c4311fd` |
 | 5.2 | Failure reason lost (only `{"code":1}`). | Real errors are on screen. | fixed by the spawn session (`3ccbab1`) |
 | 5.3 | One blocked PTY write froze every session. | Blocking write under the shared map lock. | fixed `c360fc6` (writer thread per session, 4 MB queue) |
-| 5.4 | After a Neil restart every session is "lost"; leftover processes keep running. | `recover()` clears the pid. | decision. Killing by pid alone is unsafe (pid reuse). Needs the process start time stored at spawn. |
-| 5.5 | No resume or re-attach. | CLI offers `--session-id`, `--resume`, `--cloud <id>`; Neil uses none. | decision (feature). |
+| 5.4 | After a Neil restart every session is "lost"; leftover processes keep running. | `recover()` clears the pid. | fixed `cf5c909`..`1be81a4`: leftover sessions are never killed; `recover()` marks each `resumable` or `not_resumable` with a reason and keeps the record. Process start time is read from `/proc` (Linux only). |
+| 5.5 | No resume or re-attach. | CLI offers `--session-id`, `--resume`, `--cloud <id>`; Neil uses none. | fixed `df9f75d`..`1be81a4`: local claude sessions start with `--session-id`; resume offered by a start-up toast, a palette entry and `neil sessions list|resume`. Unverified against a real claude: repeated `--resume` of the same id. |
 
 ## 6. Login, profile, MCP detection
 
@@ -98,16 +98,16 @@ Status words: **fixed** (commit), **not fixed** (why), **decision** (needs the o
 | 9.2 | Blocking screens and finished turns never reached the state rules. | Section 2.1, 3.4. | fixed `0ea39da`: `vt.blocked {kind, summary}`, `vt.blocked_cleared`, `vt.working`, `vt.idle {turn_done}`. A blocked or idle session is never reported as stalled. |
 | 9.3 | PR links a cloud session prints were never recorded. | Section 7.1. | fixed `09ccf12` (`session.pr_url`, wrap-safe, once per link) |
 | 9.4 | Workflow `claude` step never completed: it waited for the process to exit, which an interactive claude never does, so every step ran into the 30 min limit. | `kinds.rs` polled for "ended". | fixed `2e97d72` (the step succeeds on a finished turn and stops its session; a pending prompt or blocked screen is not completion) |
-| 9.5 | On step timeout or cancel the session keeps running. | `docs/WORKFLOWS.md` documents this. | decision: keep, or stop the session. |
+| 9.5 | On step timeout or cancel the session keeps running. | `docs/WORKFLOWS.md` documents this. | fixed `b8e55e4`: a step `timeout` terminates the step's session, then fails the step. Cancel and `max_runtime` keep the documented behaviour. |
 | 9.6 | Exit reason sometimes empty. | `tick()` read the screen before it saw the exit (failed 1 run in 3). | fixed `8868e05` |
 
 ## 10. Open decisions
 
 1. Let sessions inherit API-key / Bedrock / Vertex / base-URL variables and `SSH_AUTH_SOCK` (1.7).
 2. Pass `GITHUB_TOKEN` to `gh` (7.2). `docs/SECURITY.md` line 32 still says "PATH, HOME, GH_* only"; the list is now longer.
-3. Stop leftover processes after a restart; resume and re-attach (5.4, 5.5, 3.7). Needs the process start time and a `--session-id` stored per session.
-4. Stop a workflow step's session on timeout or cancel (9.5).
-5. Built-in defaults (7.5): `failed` is red, so a "needs me" queue filtered on `light == "red"` lists it; a finished turn (`idle`) sends an OS notification.
+3. ~~Stop leftover processes after a restart; resume~~ decided: never kill, offer resume (5.4, 5.5). Still open: process start time on macOS/Windows.
+4. ~~Stop a workflow step's session on timeout~~ decided and done (9.5).
+5. ~~Built-in defaults~~ decided: OS notifications only for `needs_me` and `failed` (`09df9d1`). Unknown `notify` channels are a warning, not an error (`d7fee77`). Compact moved to `Ctrl+Shift+M` (`add7950`).
 6. A separate "not checked" status for integrations instead of "needs setup" (6.3).
 
 ## 11. Unverified
