@@ -36,6 +36,7 @@ neil-rules = { path = "crates/neil-rules" }
 zeroize = "1"
 static_assertions = "1"
 neil-runner = { path = "crates/neil-runner" }
+neil-subscribe = { path = "crates/neil-subscribe" }
 keyring = { version = "3", features = ["apple-native","windows-native","linux-native"] }
 neil-storage = { path = "crates/neil-storage" }
 neil-backend = { path = "crates/neil-backend" }

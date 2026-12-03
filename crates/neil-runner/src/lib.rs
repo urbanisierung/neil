@@ -15,7 +15,8 @@ pub use redact::{MIN_REGISTERED_LEN, Redactor, register_env_secrets, register_se
 pub use runner::{Runner, RunnerError, RunnerPolicy};
 pub use secret::Secret;
 pub use shape::{
-    ArgError, Body, BranchName, Login, Rendered, SafeDir, Shape, deny_scan, deny_scan_argv,
+    ApiPath, ArgError, Body, BranchName, Etag, Login, Rendered, SafeDir, Shape, deny_scan,
+    deny_scan_argv,
 };
 pub use write::{
     Precondition, Verify, WriteJournal, WriteOp, WriteOutcome, WriteState, body_sha256,

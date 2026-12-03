@@ -53,6 +53,41 @@ str_newtype!(BranchName);
 str_newtype!(Login);
 str_newtype!(Body);
 str_newtype!(CommitSha);
+str_newtype!(Etag);
+
+static ETAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"^(W/)?"[A-Za-z0-9._:+/=-]{1,128}"$"#).expect("static regex"));
+
+impl Etag {
+    pub fn new(s: &str) -> Result<Self, ArgError> {
+        if !ETAG.is_match(s) {
+            return Err(arg_err("etag", "not a quoted entity tag"));
+        }
+        Ok(Self(s.into()))
+    }
+}
+
+/// Closed set of GitHub REST paths `GhApiGet` may read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ApiPath {
+    RepoEvents(RepoSlug),
+    FailedRuns(RepoSlug),
+}
+impl ApiPath {
+    pub fn repo(&self) -> &RepoSlug {
+        match self {
+            ApiPath::RepoEvents(r) | ApiPath::FailedRuns(r) => r,
+        }
+    }
+    pub fn render(&self) -> String {
+        match self {
+            ApiPath::RepoEvents(r) => format!("repos/{r}/events?per_page=100"),
+            ApiPath::FailedRuns(r) => {
+                format!("repos/{r}/actions/runs?status=failure&per_page=20")
+            }
+        }
+    }
+}
 
 impl BranchName {
     pub fn new(s: &str) -> Result<Self, ArgError> {
@@ -164,6 +199,11 @@ pub enum Shape {
         repo: RepoSlug,
         number: u64,
     },
+    /// Conditional `gh api -i` GET (ETag): HTTP head and body on stdout; exit 1 on 304.
+    GhApiGet {
+        path: ApiPath,
+        etag: Option<Etag>,
+    },
     GitRevParse {
         dir: SafeDir,
     },
@@ -208,6 +248,7 @@ impl Shape {
         "gh_pr_ready",
         "gh_pr_auto_merge",
         "gh_pr_last_comment",
+        "gh_api_get",
         "git_rev_parse",
         "git_status",
     ];
@@ -228,6 +269,7 @@ impl Shape {
             Shape::GhPrReady { .. } => "gh_pr_ready",
             Shape::GhPrAutoMerge { .. } => "gh_pr_auto_merge",
             Shape::GhPrLastComment { .. } => "gh_pr_last_comment",
+            Shape::GhApiGet { .. } => "gh_api_get",
             Shape::GitRevParse { .. } => "git_rev_parse",
             Shape::GitStatus { .. } => "git_status",
         }
@@ -241,6 +283,7 @@ impl Shape {
     pub fn ok_codes(&self) -> &'static [i32] {
         match self {
             Shape::GhPrChecks { .. } => &[0, 1, 8],
+            Shape::GhApiGet { .. } => &[0, 1],
             _ => &[0],
         }
     }
@@ -264,12 +307,21 @@ impl Shape {
 
     /// Structural checks the type system cannot express.
     pub fn validate(&self) -> Result<(), ArgError> {
+        let repo = match self {
+            Shape::GhApiGet { path, .. } => Some(path.repo()),
+            _ => None,
+        };
         if let Some(pr) = self.pr()
             && pr
                 .repo
                 .as_str()
                 .split('/')
                 .any(|p| p.starts_with(['-', '.']))
+        {
+            return Err(arg_err("repo", "owner/name must not start with '-' or '.'"));
+        }
+        if let Some(r) = repo
+            && r.as_str().split('/').any(|p| p.starts_with(['-', '.']))
         {
             return Err(arg_err("repo", "owner/name must not start with '-' or '.'"));
         }
@@ -372,6 +424,15 @@ impl Shape {
                 gh_pr("view", repo, *number, &["--json", "comments"]),
                 None,
             ),
+            Shape::GhApiGet { path, etag } => {
+                let mut v: Vec<String> = vec!["api".into(), "-i".into()];
+                if let Some(e) = etag {
+                    v.push("-H".into());
+                    v.push(format!("If-None-Match: {e}"));
+                }
+                v.push(path.render());
+                ("gh", v, None)
+            }
             Shape::GitRevParse { dir } => ("git", git(dir, &["rev-parse", "HEAD"]), None),
             Shape::GitStatus { dir } => ("git", git(dir, &["status", "--porcelain=v1"]), None),
         };

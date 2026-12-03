@@ -53,7 +53,14 @@ fn all(d: &SafeDir) -> Vec<Shape> {
             number: 7,
             head: sha(),
         },
-        Shape::GhPrLastComment { repo: r, number: 7 },
+        Shape::GhPrLastComment {
+            repo: r.clone(),
+            number: 7,
+        },
+        Shape::GhApiGet {
+            path: ApiPath::RepoEvents(r),
+            etag: Some(Etag::new("W/\"abc123\"").unwrap()),
+        },
         Shape::GitRevParse { dir: d.clone() },
         Shape::GitStatus { dir: d.clone() },
     ]
@@ -70,6 +77,7 @@ fn _exhaustive(x: &Shape) {
         | Shape::GhPrReady { .. }
         | Shape::GhPrAutoMerge { .. }
         | Shape::GhPrLastComment { .. }
+        | Shape::GhApiGet { .. }
         | Shape::GitRevParse { .. }
         | Shape::GitStatus { .. } => {}
     }
@@ -81,7 +89,7 @@ fn names_cover_all_variants() {
     let got: BTreeSet<_> = all(&d).iter().map(Shape::name).collect();
     let want: BTreeSet<_> = Shape::NAMES.iter().copied().collect();
     assert_eq!(got, want);
-    assert_eq!(Shape::NAMES.len(), 10);
+    assert_eq!(Shape::NAMES.len(), 11);
     for w in Shape::WRITE_NAMES {
         assert!(Shape::NAMES.contains(w));
     }
@@ -181,6 +189,17 @@ fn golden_argv() {
         (
             "gh",
             s(&["pr", "view", "7", "-R", "acme/api", "--json", "comments"]),
+            false,
+        ),
+        (
+            "gh",
+            s(&[
+                "api",
+                "-i",
+                "-H",
+                "If-None-Match: W/\"abc123\"",
+                "repos/acme/api/events?per_page=100",
+            ]),
             false,
         ),
         ("git", git(&["rev-parse", "HEAD"]), false),
@@ -586,4 +605,46 @@ async fn process_exec_clears_env_no_shell() {
     assert!(!o.stdout.contains("LEAKME"));
     assert!(o.stdout.contains("GH_PROMPT_DISABLED=1"));
     assert!(o.stdout.ends_with("$(id) `id`"), "{}", o.stdout);
+}
+
+#[test]
+fn api_get_paths_etag_and_scan() {
+    let slug = |x: &str| x.parse::<RepoSlug>().unwrap();
+    let runs = Shape::GhApiGet {
+        path: ApiPath::FailedRuns(slug("acme/push-tool")),
+        etag: None,
+    };
+    let r = runs.render();
+    assert_eq!(
+        r.argv(),
+        s(&[
+            "api",
+            "-i",
+            "repos/acme/push-tool/actions/runs?status=failure&per_page=20"
+        ])
+        .as_slice()
+    );
+    // whole-word matching: `push-tool`, `release-bot` and `tag` inside a path are fine
+    deny_scan(&r).unwrap();
+    let ev = Shape::GhApiGet {
+        path: ApiPath::RepoEvents(slug("release-bot/tag-it")),
+        etag: Some(Etag::new("\"a1:b/c=\"").unwrap()),
+    };
+    deny_scan(&ev.render()).unwrap();
+    assert_eq!(ev.ok_codes(), &[0, 1]);
+    assert!(!ev.is_write());
+    assert!(RunnerPolicy::default().allows("gh_api_get"));
+    for bad in ["", "abc", "\"a b\"", "\"a\"\n", "W/abc", "\"a\" -f", "'a'"] {
+        assert!(Etag::new(bad).is_err(), "{bad:?}");
+    }
+    for bad in ["-x/y", ".x/y", "x/-y", "x/.y"] {
+        // RepoSlug already rejects '-' prefixes; '.' prefixes reach validate().
+        if let Ok(rs) = bad.parse::<RepoSlug>() {
+            let sh = Shape::GhApiGet {
+                path: ApiPath::RepoEvents(rs),
+                etag: None,
+            };
+            assert!(sh.validate().is_err(), "{bad}");
+        }
+    }
 }

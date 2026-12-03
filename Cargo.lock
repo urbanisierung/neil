@@ -4286,6 +4286,7 @@ dependencies = [
  "neil-rules",
  "neil-runner",
  "neil-storage",
+ "neil-subscribe",
  "neil-tools",
  "neil-ui",
  "neil-update",
@@ -4424,6 +4425,18 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "time",
+]
+
+[[package]]
+name = "neil-subscribe"
+version = "0.2.0"
+dependencies = [
+ "async-trait",
+ "neil-core",
+ "neil-runner",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
