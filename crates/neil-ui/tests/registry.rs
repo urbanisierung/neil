@@ -233,6 +233,12 @@ fn the_config_names_are_the_ones_users_already_have() {
         "view.back",
         "list_mode",
         "refresh",
+        // the Ledger view (plan 3 §3.5)
+        "ledger.prev",
+        "ledger.next",
+        "ledger.larger",
+        "ledger.smaller",
+        "ledger.usd",
     ];
     want.sort();
     assert_eq!(got, want);
