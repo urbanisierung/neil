@@ -4,7 +4,7 @@ use neil_core::ids::SessionId;
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize as PP, native_pty_system};
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
@@ -69,6 +69,8 @@ struct Entry {
     pid: u32,
     master: Box<dyn MasterPty + Send>,
     input: Input,
+    /// Current size (`rows << 16 | cols`), read by the output thread's query responder.
+    size: Arc<AtomicU32>,
     killer: Box<dyn ChildKiller + Send + Sync>,
 }
 
@@ -76,6 +78,13 @@ struct Entry {
 #[derive(Clone, Default)]
 pub struct PtyHost {
     map: Arc<Mutex<HashMap<SessionId, Entry>>>,
+}
+
+fn pack(rows: u16, cols: u16) -> u32 {
+    u32::from(rows) << 16 | u32::from(cols)
+}
+fn unpack(v: u32) -> (u16, u16) {
+    ((v >> 16) as u16, v as u16)
 }
 
 fn io<E: std::fmt::Display>(e: E) -> BackendError {
@@ -139,6 +148,7 @@ impl PtyHost {
         let mut reader = pair.master.try_clone_reader().map_err(io)?;
         let writer = pair.master.take_writer().map_err(io)?;
         let killer = child.clone_killer();
+        let shared_size = Arc::new(AtomicU32::new(pack(size.rows, size.cols)));
         // Registered before the threads start: a fast exit removes it, a ready program is
         // pasted into through it.
         self.map.lock().map_err(|_| BackendError::Closed)?.insert(
@@ -147,6 +157,7 @@ impl PtyHost {
                 pid,
                 master: pair.master,
                 input: Input::start(writer),
+                size: shared_size.clone(),
                 killer,
             },
         );
@@ -155,6 +166,18 @@ impl PtyHost {
         let (pmap, psid) = (self.map.clone(), id.clone());
         std::thread::spawn(move || {
             let _done = done_tx; // dropped when the output ends
+            let input = || {
+                pmap.lock()
+                    .ok()
+                    .and_then(|m| m.get(&psid).map(|e| e.input.clone()))
+            };
+            // Answers the program's terminal queries (DA1, cursor position, colours, ...)
+            // here, in output order, so the cursor reported is where the program left it.
+            let mut responder = neil_vt::Responder::new(neil_vt::Size {
+                rows: size.rows,
+                cols: size.cols,
+            });
+            let mut known_size = pack(size.rows, size.cols);
             let mut paste = paste;
             let mut seen = Vec::<u8>::new();
             let mut buf = [0u8; 4096];
@@ -166,17 +189,27 @@ impl PtyHost {
                     // The tail of the previous read too: the sequence may be split.
                     seen.extend_from_slice(&buf[..n]);
                     if seen.windows(BRACKETED_ON.len()).any(|w| w == BRACKETED_ON) {
-                        let input = pmap
-                            .lock()
-                            .ok()
-                            .and_then(|m| m.get(&psid).map(|e| e.input.clone()));
-                        if let (Some(p), Some(input)) = (paste.take(), input) {
+                        if let (Some(p), Some(input)) = (paste.take(), input()) {
                             let _ = input.send(&p);
                         }
                     } else {
                         let keep = seen.len().saturating_sub(BRACKETED_ON.len() - 1);
                         seen.drain(..keep);
                     }
+                }
+                let now = shared_size.load(Ordering::Acquire);
+                if now != known_size {
+                    known_size = now;
+                    let (rows, cols) = unpack(now);
+                    responder.resize(neil_vt::Size { rows, cols });
+                }
+                let replies = responder.feed(&buf[..n]);
+                // Queued, never waited for: a program that is not reading its input must not
+                // stop its output from being read.
+                if !replies.is_empty()
+                    && let Some(input) = input()
+                {
+                    let _ = input.send(&replies);
                 }
                 if otx
                     .blocking_send(Bytes::copy_from_slice(&buf[..n]))
@@ -224,6 +257,7 @@ impl PtyHost {
 
     pub fn resize(&self, id: &SessionId, rows: u16, cols: u16) -> Result<(), BackendError> {
         self.with(id, |e| {
+            e.size.store(pack(rows, cols), Ordering::Release);
             e.master
                 .resize(PP {
                     rows,
@@ -255,6 +289,7 @@ impl PtyHost {
             pid,
             master,
             input,
+            size: _,
             mut killer,
         } = e;
         let tree = crate::tree::descendants(pid);

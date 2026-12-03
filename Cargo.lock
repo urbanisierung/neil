@@ -4207,6 +4207,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "neil-core",
+ "neil-vt",
  "nix 0.28.0",
  "portable-pty",
  "serde_json",

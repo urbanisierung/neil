@@ -127,6 +127,23 @@ fn screen_text_of(s: &vt100::Screen) -> String {
     rows.join("\n").trim_end().to_string()
 }
 
+/// The input modes `s` has switched on.
+pub(crate) fn modes_of(s: &vt100::Screen) -> InputModes {
+    use vt100::{MouseProtocolEncoding as E, MouseProtocolMode as M};
+    InputModes {
+        app_cursor: s.application_cursor(),
+        bracketed_paste: s.bracketed_paste(),
+        mouse: match s.mouse_protocol_mode() {
+            M::None => MouseMode::Off,
+            M::Press => MouseMode::Press,
+            M::PressRelease => MouseMode::PressRelease,
+            M::ButtonMotion => MouseMode::ButtonMotion,
+            M::AnyMotion => MouseMode::AnyMotion,
+        },
+        sgr_mouse: s.mouse_protocol_encoding() == E::Sgr,
+    }
+}
+
 impl VtEngine for Vt100Engine {
     fn feed(&mut self, bytes: &[u8]) {
         self.p.process(bytes);
@@ -161,20 +178,7 @@ impl VtEngine for Vt100Engine {
         !self.p.screen().hide_cursor()
     }
     fn input_modes(&self) -> InputModes {
-        use vt100::{MouseProtocolEncoding as E, MouseProtocolMode as M};
-        let s = self.p.screen();
-        InputModes {
-            app_cursor: s.application_cursor(),
-            bracketed_paste: s.bracketed_paste(),
-            mouse: match s.mouse_protocol_mode() {
-                M::None => MouseMode::Off,
-                M::Press => MouseMode::Press,
-                M::PressRelease => MouseMode::PressRelease,
-                M::ButtonMotion => MouseMode::ButtonMotion,
-                M::AnyMotion => MouseMode::AnyMotion,
-            },
-            sgr_mouse: s.mouse_protocol_encoding() == E::Sgr,
-        }
+        modes_of(self.p.screen())
     }
     fn generation(&self) -> u64 {
         self.gen_

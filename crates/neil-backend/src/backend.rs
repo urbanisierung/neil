@@ -4,7 +4,7 @@ use neil_core::ids::{EnvId, SessionId};
 use std::path::PathBuf;
 use tokio::sync::{mpsc, oneshot};
 
-/// Terminal size (own type: no neil-vt dependency).
+/// Terminal size (own type: callers need not depend on neil-vt).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PtySize {
     pub rows: u16,

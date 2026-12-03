@@ -11,6 +11,7 @@ workspace = true
 tracing = "0.1"
 serde_json.workspace = true
 neil-core.workspace = true
+neil-vt.workspace = true
 thiserror.workspace = true
 portable-pty.workspace = true
 async-trait.workspace = true
