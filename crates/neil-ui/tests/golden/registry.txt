@@ -1,4 +1,4 @@
-## default_bindings (115)
+## default_bindings (116)
   => Settings(Toggle)
 $ => Ledger(ToggleUsd)
 * => Settings(MakeDefault)
@@ -94,6 +94,7 @@ shift+n => ToggleNotices
 shift+o => OpenClaude
 shift+p => ProfilePicker
 shift+r => Settings(Rename)
+shift+s => Diary(Summarise)
 shift+s => ToggleInfo
 shift+space => Feed(MarkAllRead)
 shift+t => AssignTopic
@@ -147,6 +148,7 @@ z => Snooze
 "Diary: add a learning" | view | Some("Shift+L") | Diary(Learning)
 "Diary: memory files of the repo" | view | Some("Shift+M") | Diary(Memory)
 "Diary: edit the note" | view | Some("e") | Diary(Note)
+"Summarise session now" | view | Some("Shift+S") | Diary(Summarise)
 "Go to Settings → Get started" | view | None | Settings(Go(GetStarted))
 "Go to Settings → Profiles" | view | None | Settings(Go(Profiles))
 "Go to Settings → Environments" | view | None | Settings(Go(Environments))
@@ -220,6 +222,7 @@ z => Snooze
 "Diary: add a learning" | view | Some("Shift+L") | Diary(Learning)
 "Diary: memory files of the repo" | view | Some("Shift+M") | Diary(Memory)
 "Diary: edit the note" | view | Some("e") | Diary(Note)
+"Summarise session now" | view | Some("Shift+S") | Diary(Summarise)
 "Go to Settings → Get started" | view | None | Settings(Go(GetStarted))
 "Go to Settings → Profiles" | view | None | Settings(Go(Profiles))
 "Go to Settings → Environments" | view | None | Settings(Go(Environments))
@@ -350,6 +353,7 @@ Shift+M | diary: memory files of the repo
 y | diary: accept a proposed topic or summary
 n | diary: reject a proposed topic or summary
 e | diary: edit the note
+Shift+S | diary: summarise session now
 # Settings
 a | add an entry
 d | delete the entry (asks)

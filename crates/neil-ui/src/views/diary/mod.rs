@@ -37,6 +37,8 @@ pub enum Act {
     Reject,
     /// `e`: edit the note.
     Note,
+    /// `shift+s`: summarise the session now (needs `profiles.<p>.summarise`).
+    Summarise,
 }
 
 /// A diary write. Text arrives unredacted; the app redacts it before it is stored.
@@ -65,6 +67,8 @@ pub enum DiaryCmd {
         id: i64,
         text: String,
     },
+    /// Run the summariser for this session now (no write; the app queues it).
+    Summarise(SessionId),
 }
 
 macro_rules! dsp {
@@ -117,6 +121,12 @@ pub const SPECS: &[ActionSpec] = &[
         &["n"]
     ),
     dsp!(Act::Note, "diary.note", "diary: edit the note", &["e"]),
+    dsp!(
+        Act::Summarise,
+        "diary.summarise",
+        "diary: summarise session now",
+        &["shift+s"]
+    ),
 ];
 
 /// What this view keeps for the life of the process.
@@ -457,6 +467,7 @@ fn act_reduce(ui: &mut UiState, b: &Built, act: Act) -> Vec<Cmd> {
             vec![]
         }
         Act::Memory => vec![Cmd::OpenMemory(id)],
+        Act::Summarise => vec![Cmd::Diary(DiaryCmd::Summarise(id))],
         Act::Note => {
             ui.mode = Mode::Note {
                 buf: e.note.unwrap_or_default(),
@@ -721,6 +732,7 @@ pub fn palette(_ui: &UiState) -> Vec<(String, Action)> {
         ("Diary: add a learning", Act::Learning),
         ("Diary: memory files of the repo", Act::Memory),
         ("Diary: edit the note", Act::Note),
+        ("Summarise session now", Act::Summarise),
     ]
     .into_iter()
     .map(|(l, a)| (l.to_string(), Action::Diary(a)))

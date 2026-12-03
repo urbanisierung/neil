@@ -256,6 +256,7 @@ fn the_config_names_are_the_ones_users_already_have() {
         "diary.memory",
         "diary.accept",
         "diary.reject",
+        "diary.summarise",
         "diary.note",
         // the Feed view (plan 3 §3.4)
         "feed.mark_read",
