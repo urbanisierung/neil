@@ -95,8 +95,11 @@ starts at the first page that is missing or broken. Skipped pages are remembered
 | Profiles | ![profiles](screenshots/82-setup-where.png) |
 | Agents (saved, undo) | ![agents](screenshots/86-setup-written-undo.png) |
 | Agents, Claude missing | ![claude missing](screenshots/81-setup-claude-missing.png) |
+| Work folders | ![work folders](screenshots/110-setup-workdirs.png) |
 | Repositories | ![repos](screenshots/83-setup-repos.png) |
+| Integrations | ![integrations](screenshots/111-setup-integrations.png) |
 | Notifications | ![notify](screenshots/84-setup-notify.png) |
+| Keys | ![keys](screenshots/112-setup-keys.png) |
 | Summary | ![summary](screenshots/85-setup-review.png) |
 | Partial config: badge and checklist | ![partial](screenshots/98-setup-partial.png) |
 | Invalid config: repair | ![repair](screenshots/99-setup-repair.png) |
