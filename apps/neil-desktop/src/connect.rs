@@ -496,11 +496,13 @@ impl SlackSource for SystemSlackSource {
         // `claude mcp list` checks each server's health itself; Neil adds no request. One
         // hung stdio server makes it wait about 30 s, so allow 35 s: every caller runs off
         // the UI thread (hub hooks on a blocking thread, `neil connect` / `neil doctor`).
+        // In the profile's first work folder: local-scope servers are kept per folder.
+        let cwd = run.work_dirs.first().map(PathBuf::as_path);
         match run_capture_env(
             &bin,
             &["mcp", "list"],
             Some(&run.env),
-            None,
+            cwd,
             MCP_LIST_TIMEOUT,
         ) {
             Some((0, out)) => Some(out),
@@ -521,14 +523,26 @@ impl SlackSource for SystemSlackSource {
 
 /// Slack through Claude: a Slack MCP server / connector Claude Code has. `claude mcp list`
 /// first (health, and connectors that have no file), then the config files:
-/// `.claude.json`, the Claude config dir's `settings.json` (both of the active profile), the
-/// project's `.mcp.json` and `.claude/settings*.json`. Reads only; never a value or header.
+/// `.claude.json` (its `projects.<dir>` entries inside the profile's work folders, where
+/// `claude mcp add` keeps a local-scope server), the Claude config dir's `settings.json`
+/// (both of the active profile), and `.mcp.json` and `.claude/settings*.json` of the first
+/// work folder and of the working directory. Reads only; never a value or header.
 fn slack_via(src: &dyn SlackSource, run: &ClaudeRun) -> Option<ig::SlackVia> {
     let cwd = src.cwd();
-    let cwd_s = cwd
-        .as_deref()
-        .map(|c| c.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    // The folders a local session may run in (`local_roots`), and Neil's own.
+    let mut roots: Vec<PathBuf> = if run.work_dirs.is_empty() {
+        vec![run.home.clone()]
+    } else {
+        run.work_dirs.clone()
+    };
+    roots.extend(cwd.clone());
+    let root_refs: Vec<&Path> = roots.iter().map(PathBuf::as_path).collect();
+    let mut project_dirs: Vec<PathBuf> = run.work_dirs.first().cloned().into_iter().collect();
+    if let Some(c) = &cwd
+        && !project_dirs.contains(c)
+    {
+        project_dirs.push(c.clone());
+    }
     let cli = src
         .mcp_list(run)
         .map(|o| ig::parse_mcp_list(&o))
@@ -545,7 +559,7 @@ fn slack_via(src: &dyn SlackSource, run: &ClaudeRun) -> Option<ig::SlackVia> {
             run.config_dir.join("settings.json"),
         ),
     ];
-    if let Some(c) = &cwd {
+    for c in &project_dirs {
         files.push((".mcp.json".into(), c.join(".mcp.json")));
         files.push((
             ".claude/settings.json".into(),
@@ -560,7 +574,7 @@ fn slack_via(src: &dyn SlackSource, run: &ClaudeRun) -> Option<ig::SlackVia> {
         .into_iter()
         .filter_map(|(label, path)| {
             let text = src.read(&path)?;
-            Some((label, ig::parse_mcp_json(&text, &cwd_s)))
+            Some((label, ig::parse_mcp_json(&text, &root_refs)))
         })
         .collect();
     let refs: Vec<(&str, Vec<ig::McpServer>)> = parsed

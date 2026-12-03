@@ -5,6 +5,7 @@
 //! [`detect_slack`]. Nothing here reads a file, runs a program or touches the network.
 
 use serde_json::Value;
+use std::path::Path;
 
 /// How Claude reported a server (`claude mcp list`), when it did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -137,27 +138,39 @@ fn from_servers(v: Option<&Value>, out: &mut Vec<McpServer>) {
     }
 }
 
-/// Servers named in a Claude JSON file (`~/.claude.json`, `.mcp.json`, `settings*.json`):
-/// top-level `mcpServers`, and `projects.<cwd>.mcpServers` for the given project. A file
-/// that is not JSON, or has no servers, gives none. Never reads an env value or header.
-pub fn parse_mcp_json(text: &str, cwd: &str) -> Vec<McpServer> {
+/// Servers named in a Claude JSON file (`.claude.json`, `.mcp.json`, `settings*.json`):
+/// top-level `mcpServers`, and `projects.<dir>.mcpServers` of every project `<dir>` inside
+/// one of `roots` (where `claude mcp add` keeps a local-scope server), less that project's
+/// `disabledMcpServers` / `disabledMcpjsonServers` and the top-level ones. A file that is not
+/// JSON, or has no servers, gives none. Never reads an env value or header.
+pub fn parse_mcp_json(text: &str, roots: &[&Path]) -> Vec<McpServer> {
     let Ok(v) = serde_json::from_str::<Value>(text) else {
         return vec![];
     };
+    let disabled = |v: &Value| -> Vec<String> {
+        ["disabledMcpServers", "disabledMcpjsonServers"]
+            .iter()
+            .flat_map(|k| v.get(k).and_then(Value::as_array).into_iter().flatten())
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect()
+    };
     let mut out = vec![];
     from_servers(v.get("mcpServers"), &mut out);
-    from_servers(
-        v.get("projects")
-            .and_then(|p| p.get(cwd))
-            .and_then(|p| p.get("mcpServers")),
-        &mut out,
-    );
-    let off: Vec<&str> = ["/disabledMcpServers", "/disabledMcpjsonServers"]
-        .iter()
-        .flat_map(|p| v.pointer(p).and_then(Value::as_array).into_iter().flatten())
-        .filter_map(Value::as_str)
-        .collect();
-    out.retain(|s| !off.contains(&s.name.as_str()));
+    if let Some(projects) = v.get("projects").and_then(Value::as_object) {
+        for (dir, p) in projects {
+            if !roots.iter().any(|r| Path::new(dir).starts_with(r)) {
+                continue;
+            }
+            let mut here = vec![];
+            from_servers(p.get("mcpServers"), &mut here);
+            let off = disabled(p);
+            here.retain(|s| !off.contains(&s.name) && !out.iter().any(|o| o.name == s.name));
+            out.extend(here);
+        }
+    }
+    let off = disabled(&v);
+    out.retain(|s| !off.contains(&s.name));
     out
 }
 
@@ -289,16 +302,35 @@ mod tests {
         let j = r#"{"mcpServers":{"slack":{"type":"http","url":"https://mcp.slack.com/mcp","headers":{"Authorization":"Bearer SECRET"}},
             "other":{"command":"npx","args":["-y","@x/y"]}},
             "projects":{"/w":{"mcpServers":{"team":{"command":"npx","args":["slack-mcp-server"]}}},"/z":{"mcpServers":{"zz":{"command":"x"}}}}}"#;
-        let v = parse_mcp_json(j, "/w");
+        let v = parse_mcp_json(j, &[Path::new("/w")]);
         let mut names: Vec<_> = v.iter().map(|s| s.name.as_str()).collect();
         names.sort();
         assert_eq!(names, ["other", "slack", "team"]);
         assert!(v.iter().all(|s| !s.target.contains("SECRET")));
         let f = detect_slack(&[], &[("~/.claude.json", v)]).unwrap();
         assert_eq!(f.source, "~/.claude.json");
-        assert!(parse_mcp_json("not json", "/w").is_empty());
-        assert!(parse_mcp_json("{}", "/w").is_empty());
+        assert!(parse_mcp_json("not json", &[Path::new("/w")]).is_empty());
+        assert!(parse_mcp_json("{}", &[Path::new("/w")]).is_empty());
         let off = r#"{"mcpServers":{"slack":{"url":"https://mcp.slack.com/mcp"}},"disabledMcpServers":["slack"]}"#;
-        assert!(parse_mcp_json(off, "/").is_empty());
+        assert!(parse_mcp_json(off, &[Path::new("/")]).is_empty());
+    }
+
+    /// `claude mcp add` (local scope) keeps a server under `projects["<abs dir>"]`, next to
+    /// that project's `disabledMcpServers`: every project inside the profile's work folders
+    /// counts, not only Neil's own working directory.
+    #[test]
+    fn local_scope_servers_of_every_project_in_the_work_folders() {
+        let j = r#"{"projects":{
+            "/h/src/api":{"mcpServers":{"slack":{"url":"https://mcp.slack.com/mcp"}}},
+            "/h/src/web":{"mcpServers":{"slack-web":{"command":"npx","args":["slack-mcp-server"]},
+                                         "gh":{"command":"gh-mcp"}},
+                          "disabledMcpServers":["slack-web"]},
+            "/h/srcx":{"mcpServers":{"slack-x":{"url":"https://mcp.slack.com/mcp"}}},
+            "/other":{"mcpServers":{"slack-other":{"url":"https://mcp.slack.com/mcp"}}}}}"#;
+        let v = parse_mcp_json(j, &[Path::new("/h/src"), Path::new("/w")]);
+        let mut names: Vec<_> = v.iter().map(|s| s.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["gh", "slack"]);
+        assert!(parse_mcp_json(j, &[]).is_empty());
     }
 }

@@ -545,3 +545,42 @@ fn claude_test_checks_the_login() {
     let v = json(&e.run(&["claude", "--json"]));
     assert_eq!(v["status"], "connected", "{v}");
 }
+
+/// A server added with `claude mcp add` in a project lives under
+/// `projects["<dir>"].mcpServers` of `.claude.json`; Neil runs `claude mcp list` in the
+/// profile's first work folder and reads every project inside its work folders.
+#[test]
+fn slack_added_in_a_project_of_the_work_folders() {
+    let e = Env::new();
+    let src = e.home.path().join("src");
+    let api = src.join("api");
+    std::fs::create_dir_all(&api).unwrap();
+    e.write_cfg(&format!(
+        "[profiles.work]\nwork_dirs = [\"{}\"]\n",
+        src.display()
+    ));
+    // `claude mcp list` sees the local-scope server only when run in that folder.
+    fake(
+        &e.bin,
+        "claude",
+        &format!(
+            "case \"$1\" in mcp) [ \"$PWD\" = '{}' ] && echo 'slack: https://mcp.slack.com/mcp (HTTP) - ✓ Connected';; *) echo '2.0.0 (Claude Code)';; esac",
+            // getcwd() resolves symlinks (/var -> /private/var on macOS).
+            src.canonicalize().unwrap().display()
+        ),
+    );
+    let v = json(&e.run(&["slack", "--json"]));
+    assert_eq!(v["status"], "connected", "{v}");
+    // Claude too slow / absent: the project entry in ~/.claude.json still tells.
+    fake(&e.bin, "claude", "echo '2.0.0 (Claude Code)'");
+    std::fs::write(
+        e.home.path().join(".claude.json"),
+        format!(
+            r#"{{"projects":{{"{}":{{"mcpServers":{{"team-slack":{{"type":"http","url":"https://mcp.slack.com/mcp"}}}}}}}}}}"#,
+            api.display()
+        ),
+    )
+    .unwrap();
+    let v = json(&e.run(&["slack", "--json"]));
+    assert_eq!(v["summary"], "via Claude (team-slack), not checked", "{v}");
+}
