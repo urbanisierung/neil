@@ -4207,6 +4207,7 @@ dependencies = [
  "neil-update",
  "neil-vt",
  "neil-workflow",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

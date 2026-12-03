@@ -47,6 +47,9 @@ tracing-subscriber = { version = "0.3", features = ["fmt"] }
 axum = { version = "0.8", optional = true }
 keyring = { workspace = true, optional = true }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
 [features]
 default = ["web", "os-notify", "plugins"]
 os-notify = ["neil-bridge/os-notify"]

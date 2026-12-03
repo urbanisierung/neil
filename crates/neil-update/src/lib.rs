@@ -6,6 +6,8 @@
 //! GitHub hosts is allowed (redirects included); nothing downloaded is executed.
 #![forbid(unsafe_code)]
 
+pub mod progress;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -51,7 +53,13 @@ pub enum Error {
     NoBinary(&'static str),
     #[error("archive entry larger than {0} bytes")]
     EntryTooLarge(u64),
-    #[error("http: {0}")]
+    #[error("GitHub answered HTTP {status} for {url}{hint}")]
+    Status {
+        status: u16,
+        url: String,
+        hint: &'static str,
+    },
+    #[error("network: {0}")]
     Http(#[from] reqwest::Error),
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
@@ -342,31 +350,112 @@ pub fn client() -> Result<reqwest::Client> {
         .build()?)
 }
 
+/// What [`update_with`] is doing; drives the progress shown by `neil update`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// Asking GitHub for the latest release.
+    Checking,
+    /// The latest release is known.
+    Found {
+        current: Version,
+        latest: Version,
+    },
+    /// A download starts; `total` is the size when the server tells it.
+    Download {
+        name: String,
+        total: Option<u64>,
+    },
+    /// Bytes received so far for the current download.
+    Progress {
+        done: u64,
+        total: Option<u64>,
+    },
+    /// The current download finished.
+    Downloaded {
+        bytes: u64,
+    },
+    Verifying,
+    Extracting,
+    /// Replacing the binary at this path.
+    Installing {
+        path: PathBuf,
+    },
+}
+
+impl Event {
+    /// Short name of the step, for error messages ("failed while <step>").
+    pub fn step(&self) -> &'static str {
+        match self {
+            Event::Checking | Event::Found { .. } => "checking for the latest version",
+            Event::Download { .. } | Event::Progress { .. } | Event::Downloaded { .. } => {
+                "downloading"
+            }
+            Event::Verifying => "verifying the checksum",
+            Event::Extracting => "extracting the archive",
+            Event::Installing { .. } => "installing",
+        }
+    }
+}
+
+fn status_err(r: reqwest::Response) -> Result<reqwest::Response> {
+    let st = r.status();
+    if st.is_success() {
+        return Ok(r);
+    }
+    let hint = match st.as_u16() {
+        403 | 429 => " (rate limited or blocked; try again later)",
+        404 => " (release or asset not found)",
+        500..=599 => " (GitHub is having trouble; try again later)",
+        _ => "",
+    };
+    Err(Error::Status {
+        status: st.as_u16(),
+        url: r.url().to_string(),
+        hint,
+    })
+}
+
 pub async fn latest_release(c: &reqwest::Client) -> Result<Release> {
     let url = check_str(&format!(
         "https://api.github.com/repos/{REPO}/releases/latest"
     ))?;
-    Ok(c.get(url)
+    let r = c
+        .get(url)
         .header("Accept", "application/vnd.github+json")
         .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?)
+        .await?;
+    Ok(status_err(r)?.json().await?)
 }
 
-async fn download(c: &reqwest::Client, url: &str) -> Result<Vec<u8>> {
-    let mut r = c.get(check_str(url)?).send().await?.error_for_status()?;
-    if r.content_length().is_some_and(|n| n > MAX_DOWNLOAD) {
+async fn download(
+    c: &reqwest::Client,
+    name: &str,
+    url: &str,
+    on: &mut dyn FnMut(Event),
+) -> Result<Vec<u8>> {
+    let mut r = status_err(c.get(check_str(url)?).send().await?)?;
+    let total = r.content_length();
+    if total.is_some_and(|n| n > MAX_DOWNLOAD) {
         return Err(Error::TooLarge);
     }
+    on(Event::Download {
+        name: name.to_string(),
+        total,
+    });
     let mut out = Vec::new();
     while let Some(chunk) = r.chunk().await? {
         out.extend_from_slice(&chunk);
         if out.len() as u64 > MAX_DOWNLOAD {
             return Err(Error::TooLarge);
         }
+        on(Event::Progress {
+            done: out.len() as u64,
+            total,
+        });
     }
+    on(Event::Downloaded {
+        bytes: out.len() as u64,
+    });
     Ok(out)
 }
 
@@ -379,10 +468,24 @@ pub enum Outcome {
 
 /// Check for (and unless `check_only`, install) the latest release.
 pub async fn update(current: &str, check_only: bool) -> Result<Outcome> {
+    update_with(current, check_only, &mut |_| {}).await
+}
+
+/// [`update`], reporting each step to `on`.
+pub async fn update_with(
+    current: &str,
+    check_only: bool,
+    on: &mut dyn FnMut(Event),
+) -> Result<Outcome> {
     let cur: Version = current.parse()?;
+    on(Event::Checking);
     let c = client()?;
     let rel = latest_release(&c).await?;
     let latest = rel.version()?;
+    on(Event::Found {
+        current: cur.clone(),
+        latest: latest.clone(),
+    });
     if latest <= cur {
         return Ok(Outcome::UpToDate(cur));
     }
@@ -392,11 +495,17 @@ pub async fn update(current: &str, check_only: bool) -> Result<Outcome> {
     let target = current_target()?;
     let (archive, sum) = select_asset(&rel, target)?;
     let sum_text =
-        String::from_utf8_lossy(&download(&c, &sum.browser_download_url).await?).into_owned();
+        String::from_utf8_lossy(&download(&c, &sum.name, &sum.browser_download_url, on).await?)
+            .into_owned();
     let expected = parse_sha256_file(&sum_text, &archive.name)?;
-    let bytes = download(&c, &archive.browser_download_url).await?;
+    let bytes = download(&c, &archive.name, &archive.browser_download_url, on).await?;
+    on(Event::Verifying);
     verify_sha256(&bytes, &expected)?;
+    on(Event::Extracting);
     let bin = extract_binary(&bytes, target)?;
+    on(Event::Installing {
+        path: std::env::current_exe()?,
+    });
     replace_current_exe(&bin)?;
     Ok(Outcome::Updated {
         from: cur,

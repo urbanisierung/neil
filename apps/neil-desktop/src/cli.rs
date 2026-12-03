@@ -19,6 +19,13 @@ pub struct Cli {
     #[cfg(feature = "gui")]
     #[arg(long, global = true)]
     pub inbox: bool,
+    /// Keep the app attached to this terminal (logs here; closing the terminal ends it).
+    /// Same as NEIL_FOREGROUND=1. Without it, `neil` starts the GUI in the background.
+    #[arg(long, short = 'f')]
+    pub foreground: bool,
+    /// Set on the background copy started by `neil` (internal).
+    #[arg(long = "detached-child", hide = true)]
+    pub detached_child: bool,
     #[command(subcommand)]
     pub cmd: Option<Cmd>,
 }

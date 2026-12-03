@@ -215,18 +215,60 @@ pub fn load_outcome(paths: &[PathBuf]) -> Result<Loaded, Vec<Located>> {
     if !errs.is_empty() {
         return Err(errs);
     }
-    Ok(match acc {
-        Some(cfg) => Loaded {
-            cfg,
-            layers,
-            source: Source::Files,
-        },
-        None => Loaded {
-            cfg: Config::default(),
-            layers,
-            source: Source::Defaults,
-        },
+    let (mut cfg, source) = match acc {
+        Some(cfg) => (cfg, Source::Files),
+        None => (Config::default(), Source::Defaults),
+    };
+    ensure_spawn_wizard(&mut cfg);
+    Ok(Loaded {
+        cfg,
+        layers,
+        source,
     })
+}
+
+/// Id of the wizard Neil provides when the config defines none.
+pub const BUILTIN_SPAWN_WIZARD: &str = "spawn";
+
+/// The built-in "New session" wizard: repo, where, task. With no repositories configured
+/// the repo is typed (`owner/name`) instead of picked from an empty list.
+pub fn builtin_spawn_wizard(cfg: &Config) -> super::schema::Wizard {
+    use super::schema::{Wizard, WizardStep};
+    let step = |ask: &str, kind: &str, from: Option<&str>| WizardStep {
+        ask: ask.into(),
+        kind: kind.into(),
+        from: from.map(Into::into),
+    };
+    let repo = if cfg.repos.is_empty() {
+        step("repo", "text", None)
+    } else {
+        step("repo", "choice", Some("repos"))
+    };
+    // Its key must not clash with a `[[bind]]` (duplicates are config errors).
+    let norm = |k: &str| k.to_lowercase().replace(' ', "");
+    let key = ["ctrl+k", "ctrl+o", "ctrl+shift+n"]
+        .into_iter()
+        .find(|k| !cfg.bind.iter().any(|b| norm(&b.key) == *k))
+        .unwrap_or("ctrl+alt+shift+n");
+    Wizard {
+        id: BUILTIN_SPAWN_WIZARD.into(),
+        key: key.into(),
+        steps: vec![
+            repo,
+            step("where", "choice", Some("locations")),
+            step("task", "text", None),
+        ],
+        run: "spawn".into(),
+    }
+}
+
+/// Keys, the palette and the empty fleet open the `spawn` wizard: a config that defines no
+/// wizard (or no config at all) gets the built-in one, so "New session" always works.
+pub fn ensure_spawn_wizard(cfg: &mut Config) {
+    if cfg.wizard.is_empty() {
+        let w = builtin_spawn_wizard(cfg);
+        cfg.wizard.push(w);
+    }
 }
 
 /// Missing files skipped; no file at all gives the built-in defaults. Later paths narrow

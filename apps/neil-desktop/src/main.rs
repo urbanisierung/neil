@@ -3,6 +3,7 @@ mod anu;
 mod cli;
 #[cfg(feature = "gui")]
 mod demo;
+mod detach;
 mod doctor;
 mod init;
 mod plugin;
@@ -55,6 +56,32 @@ macro_rules! cli_cfg {
 
 async fn run(cli: Cli) -> Result<ExitCode> {
     let paths = wire::config_paths(cli.config.as_deref());
+    if cli.detached_child {
+        detach::become_session_leader();
+    } else if detach::should_detach(
+        cfg!(feature = "gui"),
+        gui_available(),
+        cli.cmd.is_some(),
+        cli.foreground,
+        std::env::var("NEIL_FOREGROUND").ok().as_deref(),
+    ) {
+        let dir = match wire::startup(&paths) {
+            wire::Startup::Ready(cfg, _) => wire::data_dir(&cfg),
+            wire::Startup::Safe(_) => wire::safe_data_dir(&paths).dir,
+        };
+        match detach::spawn_background(&dir) {
+            Ok(log) => {
+                let log = log.map_or_else(|| "off".into(), |p| p.display().to_string());
+                eprintln!(
+                    "neil: started in the background (logs: {log}; --foreground to stay attached)"
+                );
+                return Ok(ExitCode::SUCCESS);
+            }
+            Err(e) => eprintln!(
+                "neil: could not start in the background ({e}); staying in the foreground"
+            ),
+        }
+    }
     #[cfg(feature = "gui")]
     if cli.inbox {
         neil_ui::gui::start_in_inbox();
@@ -406,11 +433,21 @@ fn spawn_auto_backup(w: &wire::Wire, stop: CancellationToken) {
 }
 
 async fn self_update(check: bool) -> Result<ExitCode> {
-    use neil_update::Outcome;
-    match neil_update::update(env!("CARGO_PKG_VERSION"), check).await? {
-        Outcome::UpToDate(v) => println!("neil {v} is up to date"),
-        Outcome::Available(v) => println!("neil {v} is available; run `neil update`"),
-        Outcome::Updated { from, to } => println!("updated neil {from} -> {to}"),
+    use neil_update::{Outcome, progress::Reporter};
+    use std::io::IsTerminal;
+    let err = std::io::stderr();
+    let tty = err.is_terminal();
+    let mut rep = Reporter::new(err, tty);
+    let res =
+        neil_update::update_with(env!("CARGO_PKG_VERSION"), check, &mut |e| rep.event(&e)).await;
+    rep.finish();
+    match res {
+        Ok(Outcome::UpToDate(v)) => println!("Already up to date (neil {v})."),
+        Ok(Outcome::Available(v)) => println!("neil {v} is available; run `neil update`"),
+        Ok(Outcome::Updated { from, to }) => println!("Done: updated neil {from} -> {to}."),
+        Err(e) => {
+            return Err(anyhow!("update failed while {}: {e}", rep.step()));
+        }
     }
     Ok(ExitCode::SUCCESS)
 }

@@ -871,11 +871,54 @@ impl Write for RedactWriter {
     }
 }
 
+/// Neil's own crates at `info`; libraries (winit, wgpu, vello, …) only at `error`, so their
+/// routine warnings do not reach the user. `NEIL_LOG` (or `RUST_LOG`) overrides it with
+/// `target=level` directives, e.g. `NEIL_LOG=debug` or `NEIL_LOG=info,wgpu=warn`.
+pub const DEFAULT_LOG: &str = "error,neil=info";
+
+pub fn log_filter(env: impl Fn(&str) -> Option<String>) -> tracing_subscriber::filter::Targets {
+    ["NEIL_LOG", "RUST_LOG"]
+        .iter()
+        .filter_map(|k| env(k))
+        .find(|v| !v.trim().is_empty())
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| DEFAULT_LOG.parse().expect("static filter"))
+}
+
 pub fn init_tracing() {
+    use std::io::IsTerminal;
+    use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
     let r = Arc::new(Redactor::default());
-    let _ = tracing_subscriber::fmt()
-        .with_writer(move || RedactWriter(r.clone()))
+    let fmt = tracing_subscriber::fmt::layer()
+        .with_ansi(std::io::stderr().is_terminal())
+        .with_writer(move || RedactWriter(r.clone()));
+    let _ = tracing_subscriber::registry()
+        .with(fmt)
+        .with(log_filter(|k| std::env::var(k).ok()))
         .try_init();
+}
+
+#[cfg(test)]
+mod log_tests {
+    use tracing::Level;
+
+    #[test]
+    fn default_filter_quiets_libraries() {
+        let f = super::log_filter(|_| None);
+        assert!(f.would_enable("neil_ui::gui", &Level::INFO));
+        assert!(f.would_enable("neil", &Level::WARN));
+        assert!(!f.would_enable("wgpu_core::device", &Level::WARN));
+        assert!(!f.would_enable("winit::platform", &Level::WARN));
+        assert!(!f.would_enable("vello", &Level::WARN));
+        assert!(f.would_enable("wgpu_core::device", &Level::ERROR));
+    }
+
+    #[test]
+    fn neil_log_overrides() {
+        let f = super::log_filter(|k| (k == "NEIL_LOG").then(|| "warn".to_string()));
+        assert!(f.would_enable("wgpu", &Level::WARN));
+        assert!(!f.would_enable("neil", &Level::INFO));
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -926,7 +969,11 @@ mod startup_tests {
     fn no_file_is_ready_on_defaults() {
         let t = tempfile::tempdir().unwrap();
         match startup(&[t.path().join("missing.toml")]) {
-            Startup::Ready(cfg, Source::Defaults) => assert_eq!(cfg, Config::default()),
+            Startup::Ready(cfg, Source::Defaults) => {
+                let mut want = Config::default();
+                neil_core::config::ensure_spawn_wizard(&mut want);
+                assert_eq!(cfg, want);
+            }
             other => panic!("{other:?}"),
         }
     }

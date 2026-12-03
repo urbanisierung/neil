@@ -25,6 +25,23 @@ cargo run -p neil-desktop --features gui   # dioxus-native GUI (heavy, pre-relea
 
 Binary: `neil`.
 
+### Build locally (release binary with the GUI)
+
+Fedora:
+
+```sh
+sudo dnf install -y gcc pkgconf-pkg-config wayland-devel libxkbcommon-devel \
+  libxkbcommon-x11 libX11-devel gtk3-devel
+cargo build --release --locked -p neil-desktop --no-default-features \
+  --features "gui,web,keychain"
+./target/release/neil              # starts the GUI in the background, logs: <data dir>/neil.log
+./target/release/neil --foreground # stay attached to the terminal (also: NEIL_FOREGROUND=1)
+```
+
+Debian/Ubuntu: `sudo apt-get install -y libwayland-dev libxkbcommon-dev libx11-dev libgtk-3-dev`.
+These are the features the release builds use. Log level: `NEIL_LOG=debug` (default: Neil at
+`info`, libraries only on errors).
+
 ## Features
 
 - Spawn sessions via `claude --cloud` in a PTY; FIFO queue past `max_concurrent_sessions`.

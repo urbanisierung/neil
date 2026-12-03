@@ -6,8 +6,8 @@ pub mod schema;
 pub mod validate;
 
 pub use load::{
-    Loaded, Source, default_paths, default_paths_from, load_layered, load_outcome, load_str,
-    user_config_path,
+    BUILTIN_SPAWN_WIZARD, Loaded, Source, builtin_spawn_wizard, default_paths, default_paths_from,
+    ensure_spawn_wizard, load_layered, load_outcome, load_str, user_config_path,
 };
 pub use narrow::{GuardCeiling, merge_narrowing};
 pub use profile::{
