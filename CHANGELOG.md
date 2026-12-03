@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Features
+
+- `neil sessions cloud-hook --setup-script` prints a bash script for a claude.ai cloud environment's setup script. It installs the status hook at user level (`~/.claude`) in the container, so no repository commit is needed.
+
 ### Breaking
 
 - A repository may change display settings only. `./neil.toml` no longer sets `[notify]` or `[[attention]]` (attention rules decide notifications); `<repo>/.neil/workflows` is no longer loaded (`neil wf trust` exits non-zero; `neil wf untrust` still removes old pins); `<repo>/.neil/subscriptions.toml` is no longer read. Migration: move `[notify]` and `[[attention]]` from a repository's `./neil.toml`, `.neil/workflows/*.toml` and `.neil/subscriptions.toml` into your own config (`neil config path`) or your own `workflows` dir (`~/.config/neil/workflows`). `neil doctor` (`warn local`) and the window banner list what was ignored.

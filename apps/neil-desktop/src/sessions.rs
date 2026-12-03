@@ -36,8 +36,17 @@ pub fn announce(w: &wire::Wire) {
     }
 }
 
-/// `neil sessions cloud-hook [DIR] [--write]`: preview, or write, Neil's cloud status hook.
-pub fn cloud_hook(dir: Option<std::path::PathBuf>, write: bool) -> Result<ExitCode> {
+/// `neil sessions cloud-hook [DIR] [--write | --setup-script]`: preview, write, or print as an
+/// environment setup script, Neil's cloud status hook.
+pub fn cloud_hook(
+    dir: Option<std::path::PathBuf>,
+    write: bool,
+    setup_script: bool,
+) -> Result<ExitCode> {
+    if setup_script {
+        print!("{}", neil_core::cloud_hook::setup_script());
+        return Ok(ExitCode::SUCCESS);
+    }
     use neil_core::cloud_hook::{SCRIPT, SCRIPT_PATH, SETTINGS_PATH, merge_settings};
     let dir = match dir {
         Some(d) => d,
@@ -74,8 +83,13 @@ pub fn cloud_hook(dir: Option<std::path::PathBuf>, write: bool) -> Result<ExitCo
 }
 
 pub async fn run(w: Arc<wire::Wire>, cmd: SessionsCmd) -> Result<ExitCode> {
-    if let SessionsCmd::CloudHook { dir, write } = cmd {
-        return cloud_hook(dir, write); // no data folder needed
+    if let SessionsCmd::CloudHook {
+        dir,
+        write,
+        setup_script,
+    } = cmd
+    {
+        return cloud_hook(dir, write, setup_script); // no data folder needed
     }
     // With no Neil running this process owns the data folder, so unfinished rows are stale:
     // classify them first. With Neil running, rows are read as stored (the app did it).
@@ -109,7 +123,11 @@ pub async fn run(w: Arc<wire::Wire>, cmd: SessionsCmd) -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        SessionsCmd::CloudHook { dir, write } => cloud_hook(dir, write),
+        SessionsCmd::CloudHook {
+            dir,
+            write,
+            setup_script,
+        } => cloud_hook(dir, write, setup_script),
         SessionsCmd::Resume { id, all } => {
             if !owner {
                 return Err(anyhow!(

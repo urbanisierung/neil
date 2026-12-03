@@ -170,9 +170,14 @@ pub enum SessionsCmd {
     /// `.claude/settings.json` change; `--write` writes them (you commit and push them)
     CloudHook {
         /// The repository checkout (default: the current folder)
+        #[arg(conflicts_with = "setup_script")]
         dir: Option<PathBuf>,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "setup_script")]
         write: bool,
+        /// Print a bash script for a cloud environment's setup script (user-level hook in the
+        /// container; no repository commit; writes nothing locally)
+        #[arg(long)]
+        setup_script: bool,
     },
 }
 

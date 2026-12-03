@@ -121,6 +121,26 @@ Unverified:
   to push only its own branch; then nothing appears and Neil stays on `in_cloud`.
 * Whether `Stop` and `SessionEnd` fire in cloud sessions as they do locally.
 
+## Option: environment setup script (no repository commit)
+
+`neil sessions cloud-hook --setup-script` prints a bash script (stdout only; it writes
+nothing locally, and it cannot be combined with `DIR` or `--write`). Paste it into the
+setup script box of a claude.ai cloud environment. In each new container it:
+
+* writes `$HOME/.claude/hooks/neil-status.sh` (the same `SCRIPT`) and makes it executable;
+* merges the three hooks into `$HOME/.claude/settings.json` with `python3`. It creates the
+  file when missing, keeps existing keys and hooks, and adds no duplicate. When `python3` or
+  a valid settings file is missing, it leaves the file alone and prints a note to stderr.
+
+It is idempotent and exits 0 always, because a failing setup script blocks the session
+start. It fits the environment limits (at most 100 lines of at most 200 bytes).
+
+Notes:
+* It applies to every session on that environment, not to one repository.
+* The script is a snapshot. After a Neil update changes the hook, print and paste it again.
+* Unverified: whether claude in the cloud reads the user-level `~/.claude/settings.json`
+  that the setup script writes. The Neil side (refs and polling) is the same as above.
+
 ## How to verify on a logged-in machine
 
 1. In a pushed repository that has the Claude GitHub App, run

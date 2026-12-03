@@ -63,6 +63,62 @@ pub fn command(state: &str) -> String {
     format!("sh \"$CLAUDE_PROJECT_DIR/{SCRIPT_PATH}\" {state}")
 }
 
+/// Delimiter of the heredocs in [`setup_script`]; `SCRIPT` must not contain it.
+const HEREDOC_END: &str = "NEIL_HOOK_EOF";
+
+/// A bash script for a claude.ai cloud environment's *setup script* box: it installs the
+/// same hook at user level (`$HOME/.claude`) inside the container, so no repository commit is
+/// needed. Idempotent, non-interactive, no secrets, and it always exits 0 (a failing setup
+/// script stops the session from starting). Environment limits: at most 100 lines of at most
+/// 200 bytes, no control characters.
+pub fn setup_script() -> String {
+    let events: String = EVENTS
+        .iter()
+        .map(|(e, s)| format!("(\"{e}\",\"{s}\")"))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        r#"#!/bin/bash
+# Neil cloud status hook, user level (docs/CLOUD_FOLLOW.md). Safe to run again; always exits 0.
+d="$HOME/.claude/hooks"
+h="$d/neil-status.sh"
+f="$HOME/.claude/settings.json"
+mkdir -p "$d" || exit 0
+cat > "$h" <<'{end}'
+{script}{end}
+chmod +x "$h" || true
+if command -v python3 >/dev/null 2>&1; then
+python3 - "$f" "$h" <<'{end}' || echo "neil: could not update $f" >&2
+import json, sys
+f, h = sys.argv[1:3]
+try:
+    d = json.load(open(f))
+except FileNotFoundError:
+    d = {{}}
+except Exception as e:
+    sys.exit(sys.stderr.write("neil: %s left alone: %s\n" % (f, e)))
+if not isinstance(d, dict) or not isinstance(d.setdefault("hooks", {{}}), dict):
+    sys.exit(sys.stderr.write("neil: %s left alone: unexpected layout\n" % f))
+for ev, st in ({events}):
+    c = 'sh "%s" %s' % (h, st)
+    l = d["hooks"].setdefault(ev, [])
+    if isinstance(l, list) and not any(
+        isinstance(m, dict) and any(isinstance(x, dict) and x.get("command") == c
+                                    for x in m.get("hooks", [])) for m in l):
+        l.append({{"hooks": [{{"type": "command", "command": c}}]}})
+open(f, "w").write(json.dumps(d, indent=2) + "\n")
+{end}
+else
+  echo "neil: python3 not found, $f left alone (status hooks not registered)" >&2
+fi
+exit 0
+"#,
+        end = HEREDOC_END,
+        script = SCRIPT,
+        events = events,
+    )
+}
+
 /// `existing` settings (or none) with Neil's three hooks added; entries already present are
 /// kept as they are (running it twice changes nothing). Err when `existing` is not a JSON
 /// object, or its `hooks` is not one.
@@ -161,6 +217,110 @@ mod tests {
         assert!(merge_settings(Some("[1]")).is_err());
         assert!(merge_settings(Some(r#"{"hooks":[]}"#)).is_err());
         assert!(merge_settings(Some("{nope")).is_err());
+    }
+
+    fn bash_run(script: &std::path::Path, home: &std::path::Path) -> std::process::Output {
+        std::process::Command::new("bash")
+            .arg(script)
+            .env("HOME", home)
+            .output()
+            .unwrap()
+    }
+
+    #[test]
+    fn setup_script_fits_environment_limits() {
+        let s = setup_script();
+        assert!(!SCRIPT.contains(HEREDOC_END));
+        assert!(s.lines().count() <= 100, "{} lines", s.lines().count());
+        for l in s.lines() {
+            assert!(l.len() <= 200, "long line: {l}");
+        }
+        assert!(
+            !s.chars().any(|c| c.is_control() && c != '\n' && c != '\t'),
+            "control char"
+        );
+        assert!(s.ends_with('\n'));
+    }
+
+    #[test]
+    fn setup_script_installs_merges_and_is_idempotent() {
+        let have = |c: &str| {
+            std::process::Command::new(c)
+                .arg("--version")
+                .output()
+                .is_ok()
+        };
+        if !have("bash") || !have("python3") {
+            return;
+        }
+        let t = tempfile::tempdir().unwrap();
+        let script = t.path().join("setup.sh");
+        std::fs::write(&script, setup_script()).unwrap();
+        let syn = std::process::Command::new("bash")
+            .arg("-n")
+            .arg(&script)
+            .output()
+            .unwrap();
+        assert!(
+            syn.status.success(),
+            "{}",
+            String::from_utf8_lossy(&syn.stderr)
+        );
+
+        // fresh HOME: script installed byte for byte, exactly the three hooks
+        let home = t.path().join("h1");
+        std::fs::create_dir_all(&home).unwrap();
+        assert!(bash_run(&script, &home).status.success());
+        let hook = home.join(".claude/hooks/neil-status.sh");
+        assert_eq!(std::fs::read_to_string(&hook).unwrap(), SCRIPT);
+        use std::os::unix::fs::PermissionsExt;
+        assert_ne!(hook.metadata().unwrap().permissions().mode() & 0o111, 0);
+        let sp = home.join(".claude/settings.json");
+        let first = std::fs::read_to_string(&sp).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&first).unwrap();
+        for (ev, st) in EVENTS {
+            let a = v["hooks"][ev].as_array().unwrap();
+            assert_eq!(a.len(), 1);
+            assert_eq!(
+                a[0]["hooks"][0]["command"],
+                format!("sh \"{}\" {st}", hook.display())
+            );
+        }
+        assert_eq!(v["hooks"].as_object().unwrap().len(), 3);
+        assert!(bash_run(&script, &home).status.success());
+        assert_eq!(std::fs::read_to_string(&sp).unwrap(), first, "idempotent");
+
+        // existing settings: other keys and hooks are kept, run twice is stable
+        let home = t.path().join("h2");
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        let sp = home.join(".claude/settings.json");
+        std::fs::write(
+            &sp,
+            r#"{"permissions":{"allow":["Bash(ls)"]},"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo hi"}]}],"PreToolUse":[]}}"#,
+        )
+        .unwrap();
+        assert!(bash_run(&script, &home).status.success());
+        let a = std::fs::read_to_string(&sp).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&a).unwrap();
+        assert_eq!(v["permissions"]["allow"][0], "Bash(ls)");
+        assert_eq!(v["hooks"]["Stop"].as_array().unwrap().len(), 2);
+        assert_eq!(v["hooks"]["Stop"][0]["hooks"][0]["command"], "echo hi");
+        assert!(v["hooks"]["PreToolUse"].as_array().unwrap().is_empty());
+        assert_eq!(v["hooks"]["UserPromptSubmit"].as_array().unwrap().len(), 1);
+        assert!(bash_run(&script, &home).status.success());
+        assert_eq!(std::fs::read_to_string(&sp).unwrap(), a);
+
+        // unparsable settings: left alone, still exit 0
+        let home = t.path().join("h3");
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        std::fs::write(home.join(".claude/settings.json"), "{nope").unwrap();
+        let o = bash_run(&script, &home);
+        assert!(o.status.success());
+        assert_eq!(
+            std::fs::read_to_string(home.join(".claude/settings.json")).unwrap(),
+            "{nope"
+        );
+        assert!(String::from_utf8_lossy(&o.stderr).contains("left alone"));
     }
 
     #[test]
