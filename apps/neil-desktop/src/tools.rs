@@ -24,7 +24,16 @@ pub struct Secrets {
 }
 
 impl SecretSource for Secrets {
+    /// Every resolved value joins the process-wide redaction set.
     fn resolve(&self, r: &EnvRef) -> Result<Zeroizing<String>, String> {
+        let v = self.lookup(r)?;
+        neil_runner::register_secret(&v);
+        Ok(v)
+    }
+}
+
+impl Secrets {
+    fn lookup(&self, r: &EnvRef) -> Result<Zeroizing<String>, String> {
         match r {
             EnvRef::Env(v) if !self.env => Err(format!(
                 "env:{v}: not resolved by the MCP server (it runs inside the session); \

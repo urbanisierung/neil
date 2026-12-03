@@ -37,10 +37,12 @@ fn valid_code(c: &str) -> bool {
 
 #[cfg(feature = "keychain")]
 fn keychain_get(account: &str) -> Result<Zeroizing<String>, String> {
-    keyring::Entry::new("neil", account)
+    let k = keyring::Entry::new("neil", account)
         .and_then(|e| e.get_password())
         .map(Zeroizing::new)
-        .map_err(|e| format!("keychain entry {account:?}: {e}"))
+        .map_err(|e| format!("keychain entry {account:?}: {e}"))?;
+    neil_runner::register_secret(&k);
+    Ok(k)
 }
 #[cfg(not(feature = "keychain"))]
 fn keychain_get(account: &str) -> Result<Zeroizing<String>, String> {
@@ -73,13 +75,14 @@ fn keychain_delete(account: &str) {
 fn keychain_delete(_account: &str) {}
 
 /// CLI key lookup: the scoped env override first, then the keychain. Fails closed.
+/// The key joins the process-wide redaction set.
 pub fn cli_key(profile: &str, identity: &str) -> Result<Zeroizing<String>, String> {
-    if let Some(v) = key_env_var(profile, identity).and_then(|n| std::env::var(n).ok())
-        && !v.is_empty()
-    {
-        return Ok(Zeroizing::new(v));
-    }
-    keychain_get(&key_account(profile, identity))
+    let k = match key_env_var(profile, identity).and_then(|n| std::env::var(n).ok()) {
+        Some(v) if !v.is_empty() => Zeroizing::new(v),
+        _ => keychain_get(&key_account(profile, identity))?,
+    };
+    neil_runner::register_secret(&k);
+    Ok(k)
 }
 
 fn api() -> Result<HttpApi> {

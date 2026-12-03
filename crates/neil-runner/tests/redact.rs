@@ -79,3 +79,47 @@ fn web_launch_token_redacted() {
     let cookie = r.redact(&format!("Cookie: neil_token_7341={tok}"));
     assert!(!cookie.contains(&tok), "{cookie}");
 }
+
+#[test]
+fn registered_secret_masked_by_every_redactor() {
+    // Built before the secret is known: still masks it (one shared set).
+    let early = Redactor::default();
+    let v = "q9Zt7unprefixedValueKx2";
+    register_secret(v);
+    let late = Redactor::default();
+    for r in [&early, &late] {
+        let out = r.redact(&format!("auth failed for {v}!"));
+        assert!(!out.contains(v), "{out}");
+        assert!(out.contains("[REDACTED]"), "{out}");
+    }
+    let mut j = serde_json::json!({ "error": format!("x {v} y"), "n": [v] });
+    early.redact_json(&mut j);
+    assert!(!j.to_string().contains(v), "{j}");
+}
+
+#[test]
+fn resolving_a_secret_registers_it() {
+    let v = "Hq3resolvedFromStdinZ8";
+    let _s = Secret::from_reader_line(&mut format!("{v}\n").as_bytes()).unwrap();
+    let out = Redactor::default().redact(&format!("echo {v}"));
+    assert!(!out.contains(v), "{out}");
+}
+
+#[test]
+fn short_values_are_not_registered() {
+    // Too short to mask safely: masking would eat ordinary words.
+    register_secret("abc12");
+    assert_eq!(Redactor::default().redact("abc12 stays"), "abc12 stays");
+}
+
+#[test]
+fn secret_named_env_vars_are_registered() {
+    let (tok, plain) = ("envTokValue0p9o8i7u", "notASecretPathValue1");
+    register_env_secrets([
+        ("GH_TOKEN".to_string(), tok.to_string()),
+        ("HOME".to_string(), plain.to_string()),
+    ]);
+    let out = Redactor::default().redact(&format!("{tok} {plain}"));
+    assert!(!out.contains(tok), "{out}");
+    assert!(out.contains(plain), "{out}");
+}

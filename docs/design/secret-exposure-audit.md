@@ -28,11 +28,11 @@ No change needed to binding or authentication.
 
 | # | Sev | Where | Issue | Status |
 |---|---|---|---|---|
-| 1 | High | `apps/neil-desktop/src/web.rs` | Web output was field-allowlisted but never passed a secret redactor. A token pasted into a prompt reaches the session title, PR titles or view titles, then `/api/board`, `/view/*` and `/api/session/{id}/info` in clear text. | **Fixed.** `scrub()` runs `neil_runner::Redactor` over every string value of board and session-info JSON (keys are kept, so `tokens` counts survive). View titles are redacted before HTML escaping. Test: `web::tests::web_masks_secrets_in_titles_on_every_route`. |
+| 1 | High | `apps/neil-desktop/src/web.rs` | Web output was field-allowlisted but never passed a secret redactor. A token pasted into a prompt reached the session title, PR titles or view titles, then `/api/board`, `/view/*` and `/api/session/{id}/info` in clear text. | **Fixed.** `scrub()` runs `neil_runner::Redactor` over every string value of board and session-info JSON (keys are kept, so `tokens` counts survive). View titles are redacted before HTML escaping. Test: `web::tests::web_masks_secrets_in_titles_on_every_route`. |
 | 2 | Medium | `apps/neil-desktop/src/source.rs` | Source events (`pr.poll_failed` error text, GitHub-derived fields) went to `db.append_event` and the bus directly, skipping `Orchestrator::emit`'s redaction. | **Fixed.** `redacted()` applies `redact_json` before storage and publish. Test: `source::tests::source_events_are_redacted_before_storage`. |
 | 3 | Medium | `crates/neil-runner/src/redact.rs` | The web launch token (`/auth/<64 hex>`) matched no pattern. Any path that logs it would leak web access. | **Fixed.** New pattern masks `/auth/<64 hex>`. The cookie form was already caught by the `token=` rule. Test: `web_launch_token_redacted`. |
-| 4 | Medium | `wire.rs` (tracing writer, orchestrator, notifier, plugin host) | Every runtime `Redactor` is `Redactor::default()`: pattern only, no exact secrets. A keychain or env value with no known prefix (hex token, JWT, `glpat-`, `npm_`, `AIza…`) is not masked if it reaches a log or event. | **Open, needs decision** (see below). |
-| 5 | Low | `web.rs` `serve` | The launch URL with the token is printed with `eprintln!` (not through tracing). It is the only way the user gets the URL. A redirected stderr or service journal keeps it. | Accepted by design. Token is per launch and loopback only. |
+| 4 | Medium | `wire.rs` (tracing writer, orchestrator, notifier, plugin host) | Every runtime `Redactor` was pattern only, with no exact secrets. A keychain or env value with no known prefix (hex token, JWT, `glpat-`, `npm_`, `AIza…`) was not masked if it reached a log or event. | **Fixed.** Shared exact-secret set, see below. |
+| 5 | Low | `web.rs` `serve` | The launch URL with the token is printed with `eprintln!` (not through tracing). It is the only way the user gets the URL. A redirected stderr or service journal keeps it. | Accepted by design (user decision). Token is per launch and loopback only. |
 | 6 | Low | `crates/neil-backend/src/cloud_cli.rs:227,237` | `tracing::debug!` logs the cloud argv; a spawn error repeats the extra flags. The task text is **not** included (`<task>` placeholder); the flags hold `--settings` with the cloud environment id. | Accepted. Debug level only, redacting log writer, an environment id is an identifier, not a credential. |
 | 7 | Low | `crates/neil-plugin/src/host.rs:89` | `HostCfg::default().redact` is identity. The app overrides it (`plugin.rs:262`). | Accepted; a footgun for other embedders. |
 | 8 | Low | GUI copy of the PTY screen (`gui/app.rs`) | Raw screen text to the clipboard. | Accepted: local, user initiated; the terminal pane shows the same text. |
@@ -52,12 +52,31 @@ No change needed to binding or authentication.
 - Storage backups: copy of already redacted rows; no PTY screen, env or prompt (only `prompt_sha`).
 - Cloud environment id: not shown in the GUI panel or on the web (the panel shows Neil's environment name).
 
-## Needs a user decision
+## Shared exact-secret redaction
 
-1. **Exact-secret registration (finding 4).** Build one app-level redactor that registers
-   the resolved secret values (profile tool env, anu key, GitHub token) and share it with
-   the log writer, orchestrator, notifier and plugin host, like `RunRedactor` does. This
-   touches startup wiring and secret resolution timing (secrets resolved later need a
-   mutable redactor). Recommended; not done here to keep this change scoped.
-2. **Launch URL on stderr (finding 5).** Keep as is, or print it only when stderr is a
-   TTY (headless runs would then need another way to get the URL).
+`neil_runner::register_secret` adds a value to one process-wide set. Every `Redactor`
+(log writer, orchestrator events and titles, notifier, plugin host, web boundary,
+source events, GitHub runner) masks every value in the set, including redactors built
+before the value was known.
+
+Values join the set when they are resolved:
+
+| Where | What |
+|---|---|
+| `Secret::from_stdin_line` / `from_reader_line` / `from_env` / `from_keychain` | Every `Secret` constructor (CLI `--token-stdin`, `neil secret set`, workflow secrets). |
+| `init_tracing` (startup) | Values of process env vars whose name contains `token`, `secret`, `password`, `passwd` or `api_key` (`GH_TOKEN`, `ANTHROPIC_API_KEY`, ...). |
+| `tools.rs` `Secrets::resolve` | Tool auth values from `env:` and `keychain:` refs. |
+| `anu.rs` `cli_key`, `keychain_get` | anu API keys. |
+| `neil-workflow` `RunRedactor::add` | Secrets a workflow run resolves. |
+| `web.rs` `Web::new` | The web launch token. |
+
+Values shorter than 8 characters are not registered: masking them would eat ordinary
+words. Tests: `registered_secret_masked_by_every_redactor`,
+`resolving_a_secret_registers_it`, `short_values_are_not_registered`,
+`secret_named_env_vars_are_registered` (neil-runner) and
+`web::tests::web_masks_registered_secrets`.
+
+## Decisions
+
+1. Exact-secret registration (finding 4): done, as above.
+2. Launch URL on stderr (finding 5): kept as is.

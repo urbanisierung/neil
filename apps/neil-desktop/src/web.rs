@@ -134,9 +134,12 @@ impl Web {
         } else {
             Source::Files
         };
+        let token = random_hex(32)?;
+        // The token never belongs in a log or reply; the launch URL is printed directly.
+        neil_runner::register_secret(&token);
         Ok(Arc::new(Self {
             w,
-            token: random_hex(32)?,
+            token,
             guards: Guards::default(),
             source,
             claude_probe: probe_claude,
@@ -1309,6 +1312,43 @@ mod tests {
                 assert!(t.contains("[REDACTED]"), "{p}: {t}");
             }
         }
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// A resolved secret with no known prefix (keychain value, tool env) is masked on the
+    /// web too: every redactor shares the process-wide registered set.
+    #[tokio::test]
+    async fn web_masks_registered_secrets() {
+        let (w, d) = wire(r#"["view"]"#);
+        let v = "Zz81registeredOpaqueValue";
+        neil_runner::register_secret(v);
+        w.w.db
+            .insert_session(&SessionRow {
+                id: SessionId::new(),
+                parent_id: None,
+                env_id: "default".into(),
+                repo: None,
+                title: format!("use {v}"),
+                status: SessionStatus::Running,
+                state: "unknown".into(),
+                light: Light::Green,
+                pid: None,
+                cloud_session_id: None,
+                prompt_sha: "x".into(),
+                created_at: 1,
+                updated_at: 1,
+                archived_at: None,
+                profile: "default".into(),
+                location: "cloud".into(),
+                work_dir: None,
+                agent: "claude".into(),
+            })
+            .unwrap();
+        let t = body(send(&w, get_req(&w, "/api/board")).await).await;
+        assert!(!t.contains(v), "{t}");
+        assert!(t.contains("use [REDACTED]"), "{t}");
+        // The launch token is registered too.
+        assert!(!REDACT.redact(&w.launch_url()).contains(&w.token));
         let _ = std::fs::remove_dir_all(d);
     }
 

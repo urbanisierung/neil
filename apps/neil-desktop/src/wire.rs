@@ -972,6 +972,8 @@ pub fn log_filter(env: impl Fn(&str) -> Option<String>) -> tracing_subscriber::f
 
 pub fn init_tracing() {
     use std::io::IsTerminal;
+    // Secret-named env values (GH_TOKEN, ANTHROPIC_API_KEY, ...) are masked from the start.
+    neil_runner::register_env_secrets(std::env::vars());
     use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
     let r = Arc::new(Redactor::default());
     let fmt = tracing_subscriber::fmt::layer()

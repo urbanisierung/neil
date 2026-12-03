@@ -1,7 +1,7 @@
 use crate::secret::Secret;
 use regex::Regex;
 use serde_json::Value;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, RwLock};
 use zeroize::Zeroizing;
 
 const MASK: &str = "[REDACTED]";
@@ -34,7 +34,41 @@ static SECRET_KEY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)token|secret|password|passwd|api[_-]?key").expect("static regex")
 });
 
-/// Redacts known secret patterns and exact registered secrets.
+/// Shortest value [`register_secret`] keeps: shorter ones would mask ordinary words.
+pub const MIN_REGISTERED_LEN: usize = 8;
+
+/// Every secret value this process has resolved (keychain, env, stdin), longest first.
+/// Shared by all [`Redactor`]s, so a log line, event or web reply that echoes a secret
+/// with no known prefix is still masked.
+static REGISTERED: LazyLock<RwLock<Vec<Zeroizing<String>>>> =
+    LazyLock::new(|| RwLock::new(Vec::new()));
+
+/// Adds a resolved secret value to the process-wide set every [`Redactor`] masks.
+/// Values shorter than [`MIN_REGISTERED_LEN`] (after trimming) are ignored.
+pub fn register_secret(v: &str) {
+    let v = v.trim();
+    if v.chars().count() < MIN_REGISTERED_LEN {
+        return;
+    }
+    let mut set = REGISTERED.write().unwrap_or_else(|p| p.into_inner());
+    if set.iter().any(|e| e.as_str() == v) {
+        return;
+    }
+    set.push(Zeroizing::new(v.to_string()));
+    set.sort_by_key(|s| std::cmp::Reverse(s.len()));
+}
+
+/// Registers the value of every variable whose name looks secret (`token`, `secret`,
+/// `password`, `api_key`), e.g. `GH_TOKEN` or `ANTHROPIC_API_KEY` from the process env.
+pub fn register_env_secrets(vars: impl IntoIterator<Item = (String, String)>) {
+    for (k, v) in vars {
+        if SECRET_KEY.is_match(&k) {
+            register_secret(&v);
+        }
+    }
+}
+
+/// Redacts known secret patterns, exact secrets given to it and every registered secret.
 /// Not `Debug`/`Clone`: it holds copies of registered secrets.
 pub struct Redactor {
     exact: Vec<Zeroizing<String>>,
@@ -61,6 +95,11 @@ impl Redactor {
     pub fn redact(&self, s: &str) -> String {
         let mut out = s.to_string();
         for e in &self.exact {
+            if out.contains(e.as_str()) {
+                out = out.replace(e.as_str(), MASK);
+            }
+        }
+        for e in REGISTERED.read().unwrap_or_else(|p| p.into_inner()).iter() {
             if out.contains(e.as_str()) {
                 out = out.replace(e.as_str(), MASK);
             }

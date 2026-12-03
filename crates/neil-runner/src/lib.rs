@@ -11,7 +11,7 @@ pub mod write;
 
 pub use exec::{Exec, MockExec, Output, ProcessExec};
 pub use guard::{Answer, GuardError, GuardSource, MenuDigit, PtyGuard, check_guard, sanitize_line};
-pub use redact::Redactor;
+pub use redact::{MIN_REGISTERED_LEN, Redactor, register_env_secrets, register_secret};
 pub use runner::{Runner, RunnerError, RunnerPolicy};
 pub use secret::Secret;
 pub use shape::{
