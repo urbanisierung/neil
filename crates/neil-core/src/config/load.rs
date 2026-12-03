@@ -152,22 +152,106 @@ pub struct Loaded {
     pub cfg: Config,
     pub layers: Vec<PathBuf>,
     pub source: Source,
+    /// Keys of a working-directory `neil.toml` that were ignored (see [`CWD_ALLOWED`]).
+    pub ignored: Vec<String>,
 }
 
-fn restrict_cwd_layer(c: &mut Config, first: bool) {
-    // A `neil.toml` in the working directory (e.g. inside a cloned repository) may not
-    // configure programs Neil runs on a key press: browser checks come from your own
-    // config (`/etc`, `~/.config` or an explicit `--config`).
-    c.integrations.narro = None;
-    // Nor which Claude logins exist or where database copies are written.
-    c.profiles.clear();
-    c.backup = None;
-    // As the first layer it may not pick the program or the database location either.
-    if first {
-        let d = super::schema::Global::default();
-        c.global.claude_bin = d.claude_bin;
-        c.global.data_dir = d.data_dir;
+/// What a `neil.toml` in the working directory (e.g. inside a cloned repository) may set:
+/// display and narrowing settings only. Everything else (programs Neil runs, the data and
+/// backup dirs, logins, prompts, bridges, network surfaces, keys, wizards, sources, writes,
+/// repositories) comes from your own config (`/etc`, `~/.config` or `--config`) and is
+/// ignored here with a warning ([`Loaded::ignored`]). `prefix.*` allows the whole table.
+pub const CWD_ALLOWED: &[&str] = &[
+    "global.max_concurrent_sessions",
+    "light.*",
+    "thresholds.*",
+    "overlay.*",
+    "state.*",
+    "flow.*",
+    "attention.*",
+    "queue.*",
+    "group.*",
+    "web.*",
+    "update.auto",
+    "notify.enabled",
+    "notify.only_when_unfocused",
+    "notify.dedupe_secs",
+    "notify.max_per_minute",
+    "notify.urgency",
+    "notify.sound",
+    "notify.quiet.*",
+];
+
+fn cwd_allowed(path: &str) -> bool {
+    CWD_ALLOWED.iter().any(|a| match a.strip_suffix(".*") {
+        Some(t) => path == t || path.starts_with(&format!("{t}.")),
+        None => path == *a,
+    })
+}
+
+/// True when some allowed path lies below `path` (its table is partly allowed).
+fn cwd_partly_allowed(path: &str) -> bool {
+    let pre = format!("{path}.");
+    CWD_ALLOWED.iter().any(|a| a.starts_with(&pre))
+}
+
+/// Copies the keys of `src` the working-directory file may set onto `dst`; records the rest.
+fn overlay_cwd(dst: &mut toml::Table, src: toml::Table, prefix: &str, out: &mut Vec<String>) {
+    for (k, v) in src {
+        let p = if prefix.is_empty() {
+            k.clone()
+        } else {
+            format!("{prefix}.{k}")
+        };
+        if cwd_allowed(&p) {
+            dst.insert(k, v);
+            continue;
+        }
+        match v {
+            toml::Value::Table(sub) if cwd_partly_allowed(&p) => {
+                let d = dst
+                    .entry(k)
+                    .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+                if let toml::Value::Table(d) = d {
+                    overlay_cwd(d, sub, &p, out);
+                }
+            }
+            _ => out.push(p),
+        }
     }
+}
+
+/// A working-directory layer (already known to load) reduced to [`CWD_ALLOWED`]: every other
+/// key keeps the value of `base` (the layers below it; defaults when there are none), so it
+/// is ignored rather than reset. Returns that config and the ignored key paths.
+pub fn restrict_cwd(
+    src: &str,
+    base: Option<&Config>,
+) -> Result<(Config, Vec<String>), ConfigError> {
+    let bad = |m: &str| ConfigError::invalid("neil.toml", m.to_string());
+    let t: toml::Table = toml::from_str(src).map_err(|e| parse_err(src, e))?;
+    let base = base.cloned().unwrap_or_default();
+    let mut out = match toml::Value::try_from(base) {
+        Ok(toml::Value::Table(t)) => t,
+        Ok(_) => toml::Table::new(),
+        Err(e) => return Err(bad(&e.to_string())),
+    };
+    let mut ignored = Vec::new();
+    overlay_cwd(&mut out, t, "", &mut ignored);
+    let c = toml::Value::Table(out)
+        .try_into()
+        .map_err(|e: toml::de::Error| bad(e.message()))?;
+    Ok((c, ignored))
+}
+
+/// One line naming what a working-directory `neil.toml` tried to set and Neil ignored.
+pub fn ignored_note(ignored: &[String]) -> Option<String> {
+    (!ignored.is_empty()).then(|| {
+        format!(
+            "./neil.toml: ignored {} (a project file may only set display settings; put these in your own config)",
+            ignored.join(", ")
+        )
+    })
 }
 
 /// Loads every existing layer, collecting one error per broken layer. No file at all yields
@@ -176,6 +260,7 @@ pub fn load_outcome(paths: &[PathBuf]) -> Result<Loaded, Vec<Located>> {
     let mut acc: Option<Config> = None;
     let mut layers = Vec::new();
     let mut errs = Vec::new();
+    let mut ignored = Vec::new();
     for p in paths {
         let located = |line, col, err| Located {
             file: Some(p.clone()),
@@ -204,7 +289,16 @@ pub fn load_outcome(paths: &[PathBuf]) -> Result<Loaded, Vec<Located>> {
             }
         };
         if p.as_path() == Path::new("neil.toml") {
-            restrict_cwd_layer(&mut c, acc.is_none());
+            match restrict_cwd(&s, acc.as_ref()) {
+                Ok((r, ig)) => {
+                    c = r;
+                    ignored.extend(ig);
+                }
+                Err(err) => {
+                    errs.push(located(None, None, err));
+                    continue;
+                }
+            }
         }
         layers.push(p.clone());
         acc = Some(match acc {
@@ -224,6 +318,7 @@ pub fn load_outcome(paths: &[PathBuf]) -> Result<Loaded, Vec<Located>> {
         cfg,
         layers,
         source,
+        ignored,
     })
 }
 

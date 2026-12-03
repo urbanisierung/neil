@@ -77,8 +77,28 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
     r.map_err(|e| e.to_string())
 }
 
+/// The window root. When safe mode ends the shell swaps in the fully wired handle
+/// ([`super::reload`]); the main view is then rebuilt from it (new key), without a restart.
 #[component]
 pub fn App() -> Element {
+    let mut generation = use_signal(super::generation);
+    use_future(move || async move {
+        loop {
+            tokio::task::unconstrained(tokio::time::sleep(Duration::from_millis(250))).await;
+            let g = super::generation();
+            if *generation.peek() != g {
+                generation.set(g);
+            }
+        }
+    });
+    let g = generation();
+    rsx! {
+        Main { key: "{g}" }
+    }
+}
+
+#[component]
+fn Main() -> Element {
     let h = handle();
     let keymap = use_hook(|| {
         Arc::new(

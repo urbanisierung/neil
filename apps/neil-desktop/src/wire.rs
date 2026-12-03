@@ -84,6 +84,13 @@ pub fn startup(paths: &[PathBuf]) -> Startup {
     }
 }
 
+/// What a working-directory `./neil.toml` set that Neil ignored (one line), if anything.
+pub fn local_note(paths: &[PathBuf]) -> Option<String> {
+    load_outcome(paths)
+        .ok()
+        .and_then(|l| neil_core::config::ignored_note(&l.ignored))
+}
+
 /// Load layered config and run full validation; returns every error, located when known.
 /// No file at all is `Ok` (the built-in defaults).
 pub fn load_validated(paths: &[PathBuf]) -> Result<Config, Vec<Located>> {
@@ -337,6 +344,8 @@ pub struct StartupStatus {
     pub restart_needed: bool,
     /// Safe mode could not use the broken file's `data_dir` (see [`safe_data_dir`]).
     pub data_dir_note: Option<String>,
+    /// What `./neil.toml` set that was ignored (see [`local_note`]).
+    pub local_note: Option<String>,
 }
 
 impl StartupStatus {
@@ -347,6 +356,7 @@ impl StartupStatus {
             problems: vec![],
             restart_needed: false,
             data_dir_note: None,
+            local_note: None,
         }
     }
 
@@ -357,6 +367,7 @@ impl StartupStatus {
             problems,
             restart_needed: false,
             data_dir_note,
+            local_note: None,
         }
     }
 
@@ -1149,6 +1160,38 @@ mod startup_tests {
         // the file disappearing means defaults, which differ from what runs
         std::fs::remove_file(&p).unwrap();
         assert_eq!(w.poll(), Some(Change::RestartNeeded));
+    }
+
+    /// AC5: a safe-mode host whose file gets fixed is re-wired in full on the same data dir
+    /// (what the open window swaps to), with spawning allowed again.
+    #[test]
+    fn fixed_file_leaves_safe_mode_and_wires_in_full() {
+        let t = tempfile::tempdir().unwrap();
+        let data = t.path().join("data");
+        let good = format!("[global]\ndata_dir = {:?}\n", data.to_str().unwrap());
+        let p = write(t.path(), "neil.toml", &good.replace("data_dir", "data_dri"));
+        let paths = vec![p];
+        let Startup::Safe(problems) = startup(&paths) else {
+            panic!("broken file must be safe mode")
+        };
+        let safe = build_safe_wire(&data, safe_reason(&problems)).unwrap();
+        assert!(safe.orchestrator.safe_mode().is_some());
+        let mut watch = ConfigWatch::new(&paths, Startup::Safe(problems));
+        let mut status = StartupStatus::safe(vec![], None);
+        write(t.path(), "neil.toml", &good);
+        let c = watch.poll().expect("fix is seen");
+        status.apply(&c);
+        assert!(status.problems.is_empty());
+        let Change::LeaveSafe(cfg, source) = c else {
+            panic!("expected LeaveSafe, got {c:?}")
+        };
+        assert_eq!(source, Source::Files);
+        drop(safe);
+        let full = build_wire_cfg(cfg, None).unwrap();
+        assert_eq!(full.orchestrator.safe_mode(), None);
+        assert_eq!(data_dir(&full.cfg), data);
+        // the full app watches from the valid config: no further change until an edit
+        assert_eq!(watch.poll(), None);
     }
 
     #[test]

@@ -15,6 +15,7 @@ use std::process::ExitCode;
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     Ok,
+    Warn,
     Fail,
     Skip,
 }
@@ -134,6 +135,19 @@ fn config_check(paths: &[PathBuf]) -> (Check, Config) {
     }
 }
 
+/// Keys a working-directory `./neil.toml` may not set (binary paths, data dirs, bridges,
+/// surfaces, ...): ignored, and named here.
+fn local_check(paths: &[PathBuf]) -> Option<Check> {
+    wire::local_note(paths).map(|n| {
+        check(
+            "local",
+            Status::Warn,
+            n,
+            Some("Move these settings to your own config (neil config path)"),
+        )
+    })
+}
+
 /// Every check, in a stable order. Never fails; a broken config does not stop the others.
 pub fn checks(paths: &[PathBuf]) -> Vec<Check> {
     let (config, cfg) = config_check(paths);
@@ -167,6 +181,7 @@ pub fn checks(paths: &[PathBuf]) -> Vec<Check> {
         None,
     );
     let mut v = vec![config, files];
+    v.extend(local_check(paths));
     v.extend(detected_checks(&det, &data));
     v
 }
@@ -273,6 +288,7 @@ pub fn run(json: bool, paths: &[PathBuf]) -> ExitCode {
         for c in &cs {
             let tag = match c.status {
                 Status::Ok => "ok  ",
+                Status::Warn => "warn",
                 Status::Fail => "fail",
                 Status::Skip => "skip",
             };

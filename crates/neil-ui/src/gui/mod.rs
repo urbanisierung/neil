@@ -11,7 +11,7 @@ use crate::{BrowserLink, Layout, SessionDetail, SlackAct, SlackThreadItem, TermS
 use neil_board::{Board, BoardFilter, SessionView};
 use neil_core::{EventBus, SessionId, config::Config};
 use neil_orchestrator::Orchestrator;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 pub use setup::open_file_os;
 
@@ -88,6 +88,8 @@ pub struct ConfigStatus {
     pub restart_needed: bool,
     /// Safe mode could not use the broken file's `data_dir`.
     pub data_dir_note: Option<String>,
+    /// Keys of `./neil.toml` that were ignored (`neil_core::config::ignored_note`).
+    pub local_note: Option<String>,
 }
 
 pub type StatusFn = dyn Fn() -> ConfigStatus + Send + Sync;
@@ -176,7 +178,8 @@ pub struct GuiHandle {
     pub setup: Option<SetupHooks>,
 }
 
-static HANDLE: OnceLock<GuiHandle> = OnceLock::new();
+/// The handle the window draws from, swapped once safe mode ends (see [`reload`]).
+static HANDLE: Slot<GuiHandle> = Slot::new();
 static START_INBOX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// `--inbox`: the window opens with the inbox up, once the first board is there (the hook a
@@ -194,12 +197,80 @@ pub(crate) fn handle() -> &'static GuiHandle {
     HANDLE.get().expect("gui handle")
 }
 
+/// How many times the handle was swapped; the window rebuilds when it changes.
+pub(crate) fn generation() -> u64 {
+    HANDLE.generation()
+}
+
+/// A value that can be replaced while readers hold `&'static` references to the old one.
+/// Each replaced value is leaked: it happens once per safe-mode exit, never in a loop.
+pub(crate) struct Slot<T: 'static> {
+    cur: std::sync::RwLock<Option<&'static T>>,
+    generation: std::sync::atomic::AtomicU64,
+}
+
+impl<T: Send + Sync + 'static> Slot<T> {
+    pub(crate) const fn new() -> Self {
+        Self {
+            cur: std::sync::RwLock::new(None),
+            generation: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    pub(crate) fn get(&self) -> Option<&'static T> {
+        *self.cur.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Installs `v`; the first install is generation 0, each replacement adds one.
+    pub(crate) fn set(&self, v: T) {
+        let v: &'static T = Box::leak(Box::new(v));
+        let old = self
+            .cur
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .replace(v);
+        if old.is_some() {
+            self.generation
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// Safe mode ended and the full app is wired: the open window rebuilds on `h` (onboarding
+/// AC5, no restart). Before [`launch`] it only installs `h`.
+pub fn reload(h: GuiHandle) {
+    HANDLE.set(h);
+}
+
 pub fn launch(h: GuiHandle) {
-    let _ = HANDLE.set(h);
+    HANDLE.set(h);
     let (w, hgt) = Layout::WINDOW;
     let attrs = dioxus_native::WindowAttributes::default()
         .with_title("Neil")
         .with_surface_size(dioxus_native::LogicalSize::new(w, hgt))
         .with_min_surface_size(dioxus_native::LogicalSize::new(480, 320));
     dioxus_native::launch_cfg(app::App, vec![], vec![Box::new(attrs)]);
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::Slot;
+
+    #[test]
+    fn slot_swaps_and_counts_generations() {
+        static S: Slot<u32> = Slot::new();
+        assert_eq!(S.get(), None);
+        S.set(1);
+        let old = S.get().unwrap();
+        assert_eq!((*old, S.generation()), (1, 0));
+        // safe mode ends: the full app replaces the safe one
+        S.set(2);
+        assert_eq!((*S.get().unwrap(), S.generation()), (2, 1));
+        // a reference to the old value stays valid
+        assert_eq!(*old, 1);
+    }
 }

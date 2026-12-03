@@ -510,6 +510,7 @@ fn spawn_config_watch(
 ) -> tokio::sync::mpsc::UnboundedReceiver<wire::Change> {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let mut watch = wire::ConfigWatch::new(paths, current);
+    let paths = paths.to_vec();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         loop {
@@ -521,7 +522,11 @@ fn spawn_config_watch(
             let Some(c) = watch.poll() else {
                 continue;
             };
-            status.send_modify(|s| s.apply(&c));
+            let note = wire::local_note(&paths);
+            status.send_modify(|s| {
+                s.apply(&c);
+                s.local_note = note;
+            });
             if tx.send(c).is_err() {
                 return;
             }
@@ -581,7 +586,7 @@ async fn run_safe(
     if let Some(n) = &dd.note {
         eprintln!("neil: {n}");
     }
-    let _app_lock = lock_data_dir(&dd.dir)?;
+    let app_lock = lock_data_dir(&dd.dir)?;
     let w = Arc::new(wire::build_safe_wire(
         &dd.dir,
         wire::safe_reason(&problems),
@@ -597,26 +602,74 @@ async fn run_safe(
     let end = if !gui_available() {
         headless_safe(quit, &mut changes, status_rx).await
     } else {
-        // The window cannot be re-wired in place: on a fix the status says so and the GUI
-        // (T12) asks for a restart. Changes are reported on stderr meanwhile.
-        tokio::spawn(async move {
-            while let Some(c) = changes.recv().await {
-                report_change(&c, true);
-            }
-        });
+        // On a fix the safe wiring stops and the full app starts; the open window swaps to
+        // it (AC5, no restart). Changes are reported on stderr meanwhile.
+        let full = Arc::new(tokio::sync::Mutex::new(None::<Ready>));
+        tokio::spawn(rewire_on_fix(
+            changes,
+            (stop.clone(), orch, app_lock),
+            paths.to_vec(),
+            full.clone(),
+        ));
         let wf = workflows::Live::new(
             &w,
             w.orchestrator.active_profile(),
             neil_workflow::Registry::builtin(),
         )?;
         launch_gui(&w, wf, None, Default::default(), status_rx, paths);
-        SafeEnd::Quit
+        stop.cancel();
+        if let Some(r) = full.lock().await.take() {
+            r.shutdown().await;
+        }
+        return Ok(SafeEnd::Quit);
     };
     #[cfg(not(feature = "gui"))]
     let end = headless_safe(quit, &mut changes, status_rx).await;
     stop.cancel();
     let _ = orch.await;
+    drop(app_lock);
     Ok(end)
+}
+
+/// Safe mode in an open window: wait for the config to become valid, stop the safe wiring
+/// (releasing its data-dir lock), start the full app and swap the window over to it.
+#[cfg(feature = "gui")]
+async fn rewire_on_fix(
+    mut changes: tokio::sync::mpsc::UnboundedReceiver<wire::Change>,
+    safe: (
+        CancellationToken,
+        tokio::task::JoinHandle<()>,
+        neil_storage::AppLock,
+    ),
+    paths: Vec<std::path::PathBuf>,
+    full: Arc<tokio::sync::Mutex<Option<Ready>>>,
+) {
+    let (cfg, source) = loop {
+        match changes.recv().await {
+            Some(wire::Change::LeaveSafe(cfg, source)) => break (cfg, source),
+            Some(c) => report_change(&c),
+            None => return,
+        }
+    };
+    let (stop, orch, lock) = safe;
+    stop.cancel();
+    let _ = orch.await;
+    drop(lock);
+    match start_ready(&paths, cfg, source, None).await {
+        Ok(r) => {
+            eprintln!("neil: config ok, leaving safe mode");
+            neil_ui::gui::reload(gui_handle(
+                &r.w,
+                r.wf.clone(),
+                None,
+                r.plugin_hooks(),
+                r.status_rx.clone(),
+                &paths,
+            ));
+            *full.lock().await = Some(r);
+        }
+        Err(e) => eprintln!("neil: config ok, but the app could not start ({e:#}); restart Neil"),
+    }
 }
 
 /// Whether a window can be opened. On Linux and the BSDs a display server must be
@@ -643,7 +696,7 @@ async fn headless_safe(
             _ = quit.cancelled() => break SafeEnd::Quit,
             c = changes.recv() => match c {
                 Some(wire::Change::LeaveSafe(..)) => break SafeEnd::Fixed,
-                Some(c) => report_change(&c, false),
+                Some(c) => report_change(&c),
                 None => break SafeEnd::Quit,
             }
         }
@@ -651,11 +704,8 @@ async fn headless_safe(
 }
 
 /// One stderr line per config change seen by the watch.
-fn report_change(c: &wire::Change, gui: bool) {
+fn report_change(c: &wire::Change) {
     match c {
-        wire::Change::LeaveSafe(..) if gui => {
-            eprintln!("neil: config ok; restart Neil to leave safe mode")
-        }
         wire::Change::LeaveSafe(..) => eprintln!("neil: config ok, leaving safe mode"),
         wire::Change::SafeChanged(p) => {
             print_problems(p);
@@ -672,21 +722,57 @@ fn report_change(c: &wire::Change, gui: bool) {
     }
 }
 
-async fn run_ready(
+/// The full app on a valid config: data-dir lock, wire, services and the config watch.
+/// Everything runs until [`Ready::shutdown`].
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+struct Ready {
+    _lock: neil_storage::AppLock,
+    w: Arc<wire::Wire>,
+    wf: Arc<workflows::Live>,
+    stop: CancellationToken,
+    orch: tokio::task::JoinHandle<()>,
+    #[cfg(feature = "plugins")]
+    plugins: Option<Arc<neil_plugin::host::PluginHost>>,
+    status_rx: tokio::sync::watch::Receiver<wire::StartupStatus>,
+}
+
+impl Ready {
+    /// Palette commands of the loaded plugins.
+    #[cfg(feature = "gui")]
+    fn plugin_hooks(&self) -> neil_ui::gui::PluginHooks {
+        #[cfg(feature = "plugins")]
+        return plugin::gui_hooks(self.plugins.as_ref());
+        #[cfg(not(feature = "plugins"))]
+        Default::default()
+    }
+
+    async fn shutdown(self) {
+        self.stop.cancel();
+        let _ = self.orch.await;
+        // Stops the plugin workers (each finishes its current call, bounded by its budget).
+        #[cfg(feature = "plugins")]
+        drop(self.plugins);
+    }
+}
+
+/// Lock, wire and start everything a valid config asks for (also used when safe mode ends
+/// in an open window).
+async fn start_ready(
     paths: &[std::path::PathBuf],
     cfg: neil_core::config::Config,
     source: neil_core::config::Source,
     profile: Option<&str>,
-    #[allow(unused_variables)] quit: CancellationToken,
-) -> Result<ExitCode> {
-    let _app_lock = lock_data_dir(&wire::data_dir(&cfg))?;
+) -> Result<Ready> {
+    let lock = lock_data_dir(&wire::data_dir(&cfg))?;
     let w = Arc::new(wire::build_wire_cfg(cfg.clone(), profile)?);
     if neil_update::auto_check_allowed(w.cfg.update.auto, |k| std::env::var(k).ok()) {
         neil_update::spawn_startup_check(env!("CARGO_PKG_VERSION"), wire::data_dir(&w.cfg));
     }
     w.orchestrator.recover().await?;
     let stop = CancellationToken::new();
-    let (status_tx, status_rx) = tokio::sync::watch::channel(wire::StartupStatus::ready(source));
+    let mut status = wire::StartupStatus::ready(source);
+    status.local_note = wire::local_note(paths);
+    let (status_tx, status_rx) = tokio::sync::watch::channel(status);
     let mut changes = spawn_config_watch(
         paths,
         wire::Startup::Ready(cfg, source),
@@ -695,7 +781,7 @@ async fn run_ready(
     );
     tokio::spawn(async move {
         while let Some(c) = changes.recv().await {
-            report_change(&c, cfg!(feature = "gui"));
+            report_change(&c);
         }
     });
     spawn_auto_backup(&w, stop.clone());
@@ -716,31 +802,46 @@ async fn run_ready(
     }
     let wf = workflows::Live::new(&w, profile_name, wf_kinds)?;
     wf.spawn_scheduler(stop.clone());
+    Ok(Ready {
+        _lock: lock,
+        w,
+        wf,
+        stop,
+        orch,
+        #[cfg(feature = "plugins")]
+        plugins,
+        status_rx,
+    })
+}
+
+async fn run_ready(
+    paths: &[std::path::PathBuf],
+    cfg: neil_core::config::Config,
+    source: neil_core::config::Source,
+    profile: Option<&str>,
+    #[allow(unused_variables)] quit: CancellationToken,
+) -> Result<ExitCode> {
+    let r = start_ready(paths, cfg, source, profile).await?;
     #[cfg(feature = "gui")]
     if !gui_available() {
-        drop(status_rx);
         eprintln!("neil: no display found; running headless (Ctrl-C to stop)");
         quit.cancelled().await;
-        stop.cancel();
     } else {
-        #[cfg(feature = "plugins")]
-        let hooks = plugin::gui_hooks(plugins.as_ref());
-        #[cfg(not(feature = "plugins"))]
-        let hooks = Default::default();
-        launch_gui(&w, wf, profile, hooks, status_rx, paths);
-        stop.cancel();
+        launch_gui(
+            &r.w,
+            r.wf.clone(),
+            profile,
+            r.plugin_hooks(),
+            r.status_rx.clone(),
+            paths,
+        );
     }
     #[cfg(not(feature = "gui"))]
     {
-        drop(status_rx);
         eprintln!("neil: built without the `gui` feature; running headless (Ctrl-C to stop)");
         quit.cancelled().await;
-        stop.cancel();
     }
-    let _ = orch.await;
-    // Stops the plugin workers (each finishes its current call, bounded by its budget).
-    #[cfg(feature = "plugins")]
-    drop(plugins);
+    r.shutdown().await;
     Ok(ExitCode::SUCCESS)
 }
 
@@ -755,9 +856,22 @@ fn launch_gui(
     status: tokio::sync::watch::Receiver<wire::StartupStatus>,
     paths: &[std::path::PathBuf],
 ) {
+    neil_ui::gui::launch(gui_handle(w, wf, profile, plugins, status, paths));
+}
+
+/// Everything the window draws from, for one wiring (safe or full).
+#[cfg(feature = "gui")]
+fn gui_handle(
+    w: &Arc<wire::Wire>,
+    wf: Arc<workflows::Live>,
+    profile: Option<&str>,
+    plugins: neil_ui::gui::PluginHooks,
+    status: tokio::sync::watch::Receiver<wire::StartupStatus>,
+    paths: &[std::path::PathBuf],
+) -> neil_ui::gui::GuiHandle {
     let (v, b, t, d, y) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone());
     let n = w.clone();
-    neil_ui::gui::launch(neil_ui::gui::GuiHandle {
+    neil_ui::gui::GuiHandle {
         cfg: w.cfg.clone(),
         orch: w.orchestrator.clone(),
         bus: w.bus.clone(),
@@ -797,7 +911,7 @@ fn launch_gui(
         prefs_dir: Some(wire::prefs_dir(&w.cfg, &w.orchestrator.active_profile())),
         plugins,
         setup: Some(setup_hooks(w, status, paths)),
-    });
+    }
 }
 
 /// First-run setup, safe mode and the config status for the window (onboarding T12).
@@ -848,6 +962,7 @@ fn setup_hooks(
                 problems: s.problems.clone(),
                 restart_needed: s.restart_needed,
                 data_dir_note: s.data_dir_note.clone(),
+                local_note: s.local_note.clone(),
             }
         }),
         detect: Arc::new(move || {

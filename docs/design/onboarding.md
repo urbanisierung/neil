@@ -317,7 +317,7 @@ Every message: what happened, where (file:line when known), the next command.
 |---|---|
 | Safe mode (D3) is stricter than "just use defaults"; some users will find it heavy for a typo. | Quick fixes and file watching make recovery one key. Revisit after use. |
 | Login detection (A2) depends on Claude Code's storage layout, which may change. | Treat as a hint only; the authoritative check is the first spawn. |
-| Hot reload (D12) of a running orchestrator is the largest engineering item; rules, gate and keymap are built once from `Arc<Config>`. | Plan splits it: phase 1 reloads only on leaving safe mode (full re-wire before anything was started); live reload of a valid→valid change is a follow-up. |
+| Hot reload (D12) of a running orchestrator is the largest engineering item; rules, gate and keymap are built once from `Arc<Config>`. | Plan splits it: phase 1 reloads only on leaving safe mode (full re-wire before anything was started; done: the open window swaps to the new wiring); live reload of a valid→valid change is a follow-up. |
 | `./neil.toml` in a cloned repository is restricted but can still make the whole config invalid, putting the user in safe mode from a hostile checkout. | In safe mode name the offending layer and offer "ignore ./neil.toml for this run" (still narrowing-only, so safe). |
 | Repository scan can be slow on huge home folders. | Depth, count and time limits (§6); scan only chosen work folders. |
 | Windows: paths, `claude.cmd`, no `$EDITOR`. | D11; open with the OS default handler; covered in plan task T2/T4. |

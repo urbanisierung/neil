@@ -451,9 +451,7 @@ impl Shell {
         let safe = self.ui.peek().safe_mode.is_some();
         self.bg(move || {
             Some(Msg::Toast(match f() {
-                Ok(()) if safe => {
-                    Toast::ok("The config is valid now. Restart Neil to leave safe mode")
-                }
+                Ok(()) if safe => Toast::ok("The config is valid now. Leaving safe mode"),
                 Ok(()) => Toast::ok("The config is valid"),
                 Err(ps) => {
                     let first = ps.first().map(ToString::to_string).unwrap_or_default();
@@ -526,7 +524,7 @@ impl Shell {
 pub(crate) fn banner(st: &ConfigStatus, safe: Option<&SafeMode>) -> Option<(String, bool)> {
     if st.safe && st.restart_needed {
         return Some((
-            "The config is valid again. Restart Neil to leave safe mode.".into(),
+            "The config is valid again. Leaving safe mode (restart Neil if this stays).".into(),
             false,
         ));
     }
@@ -549,12 +547,14 @@ pub(crate) fn banner(st: &ConfigStatus, safe: Option<&SafeMode>) -> Option<(Stri
             true,
         ));
     }
-    st.restart_needed.then(|| {
-        (
-            "The config file changed. Restart Neil to apply it.".to_string(),
-            false,
-        )
-    })
+    st.restart_needed
+        .then(|| {
+            (
+                "The config file changed. Restart Neil to apply it.".to_string(),
+                false,
+            )
+        })
+        .or_else(|| st.local_note.clone().map(|n| (n, false)))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1086,4 +1086,24 @@ pub fn open_file_os(path: &Path, line: Option<usize>) -> Result<(), String> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod banner_tests {
+    use super::{ConfigStatus, banner};
+
+    #[test]
+    fn ignored_local_keys_show_after_other_notices() {
+        let note = "./neil.toml: ignored global.claude_bin".to_string();
+        let st = ConfigStatus {
+            local_note: Some(note.clone()),
+            ..Default::default()
+        };
+        assert_eq!(banner(&st, None), Some((note, false)));
+        let st = ConfigStatus {
+            restart_needed: true,
+            ..st
+        };
+        assert!(banner(&st, None).unwrap().0.contains("Restart"));
+    }
 }
