@@ -20,4 +20,4 @@ pub use profile::{
     valid_profile_name,
 };
 pub use schema::*;
-pub use validate::{ValidateCtx, validate};
+pub use validate::{ValidateCtx, validate, warnings};

@@ -346,3 +346,21 @@ fn gui_launch_imports_the_login_shell_path() {
     let c = claude(&run(&broken));
     assert_ne!(c["status"], "ok", "{c}");
 }
+
+#[test]
+fn unknown_notify_channel_warns_but_config_loads() {
+    let e = Env::new(true);
+    e.write_cfg("[profiles.work]\nnotify = [\"pager\"]\n");
+    let o = e.neil(&["doctor"]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", out(&o), err(&o));
+    let t = out(&o);
+    assert!(t.contains("config.warnings"), "{t}");
+    assert!(t.contains("unknown notification channel"), "{t}");
+    let o = e.neil(&["config", "check"]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", out(&o), err(&o));
+    assert!(
+        err(&o).contains("warning:") && err(&o).contains("pager"),
+        "{}",
+        err(&o)
+    );
+}

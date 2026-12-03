@@ -115,7 +115,10 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                     println!("no config file: built-in defaults in effect");
                     ExitCode::SUCCESS
                 }
-                wire::Startup::Ready(..) => {
+                wire::Startup::Ready(cfg, _) => {
+                    neil_core::config::warnings(&cfg)
+                        .iter()
+                        .for_each(|w| eprintln!("warning: {w}"));
                     println!("ok");
                     ExitCode::SUCCESS
                 }
@@ -523,6 +526,9 @@ async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<
             wire::Startup::Ready(cfg, source) => {
                 if source == neil_core::config::Source::Defaults {
                     eprintln!("{}", wire::NO_CONFIG_HINT);
+                }
+                for w in neil_core::config::warnings(&cfg) {
+                    eprintln!("neil: warning: {w}");
                 }
                 return run_ready(paths, cfg, source, profile, quit).await;
             }

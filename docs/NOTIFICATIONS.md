@@ -53,6 +53,12 @@ red light ⇒ `question_waiting`, otherwise `session_done`.
 Layering: any layer can turn notifications off or lower `max_per_minute`; once an earlier
 layer sets `sound_file`, a later layer (e.g. a repo-local `neil.toml`) cannot change it.
 
+## Unknown channels
+
+`notify = [...]` (in `[profiles.<p>]` or `[[attention]]`) knows `os`. Any
+other name (for example `slack`) is not an error: the config loads, the name is ignored, and the warning shows in
+`neil doctor` (`warn config`), `neil config check` (stderr) and at start-up.
+
 ## Sound
 
 - Default: the platform's notification sound (`message-new-instant` on Linux, `Ping` on

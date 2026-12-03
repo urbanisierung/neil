@@ -357,13 +357,31 @@ fn config_items(i: &Inputs) -> Vec<Item> {
             Some((p, _)) => format!("{} is valid", p.display()),
             None => "no config file: built-in defaults in effect".into(),
         };
-        return vec![
+        let mut v = vec![
             item("config.file", Page::Config, Need::Required, "Config file").set(
                 ItemState::Done,
                 detail,
                 None,
             ),
         ];
+        // Non-fatal: the config loads and the entries are ignored.
+        let w = i.cfg.map(crate::config::warnings).unwrap_or_default();
+        if !w.is_empty() {
+            v.push(
+                item(
+                    "config.warnings",
+                    Page::Config,
+                    Need::Optional,
+                    "Config warnings",
+                )
+                .set(
+                    ItemState::Optional,
+                    w.join("\n"),
+                    Some(Fix::Page(Page::Config)),
+                ),
+            );
+        }
+        return v;
     }
     let mut parse_seen = false;
     i.problems

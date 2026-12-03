@@ -110,7 +110,7 @@ default_environment = "default"
     assert!(has("profiles.Bad_Name"), "{s:?}");
     assert!(has("profiles.x.claude_config_dir"), "{s:?}");
     assert!(has("profiles.x.environments"), "{s:?}");
-    assert!(has("profiles.x.notify"), "{s:?}");
+    assert!(!has("profiles.x.notify"), "{s:?}"); // unknown channel is a warning now
     assert!(has("profiles.x.default_environment"), "{s:?}"); // not in its allowlist
 }
 
@@ -564,4 +564,25 @@ fn later_layer_cannot_change_opencode_program_or_default_agent() {
     let w = &m.profiles["work"];
     assert_eq!(w.opencode_bin.as_deref(), Some("/usr/bin/opencode"));
     assert_eq!(w.default_agent, None);
+}
+
+#[test]
+fn unknown_notify_channel_is_a_warning_not_an_error() {
+    let src = r#"
+[[environments]]
+id = "default"
+[profiles.x]
+notify = ["os", "pager"]
+[[attention]]
+name = "a"
+when = "true"
+notify = ["carrier-pigeon", "slack"]
+"#;
+    let c = load_str(src).unwrap();
+    assert!(check(&c).is_ok(), "{:?}", check(&c));
+    let w = neil_core::config::warnings(&c);
+    assert_eq!(w.len(), 3, "{w:?}"); // slack is not a channel any more
+    assert!(w[0].contains("profiles.x.notify") && w[0].contains("pager"));
+    assert!(w[1].contains("attention[a].notify") && w[1].contains("carrier-pigeon"));
+    assert!(neil_core::config::warnings(&load_str("").unwrap()).is_empty());
 }

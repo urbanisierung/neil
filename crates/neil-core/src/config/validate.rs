@@ -247,7 +247,7 @@ fn validate_narro(n: &super::schema::Narro, e: &mut Vec<ConfigError>) {
 }
 
 fn validate_profiles(cfg: &Config, envs: &HashSet<&str>, e: &mut Vec<ConfigError>) {
-    use super::profile::{NOTIFY_BRIDGES, path_ok, profile_env_suffix, valid_profile_name};
+    use super::profile::{path_ok, profile_env_suffix, valid_profile_name};
     let dp = cfg.global.default_profile.as_str();
     if !dp.is_empty() && !cfg.profiles.contains_key(dp) {
         e.push(ConfigError::invalid(
@@ -354,15 +354,35 @@ fn validate_profiles(cfg: &Config, envs: &HashSet<&str>, e: &mut Vec<ConfigError
                 format!("{de:?} is not an environment this profile may use"),
             ));
         }
-        for b in p.notify.iter().flatten() {
+    }
+}
+
+/// Non-fatal config problems: the config loads and the offending entry is ignored.
+/// Today: an unknown notification channel (anything but `os` / `slack`) in
+/// `profiles.<p>.notify` or `attention[].notify`.
+pub fn warnings(cfg: &Config) -> Vec<String> {
+    use super::profile::NOTIFY_BRIDGES;
+    let mut w = vec![];
+    let mut chk = |path: String, list: &[String]| {
+        for b in list {
             if !NOTIFY_BRIDGES.contains(&b.as_str()) {
-                e.push(ConfigError::invalid(
-                    at("notify"),
-                    format!("unknown bridge {b:?} (os|slack)"),
+                w.push(format!(
+                    "{path}: unknown notification channel {b:?} (ignored; known: {})",
+                    NOTIFY_BRIDGES.join("|")
                 ));
             }
         }
+    };
+    for (name, p) in &cfg.profiles {
+        chk(
+            format!("profiles.{name}.notify"),
+            p.notify.as_deref().unwrap_or(&[]),
+        );
     }
+    for a in &cfg.attention {
+        chk(format!("attention[{}].notify", a.name), &a.notify);
+    }
+    w
 }
 
 fn hhmm(s: &str) -> bool {

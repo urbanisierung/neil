@@ -251,26 +251,13 @@ fn invalid_config_is_repaired_step_by_step() {
     let t1 = repair(&c, "config.parse", &text);
     assert_eq!(t1, text.replace("bogus = 1\n", ""));
     let c1 = Run::new(Some(&t1)).eval();
-    let n = c1
-        .items
-        .iter()
-        .find(|i| i.page == Page::Config && i.state == ItemState::Broken)
-        .unwrap_or_else(|| panic!("{:#?}", ids(&c1)));
-    assert!(n.detail.contains("slack"), "{}", n.detail);
+    // An unknown notify channel (`slack`) is only a warning: config is valid, entry ignored.
+    let w = item(&c1, "config.warnings");
+    assert_eq!(w.state, ItemState::Optional);
+    assert!(w.detail.contains("slack"), "{}", w.detail);
+    assert_eq!(item(&c1, "config.file").state, ItemState::Done);
     assert_eq!(item(&c1, "profiles.default").state, ItemState::Done);
-    let id = n.id.clone();
-    let t2 = repair(&c1, &id, &t1);
-    assert_eq!(
-        t2,
-        t1.replace(
-            "notify = [\"os\", \"slack\"] # bridges",
-            "notify = [\"os\"] # bridges"
-        )
-    );
-    full(&load_str(&t2).unwrap()).unwrap();
-    let c2 = Run::new(Some(&t2)).eval();
-    assert!(!c2.needs_attention(), "{:#?}", ids(&c2));
-    assert_eq!(item(&c2, "config.file").state, ItemState::Done);
+    assert!(!c1.needs_attention(), "{:#?}", ids(&c1));
 }
 
 #[test]

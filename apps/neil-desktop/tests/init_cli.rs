@@ -233,7 +233,7 @@ fn yes_repairs_invalid_file_keeping_comments() {
     std::fs::create_dir_all(e.cfg().parent().unwrap()).unwrap();
     std::fs::write(
         e.cfg(),
-        "# my note\n[global]\nbogus_key = 1 # drop me\nmax_concurrent_sessions = 7 # mine\n\n[profiles.x]\nnotify = [\"slack\"]\n",
+        "# my note\n[global]\nbogus_key = 1 # drop me\nmax_concurrent_sessions = 7 # mine\n",
     )
     .unwrap();
     assert_eq!(e.neil(&["config", "check"]).status.code(), Some(2));
@@ -242,7 +242,7 @@ fn yes_repairs_invalid_file_keeping_comments() {
     let t = std::fs::read_to_string(e.cfg()).unwrap();
     assert!(t.contains("# my note"), "{t}");
     assert!(t.contains("max_concurrent_sessions = 7 # mine"), "{t}");
-    assert!(!t.contains("bogus_key") && !t.contains("slack"), "{t}");
+    assert!(!t.contains("bogus_key"), "{t}");
     assert!(e.cfg().with_extension("toml.bak").is_file());
     assert_eq!(e.neil(&["config", "check"]).status.code(), Some(0));
     assert_eq!(e.neil(&["doctor"]).status.code(), Some(0));

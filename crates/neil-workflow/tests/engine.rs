@@ -333,12 +333,15 @@ timeout = "1m"
 async fn timeout_terminates_the_steps_session() {
     let m = Arc::new(Mock::default());
     // Never ends: no exit, no finished turn.
-    m.states.lock().unwrap().extend((0..100_000).map(|_| SessionState {
-        ended: false,
-        status: "running".into(),
-        exit_code: None,
-        turn_done: false,
-    }));
+    m.states
+        .lock()
+        .unwrap()
+        .extend((0..100_000).map(|_| SessionState {
+            ended: false,
+            status: "running".into(),
+            exit_code: None,
+            turn_done: false,
+        }));
     let (e, _) = engine(m.clone());
     let src = r#"
 name = "slow"

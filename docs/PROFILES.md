@@ -27,7 +27,7 @@ work_dirs = ["~/src/acme"]        # first entry is the working directory; local 
 default_location = "cloud"        # or "local" (docs/LOCAL.md)
 permission_mode = "default"       # local sessions only: default | acceptEdits | plan | bypassPermissions
 narro_hosts = ["localhost"]          # browser checks (docs/NARRO.md): only these of integrations.narro.allowed_hosts
-notify = ["os"]                   # bridges for its notifications; absent = all
+notify = ["os"]                   # bridges for its notifications; absent = all; unknown names (e.g. "slack") are ignored with a warning
 
 [profiles.personal]
 label = "Personal"

@@ -120,7 +120,20 @@ fn config_check(paths: &[PathBuf]) -> (Check, Config) {
                 }
                 neil_core::config::Source::Files => "ok".to_string(),
             };
-            (check("config", Status::Ok, detail, None), cfg)
+            let w = neil_core::config::warnings(&cfg);
+            if w.is_empty() {
+                return (check("config", Status::Ok, detail, None), cfg);
+            }
+            let detail = format!("{detail}\n{}", w.join("\n"));
+            (
+                check(
+                    "config",
+                    Status::Warn,
+                    detail,
+                    Some("Remove or fix the ignored entries; the config still loads"),
+                ),
+                cfg,
+            )
         }
         wire::Startup::Safe(es) => {
             let detail = es

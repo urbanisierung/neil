@@ -89,7 +89,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("profiles.<p>.work_dirs", "Folders local sessions may work in; the first is the default.", "your home", W, Some(S::Location)),
     f("profiles.<p>.permission_mode", "How much a local session may do without asking you.", "`default` (ask)", L, None),
     f("profiles.<p>.local_env", "Extra environment variables local sessions may see.", "none", A, None),
-    f("profiles.<p>.notify", "Where this login's notifications go: `os`.", "all configured", L, None),
+    f("profiles.<p>.notify", "Where this login's notifications go: `os` (other names are ignored with a warning).", "all configured", L, None),
     f("profiles.<p>.narro_hosts", "Sites this login's browser checks may open.", "integration list", A, None),
     f("repos.slug", "A repository offered in the new-session picker (`owner/name`).", "none", W, Some(S::Repos)),
     f("repos.path", "Where this repository is checked out here; its sessions start there.", "none", W, Some(S::Repos)),
