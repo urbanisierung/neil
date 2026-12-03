@@ -137,3 +137,60 @@ async fn child_gets_a_utf8_locale_only_when_none_is_set() {
     let out = collect_until(&mut s, "end").await;
     assert!(out.contains("L=[] A=[fr_FR.UTF-8]"), "{out}");
 }
+
+/// Runs `f` on its own thread; `None` if it does not finish within `secs`.
+fn within<T: Send + 'static>(secs: f64, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(Duration::from_secs_f64(secs)).ok()
+}
+
+#[tokio::test]
+async fn a_child_that_never_reads_blocks_no_other_session() {
+    let host = PtyHost::new();
+    let stuck = SessionId::new();
+    // Raw mode: the line discipline stops taking input once its buffer is full (cooked
+    // mode would drop the excess instead).
+    let mut s1 = sh(&host, &stuck, "stty raw -echo; printf ready; sleep 30");
+    collect_until(&mut s1, "ready").await;
+    let other = SessionId::new();
+    let mut s2 = sh(
+        &host,
+        &other,
+        r#"printf ready; read x; printf "got:%s" "$x"; sleep 30"#,
+    );
+    collect_until(&mut s2, "ready").await;
+    // 1 MB into a terminal whose program never reads: far beyond the input buffer.
+    let (h, id) = (host.clone(), stuck.clone());
+    let big = within(1.0, move || h.write(&id, &vec![b'x'; 1 << 20]));
+    assert!(
+        big.is_some(),
+        "a write to a program that does not read must not hang the caller"
+    );
+    let (h, id) = (host.clone(), other.clone());
+    let r = within(1.0, move || {
+        h.resize(&id, 30, 100)?;
+        h.write(&id, b"abc\n")?;
+        Ok::<_, BackendError>(h.pid(&id))
+    });
+    assert!(
+        matches!(r, Some(Ok(Some(_)))),
+        "other session blocked: {r:?}"
+    );
+    collect_until(&mut s2, "got:abc").await;
+    // The stuck session's input queue is bounded: more input fails, it does not hang.
+    let (h, id) = (host.clone(), stuck.clone());
+    let more = within(2.0, move || {
+        (0..64).find_map(|_| h.write(&id, &vec![b'y'; 1 << 20]).err())
+    });
+    assert!(matches!(more, Some(Some(BackendError::Io(_)))), "{more:?}");
+    host.terminate(&stuck).unwrap();
+    host.terminate(&other).unwrap();
+    // Gone: an error, not a hang.
+    assert!(matches!(
+        host.write(&stuck, b"z"),
+        Err(BackendError::NotFound(_))
+    ));
+}

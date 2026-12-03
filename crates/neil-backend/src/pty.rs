@@ -4,6 +4,7 @@ use neil_core::ids::SessionId;
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize as PP, native_pty_system};
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
@@ -11,10 +12,63 @@ use tokio::sync::{mpsc, oneshot};
 /// A program's request to switch bracketed paste on (DECSET 2004).
 const BRACKETED_ON: &[u8] = b"\x1b[?2004h";
 
+/// Input bytes queued for one session and not yet taken by its program. Beyond this, more
+/// input is refused (the program is not reading) instead of piling up without bound.
+const MAX_QUEUED: usize = 4 << 20;
+
+/// A session's input: a queue drained by the session's own writer thread, so a program that
+/// stops reading blocks only its own writes, never the caller or another session. One
+/// thread per session keeps the bytes in order.
+#[derive(Clone)]
+struct Input {
+    tx: std::sync::mpsc::Sender<Vec<u8>>,
+    queued: Arc<AtomicUsize>,
+}
+
+impl Input {
+    fn start(mut w: Box<dyn Write + Send>) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        let queued = Arc::new(AtomicUsize::new(0));
+        let q = queued.clone();
+        std::thread::spawn(move || {
+            // Ends once every sender is gone (the session was removed) or a write fails.
+            for chunk in rx {
+                let r = w.write_all(&chunk).and_then(|_| w.flush());
+                q.fetch_sub(chunk.len(), Ordering::AcqRel);
+                if let Err(e) = r {
+                    tracing::debug!("pty input closed: {e}");
+                    break;
+                }
+            }
+        });
+        Self { tx, queued }
+    }
+
+    /// Queues `bytes`; never blocks. One write larger than the bound is taken while the
+    /// queue is empty (a big paste), anything beyond it is refused.
+    fn send(&self, bytes: &[u8]) -> Result<(), BackendError> {
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        let n = bytes.len();
+        let before = self.queued.fetch_add(n, Ordering::AcqRel);
+        if before > 0 && before + n > MAX_QUEUED {
+            self.queued.fetch_sub(n, Ordering::AcqRel);
+            return Err(BackendError::Io(format!(
+                "input not taken: {before} bytes are still waiting for the program to read them"
+            )));
+        }
+        self.tx.send(bytes.to_vec()).map_err(|_| {
+            self.queued.fetch_sub(n, Ordering::AcqRel);
+            BackendError::Closed
+        })
+    }
+}
+
 struct Entry {
     pid: u32,
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    input: Input,
     killer: Box<dyn ChildKiller + Send + Sync>,
 }
 
@@ -92,7 +146,7 @@ impl PtyHost {
             Entry {
                 pid,
                 master: pair.master,
-                writer,
+                input: Input::start(writer),
                 killer,
             },
         );
@@ -112,10 +166,12 @@ impl PtyHost {
                     // The tail of the previous read too: the sequence may be split.
                     seen.extend_from_slice(&buf[..n]);
                     if seen.windows(BRACKETED_ON.len()).any(|w| w == BRACKETED_ON) {
-                        if let (Some(p), Ok(mut m)) = (paste.take(), pmap.lock())
-                            && let Some(e) = m.get_mut(&psid)
-                        {
-                            let _ = e.writer.write_all(&p).and_then(|_| e.writer.flush());
+                        let input = pmap
+                            .lock()
+                            .ok()
+                            .and_then(|m| m.get(&psid).map(|e| e.input.clone()));
+                        if let (Some(p), Some(input)) = (paste.take(), input) {
+                            let _ = input.send(&p);
                         }
                     } else {
                         let keep = seen.len().saturating_sub(BRACKETED_ON.len() - 1);
@@ -160,11 +216,10 @@ impl PtyHost {
             .ok_or_else(|| BackendError::NotFound(id.clone()))?)
     }
 
+    /// Queues `bytes` for the session's program, in order; never blocks (see [`Input`]).
+    /// An error when the session is gone or its program has stopped taking input.
     pub fn write(&self, id: &SessionId, bytes: &[u8]) -> Result<(), BackendError> {
-        self.with(id, |e| {
-            e.writer.write_all(bytes).map_err(io)?;
-            e.writer.flush().map_err(io)
-        })
+        self.with(id, |e| Ok(e.input.clone()))?.send(bytes)
     }
 
     pub fn resize(&self, id: &SessionId, rows: u16, cols: u16) -> Result<(), BackendError> {
@@ -199,11 +254,11 @@ impl PtyHost {
         let Entry {
             pid,
             master,
-            writer,
+            input,
             mut killer,
         } = e;
         let tree = crate::tree::descendants(pid);
-        drop(writer);
+        drop(input);
         drop(master);
         crate::tree::signal_tree(pid, &tree, false);
         std::thread::spawn(move || {
