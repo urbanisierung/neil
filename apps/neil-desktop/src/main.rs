@@ -8,7 +8,6 @@ mod detach;
 mod doctor;
 mod init;
 mod plugin;
-mod slack_threads;
 mod source;
 mod tools;
 #[cfg(feature = "web")]
@@ -153,10 +152,6 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
             let profile = wire::resolve_profile(&w.cfg, cli.profile.as_deref())?;
             workflows::cmd(c, w, profile).await
-        }
-        Some(Cmd::Slack(c)) => {
-            cli_cfg!(&paths);
-            slack_threads::cli(&paths, cli.profile.as_deref(), c).await
         }
         Some(Cmd::Anu(a)) => {
             let p = loose_profile(&paths, cli.profile.as_deref())?;
@@ -794,7 +789,6 @@ async fn start_ready(
     #[cfg(feature = "web")]
     tokio::spawn(web::serve(w.clone(), stop.clone()));
     source::spawn_all(&w, stop.clone());
-    slack_threads::spawn(&w, profile, stop.clone());
     let orch = tokio::spawn(w.orchestrator.clone().run(stop.clone()));
     // Plugins run on their own threads; the orchestrator only ever try_sends to them.
     #[cfg(feature = "plugins")]
@@ -911,7 +905,6 @@ fn gui_handle(
         why: Arc::new(move |id| y.why(id)),
         open: Arc::new(wire::open_in_browser),
         switch_profile: wire::profile_switcher(w.orchestrator.clone()),
-        slack: slack_threads::gui_handle(w, profile),
         anu: Some(anu::gui_handle(w.orchestrator.clone())),
         // The active profile's own data_dir when it has one, else the shared one.
         prefs_dir: Some(wire::prefs_dir(&w.cfg, &w.orchestrator.active_profile())),

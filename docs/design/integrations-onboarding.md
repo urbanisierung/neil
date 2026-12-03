@@ -9,7 +9,7 @@ Status: design and implementation in the same change. Builds on [onboarding.md](
 First-run setup covers Claude, where sessions run, repositories and desktop notifications.
 Everything else is "set up later", and later means: read a doc page, hand-edit TOML, run
 `neil secret set` with a name you have to know, and find out at runtime whether it works.
-Steps `gh`, `slack`, `narro`, `backup`, `profile` exist in setup as titles only.
+Steps `gh`, `narro`, `backup`, `profile` exist in setup as titles only.
 
 Goal: one place, one pattern. For every integration a user can see what it is for, whether it
 works, what is missing, and fix it in under a minute without opening a doc.
@@ -22,8 +22,7 @@ Read from `docs/*.md` and the code. "Config" is `neil.toml` unless a file is nam
 |---|---|---|---|---|---|
 | `claude` | Claude Code | `claude` binary, a login | `global.claude_bin` | none (Claude's own login) | `claude --version`, login file present |
 | `github` | GitHub (pull requests) | `gh` binary, `gh auth login` | `[[source]] kind="github_pr"` | none (gh's own login) | `gh auth status` |
-| `slack-threads` | Slack threads | a Slack user token | `bridges.slack_threads.{enabled, claude_user_id, channels, workspace_host, credential}` | `slack-user` (`xoxp-…`; user scopes `channels:history`, `groups:history`, `chat:write`) | Slack `auth.test` |
-| `slack` | Slack notifications | incoming webhook | `bridges.slack.{enabled, mode, channel, allowed_user_ids}` | `slack-webhook` | none: the bridge is not constructed by the app today |
+| `slack` | Slack | a Slack connector (MCP server) set up in Claude | none: read-only | none (Claude holds the sign-in) | `claude mcp list` health, when it reports one |
 | `notify` | Desktop notifications | build feature `os-notify` | `notify.enabled` (+ per-kind keys) | none | `neil notify test` |
 | `anu` | anu.network | an identity | `anu.toml` `[[identity]]` | `anu-<identity>` API key | `GET /v1/me` |
 | `narro` | Browser checks (Narro) | `narro` binary, a Chromium | `integrations.narro.{enabled, allowed_hosts}` | none | `narro --version` |
@@ -41,9 +40,11 @@ Findings that shape the design:
   and there is no way to ask "is it there?".
 * `neil doctor` has no check for Slack, Narro, tools, anu, plugins or workflows.
 * The config loader rejects any key that looks like a secret. That stays.
-* The Slack notification bridge exists in `neil-bridge` but nothing constructs it. The hub
-  shows it as *not available in this build* and does not collect a webhook it cannot use
-  (open decision O1).
+* Neil does no Slack sign-in, webhook or thread following of its own for now (all removed;
+  see [SLACK_THREADS.md](../SLACK_THREADS.md)). Slack is used through Claude's own Slack
+  connector. Neil only detects it (`claude mcp list`, then Claude's JSON files) and says
+  "via Claude (<server>)", or "disabled for now" with one line on how to add the connector.
+  It is the one read-only integration: no fields, no secret, no switch.
 
 ## 3. Prior art, distilled
 
@@ -94,7 +95,7 @@ A report never claims `connected` from a live call: status comes from cheap loca
 
 1. Name, status tag, one-line purpose.
 2. **Found**: what was detected and where it came from (`gh 2.63 · logged in as …`,
-   `token: keychain`, `token: environment NEIL_SECRET_SLACK_USER`).
+   `token: keychain`, `token: environment NEIL_SECRET_ANU_ME`).
 3. **Problems**, each with one fix. The first fix is bound to `Enter`.
 4. **Required** fields, then **optional** fields under "More" (`m`). Each field: label, current
    value, the one-line explanation from `config::docs`, the default.
@@ -116,12 +117,11 @@ A report never claims `connected` from a live call: status comes from cheap loca
 * Entered in a masked field (GUI) or a no-echo prompt / `--token-stdin` (terminal).
 * Stored only in the OS keychain: service `neil`, account `secret_account(profile, name)`.
 * Without the `keychain` build feature nothing is stored. The card says so and shows the
-  environment variable to set instead (`NEIL_SECRET_<NAME>`), and for Slack threads offers to
-  write `credential = "env:…"`.
+  environment variable to set instead (`NEIL_SECRET_<NAME>`).
 * A secret found in the environment is reported as a source; it is never copied to the
   keychain without the user choosing "store in keychain".
-* Shape is checked before anything is stored (`xoxp-` for Slack user tokens; a bot token
-  `xoxb-` is refused with the reason). The value is zeroized after the call.
+* Shape is checked before anything is stored (one line, no spaces, not too long). The
+  value is zeroized after the call.
 * Config writes go through `onboard::write` (comment-preserving, `.bak`, atomic, undo). The
   writer keeps rejecting secret-looking keys.
 
@@ -133,14 +133,14 @@ Open with `Ctrl+P` → "Integrations", or the key `Shift+C` (`I` was planned, bu
 the inbox; bindable as `open_integrations[:<id>]`), or the top-bar pill
 "Integrations · N need you" (only while N > 0; hidden with `NEIL_NO_SETUP=1`). Palette also
 lists "Connect: <name>" for every integration (group `connect`, status as the detail), and the
-setup steps `gh`, `slack`, `narro`, `web`, `backup` open the matching card instead of a
+setup steps `gh`, `narro`, `web`, `backup` open the matching card instead of a
 title-only screen (palette "Setup: …" entries and the empty states that point at them).
 
 | Screen | Keys |
 |---|---|
 | H01 list: one row per integration, status tag, purpose, summary. Header counts: "2 need you · 6 connected · 5 off". | `j`/`k` move · `Enter` open · `t` test selected · `T` test all connected · `r` re-check · `Esc` close |
 | H02 card, connected (GitHub) | §4 card keys |
-| H03 card, needs setup (Slack threads): link, scopes, masked token, required fields | `Tab` next field · `o` open token page · `Enter` save and test |
+| H03 card, needs setup (anu: steps, masked key, required fields) | `Tab` next field · `o` open token page · `Enter` save and test |
 | H04 card, error + test output (Narro missing, or token rejected) | `Enter` first fix · `y` copy command · `t` test again |
 
 Rules: the hub is modal like setup; re-check runs off the UI thread; a test shows a
@@ -150,7 +150,7 @@ As built: `Enter` on a card with edits stores the secret, saves the changed fiel
 in that order, stopping at the first failure; without edits it does the first problem's fix
 (focus the missing field, copy the command, open the page, open the file), else tests. A
 focused field takes typed text and `Ctrl+V` (paste); while it is empty the card letters
-(`o t m d y e ?`) act instead, and `x` always types (Slack tokens start with it). The masked
+(`o t m d y e ?`) act instead, and `x` always types. The masked
 field shows bullets and a length, never a character; the buffer is moved out of the state on
 submit and wiped when the card is left.
 
@@ -167,8 +167,8 @@ neil connect <name> --set k=v … [--token-stdin] [--yes]   # scripted, no promp
 neil connect --json              # reports as JSON
 ```
 
-`<name>` accepts the id or an alias (`gh`, `threads`, `notifications`, `browser`, `schedules`).
-`slack` is the id of Slack notifications (unavailable; it points to `slack-threads`).
+`<name>` accepts the id or an alias (`gh`, `notifications`, `browser`, `schedules`; the old
+`slack-threads` and `threads` mean `slack`). `neil connect slack` only reports.
 For `tools` and `anu`, which hold several entries, `neil connect tools [tool]` and
 `neil connect anu [identity]` address one entry; without it the first one that needs setup.
 
@@ -188,7 +188,7 @@ carries the same, with `"kind": "integration"` (built-in checks have `"kind": "c
 |---|---|---|
 | claude | as in setup | reads the credential |
 | github | `gh` on `PATH`, `gh auth status` (exit code and account line) | reads gh's token |
-| slack-threads | keychain entry `slack-user`; the variable named by `credential = "env:…"`; `NEIL_SECRET_SLACK_USER`, `SLACK_USER_TOKEN` / `SLACK_TOKEN` offered as a source (the poller reads only `credential`, so the fix is `--set credential=env:<VAR>`) | prints a token |
+| slack | `claude mcp list` (4 s limit, tolerant of a missing `claude`); then `~/.claude.json`, `<claude config dir>/settings.json`, `.mcp.json`, `.claude/settings*.json` of the current folder; a server named or addressed as Slack | prints a header or an env value; makes a request of its own |
 | anu | identities in `anu.toml`; keychain entry or `NEIL_SECRET_ANU_<NAME>` per identity; `anu` on `PATH` | |
 | narro | `narro` on `PATH` or `integrations.narro.bin`; `NARRO_CHROMIUM` / `CHROME_PATH` | starts a browser |
 | tools | `tools.toml`; each `bin` on `PATH`; each `keychain:` entry present | runs a tool (only the test does) |
@@ -204,8 +204,7 @@ carries the same, with `"kind": "integration"` (built-in checks have `"kind": "c
 |---|---|---|---|
 | claude | binary found (a missing login file is shown, not required: the login may be in the OS keychain) | nothing; hands to "Setup: Claude" | install command from setup |
 | github | `gh` found and logged in (`off` when gh is missing and no source is configured) | nothing; offers to run `gh auth login --web` (gh's own device flow), then to add the `github_pr` source if no `[[source]]` exists (appended as a block: `onboard::write` cannot add arrays of tables; the result is validated before it is written) | <https://cli.github.com> |
-| slack-threads | token present, `claude_user_id`, ≥ 1 channel | token → after it is stored, `auth.test` fills `workspace_host`; then Claude's member id and channel ids (each with "where to find it") | `https://api.slack.com/apps?new_app=1&manifest_json=…` with the three user scopes prefilled; then "Install to workspace" → copy the *User OAuth Token* |
-| slack | — | — | `unavailable`; explains and points to Slack threads |
+| slack | a Slack server found in Claude (`needs_auth` → `needs_setup`, `failed` → `error`); none found → `unavailable`, "disabled for now" | nothing | `Add a Slack connector in Claude (claude.ai Settings > Connectors, or claude mcp add); Neil picks it up.` |
 | notify | feature compiled in, `notify.enabled` | on/off; sends a test | OS notification settings hint |
 | anu | ≥ 1 identity with a key | identity name, handle, API key | no key page exists: `anu join --github` (anu's own CLI) prints the key |
 | narro | `enabled`, binary found, ≥ 1 allowed host | allowed hosts (one per line, checked while typing) | `npm install -g @getnarro/cli` |
@@ -221,11 +220,11 @@ carries the same, with `"kind": "integration"` (built-in checks have `"kind": "c
 | Piece | Where | Notes |
 |---|---|---|
 | `Spec`, `Id`, `Status`, `Report`, `Problem`, `Fix`, `Facts`, `assess`, aliases | `crates/neil-core/src/integrations/` | Pure, no I/O. Unit tests cover every status of every integration. |
-| Fact gathering, tests, secret store, config edits, `neil connect` | `apps/neil-desktop/src/connect.rs` | Uses `onboard::detect`/`Probe`, `onboard::write`, existing health code (`SlackApi::whoami`, `tools::health`, `HttpApi::me`, `Notifier`). |
+| Fact gathering, tests, secret store, config edits, `neil connect` | `apps/neil-desktop/src/connect.rs` | Uses `onboard::detect`/`Probe`, `onboard::write`, existing health code (`tools::health`, `HttpApi::me`, `Notifier`). |
 | Doctor lines | `apps/neil-desktop/src/doctor.rs` | Calls the same `assess`. |
 | Hub state, reducer, view model | `crates/neil-ui/src/integrations.rs` | `HubUi`, `HubEvent`, `HubCmd`, `reduce`; mirrors `setup.rs`. |
 | Hub shell and component | `crates/neil-ui/src/gui/integrations.rs` | `GuiHandle.integrations: Option<IntegrationsHooks>` with `reports`, `card` (field values and secret presence, `connect::card`), `test`, `save`, `set_secret`, `forget_secret`, `set_enabled`, `open_url` (https only), `open_file`, `hidden`, `start`. The app adapts `connect::Hooks` with `connect::gui_hooks`. |
-| Demo fixture | `NEIL_DEMO_INTEGRATIONS=mixed` (or `=<id>`: opens on that card) in `neil demo` | Fixed reports covering every status; fake test (Narro and Slack threads fail); writes, stores, opens nothing. |
+| Demo fixture | `NEIL_DEMO_INTEGRATIONS=mixed` (or `=<id>`: opens on that card) in `neil demo` | Fixed reports covering every status; fake test (Narro fails); writes, stores, opens nothing. |
 | Screenshots | `docs/screenshots/100…105` via `scripts/ui-shots.sh` (`ONLY=integrations`) | 92…97 were already the picking shots. |
 
 Invariants kept: the web surface cannot open the hub or write anything; `./neil.toml` still
@@ -242,8 +241,7 @@ hub, the terminal table and the docs:
 |---|---|
 | claude | The program Neil starts for every session. |
 | github | Shows CI and review state of a session's pull request. |
-| slack-threads | Follow Slack threads where Claude is working, and answer from Neil. |
-| slack | Send "needs you" notifications to a Slack channel. |
+| slack | Slack for agent sessions, through the Slack connector in Claude. Read-only here. |
 | notify | Desktop notifications when a session needs you. |
 | anu | Post signed field notes to anu.network from a session. |
 | narro | Let a session check a web page in a real browser. |
@@ -256,8 +254,5 @@ hub, the terminal table and the docs:
 
 ## 10. Open decisions
 
-* O1. Slack notifications (`[bridges.slack]`): wire the existing bridge into the app (needs the
-  `slack-net` feature in release builds) or drop the section. Until then it is `unavailable`.
-* O2. Slack OAuth inside Neil (a hosted redirect) instead of paste-token. Paste keeps Neil free
-  of a client secret and a callback server; the manifest link makes it about four clicks.
+* O1. Slack of Neil's own (sign-in, notifications, thread following) is removed for now; Slack goes through Claude's connector. Bring back a Neil-side Slack only with a reason Claude's connector cannot meet.
 * O3. `neil tools add` guided from the hub (today: registration by CLI/file, secrets by hub).

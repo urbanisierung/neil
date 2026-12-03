@@ -64,7 +64,7 @@ pub struct InitArgs {
     /// Enable the read-only web page (optional port)
     #[arg(long, num_args = 0..=1, value_name = "PORT")]
     pub web: Option<Option<u16>>,
-    /// Run one step only: claude|location|repos|notify|gh|slack|narro|web|backup|profile
+    /// Run one step only: claude|location|repos|notify|gh|narro|web|backup|profile
     #[arg(long)]
     pub step: Option<String>,
 }
@@ -135,7 +135,7 @@ pub fn run(a: InitArgs, explicit: Option<&Path>) -> Result<ExitCode> {
             Some(st) => Some(st),
             None => {
                 eprintln!(
-                    "neil: unknown step {s:?}. Steps: claude, location, repos, notify, gh, slack, narro, web, backup, profile"
+                    "neil: unknown step {s:?}. Steps: claude, location, repos, notify, gh, narro, web, backup, profile"
                 );
                 return Ok(ExitCode::from(2));
             }

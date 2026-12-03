@@ -58,7 +58,6 @@ pub fn assess(id: Id, f: &Facts) -> Report {
     match id {
         Id::Claude => claude(f),
         Id::Github => github(f),
-        Id::SlackThreads => slack_threads(f),
         Id::Slack => slack(f),
         Id::Notify => notify(f),
         Id::Anu => anu(f),
@@ -183,100 +182,38 @@ fn github(f: &Facts) -> Report {
     }
 }
 
-fn slack_threads(f: &Facts) -> Report {
-    let s = &f.slack_threads;
-    let mut r = R::new(Id::SlackThreads);
-    let id = Id::SlackThreads;
-    match &s.token {
-        Some(src) => r.fact_from("token", "stored", src.describe()),
-        None => r.fact("token", "missing"),
-    }
-    if !s.workspace_host.is_empty() {
-        r.fact_from("workspace", s.workspace_host.clone(), "neil.toml");
-    }
-    if !s.claude_user_id.is_empty() {
-        r.fact_from("Claude's member id", s.claude_user_id.clone(), "neil.toml");
-    }
-    if !s.channels.is_empty() {
-        r.fact_from("channels", s.channels.join(", "), "neil.toml");
-    }
-    if !s.configured && s.token.is_none() {
-        return r.done(Status::Off, "not set up");
-    }
-    if s.configured && !s.enabled {
-        return r.done(Status::Off, "turned off");
-    }
-    let cred_ok = matches!(
-        s.credential.split_once(':'),
-        Some(("keychain" | "env", n)) if !n.is_empty()
-    );
-    if !cred_ok {
-        r.problem(
-            format!(
-                "credential {:?} is not keychain:<name> or env:<VAR>",
-                s.credential
-            ),
-            edit_config(f, id),
-        );
-        return r.done(Status::Error, "the token location is invalid");
-    }
-    if s.token.is_none() {
-        if let Some(v) = s.env_offers.first() {
-            r.problem(
-                format!("A token is in {v}, but Neil does not read it"),
-                Fix::Run(format!(
-                    "neil connect slack-threads --set credential=env:{v}"
-                )),
-            );
-        } else if s.credential.starts_with("keychain:") && !f.features.keychain {
-            r.problem(
-                format!(
-                    "This build cannot use the keychain: set {} and use credential = \"env:{}\"",
-                    s.env_fallback, s.env_fallback
-                ),
-                Fix::Run(format!(
-                    "neil connect slack-threads --set credential=env:{}",
-                    s.env_fallback
-                )),
-            );
-        } else {
-            r.problem("No Slack user token is stored", Fix::Connect(id));
-        }
-    }
-    if s.claude_user_id.is_empty() {
-        r.problem("Claude's member id is missing", Fix::Connect(id));
-    }
-    if s.channels.is_empty() {
-        r.problem("No channel to follow", Fix::Connect(id));
-    }
-    if r.problems.is_empty() {
-        let n = s.channels.len();
-        let ws = if s.workspace_host.is_empty() {
-            String::new()
-        } else {
-            format!("{} · ", s.workspace_host)
-        };
-        let summary = format!("{ws}{n} channel{}", if n == 1 { "" } else { "s" });
-        r.done(Status::Connected, summary)
-    } else {
-        let summary = r.problems[0].what.clone();
-        r.done(Status::NeedsSetup, summary)
-    }
-}
+/// How to get Slack when Claude has none (one line, shown on the card and by `neil connect`).
+pub const SLACK_HOWTO: &str = "Add a Slack connector in Claude (claude.ai Settings > Connectors, or `claude mcp add`); Neil picks it up.";
 
 fn slack(f: &Facts) -> Report {
     let mut r = R::new(Id::Slack);
-    if f.slack.configured {
-        r.fact_from(
-            "[bridges.slack]",
-            if f.slack.enabled { "on" } else { "off" },
-            "neil.toml",
-        );
+    let Some(v) = &f.slack.via else {
+        r.fact("how to add", SLACK_HOWTO);
+        return r.done(Status::Unavailable, "disabled for now");
+    };
+    r.fact_from("server", v.name.clone(), v.source.clone());
+    r.fact(
+        "use",
+        "agent sessions can use it through Claude; Neil does not read or post to Slack itself",
+    );
+    let summary = format!("via Claude ({})", v.name);
+    match v.health.as_str() {
+        "needs_auth" => {
+            r.problem(
+                "Claude says the Slack connector needs signing in: run /mcp in a Claude session",
+                Fix::Run("claude mcp list".into()),
+            );
+            r.done(Status::NeedsSetup, summary)
+        }
+        "failed" => {
+            r.problem(
+                "Claude could not connect to the Slack server",
+                Fix::Run("claude mcp list".into()),
+            );
+            r.done(Status::Error, summary)
+        }
+        _ => r.done(Status::Connected, summary),
     }
-    r.done(
-        Status::Unavailable,
-        "not available in this build; use Slack threads",
-    )
 }
 
 fn notify(f: &Facts) -> Report {
@@ -699,68 +636,28 @@ mod tests {
     }
 
     #[test]
-    fn slack_threads_statuses() {
-        let mut f = base();
-        f.slack_threads.credential = "keychain:slack-user".into();
-        f.slack_threads.env_fallback = "NEIL_SECRET_SLACK_USER".into();
-        assert_eq!(st(Id::SlackThreads, &f), Status::Off);
-        // A stored token alone is "partly filled".
-        f.slack_threads.token = kc();
-        assert_eq!(st(Id::SlackThreads, &f), Status::NeedsSetup);
-        f.slack_threads.token = None;
-        f.slack_threads.configured = true;
-        assert_eq!(st(Id::SlackThreads, &f), Status::Off);
-        f.slack_threads.enabled = true;
-        let r = assess(Id::SlackThreads, &f);
-        assert_eq!(r.status, Status::NeedsSetup);
-        assert_eq!(r.problems.len(), 3);
-        assert_eq!(r.problems[0].fix, Fix::Connect(Id::SlackThreads));
-        f.slack_threads.token = Some(SecretSource::Env {
-            var: "NEIL_SECRET_SLACK_USER".into(),
-        });
-        f.slack_threads.claude_user_id = "UCLAUDE".into();
-        f.slack_threads.channels = vec!["C1".into()];
-        let r = assess(Id::SlackThreads, &f);
+    fn slack_via_claude() {
+        let mut f = Facts::default();
+        let r = assess(Id::Slack, &f);
+        assert_eq!(r.status, Status::Unavailable);
+        assert_eq!(r.summary, "disabled for now");
+        assert!(r.facts.iter().any(|x| x.value.contains("Slack connector")));
+        let via = |h: &str| crate::integrations::SlackVia {
+            name: "claude.ai Slack".into(),
+            source: "claude mcp list".into(),
+            health: h.into(),
+        };
+        f.slack.via = Some(via("connected"));
+        let r = assess(Id::Slack, &f);
         assert_eq!(r.status, Status::Connected);
-        assert!(
-            r.facts
-                .iter()
-                .any(|x| x.source.as_deref() == Some("environment NEIL_SECRET_SLACK_USER"))
-        );
-        f.slack_threads.credential = "plain".into();
-        assert_eq!(st(Id::SlackThreads, &f), Status::Error);
-        // --off keeps everything and reads as off.
-        f.slack_threads.credential = "keychain:slack-user".into();
-        f.slack_threads.enabled = false;
-        assert_eq!(st(Id::SlackThreads, &f), Status::Off);
-    }
-
-    #[test]
-    fn slack_threads_env_offer_and_no_keychain() {
-        let mut f = base();
-        f.slack_threads.configured = true;
-        f.slack_threads.enabled = true;
-        f.slack_threads.credential = "keychain:slack-user".into();
-        f.slack_threads.env_fallback = "NEIL_SECRET_SLACK_USER".into();
-        f.slack_threads.env_offers = vec!["SLACK_USER_TOKEN".into()];
-        let r = assess(Id::SlackThreads, &f);
-        assert_eq!(
-            r.problems[0].fix,
-            Fix::Run("neil connect slack-threads --set credential=env:SLACK_USER_TOKEN".into())
-        );
-        f.slack_threads.env_offers.clear();
-        f.features.keychain = false;
-        let r = assess(Id::SlackThreads, &f);
-        assert!(r.problems[0].what.contains("NEIL_SECRET_SLACK_USER"));
-    }
-
-    #[test]
-    fn slack_is_unavailable() {
-        let mut f = base();
-        assert_eq!(st(Id::Slack, &f), Status::Unavailable);
-        f.slack.configured = true;
-        f.slack.enabled = true;
-        assert_eq!(st(Id::Slack, &f), Status::Unavailable);
+        assert_eq!(r.summary, "via Claude (claude.ai Slack)");
+        assert!(r.problems.is_empty());
+        f.slack.via = Some(via("unknown"));
+        assert_eq!(st(Id::Slack, &f), Status::Connected);
+        f.slack.via = Some(via("needs_auth"));
+        assert_eq!(st(Id::Slack, &f), Status::NeedsSetup);
+        f.slack.via = Some(via("failed"));
+        assert_eq!(st(Id::Slack, &f), Status::Error);
     }
 
     #[test]
@@ -944,10 +841,7 @@ mod tests {
         // Facts have no field that can hold a value: put a token-looking string everywhere
         // a *name* goes and check the reports contain names only, never anything secret-like
         // that was not put there as a name.
-        let mut f = Facts::fixture_mixed();
-        f.slack_threads.token = Some(SecretSource::Env {
-            var: "NEIL_SECRET_SLACK_USER".into(),
-        });
+        let f = Facts::fixture_mixed();
         let json = serde_json::to_string(&assess_all(&f)).unwrap();
         assert!(!json.contains("xoxp-"), "{json}");
         assert!(!json.contains("xoxb-"), "{json}");

@@ -69,29 +69,9 @@ pub struct GhFacts {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct SlackThreadsFacts {
-    /// `[bridges.slack_threads]` exists in the config.
-    pub configured: bool,
-    pub enabled: bool,
-    pub claude_user_id: String,
-    pub channels: Vec<String>,
-    pub workspace_host: String,
-    /// `credential` as configured (`keychain:slack-user` / `env:VAR`).
-    pub credential: String,
-    /// Where the token the app would use was found.
-    pub token: Option<SecretSource>,
-    /// Variables that hold something token-like that Neil does not read with the current
-    /// `credential` (offered as a source).
-    pub env_offers: Vec<String>,
-    /// The variable to use when the keychain is not available
-    /// (`NEIL_SECRET_SLACK_USER[__<PROFILE>]`).
-    pub env_fallback: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct SlackFacts {
-    pub configured: bool,
-    pub enabled: bool,
+    /// The Slack server Claude has, when one was found.
+    pub via: Option<super::SlackVia>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -229,7 +209,6 @@ pub struct Facts {
     pub config_file: Option<PathBuf>,
     pub claude: ClaudeFacts,
     pub gh: GhFacts,
-    pub slack_threads: SlackThreadsFacts,
     pub slack: SlackFacts,
     pub notify: NotifyFacts,
     pub anu: AnuFacts,
@@ -246,17 +225,12 @@ impl Facts {
     /// Demo and screenshot fixture: covers every status at least once (connected, needs
     /// setup, error, off, unavailable). Writes and reads nothing.
     pub fn fixture_mixed() -> Self {
-        let kc = |a: &str| {
-            Some(SecretSource::Keychain {
-                account: a.to_string(),
-            })
-        };
         Self {
             features: Features {
                 keychain: true,
                 os_notify: true,
                 gui: true,
-                web: true,
+                web: false,
                 plugins: false,
             },
             profile: "default".into(),
@@ -275,18 +249,13 @@ impl Facts {
                 account: Some("octocat".into()),
                 has_source: true,
             },
-            slack_threads: SlackThreadsFacts {
-                configured: true,
-                enabled: true,
-                claude_user_id: String::new(),
-                channels: vec![],
-                workspace_host: String::new(),
-                credential: "keychain:slack-user".into(),
-                token: None,
-                env_offers: vec![],
-                env_fallback: "NEIL_SECRET_SLACK_USER".into(),
+            slack: SlackFacts {
+                via: Some(super::SlackVia {
+                    name: "claude.ai Slack".into(),
+                    source: "claude mcp list".into(),
+                    health: "connected".into(),
+                }),
             },
-            slack: SlackFacts::default(),
             notify: NotifyFacts { enabled: true },
             anu: AnuFacts {
                 file: "~/.config/neil/anu.toml".into(),
@@ -295,7 +264,7 @@ impl Facts {
                     name: "octo".into(),
                     handle: Some("github:octocat".into()),
                     active: true,
-                    key: kc("anu-octo"),
+                    key: None,
                     env_var: "NEIL_SECRET_ANU_OCTO".into(),
                 }],
                 cli: None,

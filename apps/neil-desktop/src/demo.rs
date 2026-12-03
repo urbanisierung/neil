@@ -651,8 +651,6 @@ pub async fn run() -> Result<ExitCode> {
                 .ok_or_else(|| "refused: not a GitHub pull request or claude.ai address".into())
         }),
         switch_profile: wire::profile_switcher(w.orchestrator.clone()),
-        // The demo never talks to Slack.
-        slack: None,
         // Nor to anu.network: identities from a throwaway anu.toml, previews are local and
         // a post sends nothing.
         anu: Some(crate::anu::demo_handle(anu_file, "work")),

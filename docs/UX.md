@@ -21,7 +21,7 @@ One developer supervising 3–20 cloud sessions while doing other work. They gla
 | W9 | **Housekeeping**: compact, archive, terminate, pin/mute/snooze/note | `Ctrl+Shift+C`, `a`, `x` (both ask first), `p` `m` `z` `e`, chips in the inspector | done (it. 3) |
 | W10 | **Why is it in this state?** (`neil explain`) | `w`, inspector | timeline + rule trace (it. 3) |
 | W10b | **Session info**: environment, context use, connectors, linked PR | `Shift+S`, palette "Session info", `GET /api/session/{id}/info` | replaces the inspector while on (`90-session-info`) |
-| W11 | **Notifications** (OS / Slack) → jump to session | bridge, `Shift+N`, `notices` chip | trace of what was sent, Enter jumps; the desktop notification carries the question (it. 4) |
+| W11 | **Notifications** (OS) → jump to session | bridge, `Shift+N`, `notices` chip | trace of what was sent, Enter jumps; the desktop notification carries the question (it. 4) |
 | W12 | **Command palette**: every action and session by name | `Ctrl+P` | done (it. 3): fuzzy, never offers answers |
 
 ## 2. Principles
@@ -306,9 +306,10 @@ Neil never needs a config to start. No config file means built-in defaults; the 
 
 Everything Neil talks to in one list, sorted worst first (spec: [design/integrations-onboarding.md](design/integrations-onboarding.md), guide: [INTEGRATIONS.md](INTEGRATIONS.md)). Open it with `Shift+C`, palette "Integrations" / "Connect: <name>", or the top-bar pill "Integrations · N need you" (only while N > 0, never with `NEIL_NO_SETUP=1`). Modal like setup; re-checks and tests run off the UI thread and never block keys.
 
-- **List** (`100-integrations-hub`): header "3 need you · 7 connected · 3 off"; each row: name, what was found (mono), the purpose (dim), the status tag. `j`/`k` move, `Enter` opens (on the first missing field), `t` tests the row, `T` tests every connected one, `r` re-checks, `Esc` closes.
+- **List** (`100-integrations-hub`): header "2 need you · 7 connected · 3 off"; each row: name, what was found (mono), the purpose (dim), the status tag. `j`/`k` move, `Enter` opens (on the first missing field), `t` tests the row, `T` tests every connected one, `r` re-checks, `Esc` closes.
 - **Connected card** (`101-integration-connected`): Found, each fact with its source (`PATH`, `gh auth status`, `keychain`), and the test output.
-- **Needs setup** (`102-integration-token`): numbered steps to get the token, `o` opens the page (Slack: a new app with the scopes filled in), the scopes in words, a masked field (bullets and a length, never a character; `Ctrl+V` pastes; a bot token is refused while typing), required fields with their one-line help and where to find the value; optional fields under "More" (`m`). `Enter` stores the secret, saves the fields and runs the test.
+- **Needs setup** (`102-integration-token`): numbered steps to get the token, `o` opens the page where the key is made, the scopes in words, a masked field (bullets and a length, never a character; `Ctrl+V` pastes; a value with spaces is refused while typing), required fields with their one-line help and where to find the value; optional fields under "More" (`m`). `Enter` stores the secret, saves the fields and runs the test.
+- **Slack** is read-only: the row says `via Claude (<server>)` when Claude has a Slack connector (agent sessions can use it), else `disabled for now` and one line on how to add it in Claude. No fields, no token, nothing to press.
 - **Error** (`103-integration-error`): each problem with why it matters and its one fix; `Enter` does the first (`y` copies a command, `o` opens a page, `e` opens a file); `t` tests again. `d` turns off/on, `x` forgets the stored secret, `?` names the docs page, `Esc` goes back.
 - Light theme (`104-integrations-light`), palette "connect" (`105-palette-connect`). `ONLY=integrations scripts/ui-shots.sh` makes these six on `NEIL_DEMO_INTEGRATIONS=mixed` (fixed reports, a failing fake test, nothing stored or written).
 
@@ -607,7 +608,7 @@ right pane answers "what state, why, what about the PR" without the CLI.
   marks + bulk archive.
 - *Notifications (4):* `notify.sent` / `notify.failed` events (`{bridge, reason}` only), trace
   overlay + bell chip; the desktop notification carries the redacted, clipped question
-  (local bridges only — Slack payload unchanged).
+  (local bridges only).
 - *Polish (5, 6):* visual regression gate with masks, accessibility names, light theme
   (every colour is a token now), view-model ellipsis, per-frame fleet work limited to the
   visible window (`fleet_window_at` then `annotate_rows`; budget test with 2 000 sessions).

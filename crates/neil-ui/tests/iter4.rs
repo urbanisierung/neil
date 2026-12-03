@@ -476,7 +476,7 @@ fn notification_trace_counts_unseen_and_jumps_to_the_session() {
         notice(
             "gone",
             900,
-            "slack",
+            "pager",
             "stalled token=ghp_abcdefghijklmnopqrstuvwxyz0123456789",
         ),
     ];

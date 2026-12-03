@@ -643,7 +643,7 @@ pub fn gui_handle(o: std::sync::Arc<neil_orchestrator::Orchestrator>) -> neil_ui
         use_identity: Arc::new(move |name: &str| use_identity(&f2, &o2.active_profile(), name)),
         preview: Arc::new(move |text: &str| compose_preview(&f3, &o3.active_profile(), text)),
         post: Arc::new(
-            move |text: String, code: String| -> neil_ui::gui::SlackFuture {
+            move |text: String, code: String| -> neil_ui::gui::ActFuture {
                 let (file, profile) = (file.clone(), o.active_profile());
                 Box::pin(async move { compose_post(&file, &profile, &text, &code).await })
             },
@@ -676,10 +676,8 @@ pub fn demo_handle(file: PathBuf, profile: &'static str) -> neil_ui::gui::AnuHan
             let p = prepare(&d, None).map_err(|e| e.to_string())?;
             Ok((p.render(), p.code))
         }),
-        post: Arc::new(
-            |_text: String, _code: String| -> neil_ui::gui::SlackFuture {
-                Box::pin(async { Ok("Demo: nothing was posted (no network in the demo)".into()) })
-            },
-        ),
+        post: Arc::new(|_text: String, _code: String| -> neil_ui::gui::ActFuture {
+            Box::pin(async { Ok("Demo: nothing was posted (no network in the demo)".into()) })
+        }),
     }
 }

@@ -8,10 +8,13 @@ const PROMPT: &[u8] = b"Do you want to proceed? (y/n) ";
 fn two_profiles() -> Config {
     let src = format!(
         "{}\n{}",
-        include_str!("../../../examples/neil.toml").replace(
-            "default_environment = \"default\"",
-            "default_environment = \"default\"\ndefault_profile = \"work\""
-        ),
+        include_str!("../../../examples/neil.toml")
+            .replace(
+                "default_environment = \"default\"",
+                "default_environment = \"default\"\ndefault_profile = \"work\""
+            )
+            // The mock remote bridge is named "slack" (the bridge trait is generic).
+            .replace("notify = [\"os\"]", "notify = [\"slack\", \"os\"]"),
         r#"
 [[environments]]
 id = "oss"

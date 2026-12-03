@@ -6,33 +6,32 @@
 //! [`Facts`] carry presence and source only, so no [`Report`] can contain one.
 
 mod assess;
+mod claude_mcp;
 mod facts;
 mod secret;
 mod spec;
 
-pub use assess::{assess, assess_all, sort_worst_first};
+pub use assess::{SLACK_HOWTO, assess, assess_all, sort_worst_first};
+pub use claude_mcp::{
+    McpHealth, McpServer, SlackVia, detect_slack, parse_mcp_json, parse_mcp_list,
+};
 pub use facts::{
     AnuFacts, AnuIdentityFacts, BackupFacts, ClaudeFacts, Facts, Features, GhFacts, GhState,
-    NarroFacts, NotifyFacts, PluginFacts, SecretSource, SlackFacts, SlackThreadsFacts, ToolFacts,
-    ToolSecretFacts, ToolsFacts, UpdateFacts, WebFacts, WorkflowFacts, WorkflowFile,
-    WorkflowSecret,
+    NarroFacts, NotifyFacts, PluginFacts, SecretSource, SlackFacts, ToolFacts, ToolSecretFacts,
+    ToolsFacts, UpdateFacts, WebFacts, WorkflowFacts, WorkflowFile, WorkflowSecret,
 };
-pub use secret::{
-    SLACK_USER_SCOPES, ShapeError, check_shape, percent_encode, slack_manifest_json,
-    slack_manifest_url,
-};
+pub use secret::{ShapeError, check_shape, percent_encode};
 pub use spec::{FieldKind, FieldSpec, SecretSpec, Shape, Spec, WEB_DEFAULT_PORT, spec};
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// One integration. Serialised as its kebab-case id (`slack-threads`).
+/// One integration. Serialised as its kebab-case id (`slack`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Id {
     Claude,
     Github,
-    SlackThreads,
     Slack,
     Notify,
     Anu,
@@ -47,10 +46,9 @@ pub enum Id {
 
 impl Id {
     /// Every integration, in display order (design §2).
-    pub const ALL: [Id; 13] = [
+    pub const ALL: [Id; 12] = [
         Id::Claude,
         Id::Github,
-        Id::SlackThreads,
         Id::Slack,
         Id::Notify,
         Id::Anu,
@@ -67,7 +65,6 @@ impl Id {
         match self {
             Id::Claude => "claude",
             Id::Github => "github",
-            Id::SlackThreads => "slack-threads",
             Id::Slack => "slack",
             Id::Notify => "notify",
             Id::Anu => "anu",
@@ -91,8 +88,7 @@ impl Id {
         Some(match s.as_str() {
             "claude-code" => Id::Claude,
             "gh" | "pr" | "prs" => Id::Github,
-            "threads" | "slack-thread" => Id::SlackThreads,
-            "slack-notify" | "slack-notifications" => Id::Slack,
+            "slack-threads" | "threads" | "slack-notify" | "slack-notifications" => Id::Slack,
             "notifications" | "notification" | "os-notify" => Id::Notify,
             "anu-network" => Id::Anu,
             "browser" | "browser-checks" => Id::Narro,
@@ -299,8 +295,7 @@ mod tests {
         }
         assert_eq!(Id::parse("gh"), Some(Id::Github));
         assert_eq!(Id::parse("slack"), Some(Id::Slack));
-        assert_eq!(Id::parse("threads"), Some(Id::SlackThreads));
-        assert_eq!(Id::parse("slack_threads"), Some(Id::SlackThreads));
+        assert_eq!(Id::parse("slack_threads"), Some(Id::Slack));
         assert_eq!(Id::parse("Notifications"), Some(Id::Notify));
         assert_eq!(Id::parse("browser"), Some(Id::Narro));
         assert_eq!(Id::parse("schedules"), Some(Id::Workflows));
@@ -337,10 +332,7 @@ mod tests {
 
     #[test]
     fn fix_terminal_and_serde() {
-        assert_eq!(
-            Fix::Connect(Id::SlackThreads).terminal(),
-            "neil connect slack-threads"
-        );
+        assert_eq!(Fix::Connect(Id::Slack).terminal(), "neil connect slack");
         assert_eq!(Fix::Run("gh auth login".into()).terminal(), "gh auth login");
         let v = serde_json::to_value(Fix::Connect(Id::Github)).unwrap();
         assert_eq!(v, serde_json::json!({"kind": "connect", "value": "github"}));

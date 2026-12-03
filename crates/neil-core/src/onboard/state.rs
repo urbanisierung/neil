@@ -24,13 +24,12 @@ pub const FILE: &str = "onboarding.toml";
 pub const MAX_BYTES: u64 = 64 * 1024;
 
 /// Every step in the order setup shows them.
-pub const ALL_STEPS: [Step; 10] = [
+pub const ALL_STEPS: [Step; 9] = [
     Step::Claude,
     Step::Location,
     Step::Repos,
     Step::Notify,
     Step::Gh,
-    Step::Slack,
     Step::Narro,
     Step::Web,
     Step::Backup,
@@ -45,7 +44,6 @@ pub fn step_name(s: Step) -> &'static str {
         Step::Repos => "repos",
         Step::Notify => "notify",
         Step::Gh => "gh",
-        Step::Slack => "slack",
         Step::Narro => "narro",
         Step::Web => "web",
         Step::Backup => "backup",

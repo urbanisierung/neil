@@ -27,7 +27,7 @@ work_dirs = ["~/src/acme"]        # first entry is the working directory; local 
 default_location = "cloud"        # or "local" (docs/LOCAL.md)
 permission_mode = "default"       # local sessions only: default | acceptEdits | plan | bypassPermissions
 narro_hosts = ["localhost"]          # browser checks (docs/NARRO.md): only these of integrations.narro.allowed_hosts
-notify = ["os", "slack"]          # bridges for its notifications; absent = all
+notify = ["os"]                   # bridges for its notifications; absent = all
 
 [profiles.personal]
 label = "Personal"
@@ -82,7 +82,7 @@ on Windows): `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LANGUAGE`, `LC
 `PROGRAMDATA`, `PROGRAMFILES`, `TEMP`, `TMP`, `PATHEXT`, `COMSPEC`, `HOMEDRIVE`, `HOMEPATH`.
 
 Everything else is dropped — in particular `NEIL_*` (incl. `NEIL_SECRET_*`), tokens such as
-`GH_TOKEN` / `GITHUB_TOKEN` or a Slack `env:` credential, other profiles' scoped overrides,
+`GH_TOKEN` / `GITHUB_TOKEN` other profiles' scoped overrides,
 `GH_*` and `SSH_AUTH_SOCK`. Sessions are `claude --cloud`: git pushes happen in the cloud
 environment with its own credentials, so the local process needs no GitHub token or SSH
 agent. To give a session a credential deliberately, register a tool with
@@ -97,8 +97,8 @@ profile: account `<profile>/<name>` (the implicit `default` profile uses the bar
 Secret names are `[a-z0-9][a-z0-9_-]*` — no `/`, so one profile's name can never reach
 another's entry. `neil secret set` refuses when the config does not load (it will not guess
 the profile). Environment-variable overrides are scoped the same way: outside `default`,
-workflow secrets read `NEIL_SECRET_<NAME>__<PROFILE>` and Slack's `env:VAR` reads
-`VAR__<PROFILE>` — two underscores; `<NAME>` / `<PROFILE>` are upper-cased with `-` → `_`
+workflow secrets read `NEIL_SECRET_<NAME>__<PROFILE>`
+(`VAR__<PROFILE>`) — two underscores; `<NAME>` / `<PROFILE>` are upper-cased with `-` → `_`
 (`neil_core::config::profile::profile_env_var`). The `__` separator never occurs inside a
 name, so the mapping is unambiguous: a variable or secret name containing `__` (or
 consecutive `-`/`_`) never resolves, profile names with consecutive `-`/`_` are rejected,
@@ -106,8 +106,8 @@ and two profiles that differ only in `-` vs `_` (`a-b`, `a_b`) cannot both be co
 `ANTHROPIC_*` (the spawn is refused).
 
 ```sh
-neil --profile work secret set slack-webhook       # reads one line from stdin
-neil --profile personal secret set slack-webhook
+neil --profile work secret set my-secret       # reads one line from stdin
+neil --profile personal secret set my-secret
 ```
 
 ## Layering: config may only narrow

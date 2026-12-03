@@ -64,30 +64,6 @@ fn merge_repos(base: Vec<Repo>, over: Vec<Repo>) -> Vec<Repo> {
     out
 }
 
-/// A later layer may only narrow Slack: it cannot introduce the bridge, enable it,
-/// upgrade webhook → socket, redirect a channel already set, or add allowed users.
-/// Omitting the section keeps the earlier one.
-fn merge_slack(base: Option<Slack>, over: Option<Slack>) -> Option<Slack> {
-    let b = base?;
-    let Some(o) = over else { return Some(b) };
-    // Take the later mode only if set and not an upgrade to socket (inbound).
-    let upgrade = o.mode == "socket" && b.mode != "socket";
-    Some(Slack {
-        enabled: b.enabled && o.enabled,
-        mode: if o.mode.is_empty() || upgrade {
-            b.mode.clone()
-        } else {
-            o.mode.clone()
-        },
-        channel: if b.channel.is_empty() {
-            o.channel
-        } else {
-            b.channel
-        },
-        allowed_user_ids: inter(&b.allowed_user_ids, &o.allowed_user_ids),
-    })
-}
-
 /// A later layer may only narrow Narro: it cannot introduce it, enable it, change the
 /// program, add hosts or lengthen the timeout. Omitting the section keeps the earlier one.
 fn merge_narro(base: Option<Narro>, over: Option<Narro>) -> Option<Narro> {
@@ -99,24 +75,6 @@ fn merge_narro(base: Option<Narro>, over: Option<Narro>) -> Option<Narro> {
         allowed_hosts: inter(&b.allowed_hosts, &o.allowed_hosts),
         viewport: o.viewport,
         timeout_secs: b.timeout_secs.min(o.timeout_secs),
-    })
-}
-
-/// Slack thread following narrows like Slack: a later layer cannot introduce or enable
-/// it, add channels, swap the Claude user, the credential or the workspace host, or
-/// poll faster / look further back.
-fn merge_slack_threads(
-    base: Option<SlackThreads>,
-    over: Option<SlackThreads>,
-) -> Option<SlackThreads> {
-    let b = base?;
-    let Some(o) = over else { return Some(b) };
-    Some(SlackThreads {
-        enabled: b.enabled && o.enabled,
-        channels: inter(&b.channels, &o.channels),
-        poll_secs: b.poll_secs.max(o.poll_secs),
-        lookback_hours: b.lookback_hours.min(o.lookback_hours),
-        ..b
     })
 }
 
@@ -272,10 +230,7 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     c.web.view = pick(base.web.view, over.web.view);
     // Any layer opting out of the update check wins.
     c.update.auto = base.update.auto && over.update.auto;
-    c.bridges.slack = merge_slack(base.bridges.slack, over.bridges.slack);
     c.integrations.narro = merge_narro(base.integrations.narro, over.integrations.narro);
-    c.bridges.slack_threads =
-        merge_slack_threads(base.bridges.slack_threads, over.bridges.slack_threads);
     c.notify = merge_notify(base.notify, over.notify);
     c.profiles = merge_profiles(base.profiles, over.profiles, &base.global);
     c.backup = merge_backup(base.backup, over.backup, &base.global.data_dir);

@@ -4,6 +4,7 @@ use rusqlite::Connection;
 pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_profiles.sql"),
+    // 0003 once held followed Slack threads; the table is no longer used, the step stays.
     include_str!("../migrations/0003_slack_threads.sql"),
     include_str!("../migrations/0004_local_sessions.sql"),
     include_str!("../migrations/0005_agent.sql"),

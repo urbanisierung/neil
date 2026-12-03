@@ -173,7 +173,7 @@ fn sound_resolution_and_urgency() {
     assert_eq!(
         nf(NotifyCfg::default())
             .0
-            .decide(&req(NotifyKind::SlackReply), ctx(0))
+            .decide(&req(NotifyKind::WorkflowDone), ctx(0))
             .unwrap()
             .sound,
         Sound::Default

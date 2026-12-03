@@ -244,7 +244,7 @@ impl Shell {
     ///
     /// A focused box takes what is typed, and `Ctrl+V` pastes into it. While the box is
     /// empty the card's letters (`o` `t` `m` `d` `y` `e` `?`) act instead, so the hints work
-    /// before typing starts; `x` always types (Slack tokens start with it).
+    /// before typing starts; `x` always types.
     pub fn key(&mut self, c: &KeyChord, text: Option<&str>) -> bool {
         let (screen, empty) = match self.hub.peek().as_ref() {
             None => return false,

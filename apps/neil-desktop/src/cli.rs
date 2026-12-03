@@ -86,9 +86,6 @@ pub enum Cmd {
     /// Workflows: defined, repeatable tasks (docs/WORKFLOWS.md)
     #[command(subcommand, name = "wf", alias = "workflow")]
     Wf(WfCmd),
-    /// Follow Slack threads where Claude is active (see docs/SLACK_THREADS.md)
-    #[command(subcommand)]
-    Slack(SlackCmd),
     /// Registered CLI tools Claude sessions may use (gh, kubectl, scripts…)
     Tools(ToolsArgs),
     /// anu.network: identities, posting (preview + confirm) and the MCP server (docs/ANU.md)
@@ -225,41 +222,10 @@ pub enum SecretCmd {
 }
 
 #[derive(Subcommand)]
-pub enum SlackCmd {
-    /// List followed threads (unread first)
-    List {
-        #[arg(long)]
-        json: bool,
-        /// Every profile, not only the active one
-        #[arg(long)]
-        all: bool,
-    },
-    /// Follow a thread by its Slack link (`Copy link` on any message in it); uses the
-    /// active profile's Slack token
-    Follow { link: String },
-    /// Post a follow-up into a followed thread (`-` reads the text from stdin)
-    Reply {
-        id: i64,
-        text: String,
-        /// @-mention Claude so it picks the thread back up
-        #[arg(long)]
-        mention: bool,
-    },
-    /// Open the thread in Slack and mark it read
-    Open { id: i64 },
-    /// Mark a thread read
-    Read { id: i64 },
-    /// Stop following a thread (auto-discovery will not bring it back)
-    Unfollow { id: i64 },
-    /// Poll once now (discover + fetch new replies)
-    Poll,
-}
-
-#[derive(Subcommand)]
 pub enum NotifyCmd {
     /// Show a test notification (ignores focus, quiet hours and dedupe; uses your sound and urgency settings)
     Test {
-        /// One of: question_waiting session_done session_failed ci_failed review_comment workflow_done slack_reply
+        /// One of: question_waiting session_done session_failed ci_failed review_comment workflow_done
         kind: Option<String>,
     },
 }

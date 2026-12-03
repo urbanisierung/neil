@@ -18,7 +18,7 @@ claude_config_dir = "~/.claude-work"
 environments = ["default"]
 repos = ["acme/api", "acme/web"]
 work_dirs = ["~/src/acme"]
-notify = ["os", "slack"]
+notify = ["os"]
 
 [profiles.personal]
 label = "Personal"

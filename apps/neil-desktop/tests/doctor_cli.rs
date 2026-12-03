@@ -113,10 +113,16 @@ fn doctor_json() {
         .map(|c| c["id"].as_str().unwrap())
         .collect();
     assert!(integ.contains(&"claude"), "{integ:?}");
-    assert!(
-        !integ.contains(&"slack"),
-        "unavailable is not listed: {integ:?}"
-    );
+    // Other unavailable integrations are not listed; Slack always is (via Claude, or off).
+    assert!(integ.contains(&"slack"), "{integ:?}");
+    let slack = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "slack")
+        .unwrap();
+    assert_eq!(slack["detail"], "disabled for now");
+    assert_eq!(slack["status"], "ok");
     for c in v.as_array().unwrap() {
         assert!(["ok", "warn", "fail", "skip"].contains(&c["status"].as_str().unwrap()));
         assert!(c["detail"].is_string());

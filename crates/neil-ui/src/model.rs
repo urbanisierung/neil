@@ -44,18 +44,6 @@ pub enum Mode {
     Inbox,
     /// Typing a search over the terminal history (`UiState::search`).
     Search,
-    /// Followed Slack threads (`UiState::slack`); `UiState::choice` is the row.
-    Slack,
-    /// Typing a reply to one followed thread; `mention` puts `@Claude` in front.
-    SlackReply {
-        buf: String,
-        id: i64,
-        mention: bool,
-    },
-    /// Typing the link of a Slack thread to follow.
-    SlackFollow {
-        buf: String,
-    },
     /// Writing a post for anu.network (multi-line; `Shift+Enter` breaks the line). `Enter`
     /// only asks the app for a preview: nothing is posted from here.
     AnuCompose {
@@ -89,7 +77,7 @@ pub struct Confirm {
     pub ids: Vec<SessionId>,
 }
 
-/// One notification Neil sent (OS / Slack), for the in-app trace. No free text from the
+/// One notification Neil sent (OS), for the in-app trace. No free text from the
 /// terminal: only which session, through which bridge, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
@@ -97,38 +85,6 @@ pub struct Notice {
     pub at: i64,
     pub bridge: String,
     pub reason: String,
-}
-
-/// One followed Slack thread as the list shows it. Plain data from the app: `last_text` is
-/// the stored, already redacted one-line preview; nothing else of the message is kept.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SlackThreadItem {
-    pub id: i64,
-    pub title: String,
-    pub unread: u32,
-    pub claude_active: bool,
-    pub last_author: String,
-    pub last_text: String,
-    /// The link is a Slack thread link the app will open (the app checks; this only
-    /// switches "open" off for a row that cannot be opened).
-    pub link_ok: bool,
-    pub updated_at: i64,
-}
-
-/// What the Slack threads list asks the app to do. The app runs it (network work off the
-/// UI thread) and answers with one line for a toast.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SlackAct {
-    /// Open in Slack and mark read.
-    Open(i64),
-    Read(i64),
-    Unfollow(i64),
-    Reply {
-        id: i64,
-        text: String,
-        mention: bool,
-    },
-    Follow(String),
 }
 
 /// One anu.network identity of the active profile as the window lists it.
@@ -360,13 +316,6 @@ pub struct UiState {
     pub notices: Vec<Notice>,
     /// Timestamp of the newest notification the trace has shown (bell badge counts newer).
     pub notices_seen: i64,
-    /// Slack thread following is available (the app has it on and a token): palette entries
-    /// and the top-bar badge only exist then.
-    pub slack_on: bool,
-    /// Followed threads, unread first (set through `actions::set_slack`).
-    pub slack: Vec<SlackThreadItem>,
-    /// The thread the highlight is on: it stays on it when the list reorders.
-    pub slack_pick: Option<i64>,
     /// Auto-advance: after an answer the selection moves to the next session that needs
     /// you (always on while the inbox is open). The answer hold applies after the move.
     pub advance: bool,

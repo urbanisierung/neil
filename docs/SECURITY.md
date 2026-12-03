@@ -28,10 +28,10 @@
 
 ## Threat notes
 
-- Session output, Slack messages and PR text are untrusted data. Inbound text maps only to `y`/`n`/Enter or a sanitized single line (no control chars), always through `Gate(Remote)` and a fresh guard.
+- Session output and PR text are untrusted data. Inbound text maps only to `y`/`n`/Enter or a sanitized single line (no control chars), always through `Gate(Remote)` and a fresh guard.
 - Child processes run without a shell, with a cleared environment (`PATH`, `HOME`, `GH_*` only). The prompt goes to PTY stdin, never argv/env.
 - Web surface: fields not allowlisted are absent from JSON; verbs default to none; no bind-address setting exists.
-- Remote surface has no listening socket in this release (Slack inbound only).
+- Remote surface has no listening socket in this release (no inbound transport ships).
 - The `gui` build pulls pre-release dependencies; treat it as experimental.
 - Plugins are untrusted code: wasm sandbox with an empty WASI context (no files, env, args, sockets), memory cap, fuel and wall-clock budgets. Their text output is redacted, cut and rate limited. See [PLUGINS.md](PLUGINS.md).
 - Narro browser checks: the host allowlist covers the URL a check starts on. A page that is opened can still reach other hosts; this is reported (`off-allowlist`) but not blocked. See [NARRO.md](NARRO.md).

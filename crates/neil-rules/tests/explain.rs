@@ -15,7 +15,7 @@ trace:
   #1 unknown -> pending via pending.enter [event.kind == \"session.spawned\"]
   #2 pending -> needs_me via needs_me.enter [event.kind == \"vt.decision\"]
 attention:
-  decision (priority 100) notify=slack,os
+  decision (priority 100) notify=os
 queues: needs-me
 considered:
   needs_me.enter = true [event.kind == \"vt.decision\"]

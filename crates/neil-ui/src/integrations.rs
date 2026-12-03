@@ -322,7 +322,6 @@ pub fn step_card(s: neil_core::onboard::Step) -> Option<Id> {
     use neil_core::onboard::Step;
     match s {
         Step::Gh => Some(Id::Github),
-        Step::Slack => Some(Id::SlackThreads),
         Step::Narro => Some(Id::Narro),
         Step::Web => Some(Id::Web),
         Step::Backup => Some(Id::Backup),
@@ -627,8 +626,6 @@ pub fn secret_problem(shape: Option<Shape>, v: &str) -> Option<String> {
         return None;
     }
     let prefix = match shape {
-        Shape::SlackUserToken => "xoxp-",
-        Shape::SlackWebhook => "https://hooks.slack.com/services/",
         Shape::Opaque => "",
     };
     if !prefix.is_empty() && prefix.starts_with(v) {
@@ -1140,28 +1137,8 @@ pub struct CardView {
     pub hints: Vec<Hint>,
 }
 
-/// Slack scopes in words (design I4).
-pub fn scope_words(s: &str) -> String {
-    match s {
-        "channels:history" => "read messages in public channels (channels:history)".into(),
-        "groups:history" => "read messages in private channels you are in (groups:history)".into(),
-        "chat:write" => "post replies as you (chat:write)".into(),
-        other => other.into(),
-    }
-}
-
 fn get_steps(s: &SecretSlot) -> Vec<String> {
     match s.shape {
-        Some(Shape::SlackUserToken) => vec![
-            "Press o: Slack opens a new app with the three permissions below filled in.".into(),
-            "Pick your workspace, then Create, then Install to Workspace and Allow.".into(),
-            "On OAuth & Permissions copy the User OAuth Token (xoxp-…, not the bot token).".into(),
-            "Paste it below (Ctrl+V) and press Enter. It goes to the OS keychain.".into(),
-        ],
-        Some(Shape::SlackWebhook) => vec![
-            "Press o and create an incoming webhook for the channel.".into(),
-            "Copy the webhook URL and paste it below (Ctrl+V).".into(),
-        ],
         _ if !s.create_command.is_empty() => vec![
             format!("Run {} (y copies it); it prints the key.", s.create_command),
             "Paste the key below (Ctrl+V) and press Enter.".into(),
@@ -1270,7 +1247,7 @@ pub fn card_view(ui: &HubUi) -> Option<CardView> {
                 },
                 link: (!s.create_link.is_empty()).then(|| s.create_link.clone()),
                 link_text: (!s.create_link.is_empty()).then(|| short_link(&s.create_link)),
-                scopes: s.scopes.iter().map(|x| scope_words(x)).collect(),
+                scopes: s.scopes.iter().map(|x| (*x).to_string()).collect(),
                 env_note,
             }
         })

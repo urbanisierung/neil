@@ -9,7 +9,7 @@ mod terminal;
 mod triage;
 mod widgets;
 
-use crate::{BrowserLink, Layout, SessionDetail, SlackAct, SlackThreadItem, TermSnap, Why};
+use crate::{BrowserLink, Layout, SessionDetail, TermSnap, Why};
 use neil_board::{Board, BoardFilter, SessionView};
 use neil_core::{EventBus, SessionId, config::Config};
 use neil_orchestrator::Orchestrator;
@@ -45,19 +45,10 @@ pub struct PluginHooks {
     pub run: Option<Arc<PluginRunFn>>,
 }
 
-pub type SlackListFn = dyn Fn() -> Vec<SlackThreadItem> + Send + Sync;
-/// The outcome of one Slack act: the line for an ok toast, or the (safe) error text.
-pub type SlackFuture =
+/// The outcome of one act that may hit the network: the line for an ok toast, or the
+/// (safe) error text.
+pub type ActFuture =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>>;
-pub type SlackActFn = dyn Fn(SlackAct) -> SlackFuture + Send + Sync;
-
-/// Slack thread following, when the app has it on and a token: the followed threads of the
-/// active profile (a DB read) and one entry point for every act. The act future runs on
-/// `GuiHandle::rt`, never on the UI thread.
-pub struct SlackHandle {
-    pub list: Arc<SlackListFn>,
-    pub act: Arc<SlackActFn>,
-}
 
 pub type AnuListFn = dyn Fn() -> Vec<crate::AnuLine> + Send + Sync;
 pub type AnuUseFn = dyn Fn(&str) -> Result<(), String> + Send + Sync;
@@ -65,7 +56,7 @@ pub type AnuUseFn = dyn Fn(&str) -> Result<(), String> + Send + Sync;
 pub type AnuPreviewFn = dyn Fn(&str) -> Result<(String, String), String> + Send + Sync;
 /// (text, code) the user confirmed in the preview → the ok toast line (with the record
 /// link) or the error. Runs on `GuiHandle::rt`.
-pub type AnuPostFn = dyn Fn(String, String) -> SlackFuture + Send + Sync;
+pub type AnuPostFn = dyn Fn(String, String) -> ActFuture + Send + Sync;
 
 /// anu.network for the active profile: its identities, switching the active one, the
 /// compose preview and the post (only ever with a code a preview showed).
@@ -232,8 +223,6 @@ pub struct GuiHandle {
     /// Switches the profile new sessions run under (`Orchestrator::set_active_profile`;
     /// in memory, running sessions keep theirs).
     pub switch_profile: Arc<SwitchProfileFn>,
-    /// Slack thread following (`None` = off: no palette entries, no overlay).
-    pub slack: Option<SlackHandle>,
     /// anu.network posting (`None` = off: no palette entries).
     pub anu: Option<AnuHandle>,
     /// Where the view preferences live (`prefs.rs`): the configured data dir, or the

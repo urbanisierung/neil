@@ -1080,7 +1080,6 @@ mod startup_tests {
     fn safe_config_runs_nothing_on_its_own() {
         let c = safe_config();
         assert!(!c.surface.web.enabled && !c.surface.remote.enabled);
-        assert!(c.bridges.slack.is_none() && c.bridges.slack_threads.is_none());
         assert!(c.integrations.narro.is_none());
         assert!(c.source.is_empty() && c.backup.is_none() && !c.update.auto);
         assert!(validate(&c, &validate_ctx()).is_ok());

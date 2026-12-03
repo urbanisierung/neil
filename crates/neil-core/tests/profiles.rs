@@ -135,7 +135,7 @@ label = "Day job"
 environments = ["default", "oss"]
 repos = ["acme/api", "evil/repo"]
 work_dirs = ["/srv/acme", "/tmp/evil"]
-notify = ["os", "slack"]
+notify = ["os", "pager"]
 [profiles.personal]
 environments = ["default"]
 "#,

@@ -438,8 +438,8 @@ key Escape; key ctrl+p; typ "connect github"; key Return; sleep 1.0
 key t; sleep 1.2                 # connected: what was found and where, then the live test
 shot 101-integration-connected
 key Escape; key Escape
-key ctrl+p; typ "connect slack threads"; key Return; sleep 1.2   # focus on the missing token
-typ "xoxb-1234567890-abcdef"     # masked; a bot token is refused while typing, with the reason
+key ctrl+p; typ "connect anu"; key Return; sleep 1.2   # focus on the missing token
+typ "two words"                  # masked; a value with spaces is refused while typing, with the reason
 shot 102-integration-token
 key Escape; key Escape
 key ctrl+p; typ "connect browser checks"; key Return; sleep 1.0

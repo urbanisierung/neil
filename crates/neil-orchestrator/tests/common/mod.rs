@@ -38,7 +38,12 @@ pub struct H {
 }
 
 pub fn cfg() -> Config {
-    load_str(include_str!("../../../../examples/neil.toml")).unwrap()
+    // The tests' remote bridge is a mock named "slack" (the bridge trait is generic).
+    load_str(
+        &include_str!("../../../../examples/neil.toml")
+            .replace("notify = [\"os\"]", "notify = [\"slack\", \"os\"]"),
+    )
+    .unwrap()
 }
 
 pub fn harness(cfg: Config, script: Vec<Vec<u8>>) -> H {

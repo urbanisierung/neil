@@ -29,20 +29,18 @@ pub mod view;
 pub mod wizard;
 pub mod zoom;
 
-pub use actions::{
-    Cmd, ReduceCtx, anu_previewed, backspace, reduce, set_board, set_slack, slack_sorted, type_text,
-};
+pub use actions::{Cmd, ReduceCtx, anu_previewed, backspace, reduce, set_board, type_text};
 pub use keymap::{Action, KeyChord, Keymap};
 pub use model::{
     AnuAct, AnuLine, BrowserLink, ClaudeLink, Confirm, ConfirmKind, HeaderBar, Layout, Mode,
-    Notice, PluginCommand, PrInfo, PrLink, ScheduleLine, ScheduleOp, SessionDetail, SlackAct,
-    SlackThreadItem, TermSnap, Toast, ToastKind, ToolLine, UiState, Why, header,
+    Notice, PluginCommand, PrInfo, PrLink, ScheduleLine, ScheduleOp, SessionDetail, TermSnap,
+    Toast, ToastKind, ToolLine, UiState, Why, header,
 };
 pub use palette::PaletteItem;
 pub use render::{fleet_html, light_class, light_glyph};
 pub use view::{
     AnuView, Choice, ConfirmView, DecisionView, EmptyState, FleetRow, FleetWindow, HelpSection,
-    Hint, Indicator, NoticeRow, NoticesView, PaletteView, Pill, PrCard, PromptView, SlackRow,
-    SlackView, Step, TimelineItem, Tone, TopBar, WhyLine, WhyView,
+    Hint, Indicator, NoticeRow, NoticesView, PaletteView, Pill, PrCard, PromptView, Step,
+    TimelineItem, Tone, TopBar, WhyLine, WhyView,
 };
 pub use wizard::{StepView, WizardProgress, WizardRun};

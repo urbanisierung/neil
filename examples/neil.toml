@@ -88,7 +88,7 @@ light = "red"
 name = "decision"
 when = 'session.state == "needs_me"'
 priority = 100
-notify = ["slack", "os"]
+notify = ["os"]
 
 [[queue]]
 name = "needs-me"
@@ -149,12 +149,6 @@ verify = "gh_pr_last_comment_matches"
 [write.enable_auto_merge]
 shape = "gh_pr_auto_merge"
 verify = "gh_pr_auto_merge_enabled"
-
-[bridges.slack]
-enabled = false
-mode = "webhook"
-channel = "#neil"
-allowed_user_ids = []   # Slack user ids allowed to answer; empty = deny all inbound
 
 # Browser checks through the local Narro CLI (docs/NARRO.md). Off by default; a check only
 # runs when you start it on a session, and only against these hosts.

@@ -352,77 +352,15 @@ cfg!(
 );
 
 cfg!(
-    pub struct Slack {
-        #[serde(default)]
-        pub enabled: bool,
-        #[serde(default)]
-        pub mode: String,
-        #[serde(default)]
-        pub channel: String,
-        /// Slack user ids whose inbound replies are accepted. Empty ⇒ all inbound denied.
-        #[serde(default)]
-        pub allowed_user_ids: Vec<String>,
-    }
-);
-fn d_slack_credential() -> String {
-    "keychain:slack-user".into()
-}
-fn d_slack_poll() -> u32 {
-    60
-}
-fn d_slack_lookback() -> u32 {
-    72
-}
-
-cfg!(
-    /// Follow Slack threads where Claude (the Claude Slack app) is mentioned or replying.
-    /// Polls the Slack Web API; no public webhook. The token lives in the OS keychain or
-    /// an environment variable named by `credential`, never in config.
-    pub struct SlackThreads {
-        #[serde(default)]
-        pub enabled: bool,
-        /// Slack user id of the Claude app's bot user (`U…`). Needed for auto-discovery
-        /// and for @-mentioning Claude in follow-ups.
-        #[serde(default)]
-        pub claude_user_id: String,
-        /// Channel ids (`C…`/`G…`) scanned for threads Claude replied in. Empty ⇒ links only.
-        #[serde(default)]
-        pub channels: Vec<String>,
-        /// `keychain:<name>` or `env:<VAR>`; a non-default profile appends `.<profile>`
-        /// (keychain) or `_<PROFILE>` (env).
-        #[serde(default = "d_slack_credential")]
-        pub credential: String,
-        #[serde(default = "d_slack_poll")]
-        pub poll_secs: u32,
-        /// How far back auto-discovery looks for thread roots.
-        #[serde(default = "d_slack_lookback")]
-        pub lookback_hours: u32,
-        /// Workspace host for "open in Slack" links, e.g. `acme.slack.com`.
-        #[serde(default)]
-        pub workspace_host: String,
-    }
-);
-impl Default for SlackThreads {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            claude_user_id: String::new(),
-            channels: vec![],
-            credential: d_slack_credential(),
-            poll_secs: d_slack_poll(),
-            lookback_hours: d_slack_lookback(),
-            workspace_host: String::new(),
-        }
-    }
-}
-
-cfg!(
     #[derive(Default)]
     pub struct Bridges {
-        #[serde(default)]
-        pub slack: Option<Slack>,
-        #[serde(default)]
-        pub slack_threads: Option<SlackThreads>,
+        /// Removed: Slack now comes through Claude's own Slack connector. A leftover section
+        /// is accepted and ignored so an older `neil.toml` still loads.
+        #[serde(default, skip_serializing)]
+        pub slack: Option<toml::Value>,
+        /// Removed with Slack threads; accepted and ignored, like `slack`.
+        #[serde(default, skip_serializing)]
+        pub slack_threads: Option<toml::Value>,
     }
 );
 
@@ -590,14 +528,13 @@ pub struct Config {
 }
 
 /// Event kinds a native notification can announce (`[notify.kinds.<kind>]`).
-pub const NOTIFY_KINDS: [&str; 8] = [
+pub const NOTIFY_KINDS: [&str; 7] = [
     "question_waiting",
     "session_done",
     "session_failed",
     "ci_failed",
     "review_comment",
     "workflow_done",
-    "slack_reply",
     "test",
 ];
 pub const NOTIFY_URGENCIES: [&str; 3] = ["low", "normal", "critical"];

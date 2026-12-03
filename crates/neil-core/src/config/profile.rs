@@ -11,7 +11,7 @@ pub const DEFAULT_ENVIRONMENT: &str = "default";
 /// Environment variable that selects a profile (below `--profile`).
 pub const PROFILE_ENV: &str = "NEIL_PROFILE";
 /// Bridges a profile may name in `notify`.
-pub const NOTIFY_BRIDGES: [&str; 2] = ["os", "slack"];
+pub const NOTIFY_BRIDGES: [&str; 1] = ["os"];
 
 /// Variables a spawned process never inherits from Neil's own environment: they carry a
 /// login or point at one, and each profile sets its own.

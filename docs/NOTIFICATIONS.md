@@ -42,9 +42,9 @@ needs_me = "question_waiting"
 ```
 
 Kinds: `question_waiting`, `session_done`, `session_failed`, `ci_failed`, `review_comment`,
-`workflow_done`, `slack_reply` (and `test`, used by `neil notify test`).
+`workflow_done` (and `test`, used by `neil notify test`).
 An attention rule's kind is its `[notify.rules]` entry, else guessed from its name
-(`ci`+`fail`, `review`, `workflow`, `slack`, `fail`, `done`, `wait`/`need`/`question`), else
+(`ci`+`fail`, `review`, `workflow`, `fail`, `done`, `wait`/`need`/`question`), else
 red light ⇒ `question_waiting`, otherwise `session_done`.
 
 Layering: any layer can turn notifications off or lower `max_per_minute`; once an earlier

@@ -3,7 +3,7 @@
 //! Everything a notification may show goes through [`Notifier::send`]: redacted, control
 //! characters stripped, clipped. Policy (enabled, per kind, mute, focus, quiet hours,
 //! dedupe, rate limit) is decided in [`Notifier::decide`] from plain data so it is testable
-//! without a desktop. Features (workflows, slack, plugins) call [`send_notification`].
+//! without a desktop. Features (workflows, plugins) call [`send_notification`].
 use crate::bridge::*;
 use async_trait::async_trait;
 use neil_core::{
@@ -31,19 +31,17 @@ pub enum Kind {
     CiFailed,
     ReviewComment,
     WorkflowDone,
-    SlackReply,
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 8] = [
+    pub const ALL: [Kind; 7] = [
         Kind::QuestionWaiting,
         Kind::SessionDone,
         Kind::SessionFailed,
         Kind::CiFailed,
         Kind::ReviewComment,
         Kind::WorkflowDone,
-        Kind::SlackReply,
         Kind::Test,
     ];
     pub fn as_str(self) -> &'static str {
@@ -54,7 +52,6 @@ impl Kind {
             Kind::CiFailed => "ci_failed",
             Kind::ReviewComment => "review_comment",
             Kind::WorkflowDone => "workflow_done",
-            Kind::SlackReply => "slack_reply",
             Kind::Test => "test",
         }
     }
@@ -75,8 +72,6 @@ impl Kind {
             Kind::ReviewComment
         } else if has(&["workflow"]) {
             Kind::WorkflowDone
-        } else if has(&["slack"]) {
-            Kind::SlackReply
         } else if has(&["fail", "error", "crash"]) {
             Kind::SessionFailed
         } else if has(&["done", "finish", "complete", "exit", "idle"]) {
@@ -432,7 +427,7 @@ pub fn install(n: Arc<Notifier>) {
     let _ = GLOBAL.set(n);
 }
 
-/// The send API for other features (workflows, slack, plugins). Fails with `NotSupported`
+/// The send API for other features (workflows, plugins). Fails with `NotSupported`
 /// when no notifier is installed (headless tools, tests).
 pub fn send_notification(r: &NotifyRequest) -> Result<Outcome, BridgeError> {
     GLOBAL

@@ -1,10 +1,7 @@
 use crate::{
     bulk::Batch,
     keymap::Action,
-    model::{
-        AnuAct, ClaudeLink, Confirm, ConfirmKind, Mode, PrLink, SlackAct, SlackThreadItem, Toast,
-        UiState,
-    },
+    model::{AnuAct, ClaudeLink, Confirm, ConfirmKind, Mode, PrLink, Toast, UiState},
     palette,
     wizard::{WizardProgress, WizardRun},
 };
@@ -46,9 +43,6 @@ pub enum Cmd {
     /// New sessions run under this (configured) profile; an in-memory orchestrator
     /// setting, validated again there. Running sessions keep theirs.
     SwitchProfile(String),
-    /// A Slack thread act (open / mark read / unfollow / reply / follow); the app runs it
-    /// off the UI thread and the outcome comes back as a toast.
-    Slack(SlackAct),
     /// An anu.network act (use identity / preview / post). `Post` only comes from Enter
     /// in `Mode::AnuPreview`; the app runs it off the UI thread and answers with a toast.
     Anu(AnuAct),
@@ -1033,57 +1027,6 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.wf_log_open = !st.wf_log_open;
             vec![]
         }
-        Action::ToggleSlack => {
-            if matches!(st.mode, Mode::Slack) {
-                st.mode = Mode::Normal;
-                return vec![];
-            }
-            if !st.slack_on {
-                return toast(st, SLACK_OFF);
-            }
-            st.help = false;
-            st.mode = Mode::Slack;
-            st.choice = 0;
-            st.slack_pick = st.slack.first().map(|t| t.id);
-            vec![]
-        }
-        Action::SlackFollowOpen => {
-            if !st.slack_on {
-                return toast(st, SLACK_OFF);
-            }
-            st.mode = Mode::SlackFollow { buf: String::new() };
-            vec![]
-        }
-        Action::SlackReplyStart => match (&st.mode, slack_row(st)) {
-            (Mode::Slack, Some(t)) => {
-                st.mode = Mode::SlackReply {
-                    buf: String::new(),
-                    id: t.id,
-                    mention: true,
-                };
-                vec![]
-            }
-            (Mode::Slack, None) => toast(st, "No thread selected"),
-            _ => vec![],
-        },
-        Action::SlackToggleMention => {
-            if let Mode::SlackReply { mention, .. } = &mut st.mode {
-                *mention = !*mention;
-            }
-            vec![]
-        }
-        Action::SlackRead | Action::SlackUnfollow if matches!(st.mode, Mode::Slack) => {
-            let Some(t) = slack_row(st) else {
-                return toast(st, "No thread selected");
-            };
-            let id = t.id;
-            vec![Cmd::Slack(if a == Action::SlackRead {
-                SlackAct::Read(id)
-            } else {
-                SlackAct::Unfollow(id)
-            })]
-        }
-        Action::SlackRead | Action::SlackUnfollow => vec![],
         Action::AnuComposeOpen => {
             if st.anu.is_empty() {
                 return toast(st, ANU_OFF);
@@ -1321,15 +1264,11 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 Mode::Palette => palette_hits(st).len(),
                 Mode::Snooze { .. } => crate::duration::SNOOZE_PRESETS.len(),
                 Mode::Notices => st.notices.len(),
-                Mode::Slack => st.slack.len(),
                 _ => wizard_matches(st, ctx.cfg).len(),
             };
             if n > 0 {
                 let step = if a == Action::ChoiceNext { 1 } else { n - 1 };
                 st.choice = (st.choice.min(n - 1) + step) % n;
-                if matches!(st.mode, Mode::Slack) {
-                    st.slack_pick = st.slack.get(st.choice).map(|t| t.id);
-                }
             }
             vec![]
         }
@@ -1348,11 +1287,6 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         },
         // A palette row is picked by its place in the list that is on screen, never by
         // its text (a session may be titled like a command).
-        Action::PickHit(i) if matches!(st.mode, Mode::Slack) => {
-            st.choice = i;
-            st.slack_pick = st.slack.get(i).map(|t| t.id);
-            reduce_inner(st, Action::Submit, ctx)
-        }
         Action::PickHit(i) if matches!(st.mode, Mode::Notices) => {
             st.choice = i;
             reduce_inner(st, Action::Submit, ctx)
@@ -1487,13 +1421,6 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 Mode::AnuCompose {
                     buf: std::mem::take(text),
                 }
-            } else if matches!(st.mode, Mode::SlackReply { .. }) {
-                st.choice = st
-                    .slack
-                    .iter()
-                    .position(|t| Some(t.id) == st.slack_pick)
-                    .unwrap_or(0);
-                Mode::Slack
             } else {
                 Mode::Normal
             };
@@ -1579,37 +1506,6 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                     }
                 }
             }
-            // Enter / `o` in the list: open in Slack (the app marks it read).
-            Mode::Slack => {
-                st.mode = Mode::Slack;
-                match slack_row(st) {
-                    None => toast(st, "No thread selected"),
-                    Some(t) if !t.link_ok => toast(
-                        st,
-                        "That thread's link is not a Slack thread link — not opened",
-                    ),
-                    Some(t) => vec![Cmd::Slack(SlackAct::Open(t.id))],
-                }
-            }
-            Mode::SlackReply { buf, id, mention } => {
-                if buf.trim().is_empty() {
-                    st.mode = Mode::SlackReply { buf, id, mention };
-                    return toast(st, "Nothing to send — type a reply first");
-                }
-                st.mode = Mode::Slack;
-                vec![Cmd::Slack(SlackAct::Reply {
-                    id,
-                    text: buf,
-                    mention,
-                })]
-            }
-            Mode::SlackFollow { buf } => {
-                if buf.trim().is_empty() {
-                    st.mode = Mode::SlackFollow { buf };
-                    return toast(st, "Paste a Slack thread link first");
-                }
-                vec![Cmd::Slack(SlackAct::Follow(buf.trim().to_string()))]
-            }
             // Enter in the compose box only asks for the preview; the text stays here
             // until the app answers (`anu_previewed`) or reports why it cannot.
             Mode::AnuCompose { buf } => {
@@ -1690,49 +1586,6 @@ pub fn anu_previewed(st: &mut UiState, text: String, code: String, render: Strin
     if matches!(&st.mode, Mode::AnuCompose { buf } if *buf == text) {
         st.mode = Mode::AnuPreview { text, code, render };
     }
-}
-
-const SLACK_OFF: &str = "Slack thread following is off (bridges.slack_threads) or has no token";
-/// Longest reply / link the prompt takes (Slack itself caps a message far above this).
-const SLACK_MAX_REPLY: usize = 4000;
-const SLACK_MAX_LINK: usize = 512;
-
-/// The highlighted thread of the Slack list.
-fn slack_row(st: &UiState) -> Option<SlackThreadItem> {
-    st.slack
-        .get(st.choice.min(st.slack.len().saturating_sub(1)))
-        .cloned()
-}
-
-/// Unread first, then newest, then by id (a stable order for the highlight).
-pub fn slack_sorted(mut items: Vec<SlackThreadItem>) -> Vec<SlackThreadItem> {
-    items.sort_by(|a, b| {
-        (a.unread == 0)
-            .cmp(&(b.unread == 0))
-            .then(b.updated_at.cmp(&a.updated_at))
-            .then(a.id.cmp(&b.id))
-    });
-    items
-}
-
-/// Take a fresh list of followed threads: unread first, then newest. The highlight stays
-/// on the same thread when rows move; when it is gone it stays on the same place.
-pub fn set_slack(st: &mut UiState, items: Vec<SlackThreadItem>) {
-    let items = slack_sorted(items);
-    let in_list = matches!(st.mode, Mode::Slack | Mode::SlackReply { .. });
-    let kept = st
-        .slack_pick
-        .and_then(|p| items.iter().position(|t| t.id == p));
-    if in_list {
-        match kept {
-            Some(i) => st.choice = i,
-            None => {
-                st.choice = st.choice.min(items.len().saturating_sub(1));
-                st.slack_pick = items.get(st.choice).map(|t| t.id);
-            }
-        }
-    }
-    st.slack = items;
 }
 
 fn palette_hits(st: &UiState) -> Vec<palette::PaletteItem> {
@@ -1884,27 +1737,13 @@ pub fn type_text(st: &mut UiState, text: &str) {
                 st.search_jump = true;
             }
         }
-        Mode::SlackReply { buf, .. } => {
-            if buf.chars().count() + text.chars().count() <= SLACK_MAX_REPLY {
-                buf.push_str(text);
-            }
-        }
-        Mode::SlackFollow { buf } => {
-            if buf.chars().count() + text.chars().count() <= SLACK_MAX_LINK {
-                buf.push_str(text);
-            }
-        }
         Mode::AnuCompose { buf } => {
             if buf.chars().count() + text.chars().count() <= ANU_MAX_TEXT {
                 buf.push_str(text);
             }
         }
-        Mode::Normal
-        | Mode::Confirm(_)
-        | Mode::Notices
-        | Mode::Inbox
-        | Mode::Slack
-        | Mode::AnuPreview { .. } => {}
+        Mode::Normal | Mode::Confirm(_) | Mode::Notices | Mode::Inbox | Mode::AnuPreview { .. } => {
+        }
     }
 }
 
@@ -1921,8 +1760,6 @@ pub fn backspace(st: &mut UiState) {
         Mode::Note { buf, .. }
         | Mode::Snooze { buf, .. }
         | Mode::Narro { buf, .. }
-        | Mode::SlackReply { buf, .. }
-        | Mode::SlackFollow { buf }
         | Mode::AnuCompose { buf } => {
             buf.pop();
         }
@@ -1945,11 +1782,7 @@ pub fn backspace(st: &mut UiState) {
                 st.search_jump = false;
             }
         }
-        Mode::Normal
-        | Mode::Confirm(_)
-        | Mode::Notices
-        | Mode::Inbox
-        | Mode::Slack
-        | Mode::AnuPreview { .. } => {}
+        Mode::Normal | Mode::Confirm(_) | Mode::Notices | Mode::Inbox | Mode::AnuPreview { .. } => {
+        }
     }
 }

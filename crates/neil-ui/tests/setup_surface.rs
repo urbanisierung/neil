@@ -67,7 +67,7 @@ fn palette_has_setup_group() {
     let c = cfg();
     let mut state = State::default();
     state.mark_done(Step::Location);
-    state.mark_skipped(Step::Slack);
+    state.mark_skipped(Step::Narro);
     let st = with_setup(info(state, found()));
     let all = palette::snapshot(&st, &c, None, None, 0);
     let l: Vec<&str> = all.iter().map(|p| p.label.as_str()).collect();
@@ -77,7 +77,6 @@ fn palette_has_setup_group() {
         "Setup: Repositories",
         "Setup: Notifications",
         "Setup: Pull requests (gh)",
-        "Setup: Slack",
         "Setup: Browser checks (Narro)",
         "Setup: Web page",
         "Setup: Backups",
@@ -89,12 +88,15 @@ fn palette_has_setup_group() {
         assert!(l.contains(&want), "missing {want}");
     }
     // Done and skipped steps are still listed; optional steps open: gh narro web backup profile
-    // notify repos (location done, slack skipped).
-    assert!(l.contains(&"Setup: continue (7 left)"), "{l:?}");
+    // notify repos (location done, narro skipped).
+    assert!(l.contains(&"Setup: continue (6 left)"), "{l:?}");
     let loc = all.iter().find(|p| p.label == "Setup: Where sessions run");
     assert!(loc.unwrap().detail.contains("done"));
-    let slack = all.iter().find(|p| p.label == "Setup: Slack").unwrap();
-    assert!(slack.detail.contains("skipped"));
+    let narro = all
+        .iter()
+        .find(|p| p.label == "Setup: Browser checks (Narro)")
+        .unwrap();
+    assert!(narro.detail.contains("skipped"));
     assert_eq!(
         all.iter()
             .find(|p| p.label == "Setup: Repositories")
@@ -335,8 +337,8 @@ fn actions() {
     // Bindable.
     assert_eq!(Action::parse("open_setup"), Some(Action::OpenSetup(None)));
     assert_eq!(
-        Action::parse("open_setup:slack"),
-        Some(Action::OpenSetup(Some(Step::Slack)))
+        Action::parse("open_setup:narro"),
+        Some(Action::OpenSetup(Some(Step::Narro)))
     );
     assert_eq!(Action::parse("open_setup:nope"), None);
     let c2 = load_str(&format!(
@@ -355,8 +357,8 @@ fn actions() {
     // Each resolves from the palette and ends as a command.
     let mut st = with_setup(info(State::default(), found()));
     let want: [(&str, Check); 5] = [
-        ("Setup: Slack", |c| {
-            matches!(c, [Cmd::OpenSetup(Some(Step::Slack))])
+        ("Setup: Browser checks (Narro)", |c| {
+            matches!(c, [Cmd::OpenSetup(Some(Step::Narro))])
         }),
         ("Setup: continue", |c| matches!(c, [Cmd::OpenSetup(None)])),
         ("Settings: open config file", |c| {

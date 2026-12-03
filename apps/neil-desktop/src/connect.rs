@@ -13,14 +13,14 @@
 use crate::{cli::ConnectArgs, wire};
 use neil_core::config::{
     Config, ValidateCtx, expand_home,
-    profile::{profile_env_var, secret_account, secret_env_var},
+    profile::{secret_account, secret_env_var},
     user_config_path, validate,
 };
 use neil_core::integrations::{
     self as ig, AnuFacts, AnuIdentityFacts, BackupFacts, ClaudeFacts, Facts, Features, FieldKind,
-    Fix, GhFacts, GhState, Id, NarroFacts, PluginFacts, Report, SecretSource, Shape,
-    SlackThreadsFacts, Status, TestOutcome, ToolFacts, ToolSecretFacts, ToolsFacts, WebFacts,
-    WorkflowFacts, WorkflowFile, WorkflowSecret, spec,
+    Fix, GhFacts, GhState, Id, NarroFacts, PluginFacts, Report, SecretSource, Shape, Status,
+    TestOutcome, ToolFacts, ToolSecretFacts, ToolsFacts, WebFacts, WorkflowFacts, WorkflowFile,
+    WorkflowSecret, spec,
 };
 use neil_core::onboard::{
     Claude, Limits, Probe, SystemProbe, detect_claude,
@@ -159,7 +159,7 @@ fn named_secret(profile: &str, name: &str) -> Option<SecretSource> {
 /// One secret a card can ask for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SecretTarget {
-    /// Keychain secret name (`slack-user`, `anu-me`, `gh-token`); the account is per profile.
+    /// Keychain secret name (`anu-me`, `gh-token`); the account is per profile.
     pub name: String,
     pub label: String,
     pub shape: Shape,
@@ -199,25 +199,6 @@ pub fn secrets(ctx: &Ctx, id: Id, entry: Option<&str>) -> Result<Vec<SecretTarge
     let profile = ctx.profile(&cfg);
     let f = gather_with(ctx, &cfg, &profile, false);
     Ok(match id {
-        Id::SlackThreads => {
-            let t = cfg.bridges.slack_threads.clone().unwrap_or_default();
-            let (name, env_var, storable) = match t.credential.split_once(':') {
-                Some(("keychain", n)) => (
-                    n.to_string(),
-                    Some(f.slack_threads.env_fallback.clone()),
-                    true,
-                ),
-                Some(("env", v)) => (
-                    "slack-user".into(),
-                    Some(profile_env_var(&profile, v)),
-                    false,
-                ),
-                _ => return Err(format!("credential {:?} is invalid", t.credential)),
-            };
-            let mut s = target_from(id, name, f.slack_threads.token.clone(), env_var);
-            s.storable = storable;
-            vec![s]
-        }
         Id::Anu => f
             .anu
             .identities
@@ -287,7 +268,7 @@ fn no_keychain_message(t: &SecretTarget) -> String {
 }
 
 /// Store a secret in the OS keychain after checking its shape. `name` is one of
-/// [`secrets`]' names (for Slack threads also `slack-user`). Returns what to tell the user;
+/// [`secrets`]' names. Returns what to tell the user;
 /// never the value.
 ///
 /// # Errors
@@ -296,17 +277,14 @@ pub fn set_secret(ctx: &Ctx, id: Id, name: &str, value: &str) -> Result<String, 
     let cfg = ctx.config()?;
     let profile = ctx.profile(&cfg);
     let targets = secrets(ctx, id, None)?;
-    let t = targets
-        .iter()
-        .find(|t| t.name == name || (id == Id::SlackThreads && name == "slack-user"))
-        .ok_or_else(|| {
-            let names: Vec<&str> = targets.iter().map(|t| t.name.as_str()).collect();
-            if names.is_empty() {
-                format!("{id} has no secret to store")
-            } else {
-                format!("{id} has no secret {name:?} (one of: {})", names.join(", "))
-            }
-        })?;
+    let t = targets.iter().find(|t| t.name == name).ok_or_else(|| {
+        let names: Vec<&str> = targets.iter().map(|t| t.name.as_str()).collect();
+        if names.is_empty() {
+            format!("{id} has no secret to store")
+        } else {
+            format!("{id} has no secret {name:?} (one of: {})", names.join(", "))
+        }
+    })?;
     ig::check_shape(t.shape, value).map_err(|e| e.to_string())?;
     if !t.storable {
         return Err(format!(
@@ -391,10 +369,12 @@ fn gather_with(ctx: &Ctx, cfg: &Config, profile: &str, probes: bool) -> Facts {
         config_file: ctx.target(),
         claude,
         gh,
-        slack_threads: slack_facts(cfg, profile),
         slack: ig::SlackFacts {
-            configured: cfg.bridges.slack.is_some(),
-            enabled: cfg.bridges.slack.as_ref().is_some_and(|s| s.enabled),
+            via: if probes {
+                slack_via(&SystemSlackSource, cfg, &home)
+            } else {
+                None
+            },
         },
         notify: ig::NotifyFacts {
             enabled: cfg.notify.enabled,
@@ -486,46 +466,89 @@ fn gh_facts(_p: &dyn Probe, cfg: &Config) -> GhFacts {
     }
 }
 
-/// Variables that commonly hold a Slack user token.
-const SLACK_ENV_OFFERS: [&str; 2] = ["SLACK_USER_TOKEN", "SLACK_TOKEN"];
+/// What the Slack detection reads: `claude mcp list` and Claude's JSON files. Injectable.
+trait SlackSource {
+    /// Output of `claude mcp list`; `None` when Claude is missing, fails or is too slow.
+    fn mcp_list(&self, claude_bin: &str) -> Option<String>;
+    fn read(&self, path: &Path) -> Option<String>;
+    fn env(&self, key: &str) -> Option<String>;
+    fn cwd(&self) -> Option<PathBuf>;
+}
 
-fn slack_facts(cfg: &Config, profile: &str) -> SlackThreadsFacts {
-    let configured = cfg.bridges.slack_threads.is_some();
-    let t = cfg.bridges.slack_threads.clone().unwrap_or_default();
-    let env_fallback =
-        secret_env_var(profile, "slack-user").unwrap_or_else(|| "NEIL_SECRET_SLACK_USER".into());
-    let (token, reads) = match t.credential.split_once(':') {
-        Some(("keychain", n)) if !n.is_empty() => {
-            let account = secret_account(profile, n);
-            (
-                keychain_has(&account).then_some(SecretSource::Keychain { account }),
-                None,
-            )
+struct SystemSlackSource;
+
+impl SlackSource for SystemSlackSource {
+    fn mcp_list(&self, claude_bin: &str) -> Option<String> {
+        let bin = find_bin(&SystemProbe, claude_bin, &home())?;
+        // `claude mcp list` checks each server's health itself; Neil adds no request.
+        match run_capture(&bin, &["mcp", "list"], Duration::from_secs(4)) {
+            Some((0, out)) => Some(out),
+            _ => None,
         }
-        Some(("env", v)) if !v.is_empty() => {
-            let var = profile_env_var(profile, v);
-            (
-                env_set(&var).then(|| SecretSource::Env { var: var.clone() }),
-                Some(var),
-            )
-        }
-        _ => (None, None),
-    };
-    let env_offers = std::iter::once(env_fallback.clone())
-        .chain(SLACK_ENV_OFFERS.iter().map(|s| s.to_string()))
-        .filter(|v| Some(v) != reads.as_ref() && env_set(v))
-        .collect();
-    SlackThreadsFacts {
-        configured,
-        enabled: t.enabled,
-        claude_user_id: t.claude_user_id,
-        channels: t.channels,
-        workspace_host: t.workspace_host,
-        credential: t.credential,
-        token,
-        env_offers,
-        env_fallback,
     }
+    fn read(&self, path: &Path) -> Option<String> {
+        // A settings file is small; refuse anything odd.
+        let m = std::fs::metadata(path).ok()?;
+        (m.is_file() && m.len() <= 4 << 20)
+            .then(|| std::fs::read_to_string(path).ok())
+            .flatten()
+    }
+    fn env(&self, key: &str) -> Option<String> {
+        std::env::var(key).ok().filter(|v| !v.is_empty())
+    }
+    fn cwd(&self) -> Option<PathBuf> {
+        std::env::current_dir().ok()
+    }
+}
+
+/// Slack through Claude: a Slack MCP server / connector Claude Code has. `claude mcp list`
+/// first (health, and connectors that have no file), then the config files:
+/// `~/.claude.json`, the Claude config dir's `settings.json`, the project's `.mcp.json` and
+/// `.claude/settings*.json`. Reads only; never a value or header.
+fn slack_via(src: &dyn SlackSource, cfg: &Config, home: &Path) -> Option<ig::SlackVia> {
+    let cwd = src.cwd();
+    let cwd_s = cwd
+        .as_deref()
+        .map(|c| c.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let cli = src
+        .mcp_list(&cfg.global.claude_bin)
+        .map(|o| ig::parse_mcp_list(&o))
+        .unwrap_or_default();
+    let dir = src
+        .env("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".claude"));
+    let mut files: Vec<(String, PathBuf)> = vec![
+        ("~/.claude.json".into(), home.join(".claude.json")),
+        ("Claude settings.json".into(), dir.join("settings.json")),
+    ];
+    if dir != home.join(".claude") {
+        files.push(("Claude .claude.json".into(), dir.join(".claude.json")));
+    }
+    if let Some(c) = &cwd {
+        files.push((".mcp.json".into(), c.join(".mcp.json")));
+        files.push((
+            ".claude/settings.json".into(),
+            c.join(".claude/settings.json"),
+        ));
+        files.push((
+            ".claude/settings.local.json".into(),
+            c.join(".claude/settings.local.json"),
+        ));
+    }
+    let parsed: Vec<(String, Vec<ig::McpServer>)> = files
+        .into_iter()
+        .filter_map(|(label, path)| {
+            let text = src.read(&path)?;
+            Some((label, ig::parse_mcp_json(&text, &cwd_s)))
+        })
+        .collect();
+    let refs: Vec<(&str, Vec<ig::McpServer>)> = parsed
+        .iter()
+        .map(|(l, v)| (l.as_str(), v.clone()))
+        .collect();
+    ig::detect_slack(&cli, &refs)
 }
 
 fn anu_facts(p: &dyn Probe, file: &Path, profile: &str) -> AnuFacts {
@@ -829,7 +852,7 @@ fn first_lines(s: &str, n: usize) -> Vec<String> {
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .take(n)
-        .map(neil_bridge::slack_threads::sanitize_line)
+        .map(|l| l.chars().filter(|c| !c.is_control()).collect::<String>())
         .collect()
 }
 
@@ -898,34 +921,20 @@ async fn run_test(
                 None => TestOutcome::failed(vec!["gh auth status did not answer".into()]),
             }
         }
-        Id::SlackThreads => {
-            let t = cfg.bridges.slack_threads.clone().unwrap_or_default();
-            let api = match crate::slack_threads::http_api(&t, profile) {
-                Ok((api, _)) => api,
-                Err(e) => return TestOutcome::failed(vec![e.to_string()]),
-            };
-            match api.auth_info().await {
-                Ok(a) => {
-                    let mut l = vec![format!(
-                        "connected as {} ({}) in {}",
-                        if a.user.is_empty() { "?" } else { &a.user },
-                        a.user_id,
-                        if a.team.is_empty() { "?" } else { &a.team }
-                    )];
-                    if !a.host.is_empty() {
-                        l.push(format!("workspace {}", a.host));
-                    }
-                    TestOutcome::ok(l)
-                }
-                Err(e) => TestOutcome::failed(vec![
-                    format!("Slack refused the token: {e}"),
-                    "Check that it is the User OAuth Token (xoxp-) with the three scopes".into(),
-                ]),
+        Id::Slack => {
+            // Read-only: Neil only reports what Claude has.
+            let r = ig::assess(Id::Slack, &gather(ctx));
+            let mut l = vec![r.summary.clone()];
+            l.extend(r.problems.iter().map(|p| p.what.clone()));
+            if r.status == Status::Unavailable {
+                l.push(ig::SLACK_HOWTO.into());
+            }
+            if r.status == Status::Connected {
+                TestOutcome::ok(l)
+            } else {
+                TestOutcome::failed(l)
             }
         }
-        Id::Slack => TestOutcome::failed(vec![
-            "Slack notifications are not available in this build; use Slack threads".into(),
-        ]),
         Id::Notify => {
             let ncfg = cfg.notify.clone();
             blocking(move || {
@@ -1201,7 +1210,7 @@ fn split_list(v: &str) -> Vec<String> {
 }
 
 /// Parse a typed value for `f`, with field-specific checks.
-fn field_value(id: Id, f: &ig::FieldSpec, v: &str) -> Result<toml::Value, String> {
+fn field_value(f: &ig::FieldSpec, v: &str) -> Result<toml::Value, String> {
     let bad = |why: &str| Err(format!("{}: {why}", f.key));
     let v = v.trim();
     Ok(match f.kind {
@@ -1211,15 +1220,6 @@ fn field_value(id: Id, f: &ig::FieldSpec, v: &str) -> Result<toml::Value, String
         },
         FieldKind::List => {
             let items = split_list(v);
-            if id == Id::SlackThreads
-                && f.key == "channels"
-                && let Some(c) = items.iter().find(|c| !slack_id(c, &['C', 'G']))
-            {
-                return Err(format!(
-                    "channels: {c:?} is not a channel id (C… or G…); {}",
-                    f.hint
-                ));
-            }
             toml::Value::Array(items.into_iter().map(toml::Value::String).collect())
         }
         FieldKind::Number => match v.parse::<i64>() {
@@ -1234,22 +1234,9 @@ fn field_value(id: Id, f: &ig::FieldSpec, v: &str) -> Result<toml::Value, String
             if v.contains(['\n', '\r', '\0']) {
                 return bad("one line only");
             }
-            if id == Id::SlackThreads && f.key == "claude_user_id" && !slack_id(v, &['U', 'W']) {
-                return Err(format!(
-                    "claude_user_id: {v:?} is not a member id (U…); {}",
-                    f.hint
-                ));
-            }
             toml::Value::String(v.to_string())
         }
     })
-}
-
-fn slack_id(s: &str, first: &[char]) -> bool {
-    s.len() >= 3
-        && s.starts_with(first)
-        && s.chars()
-            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
 }
 
 /// Save field values for `id` (`--set key=value`; keys as in [`ig::Spec::fields`] or full
@@ -1261,7 +1248,7 @@ fn slack_id(s: &str, first: &[char]) -> bool {
 pub fn save(ctx: &Ctx, id: Id, sets: &[(String, String)]) -> Result<String, String> {
     let s = spec(id);
     match id {
-        Id::Slack => return Err(unavailable_slack()),
+        Id::Slack => return Err(slack_read_only()),
         Id::Anu => return save_anu(ctx, sets),
         Id::Github => {
             if let Some((k, _)) = sets.first() {
@@ -1297,7 +1284,7 @@ pub fn save(ctx: &Ctx, id: Id, sets: &[(String, String)]) -> Result<String, Stri
         let path = f
             .path
             .ok_or_else(|| format!("{} is not a neil.toml setting", f.key))?;
-        edits.sets.push((path.into(), field_value(id, f, v)?));
+        edits.sets.push((path.into(), field_value(f, v)?));
     }
     if let Some(k) = s.enable_key
         && !edits.sets.iter().any(|(p, _)| p == k)
@@ -1309,9 +1296,9 @@ pub fn save(ctx: &Ctx, id: Id, sets: &[(String, String)]) -> Result<String, Stri
     Ok(format!("wrote {} to {}", keys.join(", "), target.display()))
 }
 
-fn unavailable_slack() -> String {
-    "Slack notifications are not available in this build; use Slack threads \
-     (neil connect slack-threads)"
+fn slack_read_only() -> String {
+    "Slack comes through Claude's Slack connector; there is nothing to set in Neil. \
+     Add or sign in to the connector in Claude."
         .into()
 }
 
@@ -1381,7 +1368,7 @@ fn save_anu(ctx: &Ctx, sets: &[(String, String)]) -> Result<String, String> {
 pub fn set_enabled(ctx: &Ctx, id: Id, on: bool) -> Result<String, String> {
     let word = if on { "on" } else { "off" };
     let edits = match (id, spec(id).enable_key) {
-        (Id::Slack, _) => return Err(unavailable_slack()),
+        (Id::Slack, _) => return Err(slack_read_only()),
         (Id::Backup, _) => {
             let cfg = ctx.config()?;
             let cur = cfg.backup.as_ref().map_or(0, |b| b.interval_secs);
@@ -1487,10 +1474,6 @@ impl Hooks {
                     "narro was not found; install it: npm install -g @getnarro/cli".into(),
                 ])
                 .with_ms(12),
-                Id::SlackThreads => TestOutcome::failed(vec![
-                    "Slack refused the token: slack auth failed (invalid_auth)".into(),
-                ])
-                .with_ms(340),
                 _ => TestOutcome::ok(vec![format!("{id}: ok (demo)")]).with_ms(80),
             }),
             save: Arc::new(|id, _| Ok(format!("{id}: saved (demo, nothing written)"))),
@@ -1583,10 +1566,6 @@ pub fn card_fixture(id: Id) -> neil_ui::integrations::CardData {
             .collect()
     };
     let (values, secrets) = match id {
-        Id::SlackThreads => (
-            kv(&[("credential", "keychain:slack-user")]),
-            vec![target("slack-user", "Slack user token", None)],
-        ),
         Id::Narro => (
             kv(&[("allowed_hosts", "localhost"), ("bin", "narro")]),
             vec![],
@@ -1594,13 +1573,7 @@ pub fn card_fixture(id: Id) -> neil_ui::integrations::CardData {
         Id::Notify => (kv(&[("urgency", "normal"), ("sound", "true")]), vec![]),
         Id::Anu => (
             kv(&[("identity", "octo"), ("handle", "github:octocat")]),
-            vec![target(
-                "anu-octo",
-                "anu API key of octo",
-                Some(SecretSource::Keychain {
-                    account: "anu-octo".into(),
-                }),
-            )],
+            vec![target("anu-octo", "anu API key of octo", None)],
         ),
         Id::Workflows => (
             vec![],
@@ -1723,17 +1696,11 @@ fn missing_flags(ctx: &Ctx, cfg: &Config, r: &Report, entry: Option<&str>) -> Ve
             v.push(format!("--set {}={ph}", f.key));
         }
     }
-    if let Ok(ts) = secrets(ctx, r.id, entry)
-        && let Some(t) = ts.iter().find(|t| t.present.is_none() && t.storable)
+    if cfg!(feature = "keychain")
+        && let Ok(ts) = secrets(ctx, r.id, entry)
+        && ts.iter().any(|t| t.present.is_none() && t.storable)
     {
-        if cfg!(feature = "keychain") {
-            v.push("--token-stdin".into());
-        } else if r.id == Id::SlackThreads
-            && let Some(var) = &t.env_var
-        {
-            // No keychain: the token comes from the environment instead.
-            v.push(format!("--set credential=env:{var}"));
-        }
+        v.push("--token-stdin".into());
     }
     if v.is_empty() && r.status == Status::Off && (s.enable_key.is_some() || r.id == Id::Backup) {
         v.push("--on".into());
@@ -1764,7 +1731,13 @@ fn print_table(rs: &[Report]) {
 
 fn print_card(r: &Report) {
     let s = spec(r.id);
-    println!("{} — {}", s.name, r.status.label());
+    // Slack's state is a sentence ("via Claude (server)", "disabled for now").
+    let head = if r.id == Id::Slack {
+        r.summary.as_str()
+    } else {
+        r.status.label()
+    };
+    println!("{} — {head}", s.name);
     println!("{}", s.purpose);
     if !r.facts.is_empty() {
         println!("Found:");
@@ -1807,31 +1780,6 @@ fn exit_for(s: Status) -> ExitCode {
 
 fn report_for(ctx: &Ctx, id: Id) -> Report {
     ig::assess(id, &gather(ctx))
-}
-
-/// After `auth.test`: fill `workspace_host` when it is empty. Returns the line to print.
-async fn prefill_workspace(ctx: &Ctx) -> Option<String> {
-    let cfg = ctx.config().ok()?;
-    let t = cfg.bridges.slack_threads.clone().unwrap_or_default();
-    let profile = ctx.profile(&cfg);
-    let (api, _) = crate::slack_threads::http_api(&t, &profile).ok()?;
-    match api.auth_info().await {
-        Ok(a) => {
-            let mut line = format!("Slack says: {} ({}) in {}", a.user, a.user_id, a.team);
-            if t.workspace_host.is_empty() && !a.host.is_empty() {
-                match save(
-                    ctx,
-                    Id::SlackThreads,
-                    &[("workspace_host".into(), a.host.clone())],
-                ) {
-                    Ok(_) => line.push_str(&format!("; workspace_host = {}", a.host)),
-                    Err(e) => line.push_str(&format!("; could not save workspace_host: {e}")),
-                }
-            }
-            Some(line)
-        }
-        Err(e) => Some(format!("Slack refused the token: {e}")),
-    }
 }
 
 fn parse_sets(v: &[String]) -> Result<Vec<(String, String)>, String> {
@@ -2023,11 +1971,6 @@ pub async fn cli(a: ConnectArgs, explicit: Option<&Path>, profile: Option<&str>)
                 Err(e) => return fail(e),
             }
             drop(s);
-            if id == Id::SlackThreads
-                && let Some(l) = prefill_workspace(&ctx).await
-            {
-                println!("{l}");
-            }
         }
         return finish(&ctx, id, entry, a.json);
     }
@@ -2139,8 +2082,13 @@ async fn guided(ctx: &Ctx, id: Id, entry: Option<&str>) -> ExitCode {
             return exit_for(r.status);
         }
         Id::Slack => {
-            println!("{}", unavailable_slack());
-            return ExitCode::SUCCESS;
+            match &gather(ctx).slack.via {
+                Some(_) => println!(
+                    "Agent sessions can use it through Claude. Neil only reports it; sign in or change it in Claude."
+                ),
+                None => println!("{}", ig::SLACK_HOWTO),
+            }
+            return exit_for(r.status);
         }
         Id::Plugins => {
             println!(
@@ -2200,9 +2148,6 @@ async fn guided(ctx: &Ctx, id: Id, entry: Option<&str>) -> ExitCode {
         if !st.create_link.is_empty() {
             println!("  Create it here: {}", st.create_link);
         }
-        if id == Id::SlackThreads {
-            println!("  Then \"Install to workspace\" and copy the User OAuth Token.");
-        }
         if !st.create_command.is_empty() {
             println!("  Or run: {}", st.create_command);
         }
@@ -2218,18 +2163,8 @@ async fn guided(ctx: &Ctx, id: Id, entry: Option<&str>) -> ExitCode {
         }
         if !cfg!(feature = "keychain") {
             println!("  {}", no_keychain_message(st));
-            if id == Id::SlackThreads
-                && let Some(v) = &st.env_var
-                && t.yes(&format!("  Write credential = \"env:{v}\" now?"), true)
-            {
-                match save(ctx, id, &[("credential".into(), format!("env:{v}"))]) {
-                    Ok(m) => println!("  {m}"),
-                    Err(e) => eprintln!("neil: {e}"),
-                }
-            }
             continue;
         }
-        let mut stored = false;
         for _ in 0..3 {
             let Some(v) = t.secret(&format!(
                 "  Paste it ({}), Enter to skip: ",
@@ -2240,17 +2175,10 @@ async fn guided(ctx: &Ctx, id: Id, entry: Option<&str>) -> ExitCode {
             match set_secret(ctx, id, &st.name, &v) {
                 Ok(m) => {
                     println!("  {m}");
-                    stored = true;
                     break;
                 }
                 Err(e) => println!("  {e}"),
             }
-        }
-        if stored
-            && id == Id::SlackThreads
-            && let Some(l) = prefill_workspace(ctx).await
-        {
-            println!("  {l}");
         }
     }
 
@@ -2269,7 +2197,7 @@ async fn guided(ctx: &Ctx, id: Id, entry: Option<&str>) -> ExitCode {
             if v.is_empty() {
                 break;
             }
-            match field_value(id, f, &v) {
+            match field_value(f, &v) {
                 Ok(_) => {
                     sets.push((f.key.into(), v));
                     break;
@@ -2376,8 +2304,9 @@ async fn guided_github(ctx: &Ctx, t: &mut Term) -> ExitCode {
 
 // ---------- doctor ----------
 
-/// `neil doctor`'s integration lines: everything not off/unavailable. Only `claude` can
-/// fail; anything else that needs attention is a warning.
+/// `neil doctor`'s integration lines: everything not off/unavailable (Slack is always
+/// listed: "via Claude (<server>)" or "disabled for now"). Only `claude` can fail; anything
+/// else that needs attention is a warning.
 pub fn doctor_lines(paths: &[PathBuf]) -> Vec<(Id, crate::doctor::Status, String, Option<String>)> {
     use crate::doctor::Status as D;
     let ctx = Ctx {
@@ -2386,10 +2315,10 @@ pub fn doctor_lines(paths: &[PathBuf]) -> Vec<(Id, crate::doctor::Status, String
     };
     reports(&ctx)
         .into_iter()
-        .filter(|r| !matches!(r.status, Status::Off | Status::Unavailable))
+        .filter(|r| r.id == Id::Slack || !matches!(r.status, Status::Off | Status::Unavailable))
         .map(|r| {
             let st = match (r.status, spec(r.id).required) {
-                (Status::Connected, _) => D::Ok,
+                (Status::Connected | Status::Unavailable, _) => D::Ok,
                 (_, true) => D::Fail,
                 _ => D::Warn,
             };
@@ -2439,23 +2368,10 @@ nested = [{ W = { secret = "other" } }]"#,
 
     #[test]
     fn field_values_are_typed_and_checked() {
-        let s = spec(Id::SlackThreads);
-        let ch = s.field("channels").unwrap();
-        assert_eq!(
-            field_value(Id::SlackThreads, ch, "C1AB, G2CD").unwrap(),
-            toml::Value::Array(vec!["C1AB".into(), "G2CD".into()])
-        );
-        assert!(field_value(Id::SlackThreads, ch, "#general").is_err());
-        let u = s.field("claude_user_id").unwrap();
-        assert!(field_value(Id::SlackThreads, u, "U0123CLAUDE").is_ok());
-        assert!(field_value(Id::SlackThreads, u, "claude").is_err());
         let p = spec(Id::Web).field("port").unwrap();
-        assert_eq!(
-            field_value(Id::Web, p, "8080").unwrap(),
-            toml::Value::Integer(8080)
-        );
-        assert!(field_value(Id::Web, p, "0").is_err());
-        assert!(field_value(Id::Web, p, "70000").is_err());
+        assert_eq!(field_value(p, "8080").unwrap(), toml::Value::Integer(8080));
+        assert!(field_value(p, "0").is_err());
+        assert!(field_value(p, "70000").is_err());
     }
 
     #[test]
@@ -2474,13 +2390,71 @@ nested = [{ W = { secret = "other" } }]"#,
         assert!(!(h.test)(Id::Narro, None).ok);
         assert!(
             (h.set_secret)(
-                Id::SlackThreads,
-                "slack-user".into(),
-                Zeroizing::new("xoxb-1234567890-abcdef".into())
+                Id::Anu,
+                "anu-octo".into(),
+                Zeroizing::new("two words".into())
             )
             .unwrap_err()
-            .contains("bot token")
+            .contains("spaces")
         );
+    }
+
+    struct FakeSource {
+        list: Option<&'static str>,
+        files: Vec<(&'static str, &'static str)>,
+    }
+    impl SlackSource for FakeSource {
+        fn mcp_list(&self, _: &str) -> Option<String> {
+            self.list.map(String::from)
+        }
+        fn read(&self, path: &Path) -> Option<String> {
+            self.files
+                .iter()
+                .find(|(n, _)| path.ends_with(n))
+                .map(|(_, t)| t.to_string())
+        }
+        fn env(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn cwd(&self) -> Option<PathBuf> {
+            Some("/w".into())
+        }
+    }
+
+    #[test]
+    fn slack_is_found_via_claude_list_then_files() {
+        let cfg = Config::default();
+        let home = Path::new("/h");
+        let none = FakeSource {
+            list: None,
+            files: vec![],
+        };
+        assert!(slack_via(&none, &cfg, home).is_none());
+        let listed = FakeSource {
+            list: Some("claude.ai Slack: https://mcp.slack.com/mcp - ✓ Connected\n"),
+            files: vec![],
+        };
+        let v = slack_via(&listed, &cfg, home).unwrap();
+        assert_eq!(
+            (v.name.as_str(), v.health.as_str()),
+            ("claude.ai Slack", "connected")
+        );
+        // Claude missing: the files still tell.
+        let files = FakeSource {
+            list: None,
+            files: vec![(
+                ".mcp.json",
+                r#"{"mcpServers":{"slack":{"url":"https://mcp.slack.com/mcp"}}}"#,
+            )],
+        };
+        let v = slack_via(&files, &cfg, home).unwrap();
+        assert_eq!((v.name.as_str(), v.source.as_str()), ("slack", ".mcp.json"));
+        // Garbage in either place is tolerated.
+        let junk = FakeSource {
+            list: Some("error: boom"),
+            files: vec![("settings.json", "{{{")],
+        };
+        assert!(slack_via(&junk, &cfg, home).is_none());
     }
 
     #[test]

@@ -22,8 +22,6 @@ The footer badge names the mode: `NORMAL` (keys are actions), `INPUT` or `WIZARD
 
 In the inbox: `s` skips, `z` snoozes the highlighted session for 1 hour, `Ctrl+Y` copies the question.
 
-In the Slack threads list (palette: *Slack threads*, only when Slack thread following is on): `Enter` or `o` opens the thread in Slack and marks it read, `r` replies (`Tab` switches the `@Claude` mention, on by default), `m` marks read, `x` unfollows, `Esc` closes.
-
 ## Answer
 
 | Key | Action |

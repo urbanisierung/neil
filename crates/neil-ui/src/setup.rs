@@ -1373,7 +1373,6 @@ fn step_title(s: Step) -> &'static str {
         Step::Repos => "Repositories",
         Step::Notify => "Notifications",
         Step::Gh => "Pull requests",
-        Step::Slack => "Slack",
         Step::Narro => "Browser checks",
         Step::Web => "Web page",
         Step::Backup => "Backups",
@@ -1606,7 +1605,7 @@ pub fn step_view(ui: &SetupUi) -> Option<StepView> {
         Step::Notify => {
             v.title = "Should Neil notify you?".into();
             v.intro = "A desktop notification when a session needs you, only while Neil is not \
-                       focused. Slack: set up later."
+                       focused."
                 .into();
             let on = ui.answers.notify.unwrap_or(true);
             v.choices = vec![CheckLine {

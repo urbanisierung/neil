@@ -8,7 +8,7 @@ use super::{
     triage::{EndedPane, InboxOverlay},
     widgets::{
         AnuCompose, ConfirmDialog, DecisionCard, Dot, Empty, Hints, Notices, Palette, PillView,
-        SlackThreads, WfLog,
+        WfLog,
     },
 };
 use crate::{
@@ -57,7 +57,6 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         }
         // Batches run through `bulk::run` (see `dispatch`).
         Cmd::Batch(_)
-        | Cmd::Slack(_)
         | Cmd::Anu(_)
         | Cmd::CopyTerm { .. }
         | Cmd::CopyQuestion(_)
@@ -122,7 +121,6 @@ fn Main() -> Element {
             crate::prefs::load(dir).apply(&mut st);
             st.recent_repos = crate::recents::load(dir);
         }
-        st.slack_on = h.slack.is_some();
         // Setup info and safe mode (onboarding), when the shell supplies them.
         super::setup::initial(&mut st);
         super::integrations::initial(&mut st);
@@ -365,12 +363,6 @@ fn Main() -> Element {
                             ui.write().anu = al;
                         }
                     }
-                    if let Some(sl) = h.slack.as_ref() {
-                        let items = crate::slack_sorted((sl.list)());
-                        if ui.peek().slack != items {
-                            crate::set_slack(&mut ui.write(), items);
-                        }
-                    }
                     let n = (h.notices)();
                     if ui.peek().notices != n && !matches!(ui.peek().mode, Mode::Notices) {
                         ui.write().notices = n;
@@ -588,24 +580,6 @@ fn Main() -> Element {
                     Err(e) => crate::Toast::warn(format!("Plugin {plugin}: {e}")),
                 });
                 kick += 1;
-                continue;
-            }
-            // A Slack act may hit the network: it runs on the runtime, and its outcome (the
-            // app's own words, never message text or a token) comes back as a toast.
-            if let Cmd::Slack(act) = cmd {
-                let Some(sl) = h.slack.as_ref() else {
-                    continue;
-                };
-                let task = h.rt.spawn((sl.act)(act));
-                spawn(async move {
-                    let t = match tokio::task::unconstrained(task).await {
-                        Ok(Ok(m)) => crate::Toast::ok(m),
-                        Ok(Err(e)) => crate::Toast::error(view::slack_error(&e)),
-                        Err(e) => crate::Toast::error(format!("Slack: not done — {e}")),
-                    };
-                    ui.write().toast = Some(t);
-                    kick += 1;
-                });
                 continue;
             }
             // anu: switching identity and the preview are local and quick; only the post
@@ -984,7 +958,6 @@ fn Main() -> Element {
         crate::inbox::inbox_view(&st, &vs, &screen, &live, &keymap, now())
     });
     let notices = view::notices_view(&st, det.now.max(now()));
-    let slack = view::slack_threads_view(&st, det.now.max(now()));
     let anu = view::anu_view(&st);
     let theme = if st.light_theme { " theme-light" } else { "" };
     let palette = view::palette_view(&st, &keymap);
@@ -1291,9 +1264,6 @@ fn Main() -> Element {
             }
             if let Some(lines) = wf_log {
                 WfLog { lines, onaction: move |a| dispatch.call(a) }
-            }
-            if let Some(sv) = slack {
-                SlackThreads { v: sv, onaction: move |a| dispatch.call(a) }
             }
             if let Some(av) = anu {
                 AnuCompose { v: av }

@@ -49,7 +49,7 @@ These are the features the release builds use. Log level: `NEIL_LOG=debug` (defa
 - Rule-driven state/light/attention/queues (CEL), PR flow tracking, `neil explain <session>`.
 - Guarded input: answers/lines need a fresh PTY guard; writes only via compiled `gh` shapes, CAS-verified.
 - Optional browser checks through [Narro](https://getnarro.com) (screenshot, smoke UI test) on a URL you confirm, results in the inspector ([docs/NARRO.md](docs/NARRO.md)); off by default.
-- Slack/OS notifications, optional loopback-only web surface (per-launch token; open the `/auth/<token>` URL Neil prints at start), per-surface field/verb allowlists.
+- OS notifications, optional loopback-only web surface (per-launch token; open the `/auth/<token>` URL Neil prints at start), per-surface field/verb allowlists.
 - WebAssembly plugins (any language → component): sandboxed, capability-granted, off the hot path. See [docs/PLUGINS.md](docs/PLUGINS.md).
 
 Cargo features: `gui`, `ghostty` (needs Zig), `web` (default), `plugins` (default), `keychain`, `full`.
@@ -58,7 +58,7 @@ Cargo features: `gui`, `ghostty` (needs Zig), `web` (default), `plugins` (defaul
 
 `cargo run -p neil-desktop --features gui` — three panes: fleet, terminal, inspector.
 Design, interaction model and safety invariants: [docs/UX.md](docs/UX.md).
-Integrations (GitHub, Slack threads, Narro, tools, workflows, …) are set up and tested in one
+Integrations (GitHub, Slack through Claude's connector, Narro, tools, workflows, …) are set up and tested in one
 place: the hub (`Shift+C`) or `neil connect`, see [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 
 ![Sessions list with a decision card](docs/screenshots/02-fleet.png)
@@ -118,7 +118,7 @@ neil config explain [KEY]            # what a setting does, its default, current
 neil config path                     # the config layers, which exist, where `neil init` writes
 neil backup [--out PATH]             # consistent db snapshot (safe while running)
 neil restore PATH                    # replace the db from a backup (Neil must be quit)
-neil secret set slack-webhook        # stdin -> keychain (feature `keychain`)
+neil secret set <name>               # stdin -> keychain (feature `keychain`)
 neil connect [NAME] [--test|--on|--off|--forget|--set k=v --token-stdin] [--json]   # integrations: see, set up, test
 neil plugin install DIR | list [--json] | enable NAME --grant a,b|--grant-all | disable NAME | remove NAME
 ```

@@ -3,8 +3,7 @@
 use assert_cmd::Command;
 use std::path::{Path, PathBuf};
 
-const TOKEN: &str = "xoxp-1111111111-2222222222-connect-test-token";
-const BOT: &str = "xoxb-1111111111-2222222222-connect-bot-token";
+const KEY: &str = "anu_key_1111111111_connect_test";
 
 struct Env {
     home: tempfile::TempDir,
@@ -41,10 +40,6 @@ impl Env {
             .env_remove("NEIL_PROFILE")
             .env_remove("NEIL_TOOLS_FILE")
             .env_remove("NEIL_ANU_FILE")
-            .env_remove("NEIL_SECRET_SLACK_USER")
-            .env_remove("SLACK_USER_TOKEN")
-            .env_remove("SLACK_TOKEN")
-            .env_remove("NEIL_SLACK_API_BASE")
             .env_remove("CLAUDE_CONFIG_DIR");
         c
     }
@@ -74,7 +69,19 @@ fn json(o: &std::process::Output) -> serde_json::Value {
     serde_json::from_str(&out(o)).unwrap_or_else(|e| panic!("{e}: {}", both(o)))
 }
 
-const SLACK_READY: &str = "[bridges.slack_threads]\nenabled = true\nclaude_user_id = \"UCLAUDE\"\nchannels = [\"C0DEV\"]\ncredential = \"env:MY_SLACK_TOKEN\"\n";
+/// A fake `claude` that answers `mcp list` with `list` and everything else with a version.
+fn claude_with_mcp(e: &Env, list: &str) {
+    // Shell builtins only: the tests run with a PATH that holds just the fake programs.
+    let echo: String = list
+        .lines()
+        .map(|l| format!("echo '{}'; ", l.replace('\'', "")))
+        .collect();
+    fake(
+        &e.bin,
+        "claude",
+        &format!("case \"$1\" in mcp) {echo};; *) echo '2.0.0 (Claude Code)';; esac"),
+    );
+}
 
 #[test]
 fn table_lists_every_integration() {
@@ -86,7 +93,6 @@ fn table_lists_every_integration() {
     for id in [
         "claude",
         "github",
-        "slack-threads",
         "slack",
         "notify",
         "anu",
@@ -118,7 +124,7 @@ fn json_shape() {
     assert_eq!(o.status.code(), Some(0), "{}", both(&o));
     let v = json(&o);
     let a = v.as_array().unwrap();
-    assert_eq!(a.len(), 13);
+    assert_eq!(a.len(), 12);
     assert_eq!(a[0]["id"], "claude");
     assert_eq!(a[0]["status"], "connected");
     for r in a {
@@ -148,14 +154,12 @@ fn unknown_name_exit_2() {
 #[test]
 fn needs_setup_not_interactive_exit_3_lists_flags() {
     let e = Env::new();
-    e.write_cfg("[bridges.slack_threads]\nenabled = true\n");
-    let o = e.run(&["slack-threads"]);
+    fake(&e.bin, "narro", "echo 'narro 0.16.3'");
+    e.write_cfg("[integrations.narro]\nenabled = true\n");
+    let o = e.run(&["narro"]);
     assert_eq!(o.status.code(), Some(3), "{}", both(&o));
     let t = err(&o);
-    assert!(t.contains("--set claude_user_id="), "{t}");
-    assert!(t.contains("--set channels="), "{t}");
-    // No keychain in this build: the token comes from an env var named by `credential`.
-    assert!(t.contains("credential=env:NEIL_SECRET_SLACK_USER"), "{t}");
+    assert!(t.contains("--set allowed_hosts="), "{t}");
     assert!(out(&o).contains("needs setup"), "{}", out(&o));
 }
 
@@ -234,71 +238,98 @@ fn off_and_on_keep_settings() {
 }
 
 #[test]
-fn env_token_detected_never_printed() {
+fn slack_is_found_through_claude_and_read_only() {
     let e = Env::new();
-    e.write_cfg(SLACK_READY);
-    let o = e
-        .cmd(&["slack-threads", "--json"])
-        .env("MY_SLACK_TOKEN", TOKEN)
-        .output()
-        .unwrap();
-    let v = json(&o);
-    assert_eq!(v["status"], "connected", "{v}");
-    let facts = v["facts"].to_string();
-    assert!(facts.contains("environment MY_SLACK_TOKEN"), "{facts}");
-    assert!(!both(&o).contains(TOKEN));
-
-    // A token in a variable Neil does not read is offered, with the exact fix.
-    e.write_cfg("[bridges.slack_threads]\nenabled = true\nclaude_user_id = \"UCLAUDE\"\nchannels = [\"C0DEV\"]\n");
-    let o = e
-        .cmd(&["slack-threads"])
-        .env("SLACK_USER_TOKEN", TOKEN)
-        .write_stdin("")
-        .output()
-        .unwrap();
-    assert_eq!(o.status.code(), Some(3), "{}", both(&o));
-    let t = both(&o);
-    assert!(
-        t.contains("neil connect slack-threads --set credential=env:SLACK_USER_TOKEN"),
-        "{t}"
+    claude_with_mcp(
+        &e,
+        "Checking MCP server health...\nclaude.ai Slack: https://mcp.slack.com/mcp - ✓ Connected",
     );
-    assert!(!t.contains(TOKEN));
-}
-
-#[test]
-fn bot_token_refused_and_nothing_written() {
-    let e = Env::new();
+    let v = json(&e.run(&["slack", "--json"]));
+    assert_eq!(v["status"], "connected", "{v}");
+    assert_eq!(v["summary"], "via Claude (claude.ai Slack)");
+    let o = e.run(&["slack"]);
+    assert_eq!(o.status.code(), Some(0), "{}", both(&o));
+    assert!(
+        out(&o).contains("via Claude (claude.ai Slack)"),
+        "{}",
+        out(&o)
+    );
+    assert!(out(&o).contains("agent sessions can use it"), "{}", out(&o));
+    assert!(out(&o).contains("Slack — via Claude"), "{}", out(&o));
+    let o = e.run(&["slack", "--test"]);
+    assert_eq!(o.status.code(), Some(0), "{}", both(&o));
+    // Nothing to set, store, forget or switch: refused, nothing written.
+    for args in [
+        vec!["slack", "--set", "channel=C1"],
+        vec!["slack", "--off"],
+        vec!["slack", "--forget"],
+    ] {
+        let o = e.run(&args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", both(&o));
+    }
     let o = e
-        .cmd(&[
-            "slack-threads",
-            "--token-stdin",
-            "--set",
-            "claude_user_id=UCLAUDE",
-        ])
-        .write_stdin(format!("{BOT}\n"))
+        .cmd(&["slack", "--token-stdin"])
+        .write_stdin("whatever\n")
         .output()
         .unwrap();
     assert_eq!(o.status.code(), Some(2), "{}", both(&o));
-    let t = both(&o);
-    assert!(t.contains("bot token") && t.contains("xoxp-"), "{t}");
-    assert!(!t.contains(BOT));
     assert!(!e.cfg().exists(), "nothing written");
+    // The old name still works as an alias.
+    assert_eq!(json(&e.run(&["slack-threads", "--json"]))["id"], "slack");
 }
 
 #[test]
-fn token_stdin_without_keychain_names_the_variable() {
+fn slack_is_found_in_a_project_mcp_file_without_claude_output() {
     let e = Env::new();
-    let o = e
-        .cmd(&["slack-threads", "--token-stdin"])
-        .write_stdin(format!("{TOKEN}\n"))
-        .output()
-        .unwrap();
+    std::fs::write(
+        e.home.path().join(".mcp.json"),
+        r#"{"mcpServers":{"team-slack":{"type":"http","url":"https://mcp.slack.com/mcp"}}}"#,
+    )
+    .unwrap();
+    let v = json(&e.run(&["slack", "--json"]));
+    assert_eq!(v["status"], "connected", "{v}");
+    assert_eq!(v["summary"], "via Claude (team-slack)");
+    assert!(v["facts"].to_string().contains(".mcp.json"), "{v}");
+}
+
+#[test]
+fn slack_needing_sign_in_or_missing() {
+    let e = Env::new();
+    claude_with_mcp(
+        &e,
+        "slack: https://mcp.slack.com/mcp - ! Needs authentication",
+    );
+    let o = e.run(&["slack"]);
+    assert_eq!(o.status.code(), Some(3), "{}", both(&o));
+    assert!(both(&o).contains("signing in"), "{}", both(&o));
+    // No Slack server anywhere: disabled for now, with the one line on how to add it.
+    claude_with_mcp(&e, "github: https://x.example/mcp - ✓ Connected");
+    let o = e.run(&["slack"]);
+    assert_eq!(o.status.code(), Some(0), "{}", both(&o));
+    let t = out(&o);
+    assert!(t.contains("disabled for now"), "{t}");
+    assert!(t.contains("Add a Slack connector in Claude"), "{t}");
+}
+
+#[test]
+fn anu_secret_shape_is_checked_and_no_keychain_names_the_variable() {
+    let e = Env::new();
+    let anu = e.home.path().join("anu.toml");
+    let run = |key: &str| {
+        e.cmd(&["anu", "--set", "identity=octo", "--token-stdin"])
+            .env("NEIL_ANU_FILE", &anu)
+            .write_stdin(format!("{key}\n"))
+            .output()
+            .unwrap()
+    };
+    let o = run("two words");
+    assert_eq!(o.status.code(), Some(2), "{}", both(&o));
+    assert!(!both(&o).contains("two words"));
+    let o = run(KEY);
     assert_eq!(o.status.code(), Some(2), "{}", both(&o));
     let t = both(&o);
-    assert!(t.contains("NEIL_SECRET_SLACK_USER"), "{t}");
-    assert!(!t.contains(TOKEN));
-    let o = e.run(&["slack-threads", "--forget"]);
-    assert_eq!(o.status.code(), Some(2), "{}", both(&o));
+    assert!(t.contains("NEIL_SECRET_ANU_OCTO"), "{t}");
+    assert!(!t.contains(KEY));
 }
 
 #[test]
@@ -393,69 +424,4 @@ fn invalid_config_exit_2() {
     e.write_cfg("[global]\nmax_sessions = 3\n");
     let o = e.run(&["narro"]);
     assert_eq!(o.status.code(), Some(2), "{}", both(&o));
-}
-
-#[cfg(feature = "web")]
-mod slack_mock {
-    use super::*;
-    use axum::{Json, Router, http::HeaderMap, routing::get};
-    use serde_json::json;
-
-    fn mock() -> String {
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            rt.block_on(async move {
-                let app = Router::new().route(
-                    "/auth.test",
-                    get(|h: HeaderMap| async move {
-                        let ok = h
-                            .get("authorization")
-                            .and_then(|v| v.to_str().ok())
-                            .is_some_and(|v| v == format!("Bearer {TOKEN}"));
-                        if ok {
-                            Json(json!({"ok": true, "user_id": "UME", "user": "me",
-                                "team": "Acme", "url": "https://acme.slack.com/"}))
-                        } else {
-                            Json(json!({"ok": false, "error": "invalid_auth"}))
-                        }
-                    }),
-                );
-                let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-                tx.send(l.local_addr().unwrap()).unwrap();
-                axum::serve(l, app).await.unwrap();
-            });
-        });
-        format!("http://{}", rx.recv().unwrap())
-    }
-
-    #[test]
-    fn slack_test_uses_auth_test() {
-        let e = Env::new();
-        e.write_cfg(SLACK_READY);
-        let base = mock();
-        let o = e
-            .cmd(&["slack-threads", "--test"])
-            .env("NEIL_SLACK_API_BASE", &base)
-            .env("MY_SLACK_TOKEN", TOKEN)
-            .output()
-            .unwrap();
-        assert_eq!(o.status.code(), Some(0), "{}", both(&o));
-        let t = out(&o);
-        assert!(t.contains("connected as me (UME) in Acme"), "{t}");
-        assert!(t.contains("acme.slack.com"), "{t}");
-        assert!(!both(&o).contains(TOKEN));
-
-        let o = e
-            .cmd(&["slack-threads", "--test"])
-            .env("NEIL_SLACK_API_BASE", &base)
-            .env("MY_SLACK_TOKEN", "xoxp-0000000000-wrong-token-value")
-            .output()
-            .unwrap();
-        assert_eq!(o.status.code(), Some(1), "{}", both(&o));
-        assert!(out(&o).contains("invalid_auth"), "{}", out(&o));
-    }
 }

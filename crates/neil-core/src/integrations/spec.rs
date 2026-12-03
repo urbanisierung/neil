@@ -33,7 +33,7 @@ pub struct FieldSpec {
     pub label: &'static str,
     /// Fallback explanation for keys `config::docs` does not know.
     pub fallback_help: &'static str,
-    /// Where to find the value ("Open Claude's profile in Slack, then ⋮ → Copy member ID").
+    /// Where to find the value ("Open the Backups folder").
     pub hint: &'static str,
     pub required: bool,
     pub kind: FieldKind,
@@ -61,10 +61,6 @@ impl FieldSpec {
 /// What shape a secret must have before it is stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
-    /// Slack *user* OAuth token, `xoxp-…`.
-    SlackUserToken,
-    /// Slack incoming webhook URL.
-    SlackWebhook,
     /// Any single-line value without spaces.
     Opaque,
 }
@@ -73,8 +69,6 @@ impl Shape {
     /// A short hint for people ("starts with xoxp-").
     pub const fn hint(self) -> &'static str {
         match self {
-            Shape::SlackUserToken => "starts with xoxp-",
-            Shape::SlackWebhook => "https://hooks.slack.com/services/…",
             Shape::Opaque => "one line, no spaces",
         }
     }
@@ -86,7 +80,7 @@ pub struct SecretSpec {
     /// Keychain secret name; `<identity>` / `<entry>` is filled in per entry.
     pub name: &'static str,
     pub label: &'static str,
-    /// Page where the secret is created (for Slack threads see [`SecretSpec::create_link`]).
+    /// Page where the secret is created.
     pub create_url: &'static str,
     /// Or a command that prints it (`anu join --github`).
     pub create_command: &'static str,
@@ -96,13 +90,9 @@ pub struct SecretSpec {
 }
 
 impl SecretSpec {
-    /// The exact page to open: the Slack app manifest link with the scopes prefilled for the
-    /// Slack user token, else [`SecretSpec::create_url`].
+    /// The exact page to open.
     pub fn create_link(&self) -> String {
-        match self.shape {
-            Shape::SlackUserToken => super::slack_manifest_url("Neil"),
-            _ => self.create_url.to_string(),
-        }
+        self.create_url.to_string()
     }
 }
 
@@ -192,77 +182,6 @@ static CLAUDE_FIELDS: &[FieldSpec] = &[field(
     K::Path,
 )];
 
-static SLACK_THREADS_FIELDS: &[FieldSpec] = &[
-    hinted(
-        field(
-            "claude_user_id",
-            Some("bridges.slack_threads.claude_user_id"),
-            "Claude's member id",
-            true,
-            K::Text,
-        ),
-        "In Slack open Claude's profile, then ⋮ → Copy member ID (starts with U).",
-    ),
-    hinted(
-        field(
-            "channels",
-            Some("bridges.slack_threads.channels"),
-            "Channels",
-            true,
-            K::List,
-        ),
-        "In Slack open the channel details; the channel id (C… or G…) is at the bottom.",
-    ),
-    hinted(
-        field(
-            "workspace_host",
-            Some("bridges.slack_threads.workspace_host"),
-            "Workspace address",
-            false,
-            K::Text,
-        ),
-        "Filled in from the token after it is stored, e.g. acme.slack.com.",
-    ),
-    field(
-        "credential",
-        Some("bridges.slack_threads.credential"),
-        "Token location",
-        false,
-        K::Text,
-    ),
-    field(
-        "poll_secs",
-        Some("bridges.slack_threads.poll_secs"),
-        "Check every (seconds)",
-        false,
-        K::Number,
-    ),
-    field(
-        "lookback_hours",
-        Some("bridges.slack_threads.lookback_hours"),
-        "Look back (hours)",
-        false,
-        K::Number,
-    ),
-];
-
-static SLACK_FIELDS: &[FieldSpec] = &[
-    field(
-        "channel",
-        Some("bridges.slack.channel"),
-        "Channel",
-        true,
-        K::Text,
-    ),
-    field(
-        "allowed_user_ids",
-        Some("bridges.slack.allowed_user_ids"),
-        "Allowed users",
-        false,
-        K::List,
-    ),
-];
-
 static NOTIFY_FIELDS: &[FieldSpec] = &[
     field("urgency", Some("notify.urgency"), "Urgency", false, K::Text),
     field("sound", Some("notify.sound"), "Sound", false, K::Bool),
@@ -344,24 +263,6 @@ static BACKUP_FIELDS: &[FieldSpec] = &[
     ),
 ];
 
-static SLACK_USER: &[SecretSpec] = &[SecretSpec {
-    name: "slack-user",
-    label: "Slack user token",
-    create_url: "https://api.slack.com/apps?new_app=1",
-    create_command: "",
-    scopes: super::SLACK_USER_SCOPES,
-    shape: Shape::SlackUserToken,
-}];
-
-static SLACK_WEBHOOK: &[SecretSpec] = &[SecretSpec {
-    name: "slack-webhook",
-    label: "Slack incoming webhook",
-    create_url: "https://api.slack.com/messaging/webhooks",
-    create_command: "",
-    scopes: &[],
-    shape: Shape::SlackWebhook,
-}];
-
 static ANU_KEY: &[SecretSpec] = &[SecretSpec {
     name: "anu-<identity>",
     label: "anu API key",
@@ -380,7 +281,7 @@ static TOOL_SECRET: &[SecretSpec] = &[SecretSpec {
     shape: Shape::Opaque,
 }];
 
-static SPECS: [Spec; 13] = [
+static SPECS: [Spec; 12] = [
     Spec {
         id: Id::Claude,
         name: "Claude Code",
@@ -406,26 +307,14 @@ static SPECS: [Spec; 13] = [
         required: false,
     },
     Spec {
-        id: Id::SlackThreads,
-        name: "Slack threads",
-        purpose: "Follow Slack threads where Claude is working, and answer from Neil.",
-        docs: "docs/SLACK_THREADS.md",
-        needs: "a Slack user token, Claude's member id, channels",
-        enable_key: Some("bridges.slack_threads.enabled"),
-        fields: SLACK_THREADS_FIELDS,
-        secrets: SLACK_USER,
-        install: "",
-        required: false,
-    },
-    Spec {
         id: Id::Slack,
-        name: "Slack notifications",
-        purpose: "Send \"needs you\" notifications to a Slack channel.",
-        docs: "docs/NOTIFICATIONS.md",
-        needs: "an incoming webhook",
-        enable_key: Some("bridges.slack.enabled"),
-        fields: SLACK_FIELDS,
-        secrets: SLACK_WEBHOOK,
+        name: "Slack",
+        purpose: "Slack for agent sessions, through the Slack connector in Claude. Read-only here.",
+        docs: "docs/INTEGRATIONS.md",
+        needs: "a Slack connector set up in Claude",
+        enable_key: None,
+        fields: &[],
+        secrets: &[],
         install: "",
         required: false,
     },
@@ -582,30 +471,8 @@ mod tests {
     #[test]
     fn purposes_match_design_copy() {
         assert_eq!(
-            spec(Id::SlackThreads).purpose,
-            "Follow Slack threads where Claude is working, and answer from Neil."
-        );
-        assert_eq!(
             spec(Id::Backup).purpose,
             "Regular copies of Neil's database."
         );
-    }
-
-    #[test]
-    fn field_lookup_by_key_or_path() {
-        let s = spec(Id::SlackThreads);
-        assert_eq!(s.field("channels").unwrap().key, "channels");
-        assert_eq!(
-            s.field("bridges.slack_threads.claude_user_id").unwrap().key,
-            "claude_user_id"
-        );
-        assert!(s.field("token").is_none());
-        assert_eq!(s.required_fields().count(), 2);
-    }
-
-    #[test]
-    fn slack_secret_links_to_manifest() {
-        let l = spec(Id::SlackThreads).secrets[0].create_link();
-        assert!(l.starts_with("https://api.slack.com/apps?new_app=1&manifest_json="));
     }
 }
