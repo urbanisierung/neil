@@ -88,9 +88,38 @@ claude refuses it for accounts that do not have it.
   or their status.
 * There is no documented webhook, notification or event API for Claude Code on the web
   sessions.
-* So Neil does not read live status. Neil does not call the private endpoint and does not
-  read claude's token. What Neil shows is `in_cloud` after create, then `cloud_pr` once
-  GitHub has the PR.
+* Neil does not call the private endpoint and does not read claude's token. Without the
+  hook below, Neil shows `in_cloud` after create, then `cloud_pr` once GitHub has the PR.
+
+## Live status with the opt-in hook
+
+Run `neil sessions cloud-hook [DIR]` in a checkout of the repository. It only prints a
+preview. `--write` writes the two files, and you commit and push them yourself:
+
+* `.claude/hooks/neil-status.sh` (`neil_core::cloud_hook::SCRIPT`)
+* `.claude/settings.json`: Neil merges three hooks into it and keeps anything that is
+  already there (`UserPromptSubmit` → `busy`, `Stop` → `idle`, `SessionEnd` → `done`).
+
+Repository hooks run inside the repository's cloud sessions (documented for
+`SessionStart`). The script runs only when `CLAUDE_CODE_REMOTE` is set. It reads the
+session id from `CLAUDE_CODE_REMOTE_SESSION_ID`, which holds `cse_<X>` (seen in a real
+cloud session; claude.ai shows the same session as `session_<X>`). It then pushes one ref,
+`refs/neil/<X>/<state>`, an empty commit, and deletes the other two state refs. It adds no
+branch commits, makes no PR comments and leaves the work tree alone. It always exits 0, so
+it never blocks or fails the session.
+
+Neil's `github_pr` source runs `git ls-remote --refs origin refs/neil/<X>/{done,idle,busy}`
+in the session's checkout. This uses your own git login, so Neil handles no secret
+(new shape `git_ls_remote_status`, with `protocol.ext.allow=never`). It runs about once
+per poll interval, only for cloud sessions in `in_cloud`, `cloud_busy`, `cloud_idle` or
+`cloud_pr`. A new marker becomes `session.cloud_status`, which sets the state
+`cloud_busy` (green), `cloud_idle` (blue, notifies) or `cloud_done` (grey, notifies), via
+the attention rule `cloud_result`. A failed `ls-remote` (no network, or no hook) is silent.
+
+Unverified:
+* Whether the cloud git proxy accepts a push to `refs/neil/*`. The session may be allowed
+  to push only its own branch; then nothing appears and Neil stays on `in_cloud`.
+* Whether `Stop` and `SessionEnd` fire in cloud sessions as they do locally.
 
 ## How to verify on a logged-in machine
 
@@ -108,5 +137,10 @@ claude refuses it for accounts that do not have it.
 4. Palette "Teleport cloud session to this machine": you are asked to stash if the
    checkout is dirty. Then the branch is checked out and the conversation goes on locally.
    Restart Neil: "Resume session" is offered for it.
+
+5. Hook: run `neil sessions cloud-hook --write` in the repository, then commit and push.
+   Start a cloud session from Neil. Expected: `git ls-remote origin 'refs/neil/*'` shows
+   `busy` while it works and `idle` after the turn. Neil's session goes `cloud_busy`, then
+   `cloud_idle`, with one notification.
 
 Report any difference as a row in `docs/design/claude-wrapper-audit.md` section 4.

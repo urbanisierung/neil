@@ -166,6 +166,14 @@ pub enum SessionsCmd {
         #[arg(long, conflicts_with = "id")]
         all: bool,
     },
+    /// Opt-in status hook for cloud sessions of a repository: shows the hook script and the
+    /// `.claude/settings.json` change; `--write` writes them (you commit and push them)
+    CloudHook {
+        /// The repository checkout (default: the current folder)
+        dir: Option<PathBuf>,
+        #[arg(long)]
+        write: bool,
+    },
 }
 
 #[derive(Subcommand)]

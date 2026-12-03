@@ -36,7 +36,47 @@ pub fn announce(w: &wire::Wire) {
     }
 }
 
+/// `neil sessions cloud-hook [DIR] [--write]`: preview, or write, Neil's cloud status hook.
+pub fn cloud_hook(dir: Option<std::path::PathBuf>, write: bool) -> Result<ExitCode> {
+    use neil_core::cloud_hook::{SCRIPT, SCRIPT_PATH, SETTINGS_PATH, merge_settings};
+    let dir = match dir {
+        Some(d) => d,
+        None => std::env::current_dir()?,
+    };
+    if !dir.join(".git").exists() {
+        anyhow::bail!("{} is not a git checkout", dir.display());
+    }
+    let settings = dir.join(SETTINGS_PATH);
+    let old = std::fs::read_to_string(&settings).ok();
+    let new = merge_settings(old.as_deref()).map_err(anyhow::Error::msg)?;
+    if !write {
+        println!("# {SCRIPT_PATH} (new)\n{SCRIPT}");
+        println!(
+            "# {SETTINGS_PATH} ({})\n{new}",
+            if old.is_some() { "updated" } else { "new" }
+        );
+        println!(
+            "In a cloud session this pushes refs/neil/<session>/busy|idle|done (an empty commit, \
+             no branch commits) so Neil can show the session's status. Nothing runs outside \
+             cloud sessions. Write with --write, then commit and push the two files."
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
+    let script = dir.join(SCRIPT_PATH);
+    std::fs::create_dir_all(script.parent().expect("has parent"))?;
+    std::fs::write(&script, SCRIPT)?;
+    std::fs::write(&settings, new)?;
+    println!(
+        "wrote {SCRIPT_PATH} and {SETTINGS_PATH} in {}; commit and push them",
+        dir.display()
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
 pub async fn run(w: Arc<wire::Wire>, cmd: SessionsCmd) -> Result<ExitCode> {
+    if let SessionsCmd::CloudHook { dir, write } = cmd {
+        return cloud_hook(dir, write); // no data folder needed
+    }
     // With no Neil running this process owns the data folder, so unfinished rows are stale:
     // classify them first. With Neil running, rows are read as stored (the app did it).
     let lock = lock_data_dir(&wire::data_dir(&w.cfg));
@@ -69,6 +109,7 @@ pub async fn run(w: Arc<wire::Wire>, cmd: SessionsCmd) -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        SessionsCmd::CloudHook { dir, write } => cloud_hook(dir, write),
         SessionsCmd::Resume { id, all } => {
             if !owner {
                 return Err(anyhow!(
