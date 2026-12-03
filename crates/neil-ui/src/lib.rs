@@ -4,6 +4,7 @@ pub mod actions;
 pub mod bulk;
 pub mod capabilities;
 pub mod clip;
+pub mod configure;
 pub mod contrast;
 pub mod decision;
 pub mod duration;

@@ -18,7 +18,7 @@ pub fn prompt_command(id: Option<&str>) -> String {
     }
 }
 
-/// The toast shown for [`Action::ConfigureWithClaude`] until the session start exists.
+/// The command that prints the same prompt outside the GUI (shown by the CLI hint).
 pub fn configure_toast(id: Option<&str>) -> String {
     format!("Configure with Claude: run  {}", prompt_command(id))
 }

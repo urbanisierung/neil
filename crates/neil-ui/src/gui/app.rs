@@ -160,6 +160,11 @@ fn Main() -> Element {
     });
     // Config status (safe mode, restart needed), polled from the watch at 1 Hz.
     let mut cfg_status = use_signal(super::setup::status_now);
+    // "Configure with Claude": the file as it was before Claude's session, whether it differs
+    // now, and the diff overlay (masked text).
+    let mut cfg_edit = use_signal(|| None::<neil_core::onboard::snapshot::Snapshot>);
+    let mut cfg_edit_changed = use_signal(|| false);
+    let mut cfg_diff = use_signal(|| None::<String>);
     // First start on defaults: the plan opens by itself (once the loop runs; detection
     // fills it in from the background).
     let plan_boot = use_hook(|| super::setup::show_plan(&ui.peek(), &cfg_status.peek()));
@@ -299,6 +304,14 @@ fn Main() -> Element {
                 }
                 if let Some(rx) = hub_rx.as_mut() {
                     hsh.drain(rx);
+                }
+                if tick.is_multiple_of(25)
+                    && let Some(snap) = cfg_edit.peek().clone()
+                {
+                    let c = neil_core::onboard::snapshot::changed(&snap);
+                    if c != *cfg_edit_changed.peek() {
+                        cfg_edit_changed.set(c);
+                    }
                 }
                 if tick.is_multiple_of(25)
                     && let Some(hk) = h.setup.as_ref()
@@ -573,6 +586,22 @@ fn Main() -> Element {
         }
     });
 
+    let undo_shell = shell.clone();
+    let undo_cfg_edit = use_callback(move |()| {
+        let Some(snap) = cfg_edit.peek().clone() else {
+            return;
+        };
+        ui.write().toast = Some(match neil_core::onboard::snapshot::undo(&snap) {
+            Ok(()) => {
+                cfg_edit.set(None);
+                cfg_edit_changed.set(false);
+                cfg_diff.set(None);
+                undo_shell.refresh();
+                crate::Toast::ok("Config restored to how it was")
+            }
+            Err(e) => crate::Toast::error(format!("Config not restored — {e}")),
+        });
+    });
     let undo_km = keymap.clone();
     let cmd_shell = shell.clone();
     let cmd_hub = hub_shell.clone();
@@ -623,10 +652,51 @@ fn Main() -> Element {
                     super::capabilities::open(&mut ui.write());
                     continue;
                 }
-                // Slice 5 starts the session; until then the user gets the command to run.
                 Cmd::ConfigureWithClaude(id) => {
-                    ui.write().toast =
-                        Some(crate::Toast::ok(crate::capabilities::configure_toast(id)));
+                    let env = |k: &str| std::env::var_os(k);
+                    let target = h
+                        .setup
+                        .as_ref()
+                        .and_then(|s| s.target.clone())
+                        .or_else(|| neil_core::config::user_config_path(&env));
+                    let origins = neil_core::config::load_outcome(
+                        &neil_core::config::default_paths_from(None, &env),
+                    )
+                    .map(|l| l.origins)
+                    .unwrap_or_default();
+                    let profile = ui.peek().profile.clone();
+                    match crate::configure::plan(id, &h.cfg, &profile, target, &origins) {
+                        Err(e) => {
+                            ui.write().toast = Some(crate::Toast::warn(format!(
+                                "Configure with Claude not started: {e}"
+                            )));
+                        }
+                        Ok(p) => {
+                            let snap = p.snapshot;
+                            let task =
+                                h.rt.spawn(exec(h.orch.clone(), h.open.clone(), Cmd::Spawn(p.req)));
+                            ui.write().toast = Some(crate::Toast::ok("Starting Claude…"));
+                            spawn(async move {
+                                let res = match tokio::task::unconstrained(task).await {
+                                    Ok(r) => r,
+                                    Err(e) => Err(e.to_string()),
+                                };
+                                ui.write().toast = Some(match res {
+                                    Ok(()) => {
+                                        cfg_edit_changed.set(false);
+                                        cfg_edit.set(Some(snap));
+                                        crate::Toast::ok(
+                                            "Claude is configuring Neil in a new session",
+                                        )
+                                    }
+                                    Err(e) => crate::Toast::error(format!(
+                                        "Configure with Claude not started — {e}"
+                                    )),
+                                });
+                                kick += 1;
+                            });
+                        }
+                    }
                     continue;
                 }
                 Cmd::OpenConfigFile(line) => {
@@ -1285,6 +1355,25 @@ fn Main() -> Element {
             if let Some((text, warn)) = banner {
                 super::setup::ConfigBanner { text, warn, onopen: move |_| safe_open.set(true) }
             }
+            if let (true, Some(_)) = (cfg_edit_changed(), cfg_edit.read().as_ref()) {
+                super::configure::ConfigEditBar {
+                    text: crate::configure::changed_text(cfg_status.read().restart_needed),
+                    ondiff: move |_| {
+                        let d = cfg_edit
+                            .peek()
+                            .as_ref()
+                            .map(neil_core::onboard::snapshot::diff)
+                            .unwrap_or_default();
+                        cfg_diff.set(Some(d));
+                    },
+                    onundo: move |_| undo_cfg_edit.call(()),
+                    onkeep: move |_| {
+                        cfg_edit.set(None);
+                        cfg_edit_changed.set(false);
+                        cfg_diff.set(None);
+                    },
+                }
+            }
             div { class: "body",
                 div { class: "left",
                     div { class: "section-label", "Sessions" }
@@ -1497,6 +1586,13 @@ fn Main() -> Element {
                         let ev_shell = shell.clone();
                         move |e| ev_shell.clone().feed(e)
                     },
+                }
+            }
+            if let Some(d) = cfg_diff() {
+                super::configure::DiffOverlay {
+                    diff: d,
+                    onundo: move |_| undo_cfg_edit.call(()),
+                    onclose: move |_| cfg_diff.set(None),
                 }
             }
             if let Some(query) = explain_q {

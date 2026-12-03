@@ -242,6 +242,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 },
                 dir,
                 agent,
+                extra_root: None,
             };
             let id = w.orchestrator.spawn(req).await?;
             println!("{id}");

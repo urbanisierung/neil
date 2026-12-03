@@ -623,25 +623,7 @@ fn suggestions(key: &str) -> Vec<&'static str> {
     v.into_iter().take(3).map(|(_, _, p)| p).collect()
 }
 
-fn walk<'a>(v: &'a toml::Value, key: &str) -> Option<&'a toml::Value> {
-    let mut cur = v;
-    for seg in key.split('.') {
-        cur = cur.as_table()?.get(seg)?;
-    }
-    Some(cur)
-}
-
-/// The origin of `key` (the layer whose value is effective) and its value there.
-fn layer_value(
-    origins: &neil_core::config::Origins,
-    key: &str,
-) -> Option<(neil_core::config::Origin, toml::Value)> {
-    let o = origins.of(key);
-    let p = o.path.clone()?;
-    let v: toml::Value = toml::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
-    let x = walk(&v, key)?.clone();
-    Some((o, x))
-}
+use neil_ui::configure::layer_value;
 
 fn print_value(d: &FieldDoc, key: &str, origins: &neil_core::config::Origins) {
     match layer_value(origins, key) {
@@ -729,35 +711,6 @@ pub fn schema(format: &str) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn secret_like(key: &str) -> bool {
-    let k = key.to_ascii_lowercase();
-    [
-        "token", "secret", "password", "passwd", "api_key", "api-key", "apikey",
-    ]
-    .iter()
-    .any(|w| k.contains(w))
-}
-
-/// Effective values of the given sections, like `neil config explain`, secret-like keys as "set".
-fn current_values(sections: Option<&[&str]>, origins: &neil_core::config::Origins) -> String {
-    let mut out = String::new();
-    for d in docs::FIELDS.iter().filter(|d| {
-        sections.is_none_or(|s| s.contains(&d.path.split('.').next().unwrap_or(d.path)))
-    }) {
-        let (val, by) = match layer_value(origins, d.path) {
-            Some((o, v)) => (v.to_string(), o.describe()),
-            None => (d.default.to_string(), "default".to_string()),
-        };
-        let val = if secret_like(d.path) && by != "default" {
-            "\"set\"".to_string()
-        } else {
-            val
-        };
-        out.push_str(&format!("{} = {val}  (set by: {by})\n", d.path));
-    }
-    out
-}
-
 /// `neil config prompt [--item ID] [--file PATH]`.
 pub fn prompt(item: Option<&str>, file: Option<&Path>, explicit: Option<&Path>) -> ExitCode {
     use neil_core::capabilities;
@@ -790,20 +743,15 @@ pub fn prompt(item: Option<&str>, file: Option<&Path>, explicit: Option<&Path>) 
     let origins = neil_core::config::load_outcome(&layers)
         .map(|l| l.origins)
         .unwrap_or_default();
-    let sections = cap.map(|c| c.sections);
     let label = if file.is_some() {
         "chosen file"
     } else {
         "user config"
     };
-    let text = capabilities::claude_prompt(
-        cap,
-        &target,
-        label,
-        &docs::schema_markdown(sections),
-        &current_values(sections, &origins),
+    print!(
+        "{}",
+        neil_ui::configure::build_prompt(cap, &target, label, &origins)
     );
-    print!("{}", neil_runner::Redactor::default().redact(&text));
     ExitCode::SUCCESS
 }
 

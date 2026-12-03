@@ -1,6 +1,6 @@
 # Discoverability, "Configure with Claude", user-level config
 
-Status: design + first implementation slices (see "Delivery"). Extends
+Status: design + implementation slices 1-5 (see "Delivery"; slice 5, Configure with Claude, is built: snapshot/diff/undo in `neil_core::onboard::snapshot`, session start in `neil_ui::configure`; real `claude` spawn not exercised in CI). Extends
 [setup-status.md](setup-status.md) and [onboarding.md](onboarding.md); does not change the
 narrowing rules in [../CONFIG.md](../CONFIG.md) or [../SECURITY.md](../SECURITY.md).
 Source/subscription semantics are owned by the sources work; this doc only *lists* sources.

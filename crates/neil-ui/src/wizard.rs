@@ -443,6 +443,7 @@ impl WizardRun {
             title: a("title").cloned(),
             parent: None,
             profile: self.profile.clone(),
+            extra_root: None,
         }))
     }
 }

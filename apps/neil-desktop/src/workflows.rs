@@ -128,6 +128,7 @@ impl Host for WfHost {
                 dir: r.dir.map(std::path::PathBuf::from),
                 // The step's agent, else the profile's default_agent.
                 agent: r.agent,
+                extra_root: None,
             })
             .await
             .map(|id| id.to_string())

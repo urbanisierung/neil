@@ -5,6 +5,7 @@ pub mod claude_env;
 pub mod detect;
 pub mod pick;
 pub mod probe;
+pub mod snapshot;
 pub mod state;
 pub mod status;
 pub mod write;

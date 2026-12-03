@@ -62,7 +62,7 @@ fn io(e: std::io::Error) -> WriteError {
     WriteError::Io(e.to_string())
 }
 
-fn is_secret(seg: &str) -> bool {
+pub(crate) fn is_secret(seg: &str) -> bool {
     let s = seg.to_lowercase();
     SECRET_WORDS.iter().any(|w| s.contains(w))
 }
@@ -456,13 +456,13 @@ fn apply(existing: Option<&str>, edits: &Edits, mode: Mode) -> Result<String, Wr
     Ok(text)
 }
 
-fn sibling(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn sibling(path: &Path, suffix: &str) -> PathBuf {
     let mut n = path.file_name().unwrap_or_default().to_os_string();
     n.push(suffix);
     path.with_file_name(n)
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), WriteError> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), WriteError> {
     let tmp = sibling(path, ".tmp");
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);

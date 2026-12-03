@@ -170,6 +170,10 @@ pub struct SpawnRequest {
     /// Coding agent. `None` ⇒ the parent's for a child, else the profile's `default_agent`
     /// (default claude). An agent without cloud support needs a local session.
     pub agent: Option<neil_core::Agent>,
+    /// One directory a local session may use in addition to the profile's `work_dirs` (still
+    /// canonicalized and checked). Only "Configure with Claude" sets it (Neil's own config
+    /// dir); it never widens the profile.
+    pub extra_root: Option<std::path::PathBuf>,
 }
 
 /// [`neil_vt::probe`] for a session of `agent`. The decision and context parsers read
@@ -638,7 +642,8 @@ impl Orchestrator {
             )
             .into());
         }
-        let roots = neil_core::local::local_roots(&profile.work_dirs, home.as_deref());
+        let mut roots = neil_core::local::local_roots(&profile.work_dirs, home.as_deref());
+        roots.extend(r.extra_root.clone());
         let parent_dir = parent_row
             .as_ref()
             .and_then(|p| p.work_dir.as_ref().map(std::path::PathBuf::from));
