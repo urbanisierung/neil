@@ -79,13 +79,53 @@ pub enum Claude {
     Unknown,
 }
 
-/// Login state is a hint only: file presence, never content. Absence is "unknown" because
-/// the credential may live in a keychain.
+/// Whether Claude Code is signed in: `claude auth status` decides (macOS keeps the login in
+/// the Keychain, with no file). When it gives no usable answer, a login file is a hint only.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub enum Login {
     Present,
+    /// `claude auth status` said not signed in.
+    Absent,
+    /// No answer and no login file: the credential may still live in a keychain.
     #[default]
     Unknown,
+}
+
+/// How long `claude auth status` may take.
+pub const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// `claude auth status --json` (exit 0 signed in, 1 not; the JSON says the same):
+/// `Some(loggedIn)`, or `None` when the output is not its JSON (an old claude without the
+/// command, an error).
+pub fn parse_auth_status(out: &str) -> Option<bool> {
+    let start = out.find('{')?;
+    let v: serde_json::Value = serde_json::from_str(out[start..].trim()).ok()?;
+    v.get("loggedIn")?.as_bool()
+}
+
+/// Whether the `claude` at `bin` is signed in: `claude auth status --json` run with `env`
+/// (the profile's `CLAUDE_CONFIG_DIR` / `HOME`) in `cwd`; without a usable answer in
+/// `timeout`, a `.credentials.json` in `config_dir` means present, else unknown.
+pub fn claude_login(
+    p: &dyn Probe,
+    bin: &Path,
+    env: &[(String, String)],
+    cwd: Option<&Path>,
+    config_dir: &Path,
+    timeout: Duration,
+) -> Login {
+    let answer = if timeout.is_zero() {
+        None
+    } else {
+        p.run_with(bin, &["auth", "status", "--json"], env, cwd, timeout)
+            .and_then(|(_, out)| parse_auth_status(&out))
+    };
+    match answer {
+        Some(true) => Login::Present,
+        Some(false) => Login::Absent,
+        None if p.is_file(&config_dir.join(".credentials.json")) => Login::Present,
+        None => Login::Unknown,
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -238,17 +278,21 @@ pub fn detect(p: &dyn Probe, cfg: &Config, home: &Path, cwd: &Path, limits: Limi
     let deadline = Instant::now() + limits.total;
     let l = &limits;
     std::thread::scope(|s| {
+        // `--version` and `auth status` run side by side: each may take a cold node start.
+        let login = s.spawn(|| {
+            let dir = config_dir(p, home);
+            match locate_claude(p, &cfg.global.claude_bin, home) {
+                Ok((bin, _)) => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    claude_login(p, &bin, &[], None, &dir, left.min(AUTH_TIMEOUT))
+                }
+                Err(_) => claude_login(p, Path::new(""), &[], None, &dir, Duration::ZERO),
+            }
+        });
         let claude = s.spawn(|| {
             let claude = claude_until(p, &cfg.global.claude_bin, home, l, deadline);
-            let creds = config_dir(p, home).join(".credentials.json");
-            let login = if p.is_file(&creds) {
-                Login::Present
-            } else {
-                Login::Unknown
-            };
             (
                 claude,
-                login,
                 extra_logins(p, home),
                 p.env("CLAUDE_CODE_REMOTE_ENVIRONMENT_ID"),
             )
@@ -276,7 +320,8 @@ pub fn detect(p: &dyn Probe, cfg: &Config, home: &Path, cwd: &Path, limits: Limi
             };
             (p.which("git"), gh, p.which("narro"), opencode)
         });
-        let (claude, login, extra_logins, cloud_env_id) = claude.join().unwrap_or_default();
+        let (claude, extra_logins, cloud_env_id) = claude.join().unwrap_or_default();
+        let login = login.join().unwrap_or_default();
         let (work_dirs, recent_dirs, local_repos) = dirs.join().unwrap_or_default();
         let repos = local_repos.iter().map(|r| r.slug.clone()).collect();
         let (git, gh, narro, opencode) = misc.join().unwrap_or_default();
@@ -340,43 +385,52 @@ fn claude_until(
     l: &Limits,
     deadline: Instant,
 ) -> Claude {
-    let found = |path: PathBuf, on_path: bool| {
-        let version = run(p, &path, &["--version"], l, deadline)
-            .filter(|(code, _)| *code == 0)
-            .and_then(|(_, out)| parse_version(&out));
-        Claude::Found {
-            path,
-            version,
-            on_path,
+    match locate_claude(p, configured, home) {
+        Ok((path, on_path)) => {
+            let version = run(p, &path, &["--version"], l, deadline)
+                .filter(|(code, _)| *code == 0)
+                .and_then(|(_, out)| parse_version(&out));
+            Claude::Found {
+                path,
+                version,
+                on_path,
+            }
         }
-    };
+        Err(missing) => missing,
+    }
+}
+
+/// Where `configured` (`claude_bin`: empty / `claude`, another name, or a path) is, and
+/// whether plain `claude` on `PATH` is it; `Err` is the [`Claude::Missing`] to report.
+pub(crate) fn locate_claude(
+    p: &dyn Probe,
+    configured: &str,
+    home: &Path,
+) -> Result<(PathBuf, bool), Claude> {
     let configured = configured.trim();
     if !configured.is_empty() && configured != "claude" {
         let expanded = expand_home(configured, home);
         if configured.contains(['/', '\\']) {
             if p.is_file(&expanded) {
-                return found(expanded, false);
+                return Ok((expanded, false));
             }
-            return Claude::Missing {
+            return Err(Claude::Missing {
                 did_you_mean: did_you_mean(p, &expanded),
                 searched: vec![expanded],
-            };
+            });
         }
         return match find_program(p, configured, home) {
-            Ok((path, _)) => found(path, false),
-            Err(_) => Claude::Missing {
+            Ok((path, _)) => Ok((path, false)),
+            Err(_) => Err(Claude::Missing {
                 searched: vec![PathBuf::from(configured)],
                 did_you_mean: None,
-            },
+            }),
         };
     }
-    match find_program(p, "claude", home) {
-        Ok((path, on_path)) => found(path, on_path),
-        Err(searched) => Claude::Missing {
-            searched,
-            did_you_mean: None,
-        },
-    }
+    find_program(p, "claude", home).map_err(|searched| Claude::Missing {
+        searched,
+        did_you_mean: None,
+    })
 }
 
 /// `name` on `PATH` (`Ok((path, true))`), else in the folders a session's spawn also
@@ -463,11 +517,10 @@ fn extra_logins(p: &dyn Probe, home: &Path) -> Vec<String> {
         .filter_map(|n| n.strip_prefix(".claude-").map(str::to_string))
         .filter(|suffix| !suffix.is_empty())
         .filter(|suffix| {
-            p.is_file(
-                &home
-                    .join(format!(".claude-{suffix}"))
-                    .join(".credentials.json"),
-            )
+            // `.credentials.json` (Linux, Windows) or `.claude.json` (written by any use of
+            // the folder; on macOS the login itself is in the Keychain).
+            let dir = home.join(format!(".claude-{suffix}"));
+            p.is_file(&dir.join(".credentials.json")) || p.is_file(&dir.join(".claude.json"))
         })
         .collect();
     v.sort();

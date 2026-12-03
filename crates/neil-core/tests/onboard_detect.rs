@@ -231,6 +231,42 @@ fn login_states() {
     assert_eq!(run(&p).login, Login::Present);
 }
 
+const AUTH: &str = "/usr/local/bin/claude auth status --json";
+
+/// macOS keeps the login in the Keychain (no `.credentials.json`): `claude auth status`
+/// decides. Exit 0 + `loggedIn: true` is signed in; `loggedIn: false` (exit 1) is not.
+#[test]
+fn login_from_claude_auth_status() {
+    let mut p = claude_probe();
+    p.cmd(
+        AUTH,
+        0,
+        r#"{"loggedIn": true, "authMethod": "claude.ai", "configDirectory": "/home/u/.claude"}"#,
+    );
+    assert_eq!(run(&p).login, Login::Present);
+    let mut p = claude_probe();
+    p.cmd(AUTH, 1, r#"{"loggedIn": false}"#);
+    assert_eq!(run(&p).login, Login::Absent);
+    // A stale login file does not override Claude's own answer.
+    p.file("/home/u/.claude/.credentials.json");
+    assert_eq!(run(&p).login, Login::Absent);
+    // No usable answer (an old claude without `auth status`, a timeout): the file decides.
+    let mut p = claude_probe();
+    p.cmd(AUTH, 1, "error: unknown option '--json'");
+    assert_eq!(run(&p).login, Login::Unknown);
+    p.file("/home/u/.claude/.credentials.json");
+    assert_eq!(run(&p).login, Login::Present);
+}
+
+/// A login in the Keychain leaves no credentials file; `.claude.json` marks a used folder.
+#[test]
+fn extra_logins_without_a_credentials_file() {
+    let mut p = FakeProbe::default();
+    p.dir(HOME, &[".claude-mac", ".claude-empty"])
+        .file("/home/u/.claude-mac/.claude.json");
+    assert_eq!(run(&p).extra_logins, vec!["mac".to_string()]);
+}
+
 #[test]
 fn extra_logins() {
     let mut p = FakeProbe::default();

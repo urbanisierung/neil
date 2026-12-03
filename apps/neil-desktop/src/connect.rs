@@ -23,7 +23,7 @@ use neil_core::integrations::{
     WorkflowSecret, spec,
 };
 use neil_core::onboard::{
-    Claude, Limits, Probe, SystemProbe, detect_claude,
+    AUTH_TIMEOUT, Claude, Limits, Login, Probe, SystemProbe, claude_login, detect_claude,
     write::{self, Edits, Mode},
 };
 use std::{
@@ -403,7 +403,10 @@ fn claude_facts(p: &dyn Probe, cfg: &Config, home: &Path) -> ClaudeFacts {
         .env("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".claude"));
-    let login = p.is_file(&dir.join(".credentials.json"));
+    let login = match &c {
+        Claude::Found { path, .. } => claude_login(p, path, &[], None, &dir, AUTH_TIMEOUT),
+        _ => Login::Unknown,
+    };
     let configured = cfg.global.claude_bin.clone();
     match c {
         Claude::Found { path, version, .. } => ClaudeFacts {
@@ -885,7 +888,10 @@ async fn run_test(
     let home = home();
     match id {
         Id::Claude => {
-            let c = claude_facts(&SystemProbe, cfg, &home);
+            let cfg2 = cfg.clone();
+            let Some(c) = blocking(move || claude_facts(&SystemProbe, &cfg2, &home)).await else {
+                return TestOutcome::failed(vec!["Claude Code could not be checked".into()]);
+            };
             let Some(path) = c.path else {
                 return TestOutcome::failed(vec!["Claude Code was not found".into()]);
             };
@@ -893,7 +899,22 @@ async fn run_test(
                 .await
                 .flatten()
             {
-                Some((0, out)) => TestOutcome::ok(first_lines(&out, 1)),
+                Some((0, out)) => {
+                    // `--version` alone passes for a claude that is not signed in.
+                    let mut l = first_lines(&out, 1);
+                    match c.login {
+                        Login::Present => l.push("signed in (claude auth status)".into()),
+                        Login::Absent => {
+                            l.push("not signed in (claude auth status)".into());
+                            l.push("Run: claude auth login".into());
+                            return TestOutcome::failed(l);
+                        }
+                        Login::Unknown => {
+                            l.push("login not verified (claude auth status did not answer)".into())
+                        }
+                    }
+                    TestOutcome::ok(l)
+                }
                 Some((c, out)) => {
                     let mut l = vec![format!("claude --version exited with {c}")];
                     l.extend(first_lines(&out, 3));

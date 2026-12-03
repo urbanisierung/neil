@@ -468,6 +468,11 @@ fn agent_items(i: &Inputs) -> Vec<Item> {
     let login = item("agent.login", Page::Agents, Need::Required, "Claude login");
     let login = match i.det.login {
         Login::Present => login.set(ItemState::Done, "a Claude login was found", None),
+        Login::Absent => login.set(
+            ItemState::Missing,
+            "Claude Code is not signed in",
+            Some(Fix::Command("claude auth login".into())),
+        ),
         // Not provable: the login may live in the OS keychain. Advisory, never blocking.
         Login::Unknown => login.set(
             ItemState::Optional,

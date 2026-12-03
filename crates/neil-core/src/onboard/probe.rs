@@ -21,6 +21,19 @@ pub trait Probe: Send + Sync {
     /// Run `bin args`, returning `(exit code, stdout capped at 4 KiB)`. Implementations must
     /// give up after `timeout` (killing the child) and return `None`.
     fn run(&self, bin: &Path, args: &[&str], timeout: Duration) -> Option<(i32, String)>;
+    /// [`Probe::run`] with extra variables `env` (on top of Neil's own) in folder `cwd`:
+    /// a probe of `claude` runs as the active profile's sessions do. A fake may ignore both.
+    fn run_with(
+        &self,
+        bin: &Path,
+        args: &[&str],
+        env: &[(String, String)],
+        cwd: Option<&Path>,
+        timeout: Duration,
+    ) -> Option<(i32, String)> {
+        let _ = (env, cwd);
+        self.run(bin, args, timeout)
+    }
     /// Last modification time of a path, when known.
     fn modified(&self, _p: &Path) -> Option<std::time::SystemTime> {
         None
@@ -79,8 +92,22 @@ impl Probe for SystemProbe {
         None
     }
     fn run(&self, bin: &Path, args: &[&str], timeout: Duration) -> Option<(i32, String)> {
-        let mut child = Command::new(bin)
-            .args(args)
+        self.run_with(bin, args, &[], None, timeout)
+    }
+    fn run_with(
+        &self,
+        bin: &Path,
+        args: &[&str],
+        env: &[(String, String)],
+        cwd: Option<&Path>,
+        timeout: Duration,
+    ) -> Option<(i32, String)> {
+        let mut cmd = Command::new(bin);
+        cmd.args(args).envs(env.iter().map(|(k, v)| (k, v)));
+        if let Some(d) = cwd.filter(|d| d.is_dir()) {
+            cmd.current_dir(d);
+        }
+        let mut child = cmd
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

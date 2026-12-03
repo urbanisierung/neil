@@ -443,10 +443,16 @@ fn detected_checks(det: &Detected, data: &Path) -> Vec<Check> {
     };
     let login = match det.login {
         Login::Present => check("login", Status::Ok, "a Claude login was found", None),
+        Login::Absent => check(
+            "login",
+            Status::Fail,
+            "Claude Code is not signed in (claude auth status)",
+            Some("Run `claude auth login`"),
+        ),
         Login::Unknown => check(
             "login",
             Status::Skip,
-            "no login file found (it may be in your keychain)",
+            "not verified: claude auth status did not answer (it may be in your keychain)",
             Some("Run `claude` once and sign in"),
         ),
     };

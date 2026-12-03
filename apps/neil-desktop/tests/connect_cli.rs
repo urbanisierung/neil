@@ -517,3 +517,30 @@ fn invalid_config_exit_2() {
     let o = e.run(&["narro"]);
     assert_eq!(o.status.code(), Some(2), "{}", both(&o));
 }
+
+/// The Claude test checks the login too (`claude auth status`), not only `--version`.
+#[test]
+fn claude_test_checks_the_login() {
+    let e = Env::new();
+    fake(
+        &e.bin,
+        "claude",
+        "case \"$1\" in auth) echo '{\"loggedIn\": false}'; exit 1;; *) echo '2.0.0 (Claude Code)';; esac",
+    );
+    let o = e.run(&["claude", "--test"]);
+    assert_eq!(o.status.code(), Some(1), "{}", both(&o));
+    assert!(both(&o).contains("claude auth login"), "{}", both(&o));
+    let o = e.run(&["claude", "--json"]);
+    let v = json(&o);
+    assert_eq!(v["status"], "needs_setup", "{v}");
+    fake(
+        &e.bin,
+        "claude",
+        "case \"$1\" in auth) echo '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}';; *) echo '2.0.0 (Claude Code)';; esac",
+    );
+    let o = e.run(&["claude", "--test"]);
+    assert_eq!(o.status.code(), Some(0), "{}", both(&o));
+    assert!(both(&o).contains("signed in"), "{}", both(&o));
+    let v = json(&e.run(&["claude", "--json"]));
+    assert_eq!(v["status"], "connected", "{v}");
+}

@@ -10,8 +10,8 @@ pub mod write;
 
 pub use answers::{Answers, Field, FieldCheck};
 pub use detect::{
-    Availability, BuildFeatures, Claude, Detected, DirHit, Gh, LayerHit, Limits, LocalRepo, Login,
-    detect, detect_claude,
+    AUTH_TIMEOUT, Availability, BuildFeatures, Claude, Detected, DirHit, Gh, LayerHit, Limits,
+    LocalRepo, Login, claude_login, detect, detect_claude, parse_auth_status,
 };
 pub use probe::{Probe, SystemProbe};
 pub use state::{State, Step, StepState, should_show_plan};

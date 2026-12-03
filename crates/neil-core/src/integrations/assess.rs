@@ -2,6 +2,7 @@
 
 use super::spec::{CLAUDE_INSTALL, NARRO_INSTALL, WEB_DEFAULT_PORT, spec};
 use super::{Fact, Facts, Fix, GhState, Id, Problem, Report, SecretSource, Status};
+use crate::onboard::Login;
 
 struct R {
     id: Id,
@@ -121,11 +122,17 @@ fn claude(f: &Facts) -> Report {
         .map(|v| format!(" {v}"))
         .unwrap_or_default();
     r.fact_from("program", format!("{}{v}", path.display()), "PATH");
-    if c.login {
-        r.fact_from("login", "found", "login file");
-    } else {
-        // Absence is only a hint: the credential may live in the OS keychain.
-        r.fact("login", "no login file (may be in the OS keychain)");
+    match c.login {
+        Login::Present => r.fact_from("login", "signed in", "Claude Code"),
+        Login::Absent => {
+            r.problem(
+                "Claude Code is not signed in",
+                Fix::Run("claude auth login".into()),
+            );
+            return r.done(Status::NeedsSetup, format!("claude{v}, not signed in"));
+        }
+        // Not provable: `claude auth status` gave no answer and there is no login file.
+        Login::Unknown => r.fact("login", "not verified (claude auth status did not answer)"),
     }
     r.done(Status::Connected, format!("claude{v}"))
 }
@@ -576,7 +583,7 @@ mod tests {
                 checked: true,
                 path: Some("/bin/claude".into()),
                 version: Some("2.0.0".into()),
-                login: true,
+                login: Login::Present,
                 configured: "claude".into(),
                 did_you_mean: None,
             },
@@ -603,8 +610,13 @@ mod tests {
     fn claude_statuses() {
         let mut f = base();
         assert_eq!(st(Id::Claude, &f), Status::Connected);
-        f.claude.login = false;
+        f.claude.login = Login::Unknown;
         assert_eq!(st(Id::Claude, &f), Status::Connected);
+        // `claude auth status` says not signed in: a session would stop at the login.
+        f.claude.login = Login::Absent;
+        let r = assess(Id::Claude, &f);
+        assert_eq!(r.status, Status::NeedsSetup);
+        assert_eq!(r.problems[0].fix, Fix::Run("claude auth login".into()));
         f.claude.path = None;
         let r = assess(Id::Claude, &f);
         assert_eq!(r.status, Status::NeedsSetup);

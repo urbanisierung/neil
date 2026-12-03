@@ -40,8 +40,8 @@ pub struct ClaudeFacts {
     pub checked: bool,
     pub path: Option<PathBuf>,
     pub version: Option<String>,
-    /// A login file was seen (absence is a hint only: it may be in the OS keychain).
-    pub login: bool,
+    /// `claude auth status` (with the active profile's environment), else a login file.
+    pub login: crate::onboard::Login,
     /// `global.claude_bin` as configured.
     pub configured: String,
     /// Near miss of a configured path.
@@ -239,7 +239,7 @@ impl Facts {
                 checked: true,
                 path: Some("/usr/local/bin/claude".into()),
                 version: Some("2.4.1".into()),
-                login: true,
+                login: crate::onboard::Login::Present,
                 configured: "claude".into(),
                 did_you_mean: None,
             },
