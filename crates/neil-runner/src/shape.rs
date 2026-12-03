@@ -249,7 +249,22 @@ pub enum Shape {
         dir: SafeDir,
         session: CloudSessionRef,
     },
+    /// Open PRs the signed-in user authored or must review (`@me` is a literal for `gh`).
+    /// Read-only.
+    GhSearchPrs {
+        role: PrSearchRole,
+    },
 }
+
+/// Which side of `gh search prs` a [`Shape::GhSearchPrs`] reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrSearchRole {
+    Author,
+    ReviewRequested,
+}
+
+/// Fields requested by `GhSearchPrs`. Fixed; never config-driven.
+pub const SEARCH_PRS_FIELDS: &str = "number,repository,title,url,author,state,isDraft,updatedAt";
 
 /// Fields requested by `GhPrView`. Fixed; never config-driven.
 pub const PR_VIEW_FIELDS: &str = "number,url,state,isDraft,reviewDecision,reviewRequests,autoMergeRequest,mergeable,headRefOid,comments,title,additions,deletions,headRefName";
@@ -295,6 +310,7 @@ impl Shape {
         "git_fetch_status",
         "git_cat_status",
         "git_delete_status",
+        "gh_search_prs",
     ];
     pub const WRITE_NAMES: &'static [&'static str] = &[
         "gh_pr_comment",
@@ -321,6 +337,7 @@ impl Shape {
             Shape::GitFetchStatus { .. } => "git_fetch_status",
             Shape::GitCatStatus { .. } => "git_cat_status",
             Shape::GitDeleteStatus { .. } => "git_delete_status",
+            Shape::GhSearchPrs { .. } => "gh_search_prs",
         }
     }
 
@@ -489,6 +506,23 @@ impl Shape {
             Shape::GhPrLastComment { repo, number } => (
                 "gh",
                 gh_pr("view", repo, *number, &["--json", "comments"]),
+                None,
+            ),
+            Shape::GhSearchPrs { role } => (
+                "gh",
+                vec![
+                    "search".into(),
+                    "prs".into(),
+                    match role {
+                        PrSearchRole::Author => "--author=@me".into(),
+                        PrSearchRole::ReviewRequested => "--review-requested=@me".into(),
+                    },
+                    "--state=open".into(),
+                    "--json".into(),
+                    SEARCH_PRS_FIELDS.into(),
+                    "--limit".into(),
+                    "100".into(),
+                ],
                 None,
             ),
             Shape::GhApiGet { path, etag } => {

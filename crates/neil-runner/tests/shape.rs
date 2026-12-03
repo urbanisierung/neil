@@ -80,6 +80,9 @@ fn all(d: &SafeDir) -> Vec<Shape> {
             dir: d.clone(),
             session: shape::CloudSessionRef::new("session_01AbCdEfGhIj").unwrap(),
         },
+        Shape::GhSearchPrs {
+            role: PrSearchRole::Author,
+        },
     ]
 }
 
@@ -101,7 +104,8 @@ fn _exhaustive(x: &Shape) {
         | Shape::GitLsRemoteStatus { .. }
         | Shape::GitFetchStatus { .. }
         | Shape::GitCatStatus { .. }
-        | Shape::GitDeleteStatus { .. } => {}
+        | Shape::GitDeleteStatus { .. }
+        | Shape::GhSearchPrs { .. } => {}
     }
 }
 
@@ -111,7 +115,7 @@ fn names_cover_all_variants() {
     let got: BTreeSet<_> = all(&d).iter().map(Shape::name).collect();
     let want: BTreeSet<_> = Shape::NAMES.iter().copied().collect();
     assert_eq!(got, want);
-    assert_eq!(Shape::NAMES.len(), 16);
+    assert_eq!(Shape::NAMES.len(), 17);
     for w in Shape::WRITE_NAMES {
         assert!(Shape::NAMES.contains(w));
     }
@@ -791,4 +795,33 @@ fn only_the_status_delete_may_push() {
             "{tail:?}"
         );
     }
+}
+
+#[test]
+fn gh_search_prs_argv() {
+    for (role, flag) in [
+        (PrSearchRole::Author, "--author=@me"),
+        (PrSearchRole::ReviewRequested, "--review-requested=@me"),
+    ] {
+        let sh = Shape::GhSearchPrs { role };
+        let r = sh.render();
+        assert_eq!(r.program(), "gh");
+        assert_eq!(
+            r.argv(),
+            s(&[
+                "search",
+                "prs",
+                flag,
+                "--state=open",
+                "--json",
+                neil_runner::shape::SEARCH_PRS_FIELDS,
+                "--limit",
+                "100",
+            ])
+        );
+        assert_eq!(sh.name(), "gh_search_prs");
+        assert!(!sh.is_write());
+        assert!(sh.validate().is_ok());
+    }
+    assert!(!Shape::WRITE_NAMES.contains(&"gh_search_prs"));
 }

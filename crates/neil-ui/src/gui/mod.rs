@@ -262,6 +262,7 @@ pub struct GuiHandle {
 pub type HubLoadFn =
     dyn Fn(crate::registry::ViewId) -> Option<crate::views::ViewData> + Send + Sync;
 /// Remembers the view on screen (`ui_kv` `ui.last_view`). Called on a blocking thread.
+pub type SetKvFn = dyn Fn(&str, &str) + Send + Sync;
 pub type SaveViewFn = dyn Fn(crate::registry::ViewId) + Send + Sync;
 
 /// The app's side of the hub views (plan 3 D16): loaders, the "data of view X changed"
@@ -272,6 +273,8 @@ pub struct HubHooks {
     /// `ui.last_view` as stored at start.
     pub last_view: Option<String>,
     pub save_view: Arc<SaveViewFn>,
+    /// `Cmd::SetUiKv`: remember a view setting.
+    pub set_kv: Arc<SetKvFn>,
 }
 
 static HUB: Slot<HubHooks> = Slot::new();
