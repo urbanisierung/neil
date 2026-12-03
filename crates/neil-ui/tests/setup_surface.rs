@@ -7,6 +7,7 @@ use neil_core::{
     onboard::{
         Detected, State, Step,
         detect::{Claude, Gh},
+        status::{Checklist, Item, ItemState, Need, Page},
     },
 };
 use neil_runner::PtyGuard;
@@ -45,6 +46,43 @@ fn info(state: State, detected: Detected) -> SetupInfo {
         detected,
         dismissed: false,
         hidden: false,
+        checklist: Some(checklist(&[
+            (
+                "agent.claude",
+                Page::Agents,
+                Need::Required,
+                ItemState::Done,
+            ),
+            (
+                "workdirs.set",
+                Page::WorkDirs,
+                Need::Feature(neil_core::onboard::Feature::Local),
+                ItemState::Missing,
+            ),
+            (
+                "repos.any",
+                Page::Repos,
+                Need::Optional,
+                ItemState::Optional,
+            ),
+        ])),
+    }
+}
+
+fn checklist(items: &[(&str, Page, Need, ItemState)]) -> Checklist {
+    Checklist {
+        items: items
+            .iter()
+            .map(|(id, page, need, state)| Item {
+                id: (*id).into(),
+                page: *page,
+                need: *need,
+                state: *state,
+                title: (*id).into(),
+                detail: String::new(),
+                fix: None,
+            })
+            .collect(),
     }
 }
 
@@ -65,45 +103,36 @@ fn labels(st: &UiState, c: &Config) -> Vec<String> {
 #[test]
 fn palette_has_setup_group() {
     let c = cfg();
-    let mut state = State::default();
-    state.mark_done(Step::Location);
-    state.mark_skipped(Step::Narro);
-    let st = with_setup(info(state, found()));
+    let st = with_setup(info(State::default(), found()));
     let all = palette::snapshot(&st, &c, None, None, 0);
     let l: Vec<&str> = all.iter().map(|p| p.label.as_str()).collect();
     for want in [
-        "Setup: Claude",
-        "Setup: Where sessions run",
+        "Setup",
+        "Setup: Profiles",
+        "Setup: Agents",
+        "Setup: Work folders",
         "Setup: Repositories",
+        "Setup: Integrations",
         "Setup: Notifications",
-        "Setup: Pull requests (gh)",
-        "Setup: Browser checks (Narro)",
-        "Setup: Web page",
-        "Setup: Backups",
-        "Setup: add a profile",
+        "Setup: Keys",
         "Settings: open config file",
         "Settings: explain a setting…",
         "Settings: check config",
     ] {
         assert!(l.contains(&want), "missing {want}");
     }
-    // Done and skipped steps are still listed; optional steps open: gh narro web backup profile
-    // notify repos (location done, narro skipped).
-    assert!(l.contains(&"Setup: continue (6 left)"), "{l:?}");
-    let loc = all.iter().find(|p| p.label == "Setup: Where sessions run");
-    assert!(loc.unwrap().detail.contains("done"));
-    let narro = all
+    // The config page is listed only while the file has problems.
+    assert!(!l.contains(&"Setup: Config file"));
+    let setup = all.iter().find(|p| p.label == "Setup").unwrap();
+    assert_eq!(setup.detail, "setup · 1 open");
+    let wd = all
         .iter()
-        .find(|p| p.label == "Setup: Browser checks (Narro)")
+        .find(|p| p.label == "Setup: Work folders")
         .unwrap();
-    assert!(narro.detail.contains("skipped"));
-    assert_eq!(
-        all.iter()
-            .find(|p| p.label == "Setup: Repositories")
-            .unwrap()
-            .action,
-        Action::OpenSetup(Some(Step::Repos))
-    );
+    assert!(wd.detail.contains("missing"), "{}", wd.detail);
+    assert_eq!(wd.action, Action::OpenSetupPage(Page::WorkDirs));
+    let agents = all.iter().find(|p| p.label == "Setup: Agents").unwrap();
+    assert!(agents.detail.contains("done"));
 }
 
 #[test]
@@ -123,7 +152,7 @@ fn search_setup() {
     let all = palette::snapshot(&st, &c, None, None, 0);
     let hits = palette::search(&all, "setup");
     let n = all.iter().filter(|p| p.label.starts_with("Setup")).count();
-    assert!(n >= 11);
+    assert!(n >= 8);
     assert!(hits.iter().take(n).all(|p| p.label.starts_with("Setup")));
 }
 
@@ -136,8 +165,8 @@ fn badge() {
             .find(|p| p.label.starts_with("Setup"))
     };
     let st = with_setup(info(State::default(), found()));
-    let b = badge(&st).expect("badge while optional steps are open");
-    assert_eq!(b.label, "Setup 1 of 4");
+    let b = badge(&st).expect("badge while something is incomplete");
+    assert_eq!(b.label, "Setup incomplete · 1");
     assert_eq!(b.action, Some(Action::OpenSetup(None)));
 
     // dismissed
@@ -148,12 +177,23 @@ fn badge() {
     let mut i = info(State::default(), found());
     i.hidden = true;
     assert!(badge(&with_setup(i)).is_none());
-    // nothing optional left
-    let mut state = State::default();
-    for s in neil_core::onboard::state::ALL_STEPS {
-        state.mark_done(s);
-    }
-    let done = with_setup(info(state, found()));
+    // nothing incomplete (optional items do not count)
+    let mut i = info(State::default(), found());
+    i.checklist = Some(checklist(&[
+        (
+            "agent.claude",
+            Page::Agents,
+            Need::Required,
+            ItemState::Done,
+        ),
+        (
+            "repos.any",
+            Page::Repos,
+            Need::Optional,
+            ItemState::Optional,
+        ),
+    ]));
+    let done = with_setup(i);
     assert!(badge(&done).is_none());
     // and then the bar is exactly the bar of a UI that knows nothing of setup
     assert_eq!(
@@ -357,10 +397,10 @@ fn actions() {
     // Each resolves from the palette and ends as a command.
     let mut st = with_setup(info(State::default(), found()));
     let want: [(&str, Check); 5] = [
-        ("Setup: Browser checks (Narro)", |c| {
-            matches!(c, [Cmd::OpenSetup(Some(Step::Narro))])
+        ("Setup: Work folders", |c| {
+            matches!(c, [Cmd::OpenSetupPage(Page::WorkDirs)])
         }),
-        ("Setup: continue", |c| matches!(c, [Cmd::OpenSetup(None)])),
+        ("Setup", |c| matches!(c, [Cmd::OpenSetup(None)])),
         ("Settings: open config file", |c| {
             matches!(c, [Cmd::OpenConfigFile(None)])
         }),

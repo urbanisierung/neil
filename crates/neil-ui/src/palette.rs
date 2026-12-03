@@ -308,7 +308,7 @@ fn sessions(st: &UiState) -> Vec<PaletteItem> {
 /// The `Setup:` / `Settings:` group (onboarding §5 "Reopening later"). Always listed once the
 /// shell supplies setup info; done and skipped steps stay, with their state as the detail.
 fn setup_items(info: &crate::model::SetupInfo, km: Option<&Keymap>) -> Vec<PaletteItem> {
-    use neil_core::onboard::{Step, StepState};
+    use neil_core::onboard::Page;
     let item = |label: String, detail: String, action: Action| PaletteItem {
         keys: km.and_then(|k| k.key_for(&action)),
         label,
@@ -316,32 +316,39 @@ fn setup_items(info: &crate::model::SetupInfo, km: Option<&Keymap>) -> Vec<Palet
         action,
         light: None,
     };
+    let left = info.left();
     let mut out = vec![item(
-        format!("Setup: continue ({} left)", info.left()),
-        "setup".into(),
+        "Setup".into(),
+        if left == 0 {
+            "setup · complete".into()
+        } else {
+            format!("setup · {left} open")
+        },
         Action::OpenSetup(None),
     )];
-    let steps = [
-        (Step::Claude, "Claude"),
-        (Step::Location, "Where sessions run"),
-        (Step::Repos, "Repositories"),
-        (Step::Notify, "Notifications"),
-        (Step::Gh, "Pull requests (gh)"),
-        (Step::Narro, "Browser checks (Narro)"),
-        (Step::Web, "Web page"),
-        (Step::Backup, "Backups"),
-        (Step::Profile, "add a profile"),
-    ];
-    for (step, name) in steps {
-        let state = match info.state.status(step, &info.detected) {
-            StepState::Open => "open",
-            StepState::Done => "done",
-            StepState::Skipped => "skipped",
+    for p in Page::ALL {
+        if p == Page::Review {
+            continue;
+        }
+        let state = info.checklist.as_ref().map(|c| c.page_state(p));
+        if p == Page::Config
+            && !matches!(
+                state,
+                Some(
+                    neil_core::onboard::ItemState::Broken | neil_core::onboard::ItemState::Missing
+                )
+            )
+        {
+            continue;
+        }
+        let detail = match state {
+            Some(s) => format!("setup · {}", crate::setup::state_tag(s).text),
+            None => "setup".into(),
         };
         out.push(item(
-            format!("Setup: {name}"),
-            format!("setup · {state}"),
-            Action::OpenSetup(Some(step)),
+            format!("Setup: {}", crate::setup::page_title(p)),
+            detail,
+            Action::OpenSetupPage(p),
         ));
     }
     out.push(item(

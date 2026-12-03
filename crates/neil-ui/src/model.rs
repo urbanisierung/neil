@@ -615,32 +615,22 @@ pub struct SetupInfo {
     pub dismissed: bool,
     /// `NEIL_NO_SETUP` is set: no badge (kiosks and tests). The palette entries stay.
     pub hidden: bool,
+    /// The setup status of the config as it is now (`None` until first evaluated).
+    pub checklist: Option<neil_core::onboard::Checklist>,
 }
 
 impl SetupInfo {
-    /// Optional steps still open ("Setup: continue (n left)").
+    /// Required and feature items still missing or broken.
     pub fn left(&self) -> usize {
-        self.state.remaining()
+        self.checklist
+            .as_ref()
+            .map_or(0, neil_core::onboard::Checklist::incomplete)
     }
 
-    /// First-pass steps (of four) answered or skipped, Claude by detection.
-    pub fn first_pass_done(&self) -> usize {
-        use neil_core::onboard::StepState;
-        crate::setup::STEPS
-            .iter()
-            .filter(|s| self.state.status(**s, &self.detected) != StepState::Open)
-            .count()
-    }
-
-    /// The top-bar badge: only while optional steps are open, not dismissed, not hidden.
+    /// The top-bar badge: while something is incomplete, not dismissed, not hidden.
     pub fn badge(&self) -> Option<String> {
-        (!self.hidden && !self.dismissed && self.left() > 0).then(|| {
-            format!(
-                "Setup {} of {}",
-                self.first_pass_done(),
-                crate::setup::STEPS.len()
-            )
-        })
+        let n = self.left();
+        (!self.hidden && !self.dismissed && n > 0).then(|| format!("Setup incomplete · {n}"))
     }
 }
 

@@ -270,6 +270,8 @@ pub enum Action {
     /// Open setup: at this step, or where it left off (`[[bind]] action = "open_setup"`;
     /// `open_setup:<step>` names a step).
     OpenSetup(Option<neil_core::onboard::Step>),
+    /// Open setup on this page (safe mode's "Fix in setup", palette; not bindable).
+    OpenSetupPage(neil_core::onboard::Page),
     /// Open the config file in the editor (palette only; not bindable).
     OpenConfigFile,
     /// Ask which setting to explain (palette only).
@@ -465,6 +467,116 @@ pub fn default_bindings() -> Vec<(&'static str, Action)> {
         ("[", InspScroll(-INSP_PAGE)),
         ("]", InspScroll(INSP_PAGE)),
     ]
+}
+
+/// `[[bind]]` entries whose chord takes a built-in binding's place (setup's Keys page): the
+/// index of the entry and one line saying what it replaces. A chord that does not parse, an
+/// entry that binds the default's own action, or a chord no default uses is no conflict.
+pub fn conflicting(binds: &[Bind]) -> Vec<(usize, String)> {
+    let mut defaults: Vec<(KeyChord, String, Action)> = default_bindings()
+        .into_iter()
+        .map(|(k, a)| (chord(k), k.to_string(), a))
+        .collect();
+    for n in 1..=9u8 {
+        defaults.push((
+            KeyChord::plain(&n.to_string()),
+            n.to_string(),
+            Action::AnswerOption(n),
+        ));
+    }
+    defaults.push((KeyChord::plain(" "), "space".into(), Action::ToggleMark));
+    binds
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| {
+            let c: KeyChord = b.key.parse().ok()?;
+            let (_, name, a) = defaults.iter().find(|(d, _, _)| *d == c)?;
+            if Action::parse(&b.action).as_ref() == Some(a) {
+                return None;
+            }
+            Some((
+                i,
+                format!(
+                    "{} = {} replaces the built-in {} ({})",
+                    b.key,
+                    b.action,
+                    c.label(),
+                    action_name(a).unwrap_or(name)
+                ),
+            ))
+        })
+        .collect()
+}
+
+/// One line per `[[bind]]` that shadows a default binding (see [`conflicting`]).
+pub fn conflicts(binds: &[Bind]) -> Vec<String> {
+    conflicting(binds).into_iter().map(|(_, s)| s).collect()
+}
+
+/// The config name of a bindable action (`palette`, `open_wizard:spawn`), when it has one.
+fn action_name(a: &Action) -> Option<&'static str> {
+    const NAMES: &[&str] = &[
+        "next_needs_me",
+        "toggle_unread",
+        "answer_yes",
+        "answer_no",
+        "answer_enter",
+        "line_input",
+        "compact",
+        "refresh_context",
+        "toggle_archived",
+        "select_up",
+        "select_down",
+        "cancel",
+        "toggle_help",
+        "filter",
+        "clear_filter",
+        "palette",
+        "archive",
+        "terminate",
+        "toggle_pin",
+        "toggle_mute",
+        "snooze",
+        "edit_note",
+        "ui_test",
+        "screenshot",
+        "open_pr",
+        "toggle_collapse",
+        "toggle_stable_order",
+        "explain",
+        "session_info",
+        "fold_tree",
+        "unfold_tree",
+        "toggle_mark",
+        "snooze_custom",
+        "notifications",
+        "toggle_theme",
+        "inbox",
+        "toggle_advance",
+        "notify_mute",
+        "follow_up",
+        "mark_down",
+        "mark_up",
+        "undo",
+        "term_page_up",
+        "term_page_down",
+        "term_live",
+        "copy_match",
+        "profile_picker",
+        "toggle_profile_filter",
+        "open_claude",
+        "open_claude_home",
+        "open_setup",
+        "open_integrations",
+        "add_tool",
+    ];
+    if let Action::OpenWizard(w) = a {
+        return (w == "spawn").then_some("open_wizard:spawn");
+    }
+    NAMES
+        .iter()
+        .find(|n| Action::parse(n).as_ref() == Some(a))
+        .copied()
 }
 
 impl Keymap {

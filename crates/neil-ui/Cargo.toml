@@ -12,6 +12,7 @@ neil-core.workspace = true
 neil-board.workspace = true
 neil-rules.workspace = true
 neil-vt.workspace = true
+toml.workspace = true
 neil-orchestrator.workspace = true
 neil-runner.workspace = true
 neil-narro.workspace = true

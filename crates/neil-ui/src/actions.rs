@@ -85,6 +85,8 @@ pub enum Cmd {
     Schedule(String, crate::model::ScheduleOp),
     /// Open setup at this step (`None`: where it left off). The shell builds the `SetupUi`.
     OpenSetup(Option<neil_core::onboard::Step>),
+    /// Open setup on this page (the safe-mode panel's "Fix in setup", the rail checklist).
+    OpenSetupPage(neil_core::onboard::Page),
     /// Open the config file in the editor, at this line when known.
     OpenConfigFile(Option<usize>),
     /// Ask which setting to explain, then show its `config::docs` entry.
@@ -490,6 +492,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             vec![Cmd::OpenIntegrations(crate::integrations::step_card(step))]
         }
         Action::OpenSetup(step) => vec![Cmd::OpenSetup(step)],
+        Action::OpenSetupPage(p) => vec![Cmd::OpenSetupPage(p)],
         Action::OpenIntegrations(id) => vec![Cmd::OpenIntegrations(id)],
         Action::AddTool if st.integrations.is_some() => vec![Cmd::OpenAddTool],
         Action::AddTool => toast(st, "Integrations are not available here"),

@@ -1335,10 +1335,16 @@ pub fn safe_mode_view(sm: &crate::model::SafeMode) -> SafeModeView {
         .enumerate()
         .map(|(i, p)| problem_row(i + 1, sm, p))
         .collect();
-    let mut hints = vec![Hint {
-        keys: "e".into(),
-        label: "open the file".into(),
-    }];
+    let mut hints = vec![
+        Hint {
+            keys: "f".into(),
+            label: "fix in setup".into(),
+        },
+        Hint {
+            keys: "e".into(),
+            label: "open the file".into(),
+        },
+    ];
     if rows.iter().any(|r| r.fix.is_some()) {
         hints.push(Hint {
             keys: "1-9".into(),
@@ -2475,6 +2481,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         | Cmd::OpenClaude { .. }
         | Cmd::SwitchProfile(_)
         | Cmd::OpenSetup(_)
+        | Cmd::OpenSetupPage(_)
         | Cmd::OpenConfigFile(_)
         | Cmd::ExplainSetting
         | Cmd::CheckConfig
