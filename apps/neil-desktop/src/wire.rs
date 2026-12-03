@@ -1281,7 +1281,10 @@ mod startup_tests {
         assert!(matches!(w.poll(), Some(Change::Applied(_))));
         // the file disappearing means defaults: hot too (same data_dir)
         std::fs::remove_file(&p).unwrap();
-        assert_eq!(w.poll(), Some(Change::Applied(Config::default())));
+        // (built-in defaults, which carry the built-in spawn wizard `Config::default()` lacks)
+        assert!(
+            matches!(w.poll(), Some(Change::Applied(c)) if c.global == Config::default().global)
+        );
     }
 
     /// AC5: a safe-mode host whose file gets fixed is re-wired in full on the same data dir
