@@ -48,6 +48,10 @@ pub struct PollState {
     scanned: HashMap<SessionId, i64>,
     /// Per local session: `gh pr list --head` back-off for its checkout's branch.
     lookups: HashMap<SessionId, Lookup>,
+    /// Per cloud session: the status commit last turned into an event.
+    cloud_status: HashMap<SessionId, String>,
+    /// Cloud sessions whose status branch Neil already tried to delete (once per run).
+    cloud_deleted: HashSet<SessionId>,
 }
 
 struct Lookup {
@@ -129,7 +133,127 @@ fn checkout_branch(dir: &Path) -> Option<String> {
     (!matches!(b, "main" | "master")).then(|| b.to_string())
 }
 
+/// Session states in which a cloud session's status branch is read.
+const CLOUD_WATCHED: [&str; 4] = ["in_cloud", "cloud_busy", "cloud_idle", "cloud_pr"];
+
 impl<E: Exec + 'static> GithubPrSource<E> {
+    async fn git(&self, shape: neil_runner::Shape) -> Option<String> {
+        let run = self.gh.runner().run(shape);
+        let Ok(Ok(o)) = tokio::time::timeout(self.call_timeout, run).await else {
+            return None;
+        };
+        Some(o.stdout)
+    }
+
+    /// Live status of cloud sessions from the temporary branch their hook pushes
+    /// (`neil_core::cloud_hook`, docs/CLOUD_FOLLOW.md): one `git ls-remote` per checkout per
+    /// poll; a branch whose commit changed is fetched (that ref only) and `status.json` read.
+    /// A change becomes `session.cloud_status` (states `cloud_busy` / `cloud_idle` /
+    /// `cloud_done`, with the subagents and child cloud sessions). The branch is deleted once
+    /// the session is done or archived. Failures (no network, no hook, no login) are silent.
+    async fn cloud_statuses(&self, sessions: &[SessionRow]) -> Vec<NewEvent> {
+        use neil_runner::{SafeDir, Shape, shape::CommitSha};
+        let mut by_dir: Vec<(SafeDir, Vec<(&SessionRow, CloudSessionRef, String)>)> = vec![];
+        for s in sessions {
+            let (Some(csid), Some(dir)) = (s.cloud_session_id.as_deref(), s.work_dir.as_deref())
+            else {
+                continue;
+            };
+            let archived = s.archived_at.is_some();
+            if s.location != "cloud"
+                || !(archived
+                    || CLOUD_WATCHED.contains(&s.state.as_str())
+                    || s.state == "cloud_done")
+            {
+                continue;
+            }
+            let (Ok(session), Some(id)) = (
+                CloudSessionRef::new(csid),
+                neil_core::cloud_hook::ref_id(csid),
+            ) else {
+                continue;
+            };
+            let dir = Path::new(dir);
+            let Ok(dir) = SafeDir::new(dir, &[dir.to_path_buf()]) else {
+                continue;
+            };
+            match by_dir.iter_mut().find(|(d, _)| *d == dir) {
+                Some((_, v)) => v.push((s, session, id.to_string())),
+                None => by_dir.push((dir, vec![(s, session, id.to_string())])),
+            }
+        }
+        let mut out = vec![];
+        for (dir, group) in by_dir {
+            let Some(listing) = self
+                .git(Shape::GitLsRemoteStatus { dir: dir.clone() })
+                .await
+            else {
+                continue;
+            };
+            let listed = neil_core::cloud_hook::parse_ls_remote(&listing);
+            for (s, session, id) in group {
+                let Some((_, sha)) = listed.iter().find(|(i, _)| *i == id) else {
+                    continue;
+                };
+                let finished = s.archived_at.is_some() || s.state == "cloud_done";
+                let mut done = finished;
+                if !finished {
+                    let last = self.st().cloud_status.get(&s.id).cloned();
+                    if last.as_deref() != Some(sha.as_str()) {
+                        self.st().cloud_status.insert(s.id.clone(), sha.clone());
+                        let Ok(commit) = CommitSha::new(sha) else {
+                            continue;
+                        };
+                        let fetched = self
+                            .git(Shape::GitFetchStatus {
+                                dir: dir.clone(),
+                                session: session.clone(),
+                            })
+                            .await;
+                        let json = match fetched {
+                            Some(_) => {
+                                self.git(Shape::GitCatStatus {
+                                    dir: dir.clone(),
+                                    commit,
+                                })
+                                .await
+                            }
+                            None => None,
+                        };
+                        let Some(st) = json
+                            .as_deref()
+                            .and_then(neil_core::cloud_hook::parse_status)
+                        else {
+                            continue;
+                        };
+                        // after a restart: only a change from what the session already shows
+                        if last.is_some() || s.state != format!("cloud_{}", st.state) {
+                            out.push(NewEvent {
+                                session_id: s.id.clone(),
+                                kind: "session.cloud_status".into(),
+                                data: serde_json::json!({
+                                    "state": st.state,
+                                    "subagents": st.subagents,
+                                    "children": st.children,
+                                }),
+                            });
+                        }
+                        done = st.state == "done";
+                    }
+                }
+                if done && self.st().cloud_deleted.insert(s.id.clone()) {
+                    let _ = self
+                        .git(Shape::GitDeleteStatus {
+                            dir: dir.clone(),
+                            session,
+                        })
+                        .await;
+                }
+            }
+        }
+        out
+    }
+
     /// New PR links (session's own repository only) in events not scanned yet.
     fn linked_prs(&self, s: &SessionRow, repo: &str) -> Result<Vec<PrRef>, SourceError> {
         let after = self.st().scanned.get(&s.id).copied().unwrap_or(0);
@@ -297,6 +421,8 @@ impl<E: Exec + 'static> Source for GithubPrSource<E> {
                 tracked.push(row);
             }
         }
+
+        out.extend(self.cloud_statuses(&sessions).await);
 
         // Snapshots: bounded concurrency, bounded time per PR.
         let runner = self.gh.runner().clone();
@@ -779,5 +905,167 @@ mod tests {
         let failed = evs.iter().find(|e| e.kind == "pr.poll_failed").unwrap();
         assert_eq!(failed.data["pr"], 1);
         assert_eq!(failed.data["error"], "timeout");
+    }
+    const CSID: &str = "session_01AbCdEfGhIj";
+
+    fn status_json(state: &str, subs: &str, kids: &str) -> String {
+        format!(r#"{{"children":[{kids}],"state":"{state}","subagents":[{subs}],"v":1}}"#)
+    }
+
+    fn listing(sha: &str) -> String {
+        format!("{sha}\trefs/heads/claude/neil-status/01AbCdEfGhIj\n")
+    }
+
+    fn cloud_session(db: &Db, dir: &Path, state: &str) -> SessionId {
+        let id = session(db, "cloud", Some(dir));
+        db.set_cloud_session_id(&id, CSID).unwrap();
+        db.set_rule_state(&id, state, Light::Green).unwrap();
+        id
+    }
+
+    fn shapes(m: &MockExec) -> Vec<&'static str> {
+        m.calls().iter().map(|c| c.shape()).collect()
+    }
+
+    #[tokio::test]
+    async fn cloud_status_branch_becomes_an_event_once_per_commit() {
+        let t = tempfile::tempdir().unwrap();
+        let db = Db::open_in_memory().unwrap();
+        let id = cloud_session(&db, t.path(), "in_cloud");
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let sub = r#"{"id":"a1","state":"running","type":"Explore"}"#;
+        let m = Arc::new(MockExec::new());
+        m.ok("gh_pr_search", "[]")
+            .ok("git_ls_remote_status", &listing(&a))
+            .ok("git_fetch_status", "")
+            .ok("git_cat_status", &status_json("busy", sub, r#""01Kid""#))
+            .ok("git_ls_remote_status", &listing(&a))
+            .ok("git_ls_remote_status", &listing(&b))
+            .ok("git_fetch_status", "")
+            .ok("git_cat_status", &status_json("idle", "", ""));
+        let src = source(ArcExec(m.clone()), &db, Arc::new(AtomicI64::new(1)));
+        let evs = src.poll().await.unwrap();
+        assert_eq!(kinds(&evs), ["session.cloud_status"]);
+        assert_eq!(evs[0].session_id, id);
+        assert_eq!(evs[0].data["state"], "busy");
+        assert_eq!(evs[0].data["subagents"][0]["type"], "Explore");
+        assert_eq!(evs[0].data["children"][0], "01Kid");
+        let calls = m.calls();
+        let argv = |n: &str| {
+            calls
+                .iter()
+                .find(|c| c.shape() == n)
+                .unwrap()
+                .argv()
+                .join(" ")
+        };
+        assert!(
+            argv("git_ls_remote_status")
+                .ends_with("ls-remote --refs origin refs/heads/claude/neil-status/*")
+        );
+        assert!(
+            argv("git_fetch_status").ends_with("origin refs/heads/claude/neil-status/01AbCdEfGhIj")
+        );
+        assert!(argv("git_cat_status").ends_with(&format!("cat-file blob {a}:status.json")));
+        // same commit: only the listing, nothing fetched, no event
+        assert!(src.poll().await.unwrap().is_empty());
+        assert_eq!(
+            shapes(&m)
+                .iter()
+                .filter(|s| **s == "git_fetch_status")
+                .count(),
+            1
+        );
+        let evs = src.poll().await.unwrap();
+        assert_eq!(evs[0].data["state"], "idle");
+        assert!(evs[0].data["subagents"].as_array().unwrap().is_empty());
+        assert!(
+            !shapes(&m).contains(&"git_delete_status"),
+            "idle keeps the branch"
+        );
+    }
+
+    #[tokio::test]
+    async fn done_status_is_reported_then_the_branch_is_deleted_once() {
+        let t = tempfile::tempdir().unwrap();
+        let db = Db::open_in_memory().unwrap();
+        cloud_session(&db, t.path(), "cloud_idle");
+        let a = "a".repeat(40);
+        let m = Arc::new(MockExec::new());
+        m.ok("gh_pr_search", "[]")
+            .ok("git_ls_remote_status", &listing(&a))
+            .ok("git_fetch_status", "")
+            .ok("git_cat_status", &status_json("done", "", ""))
+            .ok("git_delete_status", "");
+        let src = source(ArcExec(m.clone()), &db, Arc::new(AtomicI64::new(1)));
+        let evs = src.poll().await.unwrap();
+        assert_eq!(evs[0].data["state"], "done");
+        let del = m
+            .calls()
+            .into_iter()
+            .find(|c| c.shape() == "git_delete_status")
+            .unwrap();
+        assert!(
+            del.argv()
+                .join(" ")
+                .ends_with("push origin --delete refs/heads/claude/neil-status/01AbCdEfGhIj")
+        );
+        // a failed delete is not retried in a loop
+        assert!(src.poll().await.unwrap().is_empty());
+        assert_eq!(
+            shapes(&m)
+                .iter()
+                .filter(|s| **s == "git_delete_status")
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn garbage_status_and_unlisted_sessions_make_no_event() {
+        let t = tempfile::tempdir().unwrap();
+        let db = Db::open_in_memory().unwrap();
+        cloud_session(&db, t.path(), "in_cloud");
+        let a = "a".repeat(40);
+        let m = Arc::new(MockExec::new());
+        m.ok("gh_pr_search", "[]")
+            .ok("git_ls_remote_status", "")
+            .ok("git_ls_remote_status", &listing(&a))
+            .ok("git_fetch_status", "")
+            .ok("git_cat_status", r#"{"state":"idle","v":9}"#);
+        let src = source(ArcExec(m.clone()), &db, Arc::new(AtomicI64::new(1)));
+        assert!(src.poll().await.unwrap().is_empty());
+        assert!(src.poll().await.unwrap().is_empty());
+        assert!(!shapes(&m).contains(&"git_delete_status"));
+    }
+
+    #[tokio::test]
+    async fn status_events_pass_the_redaction() {
+        let e = redacted(NewEvent {
+            session_id: SessionId::new(),
+            kind: "session.cloud_status".into(),
+            data: serde_json::json!({"state": "busy", "children": ["ghp_abcdefghijklmnop0123"]}),
+        });
+        assert!(!e.data.to_string().contains("ghp_abcdefghijklmnop0123"));
+    }
+    #[tokio::test]
+    async fn archived_session_only_deletes_its_status_branch() {
+        let t = tempfile::tempdir().unwrap();
+        let db = Db::open_in_memory().unwrap();
+        let id = cloud_session(&db, t.path(), "cloud_busy");
+        db.archive(&id, 5).unwrap();
+        let m = Arc::new(MockExec::new());
+        m.ok("gh_pr_search", "[]")
+            .ok("git_ls_remote_status", &listing(&"a".repeat(40)))
+            .ok("git_delete_status", "");
+        let src = source(ArcExec(m.clone()), &db, Arc::new(AtomicI64::new(1)));
+        assert!(src.poll().await.unwrap().is_empty());
+        assert_eq!(
+            shapes(&m)
+                .into_iter()
+                .filter(|s| s.starts_with("git_"))
+                .collect::<Vec<_>>(),
+            ["git_ls_remote_status", "git_delete_status"]
+        );
     }
 }
