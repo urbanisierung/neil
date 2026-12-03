@@ -4,7 +4,7 @@ use std::path::PathBuf;
 #[derive(Parser)]
 #[command(
     name = "neil",
-    version,
+    version = concat!(env!("CARGO_PKG_VERSION"), " (", env!("NEIL_BUILD_ID"), ")"),
     about = "Mission control for Claude Code cloud sessions"
 )]
 pub struct Cli {

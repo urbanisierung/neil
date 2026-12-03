@@ -168,3 +168,7 @@ Repository settings this needs:
   requests*, and close and reopen the release PR to run CI on it.
 - *Settings → Actions → General → Workflow permissions* can stay **Read repository
   contents**: each job asks for the write scopes it needs.
+
+## Which build is this?
+
+`neil --version` prints the version and the git commit it was built from, e.g. `neil 0.2.0 (abc1234)`. A `-dirty` suffix means uncommitted changes. `cargo install --git` builds read the commit from cargo's git checkout. Builds without `.git` can set `NEIL_GIT_HASH` at build time; otherwise the id is `unknown`.

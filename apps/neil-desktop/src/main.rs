@@ -82,8 +82,9 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         let tty = std::io::stderr().is_terminal();
         let rows = detach::path_rows(detach::config_file(&paths).as_deref(), &log);
         eprint!(
-            "neil {}\n{}",
+            "neil {} ({})\n{}",
             env!("CARGO_PKG_VERSION"),
+            env!("NEIL_BUILD_ID"),
             detach::render_rows(&rows, tty)
         );
         if detach {

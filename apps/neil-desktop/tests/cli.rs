@@ -265,3 +265,20 @@ fn plugin_install_needs_explicit_grant_then_lists() {
     assert_eq!(v[0]["granted"], serde_json::json!(["notify"]));
     assert!(run(&["remove", "p"]).status.success());
 }
+
+#[test]
+fn version_includes_build_id() {
+    let out = neil().arg("--version").output().unwrap();
+    let s = String::from_utf8(out.stdout).unwrap();
+    let re = format!("neil {} (", env!("CARGO_PKG_VERSION"));
+    assert!(s.starts_with(&re), "{s}");
+    let id = s.trim().trim_end_matches(')').rsplit('(').next().unwrap();
+    assert!(
+        id == "unknown"
+            || id
+                .trim_end_matches("-dirty")
+                .chars()
+                .all(|c| c.is_ascii_hexdigit()),
+        "{s}"
+    );
+}
