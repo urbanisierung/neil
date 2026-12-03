@@ -268,10 +268,11 @@ pub fn detect(p: &dyn Probe, cfg: &Config, home: &Path, cwd: &Path, limits: Limi
                 },
             };
             let oc = &cfg.global.opencode_bin;
-            let opencode = if Path::new(oc).is_absolute() {
-                p.is_file(Path::new(oc)).then(|| PathBuf::from(oc))
+            let oc_path = expand_home(oc, home);
+            let opencode = if oc_path.is_absolute() {
+                p.is_file(&oc_path).then_some(oc_path)
             } else {
-                p.which(oc)
+                find_program(p, oc, home).ok().map(|(path, _)| path)
             };
             (p.which("git"), gh, p.which("narro"), opencode)
         });
@@ -361,32 +362,47 @@ fn claude_until(
                 searched: vec![expanded],
             };
         }
-        return match p.which(configured) {
-            Some(path) => found(path, false),
-            None => Claude::Missing {
+        return match find_program(p, configured, home) {
+            Ok((path, _)) => found(path, false),
+            Err(_) => Claude::Missing {
                 searched: vec![PathBuf::from(configured)],
                 did_you_mean: None,
             },
         };
     }
-    if let Some(path) = p.which("claude") {
-        return found(path, true);
+    match find_program(p, "claude", home) {
+        Ok((path, on_path)) => found(path, on_path),
+        Err(searched) => Claude::Missing {
+            searched,
+            did_you_mean: None,
+        },
     }
-    let mut searched = vec![
-        home.join(".claude/local/claude"),
-        home.join(".local/bin/claude"),
-        PathBuf::from("/opt/homebrew/bin/claude"),
-        PathBuf::from("/usr/local/bin/claude"),
-    ];
-    if let Some(appdata) = p.env("APPDATA") {
-        searched.push(PathBuf::from(appdata).join("npm").join("claude.cmd"));
+}
+
+/// `name` on `PATH` (`Ok((path, true))`), else in the folders a session's spawn also
+/// searches ([`crate::local::fallback_bin_dirs`]); `Err` lists the candidates tried.
+pub(crate) fn find_program(
+    p: &dyn Probe,
+    name: &str,
+    home: &Path,
+) -> Result<(PathBuf, bool), Vec<PathBuf>> {
+    if let Some(path) = p.which(name) {
+        return Ok((path, true));
     }
-    if let Some(hit) = searched.iter().find(|c| p.is_file(c)) {
-        return found(hit.clone(), false);
-    }
-    Claude::Missing {
-        searched,
-        did_you_mean: None,
+    let dirs =
+        crate::local::fallback_bin_dirs(Some(home), &|k| p.env(k), &|d| p.read_dir_names(d, 200));
+    let exts: &[&str] = if cfg!(windows) {
+        &["", ".exe", ".cmd"]
+    } else {
+        &[""]
+    };
+    let searched: Vec<PathBuf> = dirs
+        .iter()
+        .flat_map(|d| exts.iter().map(move |e| d.join(format!("{name}{e}"))))
+        .collect();
+    match searched.iter().find(|c| p.is_file(c)) {
+        Some(hit) => Ok((hit.clone(), false)),
+        None => Err(searched),
     }
 }
 

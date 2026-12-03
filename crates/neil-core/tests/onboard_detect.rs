@@ -141,6 +141,39 @@ fn claude_in_known_place() {
     }
 }
 
+/// Detection searches exactly the folders spawning does (`local::fallback_bin_dirs`).
+#[test]
+fn claude_and_opencode_in_the_shared_fallback_folders() {
+    let home = Path::new(HOME);
+    let mut p = FakeProbe::default();
+    p.dir("/home/u/.nvm/versions/node", &["v22.1.0"])
+        .file("/home/u/.nvm/versions/node/v22.1.0/bin/claude")
+        .file("/home/u/.volta/bin/opencode");
+    match detect_claude(&p, "claude", home, &limits()) {
+        Claude::Found { path, on_path, .. } => {
+            assert_eq!(
+                path,
+                PathBuf::from("/home/u/.nvm/versions/node/v22.1.0/bin/claude")
+            );
+            assert!(!on_path);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        run(&p).opencode,
+        Some(PathBuf::from("/home/u/.volta/bin/opencode"))
+    );
+    let want: Vec<PathBuf> =
+        neil_core::local::fallback_bin_dirs(Some(home), &|_| None, &|_| vec![])
+            .into_iter()
+            .map(|d| d.join("claude"))
+            .collect();
+    match detect_claude(&FakeProbe::default(), "claude", home, &limits()) {
+        Claude::Missing { searched, .. } => assert_eq!(searched, want),
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
 fn claude_missing_lists_searched() {
     let p = FakeProbe::default();

@@ -187,9 +187,88 @@ pub fn resolve_local_dir(
     Ok(canon)
 }
 
-/// Where `bin` runs from: a path (contains a separator) must be an existing file; a bare
-/// name is looked up in `path` (the `PATH` value), trying `PATHEXT` extensions on Windows.
+/// Folders programs are commonly installed in that a GUI-launched app's `PATH` lacks
+/// (a Finder/Dock app on macOS gets `/usr/bin:/bin:/usr/sbin:/sbin`): the native Claude Code
+/// installer, Homebrew, and node version managers. Setup detection and [`locate_program`]
+/// both search them after `PATH`, so what setup reports is what a session runs.
+///
+/// `env` reads a variable (`APPDATA` adds `%APPDATA%\npm`); `list_dir` lists a folder's
+/// entry names (for `~/.nvm/versions/node/*/bin`, newest version first).
+pub fn fallback_bin_dirs(
+    home: Option<&Path>,
+    env: &dyn Fn(&str) -> Option<String>,
+    list_dir: &dyn Fn(&Path) -> Vec<String>,
+) -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    let h = |rel: &str| home.map(|h| h.join(rel));
+    v.extend(h(".local/bin"));
+    v.extend(h(".claude/local"));
+    v.push(PathBuf::from("/opt/homebrew/bin"));
+    v.push(PathBuf::from("/usr/local/bin"));
+    v.extend(h(".volta/bin"));
+    v.extend(h(".bun/bin"));
+    v.extend(h(".npm-global/bin"));
+    if let Some(nvm) = h(".nvm/versions/node") {
+        let mut versions = list_dir(&nvm);
+        versions.retain(|n| !n.starts_with('.'));
+        // Newest first: compare the dotted numbers, not the text ("v20" > "v9").
+        let key = |n: &str| -> Vec<u64> {
+            n.trim_start_matches('v')
+                .split('.')
+                .map(|p| p.parse().unwrap_or(0))
+                .collect()
+        };
+        versions.sort_by_key(|n| std::cmp::Reverse(key(n)));
+        v.extend(versions.iter().map(|n| nvm.join(n).join("bin")));
+    }
+    if let Some(appdata) = env("APPDATA") {
+        v.push(PathBuf::from(appdata).join("npm"));
+    }
+    v
+}
+
+/// The user's home folder (`HOME`, `USERPROFILE` on Windows).
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+}
+
+/// [`fallback_bin_dirs`] of this machine.
+pub fn system_fallback_bin_dirs(home: Option<&Path>) -> Vec<PathBuf> {
+    fallback_bin_dirs(
+        home,
+        &|k| std::env::var(k).ok().filter(|v| !v.is_empty()),
+        &|d| {
+            std::fs::read_dir(d)
+                .map(|r| {
+                    r.flatten()
+                        .take(200)
+                        .filter_map(|e| e.file_name().into_string().ok())
+                        .collect()
+                })
+                .unwrap_or_default()
+        },
+    )
+}
+
+/// Where `bin` runs from: a path (contains a separator; `~/` is the user's home) must be an
+/// existing file; a bare name is looked up in `path` (the `PATH` value), then in
+/// [`fallback_bin_dirs`], trying `PATHEXT` extensions on Windows.
 pub fn locate_program(bin: &str, path: Option<&std::ffi::OsStr>) -> Result<PathBuf, String> {
+    let home = home_dir();
+    let fallback = system_fallback_bin_dirs(home.as_deref());
+    locate_program_in(bin, path, home.as_deref(), &fallback)
+}
+
+/// [`locate_program`] with the home folder and the fallback folders given.
+pub fn locate_program_in(
+    bin: &str,
+    path: Option<&std::ffi::OsStr>,
+    home: Option<&Path>,
+    fallback: &[PathBuf],
+) -> Result<PathBuf, String> {
     let missing = || {
         format!(
             "`{bin}` not found: install Claude Code (https://docs.claude.com/claude-code) or set \
@@ -199,13 +278,12 @@ pub fn locate_program(bin: &str, path: Option<&std::ffi::OsStr>) -> Result<PathB
     if bin.trim().is_empty() {
         return Err(missing());
     }
-    let p = Path::new(bin);
+    let p = match (bin.strip_prefix("~/"), home) {
+        (Some(rest), Some(h)) => h.join(rest),
+        _ => PathBuf::from(bin),
+    };
     if p.components().count() > 1 || p.is_absolute() {
-        return if p.is_file() {
-            Ok(p.to_path_buf())
-        } else {
-            Err(missing())
-        };
+        return if p.is_file() { Ok(p) } else { Err(missing()) };
     }
     let exts: Vec<String> = if cfg!(windows) {
         let pe = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
@@ -215,7 +293,8 @@ pub fn locate_program(bin: &str, path: Option<&std::ffi::OsStr>) -> Result<PathB
     } else {
         vec![String::new()]
     };
-    for dir in std::env::split_paths(path.ok_or_else(missing)?) {
+    let on_path = path.map(|p| std::env::split_paths(p).collect::<Vec<_>>());
+    for dir in on_path.iter().flatten().chain(fallback) {
         if dir.as_os_str().is_empty() || !dir.is_absolute() {
             continue; // never resolve against the current directory
         }
