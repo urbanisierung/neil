@@ -429,6 +429,22 @@ impl Shell {
     }
 
     /// `r` in safe mode / `Settings: check config`.
+    /// Config file and log file paths (`SetupHooks::paths`), as one toast.
+    pub fn show_paths(&mut self) {
+        let Some(h) = hooks() else { return };
+        let text = h
+            .paths
+            .iter()
+            .map(|(k, v)| format!("{k}: {v}"))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        self.toast(Toast::ok(if text.is_empty() {
+            "No paths known".to_string()
+        } else {
+            text
+        }));
+    }
+
     pub fn check_config(&self) {
         let Some(h) = hooks() else { return };
         let f = h.check_config.clone();

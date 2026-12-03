@@ -59,7 +59,7 @@ pub enum Error {
         url: String,
         hint: &'static str,
     },
-    #[error("network: {0}")]
+    #[error("network error")]
     Http(#[from] reqwest::Error),
     #[error("io: {0}")]
     Io(#[from] std::io::Error),

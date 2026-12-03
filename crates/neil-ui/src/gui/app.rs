@@ -70,6 +70,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::OpenConfigFile(_)
         | Cmd::ExplainSetting
         | Cmd::CheckConfig
+        | Cmd::ShowPaths
         | Cmd::DismissSetup
         | Cmd::ApplyQuickFix(_) => Ok(()),
     };
@@ -461,6 +462,10 @@ pub fn App() -> Element {
                 }
                 Cmd::CheckConfig => {
                     sh.check_config();
+                    continue;
+                }
+                Cmd::ShowPaths => {
+                    sh.show_paths();
                     continue;
                 }
                 Cmd::DismissSetup => {

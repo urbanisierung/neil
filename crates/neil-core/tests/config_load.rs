@@ -92,9 +92,12 @@ fn layered_missing_skipped_and_defaults() {
     std::fs::write(&p, EX).unwrap();
     let c = load_layered(&[d.path().join("missing.toml"), p]).unwrap();
     assert_eq!(c.global.max_concurrent_sessions, 4);
-    // No file at all is a first run, not an error: built-in defaults.
+    // No file at all is a first run, not an error: built-in defaults (plus the built-in
+    // New session wizard).
+    let mut want = Config::default();
+    neil_core::config::ensure_spawn_wizard(&mut want);
     assert_eq!(
         load_layered(&[d.path().join("missing.toml")]).unwrap(),
-        Config::default()
+        want
     );
 }

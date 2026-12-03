@@ -28,10 +28,48 @@ pub fn should_detach(
     gui_build && display && !subcommand && !foreground_flag && !env_foreground(env_fg)
 }
 
+/// The config file in effect: the highest-precedence layer that exists.
+pub fn config_file(paths: &[PathBuf]) -> Option<PathBuf> {
+    paths.iter().rev().find(|p| p.is_file()).cloned()
+}
+
+pub fn log_file(data_dir: &Path) -> PathBuf {
+    data_dir.join("neil.log")
+}
+
+/// `config` and `log` rows for the start block, `neil doctor` and the GUI.
+pub fn path_rows(config: Option<&Path>, log: &str) -> Vec<(&'static str, String)> {
+    vec![
+        (
+            "config",
+            config.map_or_else(
+                || "none, using defaults".to_string(),
+                |p| p.display().to_string(),
+            ),
+        ),
+        ("log", log.to_string()),
+    ]
+}
+
+/// Aligned `label  value` lines; labels dimmed on a terminal.
+pub fn render_rows(rows: &[(&str, String)], tty: bool) -> String {
+    let w = rows.iter().map(|(k, _)| k.len()).max().unwrap_or(0);
+    rows.iter()
+        .map(|(k, v)| {
+            let label = format!("{k:<w$}");
+            if tty {
+                format!("  \x1b[2m{label}\x1b[0m  {v}\n")
+            } else {
+                format!("  {label}  {v}\n")
+            }
+        })
+        .collect()
+}
+
 /// `<data dir>/neil.log`, rotated when large. `None` when it cannot be opened.
 fn open_log(dir: &Path) -> Option<(PathBuf, std::fs::File)> {
     neil_storage::private_data_dir(dir).ok()?;
-    let p = dir.join("neil.log");
+    let p = log_file(dir);
     if std::fs::metadata(&p).is_ok_and(|m| m.len() > LOG_MAX) {
         let _ = std::fs::rename(&p, dir.join("neil.log.1"));
     }
@@ -90,6 +128,28 @@ pub fn become_session_leader() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rows_align_and_dim_only_on_tty() {
+        let rows = path_rows(None, "/d/neil.log");
+        assert_eq!(
+            render_rows(&rows, false),
+            "  config  none, using defaults\n  log     /d/neil.log\n"
+        );
+        let tty = render_rows(&rows, true);
+        assert!(tty.contains("\x1b[2mlog   \x1b[0m  /d/neil.log"));
+    }
+
+    #[test]
+    fn config_file_is_the_strongest_existing_layer() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b) = (d.path().join("a.toml"), d.path().join("b.toml"));
+        std::fs::write(&a, "").unwrap();
+        assert_eq!(config_file(&[a.clone(), b.clone()]), Some(a.clone()));
+        std::fs::write(&b, "").unwrap();
+        assert_eq!(config_file(&[a, b.clone()]), Some(b));
+        assert_eq!(config_file(&[]), None);
+    }
 
     #[test]
     fn env_values() {

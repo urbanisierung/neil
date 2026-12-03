@@ -127,6 +127,8 @@ pub struct SetupHooks {
     pub state_dir: Option<std::path::PathBuf>,
     /// `NEIL_NO_SETUP=1`: the plan never opens by itself and there is no badge.
     pub no_setup: bool,
+    /// Label and path shown by "Settings: show config and log paths" (config file, log).
+    pub paths: Vec<(String, String)>,
 }
 
 /// Everything the GUI needs; built by `neil-desktop::wire`.

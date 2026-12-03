@@ -352,6 +352,7 @@ fn setup_items(info: &crate::model::SetupInfo, km: Option<&Keymap>) -> Vec<Palet
         ("Settings: open config file", Action::OpenConfigFile),
         ("Settings: explain a setting…", Action::ExplainSetting),
         ("Settings: check config", Action::CheckConfig),
+        ("Settings: show config and log paths", Action::ShowPaths),
     ] {
         out.push(item(label.into(), "settings".into(), a));
     }

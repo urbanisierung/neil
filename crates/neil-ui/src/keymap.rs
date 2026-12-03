@@ -284,6 +284,8 @@ pub enum Action {
     ExplainSetting,
     /// Check the config again and report (palette only).
     CheckConfig,
+    /// Show where the config file and the log file are (palette only).
+    ShowPaths,
     /// Hide the setup badge and checklist (palette only).
     DismissSetup,
     /// Safe mode: ask about quick fix `n` (1-9; the row's number key, not bindable).

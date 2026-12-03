@@ -107,9 +107,11 @@ fn default_paths_xdg() {
 #[test]
 fn load_layered_compat() {
     let d = tempfile::tempdir().unwrap();
+    let mut want = Config::default();
+    neil_core::config::ensure_spawn_wizard(&mut want);
     assert_eq!(
         load_layered(&[d.path().join("missing.toml")]).unwrap(),
-        Config::default()
+        want
     );
     let p = write(&d, "a.toml", "[global]\nbogus = 1\n");
     assert!(matches!(

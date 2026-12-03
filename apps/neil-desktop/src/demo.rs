@@ -733,6 +733,10 @@ fn demo_setup(kind: &str, dir: &std::path::Path) -> Result<neil_ui::gui::SetupHo
         test_notify: Arc::new(|| Err("the demo sends nothing".into())),
         state_dir: Some(dir.to_path_buf()),
         no_setup: false,
+        paths: vec![
+            ("config".into(), "none, using defaults (demo)".into()),
+            ("log".into(), "this terminal".into()),
+        ],
     })
 }
 

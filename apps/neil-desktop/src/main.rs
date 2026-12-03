@@ -58,28 +58,41 @@ async fn run(cli: Cli) -> Result<ExitCode> {
     let paths = wire::config_paths(cli.config.as_deref());
     if cli.detached_child {
         detach::become_session_leader();
-    } else if detach::should_detach(
-        cfg!(feature = "gui"),
-        gui_available(),
-        cli.cmd.is_some(),
-        cli.foreground,
-        std::env::var("NEIL_FOREGROUND").ok().as_deref(),
-    ) {
+    } else if cli.cmd.is_none() {
+        use std::io::IsTerminal;
         let dir = match wire::startup(&paths) {
             wire::Startup::Ready(cfg, _) => wire::data_dir(&cfg),
             wire::Startup::Safe(_) => wire::safe_data_dir(&paths).dir,
         };
-        match detach::spawn_background(&dir) {
-            Ok(log) => {
-                let log = log.map_or_else(|| "off".into(), |p| p.display().to_string());
-                eprintln!(
-                    "neil: started in the background (logs: {log}; --foreground to stay attached)"
-                );
-                return Ok(ExitCode::SUCCESS);
+        let detach = detach::should_detach(
+            cfg!(feature = "gui"),
+            gui_available(),
+            false,
+            cli.foreground,
+            std::env::var("NEIL_FOREGROUND").ok().as_deref(),
+        );
+        let log = if detach {
+            detach::log_file(&dir).display().to_string()
+        } else {
+            "this terminal".to_string()
+        };
+        let tty = std::io::stderr().is_terminal();
+        let rows = detach::path_rows(detach::config_file(&paths).as_deref(), &log);
+        eprint!(
+            "neil {}\n{}",
+            env!("CARGO_PKG_VERSION"),
+            detach::render_rows(&rows, tty)
+        );
+        if detach {
+            match detach::spawn_background(&dir) {
+                Ok(_) => {
+                    eprintln!("Started in the background (--foreground to stay attached).");
+                    return Ok(ExitCode::SUCCESS);
+                }
+                Err(e) => eprintln!(
+                    "neil: could not start in the background ({e}); staying in the foreground"
+                ),
             }
-            Err(e) => eprintln!(
-                "neil: could not start in the background ({e}); staying in the foreground"
-            ),
         }
     }
     #[cfg(feature = "gui")]
@@ -446,7 +459,13 @@ async fn self_update(check: bool) -> Result<ExitCode> {
         Ok(Outcome::Available(v)) => println!("neil {v} is available; run `neil update`"),
         Ok(Outcome::Updated { from, to }) => println!("Done: updated neil {from} -> {to}."),
         Err(e) => {
-            return Err(anyhow!("update failed while {}: {e}", rep.step()));
+            let mut msg = e.to_string();
+            let mut src = std::error::Error::source(&e);
+            while let Some(c) = src {
+                msg.push_str(&format!(": {c}"));
+                src = c.source();
+            }
+            return Err(anyhow!("update failed while {}: {msg}", rep.step()));
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -810,7 +829,17 @@ fn setup_hooks(
     let ncfg = w.cfg.clone();
     let check_paths = paths.to_vec();
     let write_to = target.clone();
+    let path_rows = detach::path_rows(
+        detach::config_file(paths).as_deref(),
+        &detach::log_file(&wire::data_dir(&w.cfg))
+            .display()
+            .to_string(),
+    )
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
     neil_ui::gui::SetupHooks {
+        paths: path_rows,
         status: Arc::new(move || {
             let s = status.borrow();
             neil_ui::gui::ConfigStatus {

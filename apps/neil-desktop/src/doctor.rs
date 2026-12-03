@@ -151,7 +151,22 @@ pub fn checks(paths: &[PathBuf]) -> Vec<Check> {
     };
     let det = detect(&SystemProbe, &cfg, &home, &cwd, limits);
     let data = expand_home(&cfg.global.data_dir, Some(&home));
-    let mut v = vec![config];
+    let log = crate::detach::log_file(&data);
+    let rows = crate::detach::path_rows(
+        crate::detach::config_file(paths).as_deref(),
+        &log.display().to_string(),
+    );
+    let files = check(
+        "files",
+        Status::Ok,
+        crate::detach::render_rows(&rows, false)
+            .lines()
+            .map(str::trim_start)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        None,
+    );
+    let mut v = vec![config, files];
     v.extend(detected_checks(&det, &data));
     v
 }

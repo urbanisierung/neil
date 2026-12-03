@@ -2583,6 +2583,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         | Cmd::OpenConfigFile(_)
         | Cmd::ExplainSetting
         | Cmd::CheckConfig
+        | Cmd::ShowPaths
         | Cmd::DismissSetup
         | Cmd::ApplyQuickFix(_) => {
             return None;

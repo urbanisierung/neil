@@ -97,6 +97,8 @@ pub enum Cmd {
     ExplainSetting,
     /// Load the config again and report (`neil config check`).
     CheckConfig,
+    /// Show the config file and log file paths.
+    ShowPaths,
     /// The badge and rail checklist were dismissed: the shell remembers it.
     DismissSetup,
     /// Safe mode: apply this fix after the confirm. The shell reads the file, calls
@@ -476,6 +478,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         Action::OpenConfigFile => vec![Cmd::OpenConfigFile(None)],
         Action::ExplainSetting => vec![Cmd::ExplainSetting],
         Action::CheckConfig => vec![Cmd::CheckConfig],
+        Action::ShowPaths => vec![Cmd::ShowPaths],
         Action::DismissSetup => {
             if let Some(s) = st.setup.as_mut() {
                 s.dismissed = true;
