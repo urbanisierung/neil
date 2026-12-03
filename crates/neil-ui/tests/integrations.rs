@@ -503,12 +503,18 @@ fn bindable_with_a_free_default_key() {
     let km = Keymap::defaults();
     assert_eq!(
         km.key_for(&Action::OpenIntegrations(None)).as_deref(),
-        Some("Shift+C")
+        Some("Ctrl+,")
     );
     let c = KeyChord {
+        ctrl: true,
+        ..KeyChord::plain(",")
+    };
+    // Shift+C is free again (it was the hub's first key).
+    let old = KeyChord {
         shift: true,
         ..KeyChord::plain("c")
     };
+    assert_eq!(km.resolve(&old, &neil_ui::Mode::Normal), None);
     assert_eq!(
         km.resolve(&c, &neil_ui::Mode::Normal),
         Some(Action::OpenIntegrations(None))
@@ -527,7 +533,7 @@ fn bindable_with_a_free_default_key() {
     assert!(
         help.iter()
             .flat_map(|s| &s.hints)
-            .any(|h| h.keys == "Shift+C" && h.label.contains("integrations"))
+            .any(|h| h.keys == "Ctrl+," && h.label.contains("integrations"))
     );
 }
 
@@ -544,7 +550,7 @@ fn palette_lists_the_hub_and_every_integration() {
     let mut st = with_hub(2, false);
     let all = palette::snapshot(&st, &c, None, Some(&km), 0);
     let hub = all.iter().find(|p| p.label == "Integrations").unwrap();
-    assert_eq!(hub.keys.as_deref(), Some("Shift+C"));
+    assert_eq!(hub.keys.as_deref(), Some("Ctrl+,"));
     assert_eq!(hub.detail, "connect · 2 need you");
     let connect: Vec<&palette::PaletteItem> = all
         .iter()

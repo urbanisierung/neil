@@ -304,7 +304,7 @@ Neil never needs a config to start. No config file means built-in defaults; the 
 
 ### Integrations hub
 
-Everything Neil talks to in one list, sorted worst first (spec: [design/integrations-onboarding.md](design/integrations-onboarding.md), guide: [INTEGRATIONS.md](INTEGRATIONS.md)). Open it with `Shift+C`, palette "Integrations" / "Connect: <name>", or the top-bar pill "Integrations · N need you" (only while N > 0, never with `NEIL_NO_SETUP=1`). Modal like setup; re-checks and tests run off the UI thread and never block keys.
+Everything Neil talks to in one list, sorted worst first (spec: [design/integrations-onboarding.md](design/integrations-onboarding.md), guide: [INTEGRATIONS.md](INTEGRATIONS.md)). Open it with `Ctrl+,`, palette "Integrations" / "Connect: <name>", or the top-bar pill "Integrations · N need you" (only while N > 0, never with `NEIL_NO_SETUP=1`). Modal like setup; re-checks and tests run off the UI thread and never block keys.
 
 - **List** (`100-integrations-hub`): header "2 need you · 7 connected · 3 off"; each row: name, what was found (mono), the purpose (dim), the status tag. `j`/`k` move, `Enter` opens (on the first missing field), `t` tests the row, `T` tests every connected one, `r` re-checks, `Esc` closes.
 - **Connected card** (`101-integration-connected`): Found, each fact with its source (`PATH`, `gh auth status`, `keychain`), and the test output.
@@ -400,7 +400,7 @@ the fleet by profile.
 | `67-fleet-by-profile` | `NEIL_DEMO_GROUP=profile neil demo`: groups "Personal" / "Work" |
 | `90-session-info` | `Shift+S`: session info panel (environment, `/context` breakdown, connectors `—`, PR with 7 failing checks) |
 | `91-palette-info` | palette "session info" |
-| `100-integrations-hub` | `Shift+C`: integrations hub, worst first, header counts |
+| `100-integrations-hub` | `Ctrl+,`: integrations hub, worst first, header counts |
 | `101-integration-connected` / `102-integration-token` / `103-integration-error` | cards: found facts + test; token steps, scopes, masked field with a refused bot token; problem with its fix + failed test |
 | `104-integrations-light` / `105-palette-connect` | the hub in the light theme; palette "connect" |
 

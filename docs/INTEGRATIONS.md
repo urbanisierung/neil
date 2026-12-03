@@ -6,7 +6,7 @@ what is missing, and how to fix it. Design: [design/integrations-onboarding.md](
 
 ## The hub (desktop app)
 
-Open it with `Shift+C`, `Ctrl+P` → "Integrations", or the top-bar pill
+Open it with `Ctrl+,` (bindable as `open_integrations`), `Ctrl+P` → "Integrations", or the top-bar pill
 "Integrations · N need you" (shown only while something needs you). `Ctrl+P` →
 "Connect: <name>" opens one integration directly; the setup steps "Pull requests",
 "Browser checks", "Web page" and "Backups" open their card too.

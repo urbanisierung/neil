@@ -432,7 +432,7 @@ if [[ -z "$ONLY" || "$ONLY" == integrations ]]; then
 # --- integrations hub (`NEIL_DEMO_INTEGRATIONS`: fixed reports, fake tests and writes) ------
 NEIL_DEMO_INTEGRATIONS=mixed launch demo; fit "$W" "$H"; sleep 1.0
 park
-key shift+c; sleep 1.5           # the hub: worst first, header counts
+key ctrl+comma; sleep 1.5           # the hub: worst first, header counts
 shot 100-integrations-hub
 key Escape; key ctrl+p; typ "connect github"; key Return; sleep 1.0
 key t; sleep 1.2                 # connected: what was found and where, then the live test
@@ -446,7 +446,7 @@ key ctrl+p; typ "connect browser checks"; key Return; sleep 1.0
 key t; sleep 1.2                 # error: the problem, why, the fix command; the failed test
 shot 103-integration-error
 key Escape; key Escape
-key ctrl+t; sleep 0.6; key shift+c; sleep 1.2   # the list in the light theme
+key ctrl+t; sleep 0.6; key ctrl+comma; sleep 1.2   # the list in the light theme
 shot 104-integrations-light
 key Escape; key ctrl+t; sleep 0.6
 key ctrl+p; typ "connect"        # every integration from the palette

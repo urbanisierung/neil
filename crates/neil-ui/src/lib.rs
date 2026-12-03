@@ -30,7 +30,7 @@ pub mod wizard;
 pub mod zoom;
 
 pub use actions::{Cmd, ReduceCtx, anu_previewed, backspace, reduce, set_board, type_text};
-pub use keymap::{Action, KeyChord, Keymap};
+pub use keymap::{Action, INTEGRATIONS_KEY, KeyChord, Keymap, default_bindings};
 pub use model::{
     AnuAct, AnuLine, BrowserLink, ClaudeLink, Confirm, ConfirmKind, HeaderBar, Layout, Mode,
     Notice, PluginCommand, PrInfo, PrLink, ScheduleLine, ScheduleOp, SessionDetail, TermSnap,

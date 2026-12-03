@@ -129,8 +129,12 @@ A report never claims `connected` from a live call: status comes from cheap loca
 
 ### Hub (GUI) — H01…H04
 
-Open with `Ctrl+P` → "Integrations", or the key `Shift+C` (`I` was planned, but `Shift+I` is
-the inbox; bindable as `open_integrations[:<id>]`), or the top-bar pill
+Open with `Ctrl+P` → "Integrations", or the key `Ctrl+,` (`I` was planned, but `Shift+I` is the inbox; `Shift+C`, the first
+choice, is a plain-letter chord that a typo or a held Shift reaches; `Ctrl+,` is Ctrl-held, a
+control code in no terminal or shell, free in every keymap, and arrives on a Mac, where
+Option+letter types another character; bindable as `open_integrations[:<id>]`; the chord is
+`neil_ui::INTEGRATIONS_KEY`, tested against the terminal, shell and session keys in
+`crates/neil-ui/tests/keymap_conflicts.rs`), or the top-bar pill
 "Integrations · N need you" (only while N > 0; hidden with `NEIL_NO_SETUP=1`). Palette also
 lists "Connect: <name>" for every integration (group `connect`, status as the detail), and the
 setup steps `gh`, `narro`, `web`, `backup` open the matching card instead of a
