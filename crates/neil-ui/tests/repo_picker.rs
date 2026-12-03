@@ -9,8 +9,7 @@ use neil_core::{
 use neil_runner::PtyGuard;
 use neil_ui::{
     recents,
-    view::prompt_view,
-    wizard::{RepoTag, WizardRun, search_done, search_started, wants_search},
+    wizard::{self, RepoTag, WizardRun, search_done, search_started, wants_search},
     *,
 };
 
@@ -76,7 +75,7 @@ fn recents_come_first_then_configured_without_duplicates() {
     recents::note(&mut st.recent_repos, "", "other/tool");
     recents::note(&mut st.recent_repos, "", "acme/api");
     open(&c, &mut st);
-    let p = prompt_view(&st, &c).unwrap();
+    let p = wizard::prompt(&st, &c).unwrap();
     assert!(p.list);
     assert_eq!(p.choices, ["acme/api", "other/tool"]);
     assert_eq!(p.tags, ["recent", "recent"]);
@@ -95,14 +94,14 @@ fn typing_filters_and_search_results_append_under_found() {
     // One letter: no background search yet.
     assert_eq!(wants_search(&st, &c), None);
     typed(&mut st, "api");
-    assert_eq!(prompt_view(&st, &c).unwrap().choices, ["acme/api"]);
+    assert_eq!(wizard::prompt(&st, &c).unwrap().choices, ["acme/api"]);
     let q = wants_search(&st, &c).unwrap();
     assert_eq!(q, "api");
     search_started(&mut st, &q);
     // Asked once: no second search for the same text while it runs.
     assert_eq!(wants_search(&st, &c), None);
     assert_eq!(
-        prompt_view(&st, &c).unwrap().note.as_deref(),
+        wizard::prompt(&st, &c).unwrap().note.as_deref(),
         Some("Searching…")
     );
     st.choice = 0;
@@ -114,7 +113,7 @@ fn typing_filters_and_search_results_append_under_found() {
             found("acme/api-kit", Source::GitHub),
         ],
     );
-    let p = prompt_view(&st, &c).unwrap();
+    let p = wizard::prompt(&st, &c).unwrap();
     assert_eq!(p.choices, ["acme/api", "acme/api-kit"]);
     assert_eq!(p.tags, ["", "GitHub"]);
     assert_eq!(p.found_at, Some(1));
@@ -133,7 +132,7 @@ fn late_results_are_dropped() {
     search_started(&mut st, "pay");
     typed(&mut st, "payments");
     search_done(&mut st, "pay", vec![found("acme/pay", Source::Local)]);
-    let p = prompt_view(&st, &c).unwrap();
+    let p = wizard::prompt(&st, &c).unwrap();
     assert!(!p.choices.contains(&"acme/pay".to_string()));
     // The newer text is searched next.
     assert_eq!(wants_search(&st, &c).as_deref(), Some("payments"));
@@ -146,11 +145,11 @@ fn nothing_found_and_typed_slug_is_offered() {
     open(&c, &mut st);
     typed(&mut st, "zzz");
     search_done(&mut st, "zzz", vec![]);
-    let p = prompt_view(&st, &c).unwrap();
+    let p = wizard::prompt(&st, &c).unwrap();
     assert!(p.choices.is_empty());
     assert_eq!(p.note.as_deref(), Some("No match. Type owner/name."));
     typed(&mut st, "new/thing");
-    let p = prompt_view(&st, &c).unwrap();
+    let p = wizard::prompt(&st, &c).unwrap();
     assert_eq!(p.choices, ["new/thing"]);
     assert_eq!(p.tags, ["new"]);
 }
@@ -191,7 +190,7 @@ fn builtin_wizard_with_no_repos_still_picks_and_searches() {
     c.wizard.push(w);
     let mut st = UiState::default();
     open(&c, &mut st);
-    let p = prompt_view(&st, &c).unwrap();
+    let p = wizard::prompt(&st, &c).unwrap();
     assert!(p.choices.is_empty());
     assert_eq!(
         p.note.as_deref(),

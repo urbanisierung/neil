@@ -439,7 +439,7 @@ fn follow_up_prefills_a_visible_editable_note_on_the_same_spawn_path() {
     assert!(!note.chars().any(char::is_control));
     assert!(note.chars().count() <= next_steps::NOTE_CHARS + 2);
     // what is shown is what is sent
-    let shown = view::prompt_view(&st, &c).unwrap().buf;
+    let shown = wizard::prompt(&st, &c).unwrap().buf;
     assert_eq!(shown, note);
     type_text(&mut st, "tidy up");
     match &reduce(&mut st, Submit, &ctx!(c, v))[..] {

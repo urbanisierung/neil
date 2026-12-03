@@ -40,7 +40,7 @@ The command exits 0 when the file is fine. It exits 2 and lists every error othe
 
 ## Your first session
 
-Open the new-session wizard with `Ctrl+K`, pick a repo, then type the task. Or use the CLI:
+Open the new-session dialog with `Ctrl+K`, pick a repo, then type the prompt (`Enter` moves on, `Ctrl+Enter` starts with the defaults, `Esc` closes). Or use the CLI:
 
 ```sh
 neil spawn --repo owner/repo --task "Fix the flaky login test"

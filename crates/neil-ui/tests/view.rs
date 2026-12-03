@@ -107,7 +107,7 @@ fn footer_hints_follow_context() {
     assert!(!detached.contains(&"yes".to_string()) && !detached.contains(&"send line".to_string()));
     assert!(detached.contains(&"move".to_string()));
     st.mode = Mode::Wizard;
-    assert_eq!(keys(&st, None), ["choose", "next", "cancel"]);
+    assert_eq!(keys(&st, None), ["choose", "next", "start", "cancel"]);
     assert_eq!(mode_label(&st), "WIZARD");
     st.mode = Mode::Normal;
     st.help = true;
@@ -164,14 +164,14 @@ fn empty_states_explain_next_step() {
 fn prompt_view_tracks_wizard_and_filters_choices() {
     let c = cfg();
     let mut st = state(&[]);
-    assert_eq!(prompt_view(&st, &c), None);
+    assert_eq!(wizard::prompt(&st, &c), None);
     st.mode = Mode::Wizard;
     st.wizard = Some(WizardRun::start(&c.wizard[0]));
-    let p = prompt_view(&st, &c).unwrap();
+    let p = wizard::prompt(&st, &c).unwrap();
     assert_eq!((p.label.as_str(), p.step.as_deref()), ("repo", Some("1/3")));
     assert_eq!(p.choices, ["acme/api"]);
     st.input = "zzz".into();
-    assert!(prompt_view(&st, &c).unwrap().choices.is_empty());
+    assert!(wizard::prompt(&st, &c).unwrap().choices.is_empty());
 }
 
 #[test]
@@ -527,12 +527,12 @@ fn wizard_prompt_highlights_a_default_choice() {
     let mut st = state(&[]);
     st.mode = Mode::Wizard;
     st.wizard = Some(WizardRun::start(&c.wizard[0]));
-    let p = prompt_view(&st, &c).unwrap();
+    let p = wizard::prompt(&st, &c).unwrap();
     assert_eq!(p.picked, Some(0)); // Enter takes the first match without typing
     st.choice = 9; // stale index is clamped, never out of range
-    assert_eq!(prompt_view(&st, &c).unwrap().picked, Some(0));
+    assert_eq!(wizard::prompt(&st, &c).unwrap().picked, Some(0));
     st.input = "zzz".into();
-    assert_eq!(prompt_view(&st, &c).unwrap().picked, None);
+    assert_eq!(wizard::prompt(&st, &c).unwrap().picked, None);
     st.mode = Mode::Filter;
     st.query = "api".into();
     let p = prompt_view(&st, &c).unwrap();

@@ -30,8 +30,11 @@ neil spawn --local --dir ~/src/acme/api --task "run the test suite and fix what 
 neil spawn --cloud --task "…"   # force cloud when the profile defaults to local
 ```
 
-In the app: the spawn wizard asks **where** (`local` / `cloud`, the profile's default
-first); the palette has **Spawn local session** which also asks for the directory.
+In the app: the new-session dialog (`Ctrl+K`) has a **Where** field (`local` / `cloud`, the
+profile's default first) and, for local sessions, an optional **Directory** field: recent
+folders when empty, a folder browser as you type a path (`→` opens the highlighted folder).
+Empty means the repository's checkout. The palette's **Spawn local session** asks for the
+directory too.
 
 Workflows: a `claude` step takes `where` and, for local, `dir` — both literal (templating
 is refused, so a trust review sees exactly where the agent runs):

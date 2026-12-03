@@ -14,7 +14,7 @@ One developer supervising 3–20 cloud sessions while doing other work. They gla
 | W2 | **Answer a prompt** (yes / no / confirm / option N) | `y` `n` `Enter`, `1`–`9` for numbered menus, or the card | done: card + "sent ✓ / not sent — why" toast; numbers since it. 3 |
 | W3 | **Send a line** to a session | `i`, type, `Enter` | done (prompt bar) |
 | W3b | **Type into the session** like a terminal (menus, `Esc`, `Ctrl+C`, arrows) | `t` or click the terminal; `Ctrl+Shift+T` leaves | done (terminal focus, see below) |
-| W4 | **Spawn** a session (wizard: repo → task) | `Ctrl+K` | done: first match preselected, `↑`/`↓`/`Tab`, click; `Backspace` on an empty input steps back (it. 3) |
+| W4 | **Spawn** a session (a centered dialog: repo, where, agent, directory, prompt) | `Ctrl+K`, palette, empty-fleet button | done: dimmed backdrop, every field visible, first match preselected, `↑`/`↓`/`Tab`/`→`, click; `Enter` next / start, `Ctrl+Enter` start with defaults, `Shift+Enter` new line in the prompt, `Backspace` on an empty field steps back, `Esc` closes; folder browser + recents for the directory; `Alt+P` profile. The bottom-bar wizard is gone (new-session dialog work package) |
 | W5 | **Read the terminal** of a session | select row | snapshot sized to the pane, tail pinned; scrollback with `PgUp` / `PgDn` / wheel, `End` = live (it. 4) |
 | W6 | **Inspect PRs / review flow** | right pane | stage stepper on the configured flow, problem tags, age (it. 2) |
 | W7 | **Filter**: unread only, archived, text | `u`, `Ctrl+Shift+A`, `/`, chips | done (it. 2) |
@@ -75,7 +75,7 @@ ANSI 16-colour palette for the terminal is tuned to the same surfaces (`.vt-fg-N
 │ GROUP      n  │                                                              │ SESSION  key/value    │
 │ ▌● row  tag 2 │ terminal snapshot  /  empty state                           │ PULL REQUESTS cards   │
 │   ● child     │                                                              │                       │
-│               ├ prompt bar (line input / wizard step + choices) ────────────┤                       │
+│               ├ prompt bar (line input / filter / snooze / note …) ─────────┤                       │
 ├ footer 28 ── [MODE] key hints for the current context ··················· toast ───────────────────┤
 ```
 
@@ -88,7 +88,8 @@ Session → Pull requests → Timeline.
 ## 5. Interaction model
 
 - **Modes**: `NORMAL` (keys are actions) · `INPUT` / `WIZARD` (keys are text; only `Enter`/`Esc`
-  act) · `HELP` overlay. The footer badge always names the mode.
+  act; `WIZARD` is the new-session dialog: a modal over a dimmed backdrop, all keys are its own, so focus is
+  trapped until `Esc` or the start) · `HELP` overlay. The footer badge always names the mode.
 - **Keys** are read at window level (`use_window_event`), not from DOM focus — see log, it. 1.
 - **Selection**: `j`/`k`/arrows, click, `g` (cycles needs-you queue). Selection auto-repairs when
   a session disappears (filter, archive).
@@ -108,7 +109,7 @@ Session → Pull requests → Timeline.
   toggle filters, wizard choices and decision buttons click. Hover on all of them.
 - **Filter**: `/` types a filter over title / repo / state; `Enter` keeps it, `Esc` clears it;
   an active filter is a chip. `g` drops the filter if it hides something that needs you.
-- **Wizard**: the first matching choice is highlighted; `↑`/`↓`/`Tab` move, `Enter` takes it.
+- **New-session dialog** (`wizard::form_view`, `gui::widgets::NewSession`): the wizard's steps as fields shown at once; the first matching choice is highlighted, `↑`/`↓`/`Tab` move, `Enter` takes it and goes on (the prompt: starts). `Ctrl+Enter` takes every open field's default and starts. The directory field is optional (empty = the repository's checkout; hidden for cloud sessions): recents when empty, `wizard::browse` folders while typing a path, `→` opens the highlighted one, a path that is no folder is refused inline. The prompt takes line breaks with `Shift+Enter`. Same validation as before (`wizard::check`, `WizardRun::submit`, the spawn path). The spawn request has no model or permission-mode field, so the dialog has none either. There is no new-session flow in the web page (`web.rs` is read-only).
 - **Terminal size**: the PTY grid follows the pane (`view::term_grid` → `Orchestrator::resize`).
 - **Bindings**: `[[bind]]` actions also accept `toggle_help`, `filter`, `clear_filter`,
   `palette`, `archive`, `terminate`, `toggle_pin`, `toggle_mute`, `snooze`, `edit_note`,
@@ -380,7 +381,7 @@ the fleet by profile.
 | `04-refused-toast` | `i` on it → warn toast "nothing was sent" |
 | `05-working-pr-problem` | working session; PR card with a `checks failed` tag |
 | `06-help` / `06b-help-search` | `?` overlay: grouped, paged; typed search |
-| `07-wizard` / `07e-wizard-invalid` / `07b-wizard-task` / `07d-wizard-back` | `Ctrl+K`: preselected choice; inline "no repo matches"; step 2; `Backspace` back to step 1 |
+| `07-wizard` / `07e-wizard-invalid` / `07b-wizard-task` / `07d-wizard-back` | `Ctrl+K`: the new-session dialog with the preselected choice; inline "no repo matches"; the prompt field; `Backspace` back to the first field |
 | `07c-filter` | `/web`: fleet narrowed, filter chip, counts stay global |
 | `08-unread-filter` | `u`: chip active, board filtered |
 | `09-line-input` / `10-line-sent` | `i`, typed line (target named) → ok toast, agent reply, timeline entry |

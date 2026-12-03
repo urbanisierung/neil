@@ -250,6 +250,23 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .overlay { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; background: var(--cv-scrim); }
 .modal { width: 720px; max-width: 90%; background: var(--cv-bg-raised); border: 1px solid var(--cv-border-strong); border-radius: 10px; padding: var(--cv-s4) var(--cv-s5) var(--cv-s5); }
 .modal-title { font-size: 16px; font-weight: 600; }
+/* new session: a centered form, the active field open */
+.modal.newsession { width: 640px; display: flex; flex-direction: column; gap: var(--cv-s3); padding: var(--cv-s4) var(--cv-s5); }
+.ns-head { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s3); }
+.ns-fields { display: flex; flex-direction: column; gap: 2px; }
+.ns-row { display: flex; flex-direction: row; align-items: flex-start; gap: var(--cv-s3); min-height: 30px; padding: 5px var(--cv-s2); border-radius: var(--cv-r-sm); border-left: 2px solid transparent; }
+.ns-row.on { background: var(--cv-sel); border-left-color: var(--cv-accent); }
+.ns-label { flex: none; width: 96px; color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); padding-top: 1px; }
+.ns-row.on .ns-label { color: var(--cv-accent); font-weight: 600; }
+.ns-value { flex: 1; min-width: 0; display: flex; flex-direction: row; align-items: center; gap: 2px; font-family: var(--cv-mono); }
+.ns-value.multi { min-height: 76px; align-items: flex-start; white-space: pre-wrap; }
+.ns-static { color: var(--cv-fg); overflow: hidden; white-space: nowrap; }
+.ns-row.done .ns-static, .ns-row.auto .ns-static { color: var(--cv-fg-dim); }
+.ns-row.todo .ns-static, .ns-row.auto .ns-static { color: var(--cv-fg-faint); }
+.ns-problem { padding: 2px var(--cv-s2) 2px 116px; }
+.ns-choices { padding-left: 112px; }
+.ns-foot { display: flex; flex-direction: row; flex-wrap: wrap; gap: var(--cv-s3); padding-top: var(--cv-s2); border-top: 1px solid var(--cv-border); color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); }
+.ns-hint { display: flex; flex-direction: row; align-items: center; gap: 4px; }
 /* confirm question */
 .modal.confirm { width: 440px; display: flex; flex-direction: column; gap: var(--cv-s3); padding: var(--cv-s5); }
 .confirm-body { color: var(--cv-fg-dim); }

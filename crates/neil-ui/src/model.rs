@@ -275,6 +275,8 @@ pub struct UiState {
     pub wizard: Option<WizardRun>,
     /// Recent repository picks per profile (`recents.rs`), newest first.
     pub recent_repos: crate::recents::Recents,
+    /// Working directories of recent new sessions, newest first (this run only).
+    pub recent_dirs: Vec<String>,
     /// Text buffer while `Mode::Wizard`.
     pub input: String,
     pub toast: Option<Toast>,

@@ -187,6 +187,19 @@ pub fn sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
             ],
         ),
         sec(
+            "New session dialog",
+            vec![
+                fixed("Enter", "take the field, go on (prompt: start)"),
+                fixed("Ctrl+Enter", "start with the defaults of open fields"),
+                fixed("Shift+Enter", "new line in the prompt"),
+                fixed("↑ ↓ Tab", "move through the choices"),
+                fixed("→", "directory: open the highlighted folder"),
+                fixed("Backspace", "empty field: back one field"),
+                fixed("Alt+P", "run as the next profile"),
+                fixed("Esc", "close, nothing is started"),
+            ],
+        ),
+        sec(
             "Profiles",
             vec![
                 h(Action::ProfilePicker, "switch profile for new sessions"),

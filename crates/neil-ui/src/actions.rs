@@ -332,6 +332,49 @@ fn safe_mode_gate(st: &mut UiState, a: &Action) -> Option<Vec<Cmd>> {
     }
 }
 
+/// Directories the form offers first: those of earlier new sessions, then the checkouts
+/// of the configured repositories and the active profile's working directories.
+fn recent_dirs(st: &UiState, cfg: &Config) -> Vec<String> {
+    let profile_dirs = neil_core::config::profile(cfg, &st.profile)
+        .map(|p| p.work_dirs.clone())
+        .unwrap_or_default();
+    let mut out: Vec<String> = Vec::new();
+    for d in st
+        .recent_dirs
+        .iter()
+        .cloned()
+        .chain(cfg.repos.iter().filter_map(|r| r.path.clone()))
+        .chain(profile_dirs)
+    {
+        if !out.contains(&d) {
+            out.push(d);
+        }
+    }
+    out
+}
+
+/// A form for `w` as the active profile (or `profile`) sees it: only what that profile
+/// allows is offered, with its recent repositories and the folders of earlier sessions.
+fn fresh_run(
+    st: &UiState,
+    cfg: &Config,
+    w: &neil_core::config::Wizard,
+    profile: Option<String>,
+) -> WizardRun {
+    let mut run = WizardRun::start(w);
+    let p = profile.unwrap_or_else(|| st.profile.clone());
+    run.profile = Some(p.clone()).filter(|p| !p.is_empty());
+    run.recent = crate::recents::for_profile(&st.recent_repos, &p);
+    // Configured checkouts: a local session on that repository starts there.
+    run.checkouts = cfg
+        .repos
+        .iter()
+        .filter_map(|r| Some((r.slug.to_string(), r.path.clone()?.into())))
+        .collect();
+    run.recent_dirs = recent_dirs(st, cfg);
+    run
+}
+
 fn spawn_wizard_id(cfg: &Config) -> String {
     cfg.wizard
         .iter()
@@ -479,18 +522,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
     match a {
         Action::OpenWizard(id) => match ctx.cfg.wizard.iter().find(|w| w.id == id) {
             Some(w) => {
-                let mut run = WizardRun::start(w);
-                // The wizard spawns as the profile active when it opened, and offers only
-                // what that profile allows.
-                run.profile = Some(st.profile.clone()).filter(|p| !p.is_empty());
-                run.recent = crate::recents::for_profile(&st.recent_repos, &st.profile);
-                // Configured checkouts: a local session on that repository starts there.
-                run.checkouts = ctx
-                    .cfg
-                    .repos
-                    .iter()
-                    .filter_map(|r| Some((r.slug.to_string(), r.path.clone()?.into())))
-                    .collect();
+                let run = fresh_run(st, ctx.cfg, w, None);
                 st.wizard = Some(run);
                 st.input.clear();
                 st.follow_note.clear();
@@ -1239,6 +1271,89 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             };
             vec![]
         }
+        Action::WizardNewline => {
+            let text_step = st
+                .wizard
+                .as_ref()
+                .and_then(|r| Some((r, ctx.cfg.wizard.iter().find(|w| w.id == r.id)?)))
+                .and_then(|(r, w)| r.current(w, ctx.cfg))
+                .is_some_and(|v| v.kind != "choice");
+            if text_step && st.input.chars().count() < crate::wizard::MAX_TEXT + 1 {
+                st.input.push('\n');
+            }
+            vec![]
+        }
+        // Right arrow on the directory field: the highlighted folder, ready for the next
+        // part of the path.
+        Action::WizardDescend => {
+            let on_dir = st
+                .wizard
+                .as_ref()
+                .and_then(|r| Some((r, ctx.cfg.wizard.iter().find(|w| w.id == r.id)?)))
+                .is_some_and(|(r, w)| crate::wizard::is_dir_step(w, r.step));
+            if on_dir {
+                let picks = wizard_matches(st, ctx.cfg);
+                if let Some(p) = picks.get(st.choice.min(picks.len().saturating_sub(1))) {
+                    st.input = format!("{}/", p.trim_end_matches('/'));
+                    st.choice = 0;
+                }
+            }
+            vec![]
+        }
+        Action::WizardProfile => {
+            if st.profiles.len() < 2 {
+                return toast(st, "Only one profile is configured");
+            }
+            let Some(cur) = st.wizard.as_ref().and_then(|r| r.profile.clone()) else {
+                return vec![];
+            };
+            let i = st.profiles.iter().position(|p| p.name == cur).unwrap_or(0);
+            let next = st.profiles[(i + 1) % st.profiles.len()].clone();
+            let Some(w) = st
+                .wizard
+                .as_ref()
+                .and_then(|r| ctx.cfg.wizard.iter().find(|w| w.id == r.id))
+            else {
+                return vec![];
+            };
+            // What a profile allows differs: the answers start over under the new one.
+            st.wizard = Some(fresh_run(st, ctx.cfg, w, Some(next.name.clone())));
+            st.input.clear();
+            st.choice = 0;
+            toast(st, &format!("Runs as {}", next.label))
+        }
+        // Ctrl+Enter: every field still open takes its default (the highlighted choice);
+        // the first that needs typing stops it and says so.
+        Action::WizardStart => {
+            let mut cmds = vec![];
+            for _ in 0..16 {
+                let Some((step, kind)) = st.wizard.as_ref().and_then(|r| {
+                    let w = ctx.cfg.wizard.iter().find(|w| w.id == r.id)?;
+                    Some((r.step, r.current(w, ctx.cfg)?.kind))
+                }) else {
+                    break;
+                };
+                let optional = st.wizard.as_ref().is_some_and(|r| {
+                    ctx.cfg
+                        .wizard
+                        .iter()
+                        .find(|w| w.id == r.id)
+                        .is_some_and(|w| r.optional(w, step))
+                });
+                if kind != "choice" && st.input.trim().is_empty() && !optional {
+                    if let Some(m) = crate::wizard::check_state(st, ctx.cfg).message() {
+                        st.toast = Some(Toast::warn(m));
+                    }
+                    break;
+                }
+                cmds.extend(reduce_inner(st, Action::Submit, ctx));
+                let moved = st.wizard.as_ref().is_none_or(|r| r.step != step);
+                if !matches!(st.mode, Mode::Wizard) || !moved {
+                    break;
+                }
+            }
+            cmds
+        }
         Action::AnswerYes | Action::AnswerNo | Action::AnswerEnter => {
             let ans = match a {
                 Action::AnswerYes => Answer::Yes,
@@ -1610,7 +1725,15 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 }
                 let picks = wizard_matches(st, ctx.cfg);
                 let typed = std::mem::take(&mut st.input);
+                let on_dir = st
+                    .wizard
+                    .as_ref()
+                    .and_then(|r| Some((r, ctx.cfg.wizard.iter().find(|w| w.id == r.id)?)))
+                    .is_some_and(|(r, w)| crate::wizard::is_dir_step(w, r.step));
+                // On the directory step the typed path is the answer (empty: the default); a
+                // row is taken with Right (or a click) and Enter keeps what is in the field.
                 let input = match picks.get(st.choice.min(picks.len().saturating_sub(1))) {
+                    Some(_) if on_dir => typed,
                     Some(p) => p.clone(),
                     None => typed,
                 };
@@ -1628,6 +1751,11 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                         vec![]
                     }
                     Ok(WizardProgress::Done(r)) => {
+                        if let Some(d) = r.dir.as_ref().map(|d| d.display().to_string()) {
+                            st.recent_dirs.retain(|x| *x != d);
+                            st.recent_dirs.insert(0, d);
+                            st.recent_dirs.truncate(crate::wizard::RECENT_SHOWN);
+                        }
                         if let Some(repo) = &r.repo {
                             let p = r.profile.clone().unwrap_or_else(|| st.profile.clone());
                             crate::recents::note(&mut st.recent_repos, &p, repo.as_str());

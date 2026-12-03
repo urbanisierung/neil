@@ -184,6 +184,112 @@ pub fn Palette(p: PaletteView, onaction: EventHandler<Action>) -> Element {
     }
 }
 
+/// The new-session dialog: a centered form over a dimmed backdrop. Every key goes to it
+/// while it is open (the reducer's wizard mode), so focus cannot leave; Esc closes it.
+#[component]
+pub fn NewSession(f: crate::wizard::FormView, onaction: EventHandler<Action>) -> Element {
+    use crate::wizard::RowState;
+    let p = f.active.clone();
+    rsx! {
+        div { class: "overlay",
+            div { class: "modal newsession", role: "dialog", aria_modal: "true", aria_label: "{f.title}",
+                div { class: "ns-head",
+                    span { class: "modal-title", "{f.title}" }
+                    if let Some(pr) = f.profile.clone() {
+                        span { class: "tag", "as {pr}" }
+                    }
+                    span { class: "spacer" }
+                    span { class: "btn", onclick: move |_| onaction.call(Action::Cancel),
+                        span { class: "kbd", "Esc" }
+                        span { class: "btn-label", "cancel" }
+                    }
+                }
+                div { class: "ns-fields",
+                    for (i, r) in f.rows.iter().cloned().enumerate() {
+                        div {
+                            class: match r.state {
+                                RowState::Active => "ns-row on",
+                                RowState::Todo => "ns-row todo",
+                                RowState::Auto => "ns-row auto",
+                                RowState::Done => "ns-row done",
+                            },
+                            key: "{i}{r.label}",
+                            span { class: "ns-label", "{r.label}" }
+                            if r.state == RowState::Active {
+                                span { class: if f.multiline { "ns-value multi" } else { "ns-value" },
+                                    span { class: "prompt-buf", "{p.buf}" }
+                                    span { class: "caret" }
+                                    if p.buf.is_empty() && let Some(ph) = p.placeholder.clone() {
+                                        span { class: "setup-ph", "{ph}" }
+                                    }
+                                }
+                            } else {
+                                span { class: "ns-value ns-static", "{r.value}" }
+                            }
+                        }
+                        if r.state == RowState::Active {
+                            if let Some(msg) = f.problem.clone() {
+                                div { class: "prompt-problem ns-problem", role: "alert", "{msg}" }
+                            }
+                            if p.list {
+                                div { class: "choice-list ns-choices",
+                                    for (j, c) in p.choices.iter().cloned().enumerate() {
+                                        div { class: "choice-item", key: "{c}",
+                                            if p.found_at == Some(j) {
+                                                div { class: "choice-divider", "Found" }
+                                            }
+                                            div {
+                                                class: if p.picked == Some(j) { "choice-row on click" } else { "choice-row click" },
+                                                onclick: {
+                                                    let c = c.clone();
+                                                    move |_| onaction.call(Action::PickChoice(c.clone()))
+                                                },
+                                                if p.tags.get(j).map(String::as_str) == Some("new") {
+                                                    span { class: "choice-label", "Use {c}" }
+                                                } else {
+                                                    span { class: "choice-label", "{c}" }
+                                                }
+                                                if let Some(t) = p.tags.get(j).filter(|t| !t.is_empty() && t.as_str() != "new") {
+                                                    span { class: "tag", "{t}" }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if let Some(n) = p.note.clone() {
+                                        div { class: "choice-note", "{n}" }
+                                    }
+                                }
+                            } else if !p.choices.is_empty() {
+                                div { class: "choices ns-choices",
+                                    for (j, c) in p.choices.iter().cloned().enumerate() {
+                                        span {
+                                            class: if p.picked == Some(j) { "chip on click" } else { "chip click" },
+                                            key: "{c}",
+                                            onclick: {
+                                                let c = c.clone();
+                                                move |_| onaction.call(Action::PickChoice(c.clone()))
+                                            },
+                                            "{c}"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                div { class: "ns-foot",
+                    for (k, l) in f.hints.iter().cloned() {
+                        span { class: "ns-hint", key: "{k}",
+                            span { class: "kbd", "{k}" }
+                            span { class: "btn-label", "{l}" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[component]
 pub fn ConfirmDialog(c: ConfirmView, onaction: EventHandler<Action>) -> Element {
     rsx! {

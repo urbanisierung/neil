@@ -391,10 +391,10 @@ fn wizard_steps_back_with_backspace() {
     let mut st = state(&v);
     let id = c.wizard[0].id.clone();
     reduce(&mut st, OpenWizard(id), &ctx);
-    let first = prompt_view(&st, &c).unwrap();
+    let first = wizard::prompt(&st, &c).unwrap();
     assert!(!first.choices.is_empty());
     reduce(&mut st, Submit, &ctx); // take the highlighted repo
-    let second = prompt_view(&st, &c).unwrap();
+    let second = wizard::prompt(&st, &c).unwrap();
     assert_eq!(second.done.len(), 1);
     let hints: Vec<_> = footer_hints(&st, &Keymap::defaults(), &c, None, false)
         .into_iter()
@@ -402,12 +402,12 @@ fn wizard_steps_back_with_backspace() {
         .collect();
     assert!(hints.contains(&"back".to_string()));
     reduce(&mut st, WizardBack, &ctx);
-    let again = prompt_view(&st, &c).unwrap();
+    let again = wizard::prompt(&st, &c).unwrap();
     assert_eq!((again.label.clone(), again.done.len()), (first.label, 0));
     assert_eq!(again.picked, first.picked);
     // on the first step there is nowhere to go
     reduce(&mut st, WizardBack, &ctx);
-    assert_eq!(prompt_view(&st, &c).unwrap().step, again.step);
+    assert_eq!(wizard::prompt(&st, &c).unwrap().step, again.step);
 }
 
 #[test]

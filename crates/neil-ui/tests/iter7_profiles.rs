@@ -417,11 +417,11 @@ fn the_wizard_offers_what_the_active_profile_allows_and_spawns_as_it() {
     let mut st = state(&c, &v);
     st.profile = "personal".into();
     reduce(&mut st, OpenWizard("spawn".into()), &ctx!(c, v));
-    let p = view::prompt_view(&st, &c).unwrap();
+    let p = wizard::prompt(&st, &c).unwrap();
     assert_eq!(p.choices, ["acme/web"], "only the profile's repositories");
     assert_eq!(p.step.as_deref(), Some("1/3 · as Personal"));
     reduce(&mut st, Submit, &ctx!(c, v));
-    let p = view::prompt_view(&st, &c).unwrap();
+    let p = wizard::prompt(&st, &c).unwrap();
     assert_eq!(p.choices, ["cloud", "local"], "the profile's default first");
     reduce(&mut st, Submit, &ctx!(c, v));
     st.input = "do it".into();
@@ -435,7 +435,7 @@ fn the_wizard_offers_what_the_active_profile_allows_and_spawns_as_it() {
     // Work allows both
     let mut st = state(&c, &v);
     reduce(&mut st, OpenWizard("spawn".into()), &ctx!(c, v));
-    assert_eq!(view::prompt_view(&st, &c).unwrap().choices.len(), 2);
+    assert_eq!(wizard::prompt(&st, &c).unwrap().choices.len(), 2);
     // one profile: the step tag stays as it was
     let c1 = cfg();
     let mut one = state(&c1, &v);
@@ -443,7 +443,7 @@ fn the_wizard_offers_what_the_active_profile_allows_and_spawns_as_it() {
     one.profile = "default".into();
     reduce(&mut one, OpenWizard("spawn".into()), &ctx!(c1, v));
     assert_eq!(
-        view::prompt_view(&one, &c1).unwrap().step.as_deref(),
+        wizard::prompt(&one, &c1).unwrap().step.as_deref(),
         Some("1/3")
     );
 }

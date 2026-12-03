@@ -852,6 +852,7 @@ pub fn footer_hints(
         ],
         Mode::Wizard => {
             let mut v = vec![fixed("↑/↓", "choose"), fixed("Enter", "next")];
+            v.push(fixed("Ctrl+Enter", "start"));
             if st.wizard.as_ref().is_some_and(|w| w.step > 0) {
                 v.push(fixed("Backspace", "back"));
             }
@@ -1500,7 +1501,7 @@ pub struct PromptView {
     pub list: bool,
 }
 
-pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
+pub fn prompt_view(st: &UiState, _cfg: &Config) -> Option<PromptView> {
     match &st.mode {
         Mode::Normal
         | Mode::Terminal { .. }
@@ -1586,35 +1587,8 @@ pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
             done: vec![],
             ..Default::default()
         }),
-        Mode::Wizard => {
-            let run = st.wizard.as_ref()?;
-            let w = cfg.wizard.iter().find(|w| w.id == run.id)?;
-            let v = run.current(w, cfg)?;
-            let choices = run.matches(w, cfg, &st.input);
-            let mut pv = PromptView {
-                label: v.prompt,
-                // With several profiles the step tag says which one the session runs as.
-                step: Some(match run.profile.as_deref() {
-                    Some(p) if crate::profiles::multi(st) => format!(
-                        "{}/{} · as {}",
-                        run.step + 1,
-                        w.steps.len(),
-                        crate::profiles::label_of(st, p)
-                    ),
-                    _ => format!("{}/{}", run.step + 1, w.steps.len()),
-                }),
-                buf: st.input.clone(),
-                picked: (!choices.is_empty()).then(|| st.choice.min(choices.len() - 1)),
-                choices,
-                done: w.steps[..run.step.min(w.steps.len())]
-                    .iter()
-                    .filter_map(|s| Some((s.ask.clone(), run.answers.get(&s.ask)?.clone())))
-                    .collect(),
-                ..Default::default()
-            };
-            crate::wizard::repo_prompt(st, cfg, &mut pv);
-            Some(pv)
-        }
+        // The new-session form is a dialog of its own (`wizard::form_view`).
+        Mode::Wizard => None,
     }
 }
 

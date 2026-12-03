@@ -193,6 +193,15 @@ pub enum Action {
     PickHit(usize),
     /// One wizard step back (Backspace on an empty wizard input; not bindable).
     WizardBack,
+    /// Shift+Enter in the new-session form's prompt: a line break (not bindable).
+    WizardNewline,
+    /// Right arrow on the directory field: enter the highlighted folder (not bindable).
+    WizardDescend,
+    /// Alt+P in the new-session form: run as the next profile (not bindable).
+    WizardProfile,
+    /// Ctrl+Enter in the new-session form: take the default of every field still open and
+    /// start (not bindable).
+    WizardStart,
     /// Move the selection by this many rows (fleet "more" markers; not bindable).
     SelectBy(i32),
     /// Run a plugin's palette command (from the palette only; not bindable).
@@ -763,6 +772,16 @@ impl Keymap {
                     Some(Action::AnuNewline)
                 }
                 ("enter", false) if c.shift && matches!(mode, Mode::AnuPreview { .. }) => None,
+                ("enter", false) if c.shift && matches!(mode, Mode::Wizard) => {
+                    Some(Action::WizardNewline)
+                }
+                ("enter", true) if c.ctrl && !c.alt && matches!(mode, Mode::Wizard) => {
+                    Some(Action::WizardStart)
+                }
+                ("p", true) if c.alt && !c.ctrl && matches!(mode, Mode::Wizard) => {
+                    Some(Action::WizardProfile)
+                }
+                ("right", false) if matches!(mode, Mode::Wizard) => Some(Action::WizardDescend),
                 ("enter", false) => Some(Action::Submit),
                 ("esc", _) => Some(Action::Cancel),
                 // Search: next / previous match on chords only; every plain key is text.

@@ -26,6 +26,8 @@ pub struct WizardRun {
     /// Local checkouts of repositories the search found: a session on that repository,
     /// cloud or local, starts there unless the wizard asks for a directory.
     pub checkouts: BTreeMap<String, std::path::PathBuf>,
+    /// Working directories offered first on a directory step, newest first.
+    pub recent_dirs: Vec<String>,
 }
 
 /// Recent picks offered first on the repository step.
@@ -48,6 +50,8 @@ pub enum RepoTag {
     GitHub,
     /// What was typed: a valid `owner/name` in no list.
     Typed,
+    /// A folder on this machine (the directory step's browser).
+    Folder,
 }
 
 impl RepoTag {
@@ -58,6 +62,7 @@ impl RepoTag {
             Self::Local => "local",
             Self::GitHub => "GitHub",
             Self::Typed => "new",
+            Self::Folder => "folder",
         }
     }
     fn found(self) -> bool {
@@ -68,6 +73,63 @@ impl RepoTag {
 /// Whether step `i` of `w` asks for the repository.
 pub fn is_repo_step(w: &Wizard, i: usize) -> bool {
     w.steps.get(i).is_some_and(|s| s.ask == "repo")
+}
+
+/// Whether step `i` of `w` asks for a working directory.
+pub fn is_dir_step(w: &Wizard, i: usize) -> bool {
+    w.steps.get(i).is_some_and(|s| s.ask == "dir")
+}
+
+/// Rows shown at once in the directory browser.
+pub const DIR_ROWS: usize = 50;
+
+/// `~` and `~/…` spelled out; anything else as it is.
+fn expand_home(p: &str) -> std::path::PathBuf {
+    match (p.strip_prefix('~'), std::env::var_os("HOME")) {
+        (Some(rest), Some(h)) if rest.is_empty() || rest.starts_with('/') => {
+            std::path::PathBuf::from(h).join(rest.trim_start_matches('/'))
+        }
+        _ => std::path::PathBuf::from(p),
+    }
+}
+
+/// The folders a typed path leads to: the sub-folders of the path when it ends in `/`,
+/// else the sibling folders whose name starts with the last part. Rows keep the typed
+/// spelling (`~/co` -> `~/code`). Hidden folders only when the last part starts with `.`.
+/// Never fails: an unreadable or missing folder lists nothing.
+pub fn browse(typed: &str) -> Vec<String> {
+    let t = typed.trim();
+    if t.is_empty() {
+        return vec![];
+    }
+    let (dir_part, prefix) = match t.rfind('/') {
+        Some(i) => (&t[..=i], &t[i + 1..]),
+        None => ("", t),
+    };
+    // A bare `~` or `name` has no folder part: only `~` browses (to the home folder).
+    let base = if dir_part.is_empty() {
+        if t == "~" {
+            return vec!["~/".into()];
+        }
+        return vec![];
+    } else {
+        expand_home(dir_part)
+    };
+    let Ok(rd) = std::fs::read_dir(&base) else {
+        return vec![];
+    };
+    let mut names: Vec<String> = rd
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.starts_with(prefix) && (prefix.starts_with('.') || !n.starts_with('.')))
+        .collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names.truncate(DIR_ROWS);
+    names
+        .into_iter()
+        .map(|n| format!("{dir_part}{n}"))
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,7 +145,7 @@ pub enum WizardProgress {
     Done(SpawnRequest),
 }
 
-fn choices(cfg: &Config, from: &str, profile: Option<&str>) -> Vec<String> {
+fn choices_of(cfg: &Config, from: &str, profile: Option<&str>) -> Vec<String> {
     // An unknown profile allows nothing: the spawn path would refuse it anyway.
     let p = profile.map(|n| neil_core::config::profile(cfg, n));
     let repo_ok = |s: &str| match &p {
@@ -157,6 +219,42 @@ pub fn palette_label(w: &Wizard) -> String {
 }
 
 impl WizardRun {
+    /// Whether the answer of step `i` may be left empty: the working directory of a wizard
+    /// that also asks where the session runs (the repository's checkout, or the profile's
+    /// first directory, is used instead).
+    pub fn optional(&self, w: &Wizard, i: usize) -> bool {
+        is_dir_step(w, i)
+            && w.steps
+                .iter()
+                .any(|s| s.ask == "where" || s.ask == "location")
+    }
+
+    /// Answer the steps that are not asked (the agent when only claude can run, the
+    /// directory of a cloud session) and move past them.
+    pub fn skip_hidden(&mut self, w: &Wizard, cfg: &Config) {
+        while let Some(s) = w.steps.get(self.step) {
+            let cloud = ["where", "location"]
+                .iter()
+                .any(|k| self.answers.get(*k).is_some_and(|l| l == "cloud"));
+            let hide_agent = s.ask == "agent"
+                && s.kind == "choice"
+                && (cloud
+                    || s.from
+                        .as_deref()
+                        .map(|f| choices_of(cfg, f, self.profile.as_deref()))
+                        .is_some_and(|c| c.len() < 2));
+            // A cloud session has no working directory to ask for.
+            let hide_dir = s.ask == "dir" && cloud && self.optional(w, self.step);
+            if !hide_agent && !hide_dir {
+                break;
+            }
+            let auto = if hide_dir { "" } else { "claude" };
+            self.answers.insert(s.ask.clone(), auto.into());
+            self.auto.push(s.ask.clone());
+            self.step += 1;
+        }
+    }
+
     pub fn start(w: &Wizard) -> Self {
         Self {
             id: w.id.clone(),
@@ -172,7 +270,7 @@ impl WizardRun {
             choices: s
                 .from
                 .as_deref()
-                .map(|f| choices(cfg, f, self.profile.as_deref()))
+                .map(|f| choices_of(cfg, f, self.profile.as_deref()))
                 .unwrap_or_default(),
         })
     }
@@ -222,9 +320,30 @@ impl WizardRun {
         rows
     }
 
+    /// Rows of the directory step: recent directories while nothing is typed, then the
+    /// folders [`browse`] finds for the typed path.
+    pub fn dir_rows(&self, typed: &str) -> Vec<(String, RepoTag)> {
+        let t = typed.trim();
+        if t.is_empty() {
+            return self
+                .recent_dirs
+                .iter()
+                .take(RECENT_SHOWN + 3)
+                .map(|d| (d.clone(), RepoTag::Recent))
+                .collect();
+        }
+        browse(t)
+            .into_iter()
+            .map(|d| (d, RepoTag::Folder))
+            .collect()
+    }
+
     /// Choices of the current step matching what was typed (all of them for no input;
     /// empty for a free-text step).
     pub fn matches(&self, w: &Wizard, cfg: &Config, typed: &str) -> Vec<String> {
+        if is_dir_step(w, self.step) {
+            return self.dir_rows(typed).into_iter().map(|(s, _)| s).collect();
+        }
         if is_repo_step(w, self.step) {
             return self
                 .repo_rows(w, cfg, typed)
@@ -264,7 +383,7 @@ impl WizardRun {
     ) -> Result<WizardProgress, String> {
         let view = self.current(w, cfg).ok_or("wizard finished")?;
         let mut input = input.trim();
-        if input.is_empty() {
+        if input.is_empty() && !self.optional(w, self.step) {
             return Err("empty input".into());
         }
         let repo_typed = is_repo_step(w, self.step) && input.parse::<RepoSlug>().is_ok();
@@ -283,32 +402,15 @@ impl WizardRun {
         }
         self.answers.insert(view.prompt, input.into());
         self.step += 1;
-        // The agent step is hidden unless opencode could run: installed, and a local session.
-        while let Some(s) = w.steps.get(self.step) {
-            let cloud = ["where", "location"]
-                .iter()
-                .any(|k| self.answers.get(*k).is_some_and(|l| l == "cloud"));
-            let hide = s.ask == "agent"
-                && s.kind == "choice"
-                && (cloud
-                    || s.from
-                        .as_deref()
-                        .map(|f| choices(cfg, f, self.profile.as_deref()))
-                        .is_some_and(|c| c.len() < 2));
-            if !hide {
-                break;
-            }
-            self.answers.insert(s.ask.clone(), "claude".into());
-            self.auto.push(s.ask.clone());
-            self.step += 1;
-        }
+        self.skip_hidden(w, cfg);
         if self.step < w.steps.len() {
             return Ok(WizardProgress::Next);
         }
         if w.run != "spawn" {
             return Err(format!("unknown wizard action {:?}", w.run));
         }
-        let a = |k: &str| self.answers.get(k);
+        // A blank optional answer (the directory) is no answer.
+        let a = |k: &str| self.answers.get(k).filter(|v| !v.is_empty());
         let repo = a("repo")
             .map(|r| r.parse::<RepoSlug>().map_err(|e| e.to_string()))
             .transpose()?;
@@ -324,7 +426,7 @@ impl WizardRun {
             .or_else(|| a("dir").map(|_| neil_core::Location::Local));
         // Without a directory, a repository found on this machine runs in its own checkout,
         // cloud or local (`claude --cloud` infers the repository from its working directory).
-        let dir = a("dir").map(std::path::PathBuf::from).or_else(|| {
+        let dir = a("dir").map(|d| expand_home(d)).or_else(|| {
             repo.as_ref()
                 .and_then(|r| self.checkouts.get(r.as_str()).cloned())
         });
@@ -367,6 +469,10 @@ pub enum InputCheck {
         len: usize,
         max: usize,
     },
+    /// The directory step: the typed path is not a folder on this machine.
+    NoFolder {
+        typed: String,
+    },
     /// A choice step: nothing configured matches the fragment.
     NoMatch {
         step: String,
@@ -397,6 +503,7 @@ impl InputCheck {
             Self::TooLong { step, len, max } => {
                 Some(format!("{step} is too long ({len} of {max} characters)"))
             }
+            Self::NoFolder { typed } => Some(format!("'{}' is not a folder", cut(typed, 40))),
             // The typed text is the user's own, shown back clipped.
             Self::NoMatch { step, typed } => {
                 Some(format!("no {step} matches '{}'", cut(typed, 40)))
@@ -433,6 +540,18 @@ impl WizardRun {
                 InputCheck::NoMatch {
                     step,
                     typed: typed.trim().to_string(),
+                }
+            } else {
+                InputCheck::Ok
+            };
+        }
+        if is_dir_step(w, self.step) {
+            let t = typed.trim();
+            return if t.is_empty() && !self.optional(w, self.step) {
+                InputCheck::Empty { step }
+            } else if !t.is_empty() && !expand_home(t).is_dir() {
+                InputCheck::NoFolder {
+                    typed: t.to_string(),
                 }
             } else {
                 InputCheck::Ok
@@ -603,4 +722,200 @@ pub fn repo_prompt(st: &crate::model::UiState, cfg: &Config, v: &mut crate::view
     } else {
         None
     };
+}
+
+/// State of a field of the new-session form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowState {
+    /// Answered (Backspace on an empty field goes back to it).
+    Done,
+    /// Answered without asking (the agent when only claude can run, a cloud session's directory).
+    Auto,
+    /// The field being filled in.
+    Active,
+    /// Not reached yet; shows the default it would take.
+    Todo,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FormRow {
+    pub label: String,
+    pub value: String,
+    pub state: RowState,
+}
+
+/// The new-session dialog: every field of the wizard at once, the active one editable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FormView {
+    pub title: String,
+    /// The profile the session runs as, when more than one is configured.
+    pub profile: Option<String>,
+    pub rows: Vec<FormRow>,
+    /// The active field: its text, choices and picker.
+    pub active: crate::view::PromptView,
+    /// Index of the active row in `rows`.
+    pub at: usize,
+    /// The active field takes several lines (Shift+Enter breaks one).
+    pub multiline: bool,
+    /// What is wrong with the active field (inline, under it).
+    pub problem: Option<String>,
+    /// The last field: Enter starts the session.
+    pub last: bool,
+    /// Key hints of the dialog's footer.
+    pub hints: Vec<(String, String)>,
+}
+
+/// Human name of a field.
+pub fn field_label(ask: &str) -> String {
+    match ask {
+        "repo" => "Repository".into(),
+        "where" | "location" => "Where".into(),
+        "agent" => "Agent".into(),
+        "dir" => "Directory".into(),
+        "task" => "Prompt".into(),
+        "env" | "environment" => "Environment".into(),
+        "title" => "Title".into(),
+        other => {
+            let mut c = other.chars();
+            c.next()
+                .map(|f| f.to_uppercase().chain(c).collect())
+                .unwrap_or_default()
+        }
+    }
+}
+
+/// The active field of the new-session form: its label, text, choices and picker, with
+/// the answered fields in `done`. (`None` outside the form.)
+pub fn prompt(st: &crate::model::UiState, cfg: &Config) -> Option<crate::view::PromptView> {
+    use crate::view::PromptView;
+    if !matches!(st.mode, crate::model::Mode::Wizard) {
+        return None;
+    }
+    let run = st.wizard.as_ref()?;
+    let w = cfg.wizard.iter().find(|w| w.id == run.id)?;
+    let v = run.current(w, cfg)?;
+    let choices = run.matches(w, cfg, &st.input);
+    let mut pv = PromptView {
+        label: v.prompt,
+        // With several profiles the step tag says which one the session runs as.
+        step: Some(match run.profile.as_deref() {
+            Some(p) if crate::profiles::multi(st) => format!(
+                "{}/{} · as {}",
+                run.step + 1,
+                w.steps.len(),
+                crate::profiles::label_of(st, p)
+            ),
+            _ => format!("{}/{}", run.step + 1, w.steps.len()),
+        }),
+        buf: st.input.clone(),
+        picked: (!choices.is_empty()).then(|| st.choice.min(choices.len() - 1)),
+        choices,
+        done: w.steps[..run.step.min(w.steps.len())]
+            .iter()
+            .filter_map(|s| Some((s.ask.clone(), run.answers.get(&s.ask)?.clone())))
+            .collect(),
+        ..Default::default()
+    };
+    repo_prompt(st, cfg, &mut pv);
+    if is_dir_step(w, run.step) {
+        let rows = run.dir_rows(&st.input);
+        pv.list = true;
+        pv.tags = rows.iter().map(|(_, t)| t.label().to_string()).collect();
+        pv.placeholder = Some("Empty: the repository's checkout — or type a path".into());
+        pv.note = if st.input.trim().is_empty() && rows.is_empty() {
+            Some("No recent folders. Type a path; → browses into a folder.".into())
+        } else if !st.input.trim().is_empty() && rows.is_empty() {
+            Some("No folder here.".into())
+        } else {
+            None
+        };
+    }
+    Some(pv)
+}
+
+/// The form as the state stands (`None` outside the new-session form).
+pub fn form_view(st: &crate::model::UiState, cfg: &Config) -> Option<FormView> {
+    if !matches!(st.mode, crate::model::Mode::Wizard) {
+        return None;
+    }
+    let run = st.wizard.as_ref()?;
+    let w = cfg.wizard.iter().find(|w| w.id == run.id)?;
+    let v = run.current(w, cfg)?;
+    let is_dir = is_dir_step(w, run.step);
+    let mut pv = prompt(st, cfg)?;
+    let multiline = v.kind != "choice" && !is_dir && !is_repo_step(w, run.step);
+    if multiline {
+        pv.placeholder = Some("What should the session do?".into());
+    }
+    let rows: Vec<FormRow> = w
+        .steps
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let answer = run.answers.get(&s.ask);
+            let (value, state) = if i == run.step {
+                (st.input.clone(), RowState::Active)
+            } else if let Some(a) = answer {
+                let auto = run.auto.contains(&s.ask);
+                let shown = if a.is_empty() {
+                    "— not used".into()
+                } else {
+                    a.clone()
+                };
+                (shown, if auto { RowState::Auto } else { RowState::Done })
+            } else {
+                let d = s
+                    .from
+                    .as_deref()
+                    .and_then(|f| {
+                        choices_of(cfg, f, run.profile.as_deref())
+                            .into_iter()
+                            .next()
+                    })
+                    .unwrap_or_default();
+                (d, RowState::Todo)
+            };
+            FormRow {
+                label: field_label(&s.ask),
+                value,
+                state,
+            }
+        })
+        .collect();
+    let last = run.step + 1 >= w.steps.len();
+    let mut hints: Vec<(String, String)> = vec![
+        (
+            "Enter".into(),
+            if last { "start".into() } else { "next".into() },
+        ),
+        ("Ctrl+Enter".into(), "start with defaults".into()),
+    ];
+    if multiline {
+        hints.push(("Shift+Enter".into(), "new line".into()));
+    }
+    if is_dir {
+        hints.push(("→".into(), "open folder".into()));
+    }
+    if run.step > 0 {
+        hints.push(("Backspace".into(), "back".into()));
+    }
+    if crate::profiles::multi(st) {
+        hints.push(("Alt+P".into(), "profile".into()));
+    }
+    hints.push(("Esc".into(), "cancel".into()));
+    Some(FormView {
+        title: "New session".into(),
+        profile: run
+            .profile
+            .as_deref()
+            .filter(|_| crate::profiles::multi(st))
+            .map(|p| crate::profiles::label_of(st, p)),
+        at: run.step.min(rows.len().saturating_sub(1)),
+        rows,
+        active: pv,
+        multiline,
+        problem: inline_problem(st, cfg),
+        last,
+        hints,
+    })
 }

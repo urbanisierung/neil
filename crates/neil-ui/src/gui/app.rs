@@ -1206,7 +1206,7 @@ fn Main() -> Element {
         });
     }
     let prompt = view::prompt_view(&st, &h.cfg);
-    let wizard_problem = crate::wizard::inline_problem(&st, &h.cfg);
+    let new_session = crate::wizard::form_view(&st, &h.cfg);
     let help = (st.help && matches!(st.mode, Mode::Normal))
         .then(|| crate::help::view(&keymap, &h.cfg, &st.help_query, st.help_page, win_h_px()));
     if let Some(page) = help.as_ref().map(|v| v.page).filter(|p| *p != st.help_page) {
@@ -1349,9 +1349,6 @@ fn Main() -> Element {
                                     span { class: "setup-ph", "{ph}" }
                                 }
                             }
-                            if let Some(msg) = wizard_problem {
-                                div { class: "prompt-problem", "{msg}" }
-                            }
                             if p.list {
                                 div { class: "choice-list",
                                     for (i, c) in p.choices.iter().cloned().enumerate() {
@@ -1439,6 +1436,9 @@ fn Main() -> Element {
                     span { class: "toast-dot" }
                     span { "{t.text}" }
                 }
+            }
+            if let Some(f) = new_session {
+                super::widgets::NewSession { f, onaction: move |a| dispatch.call(a) }
             }
             if let Some(p) = palette {
                 Palette { p, onaction: move |a| dispatch.call(a) }

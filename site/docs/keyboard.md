@@ -4,7 +4,7 @@ Every action in Neil has a key, and this page lists them all.
 
 You do not need to memorize them. The footer shows the keys that work right now. Press `?` for help. Type in the help overlay to search keys and labels. Press `Ctrl+P` for the command palette: every action and every session by name. The palette never offers answers, because a prompt is answered on its card where you can read the question.
 
-The footer badge names the mode: `NORMAL` (keys are actions), `INPUT` or `WIZARD` (keys are text), or the help overlay.
+The footer badge names the mode: `NORMAL` (keys are actions), `INPUT` or `WIZARD` (keys are text; `WIZARD` is the new-session dialog), or the help overlay.
 
 ## Move and triage
 
@@ -37,7 +37,12 @@ Answer keys only go to a prompt that is pending on the live screen. If the termi
 
 | Key | Action |
 |---|---|
-| `Ctrl+K` | New session (wizard) |
+| `Ctrl+K` | New session (dialog) |
+| In the dialog: `Enter` | Take the field and go on; on the prompt, start |
+| In the dialog: `Ctrl+Enter` | Start with the defaults of the open fields |
+| In the dialog: `Shift+Enter` | New line in the prompt |
+| In the dialog: `↑` `↓` `Tab` / `→` | Move through the choices / open the highlighted folder |
+| In the dialog: `Backspace` / `Alt+P` / `Esc` | Back one field (empty field) / switch profile / close |
 | `f` | Follow-up on an ended session, same repo |
 | `o` | Open the PR in your browser |
 | `a` | Archive an ended session (asks first); on an archived session, bring it back |
