@@ -272,7 +272,11 @@ impl Shell {
         let safe = self.ui.peek().safe_mode.is_some();
         let first = self.first_run.load(Ordering::Relaxed) && !seen;
         if setup::should_open(first, &snap.checklist, dismissed, safe) {
-            self.open(safe.then_some(Page::Config));
+            self.open(if safe {
+                Some(Page::Config)
+            } else {
+                snap.checklist.first_attention()
+            });
         }
     }
 

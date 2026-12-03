@@ -174,10 +174,8 @@ fn partial_config_asks_for_folders_and_checkouts() {
     let r = Run::new(Some(text));
     let c = r.eval();
     let wd = item(&c, "workdirs.set");
-    assert_eq!(
-        (wd.need, wd.state),
-        (Need::Feature(Feature::Local), ItemState::Missing)
-    );
+    // A local profile cannot start a session without a folder: required, not just a feature.
+    assert_eq!((wd.need, wd.state), (Need::Required, ItemState::Missing));
     let rp = item(&c, "repos.path");
     assert_eq!(
         (rp.need, rp.state),
@@ -185,7 +183,10 @@ fn partial_config_asks_for_folders_and_checkouts() {
     );
     assert_eq!(item(&c, "repos.any").state, ItemState::Done);
     assert_eq!(c.incomplete(), 2);
-    assert!(!c.needs_attention(), "features only, nothing broken");
+    assert!(
+        c.needs_attention(),
+        "a local profile without folders opens setup"
+    );
     assert_eq!(c.first_open(), Some(Page::WorkDirs));
 
     // Resume: apply one fix at a time; the list shrinks and the rest of the file stays.

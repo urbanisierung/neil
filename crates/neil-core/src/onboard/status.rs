@@ -185,6 +185,18 @@ impl Checklist {
             .find(|p| matches!(self.page_state(*p), ItemState::Missing | ItemState::Broken))
     }
 
+    /// The first page with a broken item or a missing required one: where an automatic
+    /// opening lands.
+    pub fn first_attention(&self) -> Option<Page> {
+        Page::ALL.into_iter().find(|p| {
+            self.items.iter().any(|i| {
+                i.page == *p
+                    && (i.state == ItemState::Broken
+                        || (i.need == Need::Required && i.state == ItemState::Missing))
+            })
+        })
+    }
+
     /// Required and feature items still missing or broken ("Setup incomplete" badge).
     pub fn incomplete(&self) -> usize {
         self.items
@@ -679,6 +691,9 @@ fn workdirs_set(i: &Inputs, cfg: &Config, it: Item) -> Item {
         };
     }
     let names = missing.join(", ");
+    // Local sessions cannot start without a folder: setup opens by itself.
+    let mut it = it;
+    it.need = Need::Required;
     let fix = match i.det.work_dirs.first() {
         Some(d) => {
             let d = tilde(&d.path, i.home);

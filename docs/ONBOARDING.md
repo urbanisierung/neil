@@ -80,6 +80,14 @@ neil doctor --json     # the same, for scripts
 `neil init` is safe to run again. When nothing is open, it prints "nothing to ask" and exits 0.
 `neil doctor` exits 1 when something needs attention, and 0 otherwise.
 
+## When setup opens by itself
+
+Setup opens on start, at the first page that needs action, when the file is valid but something
+**required** is missing or anything is broken. Examples: a local profile without work folders,
+a missing Claude program or login, several profiles without a default, a folder that does not
+exist. Gaps in optional features (repositories, GitHub, Narro, notifications) only show the
+"Setup incomplete · n" badge; open setup from the badge or the palette when you want them.
+
 ## Resuming
 
 Setup reads the file and the machine every time; it does not trust remembered answers. A
@@ -92,15 +100,15 @@ starts at the first page that is missing or broken. Skipped pages are remembered
 | | |
 |---|---|
 | First start | ![plan](screenshots/80-setup-plan.png) |
-| Profiles | ![profiles](screenshots/82-setup-where.png) |
-| Agents (saved, undo) | ![agents](screenshots/86-setup-written-undo.png) |
+| Profiles | ![profiles](screenshots/82-setup-profiles.png) |
+| Agents (saved, undo) | ![agents](screenshots/86-setup-agents.png) |
 | Agents, Claude missing | ![claude missing](screenshots/81-setup-claude-missing.png) |
 | Work folders | ![work folders](screenshots/110-setup-workdirs.png) |
 | Repositories | ![repos](screenshots/83-setup-repos.png) |
 | Integrations | ![integrations](screenshots/111-setup-integrations.png) |
 | Notifications | ![notify](screenshots/84-setup-notify.png) |
 | Keys | ![keys](screenshots/112-setup-keys.png) |
-| Summary | ![summary](screenshots/85-setup-review.png) |
+| Summary | ![summary](screenshots/85-setup-summary.png) |
 | Partial config: badge and checklist | ![partial](screenshots/98-setup-partial.png) |
 | Invalid config: repair | ![repair](screenshots/99-setup-repair.png) |
 | After the first fix | ![repair next](screenshots/79-setup-repair-next.png) |

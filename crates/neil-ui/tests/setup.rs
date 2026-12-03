@@ -555,3 +555,25 @@ fn repo_window_keeps_the_cursor_in_view() {
     assert_eq!(window_start(29, 30, 8), 22);
     assert_eq!(window_start(40, 30, 8), 22);
 }
+
+#[test]
+fn missing_required_item_opens_setup_at_its_page() {
+    let det = Detected::fixture_all_found();
+    // Valid file, local profile, no work folders, and an optional gap (no repos) before it.
+    let text = "[profiles.default]\ndefault_location = \"local\"\n";
+    let s = snap(Some(text), &det, &State::default());
+    assert!(s.problems.is_empty());
+    assert!(s.checklist.needs_attention());
+    assert!(setup::should_open(false, &s.checklist, false, false));
+    assert_eq!(s.checklist.first_attention(), Some(Page::WorkDirs));
+    // Only optional / feature gaps: badge, no auto-open.
+    let ok = snap(
+        Some(
+            "[profiles.default]\ndefault_location = \"local\"\nwork_dirs = [\"~/src\"]\n\n[[repos]]\nslug = \"a/b\"\n",
+        ),
+        &det,
+        &State::default(),
+    );
+    assert!(!ok.checklist.needs_attention());
+    assert!(!setup::should_open(false, &ok.checklist, false, false));
+}

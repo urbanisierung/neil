@@ -376,9 +376,9 @@ NEIL_DEMO_SETUP=plan launch demo; fit "$W" "$H"; sleep 0.8
 shot 80-setup-plan               # first start without a config: the plan opens by itself
 key Return; sleep 0.6            # Profiles: the built-in profile
 key 2; sleep 0.4                 # local sessions: Enter would write exactly this key
-shot 82-setup-where
+shot 82-setup-profiles
 key Return; sleep 1.2            # saved (into the demo dir): toast with undo, on to Agents
-shot 86-setup-written-undo
+shot 86-setup-agents
 key Return; sleep 0.6            # Work folders: the best detected folder is prefilled
 shot 110-setup-workdirs
 key Return; sleep 1.2            # saved; Repositories: detected ones, GitHub ones loading
@@ -390,7 +390,7 @@ shot 84-setup-notify
 key Return; sleep 0.6            # Keys: bindings that shadow a built-in key
 shot 112-setup-keys
 key Return; sleep 0.8            # the summary
-shot 85-setup-review
+shot 85-setup-summary
 stop
 NEIL_DEMO_SETUP=missing launch demo; fit "$W" "$H"; sleep 0.8
 key Return; sleep 0.6; key Return; sleep 0.8   # Profiles, then Agents: Claude missing
@@ -420,10 +420,10 @@ if [[ -z "$ONLY" || "$ONLY" == pick ]]; then
 NEIL_DEMO_SETUP=plan launch demo; fit "$W" "$H"; sleep 0.8
 key Return; key 2; key Return; sleep 1.2; key Return; sleep 0.6   # local; Work folders
 key b; sleep 1.0                 # browse: the demo's picker answers ~/clients/acme
-shot 92-setup-where-browse
+shot 92-setup-workdirs-browse
 key a; typ "~/s"                 # type a path: folder completions under the box
 key Down; sleep 0.4
-shot 93-setup-where-complete
+shot 93-setup-workdirs-complete
 key Escape; key Return; sleep 1.5   # saved; repositories: local rows, then GitHub ones
 shot 94-setup-repos-github
 stop

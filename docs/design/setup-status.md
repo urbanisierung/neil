@@ -49,6 +49,8 @@ Fix      = Edit{label, edits} | Command(String) | Page(Page) | Hub | OpenFile{pa
   (unknown key → remove it; `profiles.<p>.notify = ["slack"]` → drop `slack`; a key of a
   removed section → remove). `default_profile` missing → `Page(Profiles)`. Others →
   `OpenFile` at the line.
+* `workdirs.set` is `Required` once a local profile has no work folder (local sessions cannot start without one).
+* `Checklist::first_attention()` = first page with such an item; the automatic opening lands there.
 * `Checklist::needs_attention()` = any `Required` item `Missing|Broken` or any `Broken` item.
   The GUI opens setup automatically on first run and whenever this is true.
 

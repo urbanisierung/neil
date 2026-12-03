@@ -445,4 +445,4 @@ A wrong number or path repeats the question with: `Not a folder: <input>`. `--ye
 32. Recents are per profile: a pick in profile A is absent from profile B.
 33. `neil init` accepts a number, several numbers, or a path at the folder question. `--yes` reads no stdin and adds GitHub repositories only with `--gh-repos`.
 
-Screenshots: `92-setup-where-browse.png`, `93-setup-where-complete.png`, `94-setup-repos-github.png`, `95-new-session-repo-search.png`, `96-new-session-repo-recent.png`, `97-setup-repos-no-gh.png`.
+Screenshots: `92-setup-workdirs-browse.png`, `93-setup-workdirs-complete.png`, `94-setup-repos-github.png`, `95-new-session-repo-search.png`, `96-new-session-repo-recent.png`, `97-setup-repos-no-gh.png`.
