@@ -79,17 +79,81 @@ claude refuses it for accounts that do not have it.
   substring `not enabled for your account`).
 * Attach on an account where it is enabled.
 
-## Cloud session status: what exists (claude 2.1.335 binary, docs)
+## Live status: the status branch (opt-in, no repository commit)
 
-* The `--teleport` picker (no id) lists sessions from the private endpoint
-  `GET /v1/code/sessions`. Each entry has a `worker_status` of `running`, `idle` or
-  `requires_action`, or the status `archived`. The call uses claude's own OAuth token. There
-  is no `--json` or non-interactive form, and no `claude` subcommand lists cloud sessions
-  or their status.
-* There is no documented webhook, notification or event API for Claude Code on the web
-  sessions.
-* Neil does not call the private endpoint and does not read claude's token. Neil shows
-  `in_cloud` after create, then `cloud_pr` once GitHub has the PR.
+claude has no CLI, webhook or public API for a cloud session's status. (The `--teleport`
+picker reads the private `GET /v1/code/sessions` with claude's own token. Neil does not call
+that endpoint and does not read the token.) What cloud sessions *can* do is run hooks and
+push `claude/*` branches. Neil uses both.
+
+**Hook.** `neil sessions cloud-hook --setup-script` prints a bash script (94 lines, at most
+154 bytes per line; the environment box allows 100 and 200). Paste it into the setup script
+of your claude.ai cloud environment. It installs `~/.claude/hooks/neil-status.sh` and merges
+the hook entries into `~/.claude/settings.json` (user level: any repository, no commit). It
+is idempotent and always exits 0. A `settings.json` it cannot parse is left alone. It needs
+`python3` for the merge; without it only the script file is installed.
+
+| Hook event | Meaning |
+|---|---|
+| `UserPromptSubmit` | `busy` |
+| `Stop` | `idle` (the turn ended; the session waits for you) |
+| `SessionEnd` | `done` |
+| `SubagentStart` / `SubagentStop` | subagent list: id, type, `running` / `done` |
+| `PostToolUse` on `mcp__claude-code-remote__create_session` | ids of the cloud sessions this one started (`children`) |
+
+**What the hook does.** Plain `sh` and `git`. No model, no agent, no token spent. It prints
+nothing (not to stdout, which `UserPromptSubmit` would add to Claude's context, and not to
+stderr) and always exits 0. It builds the JSON with sorted keys, then one orphan commit with
+exactly one file, `status.json`, using plumbing only (`hash-object -w`, `mktree`,
+`commit-tree`). The commit has a fixed author, committer and date, so the same status is
+the same commit hash on every machine, and a second identical event pushes nothing. A commit
+with only that file starts no CI workflow. It never touches the work tree, the real index,
+the checkout's refs or the session branch. The push is `git push --force` to
+`claude/neil-status/<id>` (`<id>` = the session id without `session_` / `cse_`), in the
+background (`setsid`, 20 s `timeout`). A small state file per session lives in
+`~/.claude/neil-status/<id>/`.
+
+```json
+{"children":["01Kid"],"state":"busy","subagents":[{"id":"a1b2","state":"running","type":"Explore"}],"v":1}
+```
+
+**Neil side.** With the user's own git login (no secret passes through Neil), in the
+session's checkout, all new read-only runner shapes with `protocol.ext.allow=never`:
+
+1. `git ls-remote --refs origin 'refs/heads/claude/neil-status/*'` (`git_ls_remote_status`),
+   once per checkout and poll, for cloud sessions in `in_cloud`, `cloud_busy`, `cloud_idle`
+   or `cloud_pr`.
+2. A branch whose commit is new: `git fetch --no-tags --no-write-fetch-head --refmap= origin
+   refs/heads/claude/neil-status/<id>` (`git_fetch_status`: that ref only, no local ref, no
+   `FETCH_HEAD`) and `git cat-file blob <commit>:status.json` (`git_cat_status`).
+3. `status.json` is parsed strictly (version, state, id characters). Each change becomes
+   `session.cloud_status { state, subagents, children }`; states `cloud_busy` (green),
+   `cloud_idle` (blue), `cloud_done` (grey) are in `examples/neil.toml`. `cloud_pr` still
+   comes from PR discovery.
+4. When the session is done, or archived, Neil deletes the branch:
+   `git push origin --delete refs/heads/claude/neil-status/<id>` (`git_delete_status`). This
+   is the only `git push` Neil runs; `deny_scan` accepts exactly that argv tail. The cloud
+   git proxy refuses deletes from inside a cloud session, so the cleanup is Neil's job.
+   Neil tries once per run; a failed delete leaves a stale branch you can delete by hand.
+
+**What the proxy allows** (probe-tested from inside a cloud session on 2026-12-03): create
+and force-update of `claude/*` branches yes; delete (`git push --delete` and the REST API)
+no; `refs/neil/*` no; commit-status API writes no. That is why the older `refs/neil/<id>/…`
+marker refs were removed, and why the status lives on a branch.
+
+**Unverified: whether cloud claude loads the user-level `~/.claude/settings.json` that the
+setup script writes.** The hook files are verified on a local scratch repository with a bare
+origin (tests in `crates/neil-core/src/cloud_hook.rs`). Also unverified: that `$HOME` of the
+setup script is the `$HOME` of the session's claude; that the `SubagentStart` /
+`SubagentStop` / `PostToolUse` hook input has the fields the script reads (`agent_id`,
+`agent_type`, `tool_response` with a `session_…` id); that the hook runs in the checkout (the
+script uses `CLAUDE_PROJECT_DIR`); that a detached background push survives the end of the
+hook process; and that Neil's checkout has an `origin` that is the same repository. If a
+check fails, nothing breaks: no status branch, no `cloud_busy` / `cloud_idle`, and
+`in_cloud` / `cloud_pr` as before.
+
+Child cloud sessions and subagents are in the stored `session.cloud_status` events. The
+Sessions tree does not draw them yet (see the changelog).
 
 ## How to verify on a logged-in machine
 
@@ -107,5 +171,10 @@ claude refuses it for accounts that do not have it.
 4. Palette "Teleport cloud session to this machine": you are asked to stash if the
    checkout is dirty. Then the branch is checked out and the conversation goes on locally.
    Restart Neil: "Resume session" is offered for it.
+
+5. Paste `neil sessions cloud-hook --setup-script` into the environment's setup script and
+   start a cloud session in it. Expected: `git ls-remote origin 'refs/heads/claude/neil-status/*'`
+   lists one branch; the session shows `cloud_busy`, then `cloud_idle` after the first turn;
+   when it ends it is `cloud_done` and the branch is gone.
 
 Report any difference as a row in `docs/design/claude-wrapper-audit.md` section 4.

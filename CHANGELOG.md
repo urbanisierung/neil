@@ -10,6 +10,7 @@ All notable changes to this project are documented here.
 
 ### Features
 
+- Cloud sessions: live status through a temporary `claude/neil-status/<id>` branch. `neil sessions cloud-hook --setup-script` prints a user-level environment setup script (hook: busy / idle / done, subagents, child cloud sessions; sh + git only, silent, deterministic, no tokens); Neil reads the branch with the user's git login (new read-only git shapes) and deletes it when the session is done or archived. States `cloud_busy` / `cloud_idle` / `cloud_done`. See `docs/CLOUD_FOLLOW.md`.
 - UI: the window has six views — Sessions, PRs, Feed, Ledger, Diary, Settings — as tabs in the top bar. `Ctrl+1` … `Ctrl+6` (also in terminal focus), `Tab` / `Shift+Tab`, `` ` `` (back) and the palette's "Go to …" switch; each view keeps its selection and filter. `[[bind]] view = "<view>"` limits a chord to one view. The new views are placeholders for now; Settings reaches setup, the integrations hub and the config file.
 - Data foundation for the hub: tables for usage, diary and external PRs (migrations 0008-0010), a transcript usage parser with a price table, and the cost of each `claude` subscription run is now kept (`usage_day`).
 - Config: new user-only sections `[ledger]` (`show_usd`, `daily_warn_usd`, `[ledger.prices.<model>]`) and `[diary]` (`summary_model`, `summary_budget_usd`, `summary_max_per_day`), `profiles.<p>.summarise`, `[[bind]] view`, and the notification kind `budget_warn`.
