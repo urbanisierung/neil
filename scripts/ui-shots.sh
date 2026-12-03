@@ -8,7 +8,7 @@
 #   fonts: fonts-inter fonts-jetbrains-mono (else DejaVu is used and the shots differ)
 #   scripts/ui-shots.sh            # all shots
 #   INSTALL_DEPS=1 scripts/ui-shots.sh   # apt-get the deps first
-#   ONLY=setup scripts/ui-shots.sh # only the onboarding shots (80-89)
+#   ONLY=setup scripts/ui-shots.sh # only the onboarding shots (79-89, 98-99)
 #   ONLY=info scripts/ui-shots.sh  # only the session info panel shots (90-91)
 #   ONLY=pick scripts/ui-shots.sh  # only the folder / repository picking shots (92-97)
 #   ONLY=integrations scripts/ui-shots.sh  # only the integrations hub shots (100-105)
@@ -374,20 +374,22 @@ if [[ -z "$ONLY" || "$ONLY" == setup ]]; then
 # --- onboarding (`NEIL_DEMO_SETUP`: fixture detection, writes only into the demo dir) -------
 NEIL_DEMO_SETUP=plan launch demo; fit "$W" "$H"; sleep 0.8
 shot 80-setup-plan               # first start without a config: the plan opens by itself
-key c; sleep 0.6                 # customize: step 1, Claude found
-key Return; sleep 0.6            # step 2: cloud or local, folders local sessions may use
+key Return; sleep 0.6            # Profiles: the built-in profile
+key 2; sleep 0.4                 # local sessions: Enter would write exactly this key
 shot 82-setup-where
-key Return; sleep 0.6            # step 3: detected repositories, all preselected
-shot 83-setup-repos
-key Return; sleep 0.6            # step 4: desktop notifications
-shot 84-setup-notify
-key Return; sleep 1.0            # review: the exact file text, nothing written yet
-shot 85-setup-review
-key Return; sleep 1.2            # write (into the demo dir): toast with undo, setup closed
+key Return; sleep 1.2            # saved (into the demo dir): toast with undo, on to Agents
 shot 86-setup-written-undo
+key Return; sleep 0.6            # Work folders: the best detected folder is prefilled
+key Return; sleep 1.2            # saved; Repositories: detected ones, GitHub ones loading
+shot 83-setup-repos
+key Return; sleep 1.2            # saved; Integrations
+key Return; sleep 0.6            # Notifications
+shot 84-setup-notify
+key Return; sleep 0.6; key Return; sleep 0.8   # Keys, then the summary
+shot 85-setup-review
 stop
 NEIL_DEMO_SETUP=missing launch demo; fit "$W" "$H"; sleep 0.8
-key Return; sleep 0.8            # the plan's primary action is "Fix Claude": step 1, missing
+key Return; sleep 0.6; key Return; sleep 0.8   # Profiles, then Agents: Claude missing
 shot 81-setup-claude-missing
 stop
 NEIL_DEMO_SETUP=empty launch demo; fit "$W" "$H"; sleep 0.8
@@ -400,21 +402,29 @@ stop
 NEIL_DEMO_SETUP=safe launch demo; fit "$W" "$H"; sleep 0.8
 shot 88-safe-mode                # two broken layers: every problem, quick fix where certain
 stop
+NEIL_DEMO_SETUP=partial launch demo; fit "$W" "$H"; sleep 1.5
+shot 98-setup-partial            # a valid file, nothing required open: the rail checklist, no overlay
+stop
+NEIL_DEMO_SETUP=broken launch demo; fit "$W" "$H"; sleep 1.5
+shot 99-setup-repair             # an invalid file: setup opens on the repair page
+key Return; sleep 1.5            # fix the first problem; the next one is listed
+shot 79-setup-repair-next
+stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == pick ]]; then
 # --- picking folders and repositories (onboarding §12; fixed demo answers) ---------------
 NEIL_DEMO_SETUP=plan launch demo; fit "$W" "$H"; sleep 0.8
-key c; sleep 0.6; key Return; sleep 0.6   # step 2: work folders, recent repositories
-key 2; key b; sleep 1.0          # local; browse: the demo's picker answers ~/clients/acme
+key Return; key 2; key Return; sleep 1.2; key Return; sleep 0.6   # local; Work folders
+key b; sleep 1.0                 # browse: the demo's picker answers ~/clients/acme
 shot 92-setup-where-browse
 key a; typ "~/s"                 # type a path: folder completions under the box
 key Down; sleep 0.4
 shot 93-setup-where-complete
-key Escape; key Return; sleep 1.5   # repositories: local rows, then GitHub ones loaded
+key Escape; key Return; sleep 1.5   # saved; repositories: local rows, then GitHub ones
 shot 94-setup-repos-github
 stop
 NEIL_DEMO_SETUP=nogh launch demo; fit "$W" "$H"; sleep 0.8
-key c; sleep 0.6; key Return; sleep 0.6; key Return; sleep 1.2
+key Return; sleep 0.6; key Return; sleep 0.6; key Return; sleep 0.6; key Return; sleep 1.2
 shot 97-setup-repos-no-gh        # gh not logged in: local rows and how to sign in
 stop
 launch demo; fit "$W" "$H"; sleep 0.8
