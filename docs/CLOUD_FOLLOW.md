@@ -56,10 +56,15 @@ claude refuses it for accounts that do not have it.
   (no failure, no notification). It never retries. Attach then disappears from the
   palette for that profile, and a call through the API is refused with the reason.
   "Resume session" after a restart does the same.
-* **Teleport:** `claude --teleport <id> --session-id <neil id>` runs as a local session in
-  the session's checkout. The checkout is checked again against the profile's `work_dirs`,
-  and teleport is refused when it is gone. The row becomes `local`, and the id is stored,
-  so a Neil restart can offer `claude --resume`.
+* **Teleport** (verified on a real account: plain `claude --teleport <id>` works) runs as a
+  local session in the session's checkout. The checkout is checked again against the
+  profile's `work_dirs`, and teleport is refused when it is gone. The row becomes `local`.
+  For up to 10 min Neil watches claude's project folder,
+  `<CLAUDE_CONFIG_DIR or HOME/.claude>/projects/<cwd, every non-alphanumeric as '-'>`
+  (claude 2.1.335's encoding). When exactly one new `<uuid>.jsonl` appears there, Neil
+  stores its uuid, so a restart can offer `claude --resume <uuid>`. If there are none, or
+  more than one (another claude in that folder), nothing is stored and the session is not
+  resumable, with the reason.
 * A re-attach does not record PR links again when they are already known.
 * No secret is involved. claude and gh use their own logins. Only the claude.ai id and
   PR URLs reach events and the UI.
@@ -68,11 +73,24 @@ claude refuses it for accounts that do not have it.
 
 * Whether GitHub search finds the session id inside the `claude.ai/code/session_…` link in
   a PR body (tokenization). If it does not, only PR links printed on screen are found.
-* Whether `--teleport <id> --session-id <uuid>` is accepted, and whether the local copy is
-  then found by `--resume <uuid>`.
+* Whether the teleported conversation's transcript is a new `<uuid>.jsonl` in the project
+  folder, and whether `--resume <uuid>` reopens it.
 * Whether the refusal text is the same on every platform and version (the check uses the
   substring `not enabled for your account`).
 * Attach on an account where it is enabled.
+
+## Cloud session status: what exists (claude 2.1.335 binary, docs)
+
+* The `--teleport` picker (no id) lists sessions from the private endpoint
+  `GET /v1/code/sessions`. Each entry has a `worker_status` of `running`, `idle` or
+  `requires_action`, or the status `archived`. The call uses claude's own OAuth token. There
+  is no `--json` or non-interactive form, and no `claude` subcommand lists cloud sessions
+  or their status.
+* There is no documented webhook, notification or event API for Claude Code on the web
+  sessions.
+* So Neil does not read live status. Neil does not call the private endpoint and does not
+  read claude's token. What Neil shows is `in_cloud` after create, then `cloud_pr` once
+  GitHub has the PR.
 
 ## How to verify on a logged-in machine
 

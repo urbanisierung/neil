@@ -80,20 +80,8 @@ async fn teleport_runs_local_claude_teleport_in_the_checkout() {
     let sp = last_spawn(&h, &id);
     assert_eq!(sp.location, Location::Local);
     assert!(sp.prompt.is_empty());
-    assert_eq!(
-        sp.extra.args,
-        vec![
-            "--teleport".to_string(),
-            CSID.into(),
-            "--session-id".into(),
-            id.to_string()
-        ]
-    );
-    // resumable as a local session after a restart
-    assert_eq!(
-        h.db.resume_info(&id).unwrap().unwrap().claude_session_id,
-        id.as_str()
-    );
+    // plain `--teleport <id>`: the one form verified on a real account
+    assert_eq!(sp.extra.args, vec!["--teleport".to_string(), CSID.into()]);
     assert_eq!(
         sp.cwd.as_deref().map(|p| p.canonicalize().unwrap()),
         Some(root.path().canonicalize().unwrap())
@@ -106,9 +94,7 @@ async fn teleport_runs_local_claude_teleport_in_the_checkout() {
     row.id = "77777777-7777-7777-8777-777777777777".parse().unwrap();
     h.db.insert_session(&row).unwrap();
     h.o.recover().await.unwrap();
-    // a row teleported before `--session-id` was stored is not resumable, with the reason
-    h.db.set_resume_claude_id(&row.id, "").unwrap();
-    h.o.recover().await.unwrap();
+    // no local transcript found (yet): not resumable, with the reason
     let i = h.db.resume_info(&row.id).unwrap().unwrap();
     assert_eq!(i.state, ResumeState::NotResumable);
     assert!(i.reason.contains("teleport"), "{}", i.reason);

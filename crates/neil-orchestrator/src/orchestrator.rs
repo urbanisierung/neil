@@ -289,6 +289,8 @@ pub struct Orchestrator {
     checkouts: Mutex<CheckoutFinder>,
     /// Why a session could not be started, until [`Orchestrator::take_start_failure`] reads it.
     start_failures: Mutex<HashMap<SessionId, String>>,
+    /// Teleported sessions whose local claude id is not known yet (`crate::cloud_follow`).
+    pub(crate) teleports: Mutex<HashMap<SessionId, crate::cloud_follow::Teleport>>,
 }
 
 /// `(repo, profile work_dirs, HOME)` → a local checkout of the repository, if any.
@@ -432,6 +434,7 @@ impl Orchestrator {
             safe_mode: Mutex::default(),
             checkouts: Mutex::new(Arc::new(system_checkout)),
             start_failures: Mutex::new(HashMap::new()),
+            teleports: Mutex::new(HashMap::new()),
             settings: RwLock::new(Arc::new(Settings {
                 cfg: deps.cfg.clone(),
                 rules: deps.rules.clone(),
@@ -1686,6 +1689,7 @@ impl Orchestrator {
                 self.emit(&id, k, d).await;
             }
         }
+        self.note_teleports();
         self.start_ready().await;
         self.auto_archive().await;
     }
