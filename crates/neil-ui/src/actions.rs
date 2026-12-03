@@ -12,6 +12,8 @@ use neil_runner::{Answer, MenuDigit, PtyGuard};
 
 #[derive(Debug)]
 pub enum Cmd {
+    /// `claude --resume` for a session left by a restart.
+    Resume(SessionId),
     Answer {
         guard: PtyGuard,
         a: Answer,
@@ -1027,6 +1029,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.notices_seen = st.notices.iter().map(|n| n.at).max().unwrap_or(0);
             vec![]
         }
+        Action::ResumeSession(id) => vec![Cmd::Resume(id)],
         Action::RunWorkflow(name) => {
             st.wf_log_open = true;
             vec![Cmd::RunWorkflow(name)]

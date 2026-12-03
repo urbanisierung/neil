@@ -2481,6 +2481,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
             },
             title(&guard.session_id)
         ),
+        Cmd::Resume(id) => format!("Resuming{}", name(id)),
         Cmd::Archive(id) => format!("Archived{}", name(id)),
         Cmd::Unarchive(id) => format!("Back in the fleet:{}", name(id)),
         Cmd::Terminate(id) => format!("Terminating{}", name(id)),

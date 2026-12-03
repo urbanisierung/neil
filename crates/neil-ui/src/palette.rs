@@ -443,6 +443,13 @@ pub fn snapshot(
     if let Some(info) = &st.integrations {
         all.extend(integration_items(info, km));
     }
+    all.extend(st.resumable.iter().map(|(id, title)| PaletteItem {
+        label: format!("Resume session: {title}"),
+        detail: "left after restart".into(),
+        keys: None,
+        action: Action::ResumeSession(id.clone()),
+        light: None,
+    }));
     all.extend(st.workflows.iter().map(|w| PaletteItem {
         label: format!("Run workflow: {w}"),
         detail: "workflow".into(),

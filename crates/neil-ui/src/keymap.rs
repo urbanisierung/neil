@@ -115,6 +115,8 @@ impl FromStr for KeyChord {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     OpenWizard(String),
+    /// Resume a session left by a restart (palette; not bindable).
+    ResumeSession(SessionId),
     /// Start a workflow by name (palette; not bindable).
     RunWorkflow(String),
     /// Run now / enable / disable a workflow's schedule (palette; not bindable).

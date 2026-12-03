@@ -250,6 +250,10 @@ pub struct UiState {
     /// anu.network identities of the active profile (palette "Post to anu" / "anu: use
     /// identity …"; refreshed by the shell like `tools`).
     pub anu: Vec<AnuLine>,
+    /// Sessions left by a restart that can be resumed: (id, title) (palette "Resume session: …").
+    pub resumable: Vec<(SessionId, String)>,
+    /// The start-up offer to resume was shown once.
+    pub resume_offered: bool,
     /// Runnable workflows without required inputs (palette "Run workflow: …").
     pub workflows: Vec<String>,
     /// Scheduled workflows (palette "Schedule: …" entries with the next run).

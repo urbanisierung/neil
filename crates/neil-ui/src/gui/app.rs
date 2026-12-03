@@ -47,6 +47,15 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
             }
             Err(e) => Err(e),
         },
+        Cmd::Resume(id) => match o.resume(&id).await {
+            Ok(()) => {
+                return match o.take_start_failure(&id) {
+                    Some(why) => Err(format!("session could not start: {why}")),
+                    None => Ok(()),
+                };
+            }
+            Err(e) => Err(e),
+        },
         Cmd::Archive(id) => o.archive_by(&id, Surface::Local).await,
         Cmd::Unarchive(id) => o.unarchive_by(&id, Surface::Local).await,
         Cmd::Terminate(id) => o.terminate(&id).await,
@@ -367,6 +376,27 @@ fn Main() -> Element {
                     let tl = (h.tools)();
                     if ui.peek().tools != tl {
                         ui.write().tools = tl;
+                    }
+                    // Sessions a restart left behind (DB read): offered in the palette, and
+                    // announced once.
+                    let rs: Vec<_> = h
+                        .orch
+                        .resume_entries()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|e| e.resumable)
+                        .map(|e| (e.id, e.title))
+                        .collect();
+                    if ui.peek().resumable != rs {
+                        let mut w = ui.write();
+                        if !rs.is_empty() && !w.resume_offered {
+                            w.resume_offered = true;
+                            w.toast = Some(crate::Toast::ok(format!(
+                                "{} session(s) left after the last run can be resumed (palette: Resume session)",
+                                rs.len()
+                            )));
+                        }
+                        w.resumable = rs;
                     }
                     let wf = (h.workflows)();
                     if ui.peek().workflows != wf {
