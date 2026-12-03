@@ -426,7 +426,6 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .setup-comment { color: var(--cv-fg-faint); }
 .setup-mono { font-family: var(--cv-mono); font-size: var(--cv-fs-sm); }
 .setup-buttons { display: flex; flex-direction: row; justify-content: flex-end; align-items: center; gap: var(--cv-s2); }
-.setup-main { max-height: 520px; overflow-y: auto; }
 .setup-row { align-items: center; padding: var(--cv-s2); border-left: 2px solid transparent; }
 .setup-row.cur { background: var(--cv-sel); border-left-color: var(--cv-accent); }
 .setup-row-title { font-weight: 600; color: var(--cv-fg); }
