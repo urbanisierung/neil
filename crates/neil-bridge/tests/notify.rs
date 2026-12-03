@@ -287,3 +287,13 @@ fn failed_show_does_not_consume_dedupe_or_rate_budget() {
     assert_eq!(skipped(&n, &r, ctx(103)), Some(NotifySkip::Duplicate));
     assert_eq!(skipped(&n, &other, ctx(104)), Some(NotifySkip::RateLimited));
 }
+
+#[test]
+fn kinds_match_the_config_list() {
+    let names: Vec<_> = NotifyKind::ALL.iter().map(|k| k.as_str()).collect();
+    assert_eq!(names, neil_core::config::NOTIFY_KINDS);
+    assert_eq!(
+        NotifyKind::parse("budget_warn"),
+        Some(NotifyKind::BudgetWarn)
+    );
+}

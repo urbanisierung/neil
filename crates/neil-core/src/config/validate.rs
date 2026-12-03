@@ -141,6 +141,7 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
     }
 
     validate_notify(&cfg.notify, &mut e);
+    validate_hub(cfg, &mut e);
 
     // CEL expressions
     let mut exprs: Vec<(String, &str)> = vec![];
@@ -391,6 +392,58 @@ pub fn warnings(cfg: &Config) -> Vec<String> {
         chk(format!("attention[{}].notify", a.name), &a.notify);
     }
     w
+}
+
+/// `[ledger]`, `[diary]` and `[[bind]] view` (docs/design/hub-plan-3.md §4.3).
+fn validate_hub(cfg: &Config, e: &mut Vec<ConfigError>) {
+    use super::schema::VIEWS;
+    for b in &cfg.bind {
+        if let Some(v) = &b.view
+            && !VIEWS.contains(&v.as_str())
+        {
+            e.push(ConfigError::invalid(
+                format!("bind[{}].view", b.key),
+                format!("unknown view {v:?} (one of {})", VIEWS.join("|")),
+            ));
+        }
+    }
+    if let Some(w) = cfg.ledger.daily_warn_usd
+        && !(w.is_finite() && w > 0.0)
+    {
+        e.push(ConfigError::invalid(
+            "ledger.daily_warn_usd",
+            "must be more than 0 (leave it out to turn the warning off)",
+        ));
+    }
+    for (m, p) in &cfg.ledger.prices {
+        for (k, v) in [
+            ("input", p.input),
+            ("output", p.output),
+            ("cache_read", p.cache_read),
+            ("cache_write_5m", p.cache_write_5m),
+            ("cache_write_1h", p.cache_write_1h),
+        ] {
+            if !(v.is_finite() && v >= 0.0) {
+                e.push(ConfigError::invalid(
+                    format!("ledger.prices.{m}.{k}"),
+                    "must be 0 or more",
+                ));
+            }
+        }
+    }
+    let d = &cfg.diary;
+    if d.summary_model.trim().is_empty() {
+        e.push(ConfigError::invalid(
+            "diary.summary_model",
+            "must not be empty",
+        ));
+    }
+    if !(d.summary_budget_usd.is_finite() && d.summary_budget_usd > 0.0) {
+        e.push(ConfigError::invalid(
+            "diary.summary_budget_usd",
+            "must be more than 0",
+        ));
+    }
 }
 
 fn hhmm(s: &str) -> bool {

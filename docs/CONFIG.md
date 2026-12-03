@@ -63,6 +63,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `profiles.<p>.permission_mode` | How much a local session may do without asking you. | `default` (ask) |
 | `profiles.<p>.local_env` | Extra environment variables local sessions may see. | none |
 | `profiles.<p>.notify` | Where this login's notifications go: `os` (other names are ignored with a warning). | all configured |
+| `profiles.<p>.summarise` | Write a short diary summary of this login's finished sessions (costs money). | `false` |
 | `profiles.<p>.narro_hosts` | Sites this login's browser checks may open. | integration list |
 | `repos.slug` | A repository offered in the new-session picker (`owner/name`). | none |
 | `repos.path` | Where this repository is checked out here; its sessions start there. | none |
@@ -141,6 +142,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `group.<id>.order` | Position of this grouping among the others. | `0` |
 | `bind.key` | Your own key for an action. | built-in keys |
 | `bind.action` | The action that key runs. | none |
+| `bind.view` | Only in this view: sessions, prs, feed, ledger, diary or settings. | every view |
 | `wizard.id` | Short name of your own "new session" form. | built-in form |
 | `wizard.key` | The key that opens your own form. | none |
 | `wizard.steps.ask` | What this form step asks for. | none |
@@ -169,6 +171,16 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `backup.keep` | How many database copies are kept. | `7` |
 | `backup.interval_secs` | How often a database copy is made, in seconds; 0 is off. | off |
 | `update.auto` | Check for a new Neil version at start. | `true` |
+| `ledger.show_usd` | Show an estimated US dollar cost next to usage counts. | `true` |
+| `ledger.daily_warn_usd` | Notify once a day when the day's estimated cost passes this. | off |
+| `ledger.prices.<model>.input` | US dollars per million input units for this model. | built-in |
+| `ledger.prices.<model>.output` | US dollars per million output units for this model. | built-in |
+| `ledger.prices.<model>.cache_read` | US dollars per million cache-read units for this model. | built-in |
+| `ledger.prices.<model>.cache_write_5m` | US dollars per million 5-minute cache-write units. | built-in |
+| `ledger.prices.<model>.cache_write_1h` | US dollars per million 1-hour cache-write units. | built-in |
+| `diary.summary_model` | The Claude model that writes diary summaries. | `haiku` |
+| `diary.summary_budget_usd` | Most US dollars one diary summary may spend. | `0.02` |
+| `diary.summary_max_per_day` | Most diary summaries per day. | `50` |
 <!-- config-docs:end -->
 
 ### Built-in states and attention rules

@@ -90,6 +90,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("profiles.<p>.permission_mode", "How much a local session may do without asking you.", "`default` (ask)", L, None),
     f("profiles.<p>.local_env", "Extra environment variables local sessions may see.", "none", A, None),
     f("profiles.<p>.notify", "Where this login's notifications go: `os` (other names are ignored with a warning).", "all configured", L, None),
+    f("profiles.<p>.summarise", "Write a short diary summary of this login's finished sessions (costs money).", "`false`", L, None),
     f("profiles.<p>.narro_hosts", "Sites this login's browser checks may open.", "integration list", A, None),
     f("repos.slug", "A repository offered in the new-session picker (`owner/name`).", "none", W, Some(S::Repos)),
     f("repos.path", "Where this repository is checked out here; its sessions start there.", "none", W, Some(S::Repos)),
@@ -168,6 +169,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("group.<id>.order", "Position of this grouping among the others.", "`0`", L, None),
     f("bind.key", "Your own key for an action.", "built-in keys", L, None),
     f("bind.action", "The action that key runs.", "none", L, None),
+    f("bind.view", "Only in this view: sessions, prs, feed, ledger, diary or settings.", "every view", L, None),
     f("wizard.id", "Short name of your own \"new session\" form.", "built-in form", A, None),
     f("wizard.key", "The key that opens your own form.", "none", A, None),
     f("wizard.steps.ask", "What this form step asks for.", "none", A, None),
@@ -196,6 +198,16 @@ pub static FIELDS: &[FieldDoc] = &[
     f("backup.keep", "How many database copies are kept.", "`7`", L, Some(S::Backup)),
     f("backup.interval_secs", "How often a database copy is made, in seconds; 0 is off.", "off", L, Some(S::Backup)),
     f("update.auto", "Check for a new Neil version at start.", "`true`", L, None),
+    f("ledger.show_usd", "Show an estimated US dollar cost next to usage counts.", "`true`", L, None),
+    f("ledger.daily_warn_usd", "Notify once a day when the day's estimated cost passes this.", "off", L, None),
+    f("ledger.prices.<model>.input", "US dollars per million input units for this model.", "built-in", A, None),
+    f("ledger.prices.<model>.output", "US dollars per million output units for this model.", "built-in", A, None),
+    f("ledger.prices.<model>.cache_read", "US dollars per million cache-read units for this model.", "built-in", A, None),
+    f("ledger.prices.<model>.cache_write_5m", "US dollars per million 5-minute cache-write units.", "built-in", A, None),
+    f("ledger.prices.<model>.cache_write_1h", "US dollars per million 1-hour cache-write units.", "built-in", A, None),
+    f("diary.summary_model", "The Claude model that writes diary summaries.", "`haiku`", L, None),
+    f("diary.summary_budget_usd", "Most US dollars one diary summary may spend.", "`0.02`", L, None),
+    f("diary.summary_max_per_day", "Most diary summaries per day.", "`50`", L, None),
 ];
 
 /// Parents whose children are user-chosen map keys, with the placeholder they become.
@@ -207,6 +219,7 @@ const MAP_PARENTS: &[(&str, &str)] = &[
     ("write", "<n>"),
     ("notify.kinds", "<kind>"),
     ("notify.rules", "<n>"),
+    ("ledger.prices", "<model>"),
 ];
 
 /// Normalise a concrete key path: map keys become placeholders (`profiles.work.x` is

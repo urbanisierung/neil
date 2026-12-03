@@ -53,6 +53,8 @@ const DENIED: &[(&str, &str)] = &[
         "repos",
     ),
     ("[[source]]\nid = \"s\"\nkind = \"github\"\n", "source"),
+    ("[ledger]\ndaily_warn_usd = 1000.0\n", "ledger"),
+    ("[diary]\nsummary_model = \"opus\"\n", "diary"),
     ("[surface.web]\nenabled = true\nport = 8080\n", "surface"),
     ("[[bind]]\nkey = \"j\"\naction = \"kill\"\n", "bind"),
     (

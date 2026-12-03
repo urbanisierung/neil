@@ -40,6 +40,7 @@ fn config_override_and_errors() {
     let b = |key: &str, action: &str| Bind {
         key: key.into(),
         action: action.into(),
+        view: None,
     };
     let m = Keymap::defaults()
         .with_config(&[b("x", "compact")], &[])

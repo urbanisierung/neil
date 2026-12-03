@@ -772,6 +772,7 @@ fn search_mode_accepts_only_search_actions_from_the_ctrl_g_chord() {
             &[neil_core::config::Bind {
                 key: "ctrl+g".into(),
                 action: "answer_yes".into(),
+                view: None,
             }],
             &[],
         )

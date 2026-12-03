@@ -266,7 +266,7 @@ pub enum SecretCmd {
 pub enum NotifyCmd {
     /// Show a test notification (ignores focus, quiet hours and dedupe; uses your sound and urgency settings)
     Test {
-        /// One of: question_waiting session_done session_failed ci_failed review_comment workflow_done subscription
+        /// One of: question_waiting session_done session_failed ci_failed review_comment workflow_done subscription budget_warn
         kind: Option<String>,
     },
 }

@@ -489,6 +489,7 @@ fn conflicts_name_the_shadowed_default() {
     let b = |k: &str, a: &str| Bind {
         key: k.into(),
         action: a.into(),
+        view: None,
     };
     let c = keymap::conflicts(&[
         b("g", "palette"),

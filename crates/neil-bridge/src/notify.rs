@@ -33,11 +33,13 @@ pub enum Kind {
     WorkflowDone,
     /// A `[[subscription]]` with `notify = true` saw something new.
     Subscription,
+    /// The day's estimated cost passed `[ledger] daily_warn_usd`.
+    BudgetWarn,
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 8] = [
+    pub const ALL: [Kind; 9] = [
         Kind::QuestionWaiting,
         Kind::SessionDone,
         Kind::SessionFailed,
@@ -45,6 +47,7 @@ impl Kind {
         Kind::ReviewComment,
         Kind::WorkflowDone,
         Kind::Subscription,
+        Kind::BudgetWarn,
         Kind::Test,
     ];
     pub fn as_str(self) -> &'static str {
@@ -56,6 +59,7 @@ impl Kind {
             Kind::ReviewComment => "review_comment",
             Kind::WorkflowDone => "workflow_done",
             Kind::Subscription => "subscription",
+            Kind::BudgetWarn => "budget_warn",
             Kind::Test => "test",
         }
     }

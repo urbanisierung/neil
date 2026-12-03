@@ -915,6 +915,38 @@ pub static ALL: &[Capability] = &[
         },
     },
     Capability {
+        id: "data.ledger",
+        title: "Ledger",
+        summary: "Tokens and an estimated cost per session and day, with an optional daily warning.",
+        category: Category::Data,
+        sections: &["ledger"],
+        files: &[ConfigFile::NeilToml],
+        commands: &[],
+        docs: "docs/CONFIG.md",
+        setup: None,
+        primary: Act::EditFile(ConfigFile::NeilToml),
+        check: |c| changed(&c.cfg.ledger, &Config::default().ledger),
+    },
+    Capability {
+        id: "data.diary",
+        title: "Diary",
+        summary: "Optional short summaries of finished sessions, per profile, with a spending cap.",
+        category: Category::Data,
+        sections: &["diary"],
+        files: &[ConfigFile::NeilToml],
+        commands: &[],
+        docs: "docs/CONFIG.md",
+        setup: None,
+        primary: Act::EditFile(ConfigFile::NeilToml),
+        check: |c| {
+            if c.cfg.profiles.values().any(|p| p.summarise == Some(true)) {
+                (Status::Ready, None)
+            } else {
+                (Status::Off, None)
+            }
+        },
+    },
+    Capability {
         id: "data.global",
         title: "Global settings",
         summary: "Where Neil keeps its data, how many sessions run at once, and which programs it calls.",

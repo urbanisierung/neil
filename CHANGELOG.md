@@ -11,6 +11,7 @@ All notable changes to this project are documented here.
 ### Features
 
 - Data foundation for the hub: tables for usage, diary and external PRs (migrations 0008-0010), a transcript usage parser with a price table, and the cost of each `claude` subscription run is now kept (`usage_day`).
+- Config: new user-only sections `[ledger]` (`show_usd`, `daily_warn_usd`, `[ledger.prices.<model>]`) and `[diary]` (`summary_model`, `summary_budget_usd`, `summary_max_per_day`), `profiles.<p>.summarise`, `[[bind]] view`, and the notification kind `budget_warn`.
 
 ### Breaking
 

@@ -403,6 +403,7 @@ fn bind_actions_parse() {
     let binds = vec![neil_core::config::Bind {
         key: "alt+1".into(),
         action: "switch_profile:personal".into(),
+        view: None,
     }];
     let km = Keymap::defaults().with_config(&binds, &[]).unwrap();
     assert_eq!(

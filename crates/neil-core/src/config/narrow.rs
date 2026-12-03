@@ -143,6 +143,11 @@ fn merge_profiles(
                     .into_iter()
                     .filter(|k| o.local_env.is_empty() || o.local_env.contains(k))
                     .collect(),
+                // Spends money: an explicit `false` in any layer wins.
+                summarise: match (b.summarise, o.summarise) {
+                    (Some(false), _) | (_, Some(false)) => Some(false),
+                    (b, o) => o.or(b),
+                },
             };
             (name, p)
         })

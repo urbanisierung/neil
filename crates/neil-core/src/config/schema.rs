@@ -325,8 +325,86 @@ cfg!(
     pub struct Bind {
         pub key: String,
         pub action: String,
+        /// Only in this hub view (one of [`VIEWS`]); absent = everywhere the action applies.
+        #[serde(default)]
+        pub view: Option<String>,
     }
 );
+
+/// The hub views a `[[bind]]` may be limited to.
+pub const VIEWS: [&str; 6] = ["sessions", "prs", "feed", "ledger", "diary", "settings"];
+
+cfg!(
+    /// `[ledger.prices.<model>]`: US dollars per million tokens, for the cost estimate.
+    #[derive(Default)]
+    pub struct Price {
+        #[serde(default)]
+        pub input: f64,
+        #[serde(default)]
+        pub output: f64,
+        #[serde(default)]
+        pub cache_read: f64,
+        #[serde(default)]
+        pub cache_write_5m: f64,
+        #[serde(default)]
+        pub cache_write_1h: f64,
+    }
+);
+
+cfg!(
+    /// `[ledger]`: token and cost view. User layer only; applied without restart.
+    pub struct LedgerCfg {
+        /// Show the US dollar estimate next to tokens.
+        #[serde(default = "d_true")]
+        pub show_usd: bool,
+        /// One notification per day once the day's estimate passes this. Unset = off.
+        #[serde(default)]
+        pub daily_warn_usd: Option<f64>,
+        /// Model name → price, on top of the built-in table.
+        #[serde(default)]
+        pub prices: BTreeMap<String, Price>,
+    }
+);
+impl Default for LedgerCfg {
+    fn default() -> Self {
+        Self {
+            show_usd: true,
+            daily_warn_usd: None,
+            prices: BTreeMap::new(),
+        }
+    }
+}
+
+fn d_haiku() -> String {
+    "haiku".into()
+}
+fn d_summary_budget() -> f64 {
+    0.02
+}
+fn d_50() -> u32 {
+    50
+}
+cfg!(
+    /// `[diary]`: the opt-in session summariser. User layer only; applied without restart.
+    pub struct DiaryCfg {
+        #[serde(default = "d_haiku")]
+        pub summary_model: String,
+        /// Most US dollars one summary may spend.
+        #[serde(default = "d_summary_budget")]
+        pub summary_budget_usd: f64,
+        #[serde(default = "d_50")]
+        pub summary_max_per_day: u32,
+    }
+);
+impl Default for DiaryCfg {
+    fn default() -> Self {
+        Self {
+            summary_model: d_haiku(),
+            summary_budget_usd: d_summary_budget(),
+            summary_max_per_day: d_50(),
+        }
+    }
+}
 cfg!(
     pub struct WizardStep {
         pub ask: String,
@@ -467,6 +545,10 @@ cfg!(
         /// Never login-bearing or reserved names. Later layers only narrow it.
         #[serde(default)]
         pub local_env: Vec<String>,
+        /// Summarise this profile's finished sessions into the diary (`[diary]`; costs
+        /// money). Absent ⇒ off.
+        #[serde(default)]
+        pub summarise: Option<bool>,
     }
 );
 
@@ -526,10 +608,12 @@ pub struct Config {
     pub backup: Option<BackupCfg>,
     pub update: UpdateCfg,
     pub notify: NotifyCfg,
+    pub ledger: LedgerCfg,
+    pub diary: DiaryCfg,
 }
 
 /// Event kinds a native notification can announce (`[notify.kinds.<kind>]`).
-pub const NOTIFY_KINDS: [&str; 8] = [
+pub const NOTIFY_KINDS: [&str; 9] = [
     "question_waiting",
     "session_done",
     "session_failed",
@@ -537,6 +621,7 @@ pub const NOTIFY_KINDS: [&str; 8] = [
     "review_comment",
     "workflow_done",
     "subscription",
+    "budget_warn",
     "test",
 ];
 pub const NOTIFY_URGENCIES: [&str; 3] = ["low", "normal", "critical"];
