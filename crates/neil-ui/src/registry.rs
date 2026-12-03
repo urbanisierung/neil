@@ -1485,3 +1485,112 @@ pub fn scope_of(a: &Action) -> Scope {
 pub fn palette_allows(a: &Action) -> bool {
     spec_of(a).is_none_or(|s| s.palette)
 }
+
+fn expand(label: &str, km: &crate::keymap::Keymap) -> String {
+    let key = |a: Action| km.key_for(&a).unwrap_or_default();
+    label
+        .replace("{insp_up}", &key(Action::InspScroll(-INSP_PAGE)))
+        .replace("{zoom_out}", &key(Action::ZoomOut))
+        .replace("{zoom_reset}", &key(Action::ZoomReset))
+        .replace("{search_next}", &key(Action::SearchNext))
+        .replace("{search_prev}", &key(Action::SearchPrev))
+}
+
+/// The keyboard reference, from the live keymap and the registry: `legacy` selects the older
+/// flat reference (`view::help_sections`), else the grouped overlay (`help::sections`, without
+/// its "More" catch-all). Keys that are not actions (a click, the digits, the dialog's keys)
+/// are the fixed rows below.
+pub fn help_sections(
+    km: &crate::keymap::Keymap,
+    cfg: &neil_core::config::Config,
+    legacy: bool,
+) -> Vec<crate::view::HelpSection> {
+    use crate::view::{HelpSection, Hint};
+    let fixed = |keys: &str, label: &str| Hint {
+        keys: keys.into(),
+        label: label.into(),
+    };
+    let titles: &[&str] = if legacy {
+        &["Navigate", "Answer (guarded)", "Sessions", "View"]
+    } else {
+        &[
+            "Triage",
+            "Session",
+            "Sessions",
+            "View",
+            "Terminal",
+            "New session dialog",
+            "Profiles",
+        ]
+    };
+    let spawn = Action::OpenWizard("spawn".into());
+    titles
+        .iter()
+        .map(|title| {
+            let mut hints: Vec<Option<Hint>> = vec![];
+            let is_spawn_section =
+                matches!(*title, "Session" | "Sessions") && (legacy == (*title == "Sessions"));
+            if is_spawn_section {
+                hints.extend(cfg.wizard.iter().map(|w| {
+                    km.key_for(&Action::OpenWizard(w.id.clone()))
+                        .map(|keys| Hint {
+                            keys,
+                            label: format!("wizard: {}", w.id),
+                        })
+                }));
+            }
+            let specs = SPECS.iter().filter_map(|s| {
+                let (sec, label) = if legacy {
+                    s.legacy?
+                } else {
+                    (s.help_section?, s.label)
+                };
+                (sec == *title).then_some((s, label))
+            });
+            let mut n = 0;
+            for (s, label) in specs {
+                let a = (s.action)();
+                if a == spawn && !cfg.wizard.is_empty() {
+                    continue;
+                }
+                // Fixed rows sit at a given position among the registry rows.
+                match (*title, n, legacy) {
+                    ("Triage", 6, false) => {
+                        hints.push(Some(fixed("1–9", "pick option of a numbered prompt")))
+                    }
+                    ("Sessions", 2, false) => hints.push(Some(fixed("Click", "select a session"))),
+                    ("Answer (guarded)", 3, true) => {
+                        hints.push(Some(fixed("1–9", "pick that option of a numbered prompt")))
+                    }
+                    _ => {}
+                }
+                n += 1;
+                hints.push(km.key_for(&a).map(|keys| Hint {
+                    keys,
+                    label: expand(label, km),
+                }));
+            }
+            match (*title, legacy) {
+                ("Navigate", true) => hints.push(Some(fixed("Click", "select a session"))),
+                ("New session dialog", false) => hints.extend(
+                    [
+                        ("Enter", "take the field, go on (prompt: start)"),
+                        ("Ctrl+Enter", "start with the defaults of open fields"),
+                        ("Shift+Enter", "new line in the prompt"),
+                        ("↑ ↓ Tab", "move through the choices"),
+                        ("→", "directory: open the highlighted folder"),
+                        ("Backspace", "empty field: back one field"),
+                        ("Alt+P", "run as the next profile"),
+                        ("Esc", "close, nothing is started"),
+                    ]
+                    .map(|(k, l)| Some(fixed(k, l))),
+                ),
+                _ => {}
+            }
+            HelpSection {
+                title: (*title).into(),
+                hints: hints.into_iter().flatten().collect(),
+            }
+        })
+        .collect()
+}
