@@ -15,6 +15,68 @@ pub enum GhError {
     Policy(#[from] PolicyError),
 }
 
+impl GhError {
+    /// `Some(reason)` when no `gh` call can work until the user acts: `gh` is not
+    /// installed / not on `PATH`, or has no login. Other errors are per call.
+    pub fn unavailable(&self) -> Option<&'static str> {
+        match self {
+            GhError::Runner(RunnerError::Io(e))
+                if e.contains("No such file") || e.contains("not found") =>
+            {
+                Some("gh not found on PATH: install the GitHub CLI")
+            }
+            GhError::Runner(RunnerError::Exit { stderr, .. })
+                if [
+                    "gh auth login",
+                    "not logged in",
+                    "authentication required",
+                    "HTTP 401",
+                ]
+                .iter()
+                .any(|m| stderr.contains(m)) =>
+            {
+                Some("gh is not authenticated: run `gh auth login`")
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Pull request links `https://github.com/<owner>/<repo>/pull/<n>` in `text`, first
+/// mention first, each PR once. Only exact links count (no issue links, other hosts or
+/// trailing garbage after the number).
+pub fn pr_refs_in(text: &str) -> Vec<PrRef> {
+    const P: &str = "https://github.com/";
+    let mut out: Vec<PrRef> = vec![];
+    for (i, _) in text.match_indices(P) {
+        let rest = &text[i + P.len()..];
+        let mut it = rest.splitn(4, '/');
+        let (Some(o), Some(r), Some("pull"), Some(tail)) =
+            (it.next(), it.next(), it.next(), it.next())
+        else {
+            continue;
+        };
+        let digits: &str = &tail[..tail
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(tail.len())];
+        let after = tail[digits.len()..].chars().next();
+        if digits.is_empty() || after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+            continue;
+        }
+        let (Ok(repo), Ok(number)) = (
+            format!("{o}/{r}").parse::<RepoSlug>(),
+            digits.parse::<u64>(),
+        ) else {
+            continue;
+        };
+        let pr = PrRef { repo, number };
+        if !out.contains(&pr) {
+            out.push(pr);
+        }
+    }
+    out
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrSnapshot {
     pub number: u64,

@@ -100,3 +100,46 @@ fn parse_checks_detail_counts() {
     assert_eq!(d(""), ("none".into(), None));
     assert!(parse_checks_detail("{}").is_err());
 }
+
+#[test]
+fn pr_urls_are_found_exactly() {
+    let t = "Opened https://github.com/acme/api/pull/42.\n\
+             see also (https://github.com/Other-Org/x.y_z/pull/7) and \
+             https://github.com/acme/api/pull/42 again; not https://github.com/acme/api/pull/9x \
+             nor https://github.com/acme/api/issues/3 nor https://example.com/acme/api/pull/5 \
+             nor https://github.com/-bad/api/pull/6";
+    let got: Vec<String> = pr_refs_in(t)
+        .iter()
+        .map(|p| format!("{}#{}", p.repo, p.number))
+        .collect();
+    assert_eq!(got, ["acme/api#42", "Other-Org/x.y_z#7"]);
+    assert!(pr_refs_in("").is_empty());
+    assert!(pr_refs_in("https://github.com/acme/api/pull/").is_empty());
+}
+
+#[test]
+fn gh_unavailable_is_classified() {
+    use neil_runner::RunnerError;
+    let missing = GhError::Runner(RunnerError::Io(
+        "No such file or directory (os error 2)".into(),
+    ));
+    assert!(
+        missing
+            .unavailable()
+            .is_some_and(|m| m.contains("not found"))
+    );
+    let auth = GhError::Runner(RunnerError::Exit {
+        code: 4,
+        stderr: "To get started with GitHub CLI, please run:  gh auth login".into(),
+    });
+    assert!(
+        auth.unavailable()
+            .is_some_and(|m| m.contains("gh auth login"))
+    );
+    let other = GhError::Runner(RunnerError::Exit {
+        code: 1,
+        stderr: "GraphQL: Could not resolve to a PullRequest".into(),
+    });
+    assert_eq!(other.unavailable(), None);
+    assert_eq!(GhError::Runner(RunnerError::Timeout).unavailable(), None);
+}

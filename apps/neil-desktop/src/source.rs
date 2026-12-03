@@ -1,12 +1,17 @@
 //! Event sources. `github_pr` is real; the generic engine is a v0.4 stub.
 use crate::wire::Wire;
 use async_trait::async_trait;
-use neil_core::{NewEvent, PrRef};
-use neil_github::{GhClient, PrSnapshot, to_tracker_event};
+use neil_core::{NewEvent, PrRef, RepoSlug, SessionId};
+use neil_github::{GhClient, GhError, PrSnapshot, pr_refs_in, to_tracker_event};
 use neil_rules::Rules;
-use neil_runner::Exec;
-use neil_storage::{Db, PrTrackerRow, SessionFilter};
-use std::{sync::Arc, time::Duration};
+use neil_runner::{BranchName, Exec, RunnerError};
+use neil_storage::{Db, PrTrackerRow, SessionFilter, SessionRow};
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, thiserror::Error)]
@@ -23,7 +28,41 @@ pub trait Source: Send + Sync {
     async fn poll(&self) -> Result<Vec<NewEvent>, SourceError>;
 }
 
+/// Most `gh` snapshots in flight at once.
+const PR_POLL_CONCURRENCY: usize = 4;
+/// Per-PR bound for one snapshot (`gh pr view` + `gh pr checks`); the runner's own
+/// 60 s limit is per command and would let one hung `gh` hold a whole tick.
+const PR_POLL_TIMEOUT: Duration = Duration::from_secs(20);
+/// Branch lookup back-off: first retry after this, doubling up to `LOOKUP_MAX_WAIT`.
+const LOOKUP_FIRST_WAIT: i64 = 60;
+const LOOKUP_MAX_WAIT: i64 = 30 * 60;
+
+/// What the PR source remembers between ticks (in memory only).
+#[derive(Default)]
+pub struct PollState {
+    /// Last error per tracked PR (`repo`, number): `pr.poll_failed` only when it changes.
+    errors: HashMap<(String, u64), String>,
+    /// `gh` is unusable (missing / no login): reported once until a call succeeds.
+    gh_down: Option<&'static str>,
+    /// Per session: last event id already scanned for PR links.
+    scanned: HashMap<SessionId, i64>,
+    /// Per local session: `gh pr list --head` back-off for its checkout's branch.
+    lookups: HashMap<SessionId, Lookup>,
+}
+
+struct Lookup {
+    branch: String,
+    next_at: i64,
+    wait: i64,
+}
+
 /// Refreshes tracked PRs (`pr_trackers`), feeds `FlowEngine`, emits `pr.*` events.
+///
+/// PRs are registered (discovery) only from exact data: a
+/// `https://github.com/<owner>/<repo>/pull/<n>` link for the session's own repository in
+/// the session's recorded events, or the open PR whose head is the branch checked out in a
+/// local session's working directory. A PR already tracked by another session is never
+/// taken over.
 pub struct GithubPrSource<E: Exec> {
     pub id: String,
     pub gh: GhClient<E>,
@@ -31,6 +70,140 @@ pub struct GithubPrSource<E: Exec> {
     /// The rules in effect (they follow a config applied in place).
     pub rules: Arc<dyn Fn() -> Arc<Rules> + Send + Sync>,
     pub now: Arc<dyn Fn() -> i64 + Send + Sync>,
+    /// Bound for one PR snapshot.
+    pub call_timeout: Duration,
+    pub state: Mutex<PollState>,
+}
+
+impl<E: Exec> GithubPrSource<E> {
+    pub fn new(
+        id: String,
+        gh: GhClient<E>,
+        db: Db,
+        rules: Arc<dyn Fn() -> Arc<Rules> + Send + Sync>,
+        now: Arc<dyn Fn() -> i64 + Send + Sync>,
+    ) -> Self {
+        Self {
+            id,
+            gh,
+            db,
+            rules,
+            now,
+            call_timeout: PR_POLL_TIMEOUT,
+            state: Mutex::default(),
+        }
+    }
+
+    fn st(&self) -> std::sync::MutexGuard<'_, PollState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+fn pr_key(repo: &str, number: u64) -> (String, u64) {
+    (repo.to_ascii_lowercase(), number)
+}
+
+/// Every string in an event's data (nested).
+fn strings<'a>(v: &'a serde_json::Value, out: &mut Vec<&'a str>) {
+    match v {
+        serde_json::Value::String(s) => out.push(s),
+        serde_json::Value::Array(a) => a.iter().for_each(|v| strings(v, out)),
+        serde_json::Value::Object(m) => m.values().for_each(|v| strings(v, out)),
+        _ => {}
+    }
+}
+
+/// Branch checked out in `dir` (`.git` directory or worktree `gitdir:` file). `None` when
+/// detached, unreadable, or `main` / `master` (a session's own PR is never from those).
+fn checkout_branch(dir: &Path) -> Option<String> {
+    let git = dir.join(".git");
+    let head = if git.is_dir() {
+        git.join("HEAD")
+    } else {
+        let f = std::fs::read_to_string(&git).ok()?;
+        let p = PathBuf::from(f.trim().strip_prefix("gitdir:")?.trim());
+        if p.is_relative() { dir.join(p) } else { p }.join("HEAD")
+    };
+    let h = std::fs::read_to_string(head).ok()?;
+    let b = h.trim().strip_prefix("ref: refs/heads/")?;
+    (!matches!(b, "main" | "master")).then(|| b.to_string())
+}
+
+impl<E: Exec + 'static> GithubPrSource<E> {
+    /// New PR links (session's own repository only) in events not scanned yet.
+    fn linked_prs(&self, s: &SessionRow, repo: &str) -> Result<Vec<PrRef>, SourceError> {
+        let after = self.st().scanned.get(&s.id).copied().unwrap_or(0);
+        let evs = self
+            .db
+            .events_since(&s.id, after)
+            .map_err(|e| SourceError::Failed(e.to_string()))?;
+        let mut out: Vec<PrRef> = vec![];
+        for e in &evs {
+            let mut texts = vec![];
+            strings(&e.data, &mut texts);
+            for pr in texts.into_iter().flat_map(pr_refs_in) {
+                if pr.repo.as_str().eq_ignore_ascii_case(repo) && !out.contains(&pr) {
+                    out.push(pr);
+                }
+            }
+        }
+        if let Some(last) = evs.last() {
+            self.st().scanned.insert(s.id.clone(), last.id);
+        }
+        Ok(out)
+    }
+
+    /// The open PR for a local session's checked-out branch, rate limited per session.
+    async fn branch_pr(&self, s: &SessionRow, repo: &RepoSlug) -> Option<PrRef> {
+        if s.location != "local" || self.st().gh_down.is_some() {
+            return None;
+        }
+        let branch = checkout_branch(Path::new(s.work_dir.as_deref()?))?;
+        let head = BranchName::new(&branch).ok()?;
+        let now = (self.now)();
+        {
+            let mut st = self.st();
+            let l = st.lookups.entry(s.id.clone()).or_insert(Lookup {
+                branch: branch.clone(),
+                next_at: now,
+                wait: 0,
+            });
+            if l.branch != branch {
+                *l = Lookup {
+                    branch,
+                    next_at: now,
+                    wait: 0,
+                };
+            }
+            if now < l.next_at {
+                return None;
+            }
+        }
+        let found = tokio::time::timeout(self.call_timeout, self.gh.find_pr(repo, &head))
+            .await
+            .unwrap_or(Err(GhError::Runner(RunnerError::Timeout)));
+        let mut st = self.st();
+        if let Err(e) = &found
+            && let Some(why) = e.unavailable()
+        {
+            st.gh_down.get_or_insert(why);
+        }
+        let l = st.lookups.get_mut(&s.id)?;
+        match found {
+            Ok(Some(number)) => {
+                st.lookups.remove(&s.id);
+                Some(PrRef {
+                    repo: repo.clone(),
+                    number,
+                })
+            }
+            _ => {
+                l.wait = (l.wait * 2).clamp(LOOKUP_FIRST_WAIT, LOOKUP_MAX_WAIT);
+                l.next_at = now + l.wait;
+                None
+            }
+        }
+    }
 }
 
 #[async_trait]
@@ -41,55 +214,150 @@ impl<E: Exec + 'static> Source for GithubPrSource<E> {
     async fn poll(&self) -> Result<Vec<NewEvent>, SourceError> {
         let fail = |e: &dyn std::fmt::Display| SourceError::Failed(e.to_string());
         let mut out = vec![];
-        let rows = self
+        let sessions = self
             .db
             .list_sessions(SessionFilter::default())
             .map_err(|e| fail(&e))?;
-        for s in rows {
-            for row in self.db.prs_for(&s.id).map_err(|e| fail(&e))? {
-                let Ok(repo) = row.repo.parse() else { continue };
-                let pr = PrRef {
-                    repo,
-                    number: row.number,
+        let mut tracked: Vec<PrTrackerRow> = vec![];
+        for s in &sessions {
+            tracked.extend(self.db.prs_for(&s.id).map_err(|e| fail(&e))?);
+        }
+        let mut known: HashSet<(String, u64)> =
+            tracked.iter().map(|r| pr_key(&r.repo, r.number)).collect();
+
+        // Discovery: register PRs found from exact data; the first snapshot below then
+        // emits `pr.seen` (no previous snapshot).
+        for s in &sessions {
+            let Some(repo) = s.repo.as_deref().and_then(|r| r.parse::<RepoSlug>().ok()) else {
+                continue;
+            };
+            let mut found = self.linked_prs(s, repo.as_str())?;
+            let has_pr = tracked.iter().any(|r| r.session_id == s.id);
+            if found.is_empty()
+                && !has_pr
+                && let Some(pr) = self.branch_pr(s, &repo).await
+            {
+                found.push(pr);
+            }
+            for pr in found {
+                if !known.insert(pr_key(pr.repo.as_str(), pr.number)) {
+                    continue;
+                }
+                let row = PrTrackerRow {
+                    session_id: s.id.clone(),
+                    repo: pr.repo.to_string(),
+                    number: pr.number,
+                    stage: String::new(),
+                    problems: serde_json::json!([]),
+                    snapshot: serde_json::json!({}),
+                    updated_at: (self.now)(),
                 };
-                let cur = match self.gh.snapshot(&pr).await {
-                    Ok(c) => c,
-                    Err(e) => {
-                        out.push(NewEvent {
-                            session_id: s.id.clone(),
-                            kind: "pr.poll_failed".into(),
-                            data: serde_json::json!({ "pr": row.number, "error": e.to_string() }),
-                        });
+                self.db.upsert_pr(&row).map_err(|e| fail(&e))?;
+                tracked.push(row);
+            }
+        }
+
+        // Snapshots: bounded concurrency, bounded time per PR.
+        let runner = self.gh.runner().clone();
+        let sem = Arc::new(tokio::sync::Semaphore::new(PR_POLL_CONCURRENCY));
+        let mut jobs = tokio::task::JoinSet::new();
+        for (i, row) in tracked.iter().enumerate() {
+            let Ok(repo) = row.repo.parse() else { continue };
+            let pr = PrRef {
+                repo,
+                number: row.number,
+            };
+            let (runner, sem, limit) = (runner.clone(), sem.clone(), self.call_timeout);
+            jobs.spawn(async move {
+                let _permit = sem.acquire_owned().await;
+                let gh = GhClient::new(runner);
+                let r = tokio::time::timeout(limit, gh.snapshot(&pr))
+                    .await
+                    .unwrap_or(Err(GhError::Runner(RunnerError::Timeout)));
+                (i, r)
+            });
+        }
+        let mut results: Vec<Option<Result<PrSnapshot, GhError>>> =
+            (0..tracked.len()).map(|_| None).collect();
+        while let Some(j) = jobs.join_next().await {
+            if let Ok((i, r)) = j {
+                results[i] = Some(r);
+            }
+        }
+
+        for (row, r) in tracked.into_iter().zip(results) {
+            let Some(r) = r else { continue };
+            let key = pr_key(&row.repo, row.number);
+            let cur = match r {
+                Ok(c) => c,
+                Err(e) => {
+                    let mut st = self.st();
+                    if let Some(why) = e.unavailable() {
+                        // Not this PR's problem: say it once, not per PR per tick.
+                        if st.gh_down.is_none() {
+                            st.gh_down = Some(why);
+                            out.push(NewEvent {
+                                session_id: row.session_id.clone(),
+                                kind: "pr.gh_unavailable".into(),
+                                data: serde_json::json!({ "error": why }),
+                            });
+                        }
                         continue;
                     }
-                };
-                let prev: Option<PrSnapshot> = serde_json::from_value(row.snapshot.clone()).ok();
-                for (kind, data) in to_tracker_event(prev.as_ref(), &cur) {
+                    let msg = e.to_string();
+                    if st.errors.get(&key) != Some(&msg) {
+                        st.errors.insert(key, msg.clone());
+                        out.push(NewEvent {
+                            session_id: row.session_id.clone(),
+                            kind: "pr.poll_failed".into(),
+                            data: serde_json::json!({ "pr": row.number, "error": msg }),
+                        });
+                    }
+                    continue;
+                }
+            };
+            {
+                let mut st = self.st();
+                st.gh_down = None;
+                if st.errors.remove(&key).is_some() {
                     out.push(NewEvent {
-                        session_id: s.id.clone(),
-                        kind,
-                        data,
+                        session_id: row.session_id.clone(),
+                        kind: "pr.poll_recovered".into(),
+                        data: serde_json::json!({ "pr": row.number }),
                     });
                 }
-                let subject = serde_json::to_value(&cur).map_err(|e| fail(&e))?;
-                let f = (self.rules)().flows.evaluate("pr", &subject).ok();
-                self.db
-                    .upsert_pr(&PrTrackerRow {
-                        stage: f.as_ref().map(|f| f.stage.clone()).unwrap_or(row.stage),
-                        problems: serde_json::json!(
-                            f.map(|f| f
-                                .problems
-                                .iter()
-                                .map(|p| p.name.clone())
-                                .collect::<Vec<_>>())
-                                .unwrap_or_default()
-                        ),
-                        snapshot: subject,
-                        updated_at: (self.now)(),
-                        ..row
-                    })
-                    .map_err(|e| fail(&e))?;
             }
+            let prev: Option<PrSnapshot> = serde_json::from_value(row.snapshot.clone()).ok();
+            for (kind, data) in to_tracker_event(prev.as_ref(), &cur) {
+                out.push(NewEvent {
+                    session_id: row.session_id.clone(),
+                    kind,
+                    data,
+                });
+            }
+            let subject = serde_json::to_value(&cur).map_err(|e| fail(&e))?;
+            let f = (self.rules)().flows.evaluate("pr", &subject).ok();
+            let stage = match f.as_ref() {
+                Some(f) => f.stage.clone(),
+                None if row.stage.is_empty() => cur.state.to_ascii_lowercase(),
+                None => row.stage.clone(),
+            };
+            self.db
+                .upsert_pr(&PrTrackerRow {
+                    stage,
+                    problems: serde_json::json!(
+                        f.map(|f| f
+                            .problems
+                            .iter()
+                            .map(|p| p.name.clone())
+                            .collect::<Vec<_>>())
+                            .unwrap_or_default()
+                    ),
+                    snapshot: subject,
+                    updated_at: (self.now)(),
+                    ..row
+                })
+                .map_err(|e| fail(&e))?;
         }
         Ok(out)
     }
@@ -113,16 +381,16 @@ impl Source for GenericSource {
 pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
     for s in &w.cfg.source {
         let src: Box<dyn Source> = if s.kind == "github_pr" {
-            Box::new(GithubPrSource {
-                id: s.id.clone(),
-                gh: GhClient::new(w.runner.clone()),
-                db: w.db.clone(),
-                rules: {
+            Box::new(GithubPrSource::new(
+                s.id.clone(),
+                GhClient::new(w.runner.clone()),
+                w.db.clone(),
+                {
                     let o = w.orchestrator.clone();
                     Arc::new(move || o.rules())
                 },
-                now: Arc::new(|| time::OffsetDateTime::now_utc().unix_timestamp()),
-            })
+                Arc::new(|| time::OffsetDateTime::now_utc().unix_timestamp()),
+            ))
         } else {
             Box::new(GenericSource(s.id.clone()))
         };
@@ -151,5 +419,240 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
                 tokio::select! { _ = stop.cancelled() => return, _ = tokio::time::sleep(every) => {} }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neil_core::{Light, config::Config};
+    use neil_runner::{MockExec, Output, Redactor, Rendered, Runner, RunnerPolicy};
+    use neil_storage::SessionStatus;
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    const VIEW: &str = r#"{"autoMergeRequest":null,"comments":[],"headRefOid":"abc","isDraft":false,"mergeable":"MERGEABLE","number":42,"reviewDecision":null,"reviewRequests":[],"state":"OPEN","url":"https://github.com/acme/api/pull/42"}"#;
+
+    fn session(db: &Db, location: &str, work_dir: Option<&Path>) -> SessionId {
+        let id = SessionId::new();
+        db.insert_session(&SessionRow {
+            id: id.clone(),
+            parent_id: None,
+            env_id: "default".into(),
+            repo: Some("acme/api".into()),
+            title: "t".into(),
+            status: SessionStatus::Running,
+            state: "unknown".into(),
+            light: Light::Unknown,
+            pid: None,
+            cloud_session_id: None,
+            prompt_sha: "x".into(),
+            created_at: 1,
+            updated_at: 1,
+            archived_at: None,
+            profile: "default".into(),
+            location: location.into(),
+            work_dir: work_dir.map(|p| p.display().to_string()),
+            agent: "claude".into(),
+        })
+        .unwrap();
+        id
+    }
+
+    fn source<E: Exec + 'static>(exec: E, db: &Db, clock: Arc<AtomicI64>) -> GithubPrSource<E> {
+        let runner = Arc::new(Runner::new(
+            exec,
+            RunnerPolicy::read_only(),
+            Redactor::default(),
+        ));
+        let rules = Arc::new(Rules::compile(&Config::default()).unwrap());
+        GithubPrSource::new(
+            "gh".into(),
+            GhClient::new(runner),
+            db.clone(),
+            Arc::new(move || rules.clone()),
+            Arc::new(move || clock.load(Ordering::SeqCst)),
+        )
+    }
+
+    fn kinds(evs: &[NewEvent]) -> Vec<&str> {
+        evs.iter().map(|e| e.kind.as_str()).collect()
+    }
+
+    fn track(db: &Db, id: &SessionId, number: u64) {
+        db.upsert_pr(&PrTrackerRow {
+            session_id: id.clone(),
+            repo: "acme/api".into(),
+            number,
+            stage: "open".into(),
+            problems: serde_json::json!([]),
+            snapshot: serde_json::json!({}),
+            updated_at: 0,
+        })
+        .unwrap();
+    }
+
+    fn exit(stderr: &str) -> Result<Output, RunnerError> {
+        Ok(Output {
+            code: 1,
+            stdout: String::new(),
+            stderr: stderr.into(),
+        })
+    }
+
+    #[tokio::test]
+    async fn pr_linked_in_session_events_is_tracked_and_seen() {
+        let db = Db::open_in_memory().unwrap();
+        let id = session(&db, "cloud", None);
+        let other = session(&db, "cloud", None);
+        db.append_event(
+            &NewEvent {
+                session_id: id.clone(),
+                kind: "vt.decision".into(),
+                data: serde_json::json!({"question":
+                    "Created https://github.com/acme/api/pull/42 (see https://github.com/x/y/pull/1)"}),
+            },
+            5,
+        )
+        .unwrap();
+        let m = MockExec::new();
+        m.ok("gh_pr_view", VIEW).ok("gh_pr_checks", "[]");
+        let src = source(m, &db, Arc::new(AtomicI64::new(10)));
+        let evs = src.poll().await.unwrap();
+        assert_eq!(kinds(&evs), ["pr.seen"]);
+        assert_eq!(evs[0].session_id, id);
+        let rows = db.prs_for(&id).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].repo.as_str(), rows[0].number), ("acme/api", 42));
+        assert_eq!(rows[0].stage, "open");
+        // Other-repo link ignored; another session never gets it; no repeat `pr.seen`.
+        assert!(db.prs_for(&other).unwrap().is_empty());
+        assert!(src.poll().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn local_checkout_branch_finds_pr_with_back_off() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir(t.path().join(".git")).unwrap();
+        std::fs::write(t.path().join(".git/HEAD"), "ref: refs/heads/feat-x\n").unwrap();
+        let db = Db::open_in_memory().unwrap();
+        let id = session(&db, "local", Some(t.path()));
+        let m = Arc::new(MockExec::new());
+        m.ok("gh_pr_list", "[]")
+            .ok("gh_pr_list", r#"[{"number":42,"url":"u","state":"OPEN"}]"#)
+            .ok("gh_pr_view", VIEW)
+            .ok("gh_pr_checks", "[]");
+        let clock = Arc::new(AtomicI64::new(1000));
+        let src = source(ArcExec(m.clone()), &db, clock.clone());
+        assert!(src.poll().await.unwrap().is_empty());
+        assert_eq!(m.count("gh_pr_list"), 1);
+        let argv = m.calls()[0].argv().join(" ");
+        assert!(argv.contains("--head feat-x"), "{argv}");
+        clock.store(1030, Ordering::SeqCst);
+        assert!(src.poll().await.unwrap().is_empty());
+        assert_eq!(m.count("gh_pr_list"), 1, "backed off");
+        clock.store(1061, Ordering::SeqCst);
+        assert_eq!(kinds(&src.poll().await.unwrap()), ["pr.seen"]);
+        assert_eq!(m.count("gh_pr_list"), 2);
+        assert_eq!(db.prs_for(&id).unwrap()[0].number, 42);
+        clock.store(5000, Ordering::SeqCst);
+        src.poll().await.unwrap();
+        assert_eq!(m.count("gh_pr_list"), 2, "no lookups once tracked");
+    }
+
+    #[tokio::test]
+    async fn main_branch_and_cloud_sessions_are_not_looked_up() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir(t.path().join(".git")).unwrap();
+        std::fs::write(t.path().join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        let db = Db::open_in_memory().unwrap();
+        session(&db, "local", Some(t.path()));
+        session(&db, "cloud", None);
+        let m = Arc::new(MockExec::new());
+        m.ok("gh_pr_list", r#"[{"number":1}]"#);
+        let src = source(ArcExec(m.clone()), &db, Arc::new(AtomicI64::new(1)));
+        assert!(src.poll().await.unwrap().is_empty());
+        assert_eq!(m.calls().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn poll_failure_is_reported_when_it_changes_and_on_recovery() {
+        let db = Db::open_in_memory().unwrap();
+        let id = session(&db, "cloud", None);
+        track(&db, &id, 42);
+        let m = MockExec::new();
+        m.script("gh_pr_view", exit("HTTP 502"))
+            .script("gh_pr_view", exit("HTTP 502"))
+            .script("gh_pr_view", exit("HTTP 503"))
+            .ok("gh_pr_view", VIEW)
+            .ok("gh_pr_checks", "[]");
+        let src = source(m, &db, Arc::new(AtomicI64::new(1)));
+        assert_eq!(kinds(&src.poll().await.unwrap()), ["pr.poll_failed"]);
+        assert!(src.poll().await.unwrap().is_empty(), "same error: quiet");
+        assert_eq!(kinds(&src.poll().await.unwrap()), ["pr.poll_failed"]);
+        assert_eq!(
+            kinds(&src.poll().await.unwrap()),
+            ["pr.poll_recovered", "pr.seen"]
+        );
+        assert!(src.poll().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn gh_missing_is_reported_once_not_per_pr() {
+        let db = Db::open_in_memory().unwrap();
+        let id = session(&db, "cloud", None);
+        track(&db, &id, 1);
+        track(&db, &id, 2);
+        let m = MockExec::new();
+        m.script(
+            "gh_pr_view",
+            Err(RunnerError::Io(
+                "No such file or directory (os error 2)".into(),
+            )),
+        );
+        let src = source(m, &db, Arc::new(AtomicI64::new(1)));
+        let evs = src.poll().await.unwrap();
+        assert_eq!(kinds(&evs), ["pr.gh_unavailable"]);
+        assert!(evs[0].data["error"].as_str().unwrap().contains("not found"));
+        assert!(src.poll().await.unwrap().is_empty());
+    }
+
+    /// `gh` hangs for PR 1 only.
+    struct HangOne(MockExec);
+    #[async_trait]
+    impl Exec for HangOne {
+        async fn run(&self, r: &Rendered, t: Duration) -> Result<Output, RunnerError> {
+            if r.shape() == "gh_pr_view" && r.argv().iter().any(|a| a == "1") {
+                std::future::pending::<()>().await;
+            }
+            self.0.run(r, t).await
+        }
+    }
+    struct ArcExec(Arc<MockExec>);
+    #[async_trait]
+    impl Exec for ArcExec {
+        async fn run(&self, r: &Rendered, t: Duration) -> Result<Output, RunnerError> {
+            self.0.run(r, t).await
+        }
+    }
+
+    #[tokio::test]
+    async fn one_hung_gh_does_not_stall_other_prs() {
+        let db = Db::open_in_memory().unwrap();
+        let id = session(&db, "cloud", None);
+        track(&db, &id, 1);
+        track(&db, &id, 42);
+        let m = MockExec::new();
+        m.ok("gh_pr_view", VIEW).ok("gh_pr_checks", "[]");
+        let mut src = source(HangOne(m), &db, Arc::new(AtomicI64::new(1)));
+        src.call_timeout = Duration::from_millis(200);
+        let t0 = std::time::Instant::now();
+        let evs = src.poll().await.unwrap();
+        assert!(t0.elapsed() < Duration::from_secs(5));
+        let mut k = kinds(&evs);
+        k.sort_unstable();
+        assert_eq!(k, ["pr.poll_failed", "pr.seen"]);
+        let failed = evs.iter().find(|e| e.kind == "pr.poll_failed").unwrap();
+        assert_eq!(failed.data["pr"], 1);
+        assert_eq!(failed.data["error"], "timeout");
     }
 }

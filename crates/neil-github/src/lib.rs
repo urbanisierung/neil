@@ -6,7 +6,9 @@ pub mod review_flow;
 pub mod routing;
 pub mod tracker;
 
-pub use gh::{GhClient, GhError, PrSnapshot, parse_checks, parse_checks_detail, parse_pr_view};
+pub use gh::{
+    GhClient, GhError, PrSnapshot, parse_checks, parse_checks_detail, parse_pr_view, pr_refs_in,
+};
 pub use policy::{
     ActionArgs, GhAction, PolicyError, PolicyKind, PolicyVerdict, permits, permits_repo, shape_for,
     verdict, verdicts,
