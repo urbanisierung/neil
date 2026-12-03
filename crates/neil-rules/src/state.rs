@@ -62,7 +62,30 @@ pub struct SessionFacts {
 
 impl SessionFacts {
     pub fn vars(&self) -> Vars {
-        Vars::new().with("session", serde_json::to_value(self).unwrap_or_default())
+        // Flat view for rules: `session.context_pct` stays a plain number (the nested
+        // `context` object of the API shape costs a map per evaluation).
+        #[derive(Serialize)]
+        struct View<'a> {
+            id: &'a SessionId,
+            repo: &'a Option<String>,
+            status: &'a str,
+            state: &'a str,
+            light: Light,
+            age_secs: u64,
+            unread: u32,
+            context_pct: Option<u8>,
+        }
+        let v = View {
+            id: &self.id,
+            repo: &self.repo,
+            status: &self.status,
+            state: &self.state,
+            light: self.light,
+            age_secs: self.age_secs,
+            unread: self.unread,
+            context_pct: self.context.map(|c| c.percent),
+        };
+        Vars::new().with("session", serde_json::to_value(v).unwrap_or_default())
     }
 }
 

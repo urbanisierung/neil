@@ -160,3 +160,14 @@ mod context_usage {
         }
     }
 }
+
+#[test]
+fn rules_see_context_as_a_plain_percent() {
+    let mut f = facts("", Light::Unknown, 0);
+    f.context = Some(ContextUsage {
+        percent: 80,
+        is_estimate: true,
+    });
+    let e = Expr::compile("session.context_pct > 50").unwrap();
+    assert!(e.eval_bool(&f.vars()).unwrap());
+}
