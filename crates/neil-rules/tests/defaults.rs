@@ -1,0 +1,119 @@
+mod common;
+use common::*;
+use neil_core::{
+    Event, Light,
+    config::{Config, default_attention, default_states, load_str},
+};
+use neil_rules::*;
+
+fn evd(id: i64, kind: &str, data: serde_json::Value) -> Event {
+    Event {
+        data,
+        ..ev(id, kind)
+    }
+}
+
+/// Fresh user: the config the setup writer produces defines no rules.
+fn step(r: &Rules, cur: &str, e: &Event) -> String {
+    r.states
+        .step(cur, e, &facts(cur, Light::Unknown, 0))
+        .unwrap()
+        .to
+}
+
+fn hits(r: &Rules, state: &str, light: Light) -> Vec<AttentionHit> {
+    r.attention(&facts(state, light, 0)).unwrap()
+}
+
+#[test]
+fn default_config_gets_states_and_attention() {
+    let r = Rules::compile(&Config::default()).unwrap();
+    let n = serde_json::json!({});
+    assert_eq!(
+        step(&r, "working", &evd(1, "vt.decision", n.clone())),
+        "needs_me"
+    );
+    assert_eq!(
+        step(&r, "working", &evd(1, "vt.blocked", n.clone())),
+        "needs_me"
+    );
+    assert_eq!(
+        step(&r, "needs_me", &evd(2, "vt.working", n.clone())),
+        "working"
+    );
+    assert_eq!(step(&r, "working", &evd(2, "vt.idle", n.clone())), "idle");
+    assert_eq!(
+        step(&r, "working", &evd(2, "vt.stall", n.clone())),
+        "stalled"
+    );
+    assert_eq!(
+        step(
+            &r,
+            "working",
+            &evd(3, "session.exited", serde_json::json!({"code": 0}))
+        ),
+        "done"
+    );
+    assert_eq!(
+        step(
+            &r,
+            "working",
+            &evd(3, "session.exited", serde_json::json!({"code": 1}))
+        ),
+        "failed"
+    );
+    assert_eq!(
+        step(&r, "working", &evd(3, "session.terminated", n)),
+        "terminated"
+    );
+    assert_eq!(r.states.light_of("needs_me"), Light::Red);
+    for (st, name) in [
+        ("needs_me", "needs_me"),
+        ("failed", "failed"),
+        ("stalled", "stalled"),
+        ("idle", "idle_done"),
+    ] {
+        let h = hits(&r, st, Light::Red);
+        assert_eq!(h.len(), 1, "{st}");
+        assert_eq!(
+            (h[0].name.as_str(), h[0].notify.clone()),
+            (name, vec!["os".to_string()])
+        );
+    }
+    for st in ["working", "done", "terminated", "pending"] {
+        assert!(hits(&r, st, Light::Grey).is_empty(), "{st}");
+    }
+}
+
+#[test]
+fn configured_rules_replace_defaults_independently() {
+    // states only: attention still defaults
+    let c = load_str("[[state]]\nname='x'\nlight='red'\nenter='event.kind==\"a\"'\n").unwrap();
+    let r = Rules::compile(&c).unwrap();
+    assert_eq!(step(&r, "", &ev(1, "vt.decision")), "");
+    assert_eq!(hits(&r, "needs_me", Light::Red).len(), 1);
+    // attention only: states still default
+    let c = load_str("[[attention]]\nname='n'\nwhen='false'\n").unwrap();
+    let r = Rules::compile(&c).unwrap();
+    assert_eq!(step(&r, "", &ev(1, "vt.decision")), "needs_me");
+    assert!(hits(&r, "needs_me", Light::Red).is_empty());
+    // the example config is untouched
+    let ex = cfg();
+    assert!(Rules::compile(&ex).is_ok());
+    assert_eq!(
+        step(&Rules::compile(&ex).unwrap(), "", &ev(1, "vt.blocked")),
+        ""
+    );
+}
+
+#[test]
+fn embedded_defaults_compile() {
+    assert!(!default_states().is_empty() && !default_attention().is_empty());
+    let c = Config {
+        state: default_states(),
+        attention: default_attention(),
+        ..Config::default()
+    };
+    StateMachine::compile(&c).unwrap();
+    Rules::compile(&c).unwrap();
+}

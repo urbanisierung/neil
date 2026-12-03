@@ -1,3 +1,4 @@
+pub mod defaults;
 pub mod docs;
 pub mod hot;
 pub mod load;
@@ -6,6 +7,7 @@ pub mod profile;
 pub mod schema;
 pub mod validate;
 
+pub use defaults::{default_attention, default_states, with_default_rules};
 pub use load::{
     BUILTIN_SPAWN_WIZARD, CWD_ALLOWED, Loaded, Source, builtin_spawn_wizard, default_paths,
     default_paths_from, ensure_spawn_wizard, ignored_note, load_layered, load_outcome, load_str,
