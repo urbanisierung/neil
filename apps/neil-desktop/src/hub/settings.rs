@@ -9,7 +9,7 @@ use neil_core::config::{
 use neil_core::onboard::write::{self, Edits, Undo, WriteError, content_hash};
 use neil_ui::views::settings::draft::Validator;
 use neil_ui::views::settings::io::{self, Done, Outcome, Request};
-use neil_ui::views::settings::{Data, restart_sections};
+use neil_ui::views::settings::{Data, WorkflowRow, restart_sections};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -48,7 +48,75 @@ pub fn load(ctx: &HubCtx) -> Data {
     }
     let mut d = read(&env);
     d.done = done.map(Box::new);
+    d.workflows = workflows(ctx);
     d
+}
+
+/// The workflow files of your workflow dirs, with their schedule and newest run (read-only).
+fn workflows(ctx: &HubCtx) -> Vec<WorkflowRow> {
+    let Ok(h) = neil_workflow::History::new(ctx.db.clone()) else {
+        return vec![];
+    };
+    let (ls, errs) = crate::workflows::load(&h, &ctx.cfg);
+    let mut v: Vec<WorkflowRow> = ls
+        .iter()
+        .map(|l| {
+            let schedule = l.wf.schedule.as_ref().map_or(String::new(), |s| {
+                let what = match (&s.cron, &s.every) {
+                    (Some(c), _) => format!("cron {c}"),
+                    (None, Some(e)) => format!("every {e}"),
+                    _ => "scheduled".into(),
+                };
+                let tz = s.timezone.as_deref().unwrap_or_default();
+                let off = if s.enabled { "" } else { " (off)" };
+                format!("{what} {tz}{off}").replace("  ", " ")
+            });
+            let last_run = h
+                .runs(Some(&l.wf.name), 1)
+                .ok()
+                .and_then(|r| r.into_iter().next())
+                .map(|r| format!("{} {}", r.status, when(r.started)))
+                .unwrap_or_default();
+            WorkflowRow {
+                name: l.wf.name.clone(),
+                path: l.path.display().to_string(),
+                schedule: schedule.trim().to_string(),
+                last_run,
+                trust: if l.trusted { "trusted" } else { "untrusted" }.into(),
+                errors: l.errors.clone(),
+            }
+        })
+        .collect();
+    v.extend(errs.into_iter().map(|e| {
+        WorkflowRow {
+            name: e
+                .path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            path: e.path.display().to_string(),
+            trust: "does not load".into(),
+            errors: vec![e.error],
+            ..WorkflowRow::default()
+        }
+    }));
+    v
+}
+
+/// A run's start, `YYYY-MM-DD HH:MM UTC`.
+fn when(secs: i64) -> String {
+    time::OffsetDateTime::from_unix_timestamp(secs)
+        .map(|t| {
+            format!(
+                "{}-{:02}-{:02} {:02}:{:02} UTC",
+                t.year(),
+                u8::from(t.month()),
+                t.day(),
+                t.hour(),
+                t.minute()
+            )
+        })
+        .unwrap_or_default()
 }
 
 /// Read the user file and the layered config.
@@ -123,8 +191,35 @@ pub fn perform(env: Env<'_>, running: &Config, r: Request) -> Done {
             },
             None => Outcome::Failed("No save to undo.".into()),
         },
+        Request::TestNotify { .. } => Outcome::Notified(test_notify(env, running)),
+        Request::OpenFile { path, .. } => {
+            match neil_ui::gui::open_file_os(Path::new(&path), None) {
+                Ok(()) => Outcome::Opened,
+                Err(e) => Outcome::Failed(format!("Cannot open {path}: {e}")),
+            }
+        }
     };
     Done { seq, outcome }
+}
+
+/// Send the test notification with the notification settings as saved (the running ones
+/// when the file does not load).
+fn test_notify(env: Env<'_>, running: &Config) -> Result<(), String> {
+    use neil_bridge::{Notifier, NotifyCtx, NotifyKind, NotifyOutcome, NotifyRequest};
+    let notify = load_outcome_with(&default_paths_from(None, env), env)
+        .map(|l| l.cfg.notify)
+        .unwrap_or_else(|_| running.notify.clone());
+    let n = Notifier::os(notify, neil_runner::Redactor::default());
+    let r = NotifyRequest::new(
+        NotifyKind::Test,
+        "Neil test notification",
+        "Notifications work. You see these when a session needs you.",
+    );
+    match n.send_with(&r, NotifyCtx::live(&n.cfg()), Box::new(|| {})) {
+        Ok(NotifyOutcome::Shown) => Ok(()),
+        Ok(NotifyOutcome::Skipped(s)) => Err(format!("not shown: {}", s.as_str())),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// Write the draft to the user file: `write_user`, or in safe mode the repair render (the
@@ -209,6 +304,12 @@ mod tests {
             base_hash: hash,
             repair,
         }
+    }
+
+    #[test]
+    fn a_run_start_reads_as_utc() {
+        assert_eq!(when(0), "1970-01-01 00:00 UTC");
+        assert_eq!(when(1_764_730_800), "2025-12-03 03:00 UTC");
     }
 
     #[test]

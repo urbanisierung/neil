@@ -65,8 +65,30 @@ discard with `x`, keep editing); leaving the view keeps the draft (`●` on the 
   the tab.
 - Get started and Integrations open the setup checklist and the integrations hub.
 
-Notifications, Ledger, Web / Backup / Updates, Advanced, Subscriptions, Keys and Workflows
-have no form yet: use `neil config` below, `Ctrl+E` or `c`.
+The other sections:
+
+- **Subscriptions**: a list and a form by kind (`github` shows repos, events, labels and
+  ignored authors; `claude` shows connector, target, tools, model, budget and runs per
+  day). `a` adds a GitHub subscription (switch `kind` with `Enter`). Each row shows whether
+  it is running or paused; `m` pauses or resumes it. A change applies after a restart.
+- **Workflows**: a read-only list of your workflow files with their schedule, newest run
+  and trust. `Enter` opens the run log, `Ctrl+E` opens the selected file.
+- **Notifications**: `general` (on/off, only when unfocused, urgency, sound, dedupe, rate
+  limit, quiet hours), one group per kind (`kind: ci_failed`: on/off, sound, urgency) and
+  the rules table (read-only). `t` sends a test notification with the saved settings.
+- **Keys**: a read-only table of every action with its keys (yours from `[[bind]]` first)
+  and where it applies. `/` filters it.
+- **Ledger**: `show_usd`, `daily_warn_usd` and price overrides: `a` adds a model, its
+  prices are fields, `d` removes the override.
+- **Web, Backup, Updates**: forms of `[surface.web]`, `[surface.remote]`, `[backup]` and
+  `[update]`.
+- **Advanced**: forms of `global`, `thresholds`, `overlay`, `prompts`, `diary` and
+  `integrations.narro`; the rule tables (`state`, `flow`, `attention`, `queue`, `group`,
+  `bind`, `wizard`, `write`, `web`, `source`, `light`, `bridges`) as read-only TOML. Change
+  those with `Ctrl+E` or `c`. The keys a `./neil.toml` tried to set are listed here.
+
+A field set by a stronger layer is read-only in every section. Config holds no secrets:
+tokens live in the keychain (`neil secret set`), so no Settings field shows one.
 
 ## Editing from the command line
 

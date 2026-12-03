@@ -54,6 +54,7 @@ No change needed to binding or authentication.
 - anu client: transport errors without URL, server text capped and cleaned.
 - Storage backups: copy of already redacted rows; no PTY screen, env or prompt (only `prompt_sha`).
 - Cloud environment id: shown in the local GUI Settings view and by `neil config` (identifier, user decision). Not on the web surface: the web has no config route and `/api/session/{id}/info` shows Neil's environment name only.
+- Settings view (local GUI only): every section reads the user config, which holds no secret (secret-named keys are refused by the writer and on load); rule tables are shown as TOML. The test notification (`t`) goes through `Notifier` like any other. Workflow rows show file paths and validation messages only.
 
 ## Shared exact-secret redaction
 
