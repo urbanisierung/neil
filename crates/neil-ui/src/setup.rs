@@ -47,6 +47,15 @@ pub const UNDO_MS: u64 = 10_000;
 pub const RECHECK_MS: u64 = 5_000;
 /// Most repositories the checklist shows.
 pub const MAX_REPOS_SHOWN: usize = 50;
+/// Repository rows drawn at once; the window follows the cursor (the overlay cannot scroll).
+pub const REPO_ROWS_VISIBLE: usize = 8;
+
+/// First row of a `visible`-row window over `len` rows that keeps `cursor` in view.
+pub fn window_start(cursor: usize, len: usize, visible: usize) -> usize {
+    cursor
+        .saturating_sub(visible.saturating_sub(1))
+        .min(len.saturating_sub(visible))
+}
 /// How Claude Code is installed (assumption A3; verify before release).
 pub const INSTALL_COMMAND: &str = "npm install -g @anthropic-ai/claude-code";
 /// Where the file goes when the shell names no other path.
@@ -2054,6 +2063,8 @@ pub struct PageView {
     pub choices: Vec<(String, Vec<Choice>)>,
     pub rows_title: String,
     pub rows: Vec<Row>,
+    /// Index of `rows[0]` among all the page's rows (a windowed list); clicks add it.
+    pub rows_offset: usize,
     /// Shown when there are no rows.
     pub empty: Option<String>,
     pub filter: Option<String>,
@@ -2307,6 +2318,7 @@ pub fn page_view(ui: &SetupUi) -> Option<PageView> {
         choices: vec![],
         rows_title: String::new(),
         rows: vec![],
+        rows_offset: 0,
         empty: None,
         filter: None,
         input: None,
@@ -2516,9 +2528,14 @@ pub fn page_view(ui: &SetupUi) -> Option<PageView> {
             v.rows_title = "Repositories".into();
             v.filter = Some(ui.filter.clone());
             let (rows, matched) = ui.filtered_repos_counted();
+            let total = rows.len();
+            let start = window_start(ui.cursor, total, REPO_ROWS_VISIBLE);
+            v.rows_offset = start;
             v.rows = rows
                 .into_iter()
                 .enumerate()
+                .skip(start)
+                .take(REPO_ROWS_VISIBLE)
                 .map(|(i, r)| {
                     let mut row = Row::new(r.clone(), ui.repo_detail(&r));
                     row.check = Some(ui.repos.contains(&r));
@@ -2533,6 +2550,13 @@ pub fn page_view(ui: &SetupUi) -> Option<PageView> {
                 } else {
                     format!("No repository matches \"{}\".", ui.filter)
                 });
+            }
+            if total > REPO_ROWS_VISIBLE {
+                v.notes.push(format!(
+                    "Rows {}–{} of {total} · ↑↓ to move, type to filter.",
+                    start + 1,
+                    start + v.rows.len()
+                ));
             }
             if matched > MAX_REPOS_SHOWN {
                 v.notes.push(format!(

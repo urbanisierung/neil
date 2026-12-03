@@ -961,7 +961,7 @@ pub(crate) fn SetupOverlay(v: SetupScreen, onevent: EventHandler<SetupEvent>) ->
                                             if !r.group.is_empty() && (i == 0 || rows[i - 1].group != r.group) {
                                                 div { class: "setup-subhead", "{r.group}" }
                                             }
-                                            RowView { r, i, onevent }
+                                            RowView { r, i: i + s.rows_offset, onevent }
                                         }
                                     }
                                 }

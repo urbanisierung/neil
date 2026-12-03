@@ -544,3 +544,14 @@ fn hub_and_mouse() {
     assert!(v.buttons.iter().any(|b| b.primary));
     let _ = Config::default();
 }
+
+#[test]
+fn repo_window_keeps_the_cursor_in_view() {
+    use neil_ui::setup::window_start;
+    assert_eq!(window_start(0, 3, 8), 0);
+    assert_eq!(window_start(0, 30, 8), 0);
+    assert_eq!(window_start(7, 30, 8), 0);
+    assert_eq!(window_start(8, 30, 8), 1);
+    assert_eq!(window_start(29, 30, 8), 22);
+    assert_eq!(window_start(40, 30, 8), 22);
+}
