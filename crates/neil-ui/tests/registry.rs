@@ -153,3 +153,75 @@ fn every_palette_spec_is_offered_somewhere() {
     assert_eq!(missing, ["ToggleInbox", "Select"]);
     let _ = spec_of;
 }
+
+#[test]
+fn the_config_names_are_the_ones_users_already_have() {
+    let mut got: Vec<_> = SPECS
+        .iter()
+        .map(|s| s.name)
+        .filter(|n| !n.is_empty())
+        .collect();
+    got.sort();
+    let mut want = vec![
+        "next_needs_me",
+        "toggle_unread",
+        "answer_yes",
+        "answer_no",
+        "answer_enter",
+        "line_input",
+        "term_focus",
+        "term_leave",
+        "compact",
+        "refresh_context",
+        "toggle_archived",
+        "select_up",
+        "select_down",
+        "cancel",
+        "toggle_help",
+        "filter",
+        "clear_filter",
+        "palette",
+        "archive",
+        "terminate",
+        "toggle_pin",
+        "toggle_mute",
+        "snooze",
+        "edit_note",
+        "ui_test",
+        "screenshot",
+        "open_pr",
+        "toggle_collapse",
+        "toggle_stable_order",
+        "explain",
+        "session_info",
+        "fold_tree",
+        "unfold_tree",
+        "toggle_mark",
+        "snooze_custom",
+        "notifications",
+        "toggle_theme",
+        "inbox",
+        "toggle_advance",
+        "notify_mute",
+        "follow_up",
+        "mark_down",
+        "mark_up",
+        "undo",
+        "term_page_up",
+        "term_page_down",
+        "term_live",
+        "copy_match",
+        "profile_picker",
+        "toggle_profile_filter",
+        "open_claude",
+        "open_claude_home",
+        "open_setup",
+        "open_integrations",
+        "add_tool",
+        "open_capabilities",
+        // the spawn wizard, by its parameterised name
+        "open_wizard:spawn",
+    ];
+    want.sort();
+    assert_eq!(got, want);
+}

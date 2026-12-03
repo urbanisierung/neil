@@ -325,92 +325,33 @@ pub enum Action {
 
 impl Action {
     pub fn parse(s: &str) -> Option<Self> {
-        Some(match s {
-            "next_needs_me" => Self::NextNeedsMe,
-            "toggle_unread" => Self::ToggleUnread,
-            "answer_yes" => Self::AnswerYes,
-            "answer_no" => Self::AnswerNo,
-            "answer_enter" => Self::AnswerEnter,
-            "line_input" => Self::LineInput,
-            "term_focus" => Self::TermFocus,
-            "term_leave" => Self::TermLeave,
-            "compact" => Self::Compact,
-            "refresh_context" => Self::RefreshContext,
-            "toggle_archived" => Self::ToggleArchived,
-            "select_up" => Self::SelectUp,
-            "select_down" => Self::SelectDown,
-            "cancel" => Self::Cancel,
-            "toggle_help" => Self::ToggleHelp,
-            "filter" => Self::Filter,
-            "clear_filter" => Self::ClearFilter,
-            "palette" => Self::Palette,
-            "archive" => Self::Archive,
-            "terminate" => Self::Terminate,
-            "toggle_pin" => Self::TogglePin,
-            "toggle_mute" => Self::ToggleMute,
-            "snooze" => Self::Snooze,
-            "edit_note" => Self::EditNote,
-            "ui_test" => Self::NarroTest,
-            "screenshot" => Self::NarroShot,
-            "open_pr" => Self::OpenPr,
-            "toggle_collapse" => Self::ToggleCollapse,
-            "toggle_stable_order" => Self::ToggleStable,
-            "explain" => Self::ToggleWhy,
-            "session_info" => Self::ToggleInfo,
-            "fold_tree" => Self::FoldTree,
-            "unfold_tree" => Self::UnfoldTree,
-            "toggle_mark" => Self::ToggleMark,
-            "snooze_custom" => Self::SnoozeCustom,
-            "notifications" => Self::ToggleNotices,
-            "toggle_theme" => Self::ToggleTheme,
-            "inbox" => Self::ToggleInbox,
-            "toggle_advance" => Self::ToggleAdvance,
-            "notify_mute" => Self::ToggleNotifyMute,
-            "follow_up" => Self::FollowUp,
-            "mark_down" => Self::MarkDown,
-            "mark_up" => Self::MarkUp,
-            "undo" => Self::Undo,
-            "term_page_up" => Self::ScrollTerm(TERM_PAGE),
-            "term_page_down" => Self::ScrollTerm(-TERM_PAGE),
-            "term_live" => Self::TermLive,
-            "copy_match" => Self::CopyMatch,
-            "profile_picker" => Self::ProfilePicker,
-            "toggle_profile_filter" => Self::ToggleProfileFilter,
-            "open_claude" => Self::OpenClaude,
-            "open_claude_home" => Self::OpenClaudeHome,
-            "open_setup" => Self::OpenSetup(None),
-            "open_integrations" => Self::OpenIntegrations(None),
-            "add_tool" => Self::AddTool,
-            "open_capabilities" => Self::OpenCapabilities,
-            _ => {
-                if let Some(n) = s.strip_prefix("open_integrations:") {
-                    return neil_core::integrations::Id::parse(n)
-                        .map(|id| Self::OpenIntegrations(Some(id)));
-                }
-                if let Some(n) = s.strip_prefix("open_setup:") {
-                    return neil_core::onboard::state::ALL_STEPS
-                        .iter()
-                        .find(|st| neil_core::onboard::state::step_name(**st) == n)
-                        .map(|st| Self::OpenSetup(Some(*st)));
-                }
-                if let Some(n) = s.strip_prefix("answer_option:") {
-                    return n
-                        .parse()
-                        .ok()
-                        .filter(|n| (1..=9).contains(n))
-                        .map(Self::AnswerOption);
-                }
-                if let Some(p) = s.strip_prefix("switch_profile:") {
-                    // The name must be one a profile can have; config validation checks
-                    // that it exists, the orchestrator checks again on the switch.
-                    return neil_core::config::valid_profile_name(p)
-                        .then(|| Self::SwitchProfile(p.into()));
-                }
-                return s
-                    .strip_prefix("open_wizard:")
-                    .map(|w| Self::OpenWizard(w.into()));
-            }
-        })
+        if let Some(a) = crate::registry::parse(s) {
+            return Some(a);
+        }
+        if let Some(n) = s.strip_prefix("open_integrations:") {
+            return neil_core::integrations::Id::parse(n)
+                .map(|id| Self::OpenIntegrations(Some(id)));
+        }
+        if let Some(n) = s.strip_prefix("open_setup:") {
+            return neil_core::onboard::state::ALL_STEPS
+                .iter()
+                .find(|st| neil_core::onboard::state::step_name(**st) == n)
+                .map(|st| Self::OpenSetup(Some(*st)));
+        }
+        if let Some(n) = s.strip_prefix("answer_option:") {
+            return n
+                .parse()
+                .ok()
+                .filter(|n| (1..=9).contains(n))
+                .map(Self::AnswerOption);
+        }
+        if let Some(p) = s.strip_prefix("switch_profile:") {
+            // The name must be one a profile can have; config validation checks
+            // that it exists, the orchestrator checks again on the switch.
+            return neil_core::config::valid_profile_name(p).then(|| Self::SwitchProfile(p.into()));
+        }
+        s.strip_prefix("open_wizard:")
+            .map(|w| Self::OpenWizard(w.into()))
     }
 }
 
@@ -443,73 +384,7 @@ pub const TERM_LEAVE_KEY: &str = "ctrl+shift+t";
 /// The built-in bindings, in one list so a test can see a chord used twice (a map would
 /// silently keep the last).
 pub fn default_bindings() -> Vec<(&'static str, Action)> {
-    use Action::*;
-    vec![
-        ("ctrl+k", OpenWizard("spawn".into())),
-        ("ctrl+o", OpenWizard("spawn".into())),
-        ("g", NextNeedsMe),
-        ("u", ToggleUnread),
-        ("y", AnswerYes),
-        ("n", AnswerNo),
-        ("enter", AnswerEnter),
-        ("i", LineInput),
-        ("t", TermFocus),
-        (TERM_LEAVE_KEY, TermLeave),
-        ("ctrl+shift+m", Compact),
-        ("ctrl+shift+a", ToggleArchived),
-        ("j", SelectDown),
-        ("down", SelectDown),
-        ("k", SelectUp),
-        ("up", SelectUp),
-        ("esc", Cancel),
-        ("?", ToggleHelp),
-        ("/", Filter),
-        ("ctrl+p", Palette),
-        ("a", Archive),
-        ("x", Terminate),
-        ("p", TogglePin),
-        ("m", ToggleMute),
-        ("z", Snooze),
-        ("e", EditNote),
-        ("b", NarroTest),
-        ("shift+b", NarroShot),
-        ("o", OpenPr),
-        ("shift+o", OpenClaude),
-        ("shift+p", ProfilePicker),
-        ("ctrl+shift+p", ToggleProfileFilter),
-        ("c", ToggleCollapse),
-        ("s", ToggleStable),
-        ("w", ToggleWhy),
-        ("shift+s", ToggleInfo),
-        ("left", FoldTree),
-        ("h", FoldTree),
-        ("right", UnfoldTree),
-        ("l", UnfoldTree),
-        ("shift+z", SnoozeCustom),
-        ("shift+n", ToggleNotices),
-        ("ctrl+t", ToggleTheme),
-        ("shift+i", ToggleInbox),
-        (INTEGRATIONS_KEY, OpenIntegrations(None)),
-        (CAPABILITIES_KEY, OpenCapabilities),
-        ("shift+a", ToggleAdvance),
-        ("f", FollowUp),
-        ("shift+j", MarkDown),
-        ("shift+k", MarkUp),
-        ("ctrl+z", Undo),
-        ("pageup", ScrollTerm(TERM_PAGE)),
-        ("pagedown", ScrollTerm(-TERM_PAGE)),
-        ("end", TermLive),
-        ("ctrl+=", ZoomIn),
-        ("ctrl+-", ZoomOut),
-        ("ctrl+0", ZoomReset),
-        ("ctrl+f", SearchOpen),
-        ("ctrl+g", SearchNext),
-        ("ctrl+shift+g", SearchPrev),
-        ("ctrl+y", CopyTerm),
-        ("ctrl+shift+y", CopyMatch),
-        ("[", InspScroll(-INSP_PAGE)),
-        ("]", InspScroll(INSP_PAGE)),
-    ]
+    crate::registry::default_bindings()
 }
 
 /// `[[bind]]` entries whose chord takes a built-in binding's place (setup's Keys page): the
@@ -558,68 +433,7 @@ pub fn conflicts(binds: &[Bind]) -> Vec<String> {
 
 /// The config name of a bindable action (`palette`, `open_wizard:spawn`), when it has one.
 fn action_name(a: &Action) -> Option<&'static str> {
-    const NAMES: &[&str] = &[
-        "next_needs_me",
-        "toggle_unread",
-        "answer_yes",
-        "answer_no",
-        "answer_enter",
-        "line_input",
-        "compact",
-        "refresh_context",
-        "toggle_archived",
-        "select_up",
-        "select_down",
-        "cancel",
-        "toggle_help",
-        "filter",
-        "clear_filter",
-        "palette",
-        "archive",
-        "terminate",
-        "toggle_pin",
-        "toggle_mute",
-        "snooze",
-        "edit_note",
-        "ui_test",
-        "screenshot",
-        "open_pr",
-        "toggle_collapse",
-        "toggle_stable_order",
-        "explain",
-        "session_info",
-        "fold_tree",
-        "unfold_tree",
-        "toggle_mark",
-        "snooze_custom",
-        "notifications",
-        "toggle_theme",
-        "inbox",
-        "toggle_advance",
-        "notify_mute",
-        "follow_up",
-        "mark_down",
-        "mark_up",
-        "undo",
-        "term_page_up",
-        "term_page_down",
-        "term_live",
-        "copy_match",
-        "profile_picker",
-        "toggle_profile_filter",
-        "open_claude",
-        "open_claude_home",
-        "open_setup",
-        "open_integrations",
-        "add_tool",
-    ];
-    if let Action::OpenWizard(w) = a {
-        return (w == "spawn").then_some("open_wizard:spawn");
-    }
-    NAMES
-        .iter()
-        .find(|n| Action::parse(n).as_ref() == Some(a))
-        .copied()
+    crate::registry::name_of(a)
 }
 
 impl Keymap {
