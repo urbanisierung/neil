@@ -5,7 +5,7 @@ use neil_core::{RepoSlug, config::Subscription};
 use neil_runner::{ApiPath, Etag, Exec, Runner, Shape};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 /// Status, `ETag` and body of a `gh api -i` reply.
 #[derive(Debug, PartialEq, Eq)]
@@ -48,9 +48,29 @@ pub fn parse_http(out: &str) -> Result<HttpReply<'_>, String> {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoCursor {
     pub events_etag: Option<String>,
-    pub last_event_id: Option<u64>,
+    /// Event ids already seen (`None`: no baseline yet). A set, not a high-water mark:
+    /// the Events API can show an older event after a newer one.
+    #[serde(default)]
+    pub seen_events: Option<VecDeque<String>>,
     pub runs_etag: Option<String>,
-    pub last_run_id: Option<u64>,
+    /// Failed runs already seen as `<run id>:<attempt>` (a re-run that fails again counts;
+    /// a long run can fail after a newer one).
+    #[serde(default)]
+    pub seen_runs: Option<VecDeque<String>>,
+}
+
+/// Most ids kept per list (a page is at most 100 events / 20 runs).
+pub const SEEN_CAP: usize = 500;
+
+fn remember(seen: &mut VecDeque<String>, keys: Vec<String>) {
+    for k in keys {
+        if !seen.contains(&k) {
+            seen.push_back(k);
+        }
+    }
+    while seen.len() > SEEN_CAP {
+        seen.pop_front();
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,15 +109,12 @@ fn map_event(sub: &Subscription, repo: &str, ev: &Value) -> Option<Emitted> {
         ("PullRequestEvent", "opened") => ("pr_opened", pr),
         ("PullRequestEvent", "synchronize") => ("pr_updated", pr),
         ("PullRequestEvent", "closed") => {
-            let merged = pr.and_then(|x| x.get("merged")).and_then(Value::as_bool);
-            (
-                if merged == Some(true) {
-                    "pr_merged"
-                } else {
-                    "pr_closed"
-                },
-                pr,
-            )
+            // The Events API may send a trimmed pull request: `merged_at` counts too.
+            let merged = pr.is_some_and(|x| {
+                x.get("merged").and_then(Value::as_bool) == Some(true)
+                    || x.get("merged_at").is_some_and(|m| !m.is_null())
+            });
+            (if merged { "pr_merged" } else { "pr_closed" }, pr)
         }
         ("PullRequestEvent", "labeled") => ("label_added", pr),
         ("PullRequestEvent", "unlabeled") => ("label_removed", pr),
@@ -126,7 +143,14 @@ fn map_event(sub: &Subscription, repo: &str, ev: &Value) -> Option<Emitted> {
     d.insert("sub".into(), sub.id.clone().into());
     d.insert("repo".into(), repo.into());
     d.insert("number".into(), number.into());
-    d.insert("url".into(), s(subject, &["html_url"]).into());
+    let url = match s(subject, &["html_url"]) {
+        "" if subject.get("pull_request").is_some() || pr.is_some() => {
+            format!("https://github.com/{repo}/pull/{number}")
+        }
+        "" => format!("https://github.com/{repo}/issues/{number}"),
+        u => u.to_string(),
+    };
+    d.insert("url".into(), url.into());
     d.insert("title".into(), s(subject, &["title"]).into());
     d.insert("actor".into(), actor.into());
     d.insert("gh_id".into(), s(ev, &["id"]).into());
@@ -156,27 +180,53 @@ fn map_event(sub: &Subscription, repo: &str, ev: &Value) -> Option<Emitted> {
     })
 }
 
-/// Maps the repo Events API array (newest first) to events newer than `after`, oldest first.
-pub fn map_repo_events(sub: &Subscription, repo: &str, events: &Value, after: u64) -> Vec<Emitted> {
+/// Key of an event in [`RepoCursor::seen_events`].
+pub fn event_key(e: &Value) -> Option<String> {
+    id_of(e).map(|i| i.to_string())
+}
+/// Key of a run in [`RepoCursor::seen_runs`].
+pub fn run_key(r: &Value) -> Option<String> {
+    let a = r.get("run_attempt").and_then(Value::as_u64).unwrap_or(1);
+    id_of(r).map(|i| format!("{i}:{a}"))
+}
+
+/// Maps the repo Events API array (newest first) to the events `is_new` accepts (by
+/// [`event_key`]), oldest first.
+pub fn map_repo_events(
+    sub: &Subscription,
+    repo: &str,
+    events: &Value,
+    is_new: &dyn Fn(&str) -> bool,
+) -> Vec<Emitted> {
     let mut v: Vec<(u64, Emitted)> = events
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|e| Some((id_of(e).filter(|i| *i > after)?, map_event(sub, repo, e)?)))
+        .filter(|e| event_key(e).is_some_and(|k| is_new(&k)))
+        .filter_map(|e| Some((id_of(e)?, map_event(sub, repo, e)?)))
         .collect();
     v.sort_by_key(|(i, _)| *i);
     v.into_iter().map(|(_, e)| e).collect()
 }
 
-/// Maps failed Actions runs (`workflow_runs`, newest first) newer than `after`, oldest first.
-pub fn map_failed_runs(sub: &Subscription, repo: &str, runs: &Value, after: u64) -> Vec<Emitted> {
+/// Maps failed Actions runs (`workflow_runs`, newest first) that `is_new` accepts (by
+/// [`run_key`]), oldest first.
+pub fn map_failed_runs(
+    sub: &Subscription,
+    repo: &str,
+    runs: &Value,
+    is_new: &dyn Fn(&str) -> bool,
+) -> Vec<Emitted> {
     let mut v: Vec<(u64, Emitted)> = runs
         .get("workflow_runs")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|r| {
-            let id = id_of(r).filter(|i| *i > after)?;
+            if !run_key(r).is_some_and(|k| is_new(&k)) {
+                return None;
+            }
+            let id = id_of(r)?;
             let actor = s(r, &["actor", "login"]);
             if !sub.wants("ci_failed") || ignored(sub, actor) {
                 return None;
@@ -228,14 +278,13 @@ async fn fetch<E: Exec>(
     }
 }
 
-fn max_id(items: &Value) -> u64 {
+fn keys(items: &Value, key: fn(&Value) -> Option<String>) -> Vec<String> {
     items
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(id_of)
-        .max()
-        .unwrap_or(0)
+        .filter_map(key)
+        .collect()
 }
 
 async fn poll_repo<E: Exec>(
@@ -254,10 +303,14 @@ async fn poll_repo<E: Exec>(
     .await?
     {
         c.events_etag = etag;
-        if let Some(after) = c.last_event_id {
-            out.extend(map_repo_events(sub, repo, &v, after));
-        }
-        c.last_event_id = Some(max_id(&v).max(c.last_event_id.unwrap_or(0)));
+        let seen = c.seen_events.get_or_insert_with(|| {
+            // first look: everything there now is old
+            keys(&v, event_key).into()
+        });
+        out.extend(map_repo_events(sub, repo, &v, &|k| {
+            !seen.contains(&k.to_string())
+        }));
+        remember(seen, keys(&v, event_key));
     }
     if sub.wants("ci_failed")
         && let Fetched::Fresh(etag, v) =
@@ -265,10 +318,13 @@ async fn poll_repo<E: Exec>(
     {
         c.runs_etag = etag;
         let list = v.get("workflow_runs").unwrap_or(&Value::Null);
-        if let Some(after) = c.last_run_id {
-            out.extend(map_failed_runs(sub, repo, &v, after));
-        }
-        c.last_run_id = Some(max_id(list).max(c.last_run_id.unwrap_or(0)));
+        let seen = c
+            .seen_runs
+            .get_or_insert_with(|| keys(list, run_key).into());
+        out.extend(map_failed_runs(sub, repo, &v, &|k| {
+            !seen.contains(&k.to_string())
+        }));
+        remember(seen, keys(list, run_key));
     }
     Ok(())
 }
@@ -316,6 +372,15 @@ mod tests {
     }
     fn ev(id: &str, ty: &str, who: &str, payload: Value) -> Value {
         json!({"id": id, "type": ty, "actor": {"login": who}, "payload": payload})
+    }
+    /// Keys whose id is above `n` are new (the old high-water mark, for fixtures).
+    fn gt(n: u64) -> impl Fn(&str) -> bool {
+        move |k: &str| {
+            k.split(':')
+                .next()
+                .and_then(|i| i.parse::<u64>().ok())
+                .is_some_and(|i| i > n)
+        }
     }
     fn kinds(e: &[Emitted]) -> Vec<&str> {
         e.iter().map(|x| x.kind.as_str()).collect()
@@ -380,7 +445,7 @@ mod tests {
                 json!({"action": "opened", "pull_request": pr(2, false)})
             ),
         ]);
-        let out = map_repo_events(&sub(json!({})), "acme/api", &events, 101);
+        let out = map_repo_events(&sub(json!({})), "acme/api", &events, &gt(101));
         assert_eq!(
             kinds(&out),
             [
@@ -442,7 +507,7 @@ mod tests {
                 json!({"action": "unlabeled", "pull_request": pr(3, false), "label": {"name": "wip"}})
             ),
         ]);
-        let out = map_repo_events(&sub(json!({})), "acme/api", &events, 0);
+        let out = map_repo_events(&sub(json!({})), "acme/api", &events, &gt(0));
         assert_eq!(
             kinds(&out),
             [
@@ -465,7 +530,7 @@ mod tests {
         assert_eq!(out[4].data["is_pr"], true);
         // only wip label, case-insensitive
         let only = sub(json!({"labels": ["READY"]}));
-        let out = map_repo_events(&only, "acme/api", &events, 0);
+        let out = map_repo_events(&only, "acme/api", &events, &gt(0));
         assert_eq!(out.iter().filter(|e| e.kind.contains("label")).count(), 1);
     }
 
@@ -491,12 +556,12 @@ mod tests {
         ]);
         let ign = sub(json!({"ignore_authors": ["dependabot"]}));
         assert_eq!(
-            kinds(&map_repo_events(&ign, "acme/api", &events, 0)),
+            kinds(&map_repo_events(&ign, "acme/api", &events, &gt(0))),
             ["gh.pr_closed"]
         );
         let only = sub(json!({"events": ["pr_merged"]}));
-        assert!(map_repo_events(&only, "acme/api", &events, 0).is_empty());
-        assert!(map_repo_events(&only, "acme/api", &json!({}), 0).is_empty());
+        assert!(map_repo_events(&only, "acme/api", &events, &gt(0)).is_empty());
+        assert!(map_repo_events(&only, "acme/api", &json!({}), &gt(0)).is_empty());
     }
 
     fn runs() -> Value {
@@ -509,7 +574,7 @@ mod tests {
 
     #[test]
     fn maps_failed_runs() {
-        let out = map_failed_runs(&sub(json!({})), "acme/api", &runs(), 10);
+        let out = map_failed_runs(&sub(json!({})), "acme/api", &runs(), &gt(10));
         assert_eq!(kinds(&out), ["gh.ci_failed", "gh.ci_failed"]);
         let (a, b) = (&out[0].data, &out[1].data);
         assert_eq!(a["run_id"], 11);
@@ -523,8 +588,8 @@ mod tests {
         assert_eq!(b["url"], b["run_url"]);
         assert!(b.get("number").is_none());
         let ign = sub(json!({"ignore_authors": ["BOT"]}));
-        assert_eq!(map_failed_runs(&ign, "acme/api", &runs(), 10).len(), 1);
-        assert!(map_failed_runs(&sub(json!({})), "acme/api", &json!({}), 0).is_empty());
+        assert_eq!(map_failed_runs(&ign, "acme/api", &runs(), &gt(10)).len(), 1);
+        assert!(map_failed_runs(&sub(json!({})), "acme/api", &json!({}), &gt(0)).is_empty());
     }
 
     fn reply(mock: &MockExec, head: &str, body: &Value) {
@@ -582,7 +647,9 @@ mod tests {
         let (out, errs) = poll(&r, &s, &mut cur).await;
         assert!(out.is_empty() && errs.is_empty());
         let c = &cur.repos["acme/api"];
-        assert_eq!((c.last_event_id, c.last_run_id), (Some(50), Some(12)));
+        let v = |d: &Option<VecDeque<String>>| d.clone().unwrap().into_iter().collect::<Vec<_>>();
+        assert_eq!(v(&c.seen_events), ["50"]);
+        assert_eq!(v(&c.seen_runs), ["12:1", "11:1", "10:1"]);
         assert_eq!(
             (c.events_etag.as_deref(), c.runs_etag.as_deref()),
             (Some("W/\"e1\""), Some("\"r1\""))
@@ -591,7 +658,7 @@ mod tests {
         let (out, errs) = poll(&r, &s, &mut cur).await;
         assert!(errs.is_empty());
         assert_eq!(kinds(&out), ["gh.pr_opened", "gh.ci_failed"]);
-        assert_eq!(cur.repos["acme/api"].last_event_id, Some(51));
+        assert_eq!(cur.repos["acme/api"].seen_events.as_ref().unwrap().len(), 2);
         // the second call sent the stored etag
         let calls = m.calls();
         assert!(
@@ -615,6 +682,37 @@ mod tests {
         assert_eq!(back, cur);
     }
 
+    #[test]
+    fn late_event_and_failed_rerun_are_still_reported() {
+        let s = sub(json!({}));
+        let seen: VecDeque<String> = ["20".to_string()].into();
+        let late = json!([ev(
+            "19",
+            "PullRequestEvent",
+            "bob",
+            json!({"action": "opened", "pull_request": pr(1, false)})
+        )]);
+        let out = map_repo_events(&s, "acme/api", &late, &|k| !seen.contains(&k.to_string()));
+        assert_eq!(kinds(&out), ["gh.pr_opened"]);
+        let rerun = json!({"workflow_runs": [{"id": 12, "run_attempt": 2, "html_url": "u"}]});
+        let seen: VecDeque<String> = ["12:1".to_string()].into();
+        let out = map_failed_runs(&s, "acme/api", &rerun, &|k| !seen.contains(&k.to_string()));
+        assert_eq!(out.len(), 1);
+    }
+
+    #[test]
+    fn trimmed_payload_builds_url_and_sees_merged_at() {
+        let events = json!([ev(
+            "1",
+            "PullRequestEvent",
+            "bob",
+            json!({"action": "closed", "number": 4, "pull_request": {"number": 4, "merged_at": "2026-12-01T00:00:00Z"}})
+        )]);
+        let out = map_repo_events(&sub(json!({})), "acme/api", &events, &gt(0));
+        assert_eq!(kinds(&out), ["gh.pr_merged"]);
+        assert_eq!(out[0].data["url"], "https://github.com/acme/api/pull/4");
+    }
+
     #[tokio::test]
     async fn poll_collects_errors_per_repo() {
         let r = runner();
@@ -632,6 +730,6 @@ mod tests {
         let (out, errs) = poll(&r, &s, &mut cur).await;
         assert!(out.is_empty());
         assert_eq!(errs, ["acme/gone: HTTP 404"]);
-        assert_eq!(cur.repos["acme/api"].last_event_id, Some(0));
+        assert_eq!(cur.repos["acme/api"].seen_events, Some(VecDeque::new()));
     }
 }

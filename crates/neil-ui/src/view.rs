@@ -2517,6 +2517,9 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         Cmd::Refresh => return None,
         Cmd::RunWorkflow(n) => format!("Workflow {n} started"),
         Cmd::Schedule(n, op) => format!("Schedule {n}: {op:?}"),
+        Cmd::SubPause(id, p) => {
+            format!("Subscription {id}: {}", if *p { "pause" } else { "resume" })
+        }
     })
 }
 

@@ -497,6 +497,17 @@ pub fn snapshot(
             item(format!("Schedule: enable {}", s.name), Enable)
         });
     }
+    all.extend(st.subs.iter().map(|s| PaletteItem {
+        label: format!(
+            "Subscription: {} {}",
+            if s.paused { "resume" } else { "pause" },
+            s.id
+        ),
+        detail: format!("subscription · {}", s.detail),
+        keys: None,
+        action: Action::SubPause(s.id.clone(), !s.paused),
+        light: None,
+    }));
     all.extend(st.tools.iter().map(|t| PaletteItem {
         label: format!("Tool: {}", t.name),
         detail: format!("tool · {}", t.detail),

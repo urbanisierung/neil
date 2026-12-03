@@ -93,6 +93,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::Refresh
         | Cmd::RunWorkflow(_)
         | Cmd::Schedule(..)
+        | Cmd::SubPause(..)
         | Cmd::OpenSetup(_)
         | Cmd::OpenSetupPage(_)
         | Cmd::OpenConfigFile(_)
@@ -412,6 +413,10 @@ fn Main() -> Element {
                     let wf = (h.workflows)();
                     if ui.peek().workflows != wf {
                         ui.write().workflows = wf;
+                    }
+                    let sb = (h.subs)();
+                    if ui.peek().subs != sb {
+                        ui.write().subs = sb;
                     }
                     let sc = (h.schedules)();
                     if ui.peek().schedules != sc {
@@ -806,6 +811,13 @@ fn Main() -> Element {
                 ui.write().toast = Some(match (h.run_workflow)(n) {
                     Ok(()) => crate::Toast::ok(format!("Workflow {n} started")),
                     Err(e) => crate::Toast::error(format!("Workflow {n} not started — {e}")),
+                });
+                continue;
+            }
+            if let Cmd::SubPause(id, p) = &cmd {
+                ui.write().toast = Some(match (h.sub_pause)(id, *p) {
+                    Ok(m) => crate::Toast::ok(m),
+                    Err(e) => crate::Toast::error(format!("Subscription {id}: {e}")),
                 });
                 continue;
             }

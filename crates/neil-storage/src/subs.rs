@@ -60,11 +60,13 @@ impl Db {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(v)
     }
+    /// Stores the poll state. `paused` is only written for a new row: pausing goes through
+    /// [`Db::set_sub_paused`], so a poll that read the row earlier cannot undo it.
     pub fn put_sub(&self, s: &SubRow) -> Result<()> {
         self.conn().execute(
             &format!(
                 "INSERT INTO subscriptions({COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
-                 ON CONFLICT(id) DO UPDATE SET paused=excluded.paused, cursor=excluded.cursor,
+                 ON CONFLICT(id) DO UPDATE SET cursor=excluded.cursor,
                  day=excluded.day, runs_today=excluded.runs_today, last_run=excluded.last_run,
                  last_error=excluded.last_error, events_total=excluded.events_total"
             ),
@@ -144,6 +146,7 @@ mod tests {
         r.runs_today = 3;
         db.put_sub(&r).unwrap();
         db.set_sub_paused("a", true).unwrap();
+        db.put_sub(&r).unwrap(); // a poll that read the row before the pause
         let got = db.sub("a").unwrap();
         assert!(got.paused);
         assert_eq!(
@@ -161,5 +164,12 @@ mod tests {
         let s = db.get_session(&a).unwrap();
         assert_eq!(s.status, SessionStatus::Archived);
         assert!(s.archived_at.is_some());
+        let all = db
+            .list_sessions(crate::SessionFilter {
+                include_archived: true,
+                parent: None,
+            })
+            .unwrap();
+        assert!(all.is_empty(), "never listed");
     }
 }

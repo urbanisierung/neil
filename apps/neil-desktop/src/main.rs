@@ -912,6 +912,7 @@ fn gui_handle(
 ) -> neil_ui::gui::GuiHandle {
     let (v, b, t, d, y) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone());
     let n = w.clone();
+    let subs = Arc::new(subscribe::effective_here(&w.cfg.subscription).0);
     // The config in effect: hot sections may have changed since wiring (`Wire::apply`).
     let cfg = w.orchestrator.cfg();
     neil_ui::gui::GuiHandle {
@@ -939,6 +940,14 @@ fn gui_handle(
         schedule: {
             let wf = wf.clone();
             Arc::new(move |n: &str, op| wf.schedule(n, op))
+        },
+        subs: {
+            let (w, s) = (w.clone(), subs.clone());
+            Arc::new(move || subscribe::lines(&w.db, &s))
+        },
+        sub_pause: {
+            let (w, s) = (w.clone(), subs.clone());
+            Arc::new(move |id: &str, p| subscribe::set_paused(&w.db, &s, id, p))
         },
         wf_log: {
             let wf = wf.clone();

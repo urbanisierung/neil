@@ -30,6 +30,8 @@ pub type WorkflowsFn = dyn Fn() -> Vec<String> + Send + Sync;
 pub type RunWorkflowFn = dyn Fn(&str) -> Result<(), String> + Send + Sync;
 pub type SchedulesFn = dyn Fn() -> Vec<crate::ScheduleLine> + Send + Sync;
 /// Acts on a schedule; `Ok` carries the toast text.
+pub type SubsFn = dyn Fn() -> Vec<crate::SubLine> + Send + Sync;
+pub type SubPauseFn = dyn Fn(&str, bool) -> Result<String, String> + Send + Sync;
 pub type ScheduleFn = dyn Fn(&str, crate::ScheduleOp) -> Result<String, String> + Send + Sync;
 pub type WfLogFn = dyn Fn() -> Vec<String> + Send + Sync;
 pub type DetailFn = dyn Fn(&SessionId) -> SessionDetail + Send + Sync;
@@ -226,6 +228,9 @@ pub struct GuiHandle {
     /// Scheduled workflows with their next run, and the run-now / toggle hook.
     pub schedules: Arc<SchedulesFn>,
     pub schedule: Arc<ScheduleFn>,
+    /// Subscriptions for the palette, and the pause / resume hook.
+    pub subs: Arc<SubsFn>,
+    pub sub_pause: Arc<SubPauseFn>,
     pub wf_log: Arc<WfLogFn>,
     /// Live flag, event log and PR trackers of one session (read-only).
     pub detail: Arc<DetailFn>,

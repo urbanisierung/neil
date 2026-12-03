@@ -87,6 +87,7 @@ pub enum Cmd {
     RunWorkflow(String),
     /// Act on a workflow's schedule (the shell checks trust, validation and the profile).
     Schedule(String, crate::model::ScheduleOp),
+    SubPause(String, bool),
     /// Open setup at this step (`None`: where it left off). The shell builds the `SetupUi`.
     OpenSetup(Option<neil_core::onboard::Step>),
     /// Open setup on this page (the safe-mode panel's "Fix in setup", the rail checklist).
@@ -1103,6 +1104,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.wf_log_open = true;
             vec![Cmd::RunWorkflow(name)]
         }
+        Action::SubPause(id, p) => vec![Cmd::SubPause(id, p)],
         Action::Schedule(name, op) => {
             if op == crate::model::ScheduleOp::RunNow {
                 st.wf_log_open = true;

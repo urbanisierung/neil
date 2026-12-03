@@ -233,6 +233,15 @@ pub struct ScheduleLine {
     pub next: String,
 }
 
+/// A `[[subscription]]` as the palette shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SubLine {
+    pub id: String,
+    pub paused: bool,
+    /// `github · acme/api · 3 events` (and the last error, if any), already formatted.
+    pub detail: String,
+}
+
 /// What the palette asks of a schedule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScheduleOp {
@@ -258,6 +267,8 @@ pub struct UiState {
     pub workflows: Vec<String>,
     /// Scheduled workflows (palette "Schedule: …" entries with the next run).
     pub schedules: Vec<ScheduleLine>,
+    /// Subscriptions (palette "Subscription: pause / resume …").
+    pub subs: Vec<SubLine>,
     /// Live workflow log (newest last) and whether its overlay is open.
     pub wf_log: Vec<String>,
     pub wf_log_open: bool,

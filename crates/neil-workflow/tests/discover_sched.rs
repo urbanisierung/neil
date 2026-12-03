@@ -21,7 +21,14 @@ fn shipped_examples_validate() {
     let names: Vec<_> = ls.iter().map(|l| l.wf.name.as_str()).collect();
     assert_eq!(
         names,
-        ["fix-ci", "hourly-ci-watch", "morning-triage", "update-deps"]
+        [
+            "deploy-on-label",
+            "fix-ci",
+            "hourly-ci-watch",
+            "morning-triage",
+            "slack-mention",
+            "update-deps"
+        ]
     );
     for l in &ls {
         assert!(l.errors.is_empty(), "{}: {:?}", l.wf.name, l.errors);

@@ -42,13 +42,54 @@ pub fn argv(sub: &Subscription, since: &str) -> Vec<String> {
         "--no-session-persistence",
         "--allowedTools",
         &sub.allowed_tools().join(","),
+        // Only your user settings (no project / local ones), and nothing that is not
+        // allowed above may run: there is nobody to ask.
+        "--setting-sources",
+        "user",
+        "--permission-mode",
+        "dontAsk",
         "--disallowedTools",
-        "Bash,Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch,Task",
+        &denied_tools(sub).join(","),
     ]
     .iter()
     .map(|s| s.to_string())
     .collect()
 }
+
+/// Built-in tools plus the known write tools of the connector: a deny rule wins over an
+/// allow rule in your own settings.
+pub fn denied_tools(sub: &Subscription) -> Vec<String> {
+    let mut v: Vec<String> = [
+        "Bash",
+        "Edit",
+        "Write",
+        "MultiEdit",
+        "NotebookEdit",
+        "WebFetch",
+        "WebSearch",
+        "Task",
+    ]
+    .map(String::from)
+    .to_vec();
+    if sub.connector.to_lowercase().contains("slack") {
+        v.extend(
+            SLACK_WRITE_TOOLS
+                .iter()
+                .map(|t| format!("mcp__{}__{t}", sub.connector)),
+        );
+    }
+    v
+}
+
+/// Write tools of the Slack connector (denied even if your settings allow them).
+pub const SLACK_WRITE_TOOLS: [&str; 6] = [
+    "slack_send_message",
+    "slack_send_message_draft",
+    "slack_schedule_message",
+    "slack_create_canvas",
+    "slack_update_canvas",
+    "slack_add_reaction",
+];
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ConnectorCursor {
@@ -163,12 +204,25 @@ pub fn parse_reply(stdout: &str) -> Result<Reply, String> {
 }
 
 /// Fold a reply into the cursor; returns the new messages as events.
-pub fn apply(sub: &Subscription, cur: &mut ConnectorCursor, reply: &Reply) -> Vec<Emitted> {
+///
+/// A timestamp that is not a finite number, or lies more than [`FUTURE_SLACK_SECS`] after
+/// `now_unix`, never moves the cursor (a made-up far-future one would silence the
+/// subscription for good); the message is still deduplicated by id.
+pub fn apply(
+    sub: &Subscription,
+    cur: &mut ConnectorCursor,
+    reply: &Reply,
+    now_unix: i64,
+) -> Vec<Emitted> {
+    let limit = (now_unix + FUTURE_SLACK_SECS) as f64;
     let since_f = cur.since.as_deref().and_then(|s| s.parse::<f64>().ok());
     let mut max_ts: Option<(f64, &str)> = None;
     let mut out = vec![];
     for m in &reply.messages {
-        let ts_f = m.ts.parse::<f64>().ok();
+        let ts_f =
+            m.ts.parse::<f64>()
+                .ok()
+                .filter(|t| t.is_finite() && *t >= 0.0 && *t <= limit);
         if cur.seen.contains(&m.id) || matches!((ts_f, since_f), (Some(t), Some(s)) if t <= s) {
             continue;
         }
@@ -196,6 +250,9 @@ pub fn apply(sub: &Subscription, cur: &mut ConnectorCursor, reply: &Reply) -> Ve
     out
 }
 
+/// How far after "now" a message timestamp may lie (clock skew).
+pub const FUTURE_SLACK_SECS: i64 = 300;
+
 #[async_trait]
 pub trait ClaudeRun: Send + Sync {
     async fn run(
@@ -208,9 +265,12 @@ pub trait ClaudeRun: Send + Sync {
 
 /// Runs the real `claude`. `env`: the profile's launch environment (`CLAUDE_CONFIG_DIR`,
 /// `HOME`), so the run uses that profile's own login and connectors.
+/// `cwd`: where it runs (Neil's data folder, never a repository), so no project
+/// `.claude/settings.json`, hooks or `.mcp.json` of a checkout apply.
 #[derive(Default)]
 pub struct ProcessClaude {
     pub env: Vec<(String, String)>,
+    pub cwd: Option<std::path::PathBuf>,
 }
 
 #[async_trait]
@@ -221,7 +281,11 @@ impl ClaudeRun for ProcessClaude {
         argv: &[String],
         timeout: Duration,
     ) -> Result<String, String> {
-        let child = tokio::process::Command::new(program)
+        let mut cmd = tokio::process::Command::new(program);
+        if let Some(d) = &self.cwd {
+            cmd.current_dir(d);
+        }
+        let child = cmd
             .args(argv)
             .envs(self.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::null())
@@ -260,7 +324,7 @@ pub async fn poll(
     };
     let out = run.run(claude_bin, &argv(sub, &since), RUN_TIMEOUT).await?;
     let reply = parse_reply(&out)?;
-    Ok((apply(sub, cur, &reply), reply.cost_usd))
+    Ok((apply(sub, cur, &reply, now_unix), reply.cost_usd))
 }
 
 /// May another run happen today? A new day resets the count.
@@ -383,13 +447,39 @@ mod tests {
             messages: vec![msg("a", "99.5"), msg("b", "101.5"), msg("c", "103.25")],
             cost_usd: None,
         };
-        let ev = apply(&sub(), &mut cur, &r);
+        let ev = apply(&sub(), &mut cur, &r, 1_000);
         assert_eq!(ev.len(), 2);
         assert_eq!(ev[0].kind, "claude.message");
         assert_eq!(ev[0].data["id"], "b");
         assert_eq!(ev[0].data["sub"], "s1");
         assert_eq!(cur.since.as_deref(), Some("103.25"));
-        assert!(apply(&sub(), &mut cur, &r).is_empty());
+        assert!(apply(&sub(), &mut cur, &r, 1_000).is_empty());
+    }
+
+    #[test]
+    fn future_or_non_finite_ts_never_moves_the_cursor() {
+        let mut cur = ConnectorCursor {
+            since: Some("100".into()),
+            ..Default::default()
+        };
+        let r = Reply {
+            messages: vec![msg("x", "9999999999"), msg("y", "inf"), msg("z", "150")],
+            cost_usd: None,
+        };
+        assert_eq!(apply(&sub(), &mut cur, &r, 1_000).len(), 3);
+        assert_eq!(cur.since.as_deref(), Some("150"));
+        assert!(
+            apply(&sub(), &mut cur, &r, 1_000).is_empty(),
+            "deduped by id"
+        );
+    }
+
+    #[test]
+    fn argv_limits_settings_and_denies_slack_writes() {
+        let a = argv(&sub(), "1.0").join(" ");
+        assert!(a.contains("--setting-sources user"), "{a}");
+        assert!(a.contains("--permission-mode dontAsk"), "{a}");
+        assert!(a.contains("slack_send_message"), "{a}");
     }
 
     #[test]
@@ -408,6 +498,7 @@ mod tests {
                 messages,
                 cost_usd: None,
             },
+            1_000,
         );
         assert_eq!(ev.len(), 250);
         assert_eq!(cur.seen.len(), 200);

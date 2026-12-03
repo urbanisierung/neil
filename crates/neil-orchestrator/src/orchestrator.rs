@@ -1270,8 +1270,14 @@ impl Orchestrator {
     /// ended status it had; nothing is spawned or typed. The event records the kind only.
     pub async fn unarchive_by(&self, id: &SessionId, via: Surface) -> Result<(), OrchError> {
         self.allow(via, Verb::Archive)?;
-        if self.d.db.get_session(id)?.archived_at.is_none() {
+        let row = self.d.db.get_session(id)?;
+        if row.archived_at.is_none() {
             return Err(OrchError::Denied("session is not archived"));
+        }
+        if row.location == neil_storage::SUB_HOST_LOCATION {
+            return Err(OrchError::Denied(
+                "the subscription event log is not a session",
+            ));
         }
         let restore = self.status_before_archive(id);
         self.d.db.unarchive(id, restore)?;

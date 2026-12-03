@@ -127,6 +127,8 @@ pub enum Action {
     RunWorkflow(String),
     /// Run now / enable / disable a workflow's schedule (palette; not bindable).
     Schedule(String, crate::model::ScheduleOp),
+    /// Pause (`true`) or resume a subscription (palette; not bindable).
+    SubPause(String, bool),
     /// Workflow log overlay.
     ToggleWfLog,
     NextNeedsMe,

@@ -130,14 +130,25 @@ pub async fn tick(
             db.put_sub(&row).map_err(e)?;
             return Ok(to_new(host, out));
         }
-    }
-    let r = p.poll(sub, &row.cursor, now).await;
-    if r.ran {
+        // Reserve the run before it starts, so a parallel `neil sub check` sees it.
         row.runs_today += 1;
+        db.put_sub(&row).map_err(e)?;
+    }
+    let cursor = row.cursor.clone();
+    let r = p.poll(sub, &cursor, now).await;
+    // A poll can take minutes: start from the row as it is now (pause, runs of others).
+    let fresh = db.sub(&sub.id).map_err(e)?;
+    row.paused = fresh.paused;
+    if sub.kind == "claude" && fresh.day == row.day {
+        row.runs_today = fresh.runs_today;
+        if !r.ran {
+            row.runs_today = row.runs_today.saturating_sub(1);
+        }
     }
     row.cursor = r.cursor;
     row.last_run = Some(now);
-    let err = r.errors.join("; ");
+    // Error text can quote a message or claude's stderr: masked before it is stored/shown.
+    let err = redactor().redact(&r.errors.join("; "));
     if err != row.last_error {
         if !err.is_empty() {
             out.push(status_event(sub, "sub.failed", json!({"error": err})));
@@ -150,6 +161,12 @@ pub async fn tick(
     out.extend(r.events);
     db.put_sub(&row).map_err(e)?;
     Ok(to_new(host, out))
+}
+
+fn redactor() -> &'static neil_runner::Redactor {
+    static R: std::sync::LazyLock<neil_runner::Redactor> =
+        std::sync::LazyLock::new(neil_runner::Redactor::default);
+    &R
 }
 
 fn to_new(host: &SessionId, v: Vec<Emitted>) -> Vec<NewEvent> {
@@ -278,6 +295,57 @@ pub fn effective(
     (v, warn)
 }
 
+/// [`effective`] for the current working directory.
+pub fn effective_here(cfg_subs: &[Subscription]) -> (Vec<(Subscription, Origin)>, Vec<String>) {
+    effective(cfg_subs, std::env::current_dir().ok().as_deref())
+}
+
+fn watch(s: &Subscription) -> String {
+    if s.kind == "github" {
+        s.repos.join(", ")
+    } else {
+        format!("{} {}", s.connector, s.target)
+    }
+}
+
+#[cfg(feature = "gui")]
+/// Palette lines: enabled subscriptions with their state.
+pub fn lines(db: &Db, subs: &[(Subscription, Origin)]) -> Vec<neil_ui::SubLine> {
+    subs.iter()
+        .filter(|(s, _)| s.enabled)
+        .map(|(s, _)| {
+            let r = db.sub(&s.id).unwrap_or_default();
+            let mut detail = format!("{} · {} · {} events", s.kind, watch(s), r.events_total);
+            if !r.last_error.is_empty() {
+                detail.push_str(&format!(" · {}", r.last_error));
+            }
+            neil_ui::SubLine {
+                id: s.id.clone(),
+                paused: r.paused,
+                detail,
+            }
+        })
+        .collect()
+}
+
+#[cfg(feature = "gui")]
+/// Pause / resume from the window; the running loop sees it at its next tick.
+pub fn set_paused(
+    db: &Db,
+    subs: &[(Subscription, Origin)],
+    id: &str,
+    paused: bool,
+) -> Result<String, String> {
+    if !subs.iter().any(|(s, _)| s.id == id) {
+        return Err("no such subscription".into());
+    }
+    db.set_sub_paused(id, paused).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "{id}: {}",
+        if paused { "paused" } else { "resumed" }
+    ))
+}
+
 fn now() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
 }
@@ -298,7 +366,11 @@ pub fn live(w: &Wire) -> Live<neil_runner::ProcessExec> {
     Live {
         runner: w.runner.clone(),
         claude_bin: bin,
-        claude: Arc::new(connector::ProcessClaude { env }),
+        claude: Arc::new(connector::ProcessClaude {
+            env,
+            // Never a repository: its .claude/settings.json, hooks and .mcp.json stay out.
+            cwd: Some(crate::wire::data_dir(&cfg)).filter(|d| d.is_dir()),
+        }),
     }
 }
 
@@ -322,8 +394,7 @@ pub async fn record(w: &Wire, sub: &Subscription, evs: Vec<NewEvent>) {
 }
 
 pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
-    let cwd = std::env::current_dir().ok();
-    let (subs, warn) = effective(&w.cfg.subscription, cwd.as_deref());
+    let (subs, warn) = effective_here(&w.cfg.subscription);
     for m in warn {
         tracing::warn!("subscriptions: {m}");
     }
@@ -361,8 +432,7 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
 /// `neil sub …`.
 pub async fn cmd(w: Arc<Wire>, c: crate::cli::SubCmd) -> anyhow::Result<()> {
     use crate::cli::SubCmd;
-    let cwd = std::env::current_dir().ok();
-    let (subs, warn) = effective(&w.cfg.subscription, cwd.as_deref());
+    let (subs, warn) = effective_here(&w.cfg.subscription);
     for m in &warn {
         eprintln!("warning: {m}");
     }
@@ -388,10 +458,10 @@ pub async fn cmd(w: Arc<Wire>, c: crate::cli::SubCmd) -> anyhow::Result<()> {
                     json!({
                         "id": s.id, "kind": s.kind, "origin": o.as_str(), "state": state,
                         "every_secs": s.interval_secs(),
-                        "watch": if s.kind == "github" { s.repos.join(",") } else { format!("{} {}", s.connector, s.target) },
+                        "watch": watch(s),
                         "last_run": r.last_run, "runs_today": r.runs_today,
                         "max_runs_per_day": (s.kind == "claude").then(|| s.runs_per_day()),
-                        "events_total": r.events_total, "last_error": r.last_error,
+                        "events_total": r.events_total, "last_error": redactor().redact(&r.last_error),
                     })
                 })
                 .collect();
@@ -435,9 +505,12 @@ pub async fn cmd(w: Arc<Wire>, c: crate::cli::SubCmd) -> anyhow::Result<()> {
         SubCmd::Check { id } => {
             let (sub, _) = find(&id)?;
             let host = w.db.sub_host(now())?;
-            let evs = tick(&w.db, &host, &sub, &live(&w), now())
+            let evs: Vec<NewEvent> = tick(&w.db, &host, &sub, &live(&w), now())
                 .await
-                .map_err(|e| anyhow::anyhow!(e))?;
+                .map_err(|e| anyhow::anyhow!(e))?
+                .into_iter()
+                .map(crate::source::redacted)
+                .collect();
             if evs.is_empty() {
                 let r = w.db.sub(&id)?;
                 println!(
@@ -533,6 +606,20 @@ mod tests {
             (r.cursor.as_str(), r.events_total, r.last_run),
             (r#"{"c":1}"#, 2, Some(13))
         );
+    }
+
+    #[tokio::test]
+    async fn error_text_is_masked_before_it_is_stored() {
+        let secret = "sk-subscribe-test-0123456789abcdef";
+        neil_runner::register_secret(secret);
+        let db = Db::open_in_memory().unwrap();
+        let host = db.sub_host(1).unwrap();
+        let s = sub("id='s'\nkind='github'\nrepos=['a/b']");
+        let msg = format!("boom {secret}");
+        let f = Fake::new(vec![out(&[], &[msg.as_str()], false)]);
+        let evs = tick(&db, &host, &s, &f, 5).await.unwrap();
+        assert!(!evs[0].data.to_string().contains(secret));
+        assert!(!db.sub("s").unwrap().last_error.contains(secret));
     }
 
     #[tokio::test]

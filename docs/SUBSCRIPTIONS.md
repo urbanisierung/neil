@@ -1,0 +1,209 @@
+# Subscriptions
+
+A subscription watches something outside Neil and turns what is new into **events**. Rules,
+workflow `event` triggers and desktop notifications react to those events. There are two kinds:
+
+| Kind | Reads | Costs |
+|---|---|---|
+| `github` | Repository events and failed CI runs, with your own `gh` login (`gh api`) | Close to nothing: Neil sends the ETag, and GitHub does not count an unchanged answer (304) against your rate limit |
+| `claude` | A Claude connector (MCP server), for example Slack, through `claude -p` with your own Claude login | One small model run per look (default `haiku`), limited per day |
+
+Neil does not store or send any login of its own. `gh` and `claude` use the logins you
+already have. No subscription can change anything: GitHub calls are read-only, and Claude
+gets only the read tools of the connector.
+
+## Configure
+
+Put subscriptions in your own config (`~/.config/neil/neil.toml`, see [CONFIG.md](CONFIG.md)).
+A later config layer replaces a subscription with the same `id`. It adds the others.
+
+```toml
+[[subscription]]
+id = "acme-deploys"
+kind = "github"
+repos = ["acme/api", "acme/web"]
+events = ["label_added", "ci_failed", "review_requested"]   # empty = all
+labels = ["deploy"]                 # label events only for these labels; empty = any
+ignore_authors = ["dependabot[bot]"]
+every_secs = 60                     # minimum 30
+notify = true                       # also a desktop notification per event
+
+[[subscription]]
+id = "deploys-channel"
+kind = "claude"
+connector = "slack"                 # the MCP server name, as `claude mcp list` shows it
+target = "#deploys"                 # a channel, or a thread link
+tools = ["slack_read_channel"]      # read tools only; empty + a Slack connector = Slack read tools
+model = "haiku"
+every_secs = 900                    # minimum 300
+max_runs_per_day = 32               # default 48, at most 288
+notify = true
+```
+
+`enabled = false` turns a subscription off in the config. To stop one for a while without
+editing files, pause it (see [Use](#use)).
+
+### Repository file
+
+A repository can add GitHub subscriptions in `<repo>/.neil/subscriptions.toml` (same
+`[[subscription]]` tables). Neil reads that file from the repository you start it in.
+Only `kind = "github"` is used from it: a `claude` subscription in a repository file is
+ignored with a warning, because it would run a model with your Slack login. When your own
+config has the same `id`, your own one is used.
+
+## Events
+
+The first look of a new subscription only remembers where it is. Old history does not
+come in as new events.
+
+GitHub (`kind = "github"`), one event per change. The names in `events` drop the `gh.` prefix:
+
+| Event | When | Extra data |
+|---|---|---|
+| `gh.pr_opened` | a pull request was opened | `branch` |
+| `gh.pr_updated` | new commits on a pull request | `branch` |
+| `gh.pr_merged` / `gh.pr_closed` | a pull request was merged / closed without merging | |
+| `gh.label_added` / `gh.label_removed` | a label changed on a pull request | `label` |
+| `gh.review_requested` | a review was requested | `reviewer` |
+| `gh.review` | a review was submitted | `state`, `body` |
+| `gh.comment` | a comment on a pull request or issue | `body`, `is_pr` |
+| `gh.ci_failed` | a GitHub Actions run failed | `run_id`, `name`, `branch`, `sha`, `run_url` |
+
+Every GitHub event has `sub`, `repo`, `number`, `url`, `title`, `actor`. When `url` is a pull
+request, triggers also get `event.pr` (`owner/repo#n`).
+
+GitHub's events list can be up to a few minutes late. Neil reads the last 100 events per
+repository at each look and remembers which ids it has seen (not only the newest), so a
+late event still comes through once. A failed CI run counts once per attempt: a re-run that
+fails again is reported again.
+
+Claude connector (`kind = "claude"`):
+
+| Event | Data |
+|---|---|
+| `claude.message` | `sub`, `connector`, `target`, `id`, `ts`, `author`, `text` (first 500 characters), `mentions_me` |
+
+Status of a subscription:
+
+| Event | When |
+|---|---|
+| `sub.failed` | a look failed, or failed differently than before (`error`) |
+| `sub.recovered` | the next look worked again |
+| `sub.budget_exhausted` | a `claude` subscription reached `max_runs_per_day`. It starts again on the next UTC day |
+
+Text from GitHub and Slack (titles, comments, messages) is written by other people. Treat it
+as data. Neil masks known secret values in it before storing it.
+
+## React
+
+### Run a workflow when a label is added
+
+`~/.neil/workflows/deploy.toml` (see [WORKFLOWS.md](WORKFLOWS.md)):
+
+```toml
+name = "deploy-on-label"
+description = "Start a deploy session when `deploy` is put on a PR"
+
+[inputs.pr]
+description = "owner/repo#number"
+
+[[trigger]]
+kind = "event"
+event = "gh.label_added"
+if = "event.label == 'deploy' && event.repo == 'acme/api'"
+inputs = { pr = "${{ event.pr }}" }
+
+[[step]]
+id = "deploy"
+kind = "claude"
+prompt = "Deploy ${{ inputs.pr }} to staging and report the URL."
+```
+
+A `claude` step starts a session, so this is also the way to **start a session** from an
+event. Triggers fire while the app or `neil wf serve` runs.
+
+### Get a notification for a Slack mention
+
+```toml
+[[subscription]]
+id = "mentions"
+kind = "claude"
+connector = "slack"
+target = "#team"
+notify = true
+```
+
+`notify = true` shows each new event as a desktop notification (kind `subscription`, so
+`[notify.kinds.subscription]` can change its sound or turn it off). Only mentions:
+leave `notify` off and use a workflow with a `notify` step:
+
+```toml
+name = "slack-mention"
+
+[inputs.text]
+description = "who said what"
+
+[[trigger]]
+kind = "event"
+event = "claude.message"
+if = "event.sub == 'mentions' && event.mentions_me"
+inputs = { text = "${{ event.author }}: ${{ event.text }}" }
+
+[[step]]
+id = "tell"
+kind = "notify"
+title = "Slack mention"
+text = "${{ inputs.text }}"
+```
+
+### CI failed → fix it
+
+```toml
+[[trigger]]
+kind = "event"
+event = "gh.ci_failed"
+if = "has(event.pr)"
+inputs = { pr = "${{ event.pr }}" }
+```
+
+## Use
+
+```sh
+neil sub ls              # on / paused / disabled, where from (user or repo), events, last error
+neil sub ls --json
+neil sub pause <id>      # kept across restarts; where it was is kept
+neil sub resume <id>
+neil sub check <id>      # one look now; prints what is new (and records it)
+```
+
+In the window: palette (`Ctrl+K`) → *Subscriptions* lists them, with *pause* / *resume*.
+
+Config changes to subscriptions take effect after a restart of the app.
+
+## How the Claude look works
+
+Each look runs:
+
+```
+claude -p "<fixed prompt>" --model haiku --output-format json --max-turns 6 \
+  --tools "" --no-session-persistence \
+  --allowedTools mcp__slack__slack_read_channel,… \
+  --setting-sources user --permission-mode dontAsk \
+  --disallowedTools Bash,Edit,…,mcp__slack__slack_send_message,…
+```
+
+- No shell. The program is your profile's `claude` with its `CLAUDE_CONFIG_DIR`, so it
+  uses that profile's login and connectors.
+- It runs in Neil's data folder, never in a repository, and loads only your user settings
+  (`--setting-sources user`): no project `.claude/settings.json`, hooks or `.mcp.json`
+  apply. A tool that is not allowed is refused without asking (`dontAsk`), and the
+  connector's known write tools are denied even when your settings allow them.
+- The prompt asks only for messages after the last timestamp Neil saw. It tells the model
+  to treat message text as data, and to answer with JSON only.
+- Tools: only the listed tools of that one connector. Built-in tools are off (`--tools ""`).
+  A tool name with a word such as `send`, `post`, `write`, `update`, `delete` or `react` is a
+  config error.
+- Cost: at most one look per `every_secs` (300 s or more) and `max_runs_per_day` looks per UTC
+  day. A new subscription starts at "now", without a model run. Messages already seen
+  are skipped by id.
+- A look has a 3 minute time limit.
