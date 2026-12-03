@@ -69,10 +69,11 @@ fn doctor_missing_claude_exit_1() {
     assert_eq!(o.status.code(), Some(1), "{}{}", out(&o), err(&o));
     let text = out(&o);
     let lines: Vec<&str> = text.lines().collect();
-    let mut fails = 0;
+    let mut open = 0;
     for (i, l) in lines.iter().enumerate() {
-        if l.starts_with("fail") {
-            fails += 1;
+        let t = l.trim_start();
+        if t.starts_with("missing") || t.starts_with("broken") {
+            open += 1;
             assert!(
                 lines
                     .get(i + 1)
@@ -81,7 +82,74 @@ fn doctor_missing_claude_exit_1() {
             );
         }
     }
-    assert!(fails >= 1, "{text}");
+    assert!(open >= 1, "{text}");
+    assert!(text.contains("agent.claude"), "{text}");
+}
+
+/// Item ids of the setup checklist in `doctor --json`.
+fn setup_ids(e: &Env) -> (Option<i32>, Vec<(String, String)>) {
+    let o = e.neil(&["doctor", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&out(&o)).unwrap();
+    let ids = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["kind"] == "setup")
+        .map(|c| {
+            (
+                c["id"].as_str().unwrap().to_string(),
+                c["state"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    (o.status.code(), ids)
+}
+
+fn state_of(ids: &[(String, String)], id: &str) -> String {
+    ids.iter()
+        .find(|(i, _)| i == id)
+        .unwrap_or_else(|| panic!("{id} in {ids:?}"))
+        .1
+        .clone()
+}
+
+#[test]
+fn doctor_empty_partial_complete_list_same_items() {
+    let e = Env::new(true);
+    let (code, empty) = setup_ids(&e);
+    assert_eq!(code, Some(0));
+    assert_eq!(state_of(&empty, "config.file"), "done");
+    assert_eq!(state_of(&empty, "agent.claude"), "done");
+    e.write_cfg("[notify]\nenabled = false\n");
+    let (code, partial) = setup_ids(&e);
+    assert_eq!(code, Some(0));
+    let ids = |v: &[(String, String)]| v.iter().map(|(i, _)| i.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&empty), ids(&partial));
+    e.write_cfg("# mine\n[global]\nmax_concurrent_sessions = 7\n\n[notify]\nenabled = false\n");
+    let (code, complete) = setup_ids(&e);
+    assert_eq!(code, Some(0));
+    assert_eq!(ids(&empty), ids(&complete));
+    let o = e.neil(&["doctor"]);
+    let t = out(&o);
+    for id in ids(&empty) {
+        assert!(t.contains(&id), "{id} missing from {t}");
+    }
+    assert!(t.contains("Config\n") && t.contains("Agents\n"), "{t}");
+}
+
+#[test]
+fn doctor_invalid_config_lists_repairs() {
+    let e = Env::new(true);
+    e.write_cfg("[global]\nbogus_key = 1\n\n[profiles.x]\nnotify = [\"slack\"]\n");
+    let (code, ids) = setup_ids(&e);
+    assert_eq!(code, Some(1));
+    assert_eq!(state_of(&ids, "config.parse"), "broken");
+    let o = e.neil(&["doctor"]);
+    assert_eq!(o.status.code(), Some(1));
+    let t = out(&o);
+    assert!(t.contains("broken"), "{t}");
+    assert!(t.contains("neil init fixes this"), "{t}");
+    assert!(t.contains("remove global.bogus_key"), "{t}");
 }
 
 #[test]
@@ -124,7 +192,10 @@ fn doctor_json() {
     assert_eq!(slack["detail"], "disabled for now");
     assert_eq!(slack["status"], "ok");
     for c in v.as_array().unwrap() {
-        assert!(["ok", "warn", "fail", "skip"].contains(&c["status"].as_str().unwrap()));
+        assert!(
+            ["ok", "warn", "fail", "skip"].contains(&c["status"].as_str().unwrap_or("?")),
+            "{c}"
+        );
         assert!(c["detail"].is_string());
         assert!(c.get("fix").is_some());
     }

@@ -108,7 +108,7 @@ impl ItemState {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case", tag = "kind")]
+#[serde(rename_all = "snake_case", tag = "kind", content = "value")]
 pub enum Fix {
     /// A config change; apply with `write::render_repair` (or `render`).
     Edit { label: String, edits: Edits },
