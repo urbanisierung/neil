@@ -24,7 +24,7 @@ Design notes: [design/setup-status.md](design/setup-status.md).
 | Agents | The Claude Code program and its version, the Claude login, opencode, git and gh. Each missing program shows its install command (`y` copies it). | Claude Code: yes |
 | Work folders | The folders where local sessions may run. Detected project folders are offered; `b` opens a folder picker and `a` lets you type a path with completion. Folders that no longer exist are flagged. | For local sessions |
 | Repositories | Clones found under your folders, plus your GitHub repositories when `gh` is signed in. The path of each local clone is filled in for you. You can pick a folder by hand when no clone is found. Repositories you added by hand are never removed. | No |
-| Integrations | The state of gh and Narro. `Ctrl+,` opens the integrations hub, which holds their settings and secrets. | Only when a feature uses them |
+| Integrations | The state of gh and Narro. Settings (`Ctrl+,`) → Integrations opens the integrations hub, which holds their settings and secrets. | Only when a feature uses them |
 | Notifications | Desktop notifications on or off, with a test notification. | No |
 | Keys | `[[bind]]` entries that replace a built-in key. | No (a warning) |
 | Summary | What is done, what is still open, and the file path. | — |
@@ -42,8 +42,9 @@ to start, run `claude` once and sign in.
 * **Later**: setup opens by itself only when something required is missing or something is
   broken. An invalid config is one example. The window then starts in safe mode, setup opens on
   the Config page, and the safe-mode panel has **Fix in setup** (`f`).
-* **Any time**: palette → **Setup**, or one entry per page (for example "Setup: Repositories").
-  When something is open, the top bar shows **Setup incomplete · n**. Click it to open setup.
+* **Any time**: Settings (`Ctrl+,`) → **Get started** (`Enter`), palette → **Setup**, or one
+  entry per page (for example "Setup: Repositories"). When something is open, the Settings
+  tab shows `!`.
 
 Keys (every action also has a button or a clickable row):
 
@@ -86,7 +87,7 @@ Setup opens on start, at the first page that needs action, when the file is vali
 **required** is missing or anything is broken. Examples: a local profile without work folders,
 a missing Claude program or login, several profiles without a default, a folder that does not
 exist. Gaps in optional features (repositories, GitHub, Narro, notifications) only show the
-"Setup incomplete · n" badge; open setup from the badge or the palette when you want them.
+`!` on the Settings tab; open setup from Settings → Get started or the palette when you want them.
 
 ## Resuming
 

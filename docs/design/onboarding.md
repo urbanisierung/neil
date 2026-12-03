@@ -279,7 +279,7 @@ D3, problems on stderr in `path:line:col: key: message` form, and the process ke
 |---|---|
 | `error: io: no config file found` | (GUI) S01. (CLI) `neil: no config file, using defaults. Set up: neil init` on stderr, once per run, then the command runs. |
 | `error: parse error at 14:1: unknown field …` and exit | (GUI) S06. (CLI) `~/.config/neil/neil.toml:14:1: global.max_sessions: unknown setting (did you mean max_concurrent_sessions?)` + `Fix the file or run: neil config check`. Exit 2. |
-| `invalid global.default_environment: unknown environment` | Cannot occur for the default any more (D2). Otherwise: file, line, key, the defined names. |
+| `invalid global.default_environment: unknown environment` | Cannot occur for an unset default: `global.default_environment` is optional and resolves (hub plan 3 §4.4; the first environment added in Settings becomes the default). An explicit unknown id stays an error: file, line, key, the defined names; Settings → Environments offers "reassign and delete" instead of leaving one behind. |
 | `error: invalid profile: unknown "wrok"` | `profile "wrok" is not defined. Defined: default, work.` |
 | `Neil is already running (or its data dir is not writable)` | Two distinct messages; the second names the folder and the failing operation. |
 

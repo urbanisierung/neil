@@ -37,6 +37,37 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 `[[source]]`, `[surface]`, `[web]`, `[[bind]]`, `[[wizard]]`, `[write]`, `[bridges]`,
 `[integrations]`, `[backup]` or `[update]` applies after a restart (the window says so).
 
+## Editing in the app
+
+The Settings view (`Ctrl+,` or `Ctrl+6`) edits the same user file by keyboard. Pick a
+section with `j`/`k` and `Enter`: Profiles, Environments and Repositories open a list of
+entries, `Enter` opens an entry's fields, `Enter` on a field edits it (a switch toggles, a
+reference or a choice opens a picker, a list of references a tick list with `Space`).
+`a` adds an entry, `d` deletes one (an entry in use offers "reassign to … and delete"),
+`Shift+R` renames one (every reference follows), `*` makes it the default, `x` resets a
+field (removes the key).
+
+Nothing is written until `Ctrl+S`. Until then the changes are a draft: the header counts
+them, `Shift+D` shows the draft as a diff of the file, the inspector shows whether it is
+valid, and an invalid draft is not saved. `Esc` on the section list asks once (save,
+discard with `x`, keep editing); leaving the view keeps the draft (`●` on the tab).
+`Ctrl+Z` undoes the last save, `Ctrl+E` opens the file, `c` asks Claude.
+
+- The first environment you add becomes the default. `cloud_env_id` is shown in full: it
+  is an identifier, not a secret. Empty means Claude's own default cloud environment.
+- A value set by a stronger layer (`$NEIL_CONFIG`, `--config`) is shown read-only with the
+  file that sets it. A `./neil.toml` is never written; its ignored keys are listed.
+- When the file changed on disk under a draft, saving stops: `r` reloads the file and
+  re-applies the draft, `x` discards it.
+- In safe mode (the config does not load) Settings opens first; a save is accepted when it
+  adds no new problem.
+- A saved change to a restart-only section (see above) shows "Restart to apply" and `!` on
+  the tab.
+- Get started and Integrations open the setup checklist and the integrations hub.
+
+Notifications, Ledger, Web / Backup / Updates, Advanced, Subscriptions, Keys and Workflows
+have no form yet: use `neil config` below, `Ctrl+E` or `c`.
+
 ## Editing from the command line
 
 These commands change only your user config file (`neil config path` shows it; never a
