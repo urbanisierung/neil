@@ -164,8 +164,9 @@ If no layer defines any `[[state]]`, Neil uses built-in states: `needs_me` (red,
 (yellow, `vt.stall`), `idle` (blue, `vt.idle`), `pending`, `done` (exit code 0), `failed`
 (non-zero exit or `session.failed`), `terminated` and `unknown` (`session.lost`).
 If no layer defines any `[[attention]]`, built-in rules with `notify = ["os"]` cover
-`needs_me`, `failed`, `stalled` and `idle` (rule name `idle_done`); `done` and `terminated`
-do not notify. The two are independent: defining even one rule of a kind replaces all
+`needs_me` (asked: needs input) and `failed` only; a finished turn (`idle`), `stalled`,
+`done` and `terminated` do not notify. Add your own `[[attention]]` rule with `notify = ["os"]`
+(e.g. `when = 'session.state == "idle"'`) to get them back; your rules replace the built-ins. The two are independent: defining even one rule of a kind replaces all
 built-in rules of that kind, so existing configs behave as before. Source:
 `crates/neil-core/src/config/defaults.toml`.
 

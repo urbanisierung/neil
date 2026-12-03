@@ -430,20 +430,8 @@ fn invalid_config_is_repaired_from_safe_mode() {
     );
     let t1 = written(&reduce(&mut ui, key("Enter"))).unwrap();
     assert_eq!(t1, BROKEN.replace("bogus = 1\n", ""));
+    // `slack` is only a warning now: the file is valid and the entry stays.
     land(&mut ui, &t1);
-    // Still on the config page: the next problem (a removed bridge).
-    assert_eq!(page(&ui), Page::Config);
-    let v = page_view(&ui).unwrap();
-    assert!(v.rows[0].detail.contains("slack"), "{:?}", v.rows);
-    let t2 = written(&reduce(&mut ui, key("a"))).unwrap();
-    assert_eq!(
-        t2,
-        t1.replace(
-            "notify = [\"os\", \"slack\"] # bridges",
-            "notify = [\"os\"] # bridges"
-        )
-    );
-    land(&mut ui, &t2);
     // Valid now: the config page goes away and setup moves on.
     assert!(!ui.pages().contains(&Page::Config));
     assert_ne!(page(&ui), Page::Config);
@@ -452,8 +440,8 @@ fn invalid_config_is_repaired_from_safe_mode() {
 
 #[test]
 fn page_edits_on_an_invalid_file_repair_without_new_problems() {
-    // The file stays invalid (a removed bridge) but a page can still save.
-    let text = "[profiles.work]\nnotify = [\"slack\"]\ndefault_location = \"local\"\n";
+    // The file stays invalid (an unknown environment) but a page can still save.
+    let text = "[profiles.work]\nenvironments = [\"nope\"]\ndefault_location = \"local\"\n";
     let mut st = State::default();
     st.seen_plan = true;
     let mut ui = open(Some(text), Detected::fixture_all_found(), st);
@@ -461,7 +449,7 @@ fn page_edits_on_an_invalid_file_repair_without_new_problems() {
     reduce(&mut ui, SetupEvent::GoTo(Page::WorkDirs));
     let t = written(&reduce(&mut ui, key("Enter"))).unwrap();
     assert!(t.contains("work_dirs = [\"~/src\"]"));
-    assert!(t.contains("notify = [\"slack\"]"));
+    assert!(t.contains("environments = [\"nope\"]"));
 }
 
 #[test]

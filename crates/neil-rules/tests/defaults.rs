@@ -68,12 +68,7 @@ fn default_config_gets_states_and_attention() {
         "terminated"
     );
     assert_eq!(r.states.light_of("needs_me"), Light::Red);
-    for (st, name) in [
-        ("needs_me", "needs_me"),
-        ("failed", "failed"),
-        ("stalled", "stalled"),
-        ("idle", "idle_done"),
-    ] {
+    for (st, name) in [("needs_me", "needs_me"), ("failed", "failed")] {
         let h = hits(&r, st, Light::Red);
         assert_eq!(h.len(), 1, "{st}");
         assert_eq!(
@@ -81,7 +76,15 @@ fn default_config_gets_states_and_attention() {
             (name, vec!["os".to_string()])
         );
     }
-    for st in ["working", "done", "terminated", "pending"] {
+    // a finished turn (idle) and a stall do not notify by default; a user rule still can
+    for st in [
+        "working",
+        "idle",
+        "stalled",
+        "done",
+        "terminated",
+        "pending",
+    ] {
         assert!(hits(&r, st, Light::Grey).is_empty(), "{st}");
     }
 }

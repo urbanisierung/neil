@@ -60,15 +60,3 @@ name = "failed"
 when = 'session.state == "failed"'
 priority = 90
 notify = ["os"]
-
-[[attention]]
-name = "stalled"
-when = 'session.state == "stalled"'
-priority = 50
-notify = ["os"]
-
-[[attention]]
-name = "idle_done"
-when = 'session.state == "idle"'
-priority = 40
-notify = ["os"]

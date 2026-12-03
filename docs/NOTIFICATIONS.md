@@ -4,7 +4,8 @@ Neil shows OS notifications (with sound) when something needs you. It works on L
 (D-Bus), macOS and Windows (toast). Everything is configured in `[notify]`; nothing is on
 by default that you did not already get from `notify = ["os"]` in an `[[attention]]` rule.
 If your config defines no `[[attention]]` at all, built-in rules notify for a question or
-blocked session (`needs_me`), a failed session, a stalled one and an idle one (turn done).
+blocked session (`needs_me`, asked) and a failed session. A finished turn (`idle`) and a
+stall do not notify by default; add an `[[attention]]` rule with `notify = ["os"]` for them.
 Define any `[[attention]]` rule and the built-in ones no longer apply (see CONFIG.md).
 
 ## What a notification contains
