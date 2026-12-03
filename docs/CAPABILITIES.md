@@ -30,6 +30,7 @@ new config section or command without an entry there fails CI.
 | Thresholds | Timings and limits: watchdog, context warning, polling speed. | `thresholds` | - | [CONFIG.md](CONFIG.md) |
 | Checked writes | Name a write Neil may do, the shape it must have, and the check that proves it. | `write` | - | [CONFIG.md](CONFIG.md) |
 | Sources | Where Neil looks for work, such as your open pull requests, and how often. | `source` | - | [CONFIG.md](CONFIG.md) |
+| Subscriptions | Watch GitHub repositories or a Claude connector such as Slack and react to what is new. | `subscription` | `sub` | [SUBSCRIPTIONS.md](SUBSCRIPTIONS.md) |
 | Notifications | Desktop alerts when a session asks something, finishes or fails, with quiet hours. | `notify` | `notify` | [NOTIFICATIONS.md](NOTIFICATIONS.md) |
 | Integrations hub | One place to see, set up and test everything Neil talks to. | - | `connect` | [INTEGRATIONS.md](INTEGRATIONS.md) |
 | GitHub (gh) | Show pull request status and review comments using your gh login. | - | - | [INTEGRATIONS.md](INTEGRATIONS.md) |
@@ -51,5 +52,4 @@ new config section or command without an entry there fails CI.
 | Backup and restore | Save the session database safely, by hand or on a timer, and restore it. | `backup` | `backup`, `restore` | [BACKUP.md](BACKUP.md) |
 | Updates | Check GitHub for a newer Neil at startup and replace it after checking its hash. | `update` | `update` | [INSTALL.md](INSTALL.md) |
 | Global settings | Where Neil keeps its data, how many sessions run at once, and which programs it calls. | `global` | - | [CONFIG.md](CONFIG.md) |
-
 <!-- capabilities:end -->
