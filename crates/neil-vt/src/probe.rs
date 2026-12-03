@@ -37,7 +37,10 @@ pub struct ProbePatterns {
 impl Default for ProbePatterns {
     fn default() -> Self {
         Self {
-            context: Regex::new(r"(\d{1,3})% context").expect("static regex"),
+            context: Regex::new(
+                r"(?i)(?:(\d{1,3})% context(?: (used|left|remaining))?|context left until auto-compact: (\d{1,3})%|context low \((\d{1,3})% remaining\))",
+            )
+            .expect("static regex"),
         }
     }
 }
@@ -52,11 +55,17 @@ pub fn probe(vt: &dyn VtEngine, pats: &ProbePatterns) -> Probe {
     let text = vt.screen_text();
     let mut fp = [0u8; 32];
     fp.copy_from_slice(&Sha256::digest(text.as_bytes()));
-    let context_pct = pats
-        .context
-        .captures(&text)
-        .and_then(|c| c.get(1)?.as_str().parse::<u32>().ok())
-        .map(|v| v.min(100) as u8);
+    let context_pct = pats.context.captures(&text).and_then(|c| {
+        let n = |i| c.get(i).and_then(|m| m.as_str().parse::<u32>().ok());
+        // Used share. Claude Code prints either "N% context used" or a *left* figure.
+        let used = match (n(1), c.get(2).map(|m| m.as_str().to_lowercase())) {
+            (Some(v), Some(w)) if w == "used" => v,
+            (Some(v), Some(_)) => 100u32.saturating_sub(v.min(100)),
+            (Some(v), None) => v,
+            _ => 100u32.saturating_sub(n(3).or(n(4))?.min(100)),
+        };
+        Some(used.min(100) as u8)
+    });
     let decision = locate_vt(vt, &text)
         .filter(|f| f.decision.pending)
         .map(|f| DecisionPrompt {

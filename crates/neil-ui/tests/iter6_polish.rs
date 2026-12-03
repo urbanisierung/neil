@@ -191,7 +191,7 @@ fn help_is_grouped_and_lists_everything_the_old_reference_listed() {
     let titles: Vec<_> = secs.iter().map(|s| s.title.as_str()).collect();
     assert_eq!(
         &titles[..5],
-        ["Triage", "Session", "Fleet", "View", "Terminal"]
+        ["Triage", "Session", "Sessions", "View", "Terminal"]
     );
     let all: Vec<_> = secs.iter().flat_map(|s| &s.hints).collect();
     for old in view::help_sections(&km, &c).iter().flat_map(|s| &s.hints) {

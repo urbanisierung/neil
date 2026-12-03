@@ -433,6 +433,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 | Action::AnswerOption(_)
                 | Action::LineInput
                 | Action::Compact
+                | Action::RefreshContext
         )
     {
         return toast(
@@ -450,6 +451,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 | Action::AnswerOption(_)
                 | Action::LineInput
                 | Action::Compact
+                | Action::RefreshContext
         )
     {
         return toast(
@@ -1262,7 +1264,9 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         // Opening only checks that the terminal is hosted here; the guard that carries the
         // line is issued at Enter (a guard taken now would be stale by then).
         // Behind the inbox both only act on the highlighted row, like an answer.
-        Action::LineInput | Action::Compact if !inbox_row_is_selected(st) => {
+        Action::LineInput | Action::Compact | Action::RefreshContext
+            if !inbox_row_is_selected(st) =>
+        {
             toast(st, "Pick a session in the list first")
         }
         Action::LineInput => match st.selected.clone().filter(|id| (ctx.guard)(id).is_some()) {
@@ -1277,6 +1281,13 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         },
         Action::Compact => match st.selected.as_ref().and_then(|id| (ctx.guard)(id)) {
             Some(guard) => vec![Cmd::Compact { guard }],
+            None => toast(st, NOT_LIVE),
+        },
+        Action::RefreshContext => match st.selected.as_ref().and_then(|id| (ctx.guard)(id)) {
+            Some(guard) => vec![Cmd::SendLine {
+                guard,
+                line: "/context".into(),
+            }],
             None => toast(st, NOT_LIVE),
         },
         Action::Filter => {

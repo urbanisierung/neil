@@ -28,7 +28,19 @@ fn numbered_menu() {
 
 #[test]
 fn context_pct() {
-    assert_eq!(p("working...\n87% context left").context_pct, Some(87));
+    // Reported value is *used*: "left"/"remaining" texts are inverted.
+    assert_eq!(p("working...\n87% context left").context_pct, Some(13));
+    assert_eq!(p("x\n41% context used").context_pct, Some(41));
+    assert_eq!(p("x\n100% context left").context_pct, Some(0));
+    assert_eq!(
+        p("x\nContext left until auto-compact: 9%").context_pct,
+        Some(91)
+    );
+    assert_eq!(
+        p("x\nContext low (6% remaining) · Run /compact").context_pct,
+        Some(94)
+    );
+    assert_eq!(p("x\n12% remaining").context_pct, None);
 }
 
 #[test]

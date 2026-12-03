@@ -59,7 +59,7 @@ Cargo features: `gui`, `ghostty` (needs Zig), `web` (default), `plugins` (defaul
 `cargo run -p neil-desktop --features gui` — three panes: fleet, terminal, inspector.
 Design, interaction model and safety invariants: [docs/UX.md](docs/UX.md).
 
-![Fleet with a decision card](docs/screenshots/02-fleet.png)
+![Sessions list with a decision card](docs/screenshots/02-fleet.png)
 
 - **Triage**: red means "needs you" and nothing else is loud. `g` jumps to the next one;
   the inbox (`Shift+I`) lists them longest waiting first with the question, its terminal

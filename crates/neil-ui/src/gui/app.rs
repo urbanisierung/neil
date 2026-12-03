@@ -1045,7 +1045,7 @@ fn Main() -> Element {
             }
             div { class: "body",
                 div { class: "left",
-                    div { class: "section-label", "Fleet" }
+                    div { class: "section-label", "Sessions" }
                     Fleet {
                         win: rows,
                         compact: fit.compact,

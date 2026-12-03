@@ -16,7 +16,7 @@ pub fn Fleet(
     // Rows shown on one page; the markers move the selection onto the next / previous page.
     let page = win.rows.iter().filter(|r| r.id.is_some()).count().max(1) as i32;
     rsx! {
-        div { class: "fleet", role: "tree", aria_label: "Fleet",
+        div { class: "fleet", role: "tree", aria_label: "Sessions",
             if win.above > 0 {
                 div { class: "more", onclick: move |_| onaction.call(Action::SelectBy(-page)),
                     "↑ {win.above} more"

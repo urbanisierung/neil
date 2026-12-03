@@ -52,7 +52,7 @@ If more sessions run than `max_concurrent_sessions` allows, the rest wait in a F
 
 Neil has three panes: the fleet, a live terminal, and an inspector.
 
-![Fleet with a decision card](../../docs/screenshots/02-fleet.png)
+![Sessions list with a decision card](../../docs/screenshots/02-fleet.png)
 
 1. Red means a session needs you. Nothing else is loud.
 2. Press `g` to jump to the next session that needs you.

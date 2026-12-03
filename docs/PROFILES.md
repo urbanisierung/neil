@@ -134,7 +134,7 @@ Profiles follow the same rule as every guard: a later layer (`/etc` → `~/.conf
 - `global.default_profile` may change (it only picks among existing profiles); a layer
   that omits it keeps the earlier one.
 
-## Fleet
+## Sessions
 
 Sessions carry a quiet profile tag when more than one profile exists. Group by profile with
 `[group.<id>] by = "profile"`, or show only the active profile's sessions with the

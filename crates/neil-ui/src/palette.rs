@@ -85,6 +85,11 @@ fn commands(
         if s.facts.status == "running" {
             add("Send a line…", "session", Action::LineInput);
             add("Send /compact", "session", Action::Compact);
+            add(
+                "Session info: refresh /context",
+                "session",
+                Action::RefreshContext,
+            );
         }
         if !s.prs.is_empty() {
             add("Open pull request in browser", "session", Action::OpenPr);

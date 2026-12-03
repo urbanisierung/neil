@@ -8,7 +8,7 @@ Start it with `neil` (a build with the `gui` feature), or try it with `neil demo
 
 The fleet is on the left: your sessions as a tree, with a traffic light each. The live terminal of the selected session is in the middle. The inspector is on the right: session facts, pull requests, and a timeline.
 
-![Fleet with a decision card](../../docs/screenshots/02-fleet.png)
+![Sessions list with a decision card](../../docs/screenshots/02-fleet.png)
 
 Red is the only loud colour. A session is always selected, so `y`, `n` and `i` work without a first keystroke.
 

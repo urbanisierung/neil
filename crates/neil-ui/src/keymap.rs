@@ -128,6 +128,8 @@ pub enum Action {
     AnswerEnter,
     LineInput,
     Compact,
+    /// Send `/context` so the info panel breakdown fills in.
+    RefreshContext,
     ToggleArchived,
     SelectUp,
     SelectDown,
@@ -306,6 +308,7 @@ impl Action {
             "answer_enter" => Self::AnswerEnter,
             "line_input" => Self::LineInput,
             "compact" => Self::Compact,
+            "refresh_context" => Self::RefreshContext,
             "toggle_archived" => Self::ToggleArchived,
             "select_up" => Self::SelectUp,
             "select_down" => Self::SelectDown,

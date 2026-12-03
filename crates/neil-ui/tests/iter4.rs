@@ -39,6 +39,31 @@ fn views() -> Vec<SessionView> {
     v
 }
 
+#[test]
+fn refresh_context_sends_guarded_slash_context() {
+    let v = views();
+    let c = cfg();
+    let mut st = state(&v, BoardFilter::default());
+    st.selected = Some(sid("b"));
+    let ctx = ReduceCtx {
+        cfg: &c,
+        guard: &guard,
+        has_decision: &|_| false,
+        view: &|_| None,
+        screen: &|_| None,
+        now: 0,
+    };
+    let cmds = reduce(&mut st, RefreshContext, &ctx);
+    assert!(
+        matches!(&cmds[..], [Cmd::SendLine { line, guard }] if line == "/context" && guard.session_id == sid("b"))
+    );
+    let none = ReduceCtx {
+        guard: &|_| None,
+        ..ctx
+    };
+    assert!(reduce(&mut st, RefreshContext, &none).is_empty());
+}
+
 fn state(v: &[SessionView], f: BoardFilter) -> UiState {
     let c = cfg();
     let mut st = UiState {

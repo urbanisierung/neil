@@ -80,7 +80,7 @@ ANSI 16-colour palette for the terminal is tuned to the same surfaces (`.vt-fg-N
 
 Default window 1400×900 (min 480×320). Responsive (`view::fit`, rendered conditionally — not
 media queries, see log it. 2): `≤ 1100px` no inspector; `≤ 760px` the rail narrows to 200px and
-hint labels / header meta drop. Help is a centered modal. Fleet rows are two lines (42px):
+hint labels / header meta drop. Help is a centered modal. Session rows are two lines (42px):
 title, then `state · age · #PR stage`; children hang off a guide line. The inspector stacks
 Session → Pull requests → Timeline.
 
@@ -232,7 +232,7 @@ Session → Pull requests → Timeline.
   symlink, then a rename. Zoom is *not* restored: blitz has no API to set it, and a model
   zoom the renderer does not share would break the one-scale rule. `neil demo` keeps its
   prefs in its own throwaway dir.
-- **Help** (`help.rs`): sections Triage / Session / Fleet / View / Terminal / Profiles (anything else
+- **Help** (`help.rs`): sections Triage / Session / Sessions / View / Terminal / Profiles (anything else
   under "More"), generated from the live keymap, two columns paged to the logical window
   height (`]` / `[`, `PgDn` / `PgUp`, "page 1/3"). Typing searches keys and labels;
   `Backspace` edits; `Esc` clears the query first, then closes. Behind help only close and

@@ -123,7 +123,7 @@ pub fn sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
         ),
         sec("Session", session),
         sec(
-            "Fleet",
+            "Sessions",
             vec![
                 h(Action::SelectDown, "next session"),
                 h(Action::SelectUp, "previous session"),
