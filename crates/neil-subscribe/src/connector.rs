@@ -183,6 +183,14 @@ fn parse_usage(v: &Value) -> Option<Tokens> {
     })
 }
 
+/// What a `claude -p --output-format json` envelope says the run cost (any part may be missing).
+pub fn envelope_cost(env: &Value) -> RunCost {
+    RunCost {
+        usd: env.get("total_cost_usd").and_then(Value::as_f64),
+        tokens: env.get("usage").and_then(parse_usage),
+    }
+}
+
 fn str_field(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
 }

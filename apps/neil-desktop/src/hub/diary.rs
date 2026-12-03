@@ -173,7 +173,12 @@ pub(crate) fn build(db: &Db, cfg: &neil_core::config::Config, offset: i32, now: 
 }
 
 /// Find the topic `title` under `parent`, or create it (compared without case).
-fn ensure_topic(db: &Db, parent: Option<i64>, title: &str, now: i64) -> Result<i64, String> {
+pub(crate) fn ensure_topic(
+    db: &Db,
+    parent: Option<i64>,
+    title: &str,
+    now: i64,
+) -> Result<i64, String> {
     let existing = db
         .list_topics()
         .map_err(|e| e.to_string())?
@@ -261,6 +266,8 @@ pub fn apply(db: &Db, red: &Redactor, cmd: DiaryCmd, now: i64) -> Result<String,
             db.set_learning_status(id, status, now).map_err(err)?;
             Ok(format!("Learning {status}"))
         }
+        // Queued by `Hub::diary` before it reaches here; no write.
+        DiaryCmd::Summarise(_) => Err("Summariser not available here".into()),
         DiaryCmd::EditLearning { id, text } => {
             let (_, text) = diary::parse_learning(&text);
             db.set_learning_text(id, &red.redact(&text)).map_err(err)?;

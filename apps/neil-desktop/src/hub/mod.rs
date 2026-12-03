@@ -6,6 +6,7 @@
 //! A background task says "the data of view X changed" with [`HubCtx::changed`]; the window
 //! then calls that view's `load` again, off the UI thread.
 mod diary;
+pub(crate) use diary::ensure_topic;
 mod feed;
 mod ledger;
 mod prs;
@@ -38,6 +39,8 @@ pub struct HubCtx {
 /// The started hub of one wiring.
 pub struct Hub {
     ctx: Arc<HubCtx>,
+    /// Session ids for the end-of-session summariser (`summarise.rs`).
+    summarise: crate::summarise::Queue,
 }
 
 /// Start each view's background task (the single call site, from `wire.rs`).
@@ -62,7 +65,8 @@ pub fn start(
     ledger::spawn(&ctx);
     diary::spawn(&ctx);
     settings::spawn(&ctx);
-    Hub { ctx }
+    let summarise = crate::summarise::spawn(&ctx);
+    Hub { ctx, summarise }
 }
 
 impl Hub {
@@ -100,6 +104,9 @@ impl Hub {
 
     /// Store one diary write (`Cmd::Diary`) and tell the view to reload.
     pub fn diary(&self, cmd: neil_ui::views::diary::DiaryCmd) -> Result<String, String> {
+        if let neil_ui::views::diary::DiaryCmd::Summarise(id) = &cmd {
+            return crate::summarise::request(&self.ctx, &self.summarise, id);
+        }
         let now = crate::ledger_cmd::now_unix();
         let r = diary::apply(&self.ctx.db, &self.ctx.redactor, cmd, now);
         let _ = self.ctx.changed.send(ViewId::Diary);

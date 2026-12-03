@@ -16,6 +16,8 @@ mod plugin;
 mod sessions;
 mod source;
 mod subscribe;
+#[cfg(feature = "gui")]
+mod summarise;
 mod tools;
 #[cfg(feature = "web")]
 mod web;
