@@ -37,6 +37,8 @@ pub struct Answers {
     /// The profile's `repos` allow-list when it has one: picked repositories join it so
     /// the profile may use them. `None`: no list (all allowed), none is created.
     pub profile_repos: Option<Vec<String>>,
+    /// Local checkouts of detected repositories (`slug`, path): written as `[[repos]] path`.
+    pub repo_paths: Vec<(String, String)>,
 }
 
 impl Default for Answers {
@@ -51,6 +53,7 @@ impl Default for Answers {
             web: None,
             skipped: vec![],
             profile_repos: None,
+            repo_paths: vec![],
         }
     }
 }
@@ -142,6 +145,11 @@ impl Answers {
                 .as_ref()
                 .and_then(|p| p.repos.as_ref())
                 .map(|r| r.iter().map(ToString::to_string).collect()),
+            repo_paths: det
+                .local_repos
+                .iter()
+                .map(|l| (l.slug.to_string(), l.path.display().to_string()))
+                .collect(),
         }
     }
 
@@ -237,6 +245,7 @@ impl Answers {
                 .filter(|(k, v)| !is_default(k, v))
                 .collect(),
             add_repos: self.repos(),
+            repo_paths: self.repo_paths.clone(),
             remove_repos: vec![],
         }
     }

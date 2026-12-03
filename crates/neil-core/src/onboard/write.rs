@@ -24,6 +24,8 @@ pub struct Edits {
     pub add_repos: Vec<String>,
     /// Repository slugs to remove, only blocks that setup wrote.
     pub remove_repos: Vec<String>,
+    /// Local checkout of an added repository (`slug`, path), written as its `path`.
+    pub repo_paths: Vec<(String, String)>,
 }
 
 /// How [`render`] treats an existing file.
@@ -229,6 +231,9 @@ pub fn render(
             }
             let mut t = Table::new();
             t.insert("slug", Item::Value(Value::from(slug.as_str())));
+            if let Some((_, p)) = edits.repo_paths.iter().find(|(s, _)| s == slug) {
+                t.insert("path", Item::Value(Value::from(p.as_str())));
+            }
             t.decor_mut()
                 .set_prefix(format!("\n{}", comment("repos.slug")));
             arr.push(t);

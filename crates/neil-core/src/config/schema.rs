@@ -179,6 +179,10 @@ cfg!(
         pub policy: String,
         #[serde(default)]
         pub review_flow: Option<ReviewFlow>,
+        /// Local checkout of this repository on this machine (absolute or `~/…`). Local
+        /// sessions on it start there.
+        #[serde(default)]
+        pub path: Option<String>,
     }
 );
 

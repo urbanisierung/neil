@@ -189,6 +189,7 @@ fn header_is_first_line() {
         sets: vec![("notify.enabled".into(), toml::Value::Boolean(false))],
         add_repos: vec!["o/r".into()],
         remove_repos: vec![],
+        repo_paths: vec![],
     };
     let t = render(None, &e, Mode::New, &|_| Ok(())).unwrap();
     assert!(t.starts_with(HEADER), "{t}");

@@ -31,6 +31,7 @@ const HAND_LIST: &[&str] = &[
     "profiles.<p>.default_environment",
     "profiles.<p>.environments",
     "profiles.<p>.repos",
+    "repos.path",
     "profiles.<p>.default_location",
     "profiles.<p>.work_dirs",
     "profiles.<p>.permission_mode",

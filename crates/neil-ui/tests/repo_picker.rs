@@ -236,3 +236,21 @@ fn recents_file_round_trips_and_keeps_five_per_profile() {
     assert_eq!(recents::load(&dir), l);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn a_configured_checkout_is_where_a_local_session_starts() {
+    let mut c = cfg();
+    c.repos[0].path = Some("~/src/api".into());
+    let mut st = UiState::default();
+    open(&c, &mut st);
+    reduce(&mut st, Action::Submit, &ctx(&c));
+    typed(&mut st, "local");
+    reduce(&mut st, Action::Submit, &ctx(&c));
+    typed(&mut st, "fix");
+    let cmds = reduce(&mut st, Action::Submit, &ctx(&c));
+    let dir = cmds.iter().find_map(|c| match c {
+        Cmd::Spawn(r) => Some(r.dir.clone()),
+        _ => None,
+    });
+    assert_eq!(dir, Some(Some("~/src/api".into())));
+}

@@ -467,6 +467,13 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 // what that profile allows.
                 run.profile = Some(st.profile.clone()).filter(|p| !p.is_empty());
                 run.recent = crate::recents::for_profile(&st.recent_repos, &st.profile);
+                // Configured checkouts: a local session on that repository starts there.
+                run.checkouts = ctx
+                    .cfg
+                    .repos
+                    .iter()
+                    .filter_map(|r| Some((r.slug.to_string(), r.path.clone()?.into())))
+                    .collect();
                 st.wizard = Some(run);
                 st.input.clear();
                 st.follow_note.clear();

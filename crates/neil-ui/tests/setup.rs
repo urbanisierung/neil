@@ -735,3 +735,16 @@ fn picks_join_an_existing_profile_allow_list_only() {
     b.repos = vec!["acme/web".into()];
     assert!(!b.edits().sets.iter().any(|(k, _)| k.ends_with(".repos")));
 }
+
+#[test]
+fn written_repos_carry_their_local_checkout() {
+    let mut ui = ui_with(Detected::fixture_all_found());
+    ui.open(Screen::Review);
+    let text = ui.render().unwrap();
+    assert!(
+        text.contains("slug = \"acme/api\"\npath = \"~/src/api\""),
+        "{text}"
+    );
+    let cfg = load_str(&text).unwrap();
+    assert_eq!(cfg.repos[0].path.as_deref(), Some("~/src/api"));
+}
