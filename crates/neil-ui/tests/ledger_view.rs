@@ -215,8 +215,10 @@ fn period_keys_move_the_range() {
 
 #[test]
 fn empty_and_header_label() {
-    let mut ui = UiState::default();
-    ui.view = ViewId::Ledger;
+    let mut ui = UiState {
+        view: ViewId::Ledger,
+        ..Default::default()
+    };
     let km = Keymap::defaults();
     let s = screen(&ui, ViewId::Ledger, &km);
     assert!(s.empty.unwrap().body.contains("No usage recorded yet"));

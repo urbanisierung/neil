@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// The `ui_kv` key holding the local day the budget warning was last sent.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub const WARNED_KEY: &str = "ledger.warned_day";
 
 /// Seconds east of UTC now (0 when the platform cannot tell).
@@ -33,10 +34,18 @@ pub fn home() -> Option<PathBuf> {
 }
 
 /// The Claude config dir of a profile: its `CLAUDE_CONFIG_DIR`, else `<its HOME>/.claude`.
-fn config_dir_of(cfg: &Config, profile: &str, real_home: Option<&std::path::Path>) -> Option<PathBuf> {
+fn config_dir_of(
+    cfg: &Config,
+    profile: &str,
+    real_home: Option<&std::path::Path>,
+) -> Option<PathBuf> {
     let p = neil_core::config::profile(cfg, profile)?;
     let env = p.launch_env(real_home);
-    let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| PathBuf::from(v));
+    let get = |k: &str| {
+        env.iter()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| PathBuf::from(v))
+    };
     if let Some(d) = get("CLAUDE_CONFIG_DIR").filter(|d| !d.as_os_str().is_empty()) {
         return Some(d);
     }
@@ -45,11 +54,19 @@ fn config_dir_of(cfg: &Config, profile: &str, real_home: Option<&std::path::Path
 }
 
 /// Read the transcripts of one local Claude session into the ledger.
-fn ingest_one(db: &Db, cfg: &Config, s: &SessionRow, offset: i32, now: i64, home: Option<&std::path::Path>) -> bool {
+fn ingest_one(
+    db: &Db,
+    cfg: &Config,
+    s: &SessionRow,
+    offset: i32,
+    now: i64,
+    home: Option<&std::path::Path>,
+) -> bool {
     if s.location != "local" || s.agent != "claude" {
         return false;
     }
-    let (Some(cwd), Some(dir)) = (s.work_dir.as_deref(), config_dir_of(cfg, &s.profile, home)) else {
+    let (Some(cwd), Some(dir)) = (s.work_dir.as_deref(), config_dir_of(cfg, &s.profile, home))
+    else {
         return false;
     };
     let resume = db
@@ -80,7 +97,14 @@ pub enum Scope<'a> {
 
 /// One ingestion pass. Returns whether any session's rows changed. Idempotent: files whose
 /// `(size, mtime)` did not change are not read again.
-pub fn ingest_pass(db: &Db, cfg: &Config, scope: Scope<'_>, offset: i32, now: i64, home: Option<&std::path::Path>) -> bool {
+pub fn ingest_pass(
+    db: &Db,
+    cfg: &Config,
+    scope: Scope<'_>,
+    offset: i32,
+    now: i64,
+    home: Option<&std::path::Path>,
+) -> bool {
     let Ok(sessions) = db.list_sessions(SessionFilter {
         include_archived: true,
         parent: None,
@@ -105,7 +129,14 @@ pub fn ingest_pass(db: &Db, cfg: &Config, scope: Scope<'_>, offset: i32, now: i6
 /// cost runs reported passes it, `send` is called once per local day (`ui_kv`
 /// `ledger.warned_day`). The text holds numbers only. `send` returns whether the user was
 /// shown the notification; only then is the day marked.
-pub fn budget_check(db: &Db, cfg: &Config, offset: i32, now: i64, send: &dyn Fn(&str, &str) -> bool) -> bool {
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub fn budget_check(
+    db: &Db,
+    cfg: &Config,
+    offset: i32,
+    now: i64,
+    send: &dyn Fn(&str, &str) -> bool,
+) -> bool {
     let Some(limit) = cfg.ledger.daily_warn_usd else {
         return false;
     };
@@ -125,9 +156,7 @@ pub fn budget_check(db: &Db, cfg: &Config, offset: i32, now: i64, send: &dyn Fn(
     if spent <= limit {
         return false;
     }
-    let body = format!(
-        "Today: about ${spent:.2} of ${limit:.2}. Estimate plus reported cost."
-    );
+    let body = format!("Today: about ${spent:.2} of ${limit:.2}. Estimate plus reported cost.");
     if send("Daily budget passed", &body) {
         let _ = db.ui_kv_set(WARNED_KEY, &today);
         return true;
@@ -228,7 +257,10 @@ fn result_of(db: &Db, s: &SessionRow) -> Res {
         Res::PrClosed
     } else if matches!(
         s.status,
-        SessionStatus::Exited | SessionStatus::Failed | SessionStatus::Terminated | SessionStatus::Archived
+        SessionStatus::Exited
+            | SessionStatus::Failed
+            | SessionStatus::Terminated
+            | SessionStatus::Archived
     ) {
         Res::NoPr
     } else {
@@ -240,7 +272,10 @@ fn result_of(db: &Db, s: &SessionRow) -> Res {
 fn unreadable(cfg: &Config, sessions: &[SessionRow]) -> Vec<(String, String)> {
     let home = home();
     let mut out: Vec<(String, String)> = vec![];
-    for s in sessions.iter().filter(|s| s.location == "local" && s.agent == "claude") {
+    for s in sessions
+        .iter()
+        .filter(|s| s.location == "local" && s.agent == "claude")
+    {
         if out.iter().any(|(p, _)| *p == s.profile) {
             continue;
         }
@@ -257,11 +292,12 @@ fn unreadable(cfg: &Config, sessions: &[SessionRow]) -> Vec<(String, String)> {
     out
 }
 
-
 // ---- `neil ledger` ----------------------------------------------------------------------------
 
 use crate::cli::LedgerArgs;
-use neil_ui::views::ledger::model::{By, Line, Report, Usd, fmt_tokens, report, show_tokens, show_usd};
+use neil_ui::views::ledger::model::{
+    By, Line, Report, Usd, fmt_tokens, report, show_tokens, show_usd,
+};
 use neil_ui::views::ledger::period::{Period, Size};
 use serde_json::{Value, json};
 
@@ -309,7 +345,10 @@ fn line_json(l: &Line) -> Value {
         );
     }
     if !l.children.is_empty() {
-        o.insert("sessions".into(), Value::Array(l.children.iter().map(line_json).collect()));
+        o.insert(
+            "sessions".into(),
+            Value::Array(l.children.iter().map(line_json).collect()),
+        );
     }
     v
 }
@@ -346,7 +385,10 @@ fn text_line(l: &Line, indent: &str) -> String {
         }
     }
     if let Some(a) = l.actual {
-        parts.push(format!("{} reported", neil_ui::views::ledger::model::fmt_usd(a)));
+        parts.push(format!(
+            "{} reported",
+            neil_ui::views::ledger::model::fmt_usd(a)
+        ));
     }
     if !l.result.label().is_empty() {
         parts.push(l.result.label().into());
@@ -391,14 +433,24 @@ pub fn to_text(d: &Data, p: &Period, by: By, r: &Report) -> String {
         out.push_str(&format!(
             "  ~{} est.{}",
             neil_ui::views::ledger::model::fmt_usd(r.est),
-            if r.est_incomplete { " (some models unpriced)" } else { "" }
+            if r.est_incomplete {
+                " (some models unpriced)"
+            } else {
+                ""
+            }
         ));
     }
     if let Some(a) = r.actual {
-        out.push_str(&format!(" + {} actual", neil_ui::views::ledger::model::fmt_usd(a)));
+        out.push_str(&format!(
+            " + {} actual",
+            neil_ui::views::ledger::model::fmt_usd(a)
+        ));
     }
     if r.without_cost > 0 {
-        out.push_str(&format!("  ·  {} sessions without cost data", r.without_cost));
+        out.push_str(&format!(
+            "  ·  {} sessions without cost data",
+            r.without_cost
+        ));
     }
     out.push('\n');
     out
@@ -478,7 +530,10 @@ mod tests {
         .unwrap();
         std::fs::write(
             proj.join("s1/subagents/agent-a.jsonl"),
-            format!("{}\n", line("a1", "2026-12-03T10:06:00Z", "claude-haiku-5-5", true, 500)),
+            format!(
+                "{}\n",
+                line("a1", "2026-12-03T10:06:00Z", "claude-haiku-5-5", true, 500)
+            ),
         )
         .unwrap();
     }
@@ -500,7 +555,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         fixture(tmp.path());
         let db = Db::open_in_memory().unwrap();
-        db.insert_session(&session("s1", "/work/api", SessionStatus::Exited)).unwrap();
+        db.insert_session(&session("s1", "/work/api", SessionStatus::Exited))
+            .unwrap();
         let cfg = cfg_with_dir(tmp.path());
         assert!(ingest_pass(&db, &cfg, Scope::All, 0, 1_796_300_000, None));
         let rows = db.usage_rows("2026-12-03", "2026-12-03").unwrap();
@@ -515,7 +571,12 @@ mod tests {
         let p = paths::main_path(tmp.path(), "/work/api", "s1");
         let mut f = std::fs::OpenOptions::new().append(true).open(p).unwrap();
         use std::io::Write;
-        writeln!(f, "{}", line("m3", "2026-12-03T11:00:00Z", "claude-opus-5-5", false, 4000)).unwrap();
+        writeln!(
+            f,
+            "{}",
+            line("m3", "2026-12-03T11:00:00Z", "claude-opus-5-5", false, 4000)
+        )
+        .unwrap();
         assert!(ingest_pass(&db, &cfg, Scope::All, 0, 1_796_300_200, None));
         let rows = db.usage_rows("2026-12-03", "2026-12-03").unwrap();
         assert_eq!(rows.iter().find(|r| !r.sidechain).unwrap().input, 7000);
@@ -528,13 +589,17 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         fixture(tmp.path());
         let db = Db::open_in_memory().unwrap();
-        db.insert_session(&session("s1", "/work/api", SessionStatus::Exited)).unwrap();
+        db.insert_session(&session("s1", "/work/api", SessionStatus::Exited))
+            .unwrap();
         let mut cfg = cfg_with_dir(tmp.path());
         let now = 1_796_300_000; // 2026-12-03 UTC
         ingest_pass(&db, &cfg, Scope::All, 0, now, None);
         let sent = Cell::new(0);
         let send = |_: &str, body: &str| {
-            assert!(!body.contains("s1") && !body.contains("/work"), "numbers only: {body}");
+            assert!(
+                !body.contains("s1") && !body.contains("/work"),
+                "numbers only: {body}"
+            );
             sent.set(sent.get() + 1);
             true
         };
@@ -547,10 +612,14 @@ mod tests {
         assert!(!budget_check(&db, &cfg, 0, now + 60, &send));
         assert_eq!(sent.get(), 1);
         // Next day, after new usage that day: warns again.
-        assert!(!budget_check(&db, &cfg, 0, now + 86_400, &send), "no usage that day");
+        assert!(
+            !budget_check(&db, &cfg, 0, now + 86_400, &send),
+            "no usage that day"
+        );
         // A notification the user was not shown does not use up the day.
         let db2 = Db::open_in_memory().unwrap();
-        db2.insert_session(&session("s1", "/work/api", SessionStatus::Exited)).unwrap();
+        db2.insert_session(&session("s1", "/work/api", SessionStatus::Exited))
+            .unwrap();
         ingest_pass(&db2, &cfg, Scope::All, 0, now, None);
         assert!(!budget_check(&db2, &cfg, 0, now, &|_, _| false));
         assert!(budget_check(&db2, &cfg, 0, now, &|_, _| true));
@@ -571,39 +640,67 @@ mod tests {
     #[test]
     fn json_by_model_equals_the_golden() {
         let db = Db::open_in_memory().unwrap();
-        let row = |kind: &str, owner: &str, model: &str, side: bool, input: u64, actual: Option<f64>| {
-            neil_storage::UsageDayRow {
-                owner_kind: kind.into(),
-                owner_id: owner.into(),
-                day: "2026-12-03".into(),
-                model: model.into(),
-                sidechain: side,
-                input,
-                output: input / 10,
-                cache_read: input * 2,
-                cache_write_5m: 0,
-                cache_write_1h: 0,
-                messages: 3,
-                usd_actual: actual,
-            }
-        };
-        db.replace_usage("session", "s1", &[
-            row("session", "s1", "claude-opus-5-5", false, 1_000_000, None),
-            row("session", "s1", "claude-haiku-5-5", true, 200_000, None),
-            row("session", "s1", "mystery-model", false, 5_000, None),
-        ]).unwrap();
-        db.add_usage(&row("subscription", "api-prs", "claude-haiku-5-5", false, 0, Some(0.42))).unwrap();
+        let row =
+            |kind: &str, owner: &str, model: &str, side: bool, input: u64, actual: Option<f64>| {
+                neil_storage::UsageDayRow {
+                    owner_kind: kind.into(),
+                    owner_id: owner.into(),
+                    day: "2026-12-03".into(),
+                    model: model.into(),
+                    sidechain: side,
+                    input,
+                    output: input / 10,
+                    cache_read: input * 2,
+                    cache_write_5m: 0,
+                    cache_write_1h: 0,
+                    messages: 3,
+                    usd_actual: actual,
+                }
+            };
+        db.replace_usage(
+            "session",
+            "s1",
+            &[
+                row("session", "s1", "claude-opus-5-5", false, 1_000_000, None),
+                row("session", "s1", "claude-haiku-5-5", true, 200_000, None),
+                row("session", "s1", "mystery-model", false, 5_000, None),
+            ],
+        )
+        .unwrap();
+        db.add_usage(&row(
+            "subscription",
+            "api-prs",
+            "claude-haiku-5-5",
+            false,
+            0,
+            Some(0.42),
+        ))
+        .unwrap();
         let cfg = Config::default();
         let d = collect(&db, &cfg, 0, 1_796_300_000);
-        let a = LedgerArgs { period: "all".into(), by: "model".into(), json: true };
+        let a = LedgerArgs {
+            period: "all".into(),
+            by: "model".into(),
+            json: true,
+        };
         let got = render(&d, &a);
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/ledger_by_model.json");
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/golden/ledger_by_model.json"
+        );
         if std::env::var_os("UPDATE_GOLDEN").is_some() {
             std::fs::write(path, &got).unwrap();
         }
         assert_eq!(got, include_str!("../tests/golden/ledger_by_model.json"));
         // By session: the sub-agents show as a sub-row.
-        let s = render(&d, &LedgerArgs { by: "session".into(), json: false, ..a });
+        let s = render(
+            &d,
+            &LedgerArgs {
+                by: "session".into(),
+                json: false,
+                ..a
+            },
+        );
         assert!(s.contains("sub-agents (3)"), "{s}");
     }
 }

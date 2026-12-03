@@ -17,6 +17,9 @@ All notable changes to this project are documented here.
 - `neil config set|unset|add|rm|rename` edit your user config with a printed diff: `rename` rewrites every reference to the entry, `rm` refuses while references exist (`--reassign-to` moves them). Only the user file is written, never `./neil.toml`, and not when it changed meanwhile.
 - Config: adding a first `[[environments]]` entry no longer fails with "global.default_environment: unknown environment". `global.default_environment` and `repos[].environment` are unset by default; a session takes its repository's, its profile's, the global, the entry `default`, the only entry, or the first entry (warning), in that order (docs/CONFIG.md). Several profiles and no `default_profile` is a warning (first by name), not an error. Unknown names in errors now list the defined ones; `cloud_env_id` is shape-checked.
 
+- Ledger view and `neil ledger [--period] [--by] [--json]`: tokens per day, session, model, profile and repo from local Claude transcripts, with a labelled, toggleable (`$`) USD estimate kept apart from reported cost; cloud sessions show `unknown`. Optional `[ledger] daily_warn_usd` sends one `budget_warn` notification per day (docs/LEDGER.md).
+- Feed view: subscription events with an unread watermark, list modes (time, subscription, unread), `space` / `shift+space` to mark read, `m` pause, `s` start a session, `o` open the source (docs/SUBSCRIPTIONS.md).
+
 ### Breaking
 
 - `Ctrl+,` opens the Settings view instead of the integrations hub (Settings → Integrations, `Enter`, opens the hub; bind `open_integrations` to keep a direct key). The top-bar "setup" and "Integrations" chips are gone; the Settings tab shows `!` instead. `j`/`k`, `h`/`l`, `Enter`, `o`, `/` and `[` `]` are now global keys (each view reads them for its list); `v` and `r` are new global keys.
