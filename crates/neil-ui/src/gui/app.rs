@@ -102,6 +102,8 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::DismissSetup
         | Cmd::OpenIntegrations(_)
         | Cmd::OpenAddTool
+        | Cmd::OpenCapabilities
+        | Cmd::ConfigureWithClaude(_)
         | Cmd::ApplyQuickFix(_) => Ok(()),
     };
     r.map_err(|e| neil_orchestrator::error_chain(&e))
@@ -608,6 +610,16 @@ fn Main() -> Element {
                     hsh.open_add_tool();
                     continue;
                 }
+                Cmd::OpenCapabilities => {
+                    super::capabilities::open(&mut ui.write());
+                    continue;
+                }
+                // Slice 5 starts the session; until then the user gets the command to run.
+                Cmd::ConfigureWithClaude(id) => {
+                    ui.write().toast =
+                        Some(crate::Toast::ok(crate::capabilities::configure_toast(id)));
+                    continue;
+                }
                 Cmd::OpenConfigFile(line) => {
                     sh.open_config(line);
                     continue;
@@ -981,6 +993,10 @@ fn Main() -> Element {
             if key_hub.clone().key(&c, typed) {
                 return;
             }
+            // So is "What can I do" (its chord closes nothing: Esc does).
+            if super::capabilities::key(&mut ui, &c, typed, &dispatch) {
+                return;
+            }
             // The safe-mode panel (S06): its own keys, modal while open.
             if *safe_open.peek() && ui.peek().safe_mode.is_some() {
                 let (pending, backup) = ui
@@ -1221,9 +1237,13 @@ fn Main() -> Element {
         .read()
         .as_ref()
         .and_then(super::integrations::screen_view);
+    let cap_view = super::capabilities::screen_view(&st);
     // Over a modal the toast must stay readable: drawn after it.
-    let toast_top =
-        setup_view.is_some() || safe_view.is_some() || explain_q.is_some() || hub_view.is_some();
+    let toast_top = setup_view.is_some()
+        || safe_view.is_some()
+        || explain_q.is_some()
+        || hub_view.is_some()
+        || cap_view.is_some();
     let fleet_empty = view::fleet_rows(&st.all, None).is_empty() && st.query.trim().is_empty();
     let checklist = st
         .setup
@@ -1450,6 +1470,9 @@ fn Main() -> Element {
             }
             if let Some(v) = hub_view {
                 super::integrations::HubOverlay { v }
+            }
+            if let Some(v) = cap_view {
+                super::capabilities::CapabilitiesOverlay { v, onaction: move |a| dispatch.call(a) }
             }
             if let Some(v) = setup_view {
                 super::setup::SetupOverlay {

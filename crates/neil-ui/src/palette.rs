@@ -304,6 +304,7 @@ fn commands(
         add("Copy the visible terminal page", "view", Action::CopyTerm);
     }
     add("Keyboard shortcuts", "view", Action::ToggleHelp);
+    add("What can I do", "overview", Action::OpenCapabilities);
     v
 }
 

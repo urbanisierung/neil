@@ -362,6 +362,8 @@ pub struct UiState {
     /// The integrations hub as the shell knows it. `None` (the default): no hub, no palette
     /// entries, no top-bar pill.
     pub integrations: Option<crate::integrations::HubInfo>,
+    /// The "What can I do" overlay while it is open.
+    pub capabilities: Option<crate::capabilities::CapUi>,
     /// Session info panel (`Shift+S`) instead of the inspector.
     pub info: bool,
     /// Newest `/context` report read off each session's screen, and when.

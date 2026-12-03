@@ -449,6 +449,8 @@ pub enum SetupCmd {
     },
     /// Open the integrations hub (setup has closed itself).
     OpenHub,
+    /// Close setup and open "What can I do".
+    OpenCapabilities,
     /// Show a short message.
     Notice(String),
 }
@@ -1826,6 +1828,11 @@ fn on_page_key(ui: &mut SetupUi, p: Page, k: K) -> Vec<SetupCmd> {
             cmd.map(SetupCmd::Copy).into_iter().collect()
         }
         (Page::Integrations, K::Char('o')) => open_hub(ui),
+        (Page::Review, K::Char('w')) => {
+            let mut cmds = ui.close();
+            cmds.push(SetupCmd::OpenCapabilities);
+            cmds
+        }
         (Page::Review, K::Space) => row_action(ui),
         (Page::Review, K::Enter) => ui.done_with(p, None),
         (_, K::Enter) => {
@@ -2875,6 +2882,7 @@ pub fn hints(ui: &SetupUi) -> Vec<SetupHint> {
             if rows > 0 {
                 out.push(h(&[" "], "go to page"));
             }
+            out.push(h(&["w"], "See everything Neil can do"));
         }
     }
     if p != Page::Config {

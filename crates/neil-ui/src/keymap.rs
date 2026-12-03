@@ -299,6 +299,13 @@ pub enum Action {
     OpenIntegrations(Option<neil_core::integrations::Id>),
     /// The hub's "Add a tool" form: the steps of `neil tools add` (`add_tool`).
     AddTool,
+    /// "What can I do": every capability with its status and one action (`open_capabilities`).
+    OpenCapabilities,
+    /// "Configure with Claude" for one capability (its id) or globally (`None`). Palette /
+    /// overlay only; not bindable.
+    ConfigureWithClaude(Option<&'static str>),
+    /// Show where a capability is documented (a path from the repository root; overlay only).
+    OpenDocs(&'static str),
     /// Safe mode: ask about quick fix `n` (1-9; the row's number key, not bindable).
     QuickFix(u8),
     /// Safe mode: apply the fix that was asked about.
@@ -363,6 +370,7 @@ impl Action {
             "open_setup" => Self::OpenSetup(None),
             "open_integrations" => Self::OpenIntegrations(None),
             "add_tool" => Self::AddTool,
+            "open_capabilities" => Self::OpenCapabilities,
             _ => {
                 if let Some(n) = s.strip_prefix("open_integrations:") {
                     return neil_core::integrations::Id::parse(n)
@@ -413,6 +421,8 @@ fn chord(s: &str) -> KeyChord {
 /// Alt is avoided on purpose: Option on a Mac types another character, so the chord would
 /// never arrive. `Shift+C` held this place before.
 pub const INTEGRATIONS_KEY: &str = "ctrl+,";
+/// "What can I do" (`open_capabilities`).
+pub const CAPABILITIES_KEY: &str = "ctrl+shift+h";
 
 /// Leaves terminal focus. A `Ctrl+Shift` chord: a terminal sends the same byte for
 /// `Ctrl+Shift+T` as for `Ctrl+T`, so applications never need the Shift form (terminal
@@ -469,6 +479,7 @@ pub fn default_bindings() -> Vec<(&'static str, Action)> {
         ("ctrl+t", ToggleTheme),
         ("shift+i", ToggleInbox),
         (INTEGRATIONS_KEY, OpenIntegrations(None)),
+        (CAPABILITIES_KEY, OpenCapabilities),
         ("shift+a", ToggleAdvance),
         ("f", FollowUp),
         ("shift+j", MarkDown),

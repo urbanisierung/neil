@@ -2534,6 +2534,8 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         | Cmd::DismissSetup
         | Cmd::OpenIntegrations(_)
         | Cmd::OpenAddTool
+        | Cmd::OpenCapabilities
+        | Cmd::ConfigureWithClaude(_)
         | Cmd::ApplyQuickFix(_) => {
             return None;
         }

@@ -106,6 +106,11 @@ pub enum Cmd {
     OpenIntegrations(Option<neil_core::integrations::Id>),
     /// Open the hub on the "Add a tool" form.
     OpenAddTool,
+    /// Open "What can I do" (the shell builds it from the registry).
+    OpenCapabilities,
+    /// "Configure with Claude" for one capability or (`None`) everything. Slice 5 starts the
+    /// session; until then the shell shows the command line to run.
+    ConfigureWithClaude(Option<&'static str>),
     /// Safe mode: apply this fix after the confirm. The shell reads the file, calls
     /// `QuickFix::render`, writes with `write::write` (backup, atomic) and reloads.
     ApplyQuickFix(crate::model::QuickFix),
@@ -505,6 +510,12 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         Action::OpenSetup(step) => vec![Cmd::OpenSetup(step)],
         Action::OpenSetupPage(p) => vec![Cmd::OpenSetupPage(p)],
         Action::OpenIntegrations(id) => vec![Cmd::OpenIntegrations(id)],
+        Action::OpenCapabilities => {
+            st.help = false;
+            vec![Cmd::OpenCapabilities]
+        }
+        Action::ConfigureWithClaude(id) => vec![Cmd::ConfigureWithClaude(id)],
+        Action::OpenDocs(p) => toast(st, &format!("Documented in {p}")),
         Action::AddTool if st.integrations.is_some() => vec![Cmd::OpenAddTool],
         Action::AddTool => toast(st, "Integrations are not available here"),
         Action::OpenConfigFile => vec![Cmd::OpenConfigFile(None)],

@@ -283,6 +283,13 @@ pub fn view(km: &Keymap, cfg: &Config, query: &str, page: usize, height: f32) ->
         keys: "type".into(),
         label: "search".into(),
     });
+    // A link to the overview of everything Neil can do.
+    if let Some(keys) = km.key_for(&Action::OpenCapabilities) {
+        hints.push(Hint {
+            keys,
+            label: "what can I do".into(),
+        });
+    }
     hints.push(Hint {
         keys: "Esc".into(),
         label: if query.is_empty() {

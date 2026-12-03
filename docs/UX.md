@@ -307,6 +307,11 @@ Neil never needs a config to start. No config file means built-in defaults; the 
 
 Everything Neil talks to in one list, sorted worst first (spec: [design/integrations-onboarding.md](design/integrations-onboarding.md), guide: [INTEGRATIONS.md](INTEGRATIONS.md)). Open it with `Ctrl+,`, palette "Integrations" / "Connect: <name>", or the top-bar pill "Integrations · N need you" (only while N > 0, never with `NEIL_NO_SETUP=1`). Modal like setup; re-checks and tests run off the UI thread and never block keys.
 
+### What can I do
+
+Every capability in one list, grouped by category: title, one-line summary, status (a word plus a shape, never colour alone), where its settings come from (`user` / `project` / `system` / `default`) and one action. Open it with `Ctrl+Shift+H` (bindable as `open_capabilities`), palette "What can I do", the `?` help footer, or `w` on the last setup page ("See everything Neil can do"). `Enter` runs the row's action, `/` filters, `c` / `Shift+C` is "Configure with Claude" for the row / everything (until the session start lands it shows the command `neil config prompt --item <id>`). Spec: [design/discoverability.md](design/discoverability.md).
+
+
 - **List** (`100-integrations-hub`): header "2 need you · 7 connected · 3 off"; each row: name, what was found (mono), the purpose (dim), the status tag. `j`/`k` move, `Enter` opens (on the first missing field), `t` tests the row, `T` tests every connected one, `r` re-checks, `Esc` closes.
 - **Connected card** (`101-integration-connected`): Found, each fact with its source (`PATH`, `gh auth status`, `keychain`), and the test output.
 - **Needs setup** (`102-integration-token`): numbered steps to get the token, `o` opens the page where the key is made, the scopes in words, a masked field (bullets and a length, never a character; `Ctrl+V` pastes; a value with spaces is refused while typing), required fields with their one-line help and where to find the value; optional fields under "More" (`m`). `Enter` stores the secret, saves the fields and runs the test.

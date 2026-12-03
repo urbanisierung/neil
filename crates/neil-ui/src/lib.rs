@@ -2,6 +2,7 @@
 //! Feature-free UI core: view-model, keymap, wizard, reducer, HTML. GUI is behind `gui`.
 pub mod actions;
 pub mod bulk;
+pub mod capabilities;
 pub mod clip;
 pub mod contrast;
 pub mod decision;
@@ -31,7 +32,9 @@ pub mod wizard;
 pub mod zoom;
 
 pub use actions::{Cmd, ReduceCtx, anu_previewed, backspace, reduce, set_board, type_text};
-pub use keymap::{Action, INTEGRATIONS_KEY, KeyChord, Keymap, TERM_LEAVE_KEY, default_bindings};
+pub use keymap::{
+    Action, CAPABILITIES_KEY, INTEGRATIONS_KEY, KeyChord, Keymap, TERM_LEAVE_KEY, default_bindings,
+};
 pub use model::{
     AnuAct, AnuLine, BrowserLink, ClaudeLink, Confirm, ConfirmKind, HeaderBar, Layout, Mode,
     Notice, PluginCommand, PrInfo, PrLink, ScheduleLine, ScheduleOp, SessionDetail, TermSnap,
