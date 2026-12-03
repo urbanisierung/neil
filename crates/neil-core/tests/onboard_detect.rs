@@ -79,6 +79,30 @@ impl Probe for FakeProbe {
         let line = format!("{} {}", bin.display(), args.join(" "));
         self.cmds.get(line.trim()).cloned()
     }
+    /// A command run with a `CLAUDE_CONFIG_DIR` is looked up as `CLAUDE_CONFIG_DIR=<d> <line>`
+    /// first; a run with a whole environment must not see `ANTHROPIC_API_KEY`.
+    fn run_with(
+        &self,
+        bin: &Path,
+        args: &[&str],
+        env: Option<&[(String, String)]>,
+        _cwd: Option<&Path>,
+        timeout: Duration,
+    ) -> Option<(i32, String)> {
+        if let Some(env) = env {
+            assert!(
+                env.iter().all(|(k, _)| k != "ANTHROPIC_API_KEY"),
+                "a probe gets the session's environment, not Neil's: {env:?}"
+            );
+            if let Some((_, d)) = env.iter().find(|(k, _)| k == "CLAUDE_CONFIG_DIR") {
+                let line = format!("CLAUDE_CONFIG_DIR={d} {} {}", bin.display(), args.join(" "));
+                if let Some(hit) = self.cmds.get(line.trim()) {
+                    return Some(hit.clone());
+                }
+            }
+        }
+        self.run(bin, args, timeout)
+    }
 }
 
 fn limits() -> Limits {
@@ -224,11 +248,12 @@ fn login_states() {
     p.file("/home/u/.claude/.credentials.json");
     assert_eq!(run(&p).login, Login::Present);
     assert_eq!(run(&FakeProbe::default()).login, Login::Unknown);
-    // CLAUDE_CONFIG_DIR is honoured.
+    // Neil's own CLAUDE_CONFIG_DIR never reaches a session (only a profile's does), so
+    // the login a session would use is the one in ~/.claude.
     let mut p = FakeProbe::default();
     p.file("/cfg/.credentials.json");
     p.env.insert("CLAUDE_CONFIG_DIR".into(), "/cfg".into());
-    assert_eq!(run(&p).login, Login::Present);
+    assert_eq!(run(&p).login, Login::Unknown);
 }
 
 const AUTH: &str = "/usr/local/bin/claude auth status --json";
@@ -592,4 +617,97 @@ fn opencode_on_path_or_configured_path() {
     p.file("/opt/oc/opencode");
     let d = detect(&p, &cfg, Path::new(HOME), Path::new("/tmp/x"), limits());
     assert_eq!(d.opencode, Some(PathBuf::from("/opt/oc/opencode")));
+}
+
+const PROFILES: &str = r#"
+[global]
+default_profile = "work"
+[profiles.work]
+claude_bin = "~/w/claude"
+claude_config_dir = "~/.claude-work"
+opencode_bin = "/opt/w/opencode"
+work_dirs = ["~/src/acme"]
+[profiles.personal]
+"#;
+
+/// Setup checks what a session of the active profile runs: its `claude_bin`, its
+/// `CLAUDE_CONFIG_DIR` (login), its `opencode_bin`; not `global.*` and Neil's own env.
+#[test]
+fn probes_follow_the_active_profile() {
+    let cfg = neil_core::config::load_str(PROFILES).unwrap();
+    let mut p = claude_probe();
+    p.env
+        .insert("ANTHROPIC_API_KEY".into(), "sk-neil-own".into());
+    p.env.insert("CLAUDE_CONFIG_DIR".into(), "/neil/own".into());
+    p.file("/home/u/w/claude")
+        .file("/opt/w/opencode")
+        .cmd("/home/u/w/claude --version", 0, "3.0.0 (Claude Code)")
+        // Signed in only in the profile's config folder.
+        .cmd(
+            "/home/u/w/claude auth status --json",
+            1,
+            r#"{"loggedIn":false}"#,
+        )
+        .cmd(
+            "CLAUDE_CONFIG_DIR=/home/u/.claude-work /home/u/w/claude auth status --json",
+            0,
+            r#"{"loggedIn":true}"#,
+        );
+    let d = detect(&p, &cfg, Path::new(HOME), Path::new("/tmp/x"), limits());
+    match &d.claude {
+        Claude::Found { path, version, .. } => {
+            assert_eq!(path, &PathBuf::from("/home/u/w/claude"));
+            assert_eq!(version.as_deref(), Some("3.0.0"));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(d.login, Login::Present);
+    assert_eq!(d.opencode, Some(PathBuf::from("/opt/w/opencode")));
+    // NEIL_PROFILE picks another profile: plain claude, no profile config dir.
+    p.env.insert("NEIL_PROFILE".into(), "personal".into());
+    let d = detect(&p, &cfg, Path::new(HOME), Path::new("/tmp/x"), limits());
+    assert!(
+        matches!(&d.claude, Claude::Found { path, .. } if path == Path::new("/usr/local/bin/claude")),
+        "{:?}",
+        d.claude
+    );
+    // The login file fallback looks in the profile's folder, not Neil's CLAUDE_CONFIG_DIR.
+    let mut p = FakeProbe::default();
+    p.env.insert("CLAUDE_CONFIG_DIR".into(), "/neil/own".into());
+    p.file("/home/u/w/claude")
+        .file("/home/u/.claude-work/.credentials.json");
+    let d = detect(&p, &cfg, Path::new(HOME), Path::new("/tmp/x"), limits());
+    assert_eq!(d.login, Login::Present);
+}
+
+#[test]
+fn claude_run_is_the_session_environment() {
+    use neil_core::onboard::claude_run;
+    let cfg = neil_core::config::load_str(PROFILES).unwrap();
+    let inherited = vec![
+        ("PATH".to_string(), "/usr/bin".to_string()),
+        ("ANTHROPIC_API_KEY".to_string(), "sk".to_string()),
+        ("CLAUDE_CONFIG_DIR".to_string(), "/neil/own".to_string()),
+    ];
+    let r = claude_run(&cfg, "work", Path::new(HOME), inherited.clone());
+    assert_eq!(r.bin, "~/w/claude");
+    assert!(r.env.contains(&("PATH".into(), "/usr/bin".into())));
+    assert!(
+        r.env
+            .contains(&("CLAUDE_CONFIG_DIR".into(), "/home/u/.claude-work".into()))
+    );
+    assert!(!r.env.iter().any(|(k, _)| k == "ANTHROPIC_API_KEY"));
+    assert_eq!(r.config_dir, PathBuf::from("/home/u/.claude-work"));
+    assert_eq!(
+        r.claude_json,
+        PathBuf::from("/home/u/.claude-work/.claude.json")
+    );
+    assert_eq!(r.work_dirs, vec![PathBuf::from("/home/u/src/acme")]);
+    // A profile without overrides: claude's defaults under the user's home; Neil's own
+    // CLAUDE_CONFIG_DIR does not reach a session, so it is not used either.
+    let r = claude_run(&cfg, "personal", Path::new(HOME), inherited);
+    assert_eq!(r.bin, "claude");
+    assert_eq!(r.config_dir, PathBuf::from("/home/u/.claude"));
+    assert_eq!(r.claude_json, PathBuf::from("/home/u/.claude.json"));
+    assert!(!r.env.iter().any(|(k, _)| k == "CLAUDE_CONFIG_DIR"));
 }

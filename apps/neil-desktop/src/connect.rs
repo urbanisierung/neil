@@ -23,7 +23,8 @@ use neil_core::integrations::{
     WorkflowSecret, spec,
 };
 use neil_core::onboard::{
-    AUTH_TIMEOUT, Claude, Limits, Login, Probe, SystemProbe, claude_login, detect_claude,
+    AUTH_TIMEOUT, Claude, ClaudeRun, Limits, Login, Probe, SystemProbe, claude_login,
+    detect_claude,
     write::{self, Edits, Mode},
 };
 use std::{
@@ -350,12 +351,18 @@ pub fn gather(ctx: &Ctx) -> Facts {
     gather_with(ctx, &cfg, &profile, true)
 }
 
+/// How a session of `profile` runs `claude` (program, environment, config folder).
+fn claude_run_of(cfg: &Config, profile: &str, home: &Path) -> ClaudeRun {
+    neil_core::onboard::claude_run(cfg, profile, home, std::env::vars())
+}
+
 fn gather_with(ctx: &Ctx, cfg: &Config, profile: &str, probes: bool) -> Facts {
     let p = SystemProbe;
     let home = home();
+    let run = claude_run_of(cfg, profile, &home);
     let (claude, gh) = if probes {
         std::thread::scope(|s| {
-            let c = s.spawn(|| claude_facts(&p, cfg, &home));
+            let c = s.spawn(|| claude_facts(&p, &run, &home));
             let g = s.spawn(|| gh_facts(&p, cfg));
             (c.join().unwrap_or_default(), g.join().unwrap_or_default())
         })
@@ -371,7 +378,7 @@ fn gather_with(ctx: &Ctx, cfg: &Config, profile: &str, probes: bool) -> Facts {
         gh,
         slack: ig::SlackFacts {
             via: if probes {
-                slack_via(&SystemSlackSource, cfg, &home)
+                slack_via(&SystemSlackSource, &run)
             } else {
                 None
             },
@@ -397,17 +404,17 @@ fn gather_with(ctx: &Ctx, cfg: &Config, profile: &str, probes: bool) -> Facts {
     }
 }
 
-fn claude_facts(p: &dyn Probe, cfg: &Config, home: &Path) -> ClaudeFacts {
-    let c = detect_claude(p, &cfg.global.claude_bin, home, &Limits::default());
-    let dir = p
-        .env("CLAUDE_CONFIG_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".claude"));
+/// Claude as a session of the profile runs it: its `claude_bin`, its environment (login).
+fn claude_facts(p: &dyn Probe, run: &ClaudeRun, home: &Path) -> ClaudeFacts {
+    let c = detect_claude(p, &run.bin, home, &Limits::default());
     let login = match &c {
-        Claude::Found { path, .. } => claude_login(p, path, &[], None, &dir, AUTH_TIMEOUT),
+        Claude::Found { path, .. } => {
+            let cwd = run.work_dirs.first().map(PathBuf::as_path);
+            claude_login(p, path, Some(&run.env), cwd, &run.config_dir, AUTH_TIMEOUT)
+        }
         _ => Login::Unknown,
     };
-    let configured = cfg.global.claude_bin.clone();
+    let configured = run.bin.clone();
     match c {
         Claude::Found { path, version, .. } => ClaudeFacts {
             checked: true,
@@ -472,19 +479,25 @@ fn gh_facts(_p: &dyn Probe, cfg: &Config) -> GhFacts {
 /// What the Slack detection reads: `claude mcp list` and Claude's JSON files. Injectable.
 trait SlackSource {
     /// Output of `claude mcp list`; `None` when Claude is missing, fails or is too slow.
-    fn mcp_list(&self, claude_bin: &str) -> Option<String>;
+    /// Run with the profile's program and session environment.
+    fn mcp_list(&self, run: &ClaudeRun) -> Option<String>;
     fn read(&self, path: &Path) -> Option<String>;
-    fn env(&self, key: &str) -> Option<String>;
     fn cwd(&self) -> Option<PathBuf>;
 }
 
 struct SystemSlackSource;
 
 impl SlackSource for SystemSlackSource {
-    fn mcp_list(&self, claude_bin: &str) -> Option<String> {
-        let bin = find_bin(&SystemProbe, claude_bin, &home())?;
+    fn mcp_list(&self, run: &ClaudeRun) -> Option<String> {
+        let bin = find_bin(&SystemProbe, &run.bin, &home())?;
         // `claude mcp list` checks each server's health itself; Neil adds no request.
-        match run_capture(&bin, &["mcp", "list"], Duration::from_secs(4)) {
+        match run_capture_env(
+            &bin,
+            &["mcp", "list"],
+            Some(&run.env),
+            None,
+            Duration::from_secs(4),
+        ) {
             Some((0, out)) => Some(out),
             _ => None,
         }
@@ -496,9 +509,6 @@ impl SlackSource for SystemSlackSource {
             .then(|| std::fs::read_to_string(path).ok())
             .flatten()
     }
-    fn env(&self, key: &str) -> Option<String> {
-        std::env::var(key).ok().filter(|v| !v.is_empty())
-    }
     fn cwd(&self) -> Option<PathBuf> {
         std::env::current_dir().ok()
     }
@@ -506,29 +516,30 @@ impl SlackSource for SystemSlackSource {
 
 /// Slack through Claude: a Slack MCP server / connector Claude Code has. `claude mcp list`
 /// first (health, and connectors that have no file), then the config files:
-/// `~/.claude.json`, the Claude config dir's `settings.json`, the project's `.mcp.json` and
-/// `.claude/settings*.json`. Reads only; never a value or header.
-fn slack_via(src: &dyn SlackSource, cfg: &Config, home: &Path) -> Option<ig::SlackVia> {
+/// `.claude.json`, the Claude config dir's `settings.json` (both of the active profile), the
+/// project's `.mcp.json` and `.claude/settings*.json`. Reads only; never a value or header.
+fn slack_via(src: &dyn SlackSource, run: &ClaudeRun) -> Option<ig::SlackVia> {
     let cwd = src.cwd();
     let cwd_s = cwd
         .as_deref()
         .map(|c| c.to_string_lossy().into_owned())
         .unwrap_or_default();
     let cli = src
-        .mcp_list(&cfg.global.claude_bin)
+        .mcp_list(run)
         .map(|o| ig::parse_mcp_list(&o))
         .unwrap_or_default();
-    let dir = src
-        .env("CLAUDE_CONFIG_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".claude"));
+    let json_label = if run.claude_json == run.home.join(".claude.json") {
+        "~/.claude.json"
+    } else {
+        "Claude .claude.json"
+    };
     let mut files: Vec<(String, PathBuf)> = vec![
-        ("~/.claude.json".into(), home.join(".claude.json")),
-        ("Claude settings.json".into(), dir.join("settings.json")),
+        (json_label.into(), run.claude_json.clone()),
+        (
+            "Claude settings.json".into(),
+            run.config_dir.join("settings.json"),
+        ),
     ];
-    if dir != home.join(".claude") {
-        files.push(("Claude .claude.json".into(), dir.join(".claude.json")));
-    }
     if let Some(c) = &cwd {
         files.push((".mcp.json".into(), c.join(".mcp.json")));
         files.push((
@@ -791,9 +802,27 @@ pub fn reports(ctx: &Ctx) -> Vec<Report> {
 
 /// Run `bin args` with stdout and stderr captured (16 KiB each), killed after `timeout`.
 fn run_capture(bin: &Path, args: &[&str], timeout: Duration) -> Option<(i32, String)> {
+    run_capture_env(bin, args, None, None, timeout)
+}
+
+/// [`run_capture`] with exactly the variables `env` (Neil's own when `None`) in `cwd`.
+fn run_capture_env(
+    bin: &Path,
+    args: &[&str],
+    env: Option<&[(String, String)]>,
+    cwd: Option<&Path>,
+    timeout: Duration,
+) -> Option<(i32, String)> {
     use std::process::{Command, Stdio};
-    let mut child = Command::new(bin)
-        .args(args)
+    let mut cmd = Command::new(bin);
+    cmd.args(args);
+    if let Some(env) = env {
+        cmd.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
+    }
+    if let Some(d) = cwd.filter(|d| d.is_dir()) {
+        cmd.current_dir(d);
+    }
+    let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -888,8 +917,8 @@ async fn run_test(
     let home = home();
     match id {
         Id::Claude => {
-            let cfg2 = cfg.clone();
-            let Some(c) = blocking(move || claude_facts(&SystemProbe, &cfg2, &home)).await else {
+            let run = claude_run_of(cfg, profile, &home);
+            let Some(c) = blocking(move || claude_facts(&SystemProbe, &run, &home)).await else {
                 return TestOutcome::failed(vec!["Claude Code could not be checked".into()]);
             };
             let Some(path) = c.path else {
@@ -2436,62 +2465,107 @@ nested = [{ W = { secret = "other" } }]"#,
         );
     }
 
+    #[derive(Default)]
     struct FakeSource {
         list: Option<&'static str>,
         files: Vec<(&'static str, &'static str)>,
+        /// `(bin, CLAUDE_CONFIG_DIR)` of each `mcp list`.
+        ran: std::sync::Mutex<Vec<(String, Option<String>)>>,
+        read: std::sync::Mutex<Vec<PathBuf>>,
+    }
+    impl FakeSource {
+        fn new(list: Option<&'static str>, files: Vec<(&'static str, &'static str)>) -> Self {
+            Self {
+                list,
+                files,
+                ..Self::default()
+            }
+        }
     }
     impl SlackSource for FakeSource {
-        fn mcp_list(&self, _: &str) -> Option<String> {
+        fn mcp_list(&self, run: &ClaudeRun) -> Option<String> {
+            let dir = run
+                .env
+                .iter()
+                .find(|(k, _)| k == "CLAUDE_CONFIG_DIR")
+                .map(|(_, v)| v.clone());
+            self.ran.lock().unwrap().push((run.bin.clone(), dir));
             self.list.map(String::from)
         }
         fn read(&self, path: &Path) -> Option<String> {
+            self.read.lock().unwrap().push(path.to_path_buf());
             self.files
                 .iter()
                 .find(|(n, _)| path.ends_with(n))
                 .map(|(_, t)| t.to_string())
-        }
-        fn env(&self, _: &str) -> Option<String> {
-            None
         }
         fn cwd(&self) -> Option<PathBuf> {
             Some("/w".into())
         }
     }
 
+    fn run_of(cfg: &Config, profile: &str) -> ClaudeRun {
+        neil_core::onboard::claude_run(cfg, profile, Path::new("/h"), Vec::new())
+    }
+
+    /// `claude mcp list` and Claude's files are those of the active profile.
+    #[test]
+    fn slack_uses_the_profile_claude_and_config_dir() {
+        let cfg = neil_core::config::load_str(
+            "[profiles.work]\nclaude_bin = \"/opt/claude-w\"\nclaude_config_dir = \"~/.claude-work\"\n",
+        )
+        .unwrap();
+        let src = FakeSource::new(None, vec![]);
+        assert!(slack_via(&src, &run_of(&cfg, "work")).is_none());
+        assert_eq!(
+            src.ran.lock().unwrap().clone(),
+            vec![(
+                "/opt/claude-w".to_string(),
+                Some("/h/.claude-work".to_string())
+            )]
+        );
+        let read = src.read.lock().unwrap().clone();
+        assert!(
+            read.contains(&PathBuf::from("/h/.claude-work/.claude.json")),
+            "{read:?}"
+        );
+        assert!(
+            read.contains(&PathBuf::from("/h/.claude-work/settings.json")),
+            "{read:?}"
+        );
+        assert!(
+            !read.contains(&PathBuf::from("/h/.claude.json")),
+            "{read:?}"
+        );
+    }
+
     #[test]
     fn slack_is_found_via_claude_list_then_files() {
-        let cfg = Config::default();
-        let home = Path::new("/h");
-        let none = FakeSource {
-            list: None,
-            files: vec![],
-        };
-        assert!(slack_via(&none, &cfg, home).is_none());
-        let listed = FakeSource {
-            list: Some("claude.ai Slack: https://mcp.slack.com/mcp - ✓ Connected\n"),
-            files: vec![],
-        };
-        let v = slack_via(&listed, &cfg, home).unwrap();
+        let run = run_of(&Config::default(), "default");
+        let none = FakeSource::new(None, vec![]);
+        assert!(slack_via(&none, &run).is_none());
+        let listed = FakeSource::new(
+            Some("claude.ai Slack: https://mcp.slack.com/mcp - ✓ Connected\n"),
+            vec![],
+        );
+        let v = slack_via(&listed, &run).unwrap();
         assert_eq!(
             (v.name.as_str(), v.health.as_str()),
             ("claude.ai Slack", "connected")
         );
         // Claude missing: the files still tell.
-        let files = FakeSource {
-            list: None,
-            files: vec![(
+        let files = FakeSource::new(
+            None,
+            vec![(
                 ".mcp.json",
                 r#"{"mcpServers":{"slack":{"url":"https://mcp.slack.com/mcp"}}}"#,
             )],
-        };
-        let v = slack_via(&files, &cfg, home).unwrap();
+        );
+        let v = slack_via(&files, &run).unwrap();
         assert_eq!((v.name.as_str(), v.source.as_str()), ("slack", ".mcp.json"));
         // Garbage in either place is tolerated.
-        let junk = FakeSource {
-            list: Some("error: boom"),
-            files: vec![("settings.json", "{{{")],
-        };
-        assert!(slack_via(&junk, &cfg, home).is_none());
+        let junk = FakeSource::new(Some("error: boom"), vec![("settings.json", "{{{")]);
+        assert!(slack_via(&junk, &run).is_none());
     }
 
     #[test]

@@ -4,7 +4,10 @@
 //! an error. The API is synchronous; callers run it on a blocking thread.
 
 use super::probe::Probe;
-use crate::{config::Config, ids::RepoSlug};
+use crate::{
+    config::{Config, DEFAULT_PROFILE, PROFILE_ENV, profile::INHERITED_ENV},
+    ids::RepoSlug,
+};
 use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
@@ -104,12 +107,13 @@ pub fn parse_auth_status(out: &str) -> Option<bool> {
 }
 
 /// Whether the `claude` at `bin` is signed in: `claude auth status --json` run with `env`
-/// (the profile's `CLAUDE_CONFIG_DIR` / `HOME`) in `cwd`; without a usable answer in
-/// `timeout`, a `.credentials.json` in `config_dir` means present, else unknown.
+/// (a session's whole environment, see [`super::ClaudeRun`]; Neil's own when `None`) in
+/// `cwd`; without a usable answer in `timeout`, a `.credentials.json` in `config_dir` means
+/// present, else unknown.
 pub fn claude_login(
     p: &dyn Probe,
     bin: &Path,
-    env: &[(String, String)],
+    env: Option<&[(String, String)]>,
     cwd: Option<&Path>,
     config_dir: &Path,
     timeout: Duration,
@@ -273,24 +277,49 @@ impl Detected {
     }
 }
 
-/// Detect everything. Never fails; never writes. `cwd` is the process working directory.
+/// Detect everything for the active profile (`NEIL_PROFILE`, `global.default_profile`, …).
+/// Never fails; never writes. `cwd` is the process working directory.
 pub fn detect(p: &dyn Probe, cfg: &Config, home: &Path, cwd: &Path, limits: Limits) -> Detected {
+    detect_profile(p, cfg, None, home, cwd, limits)
+}
+
+/// [`detect`] for profile `profile` (`--profile`; `None`: the active one). Claude is probed
+/// as that profile's sessions run it: its `claude_bin` and `opencode_bin`, and the session
+/// environment (its `CLAUDE_CONFIG_DIR` / `HOME`, not Neil's own) for the login.
+pub fn detect_profile(
+    p: &dyn Probe,
+    cfg: &Config,
+    profile: Option<&str>,
+    home: &Path,
+    cwd: &Path,
+    limits: Limits,
+) -> Detected {
     let deadline = Instant::now() + limits.total;
     let l = &limits;
+    let name = crate::config::active_profile_name(cfg, profile, p.env(PROFILE_ENV).as_deref())
+        .unwrap_or_else(|_| DEFAULT_PROFILE.to_string());
+    let inherited = INHERITED_ENV
+        .iter()
+        .chain(&["LC_ALL", "LC_CTYPE"])
+        .filter_map(|k| Some((k.to_string(), p.env(k)?)));
+    let cr = super::claude_run(cfg, &name, home, inherited);
+    let cr = &cr;
+    let oc_bin = crate::config::profile(cfg, &name)
+        .map(|pr| pr.opencode_bin(cfg).to_string())
+        .unwrap_or_else(|| cfg.global.opencode_bin.clone());
     std::thread::scope(|s| {
         // `--version` and `auth status` run side by side: each may take a cold node start.
-        let login = s.spawn(|| {
-            let dir = config_dir(p, home);
-            match locate_claude(p, &cfg.global.claude_bin, home) {
-                Ok((bin, _)) => {
-                    let left = deadline.saturating_duration_since(Instant::now());
-                    claude_login(p, &bin, &[], None, &dir, left.min(AUTH_TIMEOUT))
-                }
-                Err(_) => claude_login(p, Path::new(""), &[], None, &dir, Duration::ZERO),
+        let login = s.spawn(|| match locate_claude(p, &cr.bin, home) {
+            Ok((bin, _)) => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                let cwd = cr.work_dirs.first().map(PathBuf::as_path);
+                let t = left.min(AUTH_TIMEOUT);
+                claude_login(p, &bin, Some(&cr.env), cwd, &cr.config_dir, t)
             }
+            Err(_) => claude_login(p, Path::new(""), None, None, &cr.config_dir, Duration::ZERO),
         });
         let claude = s.spawn(|| {
-            let claude = claude_until(p, &cfg.global.claude_bin, home, l, deadline);
+            let claude = claude_until(p, &cr.bin, home, l, deadline);
             (
                 claude,
                 extra_logins(p, home),
@@ -311,7 +340,7 @@ pub fn detect(p: &dyn Probe, cfg: &Config, home: &Path, cwd: &Path, limits: Limi
                     None => Gh::Unknown,
                 },
             };
-            let oc = &cfg.global.opencode_bin;
+            let oc = &oc_bin;
             let oc_path = expand_home(oc, home);
             let opencode = if oc_path.is_absolute() {
                 p.is_file(&oc_path).then_some(oc_path)
@@ -501,13 +530,6 @@ fn edit_distance(a: &str, b: &str) -> usize {
         prev = cur;
     }
     prev[b.len()]
-}
-
-fn config_dir(p: &dyn Probe, home: &Path) -> PathBuf {
-    match p.env("CLAUDE_CONFIG_DIR") {
-        Some(d) => PathBuf::from(d),
-        None => home.join(".claude"),
-    }
 }
 
 fn extra_logins(p: &dyn Probe, home: &Path) -> Vec<String> {
