@@ -1,6 +1,8 @@
 //! Composition root: config → validated → everything wired.
 use anyhow::{Context, Result, anyhow};
-use neil_backend::{CloudCliBackend, FleetBackend, LocalClaudeBackend, SessionBackend};
+use neil_backend::{
+    CloudCliBackend, FleetBackend, LocalClaudeBackend, LocalOpencodeBackend, SessionBackend,
+};
 use neil_board::{Board, BoardFilter, BoardInput, Gate, Overlay, PrView, SessionView, build};
 use neil_bridge::{CommBridge, OsNotifyBridge};
 use neil_core::{
@@ -514,11 +516,14 @@ pub fn build_wire(paths: &[PathBuf], profile: Option<&str>) -> Result<Wire> {
 
 fn fleet_backend() -> Arc<dyn SessionBackend> {
     Arc::new(crate::tools::ToolingBackend {
-        // Mixed fleet: `claude --cloud` sessions and local `claude` sessions side by side.
-        inner: Arc::new(FleetBackend::new(
-            Arc::new(CloudCliBackend::new()),
-            Arc::new(LocalClaudeBackend::new()),
-        )),
+        // Mixed fleet: `claude --cloud`, local `claude` and local `opencode` side by side.
+        inner: Arc::new(
+            FleetBackend::new(
+                Arc::new(CloudCliBackend::new()),
+                Arc::new(LocalClaudeBackend::new()),
+            )
+            .with_opencode(Arc::new(LocalOpencodeBackend::new())),
+        ),
         file: neil_tools::Registry::default_path(),
         anu_file: neil_anu::AnuFile::default_path(),
     })
@@ -696,6 +701,8 @@ impl Wire {
                     // An unreadable column reads as the default (cloud), like a legacy row.
                     location: r.location.parse().unwrap_or_default(),
                     work_dir: r.work_dir.clone(),
+                    // Unreadable reads as claude (every row before the column existed).
+                    agent: r.agent.parse().unwrap_or_default(),
                 }
             })
             .collect()

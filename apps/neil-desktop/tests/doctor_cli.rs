@@ -99,7 +99,8 @@ fn doctor_json() {
     assert_eq!(
         ids,
         [
-            "config", "files", "claude", "login", "git", "gh", "data_dir", "keychain", "notify"
+            "config", "files", "claude", "login", "git", "gh", "data_dir", "keychain", "notify",
+            "opencode"
         ]
     );
     for c in v.as_array().unwrap() {

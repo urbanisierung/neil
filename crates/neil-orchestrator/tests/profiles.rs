@@ -56,7 +56,7 @@ async fn each_session_runs_with_its_own_profile_env() {
     assert!(get(&ws.profile_env, "HOME").is_empty());
     assert_eq!(ws.cwd.as_deref(), Some(std::path::Path::new("/srv/acme")));
     assert_eq!(ws.cloud_env_id, "env_xxx");
-    assert_eq!(ws.claude_bin, "claude");
+    assert_eq!(ws.agent_bin, "claude");
     assert_eq!(ps.profile, "personal");
     assert_eq!(
         get(&ps.profile_env, "CLAUDE_CONFIG_DIR"),
@@ -64,7 +64,7 @@ async fn each_session_runs_with_its_own_profile_env() {
     );
     assert_eq!(get(&ps.profile_env, "HOME"), vec!["/home/personal"]);
     assert_eq!(ps.cloud_env_id, "env_oss");
-    assert_eq!(ps.claude_bin, "/opt/claude-personal");
+    assert_eq!(ps.agent_bin, "/opt/claude-personal");
     assert_eq!(h.db.get_session(&w).unwrap().profile, "work");
     assert_eq!(h.db.get_session(&p).unwrap().profile, "personal");
 }

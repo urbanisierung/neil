@@ -149,6 +149,8 @@ pub struct Detected {
     pub keychain: Availability,
     pub notify: Availability,
     pub narro: Option<PathBuf>,
+    /// The opencode program (`global.opencode_bin`: a path, or a name on `PATH`). Optional.
+    pub opencode: Option<PathBuf>,
     /// A graphical session is available and this build has the GUI.
     pub display: bool,
     pub tty: bool,
@@ -197,6 +199,7 @@ impl Detected {
             keychain: Availability::Available,
             notify: Availability::Available,
             narro: None,
+            opencode: None,
             display: true,
             tty: true,
             existing_layers: vec![LayerHit {
@@ -263,12 +266,18 @@ pub fn detect(p: &dyn Probe, cfg: &Config, home: &Path, cwd: &Path, limits: Limi
                     None => Gh::Unknown,
                 },
             };
-            (p.which("git"), gh, p.which("narro"))
+            let oc = &cfg.global.opencode_bin;
+            let opencode = if Path::new(oc).is_absolute() {
+                p.is_file(Path::new(oc)).then(|| PathBuf::from(oc))
+            } else {
+                p.which(oc)
+            };
+            (p.which("git"), gh, p.which("narro"), opencode)
         });
         let (claude, login, extra_logins, cloud_env_id) = claude.join().unwrap_or_default();
         let (work_dirs, recent_dirs, local_repos) = dirs.join().unwrap_or_default();
         let repos = local_repos.iter().map(|r| r.slug.clone()).collect();
-        let (git, gh, narro) = misc.join().unwrap_or_default();
+        let (git, gh, narro, opencode) = misc.join().unwrap_or_default();
         let avail = |on: bool| {
             if on {
                 Availability::Available
@@ -290,6 +299,7 @@ pub fn detect(p: &dyn Probe, cfg: &Config, home: &Path, cwd: &Path, limits: Limi
             keychain: avail(l.features.keychain),
             notify: avail(l.features.os_notify),
             narro,
+            opencode,
             display: l.features.gui
                 && (!cfg!(target_os = "linux")
                     || p.env("DISPLAY").is_some()

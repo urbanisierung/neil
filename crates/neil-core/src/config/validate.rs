@@ -80,7 +80,7 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
     for w in &cfg.wizard {
         for s in &w.steps {
             if let Some(f) = &s.from
-                && !["repos", "environments", "queues", "locations"].contains(&f.as_str())
+                && !["repos", "environments", "queues", "locations", "agents"].contains(&f.as_str())
             {
                 e.push(ConfigError::invalid(
                     format!("wizard[{}].from", w.id),
@@ -386,6 +386,25 @@ fn validate_profiles(cfg: &Config, envs: &HashSet<&str>, e: &mut Vec<ConfigError
             && b.trim().is_empty()
         {
             e.push(ConfigError::invalid(at("claude_bin"), "must not be empty"));
+        }
+        if let Some(b) = &p.opencode_bin
+            && b.trim().is_empty()
+        {
+            e.push(ConfigError::invalid(
+                at("opencode_bin"),
+                "must not be empty",
+            ));
+        }
+        if !p.default_agent().supports_cloud()
+            && p.default_location() == crate::local::Location::Cloud
+        {
+            e.push(ConfigError::invalid(
+                at("default_agent"),
+                format!(
+                    "{} runs local sessions only; set default_location = \"local\"",
+                    p.default_agent()
+                ),
+            ));
         }
         for env in p.environments.iter().flatten() {
             if !envs.contains(env.as_str()) {

@@ -247,6 +247,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             local,
             cloud,
             dir,
+            agent,
         }) => {
             let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
             let req = SpawnRequest {
@@ -262,6 +263,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                     _ => None, // the profile's default_location
                 },
                 dir,
+                agent,
             };
             let id = w.orchestrator.spawn(req).await?;
             println!("{id}");

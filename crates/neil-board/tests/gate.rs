@@ -44,6 +44,7 @@ fn board() -> Board {
         profile: "default".into(),
         cloud_session_id: None,
         location: Default::default(),
+        agent: Default::default(),
         work_dir: None,
     };
     build(&BoardInput {

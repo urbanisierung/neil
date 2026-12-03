@@ -159,9 +159,25 @@ pub struct SpawnRequest {
     /// profile's `work_dirs`. `None` ⇒ the parent's for a child, else the first `work_dirs`.
     /// Refused for a cloud session.
     pub dir: Option<std::path::PathBuf>,
+    /// Coding agent. `None` ⇒ the parent's for a child, else the profile's `default_agent`
+    /// (default claude). An agent without cloud support needs a local session.
+    pub agent: Option<neil_core::Agent>,
+}
+
+/// [`neil_vt::probe`] for a session of `agent`. The decision and context parsers read
+/// Claude Code's screen; for an agent without supported screen signals both are left unset
+/// (unsupported, never guessed), so only the generic fingerprint (stall / resume) applies.
+fn probe_for(agent: neil_core::Agent, vt: &dyn VtEngine, pats: &ProbePatterns) -> neil_vt::Probe {
+    let mut p = neil_vt::probe(vt, pats);
+    if !agent.screen_signals() {
+        p.decision = None;
+        p.context_pct = None;
+    }
+    p
 }
 
 struct Live {
+    agent: neil_core::Agent,
     vt: Arc<Mutex<Box<dyn VtEngine>>>,
     out: mpsc::Receiver<Bytes>,
     exit: Option<oneshot::Receiver<ExitStatus>>,
@@ -336,6 +352,17 @@ impl Orchestrator {
             .location
             .or_else(|| parent_row.as_ref().and_then(|p| p.location.parse().ok()))
             .unwrap_or_else(|| profile.default_location());
+        let agent = r
+            .agent
+            .or_else(|| parent_row.as_ref().and_then(|p| p.agent.parse().ok()))
+            .unwrap_or_else(|| profile.default_agent());
+        if location == neil_core::Location::Cloud && !agent.supports_cloud() {
+            return Err(ConfigError::invalid(
+                "agent",
+                format!("{agent} runs local sessions only (use --local)"),
+            )
+            .into());
+        }
         let work_dir = match location {
             neil_core::Location::Cloud => {
                 if r.dir.is_some() {
@@ -407,6 +434,7 @@ impl Orchestrator {
             profile: profile_name.clone(),
             location: location.as_str().into(),
             work_dir: work_dir.as_ref().map(|d| d.to_string_lossy().into_owned()),
+            agent: agent.as_str().into(),
         })?;
         lock(&self.queue).push(
             id.clone(),
@@ -420,7 +448,8 @@ impl Orchestrator {
                     rows: 40,
                     cols: 120,
                 },
-                claude_bin: profile.claude_bin(cfg).to_string(),
+                agent_bin: profile.agent_bin(cfg, agent).to_string(),
+                agent,
                 profile_env: profile.launch_env(home.as_deref()),
                 profile: profile_name,
                 extra: Default::default(),
@@ -453,6 +482,7 @@ impl Orchestrator {
         }
         let size = spec.size;
         let csid_ignore = neil_core::claude_ai::find_session_ids(&spec.prompt);
+        let agent = spec.agent;
         match self.d.backend.spawn(spec).await {
             Ok(sp) => {
                 let _ = self.d.db.set_pid(&id, Some(sp.pid));
@@ -460,6 +490,7 @@ impl Orchestrator {
                 lock(&self.live).insert(
                     id.clone(),
                     Live {
+                        agent,
                         vt: Arc::new(Mutex::new(neil_vt::new_engine(Size {
                             rows: size.rows,
                             cols: size.cols,
@@ -653,7 +684,7 @@ impl Orchestrator {
             let l = g.get_mut(id)?;
             l.pump();
             let vt = lock(&l.vt);
-            let p = neil_vt::probe(&**vt, &self.pats);
+            let p = probe_for(l.agent, &**vt, &self.pats);
             let pending = p.decision.is_some_and(|d| l.ack_fp != Some(d.fp));
             let question = pending.then(|| self.decision_question(&vt.screen_text()));
             (
@@ -716,7 +747,7 @@ impl Orchestrator {
             if vt.generation() != g.generation {
                 return Err(GuardError::Stale("screen changed".into()).into());
             }
-            let p = neil_vt::probe(&**vt, &self.pats);
+            let p = probe_for(l.agent, &**vt, &self.pats);
             // "Already answered" is about the prompt's own rows: the status line below it
             // may tick (41% → 42% context) without making it a new prompt.
             let Some(prompt) = p.decision.as_ref().filter(|d| l.ack_fp != Some(d.fp)) else {
@@ -779,7 +810,7 @@ impl Orchestrator {
             if vt.generation() != g.generation {
                 return Err(GuardError::Stale("screen changed".into()).into());
             }
-            let p = neil_vt::probe(&**vt, &self.pats);
+            let p = probe_for(l.agent, &**vt, &self.pats);
             match p.decision.as_ref() {
                 Some(prompt) if l.ack_fp != Some(prompt.fp) => {
                     if g.fingerprint != Some(p.fingerprint) {
@@ -1164,7 +1195,7 @@ impl Orchestrator {
             let mut g = lock(&self.live);
             for (id, l) in g.iter_mut() {
                 l.pump();
-                if !l.csid_known {
+                if !l.csid_known && l.agent.screen_signals() {
                     let text = lock(&l.vt).screen_text();
                     if let Some(c) = neil_core::claude_ai::own_session_id(&text, &l.csid_ignore) {
                         l.csid_known = true;
@@ -1181,7 +1212,7 @@ impl Orchestrator {
                     exits.push((id.clone(), code, l.terminating));
                     continue;
                 }
-                let mut p = neil_vt::probe(&**lock(&l.vt), &self.pats);
+                let mut p = probe_for(l.agent, &**lock(&l.vt), &self.pats);
                 match (l.ack_fp, &p.decision) {
                     (Some(fp), Some(d)) if fp == d.fp => p.decision = None,
                     _ => l.ack_fp = None,

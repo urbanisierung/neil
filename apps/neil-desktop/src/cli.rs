@@ -53,6 +53,9 @@ pub enum Cmd {
         /// Working directory of a local session (inside the profile's work_dirs)
         #[arg(long, conflicts_with = "cloud")]
         dir: Option<std::path::PathBuf>,
+        /// Coding agent: `claude` or `opencode` (local only). Default: the profile's default_agent
+        #[arg(long)]
+        agent: Option<neil_core::Agent>,
     },
     /// Show why a session is in its current state
     Explain {

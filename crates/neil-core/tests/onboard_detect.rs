@@ -496,3 +496,21 @@ fn layers_follow_env_paths() {
             .any(|l| l.path == Path::new("/xdg/neil/neil.toml"))
     );
 }
+
+#[test]
+fn opencode_on_path_or_configured_path() {
+    let p = claude_probe();
+    assert_eq!(run(&p).opencode, None);
+    let mut p = claude_probe();
+    p.bin("opencode", "/usr/local/bin/opencode");
+    assert_eq!(
+        run(&p).opencode,
+        Some(PathBuf::from("/usr/local/bin/opencode"))
+    );
+    let mut cfg = Config::default();
+    cfg.global.opencode_bin = "/opt/oc/opencode".into();
+    let mut p = claude_probe();
+    p.file("/opt/oc/opencode");
+    let d = detect(&p, &cfg, Path::new(HOME), Path::new("/tmp/x"), limits());
+    assert_eq!(d.opencode, Some(PathBuf::from("/opt/oc/opencode")));
+}

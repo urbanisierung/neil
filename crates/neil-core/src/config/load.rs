@@ -325,8 +325,8 @@ pub fn load_outcome(paths: &[PathBuf]) -> Result<Loaded, Vec<Located>> {
 /// Id of the wizard Neil provides when the config defines none.
 pub const BUILTIN_SPAWN_WIZARD: &str = "spawn";
 
-/// The built-in "New session" wizard: repo, where, task. The repo step is a picker over
-/// the configured repositories that also searches (and takes a typed `owner/name`).
+/// The built-in "New session" wizard: repo, where, agent, task. The repo step is a picker
+/// over the configured repositories that also searches (and takes a typed `owner/name`).
 pub fn builtin_spawn_wizard(cfg: &Config) -> super::schema::Wizard {
     use super::schema::{Wizard, WizardStep};
     let step = |ask: &str, kind: &str, from: Option<&str>| WizardStep {
@@ -347,6 +347,7 @@ pub fn builtin_spawn_wizard(cfg: &Config) -> super::schema::Wizard {
         steps: vec![
             repo,
             step("where", "choice", Some("locations")),
+            step("agent", "choice", Some("agents")),
             step("task", "text", None),
         ],
         run: "spawn".into(),

@@ -37,6 +37,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | Key | Explanation | Default |
 |---|---|---|
 | `global.claude_bin` | The Claude Code program Neil runs for every session. | `claude` (on PATH) |
+| `global.opencode_bin` | The opencode program Neil runs for opencode sessions. | `opencode` (on PATH) |
 | `global.data_dir` | Folder for Neil's database, logs and backups. | `~/.local/share/neil` |
 | `global.max_concurrent_sessions` | How many sessions run at once; more wait in line. | `4` |
 | `global.default_environment` | The environment a new session uses when you name none. | `default` |
@@ -44,6 +45,8 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `profiles.<p>.label` | Name shown for this login in the window. | the profile name |
 | `profiles.<p>.claude_bin` | A different Claude program for this login. | `global.claude_bin` |
 | `profiles.<p>.claude_config_dir` | Folder holding this login's Claude settings and credentials. | `~/.claude` |
+| `profiles.<p>.opencode_bin` | A different opencode program for this login. | `global.opencode_bin` |
+| `profiles.<p>.default_agent` | Agent a new session runs when you do not say: `claude` or `opencode`. | `claude` |
 | `profiles.<p>.home` | Home folder sessions of this login see. | your home |
 | `profiles.<p>.data_dir` | Separate Neil data folder for this login. | `global.data_dir` |
 | `profiles.<p>.default_environment` | Environment new sessions of this login use. | `global.default_environment` |

@@ -96,7 +96,10 @@ impl ToolingBackend {
 #[async_trait]
 impl SessionBackend for ToolingBackend {
     async fn spawn(&self, mut spec: SpawnSpec) -> Result<SpawnedSession, BackendError> {
-        spec.extra = self.extras(&spec.profile).map_err(BackendError::Spawn)?;
+        // Registered CLI tools are `claude` argv; opencode sessions get none (unsupported).
+        if spec.agent == neil_core::Agent::Claude {
+            spec.extra = self.extras(&spec.profile).map_err(BackendError::Spawn)?;
+        }
         self.inner.spawn(spec).await
     }
     async fn send_input(&self, id: &SessionId, bytes: &[u8]) -> Result<(), BackendError> {

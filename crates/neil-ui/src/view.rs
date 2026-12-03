@@ -49,6 +49,9 @@ pub struct FleetRow {
     /// `local` / `cloud` badge: session rows only, and only while the fleet has a local
     /// session ([`crate::render::mixed_fleet`]). Never the working directory.
     pub location: Option<Location>,
+    /// Agent badge: only for a session that does not run claude (claude-only fleets look as
+    /// before).
+    pub agent: Option<neil_core::Agent>,
 }
 
 fn count(n: &TreeNode) -> usize {
@@ -125,6 +128,7 @@ pub fn fleet_rows_with(
             marked: false,
             archived: false,
             location: cx.badge.then_some(n.location),
+            agent: (n.agent != neil_core::Agent::Claude).then_some(n.agent),
         });
         if !is_folded {
             n.children
@@ -160,6 +164,7 @@ pub fn fleet_rows_with(
             marked: false,
             archived: g.key == ARCHIVED_KEY,
             location: None,
+            agent: None,
         });
         if !collapsed.contains(&g.key) {
             g.roots.iter().for_each(|r| go(r, 0, &cx, &mut out));
@@ -1735,6 +1740,7 @@ pub fn session_details(s: &SessionView, live: bool) -> Vec<(String, String)> {
         v.push(("Repo".into(), r.clone()));
     }
     v.push(("Where".into(), s.location.to_string()));
+    v.push(("Agent".into(), s.agent.to_string()));
     // This machine's own path, shown on this machine only (boards and bridges never get it).
     if s.location == Location::Local
         && let Some(d) = &s.work_dir

@@ -252,6 +252,16 @@ fn detected_checks(det: &Detected, data: &Path) -> Vec<Check> {
         ),
         Gh::Unknown => check("gh", Status::Skip, "gh could not be checked in time", None),
     };
+    // Optional: only sessions with `agent = opencode` need it.
+    let opencode = match &det.opencode {
+        Some(p) => check("opencode", Status::Ok, p.display().to_string(), None),
+        None => check(
+            "opencode",
+            Status::Skip,
+            "opencode not found; opencode sessions are off",
+            Some("Install opencode (https://opencode.ai), or set global.opencode_bin to its path"),
+        ),
+    };
     vec![
         claude,
         login,
@@ -270,6 +280,7 @@ fn detected_checks(det: &Detected, data: &Path) -> Vec<Check> {
             "Desktop notifications",
             "Build with the os-notify feature to get desktop notifications",
         ),
+        opencode,
     ]
 }
 

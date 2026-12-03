@@ -135,16 +135,20 @@ fn inter_opt<T: Clone + PartialEq>(b: Option<Vec<T>>, o: Option<Vec<T>>) -> Opti
 /// stricter; `default_location` is fixed). `label` and `default_environment` may
 /// change (validation keeps the latter inside the allowlist).
 ///
-/// A profile without its own `claude_bin` is pinned to the program the base layer would
-/// launch, so a later layer's `global.claude_bin` cannot change what it runs.
+/// A profile without its own `claude_bin` / `opencode_bin` is pinned to the program the base
+/// layer would launch, so a later layer's `global.*_bin` cannot change what it runs.
+/// `default_agent` is fixed like `default_location`.
 fn merge_profiles(
     base: BTreeMap<String, Profile>,
     mut over: BTreeMap<String, Profile>,
-    base_bin: &str,
+    base_global: &Global,
 ) -> BTreeMap<String, Profile> {
     base.into_iter()
         .map(|(name, mut b)| {
-            b.claude_bin.get_or_insert_with(|| base_bin.to_string());
+            b.claude_bin
+                .get_or_insert_with(|| base_global.claude_bin.clone());
+            b.opencode_bin
+                .get_or_insert_with(|| base_global.opencode_bin.clone());
             let Some(o) = over.remove(&name) else {
                 return (name, b);
             };
@@ -160,6 +164,8 @@ fn merge_profiles(
                 label: if o.label.is_empty() { b.label } else { o.label },
                 claude_bin: b.claude_bin,
                 claude_config_dir: b.claude_config_dir,
+                opencode_bin: b.opencode_bin,
+                default_agent: b.default_agent,
                 home: b.home,
                 data_dir: b.data_dir,
                 default_environment: o.default_environment.or(b.default_environment),
@@ -245,6 +251,9 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     if base.global.claude_bin != Global::default().claude_bin {
         c.global.claude_bin = base.global.claude_bin.clone();
     }
+    if base.global.opencode_bin != Global::default().opencode_bin {
+        c.global.opencode_bin = base.global.opencode_bin.clone();
+    }
     // The database (and the default backup dir, app lock) location: fixed like claude_bin.
     if base.global.data_dir != Global::default().data_dir {
         c.global.data_dir = base.global.data_dir.clone();
@@ -268,7 +277,7 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     c.bridges.slack_threads =
         merge_slack_threads(base.bridges.slack_threads, over.bridges.slack_threads);
     c.notify = merge_notify(base.notify, over.notify);
-    c.profiles = merge_profiles(base.profiles, over.profiles, &base.global.claude_bin);
+    c.profiles = merge_profiles(base.profiles, over.profiles, &base.global);
     c.backup = merge_backup(base.backup, over.backup, &base.global.data_dir);
     let mut flow = base.flow;
     flow.extend(over.flow);

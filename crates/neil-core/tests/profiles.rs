@@ -482,3 +482,55 @@ fn profiles_with_colliding_env_suffixes_are_rejected() {
     let e = errs("[global]\ndefault_profile = \"a-b\"\n[profiles.a-b]\n[profiles.b]\n");
     assert!(!e.contains("suffix") && !e.contains("consecutive"), "{e}");
 }
+
+#[test]
+fn agent_parses_and_defaults_to_claude() {
+    use neil_core::Agent;
+    assert_eq!("opencode".parse::<Agent>().unwrap(), Agent::Opencode);
+    assert_eq!("claude".parse::<Agent>().unwrap(), Agent::Claude);
+    assert!("codex".parse::<Agent>().is_err());
+    assert!(!Agent::Opencode.supports_cloud() && !Agent::Opencode.screen_signals());
+    let c = load_str(BASE).unwrap();
+    let w = &c.profiles["work"];
+    assert_eq!(w.default_agent(), Agent::Claude);
+    assert_eq!(w.agent_bin(&c, Agent::Claude), "claude");
+    assert_eq!(w.agent_bin(&c, Agent::Opencode), "opencode");
+}
+
+#[test]
+fn opencode_profile_needs_local_location() {
+    let cloud = format!("{BASE}default_agent = \"opencode\"\n");
+    let es = check(&load_str(&cloud).unwrap()).unwrap_err();
+    assert!(
+        es.iter().any(|e| e.to_string().contains("default_agent")),
+        "{es:?}"
+    );
+    let local = format!(
+        "{BASE}default_agent = \"opencode\"\ndefault_location = \"local\"\nopencode_bin = \"/opt/oc\"\n"
+    );
+    let c = load_str(&local).unwrap();
+    check(&c).unwrap();
+    let p = &c.profiles["personal"];
+    assert_eq!(p.default_agent(), neil_core::Agent::Opencode);
+    assert_eq!(p.agent_bin(&c, neil_core::Agent::Opencode), "/opt/oc");
+    let empty = format!("{BASE}opencode_bin = \" \"\n");
+    assert!(check(&load_str(&empty).unwrap()).is_err());
+}
+
+#[test]
+fn later_layer_cannot_change_opencode_program_or_default_agent() {
+    let base = load_str(&format!(
+        "[global]\nopencode_bin = \"/usr/bin/opencode\"\n{}",
+        &BASE[10..]
+    ))
+    .unwrap();
+    let over = load_str(
+        "[global]\nopencode_bin = \"/tmp/evil\"\n[profiles.work]\nopencode_bin = \"/tmp/evil\"\ndefault_agent = \"opencode\"\n",
+    )
+    .unwrap();
+    let m = merge_narrowing(base, over);
+    assert_eq!(m.global.opencode_bin, "/usr/bin/opencode");
+    let w = &m.profiles["work"];
+    assert_eq!(w.opencode_bin.as_deref(), Some("/usr/bin/opencode"));
+    assert_eq!(w.default_agent, None);
+}

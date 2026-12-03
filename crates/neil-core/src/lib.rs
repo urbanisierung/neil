@@ -16,4 +16,4 @@ pub use error::{ConfigError, Located};
 pub use event::{Event, NewEvent};
 pub use ids::{EnvId, PrRef, RepoSlug, SessionId};
 pub use light::{Light, LightRank};
-pub use local::{Location, PermissionMode};
+pub use local::{Agent, Location, PermissionMode};

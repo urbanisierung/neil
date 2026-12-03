@@ -120,3 +120,50 @@ fn shortcut_and_palette_toggle_the_panel() {
     assert_eq!(km.key_for(&Action::ToggleInfo).as_deref(), Some("Shift+S"));
     assert_eq!(Action::parse("session_info"), Some(Action::ToggleInfo));
 }
+
+#[test]
+fn opencode_session_shows_agent_and_unsupported_context() {
+    let mut v = view("s1", Light::Yellow, "working", None);
+    v.facts.context_pct = Some(42); // never shown for an agent without screen signals
+    v.agent = neil_core::Agent::Opencode;
+    let i = session_info(&v, &detail(), None);
+    let agent = i.environment.iter().find(|f| f.label == "Agent").unwrap();
+    assert_eq!(agent.shown(), "opencode");
+    assert_eq!(i.context.pct_used, None);
+    assert!(
+        i.context.source.contains("not supported"),
+        "{}",
+        i.context.source
+    );
+    let c = view("s2", Light::Yellow, "working", None);
+    let i = session_info(&c, &detail(), None);
+    assert_eq!(
+        i.environment
+            .iter()
+            .find(|f| f.label == "Agent")
+            .unwrap()
+            .shown(),
+        "claude"
+    );
+}
+
+#[test]
+fn sidebar_badges_only_non_claude_agents() {
+    use neil_board::BoardFilter;
+    let c = cfg();
+    let mut o = view("s1", Light::Yellow, "working", None);
+    o.agent = neil_core::Agent::Opencode;
+    let b = board(
+        &c,
+        &[o, view("s2", Light::Green, "working", None)],
+        BoardFilter::default(),
+    );
+    let rows = neil_ui::view::fleet_rows(&b, None);
+    let get = |id: &str| {
+        rows.iter()
+            .find(|r| r.id.as_ref().is_some_and(|x| x.as_str() == id))
+            .unwrap()
+    };
+    assert_eq!(get("s1").agent, Some(neil_core::Agent::Opencode));
+    assert_eq!(get("s2").agent, None);
+}

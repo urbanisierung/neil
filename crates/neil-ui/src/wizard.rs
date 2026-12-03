@@ -116,6 +116,17 @@ fn choices(cfg: &Config, from: &str, profile: Option<&str>) -> Vec<String> {
             };
             vec![d.to_string(), o.to_string()]
         }
+        // Which coding agent; the profile's default first.
+        "agents" => {
+            let d = p
+                .as_ref()
+                .and_then(|p| p.as_ref().map(|p| p.default_agent()))
+                .unwrap_or_default();
+            std::iter::once(d)
+                .chain(neil_core::Agent::ALL.into_iter().filter(|a| *a != d))
+                .map(|a| a.to_string())
+                .collect()
+        }
         _ => vec![],
     }
 }
@@ -285,7 +296,11 @@ impl WizardRun {
                     .and_then(|r| self.checkouts.get(r.as_str()).cloned())
             })
             .filter(|_| location == Some(neil_core::Location::Local));
+        let agent = a("agent")
+            .map(|x| x.parse::<neil_core::Agent>())
+            .transpose()?;
         Ok(WizardProgress::Done(SpawnRequest {
+            agent,
             repo,
             env,
             location,

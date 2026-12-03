@@ -1,15 +1,25 @@
 use crate::backend::*;
 use async_trait::async_trait;
-use neil_core::{Location, ids::SessionId};
+use neil_core::{Agent, Location, ids::SessionId};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-/// Mixed fleet: routes each session to the cloud or the local backend by
-/// `SpawnSpec::location` and remembers the route for input, resize and stop.
+/// Where a session is routed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Route {
+    Cloud,
+    Local,
+    Opencode,
+}
+
+/// Mixed fleet: routes each session by `SpawnSpec::{location, agent}` (cloud claude, local
+/// claude, local opencode) and remembers the route for input, resize and stop. opencode in
+/// the cloud is refused, as is opencode without an opencode backend.
 pub struct FleetBackend {
     cloud: Arc<dyn SessionBackend>,
     local: Arc<dyn SessionBackend>,
-    routes: Mutex<HashMap<SessionId, Location>>,
+    opencode: Option<Arc<dyn SessionBackend>>,
+    routes: Mutex<HashMap<SessionId, Route>>,
 }
 
 impl FleetBackend {
@@ -17,13 +27,33 @@ impl FleetBackend {
         Self {
             cloud,
             local,
+            opencode: None,
             routes: Mutex::default(),
         }
     }
-    fn by(&self, l: Location) -> &Arc<dyn SessionBackend> {
-        match l {
-            Location::Cloud => &self.cloud,
-            Location::Local => &self.local,
+    /// Adds the backend for local opencode sessions.
+    pub fn with_opencode(mut self, b: Arc<dyn SessionBackend>) -> Self {
+        self.opencode = Some(b);
+        self
+    }
+    fn pick(l: Location, a: Agent) -> Result<Route, BackendError> {
+        match (a, l) {
+            (Agent::Claude, Location::Cloud) => Ok(Route::Cloud),
+            (Agent::Claude, Location::Local) => Ok(Route::Local),
+            (Agent::Opencode, Location::Local) => Ok(Route::Opencode),
+            (Agent::Opencode, Location::Cloud) => Err(BackendError::NotSupported(
+                "opencode runs local sessions only",
+            )),
+        }
+    }
+    fn by(&self, r: Route) -> Result<&Arc<dyn SessionBackend>, BackendError> {
+        match r {
+            Route::Cloud => Ok(&self.cloud),
+            Route::Local => Ok(&self.local),
+            Route::Opencode => self
+                .opencode
+                .as_ref()
+                .ok_or(BackendError::NotSupported("no opencode backend")),
         }
     }
     fn route(&self, id: &SessionId) -> Result<&Arc<dyn SessionBackend>, BackendError> {
@@ -33,15 +63,16 @@ impl FleetBackend {
             .unwrap_or_else(|e| e.into_inner())
             .get(id)
             .ok_or_else(|| BackendError::NotFound(id.clone()))?;
-        Ok(self.by(l))
+        self.by(l)
     }
 }
 
 #[async_trait]
 impl SessionBackend for FleetBackend {
     async fn spawn(&self, spec: SpawnSpec) -> Result<SpawnedSession, BackendError> {
-        let (id, l) = (spec.session_id.clone(), spec.location);
-        let s = self.by(l).spawn(spec).await?;
+        let id = spec.session_id.clone();
+        let l = Self::pick(spec.location, spec.agent)?;
+        let s = self.by(l)?.spawn(spec).await?;
         self.routes
             .lock()
             .unwrap_or_else(|e| e.into_inner())

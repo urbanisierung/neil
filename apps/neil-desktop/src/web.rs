@@ -1024,6 +1024,7 @@ mod tests {
                 profile: "default".into(),
                 location: "cloud".into(),
                 work_dir: None,
+                agent: "claude".into(),
             })
             .unwrap();
         let r = send(&w, get_req(&w, "/api/board")).await;
@@ -1231,6 +1232,7 @@ mod tests {
                 profile: "default".into(),
                 location: "cloud".into(),
                 work_dir: None,
+                agent: "claude".into(),
             })
             .unwrap();
         assert!(!w.w.views().is_empty());
@@ -1262,6 +1264,7 @@ mod tests {
                 profile: "default".into(),
                 location: "local".into(),
                 work_dir: Some("/home/me/secret".into()),
+                agent: "claude".into(),
             })
             .unwrap();
         let path = format!("/api/session/{id}/info");

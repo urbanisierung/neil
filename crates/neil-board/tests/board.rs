@@ -33,6 +33,7 @@ fn sv(i: &str, parent: Option<&str>, repo: &str, light: Light) -> SessionView {
         profile: "default".into(),
         cloud_session_id: None,
         location: Default::default(),
+        agent: Default::default(),
         work_dir: None,
     }
 }

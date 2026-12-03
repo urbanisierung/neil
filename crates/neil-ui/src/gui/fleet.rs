@@ -67,6 +67,7 @@ pub fn Fleet(
                         }
                         if r.pinned && !compact { span { class: "mark mark-pinned", "pin" } }
                         if let Some(l) = r.location { span { class: "mark mark-where mark-{l}", title: "runs: {l}", "{l}" } }
+                        if let Some(a) = r.agent { span { class: "mark mark-agent", title: "agent: {a}", "{a}" } }
                         if r.state == "needs_me" && !compact { span { class: "tag tag-red", "needs you" } }
                         if r.unread > 0 { span { class: "badge", "{r.unread}" } }
                     }

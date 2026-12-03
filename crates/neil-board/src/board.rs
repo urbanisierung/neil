@@ -1,5 +1,5 @@
 use crate::{group, overlay::Overlay};
-use neil_core::{Light, LightRank, Location, SessionId, config::Config};
+use neil_core::{Agent, Light, LightRank, Location, SessionId, config::Config};
 use neil_rules::{AttentionHit, SessionFacts};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,6 +29,8 @@ pub struct SessionView {
     /// Working directory of a local session. Local-only information: never put it on a
     /// board, a bridge or any remote surface.
     pub work_dir: Option<String>,
+    /// Coding agent the session runs (claude or opencode); fixed at spawn.
+    pub agent: Agent,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -59,6 +61,7 @@ pub struct TreeNode {
     pub silenced: bool,
     /// Where the session runs (never its directory).
     pub location: Location,
+    pub agent: Agent,
     pub children: Vec<TreeNode>,
 }
 
@@ -134,6 +137,7 @@ impl Ctx<'_> {
             pinned: s.overlay.pinned(self.i.cfg),
             silenced,
             location: s.location,
+            agent: s.agent,
             children,
         }
     }

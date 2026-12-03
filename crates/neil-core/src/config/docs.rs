@@ -71,6 +71,7 @@ use Tier::{Advanced as A, Later as L, Required as R, Wizard as W};
 #[rustfmt::skip]
 pub static FIELDS: &[FieldDoc] = &[
     f("global.claude_bin", "The Claude Code program Neil runs for every session.", "`claude` (on PATH)", R, Some(S::Claude)),
+    f("global.opencode_bin", "The opencode program Neil runs for opencode sessions.", "`opencode` (on PATH)", A, None),
     f("global.data_dir", "Folder for Neil's database, logs and backups.", "`~/.local/share/neil`", L, None),
     f("global.max_concurrent_sessions", "How many sessions run at once; more wait in line.", "`4`", L, None),
     f("global.default_environment", "The environment a new session uses when you name none.", "`default`", A, None),
@@ -78,6 +79,8 @@ pub static FIELDS: &[FieldDoc] = &[
     f("profiles.<p>.label", "Name shown for this login in the window.", "the profile name", L, Some(S::Profile)),
     f("profiles.<p>.claude_bin", "A different Claude program for this login.", "`global.claude_bin`", A, None),
     f("profiles.<p>.claude_config_dir", "Folder holding this login's Claude settings and credentials.", "`~/.claude`", L, Some(S::Profile)),
+    f("profiles.<p>.opencode_bin", "A different opencode program for this login.", "`global.opencode_bin`", A, None),
+    f("profiles.<p>.default_agent", "Agent a new session runs when you do not say: `claude` or `opencode`.", "`claude`", L, None),
     f("profiles.<p>.home", "Home folder sessions of this login see.", "your home", A, None),
     f("profiles.<p>.data_dir", "Separate Neil data folder for this login.", "`global.data_dir`", A, None),
     f("profiles.<p>.default_environment", "Environment new sessions of this login use.", "`global.default_environment`", A, None),

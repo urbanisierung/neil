@@ -36,6 +36,7 @@ pub fn view(id: &str, light: Light, state: &str, parent: Option<&str>) -> Sessio
         profile: "default".into(),
         cloud_session_id: None,
         location: Default::default(),
+        agent: Default::default(),
         work_dir: None,
     }
 }

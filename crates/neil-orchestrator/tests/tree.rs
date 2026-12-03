@@ -21,6 +21,7 @@ pub fn row(id: &str, parent: Option<&str>) -> SessionRow {
         profile: "default".into(),
         location: "cloud".into(),
         work_dir: None,
+        agent: "claude".into(),
     }
 }
 

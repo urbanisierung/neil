@@ -512,6 +512,7 @@ pub async fn run() -> Result<ExitCode> {
                     profile: s.profile.into(),
                     location: if s.key == LOCAL.0 { "local" } else { "cloud" }.into(),
                     work_dir: (s.key == LOCAL.0).then(|| LOCAL.1.into()),
+                    agent: "claude".into(),
                 })?;
                 for (ago, kind, data) in *events {
                     w.db.append_event(

@@ -87,7 +87,7 @@ impl CloudCliBackend {
             ("NEIL_SESSION_ID".to_string(), spec.session_id.to_string()),
         ];
         CommandLine {
-            program: spec.claude_bin.clone(),
+            program: spec.agent_bin.clone(),
             args: CLOUD_ARGS
                 .iter()
                 .map(|s| s.to_string())

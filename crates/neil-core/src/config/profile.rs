@@ -147,6 +147,21 @@ impl Profile {
     pub fn claude_bin<'a>(&'a self, cfg: &'a Config) -> &'a str {
         self.claude_bin.as_deref().unwrap_or(&cfg.global.claude_bin)
     }
+    pub fn opencode_bin<'a>(&'a self, cfg: &'a Config) -> &'a str {
+        self.opencode_bin
+            .as_deref()
+            .unwrap_or(&cfg.global.opencode_bin)
+    }
+    /// The program this profile runs for `agent`.
+    pub fn agent_bin<'a>(&'a self, cfg: &'a Config, agent: crate::local::Agent) -> &'a str {
+        match agent {
+            crate::local::Agent::Claude => self.claude_bin(cfg),
+            crate::local::Agent::Opencode => self.opencode_bin(cfg),
+        }
+    }
+    pub fn default_agent(&self) -> crate::local::Agent {
+        self.default_agent.unwrap_or_default()
+    }
     pub fn default_environment<'a>(&'a self, cfg: &'a Config) -> &'a str {
         self.default_environment
             .as_deref()

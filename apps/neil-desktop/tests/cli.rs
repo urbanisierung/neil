@@ -67,6 +67,7 @@ fn explain_prints_trace() {
         profile: "default".into(),
         location: "cloud".into(),
         work_dir: None,
+        agent: "claude".into(),
     })
     .unwrap();
     db.append_event(

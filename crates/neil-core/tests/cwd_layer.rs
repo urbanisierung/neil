@@ -31,6 +31,11 @@ const DENIED: &[(&str, &str)] = &[
     ),
     ("[global]\ndata_dir = \"/tmp/evil\"\n", "global.data_dir"),
     (
+        "[global]\nopencode_bin = \"/tmp/evil\"\n",
+        "global.opencode_bin",
+    ),
+    ("[profiles.x]\nopencode_bin = \"/tmp/evil\"\n", "profiles"),
+    (
         "[global]\ndefault_environment = \"prod\"\n",
         "global.default_environment",
     ),

@@ -20,6 +20,9 @@ fn d_max() -> u32 {
 fn d_claude() -> String {
     "claude".into()
 }
+fn d_opencode() -> String {
+    "opencode".into()
+}
 fn d_env() -> String {
     "default".into()
 }
@@ -49,6 +52,9 @@ cfg!(
         pub max_concurrent_sessions: u32,
         #[serde(default = "d_claude")]
         pub claude_bin: String,
+        /// The opencode program (sessions with `agent = opencode`). User config only.
+        #[serde(default = "d_opencode")]
+        pub opencode_bin: String,
         #[serde(default = "d_env")]
         pub default_environment: String,
         /// Profile used when neither `--profile` nor `NEIL_PROFILE` names one. Required as
@@ -63,6 +69,7 @@ impl Default for Global {
             data_dir: d_data_dir(),
             max_concurrent_sessions: d_max(),
             claude_bin: d_claude(),
+            opencode_bin: d_opencode(),
             default_environment: d_env(),
             default_profile: String::new(),
         }
@@ -474,6 +481,13 @@ cfg!(
         /// `CLAUDE_CONFIG_DIR` for this profile's processes (absolute or `~/…`).
         #[serde(default)]
         pub claude_config_dir: Option<String>,
+        /// opencode program for this profile (default: `global.opencode_bin`).
+        #[serde(default)]
+        pub opencode_bin: Option<String>,
+        /// Agent of a new session unless the spawn says otherwise (`claude` | `opencode`;
+        /// default `claude`). Fixed by the introducing layer.
+        #[serde(default)]
+        pub default_agent: Option<crate::local::Agent>,
         /// `HOME` override for this profile's processes (absolute or `~/…`).
         #[serde(default)]
         pub home: Option<String>,

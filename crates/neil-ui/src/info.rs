@@ -208,10 +208,19 @@ pub fn session_info(s: &SessionView, d: &SessionDetail, seen: Option<&SeenContex
         ),
         "",
     ));
+    environment.push(InfoField::new("Agent", Some(s.agent.to_string()), ""));
     SessionInfo {
         title: s.title.clone(),
         environment,
-        context: context(s.facts.context_pct, seen, d.now),
+        // Neil reads context usage off Claude Code's screen only; never guessed otherwise.
+        context: if s.agent.screen_signals() {
+            context(s.facts.context_pct, seen, d.now)
+        } else {
+            InfoContext {
+                source: format!("not supported for {}", s.agent),
+                ..Default::default()
+            }
+        },
         connectors: InfoField::new(
             "Connectors",
             None,

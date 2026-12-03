@@ -43,6 +43,55 @@ impl std::str::FromStr for Location {
     }
 }
 
+/// The coding agent a session runs.
+///
+/// * `Claude`: Claude Code (`claude`, cloud or local).
+/// * `Opencode`: the opencode TUI (`opencode`), local only. Neil cannot read its permission
+///   prompts or context usage off the screen; see docs/OPENCODE.md.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Agent {
+    #[default]
+    Claude,
+    Opencode,
+}
+
+impl Agent {
+    pub const ALL: [Agent; 2] = [Agent::Claude, Agent::Opencode];
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Opencode => "opencode",
+        }
+    }
+    /// Whether the agent can run as `--cloud` (only Claude Code can).
+    pub fn supports_cloud(self) -> bool {
+        self == Self::Claude
+    }
+    /// Whether Neil can read this agent's screen signals (pending permission prompt,
+    /// context usage, claude.ai session id). Unsupported signals are never guessed.
+    pub fn screen_signals(self) -> bool {
+        self == Self::Claude
+    }
+}
+
+impl std::fmt::Display for Agent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for Agent {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s {
+            "claude" => Ok(Self::Claude),
+            "opencode" => Ok(Self::Opencode),
+            o => Err(format!("unknown agent {o:?} (claude|opencode)")),
+        }
+    }
+}
+
 /// Claude Code's own permission mode for a local session (`--permission-mode <mode>`).
 /// Neil never passes `--dangerously-skip-permissions`; `BypassPermissions` must be set
 /// explicitly per profile and lets the agent run any command on this machine without asking.
