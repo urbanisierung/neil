@@ -153,7 +153,8 @@ impl<E: Exec + 'static> GithubPrSource<E> {
     /// the session is done or archived. Failures (no network, no hook, no login) are silent.
     async fn cloud_statuses(&self, sessions: &[SessionRow]) -> Vec<NewEvent> {
         use neil_runner::{SafeDir, Shape, shape::CommitSha};
-        let mut by_dir: Vec<(SafeDir, Vec<(&SessionRow, CloudSessionRef, String)>)> = vec![];
+        type Watched<'a> = Vec<(&'a SessionRow, CloudSessionRef, String)>;
+        let mut by_dir: Vec<(SafeDir, Watched)> = vec![];
         for s in sessions {
             let (Some(csid), Some(dir)) = (s.cloud_session_id.as_deref(), s.work_dir.as_deref())
             else {
