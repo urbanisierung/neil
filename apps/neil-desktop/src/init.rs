@@ -98,7 +98,7 @@ pub enum Outcome {
 const NOT_A_TERMINAL: &str =
     "neil: not a terminal: run `neil init --yes` (accept detected values) or pass flags";
 const WEB_PORT: u16 = 8787;
-const INSTALL_HINT: &str = "npm install -g @anthropic-ai/claude-code";
+const INSTALL_HINT: &str = neil_core::integrations::CLAUDE_INSTALL;
 
 fn parse_step(s: &str) -> Option<Step> {
     ALL_STEPS.into_iter().find(|st| step_name(*st) == s)

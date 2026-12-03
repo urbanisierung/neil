@@ -251,8 +251,13 @@ const fn own(
 
 use FieldKind as K;
 
-/// `npm install -g @anthropic-ai/claude-code` (the same hint setup and `neil init` give).
-pub const CLAUDE_INSTALL: &str = "npm install -g @anthropic-ai/claude-code";
+/// How to install Claude Code: the native installer (the same hint setup and `neil init`
+/// give). The npm package is deprecated; `claude doctor` warns about a leftover npm install.
+#[cfg(not(windows))]
+pub const CLAUDE_INSTALL: &str = "curl -fsSL https://claude.ai/install.sh | bash";
+/// How to install Claude Code: the native installer (PowerShell).
+#[cfg(windows)]
+pub const CLAUDE_INSTALL: &str = "irm https://claude.ai/install.ps1 | iex";
 /// The Narro CLI.
 pub const NARRO_INSTALL: &str = "npm install -g @getnarro/cli";
 

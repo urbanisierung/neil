@@ -83,7 +83,7 @@ Assumptions (made without asking, per instruction):
 
 * A1. The primary surface is the desktop GUI (`gui` feature, HTML/CSS through Blitz). "Wizard" means an overlay in that window plus prompts in the terminal for `neil init`.
 * A2. Login is detected by file presence only (`<claude_config_dir or ~/.claude>/.credentials.json`, or the macOS keychain item `Claude Code-credentials`). Unknown is shown as "checked when the first session starts". Neil never reads the credential.
-* A3. Install hint text is `npm install -g @anthropic-ai/claude-code`. Keep it in one constant; verify against current Claude Code docs before release.
+* A3. Install hint text is the native installer, `curl -fsSL https://claude.ai/install.sh | bash` (`irm https://claude.ai/install.ps1 | iex` on Windows); the npm package is deprecated. Keep it in one constant (`integrations::CLAUDE_INSTALL`); verify against current Claude Code docs before release.
 * A4. Multi-profile setup is not part of the first pass. When several `~/.claude-*` folders exist, setup offers "Setup: add a profile" afterwards.
 * A5. English copy only.
 

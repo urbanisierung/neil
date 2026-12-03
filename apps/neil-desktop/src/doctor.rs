@@ -428,9 +428,10 @@ fn detected_checks(det: &Detected, data: &Path) -> Vec<Check> {
                 "claude",
                 Status::Fail,
                 detail,
-                Some(
-                    "Install Claude Code (https://claude.com/claude-code), or set global.claude_bin to its path",
-                ),
+                Some(&format!(
+                    "Install Claude Code ({}), or set global.claude_bin to its path",
+                    neil_core::integrations::CLAUDE_INSTALL
+                )),
             )
         }
         Claude::Unknown => check(

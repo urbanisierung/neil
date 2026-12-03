@@ -159,7 +159,7 @@ fn first_run_claude_missing() {
         (claude.need, claude.state),
         (Need::Required, ItemState::Missing)
     );
-    assert!(matches!(&claude.fix, Some(Fix::Command(s)) if s.contains("claude-code")));
+    assert!(matches!(&claude.fix, Some(Fix::Command(s)) if s.contains("claude.ai/install")));
     assert_eq!(item(&c, "agent.login").state, ItemState::Optional);
     assert!(c.needs_attention());
     assert_eq!(c.incomplete(), 1);

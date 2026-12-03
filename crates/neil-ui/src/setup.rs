@@ -56,8 +56,8 @@ pub fn window_start(cursor: usize, len: usize, visible: usize) -> usize {
         .saturating_sub(visible.saturating_sub(1))
         .min(len.saturating_sub(visible))
 }
-/// How Claude Code is installed (assumption A3; verify before release).
-pub const INSTALL_COMMAND: &str = "npm install -g @anthropic-ai/claude-code";
+/// How Claude Code is installed (assumption A3): the one hint everywhere.
+pub const INSTALL_COMMAND: &str = neil_core::integrations::CLAUDE_INSTALL;
 /// Where the file goes when the shell names no other path.
 pub const DEFAULT_TARGET: &str = "~/.config/neil/neil.toml";
 
