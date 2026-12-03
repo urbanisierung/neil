@@ -237,6 +237,8 @@ pub struct Orchestrator {
     safe_mode: Mutex<Option<String>>,
     /// Finds a repository's checkout on this machine (see [`Orchestrator::repo_checkout`]).
     checkouts: Mutex<CheckoutFinder>,
+    /// Why a session could not be started, until [`Orchestrator::take_start_failure`] reads it.
+    start_failures: Mutex<HashMap<SessionId, String>>,
 }
 
 /// `(repo, profile work_dirs, HOME)` → a local checkout of the repository, if any.
@@ -245,6 +247,79 @@ pub type CheckoutFinder = Arc<
         + Send
         + Sync,
 >;
+
+/// `e` and every `source()` under it, joined by `: ` (a source whose text the outer
+/// message already shows is skipped, as `#[error(transparent)]` / `"…: {0}"` wrappers do).
+pub fn error_chain(e: &(dyn std::error::Error + 'static)) -> String {
+    let mut out = e.to_string();
+    let mut cur = e.source();
+    while let Some(s) = cur {
+        let t = s.to_string();
+        if !out.contains(&t) {
+            out.push_str(": ");
+            out.push_str(&t);
+        }
+        cur = s.source();
+    }
+    out
+}
+
+/// The refusal for a cloud session whose repository has no checkout on this machine.
+pub fn no_checkout_message(slug: &RepoSlug) -> String {
+    format!(
+        "no local clone of {slug}: a cloud session starts in the repository's checkout \
+         (claude --cloud uses its GitHub remote and branch). Clone it into a work folder, \
+         or set `path` for {slug} under [[repos]] in neil.toml"
+    )
+}
+
+/// Whether `p` is inside a git work tree (a `.git` directory or file in it or an ancestor).
+fn in_git_tree(p: &std::path::Path) -> bool {
+    p.ancestors().any(|a| a.join(".git").exists())
+}
+
+/// Checks the resolved working directory of a cloud session (from `--dir`, the repository's
+/// checkout or the parent's) before anything is stored. `claude --cloud`
+/// clones the GitHub remote of its folder at the folder's current branch (or uploads the
+/// repository), so a chosen repository must start in a git checkout. A folder that does not
+/// exist is refused (the start would fail). Without a repository, a non-git folder is only
+/// logged: what `claude` does there is its own call, shown in the session's terminal.
+fn cloud_cwd_ok(cwd: Option<&std::path::Path>, repo: Option<&RepoSlug>) -> Result<(), OrchError> {
+    let Some(d) = cwd else { return Ok(()) };
+    if !d.is_dir() {
+        return Err(ConfigError::invalid(
+            "dir",
+            format!(
+                "{} does not exist; a cloud session starts in {}",
+                d.display(),
+                repo.map_or_else(|| "a folder".to_string(), |s| format!("the clone of {s}"))
+            ),
+        )
+        .into());
+    }
+    if in_git_tree(d) {
+        return Ok(());
+    }
+    match repo {
+        Some(s) => Err(ConfigError::invalid(
+            "dir",
+            format!(
+                "{} is not a git repository, so it cannot be the clone of {s} (claude --cloud \
+                 reads the GitHub remote of its folder). Pass the clone's folder, or set \
+                 `path` for {s} under [[repos]] in neil.toml",
+                d.display()
+            ),
+        )
+        .into()),
+        None => {
+            tracing::warn!(
+                cwd = %d.display(),
+                "cloud session without a repository starts outside a git repository"
+            );
+            Ok(())
+        }
+    }
+}
 
 /// The default [`CheckoutFinder`]: GitHub checkouts under the profile's work folders (or
 /// the common checkout folders under HOME), via [`neil_core::onboard::pick::RepoFinder`].
@@ -288,6 +363,7 @@ impl Orchestrator {
             active_profile: Mutex::new(deps.profile.clone()),
             safe_mode: Mutex::default(),
             checkouts: Mutex::new(Arc::new(system_checkout)),
+            start_failures: Mutex::new(HashMap::new()),
             d: deps,
         })
     }
@@ -346,7 +422,35 @@ impl Orchestrator {
 
     // ---------- spawn / queue ----------
 
+    /// Store, queue and (capacity permitting) start a new session. Every refusal is logged at
+    /// `error` with its full cause chain; a start that fails after the session was stored is
+    /// logged too and kept for [`Self::take_start_failure`].
     pub async fn spawn(&self, r: SpawnRequest) -> Result<SessionId, OrchError> {
+        let repo = r.repo.as_ref().map(|s| s.to_string());
+        let location = r.location.map(|l| l.as_str());
+        let dir = r.dir.as_ref().map(|d| d.display().to_string());
+        tracing::debug!(?repo, ?location, ?dir, profile = ?r.profile, "new session requested");
+        let res = self.spawn_checked(r).await;
+        match &res {
+            Ok(id) => tracing::debug!(%id, ?repo, "new session stored"),
+            Err(e) => tracing::error!(
+                ?repo,
+                ?location,
+                ?dir,
+                "new session refused: {}",
+                error_chain(e)
+            ),
+        }
+        res
+    }
+
+    /// Why session `id` could not be started, if it failed right away (each failure is
+    /// returned once). The GUI shows this instead of a bare "failed".
+    pub fn take_start_failure(&self, id: &SessionId) -> Option<String> {
+        lock(&self.start_failures).remove(id)
+    }
+
+    async fn spawn_checked(&self, r: SpawnRequest) -> Result<SessionId, OrchError> {
         // Safe mode (invalid config): nothing new starts, whatever asks for it.
         if let Some(reason) = self.safe_mode() {
             return Err(OrchError::SafeMode(reason));
@@ -434,11 +538,7 @@ impl Orchestrator {
                 if let (None, None, Some(slug)) = (&r.dir, &repo_dir, &r.repo) {
                     return Err(ConfigError::invalid(
                         "repo",
-                        format!(
-                            "no local checkout of {slug} found: clone it into a work folder \
-                             or set its `path` under [[repos]] (a cloud session starts \
-                             in the repository's checkout)"
-                        ),
+                        no_checkout_message(slug),
                     )
                     .into());
                 }
@@ -462,6 +562,24 @@ impl Orchestrator {
             .map(|req| neil_core::local::resolve_local_dir(&req, &roots, home.as_deref()))
             .transpose()
             .map_err(|m| ConfigError::invalid("dir", m))?;
+        // The checkout search only returns git checkouts; a folder named by hand (`--dir`,
+        // `[[repos]] path`) is checked here.
+        let by_hand = r.dir.is_some()
+            || r.repo
+                .as_ref()
+                .is_some_and(|s| cfg.repos.iter().any(|x| &x.slug == s && x.path.is_some()));
+        if location == neil_core::Location::Cloud && by_hand {
+            cloud_cwd_ok(work_dir.as_deref(), r.repo.as_ref())?;
+        }
+        let cwd = work_dir
+            .clone()
+            .or_else(|| profile.work_dir(home.as_deref()));
+        tracing::debug!(
+            location = location.as_str(),
+            agent = agent.as_str(),
+            cwd = ?cwd.as_ref().map(|d| d.display().to_string()),
+            "new session resolved"
+        );
         let cloud_env_id = neil_core::config::environment(cfg, env.as_str())
             .map(|e| e.cloud_env_id.clone())
             .ok_or_else(|| ConfigError::invalid("environment", format!("unknown {env}")))?;
@@ -508,7 +626,7 @@ impl Orchestrator {
                 env,
                 cloud_env_id,
                 prompt: prompt.text,
-                cwd: work_dir.or_else(|| profile.work_dir(home.as_deref())),
+                cwd,
                 size: PtySize {
                     rows: 40,
                     cols: 120,
@@ -586,8 +704,18 @@ impl Orchestrator {
                 }
             }
             Err(e) => {
+                let why = error_chain(&e);
+                tracing::error!(%id, ?agent, "session could not start: {why}");
                 let _ = self.d.db.update_status(&id, Spawning, Failed);
-                self.emit(&id, "session.failed", json!({"error": e.to_string()}))
+                {
+                    let mut f = lock(&self.start_failures);
+                    // Only the GUI reads these; keep the map small for callers that never do.
+                    if f.len() >= 64 {
+                        f.clear();
+                    }
+                    f.insert(id.clone(), why.clone());
+                }
+                self.emit(&id, "session.failed", json!({"error": why}))
                     .await;
             }
         }

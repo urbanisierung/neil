@@ -39,8 +39,10 @@ cargo build --release --locked -p neil-desktop --no-default-features \
 ```
 
 Debian/Ubuntu: `sudo apt-get install -y libwayland-dev libxkbcommon-dev libx11-dev libgtk-3-dev`.
-These are the features the release builds use. Log level: `NEIL_LOG=debug` (default: Neil at
-`info`, libraries only on errors).
+These are the features the release builds use. Log level: `NEIL_LOG=debug` raises Neil's own
+crates to `debug` and keeps libraries at `warn` (default: Neil at `info`, libraries only on
+errors). `NEIL_LOG=trace-all` (or `debug-all`, `all`) sets every crate to that level; any
+other value is a full `target=level` list, e.g. `NEIL_LOG=info,wgpu=warn`.
 
 ## Features
 

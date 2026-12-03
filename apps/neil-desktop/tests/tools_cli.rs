@@ -210,6 +210,8 @@ fn spawn_passes_tool_config_to_claude() {
             &format!("claude_bin = \"{}\"", claude.display()),
         );
     std::fs::write(&cfg, example).unwrap();
+    // A cloud session with a repository starts in its clone (a git checkout).
+    std::fs::create_dir(d.path().join(".git")).unwrap();
     neil(d.path())
         .env("NEIL_TEST_GH", "gh-secret-1")
         .env("NEIL_TEST_K", "k-secret-2")

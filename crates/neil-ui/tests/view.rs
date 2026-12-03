@@ -464,6 +464,33 @@ fn command_feedback_confirms_or_explains() {
     assert!(err.ttl_ms > ok.ttl_ms);
 }
 
+// GUI → new session → cloud refused: the toast carries the whole reason and fix (the
+// repository, what is missing, where to set it), not a clipped "failed".
+#[test]
+fn spawn_refusal_toast_shows_the_whole_reason() {
+    let slug: neil_core::RepoSlug = "acme/api".parse().unwrap();
+    let why = neil_orchestrator::no_checkout_message(&slug);
+    let t = cmd_feedback_for(
+        "Session queued for acme/api",
+        false,
+        Err(format!("invalid repo: {why}")),
+    );
+    assert_eq!(t.kind, ToastKind::Error);
+    assert!(
+        t.text
+            .starts_with("Not done — invalid repo: no local clone of acme/api")
+    );
+    assert!(
+        t.text.ends_with("under [[repos]] in neil.toml"),
+        "{}",
+        t.text
+    );
+    assert!(
+        t.ttl_ms >= 20_000,
+        "a long reason stays up long enough to read"
+    );
+}
+
 #[test]
 fn text_filter_narrows_the_board_and_keeps_parents() {
     let (c, km) = (cfg(), Keymap::defaults());

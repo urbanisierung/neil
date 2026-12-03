@@ -37,7 +37,16 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         Cmd::Answer { guard, a } => o.answer(guard, a, Surface::Local).await,
         Cmd::SendLine { guard, line } => o.send_line(guard, &line, Surface::Local).await,
         Cmd::Compact { guard } => o.compact(guard).await,
-        Cmd::Spawn(r) => o.spawn(r).await.map(|_| ()),
+        // A session that is stored but fails to start reports why, not just "queued".
+        Cmd::Spawn(r) => match o.spawn(r).await {
+            Ok(id) => {
+                return match o.take_start_failure(&id) {
+                    Some(why) => Err(format!("session could not start: {why}")),
+                    None => Ok(()),
+                };
+            }
+            Err(e) => Err(e),
+        },
         Cmd::Archive(id) => o.archive_by(&id, Surface::Local).await,
         Cmd::Unarchive(id) => o.unarchive_by(&id, Surface::Local).await,
         Cmd::Terminate(id) => o.terminate(&id).await,
@@ -76,7 +85,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::OpenAddTool
         | Cmd::ApplyQuickFix(_) => Ok(()),
     };
-    r.map_err(|e| e.to_string())
+    r.map_err(|e| neil_orchestrator::error_chain(&e))
 }
 
 /// The window root. When safe mode ends the shell swaps in the fully wired handle

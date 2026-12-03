@@ -148,7 +148,7 @@ async fn cloud_spawn_starts_in_chosen_dir() {
 async fn repo_runs_in_configured_path_cloud_and_local() {
     let root = tempfile::tempdir().unwrap();
     let api = root.path().join("api");
-    std::fs::create_dir(&api).unwrap();
+    std::fs::create_dir_all(api.join(".git")).unwrap();
     let cfg = cfg_with(root.path(), "");
     let mut cfg = cfg;
     cfg.repos
@@ -171,7 +171,7 @@ async fn repo_runs_in_configured_path_cloud_and_local() {
 async fn repo_checkout_found_by_search_else_cloud_refused() {
     let root = tempfile::tempdir().unwrap();
     let api = root.path().join("code").join("api");
-    std::fs::create_dir_all(&api).unwrap();
+    std::fs::create_dir_all(api.join(".git")).unwrap();
     let h = harness(cfg_with(root.path(), ""), vec![]);
     let found = api.clone();
     h.o.set_checkout_finder(std::sync::Arc::new(move |slug, dirs, _| {
@@ -190,12 +190,13 @@ async fn repo_checkout_found_by_search_else_cloud_refused() {
             .unwrap_err();
     let m = e.to_string();
     assert!(
-        m.contains("no local checkout of acme/api") && m.contains("path"),
+        m.contains("no local clone of acme/api") && m.contains("[[repos]]"),
         "{m}"
     );
     assert_eq!(h.fake.spawned().len(), n);
 
-    // An explicit dir wins over the search.
+    // An explicit dir wins over the search (when it is a git checkout).
+    std::fs::create_dir_all(root.path().join(".git")).unwrap();
     let d =
         h.o.spawn(cloud("x", Some("acme/api"), Some(root.path())))
             .await
@@ -317,4 +318,51 @@ fn reserved_local_env_is_a_config_error() {
     )
     .unwrap_err();
     assert!(format!("{errs:?}").contains("local_env"), "{errs:?}");
+}
+
+// GUI → new session → cloud, for a repository with a folder that is not its clone (e.g. a
+// `[[repos]] path` pointing at the wrong place): refused before anything is stored, naming
+// the folder and the fix.
+#[tokio::test]
+async fn cloud_repo_path_not_a_git_checkout_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let api = root.path().join("api");
+    std::fs::create_dir(&api).unwrap();
+    let mut cfg = cfg_with(root.path(), "");
+    cfg.repos
+        .iter_mut()
+        .find(|r| r.slug.as_str() == "acme/api")
+        .unwrap()
+        .path = Some(api.to_str().unwrap().into());
+    let h = harness(cfg, vec![]);
+    let e =
+        h.o.spawn(cloud("x", Some("acme/api"), None))
+            .await
+            .unwrap_err();
+    let m = neil_orchestrator::error_chain(&e);
+    assert!(
+        m.contains("not a git repository") && m.contains("acme/api"),
+        "{m}"
+    );
+    assert!(h.fake.spawned().is_empty());
+}
+
+// The backend fails to start the agent (e.g. `claude` not on PATH): the session is marked
+// failed, and the reason is kept for the GUI (`take_start_failure`) and in the timeline.
+#[tokio::test]
+async fn cloud_start_failure_is_kept_with_its_cause() {
+    let root = tempfile::tempdir().unwrap();
+    let proj = root.path().join("proj");
+    std::fs::create_dir_all(proj.join(".git")).unwrap();
+    let h = harness(cfg_with(root.path(), ""), vec![]);
+    h.fake
+        .fail_spawn("`claude --cloud` in /x: No such file or directory (os error 2)");
+    let id = h.o.spawn(cloud("x", None, Some(&proj))).await.unwrap();
+    let why = h.o.take_start_failure(&id).expect("failure kept");
+    assert!(why.contains("No such file or directory"), "{why}");
+    assert_eq!(h.o.take_start_failure(&id), None, "returned once");
+    assert_eq!(
+        h.db.get_session(&id).unwrap().status,
+        neil_storage::SessionStatus::Failed
+    );
 }

@@ -9,6 +9,7 @@ pub mod watchdog;
 
 pub use orchestrator::{
     Clock, Deps, OrchError, Orchestrator, OverlayEdit, SpawnRequest, SystemClock, TestClock,
+    error_chain, no_checkout_message,
 };
 
 /// Policy verdicts for display ([`Orchestrator::policy_verdicts`]).

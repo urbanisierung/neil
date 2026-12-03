@@ -897,15 +897,39 @@ impl Write for RedactWriter {
 }
 
 /// Neil's own crates at `info`; libraries (winit, wgpu, vello, …) only at `error`, so their
-/// routine warnings do not reach the user. `NEIL_LOG` (or `RUST_LOG`) overrides it with
-/// `target=level` directives, e.g. `NEIL_LOG=debug` or `NEIL_LOG=info,wgpu=warn`.
+/// routine warnings do not reach the user.
+///
+/// `NEIL_LOG` overrides it:
+/// - a bare level (`NEIL_LOG=debug`) raises Neil's own crates (`neil`, `neil_*`) to that level
+///   and keeps libraries at `warn`, so a debug run is not buried under renderer noise;
+/// - `all` or `<level>-all` (`NEIL_LOG=trace-all`) sets every crate to that level (`all` = `debug`);
+/// - anything else is a full `target=level` directive list (`NEIL_LOG=info,wgpu=warn`).
+///
+/// `RUST_LOG` (read when `NEIL_LOG` is unset) is always a raw directive list, as elsewhere.
 pub const DEFAULT_LOG: &str = "error,neil=info";
 
+const LEVELS: [&str; 6] = ["trace", "debug", "info", "warn", "error", "off"];
+
+/// The directive string `NEIL_LOG`'s value stands for (see [`DEFAULT_LOG`]).
+pub fn neil_log_directives(v: &str) -> String {
+    let v = v.trim().to_ascii_lowercase();
+    if v == "all" {
+        return "debug".into();
+    }
+    if let Some(l) = v.strip_suffix("-all").filter(|l| LEVELS.contains(l)) {
+        return l.into();
+    }
+    if LEVELS.contains(&v.as_str()) {
+        return format!("warn,neil={v}");
+    }
+    v
+}
+
 pub fn log_filter(env: impl Fn(&str) -> Option<String>) -> tracing_subscriber::filter::Targets {
-    ["NEIL_LOG", "RUST_LOG"]
-        .iter()
-        .filter_map(|k| env(k))
-        .find(|v| !v.trim().is_empty())
+    let neil = env("NEIL_LOG")
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| neil_log_directives(&v));
+    neil.or_else(|| env("RUST_LOG").filter(|v| !v.trim().is_empty()))
         .and_then(|v| v.parse().ok())
         .unwrap_or_else(|| DEFAULT_LOG.parse().expect("static filter"))
 }
@@ -939,8 +963,35 @@ mod log_tests {
     }
 
     #[test]
-    fn neil_log_overrides() {
-        let f = super::log_filter(|k| (k == "NEIL_LOG").then(|| "warn".to_string()));
+    fn neil_log_level_raises_neil_only() {
+        let f = super::log_filter(|k| (k == "NEIL_LOG").then(|| "debug".to_string()));
+        assert!(f.would_enable("neil", &Level::DEBUG));
+        assert!(f.would_enable("neil_orchestrator::orchestrator", &Level::DEBUG));
+        assert!(f.would_enable("neil_backend::cloud_cli", &Level::DEBUG));
+        assert!(!f.would_enable("wgpu_core::device", &Level::INFO));
+        assert!(!f.would_enable("naga::front", &Level::DEBUG));
+        assert!(f.would_enable("wgpu_core::device", &Level::WARN));
+    }
+
+    #[test]
+    fn neil_log_all_enables_everything() {
+        let f = super::log_filter(|k| (k == "NEIL_LOG").then(|| "trace-all".to_string()));
+        assert!(f.would_enable("wgpu", &Level::TRACE));
+        assert!(f.would_enable("neil_ui", &Level::TRACE));
+        let f = super::log_filter(|k| (k == "NEIL_LOG").then(|| "all".to_string()));
+        assert!(f.would_enable("vello", &Level::DEBUG));
+    }
+
+    #[test]
+    fn neil_log_directive_list_is_raw() {
+        let f = super::log_filter(|k| (k == "NEIL_LOG").then(|| "info,wgpu=warn".to_string()));
+        assert!(f.would_enable("winit", &Level::INFO));
+        assert!(!f.would_enable("wgpu", &Level::INFO));
+    }
+
+    #[test]
+    fn rust_log_is_raw() {
+        let f = super::log_filter(|k| (k == "RUST_LOG").then(|| "warn".to_string()));
         assert!(f.would_enable("wgpu", &Level::WARN));
         assert!(!f.would_enable("neil", &Level::INFO));
     }

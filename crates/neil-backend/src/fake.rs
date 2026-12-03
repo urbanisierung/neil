@@ -20,6 +20,8 @@ struct Inner {
     next_pid: u32,
     sessions: HashMap<SessionId, Fake>,
     spawned: Vec<SpawnSpec>,
+    /// The next spawn fails with this message (once).
+    fail_next: Option<String>,
 }
 
 /// In-memory backend: emits a scripted output on spawn, records inputs.
@@ -43,6 +45,10 @@ impl FakeBackend {
             .get(id)
             .map(|s| s.inputs.clone())
             .unwrap_or_default()
+    }
+    /// Make the next spawn fail with `BackendError::Spawn(msg)`.
+    pub fn fail_spawn(&self, msg: &str) {
+        self.g().fail_next = Some(msg.to_string());
     }
     pub fn spawned(&self) -> Vec<SpawnSpec> {
         self.g().spawned.clone()
@@ -80,6 +86,9 @@ impl FakeBackend {
 impl SessionBackend for FakeBackend {
     async fn spawn(&self, spec: SpawnSpec) -> Result<SpawnedSession, BackendError> {
         let mut g = self.g();
+        if let Some(m) = g.fail_next.take() {
+            return Err(BackendError::Spawn(m));
+        }
         let (otx, orx) = mpsc::channel(256);
         let (etx, erx) = oneshot::channel();
         for c in &g.script {

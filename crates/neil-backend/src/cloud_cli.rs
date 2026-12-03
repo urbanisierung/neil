@@ -134,7 +134,29 @@ impl SessionBackend for CloudCliBackend {
         if let Some(cwd) = &spec.cwd {
             cmd.cwd(cwd);
         }
-        let s = self.host.spawn_command(&spec.session_id, cmd, spec.size)?;
+        let cwd = spec.cwd.as_ref().map(|d| d.display().to_string());
+        // Names only: values may hold a profile's login.
+        let env_names: Vec<&str> = cl.env.iter().map(|(k, _)| k.as_str()).collect();
+        tracing::debug!(
+            id = %spec.session_id,
+            program = %cl.program,
+            args = ?cl.args,
+            ?cwd,
+            ?env_names,
+            "starting cloud session"
+        );
+        let s = self
+            .host
+            .spawn_command(&spec.session_id, cmd, spec.size)
+            .map_err(|e| match e {
+                BackendError::Spawn(m) => BackendError::Spawn(format!(
+                    "`{} {}` in {}: {m}",
+                    cl.program,
+                    cl.args.join(" "),
+                    cwd.as_deref().unwrap_or("(no folder)")
+                )),
+                e => e,
+            })?;
         if let Some(p) = prompt {
             self.host.write(&spec.session_id, &p)?;
         }

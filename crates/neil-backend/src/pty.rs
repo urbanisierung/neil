@@ -43,11 +43,12 @@ impl PtyHost {
                 pixel_width: 0,
                 pixel_height: 0,
             })
-            .map_err(|e| BackendError::Spawn(e.to_string()))?;
+            .map_err(|e| BackendError::Spawn(format!("could not open a terminal: {e:#}")))?;
         let mut child = pair
             .slave
             .spawn_command(cmd)
-            .map_err(|e| BackendError::Spawn(e.to_string()))?;
+            // `{:#}`: the whole cause chain (e.g. "No such file or directory"), not just the top.
+            .map_err(|e| BackendError::Spawn(format!("{e:#}")))?;
         drop(pair.slave);
         let pid = child.process_id().unwrap_or(0);
         let mut reader = pair.master.try_clone_reader().map_err(io)?;

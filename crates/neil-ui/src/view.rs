@@ -2509,11 +2509,19 @@ pub fn cmd_feedback(label: &str, res: Result<(), String>) -> Toast {
 pub fn cmd_feedback_for(label: &str, types: bool, res: Result<(), String>) -> Toast {
     match res {
         Ok(()) => Toast::ok(format!("{label} ✓")),
-        Err(e) => Toast::error(format!(
-            "{} — {}",
-            if types { "Not sent" } else { "Not done" },
-            clip(&Redactor::default().redact(&e), 140)
-        )),
+        // Long enough for a refusal's whole reason and fix (a spawn refusal names the repo,
+        // what is missing and where to set it); a long one stays up longer.
+        Err(e) => {
+            let mut t = Toast::error(format!(
+                "{} — {}",
+                if types { "Not sent" } else { "Not done" },
+                clip(&Redactor::default().redact(&e), 400)
+            ));
+            if t.text.chars().count() > 140 {
+                t.ttl_ms = t.ttl_ms.max(20_000);
+            }
+            t
+        }
     }
 }
 
