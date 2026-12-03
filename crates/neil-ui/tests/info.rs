@@ -26,7 +26,7 @@ fn pr(n: u64, at: i64) -> PrInfo {
 #[test]
 fn unknown_fields_are_dashes_never_guesses() {
     let mut v = view("s1", Light::Yellow, "working", None);
-    v.facts.context_pct = None;
+    v.facts.context = None;
     let i = session_info(&v, &SessionDetail::default(), None);
     let env: Vec<_> = i.environment.iter().map(|f| (f.label, f.shown())).collect();
     assert_eq!(env[0], ("Environment", DASH));
@@ -43,11 +43,12 @@ fn unknown_fields_are_dashes_never_guesses() {
 #[test]
 fn status_line_percent_without_breakdown() {
     let mut v = view("s1", Light::Yellow, "working", None);
-    v.facts.context_pct = Some(42);
+    v.facts.context = neil_rules::ContextUsage::resolve(None, Some(42));
     let i = session_info(&v, &detail(), None);
     assert_eq!(i.context.pct_used, Some(42));
     assert_eq!(i.context.totals, None);
-    assert!(i.context.source.starts_with("status line"));
+    assert!(i.context.is_estimate);
+    assert!(i.context.source.starts_with("estimate"));
     assert_eq!(i.environment[0].shown(), "default");
 }
 
@@ -124,7 +125,7 @@ fn shortcut_and_palette_toggle_the_panel() {
 #[test]
 fn opencode_session_shows_agent_and_unsupported_context() {
     let mut v = view("s1", Light::Yellow, "working", None);
-    v.facts.context_pct = Some(42); // never shown for an agent without screen signals
+    v.facts.context = neil_rules::ContextUsage::resolve(None, Some(42)); // never shown for an agent without screen signals
     v.agent = neil_core::Agent::Opencode;
     let i = session_info(&v, &detail(), None);
     let agent = i.environment.iter().find(|f| f.label == "Agent").unwrap();

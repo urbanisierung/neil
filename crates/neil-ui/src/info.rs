@@ -47,6 +47,8 @@ pub struct CtxRow {
 pub struct InfoContext {
     /// Percent of the window in use.
     pub pct_used: Option<u8>,
+    /// `true` when `pct_used` comes from the status line (no `/context` report yet): shown as `~N%`.
+    pub is_estimate: bool,
     /// `70k / 200k tokens`
     pub totals: Option<String>,
     pub model: Option<String>,
@@ -110,12 +112,19 @@ fn row_key(label: &str) -> &'static str {
     }
 }
 
-fn context(status_pct: Option<u8>, seen: Option<&SeenContext>, now: i64) -> InfoContext {
+fn context(
+    status: Option<neil_rules::ContextUsage>,
+    seen: Option<&SeenContext>,
+    now: i64,
+) -> InfoContext {
     let Some((c, at)) = seen else {
         return InfoContext {
-            pct_used: status_pct,
-            source: match status_pct {
-                Some(_) => "status line only · run /context in the session for the breakdown",
+            pct_used: status.map(|u| u.percent),
+            is_estimate: status.is_some_and(|u| u.is_estimate),
+            source: match status {
+                Some(_) => {
+                    "estimate from the status line · run /context in the session for the breakdown"
+                }
                 None => "not reported yet · run /context in the session",
             }
             .into(),
@@ -124,6 +133,7 @@ fn context(status_pct: Option<u8>, seen: Option<&SeenContext>, now: i64) -> Info
     };
     InfoContext {
         pct_used: Some(c.pct),
+        is_estimate: false,
         totals: Some(format!(
             "{} / {} tokens",
             short_tokens(c.used),
@@ -214,7 +224,7 @@ pub fn session_info(s: &SessionView, d: &SessionDetail, seen: Option<&SeenContex
         environment,
         // Neil reads context usage off Claude Code's screen only; never guessed otherwise.
         context: if s.agent.screen_signals() {
-            context(s.facts.context_pct, seen, d.now)
+            context(s.facts.context, seen, d.now)
         } else {
             InfoContext {
                 source: format!("not supported for {}", s.agent),

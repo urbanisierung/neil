@@ -52,9 +52,10 @@ pub fn InfoPane(
         return rsx! { {head} div { class: "muted", "Select a session to see its environment, context and pull request." } };
     };
     let c = i.context.clone();
-    let pct = c
-        .pct_used
-        .map_or(DASH.to_string(), |p| format!("{p}% used"));
+    let pct = c.pct_used.map_or(DASH.to_string(), |p| {
+        let t = if c.is_estimate { "~" } else { "" };
+        format!("{t}{p}% used")
+    });
     rsx! {
         {head}
         div { class: "section-label", "Environment" }

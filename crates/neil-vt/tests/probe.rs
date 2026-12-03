@@ -302,9 +302,11 @@ fn prompt_fp_covers_the_prompt_rows_only() {
 
 #[test]
 fn context_report_pct() {
-    let r = p("claude-opus · 52k/200k tokens (26%)\n87% context left");
+    let r = p(
+        "> /context\n  ⎿  Context Usage\n     ⛁ ⛁   claude-opus · 52k/200k tokens (26%)\n     ⛁ System prompt: 2.6k tokens (1.3%)\n87% context left",
+    );
     assert_eq!(r.context_report_pct, Some(26));
-    assert_eq!(r.context_pct, Some(87));
+    assert_eq!(r.context_pct, Some(13));
     assert!(
         p("working...\n87% context left")
             .context_report_pct

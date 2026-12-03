@@ -494,6 +494,7 @@ fn info_json(i: &neil_ui::info::SessionInfo, title: bool, repo: bool) -> Value {
         "environment": i.environment.iter().map(field).collect::<Vec<_>>(),
         "context": {
             "pct_used": c.pct_used,
+            "is_estimate": c.is_estimate,
             "totals": c.totals,
             "model": c.model,
             "source": c.source,
