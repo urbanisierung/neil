@@ -21,6 +21,9 @@ pub struct WizardRun {
     pub found_for: String,
     /// A background search for this query is running.
     pub searching: Option<String>,
+    /// Local checkouts of repositories the search found: a local session on that
+    /// repository starts there unless the wizard asks for a directory.
+    pub checkouts: BTreeMap<String, std::path::PathBuf>,
 }
 
 /// Recent picks offered first on the repository step.
@@ -273,10 +276,15 @@ impl WizardRun {
             .transpose()?
             // A wizard that asks for a directory but not where is a local-spawn wizard.
             .or_else(|| a("dir").map(|_| neil_core::Location::Local));
-        // A working directory only means something for a local session.
+        // A working directory only means something for a local session. Without one, a
+        // repository found on this machine runs in its own checkout.
         let dir = a("dir")
-            .filter(|_| location == Some(neil_core::Location::Local))
-            .map(std::path::PathBuf::from);
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                repo.as_ref()
+                    .and_then(|r| self.checkouts.get(r.as_str()).cloned())
+            })
+            .filter(|_| location == Some(neil_core::Location::Local));
         Ok(WizardProgress::Done(SpawnRequest {
             repo,
             env,
@@ -482,6 +490,11 @@ pub fn search_done(
         return;
     }
     run.found_for = query.to_string();
+    for f in &hits {
+        if let Some(p) = &f.path {
+            run.checkouts.insert(f.slug.to_string(), p.clone());
+        }
+    }
     run.found = hits
         .into_iter()
         .take(FOUND_MAX)

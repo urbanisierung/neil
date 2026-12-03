@@ -33,7 +33,30 @@ fn found(s: &str, src: Source) -> Found {
     Found {
         slug: s.parse().unwrap(),
         source: src,
+        path: None,
     }
+}
+
+#[test]
+fn a_local_session_on_a_found_checkout_starts_there() {
+    let c = cfg();
+    let mut st = UiState::default();
+    open(&c, &mut st);
+    typed(&mut st, "pay");
+    let mut f = found("acme/payments", Source::Local);
+    f.path = Some("/home/u/src/payments".into());
+    search_done(&mut st, "pay", vec![f]);
+    st.choice = 0;
+    reduce(&mut st, Action::Submit, &ctx(&c));
+    typed(&mut st, "local");
+    reduce(&mut st, Action::Submit, &ctx(&c));
+    typed(&mut st, "fix");
+    let cmds = reduce(&mut st, Action::Submit, &ctx(&c));
+    let dir = cmds.iter().find_map(|c| match c {
+        Cmd::Spawn(r) => Some(r.dir.clone()),
+        _ => None,
+    });
+    assert_eq!(dir, Some(Some("/home/u/src/payments".into())));
 }
 
 fn open(c: &Config, st: &mut UiState) {

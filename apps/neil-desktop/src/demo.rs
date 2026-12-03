@@ -674,6 +674,7 @@ pub async fn run() -> Result<ExitCode> {
                     Some(Found {
                         slug: s.parse().ok()?,
                         source: *src,
+                        path: None,
                     })
                 })
                 .collect()

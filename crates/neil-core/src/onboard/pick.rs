@@ -251,6 +251,8 @@ impl Source {
 pub struct Found {
     pub slug: RepoSlug,
     pub source: Source,
+    /// The local checkout, for a local result.
+    pub path: Option<PathBuf>,
 }
 
 /// Repository search for the new-session picker: local checkouts under the work folders
@@ -312,6 +314,7 @@ impl RepoFinder {
             .map(|(_, r)| Found {
                 slug: r.slug.clone(),
                 source: Source::Local,
+                path: Some(r.path.clone()),
             })
             .collect();
         if let Some(gh) = &self.gh {
@@ -320,6 +323,7 @@ impl RepoFinder {
                     out.push(Found {
                         slug,
                         source: Source::GitHub,
+                        path: None,
                     });
                 }
             }
