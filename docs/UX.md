@@ -85,6 +85,54 @@ hint labels / header meta drop. Help is a centered modal. Session rows are two l
 title, then `state · age · #PR stage`; children hang off a guide line. The inspector stacks
 Session → Pull requests → Timeline.
 
+## Views
+
+The window has six views. Sessions is the screen described above; PRs, Feed, Ledger, Diary
+and Settings use the same layout (list | detail | inspector). The top bar shows them as tabs:
+`1 Sessions 3  2 PRs  3 Feed  4 Ledger  5 Diary  6 Settings !`. The digit is the key hint.
+The badge of Sessions counts the sessions that need you. The badge `!` on Settings replaces
+the "setup" and "Integrations" chips: it shows when the config is in safe mode, setup is
+incomplete, or an integration needs you. Below 1100px the labels shorten (`1 Ses 2 PRs 3 Feed
+4 Led 5 Dia 6 Set`). Below 760px only the digits and badges stay.
+
+| Keys | Action | Works in |
+|---|---|---|
+| `Ctrl+1` … `Ctrl+6` | go to that view | everywhere, also terminal focus and overlays |
+| `Tab` / `Shift+Tab` | next / previous view | Normal mode, no overlay, no field in edit |
+| `` ` `` | back to the previous view | Normal mode |
+| `Ctrl+,` | Settings | everywhere |
+| `g` | next session that needs you; goes to Sessions first | every view |
+| `Ctrl+P` → "Go to …" | any view | everywhere |
+
+- Each view keeps its selection, filter, folds and list mode while Neil runs. A switch does
+  not reload anything. `r` reloads the view on screen.
+- The selected session is global. `Enter` on a row that belongs to a session selects it and
+  goes to Sessions. `` ` `` returns.
+- A go-to key in terminal focus leaves the terminal. Back in Sessions, `t` enters it again.
+- `Esc` peels a layer inside a view (the filter first). At the bottom it does nothing.
+- Overlays (palette, new-session dialog, notification trace, setup, integrations hub) stay
+  open over a switch and close back to the view below.
+- In every view: `j`/`k` and the arrows move, `h`/`l` fold a group, `Enter` opens, `o` opens
+  in the browser, `/` filters, `v` cycles the list mode, `r` refreshes, `[` `]` page the
+  inspector, `?` shows help with the view's keys first. Session keys (`a`, `y`, `x`, …) work
+  only in Sessions.
+- `[[bind]]` takes `view = "prs"` (or another view name): the chord works only in that view.
+  A view chord cannot shadow a global one.
+- The footer badge names the view (`PRS`, `LEDGER`, …). The view opened last comes back at
+  the next start (stored as `ui.last_view`); first run and safe mode open Settings.
+- `Ctrl+,` opened the integrations hub before. Now it opens Settings; the "Integrations"
+  entry there (`Enter`) opens the hub. The palette still lists it.
+
+Inbox, Notices and Feed are different things. Inbox (`Shift+I`) lists the sessions that wait
+for you. Notices (`Shift+N`) lists the desktop notifications Neil sent. Feed (view 3) lists
+the events of your subscriptions.
+
+Key delivery was checked on Linux (X11, Xvfb + xdotool, 2026-12-03): `Ctrl+1` … `Ctrl+6`,
+`Alt+1`, `Ctrl+,`, `` ` ``, `Tab` and `Shift+Tab` all arrive as key events with their
+modifiers and are not taken by the renderer. So the defaults are `Ctrl+digit`, with no
+`Alt` fallback. macOS and Windows were not checked; `Tab`, `Shift+Tab` and the palette work
+on every platform.
+
 ## 5. Interaction model
 
 - **Modes**: `NORMAL` (keys are actions) · `INPUT` / `WIZARD` (keys are text; only `Enter`/`Esc`
