@@ -136,6 +136,9 @@ fn acting_keys_need_a_picked_session_then_open_the_prompt() {
         }
         m => panic!("{m:?}"),
     }
+    // The hub views draw this prompt in their center pane (it was missing: typing was blind).
+    let p = neil_ui::view::prompt_view(&st, &neil_core::config::Config::default()).unwrap();
+    assert!(p.label.starts_with("topic for") && p.buf == "payments / retries");
 }
 
 #[test]

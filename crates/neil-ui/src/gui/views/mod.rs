@@ -7,7 +7,7 @@ mod ledger;
 mod prs;
 mod settings;
 
-use super::widgets::{Empty, LineEditView};
+use super::widgets::{Empty, LineEditView, PromptBar};
 use crate::Action;
 use crate::registry::ViewId;
 use crate::views::Screen;
@@ -30,8 +30,7 @@ pub fn body(screen: Screen, inspector: bool, onaction: EventHandler<Action>) -> 
 /// the inspector when the window is wide enough.
 #[component]
 pub fn ViewScreen(screen: Screen, inspector: bool, onaction: EventHandler<Action>) -> Element {
-    // Rows are keyboard-driven (j/k, enter); pointer actions arrive with the view streams.
-    let _ = onaction;
+    // Rows are keyboard-driven (j/k, enter); only the prompt's choices take a click.
     let label = screen.view.label();
     rsx! {
         div { class: "body view-{screen.view.name()}",
@@ -83,6 +82,9 @@ pub fn ViewScreen(screen: Screen, inspector: bool, onaction: EventHandler<Action
                     for (i, l) in screen.detail.iter().enumerate() {
                         div { class: "view-line", key: "{i}", "{l}" }
                     }
+                }
+                if let Some(p) = screen.prompt.clone() {
+                    PromptBar { p, onaction }
                 }
             }
             if inspector {

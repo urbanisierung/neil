@@ -1434,6 +1434,11 @@ fn Main() -> Element {
         });
     }
     let prompt = view::prompt_view(&st, &h.cfg);
+    // A hub view draws the open prompt (topic, learning, note…) in its own center pane.
+    let screen = screen.map(|mut s| {
+        s.prompt = prompt.clone();
+        s
+    });
     let new_session = crate::wizard::form_view(&st, &h.cfg);
     let help = (st.help && matches!(st.mode, Mode::Normal))
         .then(|| crate::help::view_in(&keymap, &h.cfg, &st, st.help_page, win_h_px()));
@@ -1603,63 +1608,7 @@ fn Main() -> Element {
                         Empty { state: view::empty_center(&st, &keymap, &h.cfg) }
                     }
                     if let Some(p) = prompt {
-                        div { class: "prompt",
-                            div { class: "prompt-line",
-                                if let Some(s) = p.step { span { class: "tag", "{s}" } }
-                                for (k, v) in p.done.iter() {
-                                    span { class: "prompt-done", key: "{k}", "{k} {v}" }
-                                }
-                                span { class: "prompt-label", "{p.label}" }
-                                span { class: "prompt-buf", "{p.buf}" }
-                                span { class: "caret" }
-                                if p.buf.is_empty() && let Some(ph) = p.placeholder.clone() {
-                                    span { class: "setup-ph", "{ph}" }
-                                }
-                            }
-                            if p.list {
-                                div { class: "choice-list",
-                                    for (i, c) in p.choices.iter().cloned().enumerate() {
-                                      div { class: "choice-item", key: "{c}",
-                                        if p.found_at == Some(i) {
-                                            div { class: "choice-divider", "Found" }
-                                        }
-                                        div {
-                                            class: if p.picked == Some(i) { "choice-row on click" } else { "choice-row click" },
-                                            onclick: {
-                                                let c = c.clone();
-                                                move |_| dispatch.call(Action::PickChoice(c.clone()))
-                                            },
-                                            if p.tags.get(i).map(String::as_str) == Some("new") {
-                                                span { class: "choice-label", "Use {c}" }
-                                            } else {
-                                                span { class: "choice-label", "{c}" }
-                                            }
-                                            if let Some(t) = p.tags.get(i).filter(|t| !t.is_empty() && t.as_str() != "new") {
-                                                span { class: "tag", "{t}" }
-                                            }
-                                        }
-                                      }
-                                    }
-                                    if let Some(n) = p.note.clone() {
-                                        div { class: "choice-note", "{n}" }
-                                    }
-                                }
-                            } else if !p.choices.is_empty() {
-                                div { class: "choices",
-                                    for (i, c) in p.choices.into_iter().enumerate() {
-                                        span {
-                                            class: if p.picked == Some(i) { "chip on click" } else { "chip click" },
-                                            key: "{c}",
-                                            onclick: {
-                                                let c = c.clone();
-                                                move |_| dispatch.call(Action::PickChoice(c.clone()))
-                                            },
-                                            "{c}"
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        super::widgets::PromptBar { p, onaction: move |a| dispatch.call(a) }
                     }
                 }
                 if fit.inspector && st.info {

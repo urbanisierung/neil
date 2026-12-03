@@ -326,6 +326,8 @@ pub struct Screen {
     /// One line at the top of the list in the warning colour (cause and helping key).
     pub error: Option<String>,
     pub footer: Vec<Hint>,
+    /// The input bar of a mode that is open over the view (topic, learning, note…).
+    pub prompt: Option<crate::view::PromptView>,
 }
 
 /// The screen of view `v`.
@@ -404,6 +406,7 @@ pub fn screen(ui: &UiState, v: ViewId, km: &Keymap) -> Screen {
         empty,
         error,
         footer,
+        prompt: None,
     }
 }
 
