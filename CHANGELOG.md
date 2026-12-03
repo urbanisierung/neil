@@ -8,6 +8,15 @@ All notable changes to this project are documented here.
 
 - UI: one action registry (`neil-ui::registry`) with key scopes now derives the default bindings, config action names, palette availability and both help references; new `LineEdit` line editor. No key or config changes.
 
+### Fixes
+
+- Hub views: the input prompt of Diary and Ledger (topic, learning, edit learning) was never drawn, so typing was blind; it now shows in the center pane. PRs and Feed no longer leave the center blank on a group header.
+- `neil demo` never started the hub, so PRs, Feed, Ledger, Diary and Settings had no data. It now seeds every view (local-only ledger usage, cloud sessions without cost data, review requests, feed events, topics, learnings, memory files, nested child sessions) and starts no background task; Settings uses a config file in the demo's temp dir.
+
+### Docs
+
+- `docs/UX.md`: "Keys per view" from the registry, checked by `crates/neil-ui/tests/docs_ux.rs`; README and site: the six views; `scripts/ui-shots.sh` targets `nav`, `prs`, `feed`, `ledger`, `diary`, `settings` (shots 120-140).
+
 ### Features
 
 - Diary: opt-in end-of-session summariser (`profiles.<p>.summarise`, off by default). A local `claude -p` with a cheap model and no tools writes a proposed summary, topic and up to three learnings (accept with `y`, learnings stay human-accepted). Input is redacted; budget per run (`diary.summary_budget_usd`) and per day (`diary.summary_max_per_day`); cost in the Ledger as `summariser`. `shift+s` / palette "Summarise session now". See `docs/DIARY.md`.

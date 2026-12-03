@@ -12,6 +12,23 @@ The fleet is on the left: your sessions as a tree, with a traffic light each. Th
 
 Red is the only loud colour. A session is always selected, so `y`, `n` and `i` work without a first keystroke.
 
+## Six views
+
+The window has six views, shown as tabs at the top. Switch with `Ctrl+1` to `Ctrl+6`, or with `Tab` and `Shift+Tab`. `Ctrl+,` opens Settings.
+
+| View | Shows |
+|---|---|
+| Sessions | The fleet, as described here |
+| PRs | Your pull requests, Neil's, and those that wait for your review |
+| Feed | Events your subscriptions recorded |
+| Ledger | What sessions cost, by day, session, model or repository |
+| Diary | Sessions by week or topic, with summaries and learnings |
+| Settings | The config file, edited in place |
+
+![The Ledger view](../../docs/screenshots/126-ledger-days.png)
+
+Each view uses the same three panes. Try them with `neil demo`: it fills every view with invented data.
+
 ## Traffic lights
 
 Lights differ by shape as well as colour.

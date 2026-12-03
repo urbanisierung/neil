@@ -89,6 +89,10 @@ With marks, `p`, `m`, `z`, `Shift+Z` and `a` act on all marked sessions. The lab
 
 | Key | Action |
 |---|---|
+| `Ctrl+1` … `Ctrl+6` | Go to Sessions, PRs, Feed, Ledger, Diary, Settings |
+| `Tab` / `Shift+Tab` | Next / previous view |
+| `Ctrl+,` | Settings |
+| `` ` `` | Back to the previous view |
 | `Ctrl+T` | Light / dark theme |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
 | `Ctrl+P` | Command palette |

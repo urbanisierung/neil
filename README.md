@@ -107,6 +107,16 @@ through the real orchestrator in a fresh, randomly named, owner-only temp direct
 inbox. `scripts/ui-shots.sh` (`INSTALL_DEPS=1` the first time) drives that demo under Xvfb
 and writes `docs/screenshots/`; `CHECK=1` compares against the committed shots.
 
+### Six views
+
+One window, six views: Sessions, PRs, Feed, Ledger, Diary and Settings (`Ctrl+1` … `Ctrl+6`, or `Tab` /
+`Shift+Tab`). PRs lists yours, Neil's and those waiting for your review; Feed shows what your subscriptions
+saw; Ledger what the sessions cost; Diary what they did, by week or by topic, with learnings; Settings edits
+the config file in place (`Ctrl+S` saves, `Ctrl+Z` undoes). Keys per view: [docs/UX.md](docs/UX.md#keys-per-view).
+`neil demo` shows every view with invented data.
+
+![Ledger](docs/screenshots/126-ledger-days.png)
+
 ## CLI
 
 ```

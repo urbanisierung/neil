@@ -31,7 +31,9 @@ fn live(v: ViewId) -> Vec<(String, String)> {
 
 /// The chords listed under `### <View label>` of the "Keys per view" section.
 fn documented(md: &str, v: ViewId) -> BTreeSet<String> {
-    let start = md.find("## Keys per view").expect("section `## Keys per view`");
+    let start = md
+        .find("## Keys per view")
+        .expect("section `## Keys per view`");
     let section = &md[start..];
     let end = section[3..].find("\n## ").map_or(section.len(), |i| i + 3);
     let section = &section[..end];
@@ -74,8 +76,8 @@ fn dump() {
 
 #[test]
 fn every_view_chord_in_the_docs_is_a_live_binding_and_none_is_missing() {
-    let md = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/UX.md"))
-        .unwrap();
+    let md =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/UX.md")).unwrap();
     for v in VIEWS {
         let docs = documented(&md, v);
         let live: BTreeSet<String> = live(v).into_iter().map(|(c, _)| c.to_lowercase()).collect();
