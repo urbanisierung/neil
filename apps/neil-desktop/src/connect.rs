@@ -487,16 +487,21 @@ trait SlackSource {
 
 struct SystemSlackSource;
 
+/// How long `claude mcp list` may take (it waits on each server's health check).
+const MCP_LIST_TIMEOUT: Duration = Duration::from_secs(35);
+
 impl SlackSource for SystemSlackSource {
     fn mcp_list(&self, run: &ClaudeRun) -> Option<String> {
         let bin = find_bin(&SystemProbe, &run.bin, &home())?;
-        // `claude mcp list` checks each server's health itself; Neil adds no request.
+        // `claude mcp list` checks each server's health itself; Neil adds no request. One
+        // hung stdio server makes it wait about 30 s, so allow 35 s: every caller runs off
+        // the UI thread (hub hooks on a blocking thread, `neil connect` / `neil doctor`).
         match run_capture_env(
             &bin,
             &["mcp", "list"],
             Some(&run.env),
             None,
-            Duration::from_secs(4),
+            MCP_LIST_TIMEOUT,
         ) {
             Some((0, out)) => Some(out),
             _ => None,
@@ -973,7 +978,12 @@ async fn run_test(
         }
         Id::Slack => {
             // Read-only: Neil only reports what Claude has.
-            let r = ig::assess(Id::Slack, &gather(ctx));
+            // `claude mcp list` may take half a minute: off the async workers.
+            let c = ctx.clone();
+            let Some(f) = blocking(move || gather(&c)).await else {
+                return TestOutcome::failed(vec!["Slack could not be checked".into()]);
+            };
+            let r = ig::assess(Id::Slack, &f);
             let mut l = vec![r.summary.clone()];
             l.extend(r.problems.iter().map(|p| p.what.clone()));
             if r.status == Status::Unavailable {

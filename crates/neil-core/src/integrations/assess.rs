@@ -212,6 +212,14 @@ fn slack(f: &Facts) -> Report {
             );
             r.done(Status::NeedsSetup, summary)
         }
+        "connected" => r.done(Status::Connected, summary),
+        "pending" => {
+            r.problem(
+                "Claude is waiting for you to approve the Slack server: start claude in the project and approve it",
+                Fix::Run("claude mcp list".into()),
+            );
+            r.done(Status::NeedsSetup, summary)
+        }
         "failed" => {
             r.problem(
                 "Claude could not connect to the Slack server",
@@ -219,7 +227,28 @@ fn slack(f: &Facts) -> Report {
             );
             r.done(Status::Error, summary)
         }
-        _ => r.done(Status::Connected, summary),
+        "blocked" => {
+            r.problem(
+                "Claude blocks the Slack server by enterprise managed policy",
+                Fix::Run("claude mcp list".into()),
+            );
+            r.done(Status::Error, summary)
+        }
+        "disabled" => r.done(
+            Status::Off,
+            format!("via Claude ({}), disabled for this project", v.name),
+        ),
+        // Seen only in a file, or a status Neil does not know: never claimed connected.
+        _ => {
+            r.problem(
+                "Claude did not report whether the Slack server connects (claude mcp list gave no answer in time)",
+                Fix::Run("claude mcp list".into()),
+            );
+            r.done(
+                Status::NeedsSetup,
+                format!("via Claude ({}), not checked", v.name),
+            )
+        }
     }
 }
 
@@ -664,12 +693,29 @@ mod tests {
         assert_eq!(r.status, Status::Connected);
         assert_eq!(r.summary, "via Claude (claude.ai Slack)");
         assert!(r.problems.is_empty());
+        // Only seen in a file (`claude mcp list` gave no answer): never claimed connected.
         f.slack.via = Some(via("unknown"));
-        assert_eq!(st(Id::Slack, &f), Status::Connected);
+        let r = assess(Id::Slack, &f);
+        assert_eq!(r.status, Status::NeedsSetup);
+        assert!(r.summary.contains("not checked"), "{}", r.summary);
+        assert!(!r.problems.is_empty());
         f.slack.via = Some(via("needs_auth"));
+        assert_eq!(st(Id::Slack, &f), Status::NeedsSetup);
+        f.slack.via = Some(via("pending"));
         assert_eq!(st(Id::Slack, &f), Status::NeedsSetup);
         f.slack.via = Some(via("failed"));
         assert_eq!(st(Id::Slack, &f), Status::Error);
+        f.slack.via = Some(via("blocked"));
+        let r = assess(Id::Slack, &f);
+        assert_eq!(r.status, Status::Error);
+        assert!(r.problems[0].what.contains("policy"), "{:?}", r.problems);
+        f.slack.via = Some(via("disabled"));
+        let r = assess(Id::Slack, &f);
+        assert_eq!(r.status, Status::Off);
+        assert!(r.summary.contains("disabled"), "{}", r.summary);
+        // Anything else Claude may print later is not "connected" either.
+        f.slack.via = Some(via("something new"));
+        assert_ne!(st(Id::Slack, &f), Status::Connected);
     }
 
     #[test]

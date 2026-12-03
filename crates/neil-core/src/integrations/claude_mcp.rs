@@ -9,12 +9,21 @@ use serde_json::Value;
 /// How Claude reported a server (`claude mcp list`), when it did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum McpHealth {
-    /// Only seen in a config file: not checked.
+    /// Only seen in a config file (not checked), or a status Neil does not know.
     #[default]
     Unknown,
+    /// `✓ Connected`
     Connected,
+    /// `! Needs authentication`
     NeedsAuth,
+    /// `✘ Failed to connect`
     Failed,
+    /// `⏸ Pending approval` (a project `.mcp.json` server not approved yet)
+    Pending,
+    /// `⊘ Disabled for this project`
+    Disabled,
+    /// `✘ Blocked by enterprise managed policy`
+    Blocked,
 }
 
 /// One MCP server or connector.
@@ -44,7 +53,8 @@ pub struct SlackVia {
     pub name: String,
     /// `claude mcp list` or a file name.
     pub source: String,
-    /// `connected` / `needs_auth` / `failed` / `unknown`.
+    /// `connected` / `needs_auth` / `failed` / `pending` / `disabled` / `blocked` /
+    /// `unknown` (not checked).
     pub health: String,
 }
 
@@ -54,6 +64,9 @@ fn health_word(h: McpHealth) -> &'static str {
         McpHealth::Connected => "connected",
         McpHealth::NeedsAuth => "needs_auth",
         McpHealth::Failed => "failed",
+        McpHealth::Pending => "pending",
+        McpHealth::Disabled => "disabled",
+        McpHealth::Blocked => "blocked",
     }
 }
 
@@ -77,6 +90,12 @@ pub fn parse_mcp_list(out: &str) -> Vec<McpServer> {
             }
             let health = if status.contains("needs auth") {
                 McpHealth::NeedsAuth
+            } else if status.contains("blocked") {
+                McpHealth::Blocked
+            } else if status.contains("pending") {
+                McpHealth::Pending
+            } else if status.contains("disabled") {
+                McpHealth::Disabled
             } else if status.contains("fail") || status.contains("error") {
                 McpHealth::Failed
             } else if status.contains("connected") {
@@ -143,14 +162,21 @@ pub fn parse_mcp_json(text: &str, cwd: &str) -> Vec<McpServer> {
 }
 
 /// The Slack server to report. `claude mcp list` wins (it has health and sees connectors
-/// that have no file); files are the fallback. Among several, a connected one first.
+/// that have no file); files are the fallback. Among several, the most usable first
+/// (connected, then waiting for a sign-in or approval, unknown, broken, disabled).
 pub fn detect_slack(cli: &[McpServer], files: &[(&str, Vec<McpServer>)]) -> Option<SlackVia> {
     let mut hits: Vec<(&McpServer, &str)> = cli
         .iter()
         .filter(|s| s.is_slack())
         .map(|s| (s, "claude mcp list"))
         .collect();
-    hits.sort_by_key(|(s, _)| s.health != McpHealth::Connected);
+    hits.sort_by_key(|(s, _)| match s.health {
+        McpHealth::Connected => 0,
+        McpHealth::NeedsAuth | McpHealth::Pending => 1,
+        McpHealth::Unknown => 2,
+        McpHealth::Failed | McpHealth::Blocked => 3,
+        McpHealth::Disabled => 4,
+    });
     if hits.is_empty() {
         hits = files
             .iter()
@@ -191,6 +217,60 @@ mod tests {
         assert!(parse_mcp_list("No MCP servers configured. Use `claude mcp add`").is_empty());
         let v = parse_mcp_list("slack: npx -y @x/slack-mcp - ! Needs authentication\n");
         assert_eq!(v[0].health, McpHealth::NeedsAuth);
+    }
+
+    /// Every status line `claude mcp list` prints (2.1.x).
+    #[test]
+    fn parses_every_real_status() {
+        let v = parse_mcp_list(
+            "Checking MCP server health…\n\n\
+             a: npx a - ✓ Connected\n\
+             b: https://b.example/mcp (HTTP) - ! Needs authentication\n\
+             c: npx c - ✘ Failed to connect\n\
+             d: npx d - ⏸ Pending approval\n\
+             e: npx e - ⊘ Disabled for this project\n\
+             f: https://f.example/mcp (HTTP) - ✘ Blocked by enterprise managed policy\n\
+             g: npx g - ? something new\n",
+        );
+        let h: Vec<_> = v.iter().map(|s| (s.name.as_str(), s.health)).collect();
+        assert_eq!(
+            h,
+            [
+                ("a", McpHealth::Connected),
+                ("b", McpHealth::NeedsAuth),
+                ("c", McpHealth::Failed),
+                ("d", McpHealth::Pending),
+                ("e", McpHealth::Disabled),
+                ("f", McpHealth::Blocked),
+                ("g", McpHealth::Unknown),
+            ]
+        );
+        let words: Vec<_> = v
+            .iter()
+            .map(|s| {
+                detect_slack(
+                    &[McpServer {
+                        name: "slack".into(),
+                        ..s.clone()
+                    }],
+                    &[],
+                )
+                .unwrap()
+                .health
+            })
+            .collect();
+        assert_eq!(
+            words,
+            [
+                "connected",
+                "needs_auth",
+                "failed",
+                "pending",
+                "disabled",
+                "blocked",
+                "unknown"
+            ]
+        );
     }
 
     #[test]

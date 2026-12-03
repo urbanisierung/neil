@@ -287,8 +287,9 @@ fn slack_is_found_in_a_project_mcp_file_without_claude_output() {
     )
     .unwrap();
     let v = json(&e.run(&["slack", "--json"]));
-    assert_eq!(v["status"], "connected", "{v}");
-    assert_eq!(v["summary"], "via Claude (team-slack)");
+    // Only in a file: Claude did not say it connects, so it is not reported connected.
+    assert_eq!(v["status"], "needs_setup", "{v}");
+    assert_eq!(v["summary"], "via Claude (team-slack), not checked");
     assert!(v["facts"].to_string().contains(".mcp.json"), "{v}");
 }
 
