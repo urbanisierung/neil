@@ -79,6 +79,9 @@ pub fn read(env: Env<'_>) -> Data {
     };
     match load_outcome_with(&default_paths_from(None, env), env) {
         Ok(l) => {
+            if let Err(errs) = check(&l.cfg) {
+                d.problems = errs.iter().map(ToString::to_string).collect();
+            }
             d.layered = Some(l.cfg);
             d.origins = l.origins;
             d.ignored = l.ignored;
@@ -180,6 +183,11 @@ mod tests {
         }
     }
 
+    /// What the app runs with before the save (the loaded config, built-in wizard included).
+    fn running(env: Env<'_>) -> Config {
+        read(env).layered.unwrap_or_default()
+    }
+
     fn add_env(id: &str) -> Edits {
         Edits {
             ops: vec![Op::Add {
@@ -212,7 +220,7 @@ mod tests {
         assert!(d.text.is_none());
         let done = perform(
             &env,
-            &Config::default(),
+            &running(&env),
             save_req(1, add_env("staging"), d.hash, false),
         );
         assert_eq!(done.outcome, Outcome::Saved { restart: vec![] });
@@ -228,7 +236,7 @@ mod tests {
         let all: Vec<_> = walk(h.dir.path());
         assert_eq!(all, vec![h.file()]);
         assert!(read(&env).can_undo);
-        let undone = perform(&env, &Config::default(), Request::Undo { seq: 2 });
+        let undone = perform(&env, &running(&env), Request::Undo { seq: 2 });
         assert_eq!(undone.outcome, Outcome::Undone);
         assert!(!h.file().exists());
     }
@@ -256,7 +264,7 @@ mod tests {
         std::fs::write(h.file(), "[[environments]]\nid = \"dev\"\nprompt = \"x\"\n").unwrap();
         let done = perform(
             &env,
-            &Config::default(),
+            &running(&env),
             save_req(3, add_env("prod"), d.hash, false),
         );
         assert_eq!(done.outcome, Outcome::Changed);
@@ -264,7 +272,7 @@ mod tests {
         let d = read(&env);
         let done = perform(
             &env,
-            &Config::default(),
+            &running(&env),
             save_req(4, add_env("prod"), d.hash, false),
         );
         assert!(matches!(done.outcome, Outcome::Saved { .. }), "{done:?}");
@@ -281,14 +289,14 @@ mod tests {
             sets: vec![("notify.sound".into(), toml::Value::Boolean(false))],
             ..Edits::default()
         };
-        let done = perform(&env, &Config::default(), save_req(5, notify, d.hash, false));
+        let done = perform(&env, &running(&env), save_req(5, notify, d.hash, false));
         assert_eq!(done.outcome, Outcome::Saved { restart: vec![] });
         let d = read(&env);
         let web = Edits {
             sets: vec![("update.auto".into(), toml::Value::Boolean(false))],
             ..Edits::default()
         };
-        let done = perform(&env, &Config::default(), save_req(6, web, d.hash, false));
+        let done = perform(&env, &running(&env), save_req(6, web, d.hash, false));
         assert_eq!(
             done.outcome,
             Outcome::Saved {
@@ -313,7 +321,7 @@ mod tests {
             sets: vec![("notify.sound".into(), toml::Value::Boolean(false))],
             ..Edits::default()
         };
-        let done = perform(&env, &Config::default(), save_req(7, fine, d.hash, true));
+        let done = perform(&env, &running(&env), save_req(7, fine, d.hash, true));
         assert!(matches!(done.outcome, Outcome::Saved { .. }), "{done:?}");
         let d = read(&env);
         let bad = Edits {
@@ -323,7 +331,7 @@ mod tests {
             )],
             ..Edits::default()
         };
-        let done = perform(&env, &Config::default(), save_req(8, bad, d.hash, true));
+        let done = perform(&env, &running(&env), save_req(8, bad, d.hash, true));
         assert!(
             matches!(done.outcome, Outcome::Failed(ref m) if m.contains("ghost2")),
             "{done:?}"
