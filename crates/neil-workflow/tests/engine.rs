@@ -329,6 +329,34 @@ timeout = "1m"
     assert!(r.steps[0].error.as_deref().unwrap().contains("timed out"));
 }
 
+#[tokio::test(start_paused = true)]
+async fn timeout_terminates_the_steps_session() {
+    let m = Arc::new(Mock::default());
+    // Never ends: no exit, no finished turn.
+    m.states.lock().unwrap().extend((0..100_000).map(|_| SessionState {
+        ended: false,
+        status: "running".into(),
+        exit_code: None,
+        turn_done: false,
+    }));
+    let (e, _) = engine(m.clone());
+    let src = r#"
+name = "slow"
+[[step]]
+id = "c"
+kind = "claude"
+prompt = "x"
+timeout = "1m"
+"#;
+    let r = e
+        .run(&load(src, Origin::User, true), RunOpts::default())
+        .await
+        .unwrap();
+    assert_eq!(r.status, "failed");
+    assert!(r.steps[0].error.as_deref().unwrap().contains("timed out"));
+    assert_eq!(m.calls().iter().filter(|c| *c == "terminate s1").count(), 1);
+}
+
 #[tokio::test]
 async fn second_live_run_and_duplicate_event_are_skipped() {
     let m = Arc::new(Mock::default());
