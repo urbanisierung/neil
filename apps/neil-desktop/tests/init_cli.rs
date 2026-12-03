@@ -214,17 +214,64 @@ fn unknown_step_exit_2() {
 fn invalid_existing_config() {
     let e = Env::new(true);
     std::fs::create_dir_all(e.cfg().parent().unwrap()).unwrap();
-    let broken = "[global]\nmax_sessions = 1\n";
+    // A syntax error has no automatic repair.
+    let broken = "[global\nmax_sessions = 1\n";
     std::fs::write(e.cfg(), broken).unwrap();
     for args in [&["init", "--yes"][..], &["init", "--yes", "--merge"][..]] {
         let o = e.neil(args);
         assert_eq!(o.status.code(), Some(2), "{}", err(&o));
         assert!(err(&o).contains("--force"), "{}", err(&o));
-        assert!(err(&o).contains("max_sessions"), "{}", err(&o));
         assert_eq!(std::fs::read_to_string(e.cfg()).unwrap(), broken);
     }
     assert_eq!(e.neil(&["init", "--yes", "--force"]).status.code(), Some(0));
     assert_eq!(e.neil(&["config", "check"]).status.code(), Some(0));
+}
+
+#[test]
+fn yes_repairs_invalid_file_keeping_comments() {
+    let e = Env::new(true);
+    std::fs::create_dir_all(e.cfg().parent().unwrap()).unwrap();
+    std::fs::write(
+        e.cfg(),
+        "# my note\n[global]\nbogus_key = 1 # drop me\nmax_concurrent_sessions = 7 # mine\n\n[profiles.x]\nnotify = [\"slack\"]\n",
+    )
+    .unwrap();
+    assert_eq!(e.neil(&["config", "check"]).status.code(), Some(2));
+    let o = e.neil(&["init", "--yes"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let t = std::fs::read_to_string(e.cfg()).unwrap();
+    assert!(t.contains("# my note"), "{t}");
+    assert!(t.contains("max_concurrent_sessions = 7 # mine"), "{t}");
+    assert!(!t.contains("bogus_key") && !t.contains("slack"), "{t}");
+    assert!(e.cfg().with_extension("toml.bak").is_file());
+    assert_eq!(e.neil(&["config", "check"]).status.code(), Some(0));
+    assert_eq!(e.neil(&["doctor"]).status.code(), Some(0));
+}
+
+#[test]
+fn resume_asks_nothing_when_complete() {
+    let e = Env::new(true);
+    assert_eq!(e.neil(&["init", "--yes"]).status.code(), Some(0));
+    let before = std::fs::read(e.cfg()).unwrap();
+    // No terminal and no flags: a complete setup needs no questions, so no terminal.
+    let o = e.neil(&["init"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(
+        String::from_utf8_lossy(&o.stdout).contains("nothing to ask"),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    assert_eq!(std::fs::read(e.cfg()).unwrap(), before);
+}
+
+#[test]
+fn page_name_steps() {
+    let e = Env::new(true);
+    assert_eq!(
+        e.neil(&["init", "--step", "config", "--yes"]).status.code(),
+        Some(0)
+    );
+    assert!(!e.cfg().exists());
 }
 
 #[test]

@@ -74,3 +74,18 @@ from it) for those; anything else keeps the existing "restart needed" note.
 * `neil doctor`: prints the same checklist (plus its existing machine checks), exit code 1
   when attention is needed.
 * `neil init`: walks the same pages in the terminal, saving per page.
+
+### CLI behaviour (implemented)
+
+* `neil doctor` prints the checklist grouped by page (marker, id, title, detail, `fix:`),
+  then a `Machine` block (data dir, build features, layers, integrations). `--json` keeps
+  the legacy check rows and adds one `kind = "setup"` row per item (`page`, `need`,
+  `state`, `fix`, `fix_text`). Exit 1 when `needs_attention()` or a machine check failed.
+* `neil init` (interactive) asks only pages with something missing or broken, in page
+  order, saving each page at once; every page on a first run (no file) or with `--all`;
+  `--step` takes a step or a page name. With nothing open it prints "nothing to ask" and
+  exits 0 without needing a terminal.
+* `neil init --yes` first applies safe `Fix::Edit` repairs to an existing file (comments
+  kept, `.bak` written) and exits 0 if it repaired; otherwise the old rules hold (exit 3 for
+  a valid existing file without `--merge`/`--force`). A file that does not parse and has no
+  repair still exits 2.

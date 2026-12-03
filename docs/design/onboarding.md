@@ -252,7 +252,7 @@ neil init [--yes] [--print] [--merge | --force]
           [--claude-bin PATH] [--location cloud|local] [--work-dir DIR]...
           [--repo OWNER/NAME]... [--no-repos] [--no-notify] [--web [PORT]]
           [--step NAME]            # run one step only: claude|location|repos|notify|gh|narro|web|backup|profile
-neil doctor [--json]               # every check from §6 with a fix line; exit 0 ok, 1 problems
+neil doctor [--json]               # the setup checklist by page (fix per item) plus machine checks; exit 0 ok, 1 when setup needs attention or a check failed
 neil config explain [KEY]          # the §7 line, default, current value and which layer set it
 neil config path                   # the layer paths, marking which exist
 neil config check [PATH]           # unchanged, plus: "no config file: built-in defaults in effect" (exit 0)

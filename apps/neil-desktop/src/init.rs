@@ -188,22 +188,12 @@ pub fn run(a: InitArgs, explicit: Option<&Path>) -> Result<ExitCode> {
     let state = State::load(&state_dir);
 
     // Where setup stands: asked pages resume from here.
-    let (list, _) = eval_text(
-        &target,
-        existing.as_deref(),
-        &det,
-        &state,
-        &home,
-        &probe,
-    );
+    let (list, _) = eval_text(&target, existing.as_deref(), &det, &state, &home, &probe);
     if !noninteractive {
         let open = existing.is_none()
-            || Page::ALL.iter().any(|p| {
-                matches!(
-                    list.page_state(*p),
-                    ItemState::Missing | ItemState::Broken
-                )
-            });
+            || Page::ALL
+                .iter()
+                .any(|p| matches!(list.page_state(*p), ItemState::Missing | ItemState::Broken));
         if named.is_empty() && !a.all && !open {
             println!("Setup is complete: nothing to ask. Check it with: neil doctor");
             return Ok(ExitCode::SUCCESS);
@@ -832,8 +822,7 @@ pub fn run_interactive(
         }
     }
     writeln!(w, "Profile: {}", answers.profile)?;
-    if !matches!(det.claude, Claude::Found { .. })
-        && ask_claude(r, w, answers, probe)? == Flow::Eof
+    if !matches!(det.claude, Claude::Found { .. }) && ask_claude(r, w, answers, probe)? == Flow::Eof
     {
         return Ok(Outcome::Eof);
     }
@@ -1044,7 +1033,12 @@ fn show_fixes(w: &mut dyn Write, list: &Checklist, page: Page) -> std::io::Resul
         if i.state == ItemState::Done {
             continue;
         }
-        writeln!(w, "  {}: {}", i.title, i.detail.lines().next().unwrap_or(""))?;
+        writeln!(
+            w,
+            "  {}: {}",
+            i.title,
+            i.detail.lines().next().unwrap_or("")
+        )?;
         if let Some(f) = &i.fix {
             writeln!(w, "    fix: {}", doctor::fix_line(f))?;
         }
@@ -1155,7 +1149,10 @@ pub fn walk(
                     writeln!(w, "Use lowercase letters, digits, - and _ (at most 32).")?;
                 }
                 let cur = neil_core::config::profile(&cfg, &a.profile).map(|p| p.into_owned());
-                a.location = Some(cur.as_ref().map_or(Location::Cloud, |p| p.default_location()));
+                a.location = Some(
+                    cur.as_ref()
+                        .map_or(Location::Cloud, |p| p.default_location()),
+                );
                 let cur_agent = cur.as_ref().map_or(Agent::Claude, |p| p.default_agent());
                 go!(ask_location(r, w, &mut a));
                 let mut agent = cur_agent;
@@ -1223,7 +1220,11 @@ pub fn walk(
                 if !matches!(s.det.claude, Claude::Found { .. }) {
                     go!(ask_claude(r, w, &mut a, s.probe));
                     if let Some(b) = &a.claude_bin {
-                        set(&mut e, "global.claude_bin".into(), toml::Value::String(b.clone()));
+                        set(
+                            &mut e,
+                            "global.claude_bin".into(),
+                            toml::Value::String(b.clone()),
+                        );
                     }
                 }
                 show_fixes(w, &list, page)?;
@@ -1307,7 +1308,6 @@ fn input_line(
 ) -> std::io::Result<Option<String>> {
     ask(r, w, prompt)
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -1439,5 +1439,59 @@ mod tests {
         assert_eq!(o, Outcome::Done);
         assert!(out.contains("is not a folder"), "{out}");
         assert_eq!(a.work_dirs, vec!["/ok/x".to_string()]);
+    }
+
+    fn session<'a>(dir: &Path, probe: &'a dyn Probe) -> Session<'a> {
+        Session {
+            target: dir.join("neil.toml"),
+            probe,
+            home: dir.to_path_buf(),
+            det: Detected::fixture_all_found(),
+            state: State::default(),
+            state_dir: dir.join("data"),
+            gh_repos: vec![],
+        }
+    }
+
+    #[test]
+    fn config_page_repairs_after_confirmation() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = session(d.path(), &Fake);
+        std::fs::write(&s.target, "# keep\n[global]\nbogus = 1\n").unwrap();
+        let mut out = Vec::new();
+        let o = walk(
+            &mut "y\n".as_bytes(),
+            &mut out,
+            &mut s,
+            &[Page::Config],
+            false,
+        )
+        .unwrap();
+        assert_eq!(o, Outcome::Done);
+        let t = std::fs::read_to_string(&s.target).unwrap();
+        assert!(t.contains("# keep") && !t.contains("bogus"), "{t}");
+    }
+
+    #[test]
+    fn notify_page_saves_at_once_and_resume_skips_it() {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = session(d.path(), &Fake);
+        std::fs::write(&s.target, "# keep\n").unwrap();
+        let mut out = Vec::new();
+        walk(
+            &mut "n\n".as_bytes(),
+            &mut out,
+            &mut s,
+            &[Page::Notify],
+            false,
+        )
+        .unwrap();
+        let t = std::fs::read_to_string(&s.target).unwrap();
+        assert!(t.contains("# keep") && t.contains("enabled = false"), "{t}");
+        // Nothing is open any more: an unnamed walk asks nothing.
+        let mut out = Vec::new();
+        let o = walk(&mut "".as_bytes(), &mut out, &mut s, &[], false).unwrap();
+        assert_eq!(o, Outcome::Done);
+        assert!(!String::from_utf8(out).unwrap().contains("?"));
     }
 }
