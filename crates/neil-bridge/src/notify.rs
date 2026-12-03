@@ -297,10 +297,14 @@ impl WaiterSlots {
     /// A slot, released when dropped; `None` when all are taken.
     pub(crate) fn take(&'static self) -> Option<WaiterSlot> {
         use std::sync::atomic::Ordering::SeqCst;
-        self.used
-            .fetch_update(SeqCst, SeqCst, |n| (n < self.max).then_some(n + 1))
-            .ok()
-            .map(|_| WaiterSlot(self))
+        let mut n = self.used.load(SeqCst);
+        while n < self.max {
+            match self.used.compare_exchange(n, n + 1, SeqCst, SeqCst) {
+                Ok(_) => return Some(WaiterSlot(self)),
+                Err(now) => n = now,
+            }
+        }
+        None
     }
 }
 
