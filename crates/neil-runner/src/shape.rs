@@ -228,12 +228,6 @@ pub enum Shape {
     GitStatus {
         dir: SafeDir,
     },
-    /// The status refs a cloud session's Neil hook pushed (`neil_core::cloud_hook`), read
-    /// from the checkout's `origin` with the user's own git login.
-    GitLsRemoteStatus {
-        dir: SafeDir,
-        session: CloudSessionRef,
-    },
 }
 
 /// Fields requested by `GhPrView`. Fixed; never config-driven.
@@ -276,7 +270,6 @@ impl Shape {
         "gh_api_get",
         "git_rev_parse",
         "git_status",
-        "git_ls_remote_status",
     ];
     pub const WRITE_NAMES: &'static [&'static str] = &[
         "gh_pr_comment",
@@ -299,7 +292,6 @@ impl Shape {
             Shape::GhApiGet { .. } => "gh_api_get",
             Shape::GitRevParse { .. } => "git_rev_parse",
             Shape::GitStatus { .. } => "git_status",
-            Shape::GitLsRemoteStatus { .. } => "git_ls_remote_status",
         }
     }
 
@@ -481,22 +473,6 @@ impl Shape {
             }
             Shape::GitRevParse { dir } => ("git", git(dir, &["rev-parse", "HEAD"]), None),
             Shape::GitStatus { dir } => ("git", git(dir, &["status", "--porcelain=v1"]), None),
-            Shape::GitLsRemoteStatus { dir, session } => {
-                let id = neil_core::cloud_hook::ref_id(session.as_str()).unwrap_or_default();
-                let pats: Vec<String> = neil_core::cloud_hook::STATES
-                    .iter()
-                    .map(|s| format!("{}{id}/{s}", neil_core::cloud_hook::REF_PREFIX))
-                    .collect();
-                let mut rest = vec![
-                    "-c",
-                    "protocol.ext.allow=never",
-                    "ls-remote",
-                    "--refs",
-                    "origin",
-                ];
-                rest.extend(pats.iter().map(String::as_str));
-                ("git", git(dir, &rest), None)
-            }
         };
         Rendered {
             shape: self.name(),

@@ -2,7 +2,6 @@
 pub mod bus;
 pub mod capabilities;
 pub mod claude_ai;
-pub mod cloud_hook;
 pub mod config;
 pub mod error;
 pub mod event;

@@ -67,10 +67,6 @@ fn all(d: &SafeDir) -> Vec<Shape> {
         },
         Shape::GitRevParse { dir: d.clone() },
         Shape::GitStatus { dir: d.clone() },
-        Shape::GitLsRemoteStatus {
-            dir: d.clone(),
-            session: neil_runner::CloudSessionRef::new("cse_01AbCdEfGhIj").unwrap(),
-        },
     ]
 }
 
@@ -88,8 +84,7 @@ fn _exhaustive(x: &Shape) {
         | Shape::GhPrLastComment { .. }
         | Shape::GhApiGet { .. }
         | Shape::GitRevParse { .. }
-        | Shape::GitStatus { .. }
-        | Shape::GitLsRemoteStatus { .. } => {}
+        | Shape::GitStatus { .. } => {}
     }
 }
 
@@ -99,7 +94,7 @@ fn names_cover_all_variants() {
     let got: BTreeSet<_> = all(&d).iter().map(Shape::name).collect();
     let want: BTreeSet<_> = Shape::NAMES.iter().copied().collect();
     assert_eq!(got, want);
-    assert_eq!(Shape::NAMES.len(), 13);
+    assert_eq!(Shape::NAMES.len(), 12);
     for w in Shape::WRITE_NAMES {
         assert!(Shape::NAMES.contains(w));
     }
@@ -232,20 +227,6 @@ fn golden_argv() {
         ),
         ("git", git(&["rev-parse", "HEAD"]), false),
         ("git", git(&["status", "--porcelain=v1"]), false),
-        (
-            "git",
-            git(&[
-                "-c",
-                "protocol.ext.allow=never",
-                "ls-remote",
-                "--refs",
-                "origin",
-                "refs/neil/01AbCdEfGhIj/done",
-                "refs/neil/01AbCdEfGhIj/idle",
-                "refs/neil/01AbCdEfGhIj/busy",
-            ]),
-            false,
-        ),
     ];
     for (sh, (prog, argv, w)) in all(&d).iter().zip(want) {
         let r = sh.render();

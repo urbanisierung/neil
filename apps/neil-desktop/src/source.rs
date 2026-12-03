@@ -46,8 +46,6 @@ pub struct PollState {
     gh_down: Option<&'static str>,
     /// Per session: last event id already scanned for PR links.
     scanned: HashMap<SessionId, i64>,
-    /// Per cloud session: the status ref (`refs/neil/<id>/<state>`) last turned into an event.
-    cloud_status: HashMap<SessionId, String>,
     /// Per local session: `gh pr list --head` back-off for its checkout's branch.
     lookups: HashMap<SessionId, Lookup>,
 }
@@ -155,66 +153,6 @@ impl<E: Exec + 'static> GithubPrSource<E> {
         Ok(out)
     }
 
-    /// Status markers of cloud sessions whose repository has Neil's hook
-    /// (`neil_core::cloud_hook`): one `git ls-remote` per watched session per poll, in its
-    /// checkout. A new marker becomes `session.cloud_status` (states `cloud_busy` /
-    /// `cloud_idle` / `cloud_done`). Failures (no network, no hook) are silent.
-    async fn cloud_statuses(&self, sessions: &[SessionRow]) -> Vec<NewEvent> {
-        let mut out = vec![];
-        for s in sessions {
-            let watched = s.location == "cloud"
-                && s.archived_at.is_none()
-                && matches!(
-                    s.state.as_str(),
-                    "in_cloud" | "cloud_busy" | "cloud_idle" | "cloud_pr"
-                );
-            let (Some(csid), Some(dir)) = (s.cloud_session_id.as_deref(), s.work_dir.as_deref())
-            else {
-                continue;
-            };
-            let (Ok(session), Some(id)) = (
-                CloudSessionRef::new(csid),
-                neil_core::cloud_hook::ref_id(csid),
-            ) else {
-                continue;
-            };
-            let dir = Path::new(dir);
-            let Ok(dir) = neil_runner::SafeDir::new(dir, &[dir.to_path_buf()]) else {
-                continue;
-            };
-            if !watched {
-                continue;
-            }
-            let run = self
-                .gh
-                .runner()
-                .run(neil_runner::Shape::GitLsRemoteStatus { dir, session });
-            let Ok(Ok(o)) = tokio::time::timeout(self.call_timeout, run).await else {
-                continue;
-            };
-            let Some((state, sha)) = neil_core::cloud_hook::parse_ls_remote(&o.stdout, id) else {
-                continue;
-            };
-            let mapped = format!("cloud_{state}");
-            let mut st = self.st();
-            let last = st.cloud_status.get(&s.id);
-            // after a restart: only a change from what the session already shows
-            let new = match last {
-                Some(l) => *l != sha,
-                None => s.state != mapped,
-            };
-            st.cloud_status.insert(s.id.clone(), sha.clone());
-            if new {
-                out.push(NewEvent {
-                    session_id: s.id.clone(),
-                    kind: "session.cloud_status".into(),
-                    data: serde_json::json!({ "state": state }),
-                });
-            }
-        }
-        out
-    }
-
     /// The PR of a cloud session: one whose text mentions its claude.ai id (the session's
     /// PR links back to `claude.ai/code/<id>`), rate limited per session like `branch_pr`.
     async fn cloud_pr(&self, s: &SessionRow, repo: &RepoSlug) -> Option<PrRef> {
@@ -310,8 +248,6 @@ impl<E: Exec + 'static> Source for GithubPrSource<E> {
         }
         let mut known: HashSet<(String, u64)> =
             tracked.iter().map(|r| pr_key(&r.repo, r.number)).collect();
-
-        out.extend(self.cloud_statuses(&sessions).await);
 
         // Discovery: register PRs found from exact data; the first snapshot below then
         // emits `pr.seen` (no previous snapshot).
@@ -746,46 +682,6 @@ mod tests {
         clock.store(5000, Ordering::SeqCst);
         src.poll().await.unwrap();
         assert_eq!(m.count("gh_pr_search"), 2, "no lookups once tracked");
-    }
-
-    #[tokio::test]
-    async fn cloud_status_marker_becomes_an_event_once_per_change() {
-        let t = tempfile::tempdir().unwrap();
-        let db = Db::open_in_memory().unwrap();
-        let id = session(&db, "cloud", Some(t.path()));
-        db.set_cloud_session_id(&id, "session_01AbCdEfGhIj")
-            .unwrap();
-        db.set_rule_state(&id, "in_cloud", Light::Green).unwrap();
-        let (a, b) = ("a".repeat(40), "b".repeat(40));
-        let m = Arc::new(MockExec::new());
-        m.ok("gh_pr_search", "[]")
-            .ok(
-                "git_ls_remote_status",
-                &format!("{a}\trefs/neil/01AbCdEfGhIj/busy\n"),
-            )
-            .ok(
-                "git_ls_remote_status",
-                &format!("{a}\trefs/neil/01AbCdEfGhIj/busy\n"),
-            )
-            .ok(
-                "git_ls_remote_status",
-                &format!("{b}\trefs/neil/01AbCdEfGhIj/idle\n"),
-            );
-        let src = source(ArcExec(m.clone()), &db, Arc::new(AtomicI64::new(1)));
-        let evs = src.poll().await.unwrap();
-        assert_eq!(kinds(&evs), ["session.cloud_status"]);
-        assert_eq!(evs[0].data["state"], "busy");
-        let argv = m.calls()[0].argv().join(" ");
-        assert!(
-            argv.contains("ls-remote --refs origin refs/neil/01AbCdEfGhIj/done"),
-            "{argv}"
-        );
-        assert!(
-            src.poll().await.unwrap().is_empty(),
-            "same ref: nothing new"
-        );
-        let evs = src.poll().await.unwrap();
-        assert_eq!(evs[0].data["state"], "idle");
     }
 
     #[tokio::test]

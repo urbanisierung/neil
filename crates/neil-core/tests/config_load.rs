@@ -22,6 +22,30 @@ fn example_loads_and_validates() {
     let c = load_str(EX).unwrap();
     validate(&c, &ctx(&ok)).unwrap();
     assert_eq!(c.repos[0].match_globs, ["acme/api*"]);
+    assert_eq!(c.state.len(), 10);
+}
+
+/// A config copied from the example before the cloud hook was removed still loads: its old
+/// states never match and `cloud_result` still fires on `cloud_pr` (docs/design/hub-plan-3.md §5).
+#[test]
+fn old_cloud_hook_states_still_validate() {
+    let old = EX.replace(
+        "when = 'session.state == \"cloud_pr\"'",
+        "when = 'session.state == \"cloud_pr\" || session.state == \"cloud_idle\" || session.state == \"cloud_done\"'",
+    );
+    assert_ne!(old, EX, "example still has the cloud_result rule");
+    let mut old = old;
+    for (name, light, st) in [
+        ("cloud_busy", "green", "busy"),
+        ("cloud_idle", "blue", "idle"),
+        ("cloud_done", "grey", "done"),
+    ] {
+        old.push_str(&format!(
+            "\n[[state]]\nname = \"{name}\"\nlight = \"{light}\"\nenter = 'event.kind == \"session.cloud_status\" && event.data.state == \"{st}\"'\n"
+        ));
+    }
+    let c = load_str(&old).unwrap();
+    validate(&c, &ctx(&ok)).unwrap();
     assert_eq!(c.state.len(), 13);
 }
 

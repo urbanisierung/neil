@@ -4,12 +4,9 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
-### Features
-
-- `neil sessions cloud-hook --setup-script` prints a bash script for a claude.ai cloud environment's setup script. It installs the status hook at user level (`~/.claude`) in the container, so no repository commit is needed.
-
 ### Breaking
 
+- Removed: `neil sessions cloud-hook` (also `--write`, `--setup-script`), the `refs/neil/*` status poller and the example states `cloud_busy`, `cloud_idle`, `cloud_done`. The cloud git proxy rejects the refs the hook pushed. If you installed it: in your repositories delete `.claude/hooks/neil-status.sh` and the three `UserPromptSubmit` / `Stop` / `SessionEnd` entries that run `neil-status.sh` in `.claude/settings.json` (added by `--write`), and remove the setup script from your cloud environment (it wrote `~/.claude/hooks/neil-status.sh` and the same entries in `~/.claude/settings.json` inside the container). Old state entries in your config are harmless and can be deleted.
 - A repository may change display settings only. `./neil.toml` no longer sets `[notify]` or `[[attention]]` (attention rules decide notifications); `<repo>/.neil/workflows` is no longer loaded (`neil wf trust` exits non-zero; `neil wf untrust` still removes old pins); `<repo>/.neil/subscriptions.toml` is no longer read. Migration: move `[notify]` and `[[attention]]` from a repository's `./neil.toml`, `.neil/workflows/*.toml` and `.neil/subscriptions.toml` into your own config (`neil config path`) or your own `workflows` dir (`~/.config/neil/workflows`). `neil doctor` (`warn local`) and the window banner list what was ignored.
 - The help overlay (`?`) has a second tab, "What can I do" (Tab key); Ctrl+Shift+H still opens it directly.
 

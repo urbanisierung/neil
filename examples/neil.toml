@@ -120,23 +120,6 @@ name = "in_cloud"
 light = "green"
 enter = 'event.kind == "session.in_cloud"'
 
-# Status marker from Neil's opt-in hook in the cloud session's repository
-# (`neil sessions cloud-hook`): a turn is running / the turn ended / the session ended.
-[[state]]
-name = "cloud_busy"
-light = "green"
-enter = 'event.kind == "session.cloud_status" && event.data.state == "busy"'
-
-[[state]]
-name = "cloud_idle"
-light = "blue"
-enter = 'event.kind == "session.cloud_status" && event.data.state == "idle"'
-
-[[state]]
-name = "cloud_done"
-light = "grey"
-enter = 'event.kind == "session.cloud_status" && event.data.state == "done"'
-
 # A pull request of a cloud session was found on GitHub: its result is back.
 [[state]]
 name = "cloud_pr"
@@ -165,7 +148,7 @@ notify = ["os"]
 
 [[attention]]
 name = "cloud_result"
-when = 'session.state == "cloud_pr" || session.state == "cloud_idle" || session.state == "cloud_done"'
+when = 'session.state == "cloud_pr"'
 priority = 50
 notify = ["os"]
 
