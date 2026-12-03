@@ -20,6 +20,8 @@ static PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
         p(r"\bsk-[A-Za-z0-9_-]{12,}", MASK),
         p(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", MASK),
         p(r"https?://hooks\.slack\.com/services/[A-Za-z0-9/_-]+", MASK),
+        // Neil's web surface launch token (`/auth/<64 hex>`).
+        p(r"(/auth/)[0-9a-fA-F]{64}\b", "${1}[REDACTED]"),
         p(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]+", "${1} [REDACTED]"),
         p(
             r#"(?i)([A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key)[A-Za-z0-9_-]*"?\s*[=:]\s*"?)[^\s"'&,;}\]]+"#,

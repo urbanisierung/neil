@@ -68,3 +68,14 @@ fn json_deep() {
     assert_eq!(v["nested"]["ok"], "fine");
     assert_eq!(v["nested"]["github_token"], "[REDACTED]");
 }
+
+#[test]
+fn web_launch_token_redacted() {
+    let r = Redactor::default();
+    let tok = "0123456789abcdef".repeat(4);
+    let out = r.redact(&format!("open http://127.0.0.1:7341/auth/{tok} now"));
+    assert!(!out.contains(&tok), "{out}");
+    assert!(out.contains("/auth/[REDACTED]"), "{out}");
+    let cookie = r.redact(&format!("Cookie: neil_token_7341={tok}"));
+    assert!(!cookie.contains(&tok), "{cookie}");
+}

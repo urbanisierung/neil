@@ -211,10 +211,31 @@ impl Web {
 
 type S = Arc<Web>;
 
+/// Pattern redactor for everything the web surface sends: titles and PR text can carry a
+/// pasted token. Keys are left alone (`tokens` is a context count, not a secret).
+static REDACT: std::sync::LazyLock<neil_runner::Redactor> =
+    std::sync::LazyLock::new(neil_runner::Redactor::default);
+
+/// Masks secret-shaped text in every string of `v` (values only, keys kept).
+fn scrub(mut v: Value) -> Value {
+    fn walk(v: &mut Value) {
+        match v {
+            Value::String(s) => *s = REDACT.redact(s),
+            Value::Array(a) => a.iter_mut().for_each(walk),
+            Value::Object(m) => m.values_mut().for_each(walk),
+            _ => {}
+        }
+    }
+    walk(&mut v);
+    v
+}
+
 fn board_json(w: &Wire) -> Value {
     let v = w.views();
-    w.gate
-        .redact(Surface::Web, &w.board(&v, BoardFilter::default()))
+    scrub(
+        w.gate
+            .redact(Surface::Web, &w.board(&v, BoardFilter::default())),
+    )
 }
 
 async fn api_board(State(s): State<S>) -> impl IntoResponse {
@@ -343,7 +364,7 @@ async fn index(State(s): State<S>) -> impl IntoResponse {
             "<li><a class=\"card\" href=\"/view/{}\"><span class=\"card-title\">{}</span>\
              <span class=\"chev\" aria-hidden=\"true\"></span></a></li>",
             esc(&v.id),
-            esc(&v.title)
+            esc(&REDACT.redact(&v.title))
         ));
     }
     h.push_str("</ul>");
@@ -436,14 +457,17 @@ async fn view(State(s): State<S>, Path(id): Path<String>) -> impl IntoResponse {
     let n = shown.len();
     let mut h = format!(
         "<h1>{} <span class=\"count\">{n}</span></h1>",
-        esc(&v.title)
+        esc(&REDACT.redact(&v.title))
     );
     if n == 0 {
         h.push_str("<p class=\"empty\">Nothing here right now.</p>");
     } else {
         h.push_str(&format!("<ul class=\"fleet\">{rows}</ul>"));
     }
-    (StatusCode::OK, Html(page(&v.title, true, &h)))
+    (
+        StatusCode::OK,
+        Html(page(&REDACT.redact(&v.title), true, &h)),
+    )
 }
 
 /// Guard for the decision currently on screen, as a single-use nonce valid for
@@ -472,11 +496,11 @@ async fn api_session_info(State(s): State<S>, Path(id): Path<String>) -> impl In
     let allow = |f: &str| fields.iter().any(|x| x == f);
     (
         StatusCode::OK,
-        Json(info_json(
+        Json(scrub(info_json(
             &neil_ui::info::session_info(&v, &d, seen.as_ref()),
             allow("title"),
             allow("repo"),
-        )),
+        ))),
     )
 }
 
@@ -1240,6 +1264,51 @@ mod tests {
         assert!(!w.w.views().is_empty());
         let t = body(send(&w, get_req(&w, "/")).await).await;
         assert!(!t.contains("neil init"), "{t}");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// Secrets that reach a session title (a pasted prompt, a screen-derived title) are
+    /// masked at the web boundary on every route that shows the title.
+    #[tokio::test]
+    async fn web_masks_secrets_in_titles_on_every_route() {
+        let (w, d) = wire(r#"["view"]"#);
+        let id = SessionId::new();
+        let leak = "ghp_abcdefghijklmnop0123 sk-ant-api03-zzzzzzzzzz token=hunter2hunter2";
+        w.w.db
+            .insert_session(&SessionRow {
+                id: id.clone(),
+                parent_id: None,
+                env_id: "default".into(),
+                repo: None,
+                title: format!("fix {leak}"),
+                status: SessionStatus::Running,
+                state: "unknown".into(),
+                light: Light::Green,
+                pid: None,
+                cloud_session_id: None,
+                prompt_sha: "x".into(),
+                created_at: 1,
+                updated_at: 1,
+                archived_at: None,
+                profile: "default".into(),
+                location: "cloud".into(),
+                work_dir: None,
+                agent: "claude".into(),
+            })
+            .unwrap();
+        let mut pages = vec!["/api/board".to_string(), format!("/api/session/{id}/info")];
+        pages.extend(w.w.cfg.web.view.iter().map(|v| format!("/view/{}", v.id)));
+        for p in pages {
+            let r = send(&w, get_req(&w, &p)).await;
+            assert_eq!(r.status(), StatusCode::OK, "{p}");
+            let t = body(r).await;
+            for s in ["ghp_abcdefghijklmnop0123", "sk-ant-api03", "hunter2"] {
+                assert!(!t.contains(s), "{s} leaked on {p}: {t}");
+            }
+            if p.starts_with("/api/") {
+                assert!(t.contains("[REDACTED]"), "{p}: {t}");
+            }
+        }
         let _ = std::fs::remove_dir_all(d);
     }
 

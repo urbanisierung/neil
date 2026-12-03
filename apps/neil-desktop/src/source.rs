@@ -405,6 +405,7 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
                     Ok(evs) => {
                         let now = time::OffsetDateTime::now_utc().unix_timestamp();
                         for e in evs {
+                            let e = redacted(e);
                             if let Ok(ev) = w.db.append_event(&e, now) {
                                 w.bus.publish(ev);
                             }
@@ -422,8 +423,30 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
     }
 }
 
+/// Source events skip `Orchestrator::emit`, so they get its redaction here: error text and
+/// GitHub-derived fields are stored and broadcast only after masking.
+fn redacted(mut e: NewEvent) -> NewEvent {
+    static R: std::sync::LazyLock<neil_runner::Redactor> =
+        std::sync::LazyLock::new(neil_runner::Redactor::default);
+    R.redact_json(&mut e.data);
+    e
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn source_events_are_redacted_before_storage() {
+        let e = redacted(NewEvent {
+            session_id: SessionId::new(),
+            kind: "pr.poll_failed".into(),
+            data: serde_json::json!({ "pr": 1, "error": "gh: bad credentials ghp_abcdefghijklmnop0123" }),
+        });
+        let t = e.data.to_string();
+        assert!(!t.contains("ghp_abcdefghijklmnop0123"), "{t}");
+        assert!(t.contains("[REDACTED]"), "{t}");
+        assert_eq!(e.data["pr"], 1);
+    }
+
     use super::*;
     use neil_core::{Light, config::Config};
     use neil_runner::{MockExec, Output, Redactor, Rendered, Runner, RunnerPolicy};
