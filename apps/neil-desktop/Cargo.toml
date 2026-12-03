@@ -20,6 +20,7 @@ neil-rules.workspace = true
 neil-board.workspace = true
 neil-runner.workspace = true
 neil-github.workspace = true
+neil-subscribe.workspace = true
 neil-bridge.workspace = true
 neil-orchestrator.workspace = true
 neil-ui.workspace = true

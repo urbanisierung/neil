@@ -11,6 +11,7 @@ mod init;
 mod plugin;
 mod sessions;
 mod source;
+mod subscribe;
 mod tools;
 #[cfg(feature = "web")]
 mod web;
@@ -262,6 +263,15 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 }
             }
             Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Sub(c)) => {
+            let w = Arc::new(wire::build_wire_cfg(
+                cli_cfg!(&paths),
+                cli.profile.as_deref(),
+            )?);
+            subscribe::cmd(w, c)
+                .await
+                .map(|()| std::process::ExitCode::SUCCESS)
         }
         Some(Cmd::Sessions(c)) => {
             let w = Arc::new(wire::build_wire_cfg(
@@ -777,6 +787,7 @@ async fn start_ready(
     #[cfg(feature = "web")]
     tokio::spawn(web::serve(w.clone(), stop.clone()));
     source::spawn_all(&w, stop.clone());
+    subscribe::spawn_all(&w, stop.clone());
     let orch = tokio::spawn(w.orchestrator.clone().run(stop.clone()));
     // Plugins run on their own threads; the orchestrator only ever try_sends to them.
     #[cfg(feature = "plugins")]

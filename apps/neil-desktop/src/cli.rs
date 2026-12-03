@@ -97,6 +97,9 @@ pub enum Cmd {
     /// Sessions a restart of Neil left behind: list them, resume one (claude --resume)
     #[command(subcommand)]
     Sessions(SessionsCmd),
+    /// Subscriptions: GitHub repositories and Claude connectors Neil watches (docs/SUBSCRIPTIONS.md)
+    #[command(subcommand)]
+    Sub(SubCmd),
     /// Check Claude, git, gh, the data folder and the config; every failure has a fix line
     Doctor {
         #[arg(long)]
@@ -263,7 +266,7 @@ pub enum SecretCmd {
 pub enum NotifyCmd {
     /// Show a test notification (ignores focus, quiet hours and dedupe; uses your sound and urgency settings)
     Test {
-        /// One of: question_waiting session_done session_failed ci_failed review_comment workflow_done
+        /// One of: question_waiting session_done session_failed ci_failed review_comment workflow_done subscription
         kind: Option<String>,
     },
 }
@@ -453,4 +456,19 @@ pub enum PluginCmd {
     Disable { name: String },
     /// Delete a plugin and its grants
     Remove { name: String },
+}
+
+#[derive(Subcommand)]
+pub enum SubCmd {
+    /// List subscriptions: on / paused / disabled, last error, events so far
+    Ls {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Pause one (kept across restarts; the cursor is kept)
+    Pause { id: String },
+    /// Resume a paused one
+    Resume { id: String },
+    /// Poll one now and print what is new (recorded like a normal tick)
+    Check { id: String },
 }

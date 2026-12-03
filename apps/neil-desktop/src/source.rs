@@ -425,7 +425,7 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
 
 /// Source events skip `Orchestrator::emit`, so they get its redaction here: error text and
 /// GitHub-derived fields are stored and broadcast only after masking.
-fn redacted(mut e: NewEvent) -> NewEvent {
+pub(crate) fn redacted(mut e: NewEvent) -> NewEvent {
     static R: std::sync::LazyLock<neil_runner::Redactor> =
         std::sync::LazyLock::new(neil_runner::Redactor::default);
     R.redact_json(&mut e.data);
