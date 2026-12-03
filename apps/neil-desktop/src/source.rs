@@ -422,7 +422,15 @@ impl<E: Exec + 'static> Source for GithubPrSource<E> {
             }
         }
 
-        out.extend(self.cloud_statuses(&sessions).await);
+        // archived sessions too: their status branch is deleted
+        let all = self
+            .db
+            .list_sessions(SessionFilter {
+                include_archived: true,
+                ..SessionFilter::default()
+            })
+            .map_err(|e| fail(&e))?;
+        out.extend(self.cloud_statuses(&all).await);
 
         // Snapshots: bounded concurrency, bounded time per PR.
         let runner = self.gh.runner().clone();
