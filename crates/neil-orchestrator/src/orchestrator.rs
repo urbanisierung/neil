@@ -1586,9 +1586,10 @@ impl Orchestrator {
         reason: Option<String>,
     ) {
         use SessionStatus::*;
+        // A stop is checked first: claude exits 0 on the hangup that ends it.
         let st = match code {
-            Some(0) => Exited,
             _ if terminating => Terminated,
+            Some(0) => Exited,
             _ => Failed,
         };
         lock(&self.live).remove(id);
