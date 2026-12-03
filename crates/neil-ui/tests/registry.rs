@@ -233,6 +233,8 @@ fn the_config_names_are_the_ones_users_already_have() {
         "view.back",
         "list_mode",
         "refresh",
+        "prs_spawn",
+        "prs_toggle_scope",
     ];
     want.sort();
     assert_eq!(got, want);

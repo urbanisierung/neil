@@ -1,4 +1,4 @@
-## default_bindings (75)
+## default_bindings (77)
 / => Filter
 ? => ToggleHelp
 [ => InspScroll(-3)
@@ -53,9 +53,11 @@ pagedown => ScrollTerm(-20)
 pageup => ScrollTerm(20)
 r => Refresh
 right => UnfoldTree
+s => Prs(Spawn)
 s => ToggleStable
 shift+a => ToggleAdvance
 shift+b => NarroShot
+shift+f => Prs(ToggleScope)
 shift+i => ToggleInbox
 shift+j => MarkDown
 shift+k => MarkUp
@@ -224,6 +226,9 @@ Shift+Tab | previous view
 ` | back to the previous view
 v | cycle the list mode of a view
 r | refresh the view
+# PRs
+s | start a session for this pull request
+Shift+F | other people's PRs: configured repos only / all
 # More
 Ctrl+Shift+Y | copy the matched line of a search
 ## view::help_sections (sorted)
