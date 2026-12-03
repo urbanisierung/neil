@@ -481,6 +481,15 @@ pub fn grantable_env_name(k: &str) -> bool {
         && !crate::config::profile::reserved_env_key(k)
 }
 
+/// Start time of process `pid` in clock ticks since boot, to tell a live process from a reused
+/// pid. Linux only (`/proc/<pid>/stat`); `None` where unknown or the process is gone.
+pub fn proc_start_time(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // Field 2 (comm) may hold spaces and parens: parse after the last ')'. Field 22 = starttime.
+    let rest = stat.get(stat.rfind(')')? + 1..)?;
+    rest.split_whitespace().nth(19)?.parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -491,6 +500,15 @@ mod tests {
             assert_eq!(l.as_str().parse::<Location>().unwrap(), l);
         }
         assert!("moon".parse::<Location>().is_err());
+    }
+
+    #[test]
+    fn start_time_of_self_and_gone() {
+        if cfg!(target_os = "linux") {
+            let me = proc_start_time(std::process::id()).expect("own start time");
+            assert_eq!(proc_start_time(std::process::id()), Some(me));
+        }
+        assert_eq!(proc_start_time(u32::MAX - 1), None);
     }
 
     #[test]
