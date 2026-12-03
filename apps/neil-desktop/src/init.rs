@@ -3,20 +3,18 @@
 //! Exit codes: 0 ok, 1 runtime failure or cancelled input, 2 usage or invalid config,
 //! 3 the file exists and would be overwritten.
 
-use crate::wire::{self, GUARD_CEILING};
+use crate::doctor;
+use crate::wire;
 use anyhow::Result;
 use clap::Args;
 use neil_core::{
-    config::{
-        Config, ValidateCtx, default_paths_from, docs, load_outcome, load_str, user_config_path,
-        validate,
-    },
-    local::Location,
+    config::{Config, default_paths_from, docs, load_outcome, load_str, user_config_path},
+    local::{Agent, Location},
     onboard::{
-        Answers, Claude, Detected, Field, FieldCheck, Limits, Probe, State, Step, SystemProbe,
-        detect,
-        detect::BuildFeatures,
+        Answers, Checklist, Claude, Detected, Field, FieldCheck, Fix, Inputs, Item, ItemState,
+        Page, Probe, State, Step, SystemProbe, detect, evaluate,
         state::{ALL_STEPS, step_name},
+        status,
         write::{self, Edits, Mode},
     },
 };
@@ -64,9 +62,13 @@ pub struct InitArgs {
     /// Enable the read-only web page (optional port)
     #[arg(long, num_args = 0..=1, value_name = "PORT")]
     pub web: Option<Option<u16>>,
-    /// Run one step only: claude|location|repos|notify|gh|narro|web|backup|profile
+    /// Run one step or page only: claude|location|repos|notify|gh|narro|web|backup|profile,
+    /// or config|profiles|agents|workdirs|repos|integrations|notify|keys|review
     #[arg(long)]
     pub step: Option<String>,
+    /// Interactive: walk every page, also those that are complete
+    #[arg(long)]
+    pub all: bool,
 }
 
 impl InitArgs {
@@ -102,6 +104,19 @@ fn parse_step(s: &str) -> Option<Step> {
     ALL_STEPS.into_iter().find(|st| step_name(*st) == s)
 }
 
+/// The setup pages a step belongs to.
+fn pages_of(s: Step) -> Vec<Page> {
+    match s {
+        Step::Claude => vec![Page::Agents],
+        Step::Location => vec![Page::Profiles, Page::WorkDirs],
+        Step::Repos => vec![Page::Repos],
+        Step::Notify => vec![Page::Notify],
+        Step::Gh | Step::Narro => vec![Page::Integrations],
+        Step::Profile => vec![Page::Profiles],
+        Step::Web | Step::Backup => vec![],
+    }
+}
+
 /// The steps that write config answers.
 const ANSWER_STEPS: [Step; 5] = [
     Step::Claude,
@@ -129,20 +144,28 @@ pub fn run(a: InitArgs, explicit: Option<&Path>) -> Result<ExitCode> {
         return Ok(ExitCode::from(1));
     };
 
-    let step = match a.step.as_deref() {
-        None => None,
-        Some(s) => match parse_step(s) {
-            Some(st) => Some(st),
-            None => {
-                eprintln!(
-                    "neil: unknown step {s:?}. Steps: claude, location, repos, notify, gh, narro, web, backup, profile"
-                );
-                return Ok(ExitCode::from(2));
-            }
-        },
-    };
-    if let Some(st) = step
-        && !ANSWER_STEPS.contains(&st)
+    // `--step` names a setup step (claude, location, ...) or a page (config, profiles, ...).
+    let mut step = None;
+    let mut named: Vec<Page> = vec![];
+    if let Some(s) = a.step.as_deref() {
+        if let Some(st) = parse_step(s) {
+            step = Some(st);
+            named = pages_of(st);
+        } else if let Some(p) = Page::ALL.into_iter().find(|p| p.name() == s) {
+            named = vec![p];
+        } else {
+            eprintln!(
+                "neil: unknown step {s:?}. Steps: claude, location, repos, notify, gh, narro, web, backup, profile; pages: config, profiles, agents, workdirs, repos, integrations, notify, keys, review"
+            );
+            return Ok(ExitCode::from(2));
+        }
+    }
+    let noninteractive = a.yes || a.print || a.has_flags();
+    // Without a terminal a page-only or step-less run has nothing to write: it repairs.
+    let page_only = a.step.is_some() && step.is_none_or(|st| !ANSWER_STEPS.contains(&st));
+    if noninteractive
+        && page_only
+        && let Some(st) = step
     {
         println!(
             "neil: step {} has nothing to write here. Check it with: neil doctor",
@@ -151,14 +174,130 @@ pub fn run(a: InitArgs, explicit: Option<&Path>) -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
 
-    let noninteractive = a.yes || a.print || a.has_flags();
-    if !noninteractive && !probe.is_tty() {
-        eprintln!("{NOT_A_TERMINAL}");
-        return Ok(ExitCode::from(2));
+    let mut existing = std::fs::read_to_string(&target).ok();
+    let paths = default_paths_from(explicit, &env);
+    let cfg = if a.force {
+        Config::default()
+    } else {
+        load_outcome(&paths).map(|l| l.cfg).unwrap_or_default()
+    };
+    let home = doctor::home_dir();
+    let cwd = std::env::current_dir().unwrap_or_else(|_| home.clone());
+    let det = detect(&probe, &cfg, &home, &cwd, doctor::build_limits());
+    let state_dir = wire::data_dir(&cfg);
+    let state = State::load(&state_dir);
+
+    // Where setup stands: asked pages resume from here.
+    let (list, _) = eval_text(
+        &target,
+        existing.as_deref(),
+        &det,
+        &state,
+        &home,
+        &probe,
+    );
+    if !noninteractive {
+        let open = existing.is_none()
+            || Page::ALL.iter().any(|p| {
+                matches!(
+                    list.page_state(*p),
+                    ItemState::Missing | ItemState::Broken
+                )
+            });
+        if named.is_empty() && !a.all && !open {
+            println!("Setup is complete: nothing to ask. Check it with: neil doctor");
+            return Ok(ExitCode::SUCCESS);
+        }
+        if !probe.is_tty() {
+            eprintln!("{NOT_A_TERMINAL}");
+            return Ok(ExitCode::from(2));
+        }
+        let mut gh_repos: Vec<String> = vec![];
+        if let (neil_core::onboard::Gh::Ready, Some(gh)) = (det.gh, probe.which("gh"))
+            && (a.all || named.is_empty() || named.contains(&Page::Repos))
+        {
+            gh_repos = neil_core::onboard::pick::gh_repo_list(
+                &probe,
+                &gh,
+                neil_core::onboard::pick::GH_LIST_LIMIT,
+            )
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        }
+        print_findings(&mut std::io::stdout(), &det)?;
+        let mut session = Session {
+            target: target.clone(),
+            probe: &probe,
+            home,
+            det,
+            state,
+            state_dir,
+            gh_repos,
+        };
+        let stdin = std::io::stdin();
+        return Ok(
+            match walk(
+                &mut stdin.lock(),
+                &mut std::io::stdout(),
+                &mut session,
+                &named,
+                a.all,
+            )? {
+                Outcome::Done => ExitCode::SUCCESS,
+                Outcome::Cancelled => ExitCode::SUCCESS,
+                Outcome::Eof => {
+                    eprintln!("neil: input ended; what was saved stays");
+                    ExitCode::from(1)
+                }
+            },
+        );
+    }
+
+    // Safe repairs of an existing file: unknown keys, bridges `neil` does not know, and
+    // the like. Comments and unknown-but-valid content stay.
+    let mut repaired = 0;
+    if let Some(text) = existing.clone()
+        && !a.force
+        && !a.print
+    {
+        let (fixed, n) = repair_text(&target, &text, &det, &state, &home, &probe);
+        if n > 0 {
+            if let Err(e) = write::write(&target, &fixed) {
+                eprintln!("neil: cannot write {}: {e}", target.display());
+                return Ok(ExitCode::from(1));
+            }
+            println!(
+                "Repaired {} ({n} fix(es); {}.bak keeps the old file)",
+                target.display(),
+                target.display()
+            );
+            repaired = n;
+            existing = Some(fixed);
+        }
+    }
+    if page_only {
+        // `--step config` and other page names: repairs are all there is to do here.
+        let (list, _) = eval_text(&target, existing.as_deref(), &det, &state, &home, &probe);
+        let open: Vec<&Item> = list
+            .items
+            .iter()
+            .filter(|i| i.page == Page::Config && i.state == ItemState::Broken)
+            .collect();
+        for i in &open {
+            eprintln!("neil: {}", i.detail);
+            if let Some(f) = &i.fix {
+                eprintln!("  fix: {}", doctor::fix_line(f));
+            }
+        }
+        return Ok(if open.is_empty() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(2)
+        });
     }
 
     // An existing file we cannot parse is never edited; only --force replaces it.
-    let existing = std::fs::read_to_string(&target).ok();
     if let Some(text) = &existing
         && !a.force
         && let Err(e) = load_str(text)
@@ -176,32 +315,15 @@ pub fn run(a: InitArgs, explicit: Option<&Path>) -> Result<ExitCode> {
         (Some(_), _, _) => Mode::Edit,
     };
     if mode == Mode::Edit && a.yes && !a.print && step.is_none() {
+        if repaired > 0 {
+            return Ok(ExitCode::SUCCESS);
+        }
         eprintln!(
             "neil: {0} already exists. Use `neil init --merge` (add only keys that are not present) or `neil init --force` (replace it; {0}.bak is kept).",
             target.display()
         );
         return Ok(ExitCode::from(3));
     }
-
-    let paths = default_paths_from(explicit, &env);
-    let cfg = if mode == Mode::Replace {
-        Config::default()
-    } else {
-        load_outcome(&paths).map(|l| l.cfg).unwrap_or_default()
-    };
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/"));
-    let cwd = std::env::current_dir().unwrap_or_else(|_| home.clone());
-    let limits = Limits {
-        features: BuildFeatures {
-            keychain: cfg!(feature = "keychain"),
-            os_notify: cfg!(feature = "os-notify"),
-            gui: cfg!(feature = "gui"),
-        },
-        ..Limits::default()
-    };
-    let det = detect(&probe, &cfg, &home, &cwd, limits);
     let mut answers = Answers::suggest(&det, &cfg);
 
     // Flags win over detection.
@@ -308,16 +430,7 @@ pub fn run(a: InitArgs, explicit: Option<&Path>) -> Result<ExitCode> {
         answers.skipped.clear();
     }
     let edits = answers.edits();
-    let validator = |c: &Config| {
-        validate(
-            c,
-            &ValidateCtx {
-                ceiling: &GUARD_CEILING,
-                compile_expr: &neil_rules::compile_check,
-            },
-        )
-    };
-    let text = match write::render(existing.as_deref(), &edits, mode, &validator) {
+    let text = match write::render(existing.as_deref(), &edits, mode, &doctor::validator) {
         Ok(t) => t,
         Err(e) => {
             eprintln!("neil: {e}");
@@ -471,122 +584,140 @@ fn first_bad(answers: &Answers, f: Field, items: &[String], probe: &dyn Probe) -
     })
 }
 
-/// Ask the questions. `1` (or Enter) accepts what was found, `2` customises, `3` cancels.
-/// Prompts show the default in brackets; Enter keeps it; `s` skips a step. Invalid input is
-/// reported and asked again. Claude is asked about only when it was not found.
-///
-/// # Errors
-/// I/O errors on the reader or writer.
-pub fn run_interactive(
+/// Whether a prompt got an answer or the input ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Flow {
+    Go,
+    Eof,
+}
+
+macro_rules! input {
+    ($r:expr, $w:expr, $p:expr) => {
+        match ask($r, $w, $p)? {
+            Some(s) => s,
+            None => return Ok(Flow::Eof),
+        }
+    };
+}
+
+/// The Claude program path; Enter or `s` continues without.
+fn ask_claude(
+    r: &mut dyn BufRead,
+    w: &mut dyn Write,
+    answers: &mut Answers,
+    probe: &dyn Probe,
+) -> std::io::Result<Flow> {
+    explain(w, "global.claude_bin")?;
+    loop {
+        let t = input!(
+            r,
+            w,
+            "Path of the claude program (Enter or s to continue without):"
+        );
+        if t.eq_ignore_ascii_case("s") || t.is_empty() {
+            answers.skip(Step::Claude);
+            return Ok(Flow::Go);
+        }
+        match answers.check(Field::ClaudePath, &t, probe) {
+            FieldCheck::Ok => {
+                answers.claude_bin = Some(t);
+                return Ok(Flow::Go);
+            }
+            FieldCheck::Bad {
+                message,
+                suggestion,
+            } => {
+                writeln!(w, "{message}")?;
+                if let Some(s) = suggestion {
+                    writeln!(w, "Did you mean {s}?")?;
+                }
+            }
+        }
+    }
+}
+
+/// Where sessions run; `s` skips (the location step is then in `answers.skipped`).
+fn ask_location(
+    r: &mut dyn BufRead,
+    w: &mut dyn Write,
+    answers: &mut Answers,
+) -> std::io::Result<Flow> {
+    explain(w, "profiles.<p>.default_location")?;
+    let cur = answers.location.unwrap_or_default();
+    loop {
+        let t = input!(
+            r,
+            w,
+            &format!("Where do sessions run? 1) cloud  2) local, s to skip [{cur}]:")
+        );
+        match t.as_str() {
+            "" => return Ok(Flow::Go),
+            "s" => {
+                answers.skip(Step::Location);
+                return Ok(Flow::Go);
+            }
+            "1" | "cloud" => {
+                answers.location = Some(Location::Cloud);
+                return Ok(Flow::Go);
+            }
+            "2" | "local" => {
+                answers.location = Some(Location::Local);
+                return Ok(Flow::Go);
+            }
+            _ => writeln!(w, "Answer cloud or local (or 1, 2).")?,
+        }
+    }
+}
+
+/// Folders local sessions may work in.
+fn ask_workdirs(
+    r: &mut dyn BufRead,
+    w: &mut dyn Write,
+    det: &Detected,
+    answers: &mut Answers,
+    probe: &dyn Probe,
+) -> std::io::Result<Flow> {
+    explain(w, "profiles.<p>.work_dirs")?;
+    let offered = folder_choices(det, answers);
+    writeln!(w, "Folders for local sessions")?;
+    for (i, (p, d)) in offered.iter().enumerate() {
+        writeln!(w, "  {}) {p:<28} {d}", i + 1)?;
+    }
+    loop {
+        let dflt = answers.work_dirs.join(", ");
+        let t = input!(
+            r,
+            w,
+            &format!("Numbers (1,2) or paths, comma separated, Enter for [{dflt}], s to skip:")
+        );
+        if t == "s" {
+            answers.skip(Step::Location);
+            return Ok(Flow::Go);
+        }
+        if t.is_empty() {
+            return Ok(Flow::Go);
+        }
+        let offered: Vec<String> = offered.iter().map(|(p, _)| p.clone()).collect();
+        let dirs = by_number(&list(&t), &offered);
+        match first_bad(answers, Field::WorkDir, &dirs, probe) {
+            Some(m) => writeln!(w, "{m}")?,
+            None => {
+                answers.work_dirs = dirs;
+                return Ok(Flow::Go);
+            }
+        }
+    }
+}
+
+/// Repositories to offer in the picker.
+fn ask_repos(
     r: &mut dyn BufRead,
     w: &mut dyn Write,
     det: &Detected,
     answers: &mut Answers,
     probe: &dyn Probe,
     gh_repos: &[String],
-) -> std::io::Result<Outcome> {
-    macro_rules! input {
-        ($p:expr) => {
-            match ask(r, w, $p)? {
-                Some(s) => s,
-                None => return Ok(Outcome::Eof),
-            }
-        };
-    }
-    loop {
-        match input!("1) use these  2) customize  3) cancel [1]:").as_str() {
-            "" | "1" => return Ok(Outcome::Done),
-            "3" => return Ok(Outcome::Cancelled),
-            "2" => break,
-            _ => writeln!(w, "Choose 1, 2 or 3.")?,
-        }
-    }
-    writeln!(w, "Profile: {}", answers.profile)?;
-
-    if !matches!(det.claude, Claude::Found { .. }) {
-        explain(w, "global.claude_bin")?;
-        loop {
-            let t = input!("Path of the claude program (Enter or s to continue without):");
-            if t.eq_ignore_ascii_case("s") || t.is_empty() {
-                answers.skip(Step::Claude);
-                break;
-            }
-            match answers.check(Field::ClaudePath, &t, probe) {
-                FieldCheck::Ok => {
-                    answers.claude_bin = Some(t);
-                    break;
-                }
-                FieldCheck::Bad {
-                    message,
-                    suggestion,
-                } => {
-                    writeln!(w, "{message}")?;
-                    if let Some(s) = suggestion {
-                        writeln!(w, "Did you mean {s}?")?;
-                    }
-                }
-            }
-        }
-    }
-
-    // Where sessions run.
-    explain(w, "profiles.<p>.default_location")?;
-    let cur = answers.location.unwrap_or_default();
-    let mut skipped_location = false;
-    loop {
-        let t = input!(&format!(
-            "Where do sessions run? 1) cloud  2) local, s to skip [{cur}]:"
-        ));
-        match t.as_str() {
-            "" => break,
-            "s" => {
-                answers.skip(Step::Location);
-                skipped_location = true;
-                break;
-            }
-            "1" | "cloud" => {
-                answers.location = Some(Location::Cloud);
-                break;
-            }
-            "2" | "local" => {
-                answers.location = Some(Location::Local);
-                break;
-            }
-            _ => writeln!(w, "Answer cloud or local (or 1, 2).")?,
-        }
-    }
-    if !skipped_location && answers.location == Some(Location::Local) {
-        explain(w, "profiles.<p>.work_dirs")?;
-        let offered = folder_choices(det, answers);
-        writeln!(w, "Folders for local sessions")?;
-        for (i, (p, d)) in offered.iter().enumerate() {
-            writeln!(w, "  {}) {p:<28} {d}", i + 1)?;
-        }
-        loop {
-            let dflt = answers.work_dirs.join(", ");
-            let t = input!(&format!(
-                "Numbers (1,2) or paths, comma separated, Enter for [{dflt}], s to skip:"
-            ));
-            if t == "s" {
-                answers.skip(Step::Location);
-                break;
-            }
-            if t.is_empty() {
-                break;
-            }
-            let offered: Vec<String> = offered.iter().map(|(p, _)| p.clone()).collect();
-            let dirs = by_number(&list(&t), &offered);
-            match first_bad(answers, Field::WorkDir, &dirs, probe) {
-                Some(m) => writeln!(w, "{m}")?,
-                None => {
-                    answers.work_dirs = dirs;
-                    break;
-                }
-            }
-        }
-    }
-
-    // Repositories.
+) -> std::io::Result<Flow> {
     explain(w, "repos.slug")?;
     let mut offered: Vec<String> = det.repos.iter().map(ToString::to_string).collect();
     let local = offered.len();
@@ -611,57 +742,572 @@ pub fn run_interactive(
     }
     loop {
         let dflt = answers.repos.join(", ");
-        let t = input!(&format!(
-            "Numbers or owner/name, comma separated, a for all local, s to skip [{dflt}]:"
-        ));
+        let t = input!(
+            r,
+            w,
+            &format!(
+                "Numbers or owner/name, comma separated, a for all local, s to skip [{dflt}]:"
+            )
+        );
         if t == "a" {
             answers.repos = offered[..local].to_vec();
-            break;
+            return Ok(Flow::Go);
         }
         if t == "s" {
             answers.skip(Step::Repos);
-            break;
+            return Ok(Flow::Go);
         }
         if t.is_empty() {
-            break;
+            return Ok(Flow::Go);
         }
         let repos = by_number(&list(&t), &offered);
         match first_bad(answers, Field::Repo, &repos, probe) {
             Some(m) => writeln!(w, "{m}")?,
             None => {
                 answers.repos = repos;
-                break;
+                return Ok(Flow::Go);
             }
         }
     }
+}
 
-    // Notifications.
+fn ask_notify(
+    r: &mut dyn BufRead,
+    w: &mut dyn Write,
+    answers: &mut Answers,
+) -> std::io::Result<Flow> {
     explain(w, "notify.enabled")?;
     let cur = answers.notify.unwrap_or(true);
     loop {
-        let t = input!(&format!(
-            "Desktop notifications? y/n, s to skip [{}]:",
-            if cur { "y" } else { "n" }
-        ));
+        let t = input!(
+            r,
+            w,
+            &format!(
+                "Desktop notifications? y/n, s to skip [{}]:",
+                if cur { "y" } else { "n" }
+            )
+        );
         match t.to_ascii_lowercase().as_str() {
-            "" => break,
+            "" => return Ok(Flow::Go),
             "s" => {
                 answers.skip(Step::Notify);
-                break;
+                return Ok(Flow::Go);
             }
             "y" | "yes" => {
                 answers.notify = Some(true);
-                break;
+                return Ok(Flow::Go);
             }
             "n" | "no" => {
                 answers.notify = Some(false);
-                break;
+                return Ok(Flow::Go);
             }
             _ => writeln!(w, "Answer y or n.")?,
         }
     }
+}
+
+/// Ask the questions. `1` (or Enter) accepts what was found, `2` customises, `3` cancels.
+/// Prompts show the default in brackets; Enter keeps it; `s` skips a step. Invalid input is
+/// reported and asked again. Claude is asked about only when it was not found.
+///
+/// # Errors
+/// I/O errors on the reader or writer.
+pub fn run_interactive(
+    r: &mut dyn BufRead,
+    w: &mut dyn Write,
+    det: &Detected,
+    answers: &mut Answers,
+    probe: &dyn Probe,
+    gh_repos: &[String],
+) -> std::io::Result<Outcome> {
+    loop {
+        let Some(t) = ask(r, w, "1) use these  2) customize  3) cancel [1]:")? else {
+            return Ok(Outcome::Eof);
+        };
+        match t.as_str() {
+            "" | "1" => return Ok(Outcome::Done),
+            "3" => return Ok(Outcome::Cancelled),
+            "2" => break,
+            _ => writeln!(w, "Choose 1, 2 or 3.")?,
+        }
+    }
+    writeln!(w, "Profile: {}", answers.profile)?;
+    if !matches!(det.claude, Claude::Found { .. })
+        && ask_claude(r, w, answers, probe)? == Flow::Eof
+    {
+        return Ok(Outcome::Eof);
+    }
+    if ask_location(r, w, answers)? == Flow::Eof {
+        return Ok(Outcome::Eof);
+    }
+    if !answers.skipped.contains(&Step::Location)
+        && answers.location == Some(Location::Local)
+        && ask_workdirs(r, w, det, answers, probe)? == Flow::Eof
+    {
+        return Ok(Outcome::Eof);
+    }
+    if ask_repos(r, w, det, answers, probe, gh_repos)? == Flow::Eof {
+        return Ok(Outcome::Eof);
+    }
+    if ask_notify(r, w, answers)? == Flow::Eof {
+        return Ok(Outcome::Eof);
+    }
     Ok(Outcome::Done)
 }
+
+// ---------- the page walk ----------
+
+/// The checklist of `text` (the config file; `None` = no file yet) and the config it parsed
+/// to (defaults when it does not parse).
+fn eval_text(
+    target: &Path,
+    text: Option<&str>,
+    det: &Detected,
+    state: &State,
+    home: &Path,
+    probe: &dyn Probe,
+) -> (Checklist, Config) {
+    let (cfg, problems) = match text {
+        Some(t) => status::load(target, t, &doctor::validator),
+        None => (Some(Config::default()), vec![]),
+    };
+    let list = evaluate(&Inputs {
+        file: text.map(|t| (target, t)),
+        problems: &problems,
+        cfg: cfg.as_ref(),
+        det,
+        state,
+        // The keymap crate lists no conflicts; the page then shows none.
+        key_conflicts: &[],
+        probe,
+        home: Some(home),
+    });
+    (list, cfg.unwrap_or_default())
+}
+
+/// Apply every safe repair (a `Fix::Edit` of a broken item) until none is left. Keeps
+/// comments and unknown keys; returns the new text and how many fixes were applied.
+fn repair_text(
+    target: &Path,
+    text: &str,
+    det: &Detected,
+    state: &State,
+    home: &Path,
+    probe: &dyn Probe,
+) -> (String, usize) {
+    let mut text = text.to_string();
+    let mut applied = 0;
+    // A parse stops at the first problem, so one pass may reveal the next.
+    for _ in 0..32 {
+        let (list, _) = eval_text(target, Some(&text), det, state, home, probe);
+        let fixes: Vec<&Edits> = list
+            .items
+            .iter()
+            .filter(|i| i.state == ItemState::Broken)
+            .filter_map(|i| match &i.fix {
+                Some(Fix::Edit { edits, .. }) => Some(edits),
+                _ => None,
+            })
+            .collect();
+        if fixes.is_empty() {
+            break;
+        }
+        let mut all = Edits::default();
+        for e in &fixes {
+            for k in &e.remove {
+                if !all.remove.contains(k) {
+                    all.remove.push(k.clone());
+                }
+            }
+            all.sets.extend(e.sets.iter().cloned());
+        }
+        let before = applied;
+        match write::render_repair(&text, &all, &doctor::validator) {
+            Ok(t) if t != text => {
+                text = t;
+                applied += fixes.len();
+            }
+            _ => {
+                // One at a time: a fix may no longer apply once another is made.
+                for e in &fixes {
+                    if let Ok(t) = write::render_repair(&text, e, &doctor::validator)
+                        && t != text
+                    {
+                        text = t;
+                        applied += 1;
+                    }
+                }
+            }
+        }
+        if applied == before {
+            break;
+        }
+    }
+    (text, applied)
+}
+
+/// What the walk works on.
+pub struct Session<'a> {
+    pub target: PathBuf,
+    pub probe: &'a dyn Probe,
+    pub home: PathBuf,
+    pub det: Detected,
+    pub state: State,
+    pub state_dir: PathBuf,
+    /// GitHub repositories to offer at the repository page.
+    pub gh_repos: Vec<String>,
+}
+
+impl Session<'_> {
+    fn read(&self) -> Option<String> {
+        std::fs::read_to_string(&self.target).ok()
+    }
+
+    fn eval(&self) -> (Checklist, Config) {
+        let text = self.read();
+        eval_text(
+            &self.target,
+            text.as_deref(),
+            &self.det,
+            &self.state,
+            &self.home,
+            self.probe,
+        )
+    }
+
+    fn save_state(&self, w: &mut dyn Write) -> std::io::Result<()> {
+        if let Err(e) = self.state.save(&self.state_dir) {
+            writeln!(w, "neil: warning: could not save setup progress: {e}")?;
+        }
+        Ok(())
+    }
+
+    /// Write one page's edits at once (the file keeps its comments; `.bak` stays).
+    fn save_edits(&mut self, w: &mut dyn Write, edits: &Edits) -> std::io::Result<bool> {
+        if edits.sets.is_empty() && edits.add_repos.is_empty() && edits.remove.is_empty() {
+            return Ok(true);
+        }
+        let text = self.read();
+        let out = match &text {
+            None => write::render(None, edits, Mode::New, &doctor::validator),
+            Some(t) => write::render_repair(t, edits, &doctor::validator),
+        };
+        match out.map_err(|e| e.to_string()).and_then(|t| {
+            write::write(&self.target, &t)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }) {
+            Ok(()) => {
+                writeln!(w, "Saved {}", self.target.display())?;
+                print_edits(w, edits)?;
+                Ok(true)
+            }
+            Err(e) => {
+                writeln!(w, "neil: {e}")?;
+                Ok(false)
+            }
+        }
+    }
+}
+
+fn set(e: &mut Edits, k: String, v: toml::Value) {
+    e.sets.push((k, v));
+}
+
+fn finish(
+    s: &mut Session<'_>,
+    w: &mut dyn Write,
+    page: Page,
+    steps: &[Step],
+    answers: &Answers,
+    edits: &Edits,
+) -> std::io::Result<()> {
+    s.state.seen_plan = true;
+    if steps.iter().all(|st| answers.skipped.contains(st)) && !steps.is_empty() {
+        for st in steps {
+            s.state.mark_skipped(*st);
+        }
+        s.state.skip_page(page);
+    } else if s.save_edits(w, edits)? {
+        s.state.unskip_page(page);
+        for st in steps {
+            if !answers.skipped.contains(st) {
+                s.state.mark_done(*st);
+            }
+        }
+    }
+    s.save_state(w)
+}
+
+fn show_fixes(w: &mut dyn Write, list: &Checklist, page: Page) -> std::io::Result<()> {
+    for i in list.items.iter().filter(|i| i.page == page) {
+        if i.state == ItemState::Done {
+            continue;
+        }
+        writeln!(w, "  {}: {}", i.title, i.detail.lines().next().unwrap_or(""))?;
+        if let Some(f) = &i.fix {
+            writeln!(w, "    fix: {}", doctor::fix_line(f))?;
+        }
+    }
+    Ok(())
+}
+
+/// Walk the setup pages in order. `named` runs exactly those pages; `all` every page; else
+/// only pages with something missing or broken (every page when there is no config file
+/// yet). Each page saves at once, so a later run resumes where this one stopped.
+///
+/// # Errors
+/// I/O errors on the reader or writer.
+pub fn walk(
+    r: &mut dyn BufRead,
+    w: &mut dyn Write,
+    s: &mut Session<'_>,
+    named: &[Page],
+    all: bool,
+) -> std::io::Result<Outcome> {
+    macro_rules! go {
+        ($e:expr) => {
+            if $e? == Flow::Eof {
+                return Ok(Outcome::Eof);
+            }
+        };
+    }
+    let first_run = s.read().is_none();
+    for page in Page::ALL {
+        let (list, cfg) = s.eval();
+        let want = if !named.is_empty() {
+            named.contains(&page)
+        } else if all {
+            true
+        } else if matches!(page, Page::Keys | Page::Review) {
+            false
+        } else if first_run {
+            true
+        } else {
+            matches!(
+                list.page_state(page),
+                ItemState::Missing | ItemState::Broken
+            )
+        };
+        if !want {
+            continue;
+        }
+        let mut a = Answers::suggest(&s.det, &cfg);
+        let mut e = Edits::default();
+        match page {
+            Page::Config => {
+                let broken: Vec<&Item> = list
+                    .items
+                    .iter()
+                    .filter(|i| i.page == page && i.state == ItemState::Broken)
+                    .collect();
+                if broken.is_empty() {
+                    if !named.is_empty() {
+                        writeln!(w, "Config: the file is valid.")?;
+                    }
+                    continue;
+                }
+                writeln!(w, "Config: {} problem(s)", broken.len())?;
+                show_fixes(w, &list, page)?;
+                let auto = broken
+                    .iter()
+                    .filter(|i| matches!(i.fix, Some(Fix::Edit { .. })))
+                    .count();
+                if auto > 0 {
+                    let t = input_line(r, w, &format!("Apply {auto} automatic fix(es)? [Y/n]:"))?;
+                    match t.as_deref() {
+                        None => return Ok(Outcome::Eof),
+                        Some("" | "y" | "Y" | "yes") => {
+                            if let Some(text) = s.read() {
+                                let (fixed, n) = repair_text(
+                                    &s.target, &text, &s.det, &s.state, &s.home, s.probe,
+                                );
+                                if n > 0 {
+                                    match write::write(&s.target, &fixed) {
+                                        Ok(_) => writeln!(
+                                            w,
+                                            "Repaired {} ({n} fix(es); {}.bak keeps the old file)",
+                                            s.target.display(),
+                                            s.target.display()
+                                        )?,
+                                        Err(e) => writeln!(w, "neil: {e}")?,
+                                    }
+                                }
+                            }
+                        }
+                        Some(_) => writeln!(w, "Left as it is.")?,
+                    }
+                }
+            }
+            Page::Profiles => {
+                writeln!(w, "Profiles")?;
+                loop {
+                    let Some(t) = ask(r, w, &format!("Profile name [{}]:", a.profile))? else {
+                        return Ok(Outcome::Eof);
+                    };
+                    if t.is_empty() {
+                        break;
+                    }
+                    if neil_core::config::valid_profile_name(&t) {
+                        a.profile = t;
+                        break;
+                    }
+                    writeln!(w, "Use lowercase letters, digits, - and _ (at most 32).")?;
+                }
+                let cur = neil_core::config::profile(&cfg, &a.profile).map(|p| p.into_owned());
+                a.location = Some(cur.as_ref().map_or(Location::Cloud, |p| p.default_location()));
+                let cur_agent = cur.as_ref().map_or(Agent::Claude, |p| p.default_agent());
+                go!(ask_location(r, w, &mut a));
+                let mut agent = cur_agent;
+                if !a.skipped.contains(&Step::Location) {
+                    loop {
+                        let Some(t) = ask(
+                            r,
+                            w,
+                            &format!("Agent? 1) claude  2) opencode [{cur_agent}]:"),
+                        )?
+                        else {
+                            return Ok(Outcome::Eof);
+                        };
+                        match t.as_str() {
+                            "" => break,
+                            "1" | "claude" => {
+                                agent = Agent::Claude;
+                                break;
+                            }
+                            "2" | "opencode" => {
+                                agent = Agent::Opencode;
+                                break;
+                            }
+                            _ => writeln!(w, "Answer claude or opencode (or 1, 2).")?,
+                        }
+                    }
+                    let p = &a.profile;
+                    let cur_loc = cur.as_ref().map(|p| p.default_location());
+                    let mut loc = a.location.unwrap_or_default();
+                    if !agent.supports_cloud() && loc == Location::Cloud {
+                        writeln!(w, "opencode runs local sessions only: using local.")?;
+                        loc = Location::Local;
+                    }
+                    if cur_loc != Some(loc) && (cur.is_some() || loc != Location::Cloud) {
+                        set(
+                            &mut e,
+                            format!("profiles.{p}.default_location"),
+                            toml::Value::String(loc.as_str().into()),
+                        );
+                    }
+                    if agent != cur_agent {
+                        set(
+                            &mut e,
+                            format!("profiles.{p}.default_agent"),
+                            toml::Value::String(agent.as_str().into()),
+                        );
+                    }
+                    let known = cfg.profiles.contains_key(p);
+                    let count = cfg.profiles.len() + usize::from(!known);
+                    if count > 1 && !cfg.profiles.contains_key(&cfg.global.default_profile) {
+                        let Some(t) = ask(r, w, &format!("Default profile [{p}]:"))? else {
+                            return Ok(Outcome::Eof);
+                        };
+                        let d = if t.is_empty() { p.clone() } else { t };
+                        set(
+                            &mut e,
+                            "global.default_profile".into(),
+                            toml::Value::String(d),
+                        );
+                    }
+                }
+            }
+            Page::Agents => {
+                writeln!(w, "Agents")?;
+                if !matches!(s.det.claude, Claude::Found { .. }) {
+                    go!(ask_claude(r, w, &mut a, s.probe));
+                    if let Some(b) = &a.claude_bin {
+                        set(&mut e, "global.claude_bin".into(), toml::Value::String(b.clone()));
+                    }
+                }
+                show_fixes(w, &list, page)?;
+            }
+            Page::WorkDirs => {
+                writeln!(w, "Work folders")?;
+                go!(ask_workdirs(r, w, &s.det, &mut a, s.probe));
+                let cur = neil_core::config::profile(&cfg, &a.profile)
+                    .map(|p| p.work_dirs.clone())
+                    .unwrap_or_default();
+                if !a.skipped.contains(&Step::Location)
+                    && !a.work_dirs.is_empty()
+                    && a.work_dirs != cur
+                {
+                    let dirs = a.work_dirs.iter().map(|d| toml::Value::String(d.clone()));
+                    set(
+                        &mut e,
+                        format!("profiles.{}.work_dirs", a.profile),
+                        toml::Value::Array(dirs.collect()),
+                    );
+                }
+            }
+            Page::Repos => {
+                writeln!(w, "Repositories")?;
+                go!(ask_repos(r, w, &s.det, &mut a, s.probe, &s.gh_repos));
+                if !a.skipped.contains(&Step::Repos) {
+                    let only = Answers {
+                        claude_bin: None,
+                        location: None,
+                        work_dirs: vec![],
+                        notify: None,
+                        web: None,
+                        ..a.clone()
+                    };
+                    e = only.edits();
+                }
+            }
+            Page::Integrations | Page::Keys | Page::Review => {
+                let open = list
+                    .items
+                    .iter()
+                    .any(|i| i.page == page && i.state != ItemState::Done);
+                if open || !named.is_empty() {
+                    writeln!(w, "{}", page.name())?;
+                    show_fixes(w, &list, page)?;
+                }
+                continue;
+            }
+            Page::Notify => {
+                writeln!(w, "Notifications")?;
+                go!(ask_notify(r, w, &mut a));
+                if let Some(n) = a.notify
+                    && n != cfg.notify.enabled
+                {
+                    set(&mut e, "notify.enabled".into(), toml::Value::Boolean(n));
+                }
+            }
+        }
+        let steps: &[Step] = match page {
+            Page::Agents => &[Step::Claude],
+            Page::Profiles => &[Step::Profile],
+            Page::WorkDirs => &[Step::Location],
+            Page::Repos => &[Step::Repos],
+            Page::Notify => &[Step::Notify],
+            _ => &[],
+        };
+        if page != Page::Config {
+            if page == Page::Profiles && a.skipped.contains(&Step::Location) {
+                a.skipped.push(Step::Profile);
+            }
+            finish(s, w, page, steps, &a, &e)?;
+        }
+    }
+    Ok(Outcome::Done)
+}
+
+fn input_line(
+    r: &mut dyn BufRead,
+    w: &mut dyn Write,
+    prompt: &str,
+) -> std::io::Result<Option<String>> {
+    ask(r, w, prompt)
+}
+
 
 #[cfg(test)]
 mod tests {
