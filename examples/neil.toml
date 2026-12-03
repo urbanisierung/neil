@@ -65,6 +65,14 @@ name = "pending"
 light = "pending"
 enter = 'event.kind == "session.spawned"'
 
+# The agent could not start (`session.failed`) or exited with an error. Checked before
+# "done": the session's status is already `failed` when the event is seen (a stop you asked
+# for is `terminated`, whatever the exit code).
+[[state]]
+name = "failed"
+light = "red"
+enter = '(event.kind == "session.failed" || event.kind == "session.exited") && session.status == "failed"'
+
 [[state]]
 name = "done"
 light = "grey"

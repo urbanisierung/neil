@@ -22,7 +22,7 @@ fn example_loads_and_validates() {
     let c = load_str(EX).unwrap();
     validate(&c, &ctx(&ok)).unwrap();
     assert_eq!(c.repos[0].match_globs, ["acme/api*"]);
-    assert_eq!(c.state.len(), 6);
+    assert_eq!(c.state.len(), 7);
 }
 
 #[test]
