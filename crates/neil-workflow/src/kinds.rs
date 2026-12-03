@@ -123,6 +123,8 @@ struct ClaudeP {
     location: Option<neil_core::Location>,
     /// Working directory of a local session; literal, never templated.
     dir: Option<String>,
+    /// `claude` | `opencode`; absent ⇒ the profile's `default_agent`. Literal.
+    agent: Option<neil_core::Agent>,
 }
 fn opt(s: Option<String>) -> Option<String> {
     s.filter(|s| !s.trim().is_empty())
@@ -145,6 +147,13 @@ impl StepKind for Claude {
             return Err("profile must be a literal name (templating refused)".into());
         }
         // Where the agent runs (and on which directory of this machine) is reviewed too.
+        // opencode runs local sessions only: say `where = "local"`, so a profile whose
+        // default location is the cloud cannot turn the step into a run-time failure.
+        if c.agent == Some(neil_core::Agent::Opencode)
+            && c.location != Some(neil_core::Location::Local)
+        {
+            return Err("agent = \"opencode\" needs where = \"local\" (no cloud mode)".into());
+        }
         if let Some(d) = &c.dir {
             if d.contains("${{") {
                 return Err("dir must be a literal path (templating refused)".into());
@@ -166,8 +175,10 @@ impl StepKind for Claude {
             (Some(neil_core::Location::Cloud), _) => "in the cloud".into(),
             (None, _) => "where the profile defaults to".into(),
         };
+        let who = c.agent.map_or("Claude".to_string(), |a| a.to_string());
         format!(
-            "start a Claude session {at} in {} under {} and wait: {:?}",
+            "start a {} session {at} in {} under {} and wait: {:?}",
+            who,
             c.repo.as_deref().unwrap_or("(no repo)"),
             opt(c.profile)
                 .map(|p| format!("profile {p:?}"))
@@ -187,6 +198,7 @@ impl StepKind for Claude {
                 profile: opt(c.profile),
                 location: c.location,
                 dir: opt(c.dir),
+                agent: c.agent,
             })
             .await?;
         cx.sessions.lock().expect("lock").push(id.clone());

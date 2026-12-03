@@ -268,7 +268,12 @@ fn detected_checks(det: &Detected, data: &Path) -> Vec<Check> {
     };
     // Optional: only sessions with `agent = opencode` need it.
     let opencode = match &det.opencode {
-        Some(p) => check("opencode", Status::Ok, p.display().to_string(), None),
+        Some(p) => check(
+            "opencode",
+            Status::Ok,
+            p.display().to_string(),
+            Some(neil_core::local::OPENCODE_PERMISSION_WARNING),
+        ),
         None => check(
             "opencode",
             Status::Skip,

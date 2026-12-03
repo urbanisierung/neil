@@ -229,6 +229,15 @@ pub fn locate_program(bin: &str, path: Option<&std::ffi::OsStr>) -> Result<PathB
     Err(missing())
 }
 
+/// Shown once when opencode is used (GUI event, `neil doctor`): Neil cannot enforce it.
+pub const OPENCODE_PERMISSION_WARNING: &str = "opencode decides what it may do without asking (its own permissions config); Neil cannot set or check it, and permission_mode is not applied";
+
+/// Whether program `bin` (a path, or a name on `PATH`) exists and can run.
+pub fn program_installed(bin: &str) -> bool {
+    let path = std::env::var_os("PATH");
+    locate_program(bin, path.as_deref()).is_ok()
+}
+
 #[cfg(unix)]
 fn is_executable(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;

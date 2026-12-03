@@ -127,8 +127,8 @@ impl Host for WfHost {
                 // Explicit `where`, else the profile's default_location.
                 location: r.location,
                 dir: r.dir.map(std::path::PathBuf::from),
-                // The profile's default_agent (workflow steps do not choose one).
-                agent: None,
+                // The step's agent, else the profile's default_agent.
+                agent: r.agent,
             })
             .await
             .map(|id| id.to_string())

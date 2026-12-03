@@ -10,7 +10,7 @@ use neil_core::ids::SessionId;
 /// isolation as [`crate::LocalClaudeBackend`]. Claude-only inputs are never translated:
 /// registered CLI tool argv is refused, the profile's `CLAUDE_*` variables are dropped, and
 /// `permission_mode` is not applied (opencode's own `permissions` config governs; see
-/// docs/OPENCODE.md) except that `plan` is refused, since read-only cannot be promised.
+/// docs/OPENCODE.md) Not enforced: `plan` (read-only) is not refused, only warned about (see docs/OPENCODE.md).
 #[derive(Clone, Default)]
 pub struct LocalOpencodeBackend {
     host: PtyHost,
@@ -36,11 +36,6 @@ impl LocalOpencodeBackend {
         if spec.location != neil_core::Location::Local {
             return Err(BackendError::NotSupported(
                 "opencode runs local sessions only",
-            ));
-        }
-        if spec.permission_mode == neil_core::PermissionMode::Plan {
-            return Err(BackendError::Spawn(
-                "permission_mode plan (read-only) cannot be enforced for opencode".into(),
             ));
         }
         if !spec.extra.args.is_empty() {

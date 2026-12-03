@@ -59,6 +59,16 @@ see when it asks you something.
 
 opencode's own `permissions` config (in `~/.config/opencode/` or the project's
 `opencode.json`) decides what it may do without asking. Its default allows most actions.
-Neil cannot set or check this. `permission_mode = "plan"` (read-only) is refused for opencode
-sessions, because Neil cannot promise it. Other modes are ignored. Set the rules you want
-in opencode's config before you use it in a directory you care about.
+Neil cannot set or check this, and `permission_mode` is **not applied** (including `plan`).
+Nothing is refused. Neil warns instead: the first opencode session of a run records a
+`session.warning` event, and `neil doctor` shows the warning under the opencode line. Set the
+rules you want in opencode's config before you use it in a directory you care about.
+
+## Choosing the agent
+
+- The wizard's agent step is shown only when opencode is installed (on `PATH`, or at
+  `global.opencode_bin` / the profile's `opencode_bin`) and the session is local. Otherwise
+  the step is skipped and the session uses claude.
+- A workflow step can pick an agent: `agent = "claude" | "opencode"` (default: the profile's
+  `default_agent`). opencode cannot run in the cloud; a workflow that asks for it with a
+  cloud location is rejected when it loads. See WORKFLOWS.md.

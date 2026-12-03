@@ -77,10 +77,8 @@ fn refuses_what_it_cannot_honour() {
     let d = tempfile::tempdir().unwrap();
     let mut s = spec("opencode", "", d.path());
     s.permission_mode = PermissionMode::Plan;
-    assert!(matches!(
-        LocalOpencodeBackend::command_with_env(&s, vec![]),
-        Err(BackendError::Spawn(_))
-    ));
+    // plan is warned about, not refused (docs/OPENCODE.md)
+    assert!(LocalOpencodeBackend::command_with_env(&s, vec![]).is_ok());
     let mut s = spec("opencode", "", d.path());
     s.extra.args = vec!["--mcp-config".into()];
     assert!(LocalOpencodeBackend::command_with_env(&s, vec![]).is_err());

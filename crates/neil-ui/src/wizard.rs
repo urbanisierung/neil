@@ -13,6 +13,8 @@ pub struct WizardRun {
     /// Profile the session will run as (`None` = the orchestrator's active one). Only
     /// repositories and environments this profile allows are offered.
     pub profile: Option<String>,
+    /// Steps answered without asking (the agent step when only claude can run).
+    pub auto: Vec<String>,
     /// This profile's recent repository picks, newest first (offered first).
     pub recent: Vec<String>,
     /// Background search results for `found_for`.
@@ -122,8 +124,15 @@ fn choices(cfg: &Config, from: &str, profile: Option<&str>) -> Vec<String> {
                 .as_ref()
                 .and_then(|p| p.as_ref().map(|p| p.default_agent()))
                 .unwrap_or_default();
+            // opencode is offered only when its program is installed.
+            let oc_bin = match &p {
+                Some(Some(p)) => p.opencode_bin(cfg),
+                _ => &cfg.global.opencode_bin,
+            };
+            let oc = neil_core::local::program_installed(oc_bin);
             std::iter::once(d)
                 .chain(neil_core::Agent::ALL.into_iter().filter(|a| *a != d))
+                .filter(|a| oc || *a == neil_core::Agent::Claude)
                 .map(|a| a.to_string())
                 .collect()
         }
@@ -235,7 +244,14 @@ impl WizardRun {
 
     /// Step back: forget the previous step's answer and return it (`None` on the first step).
     pub fn back(&mut self, w: &Wizard) -> Option<String> {
-        let prev = self.step.checked_sub(1)?;
+        let mut prev = self.step.checked_sub(1)?;
+        // Hidden (auto-answered) steps are not stops on the way back.
+        while self.auto.contains(&w.steps.get(prev)?.ask) {
+            let ask = w.steps[prev].ask.clone();
+            self.answers.remove(&ask);
+            self.auto.retain(|a| *a != ask);
+            prev = prev.checked_sub(1)?;
+        }
         self.step = prev;
         self.answers.remove(&w.steps.get(prev)?.ask)
     }
@@ -267,6 +283,25 @@ impl WizardRun {
         }
         self.answers.insert(view.prompt, input.into());
         self.step += 1;
+        // The agent step is hidden unless opencode could run: installed, and a local session.
+        while let Some(s) = w.steps.get(self.step) {
+            let cloud = ["where", "location"]
+                .iter()
+                .any(|k| self.answers.get(*k).is_some_and(|l| l == "cloud"));
+            let hide = s.ask == "agent"
+                && s.kind == "choice"
+                && (cloud
+                    || s.from
+                        .as_deref()
+                        .map(|f| choices(cfg, f, self.profile.as_deref()))
+                        .is_some_and(|c| c.len() < 2));
+            if !hide {
+                break;
+            }
+            self.answers.insert(s.ask.clone(), "claude".into());
+            self.auto.push(s.ask.clone());
+            self.step += 1;
+        }
         if self.step < w.steps.len() {
             return Ok(WizardProgress::Next);
         }

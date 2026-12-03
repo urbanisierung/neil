@@ -31,6 +31,9 @@ impl Mock {
 impl Host for Mock {
     async fn spawn_claude(&self, r: ClaudeReq) -> Result<String, String> {
         self.push(format!("claude {:?} {}", r.repo, r.prompt));
+        if let Some(a) = r.agent {
+            self.push(format!("agent {a}"));
+        }
         Ok("s1".into())
     }
     async fn session_state(&self, _: &str) -> Result<SessionState, String> {
@@ -518,4 +521,63 @@ argv = ["env", "sh", "-c", "echo ${{ inputs.q }}"]
     assert!(l.errors.join("\n").contains("refused"), "{:?}", l.errors);
     assert!(e.run(&l, RunOpts::default()).await.is_err());
     assert!(m.calls().is_empty());
+}
+
+fn agent_flow(extra: &str) -> String {
+    format!("name = \"ag\"\n[[step]]\nid = \"a\"\nkind = \"claude\"\nprompt = \"go\"\n{extra}\n")
+}
+
+fn errs(src: &str) -> Vec<String> {
+    validate(&Workflow::parse(src).unwrap(), &Registry::builtin())
+}
+
+#[test]
+fn step_agent_is_validated_at_load() {
+    assert!(errs(&agent_flow("")).is_empty());
+    assert!(errs(&agent_flow("agent = \"claude\"")).is_empty());
+    assert!(errs(&agent_flow("agent = \"claude\"\nwhere = \"cloud\"")).is_empty());
+    assert!(errs(&agent_flow("agent = \"opencode\"\nwhere = \"local\"")).is_empty());
+    for bad in [
+        "agent = \"opencode\"",
+        "agent = \"opencode\"\nwhere = \"cloud\"",
+    ] {
+        let e = errs(&agent_flow(bad));
+        assert!(
+            e.iter()
+                .any(|m| m.contains("opencode") && m.contains("local")),
+            "{e:?}"
+        );
+    }
+    let e = errs(&agent_flow("agent = \"codex\""));
+    assert!(!e.is_empty(), "unknown agent must be refused");
+}
+
+#[tokio::test]
+async fn step_agent_reaches_the_host() {
+    let m = Arc::new(Mock::default());
+    let (e, _) = engine(m.clone());
+    let wf = load(
+        &agent_flow("agent = \"opencode\"\nwhere = \"local\""),
+        Origin::User,
+        true,
+    );
+    assert!(wf.errors.is_empty(), "{:?}", wf.errors);
+    let r = e
+        .run(
+            &wf,
+            RunOpts {
+                trigger: "manual".into(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status, "ok", "{r:?}");
+    assert!(
+        m.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c == "agent opencode")
+    );
 }

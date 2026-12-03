@@ -16,6 +16,8 @@ pub struct ClaudeReq {
     pub location: Option<neil_core::Location>,
     /// Working directory of a local session (literal, validated by the orchestrator).
     pub dir: Option<String>,
+    /// `agent = "claude" | "opencode"`; `None` ⇒ the profile's `default_agent`.
+    pub agent: Option<neil_core::Agent>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

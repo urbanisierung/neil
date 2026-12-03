@@ -168,6 +168,8 @@ pub struct SpawnRequest {
 /// [`neil_vt::probe`] for a session of `agent`. The decision and context parsers read
 /// Claude Code's screen; for an agent without supported screen signals both are left unset
 /// (unsupported, never guessed), so only the generic fingerprint (stall / resume) applies.
+static OPENCODE_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn probe_for(agent: neil_core::Agent, vt: &dyn VtEngine, pats: &ProbePatterns) -> neil_vt::Probe {
     let mut p = neil_vt::probe(vt, pats);
     if !agent.screen_signals() {
@@ -571,6 +573,17 @@ impl Orchestrator {
                 );
                 self.emit(&id, "session.spawned", json!({"pid": sp.pid}))
                     .await;
+                // Warn once per run: Neil cannot set or check opencode's permissions.
+                if agent == neil_core::Agent::Opencode
+                    && !OPENCODE_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed)
+                {
+                    self.emit(
+                        &id,
+                        "session.warning",
+                        json!({"message": neil_core::local::OPENCODE_PERMISSION_WARNING}),
+                    )
+                    .await;
+                }
             }
             Err(e) => {
                 let _ = self.d.db.update_status(&id, Spawning, Failed);
