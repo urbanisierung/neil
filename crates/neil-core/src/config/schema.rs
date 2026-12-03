@@ -23,9 +23,6 @@ fn d_claude() -> String {
 fn d_opencode() -> String {
     "opencode".into()
 }
-fn d_env() -> String {
-    "default".into()
-}
 fn d_rank() -> Vec<Light> {
     Light::ALL.to_vec()
 }
@@ -55,10 +52,12 @@ cfg!(
         /// The opencode program (sessions with `agent = opencode`). User config only.
         #[serde(default = "d_opencode")]
         pub opencode_bin: String,
-        #[serde(default = "d_env")]
-        pub default_environment: String,
-        /// Profile used when neither `--profile` nor `NEIL_PROFILE` names one. Required as
-        /// soon as more than one `[profiles.*]` exists.
+        /// Environment of a new session when neither its repository nor its profile names
+        /// one. Unset: see [`super::profile::resolve_environment`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub default_environment: Option<String>,
+        /// Profile used when neither `--profile` nor `NEIL_PROFILE` names one. Unset with
+        /// several `[profiles.*]`: the first by name, with a warning.
         #[serde(default)]
         pub default_profile: String,
     }
@@ -70,7 +69,7 @@ impl Default for Global {
             max_concurrent_sessions: d_max(),
             claude_bin: d_claude(),
             opencode_bin: d_opencode(),
-            default_environment: d_env(),
+            default_environment: None,
             default_profile: String::new(),
         }
     }
@@ -176,8 +175,10 @@ cfg!(
 cfg!(
     pub struct Repo {
         pub slug: RepoSlug,
-        #[serde(default = "d_env")]
-        pub environment: String,
+        /// Environment of this repository's sessions. Unset: the profile's, then the global
+        /// default (see [`super::profile::resolve_environment`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub environment: Option<String>,
         #[serde(default, rename = "match")]
         pub match_globs: Vec<String>,
         #[serde(default)]

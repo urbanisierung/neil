@@ -288,18 +288,18 @@ fn syntax_error_opens_the_file() {
 }
 
 #[test]
-fn several_profiles_need_a_default() {
+fn several_profiles_without_a_default_use_the_first() {
     let text = "[profiles.a]\n[profiles.b]\n";
     let c = Run::new(Some(text)).eval();
-    let cfg_item = c
-        .items
-        .iter()
-        .find(|i| i.page == Page::Config && i.state == ItemState::Broken)
-        .unwrap();
-    assert_eq!(cfg_item.fix, Some(Fix::Page(Page::Profiles)));
+    assert!(
+        !c.items
+            .iter()
+            .any(|i| i.page == Page::Config && i.state == ItemState::Broken),
+        "a warning, not a broken config"
+    );
     let d = item(&c, "profiles.default");
-    assert_eq!((d.need, d.state), (Need::Required, ItemState::Missing));
-    assert!(c.needs_attention());
+    assert_eq!((d.need, d.state), (Need::Optional, ItemState::Missing));
+    assert_eq!(d.fix, Some(Fix::Page(Page::Profiles)));
 }
 
 #[test]

@@ -81,14 +81,15 @@ fn no_profiles_means_implicit_default() {
 }
 
 #[test]
-fn several_profiles_need_a_default() {
+fn several_profiles_without_default_use_the_first_by_name() {
     let src = BASE.replace("default_profile = \"work\"", "");
     let c = load_str(&src).unwrap();
-    assert!(active_profile_name(&c, None, None).is_err());
-    let errs = check(&c).unwrap_err();
+    assert_eq!(active_profile_name(&c, None, None).unwrap(), "personal");
+    check(&c).unwrap();
     assert!(
-        errs.iter()
-            .any(|e| e.to_string().contains("global.default_profile"))
+        warnings(&c)
+            .iter()
+            .any(|w| w.contains("global.default_profile"))
     );
 }
 

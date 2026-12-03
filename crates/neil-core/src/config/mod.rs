@@ -18,9 +18,9 @@ pub use load::{
 pub use narrow::{GuardCeiling, merge_narrowing};
 pub use origin::{Layer, Origin, Origins, classify_paths};
 pub use profile::{
-    DEFAULT_ENVIRONMENT, DEFAULT_PROFILE, PROFILE_ENV, active_profile_name, environment,
-    environment_names, expand_home, process_env, process_env_granted, profile, profile_names,
-    valid_profile_name,
+    DEFAULT_ENVIRONMENT, DEFAULT_PROFILE, PROFILE_ENV, ResolvedEnv, active_profile_name,
+    environment, environment_names, expand_home, process_env, process_env_granted, profile,
+    profile_names, resolve_environment, valid_profile_name,
 };
 pub use schema::*;
 pub use subscription::{Subscription, validate_subscription};

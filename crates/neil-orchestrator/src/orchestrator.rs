@@ -616,7 +616,7 @@ impl Orchestrator {
             .repo
             .as_ref()
             .and_then(|s| cfg.repos.iter().find(|x| &x.slug == s))
-            .map(|x| x.environment.clone());
+            .and_then(|x| x.environment.clone());
         let env: EnvId = match (&r.env, repo_env) {
             (Some(e), _) => e.clone(),
             (None, Some(e)) => e.parse()?,

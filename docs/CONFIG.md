@@ -4,14 +4,14 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 
 | Section | Keys |
 |---|---|
-| `[global]` | `data_dir` (sqlite lives here), `max_concurrent_sessions` (FIFO beyond), `claude_bin`, `default_environment`, `default_profile` (required with > 1 profile) |
+| `[global]` | `data_dir` (sqlite lives here), `max_concurrent_sessions` (FIFO beyond), `claude_bin`, `default_environment` (unset by default; see "Which environment a session gets"), `default_profile` (unset with > 1 profile: the first by name, with a warning) |
 | `[backup]` | `dir` (absolute or `~/…`; default `<data_dir>/backups`), `keep` (rotation, default 7, ≥1), `interval_secs` (0 = off). Layers can only narrow: a later layer cannot introduce or move it. See [BACKUP.md](BACKUP.md) |
 | `[light]` | `rank` — permutation of `red blue yellow unknown pending green grey`, worst → best |
 | `[thresholds]` | `watchdog_secs` (no VT change ⇒ `vt.stall`), `context_warn_pct`, `poll_secs`, `auto_archive_after_secs` |
 | `[overlay]` | `allow` ⊆ `pin mute note snooze` |
 | `[prompts]` | `base`, `layers` (`base < environment < repo < task`) |
 | `[[environments]]` | `id`, `cloud_env_id`, `prompt` |
-| `[[repos]]` | `slug`, `environment`, `match` (globs), `prompt`, `policy` (`keelstack\|bosun\|none`), `[repos.review_flow]` `steps`, `reviewers`, `auto_merge` |
+| `[[repos]]` | `slug`, `environment` (unset by default), `match` (globs), `prompt`, `policy` (`keelstack\|bosun\|none`), `[repos.review_flow]` `steps`, `reviewers`, `auto_merge` |
 | `[[source]]` | `id`, `kind` (`github_pr` active; others v0.4), `every_secs` |
 | `[[state]]` | `name`, `light`, `enter`, `exit` (CEL; first matching `enter` wins, top-down) |
 | `[flow.<name>]` | `stages`, `stage.<s>.when`, `[[flow.<name>.problems]]` `name`, `when`, `light` |
@@ -20,20 +20,45 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 | `[group.<id>]` | `by` (`repo\|environment\|state\|light\|parent\|profile`), `title`, `order` |
 | `[surface.web]` / `[surface.remote]` | `enabled`, `port` (web; always 127.0.0.1), `fields`, `verbs` ⊆ compiled ceiling |
 | `[[web.view]]` | `id`, `title`, `queue` |
-| `[[bind]]` | `key` (e.g. `ctrl+shift+m`), `action` (`next_needs_me toggle_unread answer_yes answer_no answer_enter line_input compact toggle_archived select_up select_down cancel open_wizard:<id> open_integrations[:<id>] add_tool open_capabilities`) |
+| `[[bind]]` | `key` (e.g. `ctrl+shift+m`), `view` (optional: `sessions\|prs\|feed\|ledger\|diary\|settings`), `action` (`next_needs_me toggle_unread answer_yes answer_no answer_enter line_input compact toggle_archived select_up select_down cancel open_wizard:<id> open_integrations[:<id>] add_tool open_capabilities`) |
 | `[[wizard]]` | `id`, `key`, `steps` (`ask`, `kind` = `choice\|text`, `from` = `repos\|environments\|queues\|locations`; `ask = "where"` (`local\|cloud`) and `ask = "dir"` (a local working directory; left empty when the form also asks `where`, it uses the repository's checkout), see [LOCAL.md](LOCAL.md)), `run = "spawn"` |
 | `[write.<name>]` | `shape` (compiled shape name), `verify` |
-| `[profiles.<name>]` | `label`, `claude_bin`, `claude_config_dir`, `home`, `data_dir`, `default_environment`, `environments`, `repos`, `work_dirs`, `notify` (`os`), `default_location` (`cloud\|local`), `permission_mode`, `local_env` — see [PROFILES.md](PROFILES.md) and [LOCAL.md](LOCAL.md). Names: `[a-z0-9][a-z0-9_-]{0,31}`, no consecutive `-`/`_`, unique after `-` → `_` (env overrides are `<VAR>__<PROFILE>`). A session inherits only an allowlist of Neil's environment (PROFILES.md, "What a session inherits") |
+| `[profiles.<name>]` | `label`, `claude_bin`, `claude_config_dir`, `home`, `data_dir`, `default_environment`, `environments`, `repos`, `work_dirs`, `notify` (`os`), `default_location` (`cloud\|local`), `permission_mode`, `local_env`, `summarise` (diary summaries; default off) — see [PROFILES.md](PROFILES.md) and [LOCAL.md](LOCAL.md). Names: `[a-z0-9][a-z0-9_-]{0,31}`, no consecutive `-`/`_`, unique after `-` → `_` (env overrides are `<VAR>__<PROFILE>`). A session inherits only an allowlist of Neil's environment (PROFILES.md, "What a session inherits") |
 | `[integrations.narro]` | `enabled` (default off), `bin` (the `narro` CLI; fixed by the first layer), `allowed_hosts` (exact or `*.domain.tld`; empty ⇒ none), `viewport` (`WxH`), `timeout_secs` (5–900, per command). Later layers can only disable, intersect hosts, shorten the timeout; they cannot introduce it. See [NARRO.md](NARRO.md) |
 | `[bridges.slack]`, `[bridges.slack_threads]` | Removed. Slack now comes through Claude's own Slack connector (see [INTEGRATIONS.md](INTEGRATIONS.md)). An old section still loads and is ignored. |
+| `[ledger]` | `show_usd` (default true), `daily_warn_usd` (unset = off; when set, more than 0; notification kind `budget_warn` once a day), `[ledger.prices.<model>]` `input output cache_read cache_write_5m cache_write_1h` (US dollars per million, ≥ 0). User config only |
+| `[diary]` | `summary_model` (default `haiku`), `summary_budget_usd` (default 0.02, more than 0), `summary_max_per_day` (default 50). Only profiles with `summarise = true` are summarised. User config only |
 | `[notify]` | `enabled`, `only_when_unfocused`, `dedupe_secs`, `max_per_minute`, `urgency`, `sound`, `sound_name`, `sound_file`, `[notify.quiet]` `start end utc_offset_minutes allow_critical`, `[notify.kinds.<kind>]` `enabled sound sound_name sound_file urgency`, `[notify.rules]` rule → kind; see NOTIFICATIONS.md |
 
 **Changes while Neil runs.** The files are watched. A change that touches only `[profiles]`,
 `[[repos]]`, `[[environments]]`, `[global]` (all but `data_dir`), `[notify]`, `[thresholds]`,
-`[light]`, `[overlay]`, `[prompts]` or the rules (`state`, `flow`, `attention`, `queue`,
+`[light]`, `[overlay]`, `[prompts]`, `[ledger]`, `[diary]` or the rules (`state`, `flow`, `attention`, `queue`,
 `group`) applies at once; running sessions keep their settings. A change to `data_dir`,
 `[[source]]`, `[surface]`, `[web]`, `[[bind]]`, `[[wizard]]`, `[write]`, `[bridges]`,
 `[integrations]`, `[backup]` or `[update]` applies after a restart (the window says so).
+
+## Which environment a session gets
+
+A default never names something an edit can remove. `global.default_environment` and
+`repos[].environment` are unset unless you set them. A new session takes the first of:
+
+1. its repository's `environment`;
+2. its profile's `default_environment`;
+3. `global.default_environment`;
+4. the `[[environments]]` entry with id `default`;
+5. the only `[[environments]]` entry;
+6. the first entry, with the warning "several environments, none is the default";
+7. the implicit environment `default`, when there are no `[[environments]]` at all.
+
+Only environments the profile may use (`profiles.<p>.environments`) count, in every step.
+So adding a first `[[environments]]` entry (for example `id = "staging"`) is valid on its
+own, and sessions go there. A value you write is checked: an unknown id is an error that
+names it and lists the defined ones (with no entries, that is `"default"`). A repository's
+or profile's choice that the profile may not use is an error too; the global default is
+then skipped instead. `cloud_env_id` is checked for shape only (letters, digits, `_`, `-`).
+
+The same rule holds for profiles: several `[profiles.*]` and no `global.default_profile`
+gives a warning and the first profile by name.
 
 ## Every setting: what it does and its default
 

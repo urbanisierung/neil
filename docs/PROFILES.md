@@ -9,7 +9,7 @@ shows the sessions of every profile; new sessions run under the **active** profi
 
 ```toml
 [global]
-default_profile = "work"          # required once there is more than one profile
+default_profile = "work"          # unset with several profiles: the first by name (warning)
 
 [[environments]]
 id = "default"
@@ -52,8 +52,8 @@ with one implicit profile named `default`.
 
 ## Choose the active profile
 
-`--profile NAME` > `NEIL_PROFILE=NAME` > `global.default_profile` > the only profile. An
-unknown name is an error, not a fallback. In the window: the profile chip in the top bar or
+`--profile NAME` > `NEIL_PROFILE=NAME` > `global.default_profile` > the first profile by
+name (with a warning when there are several). An unknown name is an error, not a fallback. In the window: the profile chip in the top bar or
 `Shift+P` (a picker in the palette: `Ctrl+P` → "Switch profile"). Switching affects only new sessions; a running session keeps
 the profile it was started with. A child or follow-up session always runs under its parent's
 profile (asking for another one is refused).

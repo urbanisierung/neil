@@ -34,7 +34,8 @@ pub fn valid_profile_name(n: &str) -> bool {
 }
 
 /// Which profile is active: `--profile` > `NEIL_PROFILE` > `global.default_profile` > the
-/// only profile > the implicit `default` when none are configured. Unknown names fail.
+/// first by name (a warning from [`super::validate::warnings`] when there are several) > the
+/// implicit `default` when none are configured. Unknown names fail and list the known ones.
 pub fn active_profile_name(
     cfg: &Config,
     cli: Option<&str>,
@@ -46,21 +47,126 @@ pub fn active_profile_name(
     let pick = nonempty(cli)
         .or(nonempty(env))
         .or(nonempty(Some(cfg.global.default_profile.as_str())));
-    let name = match (pick, cfg.profiles.len()) {
-        (Some(n), _) => n.to_string(),
-        (None, 0) => DEFAULT_PROFILE.to_string(),
-        (None, 1) => cfg.profiles.keys().next().cloned().unwrap_or_default(),
-        (None, _) => {
-            return Err(ConfigError::invalid(
-                "global.default_profile",
-                "several profiles: pick one with --profile, NEIL_PROFILE or global.default_profile",
-            ));
-        }
+    let name = match pick {
+        Some(n) => n.to_string(),
+        None => profile_names(cfg).swap_remove(0),
     };
     if profile(cfg, &name).is_none() {
-        return Err(ConfigError::invalid("profile", format!("unknown {name:?}")));
+        return Err(ConfigError::invalid(
+            "profile",
+            format!(
+                "unknown profile {name:?} (defined: {})",
+                quoted(&profile_names(cfg))
+            ),
+        ));
     }
     Ok(name)
+}
+
+/// `"a", "b"` for error messages.
+pub(crate) fn quoted(names: &[String]) -> String {
+    names
+        .iter()
+        .map(|n| format!("{n:?}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The environment a new session gets, and a warning when the choice was a guess.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedEnv<'a> {
+    pub id: &'a str,
+    pub warning: Option<String>,
+}
+
+/// Where a new session of `profile` on `repo` runs (hub-plan-3 §4.4; a default never names
+/// something a user edit can remove):
+/// `repos[].environment` → the profile's `default_environment` → `global.default_environment`
+/// → the entry with id `default` → the only entry → the first entry, with a warning → the
+/// implicit `default` when there are no `[[environments]]`. Only environments the profile
+/// may use count in every step. An explicit repository or profile choice the profile may not
+/// use is an error; the global default is then skipped.
+pub fn resolve_environment<'a>(
+    cfg: &'a Config,
+    profile: &Profile,
+    repo: Option<&str>,
+) -> Result<ResolvedEnv<'a>, ConfigError> {
+    let names = environment_names(cfg);
+    let all: Vec<&'a str> = names_ref(cfg);
+    let allowed: Vec<&'a str> = all
+        .iter()
+        .copied()
+        .filter(|e| profile.allows_env(e))
+        .collect();
+    let explicit = |path: String, id: &str| -> Result<ResolvedEnv<'a>, ConfigError> {
+        let Some(id) = all.iter().copied().find(|n| *n == id) else {
+            return Err(unknown_env(path, id, &names));
+        };
+        if !allowed.contains(&id) {
+            return Err(ConfigError::invalid(
+                path,
+                format!(
+                    "environment {id:?} is not allowed for this profile (allowed: {})",
+                    quoted(&allowed.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+                ),
+            ));
+        }
+        Ok(ResolvedEnv { id, warning: None })
+    };
+    if let Some(r) = repo.and_then(|s| cfg.repos.iter().find(|r| r.slug.as_str() == s))
+        && let Some(id) = r.environment.as_deref()
+    {
+        return explicit(format!("repos[{}].environment", r.slug), id);
+    }
+    if let Some(id) = profile.default_environment.as_deref() {
+        return explicit("profiles.default_environment".into(), id);
+    }
+    let pick = |id: &'a str| ResolvedEnv { id, warning: None };
+    if let Some(id) = cfg.global.default_environment.as_deref()
+        && allowed.contains(&id)
+    {
+        return Ok(pick(id));
+    }
+    if let Some(id) = allowed.iter().find(|e| **e == DEFAULT_ENVIRONMENT) {
+        return Ok(pick(id));
+    }
+    match allowed.as_slice() {
+        [] => Err(ConfigError::invalid(
+            "environments",
+            format!(
+                "this profile may use none of the environments (defined: {})",
+                quoted(&names)
+            ),
+        )),
+        [only] => Ok(pick(only)),
+        [first, ..] => Ok(ResolvedEnv {
+            id: first,
+            warning: Some(several_envs_warning(first)),
+        }),
+    }
+}
+
+pub(crate) fn several_envs_warning(first: &str) -> String {
+    format!(
+        "several environments, none is the default: using the first, {first:?} \
+         (set global.default_environment)"
+    )
+}
+
+pub(crate) fn unknown_env(path: impl Into<String>, id: &str, names: &[String]) -> ConfigError {
+    ConfigError::invalid(
+        path,
+        format!("unknown environment {id:?} (defined: {})", quoted(names)),
+    )
+}
+
+/// [`environment_names`] borrowing from `cfg`.
+fn names_ref(cfg: &Config) -> Vec<&str> {
+    if cfg.environments.is_empty() {
+        vec![DEFAULT_ENVIRONMENT]
+    } else {
+        cfg.environments.iter().map(|e| e.id.as_str()).collect()
+    }
 }
 
 /// The profile of that name. With no `[profiles.*]`, only `default` exists (no overrides).
@@ -162,10 +268,17 @@ impl Profile {
     pub fn default_agent(&self) -> crate::local::Agent {
         self.default_agent.unwrap_or_default()
     }
+    /// The environment of a new session of this profile with no repository: see
+    /// [`resolve_environment`]. An unresolvable config (rejected by `validate`) falls back
+    /// to the profile's own choice or the implicit `default`.
     pub fn default_environment<'a>(&'a self, cfg: &'a Config) -> &'a str {
-        self.default_environment
-            .as_deref()
-            .unwrap_or(&cfg.global.default_environment)
+        match resolve_environment(cfg, self, None) {
+            Ok(r) => r.id,
+            Err(_) => self
+                .default_environment
+                .as_deref()
+                .unwrap_or(DEFAULT_ENVIRONMENT),
+        }
     }
     /// Variables this profile sets on its processes (on top of the scrubbed inherited set).
     pub fn launch_env(&self, home: Option<&Path>) -> Vec<(String, String)> {

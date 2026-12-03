@@ -127,3 +127,183 @@ fn hub_sections_are_documented_and_hot() {
     let b = load_str("[ledger]\ndaily_warn_usd = 5.0\n[diary]\nsummary_max_per_day = 3\n").unwrap();
     assert_eq!(hot::classify(&a, &b), hot::Reload::Hot);
 }
+
+// ---- Resolver (hub-plan-3 §4.4) -------------------------------------------------------
+
+fn res(cfg: &Config, profile: &str, repo: Option<&str>) -> (String, Option<String>) {
+    let p = profile_of(cfg, profile);
+    let r = resolve_environment(cfg, &p, repo).unwrap();
+    (r.id.to_string(), r.warning)
+}
+fn profile_of(cfg: &Config, name: &str) -> Profile {
+    neil_core::config::profile(cfg, name).unwrap().into_owned()
+}
+
+/// The trap the user hit: default config + one `[[environments]]` entry.
+#[test]
+fn first_environment_entry_is_valid_and_used() {
+    let c = load_str("[[environments]]\nid = \"staging\"\ncloud_env_id = \"env_abc\"\n").unwrap();
+    check(&c).unwrap();
+    assert_eq!(c.global.default_environment, None);
+    assert_eq!(res(&c, "default", None), ("staging".into(), None));
+    // what the orchestrator asks for a session with no repository
+    assert_eq!(profile_of(&c, "default").default_environment(&c), "staging");
+    assert!(warnings(&c).is_empty(), "{:?}", warnings(&c));
+}
+
+#[test]
+fn implicit_environment_when_list_is_empty() {
+    let c = Config::default();
+    assert_eq!(res(&c, "default", None), ("default".into(), None));
+    // explicit "default" keeps its meaning
+    let c = load_str("[global]\ndefault_environment = \"default\"\n").unwrap();
+    check(&c).unwrap();
+    assert_eq!(res(&c, "default", None).0, "default");
+}
+
+const TWO: &str = "[[environments]]\nid = \"a\"\n[[environments]]\nid = \"b\"\n";
+
+#[test]
+fn resolution_order() {
+    // repo → profile → global → id `default` → only → first (+warning)
+    let c = load_str(&format!(
+        "{TWO}[[environments]]\nid = \"c\"\n[global]\ndefault_environment = \"b\"\n\
+         [profiles.p]\ndefault_environment = \"c\"\n[profiles.q]\n\
+         [[repos]]\nslug = \"acme/api\"\nenvironment = \"a\"\n[[repos]]\nslug = \"acme/web\"\n"
+    ))
+    .unwrap();
+    check(&c).unwrap();
+    assert_eq!(res(&c, "p", Some("acme/api")).0, "a", "repo first");
+    assert_eq!(res(&c, "p", Some("acme/web")).0, "c", "then profile");
+    assert_eq!(res(&c, "p", None).0, "c");
+    assert_eq!(res(&c, "q", None).0, "b", "then global");
+    let c = load_str(&format!("{TWO}[[environments]]\nid = \"default\"\n")).unwrap();
+    assert_eq!(
+        res(&c, "default", None),
+        ("default".into(), None),
+        "then id default"
+    );
+    let c = load_str("[[environments]]\nid = \"solo\"\n").unwrap();
+    assert_eq!(
+        res(&c, "default", None),
+        ("solo".into(), None),
+        "then the only one"
+    );
+    let c = load_str(TWO).unwrap();
+    check(&c).unwrap();
+    let (id, w) = res(&c, "default", None);
+    assert_eq!(id, "a", "then the first");
+    let w = w.expect("warning");
+    assert!(
+        w.contains("several environments") && w.contains("\"a\""),
+        "{w}"
+    );
+    assert!(
+        warnings(&c)
+            .iter()
+            .any(|x| x.contains("several environments")),
+        "a warning, not an error"
+    );
+}
+
+#[test]
+fn allowlist_filters_every_step() {
+    // global default `a` is not allowed for profile p: skipped, p's only allowed entry wins
+    let c = load_str(&format!(
+        "{TWO}[global]\ndefault_environment = \"a\"\n[profiles.p]\nenvironments = [\"b\"]\n"
+    ))
+    .unwrap();
+    check(&c).unwrap();
+    assert_eq!(res(&c, "p", None), ("b".into(), None));
+    // an entry with id `default` the profile may not use is skipped too
+    let c = load_str(&format!(
+        "{TWO}[[environments]]\nid = \"default\"\n[profiles.p]\nenvironments = [\"b\", \"a\"]\n"
+    ))
+    .unwrap();
+    let (id, w) = res(&c, "p", None);
+    assert_eq!(id, "a", "first allowed in configured order");
+    assert!(w.is_some());
+    // a repo's explicit environment the profile may not use stays an error
+    let c = load_str(&format!(
+        "{TWO}[profiles.p]\nenvironments = [\"b\"]\n[[repos]]\nslug = \"acme/api\"\nenvironment = \"a\"\n"
+    ))
+    .unwrap();
+    let p = profile_of(&c, "p");
+    let e = resolve_environment(&c, &p, Some("acme/api"))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("\"a\"") && e.contains("\"b\""), "{e}");
+}
+
+#[test]
+fn unknown_references_name_the_value_and_the_defined_ones() {
+    for (src, path) in [
+        (
+            "[global]\ndefault_environment = \"prod\"\n",
+            "global.default_environment",
+        ),
+        (
+            "[[repos]]\nslug = \"acme/api\"\nenvironment = \"prod\"\n",
+            "repos[acme/api].environment",
+        ),
+        (
+            "[profiles.p]\ndefault_environment = \"prod\"\n",
+            "profiles.p.default_environment",
+        ),
+        (
+            "[profiles.p]\nenvironments = [\"prod\"]\n",
+            "profiles.p.environments",
+        ),
+    ] {
+        let e = errs(&format!("{TWO}{src}"));
+        assert!(
+            e.iter().any(|m| m.contains(path)
+                && m.contains("\"prod\"")
+                && m.contains("\"a\"")
+                && m.contains("\"b\"")),
+            "{path}: {e:?}"
+        );
+    }
+    // with no list, the implicit one is named
+    let e = errs("[global]\ndefault_environment = \"prod\"\n");
+    assert!(
+        e.iter()
+            .any(|m| m.contains("\"prod\"") && m.contains("\"default\"")),
+        "{e:?}"
+    );
+}
+
+#[test]
+fn several_profiles_without_default_warn_and_pick_first_by_name() {
+    let c = load_str("[profiles.zeta]\n[profiles.alpha]\n").unwrap();
+    check(&c).unwrap();
+    assert_eq!(active_profile_name(&c, None, None).unwrap(), "alpha");
+    assert!(
+        warnings(&c)
+            .iter()
+            .any(|w| w.contains("default_profile") && w.contains("alpha")),
+        "{:?}",
+        warnings(&c)
+    );
+    let e = errs("[global]\ndefault_profile = \"nope\"\n[profiles.zeta]\n[profiles.alpha]\n");
+    assert!(
+        e.iter()
+            .any(|m| m.contains("\"nope\"") && m.contains("\"alpha\"") && m.contains("\"zeta\"")),
+        "{e:?}"
+    );
+    let e = active_profile_name(&c, Some("nope"), None)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("\"nope\"") && e.contains("\"alpha\""), "{e}");
+}
+
+#[test]
+fn cloud_env_id_shape() {
+    check(&load_str("[[environments]]\nid = \"a\"\ncloud_env_id = \"env_01AbC-x_y\"\n").unwrap())
+        .unwrap();
+    let e = errs("[[environments]]\nid = \"a\"\ncloud_env_id = \"env 1; rm\"\n");
+    assert!(
+        e.iter().any(|m| m.contains("environments[a].cloud_env_id")),
+        "{e:?}"
+    );
+}

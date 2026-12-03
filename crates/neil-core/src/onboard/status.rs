@@ -610,19 +610,20 @@ const CFG_ITEMS: &[(&str, Page, Need, &str, Check)] = &[
     ),
 ];
 
-fn default_profile(_: &Inputs, cfg: &Config, mut it: Item) -> Item {
+fn default_profile(_: &Inputs, cfg: &Config, it: Item) -> Item {
     let dp = cfg.global.default_profile.as_str();
     match cfg.profiles.len() {
         0 => it.set(ItemState::Done, "the built-in profile", None),
         1 => it.set(ItemState::Done, "one profile", None),
         _ => {
-            it.need = Need::Required;
             if cfg.profiles.contains_key(dp) {
                 it.set(ItemState::Done, dp.to_string(), None)
             } else {
+                // Not required: the first by name is used, with a warning (hub-plan-3 D3).
+                let first = cfg.profiles.keys().next().cloned().unwrap_or_default();
                 it.set(
                     ItemState::Missing,
-                    "required when more than one profile is configured",
+                    format!("several profiles, none is the default: using {first:?}"),
                     Some(Fix::Page(Page::Profiles)),
                 )
             }

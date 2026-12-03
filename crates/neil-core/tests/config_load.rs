@@ -71,7 +71,7 @@ fn web_surface_has_no_bind_address() {
 #[test]
 fn dangling_refs() {
     let mut c = load_str(EX).unwrap();
-    c.repos[0].environment = "nope".into();
+    c.repos[0].environment = Some("nope".into());
     c.web.view[0].queue = "nope".into();
     c.wizard[0].steps[0].from = Some("nope".into());
     let errs = validate(&c, &ctx(&ok)).unwrap_err();
@@ -90,7 +90,7 @@ fn bad_cel_via_hook_and_multi_error() {
     let mut c = load_str(EX).unwrap();
     c.queue[0].filter = "BAD".into();
     c.state[0].enter = "BAD".into();
-    c.repos[0].environment = "nope".into();
+    c.repos[0].environment = Some("nope".into());
     let hook = |s: &str| {
         if s.contains("BAD") {
             Err("syntax".to_string())

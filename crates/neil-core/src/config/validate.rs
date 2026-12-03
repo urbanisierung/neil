@@ -57,18 +57,25 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
     let env_names = super::profile::environment_names(cfg);
     let envs: HashSet<&str> = env_names.iter().map(String::as_str).collect();
     let queues: HashSet<&str> = cfg.queue.iter().map(|x| x.name.as_str()).collect();
-    if !envs.contains(cfg.global.default_environment.as_str()) {
-        e.push(ConfigError::invalid(
-            "global.default_environment",
-            "unknown environment",
-        ));
+    let unknown_env = |path: String, id: &str| super::profile::unknown_env(path, id, &env_names);
+    if let Some(d) = cfg.global.default_environment.as_deref()
+        && !envs.contains(d)
+    {
+        e.push(unknown_env("global.default_environment".into(), d));
+    }
+    for env in &cfg.environments {
+        if !valid_cloud_env_id(&env.cloud_env_id) {
+            e.push(ConfigError::invalid(
+                format!("environments[{}].cloud_env_id", env.id),
+                "must be letters, digits, '_' or '-' (for example env_01AbC), at most 128",
+            ));
+        }
     }
     for r in &cfg.repos {
-        if !envs.contains(r.environment.as_str()) {
-            e.push(ConfigError::invalid(
-                format!("repos[{}].environment", r.slug),
-                "unknown environment",
-            ));
+        if let Some(x) = r.environment.as_deref()
+            && !envs.contains(x)
+        {
+            e.push(unknown_env(format!("repos[{}].environment", r.slug), x));
         }
         if !["keelstack", "bosun", "none"].contains(&r.policy.as_str()) {
             e.push(ConfigError::invalid(
@@ -119,7 +126,7 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
         validate_narro(n, &mut e);
     }
 
-    validate_profiles(cfg, &envs, &mut e);
+    validate_profiles(cfg, &env_names, &mut e);
     if let Some(b) = &cfg.backup {
         if b.keep == 0 {
             e.push(ConfigError::invalid("backup.keep", "must be at least 1"));
@@ -255,19 +262,25 @@ fn validate_narro(n: &super::schema::Narro, e: &mut Vec<ConfigError>) {
     }
 }
 
-fn validate_profiles(cfg: &Config, envs: &HashSet<&str>, e: &mut Vec<ConfigError>) {
-    use super::profile::{path_ok, profile_env_suffix, valid_profile_name};
+/// A `cloud_env_id` is an identifier (D10), checked for shape only: empty (Claude's own
+/// default) or `[A-Za-z0-9_-]{1,128}`. No network check.
+pub fn valid_cloud_env_id(s: &str) -> bool {
+    s.len() <= 128
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn validate_profiles(cfg: &Config, env_names: &[String], e: &mut Vec<ConfigError>) {
+    use super::profile::{path_ok, profile_env_suffix, quoted, unknown_env, valid_profile_name};
+    let envs: HashSet<&str> = env_names.iter().map(String::as_str).collect();
     let dp = cfg.global.default_profile.as_str();
     if !dp.is_empty() && !cfg.profiles.contains_key(dp) {
         e.push(ConfigError::invalid(
             "global.default_profile",
-            format!("unknown profile {dp:?}"),
-        ));
-    }
-    if dp.is_empty() && cfg.profiles.len() > 1 {
-        e.push(ConfigError::invalid(
-            "global.default_profile",
-            "required when more than one profile is configured",
+            format!(
+                "unknown profile {dp:?} (defined: {})",
+                quoted(&super::profile::profile_names(cfg))
+            ),
         ));
     }
     // Env overrides are scoped `<VAR>__<SUFFIX>`: each profile needs its own suffix.
@@ -350,25 +363,29 @@ fn validate_profiles(cfg: &Config, envs: &HashSet<&str>, e: &mut Vec<ConfigError
         }
         for env in p.environments.iter().flatten() {
             if !envs.contains(env.as_str()) {
-                e.push(ConfigError::invalid(
-                    at("environments"),
-                    format!("unknown environment {env:?}"),
-                ));
+                e.push(unknown_env(at("environments"), env, env_names));
             }
         }
-        let de = p.default_environment(cfg);
-        if !envs.contains(de) || !p.allows_env(de) {
-            e.push(ConfigError::invalid(
-                at("default_environment"),
-                format!("{de:?} is not an environment this profile may use"),
-            ));
+        if let Some(de) = p.default_environment.as_deref() {
+            if !envs.contains(de) {
+                e.push(unknown_env(at("default_environment"), de, env_names));
+            } else if !p.allows_env(de) {
+                e.push(ConfigError::invalid(
+                    at("default_environment"),
+                    format!("{de:?} is not in this profile's environments"),
+                ));
+            }
+        } else if let Err(x) = super::profile::resolve_environment(cfg, p, None) {
+            // e.g. an allowlist that names none of the environments
+            e.push(ConfigError::invalid(at("environments"), x.to_string()));
         }
     }
 }
 
-/// Non-fatal config problems: the config loads and the offending entry is ignored.
-/// Today: an unknown notification channel (anything but `os` / `slack`) in
-/// `profiles.<p>.notify` or `attention[].notify`.
+/// Non-fatal config problems: the config loads and the offending entry is ignored, or a
+/// documented guess is made. An unknown notification channel in `profiles.<p>.notify` or
+/// `attention[].notify`; several profiles and no `global.default_profile` (the first by
+/// name is used); several environments and no default (the first is used).
 pub fn warnings(cfg: &Config) -> Vec<String> {
     use super::profile::NOTIFY_BRIDGES;
     let mut w = vec![];
@@ -390,6 +407,23 @@ pub fn warnings(cfg: &Config) -> Vec<String> {
     }
     for a in &cfg.attention {
         chk(format!("attention[{}].notify", a.name), &a.notify);
+    }
+    if cfg.global.default_profile.is_empty() && cfg.profiles.len() > 1 {
+        let first = super::profile::profile_names(cfg).swap_remove(0);
+        w.push(format!(
+            "global.default_profile: several profiles, none is the default: using the first by name, {first:?}"
+        ));
+    }
+    // One warning per distinct guess (profiles may narrow the list differently).
+    let mut seen = HashSet::new();
+    for name in super::profile::profile_names(cfg) {
+        if let Some(p) = super::profile::profile(cfg, &name)
+            && let Ok(r) = super::profile::resolve_environment(cfg, &p, None)
+            && let Some(x) = r.warning
+            && seen.insert(x.clone())
+        {
+            w.push(format!("global.default_environment: {x}"));
+        }
     }
     w
 }

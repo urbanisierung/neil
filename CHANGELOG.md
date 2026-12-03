@@ -12,6 +12,7 @@ All notable changes to this project are documented here.
 
 - Data foundation for the hub: tables for usage, diary and external PRs (migrations 0008-0010), a transcript usage parser with a price table, and the cost of each `claude` subscription run is now kept (`usage_day`).
 - Config: new user-only sections `[ledger]` (`show_usd`, `daily_warn_usd`, `[ledger.prices.<model>]`) and `[diary]` (`summary_model`, `summary_budget_usd`, `summary_max_per_day`), `profiles.<p>.summarise`, `[[bind]] view`, and the notification kind `budget_warn`.
+- Config: adding a first `[[environments]]` entry no longer fails with "global.default_environment: unknown environment". `global.default_environment` and `repos[].environment` are unset by default; a session takes its repository's, its profile's, the global, the entry `default`, the only entry, or the first entry (warning), in that order (docs/CONFIG.md). Several profiles and no `default_profile` is a warning (first by name), not an error. Unknown names in errors now list the defined ones; `cloud_env_id` is shape-checked.
 
 ### Breaking
 
