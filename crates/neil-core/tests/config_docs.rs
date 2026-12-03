@@ -1,8 +1,10 @@
 use neil_core::config::{
     Config,
-    docs::{self, FIELDS, Step},
+    docs::{self, FIELDS, FieldKind, OPAQUE, Step},
     load_str,
+    schema::NOTIFY_URGENCIES,
 };
+use neil_core::onboard::write::RefKind;
 use std::collections::BTreeSet;
 
 const EX: &str = include_str!("../../../examples/neil.toml");
@@ -210,4 +212,49 @@ fn committed_table_matches_generated() {
 #[ignore]
 fn print_table() {
     println!("<<<{}>>>", docs::markdown_table());
+}
+
+#[test]
+fn opaque_list_matches_fields() {
+    for d in FIELDS.iter().filter(|d| d.kind == FieldKind::Opaque) {
+        assert!(
+            OPAQUE.iter().any(|(p, _)| *p == d.path),
+            "{} is opaque but not in OPAQUE",
+            d.path
+        );
+    }
+    for (p, why) in OPAQUE {
+        assert!(!why.trim().is_empty(), "{p}: empty reason");
+        let d = docs::get(p).unwrap_or_else(|| panic!("{p} in OPAQUE is not a field"));
+        assert_eq!(d.kind, FieldKind::Opaque, "{p} in OPAQUE is not opaque");
+    }
+}
+
+#[test]
+fn schema_json_has_kind_everywhere() {
+    let v = docs::schema_json();
+    let fields = v["fields"].as_array().unwrap();
+    assert!(!fields.is_empty());
+    for f in fields {
+        let k = f["kind"].as_str().unwrap_or("");
+        assert!(!k.is_empty(), "{} has no kind", f["path"]);
+    }
+}
+
+#[test]
+fn kind_spot_checks() {
+    let kind = |p: &str| docs::get(p).unwrap_or_else(|| panic!("no {p}")).kind;
+    assert_eq!(
+        kind("global.default_environment"),
+        FieldKind::Ref(RefKind::Environment)
+    );
+    assert_eq!(kind("environments.cloud_env_id"), FieldKind::Text);
+    match kind("notify.urgency") {
+        FieldKind::Enum(v) => assert_eq!(v, &NOTIFY_URGENCIES[..]),
+        k => panic!("notify.urgency is {k:?}"),
+    }
+    match kind("profiles.<p>.environments") {
+        FieldKind::List(inner) => assert_eq!(*inner, FieldKind::Ref(RefKind::Environment)),
+        k => panic!("environments is {k:?}"),
+    }
 }

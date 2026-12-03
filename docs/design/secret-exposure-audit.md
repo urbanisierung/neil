@@ -2,12 +2,15 @@
 
 Date: 2026-12-03. Scope: every path where a secret (API key, token, keychain value,
 env value, webhook URL, config secret, PTY text with a token, `claude auth status`
-output, cloud environment id) can reach the web client, logs, events, storage, doctor or
+output) can reach the web client, logs, events, storage, doctor or
 setup output, or the GUI.
 
 Rule: no secret in clear text on the web surface (HTML, JS, API), in logs, events,
 storage dumps, doctor or setup output, screenshots or the GUI. Work that needs a secret
 runs server side; only results go to the client.
+
+The cloud environment id (`env_…`) is not in this list: it is an identifier, not a
+credential (see finding 6).
 
 ## Web surface: binding and authentication
 
@@ -50,7 +53,7 @@ No change needed to binding or authentication.
 - Workflow runs: `RunRedactor` registers exact secrets.
 - anu client: transport errors without URL, server text capped and cleaned.
 - Storage backups: copy of already redacted rows; no PTY screen, env or prompt (only `prompt_sha`).
-- Cloud environment id: not shown in the GUI panel or on the web (the panel shows Neil's environment name).
+- Cloud environment id: shown in the local GUI Settings view and by `neil config` (identifier, user decision). Not on the web surface: the web has no config route and `/api/session/{id}/info` shows Neil's environment name only.
 
 ## Shared exact-secret redaction
 

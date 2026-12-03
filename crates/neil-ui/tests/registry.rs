@@ -247,6 +247,18 @@ fn the_config_names_are_the_ones_users_already_have() {
         "feed.toggle_pause",
         "feed.start_session",
         "feed.add_subscription",
+        // the Settings view (plan 3 §3.7, S5)
+        "settings.add",
+        "settings.delete",
+        "settings.rename",
+        "settings.make_default",
+        "settings.reset",
+        "settings.toggle",
+        "settings.diff",
+        "settings.save",
+        "settings.undo",
+        "settings.ask_claude",
+        "settings.open_file",
     ];
     want.sort();
     assert_eq!(got, want);

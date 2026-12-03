@@ -1,5 +1,7 @@
-## default_bindings (87)
+## default_bindings (98)
+  => Settings(Toggle)
 $ => Ledger(ToggleUsd)
+* => Settings(MakeDefault)
 , => Ledger(PeriodPrev)
 . => Ledger(PeriodNext)
 / => Filter
@@ -9,7 +11,9 @@ $ => Ledger(ToggleUsd)
 ` => ViewBack
 a => Archive
 a => Feed(AddSub)
+a => Settings(Add)
 b => NarroTest
+c => Settings(AskClaude)
 c => ToggleCollapse
 ctrl+, => GoView(Settings)
 ctrl+- => ZoomOut
@@ -21,11 +25,13 @@ ctrl+4 => GoView(Ledger)
 ctrl+5 => GoView(Diary)
 ctrl+6 => GoView(Settings)
 ctrl+= => ZoomIn
+ctrl+e => Settings(OpenFile)
 ctrl+f => SearchOpen
 ctrl+g => SearchNext
 ctrl+k => OpenWizard("spawn")
 ctrl+o => OpenWizard("spawn")
 ctrl+p => Palette
+ctrl+s => Settings(Save)
 ctrl+shift+a => ToggleArchived
 ctrl+shift+g => SearchPrev
 ctrl+shift+h => OpenCapabilities
@@ -35,7 +41,9 @@ ctrl+shift+t => TermLeave
 ctrl+shift+y => CopyMatch
 ctrl+t => ToggleTheme
 ctrl+y => CopyTerm
+ctrl+z => Settings(Undo)
 ctrl+z => Undo
+d => Settings(Delete)
 down => SelectDown
 e => EditNote
 end => TermLive
@@ -65,6 +73,7 @@ shift+, => Ledger(SizeSmaller)
 shift+. => Ledger(SizeLarger)
 shift+a => ToggleAdvance
 shift+b => NarroShot
+shift+d => Settings(Diff)
 shift+f => Prs(ToggleScope)
 shift+i => ToggleInbox
 shift+j => MarkDown
@@ -72,6 +81,7 @@ shift+k => MarkUp
 shift+n => ToggleNotices
 shift+o => OpenClaude
 shift+p => ProfilePicker
+shift+r => Settings(Rename)
 shift+s => ToggleInfo
 shift+space => Feed(MarkAllRead)
 shift+tab => ViewPrev
@@ -83,6 +93,7 @@ u => ToggleUnread
 up => SelectUp
 v => ListMode
 w => ToggleWhy
+x => Settings(Reset)
 x => Terminate
 y => AnswerYes
 z => Snooze
@@ -115,6 +126,12 @@ z => Snooze
 "Ledger: longer period (day, week, month, all)" | view | Some("Shift+.") | Ledger(SizeLarger)
 "Ledger: shorter period" | view | Some("Shift+,") | Ledger(SizeSmaller)
 "Ledger: show or hide the USD estimate" | view | Some("$") | Ledger(ToggleUsd)
+"Go to Settings → Get started" | view | None | Settings(Go(GetStarted))
+"Go to Settings → Profiles" | view | None | Settings(Go(Profiles))
+"Go to Settings → Environments" | view | None | Settings(Go(Environments))
+"Go to Settings → Repositories" | view | None | Settings(Go(Repos))
+"Go to Settings → Integrations" | view | None | Settings(Go(Integrations))
+"Go to Settings → Config file" | view | None | Settings(Go(ConfigFile))
 ## palette commands (selected+marked)
 "Send a line…" | session | Some("i") | LineInput
 "Send /compact" | session | Some("Ctrl+Shift+M") | Compact
@@ -166,6 +183,12 @@ z => Snooze
 "Ledger: longer period (day, week, month, all)" | view | Some("Shift+.") | Ledger(SizeLarger)
 "Ledger: shorter period" | view | Some("Shift+,") | Ledger(SizeSmaller)
 "Ledger: show or hide the USD estimate" | view | Some("$") | Ledger(ToggleUsd)
+"Go to Settings → Get started" | view | None | Settings(Go(GetStarted))
+"Go to Settings → Profiles" | view | None | Settings(Go(Profiles))
+"Go to Settings → Environments" | view | None | Settings(Go(Environments))
+"Go to Settings → Repositories" | view | None | Settings(Go(Repos))
+"Go to Settings → Integrations" | view | None | Settings(Go(Integrations))
+"Go to Settings → Config file" | view | None | Settings(Go(ConfigFile))
 ## help::sections
 # Triage
 g | next session that needs you
@@ -265,6 +288,18 @@ a | add a subscription (Settings)
 Shift+. | ledger: longer period (day, week, month, all)
 Shift+, | ledger: shorter period
 $ | ledger: show or hide the USD estimate
+# Settings
+a | add an entry
+d | delete the entry (asks)
+Shift+R | rename the entry (references follow)
+* | make the entry the default
+x | reset the field (removes the key)
+Space | toggle / cycle / tick
+Shift+D | show the draft as a diff
+Ctrl+S | save the draft
+Ctrl+Z | undo the last save
+c | configure with Claude
+Ctrl+E | open the config file
 # More
 Ctrl+Shift+Y | copy the matched line of a search
 ## view::help_sections (sorted)
