@@ -216,6 +216,16 @@ fn base_allowed(base: &str) -> bool {
     })
 }
 
+/// What `auth.test` says about a token (see [`HttpSlackApi::auth_info`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AuthInfo {
+    pub user_id: String,
+    pub user: String,
+    pub team: String,
+    /// `acme.slack.com`; empty when Slack did not say.
+    pub host: String,
+}
+
 /// Slack Web API over HTTPS. The token stays in a [`Secret`]; errors never echo it.
 pub struct HttpSlackApi {
     base: String,
@@ -241,6 +251,29 @@ impl HttpSlackApi {
             return Err(SlackApiError::Api("base_url_not_allowed".into()));
         }
         Ok(Self::build(base.trim_end_matches('/').into(), token))
+    }
+
+    /// `auth.test` with the details setup shows: who the token belongs to and the workspace
+    /// host (`acme.slack.com`) for "open in Slack" links. Values are sanitised; the token is
+    /// never part of an error.
+    pub async fn auth_info(&self) -> Result<AuthInfo, SlackApiError> {
+        let v = self.call("auth.test", &[], None).await?;
+        let s = |k: &str| sanitize_line(v.get(k).and_then(Value::as_str).unwrap_or(""));
+        let host = reqwest::Url::parse(&s("url"))
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_string))
+            .filter(|h| h.ends_with(".slack.com"))
+            .unwrap_or_default();
+        let user_id = s("user_id");
+        if user_id.is_empty() {
+            return Err(SlackApiError::Api("no_user_id".into()));
+        }
+        Ok(AuthInfo {
+            user_id,
+            user: s("user"),
+            team: s("team"),
+            host,
+        })
     }
 
     /// Whether `base` is a loopback API base (a mock); see [`with_base`](Self::with_base).

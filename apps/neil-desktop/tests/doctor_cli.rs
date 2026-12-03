@@ -90,10 +90,12 @@ fn doctor_json() {
     let o = e.neil(&["doctor", "--json"]);
     assert_eq!(o.status.code(), Some(0), "{}", err(&o));
     let v: serde_json::Value = serde_json::from_str(&out(&o)).unwrap();
+    // Built-in checks first, then one line per integration that is not off.
     let ids: Vec<&str> = v
         .as_array()
         .unwrap()
         .iter()
+        .filter(|c| c["kind"] == "check")
         .map(|c| c["id"].as_str().unwrap())
         .collect();
     assert_eq!(
@@ -103,8 +105,20 @@ fn doctor_json() {
             "opencode"
         ]
     );
+    let integ: Vec<&str> = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["kind"] == "integration")
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    assert!(integ.contains(&"claude"), "{integ:?}");
+    assert!(
+        !integ.contains(&"slack"),
+        "unavailable is not listed: {integ:?}"
+    );
     for c in v.as_array().unwrap() {
-        assert!(["ok", "fail", "skip"].contains(&c["status"].as_str().unwrap()));
+        assert!(["ok", "warn", "fail", "skip"].contains(&c["status"].as_str().unwrap()));
         assert!(c["detail"].is_string());
         assert!(c.get("fix").is_some());
     }

@@ -129,7 +129,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `write.<n>.shape` | A kind of text Neil may type into a session. | built-in set |
 | `write.<n>.verify` | The check Neil runs after typing that kind of text. | built-in set |
 | `surface.web.enabled` | A read-only page of your fleet on this computer only. | `false` |
-| `surface.web.port` | Port of that page (always 127.0.0.1). | none |
+| `surface.web.port` | Port of that page (always 127.0.0.1). | `7341` |
 | `surface.web.fields` | What the page may show; can only be less than the built-in limit. | none |
 | `surface.web.verbs` | What the page may do; can only be less than the built-in limit. | none |
 | `surface.remote.enabled` | Remote control through bridges. | `false` |

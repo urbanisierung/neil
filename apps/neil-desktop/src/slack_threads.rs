@@ -48,9 +48,15 @@ fn keychain(_: &str) -> Option<Secret> {
 
 /// Token for `profile`, plus a redactor that knows it.
 pub fn api(t: &SlackThreads, profile: &str) -> Result<(Arc<dyn SlackApi>, Redactor)> {
+    let (api, red) = http_api(t, profile)?;
+    Ok((Arc::new(api), red))
+}
+
+/// The concrete client (for `auth.test` details in `neil connect`).
+pub fn http_api(t: &SlackThreads, profile: &str) -> Result<(HttpSlackApi, Redactor)> {
     let tok = resolve_credential(&t.credential, profile, &keychain).ok_or_else(|| {
         anyhow!(
-            "no Slack token for profile {profile:?} ({}); store one with `neil secret set <name>` or set the env var",
+            "no Slack token for profile {profile:?} ({}); store one with `neil connect slack-threads` or set the env var",
             t.credential
         )
     })?;
@@ -60,7 +66,7 @@ pub fn api(t: &SlackThreads, profile: &str) -> Result<(Arc<dyn SlackApi>, Redact
         Some(b) => HttpSlackApi::with_base(&b, tok)?,
         None => HttpSlackApi::new(tok),
     };
-    Ok((Arc::new(api), red))
+    Ok((api, red))
 }
 
 /// Hand a followed thread's link to the system browser / Slack app. Only links that

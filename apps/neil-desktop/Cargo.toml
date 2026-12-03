@@ -31,6 +31,8 @@ toml.workspace = true
 neil-tools.workspace = true
 neil-anu.workspace = true
 zeroize.workspace = true
+# No-echo prompt for `neil connect` tokens on a terminal.
+rpassword = "7"
 # OS RNG for the web surface token and the demo dir name (already in the lockfile).
 getrandom = "0.4.3"
 anyhow = "1"

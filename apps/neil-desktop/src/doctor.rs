@@ -23,6 +23,8 @@ pub enum Status {
 #[derive(Clone, Debug, Serialize)]
 pub struct Check {
     pub id: &'static str,
+    /// `check` (built in) or `integration` (one line per integration, design §5 Doctor).
+    pub kind: &'static str,
     pub status: Status,
     pub detail: String,
     pub fix: Option<String>,
@@ -31,6 +33,7 @@ pub struct Check {
 fn check(id: &'static str, status: Status, detail: impl Into<String>, fix: Option<&str>) -> Check {
     Check {
         id,
+        kind: "check",
         status,
         detail: detail.into(),
         fix: fix.map(str::to_string),
@@ -183,6 +186,17 @@ pub fn checks(paths: &[PathBuf]) -> Vec<Check> {
     let mut v = vec![config, files];
     v.extend(local_check(paths));
     v.extend(detected_checks(&det, &data));
+    v.extend(
+        crate::connect::doctor_lines(paths)
+            .into_iter()
+            .map(|(id, status, detail, fix)| Check {
+                id: id.as_str(),
+                kind: "integration",
+                status,
+                detail,
+                fix,
+            }),
+    );
     v
 }
 

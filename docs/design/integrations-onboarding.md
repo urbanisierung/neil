@@ -156,7 +156,8 @@ neil connect <name> --set k=v … [--token-stdin] [--yes]   # scripted, no promp
 neil connect --json              # reports as JSON
 ```
 
-`<name>` accepts the id or an alias (`gh`, `slack`, `notifications`, `browser`, `schedules`).
+`<name>` accepts the id or an alias (`gh`, `threads`, `notifications`, `browser`, `schedules`).
+`slack` is the id of Slack notifications (unavailable; it points to `slack-threads`).
 For `tools` and `anu`, which hold several entries, `neil connect tools [tool]` and
 `neil connect anu [identity]` address one entry; without it the first one that needs setup.
 
@@ -168,7 +169,7 @@ and not interactive (prints the exact flags that are missing).
 `neil doctor` appends one line per integration that is not `off`/`unavailable`:
 `ok|warn|fail  <id>  <summary>` and `fix: neil connect <id>` (or the command of the first
 problem). Only `claude` can `fail`; an optional integration in `error` is `warn`. `--json`
-carries the same.
+carries the same, with `"kind": "integration"` (built-in checks have `"kind": "check"`).
 
 ## 6. Auto-detection
 
@@ -176,7 +177,7 @@ carries the same.
 |---|---|---|
 | claude | as in setup | reads the credential |
 | github | `gh` on `PATH`, `gh auth status` (exit code and account line) | reads gh's token |
-| slack-threads | keychain entry `slack-user`; `NEIL_SECRET_SLACK_USER`; the variable named by `credential = "env:…"`; `SLACK_USER_TOKEN` / `SLACK_TOKEN` offered as a source to store | prints a token |
+| slack-threads | keychain entry `slack-user`; the variable named by `credential = "env:…"`; `NEIL_SECRET_SLACK_USER`, `SLACK_USER_TOKEN` / `SLACK_TOKEN` offered as a source (the poller reads only `credential`, so the fix is `--set credential=env:<VAR>`) | prints a token |
 | anu | identities in `anu.toml`; keychain entry or `NEIL_SECRET_ANU_<NAME>` per identity; `anu` on `PATH` | |
 | narro | `narro` on `PATH` or `integrations.narro.bin`; `NARRO_CHROMIUM` / `CHROME_PATH` | starts a browser |
 | tools | `tools.toml`; each `bin` on `PATH`; each `keychain:` entry present | runs a tool (only the test does) |
@@ -190,18 +191,18 @@ carries the same.
 
 | Id | Required to be `connected` | Connect asks | Deep link / hint |
 |---|---|---|---|
-| claude | binary found, login present | nothing; hands to "Setup: Claude" | install command from setup |
-| github | `gh` found and logged in | nothing; offers to run `gh auth login --web` (gh's own device flow), then to add the `github_pr` source if no `[[source]]` exists | <https://cli.github.com> |
+| claude | binary found (a missing login file is shown, not required: the login may be in the OS keychain) | nothing; hands to "Setup: Claude" | install command from setup |
+| github | `gh` found and logged in (`off` when gh is missing and no source is configured) | nothing; offers to run `gh auth login --web` (gh's own device flow), then to add the `github_pr` source if no `[[source]]` exists (appended as a block: `onboard::write` cannot add arrays of tables; the result is validated before it is written) | <https://cli.github.com> |
 | slack-threads | token present, `claude_user_id`, ≥ 1 channel | token → after it is stored, `auth.test` fills `workspace_host`; then Claude's member id and channel ids (each with "where to find it") | `https://api.slack.com/apps?new_app=1&manifest_json=…` with the three user scopes prefilled; then "Install to workspace" → copy the *User OAuth Token* |
 | slack | — | — | `unavailable`; explains and points to Slack threads |
 | notify | feature compiled in, `notify.enabled` | on/off; sends a test | OS notification settings hint |
-| anu | ≥ 1 identity with a key | identity name, handle, API key | key page named in `docs/ANU.md` |
+| anu | ≥ 1 identity with a key | identity name, handle, API key | no key page exists: `anu join --github` (anu's own CLI) prints the key |
 | narro | `enabled`, binary found, ≥ 1 allowed host | allowed hosts (one per line, checked while typing) | `npm install -g @getnarro/cli` |
 | tools | every registered tool's binary and secrets present (`off` when no tool is registered) | per missing secret: the value; registration itself stays `neil tools add` / the file | `docs/TOOLS.md` |
-| web | `enabled`, port set | port (default 7341, checked free) | prints the URL form |
+| web | `enabled` (port unset means 7341) | port (default 7341, checked free) | prints the URL form |
 | plugins | every enabled plugin intact (`off` when none installed) | nothing; lists `neil plugin` commands | `docs/PLUGINS.md` |
 | workflows | every file parses, every referenced secret exists (`off` when no files) | per missing secret: the value; untrusted repo files → `neil wf trust` | `docs/WORKFLOWS.md` |
-| backup | folder writable (`off` when `interval_secs = 0` and no `dir`) | folder, how many to keep, how often | |
+| backup | folder writable (`off` when `interval_secs = 0`, so `--off` keeps `dir`; `--on` sets daily) | folder, how many to keep, how often | |
 | update | always `connected` or `off` (`update.auto = false`) | on/off | |
 
 ## 8. Architecture

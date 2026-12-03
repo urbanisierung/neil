@@ -163,7 +163,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("write.<n>.shape", "A kind of text Neil may type into a session.", "built-in set", A, None),
     f("write.<n>.verify", "The check Neil runs after typing that kind of text.", "built-in set", A, None),
     f("surface.web.enabled", "A read-only page of your fleet on this computer only.", "`false`", L, Some(S::Web)),
-    f("surface.web.port", "Port of that page (always 127.0.0.1).", "none", L, Some(S::Web)),
+    f("surface.web.port", "Port of that page (always 127.0.0.1).", "`7341`", L, Some(S::Web)),
     f("surface.web.fields", "What the page may show; can only be less than the built-in limit.", "none", A, None),
     f("surface.web.verbs", "What the page may do; can only be less than the built-in limit.", "none", A, None),
     f("surface.remote.enabled", "Remote control through bridges.", "`false`", A, None),

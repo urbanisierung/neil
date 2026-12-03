@@ -95,6 +95,8 @@ pub enum Cmd {
     Anu(AnuArgs),
     /// Detect your setup and write a minimal config (interactive, or --yes)
     Init(crate::init::InitArgs),
+    /// Integrations: status table, guided setup, live tests (docs/design/integrations-onboarding.md)
+    Connect(ConnectArgs),
     /// Check Claude, git, gh, the data folder and the config; every failure has a fix line
     Doctor {
         #[arg(long)]
@@ -106,6 +108,40 @@ pub enum Cmd {
         #[arg(long)]
         check: bool,
     },
+}
+
+/// `neil connect [<name> [entry]] [flags]`. Exit: 0 connected or done, 1 test failed,
+/// 2 bad input or invalid config, 3 needs setup and not interactive.
+#[derive(Args)]
+pub struct ConnectArgs {
+    /// Integration id or alias (gh, notifications, browser, schedules, …); none: the table
+    pub name: Option<String>,
+    /// One entry: a tool (tools), an identity (anu) or a secret name (workflows)
+    pub entry: Option<String>,
+    /// Run the live test only (exit 0 ok, 1 failed)
+    #[arg(long, conflicts_with_all = ["on", "off", "forget", "set", "token_stdin"])]
+    pub test: bool,
+    /// Turn on (keeps settings)
+    #[arg(long, conflicts_with_all = ["off", "forget"])]
+    pub on: bool,
+    /// Turn off (keeps settings and the stored secret)
+    #[arg(long, conflicts_with = "forget")]
+    pub off: bool,
+    /// Delete the stored secret from the keychain
+    #[arg(long)]
+    pub forget: bool,
+    /// key=value (repeatable); scripted, no prompts
+    #[arg(long = "set", value_name = "KEY=VALUE")]
+    pub set: Vec<String>,
+    /// Read the secret (token, API key) as one line from stdin; scripted, no prompts
+    #[arg(long)]
+    pub token_stdin: bool,
+    /// Accept defaults without asking (turns the integration on)
+    #[arg(long)]
+    pub yes: bool,
+    /// Reports (or the test result) as JSON
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Subcommand)]
