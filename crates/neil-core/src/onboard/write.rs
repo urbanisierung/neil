@@ -1,7 +1,10 @@
 //! Config writer (onboarding D6): renders the minimal `neil.toml` edits setup wants, keeping
 //! an existing file's comments and order, and writes it atomically with a backup.
 //!
-//! [`render`] is pure; [`write`] does the I/O and returns an [`Undo`].
+//! [`render`] is pure; [`write`] does the I/O and returns an [`Undo`]. [`write_user`] is the
+//! only entry that edits the user's own file: it refuses any other path and a file that
+//! changed since it was read. Typed [`Op`]s add, update, remove and rename entries of the
+//! keyed sections by id and keep every reference to them consistent (hub-plan-3 §4.5).
 
 use crate::config::{Config, docs, load_str};
 use crate::error::ConfigError;
@@ -29,6 +32,122 @@ pub struct Edits {
     /// Dotted key paths to remove (`global.bogus`, `repos[1].what`), applied first. A path
     /// that does not exist is a conflict.
     pub remove: Vec<String>,
+    /// Typed operations on keyed sections, applied in order after `remove`.
+    pub ops: Vec<Op>,
+}
+
+/// A section whose entries have an id: arrays of tables keyed by a field, or a map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Section {
+    Environments,
+    Repos,
+    Subscription,
+    Profiles,
+}
+
+impl Section {
+    pub const ALL: [Section; 4] = [
+        Section::Environments,
+        Section::Repos,
+        Section::Subscription,
+        Section::Profiles,
+    ];
+    /// The top-level key.
+    pub fn key(self) -> &'static str {
+        match self {
+            Section::Environments => "environments",
+            Section::Repos => "repos",
+            Section::Subscription => "subscription",
+            Section::Profiles => "profiles",
+        }
+    }
+    /// The field holding the id of an array-of-tables entry; `None` for a map (`profiles`).
+    pub fn id_key(self) -> Option<&'static str> {
+        match self {
+            Section::Environments | Section::Subscription => Some("id"),
+            Section::Repos => Some("slug"),
+            Section::Profiles => None,
+        }
+    }
+    pub fn parse(s: &str) -> Option<Section> {
+        Self::ALL.into_iter().find(|x| x.key() == s)
+    }
+    /// What other keys call an entry of this section, if anything does.
+    pub fn ref_kind(self) -> Option<RefKind> {
+        match self {
+            Section::Environments => Some(RefKind::Environment),
+            Section::Repos => Some(RefKind::Repo),
+            Section::Profiles => Some(RefKind::Profile),
+            Section::Subscription => None,
+        }
+    }
+}
+
+/// Kinds of id another key can refer to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefKind {
+    Environment,
+    Profile,
+    Repo,
+}
+
+/// Where a reference sits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefSite {
+    /// `global.<key>` holds the id.
+    Global(&'static str),
+    /// `repos[].<key>` holds the id.
+    Repo(&'static str),
+    /// `profiles.<p>.<key>` holds the id.
+    ProfileScalar(&'static str),
+    /// `profiles.<p>.<key>` is a list that may contain the id.
+    ProfileList(&'static str),
+}
+
+/// Every key that names an entry of another section (hub-plan-3 §4.5).
+pub const REFERENCES: &[(RefKind, RefSite)] = &[
+    (RefKind::Environment, RefSite::Global("default_environment")),
+    (RefKind::Environment, RefSite::Repo("environment")),
+    (
+        RefKind::Environment,
+        RefSite::ProfileScalar("default_environment"),
+    ),
+    (RefKind::Environment, RefSite::ProfileList("environments")),
+    (RefKind::Profile, RefSite::Global("default_profile")),
+    (RefKind::Repo, RefSite::ProfileList("repos")),
+];
+
+/// A typed change to one entry of a keyed [`Section`].
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Op {
+    /// A new entry with these fields (dotted paths below the entry). The id must be new.
+    Add {
+        section: Section,
+        id: String,
+        fields: Vec<(String, toml::Value)>,
+    },
+    /// Set and remove fields of an existing entry.
+    Update {
+        section: Section,
+        id: String,
+        set: Vec<(String, toml::Value)>,
+        unset: Vec<String>,
+    },
+    /// Remove an entry. Refused while other keys refer to it, unless `reassign_to` names the
+    /// id those references move to.
+    Remove {
+        section: Section,
+        id: String,
+        reassign_to: Option<String>,
+    },
+    /// Change an id and every reference to it.
+    Rename {
+        section: Section,
+        from: String,
+        to: String,
+    },
 }
 
 /// How [`render`] treats an existing file.
@@ -54,6 +173,12 @@ pub enum WriteError {
     Conflict(String, String),
     #[error("result is not a valid config: {}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]
     Invalid(Vec<ConfigError>),
+    #[error("{id:?} is still used by: {} (remove those first, or reassign them)", .refs.join(", "))]
+    Referenced { id: String, refs: Vec<String> },
+    #[error("the config file changed since it was read; reload it and try again")]
+    Changed,
+    #[error("refusing to write {0}: only your user config file is written")]
+    NotUserConfig(String),
     #[error("io: {0}")]
     Io(String),
 }
@@ -386,6 +511,9 @@ fn apply(existing: Option<&str>, edits: &Edits, mode: Mode) -> Result<String, Wr
         }
         check_secret_value(p, v)?;
     }
+    for op in &edits.ops {
+        check_op_secret(op)?;
+    }
     // A new file starts empty; the header is prepended at the end so it stays on top.
     let fresh = !matches!((mode, existing), (Mode::Edit | Mode::Merge, Some(_)));
     let base = match (mode, existing) {
@@ -421,6 +549,9 @@ fn apply(existing: Option<&str>, edits: &Edits, mode: Mode) -> Result<String, Wr
             doc.remove("repos");
         }
     }
+    for op in &edits.ops {
+        apply_op(&mut doc, op)?;
+    }
     for (p, v) in &edits.sets {
         set_key(&mut doc, p, v, merge)?;
     }
@@ -454,6 +585,424 @@ fn apply(existing: Option<&str>, edits: &Edits, mode: Mode) -> Result<String, Wr
         body
     };
     Ok(text)
+}
+
+// ---- Typed ops (hub-plan-3 §4.5) ------------------------------------------------------
+
+fn check_key_secret(path: &str) -> Result<(), WriteError> {
+    if path.split('.').any(is_secret) {
+        return Err(WriteError::Secret(path.to_string()));
+    }
+    Ok(())
+}
+
+fn check_fields_secret(at: &str, fields: &[(String, toml::Value)]) -> Result<(), WriteError> {
+    for (k, v) in fields {
+        let p = format!("{at}.{k}");
+        check_key_secret(&p)?;
+        check_secret_value(&p, v)?;
+    }
+    Ok(())
+}
+
+/// Refuse an op that would create a secret-like key: a field, or a profile name (a map key).
+fn check_op_secret(op: &Op) -> Result<(), WriteError> {
+    let at = |sec: Section, id: &str| format!("{}.{id}", sec.key());
+    match op {
+        Op::Add {
+            section,
+            id,
+            fields,
+        } => {
+            if section.id_key().is_none() {
+                check_key_secret(&at(*section, id))?;
+            }
+            check_fields_secret(&at(*section, id), fields)
+        }
+        Op::Update {
+            section, id, set, ..
+        } => check_fields_secret(&at(*section, id), set),
+        Op::Rename { section, to, .. } if section.id_key().is_none() => {
+            check_key_secret(&at(*section, to))
+        }
+        Op::Rename { .. } | Op::Remove { .. } => Ok(()),
+    }
+}
+
+fn no_entry(section: Section, id: &str) -> WriteError {
+    WriteError::Conflict(format!("{}[{id}]", section.key()), "no such entry".into())
+}
+
+/// The dotted path prefix of an existing entry (`repos[2]`, `profiles.work`).
+fn entry_path(doc: &DocumentMut, section: Section, id: &str) -> Option<String> {
+    match section.id_key() {
+        Some(k) => doc
+            .get(section.key())
+            .and_then(Item::as_array_of_tables)?
+            .iter()
+            .position(|t| t.get(k).and_then(Item::as_str) == Some(id))
+            .map(|i| format!("{}[{i}]", section.key())),
+        None => doc
+            .get(section.key())
+            .and_then(Item::as_table_like)?
+            .contains_key(id)
+            .then(|| format!("{}.{id}", section.key())),
+    }
+}
+
+/// Replace a string value, keeping its comments and spacing.
+fn replace_str(v: &mut Value, s: &str) {
+    let decor = v.decor().clone();
+    *v = Value::from(s);
+    *v.decor_mut() = decor;
+}
+
+/// Visit every reference of `kind` in `doc`: `f(label, value)` for scalars; lists are passed
+/// as the array.
+enum Hit<'a> {
+    Scalar(&'a mut Value),
+    List(&'a mut toml_edit::Array),
+}
+
+fn each_ref(doc: &mut DocumentMut, kind: RefKind, mut f: impl FnMut(String, Hit<'_>)) {
+    for (k, site) in REFERENCES {
+        if *k != kind {
+            continue;
+        }
+        match site {
+            RefSite::Global(key) => {
+                if let Some(v) = doc
+                    .get_mut("global")
+                    .and_then(Item::as_table_like_mut)
+                    .and_then(|t| t.get_mut(key))
+                    .and_then(Item::as_value_mut)
+                {
+                    f(format!("global.{key}"), Hit::Scalar(v));
+                }
+            }
+            RefSite::Repo(key) => {
+                if let Some(a) = doc.get_mut("repos").and_then(Item::as_array_of_tables_mut) {
+                    for t in a.iter_mut() {
+                        let slug = slug_of(t).unwrap_or("?").to_string();
+                        if let Some(v) = t.get_mut(key).and_then(Item::as_value_mut) {
+                            f(format!("repos[{slug}].{key}"), Hit::Scalar(v));
+                        }
+                    }
+                }
+            }
+            RefSite::ProfileScalar(key) | RefSite::ProfileList(key) => {
+                let list = matches!(site, RefSite::ProfileList(_));
+                let Some(ps) = doc.get_mut("profiles").and_then(Item::as_table_like_mut) else {
+                    continue;
+                };
+                for (name, p) in ps.iter_mut() {
+                    let Some(v) = p
+                        .as_table_like_mut()
+                        .and_then(|t| t.get_mut(key))
+                        .and_then(Item::as_value_mut)
+                    else {
+                        continue;
+                    };
+                    let label = format!("profiles.{}.{key}", name.get());
+                    match (list, v) {
+                        (true, Value::Array(a)) => f(label, Hit::List(a)),
+                        (false, v) => f(label, Hit::Scalar(v)),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn refs_to(doc: &mut DocumentMut, kind: RefKind, id: &str) -> Vec<String> {
+    let mut out = vec![];
+    each_ref(doc, kind, |label, hit| {
+        let used = match hit {
+            Hit::Scalar(v) => v.as_str() == Some(id),
+            Hit::List(a) => a.iter().any(|v| v.as_str() == Some(id)),
+        };
+        if used {
+            out.push(label);
+        }
+    });
+    out
+}
+
+/// Point every reference to `from` at `to`. A list keeps one copy of `to`.
+fn rewrite_refs(doc: &mut DocumentMut, kind: RefKind, from: &str, to: &str) {
+    each_ref(doc, kind, |_, hit| match hit {
+        Hit::Scalar(v) => {
+            if v.as_str() == Some(from) {
+                replace_str(v, to);
+            }
+        }
+        Hit::List(a) => {
+            let has_to = a.iter().any(|v| v.as_str() == Some(to));
+            let mut i = 0;
+            let mut seen_to = has_to;
+            while i < a.len() {
+                let hit = a.get(i).and_then(Value::as_str) == Some(from);
+                if hit && seen_to {
+                    let gone = a.remove(i);
+                    // the next item takes the removed one's leading space
+                    if let Some(next) = a.get_mut(i) {
+                        let pre = gone.decor().prefix().cloned();
+                        if let Some(p) = pre {
+                            next.decor_mut().set_prefix(p);
+                        }
+                    }
+                    continue;
+                }
+                if hit {
+                    if let Some(v) = a.get_mut(i) {
+                        replace_str(v, to);
+                    }
+                    seen_to = true;
+                }
+                i += 1;
+            }
+        }
+    });
+}
+
+/// Keys that refer to entry `id` of `section` in the config `text`, as labels
+/// (`repos[acme/api].environment`, `profiles.work.environments`).
+///
+/// # Errors
+/// The text does not parse.
+pub fn references(text: &str, section: Section, id: &str) -> Result<Vec<String>, WriteError> {
+    let mut doc: DocumentMut = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| WriteError::Parse(e.to_string()))?;
+    Ok(section
+        .ref_kind()
+        .map_or_else(Vec::new, |k| refs_to(&mut doc, k, id)))
+}
+
+fn set_fields(
+    doc: &mut DocumentMut,
+    at: &str,
+    fields: &[(String, toml::Value)],
+) -> Result<(), WriteError> {
+    for (k, v) in fields {
+        set_key(doc, &format!("{at}.{k}"), v, false)?;
+    }
+    Ok(())
+}
+
+fn apply_op(doc: &mut DocumentMut, op: &Op) -> Result<(), WriteError> {
+    match op {
+        Op::Add {
+            section,
+            id,
+            fields,
+        } => {
+            let sec = *section;
+            if id.trim().is_empty() {
+                return Err(WriteError::Conflict(sec.key().into(), "empty id".into()));
+            }
+            if entry_path(doc, sec, id).is_some() {
+                return Err(WriteError::Conflict(
+                    format!("{}[{id}]", sec.key()),
+                    "an entry with this id exists".into(),
+                ));
+            }
+            let at = match sec.id_key() {
+                Some(k) => {
+                    if !doc.contains_key(sec.key()) {
+                        doc.insert(sec.key(), Item::ArrayOfTables(ArrayOfTables::new()));
+                    }
+                    let arr = doc
+                        .get_mut(sec.key())
+                        .and_then(Item::as_array_of_tables_mut)
+                        .ok_or_else(|| {
+                            WriteError::Conflict(sec.key().into(), "not an array of tables".into())
+                        })?;
+                    let mut t = Table::new();
+                    t.insert(k, Item::Value(Value::from(id.as_str())));
+                    t.decor_mut().set_prefix("\n");
+                    arr.push(t);
+                    format!("{}[{}]", sec.key(), arr.len() - 1)
+                }
+                None => {
+                    if !doc.contains_key(sec.key()) {
+                        let mut t = Table::new();
+                        t.set_implicit(true);
+                        doc.insert(sec.key(), Item::Table(t));
+                    }
+                    let parent = doc
+                        .get_mut(sec.key())
+                        .and_then(Item::as_table_mut)
+                        .ok_or_else(|| {
+                            WriteError::Conflict(sec.key().into(), "not a table".into())
+                        })?;
+                    let mut t = Table::new();
+                    t.decor_mut().set_prefix("\n");
+                    parent.insert(id, Item::Table(t));
+                    format!("{}.{id}", sec.key())
+                }
+            };
+            set_fields(doc, &at, fields)
+        }
+        Op::Update {
+            section,
+            id,
+            set,
+            unset,
+        } => {
+            let at = entry_path(doc, *section, id).ok_or_else(|| no_entry(*section, id))?;
+            if let Some(k) = section.id_key()
+                && (set.iter().any(|(f, _)| f == k) || unset.iter().any(|f| f == k))
+            {
+                return Err(WriteError::Conflict(
+                    format!("{at}.{k}"),
+                    "change an id with rename".into(),
+                ));
+            }
+            for f in unset {
+                remove_key(doc, &format!("{at}.{f}"))?;
+            }
+            set_fields(doc, &at, set)
+        }
+        Op::Remove {
+            section,
+            id,
+            reassign_to,
+        } => {
+            let at = entry_path(doc, *section, id).ok_or_else(|| no_entry(*section, id))?;
+            if let Some(kind) = section.ref_kind() {
+                let refs = refs_to(doc, kind, id);
+                match reassign_to {
+                    _ if refs.is_empty() => {}
+                    None => {
+                        return Err(WriteError::Referenced {
+                            id: id.clone(),
+                            refs,
+                        });
+                    }
+                    Some(to) if to == id => {
+                        return Err(WriteError::Conflict(at, "reassign to another id".into()));
+                    }
+                    Some(to) => rewrite_refs(doc, kind, id, to),
+                }
+            }
+            remove_key(doc, &at)?;
+            let empty = doc.get(section.key()).is_some_and(|i| match i {
+                Item::ArrayOfTables(a) => a.is_empty(),
+                i => i.as_table_like().is_some_and(TableLike::is_empty),
+            });
+            if empty {
+                doc.remove(section.key());
+            }
+            Ok(())
+        }
+        Op::Rename { section, from, to } => {
+            let sec = *section;
+            let at = entry_path(doc, sec, from).ok_or_else(|| no_entry(sec, from))?;
+            if to.trim().is_empty() {
+                return Err(WriteError::Conflict(at, "empty id".into()));
+            }
+            if from == to {
+                return Ok(());
+            }
+            if entry_path(doc, sec, to).is_some() {
+                return Err(WriteError::Conflict(
+                    format!("{}[{to}]", sec.key()),
+                    "an entry with this id exists".into(),
+                ));
+            }
+            match sec.id_key() {
+                Some(k) => set_key(
+                    doc,
+                    &format!("{at}.{k}"),
+                    &toml::Value::String(to.clone()),
+                    false,
+                )?,
+                None => {
+                    let parent = doc
+                        .get_mut(sec.key())
+                        .and_then(Item::as_table_like_mut)
+                        .ok_or_else(|| no_entry(sec, from))?;
+                    let item = parent.remove(from).ok_or_else(|| no_entry(sec, from))?;
+                    // A table keeps its own position in the file, so the order stays.
+                    parent.insert(to, item);
+                }
+            }
+            if let Some(kind) = sec.ref_kind() {
+                rewrite_refs(doc, kind, from, to);
+            }
+            Ok(())
+        }
+    }
+}
+
+// ---- The user's own file ----------------------------------------------------------------
+
+/// Fingerprint of a config file's bytes (`None`: no file), for [`write_user`]'s check that
+/// nothing changed it since it was read.
+pub fn content_hash(bytes: Option<&[u8]>) -> String {
+    use sha2::{Digest, Sha256};
+    match bytes {
+        None => "absent".into(),
+        Some(b) => hex::encode(Sha256::digest(b)),
+    }
+}
+
+type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<std::ffi::OsString>;
+
+/// Apply `edits` to the user's own config file (`user_config_path`), the only file Neil
+/// edits. Fails with [`WriteError::Changed`] when the file's [`content_hash`] is no longer
+/// `base_hash`; the result must load and pass `validate`.
+///
+/// # Errors
+/// No user path, a changed file, the errors of [`render`], or I/O.
+pub fn write_user(
+    env: EnvLookup<'_>,
+    edits: &Edits,
+    base_hash: &str,
+    validate: &dyn Fn(&Config) -> Result<(), Vec<ConfigError>>,
+) -> Result<Undo, WriteError> {
+    let path = crate::config::user_config_path(env).ok_or_else(|| {
+        WriteError::NotUserConfig("(no user config path: HOME is not set)".into())
+    })?;
+    write_user_to(env, &path, edits, base_hash, validate)
+}
+
+/// [`write_user`] for a caller that already holds a path: refused unless it is the user
+/// config path.
+///
+/// # Errors
+/// As [`write_user`]; [`WriteError::NotUserConfig`] for any other path.
+pub fn write_user_to(
+    env: EnvLookup<'_>,
+    path: &Path,
+    edits: &Edits,
+    base_hash: &str,
+    validate: &dyn Fn(&Config) -> Result<(), Vec<ConfigError>>,
+) -> Result<Undo, WriteError> {
+    if crate::config::user_config_path(env).as_deref() != Some(path) {
+        return Err(WriteError::NotUserConfig(path.display().to_string()));
+    }
+    let bytes = match std::fs::read(path) {
+        Ok(b) => Some(b),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(io(e)),
+    };
+    if content_hash(bytes.as_deref()) != base_hash {
+        return Err(WriteError::Changed);
+    }
+    let existing = bytes
+        .map(String::from_utf8)
+        .transpose()
+        .map_err(|e| WriteError::Parse(e.to_string()))?;
+    let mode = if existing.is_some() {
+        Mode::Edit
+    } else {
+        Mode::New
+    };
+    let text = render(existing.as_deref(), edits, mode, validate)?;
+    write(path, &text)
 }
 
 pub(crate) fn sibling(path: &Path, suffix: &str) -> PathBuf {

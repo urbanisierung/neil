@@ -248,6 +248,7 @@ impl Answers {
             repo_paths: self.repo_paths.clone(),
             remove_repos: vec![],
             remove: vec![],
+            ops: vec![],
         }
     }
 

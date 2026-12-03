@@ -193,6 +193,7 @@ fn header_is_first_line() {
         remove_repos: vec![],
         repo_paths: vec![],
         remove: vec![],
+        ops: vec![],
     };
     let t = render(None, &e, Mode::New, &|_| Ok(())).unwrap();
     assert!(t.starts_with(HEADER), "{t}");
