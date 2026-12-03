@@ -76,6 +76,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::RunWorkflow(_)
         | Cmd::Schedule(..)
         | Cmd::OpenSetup(_)
+        | Cmd::OpenSetupPage(_)
         | Cmd::OpenConfigFile(_)
         | Cmd::ExplainSetting
         | Cmd::CheckConfig
@@ -142,15 +143,15 @@ fn Main() -> Element {
     // fills it in from the background).
     let plan_boot = use_hook(|| super::setup::show_plan(&ui.peek(), &cfg_status.peek()));
     // Setup (S01–S04) and its background results; the safe-mode panel; "explain a setting".
-    let setup_sig = use_signal(|| None::<crate::setup::SetupUi>);
-    let (shell, setup_rx) = use_hook(|| {
-        let (sh, rx) = super::setup::Shell::new(setup_sig, ui);
-        (sh, std::rc::Rc::new(std::cell::RefCell::new(Some(rx))))
-    });
-    // The integrations hub and its background results.
+    // The integrations hub and its background results (setup opens it too).
     let hub_sig = use_signal(|| None::<crate::integrations::HubUi>);
     let (hub_shell, hub_rx) = use_hook(|| {
         let (sh, rx) = super::integrations::Shell::new(hub_sig, ui);
+        (sh, std::rc::Rc::new(std::cell::RefCell::new(Some(rx))))
+    });
+    let setup_sig = use_signal(|| None::<crate::setup::SetupUi>);
+    let (shell, setup_rx) = use_hook(|| {
+        let (sh, rx) = super::setup::Shell::new(setup_sig, ui, hub_shell.clone());
         (sh, std::rc::Rc::new(std::cell::RefCell::new(Some(rx))))
     });
     let mut safe_open = use_signal(|| ui.peek().safe_mode.is_some());
@@ -185,11 +186,9 @@ fn Main() -> Element {
         let mut hub_rx = hub_rx.borrow_mut().take();
         async move {
             if h.setup.is_some() {
-                // Never waits: detection runs on a blocking thread and reports back.
-                sh.detect();
-                if plan_boot {
-                    sh.open(None);
-                }
+                // Never waits: detection and the status run on blocking threads and report
+                // back; setup opens by itself on a first run or when something needs you.
+                sh.boot(plan_boot);
             }
             // Integrations: one re-check for the top-bar pill (in the background).
             if let Some(hk) = h.integrations.as_ref() {
@@ -292,6 +291,8 @@ fn Main() -> Element {
                         }
                         ui.write().safe_mode = sm;
                         cfg_status.set(now);
+                        // The file changed: the setup status follows.
+                        sh.refresh();
                     }
                 }
                 // A clicked notification: bring the window up with the inbox open.
@@ -553,7 +554,11 @@ fn Main() -> Element {
             // Setup and config commands: carried out by the setup shell, off the UI thread.
             match cmd {
                 Cmd::OpenSetup(step) => {
-                    sh.open(step);
+                    sh.open(step.map(crate::setup::page_of));
+                    continue;
+                }
+                Cmd::OpenSetupPage(p) => {
+                    sh.open(Some(p));
                     continue;
                 }
                 Cmd::OpenIntegrations(id) => {
@@ -907,6 +912,7 @@ fn Main() -> Element {
                     .map_or((false, false), |s| (s.pending.is_some(), s.has_backup));
                 match c.key.as_str() {
                     _ if ctrl || alt => {}
+                    "f" => dispatch.call(Action::OpenSetupPage(neil_core::onboard::Page::Config)),
                     "e" => dispatch.call(Action::OpenConfigFile),
                     "r" => sh.check_config(),
                     "b" if backup => sh.restore_backup(),
@@ -1301,13 +1307,23 @@ fn Main() -> Element {
                 super::widgets::HelpOverlay { v: hv }
             }
             if let Some(v) = safe_view {
-                super::setup::SafePanel { v, note: data_note }
+                super::setup::SafePanel {
+                    v,
+                    note: data_note,
+                    onfix: move |_| dispatch.call(Action::OpenSetupPage(neil_core::onboard::Page::Config)),
+                }
             }
             if let Some(v) = hub_view {
                 super::integrations::HubOverlay { v }
             }
             if let Some(v) = setup_view {
-                super::setup::SetupOverlay { v }
+                super::setup::SetupOverlay {
+                    v,
+                    onevent: {
+                        let ev_shell = shell.clone();
+                        move |e| ev_shell.clone().feed(e)
+                    },
+                }
             }
             if let Some(query) = explain_q {
                 super::setup::ExplainOverlay { query }

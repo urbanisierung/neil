@@ -1005,6 +1005,13 @@ fn setup_hooks(
     let ncfg = cfg.clone();
     let check_paths = paths.to_vec();
     let write_to = target.clone();
+    let read_from = target.clone();
+    let ccfg_dirs: Vec<String> = w
+        .cfg
+        .profiles
+        .values()
+        .flat_map(|p| p.work_dirs.iter().cloned())
+        .collect();
     let path_rows = detach::path_rows(
         detach::config_file(paths).as_deref(),
         &detach::log_file(&wire::data_dir(&w.cfg))
@@ -1093,5 +1100,20 @@ fn setup_hooks(
             (!list.is_empty()).then(|| list.iter().map(ToString::to_string).collect())
         }),
         pick_folder: Arc::new(neil_ui::gui::pick_folder_os),
+        read_config: Arc::new(move || {
+            let p = read_from.clone()?;
+            // A small local file; a missing one means "no file yet".
+            let text = std::fs::read_to_string(&p).ok()?;
+            Some((p, text))
+        }),
+        probe: Arc::new(SystemProbe),
+        home: std::env::var_os("HOME").map(PathBuf::from),
+        find_checkout: Arc::new(move |slug: &str| {
+            use neil_core::onboard::pick;
+            let slug: neil_core::RepoSlug = slug.parse().ok()?;
+            let home = std::env::var_os("HOME").map(PathBuf::from)?;
+            let dirs = pick::checkout_search_dirs(&SystemProbe, &ccfg_dirs, &home);
+            pick::find_checkout(&SystemProbe, &slug, &dirs, Some(&home))
+        }),
     }
 }

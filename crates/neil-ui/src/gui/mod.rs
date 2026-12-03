@@ -109,6 +109,11 @@ pub type GhReposFn = dyn Fn() -> Option<Vec<String>> + Send + Sync;
 /// Opens the OS folder picker and waits for it: `Ok(None)` when cancelled, `Err` when
 /// there is no picker. Only ever called on a blocking thread.
 pub type PickFolderFn = dyn Fn() -> Result<Option<std::path::PathBuf>, String> + Send + Sync;
+/// The file setup edits, as the user knows it, and its text now (`None`: no file yet).
+/// Small and local: only ever read on a blocking thread.
+pub type ReadConfigFn = dyn Fn() -> Option<(std::path::PathBuf, String)> + Send + Sync;
+/// The local clone of a repository (`pick::find_checkout`), on a blocking thread.
+pub type CheckoutFn = dyn Fn(&str) -> Option<std::path::PathBuf> + Send + Sync;
 /// Repository search for the new-session picker (`pick::RepoFinder::search`).
 pub type FindReposFn = dyn Fn(&str) -> Vec<neil_core::onboard::pick::Found> + Send + Sync;
 
@@ -148,6 +153,13 @@ pub struct SetupHooks {
     pub complete: Arc<CompleteFn>,
     pub gh_repos: Arc<GhReposFn>,
     pub pick_folder: Arc<PickFolderFn>,
+    /// The file setup's status reads (the user's file; in safe mode the broken one).
+    pub read_config: Arc<ReadConfigFn>,
+    /// Checks the folders the config names (the real machine, or a fixture).
+    pub probe: Arc<dyn neil_core::onboard::Probe>,
+    /// `~/` in configured paths.
+    pub home: Option<std::path::PathBuf>,
+    pub find_checkout: Arc<CheckoutFn>,
 }
 
 pub type HubReportsFn = dyn Fn() -> Vec<neil_core::integrations::Report> + Send + Sync;
