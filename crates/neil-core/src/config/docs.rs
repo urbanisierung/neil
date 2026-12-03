@@ -96,6 +96,10 @@ fn ref_word(k: RefKind) -> &'static str {
     }
 }
 
+/// The values of `subscription.kind` (`Subscription::interval_secs` and the validator match
+/// on these words; the schema keeps the field a plain string).
+pub const SUBSCRIPTION_KINDS: [&str; 2] = ["github", "claude"];
+
 /// Copy for one config key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FieldDoc {
@@ -199,7 +203,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("source.kind", "The kind of outside feed, for example `github_pr`.", "none", L, Some(S::Gh), FieldKind::Text),
     f("source.every_secs", "How often Neil reads that feed.", "`60`", L, Some(S::Gh), FieldKind::Duration),
     f("subscription.id", "Short name of something outside Neil you watch.", "none", L, None, FieldKind::Text),
-    f("subscription.kind", "What to watch: `github` repositories or a `claude` connector.", "none", L, None, FieldKind::Text),
+    f("subscription.kind", "What to watch: `github` repositories or a `claude` connector.", "none", L, None, FieldKind::Enum(&SUBSCRIPTION_KINDS)),
     f("subscription.enabled", "Turn this subscription on or off.", "`true`", L, None, FieldKind::Bool),
     f("subscription.every_secs", "Seconds between two looks.", "`60` github, `900` claude", L, None, FieldKind::Duration),
     f("subscription.notify", "Also show a desktop notification for each new event.", "`false`", L, None, FieldKind::Bool),

@@ -1,7 +1,8 @@
-//! The Settings view's requests to the app (save, undo) and their outcomes. The reducer
-//! stays free of I/O: it posts a [`Request`] and asks for a reload of the view; the app's
-//! `hub::settings::load` takes the requests, carries them out through the checked writer
-//! (`write_user`) and returns the outcome with the fresh data.
+//! The Settings view's requests to the app (save, undo, test notification, open a file) and
+//! their outcomes. The reducer stays free of I/O: it posts a [`Request`] and asks for a
+//! reload of the view; the app's `hub::settings::load` takes the requests, carries them out
+//! (config writes through the checked writer, `write_user`) and returns the outcome with the
+//! fresh data.
 use neil_core::onboard::write::Edits;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,12 +19,19 @@ pub enum Request {
     },
     /// Put back the file as it was before the last save.
     Undo { seq: u64 },
+    /// Send the test notification with the saved notification settings.
+    TestNotify { seq: u64 },
+    /// Open a file (a workflow) with the OS opener.
+    OpenFile { seq: u64, path: String },
 }
 
 impl Request {
     pub fn seq(&self) -> u64 {
         match self {
-            Request::Save { seq, .. } | Request::Undo { seq } => *seq,
+            Request::Save { seq, .. }
+            | Request::Undo { seq }
+            | Request::TestNotify { seq }
+            | Request::OpenFile { seq, .. } => *seq,
         }
     }
 }
@@ -36,6 +44,10 @@ pub enum Outcome {
         restart: Vec<String>,
     },
     Undone,
+    /// The test notification: shown, or why not.
+    Notified(Result<(), String>),
+    /// The file was handed to the OS opener.
+    Opened,
     /// The file changed on disk since it was read (`WriteError::Changed`).
     Changed,
     /// Refused or failed: the writer's message.

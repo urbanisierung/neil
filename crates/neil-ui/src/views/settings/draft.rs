@@ -44,6 +44,18 @@ pub fn changes(e: &Edits) -> usize {
 
 /// Set a key outside the keyed sections (`global.default_environment`).
 pub fn set(e: &mut Edits, path: &str, v: toml::Value) {
+    // A key below a table this draft adds (`ledger.prices.<model>`): part of that table.
+    for (p, t) in &mut e.sets {
+        if let (Some(rest), toml::Value::Table(t)) = (
+            path.strip_prefix(p.as_str())
+                .and_then(|r| r.strip_prefix('.')),
+            t,
+        ) && !rest.contains('.')
+        {
+            t.insert(rest.to_string(), v);
+            return;
+        }
+    }
     e.sets.retain(|(p, _)| p != path);
     e.remove.retain(|p| p != path);
     e.sets.push((path.to_string(), v));
@@ -51,7 +63,28 @@ pub fn set(e: &mut Edits, path: &str, v: toml::Value) {
 
 /// Remove a key (`x`): drops a pending set; removes the key when the file has it.
 pub fn unset(e: &mut Edits, base: Option<&str>, path: &str) {
+    for (p, t) in &mut e.sets {
+        if let (Some(rest), toml::Value::Table(t)) = (
+            path.strip_prefix(p.as_str())
+                .and_then(|r| r.strip_prefix('.')),
+            t,
+        ) && !rest.contains('.')
+        {
+            t.remove(rest);
+            return;
+        }
+    }
     e.sets.retain(|(p, _)| p != path);
+    if base.is_some_and(|t| write::has_key(t, path)) && !e.remove.iter().any(|p| p == path) {
+        e.remove.push(path.to_string());
+    }
+}
+
+/// Remove a table and every key below it (`ledger.prices.<model>`).
+pub fn unset_tree(e: &mut Edits, base: Option<&str>, path: &str) {
+    let below = format!("{path}.");
+    e.sets.retain(|(p, _)| p != path && !p.starts_with(&below));
+    e.remove.retain(|p| !p.starts_with(&below));
     if base.is_some_and(|t| write::has_key(t, path)) && !e.remove.iter().any(|p| p == path) {
         e.remove.push(path.to_string());
     }

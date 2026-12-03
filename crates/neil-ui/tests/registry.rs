@@ -259,6 +259,8 @@ fn the_config_names_are_the_ones_users_already_have() {
         "settings.undo",
         "settings.ask_claude",
         "settings.open_file",
+        "settings.pause",
+        "settings.test",
     ];
     want.sort();
     assert_eq!(got, want);

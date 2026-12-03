@@ -1,4 +1,4 @@
-## default_bindings (98)
+## default_bindings (100)
   => Settings(Toggle)
 $ => Ledger(ToggleUsd)
 * => Settings(MakeDefault)
@@ -58,6 +58,7 @@ k => SelectUp
 l => UnfoldTree
 left => FoldTree
 m => Feed(TogglePause)
+m => Settings(Pause)
 m => ToggleMute
 n => AnswerNo
 o => OpenPr
@@ -87,6 +88,7 @@ shift+space => Feed(MarkAllRead)
 shift+tab => ViewPrev
 shift+z => SnoozeCustom
 space => Feed(MarkRead)
+t => Settings(Test)
 t => TermFocus
 tab => ViewNext
 u => ToggleUnread
@@ -130,7 +132,16 @@ z => Snooze
 "Go to Settings → Profiles" | view | None | Settings(Go(Profiles))
 "Go to Settings → Environments" | view | None | Settings(Go(Environments))
 "Go to Settings → Repositories" | view | None | Settings(Go(Repos))
+"Go to Settings → Subscriptions" | view | None | Settings(Go(Subscriptions))
+"Go to Settings → Workflows" | view | None | Settings(Go(Workflows))
+"Go to Settings → Notifications" | view | None | Settings(Go(Notifications))
 "Go to Settings → Integrations" | view | None | Settings(Go(Integrations))
+"Go to Settings → Keys" | view | None | Settings(Go(Keys))
+"Go to Settings → Ledger" | view | None | Settings(Go(Ledger))
+"Go to Settings → Web" | view | None | Settings(Go(Web))
+"Go to Settings → Backup" | view | None | Settings(Go(Backup))
+"Go to Settings → Updates" | view | None | Settings(Go(Updates))
+"Go to Settings → Advanced" | view | None | Settings(Go(Advanced))
 "Go to Settings → Config file" | view | None | Settings(Go(ConfigFile))
 ## palette commands (selected+marked)
 "Send a line…" | session | Some("i") | LineInput
@@ -187,7 +198,16 @@ z => Snooze
 "Go to Settings → Profiles" | view | None | Settings(Go(Profiles))
 "Go to Settings → Environments" | view | None | Settings(Go(Environments))
 "Go to Settings → Repositories" | view | None | Settings(Go(Repos))
+"Go to Settings → Subscriptions" | view | None | Settings(Go(Subscriptions))
+"Go to Settings → Workflows" | view | None | Settings(Go(Workflows))
+"Go to Settings → Notifications" | view | None | Settings(Go(Notifications))
 "Go to Settings → Integrations" | view | None | Settings(Go(Integrations))
+"Go to Settings → Keys" | view | None | Settings(Go(Keys))
+"Go to Settings → Ledger" | view | None | Settings(Go(Ledger))
+"Go to Settings → Web" | view | None | Settings(Go(Web))
+"Go to Settings → Backup" | view | None | Settings(Go(Backup))
+"Go to Settings → Updates" | view | None | Settings(Go(Updates))
+"Go to Settings → Advanced" | view | None | Settings(Go(Advanced))
 "Go to Settings → Config file" | view | None | Settings(Go(ConfigFile))
 ## help::sections
 # Triage
@@ -300,6 +320,8 @@ Ctrl+S | save the draft
 Ctrl+Z | undo the last save
 c | configure with Claude
 Ctrl+E | open the config file
+m | pause / resume the subscription
+t | send a test notification
 # More
 Ctrl+Shift+Y | copy the matched line of a search
 ## view::help_sections (sorted)

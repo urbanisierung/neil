@@ -12,17 +12,48 @@ pub enum Sec {
     Profiles,
     Environments,
     Repos,
+    Subscriptions,
+    Workflows,
+    Notifications,
     Integrations,
+    Keys,
+    Ledger,
+    Web,
+    Backup,
+    Updates,
+    Advanced,
     ConfigFile,
 }
 
+/// How a section is edited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// `enter` opens an existing overlay or the file.
+    Overlay,
+    /// Entries of a keyed section of the writer (list + form).
+    Keyed,
+    /// Groups of plain keys (one form per group, see [`groups`]).
+    Flat,
+    /// A read-only list (Keys, Workflows).
+    List,
+}
+
 impl Sec {
-    pub const ALL: [Sec; 6] = [
+    pub const ALL: [Sec; 15] = [
         Sec::GetStarted,
         Sec::Profiles,
         Sec::Environments,
         Sec::Repos,
+        Sec::Subscriptions,
+        Sec::Workflows,
+        Sec::Notifications,
         Sec::Integrations,
+        Sec::Keys,
+        Sec::Ledger,
+        Sec::Web,
+        Sec::Backup,
+        Sec::Updates,
+        Sec::Advanced,
         Sec::ConfigFile,
     ];
     pub fn key(self) -> &'static str {
@@ -31,7 +62,16 @@ impl Sec {
             Sec::Profiles => "profiles",
             Sec::Environments => "environments",
             Sec::Repos => "repos",
+            Sec::Subscriptions => "subscriptions",
+            Sec::Workflows => "workflows",
+            Sec::Notifications => "notifications",
             Sec::Integrations => "integrations",
+            Sec::Keys => "keys",
+            Sec::Ledger => "ledger",
+            Sec::Web => "web",
+            Sec::Backup => "backup",
+            Sec::Updates => "updates",
+            Sec::Advanced => "advanced",
             Sec::ConfigFile => "config",
         }
     }
@@ -41,12 +81,29 @@ impl Sec {
             Sec::Profiles => "Profiles",
             Sec::Environments => "Environments",
             Sec::Repos => "Repositories",
+            Sec::Subscriptions => "Subscriptions",
+            Sec::Workflows => "Workflows",
+            Sec::Notifications => "Notifications",
             Sec::Integrations => "Integrations",
+            Sec::Keys => "Keys",
+            Sec::Ledger => "Ledger",
+            Sec::Web => "Web",
+            Sec::Backup => "Backup",
+            Sec::Updates => "Updates",
+            Sec::Advanced => "Advanced",
             Sec::ConfigFile => "Config file",
         }
     }
     pub fn parse(k: &str) -> Option<Sec> {
         Self::ALL.into_iter().find(|s| s.key() == k)
+    }
+    pub fn shape(self) -> Shape {
+        match self {
+            Sec::GetStarted | Sec::Integrations | Sec::ConfigFile => Shape::Overlay,
+            Sec::Profiles | Sec::Environments | Sec::Repos | Sec::Subscriptions => Shape::Keyed,
+            Sec::Keys | Sec::Workflows => Shape::List,
+            _ => Shape::Flat,
+        }
     }
     /// The writer's keyed section behind a list + form section.
     pub fn section(self) -> Option<Section> {
@@ -54,6 +111,7 @@ impl Sec {
             Sec::Profiles => Some(Section::Profiles),
             Sec::Environments => Some(Section::Environments),
             Sec::Repos => Some(Section::Repos),
+            Sec::Subscriptions => Some(Section::Subscription),
             _ => None,
         }
     }
@@ -63,6 +121,7 @@ impl Sec {
             Sec::Profiles => "profiles.<p>.",
             Sec::Environments => "environments.",
             Sec::Repos => "repos.",
+            Sec::Subscriptions => "subscription.",
             _ => "",
         }
     }
@@ -106,6 +165,7 @@ pub fn ids(sec: Sec, c: &Config) -> Vec<String> {
         Sec::Profiles => c.profiles.keys().cloned().collect(),
         Sec::Environments => c.environments.iter().map(|e| e.id.clone()).collect(),
         Sec::Repos => c.repos.iter().map(|r| r.slug.to_string()).collect(),
+        Sec::Subscriptions => c.subscription.iter().map(|s| s.id.clone()).collect(),
         _ => vec![],
     }
 }
@@ -127,6 +187,11 @@ pub fn entry(sec: Sec, c: &Config, id: &str) -> Option<toml::Value> {
             .iter()
             .find(|r| r.slug.to_string() == id)
             .and_then(|r| toml::Value::try_from(r).ok()),
+        Sec::Subscriptions => c
+            .subscription
+            .iter()
+            .find(|s| s.id == id)
+            .and_then(|s| toml::Value::try_from(s).ok()),
         _ => None,
     }
 }
@@ -263,4 +328,163 @@ pub fn options(kind: FieldKind, c: &Config) -> Vec<String> {
         FieldKind::List(k) => options(*k, c),
         _ => vec![],
     }
+}
+
+/// Subscription fields that only one kind reads.
+const GITHUB_ONLY: &[&str] = &["repos", "events", "labels", "ignore_authors"];
+const CLAUDE_ONLY: &[&str] = &[
+    "connector",
+    "target",
+    "tools",
+    "model",
+    "max_budget_usd",
+    "max_runs_per_day",
+];
+
+/// The fields of a subscription of this kind (`github`, `claude`; another: all).
+pub fn sub_fields(kind: &str) -> Vec<Field> {
+    let other: &[&str] = match kind {
+        "github" => CLAUDE_ONLY,
+        "claude" => GITHUB_ONLY,
+        _ => &[],
+    };
+    fields(Sec::Subscriptions)
+        .into_iter()
+        .filter(|f| !other.contains(&f.name))
+        .collect()
+}
+
+/// A form of plain keys in a flat section: a table of the config (`notify`,
+/// `notify.kinds.ci_failed`, `ledger.prices.<model>`) or a rule table shown read-only.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub id: String,
+    /// Config path of the table.
+    pub path: String,
+    /// Prefix of its `FieldDoc` paths; empty: no form (shown as TOML, read-only).
+    pub doc: &'static str,
+    /// Field names under `doc` that belong to other groups.
+    pub skip: &'static [&'static str],
+    /// `d` removes the whole table (a price override).
+    pub removable: bool,
+}
+
+fn g(id: &str, path: &str, doc: &'static str, skip: &'static [&'static str]) -> Group {
+    Group {
+        id: id.into(),
+        path: path.into(),
+        doc,
+        skip,
+        removable: false,
+    }
+}
+
+/// Tables shown read-only in Advanced: rule tables and lists with no form.
+const RAW: &[&str] = &[
+    "light",
+    "source",
+    "state",
+    "flow",
+    "attention",
+    "queue",
+    "group",
+    "bind",
+    "wizard",
+    "write",
+    "web",
+    "bridges",
+];
+
+/// The groups of a flat section (the price overrides of `c` in Ledger).
+pub fn groups(sec: Sec, c: &Config) -> Vec<Group> {
+    match sec {
+        Sec::Notifications => {
+            let mut v = vec![g("general", "notify", "notify.", &["kinds.", "rules."])];
+            v.extend(neil_core::config::schema::NOTIFY_KINDS.iter().map(|k| {
+                g(
+                    &format!("kind: {k}"),
+                    &format!("notify.kinds.{k}"),
+                    "notify.kinds.<kind>.",
+                    &[],
+                )
+            }));
+            v.push(g("rules", "notify.rules", "", &[]));
+            v
+        }
+        Sec::Ledger => {
+            let mut v = vec![g("general", "ledger", "ledger.", &["prices."])];
+            v.extend(c.ledger.prices.keys().map(|m| Group {
+                removable: true,
+                ..g(
+                    &format!("price: {m}"),
+                    &format!("ledger.prices.{m}"),
+                    "ledger.prices.<model>.",
+                    &[],
+                )
+            }));
+            v
+        }
+        Sec::Web => vec![
+            g("web page", "surface.web", "surface.web.", &[]),
+            g("remote control", "surface.remote", "surface.remote.", &[]),
+        ],
+        Sec::Backup => vec![g("backup", "backup", "backup.", &[])],
+        Sec::Updates => vec![g("updates", "update", "update.", &[])],
+        Sec::Advanced => {
+            let mut v = vec![
+                g("global", "global", "global.", &[]),
+                g("thresholds", "thresholds", "thresholds.", &[]),
+                g("overlay", "overlay", "overlay.", &[]),
+                g("prompts", "prompts", "prompts.", &[]),
+                g("diary", "diary", "diary.", &[]),
+                g("narro", "integrations.narro", "integrations.narro.", &[]),
+            ];
+            v.extend(RAW.iter().map(|r| g(r, r, "", &[])));
+            v
+        }
+        _ => vec![],
+    }
+}
+
+/// The fields of a group, in table order.
+pub fn group_fields(gr: &Group) -> Vec<Field> {
+    if gr.doc.is_empty() {
+        return vec![];
+    }
+    docs::FIELDS
+        .iter()
+        .filter_map(|d| {
+            let name = d.path.strip_prefix(gr.doc)?;
+            (!gr.skip.iter().any(|s| name.starts_with(s))).then_some(Field { name, doc: d })
+        })
+        .collect()
+}
+
+/// The config as one TOML value (what the flat forms read).
+pub fn tree(c: &Config) -> Option<toml::Value> {
+    toml::Value::try_from(c).ok()
+}
+
+/// The value at a dotted path.
+pub fn walk<'a>(v: &'a toml::Value, path: &str) -> Option<&'a toml::Value> {
+    path.split('.').try_fold(v, |cur, seg| cur.get(seg))
+}
+
+/// A table of the config as TOML lines under its own header (read-only groups).
+pub fn toml_lines(v: Option<&toml::Value>, path: &str) -> Vec<String> {
+    let Some(v) = v else {
+        return vec!["(not set)".into()];
+    };
+    let mut cur = v.clone();
+    for seg in path.rsplit('.') {
+        let mut t = toml::Table::new();
+        t.insert(seg.to_string(), cur);
+        cur = toml::Value::Table(t);
+    }
+    let text = toml::to_string_pretty(&cur).unwrap_or_default();
+    let v: Vec<String> = text.lines().map(String::from).collect();
+    if v.iter().all(|l| l.trim().is_empty() || l.starts_with('[')) {
+        return vec!["(not set)".into()];
+    }
+    v
 }

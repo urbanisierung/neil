@@ -1,6 +1,8 @@
 //! Settings view (plan 3 §3.7): the user config file read and edited by keyboard, through a
 //! validated draft. Sections are a list; a typed section (Profiles, Environments,
-//! Repositories) opens its entries, an entry its fields. Every edit changes the in-memory
+//! Repositories, Subscriptions) opens its entries, an entry its fields; a flat section
+//! (Notifications, Ledger, Web, Backup, Updates, Advanced) opens groups of plain keys; Keys
+//! and Workflows are read-only lists. Every edit changes the in-memory
 //! draft ([`draft`]); `ctrl+s` hands it to the app, which writes the user file only, through
 //! `onboard::write::write_user` ([`io`]). Get started and Integrations open the existing
 //! overlays (D19); the config file opens with the OS opener.
@@ -49,6 +51,10 @@ pub enum Act {
     AskClaude,
     /// `ctrl+e`: open the user config file with the OS opener.
     OpenFile,
+    /// `m`: pause or resume the subscription (Subscriptions).
+    Pause,
+    /// `t`: send the test notification (Notifications).
+    Test,
     /// "Go to Settings → <section>" (palette).
     Go(Sec),
 }
@@ -179,6 +185,28 @@ pub const SPECS: &[ActionSpec] = &[
         FORM
     ),
     crate::action_spec!(
+        Action::Settings(Act::Pause),
+        "settings.pause",
+        "pause / resume the subscription",
+        &["m"],
+        Scope::View(VIEW),
+        false,
+        Some("Settings"),
+        None,
+        FORM
+    ),
+    crate::action_spec!(
+        Action::Settings(Act::Test),
+        "settings.test",
+        "send a test notification",
+        &["t"],
+        Scope::View(VIEW),
+        false,
+        Some("Settings"),
+        None,
+        FORM
+    ),
+    crate::action_spec!(
         Action::Settings(Act::Go(Sec::Environments)),
         "",
         "",
@@ -215,6 +243,8 @@ pub enum Target {
     NewId(Sec),
     /// A new id for an entry.
     Rename(Sec, String),
+    /// The text filter of the Keys table (`/`).
+    KeyFilter,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -276,6 +306,23 @@ pub struct State {
     pub diff: bool,
     /// The file changed on disk under the draft: `r` reloads and re-applies it.
     pub stale: bool,
+    /// The text filter of the Keys table.
+    pub keys_filter: String,
+}
+
+/// A workflow file as the Workflows section lists it (read-only).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WorkflowRow {
+    pub name: String,
+    pub path: String,
+    /// `cron 0 3 * * * UTC`, `every 6h`, or empty.
+    pub schedule: String,
+    /// Status and start of the newest run, or empty.
+    pub last_run: String,
+    /// `user` (your own dirs are trusted).
+    pub trust: String,
+    /// Why it cannot run.
+    pub errors: Vec<String>,
 }
 
 /// What the app loads for this view (`hub::settings::load`).
@@ -302,6 +349,8 @@ pub struct Data {
     pub done: Option<Box<io::Done>>,
     /// The last save can be undone.
     pub can_undo: bool,
+    /// The workflow files of your workflow dirs.
+    pub workflows: Vec<WorkflowRow>,
 }
 
 pub const MODES: usize = 1;
@@ -393,6 +442,9 @@ fn sync(ui: &mut UiState) {
             "The file changed on disk: r reloads it and re-applies your draft, x discards the draft."
                 .into()
         }
+        io::Outcome::Notified(Ok(())) => "Test notification sent.".into(),
+        io::Outcome::Notified(Err(e)) => format!("No test notification: {e}"),
+        io::Outcome::Opened => "Opened.".into(),
         io::Outcome::Failed(m) => m,
     });
 }
@@ -423,7 +475,13 @@ pub fn rows(ui: &UiState) -> Vec<Row> {
                     .path
                     .clone()
                     .unwrap_or_else(|| "open neil.toml in the editor".into()),
-                _ => count(s),
+                Sec::Workflows => data(ui).workflows.len().to_string(),
+                Sec::Notifications => cfg
+                    .as_ref()
+                    .map(|c| if c.notify.enabled { "on" } else { "off" }.to_string())
+                    .unwrap_or_default(),
+                s if s.shape() == form::Shape::Keyed => count(s),
+                _ => String::new(),
             };
             Row {
                 detail,
@@ -462,6 +520,140 @@ pub struct Entry {
 /// The entries of `sec`: the draft's, the ones the draft deletes, and the ones another layer
 /// adds (read-only).
 pub fn entries(ui: &UiState, sec: Sec) -> Vec<Entry> {
+    match sec.shape() {
+        form::Shape::Keyed => keyed_entries(ui, sec),
+        form::Shape::Flat => flat_entries(ui, sec),
+        form::Shape::List => list_entries(ui, sec)
+            .into_iter()
+            .map(|id| Entry {
+                id,
+                mark: Mark::Same,
+                read_only: None,
+                default: false,
+            })
+            .collect(),
+        form::Shape::Overlay => vec![],
+    }
+}
+
+/// The groups of a flat section in the draft, and the removable ones the draft deletes.
+fn flat_groups(ui: &UiState, sec: Sec) -> Vec<(form::Group, Mark)> {
+    let Ok(now) = rendered(ui) else {
+        return vec![];
+    };
+    let before = base(ui);
+    let (tn, tb) = (form::tree(&now.cfg), before.as_ref().and_then(form::tree));
+    let at = |t: &Option<toml::Value>, p: &str| t.as_ref().and_then(|t| form::walk(t, p)).cloned();
+    let mut out: Vec<(form::Group, Mark)> = form::groups(sec, &now.cfg)
+        .into_iter()
+        .map(|g| {
+            let (a, b) = (at(&tb, &g.path), at(&tn, &g.path));
+            let mark = if g.removable && a.is_none() {
+                Mark::New
+            } else if a != b && before.is_some() {
+                Mark::Changed
+            } else {
+                Mark::Same
+            };
+            (g, mark)
+        })
+        .collect();
+    if let Some(b) = &before {
+        for g in form::groups(sec, b) {
+            if !out.iter().any(|(x, _)| x.id == g.id) {
+                out.push((g, Mark::Removed));
+            }
+        }
+    }
+    out
+}
+
+fn flat_entries(ui: &UiState, sec: Sec) -> Vec<Entry> {
+    flat_groups(ui, sec)
+        .into_iter()
+        .map(|(g, mark)| Entry {
+            id: g.id,
+            mark,
+            read_only: None,
+            default: false,
+        })
+        .collect()
+}
+
+fn group(ui: &UiState, sec: Sec, id: &str) -> Option<form::Group> {
+    flat_groups(ui, sec)
+        .into_iter()
+        .map(|(g, _)| g)
+        .find(|g| g.id == id)
+}
+
+/// The rows of a read-only list (Keys: action names, filtered; Workflows: names).
+fn list_entries(ui: &UiState, sec: Sec) -> Vec<String> {
+    match sec {
+        Sec::Keys => {
+            let s = st(ui);
+            let f = match &s.editor {
+                Some(Editor {
+                    target: Target::KeyFilter,
+                    line,
+                    ..
+                }) => line.text.clone(),
+                _ => s.keys_filter.clone(),
+            }
+            .to_lowercase();
+            crate::registry::SPECS
+                .iter()
+                .filter(|x| !x.name.is_empty())
+                .filter(|x| {
+                    f.is_empty()
+                        || x.name.contains(&f)
+                        || x.label.to_lowercase().contains(&f)
+                        || x.default_chords.iter().any(|c| c.contains(&f))
+                })
+                .map(|x| x.name.to_string())
+                .collect()
+        }
+        Sec::Workflows => data(ui).workflows.iter().map(|w| w.name.clone()).collect(),
+        _ => vec![],
+    }
+}
+
+/// The fields of an entry's form (a subscription's by its kind, a group's by its table).
+pub fn entry_fields(ui: &UiState, sec: Sec, id: &str) -> Vec<Field> {
+    match sec.shape() {
+        form::Shape::Keyed if sec == Sec::Subscriptions => {
+            let kind = form::fields(sec)
+                .into_iter()
+                .find(|f| f.name == "kind")
+                .and_then(|f| field_value(ui, sec, id, &f))
+                .map(|v| form::show(&v))
+                .unwrap_or_default();
+            form::sub_fields(&kind)
+        }
+        form::Shape::Keyed => form::fields(sec),
+        form::Shape::Flat => group(ui, sec, id)
+            .map(|g| form::group_fields(&g))
+            .unwrap_or_default(),
+        _ => vec![],
+    }
+}
+
+/// The full config path of a field of a flat group.
+fn flat_path(ui: &UiState, sec: Sec, id: &str, f: &Field) -> Option<String> {
+    (sec.shape() == form::Shape::Flat)
+        .then(|| group(ui, sec, id))
+        .flatten()
+        .map(|g| format!("{}.{}", g.path, f.name))
+}
+
+/// Where a field is set when a stronger layer decides it (read-only).
+fn field_ro(ui: &UiState, sec: Sec, e: &Entry, f: &Field) -> Option<String> {
+    e.read_only.clone().or_else(|| {
+        flat_path(ui, sec, &e.id, f).and_then(|p| form::stronger(&data(ui).origins, &p))
+    })
+}
+
+fn keyed_entries(ui: &UiState, sec: Sec) -> Vec<Entry> {
     let Ok(now) = rendered(ui) else {
         return vec![];
     };
@@ -528,7 +720,9 @@ fn sel_entry(ui: &UiState, sec: Sec) -> Option<Entry> {
 }
 
 fn sel_field(ui: &UiState, sec: Sec) -> Option<Field> {
-    let f = form::fields(sec);
+    let f = sel_entry(ui, sec)
+        .map(|e| entry_fields(ui, sec, &e.id))
+        .unwrap_or_default();
     let i = st(ui).field.min(f.len().saturating_sub(1));
     f.into_iter().nth(i)
 }
@@ -537,6 +731,15 @@ fn sel_field(ui: &UiState, sec: Sec) -> Option<Field> {
 /// entry).
 fn field_value(ui: &UiState, sec: Sec, id: &str, f: &Field) -> Option<toml::Value> {
     let now = rendered(ui).ok()?;
+    if sec.shape() == form::Shape::Flat {
+        let g = group(ui, sec, id)?;
+        let at = |c: &Config| {
+            form::tree(c)
+                .and_then(|t| form::walk(&t, &g.path).cloned())
+                .and_then(|t| form::value(&t, f.name))
+        };
+        return at(&now.cfg).or_else(|| at(data(ui).layered.as_ref()?));
+    }
     let e = form::entry(sec, &now.cfg, id)
         .or_else(|| form::entry(sec, data(ui).layered.as_ref()?, id))?;
     form::value(&e, f.name)
@@ -571,6 +774,12 @@ fn change(ui: &mut UiState, f: impl FnOnce(&mut Edits, Option<&str>)) -> bool {
 }
 
 fn set_field(ui: &mut UiState, sec: Sec, id: &str, f: Field, v: Option<toml::Value>) -> bool {
+    if let Some(path) = flat_path(ui, sec, id, &f) {
+        return change(ui, |e, base| match v {
+            Some(v) => draft::set(e, &path, v),
+            None => draft::unset(e, base, &path),
+        });
+    }
     let Some(section) = sec.section() else {
         return false;
     };
@@ -593,7 +802,7 @@ fn edit_field(ui: &mut UiState, sec: Sec) {
     let (Some(e), Some(f)) = (sel_entry(ui, sec), sel_field(ui, sec)) else {
         return;
     };
-    if let Some(o) = &e.read_only {
+    if let Some(o) = field_ro(ui, sec, &e, &f) {
         let m = format!("Set in {o}: change it there.");
         say(ui, m);
         return;
@@ -674,6 +883,12 @@ fn commit_editor(ui: &mut UiState) -> bool {
             }
         },
         Target::NewId(sec) => add_entry(ui, *sec, &text),
+        Target::KeyFilter => {
+            let s = &mut ui.hub.settings;
+            s.keys_filter = text.clone();
+            s.entry = 0;
+            true
+        }
         Target::Rename(sec, from) => {
             let Some(section) = sec.section() else {
                 return true;
@@ -704,13 +919,34 @@ fn commit_editor(ui: &mut UiState) -> bool {
 
 /// Add an entry; the first environment becomes the default (plan 3 §3.7, the trap fix).
 fn add_entry(ui: &mut UiState, sec: Sec, id: &str) -> bool {
-    let Some(section) = sec.section() else {
-        return true;
-    };
     if id.is_empty() {
         say(ui, "Type an id first.");
         return false;
     }
+    if sec == Sec::Ledger {
+        // A price override: an empty `[ledger.prices.<model>]` (the built-in price until set).
+        if id.contains(['.', '"', ' ']) {
+            say(ui, "A model name without dots, quotes or spaces.");
+            return false;
+        }
+        let path = format!("ledger.prices.{id}");
+        let ok = change(ui, |e, _| {
+            draft::set(e, &path, toml::Value::Table(toml::Table::new()))
+        });
+        if ok {
+            select(ui, sec, &format!("price: {id}"));
+        }
+        return ok;
+    }
+    let Some(section) = sec.section() else {
+        return true;
+    };
+    // A subscription needs its kind; GitHub first (`kind` is a choice in the form).
+    let fields = if sec == Sec::Subscriptions {
+        vec![("kind".to_string(), toml::Value::String("github".into()))]
+    } else {
+        vec![]
+    };
     let first_env = sec == Sec::Environments
         && rendered(ui).is_ok_and(|r| r.cfg.environments.is_empty())
         && data(ui)
@@ -721,7 +957,7 @@ fn add_entry(ui: &mut UiState, sec: Sec, id: &str) -> bool {
         e.ops.push(Op::Add {
             section,
             id: id.to_string(),
-            fields: vec![],
+            fields,
         });
         if first_env {
             draft::set(
@@ -732,21 +968,41 @@ fn add_entry(ui: &mut UiState, sec: Sec, id: &str) -> bool {
         }
     });
     if ok {
-        let i = entries(ui, sec)
-            .iter()
-            .position(|e| e.id == id)
-            .unwrap_or(0);
-        let s = &mut ui.hub.settings;
-        s.entry = i;
-        s.field = 0;
-        s.focus = Focus::Fields;
+        select(ui, sec, id);
     }
     ok
 }
 
+/// Open the form of entry `id`.
+fn select(ui: &mut UiState, sec: Sec, id: &str) {
+    let i = entries(ui, sec)
+        .iter()
+        .position(|e| e.id == id)
+        .unwrap_or(0);
+    let s = &mut ui.hub.settings;
+    s.entry = i;
+    s.field = 0;
+    s.focus = Focus::Fields;
+}
+
 fn delete(ui: &mut UiState, sec: Sec) {
-    let Some(section) = sec.section() else { return };
     let Some(e) = sel_entry(ui, sec) else { return };
+    if sec.shape() == form::Shape::Flat {
+        let Some(g) = group(ui, sec, &e.id).filter(|g| g.removable) else {
+            return;
+        };
+        if e.mark == Mark::Removed {
+            return;
+        }
+        if matches!(&ui.hub.settings.prompt, Some(Prompt::Delete { id, .. }) if *id == e.id) {
+            ui.hub.settings.prompt = None;
+            change(ui, |x, base| draft::unset_tree(x, base, &g.path));
+        } else {
+            ui.hub.settings.prompt = Some(Prompt::Delete { sec, id: e.id });
+        }
+        return;
+    }
+    let Some(section) = sec.section() else { return };
     if let Some(o) = &e.read_only {
         let m = format!("Set in {o}: remove it there.");
         say(ui, m);
@@ -845,10 +1101,10 @@ fn go(ui: &mut UiState, sec: Sec) {
         s.list.filter = LineEdit::default();
         s.list.sel = Sec::ALL.iter().position(|x| *x == sec).unwrap_or(0);
     }
-    s.focus = if sec.section().is_some() {
-        Focus::Entries
-    } else {
+    s.focus = if sec.shape() == form::Shape::Overlay {
         Focus::Sections
+    } else {
+        Focus::Entries
     };
     s.entry = 0;
     s.field = 0;
@@ -871,7 +1127,30 @@ fn act(ui: &mut UiState, a: Act) -> Vec<Cmd> {
             return vec![Cmd::ReloadView(VIEW)];
         }
         Act::AskClaude => return vec![Cmd::ConfigureWithClaude(None)],
-        Act::OpenFile => return vec![Cmd::OpenConfigFile(None)],
+        Act::OpenFile => {
+            let wf = (sec == Sec::Workflows && focus != Focus::Sections)
+                .then(|| sel_entry(ui, sec))
+                .flatten()
+                .and_then(|e| data(ui).workflows.iter().find(|w| w.name == e.id).cloned());
+            return match wf {
+                Some(w) => request(ui, |seq| io::Request::OpenFile { seq, path: w.path }),
+                None => vec![Cmd::OpenConfigFile(None)],
+            };
+        }
+        Act::Test if sec == Sec::Notifications => {
+            return request(ui, |seq| io::Request::TestNotify { seq });
+        }
+        Act::Pause if sec == Sec::Subscriptions && focus != Focus::Sections => {
+            if let Some(e) = sel_entry(ui, sec) {
+                match ui.subs.iter().find(|x| x.id == e.id) {
+                    Some(x) => return vec![Cmd::SubPause(e.id, !x.paused)],
+                    None => say(
+                        ui,
+                        format!("{} is not running: save it, then restart Neil.", e.id),
+                    ),
+                }
+            }
+        }
         Act::Diff => {
             let s = &mut ui.hub.settings;
             s.diff = !s.diff;
@@ -887,12 +1166,16 @@ fn act(ui: &mut UiState, a: Act) -> Vec<Cmd> {
             }
             if focus == Focus::Fields
                 && let (Some(e), Some(f)) = (sel_entry(ui, sec), sel_field(ui, sec))
-                && e.read_only.is_none()
             {
-                set_field(ui, sec, &e.id, f, None);
+                match field_ro(ui, sec, &e, &f) {
+                    Some(o) => say(ui, format!("Set in {o}: change it there.")),
+                    None => {
+                        set_field(ui, sec, &e.id, f, None);
+                    }
+                }
             }
         }
-        Act::Add if sec.section().is_some() => {
+        Act::Add if sec.section().is_some() || sec == Sec::Ledger => {
             ui.hub.settings.focus = Focus::Entries;
             open_editor(ui, Target::NewId(sec), "", false);
         }
@@ -934,6 +1217,14 @@ fn act(ui: &mut UiState, a: Act) -> Vec<Cmd> {
         _ => {}
     }
     vec![]
+}
+
+/// Hand a request to the app and reload the view to take its outcome.
+fn request(ui: &mut UiState, r: impl FnOnce(u64) -> io::Request) -> Vec<Cmd> {
+    let seq = io::next_seq();
+    io::post(r(seq));
+    ui.hub.settings.pending = Some(seq);
+    vec![Cmd::ReloadView(VIEW)]
 }
 
 /// Choose in the open picker.
@@ -1053,6 +1344,7 @@ pub fn reduce(ui: &mut UiState, a: &Action, _ctx: &ReduceCtx) -> Option<Vec<Cmd>
                     Sec::Integrations => vec![Cmd::OpenIntegrations(None)],
                     Sec::ConfigFile => vec![Cmd::OpenConfigFile(None)],
                     _ => {
+                        s.keys_filter.clear();
                         s.focus = Focus::Entries;
                         s.entry = 0;
                         s.field = 0;
@@ -1078,7 +1370,9 @@ pub fn reduce(ui: &mut UiState, a: &Action, _ctx: &ReduceCtx) -> Option<Vec<Cmd>
                 let n = if focus == Focus::Entries {
                     entries(ui, sec).len()
                 } else {
-                    form::fields(sec).len()
+                    sel_entry(ui, sec)
+                        .map(|e| entry_fields(ui, sec, &e.id).len())
+                        .unwrap_or(0)
                 };
                 let s = &mut ui.hub.settings;
                 let cur = if focus == Focus::Entries {
@@ -1100,18 +1394,41 @@ pub fn reduce(ui: &mut UiState, a: &Action, _ctx: &ReduceCtx) -> Option<Vec<Cmd>
             }
             if open {
                 if focus == Focus::Entries {
-                    if !entries(ui, sec).is_empty() {
-                        let s = &mut ui.hub.settings;
-                        s.focus = Focus::Fields;
-                        s.field = 0;
-                    }
+                    open_entry(ui, sec);
                 } else {
                     edit_field(ui, sec);
                 }
                 return Some(vec![]);
             }
+            if matches!(a, Action::Filter) && sec == Sec::Keys {
+                let f = ui.hub.settings.keys_filter.clone();
+                open_editor(ui, Target::KeyFilter, &f, false);
+                return Some(vec![]);
+            }
             // The list keys are the section list's; nothing else here.
             Some(vec![])
+        }
+    }
+}
+
+/// `enter` on an entry: its form; a workflow's run log; a table with no form says how to
+/// change it.
+fn open_entry(ui: &mut UiState, sec: Sec) {
+    let Some(e) = sel_entry(ui, sec) else { return };
+    match sec {
+        Sec::Workflows => ui.wf_log_open = true,
+        Sec::Keys => say(
+            ui,
+            "Your own keys go in [[bind]] (ctrl+e or ask Claude with c).",
+        ),
+        _ if entry_fields(ui, sec, &e.id).is_empty() => say(
+            ui,
+            "Read-only here: edit it in the file (ctrl+e) or ask Claude (c).",
+        ),
+        _ => {
+            let s = &mut ui.hub.settings;
+            s.focus = Focus::Fields;
+            s.field = 0;
         }
     }
 }
@@ -1168,6 +1485,37 @@ fn caret(l: &LineEdit) -> String {
 }
 
 fn summary(ui: &UiState, sec: Sec, id: &str) -> String {
+    if sec == Sec::Subscriptions {
+        let state = match ui.subs.iter().find(|x| x.id == id) {
+            Some(x) if x.paused => format!("paused · {}", x.detail),
+            Some(x) => format!("running · {}", x.detail),
+            None => "not running (save, then restart)".into(),
+        };
+        let kind = form::fields(sec)
+            .into_iter()
+            .find(|f| f.name == "kind")
+            .and_then(|f| field_value(ui, sec, id, &f))
+            .map(|v| form::show(&v))
+            .unwrap_or_default();
+        return format!("{kind:<7} {state}");
+    }
+    if sec == Sec::Workflows {
+        return data(ui)
+            .workflows
+            .iter()
+            .find(|w| w.name == id)
+            .map(|w| {
+                let mut v: Vec<&str> = [w.schedule.as_str(), w.last_run.as_str(), &w.trust]
+                    .into_iter()
+                    .filter(|x| !x.is_empty())
+                    .collect();
+                if !w.errors.is_empty() {
+                    v.push("invalid");
+                }
+                v.join(" · ")
+            })
+            .unwrap_or_default();
+    }
     let Some(f) = form::fields(sec).into_iter().find(|f| {
         matches!(
             (sec, f.name),
@@ -1211,7 +1559,7 @@ fn entry_line(ui: &UiState, sec: Sec, e: &Entry, sel: bool) -> String {
 
 fn field_lines(ui: &UiState, sec: Sec, e: &Entry, out: &mut Vec<String>) {
     let s = st(ui);
-    let fields = form::fields(sec);
+    let fields = entry_fields(ui, sec, &e.id);
     for (i, f) in fields.iter().enumerate() {
         let sel = s.focus == Focus::Fields && i == s.field.min(fields.len().saturating_sub(1));
         let editing = s.editor.as_ref().filter(|ed| {
@@ -1228,7 +1576,14 @@ fn field_lines(ui: &UiState, sec: Sec, e: &Entry, out: &mut Vec<String>) {
             },
         };
         let cur = if sel { '▸' } else { ' ' };
-        out.push(format!("{cur}   {:<22} {val}", f.name.replace('_', " ")));
+        let ro = field_ro(ui, sec, e, f)
+            .filter(|_| e.read_only.is_none())
+            .map(|o| format!("   (set in {o})"))
+            .unwrap_or_default();
+        out.push(format!(
+            "{cur}   {:<22} {val}{ro}",
+            f.name.replace('_', " ")
+        ));
         if let Some(err) = editing.and_then(|ed| ed.error.as_ref()) {
             out.push(format!("      ! {err}"));
         }
@@ -1312,15 +1667,17 @@ pub fn detail(ui: &UiState) -> Vec<String> {
             Sec::ConfigFile => "Enter (or ctrl+e) opens your user config file.".into(),
             _ => format!("Enter opens {}.", sec.label()),
         });
-        if !d.ignored.is_empty() {
-            v.push(format!(
-                "Ignored keys of ./neil.toml (project files may change display settings only): {}",
-                d.ignored.join(", ")
-            ));
-        }
+        ignored(d, &mut v);
         return v;
     }
+    if sec == Sec::Advanced {
+        ignored(d, &mut v);
+    }
     let es = entries(ui, sec);
+    if sec == Sec::Keys {
+        keys_lines(ui, &es, &mut v);
+        return v;
+    }
     if let Some(Editor {
         target: Target::NewId(_),
         line,
@@ -1340,6 +1697,8 @@ pub fn detail(ui: &UiState) -> Vec<String> {
         v.push(match sec {
             Sec::Environments => "  default (built in) · Claude's default cloud environment · replaced when you add an environment (a)".into(),
             Sec::Profiles => "  default (built in) · your own Claude login · a adds a profile".into(),
+            Sec::Subscriptions => "  No subscriptions yet: a adds one (GitHub first; kind switches to a Claude connector).".into(),
+            Sec::Workflows => "  No workflow files in your workflows folder (docs/WORKFLOWS.md).".into(),
             _ => "  No repositories yet: a adds one (owner/name).".into(),
         });
         return v;
@@ -1362,8 +1721,31 @@ pub fn detail(ui: &UiState) -> Vec<String> {
         v.push(line);
     }
     let e = &es[sel];
+    if sec == Sec::Workflows {
+        if let Some(w) = d.workflows.iter().find(|w| w.name == e.id) {
+            v.push(format!("── {} ──", w.name));
+            v.push(format!("    file       {}", w.path));
+            for er in &w.errors {
+                v.push(format!("    ! {er}"));
+            }
+            v.push("    enter: run log · ctrl+e: open the file".into());
+        }
+        return v;
+    }
     v.push(format!("── {} ──", e.id));
-    field_lines(ui, sec, e, &mut v);
+    match group(ui, sec, &e.id).filter(|g| g.doc.is_empty()) {
+        Some(g) => {
+            let t = rendered(ui).ok().and_then(|r| form::tree(&r.cfg));
+            let val = t.as_ref().and_then(|t| form::walk(t, &g.path));
+            v.extend(
+                form::toml_lines(val, &g.path)
+                    .into_iter()
+                    .map(|l| format!("    {l}")),
+            );
+            v.push("    (read-only here: ctrl+e opens the file, c asks Claude)".into());
+        }
+        None => field_lines(ui, sec, e, &mut v),
+    }
     if sec == Sec::Profiles
         && let Ok(r) = rendered(ui)
         && r.cfg.profiles.len() > 1
@@ -1372,6 +1754,67 @@ pub fn detail(ui: &UiState) -> Vec<String> {
         v.push("! Several profiles and none is the default: the first by name is used. * makes the selected one the default.".into());
     }
     v
+}
+
+fn ignored(d: &Data, v: &mut Vec<String>) {
+    if !d.ignored.is_empty() {
+        v.push(format!(
+            "Ignored keys of ./neil.toml (project files may change display settings only): {}",
+            d.ignored.join(", ")
+        ));
+    }
+}
+
+/// The Keys table: action, chords (yours from `[[bind]]` first), scope, what it does.
+fn keys_lines(ui: &UiState, es: &[Entry], v: &mut Vec<String>) {
+    let s = st(ui);
+    match &s.editor {
+        Some(Editor {
+            target: Target::KeyFilter,
+            line,
+            ..
+        }) => v.push(format!("/ {}", caret(line))),
+        _ if !s.keys_filter.is_empty() => v.push(format!("/ {}", s.keys_filter)),
+        _ => {}
+    }
+    let binds = rendered(ui).map(|r| r.cfg.bind).unwrap_or_default();
+    v.push(format!(
+        "  {:<30} {:<18} {:<10} WHAT",
+        "ACTION", "KEYS", "WHERE"
+    ));
+    let sel = s.entry.min(es.len().saturating_sub(1));
+    for (i, e) in es.iter().enumerate() {
+        let Some(x) = crate::registry::SPECS.iter().find(|x| x.name == e.id) else {
+            continue;
+        };
+        let mut keys: Vec<String> = binds
+            .iter()
+            .filter(|b| b.action == x.name)
+            .map(|b| format!("{} (yours)", b.key))
+            .collect();
+        keys.extend(x.default_chords.iter().map(|c| match *c {
+            " " => "space".to_string(),
+            c => c.to_string(),
+        }));
+        let scope = match x.scope {
+            Scope::Global => "everywhere",
+            Scope::View(w) => w.name(),
+        };
+        let cur = if i == sel && s.focus == Focus::Entries {
+            '▸'
+        } else {
+            ' '
+        };
+        let label = x.label.split('{').next().unwrap_or(x.label).trim();
+        v.push(format!(
+            "{cur} {:<30} {:<18} {scope:<10} {label}",
+            x.name,
+            keys.join(", ")
+        ));
+    }
+    if es.is_empty() {
+        v.push("  (no action matches the filter)".into());
+    }
 }
 
 pub fn inspector(ui: &UiState) -> Vec<(String, String)> {
@@ -1506,16 +1949,37 @@ pub fn footer(ui: &UiState, km: &Keymap) -> Vec<Hint> {
     let n = changes(ui);
     let mut h: Vec<Hint> = match s.focus {
         Focus::Sections => super::list_hints(km, "open"),
-        Focus::Entries => [
-            (Action::AnswerEnter, "fields"),
-            (Action::Settings(Act::Add), "add"),
-            (Action::Settings(Act::Delete), "delete"),
-            (Action::Settings(Act::Rename), "rename"),
-            (Action::Settings(Act::MakeDefault), "default"),
-        ]
-        .iter()
-        .filter_map(|(a, l)| hint(km, a, l))
-        .collect(),
+        Focus::Entries => {
+            let sec = section(ui);
+            let keys: Vec<(Action, &str)> = match sec {
+                Sec::Keys => vec![(Action::Filter, "filter")],
+                Sec::Workflows => vec![
+                    (Action::AnswerEnter, "run log"),
+                    (Action::Settings(Act::OpenFile), "open file"),
+                ],
+                Sec::Ledger => vec![
+                    (Action::AnswerEnter, "fields"),
+                    (Action::Settings(Act::Add), "add price"),
+                    (Action::Settings(Act::Delete), "delete"),
+                ],
+                Sec::Subscriptions => vec![
+                    (Action::AnswerEnter, "fields"),
+                    (Action::Settings(Act::Add), "add"),
+                    (Action::Settings(Act::Delete), "delete"),
+                    (Action::Settings(Act::Rename), "rename"),
+                    (Action::Settings(Act::Pause), "pause"),
+                ],
+                s if s.shape() == form::Shape::Flat => vec![(Action::AnswerEnter, "fields")],
+                _ => vec![
+                    (Action::AnswerEnter, "fields"),
+                    (Action::Settings(Act::Add), "add"),
+                    (Action::Settings(Act::Delete), "delete"),
+                    (Action::Settings(Act::Rename), "rename"),
+                    (Action::Settings(Act::MakeDefault), "default"),
+                ],
+            };
+            keys.iter().filter_map(|(a, l)| hint(km, a, l)).collect()
+        }
         Focus::Fields => [
             (Action::AnswerEnter, "edit"),
             (Action::Settings(Act::Toggle), "toggle"),
@@ -1532,6 +1996,9 @@ pub fn footer(ui: &UiState, km: &Keymap) -> Vec<Hint> {
             &Action::Settings(Act::Save),
             &format!("save ({n})"),
         ));
+    }
+    if s.focus != Focus::Sections && section(ui) == Sec::Notifications {
+        h.extend(hint(km, &Action::Settings(Act::Test), "test"));
     }
     h.extend(hint(km, &Action::Settings(Act::AskClaude), "ask Claude"));
     super::footer_with(km, h)
@@ -1580,3 +2047,5 @@ pub fn palette(_ui: &UiState) -> Vec<(String, Action)> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_more;
