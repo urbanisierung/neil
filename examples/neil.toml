@@ -41,6 +41,32 @@ id = "prs"
 kind = "github_pr"
 every_secs = 60
 
+# Subscriptions: watch things outside Neil and react (docs/SUBSCRIPTIONS.md).
+# GitHub: polled with `gh api` (ETag, so an unchanged repository costs nothing).
+[[subscription]]
+id = "acme-deploys"
+kind = "github"
+repos = ["acme/api"]
+events = ["label_added", "ci_failed", "review_requested"]
+labels = ["deploy"]
+ignore_authors = ["dependabot[bot]"]
+every_secs = 60
+notify = true
+
+# A Claude connector (here Slack): `claude -p --model haiku` with read tools only,
+# at most `max_runs_per_day` runs.
+[[subscription]]
+id = "deploys-channel"
+kind = "claude"
+enabled = false
+connector = "slack"
+target = "#deploys"
+tools = ["slack_read_channel"]
+model = "haiku"
+every_secs = 900
+max_runs_per_day = 32
+notify = true
+
 # A prompt waits for you (`vt.decision`), or a first-run / trust / login / "Press Enter"
 # screen does (`vt.blocked`).
 [[state]]

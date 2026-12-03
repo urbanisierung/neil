@@ -222,6 +222,17 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     c.environments = merge_environments(base.environments, over.environments);
     c.repos = merge_repos(base.repos, over.repos);
     c.source = pick(base.source, over.source);
+    // Merged by id: a later layer replaces a subscription of the same id, adds the others.
+    c.subscription = {
+        let mut v = base.subscription;
+        for s in over.subscription {
+            match v.iter_mut().find(|b| b.id == s.id) {
+                Some(b) => *b = s,
+                None => v.push(s),
+            }
+        }
+        v
+    };
     c.state = pick(base.state, over.state);
     c.attention = pick(base.attention, over.attention);
     c.queue = pick(base.queue, over.queue);

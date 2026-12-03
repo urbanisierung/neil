@@ -7,6 +7,7 @@ mod overlay;
 mod prs;
 mod resume;
 mod sessions;
+mod subs;
 mod threads;
 
 pub use backup::{
@@ -18,6 +19,7 @@ pub use overlay::OverlayRow;
 pub use prs::PrTrackerRow;
 pub use resume::{ResumeRow, ResumeState};
 pub use sessions::{SessionFilter, SessionRow, SessionStatus};
+pub use subs::SubRow;
 pub use threads::ThreadRow;
 
 pub type Result<T> = std::result::Result<T, StorageError>;

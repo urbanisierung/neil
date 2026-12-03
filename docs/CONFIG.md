@@ -105,6 +105,20 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `source.id` | Short name of an outside feed Neil reads (pull requests). | none |
 | `source.kind` | The kind of outside feed, for example `github_pr`. | none |
 | `source.every_secs` | How often Neil reads that feed. | `60` |
+| `subscription.id` | Short name of something outside Neil you watch. | none |
+| `subscription.kind` | What to watch: `github` repositories or a `claude` connector. | none |
+| `subscription.enabled` | Turn this subscription on or off. | `true` |
+| `subscription.every_secs` | Seconds between two looks. | `60` github, `900` claude |
+| `subscription.notify` | Also show a desktop notification for each new event. | `false` |
+| `subscription.repos` | GitHub repositories to watch, as owner/name. | none |
+| `subscription.events` | Which GitHub events to report. | all |
+| `subscription.labels` | Report label events only for these labels. | any |
+| `subscription.ignore_authors` | Ignore events by these GitHub logins, for example bots. | none |
+| `subscription.connector` | The Claude connector (MCP server) to read, for example `slack`. | none |
+| `subscription.target` | What to read with it, for example a channel name. | none |
+| `subscription.tools` | Read tools of that connector Claude may use. | Slack read tools |
+| `subscription.model` | The Claude model for each look. | `haiku` |
+| `subscription.max_runs_per_day` | Most looks per day; it stops for the day after that. | `48` |
 | `state.name` | Name of a session state. | built-in set |
 | `state.light` | The status colour of that state. | none |
 | `state.enter` | The rule that puts a session into that state. | empty |
@@ -154,7 +168,6 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `backup.keep` | How many database copies are kept. | `7` |
 | `backup.interval_secs` | How often a database copy is made, in seconds; 0 is off. | off |
 | `update.auto` | Check for a new Neil version at start. | `true` |
-
 <!-- config-docs:end -->
 
 ### Built-in states and attention rules

@@ -6,6 +6,7 @@ pub mod narrow;
 pub mod origin;
 pub mod profile;
 pub mod schema;
+pub mod subscription;
 pub mod validate;
 
 pub use defaults::{default_attention, default_states, with_default_rules};
@@ -22,4 +23,5 @@ pub use profile::{
     valid_profile_name,
 };
 pub use schema::*;
+pub use subscription::{Subscription, validate_subscription};
 pub use validate::{ValidateCtx, validate, warnings};

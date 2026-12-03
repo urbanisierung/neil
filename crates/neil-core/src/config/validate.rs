@@ -31,6 +31,14 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
     );
     dups("repos", cfg.repos.iter().map(|x| x.slug.as_str()), &mut e);
     dups("source", cfg.source.iter().map(|x| x.id.as_str()), &mut e);
+    dups(
+        "subscription",
+        cfg.subscription.iter().map(|x| x.id.as_str()),
+        &mut e,
+    );
+    for s in &cfg.subscription {
+        e.extend(super::subscription::validate_subscription(s));
+    }
     dups("state", cfg.state.iter().map(|x| x.name.as_str()), &mut e);
     dups(
         "attention",

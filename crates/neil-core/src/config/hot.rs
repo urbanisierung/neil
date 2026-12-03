@@ -28,6 +28,7 @@ pub fn classify(old: &Config, new: &Config) -> Reload {
             old.global.data_dir != new.global.data_dir,
         ),
         ("source", old.source != new.source),
+        ("subscription", old.subscription != new.subscription),
         ("surface", old.surface != new.surface),
         ("web", old.web != new.web),
         ("bind", old.bind != new.bind),

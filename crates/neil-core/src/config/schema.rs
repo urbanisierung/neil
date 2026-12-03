@@ -509,6 +509,7 @@ pub struct Config {
     pub environments: Vec<Environment>,
     pub repos: Vec<Repo>,
     pub source: Vec<Source>,
+    pub subscription: Vec<super::subscription::Subscription>,
     pub state: Vec<StateRule>,
     pub flow: BTreeMap<String, Flow>,
     pub attention: Vec<Attention>,
@@ -528,13 +529,14 @@ pub struct Config {
 }
 
 /// Event kinds a native notification can announce (`[notify.kinds.<kind>]`).
-pub const NOTIFY_KINDS: [&str; 7] = [
+pub const NOTIFY_KINDS: [&str; 8] = [
     "question_waiting",
     "session_done",
     "session_failed",
     "ci_failed",
     "review_comment",
     "workflow_done",
+    "subscription",
     "test",
 ];
 pub const NOTIFY_URGENCIES: [&str; 3] = ["low", "normal", "critical"];

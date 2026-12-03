@@ -12,6 +12,7 @@ const ARRAY_TABLES: &[&str] = &[
     "environments",
     "repos",
     "source",
+    "subscription",
     "state",
     "attention",
     "queue",
