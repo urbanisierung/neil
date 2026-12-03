@@ -12,6 +12,12 @@
 #   ONLY=info scripts/ui-shots.sh  # only the session info panel shots (90-91)
 #   ONLY=pick scripts/ui-shots.sh  # only the folder / repository picking shots (92-97)
 #   ONLY=integrations scripts/ui-shots.sh  # only the integrations hub shots (100-105)
+#   ONLY=nav scripts/ui-shots.sh      # the six views in a row: ctrl+1..6, tab / shift+tab, ctrl+, (120, 121)
+#   ONLY=prs scripts/ui-shots.sh      # the PRs view (122-123)
+#   ONLY=feed scripts/ui-shots.sh     # the Feed view (124-125)
+#   ONLY=ledger scripts/ui-shots.sh   # the Ledger view (126-129)
+#   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
+#   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=docs/screenshots
@@ -466,6 +472,89 @@ key Escape; key ctrl+t; sleep 0.6
 key ctrl+p; typ "connect"        # every integration from the palette
 shot 105-palette-connect
 key Escape
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == nav ]]; then
+# --- the six views (`neil demo` seeds every one; view switching: docs/UX.md "Views") ---------
+launch demo; fit "$W" "$H"; sleep 1.0
+park
+key ctrl+3; sleep 1.5
+key Tab; sleep 1.2              # Tab: next view (Ledger), shift+Tab goes back
+key ctrl+p; typ "feed"; sleep 0.8
+shot 120-palette-views           # the palette lists the views as "go to" commands
+key Escape
+key ctrl+1; sleep 1.0
+key ctrl+comma; sleep 1.2        # Settings
+shot 121-settings-by-chord
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == prs ]]; then
+launch demo; fit "$W" "$H"; sleep 1.0
+park
+key ctrl+2; sleep 1.8
+shot 122-prs                     # needs me / waiting / mine, not from Neil / review requested
+key j; sleep 0.8
+shot 123-prs-detail
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == feed ]]; then
+launch demo; fit "$W" "$H"; sleep 1.0
+park
+key ctrl+3; sleep 1.8
+key j; sleep 0.8
+shot 124-feed                    # one row per subscription event, unread first
+key space; sleep 0.8; key j; key space; sleep 0.8   # Space: mark read and move on
+shot 125-feed-read
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == ledger ]]; then
+launch demo; fit "$W" "$H"; sleep 1.0
+park
+key ctrl+4; sleep 1.8
+key j; sleep 0.8
+shot 126-ledger-days             # cloud sessions have no cost data: "unknown", never a guess
+key v; sleep 1.0
+shot 127-ledger-sessions
+key v; sleep 1.0
+shot 128-ledger-models
+key v; key v; key v; sleep 1.0
+shot 129-ledger-learnings        # the learnings mode of the Ledger
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == diary ]]; then
+launch demo; fit "$W" "$H"; sleep 1.0
+park
+key ctrl+5; sleep 1.8
+shot 130-diary                   # weeks, days and sessions with their topic and summary
+key j; key l; key j; sleep 0.8   # day, into the detail, second session
+key shift+t; sleep 1.0
+shot 131-diary-topic-prompt      # the prompt for an area / topic (new ones are created)
+key Escape; sleep 0.6
+key shift+l; typ "Keep handlers under 40 lines"
+shot 132-diary-learning-prompt
+key Escape; sleep 0.6
+key shift+m; sleep 1.5
+shot 133-memory-overlay          # read-only: CLAUDE.md and Claude's memory files
+key Escape; sleep 0.6
+key v; sleep 1.0
+shot 134-diary-topics            # the same sessions by area / topic
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == settings ]]; then
+launch demo; fit "$W" "$H"; sleep 1.0
+park
+key ctrl+6; sleep 1.8
+shot 136-settings                # the sections of the config; the demo edits a file in its own dir
+key j; key j; key Return; sleep 0.8
+shot 137-settings-entries
+key Return; sleep 0.8; key Return; sleep 1.0   # fields; edit the first one
+typ "xy"
+shot 138-settings-edit           # the draft is checked while you type
+key Return; sleep 1.2
+shot 139-settings-draft          # "1 change" on the tab and the section; Ctrl+S writes the file
+key ctrl+s; sleep 2.5
+key ctrl+z; sleep 2.5            # undo the last save
+shot 140-settings-undo
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == info ]]; then

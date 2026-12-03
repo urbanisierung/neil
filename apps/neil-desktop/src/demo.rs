@@ -765,8 +765,9 @@ pub async fn run() -> Result<ExitCode> {
 /// Claude's memory files and the repository's `CLAUDE.md` for the memory overlay: the demo
 /// profiles' config dir is `<dir>/claude`, and the checkout of every demo repo is `dir`.
 fn seed_memory(dir: &std::path::Path) -> Result<()> {
-    let mem = neil_core::ledger::paths::project_dir(&dir.join("claude"), &dir.display().to_string())
-        .join("memory");
+    let mem =
+        neil_core::ledger::paths::project_dir(&dir.join("claude"), &dir.display().to_string())
+            .join("memory");
     std::fs::create_dir_all(&mem)?;
     std::fs::write(
         mem.join("MEMORY.md"),
@@ -890,11 +891,51 @@ fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> 
         fetched_at: now,
     };
     for p in [
-        pr("acme/api", 491, "review", "Add idempotency keys to POST /payments", "jo-lin", false, 1_800),
-        pr("acme/web", 130, "review", "Move theme tokens to CSS variables", "priya", false, 9_400),
-        pr("acme/payments", 57, "review", "Retry webhooks with backoff", "sam", true, 26_000),
-        pr("acme/api", 488, "author", "Fix pagination cursor off-by-one", "you", false, 3_100),
-        pr("acme/web", 127, "author", "Docs: release flow diagram", "you", true, 61_000),
+        pr(
+            "acme/api",
+            491,
+            "review",
+            "Add idempotency keys to POST /payments",
+            "jo-lin",
+            false,
+            1_800,
+        ),
+        pr(
+            "acme/web",
+            130,
+            "review",
+            "Move theme tokens to CSS variables",
+            "priya",
+            false,
+            9_400,
+        ),
+        pr(
+            "acme/payments",
+            57,
+            "review",
+            "Retry webhooks with backoff",
+            "sam",
+            true,
+            26_000,
+        ),
+        pr(
+            "acme/api",
+            488,
+            "author",
+            "Fix pagination cursor off-by-one",
+            "you",
+            false,
+            3_100,
+        ),
+        pr(
+            "acme/web",
+            127,
+            "author",
+            "Docs: release flow diagram",
+            "you",
+            true,
+            61_000,
+        ),
     ] {
         db.upsert_ext_pr(&p)?;
     }
@@ -910,12 +951,36 @@ fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> 
             now - ago,
         )
     };
-    ev(240, "gh.review_requested", json!({"sub": "acme-deploys", "repo": "acme/api", "number": 491, "actor": "jo-lin", "title": "Add idempotency keys to POST /payments"}))?;
-    ev(1_300, "gh.ci_failed", json!({"sub": "acme-deploys", "repo": "acme/api", "number": 479, "title": "Paginate list endpoints", "body": "7 checks failing: unit (ubuntu), clippy, e2e-auth"}))?;
-    ev(4_000, "gh.label_added", json!({"sub": "acme-deploys", "repo": "acme/api", "number": 482, "label": "deploy", "actor": "sam"}))?;
-    ev(9_000, "gh.pr_merged", json!({"sub": "acme-deploys", "repo": "acme/web", "number": 88, "actor": "priya", "title": "Document the release flow"}))?;
-    ev(20_000, "claude.message", json!({"sub": "deploys-channel", "author": "ops-bot", "target": "#deploys", "text": "Deploy of api v2.14 finished; error rate steady at 0.2%."}))?;
-    ev(50_000, "sub.failed", json!({"sub": "deploys-channel", "error": "connector slack: not signed in"}))?;
+    ev(
+        240,
+        "gh.review_requested",
+        json!({"sub": "acme-deploys", "repo": "acme/api", "number": 491, "actor": "jo-lin", "title": "Add idempotency keys to POST /payments"}),
+    )?;
+    ev(
+        1_300,
+        "gh.ci_failed",
+        json!({"sub": "acme-deploys", "repo": "acme/api", "number": 479, "title": "Paginate list endpoints", "body": "7 checks failing: unit (ubuntu), clippy, e2e-auth"}),
+    )?;
+    ev(
+        4_000,
+        "gh.label_added",
+        json!({"sub": "acme-deploys", "repo": "acme/api", "number": 482, "label": "deploy", "actor": "sam"}),
+    )?;
+    ev(
+        9_000,
+        "gh.pr_merged",
+        json!({"sub": "acme-deploys", "repo": "acme/web", "number": 88, "actor": "priya", "title": "Document the release flow"}),
+    )?;
+    ev(
+        20_000,
+        "claude.message",
+        json!({"sub": "deploys-channel", "author": "ops-bot", "target": "#deploys", "text": "Deploy of api v2.14 finished; error rate steady at 0.2%."}),
+    )?;
+    ev(
+        50_000,
+        "sub.failed",
+        json!({"sub": "deploys-channel", "error": "connector slack: not signed in"}),
+    )?;
     ev(51_000, "sub.recovered", json!({"sub": "deploys-channel"}))?;
     db.put_sub(&SubRow {
         id: "acme-deploys".into(),
@@ -934,7 +999,13 @@ fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> 
         ..Default::default()
     })?;
     // Three of the events are read.
-    db.ui_kv_set("feed.read_upto", &db.recent_events(&["gh.pr_merged"], 1)?.first().map_or(0, |e| e.id).to_string())?;
+    db.ui_kv_set(
+        "feed.read_upto",
+        &db.recent_events(&["gh.pr_merged"], 1)?
+            .first()
+            .map_or(0, |e| e.id)
+            .to_string(),
+    )?;
     // --- diary: areas, topics, summaries, learnings ------------------------------------------
     let auth = db.create_topic(None, "Auth and tokens", now - 5 * 86_400)?;
     let rot = db.create_topic(Some(auth), "Token rotation", now - 5 * 86_400)?;
@@ -956,24 +1027,68 @@ fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> 
         }
     }
     for (k, text, origin) in [
-        ("auth", "Moved refresh tokens to a rotating family with a 60 s grace window; old tokens stay valid during the window so mobile clients on a slow network do not log out.", "user"),
-        ("page", "Switched list endpoints from offset to opaque cursors. Checks fail on the e2e suite, which still passes `offset=`.", "accepted"),
-        ("dark", "Theme tokens now come from CSS variables; two snapshots are stale after the change.", "proposed"),
-        ("flaky", "The upload test races the temp-dir cleanup; waiting on the writer handle makes it stable.", "proposed"),
+        (
+            "auth",
+            "Moved refresh tokens to a rotating family with a 60 s grace window; old tokens stay valid during the window so mobile clients on a slow network do not log out.",
+            "user",
+        ),
+        (
+            "page",
+            "Switched list endpoints from offset to opaque cursors. Checks fail on the e2e suite, which still passes `offset=`.",
+            "accepted",
+        ),
+        (
+            "dark",
+            "Theme tokens now come from CSS variables; two snapshots are stale after the change.",
+            "proposed",
+        ),
+        (
+            "flaky",
+            "The upload test races the temp-dir cleanup; waiting on the writer handle makes it stable.",
+            "proposed",
+        ),
     ] {
         if let Some(id) = sid(k) {
             db.put_session_summary(&SessionSummaryRow {
                 session_id: id,
                 text: text.into(),
                 origin: origin.into(),
-                model: if origin == "user" { String::new() } else { "claude-haiku-4-5".into() },
+                model: if origin == "user" {
+                    String::new()
+                } else {
+                    "claude-haiku-4-5".into()
+                },
                 created_at: now - 600,
             })?;
         }
     }
-    db.add_learning(sid("auth").as_deref(), Some(rot), "rule", "Never rotate a refresh token without a grace window for in-flight requests.", "accepted", "user", now - 3 * 86_400)?;
-    db.add_learning(sid("page").as_deref(), Some(page), "learning", "The e2e client still sends `offset=`; check consumers before dropping a query parameter.", "proposed", "summariser", now - 3_600)?;
-    db.add_learning(sid("flaky").as_deref(), Some(auth), "todo", "Add a retry-free CI job for the upload suite to catch races early.", "proposed", "summariser", now - 7_200)?;
+    db.add_learning(
+        sid("auth").as_deref(),
+        Some(rot),
+        "rule",
+        "Never rotate a refresh token without a grace window for in-flight requests.",
+        "accepted",
+        "user",
+        now - 3 * 86_400,
+    )?;
+    db.add_learning(
+        sid("page").as_deref(),
+        Some(page),
+        "learning",
+        "The e2e client still sends `offset=`; check consumers before dropping a query parameter.",
+        "proposed",
+        "summariser",
+        now - 3_600,
+    )?;
+    db.add_learning(
+        sid("flaky").as_deref(),
+        Some(auth),
+        "todo",
+        "Add a retry-free CI job for the upload suite to catch races early.",
+        "proposed",
+        "summariser",
+        now - 7_200,
+    )?;
     db.add_learning(sid("dark").as_deref(), Some(web), "learning", "Snapshots under web/tests/__snapshots__ must be regenerated with `npm run snap`, not by hand.", "accepted", "summariser", now - 86_400)?;
     Ok(())
 }
@@ -1245,7 +1360,15 @@ mod tests {
         let db = neil_storage::Db::open_in_memory().unwrap();
         let now = 1_800_000_000;
         let mut ids = HashMap::new();
-        for k in ["flaky", "deps", "auth-tests", "docs", "auth", "page", "dark"] {
+        for k in [
+            "flaky",
+            "deps",
+            "auth-tests",
+            "docs",
+            "auth",
+            "page",
+            "dark",
+        ] {
             let id = SessionId::new();
             db.insert_session(&SessionRow {
                 id: id.clone(),
@@ -1287,15 +1410,25 @@ mod tests {
         );
         use neil_ui::registry::ViewId;
         use neil_ui::views::ViewData;
-        let Some(ViewData::Prs(p)) = hub.load(ViewId::Prs) else { panic!() };
+        let Some(ViewData::Prs(p)) = hub.load(ViewId::Prs) else {
+            panic!()
+        };
         assert!(!p.ext.is_empty());
-        let Some(ViewData::Feed(f)) = hub.load(ViewId::Feed) else { panic!() };
+        let Some(ViewData::Feed(f)) = hub.load(ViewId::Feed) else {
+            panic!()
+        };
         assert!(f.events.len() >= 5 && !f.subs.is_empty());
-        let Some(ViewData::Ledger(l)) = hub.load(ViewId::Ledger) else { panic!() };
+        let Some(ViewData::Ledger(l)) = hub.load(ViewId::Ledger) else {
+            panic!()
+        };
         assert!(!l.rows.is_empty() && !l.sessions.is_empty());
-        let Some(ViewData::Diary(d)) = hub.load(ViewId::Diary) else { panic!() };
+        let Some(ViewData::Diary(d)) = hub.load(ViewId::Diary) else {
+            panic!()
+        };
         assert!(!d.topics.is_empty() && !d.learnings.is_empty());
-        let Some(ViewData::Settings(_)) = hub.load(ViewId::Settings) else { panic!() };
+        let Some(ViewData::Settings(_)) = hub.load(ViewId::Settings) else {
+            panic!()
+        };
     }
 
     #[test]

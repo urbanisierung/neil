@@ -133,6 +133,153 @@ modifiers and are not taken by the renderer. So the defaults are `Ctrl+digit`, w
 `Alt` fallback. macOS and Windows were not checked; `Tab`, `Shift+Tab` and the palette work
 on every platform.
 
+## Keys per view
+
+These tables come from the live action registry (`crates/neil-ui/src/registry.rs`) and are checked by
+`crates/neil-ui/tests/docs_ux.rs`: a chord listed here must be a built-in view-scoped binding,
+and every such binding must be listed. Global keys (view switching, `Ctrl+P`, `?`, `g`, …) are in
+the table above and in the help overlay (`?` shows the current view's keys first). Rebind with
+`[[bind]] view = "…"`.
+
+### Sessions
+
+The fleet. Session keys (`a`, `y`, `x`, …) work only here. Rail on the left, terminal or decision card in the center, session inspector on the right.
+
+| Key | Action |
+|---|---|
+| `a` | archive / unarchive (marked: all) |
+| `b` | browser UI test of a URL (Narro) |
+| `c` | fold / unfold group |
+| `ctrl+f` | search history |
+| `ctrl+g` | search: older match |
+| `ctrl+shift+a` | archived drawer |
+| `ctrl+shift+g` | search: newer match |
+| `ctrl+shift+m` | send /compact |
+| `ctrl+shift+p` | fleet: this profile only |
+| `ctrl+shift+t` | leave the terminal (typing in it) |
+| `ctrl+shift+y` | copy the matched line of a search |
+| `ctrl+y` | copy the visible page |
+| `ctrl+z` | undo archive (while its toast shows) |
+| `e` | edit note |
+| `end` | back to live |
+| `f` | ended: follow-up in the same repo |
+| `i` | type a line to send |
+| `m` | mute / unmute (marked: all) |
+| `n` | answer no |
+| `p` | pin / unpin (marked: all) |
+| `pagedown` | scroll forward |
+| `pageup` | scroll back |
+| `s` | order by name / by urgency |
+| `shift+a` | after an answer, go to the next |
+| `shift+b` | screenshot of a URL (Narro) |
+| `shift+i` | inbox: all that needs you |
+| `shift+j` | mark and extend down |
+| `shift+k` | mark and extend up |
+| `shift+l` | add a learning (rule: … for a rule) |
+| `shift+m` | memory: CLAUDE.md and Claude's memory files of this repo |
+| `shift+n` | notification trace |
+| `shift+o` | open session on claude.ai |
+| `shift+p` | switch profile for new sessions |
+| `shift+s` | session info panel |
+| `shift+t` | assign a topic (area / topic) |
+| `shift+z` | snooze for… (45m, 2h, 3d) |
+| `t` | type straight into the terminal |
+| `u` | unread only |
+| `w` | why is it in this state? |
+| `x` | terminate (asks first) |
+| `y` | answer yes (guarded) |
+| `z` | snooze 1 h / wake (marked: all) |
+
+### PRs
+
+Pull requests in five groups: needs me, waiting, mine (not from Neil), review requested. Rows come from Neil's sessions (the tracker) and from the external poller (`gh`, your own and review-requested PRs). The first row of the list is a group header; the center says so until you press `j`.
+
+| Key | Action |
+|---|---|
+| `s` | start a session for this pull request |
+| `shift+f` | other people's PRs: configured repos only / all |
+
+### Feed
+
+Events your subscriptions recorded, newest day first, unread marked with a dot. `Enter` opens the source on GitHub, `s` starts a session about the event.
+
+| Key | Action |
+|---|---|
+| `a` | add a subscription (Settings) |
+| `m` | pause / resume the subscription |
+| `s` | start a session about this |
+| `shift+space` | mark all read |
+| `space` | mark read (this and older) |
+
+### Ledger
+
+What the sessions cost: by day, session, model, repository, or the learnings (`v` cycles the mode). Cost is an API-equivalent estimate (`~`). Cloud sessions have no transcript here: their cost shows as "no cost data", never a guess.
+
+| Key | Action |
+|---|---|
+| `$` | show or hide the USD estimate |
+| `,` | previous period |
+| `.` | next period |
+| `ctrl+y` | copy the learning |
+| `e` | edit the learning |
+| `n` | reject the learning |
+| `shift+,` | shorter period |
+| `shift+.` | longer period (day, week, month, all) |
+| `shift+a` | apply the learning to a profile prompt |
+| `shift+l` | add a learning |
+| `y` | accept the learning |
+
+### Diary
+
+Sessions by week and day (or by area / topic), with the summary and note of each. `j` to a day, `l` into the day, then act on a session. Input (topic, learning, note) opens a prompt at the bottom of the center pane.
+
+| Key | Action |
+|---|---|
+| `e` | edit the note |
+| `n` | reject a proposed topic or summary |
+| `shift+l` | add a learning (rule: … for a rule) |
+| `shift+m` | memory files of the repo |
+| `shift+t` | assign a topic (area / topic) |
+| `y` | accept a proposed topic or summary |
+
+### Settings
+
+The config file, section by section. `Enter` goes in (sections → entries → fields), `Enter` edits a field, `Esc` drops an edit, `Ctrl+S` writes the file, `Ctrl+Z` undoes the last save. Only the user file is written; `./neil.toml` is shown but never changed.
+
+| Key | Action |
+|---|---|
+| `Space` | toggle / cycle / tick |
+| `*` | make the entry the default |
+| `a` | add an entry |
+| `c` | configure with Claude |
+| `ctrl+e` | open the config file |
+| `ctrl+s` | save the draft |
+| `ctrl+z` | undo the last save |
+| `d` | delete the entry (asks) |
+| `m` | pause / resume the subscription |
+| `shift+d` | show the draft as a diff |
+| `shift+r` | rename the entry (references follow) |
+| `t` | send a test notification |
+| `x` | reset the field (removes the key) |
+
+### States and width
+
+- **Empty.** A view without rows says why in one sentence and one key. PRs: "No open pull
+  requests. Sessions that open a PR appear here." Feed: "No subscriptions. `a` adds one.",
+  "Nothing unread. `v` changes the list." or "No events yet." Ledger: "No usage recorded yet" (or
+  none in the period), "No learnings yet. Press shift+l to add one." Diary: "No sessions yet."
+  or "No topics. Select a session and press shift+t."
+- **Header selected.** PRs and Feed open on a group header; the center asks for `j`.
+- **Loading and errors.** Data loads off the UI thread; a failure shows as one warning line at the
+  top of the list with the key that helps (`r` refresh).
+- **Width.** At 1100 px and below the inspector goes away; the list and center stay. At 760 px the
+  rail narrows. Tab labels shorten as described above. Zoom (`Ctrl+=`, `Ctrl+-`) follows the same
+  rules in logical pixels.
+- **Demo.** `neil demo` seeds every view (ledger usage of local sessions and cloud sessions
+  without cost data, external PRs incl. review requests, feed events and subscription state,
+  diary topics, summaries and learnings, a cloud session with nested child sessions, memory files).
+  It starts no background task and uses a config file in its own temp dir for Settings.
+
 ## 5. Interaction model
 
 - **Modes**: `NORMAL` (keys are actions) · `INPUT` / `WIZARD` (keys are text; only `Enter`/`Esc`
@@ -469,6 +616,13 @@ the fleet by profile.
 | `100-integrations-hub` | `Ctrl+,`: integrations hub, worst first, header counts |
 | `101-integration-connected` / `102-integration-token` / `103-integration-error` | cards: found facts + test; token steps, scopes, masked field with a refused bot token; problem with its fix + failed test |
 | `104-integrations-light` / `105-palette-connect` | the hub in the light theme; palette "connect" |
+| `120-palette-views` / `121-settings-by-chord` | the palette lists "Go to …" for every view; `Ctrl+,` opens Settings |
+| `122-prs` / `123-prs-detail` | PRs: needs me / waiting / mine / review requested; a PR with a failing check |
+| `124-feed` / `125-feed-read` | Feed: subscription events; `Space` marks read |
+| `126-ledger-days` … `128-ledger-models` | Ledger by day, session and model; cloud sessions "no cost data" |
+| `129-ledger-learnings` | Ledger learnings mode: proposed (`?`) and accepted rows |
+| `130-diary` … `134-diary-topics` | Diary timeline, topic and learning prompts, memory overlay (CLAUDE.md and memory files), area / topic mode |
+| `136-settings` … `140-settings-undo` | Settings: sections, entries, a field edit, the draft ("1 change"), save and undo |
 
 `CHECK=1 scripts/ui-shots.sh` is the visual regression gate: it renders into a temp dir,
 masks the clock-driven regions (header age, timeline "ago" column, plus per-shot rectangles
