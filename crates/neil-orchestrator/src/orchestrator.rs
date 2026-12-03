@@ -743,7 +743,7 @@ impl Orchestrator {
         // A local claude gets this session's id (a UUID) so `claude --resume` can find it after
         // a restart of Neil.
         let mut extra = neil_backend::LaunchExtras::default();
-        if location == neil_core::Location::Local {
+        if location == neil_core::Location::Local && agent == neil_core::Agent::Claude {
             extra.args = vec!["--session-id".into(), id.to_string()];
             self.d.db.set_resume_claude_id(&id, id.as_str())?;
         }

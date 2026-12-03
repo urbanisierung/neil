@@ -26,6 +26,9 @@ impl Orchestrator {
         if r.status == SessionStatus::Queued {
             return no("it never started");
         }
+        if r.agent != "claude" {
+            return no("only Claude Code sessions can be resumed");
+        }
         if r.location != "local" {
             return no("cloud sessions cannot be resumed from Neil");
         }
@@ -116,6 +119,7 @@ impl Orchestrator {
                 "the previous claude process ({p}) is still running; close it first, Neil does not stop it"
             )));
         }
+        let agent: neil_core::Agent = row.agent.parse().unwrap_or_default();
         let cfg = &self.d.cfg;
         let profile = neil_core::config::profile(cfg, &row.profile)
             .ok_or_else(|| ConfigError::invalid("profile", format!("unknown {:?}", row.profile)))?;
@@ -148,7 +152,8 @@ impl Orchestrator {
                     rows: 40,
                     cols: 120,
                 },
-                claude_bin: profile.claude_bin(cfg).to_string(),
+                agent_bin: profile.agent_bin(cfg, agent).to_string(),
+                agent,
                 profile_env: profile.launch_env(home.as_deref()),
                 profile: row.profile.clone(),
                 extra: LaunchExtras {
