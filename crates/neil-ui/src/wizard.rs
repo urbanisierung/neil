@@ -21,8 +21,8 @@ pub struct WizardRun {
     pub found_for: String,
     /// A background search for this query is running.
     pub searching: Option<String>,
-    /// Local checkouts of repositories the search found: a local session on that
-    /// repository starts there unless the wizard asks for a directory.
+    /// Local checkouts of repositories the search found: a session on that repository,
+    /// cloud or local, starts there unless the wizard asks for a directory.
     pub checkouts: BTreeMap<String, std::path::PathBuf>,
 }
 
@@ -287,15 +287,12 @@ impl WizardRun {
             .transpose()?
             // A wizard that asks for a directory but not where is a local-spawn wizard.
             .or_else(|| a("dir").map(|_| neil_core::Location::Local));
-        // A working directory only means something for a local session. Without one, a
-        // repository found on this machine runs in its own checkout.
-        let dir = a("dir")
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                repo.as_ref()
-                    .and_then(|r| self.checkouts.get(r.as_str()).cloned())
-            })
-            .filter(|_| location == Some(neil_core::Location::Local));
+        // Without a directory, a repository found on this machine runs in its own checkout,
+        // cloud or local (`claude --cloud` infers the repository from its working directory).
+        let dir = a("dir").map(std::path::PathBuf::from).or_else(|| {
+            repo.as_ref()
+                .and_then(|r| self.checkouts.get(r.as_str()).cloned())
+        });
         let agent = a("agent")
             .map(|x| x.parse::<neil_core::Agent>())
             .transpose()?;

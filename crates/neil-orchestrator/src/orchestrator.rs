@@ -156,8 +156,9 @@ pub struct SpawnRequest {
     /// `default_location` (default cloud).
     pub location: Option<neil_core::Location>,
     /// Working directory of a local session (absolute or `~/…`), validated against the
-    /// profile's `work_dirs`. `None` ⇒ the parent's for a child, else the first `work_dirs`.
-    /// Refused for a cloud session.
+    /// profile's `work_dirs`, cloud or local. `None` ⇒ the chosen repository's checkout
+    /// ([`Orchestrator::repo_checkout`]), else the parent's for a child, else (local only)
+    /// the first `work_dirs`. A cloud session with a repository but no checkout is refused.
     pub dir: Option<std::path::PathBuf>,
     /// Coding agent. `None` ⇒ the parent's for a child, else the profile's `default_agent`
     /// (default claude). An agent without cloud support needs a local session.
@@ -232,6 +233,31 @@ pub struct Orchestrator {
     /// `Some(reason)`: the config is invalid, so [`Orchestrator::spawn`] is refused.
     /// Existing sessions can still be viewed, answered and stopped.
     safe_mode: Mutex<Option<String>>,
+    /// Finds a repository's checkout on this machine (see [`Orchestrator::repo_checkout`]).
+    checkouts: Mutex<CheckoutFinder>,
+}
+
+/// `(repo, profile work_dirs, HOME)` → a local checkout of the repository, if any.
+pub type CheckoutFinder = Arc<
+    dyn Fn(&RepoSlug, &[String], Option<&std::path::Path>) -> Option<std::path::PathBuf>
+        + Send
+        + Sync,
+>;
+
+/// The default [`CheckoutFinder`]: GitHub checkouts under the profile's work folders (or
+/// the common checkout folders under HOME), via [`neil_core::onboard::pick::RepoFinder`].
+pub fn system_checkout(
+    slug: &RepoSlug,
+    work_dirs: &[String],
+    home: Option<&std::path::Path>,
+) -> Option<std::path::PathBuf> {
+    use neil_core::onboard::{SystemProbe, pick};
+    let dirs = pick::search_dirs(&SystemProbe, work_dirs, home?);
+    pick::RepoFinder::new(Box::new(SystemProbe), dirs, None)
+        .local()
+        .into_iter()
+        .find(|r| &r.slug == slug)
+        .map(|r| r.path)
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -259,8 +285,36 @@ impl Orchestrator {
             narro: Default::default(),
             active_profile: Mutex::new(deps.profile.clone()),
             safe_mode: Mutex::default(),
+            checkouts: Mutex::new(Arc::new(system_checkout)),
             d: deps,
         })
+    }
+
+    /// Replace how a repository's local checkout is found (tests; default [`system_checkout`]).
+    pub fn set_checkout_finder(&self, f: CheckoutFinder) {
+        *lock(&self.checkouts) = f;
+    }
+
+    /// The local checkout of `slug`: its `[[repos]] path` when set (`~/…` expanded), else
+    /// one found by the [`CheckoutFinder`] under `work_dirs`.
+    pub fn repo_checkout(
+        &self,
+        slug: &RepoSlug,
+        work_dirs: &[String],
+        home: Option<&std::path::Path>,
+    ) -> Option<std::path::PathBuf> {
+        if let Some(p) = self
+            .d
+            .cfg
+            .repos
+            .iter()
+            .find(|x| &x.slug == slug)
+            .and_then(|x| x.path.as_deref())
+        {
+            return Some(neil_core::config::expand_home(p, home));
+        }
+        let f = lock(&self.checkouts).clone();
+        f(slug, work_dirs, home)
     }
 
     /// Profile that new top-level sessions run under.
@@ -363,40 +417,49 @@ impl Orchestrator {
             )
             .into());
         }
-        let work_dir = match location {
+        let roots = neil_core::local::local_roots(&profile.work_dirs, home.as_deref());
+        let parent_dir = parent_row
+            .as_ref()
+            .and_then(|p| p.work_dir.as_ref().map(std::path::PathBuf::from));
+        // A chosen repository runs in its checkout (`claude --cloud` infers the repository
+        // from its working directory, and has no flag to name one).
+        let repo_dir = match (&r.dir, &r.repo) {
+            (None, Some(slug)) => self.repo_checkout(slug, &profile.work_dirs, home.as_deref()),
+            _ => None,
+        };
+        let requested = match location {
             neil_core::Location::Cloud => {
-                if r.dir.is_some() {
+                if let (None, None, Some(slug)) = (&r.dir, &repo_dir, &r.repo) {
                     return Err(ConfigError::invalid(
-                        "dir",
-                        "a working directory is only for local sessions (use --local)",
+                        "repo",
+                        format!(
+                            "no local checkout of {slug} found: clone it into a work folder \
+                             or set its `path` under [[repos]] (a cloud session starts \
+                             in the repository's checkout)"
+                        ),
                     )
                     .into());
                 }
-                None
+                r.dir.clone().or(repo_dir).or(parent_dir)
             }
-            neil_core::Location::Local => {
-                let req = r
-                    .dir
+            neil_core::Location::Local => Some(
+                r.dir
                     .clone()
-                    .or_else(|| {
-                        parent_row
-                            .as_ref()
-                            .and_then(|p| p.work_dir.as_ref().map(std::path::PathBuf::from))
-                    })
+                    .or(repo_dir)
+                    .or(parent_dir)
                     .or_else(|| profile.work_dir(home.as_deref()))
                     .ok_or_else(|| {
                         ConfigError::invalid(
                             "dir",
                             "a local session needs a working directory (--dir or the profile's work_dirs)",
                         )
-                    })?;
-                let roots = neil_core::local::local_roots(&profile.work_dirs, home.as_deref());
-                Some(
-                    neil_core::local::resolve_local_dir(&req, &roots, home.as_deref())
-                        .map_err(|m| ConfigError::invalid("dir", m))?,
-                )
-            }
+                    })?,
+            ),
         };
+        let work_dir = requested
+            .map(|req| neil_core::local::resolve_local_dir(&req, &roots, home.as_deref()))
+            .transpose()
+            .map_err(|m| ConfigError::invalid("dir", m))?;
         let cloud_env_id = neil_core::config::environment(cfg, env.as_str())
             .map(|e| e.cloud_env_id.clone())
             .ok_or_else(|| ConfigError::invalid("environment", format!("unknown {env}")))?;

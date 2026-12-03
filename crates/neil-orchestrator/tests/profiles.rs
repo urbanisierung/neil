@@ -133,7 +133,10 @@ async fn profile_allowlists_refuse_other_envs_and_repos() {
     assert_eq!(h.fake.spawned().len(), n, "nothing spawned on refusal");
     assert!(h.o.set_active_profile("nope").is_err());
     assert_eq!(h.o.active_profile(), "work");
-    // explicit profile wins over the active one
+    // explicit profile wins over the active one (a cloud repo session needs a checkout)
+    h.o.set_checkout_finder(std::sync::Arc::new(|_, _, home| {
+        home.map(std::path::Path::to_path_buf)
+    }));
     let id =
         h.o.spawn(SpawnRequest {
             profile: Some("personal".into()),

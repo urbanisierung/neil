@@ -35,6 +35,25 @@ fn spawn_wizard() {
 }
 
 #[test]
+fn cloud_session_on_a_found_repo_starts_in_its_checkout() {
+    let c = cfg();
+    let w = &c.wizard[0];
+    let mut r = WizardRun::start(w);
+    r.checkouts
+        .insert("acme/api".into(), std::path::PathBuf::from("/work/api"));
+    for a in ["acme/api", "cloud"] {
+        assert!(matches!(r.submit(w, &c, a), Ok(WizardProgress::Next)));
+    }
+    match r.submit(w, &c, "fix bug").unwrap() {
+        WizardProgress::Done(q) => {
+            assert_eq!(q.location, Some(neil_core::Location::Cloud));
+            assert_eq!(q.dir.as_deref(), Some(std::path::Path::new("/work/api")));
+        }
+        _ => panic!(),
+    }
+}
+
+#[test]
 fn unique_fragment_selects_choice() {
     let c = common::cfg();
     let w = &c.wizard[0];

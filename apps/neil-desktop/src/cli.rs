@@ -50,8 +50,8 @@ pub enum Cmd {
         /// Run in the cloud even if the profile defaults to local
         #[arg(long)]
         cloud: bool,
-        /// Working directory of a local session (inside the profile's work_dirs)
-        #[arg(long, conflicts_with = "cloud")]
+        /// Working directory, cloud or local (inside the profile's work_dirs). Default: the --repo checkout
+        #[arg(long)]
         dir: Option<std::path::PathBuf>,
         /// Coding agent: `claude` or `opencode` (local only). Default: the profile's default_agent
         #[arg(long)]

@@ -59,7 +59,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `profiles.<p>.notify` | Where this login's notifications go: `os`, `slack`. | all configured |
 | `profiles.<p>.narro_hosts` | Sites this login's browser checks may open. | integration list |
 | `repos.slug` | A repository offered in the new-session picker (`owner/name`). | none |
-| `repos.path` | Where this repository is checked out on this machine; local sessions start there. | none |
+| `repos.path` | Where this repository is checked out here; its sessions start there. | none |
 | `repos.environment` | Environment sessions for this repository use. | `default` |
 | `repos.match` | Folder patterns that count as this repository. | none |
 | `repos.prompt` | Extra instructions added for sessions in this repository. | empty |

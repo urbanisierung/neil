@@ -220,6 +220,8 @@ fn spawn_passes_tool_config_to_claude() {
             "--repo",
             "acme/api",
         ])
+        // a cloud session starts in the repository's checkout (here: HOME)
+        .args(["--dir", d.path().to_str().unwrap()])
         .args(["--task", "hi"])
         .timeout(std::time::Duration::from_secs(30))
         .assert()

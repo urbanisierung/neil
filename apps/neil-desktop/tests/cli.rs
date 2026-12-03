@@ -109,7 +109,11 @@ fn spawn_creates_row() {
             "acme/api",
             "--task",
             "hi",
+            // a cloud session starts in the repository's checkout (here: inside HOME)
+            "--dir",
+            d.path().to_str().unwrap(),
         ])
+        .env("HOME", d.path())
         .timeout(std::time::Duration::from_secs(30))
         .assert()
         .success();

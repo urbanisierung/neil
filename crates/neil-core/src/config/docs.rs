@@ -93,7 +93,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("profiles.<p>.notify", "Where this login's notifications go: `os`, `slack`.", "all configured", L, None),
     f("profiles.<p>.narro_hosts", "Sites this login's browser checks may open.", "integration list", A, None),
     f("repos.slug", "A repository offered in the new-session picker (`owner/name`).", "none", W, Some(S::Repos)),
-    f("repos.path", "Where this repository is checked out on this machine; local sessions start there.", "none", W, Some(S::Repos)),
+    f("repos.path", "Where this repository is checked out here; its sessions start there.", "none", W, Some(S::Repos)),
     f("repos.environment", "Environment sessions for this repository use.", "`default`", A, None),
     f("repos.match", "Folder patterns that count as this repository.", "none", A, None),
     f("repos.prompt", "Extra instructions added for sessions in this repository.", "empty", L, None),

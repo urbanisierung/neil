@@ -98,17 +98,135 @@ async fn local_dir_outside_work_dirs_or_on_cloud_is_refused() {
         std::os::unix::fs::symlink(outside.path(), &link).unwrap();
         assert!(h.o.spawn(local("x", Some(&link))).await.is_err());
     }
+    // A cloud session's dir is validated the same way.
     let e =
         h.o.spawn(SpawnRequest {
             task: "x".into(),
             location: Some(Location::Cloud),
-            dir: Some(root.path().to_path_buf()),
+            dir: Some(outside.path().to_path_buf()),
             ..Default::default()
         })
         .await
         .unwrap_err();
-    assert!(e.to_string().contains("only for local"), "{e}");
+    assert!(e.to_string().contains("outside"), "{e}");
     assert!(h.fake.spawned().is_empty(), "nothing started");
+}
+
+fn cloud(task: &str, repo: Option<&str>, dir: Option<&std::path::Path>) -> SpawnRequest {
+    SpawnRequest {
+        task: task.into(),
+        location: Some(Location::Cloud),
+        repo: repo.map(|r| r.parse().unwrap()),
+        dir: dir.map(|d| d.to_path_buf()),
+        ..Default::default()
+    }
+}
+
+fn cwd_of(h: &H, id: &neil_core::SessionId) -> Option<std::path::PathBuf> {
+    h.fake
+        .spawned()
+        .into_iter()
+        .find(|s| &s.session_id == id)
+        .and_then(|s| s.cwd)
+}
+
+#[tokio::test]
+async fn cloud_spawn_starts_in_chosen_dir() {
+    let root = tempfile::tempdir().unwrap();
+    let proj = root.path().join("proj");
+    std::fs::create_dir(&proj).unwrap();
+    let h = harness(cfg_with(root.path(), ""), vec![]);
+    let id = h.o.spawn(cloud("x", None, Some(&proj))).await.unwrap();
+    let canon = std::fs::canonicalize(&proj).unwrap();
+    assert_eq!(cwd_of(&h, &id), Some(canon.clone()));
+    let row = h.db.get_session(&id).unwrap();
+    assert_eq!(row.location, "cloud");
+    assert_eq!(row.work_dir.as_deref(), canon.to_str());
+}
+
+#[tokio::test]
+async fn repo_runs_in_configured_path_cloud_and_local() {
+    let root = tempfile::tempdir().unwrap();
+    let api = root.path().join("api");
+    std::fs::create_dir(&api).unwrap();
+    let cfg = cfg_with(root.path(), "");
+    let mut cfg = cfg;
+    cfg.repos
+        .iter_mut()
+        .find(|r| r.slug.as_str() == "acme/api")
+        .unwrap()
+        .path = Some(api.to_str().unwrap().into());
+    let h = harness(cfg, vec![]);
+    h.o.set_checkout_finder(std::sync::Arc::new(|_, _, _| panic!("path wins")));
+    let canon = std::fs::canonicalize(&api).unwrap();
+    let c = h.o.spawn(cloud("x", Some("acme/api"), None)).await.unwrap();
+    assert_eq!(cwd_of(&h, &c), Some(canon.clone()));
+    let mut l = local("x", None);
+    l.repo = Some("acme/api".parse().unwrap());
+    let l = h.o.spawn(l).await.unwrap();
+    assert_eq!(cwd_of(&h, &l), Some(canon));
+}
+
+#[tokio::test]
+async fn repo_checkout_found_by_search_else_cloud_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let api = root.path().join("code").join("api");
+    std::fs::create_dir_all(&api).unwrap();
+    let h = harness(cfg_with(root.path(), ""), vec![]);
+    let found = api.clone();
+    h.o.set_checkout_finder(std::sync::Arc::new(move |slug, dirs, _| {
+        assert_eq!(dirs.len(), 1, "searches the profile's work_dirs");
+        (slug.as_str() == "acme/api").then(|| found.clone())
+    }));
+    let c = h.o.spawn(cloud("x", Some("acme/api"), None)).await.unwrap();
+    assert_eq!(cwd_of(&h, &c), Some(std::fs::canonicalize(&api).unwrap()));
+
+    // No checkout: a cloud session is refused with advice; nothing started.
+    h.o.set_checkout_finder(std::sync::Arc::new(|_, _, _| None));
+    let n = h.fake.spawned().len();
+    let e =
+        h.o.spawn(cloud("x", Some("acme/api"), None))
+            .await
+            .unwrap_err();
+    let m = e.to_string();
+    assert!(
+        m.contains("no local checkout of acme/api") && m.contains("path"),
+        "{m}"
+    );
+    assert_eq!(h.fake.spawned().len(), n);
+
+    // An explicit dir wins over the search.
+    let d =
+        h.o.spawn(cloud("x", Some("acme/api"), Some(root.path())))
+            .await
+            .unwrap();
+    assert_eq!(
+        cwd_of(&h, &d),
+        Some(std::fs::canonicalize(root.path()).unwrap())
+    );
+
+    // A local session without a checkout keeps the profile's first work_dir.
+    let mut l = local("x", None);
+    l.repo = Some("acme/api".parse().unwrap());
+    let l = h.o.spawn(l).await.unwrap();
+    assert_eq!(
+        cwd_of(&h, &l),
+        Some(std::fs::canonicalize(root.path()).unwrap())
+    );
+}
+
+#[tokio::test]
+async fn repo_checkout_outside_work_dirs_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let h = harness(cfg_with(root.path(), ""), vec![]);
+    let o = outside.path().to_path_buf();
+    h.o.set_checkout_finder(std::sync::Arc::new(move |_, _, _| Some(o.clone())));
+    let e =
+        h.o.spawn(cloud("x", Some("acme/api"), None))
+            .await
+            .unwrap_err();
+    assert!(e.to_string().contains("outside"), "{e}");
 }
 
 #[tokio::test]
