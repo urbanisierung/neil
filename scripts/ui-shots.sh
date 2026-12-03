@@ -83,6 +83,9 @@ declare -A MASKS=() BUDGETS=()
 # The "moved" tint (3 s) on a rail row and the "(Ns ago)" sentence of an ended session:
 MASKS[44-ended-next-steps]="0,236,280,278 480,400,920,440"
 MASKS[45-follow-up-wizard]="0,236,280,278 480,400,920,440"
+# Feed: the "HH:MM" of every event and its "Nh ago" move with the wall clock (events are seeded
+# relative to now): a looser budget for these two shots.
+BUDGETS[124-feed]=30000; BUDGETS[125-feed-read]=30000
 MASKS[37-notices]="426,150,1020,240"      # "sent Ns ago" column of the trace
 mask() { # in out shot
   local w h; read -r w h < <(identify -format '%w %h\n' "$1")
@@ -399,7 +402,7 @@ key Return; sleep 0.8            # the summary
 shot 85-setup-summary
 stop
 NEIL_DEMO_SETUP=missing launch demo; fit "$W" "$H"; sleep 0.8
-key Return; sleep 0.6; key Return; sleep 0.8   # Profiles, then Agents: Claude missing
+sleep 0.8                        # setup opens on its own at the first page that needs you: Agents, Claude missing
 shot 81-setup-claude-missing
 stop
 NEIL_DEMO_SETUP=empty launch demo; fit "$W" "$H"; sleep 0.8
@@ -449,10 +452,11 @@ key Escape
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == integrations ]]; then
+open_hub() { key ctrl+6; sleep 1.2; for _ in 1 2 3 4 5 6 7; do key j; done; key Return; sleep 1.5; }   # Ctrl+, opens Settings
 # --- integrations hub (`NEIL_DEMO_INTEGRATIONS`: fixed reports, fake tests and writes) ------
 NEIL_DEMO_INTEGRATIONS=mixed launch demo; fit "$W" "$H"; sleep 1.0
 park
-key ctrl+comma; sleep 1.5           # the hub: worst first, header counts
+open_hub   # the hub from Settings → Integrations: worst first, header counts
 shot 100-integrations-hub
 key Escape; key ctrl+p; typ "connect github"; key Return; sleep 1.0
 key t; sleep 1.2                 # connected: what was found and where, then the live test
@@ -466,7 +470,7 @@ key ctrl+p; typ "connect browser checks"; key Return; sleep 1.0
 key t; sleep 1.2                 # error: the problem, why, the fix command; the failed test
 shot 103-integration-error
 key Escape; key Escape
-key ctrl+t; sleep 0.6; key ctrl+comma; sleep 1.2   # the list in the light theme
+key ctrl+t; sleep 0.6; key Return; sleep 1.2   # the list in the light theme (Settings still on Integrations)
 shot 104-integrations-light
 key Escape; key ctrl+t; sleep 0.6
 key ctrl+p; typ "connect"        # every integration from the palette
