@@ -77,7 +77,11 @@ fn commands(
     now: i64,
 ) -> Vec<(String, &'static str, Action)> {
     let mut v: Vec<(String, &'static str, Action)> = vec![];
-    let mut add = |label: &str, group: &'static str, a: Action| v.push((label.into(), group, a));
+    let mut add = |label: &str, group: &'static str, a: Action| {
+        if crate::registry::palette_allows(&a) {
+            v.push((label.into(), group, a));
+        }
+    };
     if let Some(s) = sel {
         let running = matches!(s.facts.status.as_str(), "queued" | "spawning" | "running");
         // Answers are not offered here: a prompt is answered on its card, where the
@@ -255,7 +259,11 @@ fn commands(
         ));
     }
     v.push(("Open claude.ai".into(), "fleet", Action::OpenClaudeHome));
-    let mut add = |label: &str, group: &'static str, a: Action| v.push((label.into(), group, a));
+    let mut add = |label: &str, group: &'static str, a: Action| {
+        if crate::registry::palette_allows(&a) {
+            v.push((label.into(), group, a));
+        }
+    };
     add(
         if neil_core::notify_rt::muted() {
             "Desktop notifications: unmute"
