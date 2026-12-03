@@ -246,3 +246,44 @@ fn global_send_without_install_is_unsupported() {
     // Not installed in this test binary.
     assert!(send_notification(&req(NotifyKind::Test)).is_err());
 }
+
+/// Fails the first `fail` shows, then records like `Rec`.
+#[derive(Default)]
+struct Flaky {
+    fail: Mutex<u32>,
+    shown: Mutex<Vec<Toast>>,
+}
+impl ToastBackend for Flaky {
+    fn show(&self, t: &Toast, _: Box<dyn FnOnce() + Send>) -> Result<(), neil_bridge::BridgeError> {
+        let mut f = self.fail.lock().unwrap();
+        if *f > 0 {
+            *f -= 1;
+            return Err(neil_bridge::BridgeError::Transport("no D-Bus".into()));
+        }
+        self.shown.lock().unwrap().push(t.clone());
+        Ok(())
+    }
+}
+
+#[test]
+fn failed_show_does_not_consume_dedupe_or_rate_budget() {
+    let mut c = NotifyCfg::default();
+    c.dedupe_secs = 30;
+    c.max_per_minute = 1;
+    let b = Arc::new(Flaky {
+        fail: Mutex::new(2),
+        ..Default::default()
+    });
+    let n = Notifier::new(c, Redactor::default(), b.clone());
+    let r = req(NotifyKind::SessionDone);
+    assert!(n.send_with(&r, ctx(100), Box::new(|| {})).is_err());
+    let other = NotifyRequest::new(NotifyKind::SessionDone, "other", "x");
+    assert!(n.send_with(&other, ctx(101), Box::new(|| {})).is_err());
+    // Neither failure counts: the same notification is not a duplicate, and the
+    // rate budget (1 per minute) is still free.
+    assert_eq!(skipped(&n, &r, ctx(102)), None);
+    assert_eq!(b.shown.lock().unwrap().len(), 1);
+    // A shown one does count.
+    assert_eq!(skipped(&n, &r, ctx(103)), Some(NotifySkip::Duplicate));
+    assert_eq!(skipped(&n, &other, ctx(104)), Some(NotifySkip::RateLimited));
+}

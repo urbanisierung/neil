@@ -274,6 +274,71 @@ fn markup_escape(s: &str) -> String {
     o
 }
 
+/// Threads that wait for a click on a shown freedesktop notification. A wait ends only
+/// when the notification is closed, which some servers never report, so the number of
+/// waiting threads is capped; past the cap a toast is still shown, without a click action.
+#[cfg(any(test, all(feature = "os-notify", unix, not(target_os = "macos"))))]
+pub(crate) struct WaiterSlots {
+    used: std::sync::atomic::AtomicUsize,
+    max: usize,
+}
+
+#[cfg(any(test, all(feature = "os-notify", unix, not(target_os = "macos"))))]
+pub(crate) struct WaiterSlot(&'static WaiterSlots);
+
+#[cfg(any(test, all(feature = "os-notify", unix, not(target_os = "macos"))))]
+impl WaiterSlots {
+    pub(crate) const fn new(max: usize) -> Self {
+        Self {
+            used: std::sync::atomic::AtomicUsize::new(0),
+            max,
+        }
+    }
+    /// A slot, released when dropped; `None` when all are taken.
+    pub(crate) fn take(&'static self) -> Option<WaiterSlot> {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.used
+            .fetch_update(SeqCst, SeqCst, |n| (n < self.max).then_some(n + 1))
+            .ok()
+            .map(|_| WaiterSlot(self))
+    }
+}
+
+#[cfg(any(test, all(feature = "os-notify", unix, not(target_os = "macos"))))]
+impl Drop for WaiterSlot {
+    fn drop(&mut self) {
+        self.0
+            .used
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Arguments for the `notify-send` fallback. Text is markup-escaped like the D-Bus path
+/// and comes after `--`, so a title starting with `-` is never read as an option.
+#[cfg(any(test, all(feature = "os-notify", unix, not(target_os = "macos"))))]
+fn notify_send_argv(t: &Toast) -> Vec<String> {
+    let mut a = vec![
+        "--app-name=neil".to_string(),
+        format!(
+            "--urgency={}",
+            match t.urgency {
+                Urgency::Low => "low",
+                Urgency::Normal => "normal",
+                Urgency::Critical => "critical",
+            }
+        ),
+    ];
+    match &t.sound {
+        Sound::Silent | Sound::File(_) => a.push("--hint=boolean:suppress-sound:true".into()),
+        Sound::Default => a.push("--hint=string:sound-name:message-new-instant".into()),
+        Sound::Name(n) => a.push(format!("--hint=string:sound-name:{n}")),
+    }
+    a.push("--".into());
+    a.push(markup_escape(&t.title));
+    a.push(markup_escape(&t.body));
+    a
+}
+
 #[derive(Default)]
 struct History {
     seen: HashMap<(Kind, String), i64>,
@@ -349,8 +414,18 @@ impl Notifier {
         Sound::Default
     }
 
-    /// Policy only: what would happen, without showing anything. Records the notification
-    /// in the dedupe / rate history when it passes.
+    fn hist_key(r: &NotifyRequest) -> (Kind, String) {
+        (
+            r.kind,
+            r.session
+                .as_ref()
+                .map_or_else(|| clean(&r.title, MAX_TITLE), |s| s.to_string()),
+        )
+    }
+
+    /// Policy only: what would happen, without showing anything or recording it. The
+    /// dedupe / rate history only counts notifications that were actually shown
+    /// ([`Notifier::send_with`]), so a failed send does not suppress the next ones.
     pub fn decide(&self, r: &NotifyRequest, ctx: Ctx) -> Result<Toast, Skip> {
         let cfg = self.cfg();
         let kc = Self::kind_cfg(&cfg, r.kind);
@@ -378,26 +453,19 @@ impl Notifier {
             {
                 return Err(Skip::QuietHours);
             }
-            let mut h = self.hist.lock().unwrap_or_else(|e| e.into_inner());
-            let key = (
-                r.kind,
-                r.session
-                    .as_ref()
-                    .map_or_else(|| clean(&r.title, MAX_TITLE), |s| s.to_string()),
-            );
+            let h = self.hist.lock().unwrap_or_else(|e| e.into_inner());
             let win = i64::try_from(cfg.dedupe_secs).unwrap_or(i64::MAX);
-            if win > 0 && h.seen.get(&key).is_some_and(|t| ctx.now - t < win) {
+            if win > 0
+                && h.seen
+                    .get(&Self::hist_key(r))
+                    .is_some_and(|t| ctx.now - t < win)
+            {
                 return Err(Skip::Duplicate);
             }
-            while h.recent.front().is_some_and(|t| ctx.now - t >= 60) {
-                h.recent.pop_front();
-            }
-            if cfg.max_per_minute > 0 && h.recent.len() >= cfg.max_per_minute as usize {
+            let in_last_minute = h.recent.iter().filter(|t| ctx.now - **t < 60).count();
+            if cfg.max_per_minute > 0 && in_last_minute >= cfg.max_per_minute as usize {
                 return Err(Skip::RateLimited);
             }
-            h.recent.push_back(ctx.now);
-            h.seen.retain(|_, t| ctx.now - *t < win.max(60));
-            h.seen.insert(key, ctx.now);
         }
         Ok(Toast {
             title: clean(&self.redactor.redact(&r.title), MAX_TITLE),
@@ -426,9 +494,24 @@ impl Notifier {
             Err(s) => Ok(Outcome::Skipped(s)),
             Ok(t) => {
                 self.backend.show(&t, on_click)?;
+                if r.kind != Kind::Test {
+                    self.record(r, ctx);
+                }
                 Ok(Outcome::Shown)
             }
         }
+    }
+
+    /// Count a shown notification for dedupe and the per-minute rate limit.
+    fn record(&self, r: &NotifyRequest, ctx: Ctx) {
+        let win = i64::try_from(self.cfg().dedupe_secs).unwrap_or(i64::MAX);
+        let mut h = self.hist.lock().unwrap_or_else(|e| e.into_inner());
+        while h.recent.front().is_some_and(|t| ctx.now - t >= 60) {
+            h.recent.pop_front();
+        }
+        h.recent.push_back(ctx.now);
+        h.seen.retain(|_, t| ctx.now - *t < win.max(60));
+        h.seen.insert(Self::hist_key(r), ctx.now);
     }
 }
 
@@ -547,6 +630,44 @@ mod os {
 
     pub struct OsBackend;
 
+    /// Most click waiters alive at once (see [`WaiterSlots`]).
+    #[cfg(all(unix, not(target_os = "macos")))]
+    const MAX_CLICK_WAITERS: usize = 8;
+    /// How long the `notify-send` fallback may take before it is killed.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    const NOTIFY_SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+    /// `notify-send` from `PATH`, run without a shell; bounded by [`NOTIFY_SEND_TIMEOUT`].
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn notify_send(t: &Toast) -> Result<(), String> {
+        use std::process::{Command, Stdio};
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let prog = std::env::split_paths(&path)
+            .map(|d| d.join("notify-send"))
+            .find(|p| p.is_file())
+            .ok_or("not found on PATH")?;
+        let mut child = Command::new(prog)
+            .args(notify_send_argv(t))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let deadline = std::time::Instant::now() + NOTIFY_SEND_TIMEOUT;
+        loop {
+            match child.try_wait().map_err(|e| e.to_string())? {
+                Some(st) if st.success() => return Ok(()),
+                Some(st) => return Err(format!("exited with {st}")),
+                None if std::time::Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("timed out".into());
+                }
+                None => std::thread::sleep(std::time::Duration::from_millis(20)),
+            }
+        }
+    }
+
     fn default_sound() -> &'static str {
         if cfg!(target_os = "macos") {
             "Ping"
@@ -596,20 +717,34 @@ mod os {
                 if let Sound::File(_) = &t.sound {
                     n.hint(notify_rust::Hint::SuppressSound(true));
                 }
-                let h = n
-                    .show()
-                    .map_err(|e| BridgeError::Transport(e.to_string()))?;
+                let h = match n.show() {
+                    Ok(h) => h,
+                    // No usable D-Bus session for notify-rust: try `notify-send`.
+                    Err(e) => {
+                        notify_send(t).map_err(|f| {
+                            BridgeError::Transport(format!("{e}; notify-send: {f}"))
+                        })?;
+                        if let Sound::File(p) = &t.sound {
+                            play_file(p);
+                        }
+                        return Ok(());
+                    }
+                };
                 if let Sound::File(p) = &t.sound {
                     play_file(p);
                 }
-                // Blocks until the notification is closed: own thread, one per toast.
-                std::thread::spawn(move || {
-                    h.wait_for_action(|a| {
-                        if a == "default" {
-                            on_click();
-                        }
+                // Blocks until the notification is closed: own thread per toast, capped.
+                static WAITERS: WaiterSlots = WaiterSlots::new(MAX_CLICK_WAITERS);
+                if let Some(slot) = WAITERS.take() {
+                    std::thread::spawn(move || {
+                        let _slot = slot;
+                        h.wait_for_action(|a| {
+                            if a == "default" {
+                                on_click();
+                            }
+                        });
                     });
-                });
+                }
                 Ok(())
             }
             #[cfg(not(all(unix, not(target_os = "macos"))))]
@@ -629,7 +764,35 @@ mod os {
 
 #[cfg(test)]
 mod tests {
-    use super::markup_escape;
+    use super::{Sound, Toast, Urgency, WaiterSlots, markup_escape, notify_send_argv};
+
+    #[test]
+    fn notify_send_fallback_argv_ends_options_before_text() {
+        let t = Toast {
+            title: "--help <b>".into(),
+            body: "-u critical & more".into(),
+            urgency: Urgency::Critical,
+            sound: Sound::Silent,
+        };
+        let a = notify_send_argv(&t);
+        let dd = a.iter().position(|x| x == "--").expect("-- present");
+        assert_eq!(&a[dd + 1..], ["--help &lt;b&gt;", "-u critical &amp; more"]);
+        assert!(a[..dd].contains(&"--app-name=neil".to_string()));
+        assert!(a[..dd].contains(&"--urgency=critical".to_string()));
+        assert!(a[..dd].iter().any(|x| x.contains("suppress-sound")));
+    }
+
+    #[test]
+    fn click_waiters_are_capped_and_freed() {
+        static SLOTS: WaiterSlots = WaiterSlots::new(2);
+        let a = SLOTS.take().expect("first");
+        let b = SLOTS.take().expect("second");
+        assert!(SLOTS.take().is_none(), "cap reached");
+        drop(a);
+        let c = SLOTS.take().expect("freed slot reused");
+        drop((b, c));
+        assert!(SLOTS.take().is_some());
+    }
 
     #[test]
     fn markup_is_escaped_for_freedesktop() {

@@ -293,7 +293,11 @@ impl Host for WfHost {
             return Ok(());
         }
         let r = neil_bridge::NotifyRequest::new(neil_bridge::NotifyKind::WorkflowDone, title, text);
-        neil_bridge::send_notification(&r)
+        // The OS call can block (D-Bus round trip, notify-send): keep it off the async
+        // worker, like `OsNotifyBridge`.
+        tokio::task::spawn_blocking(move || neil_bridge::send_notification(&r))
+            .await
+            .map_err(|e| e.to_string())?
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
