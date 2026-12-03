@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod anu;
+mod capabilities;
 mod cli;
 mod connect;
 #[cfg(feature = "gui")]
@@ -135,6 +136,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         }
         Some(Cmd::Config(ConfigCmd::Path)) => Ok(doctor::config_path(cli.config.as_deref())),
         Some(Cmd::Doctor { json }) => Ok(doctor::run(json, &paths)),
+        Some(Cmd::Capabilities { json }) => Ok(capabilities::run(json, &paths)),
         Some(Cmd::Connect(a)) => {
             Ok(connect::cli(a, cli.config.as_deref(), cli.profile.as_deref()).await)
         }

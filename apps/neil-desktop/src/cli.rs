@@ -102,6 +102,11 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Everything Neil can do, with the status of each here (docs/CAPABILITIES.md)
+    Capabilities {
+        #[arg(long)]
+        json: bool,
+    },
     /// Update neil to the latest GitHub release (sha256-verified, atomic replace)
     Update {
         /// Only report whether a newer release exists
