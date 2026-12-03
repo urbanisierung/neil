@@ -66,6 +66,18 @@ impl Etag {
         Ok(Self(s.into()))
     }
 }
+str_newtype!(CloudSessionRef);
+
+impl CloudSessionRef {
+    /// A claude.ai cloud session id (`session_…` / `cse_…`), checked by
+    /// [`neil_core::claude_ai::valid_session_id`]: never a flag, never a search operator.
+    pub fn new(s: &str) -> Result<Self, ArgError> {
+        if !neil_core::claude_ai::valid_session_id(s) {
+            return Err(arg_err("cloud session id", "must be session_… or cse_…"));
+        }
+        Ok(Self(s.into()))
+    }
+}
 
 /// Closed set of GitHub REST paths `GhApiGet` may read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -174,6 +186,12 @@ pub enum Shape {
         repo: RepoSlug,
         head: BranchName,
     },
+    /// PRs (any state) whose text mentions a cloud session id: a cloud session's PR links
+    /// back to `claude.ai/code/<id>`.
+    GhPrSearch {
+        repo: RepoSlug,
+        session: CloudSessionRef,
+    },
     GhPrComment {
         repo: RepoSlug,
         number: u64,
@@ -243,6 +261,7 @@ impl Shape {
         "gh_pr_view",
         "gh_pr_checks",
         "gh_pr_list",
+        "gh_pr_search",
         "gh_pr_comment",
         "gh_pr_review_request",
         "gh_pr_ready",
@@ -264,6 +283,7 @@ impl Shape {
             Shape::GhPrView { .. } => "gh_pr_view",
             Shape::GhPrChecks { .. } => "gh_pr_checks",
             Shape::GhPrList { .. } => "gh_pr_list",
+            Shape::GhPrSearch { .. } => "gh_pr_search",
             Shape::GhPrComment { .. } => "gh_pr_comment",
             Shape::GhPrReviewRequest { .. } => "gh_pr_review_request",
             Shape::GhPrReady { .. } => "gh_pr_ready",
@@ -371,6 +391,24 @@ impl Shape {
             Shape::GhPrChecks { repo, number } => (
                 "gh",
                 gh_pr("checks", repo, *number, &["--json", "name,state,bucket"]),
+                None,
+            ),
+            Shape::GhPrSearch { repo, session } => (
+                "gh",
+                vec![
+                    "pr".into(),
+                    "list".into(),
+                    "-R".into(),
+                    repo.to_string(),
+                    "--state".into(),
+                    "all".into(),
+                    "--search".into(),
+                    session.to_string(),
+                    "--limit".into(),
+                    "5".into(),
+                    "--json".into(),
+                    "number,url,state".into(),
+                ],
                 None,
             ),
             Shape::GhPrList { repo, head } => (

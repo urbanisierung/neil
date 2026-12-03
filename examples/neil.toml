@@ -105,19 +105,25 @@ enter = 'event.kind == "session.spawned"'
 [[state]]
 name = "failed"
 light = "red"
-enter = '(event.kind == "session.failed" || event.kind == "session.exited" || event.kind == "session.cloud_follow_stopped") && session.status == "failed"'
+enter = '(event.kind == "session.failed" || event.kind == "session.exited") && session.status == "failed"'
 
 [[state]]
 name = "done"
 light = "grey"
-enter = 'event.kind == "session.exited" || event.kind == "session.cloud_follow_stopped"'
+enter = 'event.kind == "session.exited"'
 
-# The attached claude of a cloud session exited while the cloud session was still busy:
-# Neil re-attaches with `claude --cloud <id>` after a short wait (docs/CLOUD_FOLLOW.md).
+# `claude --cloud "<task>"` created the session on claude.ai and exited: it runs on there
+# (open it on claude.ai or teleport it; docs/CLOUD_FOLLOW.md).
 [[state]]
-name = "following"
-light = "pending"
-enter = 'event.kind == "session.cloud_follow_wait"'
+name = "in_cloud"
+light = "green"
+enter = 'event.kind == "session.in_cloud"'
+
+# A pull request of a cloud session was found on GitHub: its result is back.
+[[state]]
+name = "cloud_pr"
+light = "blue"
+enter = 'event.kind == "session.cloud_pr"'
 
 [[state]]
 name = "unknown"
@@ -137,6 +143,12 @@ light = "red"
 name = "decision"
 when = 'session.state == "needs_me"'
 priority = 100
+notify = ["os"]
+
+[[attention]]
+name = "cloud_result"
+when = 'session.state == "cloud_pr"'
+priority = 50
 notify = ["os"]
 
 [[queue]]

@@ -1,10 +1,20 @@
-//! Following a cloud session once its `claude --cloud "<task>"` process has ended (closed,
-//! crashed, or Neil restarted): Neil can only see a cloud session through a local claude
-//! process attached to it, so "follow" means starting one again in the same session view.
+//! Cloud sessions after create. A real `claude --cloud "<task>"` (2.1.x) prints
 //!
-//! * [`CloudFollow::Attach`]: `claude --cloud <id>` re-attaches the claude TUI to the running
-//!   (or finished) cloud session: its live transcript, prompts and PR links show up in the
-//!   session's terminal again, and the usual screen rules / PR harvest apply.
+//! ```text
+//! Created cloud session: <title>
+//! View: https://claude.ai/code/session_…?from=cli&m=0
+//! Resume with: claude --teleport session_…
+//! ```
+//!
+//! and exits 0 at once: the session keeps running on claude.ai. That exit is not "done": the
+//! session goes to the state `in_cloud` (event `session.in_cloud`); its result comes back as a
+//! pull request found by the desktop app's GitHub source (`gh pr list --search <id>`).
+//!
+//! Following it from Neil:
+//! * [`CloudFollow::Attach`]: `claude --cloud <id>`. Account-gated: claude answers
+//!   "Attaching to an existing cloud session is not enabled for your account." Neil records
+//!   that per profile (event `session.cloud_attach_unavailable`), never retries, and stops
+//!   offering Attach for that profile.
 //! * [`CloudFollow::Teleport`]: `claude --teleport <id>` in the session's checkout pulls the
 //!   conversation and branch to this machine; from then on the work is local.
 //!
@@ -33,19 +43,8 @@ impl CloudFollow {
     }
 }
 
-/// Automatic re-attach attempts after the attached claude exits while the cloud session was
-/// not idle (still working, or waiting on a person): at most [`MAX_REATTACH`], waiting
-/// `5 s · 2^(n-1)` before attempt `n`. A stop by the user, an idle cloud session (the turn
-/// ended: its result is on screen) or a manual attach / teleport ends it.
-pub const MAX_REATTACH: u32 = 5;
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Reattach {
-    /// Attempts started so far.
-    pub tries: u32,
-    /// When the next attempt is due (`Clock::now`), or `None` while one is attached.
-    pub due: Option<i64>,
-}
+/// What claude prints when attaching is not enabled for the account (real capture).
+pub const ATTACH_UNAVAILABLE: &str = "not enabled for your account";
 
 /// The session's claude.ai id when it can be followed: a cloud session with a valid id.
 pub(crate) fn followable_id(r: &SessionRow) -> Result<String, String> {
@@ -64,16 +63,14 @@ impl Orchestrator {
     /// session view. Refused while the session is queued or running, for local sessions, and
     /// when no valid claude.ai id was seen.
     pub async fn follow_cloud(&self, id: &SessionId, how: CloudFollow) -> Result<(), OrchError> {
-        lock(&self.reattach).remove(id);
-        self.follow_cloud_inner(id, how).await
-    }
-
-    async fn follow_cloud_inner(&self, id: &SessionId, how: CloudFollow) -> Result<(), OrchError> {
         if let Some(reason) = self.safe_mode() {
             return Err(OrchError::SafeMode(reason));
         }
         let row = self.d.db.get_session(id)?;
         let csid = followable_id(&row).map_err(OrchError::NotResumable)?;
+        if how == CloudFollow::Attach && self.attach_unavailable(&row.profile) {
+            return Err(OrchError::NotResumable(attach_unavailable_msg()));
+        }
         let from = row.status;
         if !matches!(
             from,
@@ -174,93 +171,66 @@ impl Orchestrator {
             .collect()
     }
 
-    /// After the attached claude of a cloud session exited: schedule the next automatic
-    /// re-attach (see [`Reattach`]) or give up.
+    /// Profiles whose account cannot attach to an existing cloud session (from the events).
+    pub fn attach_unavailable_profiles(&self) -> Vec<String> {
+        let mut v: Vec<String> = self
+            .d
+            .db
+            .recent_events(&["session.cloud_attach_unavailable"], 10_000)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|e| e.data.get("profile")?.as_str().map(str::to_string))
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    pub fn attach_unavailable(&self, profile: &str) -> bool {
+        self.attach_unavailable_profiles()
+            .iter()
+            .any(|p| p == profile)
+    }
+
+    /// After the local claude of a cloud session exited. Returns true when the exit is not
+    /// an end: the session runs on in the cloud (create printed its id and exited 0, or an
+    /// attach was refused for the account).
     pub(crate) async fn after_cloud_exit(
         &self,
         id: &SessionId,
-        was_cloud: bool,
+        code: Option<i32>,
         terminating: bool,
-        prev_state: &str,
-    ) {
-        let row = self.d.db.get_session(id).ok();
-        let follow = was_cloud
-            && !terminating
-            && prev_state != "idle"
-            && row
-                .as_ref()
-                .is_some_and(|r| r.archived_at.is_none() && followable_id(r).is_ok());
-        if !follow {
-            lock(&self.reattach).remove(id);
-            return;
-        }
-        let tries = lock(&self.reattach).get(id).map_or(0, |r| r.tries);
-        if tries >= MAX_REATTACH {
-            lock(&self.reattach).remove(id);
-            self.emit(
-                id,
-                "session.cloud_follow_stopped",
-                json!({"reason": format!("gave up after {tries} re-attach attempts")}),
-            )
-            .await;
-            return;
-        }
-        let wait = 5i64 << tries;
-        lock(&self.reattach).insert(
-            id.clone(),
-            Reattach {
-                tries,
-                due: Some(self.d.clock.now() + wait),
-            },
-        );
-        self.emit(
-            id,
-            "session.cloud_follow_wait",
-            json!({"attempt": tries + 1, "max": MAX_REATTACH, "in_secs": wait}),
-        )
-        .await;
-    }
-
-    /// Start the re-attaches that are due (from `tick`).
-    pub(crate) async fn reattach_due(&self) {
-        let now = self.d.clock.now();
-        let due: Vec<SessionId> = lock(&self.reattach)
-            .iter_mut()
-            .filter(|(_, r)| r.due.is_some_and(|d| d <= now))
-            .map(|(id, r)| {
-                r.due = None;
-                r.tries += 1;
-                id.clone()
-            })
-            .collect();
-        for id in due {
-            if let Err(e) = self.follow_cloud_inner(&id, CloudFollow::Attach).await {
-                lock(&self.reattach).remove(&id);
-                self.emit(
-                    &id,
-                    "session.cloud_follow_stopped",
-                    json!({"reason": e.to_string()}),
-                )
-                .await;
-            }
-        }
-    }
-
-    /// Cancel a pending automatic re-attach (the user's stop). True when one was pending.
-    pub(crate) async fn stop_following(&self, id: &SessionId) -> bool {
-        let pending = lock(&self.reattach)
-            .get(id)
-            .is_some_and(|r| r.due.is_some());
-        if !pending {
+        screen: &str,
+    ) -> bool {
+        let Ok(row) = self.d.db.get_session(id) else {
+            return false;
+        };
+        if terminating || followable_id(&row).is_err() {
             return false;
         }
-        lock(&self.reattach).remove(id);
-        self.emit(
-            id,
-            "session.cloud_follow_stopped",
-            json!({"reason": "stopped"}),
-        )
-        .await;
-        true
+        let refused = screen.contains(ATTACH_UNAVAILABLE);
+        if refused && !self.attach_unavailable(&row.profile) {
+            self.emit(
+                id,
+                "session.cloud_attach_unavailable",
+                json!({"profile": row.profile, "reason": attach_unavailable_msg()}),
+            )
+            .await;
+        }
+        if code == Some(0) || refused {
+            let url = row
+                .cloud_session_id
+                .as_deref()
+                .and_then(neil_core::claude_ai::session_url);
+            self.emit(id, "session.in_cloud", json!({"url": url})).await;
+            return true;
+        }
+        false
     }
+}
+
+fn attach_unavailable_msg() -> String {
+    "attaching to an existing cloud session is not enabled for this account; open it on \
+     claude.ai or teleport it"
+        .into()
 }

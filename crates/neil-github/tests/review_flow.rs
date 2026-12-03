@@ -349,3 +349,37 @@ async fn checks_exit1_without_json_is_error_unless_no_checks() {
         assert_eq!(c.snapshot(&pr).await.is_ok(), ok, "{stderr}");
     }
 }
+
+#[tokio::test]
+async fn find_session_pr_searches_by_cloud_session_id() {
+    let c = client();
+    c.runner().exec().ok(
+        "gh_pr_search",
+        include_str!("fixtures/pr_search_session.json"),
+    );
+    let repo = "acme/api".parse().unwrap();
+    let s = neil_runner::CloudSessionRef::new("session_013rdtRmtj82hdAobEo7kNqu").unwrap();
+    assert_eq!(c.find_session_pr(&repo, &s).await.unwrap(), Some(51));
+    let call = c.runner().exec().calls().pop().unwrap();
+    assert_eq!(
+        call.argv(),
+        [
+            "pr",
+            "list",
+            "-R",
+            "acme/api",
+            "--state",
+            "all",
+            "--search",
+            "session_013rdtRmtj82hdAobEo7kNqu",
+            "--limit",
+            "5",
+            "--json",
+            "number,url,state"
+        ]
+    );
+    // never a flag or a search operator
+    for bad in ["--repo x", "session_abc in:title", "session_ab", "is:open"] {
+        assert!(neil_runner::CloudSessionRef::new(bad).is_err(), "{bad}");
+    }
+}

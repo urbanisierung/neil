@@ -44,6 +44,9 @@ impl Orchestrator {
         if r.location == "cloud" {
             // re-attached with `claude --cloud <id>` (crate::cloud_follow)
             return match crate::cloud_follow::followable_id(r) {
+                Ok(_) if self.attach_unavailable(&r.profile) => {
+                    no("attaching to a cloud session is not enabled for this account")
+                }
                 Ok(_) => (ResumeState::Resumable, String::new()),
                 Err(why) => (ResumeState::NotResumable, why),
             };

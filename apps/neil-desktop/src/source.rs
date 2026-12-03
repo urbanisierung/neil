@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use neil_core::{NewEvent, PrRef, RepoSlug, SessionId};
 use neil_github::{GhClient, GhError, PrSnapshot, pr_refs_in, to_tracker_event};
 use neil_rules::Rules;
-use neil_runner::{BranchName, Exec, RunnerError};
+use neil_runner::{BranchName, CloudSessionRef, Exec, RunnerError};
 use neil_storage::{Db, PrTrackerRow, SessionFilter, SessionRow};
 use std::{
     collections::{HashMap, HashSet},
@@ -153,6 +153,18 @@ impl<E: Exec + 'static> GithubPrSource<E> {
         Ok(out)
     }
 
+    /// The PR of a cloud session: one whose text mentions its claude.ai id (the session's
+    /// PR links back to `claude.ai/code/<id>`), rate limited per session like `branch_pr`.
+    async fn cloud_pr(&self, s: &SessionRow, repo: &RepoSlug) -> Option<PrRef> {
+        if s.location != "cloud" || self.st().gh_down.is_some() {
+            return None;
+        }
+        let csid = CloudSessionRef::new(s.cloud_session_id.as_deref()?).ok()?;
+        let key = csid.to_string();
+        self.rate_limited(s, key, self.gh.find_session_pr(repo, &csid), repo)
+            .await
+    }
+
     /// The open PR for a local session's checked-out branch, rate limited per session.
     async fn branch_pr(&self, s: &SessionRow, repo: &RepoSlug) -> Option<PrRef> {
         if s.location != "local" || self.st().gh_down.is_some() {
@@ -160,6 +172,18 @@ impl<E: Exec + 'static> GithubPrSource<E> {
         }
         let branch = checkout_branch(Path::new(s.work_dir.as_deref()?))?;
         let head = BranchName::new(&branch).ok()?;
+        self.rate_limited(s, branch, self.gh.find_pr(repo, &head), repo)
+            .await
+    }
+
+    /// Run lookup `find` for session `s` unless its back-off (keyed by `branch`) says wait.
+    async fn rate_limited(
+        &self,
+        s: &SessionRow,
+        branch: String,
+        find: impl std::future::Future<Output = Result<Option<u64>, GhError>>,
+        repo: &RepoSlug,
+    ) -> Option<PrRef> {
         let now = (self.now)();
         {
             let mut st = self.st();
@@ -179,7 +203,7 @@ impl<E: Exec + 'static> GithubPrSource<E> {
                 return None;
             }
         }
-        let found = tokio::time::timeout(self.call_timeout, self.gh.find_pr(repo, &head))
+        let found = tokio::time::timeout(self.call_timeout, find)
             .await
             .unwrap_or(Err(GhError::Runner(RunnerError::Timeout)));
         let mut st = self.st();
@@ -239,6 +263,12 @@ impl<E: Exec + 'static> Source for GithubPrSource<E> {
             {
                 found.push(pr);
             }
+            if found.is_empty()
+                && !has_pr
+                && let Some(pr) = self.cloud_pr(s, &repo).await
+            {
+                found.push(pr);
+            }
             for pr in found {
                 if !known.insert(pr_key(pr.repo.as_str(), pr.number)) {
                     continue;
@@ -253,6 +283,17 @@ impl<E: Exec + 'static> Source for GithubPrSource<E> {
                     updated_at: (self.now)(),
                 };
                 self.db.upsert_pr(&row).map_err(|e| fail(&e))?;
+                if s.location == "cloud" {
+                    // The cloud session's result is back (state `cloud_pr`, notifies).
+                    out.push(NewEvent {
+                        session_id: s.id.clone(),
+                        kind: "session.cloud_pr".into(),
+                        data: serde_json::json!({
+                            "pr": pr.number,
+                            "url": format!("https://github.com/{}/pull/{}", pr.repo, pr.number),
+                        }),
+                    });
+                }
                 tracked.push(row);
             }
         }
@@ -541,8 +582,9 @@ mod tests {
         m.ok("gh_pr_view", VIEW).ok("gh_pr_checks", "[]");
         let src = source(m, &db, Arc::new(AtomicI64::new(10)));
         let evs = src.poll().await.unwrap();
-        assert_eq!(kinds(&evs), ["pr.seen"]);
-        assert_eq!(evs[0].session_id, id);
+        // a cloud session's PR is its result: announced, then tracked
+        assert_eq!(kinds(&evs), ["session.cloud_pr", "pr.seen"]);
+        assert_eq!(evs[1].session_id, id);
         let rows = db.prs_for(&id).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!((rows[0].repo.as_str(), rows[0].number), ("acme/api", 42));
@@ -569,7 +611,10 @@ mod tests {
         let m = MockExec::new();
         m.ok("gh_pr_view", VIEW).ok("gh_pr_checks", "[]");
         let src = source(m, &db, Arc::new(AtomicI64::new(10)));
-        assert_eq!(kinds(&src.poll().await.unwrap()), ["pr.seen"]);
+        assert_eq!(
+            kinds(&src.poll().await.unwrap()),
+            ["session.cloud_pr", "pr.seen"]
+        );
         let rows = db.prs_for(&id).unwrap();
         assert_eq!((rows[0].repo.as_str(), rows[0].number), ("acme/api", 42));
     }
@@ -602,6 +647,41 @@ mod tests {
         clock.store(5000, Ordering::SeqCst);
         src.poll().await.unwrap();
         assert_eq!(m.count("gh_pr_list"), 2, "no lookups once tracked");
+    }
+
+    #[tokio::test]
+    async fn cloud_session_pr_is_found_by_its_claude_ai_id_and_announced() {
+        let db = Db::open_in_memory().unwrap();
+        let id = session(&db, "cloud", None);
+        db.set_cloud_session_id(&id, "session_013rdtRmtj82hdAobEo7kNqu")
+            .unwrap();
+        let m = Arc::new(MockExec::new());
+        m.ok("gh_pr_search", "[]")
+            .ok(
+                "gh_pr_search",
+                r#"[{"number":42,"url":"https://github.com/acme/api/pull/42","state":"OPEN"}]"#,
+            )
+            .ok("gh_pr_view", VIEW)
+            .ok("gh_pr_checks", "[]");
+        let clock = Arc::new(AtomicI64::new(1000));
+        let src = source(ArcExec(m.clone()), &db, clock.clone());
+        assert!(src.poll().await.unwrap().is_empty());
+        let argv = m.calls()[0].argv().join(" ");
+        assert!(
+            argv.contains("--state all --search session_013rdtRmtj82hdAobEo7kNqu"),
+            "{argv}"
+        );
+        clock.store(1030, Ordering::SeqCst);
+        src.poll().await.unwrap();
+        assert_eq!(m.count("gh_pr_search"), 1, "backed off");
+        clock.store(1061, Ordering::SeqCst);
+        let evs = src.poll().await.unwrap();
+        assert_eq!(kinds(&evs), ["session.cloud_pr", "pr.seen"]);
+        assert_eq!(evs[0].data["url"], "https://github.com/acme/api/pull/42");
+        assert_eq!(db.prs_for(&id).unwrap()[0].number, 42);
+        clock.store(5000, Ordering::SeqCst);
+        src.poll().await.unwrap();
+        assert_eq!(m.count("gh_pr_search"), 2, "no lookups once tracked");
     }
 
     #[tokio::test]

@@ -170,52 +170,78 @@ fn kinds(h: &H, id: &neil_core::SessionId) -> Vec<String> {
         .collect()
 }
 
+/// Real output of `claude --cloud "say hi and stop"` (2.1.x, logged in); it then exits 0.
+const CREATE_OUT: &[u8] = b"Created cloud session: Say hi and stop\r\n\
+View: https://claude.ai/code/session_013rdtRmtj82hdAobEo7kNqu?from=cli&m=0\r\n\
+Resume with: claude --teleport session_013rdtRmtj82hdAobEo7kNqu\r\n";
+
 #[tokio::test]
-async fn exit_while_busy_reattaches_with_backoff_then_gives_up() {
+async fn create_exits_at_once_and_the_session_runs_on_in_the_cloud() {
     let root = tempfile::tempdir().unwrap();
     let h = harness(cfg_with(root.path()), vec![]);
-    let id = ended_cloud(&h, root.path(), Some(CSID)).await;
-    h.o.follow_cloud(&id, CloudFollow::Attach).await.unwrap();
-    for n in 1..=neil_orchestrator::MAX_REATTACH {
-        let before = spawns(&h, &id);
-        h.fake.exit(&id, 1).unwrap();
-        h.o.tick().await; // exit seen → re-attach scheduled
-        assert_eq!(h.db.get_session(&id).unwrap().state, "following");
-        h.o.tick().await;
-        assert_eq!(spawns(&h, &id), before, "not before the wait");
-        h.clock.advance(5 << (n - 1));
-        h.o.tick().await;
-        assert_eq!(spawns(&h, &id), before + 1, "attempt {n}");
-        assert_eq!(last_spawn(&h, &id).prompt, CSID);
-    }
-    h.fake.exit(&id, 1).unwrap();
+    let id =
+        h.o.spawn(SpawnRequest {
+            task: "say hi and stop".into(),
+            location: Some(Location::Cloud),
+            dir: Some(root.path().to_path_buf()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    h.fake.push_output(&id, CREATE_OUT).unwrap();
     h.o.tick().await;
-    assert!(kinds(&h, &id).contains(&"session.cloud_follow_stopped".into()));
-    assert_ne!(h.db.get_session(&id).unwrap().state, "following");
+    h.fake.exit(&id, 0).unwrap();
+    h.o.tick().await;
+    let row = h.db.get_session(&id).unwrap();
+    assert_eq!(
+        row.cloud_session_id.as_deref(),
+        Some("session_013rdtRmtj82hdAobEo7kNqu")
+    );
+    assert_eq!(
+        (row.status, row.state.as_str()),
+        (SessionStatus::Exited, "in_cloud")
+    );
+    let ev =
+        h.db.events_since(&id, 0)
+            .unwrap()
+            .into_iter()
+            .rfind(|e| e.kind == "session.in_cloud")
+            .unwrap();
+    // the link Neil shows has no query string
+    assert_eq!(
+        ev.data["url"],
+        "https://claude.ai/code/session_013rdtRmtj82hdAobEo7kNqu"
+    );
 }
 
 #[tokio::test]
-async fn stop_does_not_reattach_and_cancels_a_pending_one() {
+async fn a_refused_attach_is_remembered_for_the_profile_and_never_retried() {
     let root = tempfile::tempdir().unwrap();
     let h = harness(cfg_with(root.path()), vec![]);
     let id = ended_cloud(&h, root.path(), Some(CSID)).await;
+    let profile = h.db.get_session(&id).unwrap().profile;
     h.o.follow_cloud(&id, CloudFollow::Attach).await.unwrap();
-    // the user stops the attached claude
-    h.o.terminate(&id).await.unwrap();
+    h.fake
+        .push_output(
+            &id,
+            b"Error: Attaching to an existing cloud session is not enabled for your account.\r\n",
+        )
+        .unwrap();
     h.o.tick().await;
-    h.clock.advance(600);
-    h.o.tick().await;
-    assert_eq!(spawns(&h, &id), 1); // the manual attach only
-    // a pending re-attach is cancelled by a stop
-    h.o.follow_cloud(&id, CloudFollow::Attach).await.unwrap();
     h.fake.exit(&id, 1).unwrap();
     h.o.tick().await;
-    assert_eq!(h.db.get_session(&id).unwrap().state, "following");
-    h.o.terminate(&id).await.unwrap();
-    h.clock.advance(600);
     h.o.tick().await;
-    assert_eq!(spawns(&h, &id), 2);
-    assert_ne!(h.db.get_session(&id).unwrap().state, "following");
+    let row = h.db.get_session(&id).unwrap();
+    assert_eq!(
+        (row.status, row.state.as_str()),
+        (SessionStatus::Exited, "in_cloud")
+    );
+    assert!(h.o.attach_unavailable(&profile));
+    assert_eq!(h.o.attach_unavailable_profiles(), vec![profile]);
+    assert_eq!(spawns(&h, &id), 1, "no automatic retry");
+    let r = h.o.follow_cloud(&id, CloudFollow::Attach).await;
+    assert!(matches!(r, Err(OrchError::NotResumable(_))), "{r:?}");
+    h.o.follow_cloud(&id, CloudFollow::Teleport).await.unwrap();
 }
 
 #[tokio::test]

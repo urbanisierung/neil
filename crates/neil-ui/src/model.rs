@@ -261,6 +261,8 @@ pub struct UiState {
     pub anu: Vec<AnuLine>,
     /// Sessions left by a restart that can be resumed: (id, title) (palette "Resume session: …").
     pub resumable: Vec<(SessionId, String)>,
+    /// Profiles whose account cannot attach to an existing cloud session (claude said so).
+    pub attach_unavailable: Vec<String>,
     /// The start-up offer to resume was shown once.
     pub resume_offered: bool,
     /// Runnable workflows without required inputs (palette "Run workflow: …").

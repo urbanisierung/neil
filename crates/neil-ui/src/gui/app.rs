@@ -410,6 +410,10 @@ fn Main() -> Element {
                         }
                         w.resumable = rs;
                     }
+                    let au = h.orch.attach_unavailable_profiles();
+                    if ui.peek().attach_unavailable != au {
+                        ui.write().attach_unavailable = au;
+                    }
                     let wf = (h.workflows)();
                     if ui.peek().workflows != wf {
                         ui.write().workflows = wf;

@@ -1076,10 +1076,6 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             vec![]
         }
         Action::ResumeSession(id) => vec![Cmd::Resume(id)],
-        Action::CloudStopFollow => match selected_view(st, ctx) {
-            Some(v) => vec![Cmd::Terminate(v.facts.id)],
-            None => vec![],
-        },
         Action::CloudAttach | Action::CloudTeleport => {
             let Some(v) = selected_view(st, ctx) else {
                 return vec![];
@@ -1092,6 +1088,12 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             }
             if active(&v.facts.status) || v.archived {
                 return toast(st, "The session is still running here (or archived)");
+            }
+            if matches!(a, Action::CloudAttach) && st.attach_unavailable.contains(&v.profile) {
+                return toast(
+                    st,
+                    "Attaching to a cloud session is not enabled for this account: open it on claude.ai or teleport it",
+                );
             }
             let how = if matches!(a, Action::CloudAttach) {
                 neil_orchestrator::CloudFollow::Attach

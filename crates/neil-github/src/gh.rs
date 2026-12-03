@@ -220,6 +220,26 @@ impl<E: Exec> GhClient<E> {
         Ok(s)
     }
 
+    /// The lowest-numbered PR (any state) that mentions cloud session `session`.
+    pub async fn find_session_pr(
+        &self,
+        repo: &RepoSlug,
+        session: &neil_runner::CloudSessionRef,
+    ) -> Result<Option<u64>, GhError> {
+        let o = self
+            .runner
+            .run(Shape::GhPrSearch {
+                repo: repo.clone(),
+                session: session.clone(),
+            })
+            .await?;
+        let v = parse(&o.stdout)?;
+        let a = v
+            .as_array()
+            .ok_or_else(|| GhError::Parse("list not an array".into()))?;
+        Ok(a.iter().filter_map(|p| p["number"].as_u64()).min())
+    }
+
     pub async fn find_pr(
         &self,
         repo: &RepoSlug,

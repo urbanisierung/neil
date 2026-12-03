@@ -49,8 +49,8 @@ Status words: **fixed** (commit), **not fixed** (why), **decision** (needs the o
 | 4.1 | A URL wrapped at the right margin gave a truncated id, stored forever (first wins). | `screen_text` joins rows with newlines; ids of 8+ characters were accepted. | fixed `e24e342`, `185604f` |
 | 4.2 | Local sessions took any claude.ai session URL the agent printed as their own link. | Harvest ran for every claude session. | fixed `e24e342` (cloud only) |
 | 4.3 | Real ids may contain `-`/`_` and start with `cse_`. | Regexes in the binary. | fixed `048c6b2` |
-| 4.4 | What `claude --cloud` prints on a successful create was not captured (would need a login). | Binary strings: `Cloud session created · code here or at <url>` (create), `Attached to cloud session · …` (attach by id). | unverified on screen |
-| 4.5 | A cloud session could not be followed once its `claude --cloud` process ended: no progress, result or PR came back. | `--cloud <id>` attaches to an existing session; `--teleport <id>` pulls it here; no CLI status/transcript command exists (docs, `--help`). | fixed: `follow_cloud` (Attach / Teleport), automatic re-attach with backoff (state `following`), palette entries, restart re-attach, teleport resumable via `--session-id`, PR links deduplicated; see `docs/CLOUD_FOLLOW.md`. Unverified against a real login. |
+| 4.4 | What `claude --cloud` prints on a successful create was not captured. | Real capture (logged in): `Created cloud session: <title>` / `View: https://claude.ai/code/session_…?from=cli&m=0` / `Resume with: claude --teleport session_…`, then exit 0. | fixed: exit 0 after create is state `in_cloud`, not done; fixture test with that output |
+| 4.5 | A cloud session gave no progress, result or PR back. | Create does not stay attached; `--cloud <id>` attach is account-gated ("not enabled for your account"); no CLI status/transcript command. | fixed: result via GitHub search for the session id (`gh_pr_search`, state `cloud_pr`, notifies); Teleport; Attach hidden per profile once refused, never retried. See `docs/CLOUD_FOLLOW.md`. Unverified: GitHub search matching the id in the PR body link. |
 
 ## 5. Exit, stop, restart
 

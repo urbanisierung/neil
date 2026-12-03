@@ -77,20 +77,23 @@ fn ended_cloud_session_offers_attach_and_teleport() {
 }
 
 #[test]
-fn following_session_offers_stop() {
+fn attach_is_hidden_when_the_account_cannot_attach() {
     let c = cfg();
     let id = "01890000-0000-7000-8000-000000000002";
-    let mut v = view(id, Light::Grey, "following", None);
+    let mut v = view(id, Light::Green, "in_cloud", None);
     v.location = Location::Cloud;
     v.facts.status = "exited".into();
+    v.cloud_session_id = Some("session_013rdtRmtj82hdAobEo7kNqu".into());
     let mut st = UiState {
         selected: Some(sid(id)),
+        attach_unavailable: vec![v.profile.clone()],
         ..Default::default()
     };
+    let l = labels(&st, &v);
+    assert!(!l.iter().any(|x| x.starts_with("Attach to cloud")), "{l:?}");
     assert!(
-        labels(&st, &v)
-            .iter()
-            .any(|x| x == "Stop following cloud session (no re-attach)")
+        l.iter()
+            .any(|x| x == "Teleport cloud session to this machine")
     );
     let vv = v.clone();
     let view_of = move |_: &SessionId| Some(vv.clone());
@@ -102,6 +105,6 @@ fn following_session_offers_stop() {
         screen: &|_| None,
         now: 0,
     };
-    let cmds = reduce(&mut st, Action::CloudStopFollow, &ctx);
-    assert!(matches!(&cmds[..], [Cmd::Terminate(i)] if *i == sid(id)));
+    assert!(reduce(&mut st, Action::CloudAttach, &ctx).is_empty());
+    assert!(st.toast.is_some());
 }

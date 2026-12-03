@@ -150,23 +150,19 @@ fn commands(
             Action::ToggleInfo,
         );
         add("Open session on claude.ai", "session", Action::OpenClaude);
-        if s.facts.state == "following" {
-            add(
-                "Stop following cloud session (no re-attach)",
-                "session",
-                Action::CloudStopFollow,
-            );
-        }
         if !running
             && !s.archived
             && s.location == neil_core::Location::Cloud
             && s.cloud_session_id.is_some()
         {
-            add(
-                "Attach to cloud session (follow live)",
-                "session",
-                Action::CloudAttach,
-            );
+            // Account-gated in claude; hidden once claude refused it for this profile.
+            if !st.attach_unavailable.contains(&s.profile) {
+                add(
+                    "Attach to cloud session (follow live)",
+                    "session",
+                    Action::CloudAttach,
+                );
+            }
             add(
                 "Teleport cloud session to this machine",
                 "session",

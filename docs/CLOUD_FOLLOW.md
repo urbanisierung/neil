@@ -1,81 +1,94 @@
 # Following cloud sessions from Neil
 
-Neil sees a cloud session only through a local `claude` process attached to it, in the
-session's terminal. This page says what claude 2.1.335 offers for that, what Neil does, and
-what is not verified.
+Neil runs a cloud session as a local `claude --cloud "<task>"` process. This page says what
+claude 2.1.x does with that, what Neil does after, and what is still unverified.
 
-## What claude offers (checked 2026-12-03)
+## What claude does (real captures, 2026-12-03, logged-in account)
 
-Sources: `claude --help` of 2.1.335, strings in its binary, and the official docs
-(code.claude.com/docs/en/claude-code-on-the-web, …/cli-reference).
+```text
+$ claude --cloud "say hi and stop"
+Created cloud session: Say hi and stop
+View: https://claude.ai/code/session_013rdtRmtj82hdAobEo7kNqu?from=cli&m=0
+Resume with: claude --teleport session_013rdtRmtj82hdAobEo7kNqu
+```
 
-| Need | claude | Neil uses it |
+The command then **exits at once** (exit 0). The session runs on in the cloud.
+
+```text
+$ claude --cloud session_013rdtRnq67xjEu1FvVWqBhy
+Error: Attaching to an existing cloud session is not enabled for your account.
+```
+
+**Attaching is gated per account.** `--help` says `--cloud <session_id|url>` attaches, but
+claude refuses it for accounts that do not have it.
+
+| Need | claude | Neil |
 |---|---|---|
-| Create | `claude --cloud "<task>"`. Prints `Cloud session created · code here or at <url>` and **stays attached**: the TUI shows the cloud session live and takes input ("code here"). | yes (since the start) |
-| Re-attach (live) | `claude --cloud <session_id\|cse_id\|claude.ai/code URL>`. Prints `Attached to cloud session · code here or at <url>`. | **yes, new**: palette "Attach to cloud session (follow live)"; after a Neil restart, "Resume session" does the same |
-| Pull it here | `claude --teleport <id>` in a checkout of the same repository: loads the conversation and fetches the session's branch. Needs a clean git state (it asks to stash), a pushed branch, the same claude.ai login. One way only. | **yes, new**: palette "Teleport cloud session to this machine" |
-| Open in a browser | `https://claude.ai/code/<id>` | yes (palette "Open session on claude.ai", `Shift+O`) |
-| Send a message without attaching | `claude -p "<msg>" --cloud <id> [--output-format json]` queues it and exits (`{ok, session_id, url}`); `stream-json` is refused with `--cloud <id>`. | no (not needed: attach takes input) |
-| List / status / transcript | **No documented CLI command.** `--resume` does not list cloud sessions; `claude agents`, `logs`, `attach` are for local background sessions. The binary has an internal SDK control request that reads a stored cloud transcript (`@internal`); Neil does not use internal protocol. | no |
-| Result / PR | Shown in the attached TUI; a PR is created from claude.ai or by the session. No callback to the CLI. | PR links printed on screen are recorded (`session.pr_url`, `pr_urls.rs`) |
+| Create | `claude --cloud "<task>"`: prints the title, the `View:` URL and a teleport hint, then exits. | Reads the id from the `View:` URL. After exit 0 the session goes to the state `in_cloud`, not "done". |
+| Open in a browser | `https://claude.ai/code/<id>` | Palette "Open session on claude.ai" (`Shift+O`). The link is shown without the query string. |
+| Pull it here | `claude --teleport <id>` in a checkout of the same repository. Needs a clean git state (it offers to stash), a pushed branch and the same login. It works one way only. | Palette "Teleport cloud session to this machine". |
+| Attach live | `claude --cloud <id>`, if the account allows it. | Palette "Attach to cloud session (follow live)". It is hidden for a profile after claude refused it once. |
+| Status / transcript / list | **No CLI command** (docs and `--help`). `--resume` does not list cloud sessions. | Not used. |
+| Result | Claude pushes a branch and usually opens a PR that links back to `claude.ai/code/<id>`. | GitHub discovery (below). |
 
 ## What Neil does
 
-* The claude.ai id is read off the screen when claude prints it (`csid.rs`) and stored once
-  (`sessions.cloud_session_id`). Only an id that passes `claude_ai::valid_session_id` is ever
-  passed back to claude.
-* `Orchestrator::follow_cloud(id, Attach | Teleport)` (`crates/neil-orchestrator/src/cloud_follow.rs`)
-  starts a new local process **in the same session view**, for an ended (exited, failed,
-  stopped) cloud session:
-  * `Attach`: `claude --cloud <id>` (same environment setting, same profile login, the
-    session's checkout as cwd when it still exists). Live transcript, prompts, PR links,
-    state lights and notifications work as for the first run.
-  * `Teleport`: `claude --teleport <id>` as a local session in the session's checkout
-    (re-validated against the profile's `work_dirs`). Refused when the checkout is gone. The row becomes `local`, and `--session-id <neil id>` is passed so a Neil restart can offer `claude --resume` for it (rows teleported before this are not resumable, with the reason).
-* **Automatic re-attach.** When the attached claude of a cloud session exits while the
-  session was not idle (still working, or waiting on you) and you did not stop it, Neil
-  re-attaches with `claude --cloud <id>` after 5, 10, 20, 40, 80 s (at most
-  `MAX_REATTACH` = 5 attempts). Meanwhile the session shows the state `following`
-  (event `session.cloud_follow_wait`). It ends when the session is idle at exit (its turn
-  is over and the result is on screen), on Terminate / palette "Stop following cloud
-  session", on a manual attach or teleport, or after the last attempt
-  (`session.cloud_follow_stopped`).
-* PR links already recorded for the session are not recorded again when a re-attach
-  replays the transcript.
-* After a restart of Neil, a cloud session that was attached is marked resumable when its id
-  is known; "Resume session" re-attaches it. Without an id it is not resumable, with the reason.
-* Events: `session.cloud_attached`, `session.teleported`.
-* No secret is involved: claude uses the profile's own login; nothing is sent to a web
-  session, a log or the UI besides the claude.ai id (not a secret, already shown as a link).
+* **After create:** the id is read off the screen (`csid.rs`; the `?from=cli&m=0` after it
+  ends the id). When claude exits 0, Neil emits `session.in_cloud` with the claude.ai URL.
+  The session stays `exited` and its state is `in_cloud` (green, "running in cloud").
+  Neil never restarts the process on its own.
+* **Getting the result back without attaching:** the desktop app's `github_pr` source
+  (`apps/neil-desktop/src/source.rs`) checks each cloud session that has a repository, a
+  claude.ai id and no PR yet. It runs
+  `gh pr list -R <repo> --state all --search <session id> --json number,url,state`
+  (new read-only shape `gh_pr_search`; the id must pass
+  `claude_ai::valid_session_id`, so it can never be a flag or a search operator). The
+  first check runs at once. After that it backs off: 60 s, doubling, up to 30 min. A PR
+  found this way, or one whose link the session printed, is tracked like any other PR.
+  The session gets `session.cloud_pr`: state `cloud_pr` (blue), which sends an OS
+  notification by default (attention rule `cloud_result`). The PR card then follows
+  open / review / merged.
+  This needs a `[[source]] kind = "github_pr"` entry (it is in the example config) and a
+  `gh` that is logged in.
+* **Attach:** `Orchestrator::follow_cloud(id, Attach)` runs `claude --cloud <id>` in the
+  same session view. If the screen shows "not enabled for your account", Neil records
+  `session.cloud_attach_unavailable` for the profile and keeps the session `in_cloud`
+  (no failure, no notification). It never retries. Attach then disappears from the
+  palette for that profile, and a call through the API is refused with the reason.
+  "Resume session" after a restart does the same.
+* **Teleport:** `claude --teleport <id> --session-id <neil id>` runs as a local session in
+  the session's checkout. The checkout is checked again against the profile's `work_dirs`,
+  and teleport is refused when it is gone. The row becomes `local`, and the id is stored,
+  so a Neil restart can offer `claude --resume`.
+* A re-attach does not record PR links again when they are already known.
+* No secret is involved. claude and gh use their own logins. Only the claude.ai id and
+  PR URLs reach events and the UI.
 
-## Not verified against a real claude (no login in the test container)
+## Not verified against a real claude / GitHub
 
-* That `claude --cloud "<task>"` really stays attached after create, and how the TUI looks
-  then (only the message strings were found in the binary).
-* That re-attaching to a finished cloud session shows its transcript and exits or idles.
-* That Neil's screen rules (working / needs me / done) match the attached cloud TUI.
-* `--teleport` dialogs (stash prompt, repository mismatch) inside Neil's terminal.
-* Why the user saw "nothing comes back": if `--cloud "<task>"` exits right after create in
-  some setups, the session now shows as ended and can be re-attached; if it stays attached,
-  progress is in the session's terminal. A capture of a real create is still needed.
-* That `--teleport <id> --session-id <uuid>` is accepted together and the local copy is
+* Whether GitHub search finds the session id inside the `claude.ai/code/session_…` link in
+  a PR body (tokenization). If it does not, only PR links printed on screen are found.
+* Whether `--teleport <id> --session-id <uuid>` is accepted, and whether the local copy is
   then found by `--resume <uuid>`.
-* That "idle at exit" is the right "finished" signal for a cloud session.
+* Whether the refusal text is the same on every platform and version (the check uses the
+  substring `not enabled for your account`).
+* Attach on an account where it is enabled.
 
 ## How to verify on a logged-in machine
 
-1. `neil spawn --cloud --task "add a line to README and open a PR"` in a pushed repo.
-   Expect: the session's terminal shows `Cloud session created · code here or at
-   https://claude.ai/code/…`, then live progress; Session info shows the claude.ai link.
-   Capture the screen (`crates/neil-vt/tests/screens/real-<version>/cloud-create.txt`).
-2. While it works, kill the local claude (`kill <pid>` from Session info). Expect: state
-   `following`, then a re-attach within 5 s that prints `Attached to cloud session …` and
-   shows the transcript so far.
-3. Let the turn finish. Expect: the PR link is recorded once (Open pull request works) and
-   the state goes to idle; `/exit` in the terminal ends it as done with no re-attach.
-4. Palette "Attach to cloud session (follow live)" on the ended session: transcript is back.
-5. Palette "Teleport cloud session to this machine": stash prompt if dirty, then the branch
-   is checked out and the conversation continues locally. Restart Neil: "Resume session"
-   is offered for it and `claude --resume` opens the same conversation.
-6. Stop a session while it is `following`: no further attempt.
+1. In a pushed repository that has the Claude GitHub App, run
+   `neil spawn --cloud --task "add a line to README and open a PR"`.
+   Expected: the terminal shows the three lines above. The session goes to `in_cloud`, and
+   Session info shows the claude.ai link without `?from=…`.
+2. Wait for the cloud session to open its PR (watch it on claude.ai). Expected: within one
+   source tick plus the back-off (at most a few minutes), the session goes to `cloud_pr`.
+   You get one OS notification, and "Open pull request in browser" opens it. Check by hand
+   that `gh pr list -R <repo> --state all --search <session id>` lists it.
+3. Palette "Attach to cloud session". On an account without attach: no error state, the
+   session stays `in_cloud`, and Attach disappears from the palette. On an account with
+   attach: the live transcript appears.
+4. Palette "Teleport cloud session to this machine": you are asked to stash if the
+   checkout is dirty. Then the branch is checked out and the conversation goes on locally.
+   Restart Neil: "Resume session" is offered for it.
+
 Report any difference as a row in `docs/design/claude-wrapper-audit.md` section 4.
