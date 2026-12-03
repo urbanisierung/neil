@@ -68,8 +68,16 @@ claude_bin = "/opt/claude/bin/claude"  # optional; else global.claude_bin looked
   `CLAUDE_*`, `ANTHROPIC_*`) cannot be granted. Secrets for registered CLI tools still come
   only from `tools.toml` (`env:` / `keychain:` refs, see TOOLS.md) and go to the child only.
 * **Finding `claude`.** A bare name is looked up on `PATH` (absolute entries only; `PATHEXT`
-  on Windows, where npm's `claude.cmd` shim is run through `cmd.exe /c`). A missing binary
-  fails the spawn with a message naming `claude_bin`.
+  on Windows, where npm's `claude.cmd` shim is run through `cmd.exe /c`), then in the same
+  install folders setup searches (`~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin`,
+  `/usr/local/bin`, `~/.volta/bin`, `~/.bun/bin`, `~/.npm-global/bin`,
+  `~/.nvm/versions/node/*/bin`). `~/` in `claude_bin` is your home. A missing binary fails
+  the spawn with a message naming `claude_bin`.
+* **`PATH` of an app started from Finder or the Dock.** Such an app gets only
+  `/usr/bin:/bin:/usr/sbin:/sbin`. When Neil starts without a terminal and `PATH` holds only
+  those folders (or is unset), it asks your login shell for its `PATH` (`$SHELL -ilc`, 3 s
+  at most), puts those entries first and restarts itself once with the result, so sessions
+  find `node`, `gh`, `git` and `opencode` as your terminal does. Unix only.
 
 ## Permission mode and its risk
 

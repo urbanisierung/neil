@@ -182,3 +182,85 @@ fn locate_expands_tilde_in_a_configured_path() {
     );
     assert!(locate_program_in("~/bin/nope", None, Some(home.path()), &[]).is_err());
 }
+
+// ---------- login-shell PATH (a Finder/Dock-launched app) ----------
+
+#[test]
+fn login_path_is_parsed_between_the_markers() {
+    use neil_core::local::parse_login_path;
+    // rc files may print anything before (and around) the marker; the last marker wins.
+    let out =
+        "Welcome!\n__NEIL_PATH__fake__END__\n\n__NEIL_PATH__/opt/homebrew/bin:/usr/bin__END__";
+    assert_eq!(
+        parse_login_path(out).as_deref(),
+        Some("/opt/homebrew/bin:/usr/bin")
+    );
+    assert_eq!(parse_login_path("no markers"), None);
+    assert_eq!(parse_login_path("__NEIL_PATH__/a:/b"), None, "unterminated");
+    assert_eq!(parse_login_path("__NEIL_PATH____END__"), None, "empty");
+}
+
+#[cfg(unix)]
+#[test]
+fn login_path_entries_come_first_without_duplicates() {
+    use neil_core::local::merge_paths;
+    use std::ffi::OsStr;
+    let m = merge_paths(
+        OsStr::new("/opt/homebrew/bin:/usr/bin::/Users/u/.nvm/versions/node/v22/bin"),
+        Some(OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin")),
+    );
+    assert_eq!(
+        m,
+        "/opt/homebrew/bin:/usr/bin:/Users/u/.nvm/versions/node/v22/bin:/bin:/usr/sbin:/sbin"
+    );
+    assert_eq!(merge_paths(OsStr::new("/a"), None), "/a");
+}
+
+/// Only a launch that looks like Finder/Dock (no terminal, only the system folders on PATH)
+/// pays for a login shell; a terminal or a script with a real PATH does not.
+#[test]
+fn login_path_import_rule() {
+    use neil_core::local::needs_login_path;
+    use std::ffi::OsStr;
+    let launchd = OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin");
+    assert!(needs_login_path(Some(launchd), false));
+    assert!(needs_login_path(None, false));
+    assert!(needs_login_path(Some(OsStr::new("")), false));
+    assert!(
+        !needs_login_path(Some(launchd), true),
+        "started from a terminal"
+    );
+    assert!(!needs_login_path(
+        Some(OsStr::new("/opt/homebrew/bin:/usr/bin:/bin")),
+        false
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn login_shell_path_is_read_and_a_hung_shell_is_killed() {
+    use neil_core::local::read_login_shell_path;
+    use std::time::{Duration, Instant};
+    let d = tempfile::tempdir().unwrap();
+    let ok = d.path().join("okshell");
+    std::fs::write(
+        &ok,
+        "#!/bin/sh\n# called as: okshell -ilc '<script>'\n[ \"$1\" = -ilc ] || exit 9\necho noise\neval \"$2\"\n",
+    )
+    .unwrap();
+    let hung = d.path().join("hung");
+    std::fs::write(&hung, "#!/bin/sh\nsleep 30\n").unwrap();
+    for f in [&ok, &hung] {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    // The script prints the shell's own $PATH between the markers.
+    let got = read_login_shell_path(&ok, Duration::from_secs(5)).unwrap();
+    assert_eq!(Some(got), std::env::var("PATH").ok());
+    let t = Instant::now();
+    assert_eq!(
+        read_login_shell_path(&hung, Duration::from_millis(300)),
+        None
+    );
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+}

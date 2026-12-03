@@ -291,3 +291,58 @@ fn config_path() {
     let l = t.lines().find(|l| l.contains("write target")).unwrap();
     assert!(l.contains("exists"), "{t}");
 }
+
+/// Started like a Finder/Dock app (no terminal, PATH=/usr/bin:/bin:/usr/sbin:/sbin): Neil
+/// takes the login shell's PATH, so it finds the `claude` the user's shell finds.
+#[test]
+fn gui_launch_imports_the_login_shell_path() {
+    let e = Env::new(true);
+    let shell = e.home.path().join("loginshell");
+    std::fs::write(
+        &shell,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = -ilc ] || exit 9\necho 'rc noise'\nPATH={}:$PATH\neval \"$2\"\n",
+            e.bin.display()
+        ),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let run = |shell: &Path| {
+        Command::cargo_bin("neil")
+            .unwrap()
+            .args(["doctor", "--json"])
+            .current_dir(e.home.path())
+            .env("HOME", e.home.path())
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .env("SHELL", shell)
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("NEIL_CONFIG")
+            .env_remove("NEIL_PROFILE")
+            .env_remove("NEIL_LOGIN_PATH_IMPORTED")
+            .write_stdin("")
+            .output()
+            .unwrap()
+    };
+    let claude = |o: &std::process::Output| -> serde_json::Value {
+        let v: serde_json::Value = serde_json::from_str(&out(o)).unwrap();
+        v.as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "claude")
+            .cloned()
+            .unwrap()
+    };
+    let o = run(&shell);
+    let c = claude(&o);
+    assert_eq!(c["status"], "ok", "{c}\n{}", err(&o));
+    let want = e.bin.join("claude").display().to_string();
+    assert!(c["detail"].as_str().unwrap().contains(&want), "{c}");
+    // A shell that prints no PATH changes nothing.
+    let broken = e.home.path().join("broken");
+    fake(e.home.path(), "broken", "exit 1");
+    let c = claude(&run(&broken));
+    assert_ne!(c["status"], "ok", "{c}");
+}

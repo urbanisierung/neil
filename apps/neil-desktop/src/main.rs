@@ -26,6 +26,8 @@ use tokio_util::sync::CancellationToken;
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    // A Finder/Dock launch has a minimal PATH: re-exec with the login shell's (unix only).
+    neil_core::local::import_login_shell_path();
     wire::init_tracing();
     match run(Cli::parse()).await {
         Ok(code) => code,

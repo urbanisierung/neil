@@ -308,6 +308,149 @@ pub fn locate_program_in(
     Err(missing())
 }
 
+// ---------- the login shell's PATH ----------
+
+const PATH_START: &str = "__NEIL_PATH__";
+const PATH_END: &str = "__END__";
+/// Set on the re-executed process so the import happens at most once.
+pub const LOGIN_PATH_MARK: &str = "NEIL_LOGIN_PATH_IMPORTED";
+/// How long the login shell may take (rc files can be slow; a hung one is killed).
+pub const LOGIN_PATH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+/// Folders a launchd (Finder/Dock) process gets on `PATH` on macOS.
+const SYSTEM_DIRS: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+
+/// Whether to import the login shell's `PATH` at start-up. Rule: Neil was not started from
+/// a terminal (stdin is not one) and `PATH` is unset or holds only the system folders
+/// `/usr/bin`, `/bin`, `/usr/sbin`, `/sbin` — what a macOS app started from Finder or the Dock
+/// gets. A terminal, a script or a desktop session with a fuller `PATH` pays nothing.
+pub fn needs_login_path(path: Option<&std::ffi::OsStr>, stdin_tty: bool) -> bool {
+    if stdin_tty {
+        return false;
+    }
+    let Some(path) = path else { return true };
+    std::env::split_paths(path)
+        .filter(|d| !d.as_os_str().is_empty())
+        .all(|d| SYSTEM_DIRS.iter().any(|s| d == Path::new(s)))
+}
+
+/// The `PATH` a login shell printed between `__NEIL_PATH__` and `__END__` (the last pair:
+/// rc files may print anything).
+pub fn parse_login_path(out: &str) -> Option<String> {
+    let at = out.rfind(PATH_START)? + PATH_START.len();
+    let rest = &out[at..];
+    let v = &rest[..rest.find(PATH_END)?];
+    (!v.trim().is_empty()).then(|| v.to_string())
+}
+
+/// The login shell's entries first, then the current ones; empty entries and duplicates
+/// dropped.
+pub fn merge_paths(
+    login: &std::ffi::OsStr,
+    current: Option<&std::ffi::OsStr>,
+) -> std::ffi::OsString {
+    let mut seen: Vec<PathBuf> = Vec::new();
+    for d in std::env::split_paths(login).chain(current.into_iter().flat_map(std::env::split_paths))
+    {
+        if !d.as_os_str().is_empty() && !seen.contains(&d) {
+            seen.push(d);
+        }
+    }
+    std::env::join_paths(seen).unwrap_or_else(|_| login.to_os_string())
+}
+
+/// Run `shell -ilc 'printf …$PATH…'` (stdin null, stderr dropped) and return its `PATH`.
+/// `None` when the shell fails, prints no marker or runs past `timeout` (then it is killed).
+pub fn read_login_shell_path(shell: &Path, timeout: std::time::Duration) -> Option<String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let script = format!("printf '\\n{PATH_START}%s{PATH_END}' \"$PATH\"");
+    let mut child = Command::new(shell)
+        .args(["-ilc", &script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut out = child.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    // Detached: a background job of the shell may keep the pipe open after it exits.
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = (&mut out).take(64 * 1024).read_to_end(&mut buf);
+        let _ = tx.send(buf);
+    });
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if start.elapsed() < timeout => {
+                std::thread::sleep(std::time::Duration::from_millis(10))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let left = timeout
+        .saturating_sub(start.elapsed())
+        .max(std::time::Duration::from_millis(100));
+    parse_login_path(&String::from_utf8_lossy(&rx.recv_timeout(left).ok()?))
+}
+
+/// At start-up (call it first in `main`): when [`needs_login_path`] says so, read the login
+/// shell's `PATH` (`$SHELL`, else `/bin/zsh` on macOS and `/bin/sh` elsewhere), merge it in
+/// front of the current one and re-execute Neil with it, so every session, `claude`'s own
+/// tools (`node`, `gh`, `git`) and helper included, sees the user's real `PATH`. Changing
+/// the environment in place is not safe once threads run; `exec` replaces the process.
+/// Any failure leaves things as they are. Unix only; elsewhere it does nothing.
+#[cfg(unix)]
+pub fn import_login_shell_path() {
+    use std::io::IsTerminal;
+    use std::os::unix::process::CommandExt;
+    if std::env::var_os(LOGIN_PATH_MARK).is_some() {
+        return;
+    }
+    let path = std::env::var_os("PATH");
+    if !needs_login_path(path.as_deref(), std::io::stdin().is_terminal()) {
+        return;
+    }
+    let shell = std::env::var_os("SHELL")
+        .map(PathBuf::from)
+        .filter(|s| s.is_absolute() && s.is_file())
+        .unwrap_or_else(|| {
+            PathBuf::from(if cfg!(target_os = "macos") {
+                "/bin/zsh"
+            } else {
+                "/bin/sh"
+            })
+        });
+    let Some(login) = read_login_shell_path(&shell, LOGIN_PATH_TIMEOUT) else {
+        return;
+    };
+    let merged = merge_paths(std::ffi::OsStr::new(&login), path.as_deref());
+    if Some(&merged) == path.as_ref() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let mut args = std::env::args_os();
+    let arg0 = args.next().unwrap_or_else(|| exe.clone().into_os_string());
+    // Only returns on failure; then carry on with the PATH as it was.
+    let _ = std::process::Command::new(&exe)
+        .arg0(arg0)
+        .args(args)
+        .env("PATH", &merged)
+        .env(LOGIN_PATH_MARK, "1")
+        .exec();
+}
+
+/// Does nothing: only Unix GUI launches get a minimal `PATH`.
+#[cfg(not(unix))]
+pub fn import_login_shell_path() {}
+
 /// Shown once when opencode is used (GUI event, `neil doctor`): Neil cannot enforce it.
 pub const OPENCODE_PERMISSION_WARNING: &str = "opencode decides what it may do without asking (its own permissions config); Neil cannot set or check it, and permission_mode is not applied";
 
