@@ -97,7 +97,7 @@ fn spawn_creates_row() {
     use std::os::unix::fs::PermissionsExt;
     let d = tempfile::tempdir().unwrap();
     let bin = d.path().join("fake-claude");
-    std::fs::write(&bin, "#!/bin/sh\nread x\nexit 0\n").unwrap();
+    std::fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     let cfg = write_cfg(d.path(), bin.to_str().unwrap());
     std::fs::create_dir(d.path().join(".git")).unwrap();

@@ -162,7 +162,7 @@ fn spawn_passes_tool_config_to_claude() {
         d.path(),
         "fake-claude",
         &format!(
-            "printf '%s\\n' \"$@\" > {}\necho \"BT=$BASH_TOK\" >> {}\nread x\n",
+            "printf '%s\\n' \"$@\" > {}\necho \"BT=$BASH_TOK\" >> {}\n",
             seen.display(),
             seen.display()
         ),
