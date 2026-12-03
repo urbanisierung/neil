@@ -67,6 +67,20 @@ fn global_and_kind_switches() {
 }
 
 #[test]
+fn set_cfg_applies_to_the_next_send() {
+    let (n, _) = nf(NotifyCfg::default());
+    assert_eq!(skipped(&n, &req(NotifyKind::SessionDone), ctx(0)), None);
+    let mut off = NotifyCfg::default();
+    off.enabled = false;
+    n.set_cfg(off.clone());
+    assert_eq!(*n.cfg(), off);
+    assert_eq!(
+        skipped(&n, &req(NotifyKind::SessionDone), ctx(100)),
+        Some(NotifySkip::Disabled)
+    );
+}
+
+#[test]
 fn test_kind_bypasses_policy() {
     let mut c = NotifyCfg::default();
     c.enabled = false;

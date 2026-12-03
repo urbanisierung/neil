@@ -945,7 +945,7 @@ async fn run_test(
                     "Neil test notification",
                     "Notifications work. You see these when a session needs you.",
                 );
-                match n.send_with(&r, neil_bridge::NotifyCtx::live(n.cfg()), Box::new(|| {})) {
+                match n.send_with(&r, neil_bridge::NotifyCtx::live(&n.cfg()), Box::new(|| {})) {
                     Ok(NotifyOutcome::Shown) => TestOutcome::ok(vec!["notification sent".into()]),
                     Ok(NotifyOutcome::Skipped(s)) => {
                         TestOutcome::failed(vec![format!("not shown: {}", s.as_str())])

@@ -299,7 +299,7 @@ fn notify_test(cfg: &neil_core::config::Config, kind: Option<&str>) -> Result<Ex
         format!("This is a test ({}).", kind.as_str()),
     );
     // The test kind skips the policy; other kinds are the real thing, so say if one is held back.
-    let ctx = neil_bridge::NotifyCtx::live(n.cfg());
+    let ctx = neil_bridge::NotifyCtx::live(&n.cfg());
     match n.send_with(&r, ctx, Box::new(|| println!("clicked"))) {
         Ok(NotifyOutcome::Shown) => {
             println!("sent {} notification", kind.as_str());
@@ -1024,7 +1024,7 @@ fn setup_hooks(
                 "Neil test notification",
                 "Notifications work. You see these when a session needs you.",
             );
-            match n.send_with(&r, neil_bridge::NotifyCtx::live(n.cfg()), Box::new(|| {})) {
+            match n.send_with(&r, neil_bridge::NotifyCtx::live(&n.cfg()), Box::new(|| {})) {
                 Ok(NotifyOutcome::Shown) => Ok(()),
                 Ok(NotifyOutcome::Skipped(s)) => Err(format!("not shown: {}", s.as_str())),
                 Err(e) => Err(e.to_string()),

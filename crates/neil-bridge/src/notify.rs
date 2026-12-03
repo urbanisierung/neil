@@ -15,7 +15,7 @@ use neil_runner::Redactor;
 use std::{
     collections::{HashMap, VecDeque},
     path::PathBuf,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock, RwLock},
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::mpsc;
@@ -281,7 +281,8 @@ struct History {
 }
 
 pub struct Notifier {
-    cfg: NotifyCfg,
+    /// Swapped by [`Notifier::set_cfg`] when the config changes in a running app.
+    cfg: RwLock<Arc<NotifyCfg>>,
     redactor: Redactor,
     backend: Arc<dyn ToastBackend>,
     hist: Mutex<History>,
@@ -290,7 +291,7 @@ pub struct Notifier {
 impl Notifier {
     pub fn new(cfg: NotifyCfg, redactor: Redactor, backend: Arc<dyn ToastBackend>) -> Self {
         Self {
-            cfg,
+            cfg: RwLock::new(Arc::new(cfg)),
             redactor,
             backend,
             hist: Mutex::default(),
@@ -306,17 +307,23 @@ impl Notifier {
         Self::new(cfg, redactor, b)
     }
 
-    pub fn cfg(&self) -> &NotifyCfg {
-        &self.cfg
+    /// The settings in effect.
+    pub fn cfg(&self) -> Arc<NotifyCfg> {
+        self.cfg.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    fn kind_cfg(&self, k: Kind) -> Option<&NotifyKind> {
-        self.cfg.kinds.get(k.as_str())
+    /// New settings for the next notification (dedupe and rate history are kept).
+    pub fn set_cfg(&self, cfg: NotifyCfg) {
+        *self.cfg.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(cfg);
     }
 
-    fn sound(&self, k: Kind) -> Sound {
-        let kc = self.kind_cfg(k);
-        if !kc.and_then(|c| c.sound).unwrap_or(self.cfg.sound) {
+    fn kind_cfg(cfg: &NotifyCfg, k: Kind) -> Option<&NotifyKind> {
+        cfg.kinds.get(k.as_str())
+    }
+
+    fn sound(cfg: &NotifyCfg, k: Kind) -> Sound {
+        let kc = Self::kind_cfg(cfg, k);
+        if !kc.and_then(|c| c.sound).unwrap_or(cfg.sound) {
             return Sound::Silent;
         }
         let pick = |kind: Option<&String>, global: &String| {
@@ -333,11 +340,11 @@ impl Notifier {
         if let Some(n) = pick(kind_name, &String::new()) {
             return Sound::Name(n);
         }
-        if !self.cfg.sound_file.is_empty() {
-            return Sound::File(self.cfg.sound_file.clone().into());
+        if !cfg.sound_file.is_empty() {
+            return Sound::File(cfg.sound_file.clone().into());
         }
-        if !self.cfg.sound_name.is_empty() {
-            return Sound::Name(self.cfg.sound_name.clone());
+        if !cfg.sound_name.is_empty() {
+            return Sound::Name(cfg.sound_name.clone());
         }
         Sound::Default
     }
@@ -345,14 +352,15 @@ impl Notifier {
     /// Policy only: what would happen, without showing anything. Records the notification
     /// in the dedupe / rate history when it passes.
     pub fn decide(&self, r: &NotifyRequest, ctx: Ctx) -> Result<Toast, Skip> {
-        let kc = self.kind_cfg(r.kind);
+        let cfg = self.cfg();
+        let kc = Self::kind_cfg(&cfg, r.kind);
         let urgency = Urgency::parse(
             kc.and_then(|c| c.urgency.as_deref())
-                .unwrap_or(&self.cfg.urgency),
+                .unwrap_or(&cfg.urgency),
         );
         let test = r.kind == Kind::Test;
         if !test {
-            if !self.cfg.enabled {
+            if !cfg.enabled {
                 return Err(Skip::Disabled);
             }
             if !kc.and_then(|c| c.enabled).unwrap_or(true) {
@@ -361,10 +369,10 @@ impl Notifier {
             if ctx.muted {
                 return Err(Skip::Muted);
             }
-            if self.cfg.only_when_unfocused && ctx.focused {
+            if cfg.only_when_unfocused && ctx.focused {
                 return Err(Skip::Focused);
             }
-            let q = &self.cfg.quiet;
+            let q = &cfg.quiet;
             if in_quiet(&q.start, &q.end, ctx.minute_of_day)
                 && !(q.allow_critical && urgency == Urgency::Critical)
             {
@@ -377,14 +385,14 @@ impl Notifier {
                     .as_ref()
                     .map_or_else(|| clean(&r.title, MAX_TITLE), |s| s.to_string()),
             );
-            let win = i64::try_from(self.cfg.dedupe_secs).unwrap_or(i64::MAX);
+            let win = i64::try_from(cfg.dedupe_secs).unwrap_or(i64::MAX);
             if win > 0 && h.seen.get(&key).is_some_and(|t| ctx.now - t < win) {
                 return Err(Skip::Duplicate);
             }
             while h.recent.front().is_some_and(|t| ctx.now - t >= 60) {
                 h.recent.pop_front();
             }
-            if self.cfg.max_per_minute > 0 && h.recent.len() >= self.cfg.max_per_minute as usize {
+            if cfg.max_per_minute > 0 && h.recent.len() >= cfg.max_per_minute as usize {
                 return Err(Skip::RateLimited);
             }
             h.recent.push_back(ctx.now);
@@ -395,13 +403,17 @@ impl Notifier {
             title: clean(&self.redactor.redact(&r.title), MAX_TITLE),
             body: clean(&self.redactor.redact(&r.body), MAX_BODY),
             urgency,
-            sound: self.sound(r.kind),
+            sound: Self::sound(&cfg, r.kind),
         })
     }
 
     /// Show a notification if the policy allows. A click asks the GUI to open the inbox.
     pub fn send(&self, r: &NotifyRequest) -> Result<Outcome, BridgeError> {
-        self.send_with(r, Ctx::live(&self.cfg), Box::new(notify_rt::request_inbox))
+        self.send_with(
+            r,
+            Ctx::live(&self.cfg()),
+            Box::new(notify_rt::request_inbox),
+        )
     }
 
     pub fn send_with(
@@ -473,7 +485,7 @@ impl CommBridge for OsNotifyBridge {
     async fn notify(&self, m: &Outbound) -> Result<Option<String>, BridgeError> {
         // The orchestrator words `text` as "<rule>: <state>".
         let rule = m.text.split(':').next().unwrap_or_default();
-        let kind = Kind::for_rule(self.notifier.cfg(), rule, m.light);
+        let kind = Kind::for_rule(&self.notifier.cfg(), rule, m.light);
         let body = match &m.detail {
             Some(d) => format!("{}\n{d}", m.text),
             None => m.text.clone(),
