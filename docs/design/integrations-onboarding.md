@@ -89,7 +89,7 @@ Test    (on demand) ok/failed, lines the user can read, duration
 | `unavailable` | This build cannot do it (feature not compiled in). Says which build can. | grey |
 
 A report never claims `connected` from a live call: status comes from cheap local facts
-(1.5 s budget, same as setup detection). Proof is the test, which the user runs.
+(6 s budget, same as setup detection). Proof is the test, which the user runs.
 
 ### A card (H02)
 

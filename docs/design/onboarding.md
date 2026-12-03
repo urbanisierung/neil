@@ -74,7 +74,7 @@ tools; no pages were fetched).
 | D6 | Setup writes only keys that differ from the default, each with its one-line comment, to `~/.config/neil/neil.toml`. Existing files are edited in place with `toml_edit` (comments and order kept), after a `neil.toml.bak` copy. | Small readable file; safe edits. |
 | D7 | The web surface shows setup status and CLI commands only. It never writes config. | Keeps the invariant that a remote-ish surface cannot widen anything. |
 | D8 | One source of truth for per-key copy and defaults: `neil_core::config::docs`. UI, `neil init`, `neil config explain`, file comments and `docs/CONFIG.md` read it. A test fails when a schema key has no entry. | P13 stays true as the schema grows. |
-| D9 | Detection is read-only, has a 1.5 s total budget, runs off the UI thread, and never blocks the window. Late results update S01 in place. | Frictionless and safe. |
+| D9 | Detection is read-only, has a 6 s total budget, runs off the UI thread, and never blocks the window. Late results update S01 in place. | Frictionless and safe. |
 | D10 | The first screen is shown once automatically. After that only a top-bar badge "Setup n of 4" and a rail checklist remain, both dismissible. | Never nag. |
 | D11 | Config path lookup adds `$XDG_CONFIG_HOME/neil/neil.toml` and, on Windows, `%APPDATA%\neil\neil.toml`, before the `$HOME/.config` entry. New env var `NEIL_CONFIG` equals `--config`. | The Windows installer exists (`scripts/install.ps1`); `HOME` is often unset there. |
 | D12 | The file is watched. A valid save applies the settings that are safe to reload and ends safe mode without a restart. Settings that need a restart say so in a toast. | Fix-and-continue loop for S06. |
@@ -144,8 +144,8 @@ The top-bar badge opens `Setup: continue`. `neil init` does the same in a termin
 
 ## 6. Detection
 
-All probes are read-only, run in parallel, and time out individually (500 ms) and in total
-(1.5 s). A probe that fails or times out yields "unknown", never an error. Probes go through
+All probes are read-only, run in parallel, and time out individually (3 s) and in total
+(6 s). A probe that fails or times out yields "unknown", never an error. Probes go through
 one trait (`Probe`) so tests inject results.
 
 | What | How | Feeds |
@@ -301,7 +301,7 @@ Every message: what happened, where (file:line when known), the next command.
 11. `neil init --yes` on a machine with `claude` on `PATH` exits 0 without reading stdin and writes a valid file; run again it exits 3 and changes nothing; with `--merge` it exits 0 and keeps every existing key and comment.
 12. `neil init` without a TTY and without `--yes` exits 2 with the message in §8.
 13. Editing an existing file through setup keeps its comments and key order and leaves `neil.toml.bak`; `u` within 10 s restores the previous bytes exactly.
-14. Detection finishes or is abandoned within 1.5 s; the window is interactive before it finishes; no probe writes anything.
+14. Detection finishes or is abandoned within 6 s; the window is interactive before it finishes; no probe writes anything.
 15. When `claude` is missing: the app opens, S02 is shown as the fix path, and after the binary appears on `PATH` the state turns to "found" without a restart.
 16. `neil doctor` exits 0 when all required checks pass and 1 otherwise; each failing line has a `fix:` line.
 17. The web surface exposes no route that changes config; its status card shows the same step states as the GUI.

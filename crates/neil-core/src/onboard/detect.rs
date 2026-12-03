@@ -36,9 +36,10 @@ pub struct BuildFeatures {
 /// Time and size budgets.
 #[derive(Clone, Debug)]
 pub struct Limits {
-    /// Per probe (spec: 500 ms).
+    /// Per probe: 3 s. `gh auth status` goes over the network and a cold `claude` (node)
+    /// start often takes over a second. Detection always runs off the UI thread.
     pub per_probe: Duration,
-    /// For the whole `detect` call (spec: 1.5 s).
+    /// For the whole `detect` call: 6 s.
     pub total: Duration,
     /// Folders read when looking for repositories (spec: 200).
     pub max_repo_dirs: usize,
@@ -50,8 +51,8 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            per_probe: Duration::from_millis(500),
-            total: Duration::from_millis(1500),
+            per_probe: Duration::from_secs(3),
+            total: Duration::from_secs(6),
             max_repo_dirs: 200,
             max_repos: 50,
             features: BuildFeatures::default(),

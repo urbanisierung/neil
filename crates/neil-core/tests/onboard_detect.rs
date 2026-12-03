@@ -361,6 +361,16 @@ fn budget() {
 }
 
 #[test]
+fn default_budget_fits_network_and_cold_start() {
+    // `gh auth status` goes over the network and a cold `claude --version` (node start-up)
+    // often takes more than a second: 500 ms / 1.5 s reported them as "unknown".
+    let l = Limits::default();
+    assert!(l.per_probe >= Duration::from_secs(3), "{:?}", l.per_probe);
+    assert!(l.total >= Duration::from_secs(6), "{:?}", l.total);
+    assert!(l.total >= l.per_probe * 2);
+}
+
+#[test]
 fn read_only() {
     // The trait has no write methods: this impl lists every method it can have. Adding a
     // write method to `Probe` without a default would break this compile.
