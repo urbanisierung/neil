@@ -114,6 +114,9 @@ pub enum Cmd {
     ConfigureWithClaude(Option<&'static str>),
     /// Load view `ViewId`'s data again (`r`; the shell calls the view's loader).
     ReloadView(crate::registry::ViewId),
+    /// Remember one view setting in `ui_kv` (key, value); the shell stores it off the UI
+    /// thread. Only for small view state such as the Feed's read watermark.
+    HubKv(String, String),
     /// Safe mode: apply this fix after the confirm. The shell reads the file, calls
     /// `QuickFix::render`, writes with `write::write` (backup, atomic) and reloads.
     ApplyQuickFix(crate::model::QuickFix),

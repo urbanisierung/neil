@@ -57,7 +57,8 @@ impl KeyChord {
     pub fn normalized(mut self) -> Self {
         let mut it = self.key.chars();
         if let (Some(c), None) = (it.next(), it.next()) {
-            if !c.is_alphanumeric() {
+            // `shift+space` stays a chord of its own (Space types no other symbol).
+            if !c.is_alphanumeric() && c != ' ' {
                 self.shift = false;
             }
             self.key = c.to_lowercase().collect();
@@ -105,6 +106,7 @@ impl FromStr for KeyChord {
                 "shift" => c.shift = true,
                 "alt" => c.alt = true,
                 "" => return Err(ConfigError::invalid("key", format!("bad chord {s:?}"))),
+                "space" if c.key.is_empty() => c.key = " ".into(),
                 k if c.key.is_empty() => c.key = k.into(),
                 _ => return Err(ConfigError::invalid("key", format!("bad chord {s:?}"))),
             }
@@ -476,6 +478,8 @@ impl Keymap {
             m.insert_default(KeyChord::plain(&n.to_string()), AnswerOption(n));
         }
         m.insert_default(KeyChord::plain(" "), ToggleMark);
+        // Sessions marked with shift+space before it was a chord of its own.
+        m.insert_default(chord("shift+space"), ToggleMark);
         m
     }
 

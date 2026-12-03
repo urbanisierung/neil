@@ -93,6 +93,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::Plugin { .. }
         | Cmd::Refresh
         | Cmd::ReloadView(_)
+        | Cmd::HubKv(..)
         | Cmd::RunWorkflow(_)
         | Cmd::Schedule(..)
         | Cmd::SubPause(..)
@@ -930,6 +931,13 @@ fn Main() -> Element {
                     Ok(()) => crate::Toast::ok(format!("Workflow {n} started")),
                     Err(e) => crate::Toast::error(format!("Workflow {n} not started — {e}")),
                 });
+                continue;
+            }
+            if let Cmd::HubKv(k, v) = &cmd {
+                if let Some(x) = super::hub() {
+                    let (set, k, v) = (x.set_kv.clone(), k.clone(), v.clone());
+                    h.rt.spawn_blocking(move || set(&k, &v));
+                }
                 continue;
             }
             if let Cmd::SubPause(id, p) = &cmd {

@@ -217,3 +217,29 @@ model, summed over the runs of that day; the day is the UTC day of the run). Whe
 has a `usage` object, its token counters are kept too; when it has none, the tokens are 0 and
 only the USD figure is known. No message text is stored with it. On a flat-rate plan the USD
 figure is notional.
+
+## Feed
+
+The Feed view (`Ctrl+3`) lists what subscriptions recorded: the `gh.*` events, `claude.message`,
+`sub.failed`, `sub.recovered` and `sub.budget_exhausted`, newest first. They were redacted when they
+were written, and the view adds no other way to read them. Nothing is stored for it but one number, the read mark.
+
+- **List modes** (`v`): by time (groups TODAY, YESTERDAY, then the date), by subscription, unread
+  only.
+- **Unread.** The mark `feed.read_upto` (an event id) is kept in the local database. Opening
+  the view marks nothing. `Space` marks the row and every older event as read; `Shift+Space`
+  marks all. The mark never moves back. The Feed tab shows the unread count.
+- **Open.** `Enter` or `o` opens the event's own pull request or issue page in the browser (built
+  from its repository and number). Events without one (`claude.message`, `sub.*`) open nothing.
+- **Text is plain.** Event text comes from GitHub or from a connector. It is shown as plain text
+  (control characters dropped): a link or markup inside it is not a link and does nothing.
+- `m` pauses or resumes the row's subscription (the same as `neil sub pause` /
+  `neil sub resume` and the palette's "Subscription: pause …"). `s` opens the new-session dialog
+  on the event's repository with a plain "Re owner/name#n:" note in the task. `a` goes to Settings
+  to add a subscription.
+- **Inspector.** The row's subscription: kind, state (running, paused, error), last check, runs
+  today (of `max_runs_per_day` for a `claude` subscription) and spend today. A subscription in
+  error shows its redacted `last_error` above the list, and in its group in the by-subscription
+  mode.
+- **Empty.** Without subscriptions: "No subscriptions. `a` adds one." With subscriptions and no
+  events: "No events yet. Last check 14:02."

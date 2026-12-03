@@ -59,9 +59,21 @@ const MODAL_CHORDS: &[&str] = &[
 
 #[test]
 fn no_default_chord_is_bound_twice() {
+    // Views have chords of their own (`m` mutes in Sessions, pauses in Feed): a chord may
+    // repeat across views, never within one scope, and a view chord never shadows a global.
     let mut seen = HashSet::new();
-    for (key, _) in default_bindings() {
-        assert!(seen.insert(k(key)), "{key} is bound twice");
+    let mut global = HashSet::new();
+    for (key, a) in default_bindings() {
+        let scope = neil_ui::registry::scope_of(&a);
+        assert!(seen.insert((scope, k(key))), "{key} is bound twice");
+        if scope == neil_ui::registry::Scope::Global {
+            global.insert(k(key));
+        }
+    }
+    for (key, a) in default_bindings() {
+        if neil_ui::registry::scope_of(&a) != neil_ui::registry::Scope::Global {
+            assert!(!global.contains(&k(key)), "{key} shadows a global chord");
+        }
     }
 }
 

@@ -239,6 +239,12 @@ fn the_config_names_are_the_ones_users_already_have() {
         "ledger.larger",
         "ledger.smaller",
         "ledger.usd",
+        // the Feed view (plan 3 §3.4)
+        "feed.mark_read",
+        "feed.mark_all_read",
+        "feed.toggle_pause",
+        "feed.start_session",
+        "feed.add_subscription",
     ];
     want.sort();
     assert_eq!(got, want);

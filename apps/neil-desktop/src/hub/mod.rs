@@ -88,15 +88,23 @@ impl Hub {
         }
     }
 
+    /// Remember one small view setting (`Cmd::HubKv`); a failure is logged without content.
+    pub fn set_kv(&self, key: &str, value: &str) {
+        if let Err(e) = self.ctx.db.ui_kv_set(key, value) {
+            tracing::warn!(error = %e, key, "view setting not saved");
+        }
+    }
+
     /// The window's hooks onto this hub.
     pub fn hooks(self) -> neil_ui::gui::HubHooks {
         let hub = Arc::new(self);
-        let (l, s) = (hub.clone(), hub.clone());
+        let (l, s, k) = (hub.clone(), hub.clone(), hub.clone());
         neil_ui::gui::HubHooks {
             load: Arc::new(move |v| l.load(v)),
             changed: hub.ctx.changed.clone(),
             last_view: hub.last_view(),
             save_view: Arc::new(move |v| s.save_view(v)),
+            set_kv: Arc::new(move |key, value| k.set_kv(key, value)),
         }
     }
 }
