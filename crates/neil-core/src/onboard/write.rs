@@ -16,7 +16,7 @@ pub const HEADER: &str =
 const SECRET_WORDS: [&str; 4] = ["token", "secret", "password", "api_key"];
 
 /// The changes setup wants to make. `Answers::to_edits()` produces one.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 pub struct Edits {
     /// Dotted key path (`profiles.default.work_dirs`) and the value to set.
     pub sets: Vec<(String, toml::Value)>,
@@ -204,6 +204,12 @@ fn remove_key(doc: &mut DocumentMut, path: &str) -> Result<(), WriteError> {
         }
     }
     Ok(())
+}
+
+/// Whether `path` (as [`Edits::remove`] takes it) names a key of `text`.
+pub fn has_key(text: &str, path: &str) -> bool {
+    text.parse::<DocumentMut>()
+        .is_ok_and(|mut d| remove_key(&mut d, path).is_ok())
 }
 
 /// Every key of `t` under `prefix`, depth first, with its span.

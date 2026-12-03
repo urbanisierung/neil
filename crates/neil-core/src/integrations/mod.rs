@@ -22,7 +22,8 @@ pub use facts::{
 };
 pub use secret::{ShapeError, check_shape, percent_encode};
 pub use spec::{
-    FieldKind, FieldSpec, SecretSpec, Shape, Spec, WEB_DEFAULT_PORT, spec, tool_add_fields,
+    CLAUDE_INSTALL, FieldKind, FieldSpec, SecretSpec, Shape, Spec, WEB_DEFAULT_PORT, spec,
+    tool_add_fields,
 };
 
 use serde::{Deserialize, Serialize};
