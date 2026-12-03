@@ -255,3 +255,67 @@ fn ui_kv_get_set() {
     db.ui_kv_set("k", "2").unwrap();
     assert_eq!(db.ui_kv_get("k").unwrap().as_deref(), Some("2"));
 }
+
+#[test]
+fn ingest_is_idempotent_and_resume_overlap_not_double_counted() {
+    use neil_core::ledger::paths::TranscriptFile;
+    let d = tempfile::tempdir().unwrap();
+    let line = |id: &str, out: u64| {
+        format!(
+            "{{\"type\":\"assistant\",\"timestamp\":\"2026-03-01T10:00:00Z\",\"version\":\"2.0\",\"message\":{{\"id\":\"{id}\",\"model\":\"m\",\"usage\":{{\"input_tokens\":1,\"output_tokens\":{out}}}}}}}\n"
+        )
+    };
+    let main = d.path().join("main.jsonl");
+    let resume = d.path().join("resume.jsonl");
+    std::fs::write(&main, line("a", 5) + &line("b", 6)).unwrap();
+    std::fs::write(&resume, line("b", 6) + &line("c", 7)).unwrap();
+    let files = [
+        TranscriptFile {
+            path: main.clone(),
+            sidechain: false,
+        },
+        TranscriptFile {
+            path: resume,
+            sidechain: false,
+        },
+    ];
+    let db = Db::open_in_memory().unwrap();
+    let r = db.ingest_session_usage("s1", &files, 0, 100).unwrap();
+    assert!(matches!(
+        r,
+        Ingest::Updated {
+            files: 2,
+            skipped: 0
+        }
+    ));
+    let snap = |db: &Db| {
+        db.usage_agg(UsageGroup::Owner, "2026-03-01", "2026-03-01")
+            .unwrap()
+    };
+    let a = snap(&db);
+    assert_eq!((a[0].messages, a[0].output), (3, 18));
+    assert_eq!(
+        db.ingest_session_usage("s1", &files, 0, 101).unwrap(),
+        Ingest::Unchanged
+    );
+    // changed file: full re-read, same result shape, no duplicates
+    std::fs::write(&main, line("a", 5) + &line("b", 6) + &line("d", 1)).unwrap();
+    db.ingest_session_usage("s1", &files, 0, 102).unwrap();
+    db.ingest_session_usage("s1", &files, 0, 103).unwrap();
+    assert_eq!(snap(&db)[0].messages, 4);
+    assert_eq!(
+        db.usage_file(&main.to_string_lossy())
+            .unwrap()
+            .unwrap()
+            .coverage,
+        "full"
+    );
+    let none = [TranscriptFile {
+        path: d.path().join("nope"),
+        sidechain: false,
+    }];
+    assert_eq!(
+        db.ingest_session_usage("s2", &none, 0, 1).unwrap(),
+        Ingest::NoFiles
+    );
+}

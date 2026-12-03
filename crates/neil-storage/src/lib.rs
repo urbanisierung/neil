@@ -4,6 +4,7 @@ mod db;
 mod diary;
 mod events;
 mod hub;
+mod ingest;
 mod migrate;
 mod overlay;
 mod prs;
@@ -19,6 +20,7 @@ pub use backup::{
 pub use db::{Db, StorageError, private_data_dir, use_lock_path};
 pub use diary::{LearningRow, SessionSummaryRow, TopicRow};
 pub use hub::ExtPrRow;
+pub use ingest::Ingest;
 pub use migrate::migrate;
 pub use overlay::OverlayRow;
 pub use prs::PrTrackerRow;
