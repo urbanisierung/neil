@@ -262,7 +262,6 @@ pub struct GuiHandle {
 pub type HubLoadFn =
     dyn Fn(crate::registry::ViewId) -> Option<crate::views::ViewData> + Send + Sync;
 /// Remembers the view on screen (`ui_kv` `ui.last_view`). Called on a blocking thread.
-pub type SetKvFn = dyn Fn(&str, &str) + Send + Sync;
 pub type SaveViewFn = dyn Fn(crate::registry::ViewId) + Send + Sync;
 /// Stores one small view setting in `ui_kv` (`Cmd::HubKv`). Called on a blocking thread.
 pub type SetKvFn = dyn Fn(&str, &str) + Send + Sync;
