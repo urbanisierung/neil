@@ -180,7 +180,7 @@ fn enter_on_plan_goes_to_review() {
     let cmds = send(&mut ui, key("Escape"));
     assert_eq!(cmds.last(), Some(&SetupCmd::Close));
     assert!(ui.state.seen_plan);
-    assert!(cmds.contains(&SetupCmd::SaveState(ui.state.clone())));
+    assert!(cmds.contains(&SetupCmd::SaveState(Box::new(ui.state.clone()))));
     assert!(!cmds.iter().any(|c| matches!(c, SetupCmd::Write(_))));
     assert_eq!(ui.screen, Screen::Closed);
 }
@@ -433,7 +433,7 @@ fn resume() {
     let Some(SetupCmd::SaveState(saved)) = cmds.first().cloned() else {
         panic!("{cmds:?}")
     };
-    let again = SetupUi::new(Detected::fixture_all_found(), &Config::default(), saved);
+    let again = SetupUi::new(Detected::fixture_all_found(), &Config::default(), *saved);
     assert_eq!(again.screen, Screen::Step(Step::Repos));
     assert_eq!(again.answers, ui.answers);
     assert_eq!(again.answers.location, Some(neil_core::Location::Local));

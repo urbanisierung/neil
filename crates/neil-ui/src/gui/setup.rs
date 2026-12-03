@@ -218,7 +218,7 @@ impl Shell {
             SetupCmd::Close => {}
             SetupCmd::SaveState(st) => {
                 if let Some(i) = self.ui.write().setup.as_mut() {
-                    i.state = st.clone();
+                    i.state = (*st).clone();
                 }
                 if let Some(dir) = h.state_dir.clone() {
                     self.bg(move || {

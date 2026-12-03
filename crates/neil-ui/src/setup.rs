@@ -165,7 +165,7 @@ pub enum SetupCmd {
     /// Hide the setup overlay.
     Close,
     /// Save the setup state (`State::save`).
-    SaveState(State),
+    SaveState(Box<State>),
     /// Write this exact text to the target (`write::write`), then send `Written` or
     /// `WriteFailed`.
     Write(String),
@@ -412,7 +412,10 @@ impl SetupUi {
         }
         self.screen = Screen::Closed;
         self.field = None;
-        vec![SetupCmd::SaveState(self.state.clone()), SetupCmd::Close]
+        vec![
+            SetupCmd::SaveState(Box::new(self.state.clone())),
+            SetupCmd::Close,
+        ]
     }
 
     /// Rows of the folder checklist: detected work folders, recently changed repository
