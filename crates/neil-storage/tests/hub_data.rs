@@ -319,3 +319,30 @@ fn ingest_is_idempotent_and_resume_overlap_not_double_counted() {
         Ingest::NoFiles
     );
 }
+
+#[test]
+fn diary_edits_and_lists() {
+    let db = Db::open_in_memory().unwrap();
+    let t = db.create_topic(None, "payments", 1).unwrap();
+    db.set_session_topic("s1", t, "proposed").unwrap();
+    assert_eq!(db.list_session_topics().unwrap().len(), 1);
+    assert!(db.clear_session_topic("s1").unwrap());
+    assert!(!db.clear_session_topic("s1").unwrap());
+    let id = db
+        .add_learning(None, None, "learning", "old", "proposed", "user", 3)
+        .unwrap();
+    db.set_learning_text(id, "new").unwrap();
+    assert_eq!(db.list_learnings(None).unwrap()[0].text, "new");
+    assert!(db.set_learning_text(id + 9, "x").is_err());
+    db.put_session_summary(&neil_storage::SessionSummaryRow {
+        session_id: "s1".into(),
+        text: "t".into(),
+        origin: "proposed".into(),
+        model: "m".into(),
+        created_at: 1,
+    })
+    .unwrap();
+    assert_eq!(db.list_session_summaries().unwrap().len(), 1);
+    assert!(db.delete_session_summary("s1").unwrap());
+    assert!(db.session_summary("s1").unwrap().is_none());
+}

@@ -216,4 +216,65 @@ impl Db {
             .execute("DELETE FROM learnings WHERE id=?1", [id])?;
         Ok(())
     }
+
+    /// Edit a learning's text in place (the caller redacted it).
+    pub fn set_learning_text(&self, id: i64, text: &str) -> Result<()> {
+        let n = self.conn().execute(
+            "UPDATE learnings SET text=?2 WHERE id=?1",
+            params![id, text],
+        )?;
+        if n == 0 {
+            Err(StorageError::NotFound)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Remove a session's topic row (rejecting a proposed or inherited one). `true` when a
+    /// row was removed.
+    pub fn clear_session_topic(&self, session_id: &str) -> Result<bool> {
+        let n = self.conn().execute(
+            "DELETE FROM session_topic WHERE session_id=?1",
+            [session_id],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Remove a session's summary (rejecting a proposed one). `true` when a row was removed.
+    pub fn delete_session_summary(&self, session_id: &str) -> Result<bool> {
+        let n = self.conn().execute(
+            "DELETE FROM session_summary WHERE session_id=?1",
+            [session_id],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Every session's topic row: `(session_id, topic_id, origin)`.
+    pub fn list_session_topics(&self) -> Result<Vec<(String, i64, String)>> {
+        let c = self.conn();
+        let mut st = c.prepare("SELECT session_id,topic_id,origin FROM session_topic")?;
+        let rows = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Every session summary.
+    pub fn list_session_summaries(&self) -> Result<Vec<SessionSummaryRow>> {
+        let c = self.conn();
+        let mut st =
+            c.prepare("SELECT session_id,text,origin,model,created_at FROM session_summary")?;
+        let rows = st
+            .query_map([], |r| {
+                Ok(SessionSummaryRow {
+                    session_id: r.get(0)?,
+                    text: r.get(1)?,
+                    origin: r.get(2)?,
+                    model: r.get(3)?,
+                    created_at: r.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
 }
