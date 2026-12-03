@@ -84,11 +84,14 @@ This went around `sanitize_line` and the guard.
 
 Fix: task, title and the compiled prompt are refused when they hold C0 controls other than
 `\n` / `\t`, DEL, or U+0080–U+009F — in `Orchestrator::spawn` (nothing is stored) and again in
-the backend before any process starts. The prompt is written as one bracketed paste followed
-by one `\r`, so a newline inside it is text, and the body cannot end the paste because it
-holds no ESC.
+the backend before any process starts. The prompt is passed as one argument (`claude --cloud
+"<task>"`, `claude "<prompt>"`, `opencode --prompt "<prompt>"`; no shell, so nothing in it is
+expanded; a leading `-` gets a space so it is never a flag; at most `MAX_PROMPT_ARG` bytes).
+It is kept out of logs and spawn error messages. Only through a Windows `.cmd` shim is it
+written as one bracketed paste followed by one `\r`, and only once the agent has enabled
+bracketed paste; the body cannot end the paste because it holds no ESC.
 
-Tests: `prompt_is_one_bracketed_paste_and_refuses_controls`,
+Tests: `prompt_arg_rules`, `cloud_task_is_the_argument_of_cloud_and_nothing_is_typed`, `prompt_is_one_bracketed_paste_and_refuses_controls`,
 `spawn_refuses_prompt_with_escape_or_cr_and_starts_nothing` (`neil-backend/tests/cloud_cli.rs`),
 `spawn_refuses_control_characters_in_task_and_title` (`neil-orchestrator/tests/e2e_fake.rs`).
 

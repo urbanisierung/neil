@@ -28,7 +28,7 @@ fn spec(bin: &str, prompt: &str, cwd: &Path) -> SpawnSpec {
 
 fn script(dir: &Path, body: &str) -> String {
     let bin = dir.join("opencode");
-    std::fs::write(&bin, format!("#!/bin/sh\n{body}")).unwrap();
+    std::fs::write(&bin, format!("#!/bin/bash\n{body}")).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     bin.to_str().unwrap().to_string()
 }
@@ -94,27 +94,29 @@ fn refuses_what_it_cannot_honour() {
 }
 
 #[tokio::test]
-async fn spawn_runs_fake_opencode_in_cwd_with_prompt_as_paste() {
+async fn spawn_runs_fake_opencode_in_cwd_with_prompt_flag() {
     let bin_dir = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();
     let bin = script(
         bin_dir.path(),
-        "echo \"pwd=$(pwd -P) args=[$*] cfg=${CLAUDE_CONFIG_DIR:-none}\"\nread p\necho \"prompt=$p\"\n",
+        "echo \"pwd=$(pwd -P) cfg=${CLAUDE_CONFIG_DIR:-none}\"\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done\necho\nif read -r -t 1 p; then echo \"stdin=$p\"; else echo nostdin; fi\n",
     );
     let b = LocalOpencodeBackend::new();
-    let mut sp = spec(&bin, "fix the build", work.path());
+    let mut sp = spec(&bin, "fix the build\nand test", work.path());
     sp.profile_env = vec![("CLAUDE_CONFIG_DIR".into(), "/p/work".into())];
     let mut s = b.spawn(sp).await.unwrap();
-    let acc = until(&mut s, "prompt=\x1b[200~fix the build\x1b[201~").await;
+    let acc = until(&mut s, "stdin").await;
     let canon = std::fs::canonicalize(work.path()).unwrap();
     assert!(
-        acc.contains(&format!("pwd={} args=[] cfg=none", canon.display())),
+        acc.contains(&format!("pwd={} cfg=none", canon.display())),
         "{acc:?}"
     );
     assert!(
-        acc.contains("prompt=\x1b[200~fix the build\x1b[201~"),
+        acc.replace("\r\n", "\n")
+            .contains("[--prompt][fix the build\nand test]"),
         "{acc:?}"
     );
+    assert!(acc.contains("nostdin"), "{acc:?}");
 }
 
 #[tokio::test]

@@ -28,7 +28,7 @@ fn spec(bin: &str, prompt: &str, cwd: &Path) -> SpawnSpec {
 
 fn script(dir: &Path, body: &str) -> String {
     let bin = dir.join("fake-claude");
-    std::fs::write(&bin, format!("#!/bin/sh\n{body}")).unwrap();
+    std::fs::write(&bin, format!("#!/bin/bash\n{body}")).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     bin.to_str().unwrap().to_string()
 }
@@ -98,25 +98,56 @@ fn env_is_allowlist_plus_granted_never_login() {
 }
 
 #[tokio::test]
-async fn spawn_runs_in_cwd_with_prompt_as_paste() {
+async fn spawn_runs_in_cwd_with_prompt_as_first_argument() {
     let bin_dir = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();
     let bin = script(
         bin_dir.path(),
-        "echo \"pwd=$(pwd -P) args=$*\"\nread p\necho \"prompt=$p\"\n",
+        "echo \"pwd=$(pwd -P)\"\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done\necho\nif read -r -t 1 p; then echo \"stdin=$p\"; else echo nostdin; fi\n",
     );
     let b = LocalClaudeBackend::new();
-    let mut s = b.spawn(spec(&bin, "run make", work.path())).await.unwrap();
-    let acc = until(&mut s, "prompt=\x1b[200~run make\x1b[201~").await;
+    let mut sp = spec(&bin, "## task\nrun make", work.path());
+    sp.extra.args = vec!["--add-dir".into(), "/a".into()];
+    let mut s = b.spawn(sp).await.unwrap();
+    let acc = until(&mut s, "stdin").await;
     let canon = std::fs::canonicalize(work.path()).unwrap();
+    assert!(acc.contains(&format!("pwd={}", canon.display())), "{acc}");
+    // First, so a tool flag taking several values cannot swallow it; nothing typed.
     assert!(
-        acc.contains(&format!(
-            "pwd={} args=--permission-mode default",
-            canon.display()
-        )),
+        acc.replace("\r\n", "\n")
+            .contains("[## task\nrun make][--permission-mode][default][--add-dir][/a]"),
         "{acc}"
     );
-    assert!(acc.contains("prompt=\x1b[200~run make\x1b[201~"), "{acc}");
+    assert!(acc.contains("nostdin"), "{acc}");
+}
+
+#[tokio::test]
+async fn paste_waits_for_bracketed_paste_mode() {
+    // The fallback for a Windows .cmd shim: nothing is typed before the agent enables
+    // bracketed paste (DECSET 2004); then the prompt arrives as one paste.
+    let bin_dir = tempfile::tempdir().unwrap();
+    let bin = script(
+        bin_dir.path(),
+        "stty -echo\nif read -r -t 1 p; then echo \"early=$p\"; else echo noearly; fi\nprintf '\\033[?2004h'\nread -r p\necho \"got=$p|end\"\n",
+    );
+    let host = PtyHost::new();
+    let id = SessionId::new();
+    let mut cmd = portable_pty::CommandBuilder::new("/bin/bash");
+    cmd.arg(&bin);
+    let mut s = host
+        .spawn_command_paste(
+            &id,
+            cmd,
+            PtySize { rows: 24, cols: 80 },
+            Some(prompt_bytes("hi there").unwrap()),
+        )
+        .unwrap();
+    let acc = until(&mut s, "|end").await;
+    assert!(acc.contains("noearly"), "{acc:?}");
+    assert!(
+        acc.contains("got=\x1b[200~hi there\x1b[201~|end"),
+        "{acc:?}"
+    );
 }
 
 #[tokio::test]

@@ -42,34 +42,81 @@ fn command_for_golden_and_no_prompt_leak() {
     assert!(!all.contains("SECRET-PROMPT"));
 }
 
-#[tokio::test]
-async fn spawn_script_echoes_env_and_prompt() {
-    let dir = tempfile::tempdir().unwrap();
-    let bin = dir.path().join("fake-claude");
-    std::fs::write(&bin, "#!/bin/sh\necho \"env=$CLAUDE_CODE_REMOTE_ENVIRONMENT_ID args=$*\"\nread p\necho \"prompt=$p\"\n").unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let b = CloudCliBackend::new();
-    let mut s = b.spawn(spec(bin.to_str().unwrap(), "do-it")).await.unwrap();
+/// Fake `claude`: prints each argument in brackets, then whether anything was typed.
+const ARGV_SCRIPT: &str = "#!/bin/bash\necho \"env=$CLAUDE_CODE_REMOTE_ENVIRONMENT_ID\"\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done\necho\nif read -r -t 1 p; then echo \"stdin=$p\"; else echo nostdin; fi\n";
+
+async fn output_until(s: &mut SpawnedSession, needle: &str) -> String {
     let mut acc = String::new();
-    tokio::time::timeout(Duration::from_secs(10), async {
-        // the prompt arrives as one bracketed paste, then a single Enter
-        while !acc.contains("prompt=\x1b[200~do-it\x1b[201~") {
+    let _ = tokio::time::timeout(Duration::from_secs(10), async {
+        while !acc.contains(needle) {
             match s.output.recv().await {
                 Some(x) => acc.push_str(&String::from_utf8_lossy(&x)),
                 None => break,
             }
         }
     })
-    .await
-    .unwrap();
-    assert!(acc.contains("env=env_abc args=--cloud"), "{acc}");
+    .await;
+    acc
+}
+
+#[tokio::test]
+async fn cloud_task_is_the_argument_of_cloud_and_nothing_is_typed() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("fake-claude");
+    std::fs::write(&bin, ARGV_SCRIPT).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let b = CloudCliBackend::new();
+    let mut sp = spec(
+        bin.to_str().unwrap(),
+        "## task\nwhat's the most recent commit? \"quoted\" $HOME `x`",
+    );
+    sp.extra.args = vec!["--mcp-config".into(), "a.json".into()];
+    let mut s = b.spawn(sp).await.unwrap();
+    let acc = output_until(&mut s, "stdin").await;
+    assert!(acc.contains("env=env_abc"), "{acc}");
+    // `--cloud <task>` first (verbatim, newline kept, no shell expansion), then tool argv.
+    assert!(
+        acc.replace("\r\n", "\n").contains(
+            "[--cloud][## task\nwhat's the most recent commit? \"quoted\" $HOME `x`][--mcp-config][a.json]"
+        ),
+        "{acc}"
+    );
+    assert!(acc.contains("nostdin"), "{acc}");
+    assert!(!acc.contains("200~"), "{acc}");
+}
+
+#[tokio::test]
+async fn cloud_without_a_task_starts_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("started");
+    let bin = dir.path().join("fake-claude");
+    std::fs::write(&bin, format!("#!/bin/sh\ntouch {}\n", marker.display())).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for p in ["", "  \n "] {
+        let r = CloudCliBackend::new()
+            .spawn(spec(bin.to_str().unwrap(), p))
+            .await;
+        assert!(matches!(r, Err(BackendError::Spawn(_))), "{p:?}");
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!marker.exists());
+}
+
+#[test]
+fn prompt_arg_rules() {
+    assert_eq!(prompt_arg("a\n\tb").unwrap(), "a\n\tb");
+    assert_eq!(prompt_arg("--help me").unwrap(), " --help me");
+    assert!(prompt_arg("").is_err());
+    assert!(prompt_arg("a\x1b[201~").is_err());
+    assert!(prompt_arg(&"x".repeat(MAX_PROMPT_ARG)).is_ok());
+    assert!(prompt_arg(&"x".repeat(MAX_PROMPT_ARG + 1)).is_err());
 }
 
 #[tokio::test]
 async fn missing_binary_is_spawn_error() {
     let b = CloudCliBackend::new();
     assert!(matches!(
-        b.spawn(spec("/nonexistent/claude", "")).await,
+        b.spawn(spec("/nonexistent/claude", "t")).await,
         Err(BackendError::Spawn(_))
     ));
 }
@@ -182,7 +229,7 @@ async fn extras_reach_child_and_stay_out_of_debug() {
     )
     .unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let mut sp = spec(bin.to_str().unwrap(), "");
+    let mut sp = spec(bin.to_str().unwrap(), "t");
     sp.extra = LaunchExtras {
         args: vec!["--settings".into(), "{}".into()],
         env: vec![("TOOL_TOKEN".into(), zeroize::Zeroizing::new("v4lue".into()))],
@@ -203,7 +250,7 @@ async fn extras_reach_child_and_stay_out_of_debug() {
     .await
     .unwrap();
     assert!(
-        acc.contains("tok=v4lue args=--cloud --settings {}"),
+        acc.contains("tok=v4lue args=--cloud t --settings {}"),
         "{acc}"
     );
 }

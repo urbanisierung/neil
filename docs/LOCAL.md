@@ -7,7 +7,7 @@ on this machine and can run the CLIs installed here: `make`, `cargo`, `docker`, 
 ## How sessions were spawned (analysis)
 
 1. Every session, cloud included, is a local `claude` process in a PTY (`neil-backend::PtyHost`, portable-pty; ConPTY on Windows), started by `CloudCliBackend` with `--cloud` and `CLAUDE_CODE_REMOTE_ENVIRONMENT_ID`.
-2. The orchestrator (`Orchestrator::spawn`) builds one `SpawnSpec` per request: profile login env, allowlisted inherited env, cwd = the profile's first `work_dirs` entry, and the prompt typed as one bracketed paste after spawn.
+2. The orchestrator (`Orchestrator::spawn`) builds one `SpawnSpec` per request: profile login env, allowlisted inherited env, cwd = the profile's first `work_dirs` entry, and the prompt as the first argument of `claude` (`claude "<prompt>" --permission-mode …`; nothing is typed into the terminal, so start-up dialogs cannot eat it). Through a Windows `.cmd` shim the prompt is pasted instead, only after Claude Code enables bracketed paste.
 3. The watchdog, guards, answer path, fleet rows and notifications read only the PTY screen, so they never depended on *where* the agent works.
 4. There was no path that ran `claude` without `--cloud`: the agent's tools always ran remotely, so local CLIs were unreachable, and the cwd was a fixed profile value, never chosen or checked.
 5. Stopping a session dropped the PTY and killed only the leader process; anything it had started could outlive it.

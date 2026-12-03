@@ -14,7 +14,8 @@ mod tree;
 
 pub use backend::*;
 pub use cloud_cli::{
-    CLOUD_ARGS, CLOUD_ENV_VAR, CloudCliBackend, CommandLine, prompt_bytes, prompt_text_ok,
+    CLOUD_ARGS, CLOUD_ENV_VAR, CloudCliBackend, CommandLine, MAX_PROMPT_ARG, prompt_arg,
+    prompt_bytes, prompt_text_ok,
 };
 pub use direct_api::DirectApiBackend;
 pub use fake::FakeBackend;

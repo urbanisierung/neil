@@ -34,8 +34,8 @@ allowlist). A later config layer cannot change them either.
 
 ## How Neil runs it
 
-`opencode` with no arguments, in a PTY. The task goes in as one bracketed paste, then Enter,
-the same as for Claude Code. The environment is the same allowlist as for a local Claude
+`opencode --prompt "<prompt>"` in a PTY: the task is an argument, nothing is typed into the
+terminal (`--prompt` is the TUI's own "prompt to use" flag). The environment is the same allowlist as for a local Claude
 session (plus the profile's `local_env`). The profile's `CLAUDE_*` variables are not passed.
 
 ## What works and what does not

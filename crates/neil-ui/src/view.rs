@@ -1441,7 +1441,13 @@ pub fn empty_terminal(s: &SessionView, d: &SessionDetail, km: &Keymap, cfg: &Con
     };
     let mut body = body.to_string();
     if let Some(last) = timeline(&d.events, d.now, 1).first() {
-        body.push_str(&format!(" Last event: {} ({} ago).", last.label, last.ago));
+        match last.detail.as_str() {
+            "" => body.push_str(&format!(" Last event: {} ({} ago).", last.label, last.ago)),
+            why => body.push_str(&format!(
+                " Last event: {} ({} ago): {why}",
+                last.label, last.ago
+            )),
+        }
     }
     EmptyState {
         title: title.into(),
@@ -1857,7 +1863,7 @@ pub fn timeline(events: &[Event], now: i64, max: usize) -> Vec<TimelineItem> {
                         Some(c) => format!("Exited with code {c}"),
                         None => "Exited".into(),
                     },
-                    String::new(),
+                    text(e, "reason"),
                     if num(e, "code") == Some(0) {
                         Tone::Neutral
                     } else {

@@ -207,6 +207,22 @@ impl Live {
     }
 }
 
+/// The line of a dead session's last screen that says why it stopped: the last line naming
+/// an error, else the last non-blank line. Clipped to 300 characters.
+fn exit_reason(screen: &str) -> Option<String> {
+    let lines: Vec<&str> = screen
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let line = lines
+        .iter()
+        .rev()
+        .find(|l| l.to_ascii_lowercase().contains("error"))
+        .or(lines.last())?;
+    Some(line.chars().take(300).collect())
+}
+
 /// Session a bridge thread belongs to + the guard captured at notify time.
 type ThreadEntry = (SessionId, Option<PtyGuard>);
 
@@ -1500,7 +1516,11 @@ impl Orchestrator {
                 };
                 if let Some(code) = code {
                     l.exit = None;
-                    exits.push((id.clone(), code, l.terminating));
+                    // Why it stopped, in the agent's own words (e.g. a refused argument).
+                    let reason = (code != Some(0) && !l.terminating)
+                        .then(|| exit_reason(&lock(&l.vt).screen_text()))
+                        .flatten();
+                    exits.push((id.clone(), code, l.terminating, reason));
                     continue;
                 }
                 let mut p = probe_for(l.agent, &**lock(&l.vt), &self.pats);
@@ -1543,8 +1563,8 @@ impl Orchestrator {
         for (id, c) in csids {
             let _ = self.d.db.set_cloud_session_id(&id, &c);
         }
-        for (id, code, terminating) in exits {
-            self.finish(&id, code, terminating).await;
+        for (id, code, terminating, reason) in exits {
+            self.finish(&id, code, terminating, reason).await;
         }
         for (id, evs) in probes {
             for (k, d) in evs {
@@ -1555,7 +1575,13 @@ impl Orchestrator {
         self.auto_archive().await;
     }
 
-    async fn finish(&self, id: &SessionId, code: Option<i32>, terminating: bool) {
+    async fn finish(
+        &self,
+        id: &SessionId,
+        code: Option<i32>,
+        terminating: bool,
+        reason: Option<String>,
+    ) {
         use SessionStatus::*;
         let st = match code {
             Some(0) => Exited,
@@ -1565,7 +1591,11 @@ impl Orchestrator {
         lock(&self.live).remove(id);
         let _ = self.d.db.update_status(id, Running, st);
         let _ = self.d.db.set_pid(id, None);
-        self.emit(id, "session.exited", json!({"code": code})).await;
+        let mut data = json!({"code": code});
+        if let Some(r) = reason {
+            data["reason"] = json!(r);
+        }
+        self.emit(id, "session.exited", data).await;
     }
 
     async fn auto_archive(&self) {

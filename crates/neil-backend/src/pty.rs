@@ -8,6 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
+/// A program's request to switch bracketed paste on (DECSET 2004).
+const BRACKETED_ON: &[u8] = b"\x1b[?2004h";
+
 struct Entry {
     pid: u32,
     master: Box<dyn MasterPty + Send>,
@@ -36,6 +39,19 @@ impl PtyHost {
         cmd: CommandBuilder,
         size: PtySize,
     ) -> Result<SpawnedSession, BackendError> {
+        self.spawn_command_paste(id, cmd, size, None)
+    }
+
+    /// Like [`Self::spawn_command`]; `paste` (if any) is written once the program has switched
+    /// bracketed paste on (`ESC [ ? 2004 h` in its output), i.e. once its input is ready.
+    /// Never written if it does not.
+    pub fn spawn_command_paste(
+        &self,
+        id: &SessionId,
+        cmd: CommandBuilder,
+        size: PtySize,
+        paste: Option<Vec<u8>>,
+    ) -> Result<SpawnedSession, BackendError> {
         let pair = native_pty_system()
             .openpty(PP {
                 rows: size.rows,
@@ -54,14 +70,46 @@ impl PtyHost {
         let mut reader = pair.master.try_clone_reader().map_err(io)?;
         let writer = pair.master.take_writer().map_err(io)?;
         let killer = child.clone_killer();
+        // Registered before the threads start: a fast exit removes it, a ready program is
+        // pasted into through it.
+        self.map.lock().map_err(|_| BackendError::Closed)?.insert(
+            id.clone(),
+            Entry {
+                pid,
+                master: pair.master,
+                writer,
+                killer,
+            },
+        );
         let (otx, orx) = mpsc::channel(256);
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let (pmap, psid) = (self.map.clone(), id.clone());
         std::thread::spawn(move || {
+            let _done = done_tx; // dropped when the output ends
+            let mut paste = paste;
+            let mut seen = Vec::<u8>::new();
             let mut buf = [0u8; 4096];
             while let Ok(n) = reader.read(&mut buf) {
-                if n == 0
-                    || otx
-                        .blocking_send(Bytes::copy_from_slice(&buf[..n]))
-                        .is_err()
+                if n == 0 {
+                    break;
+                }
+                if paste.is_some() {
+                    // The tail of the previous read too: the sequence may be split.
+                    seen.extend_from_slice(&buf[..n]);
+                    if seen.windows(BRACKETED_ON.len()).any(|w| w == BRACKETED_ON) {
+                        if let (Some(p), Ok(mut m)) = (paste.take(), pmap.lock())
+                            && let Some(e) = m.get_mut(&psid)
+                        {
+                            let _ = e.writer.write_all(&p).and_then(|_| e.writer.flush());
+                        }
+                    } else {
+                        let keep = seen.len().saturating_sub(BRACKETED_ON.len() - 1);
+                        seen.drain(..keep);
+                    }
+                }
+                if otx
+                    .blocking_send(Bytes::copy_from_slice(&buf[..n]))
+                    .is_err()
                 {
                     break;
                 }
@@ -72,20 +120,14 @@ impl PtyHost {
         let sid = id.clone();
         std::thread::spawn(move || {
             let code = child.wait().ok().map(|s| s.exit_code() as i32);
+            // Let the last output (often the reason it stopped) reach the channel before the
+            // exit is reported. Bounded: a grandchild may keep the terminal open.
+            let _ = done_rx.recv_timeout(Duration::from_millis(500));
             if let Ok(mut m) = map.lock() {
                 m.remove(&sid);
             }
             let _ = etx.send(ExitStatus { code });
         });
-        self.map.lock().map_err(|_| BackendError::Closed)?.insert(
-            id.clone(),
-            Entry {
-                pid,
-                master: pair.master,
-                writer,
-                killer,
-            },
-        );
         Ok(SpawnedSession {
             pid,
             output: orx,

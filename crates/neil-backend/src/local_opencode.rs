@@ -1,13 +1,12 @@
 use crate::backend::*;
 use crate::cloud_cli::CommandLine;
-use crate::local_claude::spawn_local;
+use crate::local_claude::{PromptArg, spawn_local};
 use crate::pty::PtyHost;
 use async_trait::async_trait;
 use neil_core::ids::SessionId;
 
-/// The opencode TUI (`opencode`, no arguments) in a PTY, in the session's validated working
-/// directory on this machine. Same prompt path (one bracketed paste) and environment
-/// isolation as [`crate::LocalClaudeBackend`]. Claude-only inputs are never translated:
+/// The opencode TUI (`opencode --prompt "<prompt>"`) in a PTY, in the session's validated
+/// working directory on this machine. Same environment isolation as [`crate::LocalClaudeBackend`]. Claude-only inputs are never translated:
 /// registered CLI tool argv is refused, the profile's `CLAUDE_*` variables are dropped, and
 /// `permission_mode` is not applied (opencode's own `permissions` config governs; see
 /// docs/OPENCODE.md) Not enforced: `plan` (read-only) is not refused, only warned about (see docs/OPENCODE.md).
@@ -66,7 +65,12 @@ impl LocalOpencodeBackend {
 #[async_trait]
 impl SessionBackend for LocalOpencodeBackend {
     async fn spawn(&self, spec: SpawnSpec) -> Result<SpawnedSession, BackendError> {
-        spawn_local(&self.host, spec, Self::command_with_env)
+        spawn_local(
+            &self.host,
+            spec,
+            PromptArg::Flag("--prompt"),
+            Self::command_with_env,
+        )
     }
     async fn send_input(&self, id: &SessionId, bytes: &[u8]) -> Result<(), BackendError> {
         self.host.write(id, bytes)
