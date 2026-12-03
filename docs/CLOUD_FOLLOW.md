@@ -108,7 +108,8 @@ exactly one file, `status.json`, using plumbing only (`hash-object -w`, `mktree`
 `commit-tree`). The commit has a fixed author, committer and date, so the same status is
 the same commit hash on every machine, and a second identical event pushes nothing. A commit
 with only that file starts no CI workflow. It never touches the work tree, the real index,
-the checkout's refs or the session branch. The push is `git push --force` to
+the session branch or (after the push) the checkout's refs: some git versions write a
+remote-tracking ref when pushing, and the hook deletes it again. The push is `git push --force` to
 `claude/neil-status/<id>` (`<id>` = the session id without `session_` / `cse_`), in the
 background (`setsid`, 20 s `timeout`). A small state file per session lives in
 `~/.claude/neil-status/<id>/`.

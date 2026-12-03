@@ -50,7 +50,7 @@ if [ "$1" = push ]; then
     bad=
     while w=$(cat "$D/want") && [ "$w" != "$(cat "$D/pushed")" ]; do
       $t git -c protocol.ext.allow=never push -q --force "$u" "$w:refs/heads/claude/neil-status/$id" &&
-        echo "$w" >"$D/pushed" || { bad=1; break; }
+        { git update-ref -d "refs/remotes/origin/claude/neil-status/$id"; echo "$w" >"$D/pushed"; } || { bad=1; break; }
     done
     rmdir "$D/pl"; [ -z "$bad" ] || exit 0
     [ "$(cat "$D/want")" != "$(cat "$D/pushed")" ] || exit 0
@@ -370,6 +370,23 @@ mod tests {
             None
         }
 
+        /// Wait until the background job has finished with `want` (its last step).
+        fn settled(&self) {
+            let p = self.home.join(".claude/neil-status/01AbCdEfGhIj/pushed");
+            for _ in 0..100 {
+                if std::fs::read_to_string(&p).ok()
+                    == std::fs::read_to_string(
+                        self.home.join(".claude/neil-status/01AbCdEfGhIj/want"),
+                    )
+                    .ok()
+                {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            panic!("push did not settle");
+        }
+
         fn status(&self, sha: &str) -> String {
             git(&self.origin, &["show", &format!("{sha}:status.json")])
         }
@@ -490,6 +507,7 @@ mod tests {
             ),
             ("idle", "done", "Explore")
         );
+        c.settled();
         // the checkout, its real index and its refs are untouched
         let after = (
             git(&c.work, &["status", "--porcelain=v2", "--branch"]),
@@ -506,6 +524,23 @@ mod tests {
         // only the status branch exists on origin
         let refs = git(&c.origin, &["for-each-ref", "--format=%(refname)"]);
         assert_eq!(refs.trim(), "refs/heads/claude/neil-status/01AbCdEfGhIj");
+    }
+
+    /// Some git versions write a remote-tracking ref when pushing to a URL that names a
+    /// configured remote. The hook removes it, so the checkout's refs stay as they were.
+    #[test]
+    fn a_tracking_ref_written_by_the_push_is_removed() {
+        if !have("git") {
+            return;
+        }
+        let c = Cloud::new();
+        let tip = git(&c.work, &["rev-parse", "HEAD"]);
+        let r = "refs/remotes/origin/claude/neil-status/01AbCdEfGhIj";
+        git(&c.work, &["update-ref", r, tip.trim()]);
+        assert!(c.run("busy", "{}", true).status.success());
+        c.head(Some(&c.want())).unwrap();
+        c.settled();
+        assert!(!git(&c.work, &["for-each-ref", r]).contains("neil-status"));
     }
 
     #[test]
