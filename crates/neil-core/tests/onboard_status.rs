@@ -160,9 +160,9 @@ fn first_run_claude_missing() {
         (Need::Required, ItemState::Missing)
     );
     assert!(matches!(&claude.fix, Some(Fix::Command(s)) if s.contains("claude-code")));
-    assert_eq!(item(&c, "agent.login").state, ItemState::Missing);
+    assert_eq!(item(&c, "agent.login").state, ItemState::Optional);
     assert!(c.needs_attention());
-    assert_eq!(c.incomplete(), 2);
+    assert_eq!(c.incomplete(), 1);
     assert_eq!(c.first_open(), Some(Page::Agents));
     assert_eq!(c.page_state(Page::Agents), ItemState::Missing);
     assert_eq!(c.page_state(Page::Config), ItemState::Done);
