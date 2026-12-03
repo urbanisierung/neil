@@ -208,3 +208,12 @@ claude -p "<fixed prompt>" --model haiku --output-format json --max-turns 6 \
   day, and `max_budget_usd` per look (Claude stops the look when it is spent). A new subscription starts at "now", without a model run. Messages already seen
   are skipped by id.
 - A look has a 3 minute time limit.
+
+## Cost of a run
+
+Each `claude` subscription run records what it cost. Neil keeps the `total_cost_usd` of the
+reply in the local database (table `usage_day`, owner kind `subscription`, one row per day and
+model, summed over the runs of that day; the day is the UTC day of the run). When the reply also
+has a `usage` object, its token counters are kept too; when it has none, the tokens are 0 and
+only the USD figure is known. No message text is stored with it. On a flat-rate plan the USD
+figure is notional.

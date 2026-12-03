@@ -4,6 +4,7 @@
 use crate::{Emitted, excerpt};
 use async_trait::async_trait;
 use neil_core::config::subscription::Subscription;
+use neil_core::ledger::Tokens;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -115,10 +116,19 @@ pub struct Msg {
     pub mentions_me: bool,
 }
 
+/// What one `claude` run cost.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RunCost {
+    pub usd: Option<f64>,
+    pub tokens: Option<Tokens>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reply {
     pub messages: Vec<Msg>,
     pub cost_usd: Option<f64>,
+    /// Token counters of the run, only when the envelope has a `usage` object (D20).
+    pub usage: Option<Tokens>,
 }
 
 /// Text of the first top-level `{...}` JSON object in `s` (skips braces inside strings).
@@ -148,6 +158,29 @@ fn first_object(s: &str) -> Option<&str> {
         }
     }
     None
+}
+
+/// Tolerant: any missing or non-numeric counter is 0; `None` when `v` is not an object.
+fn parse_usage(v: &Value) -> Option<Tokens> {
+    let o = v.as_object()?;
+    let n = |k: &str| o.get(k).and_then(Value::as_u64).unwrap_or(0);
+    let (w5, w1) = match o.get("cache_creation").and_then(Value::as_object) {
+        Some(c) => {
+            let g = |k: &str| c.get(k).and_then(Value::as_u64).unwrap_or(0);
+            (
+                g("ephemeral_5m_input_tokens"),
+                g("ephemeral_1h_input_tokens"),
+            )
+        }
+        None => (n("cache_creation_input_tokens"), 0),
+    };
+    Some(Tokens {
+        input: n("input_tokens"),
+        output: n("output_tokens"),
+        cache_read: n("cache_read_input_tokens"),
+        cache_write_5m: w5,
+        cache_write_1h: w1,
+    })
 }
 
 fn str_field(v: &Value, k: &str) -> String {
@@ -202,6 +235,7 @@ pub fn parse_reply(stdout: &str) -> Result<Reply, String> {
     Ok(Reply {
         messages,
         cost_usd: env.get("total_cost_usd").and_then(Value::as_f64),
+        usage: env.get("usage").and_then(parse_usage),
     })
 }
 
@@ -319,14 +353,18 @@ pub async fn poll(
     sub: &Subscription,
     cur: &mut ConnectorCursor,
     now_unix: i64,
-) -> Result<(Vec<Emitted>, Option<f64>), String> {
+) -> Result<(Vec<Emitted>, RunCost), String> {
     let Some(since) = cur.since.clone() else {
         cur.since = Some(initial_since(now_unix));
-        return Ok((vec![], None));
+        return Ok((vec![], RunCost::default()));
     };
     let out = run.run(claude_bin, &argv(sub, &since), RUN_TIMEOUT).await?;
     let reply = parse_reply(&out)?;
-    Ok((apply(sub, cur, &reply, now_unix), reply.cost_usd))
+    let cost = RunCost {
+        usd: reply.cost_usd,
+        tokens: reply.usage,
+    };
+    Ok((apply(sub, cur, &reply, now_unix), cost))
 }
 
 /// May another run happen today? A new day resets the count.
@@ -402,6 +440,20 @@ mod tests {
     }
 
     #[test]
+    fn envelope_usage_is_optional_and_tolerant() {
+        let none = parse_reply(&envelope(r#"{"messages":[]}"#)).unwrap();
+        assert_eq!(none.usage, None);
+        let env = json!({"subtype":"success","result":"{\"messages\":[]}","total_cost_usd":0.1,
+            "usage":{"input_tokens":5,"output_tokens":"x","cache_read_input_tokens":7,"cache_creation_input_tokens":9,"extra":1}});
+        let r = parse_reply(&env.to_string()).unwrap();
+        let u = r.usage.unwrap();
+        assert_eq!(
+            (u.input, u.output, u.cache_read, u.cache_write_5m),
+            (5, 0, 7, 9)
+        );
+    }
+
+    #[test]
     fn parse_fenced_and_prose() {
         let body = r#"{"messages":[{"id":"1.1","ts":"1.1","author":"bob","text":"hi {x}","mentions_me":true},{"text":"no id"},{"id":"2"}]}"#;
         for text in [
@@ -448,6 +500,7 @@ mod tests {
         let r = Reply {
             messages: vec![msg("a", "99.5"), msg("b", "101.5"), msg("c", "103.25")],
             cost_usd: None,
+            usage: None,
         };
         let ev = apply(&sub(), &mut cur, &r, 1_000);
         assert_eq!(ev.len(), 2);
@@ -467,6 +520,7 @@ mod tests {
         let r = Reply {
             messages: vec![msg("x", "9999999999"), msg("y", "inf"), msg("z", "150")],
             cost_usd: None,
+            usage: None,
         };
         assert_eq!(apply(&sub(), &mut cur, &r, 1_000).len(), 3);
         assert_eq!(cur.since.as_deref(), Some("150"));
@@ -500,6 +554,7 @@ mod tests {
             &Reply {
                 messages,
                 cost_usd: None,
+                usage: None,
             },
             1_000,
         );
@@ -527,7 +582,7 @@ mod tests {
         let (ev, cost) = poll(&f, "claude", &sub(), &mut cur, 1_700_000_000)
             .await
             .unwrap();
-        assert!(ev.is_empty() && cost.is_none());
+        assert!(ev.is_empty() && cost == RunCost::default());
         assert_eq!(f.0.load(Ordering::SeqCst), 0);
         assert_eq!(cur.since.as_deref(), Some("1700000000.000000"));
         let (ev, cost) = poll(&f, "claude", &sub(), &mut cur, 1_700_000_900)
@@ -535,7 +590,7 @@ mod tests {
             .unwrap();
         assert_eq!(f.0.load(Ordering::SeqCst), 1);
         assert_eq!(ev.len(), 1);
-        assert_eq!(cost, Some(0.0012));
+        assert_eq!(cost.usd, Some(0.0012));
         assert_eq!(cur.since.as_deref(), Some("1700000005.000100"));
     }
 

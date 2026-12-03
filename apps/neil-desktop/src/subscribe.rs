@@ -10,7 +10,7 @@ use neil_runner::{Exec, Runner};
 use neil_storage::{Db, SubRow};
 use neil_subscribe::{
     Emitted,
-    connector::{self, ClaudeRun, ConnectorCursor},
+    connector::{self, ClaudeRun, ConnectorCursor, RunCost},
     excerpt, github,
 };
 use serde_json::{Value, json};
@@ -32,6 +32,8 @@ pub struct PollOut {
     pub errors: Vec<String>,
     /// A model run happened (counts toward `max_runs_per_day`).
     pub ran: bool,
+    /// What the run cost (kept in the ledger).
+    pub cost: Option<RunCost>,
 }
 
 #[async_trait]
@@ -59,6 +61,7 @@ impl<E: Exec> Poller for Live<E> {
                     cursor: serde_json::to_string(&cur).unwrap_or_else(|_| "{}".into()),
                     errors,
                     ran: false,
+                    cost: None,
                 }
             }
             "claude" => {
@@ -66,15 +69,16 @@ impl<E: Exec> Poller for Live<E> {
                 let ran = cur.since.is_some();
                 let r = connector::poll(self.claude.as_ref(), &self.claude_bin, sub, &mut cur, now)
                     .await;
-                let (events, errors) = match r {
-                    Ok((e, _cost)) => (e, vec![]),
-                    Err(e) => (vec![], vec![e]),
+                let (events, errors, cost) = match r {
+                    Ok((e, cost)) => (e, vec![], Some(cost)),
+                    Err(e) => (vec![], vec![e], None),
                 };
                 PollOut {
                     events,
                     cursor: serde_json::to_string(&cur).unwrap_or_else(|_| "{}".into()),
                     errors,
                     ran,
+                    cost,
                 }
             }
             k => PollOut {
@@ -82,6 +86,7 @@ impl<E: Exec> Poller for Live<E> {
                 cursor: cursor.into(),
                 errors: vec![format!("unknown kind {k:?}")],
                 ran: false,
+                cost: None,
             },
         }
     }
@@ -145,6 +150,9 @@ pub async fn tick(
             row.runs_today = row.runs_today.saturating_sub(1);
         }
     }
+    if let Some(c) = r.cost.filter(|c| c.usd.is_some() || c.tokens.is_some()) {
+        record_cost(db, sub, &c, now).map_err(e)?;
+    }
     row.cursor = r.cursor;
     row.last_run = Some(now);
     // Error text can quote a message or claude's stderr: masked before it is stored/shown.
@@ -161,6 +169,31 @@ pub async fn tick(
     out.extend(r.events);
     db.put_sub(&row).map_err(e)?;
     Ok(to_new(host, out))
+}
+
+/// Keep what a run cost in the ledger: `usd_actual` always, tokens when the envelope had them.
+/// The day is the UTC day of the run.
+fn record_cost(
+    db: &Db,
+    sub: &Subscription,
+    c: &RunCost,
+    now: i64,
+) -> Result<(), neil_storage::StorageError> {
+    let t = c.tokens.unwrap_or_default();
+    db.add_usage(&neil_storage::UsageDayRow {
+        owner_kind: "subscription".into(),
+        owner_id: sub.id.clone(),
+        day: connector::utc_day(now),
+        model: sub.model_or_default().to_string(),
+        sidechain: false,
+        input: t.input,
+        output: t.output,
+        cache_read: t.cache_read,
+        cache_write_5m: t.cache_write_5m,
+        cache_write_1h: t.cache_write_1h,
+        messages: 1,
+        usd_actual: c.usd,
+    })
 }
 
 fn redactor() -> &'static neil_runner::Redactor {
@@ -495,6 +528,7 @@ mod tests {
             cursor: r#"{"c":1}"#.into(),
             errors: err.iter().map(|s| s.to_string()).collect(),
             ran,
+            cost: None,
         }
     }
     fn sub(toml: &str) -> Subscription {
@@ -531,6 +565,27 @@ mod tests {
             (r.cursor.as_str(), r.events_total, r.last_run),
             (r#"{"c":1}"#, 2, Some(13))
         );
+    }
+
+    #[tokio::test]
+    async fn run_cost_is_kept_in_the_ledger() {
+        let db = Db::open_in_memory().unwrap();
+        let host = db.sub_host(1).unwrap();
+        let s = sub("id='s'\nkind='claude'\nconnector='slack'\ntarget='#x'");
+        let mut o = out(&[], &[], true);
+        o.cost = Some(RunCost {
+            usd: Some(0.0012),
+            tokens: None,
+        });
+        let f = Fake::new(vec![o]);
+        tick(&db, &host, &s, &f, DAY).await.unwrap();
+        let day = connector::utc_day(DAY);
+        let a = db
+            .usage_agg(neil_storage::UsageGroup::Owner, &day, &day)
+            .unwrap();
+        assert_eq!(a.len(), 1);
+        assert_eq!((a[0].key.as_str(), a[0].usd_actual), ("s", Some(0.0012)));
+        assert_eq!(a[0].input, 0);
     }
 
     #[tokio::test]
