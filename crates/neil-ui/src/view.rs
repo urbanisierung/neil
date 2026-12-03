@@ -844,6 +844,12 @@ pub fn footer_hints(
 ) -> Vec<Hint> {
     let h = match &st.mode {
         Mode::LineInput { .. } => vec![fixed("Enter", "send line"), fixed("Esc", "cancel")],
+        // Every other key is the terminal's (Esc included): only the way out and paste.
+        Mode::Terminal { .. } => vec![
+            hint(km, &Action::TermLeave, "leave terminal"),
+            fixed("Ctrl+Shift+V", "paste"),
+            fixed("Ctrl+Shift+C", "copy page"),
+        ],
         Mode::Wizard => {
             let mut v = vec![fixed("↑/↓", "choose"), fixed("Enter", "next")];
             if st.wizard.as_ref().is_some_and(|w| w.step > 0) {
@@ -911,6 +917,7 @@ pub fn footer_hints(
                 v.push(nav_hint(km));
             }
             if sel.is_some() && live {
+                v.push(hint(km, &Action::TermFocus, "type in terminal"));
                 v.push(hint(km, &Action::LineInput, "send line"));
             }
             // The claude.ai page, once the session printed its link.
@@ -948,6 +955,7 @@ pub fn mode_label(st: &UiState) -> &'static str {
         Mode::Normal if st.help => "HELP",
         Mode::Normal => "NORMAL",
         Mode::LineInput { .. } => "INPUT",
+        Mode::Terminal { .. } => "TERMINAL",
         Mode::Wizard => "WIZARD",
         Mode::Filter => "FILTER",
         Mode::Palette => "COMMAND",
@@ -1020,6 +1028,12 @@ pub fn help_sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
                 hint(km, &Action::AnswerEnter, "confirm the default"),
                 fixed("1–9", "pick that option of a numbered prompt"),
                 hint(km, &Action::LineInput, "type a line to send"),
+                hint(km, &Action::TermFocus, "type straight into the terminal"),
+                hint(
+                    km,
+                    &Action::TermLeave,
+                    "leave the terminal (while typing in it)",
+                ),
                 hint(km, &Action::Compact, "send /compact"),
             ],
         ),
@@ -1489,6 +1503,7 @@ pub struct PromptView {
 pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
     match &st.mode {
         Mode::Normal
+        | Mode::Terminal { .. }
         | Mode::Palette
         | Mode::Confirm(_)
         | Mode::Notices
@@ -2409,12 +2424,29 @@ pub fn fit(w: f32) -> Fit {
     }
 }
 
+const CELL_W: f32 = 7.83; // 13px mono, 0.602em advance
+const CELL_H: f32 = 17.55; // 13px * 1.35 line-height
+
+/// The terminal cell (col, row), 0-based, under logical point (`x`, `y`) of a `w`×`h`
+/// window, clamped to [`term_grid`]. Approximate (the pane is laid out by the same
+/// constants); used to place wheel reports for an application that asked for the mouse.
+pub fn term_cell(w: f32, h: f32, x: f32, y: f32) -> (u16, u16) {
+    use crate::model::Layout as L;
+    let (rows, cols) = term_grid(w, h);
+    let left = if fit(w).compact {
+        200.0
+    } else {
+        L::LEFT_PX as f32
+    };
+    let col = ((x - left - 1.0 - 16.0) / CELL_W).floor().max(0.0) as u16;
+    let row = ((y - 40.0 - 1.0 - 12.0) / CELL_H).floor().max(0.0) as u16;
+    (col.min(cols - 1), row.min(rows - 1))
+}
+
 /// Terminal grid (rows, cols) that fills the center pane of a `w`×`h` logical-px window.
 /// Mirrors the layout constants in `neil.css` (bars, rail widths, padding, mono cell size).
 pub fn term_grid(w: f32, h: f32) -> (u16, u16) {
     use crate::model::Layout as L;
-    const CELL_W: f32 = 7.83; // 13px mono, 0.602em advance
-    const CELL_H: f32 = 17.55; // 13px * 1.35 line-height
     let f = fit(w);
     let left = if f.compact { 200.0 } else { L::LEFT_PX as f32 };
     let right = if f.inspector { L::RIGHT_PX as f32 } else { 0.0 };

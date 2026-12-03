@@ -23,6 +23,34 @@ pub struct Cell {
     pub inverse: bool,
 }
 
+/// Which mouse events the application asked to receive (`DECSET 9 / 1000 / 1002 / 1003`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum MouseMode {
+    #[default]
+    Off,
+    /// Button presses (and the wheel) only.
+    Press,
+    /// Presses and releases.
+    PressRelease,
+    /// Plus motion while a button is held.
+    ButtonMotion,
+    /// Plus all motion.
+    AnyMotion,
+}
+
+/// Input modes the application in the terminal switched on: how keys, pastes and the mouse
+/// must be encoded for it. All off by default (and when the engine cannot tell).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct InputModes {
+    /// `DECCKM` (`DECSET 1`): cursor keys send `ESC O A` instead of `ESC [ A`.
+    pub app_cursor: bool,
+    /// `DECSET 2004`: pastes are wrapped in `ESC [200~` … `ESC [201~`.
+    pub bracketed_paste: bool,
+    pub mouse: MouseMode,
+    /// `DECSET 1006`: mouse reports use the SGR form (`ESC [<b;x;yM`).
+    pub sgr_mouse: bool,
+}
+
 pub trait VtEngine: Send {
     fn feed(&mut self, bytes: &[u8]);
     fn resize(&mut self, size: Size);
@@ -43,6 +71,11 @@ pub trait VtEngine: Send {
     /// an unknown state never relaxes a rule.
     fn cursor_visible(&self) -> bool {
         true
+    }
+    /// The input modes the application set (see [`InputModes`]). All off when the engine
+    /// does not know.
+    fn input_modes(&self) -> InputModes {
+        InputModes::default()
     }
     /// Incremented on any feed that changes the screen.
     fn generation(&self) -> u64;

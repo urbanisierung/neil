@@ -14,6 +14,12 @@ pub enum Mode {
         id: SessionId,
     },
     Wizard,
+    /// Terminal focus: every key goes straight to session `id`'s terminal (encoded as an
+    /// xterm would) until the leave key (`Action::TermLeave`). Entered only while `id` is
+    /// live and selected; a selection change leaves it.
+    Terminal {
+        id: SessionId,
+    },
     /// Typing a fleet filter (`UiState::query`); the board narrows as you type.
     Filter,
     /// Command palette: `UiState::input` is the query, `UiState::choice` the highlighted hit.

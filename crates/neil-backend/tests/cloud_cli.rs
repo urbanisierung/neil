@@ -31,6 +31,8 @@ fn command_for_golden_and_no_prompt_leak() {
     assert_eq!(
         c.env,
         vec![
+            ("TERM".to_string(), "xterm-256color".to_string()),
+            ("COLORTERM".to_string(), "truecolor".to_string()),
             (
                 "CLAUDE_CODE_REMOTE_ENVIRONMENT_ID".to_string(),
                 "env_abc".to_string()

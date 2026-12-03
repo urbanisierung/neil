@@ -127,6 +127,10 @@ pub enum Action {
     AnswerNo,
     AnswerEnter,
     LineInput,
+    /// Type straight into the selected session's terminal (terminal focus).
+    TermFocus,
+    /// Leave terminal focus (the one key that is not sent to the terminal).
+    TermLeave,
     Compact,
     /// Send `/context` so the info panel breakdown fills in.
     RefreshContext,
@@ -302,6 +306,8 @@ impl Action {
             "answer_no" => Self::AnswerNo,
             "answer_enter" => Self::AnswerEnter,
             "line_input" => Self::LineInput,
+            "term_focus" => Self::TermFocus,
+            "term_leave" => Self::TermLeave,
             "compact" => Self::Compact,
             "refresh_context" => Self::RefreshContext,
             "toggle_archived" => Self::ToggleArchived,
@@ -400,6 +406,11 @@ fn chord(s: &str) -> KeyChord {
 /// never arrive. `Shift+C` held this place before.
 pub const INTEGRATIONS_KEY: &str = "ctrl+,";
 
+/// Leaves terminal focus. A `Ctrl+Shift` chord: a terminal sends the same byte for
+/// `Ctrl+Shift+T` as for `Ctrl+T`, so applications never need the Shift form (terminal
+/// emulators keep `Ctrl+Shift` chords for themselves, like copy / paste).
+pub const TERM_LEAVE_KEY: &str = "ctrl+shift+t";
+
 /// The built-in bindings, in one list so a test can see a chord used twice (a map would
 /// silently keep the last).
 pub fn default_bindings() -> Vec<(&'static str, Action)> {
@@ -413,6 +424,8 @@ pub fn default_bindings() -> Vec<(&'static str, Action)> {
         ("n", AnswerNo),
         ("enter", AnswerEnter),
         ("i", LineInput),
+        ("t", TermFocus),
+        (TERM_LEAVE_KEY, TermLeave),
         ("ctrl+shift+c", Compact),
         ("ctrl+shift+a", ToggleArchived),
         ("j", SelectDown),
@@ -694,6 +707,12 @@ impl Keymap {
         );
         match mode {
             Mode::Normal => self.0.get(c).cloned(),
+            // Terminal focus: everything is the terminal's but the leave key.
+            Mode::Terminal { .. } => self
+                .0
+                .get(c)
+                .filter(|a| matches!(a, Action::TermLeave))
+                .cloned(),
             // The inbox is a list over the selected session's card: the answer keys of the
             // card, movement, close. Nothing else of the keymap works behind it.
             Mode::Inbox => match self.0.get(c)? {

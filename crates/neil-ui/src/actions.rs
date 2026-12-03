@@ -194,11 +194,17 @@ fn toast(st: &mut UiState, m: &str) -> Vec<Cmd> {
 /// (a click, a board change, any move the app makes) the line is dropped, in words: what is
 /// typed never goes to a session that is not the one on screen.
 fn drop_stale_line(st: &mut UiState) {
-    if let Mode::LineInput { id, .. } = &st.mode
-        && st.selected.as_ref() != Some(id)
-    {
-        st.mode = Mode::Normal;
-        st.toast = Some(Toast::warn("Selection changed — line not sent"));
+    match &st.mode {
+        Mode::LineInput { id, .. } if st.selected.as_ref() != Some(id) => {
+            st.mode = Mode::Normal;
+            st.toast = Some(Toast::warn("Selection changed — line not sent"));
+        }
+        // Keys never follow the selection to another session.
+        Mode::Terminal { id } if st.selected.as_ref() != Some(id) => {
+            st.mode = Mode::Normal;
+            st.toast = Some(Toast::warn("Selection changed — left the terminal"));
+        }
+        _ => {}
     }
 }
 
@@ -433,6 +439,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 | Action::AnswerEnter
                 | Action::AnswerOption(_)
                 | Action::LineInput
+                | Action::TermFocus
                 | Action::Compact
                 | Action::RefreshContext
         )
@@ -1232,7 +1239,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         // Opening only checks that the terminal is hosted here; the guard that carries the
         // line is issued at Enter (a guard taken now would be stale by then).
         // Behind the inbox both only act on the highlighted row, like an answer.
-        Action::LineInput | Action::Compact | Action::RefreshContext
+        Action::LineInput | Action::TermFocus | Action::Compact | Action::RefreshContext
             if !inbox_row_is_selected(st) =>
         {
             toast(st, "Pick a session in the list first")
@@ -1247,6 +1254,23 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             }
             None => toast(st, NOT_LIVE),
         },
+        // Terminal focus: keys go to the terminal as typed (the shell encodes and sends
+        // them); the live screen is shown, never history.
+        Action::TermFocus => match st.selected.clone().filter(|id| (ctx.guard)(id).is_some()) {
+            Some(id) => {
+                st.mode = Mode::Terminal { id };
+                st.term_back = 0;
+                st.help = false;
+                vec![]
+            }
+            None => toast(st, NOT_LIVE),
+        },
+        Action::TermLeave => {
+            if matches!(st.mode, Mode::Terminal { .. }) {
+                st.mode = Mode::Normal;
+            }
+            vec![]
+        }
         Action::Compact => match st.selected.as_ref().and_then(|id| (ctx.guard)(id)) {
             Some(guard) => vec![Cmd::Compact { guard }],
             None => toast(st, NOT_LIVE),
@@ -1579,6 +1603,11 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 }
             }
             Mode::Normal | Mode::Inbox => vec![],
+            // Enter belongs to the terminal there: nothing is submitted, focus stays.
+            m @ Mode::Terminal { .. } => {
+                st.mode = m;
+                vec![]
+            }
         },
     }
 }
@@ -1749,8 +1778,12 @@ pub fn type_text(st: &mut UiState, text: &str) {
                 buf.push_str(text);
             }
         }
-        Mode::Normal | Mode::Confirm(_) | Mode::Notices | Mode::Inbox | Mode::AnuPreview { .. } => {
-        }
+        Mode::Normal
+        | Mode::Confirm(_)
+        | Mode::Notices
+        | Mode::Inbox
+        | Mode::AnuPreview { .. }
+        | Mode::Terminal { .. } => {}
     }
 }
 
@@ -1789,7 +1822,11 @@ pub fn backspace(st: &mut UiState) {
                 st.search_jump = false;
             }
         }
-        Mode::Normal | Mode::Confirm(_) | Mode::Notices | Mode::Inbox | Mode::AnuPreview { .. } => {
-        }
+        Mode::Normal
+        | Mode::Confirm(_)
+        | Mode::Notices
+        | Mode::Inbox
+        | Mode::AnuPreview { .. }
+        | Mode::Terminal { .. } => {}
     }
 }

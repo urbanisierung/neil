@@ -6,14 +6,18 @@ mod engine;
 #[cfg(feature = "ghostty")]
 mod ghostty_engine;
 pub mod html;
+mod modes;
 pub mod probe;
 pub mod search;
 mod vt100_engine;
 
-pub use engine::{Cell, Color, Size, VelloPainter, VtEngine, VtError, VtPainter};
+pub use engine::{
+    Cell, Color, InputModes, MouseMode, Size, VelloPainter, VtEngine, VtError, VtPainter,
+};
 #[cfg(feature = "ghostty")]
 pub use ghostty_engine::GhosttyEngine;
 pub use html::{HtmlOpts, render_html, render_html_trimmed, used_rows};
+pub use modes::ModeTracker;
 pub use probe::{DecisionKind, DecisionPrompt, Probe, ProbePatterns, probe};
 pub use vt100_engine::Vt100Engine;
 

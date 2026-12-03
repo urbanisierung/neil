@@ -415,6 +415,8 @@ Built with `dioxus-native` / `blitz` and styled with `cascivo` (`--target blitz`
 * `u`: Toggle unread / needs-me filter.
 * `y` / `n` / `Enter`: Guarded answer to an active permission/decision prompt.
 * `i`: Guarded free-text line send (requires matching `session_id`, `pid`, and idle state).
+* `t` (or a click on the terminal): terminal focus, every key goes to the session's PTY as
+  xterm bytes (local GUI only, `Orchestrator::send_keys`); `Ctrl+Shift+T` leaves it.
 * `Cmd/Ctrl + Shift + C`: Send `/compact` to focused session.
 * `Cmd/Ctrl + Shift + A`: Toggle archived child sessions drawer.
 

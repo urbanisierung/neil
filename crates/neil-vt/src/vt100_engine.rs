@@ -1,4 +1,4 @@
-use crate::engine::{Cell, Color, Size, VtEngine};
+use crate::engine::{Cell, Color, InputModes, MouseMode, Size, VtEngine};
 use std::num::NonZeroU16;
 
 #[derive(Default)]
@@ -159,6 +159,22 @@ impl VtEngine for Vt100Engine {
     }
     fn cursor_visible(&self) -> bool {
         !self.p.screen().hide_cursor()
+    }
+    fn input_modes(&self) -> InputModes {
+        use vt100::{MouseProtocolEncoding as E, MouseProtocolMode as M};
+        let s = self.p.screen();
+        InputModes {
+            app_cursor: s.application_cursor(),
+            bracketed_paste: s.bracketed_paste(),
+            mouse: match s.mouse_protocol_mode() {
+                M::None => MouseMode::Off,
+                M::Press => MouseMode::Press,
+                M::PressRelease => MouseMode::PressRelease,
+                M::ButtonMotion => MouseMode::ButtonMotion,
+                M::AnyMotion => MouseMode::AnyMotion,
+            },
+            sgr_mouse: s.mouse_protocol_encoding() == E::Sgr,
+        }
     }
     fn generation(&self) -> u64 {
         self.gen_

@@ -266,6 +266,12 @@ pub fn inherited_env_ok(k: &str) -> bool {
     INHERITED_ENV.contains(&k) || INHERITED_ENV_PREFIXES.iter().any(|p| k.starts_with(p))
 }
 
+/// The terminal a session runs in is Neil's own emulator (an xterm-compatible PTY with 256
+/// and 24-bit colour), not whatever terminal Neil was started from (or none, from a desktop
+/// launcher): these replace the inherited values unless the profile or `extra` sets them.
+pub const SESSION_TERM_ENV: &[(&str, &str)] =
+    &[("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
+
 /// The complete environment of a spawned process: only the [`INHERITED_ENV`] allowlist of
 /// Neil's own environment (minus anything the profile or `extra` overrides), plus the
 /// profile's variables, plus `extra` (set last). Pure, so isolation is testable.
@@ -287,14 +293,22 @@ pub fn process_env_granted(
 ) -> Vec<(String, String)> {
     let overridden =
         |k: &str| profile_env.iter().any(|(p, _)| p == k) || extra.iter().any(|(p, _)| p == k);
+    let terminal = |k: &str| SESSION_TERM_ENV.iter().any(|(t, _)| *t == k);
     let mut v: Vec<(String, String)> = inherited
         .into_iter()
         .filter(|(k, _)| {
             (inherited_env_ok(k) || granted.iter().any(|g| g == k))
                 && !SCRUBBED_PREFIXES.iter().any(|p| k.starts_with(p))
                 && !overridden(k)
+                && !terminal(k)
         })
         .collect();
+    v.extend(
+        SESSION_TERM_ENV
+            .iter()
+            .filter(|(k, _)| !overridden(k))
+            .map(|(k, val)| (k.to_string(), val.to_string())),
+    );
     v.extend(profile_env.iter().cloned());
     v.extend(extra.iter().cloned());
     v

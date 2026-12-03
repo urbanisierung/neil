@@ -89,6 +89,7 @@ place: the hub (`Ctrl+,`) or `neil connect`, see [docs/INTEGRATIONS.md](docs/INT
 |---|---|---|---|
 | `j` / `k` | move | `g` | next session that needs you |
 | `y` `n` `Enter` `1`–`9` | answer the prompt | `i` | send a line |
+| `t` or click the terminal | type straight into the session (every key, paste, wheel) | `Ctrl+Shift+T` | leave the terminal |
 | `Shift+I` | inbox (`s` skip, `z` snooze, `Ctrl+Y` copy question) | `Shift+A` | answer-and-next everywhere |
 | `Ctrl+K` | new session | `f` | follow-up on an ended session |
 | `Ctrl+P` | command palette | `/` · `u` | filter · unread only |

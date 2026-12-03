@@ -13,6 +13,7 @@ One developer supervising 3–20 cloud sessions while doing other work. They gla
 | W1 | **Triage**: which sessions need me? | top-bar pills, red rows, `g`, inbox `Shift+I` | done (it. 1); inbox ordered by wait with answer-and-next (it. 5) |
 | W2 | **Answer a prompt** (yes / no / confirm / option N) | `y` `n` `Enter`, `1`–`9` for numbered menus, or the card | done: card + "sent ✓ / not sent — why" toast; numbers since it. 3 |
 | W3 | **Send a line** to a session | `i`, type, `Enter` | done (prompt bar) |
+| W3b | **Type into the session** like a terminal (menus, `Esc`, `Ctrl+C`, arrows) | `t` or click the terminal; `Ctrl+Shift+T` leaves | done (terminal focus, see below) |
 | W4 | **Spawn** a session (wizard: repo → task) | `Ctrl+K` | done: first match preselected, `↑`/`↓`/`Tab`, click; `Backspace` on an empty input steps back (it. 3) |
 | W5 | **Read the terminal** of a session | select row | snapshot sized to the pane, tail pinned; scrollback with `PgUp` / `PgDn` / wheel, `End` = live (it. 4) |
 | W6 | **Inspect PRs / review flow** | right pane | stage stepper on the configured flow, problem tags, age (it. 2) |
@@ -909,3 +910,35 @@ design and safety in [NARRO.md](NARRO.md).
    refuses them in words (fails closed) — hide the buttons too.
 7. Inbox: skip / snooze buttons for the pointer, per-item snooze duration, palette entry for
    copy-match. Long task text wraps past the one-line prompt bar on narrow windows.
+
+## Terminal focus (typing straight into a session)
+
+`t` (or a click on a live terminal) gives the selected session's terminal the keyboard: the
+mode chip reads TERMINAL and the pane gets an accent ring. Every key then goes to the
+session as an xterm sends it (`crate::termkeys`): text in any script, `Enter` (`\r`),
+`Shift+Enter` (`ESC \r`: a new line in Claude Code's prompt), `Backspace` (`DEL`), `Tab`,
+`Shift+Tab` (`ESC [Z`), `Esc`, arrows / `Home` / `End` (`ESC O x` when the application set
+`DECCKM`), `PgUp` / `PgDn` / `Insert` / `Delete`, `F1`–`F12`, every modifier combination
+(`ESC [1;5A`), `Ctrl+<key>` control codes, `Alt` as an `ESC` prefix (not on macOS, where
+Option types characters). Claude's own dialogs and menus are answered there directly.
+
+Only these keys stay Neil's:
+
+* `Ctrl+Shift+T` leaves terminal focus (`term_leave`, rebindable in `[[bind]]`). A
+  `Ctrl+Shift` chord because a terminal sends the same byte for `Ctrl+Shift+<key>` as for
+  `Ctrl+<key>`: an application never needs it.
+* `Ctrl+Shift+V` (and `Cmd+V`) paste: wrapped in `ESC [200~` … `ESC [201~` only when the
+  application enabled bracketed paste (`DECSET 2004`), with every `ESC` dropped from the
+  text so a paste can not end itself early; otherwise sent as is with line ends as `\r`.
+  At most 512 KiB.
+* `Ctrl+Shift+C` copies the visible page (as `Ctrl+Y` does outside terminal focus).
+* The zoom chords (`Ctrl+=` / `-` / `0`).
+
+The wheel over the terminal is reported to the application (SGR or legacy mouse report)
+when it asked for the mouse (`DECSET 1000`–`1003`); otherwise it scrolls Neil's history as
+in normal mode, and the next key typed returns to the live screen. A selection change, or
+the session ending, leaves terminal focus. Keys are written in order through one queue by
+`Orchestrator::send_keys`: local surface only, gated like `send_line`, no guard (the user
+sees each keystroke land) and nothing recorded per key. Sessions run with
+`TERM=xterm-256color` and `COLORTERM=truecolor` unless their profile sets them.
+

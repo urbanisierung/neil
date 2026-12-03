@@ -408,7 +408,38 @@ fn process_env_inherits_only_the_allowlist() {
         &[],
         &[kv("GH_TOKEN", "configured")],
     );
+    let env: Vec<_> = env
+        .into_iter()
+        .filter(|(k, _)| k != "TERM" && k != "COLORTERM")
+        .collect();
     assert_eq!(env, vec![kv("GH_TOKEN", "configured")]);
+}
+
+#[test]
+fn sessions_get_neils_terminal_type_unless_configured() {
+    let kv = |a: &str, b: &str| (a.to_string(), b.to_string());
+    let get = |env: &[(String, String)], k: &str| {
+        let v: Vec<&str> = env
+            .iter()
+            .filter(|(n, _)| n == k)
+            .map(|(_, v)| v.as_str())
+            .collect();
+        assert!(v.len() <= 1, "{k} set twice");
+        v.first().map(|s| s.to_string())
+    };
+    // Started from a desktop launcher (no TERM) or from kitty: the session still runs in
+    // Neil's xterm-compatible emulator.
+    for inherited in [
+        vec![],
+        vec![kv("TERM", "xterm-kitty"), kv("COLORTERM", "x")],
+    ] {
+        let env = process_env(inherited, &[], &[]);
+        assert_eq!(get(&env, "TERM").as_deref(), Some("xterm-256color"));
+        assert_eq!(get(&env, "COLORTERM").as_deref(), Some("truecolor"));
+    }
+    // A profile can still choose.
+    let env = process_env(vec![kv("TERM", "dumb")], &[kv("TERM", "vt100")], &[]);
+    assert_eq!(get(&env, "TERM").as_deref(), Some("vt100"));
 }
 
 #[test]

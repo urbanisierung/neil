@@ -118,6 +118,8 @@ pub fn sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
                 h(Action::AnswerEnter, "confirm the default"),
                 fixed("1–9", "pick option of a numbered prompt"),
                 h(Action::LineInput, "type a line to send"),
+                h(Action::TermFocus, "type straight into the terminal"),
+                h(Action::TermLeave, "leave the terminal (typing in it)"),
                 h(Action::Compact, "send /compact"),
             ],
         ),

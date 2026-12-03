@@ -113,6 +113,15 @@ pub fn paste_candidates(wayland: bool) -> Vec<(&'static str, &'static [&'static 
 /// The clipboard's text (for pasting a token into the integrations hub), in a buffer that
 /// is wiped when dropped. At most 8 KiB; the error never contains clipboard content.
 pub fn paste() -> Result<zeroize::Zeroizing<String>, String> {
+    paste_max(8 * 1024)
+}
+
+/// Largest paste into a session's terminal.
+pub const TERM_PASTE_MAX: u64 = 512 * 1024;
+
+/// [`paste`] with another size cap (bytes; longer clipboard text is cut there, at a
+/// character boundary).
+pub fn paste_max(max: u64) -> Result<zeroize::Zeroizing<String>, String> {
     use std::io::Read;
     let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -135,12 +144,19 @@ pub fn paste() -> Result<zeroize::Zeroizing<String>, String> {
         .stdout
         .take()
         .ok_or_else(|| format!("{prog}: no stdout"))?;
-    let r = (&mut out).take(8 * 1024).read_to_end(&mut buf);
+    let r = (&mut out).take(max).read_to_end(&mut buf);
     drop(out);
     let _ = child.kill();
     let _ = child.wait();
     r.map_err(|_| format!("{prog} did not answer"))?;
-    let s = std::str::from_utf8(&buf).map_err(|_| "the clipboard holds no text".to_string())?;
+    // A cut in the middle of a character keeps the valid prefix.
+    let s = match std::str::from_utf8(&buf) {
+        Ok(s) => s,
+        Err(e) if e.error_len().is_none() => {
+            std::str::from_utf8(&buf[..e.valid_up_to()]).unwrap_or_default()
+        }
+        Err(_) => return Err("the clipboard holds no text".to_string()),
+    };
     Ok(zeroize::Zeroizing::new(s.to_string()))
 }
 

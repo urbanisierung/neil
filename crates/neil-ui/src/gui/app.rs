@@ -793,6 +793,20 @@ fn Main() -> Element {
         }
     });
 
+    // Terminal focus: keys, pastes and wheel reports to the PTY, in order (one writer task;
+    // a task per key could reorder fast typing).
+    let keys_tx = use_hook(|| {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(SessionId, Vec<u8>)>();
+        let o = h.orch.clone();
+        h.rt.spawn(async move {
+            while let Some((id, b)) = rx.recv().await {
+                let _ = o.send_keys(&id, &b, Surface::Local).await;
+            }
+        });
+        tx
+    });
+    let wheel_tx = keys_tx.clone();
+
     // Keys come from the window, not the DOM: blitz only delivers `keydown` to the focused
     // node and loses that focus after pointer clicks, which would leave the keyboard dead.
     let km = keymap.clone();
@@ -816,14 +830,21 @@ fn Main() -> Element {
                 MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
                 _ => 0.0,
             };
-            if notches == 0.0 || !matches!(ui.peek().mode, Mode::Normal) || ui.peek().help {
+            let focus = match &ui.peek().mode {
+                Mode::Terminal { id } => Some(id.clone()),
+                _ => None,
+            };
+            if notches == 0.0
+                || !(matches!(ui.peek().mode, Mode::Normal) || focus.is_some())
+                || ui.peek().help
+            {
                 return;
             }
             let up = notches > 0.0;
             let steps = (notches.abs().ceil() as i32).clamp(1, 10) * view::WHEEL_ROWS;
             let z = ui.peek().zoom;
-            let (x, _) = *pointer.lock().unwrap_or_else(|e| e.into_inner());
-            let x = crate::zoom::unzoom(x, z);
+            let (x, y) = *pointer.lock().unwrap_or_else(|e| e.into_inner());
+            let (x, y) = (crate::zoom::unzoom(x, z), crate::zoom::unzoom(y, z));
             let rail = if fit.peek().compact {
                 200.0
             } else {
@@ -838,6 +859,19 @@ fn Main() -> Element {
             } else if inspector {
                 dispatch.call(Action::InspScroll(if up { -steps } else { steps }));
             } else {
+                // Terminal focus and the application asked for the mouse (a full-screen
+                // UI scrolling itself): the wheel is reported to it. Else Neil's scrollback.
+                if let Some(id) = focus {
+                    let h_px = sz.height as f32 / wheel_win.scale_factor() as f32;
+                    let h_px = crate::zoom::unzoom(h_px, z);
+                    let (col, row) = view::term_cell(w, h_px, x, y);
+                    let modes = h.orch.input_modes(&id).unwrap_or_default();
+                    if let Some(b) = crate::termkeys::encode_wheel(up, col, row, modes) {
+                        let n = (notches.abs().ceil() as usize).clamp(1, 5);
+                        let _ = wheel_tx.send((id, b.repeat(n)));
+                        return;
+                    }
+                }
                 dispatch.call(Action::ScrollTerm(if up { steps } else { -steps }));
             }
         }
@@ -868,11 +902,16 @@ fn Main() -> Element {
                     return;
                 }
             }
-            // Super / Cmd chords are the system's (zoom aside, handled above): never keys here.
-            if *meta.peek() {
+            let c = KeyChord::from_key_name(&name, ctrl, shift, alt);
+            let focus = match &ui.peek().mode {
+                Mode::Terminal { id } => Some(id.clone()),
+                _ => None,
+            };
+            // Super / Cmd chords are the system's (zoom aside, handled above): never keys here,
+            // except Cmd+V, a paste into the focused terminal.
+            if *meta.peek() && !(focus.is_some() && c.key == "v") {
                 return;
             }
-            let c = KeyChord::from_key_name(&name, ctrl, shift, alt);
             let typed = event.text.as_deref();
             // "Explain a setting": typing filters, Esc closes.
             let q = explain.peek().clone();
@@ -924,6 +963,54 @@ fn Main() -> Element {
                             dispatch.call(Action::QuickFix(n));
                         }
                     }
+                }
+                return;
+            }
+            // Terminal focus: every key is the session's but the leave key; Ctrl+Shift+V /
+            // Cmd+V paste and Ctrl+Shift+C copies the page (terminal-emulator chords: the
+            // application gets the same byte for Ctrl+Shift+<key> as for Ctrl+<key>).
+            if let Some(id) = focus {
+                if km.resolve_meta(&c, &ui.peek(), event.repeat, false) == Some(Action::TermLeave) {
+                    dispatch.call(Action::TermLeave);
+                    return;
+                }
+                let Some(modes) = h.orch.input_modes(&id) else {
+                    dispatch.call(Action::TermLeave);
+                    ui.write().toast = Some(crate::Toast::warn(
+                        "The session is not running here any more — left the terminal",
+                    ));
+                    return;
+                };
+                let chord = ctrl && shift && !alt;
+                if (chord || *meta.peek()) && c.key == "v" {
+                    let (o, tx) = (h.orch.clone(), keys_tx.clone());
+                    let task = h.rt.spawn_blocking(move || {
+                        let t = crate::clip::paste_max(crate::clip::TERM_PASTE_MAX)
+                            .map_err(|e| format!("Nothing pasted — {e}"))?;
+                        // The modes as they are when the text arrives.
+                        let modes = o.input_modes(&id).unwrap_or(modes);
+                        let _ = tx.send((id, crate::termkeys::encode_paste(&t, modes)));
+                        Ok::<(), String>(())
+                    });
+                    spawn(async move {
+                        if let Ok(Err(e)) = tokio::task::unconstrained(task).await {
+                            ui.write().toast = Some(crate::Toast::warn(e));
+                        }
+                    });
+                    return;
+                }
+                if chord && c.key == "c" {
+                    dispatch.call(Action::CopyTerm);
+                    return;
+                }
+                let m = crate::termkeys::Mods { ctrl, shift, alt };
+                let alt_is_meta = !cfg!(target_os = "macos");
+                if let Some(b) = crate::termkeys::encode_key(&name, typed, m, modes, alt_is_meta) {
+                    // Typing goes to the live screen: leave any history view.
+                    if ui.peek().term_back > 0 {
+                        dispatch.call(Action::TermLive);
+                    }
+                    let _ = keys_tx.send((id, b));
                 }
                 return;
             }
@@ -1168,7 +1255,16 @@ fn Main() -> Element {
                         DecisionCard { d, onaction: move |a| dispatch.call(a) }
                     }
                     if let Some(t) = snap {
-                        Terminal { html: view::mark_match(t.html, &st.search, &st.search_matches, st.search_hit, t.back) }
+                        Terminal {
+                            html: view::mark_match(t.html, &st.search, &st.search_matches, st.search_hit, t.back),
+                            focused: matches!(st.mode, Mode::Terminal { .. }),
+                            // A click on a live terminal types into it (as `t` does).
+                            onfocus: move |_| {
+                                if live && matches!(ui.peek().mode, Mode::Normal) && !ui.peek().help {
+                                    dispatch.call(Action::TermFocus);
+                                }
+                            },
+                        }
                     } else if let Some(v) = view.as_ref().filter(|v| crate::next_steps::ended(&v.facts.status)) {
                         EndedPane {
                             state: view::empty_terminal(v, &det, &keymap, &h.cfg),
