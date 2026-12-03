@@ -17,6 +17,8 @@ struct Mock {
     calls: Mutex<Vec<String>>,
     fail_runs: Mutex<u32>,
     question: Mutex<Option<String>>,
+    /// What `session_state` reports, in order; then an exit 0.
+    states: Mutex<std::collections::VecDeque<SessionState>>,
 }
 impl Mock {
     fn calls(&self) -> Vec<String> {
@@ -37,11 +39,19 @@ impl Host for Mock {
         Ok("s1".into())
     }
     async fn session_state(&self, _: &str) -> Result<SessionState, String> {
+        if let Some(s) = self.states.lock().unwrap().pop_front() {
+            return Ok(s);
+        }
         Ok(SessionState {
             ended: true,
-            status: "done".into(),
+            status: "exited".into(),
             exit_code: Some(0),
+            turn_done: false,
         })
+    }
+    async fn terminate(&self, id: &str) -> Result<(), String> {
+        self.push(format!("terminate {id}"));
+        Ok(())
     }
     async fn pending_question(&self, _: &str) -> Result<Option<String>, String> {
         Ok(self.question.lock().unwrap().clone())
@@ -580,4 +590,65 @@ async fn step_agent_reaches_the_host() {
             .iter()
             .any(|c| c == "agent opencode")
     );
+}
+
+// ---- claude step: a finished turn completes it ----
+
+fn running(turn_done: bool) -> SessionState {
+    SessionState {
+        ended: false,
+        status: "running".into(),
+        exit_code: None,
+        turn_done,
+    }
+}
+
+const ONE_CLAUDE: &str = r#"
+name = "one"
+[[step]]
+id = "fix"
+kind = "claude"
+prompt = "fix it"
+timeout = "5s"
+"#;
+
+async fn run_one(m: Arc<Mock>) -> neil_workflow::RunReport {
+    let (e, _) = engine(m);
+    let l = load(ONE_CLAUDE, Origin::User, true);
+    e.run(&l, RunOpts::default()).await.unwrap()
+}
+
+#[tokio::test]
+async fn claude_step_completes_when_the_turn_finishes_and_ends_its_session() {
+    let m = Arc::new(Mock::default());
+    // working, then blocked on a prompt (still running, no finished turn), then done
+    m.states
+        .lock()
+        .unwrap()
+        .extend([running(false), running(false), running(true)]);
+    let r = run_one(m.clone()).await;
+    assert_eq!(r.status, "ok", "{r:?}");
+    let o = &r.steps[0].outputs;
+    assert_eq!(o["status"], "done");
+    assert_eq!(o["session_id"], "s1");
+    assert!(o["exit_code"].is_null());
+    assert_eq!(m.calls().last().unwrap(), "terminate s1");
+}
+
+#[tokio::test]
+async fn claude_step_still_completes_on_exit_and_fails_on_error_exit() {
+    let m = Arc::new(Mock::default());
+    let r = run_one(m.clone()).await;
+    assert_eq!(r.status, "ok");
+    assert_eq!(r.steps[0].outputs["status"], "exited");
+    assert!(!m.calls().iter().any(|c| c.starts_with("terminate")));
+    let m = Arc::new(Mock::default());
+    m.states.lock().unwrap().push_back(SessionState {
+        ended: true,
+        status: "failed".into(),
+        exit_code: Some(1),
+        turn_done: false,
+    });
+    let r = run_one(m).await;
+    assert_eq!(r.status, "failed");
 }

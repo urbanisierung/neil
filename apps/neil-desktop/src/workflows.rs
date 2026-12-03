@@ -145,22 +145,47 @@ impl Host for WfHost {
             st,
             SessionStatus::Queued | SessionStatus::Spawning | SessionStatus::Running
         );
+        let evs = self.db.events_since(&id, 0).map_err(|e| e.to_string())?;
         let exit_code = if ended {
-            self.db
-                .events_since(&id, 0)
-                .map_err(|e| e.to_string())?
-                .iter()
+            evs.iter()
                 .rev()
                 .find(|e| e.kind == "session.exited")
                 .and_then(|e| e.data.get("code").and_then(Value::as_i64))
         } else {
             None
         };
+        // The last turn finished and nothing came after it: no prompt or blocking screen,
+        // no new turn, nothing typed.
+        let turn_done = !ended
+            && evs
+                .iter()
+                .rev()
+                .find(|e| {
+                    matches!(
+                        e.kind.as_str(),
+                        "vt.idle"
+                            | "vt.working"
+                            | "vt.activity"
+                            | "vt.decision"
+                            | "vt.blocked"
+                            | "user.answered"
+                            | "user.line"
+                    )
+                })
+                .is_some_and(|e| e.kind == "vt.idle");
         Ok(SessionState {
             ended,
             status: st.as_str().into(),
             exit_code,
+            turn_done,
         })
+    }
+
+    async fn terminate(&self, id: &str) -> Result<(), String> {
+        self.orch
+            .terminate(&sid(id)?)
+            .await
+            .map_err(|e| e.to_string())
     }
 
     async fn tick(&self) {
@@ -1051,7 +1076,11 @@ mod answer_binding_tests {
     const Q2: &[u8] = b"\r\x1b[2KDelete the production database? (y/n)";
 
     async fn host() -> (FakeBackend, WfHost, String) {
-        let fake = FakeBackend::new(vec![Q1.to_vec()]);
+        host_with(vec![Q1.to_vec()]).await
+    }
+
+    async fn host_with(script: Vec<Vec<u8>>) -> (FakeBackend, WfHost, String) {
+        let fake = FakeBackend::new(script);
         let cfg = Arc::new(
             neil_core::config::load_str(include_str!("../../../examples/neil.toml")).unwrap(),
         );
@@ -1114,5 +1143,46 @@ mod answer_binding_tests {
         assert!(q.contains("Delete"), "{q}");
         h.answer(&id, "y").await.unwrap();
         assert_eq!(fake.inputs(&sid).last().unwrap(), b"y\r");
+    }
+
+    /// A whole claude screen: the last output line above the input box, and the footer.
+    fn frame(last: &str, footer: &str) -> Vec<u8> {
+        let rule = "─".repeat(40);
+        format!("\x1b[2J\x1b[H⏺ ok\r\n\r\n{last}\r\n{rule}\r\n❯ \r\n{rule}\r\n  {footer}")
+            .into_bytes()
+    }
+
+    /// F: a `claude` step ends when claude finished its turn (it never exits by itself).
+    #[tokio::test]
+    async fn finished_turn_is_turn_done_and_terminate_ends_the_session() {
+        let working = frame("✻ Pondering… (2s)", "esc to interrupt");
+        let (fake, h, id) = host_with(vec![working.clone()]).await;
+        let sid = id.parse().unwrap();
+        let st = h.session_state(&id).await.unwrap();
+        assert!(!st.ended && !st.turn_done, "{st:?}");
+        fake.push_output(&sid, &frame("✻ Baked for 3s", "? for shortcuts"))
+            .unwrap();
+        h.orch.tick().await;
+        assert!(
+            !h.session_state(&id).await.unwrap().turn_done,
+            "one idle tick"
+        );
+        h.orch.tick().await;
+        assert!(h.session_state(&id).await.unwrap().turn_done);
+        // a prompt after the finished turn: waiting on the person, not done
+        fake.push_output(&sid, b"\x1b[2J\x1b[HDo you want to proceed? (y/n)")
+            .unwrap();
+        h.orch.tick().await;
+        assert!(!h.session_state(&id).await.unwrap().turn_done);
+        h.terminate(&id).await.unwrap();
+        for _ in 0..50 {
+            h.orch.tick().await;
+            if h.session_state(&id).await.unwrap().ended {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let st = h.session_state(&id).await.unwrap();
+        assert_eq!((st.ended, st.status.as_str()), (true, "terminated"));
     }
 }

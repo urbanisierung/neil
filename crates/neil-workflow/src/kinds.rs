@@ -209,6 +209,19 @@ impl StepKind for Claude {
             if st.ended {
                 break st;
             }
+            // Interactive claude never exits after its turn: a finished turn is the end of
+            // the step, and the step ends its session (a prompt or blocking screen is not).
+            if st.turn_done {
+                (cx.log)(&format!("session {id} finished its turn"));
+                if let Err(e) = cx.host.terminate(&id).await {
+                    (cx.log)(&format!("session {id} not stopped: {e}"));
+                }
+                let mut o = Outputs::new();
+                o.insert("session_id".into(), json!(id));
+                o.insert("status".into(), json!("done"));
+                o.insert("exit_code".into(), Value::Null);
+                return Ok(o);
+            }
             tokio::time::sleep(cx.host.poll()).await;
         };
         (cx.log)(&format!("session {id} ended: {}", st.status));
