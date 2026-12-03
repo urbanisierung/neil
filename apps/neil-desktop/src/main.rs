@@ -909,9 +909,35 @@ fn gui_handle(
         anu: Some(anu::gui_handle(w.orchestrator.clone())),
         // The active profile's own data_dir when it has one, else the shared one.
         prefs_dir: Some(wire::prefs_dir(&w.cfg, &w.orchestrator.active_profile())),
+        find_repos: Some(repo_finder(&w.cfg, &w.orchestrator.active_profile())),
         plugins,
         setup: Some(setup_hooks(w, status, paths)),
     }
+}
+
+/// Repository search for the new-session picker: the profile's work folders (else the
+/// common checkout folders) scanned once, plus `gh search repos`.
+#[cfg(feature = "gui")]
+fn repo_finder(cfg: &neil_core::config::Config, profile: &str) -> Arc<neil_ui::gui::FindReposFn> {
+    use neil_core::onboard::{Probe, SystemProbe, pick};
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
+    let configured = neil_core::config::profile(cfg, profile)
+        .map(|p| p.work_dirs.clone())
+        .unwrap_or_default();
+    let finder = std::sync::OnceLock::<pick::RepoFinder>::new();
+    Arc::new(move |q: &str| {
+        finder
+            .get_or_init(|| {
+                pick::RepoFinder::new(
+                    Box::new(SystemProbe),
+                    pick::search_dirs(&SystemProbe, &configured, &home),
+                    SystemProbe.which("gh"),
+                )
+            })
+            .search(q, neil_ui::wizard::FOUND_MAX)
+    })
 }
 
 /// First-run setup, safe mode and the config status for the window (onboarding T12).
@@ -1013,5 +1039,23 @@ fn setup_hooks(
         }),
         state_dir: Some(wire::data_dir(&w.cfg)),
         no_setup: std::env::var("NEIL_NO_SETUP").as_deref() == Ok("1"),
+        complete: Arc::new(|t: &str| {
+            let home = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_default();
+            neil_core::onboard::pick::complete_dir(
+                &SystemProbe,
+                t,
+                &home,
+                neil_core::onboard::pick::MAX_COMPLETIONS,
+            )
+        }),
+        gh_repos: Arc::new(|| {
+            use neil_core::onboard::{Probe, pick};
+            let gh = SystemProbe.which("gh")?;
+            let list = pick::gh_repo_list(&SystemProbe, &gh, pick::GH_LIST_LIMIT);
+            (!list.is_empty()).then(|| list.iter().map(ToString::to_string).collect())
+        }),
+        pick_folder: Arc::new(neil_ui::gui::pick_folder_os),
     }
 }

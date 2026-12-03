@@ -138,6 +138,17 @@ pub enum SetupEvent {
     },
     /// Detection finished (first run or after [`SetupCmd::Detect`]).
     Detected(Box<Detected>),
+    /// The folder picker closed: the chosen folder, or `None` when cancelled.
+    Picked(Option<String>),
+    /// There is no folder picker on this machine.
+    NoPicker,
+    /// Folder completions for `text` (the answer to [`SetupCmd::Complete`]).
+    Completed {
+        text: String,
+        items: Vec<String>,
+    },
+    /// The answer to [`SetupCmd::LoadGhRepos`]; `None` when `gh` failed.
+    GhRepos(Option<Vec<String>>),
     /// The [`SetupCmd::Write`] succeeded.
     Written,
     WriteFailed(String),
@@ -168,6 +179,53 @@ pub enum SetupCmd {
     Copy(String),
     /// Send a test desktop notification.
     TestNotify,
+    /// Open the OS folder picker, then send `Picked` or `NoPicker`.
+    PickFolder,
+    /// List folders completing `text` (`pick::complete_dir`), then send `Completed`.
+    Complete { text: String },
+    /// List the user's GitHub repositories (`gh repo list`), then send `GhRepos`.
+    LoadGhRepos,
+    /// Show a short message.
+    Notice(String),
+}
+
+/// GitHub repositories on the repositories step.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum GhList {
+    /// Not asked yet.
+    #[default]
+    Idle,
+    Loading,
+    Loaded(Vec<String>),
+    Failed,
+    /// `gh` is missing or not logged in.
+    Unavailable,
+}
+
+/// Which group of the folder checklist a row is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirGroup {
+    Work,
+    Recent,
+    Added,
+}
+
+impl DirGroup {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Work => "Work folders",
+            Self::Recent => "Recent repositories",
+            Self::Added => "Added by you",
+        }
+    }
+}
+
+/// A row of the folder checklist.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirRow {
+    pub path: String,
+    pub detail: String,
+    pub group: DirGroup,
 }
 
 #[derive(Clone, Debug)]
@@ -196,6 +254,12 @@ pub struct SetupUi {
     pub error: Option<String>,
     pub now_ms: u64,
     last_detect_ms: u64,
+    /// Folder completions for the text in the folder box.
+    pub completions: Vec<String>,
+    /// Highlighted completion.
+    pub completion_cursor: usize,
+    /// GitHub repositories for the repositories step.
+    pub gh: GhList,
 }
 
 impl SetupUi {
@@ -229,6 +293,9 @@ impl SetupUi {
             error: None,
             now_ms: 0,
             last_detect_ms: 0,
+            completions: vec![],
+            completion_cursor: 0,
+            gh: GhList::Idle,
         };
         ui.enter(screen);
         ui
@@ -301,6 +368,8 @@ impl SetupUi {
         self.cursor = 0;
         self.filter.clear();
         self.error = None;
+        self.completions.clear();
+        self.completion_cursor = 0;
         self.field = match screen {
             Screen::Step(Step::Claude) if !self.claude_found() => {
                 let mut f = FieldState::new(Field::ClaudePath);
@@ -346,42 +415,108 @@ impl SetupUi {
         vec![SetupCmd::SaveState(self.state.clone()), SetupCmd::Close]
     }
 
-    /// Rows of the folder checklist: detected folders, then folders only in the answers.
-    pub fn dir_rows(&self) -> Vec<(String, Option<usize>)> {
-        let mut rows: Vec<(String, Option<usize>)> = self
+    /// Rows of the folder checklist: detected work folders, recently changed repository
+    /// folders, then folders only in the answers (added by the user).
+    pub fn dir_rows(&self) -> Vec<DirRow> {
+        let mut rows: Vec<DirRow> = self
             .detected
             .work_dirs
             .iter()
-            .map(|d| (d.path.display().to_string(), Some(d.repos)))
+            .map(|d| DirRow {
+                path: d.path.display().to_string(),
+                detail: match d.repos {
+                    1 => "1 git repository".into(),
+                    n => format!("{n} git repositories"),
+                },
+                group: DirGroup::Work,
+            })
             .collect();
+        for d in &self.detected.recent_dirs {
+            let path = d.display().to_string();
+            if !rows.iter().any(|r| r.path == path) {
+                rows.push(DirRow {
+                    path,
+                    detail: "git repository".into(),
+                    group: DirGroup::Recent,
+                });
+            }
+        }
         for w in &self.answers.work_dirs {
-            if !rows.iter().any(|(p, _)| p == w) {
-                rows.push((w.clone(), None));
+            if !rows.iter().any(|r| &r.path == w) {
+                rows.push(DirRow {
+                    path: w.clone(),
+                    detail: "added".into(),
+                    group: DirGroup::Added,
+                });
             }
         }
         rows
     }
 
-    /// Every repository offered (detected, then configured ones), at most
-    /// [`MAX_REPOS_SHOWN`], before filtering.
+    /// Every repository offered, before filtering: local ones, GitHub ones, then
+    /// configured ones found neither way.
     pub fn repo_rows(&self) -> Vec<String> {
         let mut rows: Vec<String> = self.detected.repos.iter().map(|r| r.to_string()).collect();
+        if let GhList::Loaded(gh) = &self.gh {
+            for r in gh {
+                if !rows.contains(r) {
+                    rows.push(r.clone());
+                }
+            }
+        }
         for r in &self.answers.repos {
             if !rows.contains(r) {
                 rows.push(r.clone());
             }
         }
-        rows.truncate(MAX_REPOS_SHOWN);
         rows
     }
 
-    /// Repositories matching the filter (case-insensitive substring).
+    /// Where a repository row came from ("local · ~/src/api", "GitHub" or "").
+    pub fn repo_detail(&self, slug: &str) -> String {
+        if let Some(l) = self
+            .detected
+            .local_repos
+            .iter()
+            .find(|l| l.slug.as_str() == slug)
+        {
+            return format!("local · {}", l.path.display());
+        }
+        if self.detected.repos.iter().any(|r| r.as_str() == slug) {
+            return "local".into();
+        }
+        match &self.gh {
+            GhList::Loaded(gh) if gh.iter().any(|g| g == slug) => "GitHub".into(),
+            _ => String::new(),
+        }
+    }
+
+    /// Repositories matching the filter (fuzzy, best first), and how many matched before
+    /// the [`MAX_REPOS_SHOWN`] cap.
+    pub fn filtered_repos_counted(&self) -> (Vec<String>, usize) {
+        let mut hits = neil_core::onboard::pick::fuzzy_filter(&self.filter, self.repo_rows());
+        let n = hits.len();
+        hits.truncate(MAX_REPOS_SHOWN);
+        (hits, n)
+    }
+
+    /// Repositories matching the filter, at most [`MAX_REPOS_SHOWN`].
     pub fn filtered_repos(&self) -> Vec<String> {
-        let needle = self.filter.trim().to_lowercase();
-        self.repo_rows()
-            .into_iter()
-            .filter(|r| r.to_lowercase().contains(&needle))
-            .collect()
+        self.filtered_repos_counted().0
+    }
+
+    /// Ask for the GitHub list when the repositories step shows and it was not asked yet.
+    fn want_gh(&mut self) -> Option<SetupCmd> {
+        if self.screen != Screen::Step(Step::Repos) || self.gh != GhList::Idle {
+            return None;
+        }
+        if self.detected.gh == neil_core::onboard::Gh::Ready {
+            self.gh = GhList::Loading;
+            Some(SetupCmd::LoadGhRepos)
+        } else {
+            self.gh = GhList::Unavailable;
+            None
+        }
     }
 
     fn rows_len(&self) -> usize {
@@ -448,7 +583,53 @@ fn key(c: &KeyChord) -> Option<K> {
 /// Apply one event. Pure: every effect is a returned command.
 pub fn reduce(ui: &mut SetupUi, ev: SetupEvent) -> Vec<SetupCmd> {
     match ev {
-        SetupEvent::Key(c) => key(&c).map_or_else(Vec::new, |k| on_key(ui, k)),
+        SetupEvent::Key(c) => {
+            let before = ui.screen;
+            let mut cmds = key(&c).map_or_else(Vec::new, |k| on_key(ui, k));
+            if ui.screen != before {
+                cmds.extend(ui.want_gh());
+            }
+            cmds
+        }
+        SetupEvent::Picked(None) => vec![],
+        SetupEvent::Picked(Some(path)) => {
+            let path = path.trim().to_string();
+            if path.is_empty() || ui.screen != Screen::Step(Step::Location) {
+                return vec![];
+            }
+            let known = ui.answers.work_dirs.contains(&path);
+            if !known {
+                ui.answers.work_dirs.push(path.clone());
+            }
+            if let Some(i) = ui.dir_rows().iter().position(|r| r.path == path) {
+                ui.cursor = i;
+            }
+            if known {
+                vec![SetupCmd::Notice("Already in the list.".into())]
+            } else {
+                vec![]
+            }
+        }
+        SetupEvent::NoPicker => vec![SetupCmd::Notice(
+            "No folder picker here — press a to type a path".into(),
+        )],
+        SetupEvent::Completed { text, items } => {
+            if ui
+                .field
+                .as_ref()
+                .is_some_and(|f| f.field == Field::WorkDir && f.text == text)
+            {
+                ui.completions = items;
+                ui.completion_cursor = 0;
+            }
+            vec![]
+        }
+        SetupEvent::GhRepos(list) => {
+            if ui.gh == GhList::Loading {
+                ui.gh = list.map_or(GhList::Failed, GhList::Loaded);
+            }
+            vec![]
+        }
         SetupEvent::Input(text) => on_input(ui, text),
         SetupEvent::Checked { field, text, check } => {
             if let Some(f) = ui
@@ -515,6 +696,9 @@ pub fn reduce(ui: &mut SetupUi, ev: SetupEvent) -> Vec<SetupCmd> {
         }
         SetupEvent::Tick { now_ms } => {
             ui.now_ms = now_ms;
+            if let Some(c) = ui.want_gh() {
+                return vec![c];
+            }
             if ui.toast.as_ref().is_some_and(|t| now_ms >= t.until_ms) {
                 ui.toast = None;
             }
@@ -539,10 +723,17 @@ fn on_input(ui: &mut SetupUi, text: String) -> Vec<SetupCmd> {
             text: text.clone(),
             ..FieldState::new(f.field)
         };
-        return vec![SetupCmd::Check {
-            field: f.field,
-            text,
+        let field = f.field;
+        let mut cmds = vec![SetupCmd::Check {
+            field,
+            text: text.clone(),
         }];
+        if field == Field::WorkDir {
+            ui.completions.clear();
+            ui.completion_cursor = 0;
+            cmds.push(SetupCmd::Complete { text });
+        }
+        return cmds;
     }
     if ui.screen == Screen::Step(Step::Repos) {
         ui.filter = text;
@@ -606,6 +797,22 @@ fn on_key(ui: &mut SetupUi, k: K) -> Vec<SetupCmd> {
 
 /// Keys of the text box, when one is open. `None`: the key is not the box's.
 fn on_field_key(ui: &mut SetupUi, s: Step, k: K) -> Option<Vec<SetupCmd>> {
+    let completing = ui.field.as_ref()?.field == Field::WorkDir && !ui.completions.is_empty();
+    match k {
+        K::Up if completing => {
+            ui.completion_cursor = ui.completion_cursor.saturating_sub(1);
+            return Some(vec![]);
+        }
+        K::Down if completing => {
+            ui.completion_cursor = (ui.completion_cursor + 1).min(ui.completions.len() - 1);
+            return Some(vec![]);
+        }
+        K::Tab if completing => {
+            let text = ui.completions[ui.completion_cursor.min(ui.completions.len() - 1)].clone();
+            return Some(on_input(ui, text));
+        }
+        _ => {}
+    }
     let f = ui.field.as_mut()?;
     match k {
         K::Tab => {
@@ -641,10 +848,20 @@ fn on_field_key(ui: &mut SetupUi, s: Step, k: K) -> Option<Vec<SetupCmd>> {
                     ui.next_after(s);
                 }
                 Field::WorkDir => {
+                    // `~/src/` and `~/src` are the same folder.
+                    let text = if text.len() > 1 {
+                        text.trim_end_matches('/').to_string()
+                    } else {
+                        text
+                    };
                     if !ui.answers.work_dirs.contains(&text) {
-                        ui.answers.work_dirs.push(text);
+                        ui.answers.work_dirs.push(text.clone());
                     }
                     ui.field = None;
+                    ui.completions.clear();
+                    if let Some(i) = ui.dir_rows().iter().position(|r| r.path == text) {
+                        ui.cursor = i;
+                    }
                 }
                 Field::Repo | Field::Port => ui.field = None,
             }
@@ -653,6 +870,7 @@ fn on_field_key(ui: &mut SetupUi, s: Step, k: K) -> Option<Vec<SetupCmd>> {
         // Leaving the "add a folder" box; the Claude box has its own Esc.
         K::Esc if f.field == Field::WorkDir => {
             ui.field = None;
+            ui.completions.clear();
             Some(vec![])
         }
         _ => None,
@@ -677,6 +895,11 @@ fn on_step_key(ui: &mut SetupUi, s: Step, k: K) -> Vec<SetupCmd> {
         (Step::Claude, K::Esc) if !ui.claude_found() => {
             // "Continue without": setup goes on; the step stays open.
             ui.next_after(s);
+            vec![]
+        }
+        (Step::Repos, K::Esc) if !ui.filter.is_empty() => {
+            ui.filter.clear();
+            ui.cursor = 0;
             vec![]
         }
         (_, K::Esc) => ui.close(true),
@@ -725,9 +948,11 @@ fn on_step_key(ui: &mut SetupUi, s: Step, k: K) -> Vec<SetupCmd> {
             ui.field = Some(FieldState::new(Field::WorkDir));
             vec![]
         }
+        (Step::Location, K::Char('b')) => vec![SetupCmd::PickFolder],
         (Step::Location, K::Space) => {
-            if let Some((p, _)) = ui.dir_rows().get(ui.cursor) {
-                toggle(&mut ui.answers.work_dirs, p);
+            if let Some(r) = ui.dir_rows().get(ui.cursor) {
+                let p = r.path.clone();
+                toggle(&mut ui.answers.work_dirs, &p);
             }
             vec![]
         }
@@ -808,6 +1033,8 @@ pub struct CheckLine {
     pub on: bool,
     /// The highlighted row (`Space` toggles it).
     pub cursor: bool,
+    /// Heading of the group the row starts or belongs to ("" = none).
+    pub group: String,
 }
 
 /// The text box of a step.
@@ -819,6 +1046,9 @@ pub struct InputView {
     pub problem: Option<String>,
     pub suggestion: Option<String>,
     pub ok: bool,
+    /// Folder completions under the box; `completion` is the highlighted one.
+    pub completions: Vec<String>,
+    pub completion: usize,
 }
 
 /// What the Claude step knows (S02).
@@ -860,6 +1090,12 @@ pub struct StepView {
     pub filter: Option<String>,
     pub input: Option<InputView>,
     pub hints: Vec<Hint>,
+    /// The profile the answers are for ("Profile: work").
+    pub profile: String,
+    /// Quiet status lines under the checklist (loading, counts).
+    pub notes: Vec<String>,
+    /// The step offers the OS folder picker (`b`).
+    pub browse: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1193,6 +1429,8 @@ fn input_view(f: &FieldState, label: &str, placeholder: &str) -> InputView {
         problem: f.problem.clone(),
         suggestion: f.suggestion.clone(),
         ok: f.is_ok(),
+        completions: vec![],
+        completion: 0,
     }
 }
 
@@ -1220,6 +1458,9 @@ pub fn step_view(ui: &SetupUi) -> Option<StepView> {
         filter: None,
         input: None,
         hints: hints(ui).iter().map(SetupHint::hint).collect(),
+        profile: format!("Profile: {}", ui.answers.profile),
+        notes: vec![],
+        browse: false,
     };
     match s {
         Step::Claude => {
@@ -1279,33 +1520,39 @@ pub fn step_view(ui: &SetupUi) -> Option<StepView> {
                 key: Some((*k).into()),
                 on: *l == loc,
                 cursor: false,
+                group: String::new(),
             })
             .collect();
             v.checklist_title = "Folders local sessions may work in".into();
+            v.browse = true;
             v.checklist = ui
                 .dir_rows()
                 .into_iter()
                 .enumerate()
-                .map(|(i, (p, n))| CheckLine {
-                    on: ui.answers.work_dirs.contains(&p),
-                    label: p,
-                    detail: match n {
-                        Some(1) => "1 git repository".into(),
-                        Some(n) => format!("{n} git repositories"),
-                        None => "added by you".into(),
-                    },
+                .map(|(i, r)| CheckLine {
+                    on: ui.answers.work_dirs.contains(&r.path),
+                    label: r.path,
+                    detail: r.detail,
                     key: None,
                     cursor: i == ui.cursor,
+                    group: r.group.title().into(),
                 })
                 .collect();
             if v.checklist.is_empty() {
                 v.empty =
-                    Some("No folders found. Add one with a, or keep your home folder.".into());
+                    Some("No project folders found. Press b to browse or a to type a path.".into());
+            } else if ui.answers.work_dirs.is_empty() {
+                v.notes.push(
+                    "No folder checked: local sessions may run anywhere in your home folder."
+                        .into(),
+                );
             }
-            v.input = ui
-                .field
-                .as_ref()
-                .map(|f| input_view(f, "Add a folder", "~/src"));
+            v.input = ui.field.as_ref().map(|f| {
+                let mut i = input_view(f, "Folder", "~/src");
+                i.completions.clone_from(&ui.completions);
+                i.completion = ui.completion_cursor;
+                i
+            });
         }
         Step::Repos => {
             v.title = "Which repositories do you work on?".into();
@@ -1314,24 +1561,42 @@ pub fn step_view(ui: &SetupUi) -> Option<StepView> {
                     .into();
             v.checklist_title = "Repositories".into();
             v.filter = Some(ui.filter.clone());
-            v.checklist = ui
-                .filtered_repos()
+            let (rows, matched) = ui.filtered_repos_counted();
+            v.checklist = rows
                 .into_iter()
                 .enumerate()
                 .map(|(i, r)| CheckLine {
                     on: ui.answers.repos.contains(&r),
+                    detail: ui.repo_detail(&r),
                     label: r,
-                    detail: String::new(),
                     key: None,
                     cursor: i == ui.cursor,
+                    group: String::new(),
                 })
                 .collect();
             if v.checklist.is_empty() {
                 v.empty = Some(if ui.filter.is_empty() {
-                    "No repositories found. Type owner/name in the new-session picker later.".into()
+                    "No repositories found. Go back and add a folder, or type owner/name when \
+                     you start a session."
+                        .into()
                 } else {
-                    format!("No repository matches '{}'.", ui.filter)
+                    format!("No repository matches \"{}\".", ui.filter)
                 });
+            }
+            if matched > MAX_REPOS_SHOWN {
+                v.notes.push(format!(
+                    "Showing {MAX_REPOS_SHOWN} of {matched}. Type to narrow."
+                ));
+            }
+            match &ui.gh {
+                GhList::Loading => v.notes.push("Loading GitHub repositories…".into()),
+                GhList::Failed => v
+                    .notes
+                    .push("Could not load GitHub repositories. Local ones are listed.".into()),
+                GhList::Unavailable => v
+                    .notes
+                    .push("Sign in with gh auth login to list GitHub repositories".into()),
+                GhList::Idle | GhList::Loaded(_) => {}
             }
         }
         Step::Notify => {
@@ -1350,6 +1615,7 @@ pub fn step_view(ui: &SetupUi) -> Option<StepView> {
                 key: Some("Space".into()),
                 on,
                 cursor: true,
+                group: String::new(),
             }];
         }
         _ => {
@@ -1432,11 +1698,14 @@ pub fn hints(ui: &SetupUi) -> Vec<SetupHint> {
                 // Enter acts when the text passed, or once on an empty box to say why not.
                 let enter = f.is_ok() || (f.text.trim().is_empty() && f.problem.is_none());
                 if f.field == Field::WorkDir {
+                    if !ui.completions.is_empty() {
+                        out.push(h(&["up", "down"], "move"));
+                        out.push(h(&["tab"], "complete"));
+                    } else if has_sug {
+                        out.push(h(&["tab"], "accept suggestion"));
+                    }
                     if enter {
                         out.push(h(&["enter"], "add folder"));
-                    }
-                    if has_sug {
-                        out.push(h(&["tab"], "accept suggestion"));
                     }
                     out.push(h(&["esc"], "cancel"));
                     return out;
@@ -1464,7 +1733,8 @@ pub fn hints(ui: &SetupUi) -> Vec<SetupHint> {
                         out.push(h(&["up", "down"], "move"));
                         out.push(h(&[" "], "toggle folder"));
                     }
-                    out.push(h(&["a"], "add folder"));
+                    out.push(h(&["b"], "browse"));
+                    out.push(h(&["a"], "type a path"));
                 }
                 Step::Repos => {
                     if rows > 0 {

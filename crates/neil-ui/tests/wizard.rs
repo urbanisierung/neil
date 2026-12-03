@@ -10,7 +10,7 @@ fn spawn_wizard() {
     let s = r.current(w, &c).unwrap();
     assert_eq!((s.prompt.as_str(), s.kind.as_str()), ("repo", "choice"));
     assert_eq!(s.choices, vec!["acme/api"]);
-    assert!(r.submit(w, &c, "nope/x").is_err());
+    assert!(r.submit(w, &c, "nope").is_err());
     assert!(matches!(
         r.submit(w, &c, "acme/api"),
         Ok(WizardProgress::Next)

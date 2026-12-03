@@ -325,8 +325,8 @@ pub fn load_outcome(paths: &[PathBuf]) -> Result<Loaded, Vec<Located>> {
 /// Id of the wizard Neil provides when the config defines none.
 pub const BUILTIN_SPAWN_WIZARD: &str = "spawn";
 
-/// The built-in "New session" wizard: repo, where, task. With no repositories configured
-/// the repo is typed (`owner/name`) instead of picked from an empty list.
+/// The built-in "New session" wizard: repo, where, task. The repo step is a picker over
+/// the configured repositories that also searches (and takes a typed `owner/name`).
 pub fn builtin_spawn_wizard(cfg: &Config) -> super::schema::Wizard {
     use super::schema::{Wizard, WizardStep};
     let step = |ask: &str, kind: &str, from: Option<&str>| WizardStep {
@@ -334,11 +334,7 @@ pub fn builtin_spawn_wizard(cfg: &Config) -> super::schema::Wizard {
         kind: kind.into(),
         from: from.map(Into::into),
     };
-    let repo = if cfg.repos.is_empty() {
-        step("repo", "text", None)
-    } else {
-        step("repo", "choice", Some("repos"))
-    };
+    let repo = step("repo", "choice", Some("repos"));
     // Its key must not clash with a `[[bind]]` (duplicates are config errors).
     let norm = |k: &str| k.to_lowercase().replace(' ', "");
     let key = ["ctrl+k", "ctrl+o", "ctrl+shift+n"]

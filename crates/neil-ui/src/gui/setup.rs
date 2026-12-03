@@ -273,6 +273,35 @@ impl Shell {
                     Err(e) => Toast::warn(format!("Not copied — {e}")),
                 }))
             }),
+            SetupCmd::Notice(text) => self.toast(Toast::ok(text)),
+            SetupCmd::Complete { text } => {
+                let f = h.complete.clone();
+                self.bg(move || {
+                    let items = f(&text);
+                    Some(Msg::Ev(SetupEvent::Completed { text, items }))
+                });
+            }
+            SetupCmd::LoadGhRepos => {
+                let f = h.gh_repos.clone();
+                self.bg(move || Some(Msg::Ev(SetupEvent::GhRepos(f()))));
+            }
+            SetupCmd::PickFolder => {
+                let f = h.pick_folder.clone();
+                self.bg(move || match f() {
+                    Ok(None) => None,
+                    Ok(Some(p)) => {
+                        let home = std::env::var_os("HOME").map(PathBuf::from);
+                        if home.as_deref() == Some(p.as_path()) {
+                            Some(Msg::Toast(Toast::warn(
+                                "Pick a folder inside your home folder, not home itself.",
+                            )))
+                        } else {
+                            Some(Msg::Ev(SetupEvent::Picked(Some(tilde(&p)))))
+                        }
+                    }
+                    Err(_) => Some(Msg::Ev(SetupEvent::NoPicker)),
+                });
+            }
             SetupCmd::TestNotify => {
                 let f = h.test_notify.clone();
                 self.bg(move || {
@@ -713,6 +742,7 @@ pub(crate) fn SetupOverlay(v: SetupScreen) -> Element {
                             span { class: if s.required { "tag setup-tag setup-attention" } else { "tag setup-tag" },
                                 if s.required { "required" } else { "optional" }
                             }
+                            span { class: "setup-profile", "{s.profile}" }
                         }
                         div { class: "setup-title", "{s.title}" }
                         div { class: "setup-sub", "{s.intro}" }
@@ -743,12 +773,30 @@ pub(crate) fn SetupOverlay(v: SetupScreen) -> Element {
                             }
                             if !s.checklist.is_empty() {
                                 div { class: "setup-group",
-                                    for c in s.checklist.into_iter() {
-                                        CheckRow { key: "{c.label}", c, radio: false }
+                                    for (i, c) in s.checklist.iter().cloned().enumerate() {
+                                        div { class: "setup-item", key: "{c.label}",
+                                            if !c.group.is_empty() && (i == 0 || s.checklist[i - 1].group != c.group) {
+                                                div { class: "setup-subhead", "{c.group}" }
+                                            }
+                                            CheckRow { c, radio: false }
+                                        }
                                     }
                                 }
                             }
                             if let Some(e) = s.empty { div { class: "setup-empty", "{e}" } }
+                            for n in s.notes.iter() { div { class: "setup-note", key: "{n}", "{n}" } }
+                            if s.browse && s.input.is_none() {
+                                div { class: "setup-actions",
+                                    span { class: "btn",
+                                        span { class: "kbd", "b" }
+                                        span { class: "btn-label", "Browse…" }
+                                    }
+                                    span { class: "btn",
+                                        span { class: "kbd", "a" }
+                                        span { class: "btn-label", "Type a path" }
+                                    }
+                                }
+                            }
                             if let Some(i) = s.input { InputBlock { i } }
                             if !s.keys.is_empty() {
                                 div { class: "setup-keys",
@@ -868,7 +916,17 @@ fn InputBlock(i: setup::InputView) -> Element {
                 if i.text.is_empty() { span { class: "setup-ph", "{i.placeholder}" } }
                 if i.ok { span { class: "setup-ok", "found" } }
             }
+            if !i.completions.is_empty() {
+                div { class: "setup-group setup-completions",
+                    for (n, c) in i.completions.iter().enumerate() {
+                        div { class: if n == i.completion { "setup-check cur" } else { "setup-check" }, key: "{c}",
+                            span { class: "setup-check-label", "{c}" }
+                        }
+                    }
+                }
+            }
             if let Some(p) = i.problem { div { class: "prompt-problem", "{p}" } }
+            else if i.ok && i.label == "Folder" { div { class: "setup-note", "Folder found · Enter adds it" } }
             if let Some(s) = i.suggestion { div { class: "setup-note", "Did you mean {s}? Tab takes it." } }
         }
     }

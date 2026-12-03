@@ -119,6 +119,7 @@ fn Main() -> Element {
         };
         if let Some(dir) = h.prefs_dir.as_deref() {
             crate::prefs::load(dir).apply(&mut st);
+            st.recent_repos = crate::recents::load(dir);
         }
         st.slack_on = h.slack.is_some();
         // Setup info and safe mode (onboarding), when the shell supplies them.
@@ -181,8 +182,45 @@ fn Main() -> Element {
             let mut jumped_left = 0u32;
             let mut jump_seen = 0u64;
             let mut prefs_saved = crate::prefs::Prefs::of(&ui.peek());
+            let mut recents_saved = ui.peek().recent_repos.clone();
+            let (mut typed_seen, mut typed_at) = (String::new(), std::time::Instant::now());
             let mut last_tick = std::time::Instant::now();
             loop {
+                // Recent repository picks: written when they change, off the UI thread.
+                if let Some(dir) = h.prefs_dir.as_deref()
+                    && ui.peek().recent_repos != recents_saved
+                {
+                    recents_saved = ui.peek().recent_repos.clone();
+                    let (dir, list) = (dir.to_path_buf(), recents_saved.clone());
+                    h.rt.spawn_blocking(move || {
+                        if let Err(e) = crate::recents::save(&dir, &list) {
+                            eprintln!("neil: recent repositories not saved ({:?})", e.kind());
+                        }
+                    });
+                }
+                // New-session picker: once the typed text has been still for a moment,
+                // search in the background; results come back without blocking typing.
+                if ui.peek().input != typed_seen {
+                    typed_seen = ui.peek().input.clone();
+                    typed_at = std::time::Instant::now();
+                } else if typed_at.elapsed()
+                    >= Duration::from_millis(crate::wizard::SEARCH_DEBOUNCE_MS)
+                    && let Some(find) = h.find_repos.clone()
+                {
+                    // The read borrow ends before the write below.
+                    let want = crate::wizard::wants_search(&ui.peek(), &h.cfg);
+                    if let Some(q) = want {
+                        crate::wizard::search_started(&mut ui.write(), &q);
+                        let task = h.rt.spawn_blocking({
+                            let q = q.clone();
+                            move || find(&q)
+                        });
+                        spawn(async move {
+                            let hits = tokio::task::unconstrained(task).await.unwrap_or_default();
+                            crate::wizard::search_done(&mut ui.write(), &q, hits);
+                        });
+                    }
+                }
                 // A changed preference is written once (three fixed words, nothing else);
                 // a failure is reported without content and not retried until the next change.
                 if let Some(dir) = h.prefs_dir.as_deref() {
@@ -1110,11 +1148,42 @@ fn Main() -> Element {
                                 span { class: "prompt-label", "{p.label}" }
                                 span { class: "prompt-buf", "{p.buf}" }
                                 span { class: "caret" }
+                                if p.buf.is_empty() && let Some(ph) = p.placeholder.clone() {
+                                    span { class: "setup-ph", "{ph}" }
+                                }
                             }
                             if let Some(msg) = wizard_problem {
                                 div { class: "prompt-problem", "{msg}" }
                             }
-                            if !p.choices.is_empty() {
+                            if p.list {
+                                div { class: "choice-list",
+                                    for (i, c) in p.choices.iter().cloned().enumerate() {
+                                      div { class: "choice-item", key: "{c}",
+                                        if p.found_at == Some(i) {
+                                            div { class: "choice-divider", "Found" }
+                                        }
+                                        div {
+                                            class: if p.picked == Some(i) { "choice-row on click" } else { "choice-row click" },
+                                            onclick: {
+                                                let c = c.clone();
+                                                move |_| dispatch.call(Action::PickChoice(c.clone()))
+                                            },
+                                            if p.tags.get(i).map(String::as_str) == Some("new") {
+                                                span { class: "choice-label", "Use {c}" }
+                                            } else {
+                                                span { class: "choice-label", "{c}" }
+                                            }
+                                            if let Some(t) = p.tags.get(i).filter(|t| !t.is_empty() && t.as_str() != "new") {
+                                                span { class: "tag", "{t}" }
+                                            }
+                                        }
+                                      }
+                                    }
+                                    if let Some(n) = p.note.clone() {
+                                        div { class: "choice-note", "{n}" }
+                                    }
+                                }
+                            } else if !p.choices.is_empty() {
                                 div { class: "choices",
                                     for (i, c) in p.choices.into_iter().enumerate() {
                                         span {

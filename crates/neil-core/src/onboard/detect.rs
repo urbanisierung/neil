@@ -13,7 +13,7 @@ use std::{
 };
 
 /// Folder names (under home) that commonly hold checkouts.
-const WORK_DIR_NAMES: [&str; 8] = [
+pub const WORK_DIR_NAMES: [&str; 8] = [
     "src",
     "code",
     "projects",
@@ -119,6 +119,16 @@ pub struct LayerHit {
     pub restricted: bool,
 }
 
+/// A git checkout with a GitHub `origin`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LocalRepo {
+    pub slug: RepoSlug,
+    pub path: PathBuf,
+}
+
+/// Repository folders the "Recent repositories" group of the folder step shows.
+pub const RECENT_DIRS: usize = 8;
+
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Detected {
     pub claude: Claude,
@@ -129,6 +139,11 @@ pub struct Detected {
     /// Ranked, most repositories first.
     pub work_dirs: Vec<DirHit>,
     pub repos: Vec<RepoSlug>,
+    /// Where each of `repos` was found (same order; first checkout per slug).
+    pub local_repos: Vec<LocalRepo>,
+    /// Git checkouts under the work folders, most recently changed first (at most
+    /// [`RECENT_DIRS`]): offered as work folders of their own.
+    pub recent_dirs: Vec<PathBuf>,
     pub git: Option<PathBuf>,
     pub gh: Gh,
     pub keychain: Availability,
@@ -167,6 +182,16 @@ impl Detected {
                 .iter()
                 .filter_map(|s| RepoSlug::from_str(s).ok())
                 .collect(),
+            local_repos: slugs
+                .iter()
+                .filter_map(|s| RepoSlug::from_str(s).ok())
+                .map(|slug| LocalRepo {
+                    path: PathBuf::from("~/src")
+                        .join(slug.as_str().split('/').nth(1).unwrap_or("")),
+                    slug,
+                })
+                .collect(),
+            recent_dirs: vec!["~/src/api".into(), "~/src/web".into()],
             git: Some("/usr/bin/git".into()),
             gh: Gh::Ready,
             keychain: Availability::Available,
@@ -226,8 +251,8 @@ pub fn detect(p: &dyn Probe, cfg: &Config, home: &Path, cwd: &Path, limits: Limi
         });
         let dirs = s.spawn(|| {
             let (work_dirs, dirs) = work_dirs(p, home, cwd, l, deadline);
-            let repos = repos(p, &dirs, l, deadline);
-            (work_dirs, repos)
+            let (recent, local) = repos(p, &dirs, l, deadline);
+            (work_dirs, recent, local)
         });
         let misc = s.spawn(|| {
             let gh = match p.which("gh") {
@@ -241,7 +266,8 @@ pub fn detect(p: &dyn Probe, cfg: &Config, home: &Path, cwd: &Path, limits: Limi
             (p.which("git"), gh, p.which("narro"))
         });
         let (claude, login, extra_logins, cloud_env_id) = claude.join().unwrap_or_default();
-        let (work_dirs, repos) = dirs.join().unwrap_or_default();
+        let (work_dirs, recent_dirs, local_repos) = dirs.join().unwrap_or_default();
+        let repos = local_repos.iter().map(|r| r.slug.clone()).collect();
         let (git, gh, narro) = misc.join().unwrap_or_default();
         let avail = |on: bool| {
             if on {
@@ -257,6 +283,8 @@ pub fn detect(p: &dyn Probe, cfg: &Config, home: &Path, cwd: &Path, limits: Limi
             cloud_env_id,
             work_dirs,
             repos,
+            local_repos,
+            recent_dirs,
             git,
             gh,
             keychain: avail(l.features.keychain),
@@ -279,7 +307,7 @@ pub fn detect_claude(p: &dyn Probe, configured: &str, home: &Path, limits: &Limi
 }
 
 /// Run a command with the smaller of the per-probe timeout and the time left.
-fn run(
+pub(crate) fn run(
     p: &dyn Probe,
     bin: &Path,
     args: &[&str],
@@ -425,13 +453,13 @@ fn is_hidden(path: &Path) -> bool {
         .is_none_or(|n| n.starts_with('.'))
 }
 
-fn is_repo(p: &dyn Probe, dir: &Path) -> bool {
+pub(crate) fn is_repo(p: &dyn Probe, dir: &Path) -> bool {
     let g = dir.join(".git");
     p.is_dir(&g) || p.is_file(&g)
 }
 
 /// Git repositories under `root` at depth <= 2, reading at most `cap` folders.
-fn repo_dirs(p: &dyn Probe, root: &Path, cap: usize, deadline: Instant) -> Vec<PathBuf> {
+pub(crate) fn repo_dirs(p: &dyn Probe, root: &Path, cap: usize, deadline: Instant) -> Vec<PathBuf> {
     let mut reads = 0usize;
     let mut out = Vec::new();
     reads += 1;
@@ -462,7 +490,7 @@ fn repo_dirs(p: &dyn Probe, root: &Path, cap: usize, deadline: Instant) -> Vec<P
 }
 
 /// Ranked work folders plus the repository folders found in each (computed once).
-fn work_dirs(
+pub(crate) fn work_dirs(
     p: &dyn Probe,
     home: &Path,
     cwd: &Path,
@@ -523,10 +551,14 @@ fn cwd_repo_parent(p: &dyn Probe, home: &Path, cwd: &Path) -> Option<PathBuf> {
     None
 }
 
-fn repos(p: &dyn Probe, all: &[PathBuf], l: &Limits, deadline: Instant) -> Vec<RepoSlug> {
-    let Some(git) = p.which("git") else {
-        return Vec::new();
-    };
+/// Most recently changed repository folders (at most [`RECENT_DIRS`]) and the GitHub
+/// checkouts among `all`, de-duplicated by slug, most recently changed first.
+pub(crate) fn repos(
+    p: &dyn Probe,
+    all: &[PathBuf],
+    l: &Limits,
+    deadline: Instant,
+) -> (Vec<PathBuf>, Vec<LocalRepo>) {
     let mut all: Vec<PathBuf> = all.to_vec();
     all.truncate(l.max_repo_dirs);
     // Most recently changed first; unknown times last.
@@ -536,8 +568,12 @@ fn repos(p: &dyn Probe, all: &[PathBuf], l: &Limits, deadline: Instant) -> Vec<R
         .collect();
     keyed.sort_by_key(|k| std::cmp::Reverse(k.0));
     let dirs: Vec<PathBuf> = keyed.into_iter().map(|(_, d)| d).collect();
+    let recent = dirs.iter().take(RECENT_DIRS).cloned().collect();
+    let Some(git) = p.which("git") else {
+        return (recent, Vec::new());
+    };
     let chunk = dirs.len().div_ceil(GIT_WORKERS).max(1);
-    let urls: Vec<Option<RepoSlug>> = std::thread::scope(|s| {
+    let urls: Vec<Option<LocalRepo>> = std::thread::scope(|s| {
         let handles: Vec<_> = dirs
             .chunks(chunk)
             .map(|c| {
@@ -545,16 +581,20 @@ fn repos(p: &dyn Probe, all: &[PathBuf], l: &Limits, deadline: Instant) -> Vec<R
                 s.spawn(move || {
                     c.iter()
                         .map(|d| {
-                            let d = d.to_string_lossy();
+                            let ds = d.to_string_lossy();
                             run(
                                 p,
                                 git,
-                                &["-C", &d, "remote", "get-url", "origin"],
+                                &["-C", &ds, "remote", "get-url", "origin"],
                                 l,
                                 deadline,
                             )
                             .filter(|(code, _)| *code == 0)
                             .and_then(|(_, out)| github_slug(&out))
+                            .map(|slug| LocalRepo {
+                                slug,
+                                path: d.clone(),
+                            })
                         })
                         .collect::<Vec<_>>()
                 })
@@ -565,20 +605,20 @@ fn repos(p: &dyn Probe, all: &[PathBuf], l: &Limits, deadline: Instant) -> Vec<R
             .flat_map(|h| h.join().unwrap_or_default())
             .collect()
     });
-    let mut out: Vec<RepoSlug> = Vec::new();
-    for slug in urls.into_iter().flatten() {
-        if !out.contains(&slug) {
-            out.push(slug);
+    let mut out: Vec<LocalRepo> = Vec::new();
+    for r in urls.into_iter().flatten() {
+        if !out.iter().any(|o| o.slug == r.slug) {
+            out.push(r);
         }
         if out.len() >= l.max_repos {
             break;
         }
     }
-    out
+    (recent, out)
 }
 
 /// `owner/name` of a GitHub remote URL (ssh or https); `None` for any other host.
-fn github_slug(url: &str) -> Option<RepoSlug> {
+pub(crate) fn github_slug(url: &str) -> Option<RepoSlug> {
     let s = url.trim();
     let rest = if let Some(r) = s.strip_prefix("git@github.com:") {
         r

@@ -20,6 +20,7 @@ pub mod paging;
 pub mod palette;
 pub mod prefs;
 pub mod profiles;
+pub mod recents;
 pub mod render;
 pub mod search;
 pub mod setup;

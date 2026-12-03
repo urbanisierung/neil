@@ -18,9 +18,11 @@ neil-narro.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"], optional = true }
 dioxus = { version = "=0.8.0-alpha.4", optional = true }
 dioxus-native = { version = "=0.8.0-alpha.4", optional = true }
+# Native folder picker (XDG desktop portal on Linux, no GTK).
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"], optional = true }
 
 [features]
-gui = ["dep:dioxus", "dep:dioxus-native", "dep:tokio"]
+gui = ["dep:dioxus", "dep:dioxus-native", "dep:tokio", "dep:rfd"]
 
 [dev-dependencies]
 criterion = { version = "0.5", default-features = false }

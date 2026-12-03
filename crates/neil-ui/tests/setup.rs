@@ -562,3 +562,176 @@ fn repos_filter() {
     send(&mut ui, key("Space"));
     assert_eq!(ui.answers.repos, ["acme/r1"]);
 }
+
+// --- §12: picking folders and repositories ---------------------------------------------
+
+#[test]
+fn where_step_groups_folders_and_browse_adds_a_pick() {
+    let mut ui = ui_with(Detected::fixture_all_found());
+    ui.open(Screen::Step(Step::Location));
+    let sv = step_view(&ui).unwrap();
+    assert_eq!(sv.profile, "Profile: default");
+    assert!(sv.browse);
+    let groups: Vec<_> = sv.checklist.iter().map(|c| c.group.as_str()).collect();
+    assert_eq!(
+        groups,
+        [
+            "Work folders",
+            "Work folders",
+            "Recent repositories",
+            "Recent repositories"
+        ]
+    );
+    assert!(sv.hints.iter().any(|h| h.label == "browse"));
+    let cmds = reduce(&mut ui, key("b"));
+    assert_eq!(cmds, [SetupCmd::PickFolder]);
+    reduce(&mut ui, SetupEvent::Picked(Some("~/clients/acme".into())));
+    assert!(ui.answers.work_dirs.contains(&"~/clients/acme".to_string()));
+    let sv = step_view(&ui).unwrap();
+    let last = sv.checklist.last().unwrap();
+    assert_eq!(
+        (last.label.as_str(), last.group.as_str()),
+        ("~/clients/acme", "Added by you")
+    );
+    assert!(last.on && last.cursor);
+    // The same pick again: a notice, no duplicate.
+    let cmds = reduce(&mut ui, SetupEvent::Picked(Some("~/clients/acme".into())));
+    assert_eq!(cmds, [SetupCmd::Notice("Already in the list.".into())]);
+    assert_eq!(
+        ui.answers
+            .work_dirs
+            .iter()
+            .filter(|d| *d == "~/clients/acme")
+            .count(),
+        1
+    );
+    // Cancel changes nothing; no picker says so.
+    let before = ui.answers.clone();
+    assert!(reduce(&mut ui, SetupEvent::Picked(None)).is_empty());
+    assert_eq!(ui.answers, before);
+    assert!(
+        matches!(&reduce(&mut ui, SetupEvent::NoPicker)[..], [SetupCmd::Notice(m)] if m.contains("press a"))
+    );
+}
+
+#[test]
+fn folder_box_completes_with_tab_and_arrows() {
+    let mut ui = ui_with(Detected::fixture_all_found());
+    ui.open(Screen::Step(Step::Location));
+    reduce(&mut ui, key("a"));
+    let cmds = reduce(&mut ui, SetupEvent::Input("~/s".into()));
+    assert!(cmds.contains(&SetupCmd::Complete { text: "~/s".into() }));
+    // Completions for older text are ignored.
+    reduce(
+        &mut ui,
+        SetupEvent::Completed {
+            text: "~/".into(),
+            items: vec!["~/x/".into()],
+        },
+    );
+    assert!(ui.completions.is_empty());
+    reduce(
+        &mut ui,
+        SetupEvent::Completed {
+            text: "~/s".into(),
+            items: vec!["~/scratch/".into(), "~/src/".into()],
+        },
+    );
+    let iv = step_view(&ui).unwrap().input.unwrap();
+    assert_eq!(iv.completions, ["~/scratch/", "~/src/"]);
+    assert_eq!(iv.completion, 0);
+    assert!(hints(&ui).iter().any(|h| h.hint().label == "complete"));
+    reduce(&mut ui, key("ArrowDown"));
+    assert_eq!(ui.completion_cursor, 1);
+    let cmds = reduce(&mut ui, key("Tab"));
+    assert_eq!(ui.field.as_ref().unwrap().text, "~/src/");
+    assert!(cmds.contains(&SetupCmd::Complete {
+        text: "~/src/".into()
+    }));
+    // Checked OK: Enter adds it without the trailing slash.
+    reduce(
+        &mut ui,
+        SetupEvent::Checked {
+            field: Field::WorkDir,
+            text: "~/src/".into(),
+            check: FieldCheck::Ok,
+        },
+    );
+    reduce(&mut ui, key("Enter"));
+    assert!(ui.field.is_none());
+    assert!(ui.answers.work_dirs.contains(&"~/src".to_string()));
+}
+
+#[test]
+fn repos_step_loads_github_in_background_and_filters_before_the_cap() {
+    let mut ui = ui_with(Detected::fixture_all_found());
+    ui.open(Screen::Step(Step::Location));
+    let cmds = reduce(&mut ui, key("Enter"));
+    assert_eq!(ui.screen, Screen::Step(Step::Repos));
+    assert!(cmds.contains(&SetupCmd::LoadGhRepos));
+    let sv = step_view(&ui).unwrap();
+    assert!(sv.notes.iter().any(|n| n == "Loading GitHub repositories…"));
+    assert!(sv.checklist[0].detail.starts_with("local · "));
+    let checked_before = ui.answers.repos.clone();
+    let mut gh: Vec<String> = (0..60).map(|i| format!("acme/gh{i}")).collect();
+    gh.push("acme/api".into());
+    reduce(&mut ui, SetupEvent::GhRepos(Some(gh)));
+    // Arrival moves neither checks nor cursor; GitHub rows are not preselected.
+    assert_eq!(ui.answers.repos, checked_before);
+    assert_eq!(ui.cursor, 0);
+    let sv = step_view(&ui).unwrap();
+    assert_eq!(sv.checklist.len(), 50);
+    assert!(sv.notes.iter().any(|n| n.starts_with("Showing 50 of 63")));
+    // acme/api shows once, as local.
+    assert_eq!(
+        sv.checklist
+            .iter()
+            .filter(|c| c.label == "acme/api")
+            .count(),
+        1
+    );
+    // Row 59 is reachable by filtering.
+    reduce(&mut ui, SetupEvent::Input("gh59".into()));
+    let sv = step_view(&ui).unwrap();
+    assert_eq!(sv.checklist[0].label, "acme/gh59");
+    assert_eq!(sv.checklist[0].detail, "GitHub");
+    // Esc clears the filter first, then leaves.
+    reduce(&mut ui, key("Escape"));
+    assert!(ui.filter.is_empty());
+    assert_eq!(ui.screen, Screen::Step(Step::Repos));
+}
+
+#[test]
+fn repos_step_without_gh_says_how_to_sign_in() {
+    let det = Detected {
+        gh: Gh::NotLoggedIn,
+        ..Detected::fixture_all_found()
+    };
+    let mut ui = ui_with(det);
+    ui.open(Screen::Step(Step::Repos));
+    let cmds = reduce(&mut ui, SetupEvent::Tick { now_ms: 10 });
+    assert!(!cmds.contains(&SetupCmd::LoadGhRepos));
+    let sv = step_view(&ui).unwrap();
+    assert!(sv.notes.iter().any(|n| n.contains("gh auth login")));
+    reduce(&mut ui, key("ArrowDown"));
+    assert_eq!(ui.cursor, 1);
+}
+
+#[test]
+fn picks_join_an_existing_profile_allow_list_only() {
+    let cfg = load_str("[profiles.work]\nrepos = [\"acme/api\"]\n").unwrap();
+    let det = Detected::fixture_all_found();
+    let mut a = Answers::suggest(&det, &cfg);
+    a.repos = vec!["acme/api".into(), "acme/web".into()];
+    let e = a.edits();
+    let list = e
+        .sets
+        .iter()
+        .find(|(k, _)| k == "profiles.work.repos")
+        .map(|(_, v)| v.to_string());
+    assert_eq!(list.as_deref(), Some(r#"["acme/api", "acme/web"]"#));
+    // No allow-list: none is created.
+    let mut b = Answers::suggest(&det, &Config::default());
+    b.repos = vec!["acme/web".into()];
+    assert!(!b.edits().sets.iter().any(|(k, _)| k.ends_with(".repos")));
+}

@@ -402,6 +402,9 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .setup-box.on { background: var(--cv-accent); border-color: var(--cv-accent); }
 .setup-check-label { color: var(--cv-fg); font-family: var(--cv-mono); font-size: var(--cv-fs-sm); }
 .setup-check-detail { color: var(--cv-fg-faint); font-size: var(--cv-fs-sm); }
+.setup-profile { margin-left: auto; color: var(--cv-fg-dim); font-size: var(--cv-fs-xs); }
+.setup-subhead { padding: var(--cv-s2) var(--cv-s2) 2px; color: var(--cv-fg-dim); font-size: var(--cv-fs-xs); font-weight: 600; }
+.setup-completions { padding: 2px; border-radius: var(--cv-r-sm); border: 1px solid var(--cv-border); }
 .setup-empty { color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); }
 .setup-field { display: flex; flex-direction: column; gap: var(--cv-s1); }
 .setup-field-label { color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); }
@@ -468,3 +471,12 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .sw-buf { background: var(--cv-border-strong); }
 .sw-free { background: var(--cv-bg-hover); border: 1px solid var(--cv-border-strong); }
 .sw-other { background: var(--cv-light-grey); }
+
+/* new-session repository picker: a list that grows up from the prompt bar */
+.choice-list { display: flex; flex-direction: column; gap: 1px; padding-top: var(--cv-s1); }
+.choice-row { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); height: 28px; flex: none; padding: 0 var(--cv-s2); border-radius: var(--cv-r-sm); border-left: 2px solid transparent; }
+.choice-row.on { background: var(--cv-sel); border-left-color: var(--cv-accent); }
+.choice-label { flex: 1; min-width: 0; color: var(--cv-fg); font-family: var(--cv-mono); font-size: var(--cv-fs-sm); overflow: hidden; white-space: nowrap; }
+.choice-divider { padding: var(--cv-s2) var(--cv-s2) 2px; color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; border-top: 1px solid var(--cv-border); }
+.choice-note { padding: 2px var(--cv-s2); color: var(--cv-fg-faint); font-size: var(--cv-fs-sm); }
+.choice-item, .setup-item { display: flex; flex-direction: column; flex: none; }

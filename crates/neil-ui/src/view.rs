@@ -1547,7 +1547,7 @@ pub fn empty_terminal(s: &SessionView, d: &SessionDetail, km: &Keymap, cfg: &Con
 }
 
 /// Bottom prompt bar (line input or wizard step).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PromptView {
     pub label: String,
     pub step: Option<String>,
@@ -1557,6 +1557,17 @@ pub struct PromptView {
     pub picked: Option<usize>,
     /// Steps already answered, in order.
     pub done: Vec<(String, String)>,
+    /// A tag per choice ("recent", "local", "GitHub", "new"; "" = none). Empty when the
+    /// choices have no tags.
+    pub tags: Vec<String>,
+    /// Index of the first background search result (the "Found" divider goes above it).
+    pub found_at: Option<usize>,
+    /// A quiet line under the choices ("Searching…").
+    pub note: Option<String>,
+    /// Shown in an empty input.
+    pub placeholder: Option<String>,
+    /// The choices are a list (one per row) rather than chips.
+    pub list: bool,
 }
 
 pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
@@ -1587,6 +1598,7 @@ pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
             choices: vec![],
             picked: None,
             done: vec![],
+            ..Default::default()
         }),
         Mode::SlackFollow { buf } => Some(PromptView {
             label: "follow Slack thread link ›".into(),
@@ -1595,6 +1607,7 @@ pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
             choices: vec![],
             picked: None,
             done: vec![],
+            ..Default::default()
         }),
         Mode::Snooze { buf, id } => Some(PromptView {
             label: match st.all.find(id) {
@@ -1616,6 +1629,7 @@ pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
                 .is_empty()
                 .then(|| st.choice.min(crate::duration::SNOOZE_PRESETS.len() - 1)),
             done: vec![],
+            ..Default::default()
         }),
         Mode::Search => Some(PromptView {
             label: "search history ›".into(),
@@ -1624,6 +1638,7 @@ pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
             choices: vec![],
             picked: None,
             done: vec![],
+            ..Default::default()
         }),
         Mode::Narro { buf, id, kind } => Some(PromptView {
             label: match st.all.find(id) {
@@ -1635,6 +1650,7 @@ pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
             choices: vec![],
             picked: None,
             done: vec![],
+            ..Default::default()
         }),
         Mode::Note { buf, id } => Some(PromptView {
             label: match st.all.find(id) {
@@ -1646,6 +1662,7 @@ pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
             choices: vec![],
             picked: None,
             done: vec![],
+            ..Default::default()
         }),
         Mode::LineInput { buf, id } => Some(PromptView {
             label: match st.all.find(id) {
@@ -1657,6 +1674,7 @@ pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
             choices: vec![],
             picked: None,
             done: vec![],
+            ..Default::default()
         }),
         Mode::Filter => Some(PromptView {
             label: "filter ›".into(),
@@ -1665,13 +1683,14 @@ pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
             choices: vec![],
             picked: None,
             done: vec![],
+            ..Default::default()
         }),
         Mode::Wizard => {
             let run = st.wizard.as_ref()?;
             let w = cfg.wizard.iter().find(|w| w.id == run.id)?;
             let v = run.current(w, cfg)?;
             let choices = run.matches(w, cfg, &st.input);
-            Some(PromptView {
+            let mut pv = PromptView {
                 label: v.prompt,
                 // With several profiles the step tag says which one the session runs as.
                 step: Some(match run.profile.as_deref() {
@@ -1690,7 +1709,10 @@ pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
                     .iter()
                     .filter_map(|s| Some((s.ask.clone(), run.answers.get(&s.ask)?.clone())))
                     .collect(),
-            })
+                ..Default::default()
+            };
+            crate::wizard::repo_prompt(st, cfg, &mut pv);
+            Some(pv)
         }
     }
 }

@@ -10,6 +10,7 @@
 #   INSTALL_DEPS=1 scripts/ui-shots.sh   # apt-get the deps first
 #   ONLY=setup scripts/ui-shots.sh # only the onboarding shots (80-89)
 #   ONLY=info scripts/ui-shots.sh  # only the session info panel shots (90-91)
+#   ONLY=pick scripts/ui-shots.sh  # only the folder / repository picking shots (92-97)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=docs/screenshots
@@ -396,6 +397,33 @@ key Escape
 stop
 NEIL_DEMO_SETUP=safe launch demo; fit "$W" "$H"; sleep 0.8
 shot 88-safe-mode                # two broken layers: every problem, quick fix where certain
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == pick ]]; then
+# --- picking folders and repositories (onboarding §12; fixed demo answers) ---------------
+NEIL_DEMO_SETUP=plan launch demo; fit "$W" "$H"; sleep 0.8
+key c; sleep 0.6; key Return; sleep 0.6   # step 2: work folders, recent repositories
+key 2; key b; sleep 1.0          # local; browse: the demo's picker answers ~/clients/acme
+shot 92-setup-where-browse
+key a; typ "~/s"                 # type a path: folder completions under the box
+key Down; sleep 0.4
+shot 93-setup-where-complete
+key Escape; key Return; sleep 1.5   # repositories: local rows, then GitHub ones loaded
+shot 94-setup-repos-github
+stop
+NEIL_DEMO_SETUP=nogh launch demo; fit "$W" "$H"; sleep 0.8
+key c; sleep 0.6; key Return; sleep 0.6; key Return; sleep 1.2
+shot 97-setup-repos-no-gh        # gh not logged in: local rows and how to sign in
+stop
+launch demo; fit "$W" "$H"; sleep 0.8
+key ctrl+k; typ "api"; sleep 1.2 # configured matches at once, then the background search
+park
+shot 95-new-session-repo-search
+key Return; key Return; typ "Fix the flaky test"; key Return; sleep 1.0   # spawn: remembered
+key ctrl+k; sleep 0.8
+park
+shot 96-new-session-repo-recent  # the last pick comes first, tagged recent
+key Escape
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == info ]]; then

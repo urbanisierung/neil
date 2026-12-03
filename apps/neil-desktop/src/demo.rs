@@ -658,6 +658,26 @@ pub async fn run() -> Result<ExitCode> {
         // View preferences live in the demo's own throwaway dir (fresh on every run, removed
         // below): the demo never reads or writes the real data dir, so shots stay the same.
         prefs_dir: Some(dir.clone()),
+        // Fixed results so screenshots look the same on every machine.
+        find_repos: Some(Arc::new(|q: &str| {
+            use neil_core::onboard::pick::{Found, Source, fuzzy_filter};
+            let all = [
+                ("acme/api-gateway", Source::Local),
+                ("acme/payments", Source::Local),
+                ("acme/billing-api", Source::GitHub),
+                ("tokio-rs/axum", Source::GitHub),
+            ];
+            fuzzy_filter(q, all.iter().map(|(s, _)| *s))
+                .into_iter()
+                .filter_map(|s| all.iter().find(|(a, _)| *a == s))
+                .filter_map(|(s, src)| {
+                    Some(Found {
+                        slug: s.parse().ok()?,
+                        source: *src,
+                    })
+                })
+                .collect()
+        })),
         plugins: Default::default(),
         setup: setup_kind
             .as_deref()
@@ -679,6 +699,11 @@ fn demo_setup(kind: &str, dir: &std::path::Path) -> Result<neil_ui::gui::SetupHo
     use neil_ui::gui::ConfigStatus;
     let det = match kind {
         "missing" => Detected::fixture_claude_missing(),
+        // gh installed but not logged in: the repositories step says how to sign in.
+        "nogh" => Detected {
+            gh: neil_core::onboard::Gh::NotLoggedIn,
+            ..Detected::fixture_all_found()
+        },
         _ => Detected::fixture_all_found(),
     };
     let status = match kind {
@@ -758,6 +783,35 @@ fn demo_setup(kind: &str, dir: &std::path::Path) -> Result<neil_ui::gui::SetupHo
             ("config".into(), "none, using defaults (demo)".into()),
             ("log".into(), "this terminal".into()),
         ],
+        // Fixed answers so screenshots look the same on every machine.
+        complete: Arc::new(|t: &str| {
+            [
+                "~/src/",
+                "~/src/acme/",
+                "~/src/oss/",
+                "~/Documents/",
+                "~/Downloads/",
+            ]
+            .iter()
+            .filter(|c| t.len() > 1 && c.starts_with(t) && **c != t)
+            .map(|c| (*c).to_string())
+            .collect()
+        }),
+        gh_repos: Arc::new(|| {
+            Some(
+                [
+                    "acme/api",
+                    "acme/billing",
+                    "acme/design-system",
+                    "acme/docs",
+                    "acme/mobile",
+                ]
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+            )
+        }),
+        pick_folder: Arc::new(|| Ok(Some(std::path::PathBuf::from("~/clients/acme")))),
     })
 }
 

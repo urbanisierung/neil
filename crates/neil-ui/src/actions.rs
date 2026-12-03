@@ -466,6 +466,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 // The wizard spawns as the profile active when it opened, and offers only
                 // what that profile allows.
                 run.profile = Some(st.profile.clone()).filter(|p| !p.is_empty());
+                run.recent = crate::recents::for_profile(&st.recent_repos, &st.profile);
                 st.wizard = Some(run);
                 st.input.clear();
                 st.follow_note.clear();
@@ -1642,7 +1643,13 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                         st.mode = Mode::Wizard;
                         vec![]
                     }
-                    Ok(WizardProgress::Done(r)) => vec![Cmd::Spawn(r)],
+                    Ok(WizardProgress::Done(r)) => {
+                        if let Some(repo) = &r.repo {
+                            let p = r.profile.clone().unwrap_or_else(|| st.profile.clone());
+                            crate::recents::note(&mut st.recent_repos, &p, repo.as_str());
+                        }
+                        vec![Cmd::Spawn(r)]
+                    }
                     Err(e) => {
                         st.wizard = Some(run);
                         st.mode = Mode::Wizard;

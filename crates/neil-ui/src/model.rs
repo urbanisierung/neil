@@ -307,6 +307,8 @@ pub struct UiState {
     pub filter: BoardFilter,
     pub mode: Mode,
     pub wizard: Option<WizardRun>,
+    /// Recent repository picks per profile (`recents.rs`), newest first.
+    pub recent_repos: crate::recents::Recents,
     /// Text buffer while `Mode::Wizard`.
     pub input: String,
     pub toast: Option<Toast>,

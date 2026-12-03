@@ -322,3 +322,129 @@ Every message: what happened, where (file:line when known), the next command.
 | Repository scan can be slow on huge home folders. | Depth, count and time limits (§6); scan only chosen work folders. |
 | Windows: paths, `claude.cmd`, no `$EDITOR`. | D11; open with the OS default handler; covered in plan task T2/T4. |
 | The install hint (A3) and minimum Claude version need an owner. | One constant, checked at release. |
+
+## 12. Picking folders and repositories (v2)
+
+Status: implemented (`neil_core::onboard::pick`, `neil_ui::setup`, `neil_ui::wizard`, `neil_ui::recents`).
+
+Goal: nobody types a path or a slug from memory. Detect first, browse second, type last.
+Setup is for the active profile. Every step header shows `Profile: <name>` at the right.
+Keys from §5 stay. New: `b` browse, and the path box keys below. §6 limits still apply.
+
+Checked folders go to `profiles.<p>.work_dirs`. Checked repositories become `[[repos]]` entries, and join `profiles.<p>.repos` when that allow-list exists.
+
+### 12.1 S03 Where sessions run
+
+Layout, top to bottom: `default_location` (`1` cloud / `2` local), then one checklist in three groups.
+
+| Group | Rows | Row text |
+|---|---|---|
+| Work folders | Detected common folders, ranked by repository count | `[x] ~/src` · tag `12 repositories` |
+| Recent repositories | Git repositories under home, most recently changed, max 8 | `[ ] ~/play/neil` · tag `changed 2 days ago` |
+| Added by you | Folders from `b` or `a`, newest last, checked | `[x] ~/clients/acme` · tag `added` |
+
+A group with no rows is hidden, heading included. Under the list: buttons `Browse…` (`b`) and `Type a path` (`a`).
+
+| State | Copy |
+|---|---|
+| Still detecting | Looking for your folders… |
+| Nothing detected | No project folders found. Press `b` to browse or `a` to type a path. |
+| `git` missing | git not found: folders are listed without repository counts. |
+| Nothing checked | No folder checked: local sessions may run anywhere in your home folder. |
+| No picker available | Toast: No folder picker here — press a to type a path |
+| Pick already listed | The row is checked and gets the cursor. Toast: Already in the list. |
+| Pick is `~` or not a folder | Toast: Pick a folder inside your home folder, not home itself. |
+
+Path box (`a`): one input, label `Folder`, placeholder `~/src`. Up to 6 completions under it, tilde form with a trailing `/`; the first is highlighted. Hidden folders appear only when the typed part starts with `.`.
+
+| Under the box | Copy |
+|---|---|
+| Folder exists | Folder found · `Enter` adds it |
+| No such folder, close match | Not found. Did you mean `~/src/`? · `Tab` accepts |
+| No such folder, no match | No folder with this name. |
+
+Footer, list: `1`/`2` where · `Space` check · `b` browse · `a` type a path · `Enter` next · `s` skip · `Shift+Tab` back
+Footer, box: `Up`/`Down` move · `Tab` complete · `Enter` add · `Esc` close
+
+### 12.2 Repositories step
+
+One checklist. Local rows first (most recently changed first), then GitHub rows. A repository found both ways shows once, as local.
+
+| Row | Text |
+|---|---|
+| Local | `[x] acme/api` · `local · ~/src/api` |
+| GitHub | `[ ] acme/billing` · tag `GitHub` |
+
+Filter line on top, placeholder `Type to filter`. Typing filters all rows (fuzzy); the filter runs before the 50-row cap.
+Preselect is unchanged: all local rows when ≤ 10, else none. GitHub rows are never preselected.
+GitHub rows load in the background on entering the step; their arrival moves neither checks nor cursor.
+
+| State | Copy |
+|---|---|
+| GitHub loading | Loading GitHub repositories… (last line of the list) |
+| `gh` missing or not logged in | Sign in with gh auth login to list GitHub repositories |
+| GitHub request failed | Could not load GitHub repositories. Local ones are listed. |
+| No rows at all | No repositories found. Go back and add a folder, or type `owner/name` when you start a session. |
+| Filter matches nothing | No repository matches "<text>". |
+| More than 50 match | Showing 50 of <n>. Type to narrow. |
+
+Footer: type to filter · `Up`/`Down` move · `Space` check · `Enter` next · `s` skip (empty filter) · `Shift+Tab` back. While the filter has text, `s` is a letter and `Esc` clears the filter first.
+
+### 12.3 New session: repository combobox
+
+Prompt bar at the bottom. Step chips: `repo → where → task`. The chip row takes its steps from a list, so an `agent` chip fits without a layout change.
+The list opens upward from the bar, max 8 rows visible, and scrolls. Placeholder: `Repository — type to search`.
+
+| Group | Rows | Tag |
+|---|---|---|
+| (no heading) | Recent picks of this profile, max 5 | `recent` |
+| (no heading) | Configured repositories, not repeating a recent one | none |
+| Found (divider) | Background search results, not repeating a row above | `local` or `GitHub` |
+
+Typing fuzzy-filters the first two groups at once. After 250 ms without a key the search runs: work folders, plus `gh search repos` when `gh` is logged in.
+The search never blocks typing. A newer search replaces an older one; late results are dropped. The highlight does not move when results arrive.
+
+| State | Copy |
+|---|---|
+| Search running | Searching… (last line) |
+| Search found nothing | Nothing else found. |
+| No configured repositories, empty input | No repositories listed. Type `owner/name`, or let Neil find them. (`Tab` opens step 3, as in §5) |
+| Typed text is a valid `owner/name` in no list | Row: Use `owner/name` · `Enter` |
+| Typed text is not a slug and matches nothing | No match. Type `owner/name`. |
+| `gh` not ready | Searching local folders only. (quiet, once per wizard) |
+
+Picking a `Found` row does not change the config. Every pick becomes the profile's top recent; recents live in per-profile state, not the config file.
+Footer: `Up`/`Down` move · `Enter` pick · `Esc` cancel
+
+### 12.4 CLI `neil init` (TTY)
+
+```
+Profile: work
+Folders for local sessions
+  1) ~/src        12 repositories
+  2) ~/code        3 repositories
+Numbers (1,2), a path, Enter for [1], s to skip:
+Repositories: 4 local, 37 on GitHub
+  1) local only  2) local and GitHub  3) choose  s) skip  [1]:
+```
+
+Without a `gh` login the GitHub count and option 2 are absent, and one line says: `GitHub: not signed in (gh auth login)`.
+A wrong number or path repeats the question with: `Not a folder: <input>`. `--yes` takes local repositories only; `--gh-repos` adds the GitHub ones.
+
+### 12.5 Acceptance criteria (continues §10)
+
+21. Every setup step header shows `Profile: <name>`. Checked folders land in `profiles.<p>.work_dirs` of that profile only.
+22. Checked repositories become `[[repos]]` entries. When the profile has a `repos` allow-list, each pick is in it after the write; without one, no list is created.
+23. S03 shows the groups in the order work folders, recent repositories (≤ 8), added. An empty group has no heading.
+24. `b` or `Browse…` opens the OS picker; the pick appears checked under "Added by you"; cancel changes nothing. Without a picker, `b` shows the toast from 12.1 and the step stays usable.
+25. The path box shows ≤ 6 completions in tilde form with a trailing `/`. Hidden folders show only after a typed `.`.
+26. In the box: `Tab` accepts the highlighted completion or the "did you mean"; `Enter` adds only an existing folder and is refused otherwise with the line shown; `Esc` closes and keeps the list. No list key acts while the box is open.
+27. The Repositories step is interactive before GitHub rows arrive; their arrival moves neither cursor nor checks. With `gh` missing or logged out the quiet line shows and no error appears.
+28. A filter that matches row 51 or later shows that row. `s` skips only with an empty filter.
+29. Wizard, empty input: ≤ 5 `recent` rows first, then configured repositories, no duplicates.
+30. Wizard: no search starts before 250 ms of silence. Keys typed during a search are never lost or delayed. Old results never replace newer ones.
+31. `Enter` on a valid `owner/name` in no list goes to the next step. Picking a found repository leaves `neil.toml` byte-identical.
+32. Recents are per profile: a pick in profile A is absent from profile B.
+33. `neil init` accepts a number, several numbers, or a path at the folder question. `--yes` reads no stdin and adds GitHub repositories only with `--gh-repos`.
+
+Screenshots: `92-setup-where-browse.png`, `93-setup-where-complete.png`, `94-setup-repos-github.png`, `95-new-session-repo-search.png`, `96-new-session-repo-recent.png`, `97-setup-repos-no-gh.png`.

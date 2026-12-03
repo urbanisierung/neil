@@ -13,6 +13,56 @@ pub struct WizardRun {
     /// Profile the session will run as (`None` = the orchestrator's active one). Only
     /// repositories and environments this profile allows are offered.
     pub profile: Option<String>,
+    /// This profile's recent repository picks, newest first (offered first).
+    pub recent: Vec<String>,
+    /// Background search results for `found_for`.
+    pub found: Vec<(String, RepoTag)>,
+    /// The query `found` answers.
+    pub found_for: String,
+    /// A background search for this query is running.
+    pub searching: Option<String>,
+}
+
+/// Recent picks offered first on the repository step.
+pub const RECENT_SHOWN: usize = 5;
+/// Quiet time after the last key before the background search runs.
+pub const SEARCH_DEBOUNCE_MS: u64 = 250;
+/// Background search results kept.
+pub const FOUND_MAX: usize = 12;
+/// Rows of the picker on screen at once (the list follows the highlight).
+pub const ROWS_SHOWN: usize = 8;
+/// Shortest query the background search runs for.
+pub const SEARCH_MIN_CHARS: usize = 2;
+
+/// Where a repository row of the picker comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RepoTag {
+    Recent,
+    Configured,
+    Local,
+    GitHub,
+    /// What was typed: a valid `owner/name` in no list.
+    Typed,
+}
+
+impl RepoTag {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Recent => "recent",
+            Self::Configured => "",
+            Self::Local => "local",
+            Self::GitHub => "GitHub",
+            Self::Typed => "new",
+        }
+    }
+    fn found(self) -> bool {
+        matches!(self, Self::Local | Self::GitHub)
+    }
+}
+
+/// Whether step `i` of `w` asks for the repository.
+pub fn is_repo_step(w: &Wizard, i: usize) -> bool {
+    w.steps.get(i).is_some_and(|s| s.ask == "repo")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,9 +154,61 @@ impl WizardRun {
         })
     }
 
+    /// Rows of the repository picker for `typed`: recent picks (at most [`RECENT_SHOWN`]),
+    /// then configured repositories, fuzzy-filtered; then background search results for
+    /// this text; then the typed text itself when it is a valid `owner/name` in no list.
+    pub fn repo_rows(&self, w: &Wizard, cfg: &Config, typed: &str) -> Vec<(String, RepoTag)> {
+        let configured = self.current(w, cfg).map(|v| v.choices).unwrap_or_default();
+        let allowed = |s: &str| match self.profile.as_deref() {
+            None => true,
+            Some(p) => neil_core::config::profile(cfg, p).is_some_and(|p| p.allows_repo(s)),
+        };
+        let mut base: Vec<(String, RepoTag)> = self
+            .recent
+            .iter()
+            .filter(|r| allowed(r))
+            .take(RECENT_SHOWN)
+            .map(|r| (r.clone(), RepoTag::Recent))
+            .collect();
+        for c in configured {
+            if !base.iter().any(|(b, _)| *b == c) {
+                base.push((c, RepoTag::Configured));
+            }
+        }
+        let t = typed.trim();
+        let mut rows: Vec<(String, RepoTag)> = if t.is_empty() {
+            base
+        } else {
+            let order =
+                neil_core::onboard::pick::fuzzy_filter(t, base.iter().map(|(s, _)| s.as_str()));
+            order
+                .into_iter()
+                .filter_map(|s| base.iter().find(|(b, _)| b == s).cloned())
+                .collect()
+        };
+        if !t.is_empty() && self.found_for == t {
+            for (s, tag) in &self.found {
+                if !rows.iter().any(|(r, _)| r == s) && allowed(s) {
+                    rows.push((s.clone(), *tag));
+                }
+            }
+        }
+        if t.parse::<RepoSlug>().is_ok() && !rows.iter().any(|(r, _)| r == t) && allowed(t) {
+            rows.push((t.to_string(), RepoTag::Typed));
+        }
+        rows
+    }
+
     /// Choices of the current step matching what was typed (all of them for no input;
     /// empty for a free-text step).
     pub fn matches(&self, w: &Wizard, cfg: &Config, typed: &str) -> Vec<String> {
+        if is_repo_step(w, self.step) {
+            return self
+                .repo_rows(w, cfg, typed)
+                .into_iter()
+                .map(|(s, _)| s)
+                .collect();
+        }
         let needle = typed.trim().to_lowercase();
         self.current(w, cfg)
             .filter(|v| v.kind == "choice")
@@ -135,7 +237,8 @@ impl WizardRun {
         if input.is_empty() {
             return Err("empty input".into());
         }
-        if view.kind == "choice" && !view.choices.iter().any(|c| c == input) {
+        let repo_typed = is_repo_step(w, self.step) && input.parse::<RepoSlug>().is_ok();
+        if view.kind == "choice" && !repo_typed && !view.choices.iter().any(|c| c == input) {
             // A fragment that identifies exactly one configured choice selects it.
             let mut hits = view.choices.iter().filter(|c| c.contains(input));
             match (hits.next(), hits.next()) {
@@ -263,6 +366,23 @@ impl WizardRun {
             return InputCheck::Ok;
         };
         let step = v.prompt;
+        if is_repo_step(w, self.step) {
+            // Empty input takes the highlighted row; with no rows at all Enter says why.
+            return if typed.trim().is_empty() {
+                if self.matches(w, cfg, typed).is_empty() {
+                    InputCheck::Empty { step }
+                } else {
+                    InputCheck::Ok
+                }
+            } else if self.matches(w, cfg, typed).is_empty() && self.searching.is_none() {
+                InputCheck::NoMatch {
+                    step,
+                    typed: typed.trim().to_string(),
+                }
+            } else {
+                InputCheck::Ok
+            };
+        }
         if v.kind == "choice" {
             // No input = the highlighted (first) choice; a step without choices is refused
             // by `submit` in its own words.
@@ -316,4 +436,111 @@ pub fn inline_problem(st: &crate::model::UiState, cfg: &Config) -> Option<String
     matches!(st.mode, crate::model::Mode::Wizard)
         .then(|| check_state(st, cfg).inline())
         .flatten()
+}
+
+/// The query the shell should search for now, if any: the wizard is on its repository
+/// step, the text is long enough, and it was neither searched nor is being searched. The
+/// shell calls this once the input has been still for [`SEARCH_DEBOUNCE_MS`].
+pub fn wants_search(st: &crate::model::UiState, cfg: &Config) -> Option<String> {
+    if !matches!(st.mode, crate::model::Mode::Wizard) {
+        return None;
+    }
+    let run = st.wizard.as_ref()?;
+    let w = cfg.wizard.iter().find(|w| w.id == run.id)?;
+    if !is_repo_step(w, run.step) {
+        return None;
+    }
+    let q = st.input.trim();
+    (q.chars().count() >= SEARCH_MIN_CHARS
+        && run.found_for != q
+        && run.searching.as_deref() != Some(q))
+    .then(|| q.to_string())
+}
+
+/// The search for `query` started.
+pub fn search_started(st: &mut crate::model::UiState, query: &str) {
+    if let Some(run) = st.wizard.as_mut() {
+        run.searching = Some(query.to_string());
+    }
+}
+
+/// Results of the search for `query`. Results for text no longer in the input are dropped;
+/// the highlight does not move.
+pub fn search_done(
+    st: &mut crate::model::UiState,
+    query: &str,
+    hits: Vec<neil_core::onboard::pick::Found>,
+) {
+    let typed = st.input.trim().to_string();
+    let Some(run) = st.wizard.as_mut() else {
+        return;
+    };
+    if run.searching.as_deref() == Some(query) {
+        run.searching = None;
+    }
+    if typed != query {
+        return;
+    }
+    run.found_for = query.to_string();
+    run.found = hits
+        .into_iter()
+        .take(FOUND_MAX)
+        .map(|f| {
+            let tag = match f.source {
+                neil_core::onboard::pick::Source::Local => RepoTag::Local,
+                neil_core::onboard::pick::Source::GitHub => RepoTag::GitHub,
+            };
+            (f.slug.to_string(), tag)
+        })
+        .collect();
+}
+
+/// Prompt-bar extras for the repository step: tags, the "Found" divider, the quiet note
+/// and the placeholder.
+pub fn repo_prompt(st: &crate::model::UiState, cfg: &Config, v: &mut crate::view::PromptView) {
+    let Some(run) = st.wizard.as_ref() else {
+        return;
+    };
+    let Some(w) = cfg.wizard.iter().find(|w| w.id == run.id) else {
+        return;
+    };
+    if !is_repo_step(w, run.step) {
+        return;
+    }
+    let rows = run.repo_rows(w, cfg, &st.input);
+    let t = st.input.trim();
+    v.list = true;
+    v.placeholder = Some("Repository — type to search".into());
+    v.found_at = rows.iter().position(|(_, tag)| tag.found());
+    v.tags = rows
+        .iter()
+        .map(|(_, tag)| tag.label().to_string())
+        .collect();
+    // No scroll containers (blitz): show a window of rows that follows the highlight.
+    if let Some(p) = v.picked
+        && v.choices.len() > ROWS_SHOWN
+    {
+        let start = p.saturating_sub(ROWS_SHOWN - 1);
+        let end = (start + ROWS_SHOWN).min(v.choices.len());
+        v.choices = v.choices[start..end].to_vec();
+        v.tags = v.tags[start..end].to_vec();
+        v.picked = Some(p - start);
+        v.found_at = v
+            .found_at
+            .filter(|f| (start..end).contains(f))
+            .map(|f| f - start);
+    }
+    v.note = if run.searching.is_some() {
+        Some("Searching…".into())
+    } else if t.is_empty() && rows.is_empty() {
+        Some("No repositories listed. Type owner/name, or let Neil find them.".into())
+    } else if !t.is_empty() && run.found_for == t && v.found_at.is_none() {
+        Some(if rows.is_empty() {
+            "No match. Type owner/name.".into()
+        } else {
+            "Nothing else found.".into()
+        })
+    } else {
+        None
+    };
 }

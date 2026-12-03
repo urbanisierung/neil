@@ -55,6 +55,9 @@ pub struct InitArgs {
     /// List no repositories
     #[arg(long, conflicts_with = "repo")]
     pub no_repos: bool,
+    /// Also offer your GitHub repositories (`gh repo list`; needs `gh auth login`)
+    #[arg(long)]
+    pub gh_repos: bool,
     /// Turn desktop notifications off
     #[arg(long)]
     pub no_notify: bool,
@@ -73,6 +76,7 @@ impl InitArgs {
             || !self.work_dir.is_empty()
             || !self.repo.is_empty()
             || self.no_repos
+            || self.gh_repos
             || self.no_notify
             || self.web.is_some()
     }
@@ -216,6 +220,31 @@ pub fn run(a: InitArgs, explicit: Option<&Path>) -> Result<ExitCode> {
     if a.no_repos {
         answers.repos.clear();
     }
+    // GitHub repositories: offered in the questions when gh is logged in; with --yes
+    // they are added only when asked for with --gh-repos.
+    let gh_repos: Vec<String> = match (det.gh, probe.which("gh")) {
+        (neil_core::onboard::Gh::Ready, Some(gh)) if a.gh_repos || !noninteractive => {
+            neil_core::onboard::pick::gh_repo_list(
+                &probe,
+                &gh,
+                neil_core::onboard::pick::GH_LIST_LIMIT,
+            )
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+        }
+        _ => vec![],
+    };
+    if a.gh_repos && noninteractive && !a.no_repos {
+        if det.gh != neil_core::onboard::Gh::Ready {
+            eprintln!("neil: warning: --gh-repos: gh is not logged in (run: gh auth login)");
+        }
+        for r in &gh_repos {
+            if !answers.repos.contains(r) {
+                answers.repos.push(r.clone());
+            }
+        }
+    }
     if !a.repo.is_empty() {
         answers.repos = a.repo.clone();
     }
@@ -251,6 +280,7 @@ pub fn run(a: InitArgs, explicit: Option<&Path>) -> Result<ExitCode> {
             &det,
             &mut answers,
             &probe,
+            &gh_repos,
         )?;
         match outcome {
             Outcome::Done => {}
@@ -381,6 +411,52 @@ fn list(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// Numbered rows a question prints at most.
+const LIST_SHOWN: usize = 30;
+
+/// Folders offered at the folder question: detected work folders, then recently changed
+/// repository folders, with what is known about each.
+fn folder_choices(det: &Detected, answers: &Answers) -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = det
+        .work_dirs
+        .iter()
+        .map(|d| {
+            (
+                d.path.display().to_string(),
+                format!("{} repositories", d.repos),
+            )
+        })
+        .collect();
+    for d in &det.recent_dirs {
+        let p = d.display().to_string();
+        if !v.iter().any(|(x, _)| *x == p) {
+            v.push((p, "recent repository".into()));
+        }
+    }
+    for d in &answers.work_dirs {
+        if !v.iter().any(|(x, _)| x == d) {
+            v.push((d.clone(), "configured".into()));
+        }
+    }
+    v.truncate(LIST_SHOWN);
+    v
+}
+
+/// `3` → the third offered item; anything else as typed.
+fn by_number(items: &[String], offered: &[String]) -> Vec<String> {
+    items
+        .iter()
+        .map(|t| {
+            t.parse::<usize>()
+                .ok()
+                .and_then(|n| n.checked_sub(1))
+                .and_then(|i| offered.get(i))
+                .cloned()
+                .unwrap_or_else(|| t.clone())
+        })
+        .collect()
+}
+
 fn explain(w: &mut dyn Write, key: &str) -> std::io::Result<()> {
     if let Some(d) = docs::get(key) {
         writeln!(w, "  {} (default: {})", d.summary, d.default)?;
@@ -407,6 +483,7 @@ pub fn run_interactive(
     det: &Detected,
     answers: &mut Answers,
     probe: &dyn Probe,
+    gh_repos: &[String],
 ) -> std::io::Result<Outcome> {
     macro_rules! input {
         ($p:expr) => {
@@ -424,6 +501,7 @@ pub fn run_interactive(
             _ => writeln!(w, "Choose 1, 2 or 3.")?,
         }
     }
+    writeln!(w, "Profile: {}", answers.profile)?;
 
     if !matches!(det.claude, Claude::Found { .. }) {
         explain(w, "global.claude_bin")?;
@@ -479,10 +557,15 @@ pub fn run_interactive(
     }
     if !skipped_location && answers.location == Some(Location::Local) {
         explain(w, "profiles.<p>.work_dirs")?;
+        let offered = folder_choices(det, answers);
+        writeln!(w, "Folders for local sessions")?;
+        for (i, (p, d)) in offered.iter().enumerate() {
+            writeln!(w, "  {}) {p:<28} {d}", i + 1)?;
+        }
         loop {
             let dflt = answers.work_dirs.join(", ");
             let t = input!(&format!(
-                "Folders local sessions may work in, comma separated, s to skip [{dflt}]:"
+                "Numbers (1,2) or paths, comma separated, Enter for [{dflt}], s to skip:"
             ));
             if t == "s" {
                 answers.skip(Step::Location);
@@ -491,7 +574,8 @@ pub fn run_interactive(
             if t.is_empty() {
                 break;
             }
-            let dirs = list(&t);
+            let offered: Vec<String> = offered.iter().map(|(p, _)| p.clone()).collect();
+            let dirs = by_number(&list(&t), &offered);
             match first_bad(answers, Field::WorkDir, &dirs, probe) {
                 Some(m) => writeln!(w, "{m}")?,
                 None => {
@@ -504,11 +588,36 @@ pub fn run_interactive(
 
     // Repositories.
     explain(w, "repos.slug")?;
+    let mut offered: Vec<String> = det.repos.iter().map(ToString::to_string).collect();
+    let local = offered.len();
+    for g in gh_repos {
+        if !offered.contains(g) {
+            offered.push(g.clone());
+        }
+    }
+    if gh_repos.is_empty() && det.gh != neil_core::onboard::Gh::Ready {
+        writeln!(w, "GitHub: not signed in (gh auth login)")?;
+    }
+    for (i, r) in offered.iter().enumerate().take(LIST_SHOWN) {
+        let tag = if i < local { "local" } else { "GitHub" };
+        writeln!(w, "  {}) {r:<36} {tag}", i + 1)?;
+    }
+    if offered.len() > LIST_SHOWN {
+        writeln!(
+            w,
+            "  … {} more (type owner/name)",
+            offered.len() - LIST_SHOWN
+        )?;
+    }
     loop {
         let dflt = answers.repos.join(", ");
         let t = input!(&format!(
-            "Repositories to offer, owner/name comma separated, s to skip [{dflt}]:"
+            "Numbers or owner/name, comma separated, a for all local, s to skip [{dflt}]:"
         ));
+        if t == "a" {
+            answers.repos = offered[..local].to_vec();
+            break;
+        }
         if t == "s" {
             answers.skip(Step::Repos);
             break;
@@ -516,7 +625,7 @@ pub fn run_interactive(
         if t.is_empty() {
             break;
         }
-        let repos = list(&t);
+        let repos = by_number(&list(&t), &offered);
         match first_bad(answers, Field::Repo, &repos, probe) {
             Some(m) => writeln!(w, "{m}")?,
             None => {
@@ -584,8 +693,65 @@ mod tests {
         let det = Detected::fixture_all_found();
         let mut a = Answers::suggest(&det, &Config::default());
         let mut out = Vec::new();
-        let o = run_interactive(&mut input.as_bytes(), &mut out, &det, &mut a, &Fake).unwrap();
+        let o = run_interactive(&mut input.as_bytes(), &mut out, &det, &mut a, &Fake, &[]).unwrap();
         (o, a, String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn numbers_pick_offered_folders_and_repos() {
+        let det = Detected {
+            work_dirs: vec![neil_core::onboard::DirHit {
+                path: "/ok/src".into(),
+                repos: 3,
+            }],
+            recent_dirs: vec!["/ok/src/api".into()],
+            ..Detected::fixture_all_found()
+        };
+        let mut a = Answers::suggest(&det, &Config::default());
+        let mut out = Vec::new();
+        let gh = ["acme/billing".to_string()];
+        let o = run_interactive(
+            &mut "2\nlocal\n2, /ok/x\n1,4\n\n".as_bytes(),
+            &mut out,
+            &det,
+            &mut a,
+            &Fake,
+            &gh,
+        )
+        .unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(o, Outcome::Done);
+        assert!(out.contains("Profile: default"), "{out}");
+        assert!(out.contains("1) /ok/src"), "{out}");
+        assert!(
+            out.contains("acme/billing") && out.contains("GitHub"),
+            "{out}"
+        );
+        assert_eq!(a.work_dirs, ["/ok/src/api", "/ok/x"]);
+        assert_eq!(a.repos, ["acme/api", "acme/billing"]);
+    }
+
+    #[test]
+    fn all_local_and_no_gh_note() {
+        let det = Detected {
+            gh: neil_core::onboard::Gh::NotLoggedIn,
+            ..Detected::fixture_all_found()
+        };
+        let mut a = Answers::suggest(&det, &Config::default());
+        a.repos.clear();
+        let mut out = Vec::new();
+        run_interactive(
+            &mut "2\n\na\n\n".as_bytes(),
+            &mut out,
+            &det,
+            &mut a,
+            &Fake,
+            &[],
+        )
+        .unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains("GitHub: not signed in"), "{out}");
+        assert_eq!(a.repos.len(), 3);
     }
 
     #[test]

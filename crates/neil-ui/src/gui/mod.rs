@@ -110,6 +110,27 @@ pub type OpenFileFn = dyn Fn(&std::path::Path, Option<usize>) -> Result<(), Stri
 pub type CheckConfigFn = dyn Fn() -> Result<(), Vec<neil_core::Located>> + Send + Sync;
 /// Sends one test desktop notification.
 pub type TestNotifyFn = dyn Fn() -> Result<(), String> + Send + Sync;
+/// Folder completions for what is typed in the folder box (`pick::complete_dir`).
+pub type CompleteFn = dyn Fn(&str) -> Vec<String> + Send + Sync;
+/// The user's GitHub repositories (`gh repo list`); `None` when `gh` failed.
+pub type GhReposFn = dyn Fn() -> Option<Vec<String>> + Send + Sync;
+/// Opens the OS folder picker and waits for it: `Ok(None)` when cancelled, `Err` when
+/// there is no picker. Only ever called on a blocking thread.
+pub type PickFolderFn = dyn Fn() -> Result<Option<std::path::PathBuf>, String> + Send + Sync;
+/// Repository search for the new-session picker (`pick::RepoFinder::search`).
+pub type FindReposFn = dyn Fn(&str) -> Vec<neil_core::onboard::pick::Found> + Send + Sync;
+
+/// The OS folder picker: the XDG desktop portal on Linux (works on Wayland and X11, no
+/// GTK), the native dialog on macOS and Windows.
+pub fn pick_folder_os() -> Result<Option<std::path::PathBuf>, String> {
+    if cfg!(target_os = "linux") && std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
+        return Err("no desktop portal".into());
+    }
+    Ok(rfd::FileDialog::new()
+        .set_title("Folder for local sessions")
+        .set_directory(std::env::var_os("HOME").unwrap_or_default())
+        .pick_folder())
+}
 
 /// First-run setup (onboarding S01–S06). `None` on `GuiHandle` leaves setup out entirely
 /// (no badge, no palette group, no plan).
@@ -132,6 +153,9 @@ pub struct SetupHooks {
     pub no_setup: bool,
     /// Label and path shown by "Settings: show config and log paths" (config file, log).
     pub paths: Vec<(String, String)>,
+    pub complete: Arc<CompleteFn>,
+    pub gh_repos: Arc<GhReposFn>,
+    pub pick_folder: Arc<PickFolderFn>,
 }
 
 /// Everything the GUI needs; built by `neil-desktop::wire`.
@@ -173,6 +197,8 @@ pub struct GuiHandle {
     /// Where the view preferences live (`prefs.rs`): the configured data dir, or the
     /// demo's throwaway dir. `None` = nothing is loaded or saved.
     pub prefs_dir: Option<std::path::PathBuf>,
+    /// Repository search of the new-session picker (`None`: configured ones only).
+    pub find_repos: Option<Arc<FindReposFn>>,
     /// Commands contributed by enabled plugins.
     pub plugins: PluginHooks,
     /// First-run setup, safe mode and the config status (`None`: off).
