@@ -180,7 +180,6 @@ pub struct Detected {
     pub login: Login,
     /// Suffixes of `~/.claude-<name>` folders that hold a credentials file.
     pub extra_logins: Vec<String>,
-    pub cloud_env_id: Option<String>,
     /// Ranked, most repositories first.
     pub work_dirs: Vec<DirHit>,
     pub repos: Vec<RepoSlug>,
@@ -214,7 +213,6 @@ impl Detected {
             },
             login: Login::Present,
             extra_logins: vec![],
-            cloud_env_id: None,
             work_dirs: vec![
                 DirHit {
                     path: "~/src".into(),
@@ -320,11 +318,7 @@ pub fn detect_profile(
         });
         let claude = s.spawn(|| {
             let claude = claude_until(p, &cr.bin, home, l, deadline);
-            (
-                claude,
-                extra_logins(p, home),
-                p.env("CLAUDE_CODE_REMOTE_ENVIRONMENT_ID"),
-            )
+            (claude, extra_logins(p, home))
         });
         let dirs = s.spawn(|| {
             let (work_dirs, dirs) = work_dirs(p, home, cwd, l, deadline);
@@ -349,7 +343,7 @@ pub fn detect_profile(
             };
             (p.which("git"), gh, p.which("narro"), opencode)
         });
-        let (claude, extra_logins, cloud_env_id) = claude.join().unwrap_or_default();
+        let (claude, extra_logins) = claude.join().unwrap_or_default();
         let login = login.join().unwrap_or_default();
         let (work_dirs, recent_dirs, local_repos) = dirs.join().unwrap_or_default();
         let repos = local_repos.iter().map(|r| r.slug.clone()).collect();
@@ -365,7 +359,6 @@ pub fn detect_profile(
             claude,
             login,
             extra_logins,
-            cloud_env_id,
             work_dirs,
             repos,
             local_repos,

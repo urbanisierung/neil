@@ -154,7 +154,6 @@ one trait (`Probe`) so tests inject results.
 | Claude version | `<bin> --version` | Shown; warn below the minimum Neil supports |
 | Claude login | A2 | Status line only |
 | Extra logins | Folders `~/.claude-*` holding a credentials file | Offer "add a profile" |
-| Cloud environment id | `CLAUDE_CODE_REMOTE_ENVIRONMENT_ID` in the environment | `[[environments]] cloud_env_id` prefill |
 | Work folders | Git root of the current directory → its parent; existing `~/src`, `~/code`, `~/projects`, `~/dev`, `~/work`, `~/repos`, `~/git`, `~/Developer`. Ranked by number of git repositories (depth ≤ 2). Never `~` itself, never a hidden folder. | `profiles.<p>.work_dirs` |
 | Repositories | `origin` URL of git repositories under the chosen work folders (depth ≤ 2, max 200 folders read), GitHub remotes only, de-duplicated, most recently changed first | `[[repos]] slug` |
 | `git` | `PATH` | Needed for the two rows above; otherwise they show "git not found" |

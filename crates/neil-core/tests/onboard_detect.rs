@@ -500,12 +500,15 @@ fn read_only() {
 }
 
 #[test]
-fn env_cloud_id() {
+fn no_cloud_environment_from_the_environment() {
+    // claude reads no such variable (its cloud environment is the
+    // `remote.defaultEnvironmentId` setting), so detection does not offer it either.
     let mut p = FakeProbe::default();
     p.env
-        .insert("CLAUDE_CODE_REMOTE_ENVIRONMENT_ID".into(), "abc".into());
-    assert_eq!(run(&p).cloud_env_id.as_deref(), Some("abc"));
-    assert_eq!(run(&FakeProbe::default()).cloud_env_id, None);
+        .insert("CLAUDE_CODE_REMOTE_ENVIRONMENT_ID".into(), "env_abc".into());
+    let json = serde_json::to_string(&run(&p)).unwrap();
+    assert!(!json.contains("env_abc"), "{json}");
+    assert!(!json.contains("cloud_env_id"), "{json}");
 }
 
 #[test]
