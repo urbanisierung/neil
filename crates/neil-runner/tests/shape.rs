@@ -488,6 +488,70 @@ fn process_env_is_allowlisted() {
     assert!(!n.contains(&"GITHUB_TOKEN"));
 }
 
+/// gh reads its stored login from the OS keyring (D-Bus on Linux) or its config dir, and
+/// needs proxy / CA settings to reach the API; without them it reports "not logged in".
+#[test]
+fn process_env_keeps_what_gh_needs_for_auth_and_network() {
+    let keep = [
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_RUNTIME_DIR",
+        "XDG_CACHE_HOME",
+        "XDG_STATE_HOME",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "NO_PROXY",
+        "ALL_PROXY",
+        "https_proxy",
+        "http_proxy",
+        "no_proxy",
+        "all_proxy",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "USER",
+        "LOGNAME",
+        "LANG",
+    ];
+    let drop = [
+        "GITHUB_TOKEN",
+        "GITHUB_ENTERPRISE_TOKEN",
+        "NEIL_SECRET_X",
+        "ANTHROPIC_API_KEY",
+        "SSH_AUTH_SOCK",
+        "LD_PRELOAD",
+    ];
+    let p = ProcessExec::from_env(
+        keep.iter()
+            .chain(drop.iter())
+            .map(|k| (k.to_string(), "v".to_string())),
+    );
+    let n = p.env_names();
+    for k in keep {
+        assert!(n.contains(&k), "{k} kept");
+    }
+    for k in drop {
+        assert!(!n.contains(&k), "{k} dropped");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn process_env_keeps_windows_profile_vars() {
+    let keep = [
+        "APPDATA",
+        "LOCALAPPDATA",
+        "USERPROFILE",
+        "SystemRoot",
+        "TEMP",
+    ];
+    let p = ProcessExec::from_env(keep.map(|k| (k.to_string(), "v".to_string())));
+    let n = p.env_names();
+    for k in keep {
+        assert!(n.contains(&k), "{k} kept");
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn process_exec_clears_env_no_shell() {

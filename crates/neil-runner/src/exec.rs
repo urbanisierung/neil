@@ -27,16 +27,68 @@ pub struct ProcessExec {
     env: Vec<(String, String)>,
 }
 
+/// Inherited variables besides `GH_*`: what `gh` / `git` need to find their stored login
+/// (config dir, OS keyring over D-Bus), reach the network (proxy, CA bundle) and run.
+/// No other token: `GITHUB_TOKEN` and friends are not passed (see `docs/SECURITY.md`).
+const KEEP_ENV: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "LANG",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_STATE_HOME",
+    "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NO_PROXY",
+    "ALL_PROXY",
+    "https_proxy",
+    "http_proxy",
+    "no_proxy",
+    "all_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+];
+
+/// Windows only (names compared case-insensitively there): profile and config dirs gh
+/// keeps its login under, and what a Go / Git for Windows binary needs to start.
+const KEEP_ENV_WINDOWS: &[&str] = &[
+    "APPDATA",
+    "LOCALAPPDATA",
+    "USERPROFILE",
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "WINDIR",
+    "PROGRAMDATA",
+    "TEMP",
+    "TMP",
+    "PATHEXT",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "USERNAME",
+];
+
+fn keep_env(k: &str) -> bool {
+    k.starts_with("GH_")
+        || KEEP_ENV.contains(&k)
+        || (cfg!(windows)
+            && (KEEP_ENV_WINDOWS.iter().any(|w| w.eq_ignore_ascii_case(k))
+                || KEEP_ENV.iter().any(|w| w.eq_ignore_ascii_case(k))))
+}
+
 impl ProcessExec {
     pub fn new() -> Self {
         Self::from_env(std::env::vars())
     }
-    /// Keeps only `PATH`, `HOME` and `GH_*`, then forces non-interactive flags.
+    /// Keeps only `GH_*` and the explicit [`KEEP_ENV`] allowlist (plus [`KEEP_ENV_WINDOWS`]
+    /// on Windows), then forces non-interactive flags.
     pub fn from_env(vars: impl IntoIterator<Item = (String, String)>) -> Self {
-        let mut env: Vec<(String, String)> = vars
-            .into_iter()
-            .filter(|(k, _)| k == "PATH" || k == "HOME" || k.starts_with("GH_"))
-            .collect();
+        let mut env: Vec<(String, String)> =
+            vars.into_iter().filter(|(k, _)| keep_env(k)).collect();
         for (k, v) in [
             ("GH_PROMPT_DISABLED", "1"),
             ("GH_NO_UPDATE_NOTIFIER", "1"),
