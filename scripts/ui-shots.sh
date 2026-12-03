@@ -39,7 +39,8 @@ start_x() { # width height
   sleep 1
 }
 launch() { # args...
-  DISPLAY=$DISP "$BIN" "$@" >"$TMP/app.log" 2>&1 &
+  # Stay attached: the script watches the process and kills it between shots.
+  NEIL_FOREGROUND=1 DISPLAY=$DISP "$BIN" "$@" >"$TMP/app.log" 2>&1 &
   APP=$!
   for _ in $(seq 50); do
     WIN=$(DISPLAY=$DISP xdotool search --onlyvisible --name . 2>/dev/null | head -1 || true)
