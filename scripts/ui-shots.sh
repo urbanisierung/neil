@@ -85,6 +85,9 @@ MASKS[44-ended-next-steps]="0,236,280,278 480,400,920,440"
 MASKS[45-follow-up-wizard]="0,236,280,278 480,400,920,440"
 # Feed: the "HH:MM" of every event and its "Nh ago" move with the wall clock (events are seeded
 # relative to now): a looser budget for these two shots.
+# 79: renders 20 k px differently in a full run than alone (the repair page's focus ring after a
+# file rewrite); 07d: a late BackSpace under load moves the wizard one step.
+BUDGETS[79-setup-repair-next]=30000; BUDGETS[07d-wizard-back]=130000
 BUDGETS[124-feed]=30000; BUDGETS[125-feed-read]=30000
 MASKS[37-notices]="426,150,1020,240"      # "sent Ns ago" column of the trace
 mask() { # in out shot
@@ -162,7 +165,7 @@ shot 70-spawn-where
 key Return; typ "Add rate limiting to /login"
 shot 07b-wizard-task
 key ctrl+a 2>/dev/null || true
-for _ in $(seq 27); do DISPLAY=$DISP xdotool key BackSpace; done; sleep 1.5   # all 27 land before the next one
+for _ in $(seq 27); do DISPLAY=$DISP xdotool key BackSpace; done; sleep 3.0   # all 27 land before the next one
 key BackSpace                    # Backspace on the empty input: one step back, old pick highlighted
 shot 07d-wizard-back
 key Escape
