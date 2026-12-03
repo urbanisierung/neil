@@ -1,4 +1,5 @@
 pub mod docs;
+pub mod hot;
 pub mod load;
 pub mod narrow;
 pub mod profile;
