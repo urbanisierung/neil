@@ -7,7 +7,7 @@ use crate::config::{Config, docs, load_str};
 use crate::error::ConfigError;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value};
+use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, TableLike, Value};
 
 /// Header written at the top of a new file.
 pub const HEADER: &str =
@@ -26,6 +26,9 @@ pub struct Edits {
     pub remove_repos: Vec<String>,
     /// Local checkout of an added repository (`slug`, path), written as its `path`.
     pub repo_paths: Vec<(String, String)>,
+    /// Dotted key paths to remove (`global.bogus`, `repos[1].what`), applied first. A path
+    /// that does not exist is a conflict.
+    pub remove: Vec<String>,
 }
 
 /// How [`render`] treats an existing file.
@@ -118,6 +121,14 @@ fn set_key(
     let mut table: &mut Table = doc.as_table_mut();
     for (i, seg) in parents.iter().enumerate() {
         let is_last_parent = i + 1 == parents.len();
+        if let (name, Some(ix)) = segment(seg) {
+            table = table
+                .get_mut(name)
+                .and_then(Item::as_array_of_tables_mut)
+                .and_then(|a| a.get_mut(ix))
+                .ok_or_else(|| conflict(&format!("no {seg}")))?;
+            continue;
+        }
         if !table.contains_key(seg) {
             let mut t = Table::new();
             t.set_implicit(!is_last_parent);
@@ -154,6 +165,96 @@ fn set_key(
     Ok(())
 }
 
+/// `repos[1]` -> (`repos`, Some(1)); `global` -> (`global`, None).
+fn segment(seg: &str) -> (&str, Option<usize>) {
+    seg.strip_suffix(']')
+        .and_then(|s| s.split_once('['))
+        .and_then(|(n, i)| Some((n, Some(i.parse().ok()?))))
+        .unwrap_or((seg, None))
+}
+
+fn remove_key(doc: &mut DocumentMut, path: &str) -> Result<(), WriteError> {
+    let missing = || WriteError::Conflict(path.to_string(), "no such key".into());
+    let segs: Vec<&str> = path.split('.').collect();
+    let (last, parents) = segs.split_last().ok_or_else(missing)?;
+    let mut t: &mut dyn TableLike = doc.as_table_mut();
+    for seg in parents {
+        let (name, ix) = segment(seg);
+        let item = t.get_mut(name).ok_or_else(missing)?;
+        t = match ix {
+            Some(i) => item
+                .as_array_of_tables_mut()
+                .and_then(|a| a.get_mut(i))
+                .map(|t| t as &mut dyn TableLike),
+            None => item.as_table_like_mut(),
+        }
+        .ok_or_else(missing)?;
+    }
+    match segment(last) {
+        (name, Some(i)) => {
+            let a = t
+                .get_mut(name)
+                .and_then(Item::as_array_of_tables_mut)
+                .filter(|a| i < a.len())
+                .ok_or_else(missing)?;
+            a.remove(i);
+        }
+        (name, None) => {
+            t.remove(name).ok_or_else(missing)?;
+        }
+    }
+    Ok(())
+}
+
+/// Every key of `t` under `prefix`, depth first, with its span.
+fn key_spans(t: &dyn TableLike, prefix: &str, out: &mut Vec<(String, std::ops::Range<usize>)>) {
+    for (name, item) in t.iter() {
+        let p = if prefix.is_empty() {
+            name.to_string()
+        } else {
+            format!("{prefix}.{name}")
+        };
+        if let Some(span) = t.get_key_value(name).and_then(|(k, _)| k.span()) {
+            out.push((p.clone(), span));
+        }
+        if let Some(a) = item.as_array_of_tables() {
+            for (i, sub) in a.iter().enumerate() {
+                key_spans(sub, &format!("{p}[{i}]"), out);
+            }
+        } else if let Some(sub) = item.as_table_like() {
+            key_spans(sub, &p, out);
+        }
+    }
+}
+
+/// The dotted path (`repos[1].what`) of the key at a 1-based `line`/`col`, as a parse error
+/// reports it: the key whose name covers the position, else the last key starting before it
+/// on that line.
+pub fn key_path_at(text: &str, line: usize, col: usize) -> Option<String> {
+    let doc = toml_edit::Document::parse(text).ok()?;
+    let start = text
+        .split_inclusive('\n')
+        .take(line.checked_sub(1)?)
+        .map(str::len)
+        .sum::<usize>();
+    let line_text = text.get(start..)?.lines().next().unwrap_or("");
+    let off = start
+        + line_text
+            .char_indices()
+            .nth(col.saturating_sub(1))
+            .map_or(line_text.len(), |(i, _)| i);
+    let end = start + line_text.len();
+    let mut keys = Vec::new();
+    key_spans(doc.as_table(), "", &mut keys);
+    if let Some((p, _)) = keys.iter().find(|(_, s)| s.contains(&off)) {
+        return Some(p.clone());
+    }
+    keys.into_iter()
+        .filter(|(_, s)| s.start >= start && s.start <= off.min(end))
+        .max_by_key(|(_, s)| s.start)
+        .map(|(p, _)| p)
+}
+
 fn slug_of(t: &Table) -> Option<&str> {
     t.get("slug").and_then(Item::as_str)
 }
@@ -178,6 +279,84 @@ pub fn render(
     mode: Mode,
     validate: &dyn Fn(&Config) -> Result<(), Vec<ConfigError>>,
 ) -> Result<String, WriteError> {
+    let text = apply(existing, edits, mode)?;
+    let cfg = load_str(&text).map_err(|e| WriteError::Invalid(vec![e]))?;
+    validate(&cfg).map_err(WriteError::Invalid)?;
+    Ok(text)
+}
+
+/// Like [`render`] in [`Mode::Edit`], for repairs: the result may still be invalid, as long as
+/// it has no problem `existing` did not have (compared without line and column).
+///
+/// # Errors
+/// As [`render`]; `Invalid` lists only the new problems.
+pub fn render_repair(
+    existing: &str,
+    edits: &Edits,
+    validate: &dyn Fn(&Config) -> Result<(), Vec<ConfigError>>,
+) -> Result<String, WriteError> {
+    let text = apply(Some(existing), edits, Mode::Edit)?;
+    let before: std::collections::HashSet<String> = problems(existing, validate)
+        .into_iter()
+        .map(|(k, _)| k)
+        .collect();
+    let new: Vec<ConfigError> = problems(&text, validate)
+        .into_iter()
+        .filter(|(k, _)| !before.contains(k))
+        .map(|(_, e)| e)
+        .collect();
+    if new.is_empty() {
+        Ok(text)
+    } else {
+        Err(WriteError::Invalid(new))
+    }
+}
+
+/// Every problem of `text`, keyed without position. A parse stops at the first unknown key,
+/// so each one found is removed from a scratch copy and the parse retried.
+fn problems(
+    text: &str,
+    validate: &dyn Fn(&Config) -> Result<(), Vec<ConfigError>>,
+) -> Vec<(String, ConfigError)> {
+    const MAX: usize = 64;
+    let mut t = text.to_string();
+    let mut out = Vec::new();
+    for _ in 0..MAX {
+        let err = match load_str(&t) {
+            Ok(cfg) => {
+                let es = validate(&cfg).err().unwrap_or_default();
+                out.extend(es.into_iter().map(|e| (e.to_string(), e)));
+                break;
+            }
+            Err(e) => e,
+        };
+        let (key, removable) = match &err {
+            ConfigError::Parse { line, col, msg } => {
+                let k = key_path_at(&t, *line, *col);
+                let unknown = msg.starts_with("unknown field");
+                (
+                    format!("{}: {msg}", k.as_deref().unwrap_or("")),
+                    k.filter(|_| unknown),
+                )
+            }
+            ConfigError::Invalid { path, .. } => (err.to_string(), Some(path.clone())),
+            e => (e.to_string(), None),
+        };
+        out.push((key, err));
+        let Some(mut doc) = removable.and_then(|k| {
+            let mut d: DocumentMut = t.parse().ok()?;
+            remove_key(&mut d, &k).ok()?;
+            Some(d)
+        }) else {
+            break;
+        };
+        t = std::mem::take(&mut doc).to_string();
+    }
+    out
+}
+
+/// Apply `edits` to the document text, without loading or validating the result.
+fn apply(existing: Option<&str>, edits: &Edits, mode: Mode) -> Result<String, WriteError> {
     for (p, v) in &edits.sets {
         if p.split('.').any(is_secret) {
             return Err(WriteError::Secret(p.clone()));
@@ -194,6 +373,11 @@ pub fn render(
         .parse()
         .map_err(|e: toml_edit::TomlError| WriteError::Parse(e.to_string()))?;
     let merge = mode == Mode::Merge;
+    if !merge {
+        for p in &edits.remove {
+            remove_key(&mut doc, p)?;
+        }
+    }
 
     if !merge
         && !edits.remove_repos.is_empty()
@@ -246,8 +430,6 @@ pub fn render(
     } else {
         body
     };
-    let cfg = load_str(&text).map_err(|e| WriteError::Invalid(vec![e]))?;
-    validate(&cfg).map_err(WriteError::Invalid)?;
     Ok(text)
 }
 
