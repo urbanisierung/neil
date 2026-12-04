@@ -51,6 +51,7 @@ pub fn PillView(pill: Pill, chip: bool, onaction: EventHandler<Action>) -> Eleme
     rsx! {
         span {
             class: "{kind}{on}{click}",
+            title: crate::profiles::pill_tip(&pill),
             onclick: move |_| {
                 if let Some(a) = action.clone() {
                     onaction.call(a);

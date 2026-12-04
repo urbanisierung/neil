@@ -398,6 +398,8 @@ pub struct UiState {
     pub profile: String,
     /// Fleet narrowed to sessions of the active profile.
     pub profile_only: bool,
+    /// Running as `--instance NAME`: pinned to one profile, so switching is off.
+    pub profile_pinned: bool,
     /// Palette commands contributed by enabled plugins granted `palette`.
     pub plugin_commands: Vec<PluginCommand>,
     /// First-run setup as the shell knows it. `None` (the default) leaves the setup palette

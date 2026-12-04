@@ -309,6 +309,7 @@ fn Main() -> Element {
         let mut st = UiState {
             profiles: crate::profiles::tags(&h.cfg),
             profile: h.orch.active_profile(),
+            profile_pinned: neil_core::config::instance().is_some(),
             plugin_commands: h.plugins.commands.clone(),
             ..UiState::default()
         };

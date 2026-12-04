@@ -691,6 +691,9 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             }
             vec![]
         }
+        Action::SwitchProfile(_) | Action::ProfilePicker if st.profile_pinned => {
+            toast(st, crate::profiles::PINNED_TIP)
+        }
         Action::SwitchProfile(name) => {
             if !neil_core::config::profile_names(ctx.cfg).contains(&name) {
                 return toast(st, &format!("No profile named “{name}” in config"));

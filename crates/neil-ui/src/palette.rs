@@ -244,7 +244,7 @@ fn commands(
     );
     // Profiles: only with more than one. Entries are names from config, never free text.
     if st.profiles.len() > 1 {
-        for p in &st.profiles {
+        for p in st.profiles.iter().filter(|_| !st.profile_pinned) {
             let mut label = crate::profiles::switch_label(p);
             if p.name == st.profile {
                 label.push_str(" (current)");

@@ -104,9 +104,13 @@ pub fn chips(st: &UiState) -> (Option<Pill>, Option<Pill>) {
     }
     let who = Pill {
         light: None,
-        label: format!("profile: {}", active_label(st)),
+        label: if st.profile_pinned {
+            format!("profile: {} (pinned)", active_label(st))
+        } else {
+            format!("profile: {}", active_label(st))
+        },
         active: false,
-        action: Some(Action::ProfilePicker),
+        action: (!st.profile_pinned).then_some(Action::ProfilePicker),
     };
     let only = Pill {
         light: None,
@@ -115,6 +119,14 @@ pub fn chips(st: &UiState) -> (Option<Pill>, Option<Pill>) {
         action: Some(Action::ToggleProfileFilter),
     };
     (Some(who), Some(only))
+}
+
+/// Why switching is off under `--instance NAME` (tooltip of the profile chip, toast text).
+pub const PINNED_TIP: &str = "This instance is pinned to one profile (--instance). Start another instance to use a different profile.";
+
+/// Tooltip of a top-bar pill: only the pinned profile chip has one.
+pub fn pill_tip(p: &Pill) -> Option<&'static str> {
+    (p.action.is_none() && p.label.starts_with("profile: ")).then_some(PINNED_TIP)
 }
 
 /// What the picker types into the palette: it narrows the palette to the profile entries.

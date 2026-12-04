@@ -541,3 +541,36 @@ fn a_row_sub_line_drops_whole_parts_first() {
     assert!(!cut.contains("Work") && !cut.ends_with('·'), "{cut}");
     assert!(view::fit_sub("a-very-long-single-part-without-separators", 40.0).ends_with('…'));
 }
+
+#[test]
+fn a_pinned_instance_cannot_switch_and_says_why() {
+    let (c, v) = (cfg2(), views());
+    let mut st = state(&c, &v);
+    st.profile_pinned = true;
+    // The chip stays (it names the profile) but does nothing and carries the reason.
+    let bar = view::top_bar_for(&st);
+    let chip = &bar.filters[0];
+    assert_eq!(chip.label, "profile: Work (pinned)");
+    assert_eq!(chip.action, None);
+    assert_eq!(profiles::pill_tip(chip), Some(profiles::PINNED_TIP));
+    // Other pills have no tooltip.
+    assert!(bar.pills.iter().all(|p| profiles::pill_tip(p).is_none()));
+    // No switch entries in the palette; the picker and a bound switch refuse with the reason.
+    let mut cmds = reduce(&mut st, ProfilePicker, &ctx!(c, v));
+    cmds.extend(reduce(
+        &mut st,
+        SwitchProfile("personal".into()),
+        &ctx!(c, v),
+    ));
+    assert!(cmds.is_empty());
+    assert_eq!(st.toast.as_ref().unwrap().text, profiles::PINNED_TIP);
+    st.profile_pinned = true;
+    st.mode = Mode::Palette;
+    let km = Keymap::defaults();
+    let p = view::palette_view(&st, &km).unwrap();
+    assert!(
+        p.items
+            .iter()
+            .all(|i| !i.label.starts_with("Switch profile"))
+    );
+}
