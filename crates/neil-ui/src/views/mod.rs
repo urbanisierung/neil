@@ -403,6 +403,8 @@ pub struct Screen {
     pub footer: Vec<Hint>,
     /// The input bar of a mode that is open over the view (topic, learning, note…).
     pub prompt: Option<crate::view::PromptView>,
+    /// Charts drawn above the detail (empty: none).
+    pub charts: Vec<crate::chart::Chart>,
 }
 
 fn plain_lines(v: Vec<String>) -> Vec<DetailLine> {
@@ -490,6 +492,12 @@ pub fn screen(ui: &UiState, v: ViewId, km: &Keymap) -> Screen {
         error,
         footer,
         prompt: None,
+        charts: match v {
+            ViewId::Prs => ui.hub.data.prs.charts.clone(),
+            ViewId::Feed => ui.hub.data.feed.charts.clone(),
+            ViewId::Ledger => ui.hub.data.ledger.charts.clone(),
+            _ => vec![],
+        },
     }
 }
 

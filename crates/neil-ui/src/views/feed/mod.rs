@@ -135,7 +135,7 @@ pub struct SubInfo {
 }
 
 /// What the app loads for this view (`hub::feed::load`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Data {
     /// Newest first.
     pub events: Vec<Event>,
@@ -145,6 +145,8 @@ pub struct Data {
     /// Unix seconds now, and the local offset from UTC: day groups and `HH:MM` are local.
     pub now: i64,
     pub utc_offset: i64,
+    /// Charts of this view (`crate::chart`), built and downsampled by the loader off the UI thread.
+    pub charts: Vec<crate::chart::Chart>,
 }
 
 /// What this view keeps for the life of the process.

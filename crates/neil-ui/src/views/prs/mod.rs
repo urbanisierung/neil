@@ -178,7 +178,7 @@ pub enum Gh {
 }
 
 /// What the app loads for this view (`hub::prs::load`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Data {
     pub neil: Vec<NeilPr>,
     pub ext: Vec<ExtPr>,
@@ -188,6 +188,8 @@ pub struct Data {
     pub external_all: bool,
     pub gh: Gh,
     /// Unix time of the load (ages).
+    /// Charts of this view (`crate::chart`), built and downsampled by the loader off the UI thread.
+    pub charts: Vec<crate::chart::Chart>,
     pub now: i64,
 }
 

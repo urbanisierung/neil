@@ -93,6 +93,8 @@ pub struct Data {
     pub unreadable: Vec<(String, String)>,
     /// Plan limits (server numbers; forecasts are estimates).
     pub limits: super::limits::LimitsView,
+    /// Charts of this view (`crate::chart`), built and downsampled by the loader off the UI thread.
+    pub charts: Vec<crate::chart::Chart>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
