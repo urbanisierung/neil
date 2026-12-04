@@ -828,7 +828,7 @@ fn Main() -> Element {
                         now: now(),
                     };
                     let own = neil_core::config::instance();
-                    crate::open_link::open_or_toast(&mut st, &link, own.as_deref(), &ctx);
+                    crate::open_link::open_or_toast(&mut st, &link, own, &ctx);
                 }
                 {
                     use std::sync::atomic::Ordering::Relaxed;
