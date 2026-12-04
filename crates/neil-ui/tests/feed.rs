@@ -299,7 +299,7 @@ fn empty_states_and_inspector() {
     select(&mut st, 5);
     let i = feed::inspector(&st);
     let get = |k: &str| i.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str());
-    assert_eq!(get("SUBSCRIPTION"), Some("api-prs"));
+    assert_eq!(get("SUB"), Some("api-prs"));
     assert_eq!(get("state"), Some("running"));
     assert_eq!(get("runs"), Some("12 / 48 today"));
     assert_eq!(get("spend"), Some("$0.42 today"));

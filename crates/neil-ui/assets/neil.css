@@ -182,7 +182,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 /* inspector */
 .card { border: 1px solid var(--cv-border); border-radius: var(--cv-r); background: var(--cv-bg-raised); padding: var(--cv-s2) var(--cv-s3); margin-bottom: var(--cv-s2); }
 .kv { display: flex; flex-direction: row; gap: var(--cv-s2); padding: 3px 0; font-size: var(--cv-fs-sm); }
-.kv-k { width: 76px; min-width: 76px; flex: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--cv-fg-faint); }
+.kv-k { width: 76px; min-width: 76px; flex: none; overflow: hidden; white-space: nowrap; color: var(--cv-fg-faint); }
 .kv-v { flex: 1; min-width: 0; }
 .pr-head { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); }
 .pr-num { font-weight: 600; flex: 1; }

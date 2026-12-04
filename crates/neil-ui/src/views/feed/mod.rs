@@ -559,7 +559,7 @@ pub fn inspector(ui: &UiState) -> Vec<(String, String)> {
         } else {
             "running"
         };
-        v.push(("SUBSCRIPTION".into(), one_line(&s.id)));
+        v.push(("SUB".into(), one_line(&s.id)));
         v.push(("kind".into(), one_line(&s.kind)));
         v.push(("state".into(), state.into()));
         v.push((
