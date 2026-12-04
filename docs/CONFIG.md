@@ -222,6 +222,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `subscription.events` | Which GitHub events to report. | all |
 | `subscription.labels` | Report label events only for these labels. | any |
 | `subscription.ignore_authors` | Ignore events by these GitHub logins, for example bots. | none |
+| `subscription.plugin` | The installed plugin to poll (kind `plugin`), see `neil plugin show`. | none |
 | `subscription.connector` | The Claude connector (MCP server) to read, for example `slack`. | none |
 | `subscription.target` | What to read with it, for example a channel name. | none |
 | `subscription.tools` | Read tools of that connector Claude may use. | Slack read tools |
