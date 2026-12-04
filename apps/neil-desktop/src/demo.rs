@@ -305,7 +305,7 @@ const SEEDS: &[Seed] = &[
         cloud: Some("session_01DemoPhoneRoot3Qn"),
         parent: None,
         repo: "acme/api",
-        title: "claude/fix-retry-backoff · Retry with jitter",
+        title: "Retry with jitter",
         unread: 0,
         pr: None,
         kind: Kind::Row {
@@ -333,7 +333,7 @@ const SEEDS: &[Seed] = &[
         cloud: Some("session_01DemoPhoneNext5Rt"),
         parent: Some("phone"),
         repo: "acme/api",
-        title: "claude/fix-retry-backoff · Cap the backoff at 30 s",
+        title: "Cap the backoff at 30 s",
         unread: 0,
         pr: None,
         kind: Kind::Row {
@@ -361,7 +361,7 @@ const SEEDS: &[Seed] = &[
         cloud: Some("session_01DemoPhoneLast8Vz"),
         parent: Some("phone"),
         repo: "acme/api",
-        title: "claude/fix-retry-backoff · Update the retry docs",
+        title: "Update the retry docs",
         unread: 0,
         pr: None,
         kind: Kind::Row {
@@ -392,7 +392,7 @@ const SEEDS: &[Seed] = &[
         cloud: Some("session_01DemoStatusRoot4Ab"),
         parent: None,
         repo: "acme/api",
-        title: "claude/split-router · Split the router module",
+        title: "Split the router module",
         unread: 0,
         pr: None,
         kind: Kind::Row {
@@ -420,7 +420,7 @@ const SEEDS: &[Seed] = &[
         cloud: Some("session_01DemoStatusKid6Cd"),
         parent: Some("status"),
         repo: "acme/api",
-        title: "claude/split-router-tests · Port the router tests",
+        title: "Port the router tests",
         unread: 0,
         pr: None,
         kind: Kind::Row {
@@ -448,7 +448,7 @@ const SEEDS: &[Seed] = &[
         cloud: Some("session_01DemoStatusSame7Ef"),
         parent: Some("status"),
         repo: "acme/api",
-        title: "claude/split-router · Fix the import paths",
+        title: "Fix the import paths",
         unread: 0,
         pr: None,
         kind: Kind::Row {

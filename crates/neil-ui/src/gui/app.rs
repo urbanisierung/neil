@@ -1596,7 +1596,7 @@ fn Main() -> Element {
                                 }
                             },
                         }
-                    } else if let Some(v) = view.as_ref().filter(|v| crate::next_steps::ended(&v.facts.status)) {
+                    } else if let Some(v) = view.as_ref().filter(|v| crate::next_steps::ended(&v.facts.status) && view::cloud_live(v).is_none()) {
                         EndedPane {
                             state: view::empty_terminal(v, &det, &keymap, &h.cfg),
                             steps: crate::next_steps::next_steps(v, &det.prs, &keymap, &h.cfg),

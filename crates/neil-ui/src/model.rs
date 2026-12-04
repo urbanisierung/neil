@@ -654,7 +654,7 @@ pub fn header(s: &SessionView) -> HeaderBar {
         repo: s.facts.repo.clone(),
         context: s.facts.context,
         age: fmt_age(s.facts.age_secs),
-        status: s.facts.status.clone(),
+        status: crate::view::cloud_live(s).map_or_else(|| s.facts.status.clone(), str::to_string),
         needs_me: s.facts.state == "needs_me",
     }
 }

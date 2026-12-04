@@ -759,7 +759,11 @@ impl Wire {
                     attention: rules.attention(&facts).unwrap_or_default(),
                     facts,
                     parent: r.parent_id.clone(),
-                    title: r.title.clone(),
+                    title: if branch.is_some() || r.state.starts_with("cloud_") {
+                        r.title.replace("claude/", "")
+                    } else {
+                        r.title.clone()
+                    },
                     overlay: Overlay {
                         pinned: o.pinned,
                         muted: o.muted,

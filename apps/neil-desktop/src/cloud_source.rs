@@ -506,13 +506,24 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
         parent: Option<SessionId>,
     ) -> Option<SessionId> {
         let id = SessionId::new();
-        let subject: String = s.last_subject.chars().take(TITLE_MAX).collect();
+        // The last commit says what the session did; the branch is in the inspector.
+        let subject: String = s
+            .last_subject
+            .replace("claude/", "")
+            .chars()
+            .take(TITLE_MAX)
+            .collect();
+        let subject = if subject.trim().is_empty() {
+            branch.replace("claude/", "")
+        } else {
+            subject
+        };
         let row = SessionRow {
             id: id.clone(),
             parent_id: parent,
             env_id: "default".into(),
             repo: Some(repo.to_string()),
-            title: format!("{branch} · {subject}"),
+            title: subject,
             status: SessionStatus::Exited,
             state: "discovered".into(),
             light: Light::Blue,
@@ -1130,7 +1141,7 @@ mod tests {
         let r = &all[0];
         assert_eq!(evs[0].session_id, r.id);
         assert_eq!(r.cloud_session_id.as_deref(), Some(A));
-        assert_eq!(r.title, "claude/x · add the thing");
+        assert_eq!(r.title, "add the thing");
         assert_eq!(
             (r.status, r.state.as_str(), r.light, r.location.as_str()),
             (SessionStatus::Exited, "discovered", Light::Blue, "cloud")
@@ -1674,5 +1685,27 @@ mod tests {
         s.poll().await.unwrap();
         assert_eq!(f.count("gh_api_delete_status"), 1, "archived");
         let _ = a;
+    }
+
+    #[test]
+    fn adopted_title_is_the_commit_subject_without_claude_prefix() {
+        let (_f, db, clock) = setup();
+        let src = status_src(&_f, &db, &clock);
+        let sum = |subj: &str| SessionSummary {
+            key: "k".into(),
+            session_id: Some(A.into()),
+            first_commit_at: 1,
+            last_commit_at: 2,
+            commits: 1,
+            last_subject: subj.into(),
+        };
+        let t = |subj: &str| {
+            let id = src
+                .adopt("acme/api", "claude/fix-retry", &sum(subj), None)
+                .unwrap();
+            db.get_session(&id).unwrap().title
+        };
+        assert_eq!(t("Merge claude/x into main"), "Merge x into main");
+        assert_eq!(t("  "), "fix-retry");
     }
 }

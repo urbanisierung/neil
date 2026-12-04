@@ -449,8 +449,10 @@ pub fn annotate_rows(rows: &mut [FleetRow], views: &[SessionView], now: i64, mov
             continue;
         };
         let mut parts = vec![];
-        // A session that is not running says so (queued, failed, ...) instead of its rule state.
-        if v.facts.status != "running" {
+        // A cloud session Neil never attached is not "exited": it shows its cloud signal.
+        if let Some(sig) = cloud_live(v) {
+            parts.push(sig.to_string());
+        } else if v.facts.status != "running" {
             parts.push(v.facts.status.clone());
         } else if v.facts.state != "needs_me" {
             parts.push(state_label(&v.facts.state));
@@ -1350,9 +1352,47 @@ pub fn empty_center(st: &UiState, km: &Keymap, cfg: &Config) -> EmptyState {
     }
 }
 
+/// A cloud session found on GitHub that Neil never attached: it is not "exited", its life
+/// is the cloud signal (busy / idle / active / quiet / stale). Done and PR sessions, and
+/// archived ones, count as ended.
+pub fn cloud_live(s: &SessionView) -> Option<&'static str> {
+    if !s.discovered || s.archived || s.facts.status != "exited" {
+        return None;
+    }
+    Some(match s.facts.state.as_str() {
+        "cloud_busy" => "busy",
+        "cloud_idle" => "idle",
+        "cloud_active" => "active",
+        "cloud_quiet" => "quiet",
+        "cloud_stale" => "stale",
+        "discovered" => "in the cloud",
+        _ => return None,
+    })
+}
+
 /// Center pane when the selected session has no terminal frame to show. Says why in words
 /// (never "connecting" for a terminal that is not hosted here) and what still works.
 pub fn empty_terminal(s: &SessionView, d: &SessionDetail, km: &Keymap, cfg: &Config) -> EmptyState {
+    if let Some(sig) = cloud_live(s) {
+        let mut body = format!(
+            "This session runs in the cloud ({sig}); Neil did not start it, so there is no terminal here."
+        );
+        if let Some(b) = &s.branch {
+            body.push_str(&format!(" Branch {b}."));
+        }
+        body.push_str(&format!(" Last commit: {}.", s.title));
+        return EmptyState {
+            title: "Running in the cloud".into(),
+            body,
+            hints: [
+                fixed("Shift+O", "open on claude.ai"),
+                hint(km, &Action::NextNeedsMe, "next session that needs you"),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+        };
+    }
     let (title, body) = match (s.facts.status.as_str(), d.live) {
         ("queued", _) => (
             "Queued",
@@ -1563,7 +1603,10 @@ pub fn state_label(state: &str) -> String {
 pub fn session_details(s: &SessionView, live: bool) -> Vec<(String, String)> {
     let mut v = vec![
         ("State".to_string(), state_label(&s.facts.state)),
-        ("Status".into(), s.facts.status.clone()),
+        (
+            "Status".into(),
+            cloud_live(s).map_or_else(|| s.facts.status.clone(), |c| c.to_string()),
+        ),
     ];
     if let Some(r) = &s.facts.repo {
         v.push(("Repo".into(), r.clone()));

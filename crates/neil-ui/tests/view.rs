@@ -727,3 +727,38 @@ fn true_children_and_subagent_leaves() {
         .count();
     assert_eq!(n, 0);
 }
+
+#[test]
+fn unattached_cloud_sessions_show_their_cloud_signal_not_exited() {
+    let (c, km) = (cfg(), Keymap::defaults());
+    let mut v = view("a", Light::Green, "cloud_busy", None);
+    v.facts.status = "exited".into();
+    v.discovered = true;
+    v.branch = Some("fix-retry".into());
+    v.title = "Retry with jitter".into();
+    assert_eq!(
+        session_details(&v, false)[1],
+        ("Status".into(), "busy".into())
+    );
+    let e = empty_terminal(&v, &SessionDetail::default(), &km, &c);
+    assert_eq!(e.title, "Running in the cloud");
+    assert!(e.body.contains("fix-retry") && e.body.contains("Retry with jitter"));
+    assert!(!e.body.contains("ended"));
+    let b = board(&c, std::slice::from_ref(&v), BoardFilter::default());
+    let mut rows = fleet_rows(&b, None);
+    annotate_rows(&mut rows, std::slice::from_ref(&v), 0, &[]);
+    let sub = &rows.iter().find(|r| r.id.is_some()).unwrap().sub;
+    assert!(sub.starts_with("busy") && !sub.contains("exited"), "{sub}");
+    // done sessions and Neil's own exited ones still say ended
+    v.facts.state = "cloud_done".into();
+    assert_eq!(
+        empty_terminal(&v, &SessionDetail::default(), &km, &c).title,
+        "Session ended"
+    );
+    v.facts.state = "cloud_idle".into();
+    v.discovered = false;
+    assert_eq!(
+        empty_terminal(&v, &SessionDetail::default(), &km, &c).title,
+        "Session ended"
+    );
+}
