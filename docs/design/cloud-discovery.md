@@ -61,15 +61,16 @@ Source kind `cloud_discovery` (`apps/neil-desktop/src/source.rs`), pure parsing 
 5. **Status** (event `session.cloud_activity {branch, last_commit_at, commits}`), from commit time
    and the existing PR tracker:
    `cloud_active` last commit < 15 min · `cloud_quiet` < 24 h · `cloud_stale` ≥ 24 h (polled by
-   the repo call only) · `cloud_pr` as today · `cloud_done` PR merged/closed or branch gone.
+   the repo call only) · `cloud_pr` as today (never overwritten by activity) · `cloud_done` branch gone (a merged PR
+   usually deletes it; a PR merge alone does not set it yet).
    Honest limit: this is push activity, not busy/idle of the turn.
 6. **Relations.** Sessions sharing repo + branch form one group: the session with the oldest
    commit is the root, later ones are its children (`parent_id`), shown as "same branch
    (inferred)". A session Neil started stays the root of its branch. Subagents of a cloud session
    are not observable and are not drawn.
 7. **Cleanup.** Discovery writes nothing remote. One-time: Neil deletes leftover
-   `claude/neil-status/*` branches it sees in step 2 (existing `git_delete_status`, needs a
-   checkout of that repo; else it lists them in `neil doctor`).
+   `claude/neil-status/*` branches it sees in step 2 (existing `git_delete_status`, once per run, only through a
+   checkout Neil already knows for that repo; else they are ignored).
 
 ## Rejected
 
@@ -91,7 +92,7 @@ Source kind `cloud_discovery` (`apps/neil-desktop/src/source.rs`), pure parsing 
 | No commit yet / no repo | Not visible. Appears at first push. Documented limit. |
 | Repo not configured in Neil | Found through the account event scan. |
 | User CLAUDE.md removes the trailer | Commits ignored; a `claude/*` branch with zero trailers yields one row keyed `branch:<repo>#<branch>` with no claude.ai link (state `discovered`, "no session id"). |
-| Branch not under `claude/` (user-named) | Not found by ref listing. Found only if in a configured repo **and** `all_branches = true` (off by default; costs one commits call per changed branch). |
+| Branch not under `claude/` (user-named) | Not found by ref listing. `all_branches` is parsed but not implemented yet (ignored). |
 | Fork | Refs are listed on the repo that received the push (the event's repo). PR lookup uses `head=<owner>:<branch>`. |
 | Rate limit | 304s are free. On 403/429 or `gh` down: back off like `github_pr` (doubling, max 30 min). |
 | Stale / abandoned | `cloud_stale` after 24 h; auto-archive by the existing rule after `auto_archive_after_secs`; branch deleted → `cloud_done`. |
@@ -99,8 +100,9 @@ Source kind `cloud_discovery` (`apps/neil-desktop/src/source.rs`), pure parsing 
 | Offline Neil catching up | Step 2 lists current refs regardless of age; commits (last 50) rebuild sessions. Events are only a repo hint. Sessions whose commits are older than the 50 and already merged are not listed (default 30-day cutoff for adoption anyway). |
 | Sessions Neil started | Same `cloud_session_id` → no second row; they also get `cloud_activity`. |
 | Several GitHub accounts / profiles | v1: the one login of the local `gh` (`gh auth switch` decides). Per-profile `GH_CONFIG_DIR` is open (question below). |
-| Force-push / rebase | Sessions are re-read from the new tip; a session that vanished from the branch keeps its row, state `cloud_quiet`. |
-| Trailer of another user's session (shared repo) | Adopt only when the tip push actor or the commit's GitHub committer login is the scanned login; else ignored. |
+| Force-push / rebase | Sessions are re-read from the new tip; a session that vanished from the branch keeps its row and gets no further activity. |
+| Branch deleted while Neil is closed | Not noticed (the branch-gone check compares with the refs seen earlier in the same run). |
+| Shared repo (other people's `claude/*` branches) | Adopt only when the repo is in the configured `repos` list (or a profile's) or the branch was seen in the user's own event feed (kept in memory 14 days); else ignored. A session Neil already knows still gets activity. |
 
 ## Traffic budget (per 60 s tick)
 
@@ -109,7 +111,7 @@ Source kind `cloud_discovery` (`apps/neil-desktop/src/source.rs`), pure parsing 
 * 1 × commits per branch whose sha changed. Typical: 0–2.
 * Idle steady state: ~0 rate-limit cost. Cap: 30 repos, 10 commit reads per tick, rest next tick.
 
-## Remove
+## Remove (done)
 
 `neil-core::cloud_hook` (script, setup-script, status parser), CLI `neil sessions cloud-hook`,
 the status poll in `source.rs` (`cloud_statuses`), shapes `git_ls_remote_status`,

@@ -297,6 +297,92 @@ const SEEDS: &[Seed] = &[
             events: &[(590, "session.spawned", none), (15, "vt.activity", none)],
         },
     },
+    // Found by cloud discovery (started on the phone): a root and two sessions that later
+    // pushed to the same branch, shown indented ("same branch, inferred").
+    Seed {
+        key: "phone",
+        profile: "work",
+        cloud: Some("session_01DemoPhoneRoot3Qn"),
+        parent: None,
+        repo: "acme/api",
+        title: "claude/fix-retry-backoff · Retry with jitter",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_active",
+            light: Light::Green,
+            status: SessionStatus::Exited,
+            age: 5400,
+            events: &[
+                (
+                    300,
+                    "session.discovered",
+                    || json!({"repo": "acme/api", "branch": "claude/fix-retry-backoff", "url": "https://claude.ai/code/session_01DemoPhoneRoot3Qn"}),
+                ),
+                (
+                    240,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/fix-retry-backoff", "last_commit_at": 0, "commits": 4, "state": "cloud_active"}),
+                ),
+            ],
+        },
+    },
+    Seed {
+        key: "phone-2",
+        profile: "work",
+        cloud: Some("session_01DemoPhoneNext5Rt"),
+        parent: Some("phone"),
+        repo: "acme/api",
+        title: "claude/fix-retry-backoff · Cap the backoff at 30 s",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_quiet",
+            light: Light::Blue,
+            status: SessionStatus::Exited,
+            age: 3600,
+            events: &[
+                (
+                    300,
+                    "session.discovered",
+                    || json!({"repo": "acme/api", "branch": "claude/fix-retry-backoff", "url": "https://claude.ai/code/session_01DemoPhoneNext5Rt"}),
+                ),
+                (
+                    240,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/fix-retry-backoff", "last_commit_at": 0, "commits": 2, "state": "cloud_quiet"}),
+                ),
+            ],
+        },
+    },
+    Seed {
+        key: "phone-3",
+        profile: "work",
+        cloud: Some("session_01DemoPhoneLast8Vz"),
+        parent: Some("phone"),
+        repo: "acme/api",
+        title: "claude/fix-retry-backoff · Update the retry docs",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_stale",
+            light: Light::Grey,
+            status: SessionStatus::Exited,
+            age: 2 * 86_400,
+            events: &[
+                (
+                    300,
+                    "session.discovered",
+                    || json!({"repo": "acme/api", "branch": "claude/fix-retry-backoff", "url": "https://claude.ai/code/session_01DemoPhoneLast8Vz"}),
+                ),
+                (
+                    240,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/fix-retry-backoff", "last_commit_at": 0, "commits": 1, "state": "cloud_stale"}),
+                ),
+            ],
+        },
+    },
 ];
 
 /// The one session that runs on this machine (`claude` in a local directory), so the fleet
