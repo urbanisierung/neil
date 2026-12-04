@@ -548,53 +548,95 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
 /// How long the helper waits for one answer of the CLI.
 const CLOUD_API_TIMEOUT: Duration = Duration::from_secs(40);
 
-/// One `cloud_api` source per claude login: profiles that share a login (same
-/// `claude_config_dir`, `home` and binary) are asked once, under the first of them (the
-/// default profile first).
+/// One claude login of the config: the profiles that share it and how to ask its CLI.
+pub struct ApiLogin {
+    /// The first profile of the login (the default profile first): adopted rows get it unless
+    /// a `cloud_scope` routes them to another profile of the login.
+    pub profile: String,
+    /// The other profiles of the login.
+    pub serves: Vec<String>,
+    /// `cloud_scope` of the login's profiles.
+    pub scopes: Vec<(String, Vec<String>)>,
+    pub spec: neil_backend::CloudHostSpec,
+}
+
+impl ApiLogin {
+    /// Asks the CLI for the session list. Blocking.
+    pub fn list(
+        &self,
+        now: i64,
+        adopt_max_age_secs: i64,
+    ) -> Result<neil_backend::CloudList, neil_backend::CloudHostError> {
+        std::fs::create_dir_all(&self.spec.cwd)
+            .map_err(|e| neil_backend::CloudHostError::Spawn(e.kind().to_string()))?;
+        neil_backend::list_cloud_sessions(&self.spec, now, adopt_max_age_secs)
+    }
+}
+
+/// The claude logins of `cfg`: profiles that share a login (same `claude_config_dir`, `home`
+/// and binary) are one entry, under the first of them (the default profile first).
+pub fn cloud_api_logins(cfg: &neil_core::config::Config) -> Vec<ApiLogin> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let default_profile = neil_core::config::active_profile_name(cfg, None, None)
+        .unwrap_or_else(|_| "default".into());
+    let mut names: Vec<&String> = cfg.profiles.keys().collect();
+    names.sort_by_key(|n| (**n != default_profile, (*n).clone()));
+    let scratch = crate::wire::data_dir(cfg).join("cloud-host");
+    let mut out: Vec<ApiLogin> = vec![];
+    for name in names {
+        let p = &cfg.profiles[name];
+        let program = p.claude_bin(cfg).to_string();
+        let profile_env = p.launch_env(home.as_deref());
+        let scope = p.cloud_scope.clone().map(|sc| (name.clone(), sc));
+        if let Some(l) = out
+            .iter_mut()
+            .find(|l| l.spec.program == program && l.spec.profile_env == profile_env)
+        {
+            l.serves.push(name.clone());
+            l.scopes.extend(scope);
+            continue;
+        }
+        out.push(ApiLogin {
+            profile: name.clone(),
+            serves: vec![],
+            scopes: scope.into_iter().collect(),
+            spec: neil_backend::CloudHostSpec {
+                program,
+                profile_env,
+                cwd: scratch.clone(),
+                timeout: CLOUD_API_TIMEOUT,
+            },
+        });
+    }
+    out
+}
+
+/// One `cloud_api` source per claude login of the config.
 fn cloud_api_sources(
     w: &Arc<Wire>,
     s: &neil_core::config::schema::Source,
     served: &crate::cloud_api_source::ApiServed,
 ) -> Vec<crate::cloud_api_source::CloudApiSource> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let default_profile = neil_core::config::active_profile_name(&w.cfg, None, None)
-        .unwrap_or_else(|_| "default".into());
-    let mut names: Vec<&String> = w.cfg.profiles.keys().collect();
-    names.sort_by_key(|n| (**n != default_profile, (*n).clone()));
-    let scratch = crate::wire::data_dir(&w.cfg).join("cloud-host");
-    let mut logins = HashSet::new();
-    let mut out = vec![];
-    for name in names {
-        let p = &w.cfg.profiles[name];
-        let program = p.claude_bin(&w.cfg).to_string();
-        let profile_env = p.launch_env(home.as_deref());
-        if !logins.insert((program.clone(), profile_env.clone())) {
-            continue;
-        }
-        let spec = neil_backend::CloudHostSpec {
-            program,
-            profile_env,
-            cwd: scratch.clone(),
-            timeout: CLOUD_API_TIMEOUT,
-        };
-        let lister: crate::cloud_api_source::Lister = Arc::new(move |now, age| {
-            std::fs::create_dir_all(&spec.cwd)
-                .map_err(|e| neil_backend::CloudHostError::Spawn(e.kind().to_string()))?;
-            neil_backend::list_cloud_sessions(&spec, now, age)
-        });
-        let mut src = crate::cloud_api_source::CloudApiSource::new(
-            format!("{}:{name}", s.id),
-            name.clone(),
-            w.db.clone(),
-            Arc::new(|| time::OffsetDateTime::now_utc().unix_timestamp()),
-            lister,
-            served.clone(),
-        );
-        src.adopt_max_age_secs =
-            i64::try_from(s.adopt_max_age_days.saturating_mul(86_400)).unwrap_or(i64::MAX);
-        out.push(src);
-    }
-    out
+    cloud_api_logins(&w.cfg)
+        .into_iter()
+        .map(|login| {
+            let login = Arc::new(login);
+            let l = login.clone();
+            let mut src = crate::cloud_api_source::CloudApiSource::new(
+                format!("{}:{}", s.id, login.profile),
+                login.profile.clone(),
+                w.db.clone(),
+                Arc::new(|| time::OffsetDateTime::now_utc().unix_timestamp()),
+                Arc::new(move |now, age| l.list(now, age)),
+                served.clone(),
+            );
+            src.serves = login.serves.clone();
+            src.scopes = login.scopes.clone();
+            src.adopt_max_age_secs =
+                i64::try_from(s.adopt_max_age_days.saturating_mul(86_400)).unwrap_or(i64::MAX);
+            src
+        })
+        .collect()
 }
 
 /// Read-only runner whose `gh` calls use the login in `gh_config_dir` (absolute or `~/…`).

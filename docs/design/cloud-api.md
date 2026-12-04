@@ -250,6 +250,8 @@ Steps 1–2 do not touch the files session S15 edits; 3 and 6 do, so they wait f
 * No new storage columns: the state and the event data (`session.cloud_status` with
   `source: "cloud_api"`, `worker`, `connected`, `needs_action`, `category`) hold the facts.
 * No `profiles` / `include_runs` keys: every distinct claude login of the profiles is asked.
+  Profiles that share a login are routed by `cloud_scope` (same rule as `cloud_discovery`).
+* `neil doctor cloud` has a `cloud.api` check per login (a live list request).
 * One process start per poll (no keep-alive, no slower idle poll). Not measured yet.
 * `cloud_discovery` hand-over is live, per profile, through a shared set of served profiles.
 * Not built: Setup status row and guide step, title follow-up after a rename,

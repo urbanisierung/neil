@@ -52,6 +52,12 @@ pub struct CloudApiSource {
     pub now: Arc<dyn Fn() -> i64 + Send + Sync>,
     pub lister: Lister,
     pub adopt_max_age_secs: i64,
+    /// Other profiles that use the same claude login: served by this source too.
+    pub serves: Vec<String>,
+    /// `cloud_scope` of the profiles of this login: (profile, `owner/*` | `owner/name`). A
+    /// session of a repository goes to the first profile whose scope matches; with a scope on
+    /// `profile` itself, a repository that matches none is not adopted.
+    pub scopes: Vec<(String, Vec<String>)>,
     pub served: ApiServed,
     state: Mutex<St>,
 }
@@ -93,6 +99,8 @@ impl CloudApiSource {
             now,
             lister,
             adopt_max_age_secs: 3 * 24 * 3600,
+            serves: vec![],
+            scopes: vec![],
             served,
             state: Mutex::default(),
         }
@@ -109,10 +117,12 @@ impl CloudApiSource {
             .served
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if on {
-            s.insert(self.profile.clone());
-        } else {
-            s.remove(&self.profile);
+        for p in std::iter::once(&self.profile).chain(&self.serves) {
+            if on {
+                s.insert(p.clone());
+            } else {
+                s.remove(p);
+            }
         }
     }
 
@@ -142,7 +152,31 @@ impl CloudApiSource {
         )))
     }
 
-    fn insert(&self, s: &CloudSession, state: &'static str, now: i64) -> Option<SessionId> {
+    /// Profile of a new row (`None`: its repository is out of every scope, not adopted). A
+    /// session with no repository goes to this source's profile.
+    fn route_of(&self, s: &CloudSession) -> Option<String> {
+        let Some(repo) = s.repo.as_deref() else {
+            return Some(self.profile.clone());
+        };
+        let p: Vec<_> = self
+            .scopes
+            .iter()
+            .map(|(n, sc)| (n.clone(), Some(sc.clone())))
+            .collect();
+        cd::route(&p, &self.profile, repo)
+    }
+
+    fn mine(&self, profile: &str) -> bool {
+        profile == self.profile || self.serves.iter().any(|p| p == profile)
+    }
+
+    fn insert(
+        &self,
+        s: &CloudSession,
+        state: &'static str,
+        profile: String,
+        now: i64,
+    ) -> Option<SessionId> {
         let id = SessionId::new();
         let title = if !s.title.is_empty() {
             s.title.clone()
@@ -166,7 +200,7 @@ impl CloudApiSource {
             created_at: s.created_at.or(s.last_event_at).unwrap_or(now),
             updated_at: s.last_event_at.unwrap_or(now),
             archived_at: None,
-            profile: self.profile.clone(),
+            profile,
             location: "cloud".into(),
             work_dir: None,
             agent: "claude".into(),
@@ -217,7 +251,10 @@ impl CloudApiSource {
                 if !s.adoptable(now, self.adopt_max_age_secs) {
                     return;
                 }
-                let Some(id) = self.insert(s, state, now) else {
+                let Some(profile) = self.route_of(s) else {
+                    return;
+                };
+                let Some(id) = self.insert(s, state, profile, now) else {
                     return;
                 };
                 out.push(NewEvent {
@@ -279,7 +316,8 @@ impl CloudApiSource {
         }
     }
 
-    /// Adopted rows of this profile that are at rest and older than the adopt age: archived.
+    /// Adopted rows of this login's profiles that are at rest and older than the adopt age, or
+    /// whose repository left every scope: archived. Rows Neil started are never archived.
     fn cleanup(&self, now: i64) {
         let Ok(rows) = self.db.list_sessions(SessionFilter::default()) else {
             return;
@@ -289,13 +327,22 @@ impl CloudApiSource {
                 r.state.as_str(),
                 "discovered" | "cloud_idle" | "cloud_done" | "cloud_unknown" | "cloud_failed"
             );
-            if cd::is_adopted(&r.prompt_sha)
-                && r.profile == self.profile
-                && r.location == "cloud"
-                && r.status == SessionStatus::Exited
-                && at_rest
-                && now - r.updated_at > self.adopt_max_age_secs
+            if !cd::is_adopted(&r.prompt_sha)
+                || !self.mine(&r.profile)
+                || r.location != "cloud"
+                || r.status != SessionStatus::Exited
             {
+                continue;
+            }
+            let out_of_scope = r.repo.as_deref().is_some_and(|repo| {
+                let p: Vec<_> = self
+                    .scopes
+                    .iter()
+                    .map(|(n, sc)| (n.clone(), Some(sc.clone())))
+                    .collect();
+                cd::route(&p, &self.profile, repo).is_none()
+            });
+            if out_of_scope || (at_rest && now - r.updated_at > self.adopt_max_age_secs) {
                 let _ = self.db.archive(&r.id, now);
                 self.st().memo.remove(&r.id);
             }
@@ -600,6 +647,56 @@ mod tests {
         clock.fetch_add(USER_WAIT + 1, Ordering::SeqCst);
         assert_eq!(s.poll().await.unwrap().len(), 2);
         assert!(served(&served_set, "work"));
+    }
+
+    #[tokio::test]
+    async fn cloud_scope_routes_rows_between_the_profiles_of_one_login() {
+        let (db, clock) = setup();
+        let (mut s, answers, served_set) = src(&db, &clock);
+        s.serves = vec!["oss".into()];
+        s.scopes = vec![
+            ("work".into(), vec!["acme/*".into()]),
+            ("oss".into(), vec!["me/tools".into()]),
+        ];
+        let at = |id: &str, repo: Option<&str>| {
+            let mut x = sess(id, "idle", 60);
+            x.repo = repo.map(str::to_string);
+            x
+        };
+        const C: &str = "session_01CCCCCCCCCCCCCCCCCCCCCC";
+        const D: &str = "session_01DDDDDDDDDDDDDDDDDDDDDD";
+        answers.lock().unwrap().push(list(vec![
+            at(A, Some("acme/app")),
+            at(B, Some("me/tools")),
+            at(C, Some("other/repo")),
+            at(D, None),
+        ]));
+        s.poll().await.unwrap();
+        let profile_of = |csid: &str| {
+            rows(&db)
+                .into_iter()
+                .find(|r| r.cloud_session_id.as_deref() == Some(csid))
+                .map(|r| r.profile)
+        };
+        assert_eq!(profile_of(A).as_deref(), Some("work"));
+        assert_eq!(profile_of(B).as_deref(), Some("oss"));
+        assert_eq!(profile_of(C), None, "out of every scope: not adopted");
+        assert_eq!(
+            profile_of(D).as_deref(),
+            Some("work"),
+            "no repository: own profile"
+        );
+        assert!(served(&served_set, "work") && served(&served_set, "oss"));
+        // a scope that no longer covers an adopted row archives it; a Neil-started row stays
+        let mine = known(&db, C, "cloud_idle", "abc123");
+        s.scopes[1].1 = vec!["me/other".into()];
+        s.poll().await.unwrap();
+        let b = rows(&db)
+            .into_iter()
+            .find(|r| r.cloud_session_id.as_deref() == Some(B))
+            .unwrap();
+        assert!(b.archived_at.is_some());
+        assert!(db.get_session(&mine.id).unwrap().archived_at.is_none());
     }
 
     #[tokio::test]

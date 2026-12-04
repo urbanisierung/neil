@@ -102,14 +102,20 @@ is signed in with a claude.ai account (checked with 2.1.336).
   `adopt_max_age_days` (default 3) are not added.
 * One login is one organization. For a second organization, add a profile with its own
   `claude_config_dir`.
+* Profiles that share a login are asked once. `profiles.<p>.cloud_scope` then says which
+  profile gets a session, by its repository. When the first profile of the login has a scope,
+  a session of a repository in no scope is not added, and an added row whose repository left
+  every scope is archived. A session with no repository goes to the first profile.
+* `neil doctor cloud` has the check `cloud.api`: it asks `claude` for the list and says how
+  many sessions it would follow, or why the list is not available.
 
 The requests Neil uses are internal to `claude` and not documented. If a `claude` update removes
 them, or you are not signed in, or your organization turned cloud sessions off, Neil writes the
 reason once to the log and the GitHub discovery below does the work as before. Keep both
 sources in the config. Check your machine with `bash scripts/probe-cloud-api.sh`.
 
-Not done yet: the title of a row does not follow a rename at claude.ai, and the reason is in
-the log only (no Setup status row).
+Not done yet: the title of a row does not follow a rename at claude.ai. Outside
+`neil doctor cloud`, a refusal is in the log only (no Setup status row).
 
 ## Discovery: sessions Neil did not start
 

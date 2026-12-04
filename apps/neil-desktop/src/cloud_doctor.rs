@@ -114,7 +114,101 @@ pub async fn cloud_checks_all(
         let runner = crate::source::gh_login_runner(dir);
         out.extend(cloud_checks(cfg, runner, db, &opts, now).await);
     }
+    out.extend(api_checks(cfg, now).await);
     out
+}
+
+/// `cloud.api`, one per claude login: asks the local `claude` for the session list, as the
+/// `cloud_api` source does. Read-only; Neil reads no token. `Skip` without that source.
+async fn api_checks(cfg: &Config, now: i64) -> Vec<Check> {
+    let Some(src) = cfg.source.iter().find(|s| s.kind == "cloud_api") else {
+        return vec![check(
+            "cloud.api",
+            Status::Skip,
+            "no `cloud_api` source: the session list of your claude login is not read",
+            Some("add `[[source]]` with `kind = \"cloud_api\"` (docs/CLOUD_FOLLOW.md)"),
+        )];
+    };
+    let age = i64::try_from(src.adopt_max_age_days.saturating_mul(86_400)).unwrap_or(i64::MAX);
+    let mut out = vec![];
+    for login in crate::source::cloud_api_logins(cfg) {
+        let profile = login.profile.clone();
+        let listed = tokio::task::spawn_blocking(move || login.list(now, age))
+            .await
+            .unwrap_or(Err(neil_backend::CloudHostError::NoAnswer));
+        out.push(api_check(&profile, &listed, now, age));
+    }
+    out
+}
+
+/// The `cloud.api` check of one login from what its CLI answered. Pure.
+fn api_check(
+    profile: &str,
+    listed: &Result<neil_backend::CloudList, neil_backend::CloudHostError>,
+    now: i64,
+    adopt_max_age_secs: i64,
+) -> Check {
+    use neil_backend::CloudHostError as E;
+    use neil_core::cloud_api::Unavailable as U;
+    let at = format!("[profile {profile}] ");
+    match listed {
+        Ok(l) => {
+            let fresh = l
+                .sessions
+                .iter()
+                .filter(|s| s.adoptable(now, adopt_max_age_secs))
+                .count();
+            let busy = l
+                .sessions
+                .iter()
+                .filter(|s| s.state() == "cloud_busy")
+                .count();
+            let waiting = l
+                .sessions
+                .iter()
+                .filter(|s| !s.archived() && s.state() == "cloud_waiting")
+                .count();
+            check(
+                "cloud.api",
+                Status::Ok,
+                format!(
+                    "{at}claude lists {}{} sessions: {fresh} to follow, {busy} busy, {waiting} waiting for you",
+                    l.sessions.len(),
+                    if l.partial { "+" } else { "" },
+                ),
+                None,
+            )
+        }
+        Err(E::Unavailable(u)) => {
+            let (status, fix) = match u {
+                U::NotSignedIn => (Status::Fail, Some("run `claude` and /login")),
+                U::Policy => (Status::Warn, None),
+                U::Provider => (Status::Warn, Some("sign in with a claude.ai account")),
+                U::Temporary => (Status::Warn, Some("try again later")),
+                U::Unsupported => (Status::Fail, Some("update `claude`")),
+            };
+            check(
+                "cloud.api",
+                status,
+                format!("{at}{} GitHub discovery is used instead.", u.hint()),
+                fix,
+            )
+        }
+        Err(E::NoAnswer) => check(
+            "cloud.api",
+            Status::Fail,
+            format!(
+                "{at}`claude` did not answer the list request. GitHub discovery is used instead."
+            ),
+            Some("update `claude`, then run `bash scripts/probe-cloud-api.sh`"),
+        ),
+        Err(E::Spawn(why)) => check(
+            "cloud.api",
+            Status::Fail,
+            format!("{at}`claude` could not be started ({why})"),
+            Some("install Claude Code, or set `claude_bin`"),
+        ),
+    }
 }
 
 /// Run [`cloud_checks_all`] to completion from synchronous code (own runtime on its own
@@ -1941,5 +2035,53 @@ mod tests {
             scopes_check("HTTP/1.1 200 OK\nx-oauth-scopes: \n\n{}").status,
             Status::Skip
         );
+    }
+}
+
+#[cfg(test)]
+mod api_tests {
+    use super::*;
+    use neil_backend::{CloudHostError, CloudList};
+    use neil_core::cloud_api::{CloudSession, Unavailable};
+
+    #[test]
+    fn api_check_counts_and_reasons() {
+        let now = 1_796_382_000;
+        let s = |worker: &str, life: &str, age: i64| CloudSession {
+            id: "session_01AAAAAAAAAAAAAAAAAAAAAA".into(),
+            title: "SECRET TITLE".into(),
+            worker: worker.into(),
+            lifecycle: life.into(),
+            last_event_at: Some(now - age),
+            ..Default::default()
+        };
+        let ok = Ok(CloudList {
+            sessions: vec![
+                s("running", "active", 60),
+                s("requires_action", "active", 60),
+                s("idle", "archived", 60),
+                s("idle", "active", 9 * 86_400),
+            ],
+            partial: true,
+            pages: 2,
+        });
+        let c = api_check("work", &ok, now, 3 * 86_400);
+        assert_eq!(c.status, Status::Ok);
+        assert_eq!(
+            c.detail,
+            "[profile work] claude lists 4+ sessions: 2 to follow, 1 busy, 1 waiting for you"
+        );
+        assert!(!c.detail.contains("SECRET"));
+        let st = |e| api_check("work", &Err(e), now, 1).status;
+        assert_eq!(
+            st(CloudHostError::Unavailable(Unavailable::NotSignedIn)),
+            Status::Fail
+        );
+        assert_eq!(
+            st(CloudHostError::Unavailable(Unavailable::Policy)),
+            Status::Warn
+        );
+        assert_eq!(st(CloudHostError::NoAnswer), Status::Fail);
+        assert_eq!(st(CloudHostError::Spawn("not found".into())), Status::Fail);
     }
 }
