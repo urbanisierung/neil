@@ -729,3 +729,69 @@ mod runtime_tests {
         assert_eq!(rx.await.unwrap().unwrap(), "{\"kind\":\"echo\",\"len\":2}");
     }
 }
+
+// The shipped build has the runtime but no compiler (decision D4): a plugin runs only from a
+// `plugin.cwasm` written by `neil-plugin-compile`. This test builds that helper with cargo
+// (the compiler lives in the helper's build, never in this one), precompiles the fixture and
+// loads it through the plugin host. Same workspace lockfile, so the wasmtime version matches.
+#[cfg(all(test, feature = "plugins", not(feature = "plugin-compile")))]
+mod cwasm_tests {
+    use super::*;
+    use neil_plugin::host::{HostConfig, PluginHost};
+    use std::{fs, process::Command};
+
+    const FIXTURE: &[u8] =
+        include_bytes!("../../../crates/neil-plugin/tests/fixtures/test-plugin.wasm");
+
+    #[tokio::test]
+    async fn runtime_only_build_loads_a_precompiled_cwasm() {
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(
+            src.join("plugin.toml"),
+            "name = \"fx\"\nversion = \"1\"\napi = 1\ncapabilities = [\"workflow-steps\"]\n\
+             [[step]]\nkind = \"echo\"\n",
+        )
+        .unwrap();
+        fs::write(src.join("plugin.wasm"), FIXTURE).unwrap();
+        let root = t.path().join("plugins");
+        let reg = Registry::open(&root);
+        reg.install(&src).unwrap();
+        reg.enable("fx", &[Capability::WorkflowSteps].into())
+            .unwrap();
+        // Without a `.cwasm` this build cannot load the component.
+        let (_, _, errs) = PluginHost::start(reg.loadable().0, HostConfig::default());
+        if errs.is_empty() {
+            eprintln!("skipped: another crate in this build enabled neil-plugin/compile");
+            return;
+        }
+        let out = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args([
+                "run",
+                "--quiet",
+                "-p",
+                "neil-plugin",
+                "--features",
+                "compile",
+                "--bin",
+                "neil-plugin-compile",
+                "--",
+            ])
+            .arg(&root)
+            .arg("fx")
+            .output()
+            .expect("run cargo");
+        assert!(
+            out.status.success(),
+            "neil-plugin-compile: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(root.join("fx").join("plugin.cwasm").exists());
+        let (host, _rx, errs) = PluginHost::start(reg.loadable().0, HostConfig::default());
+        assert!(errs.is_empty(), "{errs:?}");
+        let rx = host.run_step("echo", "{}").unwrap();
+        assert_eq!(rx.await.unwrap().unwrap(), "{\"kind\":\"echo\",\"len\":2}");
+    }
+}
