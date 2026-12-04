@@ -8,6 +8,33 @@ version = "0.2.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
+# Release profile: small and fast. Measured in docs/BENCHMARKS.md ("Release profile").
+# `panic` stays "unwind" on purpose: neil-rules wraps the CEL parser and evaluator in
+# `catch_unwind` (user rules must not take the app down) and `Drop` impls kill helper
+# processes and join plugin threads. See docs/BENCHMARKS.md.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+debug = 0
+
+# Hot paths stay at opt-level 3 (frame view-model, terminal feed/probe, rules, SQLite).
+[profile.release.package.neil-vt]
+opt-level = 3
+[profile.release.package.neil-rules]
+opt-level = 3
+[profile.release.package.neil-board]
+opt-level = 3
+[profile.release.package.neil-storage]
+opt-level = 3
+[profile.release.package.neil-ui]
+opt-level = 3
+[profile.release.package.cel-interpreter]
+opt-level = 3
+[profile.release.package.libsqlite3-sys]
+opt-level = 3
+
 [workspace.lints.clippy]
 all = "warn"
 
