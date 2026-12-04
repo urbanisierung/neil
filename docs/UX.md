@@ -231,7 +231,7 @@ What the sessions cost: by day, session, model, repository, or the learnings (`v
 
 ### Diary
 
-Sessions by week and day (or by area / topic), with the summary and note of each. `j` to a day, `l` into the day, then act on a session. Input (topic, learning, note) opens a prompt at the bottom of the center pane.
+Sessions by week and day (or by area / topic), with the summary and note of each: a bold title, a muted line (topic · repo · duration · PR state · cost), the summary as an italic quote with an accent bar, the note muted, child sessions indented. A topic or summary the summariser only proposed carries "(guessed)" until you accept it (`y`) or reject it (`n`). `j` to a day, `l` into the day, then act on a session. Input (topic, learning, note) opens a prompt at the bottom of the center pane.
 
 | Key | Action |
 |---|---|

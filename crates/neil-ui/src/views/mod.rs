@@ -308,6 +308,62 @@ pub fn edit_paste(ui: &mut UiState, text: &str) {
     }
 }
 
+/// How a line of a detail pane is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LineStyle {
+    #[default]
+    Plain,
+    /// Heading: bold, primary colour.
+    Title,
+    /// Secondary facts: muted.
+    Meta,
+    /// A summary: italic with an accent bar.
+    Quote,
+    /// A note: muted, small.
+    Note,
+    /// `label` then value, in two columns.
+    Field,
+}
+
+/// One line of a detail pane: its text, style, indent level and (for `Field`) label.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DetailLine {
+    pub style: LineStyle,
+    pub indent: u8,
+    pub label: String,
+    pub text: String,
+}
+
+impl DetailLine {
+    pub fn new(style: LineStyle, text: impl Into<String>) -> Self {
+        Self {
+            style,
+            text: text.into(),
+            ..Self::default()
+        }
+    }
+    pub fn field(label: &str, text: impl Into<String>) -> Self {
+        Self {
+            style: LineStyle::Field,
+            label: label.into(),
+            text: text.into(),
+            ..Self::default()
+        }
+    }
+    pub fn indent(mut self, n: u8) -> Self {
+        self.indent = n;
+        self
+    }
+    /// The plain text of the line (label and value joined by two spaces).
+    pub fn plain(&self) -> String {
+        if self.label.is_empty() {
+            self.text.clone()
+        } else {
+            format!("{}  {}", self.label, self.text)
+        }
+    }
+}
+
 /// Everything the GUI draws for a view other than Sessions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Screen {
@@ -319,6 +375,8 @@ pub struct Screen {
     /// Detail pane: a title and lines.
     pub title: String,
     pub detail: Vec<String>,
+    /// The same lines with their style (what the GUI draws).
+    pub lines: Vec<DetailLine>,
     /// Inspector: label / value pairs, from `insp_top`.
     pub inspector: Vec<(String, String)>,
     /// No rows: one sentence and one key (§3 "Shared states").
@@ -330,13 +388,19 @@ pub struct Screen {
     pub prompt: Option<crate::view::PromptView>,
 }
 
+fn plain_lines(v: Vec<String>) -> Vec<DetailLine> {
+    v.into_iter()
+        .map(|t| DetailLine::new(LineStyle::Plain, t))
+        .collect()
+}
+
 /// The screen of view `v`.
 pub fn screen(ui: &UiState, v: ViewId, km: &Keymap) -> Screen {
-    let (rows, title, detail, inspector, empty, error, footer) = match v {
+    let (rows, title, lines, inspector, empty, error, footer) = match v {
         ViewId::Prs => (
             prs::rows(ui),
             prs::title(ui),
-            prs::detail(ui),
+            prs::lines(ui),
             prs::inspector(ui),
             prs::empty(ui, km),
             prs::error(ui),
@@ -345,7 +409,7 @@ pub fn screen(ui: &UiState, v: ViewId, km: &Keymap) -> Screen {
         ViewId::Feed => (
             feed::rows(ui),
             feed::title(ui),
-            feed::detail(ui),
+            feed::lines(ui),
             feed::inspector(ui),
             feed::empty(ui, km),
             feed::error(ui),
@@ -354,7 +418,7 @@ pub fn screen(ui: &UiState, v: ViewId, km: &Keymap) -> Screen {
         ViewId::Ledger => (
             ledger::rows(ui),
             ledger::title(ui),
-            ledger::detail(ui),
+            plain_lines(ledger::detail(ui)),
             ledger::inspector(ui),
             ledger::empty(ui, km),
             ledger::error(ui),
@@ -363,7 +427,7 @@ pub fn screen(ui: &UiState, v: ViewId, km: &Keymap) -> Screen {
         ViewId::Diary => (
             diary::rows(ui),
             diary::title(ui),
-            diary::detail(ui),
+            diary::lines(ui),
             diary::inspector(ui),
             diary::empty(ui, km),
             diary::error(ui),
@@ -372,7 +436,7 @@ pub fn screen(ui: &UiState, v: ViewId, km: &Keymap) -> Screen {
         ViewId::Settings | ViewId::Sessions => (
             settings::rows(ui),
             settings::title(ui),
-            settings::detail(ui),
+            plain_lines(settings::detail(ui)),
             settings::inspector(ui),
             settings::empty(ui, km),
             settings::error(ui),
@@ -395,6 +459,7 @@ pub fn screen(ui: &UiState, v: ViewId, km: &Keymap) -> Screen {
     } else {
         Some(empty)
     };
+    let detail = lines.iter().map(DetailLine::plain).collect();
     Screen {
         view: v,
         rows: shown,
@@ -402,6 +467,7 @@ pub fn screen(ui: &UiState, v: ViewId, km: &Keymap) -> Screen {
         editing: l.editing,
         title,
         detail,
+        lines,
         inspector: inspector.into_iter().skip(l.insp_top).collect(),
         empty,
         error,

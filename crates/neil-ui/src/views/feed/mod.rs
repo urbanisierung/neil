@@ -6,6 +6,7 @@
 //! thing `enter` / `o` open is the event's own source, rebuilt from its validated `repo` and
 //! `number` (a [`PrLink`]), never from a string of the payload.
 use super::list::{self, Row};
+use super::{DetailLine, LineStyle};
 use crate::actions::{Cmd, ReduceCtx};
 use crate::keymap::{Action, KeyChord, Keymap};
 use crate::model::{PrLink, Toast, UiState};
@@ -477,40 +478,58 @@ fn ago(d: &Data, ts: i64) -> String {
     )
 }
 
+/// An event kind in words: `gh.ci_failed` → `CI failed`, `sub.recovered` → `subscription recovered`.
+fn kind_words(kind: &str) -> String {
+    let (ns, name) = kind.split_once('.').unwrap_or(("", kind));
+    let name = one_line(name).replace('_', " ");
+    let name = name.replace("ci ", "CI ").replace("pr ", "PR ");
+    let name = if name == "ci" { "CI".into() } else { name };
+    match ns {
+        "sub" => format!("subscription {name}"),
+        "claude" => format!("Claude {name}"),
+        "gh" | "pr" if name.starts_with("PR ") => name,
+        "gh" | "pr" => format!("GitHub {name}"),
+        _ => name,
+    }
+}
+
 pub fn detail(ui: &UiState) -> Vec<String> {
+    lines(ui).iter().map(DetailLine::plain).collect()
+}
+
+pub fn lines(ui: &UiState) -> Vec<DetailLine> {
     let d = data(ui);
     let Some(e) = selected(ui).and_then(|r| event_of(ui, &r).cloned()) else {
-        // A day header is selected (the first row): say what to do rather than leave the pane
-        // blank.
-        return if d.events.is_empty() {
-            vec![]
-        } else {
-            vec![
-                "A day is selected.".into(),
-                "j / k move to an event; Enter folds or unfolds the day.".into(),
-            ]
-        };
+        return vec![];
     };
     let mut v = vec![
-        one_line(&e.title),
-        format!(
-            "{} {} · {}",
-            day_label(d, e.ts),
-            clock(d, e.ts),
-            ago(d, e.ts)
+        DetailLine::new(LineStyle::Title, one_line(&e.title)),
+        DetailLine::new(
+            LineStyle::Meta,
+            format!(
+                "{} {} · {}",
+                day_label(d, e.ts),
+                clock(d, e.ts),
+                ago(d, e.ts)
+            ),
         ),
+        DetailLine::field("Event", kind_words(&e.kind)),
+        DetailLine::field("Subscription", one_line(&e.sub)),
     ];
+    if let Some(l) = source(&e) {
+        v.push(DetailLine::field(
+            "Source",
+            l.url().trim_start_matches("https://").to_string(),
+        ));
+    }
     let body = plain(&e.detail);
     if !body.trim().is_empty() {
-        v.push(String::new());
-        v.extend(body.trim().lines().map(str::to_string));
-    }
-    if let Some(l) = source(&e) {
-        v.push(String::new());
-        v.push(format!(
-            "source  {}",
-            l.url().trim_start_matches("https://")
-        ));
+        v.push(DetailLine::new(LineStyle::Meta, "Message"));
+        v.extend(
+            body.trim()
+                .lines()
+                .map(|l| DetailLine::new(LineStyle::Plain, l.to_string())),
+        );
     }
     v
 }

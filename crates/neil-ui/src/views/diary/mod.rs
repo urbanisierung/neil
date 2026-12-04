@@ -9,6 +9,7 @@ pub mod memory;
 pub mod sessions;
 
 use super::list::{self, Row};
+use super::{DetailLine, LineStyle};
 use crate::actions::{Cmd, ReduceCtx};
 use crate::keymap::{Action, KeyChord, Keymap};
 use crate::model::{DiaryInput, Mode, Toast, UiState};
@@ -318,28 +319,35 @@ fn current(ui: &UiState, b: &Built) -> Option<usize> {
     None
 }
 
+/// ` (guessed)` while the topic or summary is only proposed by the summariser.
 fn mark(o: &Option<String>) -> &'static str {
     match o.as_deref() {
-        Some("proposed") => "?",
+        Some("proposed") => " (guessed)",
         _ => "",
     }
 }
 
-fn entry_lines(d: &Data, e: &Entry, depth: usize, sel: bool) -> Vec<String> {
-    let pad = "  ".repeat(depth);
-    let topic = e
-        .topic
-        .and_then(|t| diary::topic_path(&d.topics, t))
-        .map(|p| format!("{p}{}", mark(&e.topic_origin)))
-        .unwrap_or_else(|| "(no topic)".into());
-    let mut v = vec![format!(
-        "{}{}{}{}  ·  {topic}",
-        if sel { "▸ " } else { "  " },
-        pad,
-        if depth > 0 { "└ " } else { "" },
-        e.title
-    )];
+fn entry_lines(d: &Data, e: &Entry, depth: usize, sel: bool) -> Vec<DetailLine> {
+    let ind = depth.min(3) as u8;
+    let mut v = vec![
+        DetailLine::new(
+            LineStyle::Title,
+            format!(
+                "{}{}{}",
+                if sel { "▸ " } else { "" },
+                if depth > 0 { "└ " } else { "" },
+                e.title
+            ),
+        )
+        .indent(ind),
+    ];
     let mut m: Vec<String> = vec![];
+    m.push(
+        e.topic
+            .and_then(|t| diary::topic_path(&d.topics, t))
+            .map(|p| format!("{p}{}", mark(&e.topic_origin)))
+            .unwrap_or_else(|| "(no topic)".into()),
+    );
     if let Some(r) = &e.repo {
         m.push(r.clone());
     }
@@ -357,12 +365,18 @@ fn entry_lines(d: &Data, e: &Entry, depth: usize, sel: bool) -> Vec<String> {
     if e.archived {
         m.push("archived".into());
     }
-    v.push(format!("    {pad}{}", m.join(" · ")));
+    v.push(DetailLine::new(LineStyle::Meta, m.join(" · ")).indent(ind));
     if let Some(s) = &e.summary {
-        v.push(format!("    {pad}“{s}”{}", mark(&e.summary_origin)));
+        v.push(
+            DetailLine::new(
+                LineStyle::Quote,
+                format!("“{s}”{}", mark(&e.summary_origin)),
+            )
+            .indent(ind),
+        );
     }
     if let Some(n) = &e.note {
-        v.push(format!("    {pad}note: {n}"));
+        v.push(DetailLine::new(LineStyle::Note, format!("note: {n}")).indent(ind));
     }
     v
 }
@@ -558,12 +572,16 @@ pub fn title(ui: &UiState) -> String {
 }
 
 pub fn detail(ui: &UiState) -> Vec<String> {
+    lines(ui).iter().map(DetailLine::plain).collect()
+}
+
+pub fn lines(ui: &UiState) -> Vec<DetailLine> {
     let b = build(ui);
     let d = data(ui);
     let (row, ord) = selected_members(ui, &b);
     let mut v = vec![];
     if let Some(r) = &row {
-        v.push(r.text.clone());
+        v.push(DetailLine::new(LineStyle::Title, r.text.clone()));
     }
     let focus = ui.hub.diary.focus && !searching(ui);
     for (n, (i, depth)) in ord.iter().enumerate() {

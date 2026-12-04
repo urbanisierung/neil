@@ -473,7 +473,11 @@ pub fn rows(ui: &UiState) -> Vec<Row> {
                 Sec::Integrations => hub.clone(),
                 Sec::ConfigFile => data(ui)
                     .path
-                    .clone()
+                    .as_deref()
+                    .map(|p| {
+                        let home = std::env::var("HOME").ok();
+                        short_path(p, home.as_deref(), CONFIG_PATH_COLS)
+                    })
                     .unwrap_or_else(|| "open neil.toml in the editor".into()),
                 Sec::Workflows => data(ui).workflows.len().to_string(),
                 Sec::Notifications => cfg
@@ -1607,6 +1611,36 @@ fn field_lines(ui: &UiState, sec: Sec, e: &Entry, out: &mut Vec<String>) {
     }
 }
 
+/// Characters of a path that fit under a row label in the list.
+const CONFIG_PATH_COLS: usize = 30;
+
+/// A path for a narrow row: the demo's temporary folder as a label, the home folder as `~`,
+/// and the middle cut out (`~/…/neil.toml`) when it is longer than `max` characters.
+pub fn short_path(path: &str, home: Option<&str>, max: usize) -> String {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    if path.contains("/neil-demo-") {
+        return format!("demo (temporary) · {file}");
+    }
+    let p = match home.filter(|h| !h.is_empty() && *h != "/") {
+        Some(h) => match path.strip_prefix(h) {
+            Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+            _ => path.to_string(),
+        },
+        None => path.to_string(),
+    };
+    let n = p.chars().count();
+    if n <= max {
+        return p;
+    }
+    // Keep the start (`~/dir`) and the end (the file name and its folder).
+    let keep = max.saturating_sub(1);
+    let tail_len = (keep * 2 / 3).max(file.chars().count().min(keep));
+    let head_len = keep.saturating_sub(tail_len);
+    let head: String = p.chars().take(head_len).collect();
+    let tail: String = p.chars().skip(n - tail_len).collect();
+    format!("{head}…{tail}")
+}
+
 pub fn detail(ui: &UiState) -> Vec<String> {
     let s = st(ui);
     let d = data(ui);
@@ -2049,3 +2083,46 @@ pub fn palette(_ui: &UiState) -> Vec<(String, Action)> {
 mod tests;
 #[cfg(test)]
 mod tests_more;
+
+#[cfg(test)]
+mod short_path_tests {
+    use super::short_path;
+
+    #[test]
+    fn home_becomes_a_tilde() {
+        assert_eq!(
+            short_path("/home/ann/.config/neil/neil.toml", Some("/home/ann"), 40),
+            "~/.config/neil/neil.toml"
+        );
+    }
+
+    #[test]
+    fn a_long_path_keeps_both_ends_within_the_width() {
+        let s = short_path(
+            "/home/ann/projects/clients/acme/deeply/nested/neil.toml",
+            Some("/home/ann"),
+            30,
+        );
+        assert_eq!(s.chars().count(), 30);
+        assert!(
+            s.starts_with("~/pro") && s.contains('…') && s.ends_with("neil.toml"),
+            "{s}"
+        );
+    }
+
+    #[test]
+    fn the_demo_folder_is_a_label() {
+        assert_eq!(
+            short_path("/tmp/neil-demo-6e28acbae6366ab6df/neil.toml", None, 30),
+            "demo (temporary) · neil.toml"
+        );
+    }
+
+    #[test]
+    fn a_path_outside_home_is_left_alone_when_it_fits() {
+        assert_eq!(
+            short_path("/etc/neil.toml", Some("/home/ann"), 30),
+            "/etc/neil.toml"
+        );
+    }
+}

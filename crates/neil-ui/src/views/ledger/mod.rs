@@ -595,7 +595,10 @@ pub fn inspector(ui: &UiState) -> Vec<(String, String)> {
     if usd && rep.merged > 0 {
         v.push((
             "$/merged PR".into(),
-            format!("~{}", model::fmt_usd(rep.merged_cost / rep.merged as f64)),
+            match rep.cost_per_merged() {
+                Some(c) => format!("~{}", model::fmt_usd(c)),
+                None => "n/a (no cost data)".into(),
+            },
         ));
     }
     if rep.ended > 0 {

@@ -3,6 +3,7 @@
 //! the app polls with `gh search prs` (`apps/neil-desktop/src/hub/prs.rs`). A PR that is a
 //! Neil PR is listed once, under the Neil group. Read-only, plus "start a session".
 use super::list::{self, Row};
+use super::{DetailLine, LineStyle};
 use crate::actions::{Cmd, ReduceCtx};
 use crate::keymap::{Action, KeyChord, Keymap};
 use crate::model::{Mode, PrLink, Toast, UiState, fmt_age};
@@ -464,44 +465,63 @@ pub fn title(ui: &UiState) -> String {
     )
 }
 
+/// `checks_failed` → `checks failed`.
+fn words(s: &str) -> String {
+    s.replace(['_', '-'], " ")
+}
+
+/// A check state in words: `failure` → `failing`.
+fn checks_words(s: &str) -> String {
+    match s {
+        "failure" | "failed" => "failing".into(),
+        "success" | "passed" => "passing".into(),
+        "pending" | "running" => "running".into(),
+        o => words(o),
+    }
+}
+
 pub fn detail(ui: &UiState) -> Vec<String> {
+    lines(ui).iter().map(DetailLine::plain).collect()
+}
+
+pub fn lines(ui: &UiState) -> Vec<DetailLine> {
     let d = &ui.hub.data.prs;
     let Some((repo, n)) = selected_pr(ui) else {
-        // A group header is selected (the first row): say what to do rather than leave the
-        // pane blank.
-        return if d.neil.is_empty() && d.ext.is_empty() {
-            vec![]
-        } else {
-            vec![
-                "A group is selected.".into(),
-                "j / k move to a pull request; Enter folds or unfolds the group.".into(),
-            ]
-        };
+        return vec![];
     };
     let age = |t: i64| fmt_age(d.now.saturating_sub(t).max(0) as u64);
     if let Some(p) = d.neil.iter().find(|p| p.repo == repo && p.number == n) {
         let mut v = vec![
-            format!("{repo} #{n}  {}", p.title),
-            format!("stage  {}", p.stage),
+            DetailLine::new(LineStyle::Title, p.title.clone()),
+            DetailLine::new(LineStyle::Meta, format!("{repo} #{n}")),
+            DetailLine::field("Stage", words(&p.stage)),
         ];
         if let Some(c) = &p.checks {
-            v.push(format!("checks  {c}"));
+            v.push(DetailLine::field("Checks", checks_words(c)));
         }
         if let (Some(a), Some(r)) = (p.additions, p.deletions) {
-            v.push(format!("+{a} −{r}"));
+            v.push(DetailLine::field("Diff", format!("+{a} −{r}")));
         }
         if let Some(h) = &p.head_ref {
-            v.push(format!("branch  {h}"));
+            v.push(DetailLine::field("Branch", h.clone()));
         }
-        v.extend(p.problems.iter().map(|x| format!("problem  {x}")));
+        if !p.session_title.is_empty() {
+            v.push(DetailLine::field("Session", p.session_title.clone()));
+        }
+        v.extend(
+            p.problems
+                .iter()
+                .map(|x| DetailLine::field("Problem", words(x))),
+        );
         return v;
     }
     match d.ext.iter().find(|p| p.repo == repo && p.number == n) {
         Some(p) => vec![
-            format!("{repo} #{n}  {}", p.title),
-            format!("author  {}", p.author),
-            format!("state  {}", if p.draft { "draft" } else { "open" }),
-            format!("updated  {} ago", age(p.updated_at)),
+            DetailLine::new(LineStyle::Title, p.title.clone()),
+            DetailLine::new(LineStyle::Meta, format!("{repo} #{n}")),
+            DetailLine::field("Author", p.author.clone()),
+            DetailLine::field("State", if p.draft { "draft" } else { "open" }),
+            DetailLine::field("Updated", format!("{} ago", age(p.updated_at))),
         ],
         None => vec![],
     }

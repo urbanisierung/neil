@@ -588,3 +588,13 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .view-error { flex: none; padding: 0 var(--cv-s3) var(--cv-s2); color: var(--cv-red-fg); font-size: var(--cv-fs-sm); }
 .view-detail { flex: 1; overflow: hidden; padding: var(--cv-s3) var(--cv-s4); display: flex; flex-direction: column; gap: var(--cv-s2); }
 .view-line { color: var(--cv-fg-dim); }
+.view-title { color: var(--cv-fg); font-weight: 600; margin-top: var(--cv-s2); }
+.view-meta { color: var(--cv-fg-faint); font-size: var(--cv-fs-sm); }
+.view-quote { color: var(--cv-fg-dim); font-style: italic; border-left: 2px solid var(--cv-accent); padding-left: var(--cv-s3); }
+.view-note { color: var(--cv-fg-faint); font-size: var(--cv-fs-sm); }
+.ind1 { margin-left: var(--cv-s5); }
+.ind2 { margin-left: 48px; }
+.ind3 { margin-left: 72px; }
+.view-field { display: flex; flex-direction: row; gap: var(--cv-s3); }
+.view-field-k { flex: none; width: 96px; color: var(--cv-fg-faint); }
+.view-field-v { flex: 1; color: var(--cv-fg); }

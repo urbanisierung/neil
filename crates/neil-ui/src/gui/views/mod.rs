@@ -10,7 +10,7 @@ mod settings;
 use super::widgets::{Empty, LineEditView, PromptBar};
 use crate::Action;
 use crate::registry::ViewId;
-use crate::views::Screen;
+use crate::views::{DetailLine, LineStyle, Screen};
 use dioxus::prelude::*;
 
 /// The body of view `screen.view` (never Sessions).
@@ -79,8 +79,15 @@ pub fn ViewScreen(screen: Screen, inspector: bool, onaction: EventHandler<Action
                     span { class: "header-title", "{screen.title}" }
                 }
                 div { class: "view-detail",
-                    for (i, l) in screen.detail.iter().enumerate() {
-                        div { class: "view-line", key: "{i}", "{l}" }
+                    for (i, l) in screen.lines.iter().enumerate() {
+                        if l.style == LineStyle::Field {
+                            div { class: "view-field", key: "{i}",
+                                span { class: "view-field-k", "{l.label}" }
+                                span { class: "view-field-v", "{l.text}" }
+                            }
+                        } else {
+                            div { class: "{line_class(l)}", key: "{i}", "{l.text}" }
+                        }
                     }
                 }
                 if let Some(p) = screen.prompt.clone() {
@@ -100,4 +107,16 @@ pub fn ViewScreen(screen: Screen, inspector: bool, onaction: EventHandler<Action
             }
         }
     }
+}
+
+/// CSS classes of a detail line: its style and indent level.
+fn line_class(l: &DetailLine) -> String {
+    let style = match l.style {
+        LineStyle::Plain | LineStyle::Field => "",
+        LineStyle::Title => " view-title",
+        LineStyle::Meta => " view-meta",
+        LineStyle::Quote => " view-quote",
+        LineStyle::Note => " view-note",
+    };
+    format!("view-line{style} ind{}", l.indent.min(3))
 }

@@ -208,9 +208,8 @@ fn enter_and_o_open_only_the_events_own_source() {
     assert!(lines.iter().all(|l| !l.contains('\x1b')));
     assert!(
         lines
-            .last()
-            .unwrap()
-            .ends_with("github.com/acme/api/pull/485")
+            .iter()
+            .any(|l| l.ends_with("github.com/acme/api/pull/485"))
     );
 }
 
@@ -327,5 +326,24 @@ fn feed_keys_resolve_in_the_feed_only() {
     assert_eq!(
         km.resolve_in(&c, &st, false),
         Some(Action::Feed(Act::MarkAllRead))
+    );
+}
+
+#[test]
+fn the_detail_names_the_event_and_the_subscription_in_words() {
+    let mut d = data(0);
+    d.events[0].kind = "sub.recovered".into();
+    let mut st = ui(d);
+    select(&mut st, 5);
+    let lines = feed::detail(&st);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("Event  subscription recovered")),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().any(|l| l.starts_with("Subscription  ")),
+        "{lines:?}"
     );
 }

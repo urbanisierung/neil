@@ -171,7 +171,7 @@ pub struct Line {
     pub children: Vec<Line>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Report {
     pub lines: Vec<Line>,
     pub tokens: Tokens,
@@ -188,6 +188,8 @@ pub struct Report {
     /// Estimate of the sessions that ended merged, and how many.
     pub merged_cost: f64,
     pub merged: usize,
+    /// Of `merged`, those whose cost is known.
+    pub merged_priced: usize,
     pub no_pr: usize,
     pub ended: usize,
 }
@@ -520,13 +522,16 @@ pub fn report(d: &Data, range: &Range, by: By) -> Report {
         est += u.value();
         incomplete |= matches!(u, Usd::Partial(_) | Usd::Unknown);
     }
-    let (mut merged_cost, mut merged, mut no_pr, mut ended) = (0.0, 0, 0, 0);
+    let (mut merged_cost, mut merged, mut merged_priced, mut no_pr, mut ended) = (0.0, 0, 0, 0, 0);
     let mut seen: Vec<&str> = vec![];
-    let mut count = |m: &SessionMeta, cost: f64| {
+    let mut count = |m: &SessionMeta, cost: Option<f64>| {
         match m.result {
             Result::Merged => {
                 merged += 1;
-                merged_cost += cost;
+                if let Some(c) = cost {
+                    merged_cost += c;
+                    merged_priced += 1;
+                }
                 ended += 1;
             }
             Result::NoPr => {
@@ -540,12 +545,12 @@ pub fn report(d: &Data, range: &Range, by: By) -> Report {
     for l in owner_lines.iter().filter(|l| l.session.is_some()) {
         if let Some(m) = l.session.as_ref().and_then(|id| metas.get(id.as_str())) {
             seen.push(m.id.as_str());
-            count(m, l.usd.value());
+            count(m, (!matches!(l.usd, Usd::Unknown)).then(|| l.usd.value()));
         }
     }
     for s in &unmeasured {
         if !seen.contains(&s.id.as_str()) {
-            count(s, 0.0);
+            count(s, None);
         }
     }
     Report {
@@ -559,8 +564,16 @@ pub fn report(d: &Data, range: &Range, by: By) -> Report {
         by_model,
         merged_cost,
         merged,
+        merged_priced,
         no_pr,
         ended,
+    }
+}
+
+impl Report {
+    /// Average cost of a merged PR; `None` when no merged session has cost data.
+    pub fn cost_per_merged(&self) -> Option<f64> {
+        (self.merged_priced > 0).then(|| self.merged_cost / self.merged_priced as f64)
     }
 }
 
@@ -608,4 +621,28 @@ pub fn show_tokens(t: &Tokens, partial: bool) -> String {
         fmt_tokens(t.output),
         fmt_tokens(cache)
     )
+}
+
+#[cfg(test)]
+mod merged_cost_tests {
+    use super::*;
+
+    fn rep(cost: f64, merged: usize, priced: usize) -> Report {
+        Report {
+            merged_cost: cost,
+            merged,
+            merged_priced: priced,
+            ..Report::default()
+        }
+    }
+
+    #[test]
+    fn no_cost_data_is_none_not_zero() {
+        assert_eq!(rep(0.0, 2, 0).cost_per_merged(), None);
+    }
+
+    #[test]
+    fn averages_only_the_priced_merged_sessions() {
+        assert_eq!(rep(6.0, 3, 2).cost_per_merged(), Some(3.0));
+    }
 }
