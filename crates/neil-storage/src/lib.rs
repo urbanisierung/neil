@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod backup;
+mod bulk;
 mod db;
 mod diary;
 mod events;

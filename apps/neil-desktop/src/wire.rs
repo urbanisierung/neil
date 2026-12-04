@@ -131,6 +131,9 @@ pub fn load_validated(paths: &[PathBuf]) -> Result<Config, Vec<Located>> {
 /// The one stderr hint when no config file exists (§9).
 pub const NO_CONFIG_HINT: &str = "neil: no config file, using defaults. Set up: neil init";
 
+/// Events shown in the session detail (center pane, inspector): the newest this many.
+const DETAIL_EVENTS: usize = 40;
+
 /// Config for a CLI subcommand that acts (D4). No file: built-in defaults plus one stderr
 /// hint. Invalid: every problem on stderr, a fix line, and exit code 2 for the caller.
 pub fn cfg_for_cli(paths: &[PathBuf]) -> Result<Config, std::process::ExitCode> {
@@ -693,6 +696,11 @@ impl Wire {
     }
 
     pub fn facts(&self, r: &SessionRow, now: i64) -> SessionFacts {
+        self.facts_with(r, now, self.db.unread_count(&r.id).unwrap_or(0))
+    }
+
+    /// [`Self::facts`] with the unread count already read (the board reads them all at once).
+    fn facts_with(&self, r: &SessionRow, now: i64, unread: u32) -> SessionFacts {
         SessionFacts {
             id: r.id.clone(),
             repo: r.repo.clone(),
@@ -700,7 +708,7 @@ impl Wire {
             state: r.state.clone(),
             light: r.light,
             age_secs: now.saturating_sub(r.created_at).max(0) as u64,
-            unread: self.db.unread_count(&r.id).unwrap_or(0),
+            unread,
             // read-only: what the watchdog last saw on a terminal hosted here
             context: self.orchestrator.context_usage(&r.id),
         }
@@ -725,24 +733,26 @@ impl Wire {
                 Some((r.id.clone(), e.data))
             })
             .collect();
+        // One query per table, not per session (B4: `views()` was N+1).
+        let unread = self.db.unread_counts().unwrap_or_default();
+        let mut overlays = self.db.overlays_all().unwrap_or_default();
+        let mut all_prs = self.db.prs_all().unwrap_or_default();
         rows.iter()
             .map(|r| {
-                let facts = self.facts(r, now);
+                let facts = self.facts_with(r, now, unread.get(&r.id).copied().unwrap_or(0));
                 let (branch, subagents, status_child, from_api) =
                     self.status_bits(r, &rows, &status);
-                let o = self
-                    .db
-                    .get_overlay(&r.id)
-                    .unwrap_or_else(|_| neil_storage::OverlayRow {
+                let o = overlays
+                    .remove(&r.id)
+                    .unwrap_or_else(|| neil_storage::OverlayRow {
                         session_id: r.id.clone(),
                         pinned: false,
                         muted: false,
                         note: None,
                         snooze_until: None,
                     });
-                let prs = self
-                    .db
-                    .prs_for(&r.id)
+                let prs = all_prs
+                    .remove(&r.id)
                     .unwrap_or_default()
                     .into_iter()
                     .map(|p| PrView {
@@ -850,9 +860,8 @@ impl Wire {
 
     /// Read-only detail for the GUI's center pane and inspector (and the web info route).
     pub fn detail(&self, id: &neil_core::SessionId) -> neil_ui::SessionDetail {
-        let mut events = self.db.events_since(id, 0).unwrap_or_default();
-        let skip = events.len().saturating_sub(40);
-        events.drain(..skip);
+        // Only the newest 40, read as such (B5: the whole log was read, then cut).
+        let events = self.db.last_events(id, DETAIL_EVENTS).unwrap_or_default();
         let rules = self.orchestrator.rules();
         let prs = self
             .db
