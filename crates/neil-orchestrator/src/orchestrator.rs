@@ -252,9 +252,16 @@ struct ProbeResult {
     events: Option<Vec<(&'static str, Value)>>,
 }
 
+/// How long the pump thread sleeps when no session has output waiting.
+const PUMP_IDLE: Duration = Duration::from_millis(200);
+/// Longest wait for one bridge to take one notification (the tick waits for it).
+pub const BRIDGE_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Most output bytes one [`Pump::run`] feeds to a session's terminal; the rest waits for
 /// the next run. Keeps any one lock (and any one caller) short while a session floods.
 const PUMP_BUDGET: usize = 1 << 20;
+/// Most output bytes a UI call ([`Orchestrator::live_vt`], guards) feeds before reading.
+const UI_PUMP_BUDGET: usize = 256 << 10;
 
 /// What draining one session's output needs, taken under the global `live` lock and run
 /// after it is released (blocking audit B8).
@@ -269,6 +276,16 @@ impl Pump {
     /// lock is taken per chunk, so readers of the screen get in between. `true` when more
     /// output is waiting. Never waits for another pump of the same session.
     pub(crate) fn run(&self) -> bool {
+        self.run_budget(PUMP_BUDGET)
+    }
+
+    /// [`Self::run`] with a smaller budget, for callers on the UI's path: the pump thread
+    /// takes the bulk of a flood, a screen read takes only what fits in [`UI_PUMP_BUDGET`].
+    pub(crate) fn run_ui(&self) -> bool {
+        self.run_budget(UI_PUMP_BUDGET)
+    }
+
+    fn run_budget(&self, budget: usize) -> bool {
         // Held while draining: two pumps of one session keep the bytes in order. When
         // another pump is draining this session, it takes the output; nobody waits for it.
         let mut out = match self.out.try_lock() {
@@ -277,7 +294,7 @@ impl Pump {
             Err(std::sync::TryLockError::WouldBlock) => return false,
         };
         let mut fed = 0;
-        while fed < PUMP_BUDGET {
+        while fed < budget {
             match out.try_recv() {
                 Ok(b) => {
                     fed += b.len();
@@ -1035,7 +1052,13 @@ impl Orchestrator {
             if !profile.as_ref().is_some_and(|p| p.allows_bridge(b.name())) {
                 continue;
             }
-            let sent = b.notify(if b.local() { &local } else { &m }).await;
+            // Bounded: a bridge that does not answer must not hold up the tick.
+            let sent = tokio::time::timeout(
+                BRIDGE_TIMEOUT,
+                b.notify(if b.local() { &local } else { &m }),
+            )
+            .await
+            .unwrap_or_else(|_| Err(neil_bridge::BridgeError::Transport("timed out".into())));
             // trace: bridge + rule name only, never the text
             let kind = if sent.is_ok() {
                 "notify.sent"
@@ -1569,7 +1592,7 @@ impl Orchestrator {
     /// lock is held only to clone the handles.
     pub(crate) fn live_vt(&self, id: &SessionId) -> Option<Arc<Mutex<Box<dyn VtEngine>>>> {
         let p = lock(&self.live).get(id)?.pump_handle();
-        p.run();
+        p.run_ui();
         Some(p.vt)
     }
 
@@ -1577,7 +1600,7 @@ impl Orchestrator {
     pub(crate) fn pump_one(&self, id: &SessionId) {
         let p = lock(&self.live).get(id).map(Live::pump_handle);
         if let Some(p) = p {
-            p.run();
+            p.run_ui();
         }
     }
 
@@ -1908,13 +1931,29 @@ impl Orchestrator {
                 });
             }
         }
+        // Output pump: its own thread, so a slow tick (a bridge, the database) never stops
+        // the drain of any session (blocking audit B2). Busy while output is waiting.
+        let (me, stop) = (Arc::downgrade(&self), shutdown.clone());
+        let _ = std::thread::Builder::new()
+            .name("neil-pump".into())
+            .spawn(move || {
+                while !stop.is_cancelled() {
+                    let Some(o) = me.upgrade() else { break };
+                    let more = o.pump_all();
+                    drop(o);
+                    if more {
+                        std::thread::yield_now();
+                    } else {
+                        std::thread::sleep(PUMP_IDLE);
+                    }
+                }
+            });
         let poll = || Duration::from_secs(self.cfg().thresholds.poll_secs.max(1));
         let mut last = tokio::time::Instant::now() - poll();
         loop {
             tokio::select! {
                 _ = shutdown.cancelled() => break,
                 _ = tokio::time::sleep(Duration::from_millis(200)) => {
-                    self.pump_all();
                     // Read each time: a reloaded config may change it.
                     if last.elapsed() >= poll() {
                         last = tokio::time::Instant::now();
