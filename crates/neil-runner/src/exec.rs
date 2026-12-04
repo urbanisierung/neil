@@ -85,7 +85,7 @@ impl ProcessExec {
         Self::from_env(std::env::vars())
     }
     /// Keeps only `GH_*` and the explicit [`KEEP_ENV`] allowlist (plus [`KEEP_ENV_WINDOWS`]
-    /// on Windows), then forces non-interactive flags.
+    /// on Windows), then forces non-interactive flags and `GIT_OPTIONAL_LOCKS=0`.
     pub fn from_env(vars: impl IntoIterator<Item = (String, String)>) -> Self {
         let mut env: Vec<(String, String)> =
             vars.into_iter().filter(|(k, _)| keep_env(k)).collect();
@@ -95,6 +95,9 @@ impl ProcessExec {
             ("GIT_TERMINAL_PROMPT", "0"),
             ("NO_COLOR", "1"),
             ("GIT_CONFIG_NOSYSTEM", "1"),
+            // `git status` and friends take no `.git/index.lock`, so the user's own `git
+            // commit` never fails because Neil is looking (blocking audit B16).
+            ("GIT_OPTIONAL_LOCKS", "0"),
         ] {
             env.retain(|(ek, _)| ek != k);
             env.push((k.into(), v.into()));
