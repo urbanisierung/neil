@@ -107,6 +107,12 @@ pub enum Cmd {
     Sub(SubCmd),
     /// Token usage and a labelled USD estimate per day, session, model, repo or profile (docs/LEDGER.md)
     Ledger(LedgerArgs),
+    /// Plan limits: 5-hour, 7-day or spend, with the reset time; forecasts are estimates (docs/LEDGER.md)
+    Usage {
+        /// Machine-readable output
+        #[arg(long)]
+        json: bool,
+    },
     /// Check Claude, git, gh, the data folder and the config; every failure has a fix line
     Doctor {
         #[arg(long, global = true)]

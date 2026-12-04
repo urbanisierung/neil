@@ -17,6 +17,7 @@ mod doctor;
 mod hub;
 mod init;
 mod ledger_cmd;
+mod limits_cmd;
 mod plugin;
 mod sessions;
 mod source;
@@ -376,6 +377,13 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
                 cli.profile.as_deref(),
             )?);
             ledger_cmd::run(&w, &a)
+        }
+        Some(Cmd::Usage { json }) => {
+            let w = Arc::new(wire::build_wire_cfg(
+                cli_cfg!(&paths),
+                cli.profile.as_deref(),
+            )?);
+            limits_cmd::run(&w, json)
         }
         Some(Cmd::Sessions(c)) => {
             let w = Arc::new(wire::build_wire_cfg(

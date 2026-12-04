@@ -2,6 +2,7 @@
 //! (it also serves `neil ledger`, which must work without the GUI).
 use super::HubCtx;
 use crate::ledger_cmd::{Scope, budget_check, collect, home, ingest_pass, local_offset, now_unix};
+use crate::limits_cmd;
 use neil_ui::registry::ViewId;
 use neil_ui::views::ledger::Data;
 use std::sync::Arc;
@@ -18,8 +19,44 @@ fn send_budget(title: &str, body: &str) -> bool {
     )
 }
 
+/// Seconds between limit checks. Reads the database only: no process, no network.
+const LIMITS_TICK: Duration = Duration::from_secs(20);
+
+/// Limits poller: recompute the view from what the cloud host stored, notify on changes,
+/// and tell the UI when the lines changed. Nothing here touches the UI thread.
+fn spawn_limits(ctx: &Arc<HubCtx>) {
+    let ctx = ctx.clone();
+    let Ok(rt) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    rt.spawn(async move {
+        let mut tick = tokio::time::interval(LIMITS_TICK);
+        let mut last = None;
+        loop {
+            tick.tick().await;
+            let c = ctx.clone();
+            let v = tokio::task::spawn_blocking(move || {
+                let (offset, now) = (local_offset(), now_unix());
+                let v = limits_cmd::view(&c.db, &c.cfg, now, offset);
+                limits_cmd::notify_pass(&c.db, &v, now, offset, &send_budget);
+                v
+            })
+            .await;
+            if let Ok(v) = v {
+                // The countdown text changes every minute; only a changed line set redraws.
+                let key = (v.pill(), v.lines.len(), v.stale);
+                if last.as_ref() != Some(&key) {
+                    last = Some(key);
+                    let _ = ctx.changed.send(ViewId::Ledger);
+                }
+            }
+        }
+    });
+}
+
 /// The view's background task: ingest at start, then on every tick and session end.
 pub fn spawn(ctx: &Arc<HubCtx>) {
+    spawn_limits(ctx);
     let ctx = ctx.clone();
     let Ok(rt) = tokio::runtime::Handle::try_current() else {
         return;
@@ -77,5 +114,8 @@ pub fn spawn(ctx: &Arc<HubCtx>) {
 
 /// The view's data now. Called on a blocking thread.
 pub fn load(ctx: &HubCtx) -> Data {
-    collect(&ctx.db, &ctx.cfg, local_offset(), now_unix())
+    let (offset, now) = (local_offset(), now_unix());
+    let mut d = collect(&ctx.db, &ctx.cfg, offset, now);
+    d.limits = limits_cmd::view(&ctx.db, &ctx.cfg, now, offset);
+    d
 }

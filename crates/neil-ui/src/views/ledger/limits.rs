@@ -177,8 +177,9 @@ pub fn build(inputs: &[Input<'_>], now: i64, offset: i32) -> LimitsView {
     for i in inputs {
         let stale = now - i.seen_at > STALE_SECS;
         let rejected_for = |k: Option<WindowKind>| {
-            i.live
-                .is_some_and(|l| l.status == LimitStatus::Rejected && (l.window == k || k.is_none()))
+            i.live.is_some_and(|l| {
+                l.status == LimitStatus::Rejected && (l.window == k || k.is_none())
+            })
         };
         let before = lines.len();
         for w in &i.usage.windows {
@@ -189,8 +190,16 @@ pub fn build(inputs: &[Input<'_>], now: i64, offset: i32) -> LimitsView {
                 pct: w.used_pct,
                 level: Level::of(w.used_pct, hot, stale),
                 reset: reset_text(w.kind, w.resets_at, now, offset),
-                info: if hot { "rejected".into() } else { String::new() },
-                forecast: forecast_text(forecast_window(w, i.tokens, now), window_label(w.kind), offset),
+                info: if hot {
+                    "rejected".into()
+                } else {
+                    String::new()
+                },
+                forecast: forecast_text(
+                    forecast_window(w, i.tokens, now),
+                    window_label(w.kind),
+                    offset,
+                ),
                 resets_at: w.resets_at,
             });
         }
@@ -209,7 +218,11 @@ pub fn build(inputs: &[Input<'_>], now: i64, offset: i32) -> LimitsView {
                 level: Level::of(s.percent, hot, stale),
                 reset: String::new(),
                 info,
-                forecast: forecast_text(forecast_usage_spend(i.usage, i.spend, now, None), "spend", offset),
+                forecast: forecast_text(
+                    forecast_usage_spend(i.usage, i.spend, now, None),
+                    "spend",
+                    offset,
+                ),
                 resets_at: None,
             });
         }
@@ -221,7 +234,9 @@ pub fn build(inputs: &[Input<'_>], now: i64, offset: i32) -> LimitsView {
             let k = l.window;
             lines.push(LimitLine {
                 profile: i.profile.into(),
-                label: k.map_or(l.limit_type.clone().unwrap_or_default(), |k| window_label(k).into()),
+                label: k.map_or(l.limit_type.clone().unwrap_or_default(), |k| {
+                    window_label(k).into()
+                }),
                 pct: None,
                 level: if l.status == LimitStatus::Rejected {
                     Level::Hot
@@ -240,7 +255,9 @@ pub fn build(inputs: &[Input<'_>], now: i64, offset: i32) -> LimitsView {
     }
     let stale = newest.is_some_and(|t| now - t > STALE_SECS);
     LimitsView {
-        as_of: newest.map(|t| format!("as of {}", age(now - t))).unwrap_or_default(),
+        as_of: newest
+            .map(|t| format!("as of {}", age(now - t)))
+            .unwrap_or_default(),
         stale,
         lines,
     }
@@ -271,6 +288,22 @@ impl LimitsView {
             .collect::<Vec<_>>()
             .join("  ")
     }
+    /// One warning line for a limit that is red and fresh (the list's warning row).
+    pub fn alert(&self) -> Option<String> {
+        if self.stale {
+            return None;
+        }
+        let l = self.lines.iter().find(|l| l.level == Level::Hot)?;
+        let tail = if l.reset.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", l.reset)
+        };
+        Some(format!(
+            "{} {} limit is nearly or fully used{tail}",
+            l.profile, l.label
+        ))
+    }
     /// What to do when there is no data (one line, how to get it).
     pub const UNKNOWN_HINT: &'static str =
         "Neil reads limits from the Claude CLI. Sign in with `claude`, then run `neil usage`.";
@@ -280,7 +313,10 @@ impl LimitsView {
         if self.is_unknown() {
             return vec!["usage: unknown".into(), Self::UNKNOWN_HINT.into()];
         }
-        let multi = self.lines.iter().any(|l| l.profile != self.lines[0].profile);
+        let multi = self
+            .lines
+            .iter()
+            .any(|l| l.profile != self.lines[0].profile);
         let mut out = vec![];
         for l in &self.lines {
             let who = if multi {
@@ -368,7 +404,11 @@ mod tests {
         assert_eq!(v.lines[1].level, Level::Hot);
         assert!(v.pill().starts_with("5h 62% · "), "{}", v.pill());
         assert_eq!(v.as_of, "as of 1 min ago");
-        assert!(v.lines[0].reset.contains("in 1h 40m"), "{}", v.lines[0].reset);
+        assert!(
+            v.lines[0].reset.contains("in 1h 40m"),
+            "{}",
+            v.lines[0].reset
+        );
     }
 
     #[test]
@@ -392,7 +432,11 @@ mod tests {
         assert_eq!(v.lines.len(), 1);
         assert_eq!(v.lines[0].label, "spend");
         assert_eq!(v.lines[0].pct, Some(42.5));
-        assert!(v.lines[0].info.starts_with("$42.50 of "), "{}", v.lines[0].info);
+        assert!(
+            v.lines[0].info.starts_with("$42.50 of "),
+            "{}",
+            v.lines[0].info
+        );
         assert!(v.pill().starts_with("spend 4"), "{}", v.pill());
     }
 
@@ -404,11 +448,21 @@ mod tests {
             ..Default::default()
         };
         // no history: no forecast
-        assert!(build(&[inp(&u, NOW, &[])], NOW, 0).lines[0].forecast.is_empty());
+        assert!(
+            build(&[inp(&u, NOW, &[])], NOW, 0).lines[0]
+                .forecast
+                .is_empty()
+        );
         let h = NOW.div_euclid(3600);
         let hist = [
-            HourBucket { hour: h - 1, amount: 500.0 },
-            HourBucket { hour: h, amount: 500.0 },
+            HourBucket {
+                hour: h - 1,
+                amount: 500.0,
+            },
+            HourBucket {
+                hour: h,
+                amount: 500.0,
+            },
         ];
         let f = &build(&[inp(&u, NOW, &hist)], NOW, 0).lines[0].forecast;
         assert!(f.starts_with("estimate"), "{f}");
@@ -440,9 +494,30 @@ mod tests {
     }
 
     #[test]
+    fn alert_only_when_fresh_and_hot() {
+        let u = Usage {
+            windows: vec![win(WindowKind::FiveHour, 95.0, NOW + 600)],
+            ..Default::default()
+        };
+        let v = build(&[inp(&u, NOW, &[])], NOW, 0);
+        assert!(v.alert().unwrap().contains("5h"));
+        assert!(build(&[inp(&u, NOW - 9999, &[])], NOW, 0).alert().is_none());
+    }
+
+    #[test]
     fn money_non_usd() {
-        let m = Money { amount_minor: 1234, exponent: 2 };
+        let m = Money {
+            amount_minor: 1234,
+            exponent: 2,
+        };
         assert_eq!(money(m, Some("EUR")), "12.34 EUR");
-        let _ = Spend { percent: None, severity: None, enabled: None, currency: None, used: None, limit: None };
+        let _ = Spend {
+            percent: None,
+            severity: None,
+            enabled: None,
+            currency: None,
+            used: None,
+            limit: None,
+        };
     }
 }

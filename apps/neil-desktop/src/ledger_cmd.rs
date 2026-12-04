@@ -244,6 +244,7 @@ pub fn collect(db: &Db, cfg: &Config, offset: i32, now: i64) -> Data {
         today: day_string(now, offset).unwrap_or_default(),
         skipped: files.iter().map(|f| f.skipped).sum(),
         unreadable: unreadable(cfg, &sessions),
+        limits: Default::default(),
     }
 }
 

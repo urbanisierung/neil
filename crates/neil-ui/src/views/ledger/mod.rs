@@ -522,9 +522,10 @@ pub fn title(ui: &UiState) -> String {
         return "Ledger · learnings".into();
     }
     format!(
-        "Ledger · {} · by {}",
+        "Ledger · {} · by {} · {}",
         ui.hub.ledger.period.label(&d.today),
-        by_of(ui).name()
+        by_of(ui).name(),
+        d.limits.pill()
     )
 }
 
@@ -636,12 +637,11 @@ pub fn error(ui: &UiState) -> Option<String> {
     if learnings_mode(ui) {
         return None;
     }
-    ui.hub
-        .data
-        .ledger
-        .unreadable
+    let d = &ui.hub.data.ledger;
+    d.unreadable
         .first()
         .map(|(p, d)| format!("Cannot read transcripts of profile {p}: {d}"))
+        .or_else(|| d.limits.alert())
 }
 
 pub fn empty(ui: &UiState, km: &Keymap) -> EmptyState {

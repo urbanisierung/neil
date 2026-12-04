@@ -52,3 +52,29 @@ notification is sent per local day. The text holds numbers only. It is off unles
 
 `--json` keeps `usd.estimate` and `usd_actual` apart; `--by session` includes a `sub_agents`
 block per session.
+
+## Plan limits
+
+The Ledger title shows the tightest limits (`5h 62% · 14:20`), the detail pane lists every
+window, and `neil usage [--json]` prints the same. A fresh limit that is red adds one warning
+line at the top of the list.
+
+* **What you see.** One line per profile and window: `5h`, `7d`, `7d opus`, `7d sonnet`. On an
+  enterprise login there are no windows, so one `spend` line shows the percent and
+  `$42.50 of $100.00`. Each line has the reset as a clock time and a countdown.
+* **Colours.** Quiet below 75 %, amber from 75 %, red from 90 % or when the CLI says
+  `rejected`, grey when the data is older than 15 minutes (the footer says "as of 3 min ago").
+* **No data.** The pill reads `usage: unknown` with one line on how to get it. It is never `0 %`.
+* **Estimates.** The numbers above are the server's. A forecast ("at this rate the 5h limit is
+  reached at 13:05, 50 min before the reset") is our estimate, starts with the word `estimate`,
+  and is left out when there is too little data. It needs hourly token history (`usage_hour`).
+* **Notifications.** When a line crosses 75 % (warn), reaches 100 % or `rejected` (hit), or
+  opens again after a hit (reset). They use the `budget_warn` kind, so the `[notify]` switches for
+  that kind apply. Old data never notifies. A notification that was not shown is tried again.
+* **Queue hook.** `limits_cmd::queue_gate(db, cfg, profile, now)` answers `Go` or
+  `Wait { until, why }`. It blocks only on a fresh limit that is reached (100 % or rejected),
+  never on a warning. It reads the database only.
+* **Where the data comes from.** The cloud host stores the last `get_usage` answer
+  (`limits_snapshot`, source `get_usage`) and `rate_limit_event` rows (`limits`, source
+  `rate_limit_event`). The status line fallback writes `limits` rows with another source. This
+  code only reads them; a 20 s poller recomputes the view and never spawns a process.
