@@ -791,6 +791,7 @@ fn cloud_discovery_api_paths() {
     let get = |path: ApiPath| Shape::GhApiGet { path, etag: None };
     let path = |p: ApiPath| get(p).render().argv().last().cloned().unwrap();
     assert_eq!(path(ApiPath::User), "user");
+    assert_eq!(path(ApiPath::Repo(r.clone())), "repos/acme/api");
     assert_eq!(
         path(ApiPath::UserEvents(Login::new("octo-cat").unwrap())),
         "users/octo-cat/events?per_page=100"
@@ -821,6 +822,16 @@ fn cloud_discovery_api_paths() {
         path(ApiPath::BranchCommits(r.clone(), b.clone())),
         "repos/acme/api/commits?sha=claude/adoring-franklin-auyz4s&per_page=50"
     );
+    let base = shape::BranchName::new("main").unwrap();
+    assert_eq!(
+        path(ApiPath::Compare(r.clone(), base.clone(), b.clone(), 1)),
+        "repos/acme/api/compare/main...claude/adoring-franklin-auyz4s?per_page=50"
+    );
+    assert_eq!(
+        path(ApiPath::Compare(r.clone(), base.clone(), b.clone(), 3)),
+        "repos/acme/api/compare/main...claude/adoring-franklin-auyz4s?per_page=50&page=3"
+    );
+    assert!(shape::BranchName::new("a..b").is_err() && shape::BranchName::new("a b").is_err());
     let sess = shape::CloudSessionRef::new("session_01AbCdEfGhIj").unwrap();
     assert_eq!(
         path(ApiPath::StatusFile(r.clone(), sess.clone())),
@@ -829,12 +840,14 @@ fn cloud_discovery_api_paths() {
     for p in [
         ApiPath::StatusFile(r.clone(), sess),
         ApiPath::User,
+        ApiPath::Repo(r.clone()),
         ApiPath::UserEvents(Login::new("octo").unwrap()),
         ApiPath::ClaudeRefs(r.clone()),
         ApiPath::RepoActivity(r.clone(), octo()),
         ApiPath::OrgRepos(octo()),
         ApiPath::OwnerRepos(octo()),
         ApiPath::UserRepos,
+        ApiPath::Compare(r.clone(), base, b.clone(), 1),
         ApiPath::BranchCommits(r, b),
     ] {
         let sh = get(p);

@@ -152,7 +152,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `profiles.<p>.claude_bin` | A different Claude program for this login. | `global.claude_bin` |
 | `profiles.<p>.claude_config_dir` | Folder holding this login's Claude settings and credentials. | `~/.claude` |
 | `profiles.<p>.gh_config_dir` | Folder of another GitHub login (`gh`) used to find this login's cloud sessions. | the default `gh` login |
-| `profiles.<p>.cloud_scope` | Repositories (`owner/*` or `owner/name`) whose cloud sessions belong to this login. | none |
+| `profiles.<p>.cloud_scope` | Organizations / repositories whose cloud sessions this profile shows (empty: all). | none |
 | `profiles.<p>.opencode_bin` | A different opencode program for this login. | `global.opencode_bin` |
 | `profiles.<p>.default_agent` | Agent a new session runs when you do not say: `claude` or `opencode`. | `claude` |
 | `profiles.<p>.home` | Home folder sessions of this login see. | your home |

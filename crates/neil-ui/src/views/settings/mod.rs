@@ -53,7 +53,7 @@ pub enum Act {
     OpenFile,
     /// `m`: pause or resume the subscription (Subscriptions).
     Pause,
-    /// `t`: send the test notification (Notifications).
+    /// `t`: send the test notification (Notifications) / check cloud sync (Profiles).
     Test,
     /// "Go to Settings → <section>" (palette).
     Go(Sec),
@@ -198,7 +198,7 @@ pub const SPECS: &[ActionSpec] = &[
     crate::action_spec!(
         Action::Settings(Act::Test),
         "settings.test",
-        "send a test notification",
+        "send a test notification (Notifications) or check cloud sync (Profiles)",
         &["t"],
         Scope::View(VIEW),
         false,
@@ -308,6 +308,15 @@ pub struct State {
     pub stale: bool,
     /// The text filter of the Keys table.
     pub keys_filter: String,
+    /// The cloud sync check of the Profiles section (`t`): running, or its lines.
+    pub cloud: Option<Cloud>,
+}
+
+/// The state of the cloud sync check.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cloud {
+    Running,
+    Done(Vec<io::CheckLine>),
 }
 
 /// A workflow file as the Workflows section lists it (read-only).
@@ -444,6 +453,17 @@ fn sync(ui: &mut UiState) {
         }
         io::Outcome::Notified(Ok(())) => "Test notification sent.".into(),
         io::Outcome::Notified(Err(e)) => format!("No test notification: {e}"),
+        io::Outcome::CloudChecked(lines) => {
+            let n = |l: io::Level| lines.iter().filter(|c| c.level == l).count();
+            let m = format!(
+                "Cloud sync check: {} ok, {} warn, {} fail.",
+                n(io::Level::Ok),
+                n(io::Level::Warn),
+                n(io::Level::Fail)
+            );
+            s.cloud = Some(Cloud::Done(lines));
+            m
+        }
         io::Outcome::Opened => "Opened.".into(),
         io::Outcome::Failed(m) => m,
     });
@@ -877,15 +897,17 @@ fn commit_editor(ui: &mut UiState) -> bool {
     };
     let text = ed.line.text.trim().to_string();
     let ok = match &ed.target {
-        Target::Field { sec, id, field } => match form::parse(field.doc.kind, &ed.line.text) {
-            Ok(v) => set_field(ui, *sec, id, *field, v),
-            Err(m) => {
-                if let Some(e) = ui.hub.settings.editor.as_mut() {
-                    e.error = Some(m);
+        Target::Field { sec, id, field } => {
+            match form::parse_field(field.name, field.doc.kind, &ed.line.text) {
+                Ok(v) => set_field(ui, *sec, id, *field, v),
+                Err(m) => {
+                    if let Some(e) = ui.hub.settings.editor.as_mut() {
+                        e.error = Some(m);
+                    }
+                    return false;
                 }
-                return false;
             }
-        },
+        }
         Target::NewId(sec) => add_entry(ui, *sec, &text),
         Target::KeyFilter => {
             let s = &mut ui.hub.settings;
@@ -1143,6 +1165,14 @@ fn act(ui: &mut UiState, a: Act) -> Vec<Cmd> {
         }
         Act::Test if sec == Sec::Notifications => {
             return request(ui, |seq| io::Request::TestNotify { seq });
+        }
+        Act::Test if sec == Sec::Profiles => {
+            if ui.hub.settings.pending.is_some() {
+                say(ui, "Wait for the running request.");
+                return vec![];
+            }
+            ui.hub.settings.cloud = Some(Cloud::Running);
+            return request(ui, |seq| io::Request::CloudDoctor { seq });
         }
         Act::Pause if sec == Sec::Subscriptions && focus != Focus::Sections => {
             if let Some(e) = sel_entry(ui, sec) {
@@ -1595,6 +1625,12 @@ fn field_lines(ui: &UiState, sec: Sec, e: &Entry, out: &mut Vec<String>) {
         if let Some(err) = editing.and_then(|ed| ed.error.as_ref()) {
             out.push(format!("      ! {err}"));
         }
+        if sec == Sec::Profiles && f.name == "cloud_scope" && (sel || editing.is_some()) {
+            out.push(
+                "      Organizations / repositories whose cloud sessions this profile shows. Empty: every repository."
+                    .into(),
+            );
+        }
         if let Some(p) = s
             .picker
             .as_ref()
@@ -1791,7 +1827,37 @@ pub fn detail(ui: &UiState) -> Vec<String> {
     {
         v.push("! Several profiles and none is the default: the first by name is used. * makes the selected one the default.".into());
     }
+    if sec == Sec::Profiles {
+        cloud_lines(ui, &mut v);
+    }
     v
+}
+
+/// The cloud sync check under the Profiles form.
+fn cloud_lines(ui: &UiState, v: &mut Vec<String>) {
+    let Some(c) = &st(ui).cloud else {
+        v.push("t checks how Neil follows cloud sessions (read-only, a few seconds).".into());
+        return;
+    };
+    v.push("── Cloud sync check ──".into());
+    match c {
+        Cloud::Running => v.push("  checking…".into()),
+        Cloud::Done(lines) => {
+            for l in lines {
+                let mut it = l.detail.lines();
+                v.push(format!(
+                    "  {:<5}{:<17}{}",
+                    l.level.word(),
+                    l.id,
+                    it.next().unwrap_or_default()
+                ));
+                v.extend(it.map(|x| format!("{:24}{x}", "")));
+                if let Some(f) = l.fix.as_ref().filter(|_| l.level != io::Level::Ok) {
+                    v.push(format!("{:24}fix: {f}", ""));
+                }
+            }
+        }
+    }
 }
 
 fn ignored(d: &Data, v: &mut Vec<String>) {
@@ -2037,6 +2103,9 @@ pub fn footer(ui: &UiState, km: &Keymap) -> Vec<Hint> {
     }
     if s.focus != Focus::Sections && section(ui) == Sec::Notifications {
         h.extend(hint(km, &Action::Settings(Act::Test), "test"));
+    }
+    if s.focus != Focus::Sections && section(ui) == Sec::Profiles {
+        h.extend(hint(km, &Action::Settings(Act::Test), "check cloud sync"));
     }
     h.extend(hint(km, &Action::Settings(Act::AskClaude), "ask Claude"));
     super::footer_with(km, h)

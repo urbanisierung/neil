@@ -109,7 +109,8 @@ impl<E: Exec> Runner<E> {
     /// policy → deny_scan → exec → redact output.
     pub async fn run(&self, s: Shape) -> Result<Output, RunnerError> {
         let mut o = self.run_unredacted(s).await?;
-        o.stdout = self.redactor.redact(&o.stdout);
+        // `gh api -i`: keep a JSON body valid (see `Redactor::redact_http`).
+        o.stdout = self.redactor.redact_http(&o.stdout);
         o.stderr = self.redactor.redact(&o.stderr);
         Ok(o)
     }

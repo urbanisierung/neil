@@ -369,7 +369,7 @@ Ctrl+Z | undo the last save
 c | configure with Claude
 Ctrl+E | open the config file
 m | pause / resume the subscription
-t | send a test notification
+t | send a test notification (Notifications) or check cloud sync (Profiles)
 # More
 Ctrl+Shift+Y | copy the matched line of a search
 ## view::help_sections (sorted)

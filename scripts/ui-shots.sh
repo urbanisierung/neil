@@ -15,7 +15,7 @@
 #   ONLY=nav scripts/ui-shots.sh      # the six views in a row: ctrl+1..6, tab / shift+tab, ctrl+, (120, 121)
 #   ONLY=prs scripts/ui-shots.sh      # the PRs view (122-123)
 #   ONLY=feed scripts/ui-shots.sh     # the Feed view (124-125)
-#   ONLY=cloud scripts/ui-shots.sh    # 02, 33 and the cloud status tree (141-143)
+#   ONLY=cloud scripts/ui-shots.sh    # 02, 33, the cloud status tree (141-143) and tree folding (147-148)
 #   ONLY=cloudguide scripts/ui-shots.sh # the "Try cloud discovery" guide: top, a failing step, the hook step (144-146)
 #   ONLY=ledger scripts/ui-shots.sh   # the Ledger view (126-129)
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
@@ -542,6 +542,11 @@ pick "Port the router"           # the true child: its Branch row names the pare
 shot 142-cloud-child-inspector
 pick "Fix the import"            # same branch, no status ref: parent stays inferred
 shot 143-cloud-inferred-inspector
+pick "Retry with jitter"; key h; park
+shot 147-tree-parent-folded      # h on a parent: children fold into it (+N)
+key h; park
+shot 148-tree-group-folded       # h again (a root): the group folds, its header is the cursor
+key l; key l                     # l: the group opens, then the parent
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == cloudguide ]]; then

@@ -123,3 +123,27 @@ fn secret_named_env_vars_are_registered() {
     assert!(!out.contains(tok), "{out}");
     assert!(out.contains(plain), "{out}");
 }
+
+#[test]
+fn http_json_bodies_stay_valid_json() {
+    let r = neil_runner::Redactor::default();
+    let body = r#"{"default_branch":"main","security":{"secret_scanning":{"status":"on"}},"commits":[{"commit":{"message":"fix: token: \"abc\" ghp_abcdefghijklmnop0123"}}]}"#;
+    let raw = format!("HTTP/2.0 200 OK\r\nEtag: W/\"x\"\r\n\r\n{body}");
+    // as text the body breaks
+    assert!(serde_json::from_str::<serde_json::Value>(&r.redact(body)).is_err());
+    let out = r.redact_http(&raw);
+    let json = out.split("\r\n\r\n").nth(1).unwrap();
+    let v: serde_json::Value = serde_json::from_str(json).unwrap();
+    assert_eq!(v["default_branch"], "main");
+    assert!(!out.contains("ghp_abcdefghijklmnop0123"), "{out}");
+    assert!(out.starts_with("HTTP/2.0 200 OK\r\nEtag"));
+    // not HTTP, or not JSON: plain text redaction
+    assert_eq!(
+        r.redact_http("ghp_abcdefghijklmnop0123"),
+        r.redact("ghp_abcdefghijklmnop0123")
+    );
+    assert!(
+        !r.redact_http("HTTP/2.0 200 OK\n\nplain ghp_abcdefghijklmnop0123")
+            .contains("ghp_abc")
+    );
+}

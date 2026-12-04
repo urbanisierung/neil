@@ -148,7 +148,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("profiles.<p>.claude_bin", "A different Claude program for this login.", "`global.claude_bin`", A, None, FieldKind::Path),
     f("profiles.<p>.claude_config_dir", "Folder holding this login's Claude settings and credentials.", "`~/.claude`", L, Some(S::Profile), FieldKind::Path),
     f("profiles.<p>.gh_config_dir", "Folder of another GitHub login (`gh`) used to find this login's cloud sessions.", "the default `gh` login", L, None, FieldKind::Path),
-    f("profiles.<p>.cloud_scope", "Repositories (`owner/*` or `owner/name`) whose cloud sessions belong to this login.", "none", L, None, FieldKind::List(&FieldKind::Text)),
+    f("profiles.<p>.cloud_scope", "Organizations / repositories whose cloud sessions this profile shows (empty: all).", "none", L, None, FieldKind::List(&FieldKind::Text)),
     f("profiles.<p>.opencode_bin", "A different opencode program for this login.", "`global.opencode_bin`", A, None, FieldKind::Path),
     f("profiles.<p>.default_agent", "Agent a new session runs when you do not say: `claude` or `opencode`.", "`claude`", L, None, FieldKind::Text),
     f("profiles.<p>.home", "Home folder sessions of this login see.", "your home", A, None, FieldKind::Path),

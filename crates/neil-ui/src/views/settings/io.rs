@@ -21,6 +21,8 @@ pub enum Request {
     Undo { seq: u64 },
     /// Send the test notification with the saved notification settings.
     TestNotify { seq: u64 },
+    /// Run the read-only cloud sync check (`neil doctor cloud`) with the saved config.
+    CloudDoctor { seq: u64 },
     /// Open a file (a workflow) with the OS opener.
     OpenFile { seq: u64, path: String },
 }
@@ -31,9 +33,39 @@ impl Request {
             Request::Save { seq, .. }
             | Request::Undo { seq }
             | Request::TestNotify { seq }
+            | Request::CloudDoctor { seq }
             | Request::OpenFile { seq, .. } => *seq,
         }
     }
+}
+
+/// How one cloud sync check came out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    Ok,
+    Warn,
+    Fail,
+    Skip,
+}
+
+impl Level {
+    pub fn word(self) -> &'static str {
+        match self {
+            Level::Ok => "ok",
+            Level::Warn => "warn",
+            Level::Fail => "fail",
+            Level::Skip => "skip",
+        }
+    }
+}
+
+/// One line of the cloud sync check.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckLine {
+    pub level: Level,
+    pub id: String,
+    pub detail: String,
+    pub fix: Option<String>,
 }
 
 /// What became of a request.
@@ -46,6 +78,8 @@ pub enum Outcome {
     Undone,
     /// The test notification: shown, or why not.
     Notified(Result<(), String>),
+    /// The cloud sync check, line by line.
+    CloudChecked(Vec<CheckLine>),
     /// The file was handed to the OS opener.
     Opened,
     /// The file changed on disk since it was read (`WriteError::Changed`).

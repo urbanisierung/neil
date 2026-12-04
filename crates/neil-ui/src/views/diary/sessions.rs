@@ -55,13 +55,18 @@ pub fn topic_line(ui: &UiState, id: &str) -> Option<String> {
     })
 }
 
-/// `12m ago` of the newest `session.cloud_activity` event.
+/// `12m ago` of the newest `session.cloud_activity` event: its `last_commit_at` (the push),
+/// else the time of the event itself.
 pub fn last_push(events: &[Event], now: i64) -> Option<String> {
     let e = events
         .iter()
         .rev()
         .find(|e| e.kind == "session.cloud_activity")?;
-    let secs = (now - e.ts.unix_timestamp()).max(0) as u64;
+    let at = e.data["last_commit_at"]
+        .as_i64()
+        .filter(|t| *t > 0)
+        .unwrap_or_else(|| e.ts.unix_timestamp());
+    let secs = (now - at).max(0) as u64;
     Some(format!("{} ago", crate::model::fmt_age(secs)))
 }
 
@@ -94,5 +99,38 @@ pub fn insert(details: &mut Vec<(String, String)>, extra: Vec<(String, String)>)
         .map_or(details.len(), |i| i + 1);
     for (n, r) in extra.into_iter().enumerate() {
         details.insert(at + n, r);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neil_core::SessionId;
+
+    fn ev(ts: i64, data: serde_json::Value) -> Event {
+        Event {
+            id: 1,
+            session_id: SessionId::new(),
+            ts: time::OffsetDateTime::from_unix_timestamp(ts).unwrap(),
+            kind: "session.cloud_activity".into(),
+            data,
+        }
+    }
+
+    #[test]
+    fn last_push_is_the_commit_time_not_the_event_time() {
+        let now = 100_000;
+        let e = ev(
+            now - 43,
+            serde_json::json!({"last_commit_at": now - 13 * 3600}),
+        );
+        assert_eq!(last_push(&[e], now), Some("13h ago".into()));
+        for d in [
+            serde_json::json!({}),
+            serde_json::json!({"last_commit_at": 0}),
+        ] {
+            let e = ev(now - 120, d);
+            assert_eq!(last_push(&[e], now), Some("2m ago".into()));
+        }
     }
 }

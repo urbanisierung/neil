@@ -190,7 +190,7 @@ The fleet. Session keys (`a`, `y`, `x`, …) work only here. Rail on the left, t
 | `y` | answer yes (guarded) |
 | `z` | snooze 1 h / wake (marked: all) |
 
-**Cloud sessions found by Neil.** A cloud session you started on your phone or the web appears as a row with a quiet `discovered` mark (next to the `local` / `cloud` badge). Its light follows push activity, not the turn: `cloud_active` (green, last commit under 15 min), `cloud_quiet` (blue, under 24 h), `cloud_stale` (grey), `cloud_pr` (PR open) and `cloud_done` (branch gone). Sessions on the same branch are drawn as children of the oldest one. Hover the indent line: "same branch (inferred)". It is a guess from the branch, not a real parent link. Every child row keeps its own light. See [CLOUD_FOLLOW.md](CLOUD_FOLLOW.md).
+**Cloud sessions found by Neil.** A cloud session you started on your phone or the web appears as a row with a quiet `discovered` mark (next to the `local` / `cloud` badge). Its light follows push activity, not the turn: `cloud_active` (green, last commit under 15 min), `cloud_quiet` (blue, under 24 h), `cloud_stale` (grey, dimmed), `cloud_pr` (PR open) and `cloud_done` (branch gone). Sessions on the same branch are drawn as children of the oldest one. Hover the indent line: "same branch (inferred)". It is a guess from the branch, not a real parent link. Every child row keeps its own light. See [CLOUD_FOLLOW.md](CLOUD_FOLLOW.md).
 
 **Status layer (opt-in, `status_ref = true`).** With the hook installed in the cloud environment, a busy / idle / done light (`cloud_busy` green, `cloud_idle` blue, `cloud_done` grey) replaces the commit-time one (never `cloud_pr`). Three more things appear:
 
@@ -272,7 +272,7 @@ The config file, section by section. `Enter` goes in (sections → entries → f
 | `m` | pause / resume the subscription |
 | `shift+d` | show the draft as a diff |
 | `shift+r` | rename the entry (references follow) |
-| `t` | send a test notification |
+| `t` | send a test notification (Notifications) or check cloud sync (Profiles) |
 | `x` | reset the field (removes the key) |
 
 ### States and width
@@ -355,8 +355,11 @@ The config file, section by section. `Enter` goes in (sections → entries → f
   work; when the app itself moves the selection (the session left the board) answers are
   held for 0.8 s.
 - **Tree**: `←` / `h` folds a session's children into it (the row then shows the worst light
-  below, `+N`, and "N below" when one needs you), `→` / `l` unfolds; on a leaf `←` goes to
-  the parent, on an open parent `→` to the first child. Jumps unfold what hides their target.
+  below, `+N`, and "N below" when one needs you); on a child it goes to the parent; on a root
+  it folds the group. `→` / `l` unfolds the group, then the session, then goes to the first
+  child. While a group is folded its header is the cursor (highlighted); `j` / `k` leave it
+  without unfolding. A click on a group header or on the chevron of a parent row (an 18 px
+  wide target, the full row height) does the same. Jumps unfold what hides their target.
 - **Marks**: `Space` marks the row and walks down; `a` then archives all marked sessions that
   have ended after one question (running ones are skipped and counted in the question; the
   list is fixed when the question opens). `Esc` clears the marks.
@@ -627,6 +630,8 @@ the fleet by profile.
 | `31-marks` / `32-confirm-bulk` | `Space` marks, chip "2 marked"; one question, skipped sessions counted |
 | `33-subtree-folded` | `h`: children folded into the parent (`+1`) |
 | `141-cloud-tree` / `142-cloud-child-inspector` / `143-cloud-inferred-inspector` | status layer: busy root, true and inferred child, subagent leaves (running, done dimmed); Branch row in the inspector |
+| `147-tree-parent-folded` / `148-tree-group-folded` | `h` on a parent folds its children (`+N`); `h` again on the root folds the group, whose header is then the cursor |
+| `149-cloud-scope-live` | a live capture (not from the script): sessions of `urbanisierung/neil` found on GitHub with `cloud_scope = ["urbanisierung/neil"]` and the built-in rules |
 | `34-snooze-prompt` / `35-snoozed` | `Shift+Z`, typed `90m`, presets; toast |
 | `36-scrollback` | `PgUp`: history, header tag "scrolled back … · End for live" |
 | `37-notices` | `Shift+N`: notification trace |

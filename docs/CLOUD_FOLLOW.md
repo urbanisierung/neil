@@ -92,17 +92,47 @@ once, only in a repository where it already has a checkout.
 
 **What is read** (all read-only `gh api` calls with ETag):
 
-1. Your own push events (`users/<login>/events`): a push to a `claude/*` branch tells Neil
-   which repository to watch. This is why a phone session needs no Neil config.
-2. The `claude/*` branches of each watched repository (`git/matching-refs/heads/claude/`).
-3. For a branch that changed: its last 50 commits. Each commit of a cloud session ends with
-   `Claude-Session: https://claude.ai/code/session_<id>`. That trailer is the session id.
-   One branch can hold many sessions; Neil splits them by trailer.
+1. Which repositories to watch:
+   * `profiles.<p>.cloud_scope` (`owner/*` or `owner/name`). For `owner/*` Neil lists the
+     owner's repositories by last push (`orgs/<owner>/repos?sort=pushed`, or the user form of it)
+     every 10 minutes and watches the ones pushed within `adopt_max_age_days`.
+   * The repository of every cloud session Neil started itself (no config needed).
+   * `repos` of the source, `[[repos]]`, `profiles.<p>.repos`.
+   * Your own push events (`users/<login>/events`, `scan_account = true`): a push to a
+     `claude/*` branch of any other repository. This is why a phone session needs no config.
+     Measured: this feed can lag by hours, and it may leave out organization repositories
+     behind SAML SSO. It is the fallback, not the main path.
+2. Which `claude/*` branches are yours: `repos/<r>/activity?actor=<login>` (pushes by you,
+   immediate). In a shared repository only your branches are read. Repositories from the
+   legacy lists (`repos`, `[[repos]]`, `profiles.<p>.repos`) count every `claude/*` branch.
+3. The `claude/*` branches of each watched repository (`git/matching-refs/heads/claude`).
+4. For one of your branches that changed: its last 50 commits. Each commit of a cloud session
+   ends with `Claude-Session: https://claude.ai/code/session_<id>`. That trailer is the
+   session id. One branch can hold many sessions; Neil splits them by trailer.
 
-A session Neil has not seen gets a row: location cloud, status exited, state `discovered`,
-event `session.discovered {repo, branch, url}`. A session Neil started, or already archived,
-gets no second row. A `claude/*` branch with no trailer at all gets one row without a
-claude.ai link.
+A session Neil has not seen gets a row: location cloud, status exited, in the state its last
+commit gives (`cloud_active` / `cloud_quiet` / `cloud_stale`), events `session.discovered
+{repo, branch, url}` and `session.cloud_activity`. A session Neil started (same id, `cse_…`
+or `session_…`) gets no second row: its own row takes the cloud state and never reads
+"exited" while it runs. A session Neil archived gets no row again. A `claude/*` branch with
+no trailer at all gets one row without a claude.ai link.
+
+**Which profile.** With `cloud_scope` set, a session goes to the first profile whose scope
+matches its repository. A profile without `cloud_scope` takes what no other profile claims,
+if it is the default profile. A session in no scope is not adopted, and a discovered row
+that falls out of scope is archived. Edit the scope in Settings → Profiles → Cloud scope.
+
+```toml
+[profiles.work]
+cloud_scope = ["camunda/*"]          # every repository of the organization
+[profiles.oss]
+cloud_scope = ["urbanisierung/neil"] # one repository
+```
+
+**Old sessions.** A session whose last commit is older than `adopt_max_age_days` (default 3)
+is not adopted, and a discovered row that gets that old is archived (find it in the archived
+drawer). Sessions Neil started are never archived for you. The states `cloud_stale` and
+`cloud_done` are grey and dimmed; they never count as "review".
 
 **States.** They show push activity, not whether the turn is busy or idle (events
 `session.cloud_activity {branch, last_commit_at, commits, state}`):
@@ -124,7 +154,12 @@ session Neil started stays the root of its branch.
 * A session with no commit yet, or with no repository, is invisible. It appears at its first push.
 * There is no true parent and child between cloud sessions, and no cloud subagents. Nothing on
   GitHub shows them. Only the inferred same-branch grouping exists.
-* One `gh` login is used for everything (`gh auth switch` decides which).
+* One `gh` login per profile (`profiles.<p>.gh_config_dir`, else the default login).
+* Organizations with SAML SSO: the token must be authorized for the organization, or its
+  repositories answer 403 / are left out. `neil doctor cloud` names the organization and the
+  fix (`gh auth refresh -h github.com -s read:org`, or the authorize link GitHub returns).
+* A child session that pushes its own branch is a separate row unless the status ref is on.
+* `owner/*` lists the 100 most recently pushed repositories of the owner, no more.
 * A branch that is deleted while Neil is closed is not noticed as `cloud_done`.
 * After a restart, a repository that is not in your config is found again at your next push.
 * Branches not under `claude/` are not found (`all_branches` is not implemented yet).
@@ -138,11 +173,16 @@ kind = "cloud_discovery"
 every_secs = 60
 # repos = ["acme/api"]     # always watch these (profile repos are added automatically)
 # scan_account = true      # find repositories from your own push events
-# adopt_max_age_days = 30  # ignore sessions whose last commit is older
+# adopt_max_age_days = 3   # ignore sessions whose last commit is older; archive discovered rows that old
 ```
 
-**Traffic.** Per 60 s tick: one events call, one branch list per watched repository, and one
-commits call per branch that changed. Unchanged answers (304) cost no rate limit. At most 30
+**Check it.** `neil doctor cloud` (or Settings → Profiles → `t`) runs every step live
+and read-only, and prints pass / fail with the fix: `gh` login and scopes, SSO per
+organization, repository listing, the event feed, activity, branch list and ETag, trailers,
+adoption and duplicates, status refs, delete permission. `--repo owner/name` adds a repository.
+
+**Traffic.** Per 60 s tick: one events call, one activity call and one branch list per
+watched repository, and one commits call per branch of yours that changed. Unchanged answers (304) cost no rate limit. At most 30
 repositories and 10 commit reads per tick. On 403, 429 or a missing `gh`, Neil backs off
 (doubling, at most 30 minutes). The design is in `docs/design/cloud-discovery.md`.
 
@@ -163,17 +203,15 @@ repositories and 10 commit reads per tick. On 403, 429 or a missing `gh`, Neil b
    checkout is dirty. Then the branch is checked out and the conversation goes on locally.
    Restart Neil: "Resume session" is offered for it.
 
-5. Discovery. Run `gh api users/<login>/events` and look for a `PushEvent` to a `claude/*`
-   branch of a **private** repository. (Not yet verified: the docs say private pushes are
-   listed for your own token.) Start a cloud session on your phone, make it commit, and
-   note when the event shows up (not yet verified: GitHub documents a delay of 30 seconds to
-   6 hours). Expected in Neil within a minute or two of the branch appearing:
+5. Discovery. Run `neil doctor cloud --repo <owner>/<repo>`. Every line must be `ok` or
+   `skip`. Start a cloud session on your phone and make it commit. Expected in Neil within a
+   minute or two when the repository is in a `cloud_scope` (or Neil started the session):
    a row in the repository's group with the `discovered` mark, state `cloud_active`, then
    `cloud_quiet` after 15 minutes. Check by hand with
-   `gh api repos/<repo>/git/matching-refs/heads/claude/`. A session that has not committed
+   `gh api "repos/<repo>/activity?actor=<login>&per_page=5"` and
+   `gh api repos/<repo>/git/matching-refs/heads/claude`. A session that has not committed
    yet must not show up. A second session on the same branch shows as an indented child.
-
-Report any difference as a row in `docs/design/claude-wrapper-audit.md` section 4.
+   A repository found only through the event feed can take hours (see `docs/VERIFY-CLOUD.md`).
 
 ## Optional status ref (`status_ref = true`)
 

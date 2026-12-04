@@ -104,8 +104,10 @@ pub enum Cmd {
     Ledger(LedgerArgs),
     /// Check Claude, git, gh, the data folder and the config; every failure has a fix line
     Doctor {
-        #[arg(long)]
+        #[arg(long, global = true)]
         json: bool,
+        #[command(subcommand)]
+        what: Option<DoctorCmd>,
     },
     /// Everything Neil can do, with the status of each here (docs/CAPABILITIES.md)
     Capabilities {
@@ -117,6 +119,18 @@ pub enum Cmd {
         /// Only report whether a newer release exists
         #[arg(long)]
         check: bool,
+    },
+}
+
+/// `neil doctor <what>`.
+#[derive(Subcommand)]
+pub enum DoctorCmd {
+    /// Live, read-only check of how Neil follows cloud sessions: gh login, token scopes, SSO,
+    /// the event feed, refs ETag, trailers, adoption, status refs (docs/CLOUD_FOLLOW.md)
+    Cloud {
+        /// Also probe this repository (`owner/name`); repeatable
+        #[arg(long = "repo", value_name = "OWNER/NAME")]
+        repos: Vec<String>,
     },
 }
 

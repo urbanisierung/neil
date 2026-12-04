@@ -112,6 +112,24 @@ impl Redactor {
         out
     }
 
+    /// Output of `gh api -i` (status line, headers, blank line, body). A JSON body is
+    /// redacted value by value, so it stays valid JSON: the text patterns can cut a quote
+    /// or a brace (`"secret_scanning": {` or `token: \"x\"` in a commit message) and leave
+    /// a body no parser reads. Anything else is redacted as text.
+    pub fn redact_http(&self, raw: &str) -> String {
+        let split = [("\r\n\r\n", 4), ("\n\n", 2)]
+            .iter()
+            .filter_map(|(sep, n)| raw.find(sep).map(|i| i + n))
+            .min();
+        if let Some(at) = split.filter(|_| raw.starts_with("HTTP/"))
+            && let Ok(mut v) = serde_json::from_str::<Value>(&raw[at..])
+        {
+            self.redact_json(&mut v);
+            return format!("{}{v}", self.redact(&raw[..at]));
+        }
+        self.redact(raw)
+    }
+
     pub fn redact_json(&self, v: &mut Value) {
         match v {
             Value::String(s) => *s = self.redact(s),

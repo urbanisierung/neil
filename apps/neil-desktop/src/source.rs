@@ -456,15 +456,7 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
                 let Some(dir) = p.gh_config_dir.as_deref() else {
                     continue;
                 };
-                let dir = neil_core::config::expand_home(dir, None);
-                let exec = neil_runner::ProcessExec::from_env(
-                    std::env::vars().chain([("GH_CONFIG_DIR".into(), dir.display().to_string())]),
-                );
-                let runner = Arc::new(Runner::new(
-                    exec,
-                    RunnerPolicy::read_only(),
-                    neil_runner::Redactor::default(),
-                ));
+                let runner = gh_login_runner(dir);
                 let prepos = p.repos.iter().flatten().map(ToString::to_string).collect();
                 let scopes = p
                     .cloud_scope
@@ -541,6 +533,19 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
             }
         });
     }
+}
+
+/// Read-only runner whose `gh` calls use the login in `gh_config_dir` (absolute or `~/…`).
+pub fn gh_login_runner(gh_config_dir: &str) -> Arc<Runner<neil_runner::ProcessExec>> {
+    let dir = neil_core::config::expand_home(gh_config_dir, None);
+    let exec = neil_runner::ProcessExec::from_env(
+        std::env::vars().chain([("GH_CONFIG_DIR".into(), dir.display().to_string())]),
+    );
+    Arc::new(Runner::new(
+        exec,
+        RunnerPolicy::read_only(),
+        neil_runner::Redactor::default(),
+    ))
 }
 
 /// What one `cloud_discovery` source covers: its repositories, default profile and scopes.

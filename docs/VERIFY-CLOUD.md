@@ -5,6 +5,30 @@ Or run it in the app: palette → Try cloud discovery.
 Two facts could not be checked from inside a cloud session. Each check takes a few minutes.
 Report the result as a row in `docs/design/claude-wrapper-audit.md` section 4.
 
+## Quick check
+
+```sh
+neil doctor cloud                      # every sync step, live, read-only, with the fix per failure
+neil doctor cloud --repo owner/name    # also probe this repository
+```
+
+## What was checked from a cloud session (2026-12-04, repository `urbanisierung/neil`)
+
+| Fact | Result |
+|---|---|
+| `repos/<r>/activity?actor=<login>` lists pushes without the feed's delay (a child session pushed `claude/neil-selftest-a1`; it was listed as `branch_creation` at the next look, minutes later) | checked |
+| Activity and `matching-refs` answer `304` to `If-None-Match` | checked |
+| The event feed lags: `repos/<r>/events` showed nothing newer than 13 hours while pushes went on | checked |
+| A cloud session's commits are authored by `claude`, not by you: the commit author cannot tell whose branch it is; the push actor can | checked |
+| A child cloud session's commit carries its own `Claude-Session` trailer; nothing on GitHub names its parent | checked |
+| `matching-refs/heads/claude/` with a trailing slash is refused by a cloud session's GitHub proxy; without it works (Neil uses the form without) | checked |
+| Neil built from this branch, real `gh`, `cloud_scope = ["urbanisierung/neil"]`, built-in rules: 15 sessions found, the child session as its own row, older sessions on a branch grey (`cloud_stale`), 2 "review" (shot `149-cloud-scope-live`); `neil doctor cloud --repo urbanisierung/neil` all `ok` / `skip` except the two endpoints below | checked |
+| `h` / `l` fold and unfold a session and its group in that live window | checked |
+| A branch cut from `main` no longer inherits the sessions of merged commits (read with `compare/<default>...<branch>`) | checked |
+| A session started FROM Neil (`neil spawn --cloud`) merging with its discovered branch | not checked live (no claude login here); unit test only |
+| `users/<login>/events` and `orgs/<org>/repos` for an organization with SAML SSO | not checked (not reachable from a cloud session): run `neil doctor cloud` |
+| Does `users/<login>/events` list pushes to SSO-protected organization repositories | not checked. Neil no longer depends on it: put the organization in `cloud_scope` |
+
 ## (a) Events feed: does it show your private-repo pushes?
 
 Discovery finds repositories Neil does not know from your own event feed. Run on your machine,

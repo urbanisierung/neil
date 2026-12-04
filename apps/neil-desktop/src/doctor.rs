@@ -33,7 +33,12 @@ pub struct Check {
     pub fix: Option<String>,
 }
 
-fn check(id: &'static str, status: Status, detail: impl Into<String>, fix: Option<&str>) -> Check {
+pub(crate) fn check(
+    id: &'static str,
+    status: Status,
+    detail: impl Into<String>,
+    fix: Option<&str>,
+) -> Check {
     Check {
         id,
         kind: "check",
@@ -534,6 +539,33 @@ fn detected_checks(det: &Detected, data: &Path) -> Vec<Check> {
     ]
 }
 
+/// One check as terminal lines: marker, id (padded to `id_width`), first detail line, the
+/// other detail lines indented, and a `fix:` line unless the check is ok.
+pub fn render_check(c: &Check, id_width: usize) -> String {
+    let tag = match c.status {
+        Status::Ok => "ok  ",
+        Status::Warn => "warn",
+        Status::Fail => "fail",
+        Status::Skip => "skip",
+    };
+    let indent = " ".repeat(id_width + 8);
+    let mut lines = c.detail.lines();
+    let mut out = format!(
+        "  {tag} {:<id_width$} {}\n",
+        c.id,
+        lines.next().unwrap_or("")
+    );
+    for l in lines {
+        out.push_str(&format!("{indent}{l}\n"));
+    }
+    if let Some(f) = &c.fix
+        && c.status != Status::Ok
+    {
+        out.push_str(&format!("{indent}fix: {f}\n"));
+    }
+    out
+}
+
 /// `neil doctor [--json]`: exit 1 when setup needs attention (a required item is missing or
 /// anything is broken) or a machine check failed, else 0.
 pub fn run(json: bool, paths: &[PathBuf]) -> ExitCode {
@@ -559,22 +591,7 @@ pub fn run(json: bool, paths: &[PathBuf]) -> ExitCode {
         print!("{}", render_checklist(&list));
         println!("Machine");
         for c in cs.iter().filter(|c| !COVERED.contains(&c.id)) {
-            let tag = match c.status {
-                Status::Ok => "ok  ",
-                Status::Warn => "warn",
-                Status::Fail => "fail",
-                Status::Skip => "skip",
-            };
-            let mut lines = c.detail.lines();
-            println!("  {tag} {:<9} {}", c.id, lines.next().unwrap_or(""));
-            for l in lines {
-                println!("{:17}{l}", "");
-            }
-            if let Some(f) = &c.fix
-                && c.status != Status::Ok
-            {
-                println!("{:17}fix: {f}", "");
-            }
+            print!("{}", render_check(c, 9));
         }
         if list.needs_attention() {
             println!("\nSetup needs attention: run `neil init`");

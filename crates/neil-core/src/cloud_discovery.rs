@@ -63,6 +63,31 @@ pub fn activity_state(last_commit_at: i64, now: i64) -> &'static str {
     }
 }
 
+/// Value of header `name` (case-insensitive) in the raw output of `gh api -i`: status line,
+/// headers, blank line, body. `None` when the header is absent.
+pub fn http_header(raw: &str, name: &str) -> Option<String> {
+    raw.lines()
+        .take_while(|l| !l.trim().is_empty())
+        .skip(1)
+        .find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.trim()
+                .eq_ignore_ascii_case(name)
+                .then(|| v.trim().to_string())
+        })
+}
+
+/// The scopes of a classic token (`x-oauth-scopes` of a `gh api -i` reply). `None`: the
+/// header is absent (fine-grained and app tokens do not report scopes).
+pub fn oauth_scopes(raw: &str) -> Option<Vec<String>> {
+    http_header(raw, "x-oauth-scopes").map(|v| {
+        v.split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    })
+}
+
 /// Login of a `gh api user` reply.
 pub fn parse_user_login(json: &str) -> Option<String> {
     let v: Value = serde_json::from_str(json).ok()?;
@@ -338,6 +363,85 @@ pub fn parse_commits(json: &str, repo: &str, branch: &str) -> Vec<SessionSummary
     let Ok(Value::Array(commits)) = serde_json::from_str::<Value>(json) else {
         return vec![];
     };
+    summarize(&commits, repo, branch)
+}
+
+/// Sessions of the commits a branch is ahead of its base, from a `compare/<base>...<branch>`
+/// reply (`{"commits": [...]}`); same split as [`parse_commits`]. Nothing ahead: no sessions.
+pub fn parse_compare(json: &str, repo: &str, branch: &str) -> Vec<SessionSummary> {
+    parse_compare_pages(&[json], repo, branch)
+}
+
+/// Like [`parse_compare`] over several pages of one compare: the union of their commits.
+pub fn parse_compare_pages(pages: &[&str], repo: &str, branch: &str) -> Vec<SessionSummary> {
+    let mut all: Vec<Value> = vec![];
+    for json in pages {
+        if let Ok(v) = serde_json::from_str::<Value>(json)
+            && let Some(c) = v["commits"].as_array()
+        {
+            all.extend(c.iter().cloned());
+        }
+    }
+    summarize(&all, repo, branch)
+}
+
+/// `total_commits` of a compare reply: how many commits the branch is ahead (the reply lists
+/// the oldest first, 50 per page).
+pub fn parse_compare_total(json: &str) -> Option<u64> {
+    serde_json::from_str::<Value>(json).ok()?["total_commits"].as_u64()
+}
+
+/// Number of commits in a compare page.
+pub fn compare_page_len(json: &str) -> usize {
+    serde_json::from_str::<Value>(json)
+        .ok()
+        .and_then(|v| v["commits"].as_array().map(Vec::len))
+        .unwrap_or(0)
+}
+
+/// The `default_branch` of a `repos/{r}` reply.
+pub fn parse_default_branch(json: &str) -> Option<String> {
+    if let Ok(v) = serde_json::from_str::<Value>(json) {
+        return v["default_branch"].as_str().map(str::to_string);
+    }
+    // A redacted reply may not parse as JSON any more: read the one field as text.
+    let rest = &json[json.find("\"default_branch\"")? + 16..];
+    let rest = rest.trim_start().strip_prefix(':')?.trim_start();
+    let name = rest.strip_prefix('"')?.split('"').next()?;
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+#[cfg(test)]
+mod default_branch_tests {
+    #[test]
+    fn default_branch_from_json_or_a_masked_body() {
+        use super::parse_default_branch as p;
+        assert_eq!(p(r#"{"default_branch":"main"}"#).as_deref(), Some("main"));
+        let masked = r#"{"a": [REDACTED], "default_branch": "trunk", "b": 1}"#;
+        assert_eq!(p(masked).as_deref(), Some("trunk"));
+        assert_eq!(p("{}"), None);
+        assert_eq!(p("nope"), None);
+    }
+}
+
+/// Whether session `i` of a branch group is superseded: another session committed later.
+pub fn superseded(group: &[SessionSummary], i: usize) -> bool {
+    group
+        .iter()
+        .any(|g| g.last_commit_at > group[i].last_commit_at)
+}
+
+/// Activity state of session `i` of a branch group: a superseded session is `cloud_stale`
+/// whatever its age.
+pub fn group_state(group: &[SessionSummary], i: usize, now: i64) -> &'static str {
+    if superseded(group, i) {
+        "cloud_stale"
+    } else {
+        activity_state(group[i].last_commit_at, now)
+    }
+}
+
+fn summarize(commits: &[Value], repo: &str, branch: &str) -> Vec<SessionSummary> {
     // (session id, time, subject) per readable commit, newest first as GitHub sends them
     let rows: Vec<(Option<String>, i64, String)> = commits
         .iter()
@@ -412,6 +516,25 @@ mod tests {
     }
     fn commit(message: &str, date: &str) -> Value {
         json!({"sha":"a","commit":{"message":message,"committer":{"date":date},"author":{"date":"2000-01-01T00:00:00Z"}}})
+    }
+
+    #[test]
+    fn http_header_is_case_insensitive_and_stops_at_the_body() {
+        let raw = "HTTP/2.0 200 OK\r\nX-OAuth-Scopes: repo, read:org\r\nEtag: \"a\"\r\n\r\nx-oauth-scopes: body";
+        assert_eq!(
+            http_header(raw, "x-oauth-scopes").as_deref(),
+            Some("repo, read:org")
+        );
+        assert_eq!(http_header(raw, "x-github-sso"), None);
+        assert_eq!(
+            oauth_scopes(raw),
+            Some(vec!["repo".to_string(), "read:org".to_string()])
+        );
+        assert_eq!(oauth_scopes("HTTP/2 200\n\n{}"), None);
+        assert_eq!(
+            oauth_scopes("HTTP/2 200\nX-OAuth-Scopes: \n\n{}"),
+            Some(vec![])
+        );
     }
 
     #[test]
@@ -538,6 +661,38 @@ mod tests {
         assert_eq!((v[0].commits, v[0].last_subject.as_str()), (2, "two"));
         assert!(parse_commits("[]", "a/b", "claude/x").is_empty());
         assert!(parse_commits("{}", "a/b", "claude/x").is_empty());
+    }
+
+    #[test]
+    fn compare_reads_the_commits_array_and_default_branch() {
+        let j = json!({"ahead_by": 1, "commits": [commit(&msg("own", A), "2026-12-04T12:00:00Z")]})
+            .to_string();
+        let v = parse_compare(&j, "acme/api", "claude/x");
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].key, A);
+        assert!(parse_compare(r#"{"commits":[]}"#, "a/b", "claude/x").is_empty());
+        assert!(parse_compare("[]", "a/b", "claude/x").is_empty());
+        assert_eq!(
+            parse_default_branch(r#"{"default_branch":"main"}"#).as_deref(),
+            Some("main")
+        );
+        assert_eq!(parse_default_branch("{}"), None);
+    }
+
+    #[test]
+    fn only_the_newest_session_of_a_group_is_not_stale() {
+        let mut older = s("a", 0);
+        older.last_commit_at = 1000;
+        let mut newer = s("b", 0);
+        newer.last_commit_at = 1100;
+        let g = [older, newer];
+        assert_eq!(group_state(&g, 0, 1200), "cloud_stale");
+        assert_eq!(group_state(&g, 1, 1200), "cloud_active");
+        // a tie supersedes nobody
+        let mut tie = s("c", 0);
+        tie.last_commit_at = 1100;
+        let g = [g[1].clone(), tie];
+        assert_eq!(group_state(&g, 0, 1200), "cloud_active");
     }
 
     #[test]

@@ -423,3 +423,115 @@ fn every_new_action_has_a_view_scoped_key() {
         assert_eq!(spec.scope, Scope::View(VIEW));
     }
 }
+
+#[test]
+fn cloud_scope_takes_commas_or_spaces_and_checks_each_pattern() {
+    let mut u = ui(Some("[profiles.work]\n"));
+    run(&mut u, s(Act::Go(Sec::Profiles)));
+    at(&mut u, Sec::Profiles, "work", "cloud_scope");
+    run(&mut u, Action::AnswerEnter);
+    assert!(type_enter(&mut u, "camunda/*, acme/api  octo/*"));
+    assert_eq!(
+        cfg(&u).profiles["work"].cloud_scope,
+        Some(vec![
+            "camunda/*".to_string(),
+            "acme/api".to_string(),
+            "octo/*".to_string()
+        ])
+    );
+    // a bad pattern keeps the editor open and says what to type
+    run(&mut u, Action::AnswerEnter);
+    assert!(!type_enter(&mut u, "camunda"));
+    let e = u
+        .hub
+        .settings
+        .editor
+        .as_ref()
+        .unwrap()
+        .error
+        .clone()
+        .expect("a reason");
+    assert!(e.contains("use owner/* or owner/name"), "{e}");
+    assert!(!type_enter(&mut u, "acme/api, a/b/c"));
+    assert_eq!(
+        cfg(&u).profiles["work"].cloud_scope.as_ref().unwrap().len(),
+        3
+    );
+    // empty removes the key (of a saved file: clearing a key set in this very draft is a
+    // separate, older quirk of the writer)
+    let mut u = ui(Some("[profiles.work]\ncloud_scope = [\"acme/*\"]\n"));
+    run(&mut u, s(Act::Go(Sec::Profiles)));
+    at(&mut u, Sec::Profiles, "work", "cloud_scope");
+    run(&mut u, Action::AnswerEnter);
+    assert!(type_enter(&mut u, "  "), "{:?}", u.hub.settings.editor);
+    assert_eq!(cfg(&u).profiles["work"].cloud_scope, None);
+    assert!(!rendered(&u).unwrap().text.contains("cloud_scope"));
+    // the form shows the help line
+    let f = form::fields(Sec::Profiles)
+        .into_iter()
+        .find(|f| f.name == "cloud_scope")
+        .unwrap();
+    assert!(
+        f.doc
+            .summary
+            .contains("whose cloud sessions this profile shows")
+    );
+    // the selected row says it in full
+    at(&mut u, Sec::Profiles, "work", "cloud_scope");
+    assert!(detail(&u).iter().any(|l| l.contains(
+        "Organizations / repositories whose cloud sessions this profile shows. Empty: every repository."
+    )));
+}
+
+#[test]
+fn t_checks_cloud_sync_through_the_app_and_shows_the_lines() {
+    let mut u = ui(Some("[profiles.work]\n"));
+    run(&mut u, s(Act::Go(Sec::Profiles)));
+    let c = run(&mut u, s(Act::Test));
+    assert_eq!(
+        format!("{c:?}"),
+        format!("{:?}", vec![Cmd::ReloadView(VIEW)])
+    );
+    let seq = u.hub.settings.pending.expect("pending");
+    assert_eq!(io::take_seq(seq), Some(io::Request::CloudDoctor { seq }));
+    assert!(detail(&u).iter().any(|l| l.contains("checking…")));
+    // a second press while it runs does nothing
+    assert!(run(&mut u, s(Act::Test)).is_empty());
+    let line = |level, id: &str, detail: &str, fix: Option<&str>| io::CheckLine {
+        level,
+        id: id.into(),
+        detail: detail.into(),
+        fix: fix.map(String::from),
+    };
+    u.hub.data.settings.done = Some(Box::new(io::Done {
+        seq,
+        outcome: io::Outcome::CloudChecked(vec![
+            line(io::Level::Ok, "cloud.gh", "signed in as octo", None),
+            line(
+                io::Level::Fail,
+                "cloud.sso",
+                "acme: HTTP 403\nsecond line",
+                Some("authorize the token for acme"),
+            ),
+        ]),
+    }));
+    run(&mut u, Action::SelectDown);
+    assert_eq!(u.hub.settings.pending, None);
+    let d = detail(&u);
+    let at = d
+        .iter()
+        .position(|l| l.contains("Cloud sync check"))
+        .expect("heading");
+    assert!(d[at + 1].starts_with("  ok   cloud.gh"), "{d:?}");
+    assert!(d[at + 1].ends_with("signed in as octo"));
+    assert!(d[at + 2].starts_with("  fail cloud.sso"), "{d:?}");
+    assert!(d[at + 3].trim() == "second line");
+    assert!(d[at + 4].trim() == "fix: authorize the token for acme");
+    assert!(
+        u.hub
+            .settings
+            .msg
+            .as_deref()
+            .is_some_and(|m| m.contains("1 ok, 0 warn, 1 fail"))
+    );
+}

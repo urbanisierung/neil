@@ -291,6 +291,37 @@ pub fn parse(kind: FieldKind, text: &str) -> Result<Option<toml::Value>, String>
     Ok(Some(v))
 }
 
+/// [`parse`] for the field `name`: `cloud_scope` takes patterns separated by commas or spaces,
+/// each `owner/*` or `owner/name`; everything else is parsed by its kind.
+///
+/// # Errors
+/// A message for the row when the text is not a value of that field.
+pub fn parse_field(name: &str, kind: FieldKind, text: &str) -> Result<Option<toml::Value>, String> {
+    if name != "cloud_scope" {
+        return parse(kind, text);
+    }
+    let mut items: Vec<&str> = vec![];
+    for p in text
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|s| !s.is_empty())
+    {
+        if !neil_core::cloud_discovery::valid_scope(p) {
+            return Err(format!("{p:?}: use owner/* or owner/name"));
+        }
+        if !items.contains(&p) {
+            items.push(p);
+        }
+    }
+    Ok((!items.is_empty()).then(|| {
+        toml::Value::Array(
+            items
+                .into_iter()
+                .map(|p| toml::Value::String(p.into()))
+                .collect(),
+        )
+    }))
+}
+
 /// The ids a reference may name, from the draft (`default` when no environment exists).
 pub fn ref_options(k: RefKind, c: &Config) -> Vec<String> {
     match k {

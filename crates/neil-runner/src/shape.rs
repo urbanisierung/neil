@@ -111,8 +111,13 @@ pub enum ApiPath {
     UserRepos,
     /// Public repositories of another user, most recently pushed first.
     OwnerRepos(Login),
+    /// One repository (`permissions.push` tells whether the login may write to it).
+    Repo(RepoSlug),
     /// The newest 50 commits of one `claude/*` branch.
     BranchCommits(RepoSlug, ClaudeBranch),
+    /// The commits of one `claude/*` branch that its base (the default branch) does not have.
+    /// The last field is the page (1-based; GitHub lists the oldest commits first).
+    Compare(RepoSlug, BranchName, ClaudeBranch, u32),
     /// `status.json` on the optional status ref `claude/neil-status/<id>` of a cloud session.
     StatusFile(RepoSlug, CloudSessionRef),
 }
@@ -122,8 +127,10 @@ impl ApiPath {
             ApiPath::RepoEvents(r)
             | ApiPath::FailedRuns(r)
             | ApiPath::ClaudeRefs(r)
+            | ApiPath::Repo(r)
             | ApiPath::RepoActivity(r, _)
             | ApiPath::BranchCommits(r, _)
+            | ApiPath::Compare(r, ..)
             | ApiPath::StatusFile(r, _) => Some(r),
             ApiPath::User
             | ApiPath::UserEvents(_)
@@ -139,6 +146,7 @@ impl ApiPath {
                 format!("repos/{r}/actions/runs?status=failure&per_page=20")
             }
             ApiPath::User => "user".into(),
+            ApiPath::Repo(r) => format!("repos/{r}"),
             ApiPath::UserEvents(l) => format!("users/{l}/events?per_page=100"),
             ApiPath::ClaudeRefs(r) => format!("repos/{r}/git/matching-refs/heads/claude"),
             ApiPath::RepoActivity(r, l) => {
@@ -154,6 +162,14 @@ impl ApiPath {
                 format!("users/{o}/repos?sort=pushed&direction=desc&per_page=100")
             }
             ApiPath::BranchCommits(r, b) => format!("repos/{r}/commits?sha={b}&per_page=50"),
+            ApiPath::Compare(r, base, b, page) => {
+                let pg = if *page > 1 {
+                    format!("&page={page}")
+                } else {
+                    String::new()
+                };
+                format!("repos/{r}/compare/{base}...{b}?per_page=50{pg}")
+            }
             ApiPath::StatusFile(r, s) => format!(
                 "repos/{r}/contents/{}?ref={}",
                 neil_core::cloud_hook::STATUS_FILE,

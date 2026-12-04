@@ -7,6 +7,7 @@ use neil_core::config::{
     Config, ValidateCtx, default_paths_from, load_outcome_with, user_config_path, validate,
 };
 use neil_core::onboard::write::{self, Edits, Undo, WriteError, content_hash};
+use neil_storage::Db;
 use neil_ui::views::settings::draft::Validator;
 use neil_ui::views::settings::io::{self, Done, Outcome, Request};
 use neil_ui::views::settings::{Data, WorkflowRow, restart_sections};
@@ -47,7 +48,7 @@ pub fn load(ctx: &HubCtx) -> Data {
     };
     let mut done = None;
     for r in io::take() {
-        done = Some(perform(&env, &ctx.cfg, r));
+        done = Some(perform_with(&env, &ctx.cfg, Some(&ctx.db), r));
     }
     let mut d = read(&env);
     d.done = done.map(Box::new);
@@ -165,6 +166,11 @@ pub fn read(env: Env<'_>) -> Data {
 /// Carry out one request. `running`: the config the app runs with (restart-only sections
 /// are compared against it).
 pub fn perform(env: Env<'_>, running: &Config, r: Request) -> Done {
+    perform_with(env, running, None, r)
+}
+
+/// [`perform`], with the database the cloud sync check reads (`None`: it skips adoption).
+pub fn perform_with(env: Env<'_>, running: &Config, db: Option<&Db>, r: Request) -> Done {
     let seq = r.seq();
     let outcome = match r {
         Request::Save {
@@ -195,6 +201,7 @@ pub fn perform(env: Env<'_>, running: &Config, r: Request) -> Done {
             None => Outcome::Failed("No save to undo.".into()),
         },
         Request::TestNotify { .. } => Outcome::Notified(test_notify(env, running)),
+        Request::CloudDoctor { .. } => Outcome::CloudChecked(cloud_doctor(env, running, db)),
         Request::OpenFile { path, .. } => {
             match neil_ui::gui::open_file_os(Path::new(&path), None) {
                 Ok(()) => Outcome::Opened,
@@ -203,6 +210,31 @@ pub fn perform(env: Env<'_>, running: &Config, r: Request) -> Done {
         }
     };
     Done { seq, outcome }
+}
+
+/// The read-only cloud sync check with the saved config (the running one when the file does
+/// not load), as lines for the view. Runs the `gh` calls on its own runtime and thread; this
+/// is called on a blocking thread, like the test notification.
+fn cloud_doctor(env: Env<'_>, running: &Config, db: Option<&Db>) -> Vec<io::CheckLine> {
+    use crate::doctor::Status;
+    let cfg = load_outcome_with(&default_paths_from(None, env), env)
+        .map(|l| l.cfg)
+        .unwrap_or_else(|_| running.clone());
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    crate::cloud_doctor::block_on_checks(&cfg, db, &[], now)
+        .into_iter()
+        .map(|c| io::CheckLine {
+            level: match c.status {
+                Status::Ok => io::Level::Ok,
+                Status::Warn => io::Level::Warn,
+                Status::Fail => io::Level::Fail,
+                Status::Skip => io::Level::Skip,
+            },
+            id: c.id.to_string(),
+            detail: c.detail,
+            fix: c.fix,
+        })
+        .collect()
 }
 
 /// Send the test notification with the notification settings as saved (the running ones

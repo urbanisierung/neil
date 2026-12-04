@@ -13,7 +13,7 @@ use neil_core::{
 };
 use neil_github::GhError;
 use neil_runner::{
-    ApiPath, ClaudeBranch, CloudSessionRef, Etag, Exec, Login, Runner, SafeDir, Shape,
+    ApiPath, BranchName, ClaudeBranch, CloudSessionRef, Etag, Exec, Login, Runner, SafeDir, Shape,
 };
 use neil_storage::{Db, SessionFilter, SessionRow, SessionStatus};
 use std::{
@@ -25,6 +25,8 @@ use std::{
 
 /// Most repositories watched per tick.
 const MAX_REPOS: usize = 30;
+/// Commits per page of a compare read.
+const COMPARE_PAGE: u64 = 50;
 /// Most `commits` reads per tick; the rest wait for the next one.
 const MAX_COMMIT_READS: usize = 10;
 /// A repository found only through the user's event feed (or a row's repository) stays watched
@@ -119,6 +121,8 @@ struct RepoSt {
     /// Per branch: the sha whose commits were read.
     read: HashMap<String, String>,
     summaries: HashMap<String, Vec<SessionSummary>>,
+    /// The default branch, read once: `None` before the read, `Some(None)` when unknown.
+    default_branch: Option<Option<BranchName>>,
     last_change: i64,
     skip_until: i64,
     /// The repository activity read: its ETag and the time it is left alone until.
@@ -148,19 +152,6 @@ fn state_light(state: &str) -> Light {
         "cloud_quiet" => Light::Blue,
         _ => Light::Grey,
     }
-}
-
-/// Value of header `name` in a `gh api -i` reply.
-fn header(out: &str, name: &str) -> Option<String> {
-    out.lines()
-        .take_while(|l| !l.trim().is_empty())
-        .skip(1)
-        .find_map(|l| {
-            let (k, v) = l.split_once(':')?;
-            k.trim()
-                .eq_ignore_ascii_case(name)
-                .then(|| v.trim().to_string())
-        })
 }
 
 enum Fetched {
@@ -235,7 +226,7 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
             200..=299 => Ok(Fetched::Fresh(r.etag, r.body.to_string())),
             404 => Err(Fail::Missing),
             403 if soft => {
-                let sso = header(&o.stdout, "x-github-sso");
+                let sso = cd::http_header(&o.stdout, "x-github-sso");
                 Err(Fail::Denied(sso.map_or_else(
                     || "HTTP 403".to_string(),
                     |h| format!("HTTP 403, x-github-sso: {h}"),
@@ -619,25 +610,99 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
             }
             return Ok(());
         };
-        let fetched = match self.get(ApiPath::BranchCommits(slug, b), None).await {
-            Err(Fail::Missing) => {
-                if let Some(r) = self.st().repos.get_mut(lc) {
-                    r.read.insert(branch.to_string(), sha.to_string());
+        // only what the branch is ahead of the default branch is its own history
+        let base = self.default_branch(lc, &slug).await?;
+        let mut compared = None;
+        if let Some(base) = base {
+            let cmp = |p: u32| ApiPath::Compare(slug.clone(), base.clone(), b.clone(), p);
+            match self.get(cmp(1), None).await {
+                Ok(Fetched::Fresh(_, first)) => {
+                    let total = cd::parse_compare_total(&first).unwrap_or(0);
+                    if total <= COMPARE_PAGE {
+                        compared = Some(cd::parse_compare(&first, name, branch));
+                    } else {
+                        // the oldest commits come first: read the newest pages instead
+                        let last = total.div_ceil(COMPARE_PAGE) as u32;
+                        let mut pages = vec![];
+                        let mut ok = true;
+                        for p in [last, last - 1] {
+                            let short = pages.first().is_none_or(|b: &String| {
+                                (cd::compare_page_len(b) as u64) < COMPARE_PAGE
+                            });
+                            if p == last - 1 && !short {
+                                continue;
+                            }
+                            if p == 1 {
+                                pages.push(first.clone());
+                                continue;
+                            }
+                            match self.get(cmp(p), None).await {
+                                Ok(Fetched::Fresh(_, body)) => pages.push(body),
+                                Ok(Fetched::NotModified) | Err(Fail::Missing) => {
+                                    ok = false;
+                                    break;
+                                }
+                                Err(e) => return Err(e),
+                            }
+                        }
+                        if ok {
+                            let refs: Vec<&str> = pages.iter().map(String::as_str).collect();
+                            compared = Some(cd::parse_compare_pages(&refs, name, branch));
+                        }
+                    }
                 }
-                return Ok(());
+                Ok(Fetched::NotModified) => return Ok(()),
+                Err(Fail::Missing) => {}
+                Err(e) => return Err(e),
             }
-            r => r?,
+        }
+        let s = match compared {
+            Some(s) => s,
+            None => {
+                let fetched = match self.get(ApiPath::BranchCommits(slug, b), None).await {
+                    Err(Fail::Missing) => {
+                        if let Some(r) = self.st().repos.get_mut(lc) {
+                            r.read.insert(branch.to_string(), sha.to_string());
+                        }
+                        return Ok(());
+                    }
+                    r => r?,
+                };
+                let Fetched::Fresh(_, body) = fetched else {
+                    return Ok(());
+                };
+                cd::parse_commits(&body, name, branch)
+            }
         };
-        let Fetched::Fresh(_, body) = fetched else {
-            return Ok(());
-        };
-        let s = cd::parse_commits(&body, name, branch);
         let mut st = self.st();
         if let Some(r) = st.repos.get_mut(lc) {
             r.read.insert(branch.to_string(), sha.to_string());
             r.summaries.insert(branch.to_string(), s);
         }
         Ok(())
+    }
+
+    /// The default branch of a repository, read once (`repos/{r}`); `None` when unknown.
+    async fn default_branch(&self, lc: &str, slug: &RepoSlug) -> Result<Option<BranchName>, Fail> {
+        if let Some(d) = self
+            .st()
+            .repos
+            .get(lc)
+            .and_then(|r| r.default_branch.clone())
+        {
+            return Ok(d);
+        }
+        let found = match self.get(ApiPath::Repo(slug.clone()), None).await {
+            Ok(Fetched::Fresh(_, body)) => {
+                cd::parse_default_branch(&body).and_then(|d| BranchName::new(&d).ok())
+            }
+            Ok(Fetched::NotModified) | Err(Fail::Missing) => None,
+            Err(e) => return Err(e),
+        };
+        if let Some(r) = self.st().repos.get_mut(lc) {
+            r.default_branch = Some(found.clone());
+        }
+        Ok(found)
     }
 
     fn row_of(&self, s: &SessionSummary) -> Option<SessionRow> {
@@ -677,7 +742,7 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
         let order = std::iter::once(root).chain((0..group.len()).filter(|i| *i != root));
         for i in order {
             let s = &group[i];
-            let state = cd::activity_state(s.last_commit_at, now);
+            let state = cd::group_state(group, i, now);
             let id = match &rows[i] {
                 Some(r) if r.archived_at.is_some() => continue,
                 Some(r) => {
@@ -1266,6 +1331,8 @@ mod tests {
     const REFS: &str = "repos/acme/api/git/matching-refs/heads/claude";
     const ACT: &str = "repos/acme/api/activity?actor=octo&time_period=month&per_page=100";
     const X: &str = "repos/acme/api/commits?sha=claude/x&per_page=50";
+    const REPO: &str = "repos/acme/api";
+    const CMP: &str = "repos/acme/api/compare/main...claude/x?per_page=50";
 
     /// Replies by `gh api` path (other shapes: by name). The last reply of a key repeats.
     #[derive(Default)]
@@ -1435,6 +1502,140 @@ mod tests {
             work_dir: work_dir.map(|p| p.display().to_string()),
             agent: "claude".into(),
         }
+    }
+
+    fn phone_base(f: &Fake) {
+        f.on(USER, &ok(r#"{"login":"octo"}"#))
+            .on(EVENTS, &events(&[("acme/api", "claude/x")]))
+            .on(EVENTS, NM)
+            .on(REFS, &refs(&[("claude/x", "s1")]))
+            .on(REFS, NM)
+            .on(REPO, &ok(r#"{"default_branch":"main"}"#));
+    }
+
+    #[tokio::test]
+    async fn compare_keeps_base_branch_sessions_out_of_the_group() {
+        let (f, db, clock) = setup();
+        phone_base(&f);
+        f.on(
+            CMP,
+            &ok(&json!({"ahead_by":1,"commits":[commit("own", Some(A), NOW - 60)]}).to_string()),
+        );
+        // the plain commits reply would have added a merged session of the base branch
+        f.on(
+            X,
+            &commits(&[
+                commit("own", Some(A), NOW - 60),
+                commit("merged", Some(B), NOW - 9000),
+            ]),
+        );
+        let s = src(&f, &db, &clock);
+        s.poll().await.unwrap();
+        assert_eq!(f.count(X), 0);
+        assert_eq!(f.count(REPO), 1);
+        let all = rows(&db);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].cloud_session_id.as_deref(), Some(A));
+        // nothing ahead: no sessions, the row stays
+        assert!(s.poll().await.unwrap().is_empty());
+        assert_eq!(rows(&db).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_long_branch_reads_the_last_pages_of_the_compare() {
+        let (f, db, clock) = setup();
+        phone_base(&f);
+        let old: Vec<_> = (0..50)
+            .map(|i| commit("old", Some(B), NOW - 900_000 + i))
+            .collect();
+        let p2: Vec<_> = (0..50)
+            .map(|i| commit("mid", Some(B), NOW - 90_000 + i))
+            .collect();
+        let p3: Vec<_> = (0..20)
+            .map(|i| commit("new", Some(A), NOW - 600 + i))
+            .collect();
+        let page = |c: &[Value]| ok(&json!({"total_commits":120,"commits":c}).to_string());
+        f.on(CMP, &page(&old));
+        f.on(&format!("{CMP}&page=3"), &page(&p3));
+        f.on(&format!("{CMP}&page=2"), &page(&p2));
+        let s = src(&f, &db, &clock);
+        s.poll().await.unwrap();
+        assert_eq!(f.count(&format!("{CMP}&page=3")), 1);
+        assert_eq!(f.count(&format!("{CMP}&page=2")), 1);
+        assert_eq!(f.count(X), 0);
+        assert!(
+            rows(&db)
+                .iter()
+                .any(|r| r.cloud_session_id.as_deref() == Some(A))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_branch_of_exactly_one_page_is_one_call() {
+        let (f, db, clock) = setup();
+        phone_base(&f);
+        let c: Vec<_> = (0..50)
+            .map(|i| commit("c", Some(A), NOW - 600 + i))
+            .collect();
+        f.on(
+            CMP,
+            &ok(&json!({"total_commits":50,"commits":c}).to_string()),
+        );
+        src(&f, &db, &clock).poll().await.unwrap();
+        assert_eq!(f.keys().iter().filter(|k| k.contains("compare")).count(), 1);
+        assert_eq!(rows(&db).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn compare_with_nothing_ahead_finds_no_session() {
+        let (f, db, clock) = setup();
+        phone_base(&f);
+        f.on(CMP, &ok(r#"{"ahead_by":0,"commits":[]}"#));
+        let s = src(&f, &db, &clock);
+        assert!(s.poll().await.unwrap().is_empty());
+        assert!(rows(&db).is_empty());
+        assert_eq!(f.count(X), 0);
+    }
+
+    #[tokio::test]
+    async fn unknown_default_branch_or_missing_compare_falls_back_to_commits() {
+        // repos/{r} is 404 (unscripted)
+        let (f, db, clock) = setup();
+        phone(&f, &[commit("a", Some(A), NOW - 60)]);
+        src(&f, &db, &clock).poll().await.unwrap();
+        assert_eq!((f.count(REPO), f.count(X)), (1, 1));
+        assert_eq!(rows(&db).len(), 1);
+        // compare is 404 (unscripted)
+        let (f, db, clock) = setup();
+        phone(&f, &[commit("a", Some(A), NOW - 60)]);
+        f.on(REPO, &ok(r#"{"default_branch":"main"}"#));
+        src(&f, &db, &clock).poll().await.unwrap();
+        assert_eq!((f.count(CMP), f.count(X)), (1, 1));
+        assert_eq!(rows(&db).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_superseded_session_is_stale_whatever_its_age() {
+        let (f, db, clock) = setup();
+        phone(
+            &f,
+            &[
+                commit("newer", Some(B), NOW - 3600),
+                commit("older", Some(A), NOW - 3700),
+            ],
+        );
+        let s = src(&f, &db, &clock);
+        let evs = s.poll().await.unwrap();
+        let state_of = |csid: &str| {
+            rows(&db)
+                .into_iter()
+                .find(|r| r.cloud_session_id.as_deref() == Some(csid))
+                .unwrap()
+                .state
+        };
+        assert_eq!(state_of(B), "cloud_quiet");
+        assert_eq!(state_of(A), "cloud_stale");
+        assert!(evs.iter().any(|e| e.data["state"] == "cloud_stale"));
     }
 
     #[tokio::test]
@@ -2235,7 +2436,8 @@ mod tests {
         let ours: Vec<_> = evs.iter().filter(|e| e.session_id == mine.id).collect();
         assert_eq!(ours.len(), 1);
         assert_eq!(ours[0].kind, "session.cloud_activity");
-        assert_eq!(ours[0].data["state"], "cloud_active");
+        // its sibling B committed later: A is over
+        assert_eq!(ours[0].data["state"], "cloud_stale");
     }
 
     fn adopted(db: &Db, csid: &str, state: &str, updated: i64) -> SessionRow {

@@ -2,6 +2,7 @@
 mod anu;
 mod capabilities;
 mod cli;
+mod cloud_doctor;
 #[cfg(feature = "gui")]
 mod cloud_guide;
 mod cloud_source;
@@ -29,7 +30,7 @@ mod workflows;
 
 use anyhow::{Result, anyhow};
 use clap::Parser;
-use cli::{Cli, Cmd, ConfigCmd, NotifyCmd, SecretCmd, ToolsCmd};
+use cli::{Cli, Cmd, ConfigCmd, DoctorCmd, NotifyCmd, SecretCmd, ToolsCmd};
 use neil_core::{EnvId, RepoSlug, SessionId};
 use neil_orchestrator::SpawnRequest;
 use neil_storage::SessionStatus;
@@ -158,7 +159,11 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             | ConfigCmd::Rm { .. }
             | ConfigCmd::Rename { .. }),
         )) => Ok(config_cmd::run(c)),
-        Some(Cmd::Doctor { json }) => Ok(doctor::run(json, &paths)),
+        Some(Cmd::Doctor {
+            json,
+            what: Some(DoctorCmd::Cloud { repos }),
+        }) => Ok(cloud_doctor::run_cloud(json, repos, &paths)),
+        Some(Cmd::Doctor { json, what: None }) => Ok(doctor::run(json, &paths)),
         Some(Cmd::Capabilities { json }) => Ok(capabilities::run(json, &paths)),
         Some(Cmd::Connect(a)) => {
             Ok(connect::cli(a, cli.config.as_deref(), cli.profile.as_deref()).await)

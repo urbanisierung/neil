@@ -143,6 +143,17 @@ impl Db {
         db.1 = Some(Arc::new(lock));
         Ok(db)
     }
+    /// Open an existing database for reading only (diagnostics): never creates, migrates or
+    /// writes anything, takes no lock. Queries fail when the schema is older than this build.
+    pub fn open_read_only(path: &Path) -> crate::Result<Self> {
+        let c = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        harden(&c)?;
+        c.busy_timeout(std::time::Duration::from_millis(5000))?;
+        Ok(Self(Arc::new(Mutex::new(c)), None))
+    }
     pub fn open_in_memory() -> crate::Result<Self> {
         Self::init(Connection::open_in_memory()?)
     }
