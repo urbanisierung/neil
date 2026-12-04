@@ -139,6 +139,19 @@ fn commands(
         if allowed(cfg, "note") {
             add("Edit note…", "session", Action::EditNote);
         }
+        add("New group from selection…", "session", Action::GroupNew);
+        add("Move to group…", "session", Action::GroupMoveTo);
+        add("Move up in its group", "session", Action::MoveUp);
+        add("Move down in its group", "session", Action::MoveDown);
+        if st
+            .all
+            .groups
+            .iter()
+            .any(|g| g.user.is_some() && g.roots.iter().any(|r| crate::view::holds(r, &s.facts.id)))
+        {
+            add("Rename group…", "session", Action::GroupRename);
+            add("Delete group…", "session", Action::GroupDelete);
+        }
         add("Assign a topic…", "session", Action::AssignTopic);
         add("Add a learning…", "session", Action::AddLearning);
         add("Memory files of this repo", "session", Action::OpenMemory);

@@ -73,6 +73,43 @@ pub enum Mode {
         buf: LineEdit,
         id: Option<SessionId>,
     },
+    /// Typing the title of a user group (new, or a rename). Nothing is stored until Enter.
+    GroupName {
+        buf: LineEdit,
+        target: GroupTarget,
+    },
+    /// "Move to group…": `UiState::choice` picks among `move_dests`; applies to `ids`.
+    MoveTo {
+        ids: Vec<SessionId>,
+    },
+}
+
+/// What a [`Mode::GroupName`] prompt names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GroupTarget {
+    /// A new group; these sessions move into it.
+    New(Vec<SessionId>),
+    Rename(i64),
+}
+
+/// Where a drag would drop (the rail's own drag; see `docs/design/sidebar.md` 3.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DropTarget {
+    /// A group header (by rail key).
+    Header(String),
+    /// Before this session row.
+    Before(SessionId),
+}
+
+/// A drag in progress on the rail: armed by `mousedown`, started by moving over a target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Drag {
+    /// Sessions that move (the marked ones when the pressed row is marked, else the row).
+    pub ids: Vec<SessionId>,
+    /// Dragging a user group header (its rail key) instead of sessions.
+    pub header: Option<String>,
+    pub over: Option<DropTarget>,
+    pub started: bool,
 }
 
 /// What a [`Mode::Diary`] prompt is for.
@@ -95,6 +132,8 @@ pub enum ConfirmKind {
     /// `a` on an archived session whose children are archived too (`Confirm::ids`): bring
     /// back the whole subtree (`y`) or only this one (`t`).
     Unarchive,
+    /// Delete the user group of session `Confirm::id` (its sessions are kept).
+    DeleteGroup,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -357,6 +396,8 @@ pub struct UiState {
     pub folded: BTreeSet<SessionId>,
     /// Sessions marked for a bulk action (`Space`).
     pub marked: BTreeSet<SessionId>,
+    /// A rail drag in progress (armed or started).
+    pub drag: Option<Drag>,
     /// Sessions that are archived (they sit in the "Archived" drawer of the rail).
     pub archived: BTreeSet<SessionId>,
     /// Rail scrolled by the wheel: index of the first row shown. `None` = the page that

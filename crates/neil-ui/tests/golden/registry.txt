@@ -1,4 +1,4 @@
-## default_bindings (123)
+## default_bindings (130)
   => Settings(Toggle)
 $ => Ledger(ToggleUsd)
 * => Settings(MakeDefault)
@@ -13,6 +13,10 @@ a => Archive
 a => Feed(AddSub)
 a => Prs(AddressReview)
 a => Settings(Add)
+alt+down => MoveDown
+alt+j => MoveDown
+alt+k => MoveUp
+alt+up => MoveUp
 b => NarroTest
 c => Settings(AskClaude)
 c => ToggleCollapse
@@ -31,6 +35,7 @@ ctrl+enter => LocalResult
 ctrl+f => SearchOpen
 ctrl+g => SearchNext
 ctrl+k => OpenWizard("spawn")
+ctrl+n => GroupNew
 ctrl+o => OpenWizard("spawn")
 ctrl+p => Palette
 ctrl+s => Settings(Save)
@@ -57,6 +62,7 @@ enter => AnswerEnter
 esc => Cancel
 f => FollowUp
 f => Prs(FixCi)
+f2 => GroupRename
 g => NextNeedsMe
 h => FoldTree
 i => LineInput
@@ -87,6 +93,7 @@ shift+b => NarroShot
 shift+d => CloudAttach
 shift+d => Settings(Diff)
 shift+f => Prs(ToggleScope)
+shift+g => GroupMoveTo
 shift+i => ToggleInbox
 shift+j => MarkDown
 shift+k => MarkUp
@@ -186,6 +193,10 @@ z => Snooze
 "Snooze session until tomorrow" | session | None | SnoozeFor(86400)
 "Snooze 1 marked session for…" | session | Some("Shift+Z") | SnoozeCustom
 "Edit note…" | session | Some("e") | EditNote
+"New group from selection…" | session | Some("Ctrl+N") | GroupNew
+"Move to group…" | session | Some("Shift+G") | GroupMoveTo
+"Move up in its group" | session | Some("Alt+K") | MoveUp
+"Move down in its group" | session | Some("Alt+J") | MoveDown
 "Assign a topic…" | session | Some("Shift+T") | AssignTopic
 "Add a learning…" | session | Some("Shift+L") | AddLearning
 "Memory files of this repo" | session | Some("Shift+M") | OpenMemory
@@ -319,6 +330,12 @@ Ctrl+F | search history
 Ctrl+G | search: older match
 Ctrl+Shift+G | search: newer match
 Ctrl+Y | copy the visible page
+# Groups
+Ctrl+N | new group from selection (marked: all)
+Shift+G | move to group… (marked: all)
+f2 | rename the group of the session
+Alt+K | move session / group up one place
+Alt+J | move session / group down one place
 # New session dialog
 Enter | take the field, go on (prompt: start)
 Ctrl+Enter | start with the defaults of open fields
@@ -408,10 +425,14 @@ n | answer no
 t | type straight into the terminal
 y | answer yes to the pending prompt
 # Sessions
+Alt+J | move down in its group
+Alt+K | move up in its group
 Ctrl+Enter | local terminal: preview its output as the result
 Ctrl+K | wizard: spawn
+Ctrl+N | new group from selection
 Ctrl+Z | undo the last archive (while its toast shows)
 Shift+D | attach to cloud session (claude --cloud)
+Shift+G | move to group
 Shift+J | mark and extend down (range)
 Shift+K | mark and extend up (range)
 Shift+L | add a learning
@@ -426,6 +447,7 @@ Space | mark for a bulk action
 a | archive / unarchive (marked: all of them)
 e | edit note
 f | ended session: follow-up in same repo
+f2 | rename group
 m | mute / unmute (marked: all)
 o | open pull request in browser
 p | pin / unpin (marked: all of them)

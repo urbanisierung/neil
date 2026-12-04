@@ -10,6 +10,7 @@ use neil_board::{Board, SessionView};
 use neil_core::{SessionId, config::Config};
 use neil_orchestrator::{OverlayEdit, SpawnRequest};
 use neil_runner::{Answer, MenuDigit, PtyGuard};
+use std::collections::BTreeSet;
 
 #[derive(Debug)]
 pub enum Cmd {
@@ -40,6 +41,8 @@ pub enum Cmd {
         id: SessionId,
         edit: OverlayEdit,
     },
+    /// Edit the user groups of the rail (create, rename, fold, move, delete, assign).
+    Group(neil_orchestrator::GroupEdit),
     OpenPr(PrLink),
     /// Read the failing check / the review threads of this PR (the app does it off the UI
     /// thread, read-only) and answer with `pr_task_ready`.
@@ -1415,9 +1418,33 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             }
         }
         Action::ToggleGroup(key) => {
-            if !st.collapsed.remove(&key) {
-                st.collapsed.insert(key);
+            let on = !st.collapsed.remove(&key);
+            if on {
+                st.collapsed.insert(key.clone());
             }
+            crate::groups::stored_fold(&key, on)
+        }
+        Action::GroupNew => crate::groups::new_group(st),
+        Action::GroupRename => crate::groups::rename(st),
+        Action::GroupDelete => crate::groups::delete(st),
+        Action::GroupMoveTo => crate::groups::move_to(st),
+        Action::MoveUp => crate::groups::step(st, -1),
+        Action::MoveDown => crate::groups::step(st, 1),
+        Action::DragArm(id) => {
+            crate::groups::arm(st, id);
+            vec![]
+        }
+        Action::DragArmGroup(key) => {
+            crate::groups::arm_group(st, key);
+            vec![]
+        }
+        Action::DragOver(t) => {
+            crate::groups::over(st, t);
+            vec![]
+        }
+        Action::DragDrop => crate::groups::drop_it(st),
+        Action::DragCancel => {
+            crate::groups::cancel(st);
             vec![]
         }
         Action::ToggleStable => {
@@ -1644,6 +1671,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 Mode::Palette => palette_hits(st).len(),
                 Mode::Snooze { .. } => crate::duration::SNOOZE_PRESETS.len(),
                 Mode::Notices => st.notices.len(),
+                Mode::MoveTo { .. } => crate::groups::move_dests(st).len(),
                 _ => wizard_matches(st, ctx.cfg).len(),
             };
             if n > 0 {
@@ -1758,6 +1786,10 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             }
             vec![]
         }
+        Action::Cancel if st.drag.is_some() => {
+            st.drag = None;
+            vec![]
+        }
         Action::Cancel => {
             if st.wf_log_open && matches!(st.mode, Mode::Normal) {
                 st.wf_log_open = false;
@@ -1854,6 +1886,8 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 vec![Cmd::Narro { id, kind, url }]
             }
             Mode::Diary { kind, buf, id } => crate::views::diary::submit(st, kind, buf.text, id),
+            Mode::GroupName { buf, target } => crate::groups::submit_name(st, buf, target),
+            Mode::MoveTo { ids } => crate::groups::submit_move_to(st, ids),
             Mode::Note { buf, id } => vec![Cmd::Overlay {
                 id,
                 edit: OverlayEdit::Note(Some(buf.text)),
@@ -1861,6 +1895,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             Mode::Confirm(c) => match c.kind {
                 ConfirmKind::Archive => vec![Cmd::Batch(Batch::Archive(vec![c.id]))],
                 ConfirmKind::Terminate => vec![Cmd::Terminate(c.id)],
+                ConfirmKind::DeleteGroup => crate::groups::confirm_delete(st, &c.id),
                 ConfirmKind::Unarchive => vec![Cmd::Batch(Batch::UnarchiveSubtree(c.id))],
                 ConfirmKind::ArchiveMany => {
                     st.marked.clear();
@@ -2084,6 +2119,21 @@ fn rederive(st: &mut UiState) {
 pub fn set_board(st: &mut UiState, all: Board) {
     let before = crate::view::fleet_rows(&st.board, None);
     let was = st.selected.clone();
+    // The stored fold of user groups: follow it when it changed (a local unfold by a jump
+    // stays until the stored state moves).
+    let stored = |b: &Board| -> BTreeSet<String> {
+        b.groups
+            .iter()
+            .filter(|g| g.user.is_some() && g.collapsed)
+            .map(|g| g.key.clone())
+            .collect()
+    };
+    let (was_folded, now_folded) = (stored(&st.all), stored(&all));
+    for k in was_folded.difference(&now_folded) {
+        st.collapsed.remove(k);
+    }
+    st.collapsed
+        .extend(now_folded.difference(&was_folded).cloned());
     st.all = all;
     rederive(st);
     if was.is_some() && st.selected != was {

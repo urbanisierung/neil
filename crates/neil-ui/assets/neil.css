@@ -116,6 +116,14 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .group.click:hover { color: var(--cv-fg); background: var(--cv-bg-hover); }
 .group.folded { color: var(--cv-fg-faint); }
 .group.sel { color: var(--cv-fg); background: var(--cv-sel); box-shadow: inset 2px 0 0 var(--cv-accent); }
+/* group header: stacked state bar (needs / working / done) */
+.gbar { display: flex; flex-direction: row; flex: none; width: 36px; height: 4px; border-radius: 2px; overflow: hidden; background: var(--cv-border); }
+.gbar span { display: block; height: 4px; }
+.bar-red { background: var(--cv-light-red); } .bar-green { background: var(--cv-light-green); } .bar-grey { background: var(--cv-light-grey); }
+/* rail drag: the dragged rows step back, the target shows where they land */
+.row.dragging, .group.dragging { opacity: 0.45; }
+.row.drop-before { box-shadow: inset 0 2px 0 var(--cv-accent); }
+.group.drop-into { outline: 1px solid var(--cv-accent); outline-offset: -1px; background: var(--cv-bg-hover); }
 /* fold chevron: a CSS triangle (no glyph font needed) */
 .chev { display: block; flex: none; width: 0; height: 0; }
 .chev-down { border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid var(--cv-fg-faint); }

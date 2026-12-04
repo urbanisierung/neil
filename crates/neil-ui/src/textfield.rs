@@ -42,6 +42,7 @@ pub fn is_active(st: &UiState) -> bool {
             | Mode::Palette
             | Mode::LineInput { .. }
             | Mode::Note { .. }
+            | Mode::GroupName { .. }
             | Mode::Diary { .. }
             | Mode::Narro { .. }
             | Mode::Snooze { .. }
@@ -60,6 +61,7 @@ pub fn focused(st: &mut UiState) -> Option<&mut LineEdit> {
         Mode::Wizard | Mode::Palette => Some(&mut st.input),
         Mode::LineInput { buf, .. }
         | Mode::Note { buf, .. }
+        | Mode::GroupName { buf, .. }
         | Mode::Diary { buf, .. }
         | Mode::Narro { buf, .. }
         | Mode::Snooze { buf, .. }

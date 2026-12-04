@@ -210,6 +210,24 @@ pub enum Action {
     ToggleCollapse,
     /// Fold / unfold a group by key (pointer; not bindable).
     ToggleGroup(String),
+    /// New user group from the marked sessions (or the selected one), asking its title.
+    GroupNew,
+    /// Rename the user group of the selected session.
+    GroupRename,
+    /// Delete the user group of the selected session (its sessions stay).
+    GroupDelete,
+    /// "Move to group…" for the marked sessions (or the selected one).
+    GroupMoveTo,
+    /// Move the selected session (or a folded group) one place up / down in its group.
+    MoveUp,
+    MoveDown,
+    /// Rail drag with the pointer (not bindable): press on a session row, move over a
+    /// target, drop, cancel.
+    DragArm(SessionId),
+    DragArmGroup(String),
+    DragOver(crate::model::DropTarget),
+    DragDrop,
+    DragCancel,
     /// Fleet order by name instead of by urgency.
     ToggleStable,
     /// Rule trace in the inspector.
@@ -706,7 +724,11 @@ impl Keymap {
         }
         let list = matches!(
             mode,
-            Mode::Wizard | Mode::Palette | Mode::Snooze { .. } | Mode::Notices
+            Mode::Wizard
+                | Mode::Palette
+                | Mode::Snooze { .. }
+                | Mode::Notices
+                | Mode::MoveTo { .. }
         );
         match mode {
             Mode::Normal => self.get(c, view).cloned(),
@@ -772,8 +794,12 @@ impl Keymap {
                 ("down" | "tab", false) if list => Some(Action::ChoiceNext),
                 ("up", false) if list => Some(Action::ChoicePrev),
                 // The trace is a list, not a text field: letters move too.
-                ("j", false) if matches!(mode, Mode::Notices) => Some(Action::ChoiceNext),
-                ("k", false) if matches!(mode, Mode::Notices) => Some(Action::ChoicePrev),
+                ("j", false) if matches!(mode, Mode::Notices | Mode::MoveTo { .. }) => {
+                    Some(Action::ChoiceNext)
+                }
+                ("k", false) if matches!(mode, Mode::Notices | Mode::MoveTo { .. }) => {
+                    Some(Action::ChoicePrev)
+                }
                 _ if matches!(mode, Mode::Notices)
                     && self.get(c, view) == Some(&Action::ToggleNotices) =>
                 {

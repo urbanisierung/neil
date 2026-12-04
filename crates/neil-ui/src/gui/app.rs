@@ -70,6 +70,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         Cmd::Unarchive(id) => o.unarchive_by(&id, Surface::Local).await,
         Cmd::Terminate(id) => o.terminate(&id).await,
         Cmd::Overlay { id, edit } => o.set_overlay(&id, edit, Surface::Local).await,
+        Cmd::Group(e) => o.edit_group(e, Surface::Local).map(|_| ()),
         Cmd::OpenPr(l) => return open(&crate::BrowserLink::Pr(l)),
         Cmd::OpenClaude { link, .. } => return open(&crate::BrowserLink::Claude(link)),
         // The verdict is shown on the result card; only a check that could not complete

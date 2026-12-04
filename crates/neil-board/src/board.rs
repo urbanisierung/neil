@@ -143,6 +143,8 @@ pub struct GroupNode {
     /// Id of the user group this node shows; `None` for a config group.
     pub user: Option<i64>,
     pub stats: GroupStats,
+    /// Stored fold state (user groups only; config groups fold in the UI).
+    pub collapsed: bool,
 }
 
 /// Rail key of a user group.
@@ -315,6 +317,7 @@ pub fn build(i: &BoardInput) -> Board {
                 .worst(roots.iter().filter(|r| !r.silenced).map(|r| r.light)),
             stats: GroupStats::of(&roots),
             user: Some(u.id),
+            collapsed: u.collapsed,
             roots,
         });
     }
@@ -337,6 +340,7 @@ pub fn build(i: &BoardInput) -> Board {
             light,
             stats: GroupStats::of(&roots),
             user: None,
+            collapsed: false,
             roots,
         });
     }

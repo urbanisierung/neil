@@ -60,6 +60,14 @@ pub struct FleetRow {
     pub linked: bool,
     /// A subagent leaf row (no session: not selectable, no actions).
     pub leaf: Option<Leaf>,
+    /// User group id (headers of user groups only).
+    pub group: Option<i64>,
+    /// State counts of the group (headers only; zero elsewhere).
+    pub stats: neil_board::GroupStats,
+    /// Part of the drag in progress (class `dragging`).
+    pub dragging: bool,
+    /// Drop indicator of the drag in progress: `""`, `drop-into` or `drop-before`.
+    pub drop: &'static str,
 }
 
 /// What a subagent leaf row shows: type as the label, `running` or done.
@@ -69,7 +77,7 @@ pub struct Leaf {
     pub running: bool,
 }
 
-fn holds(n: &TreeNode, id: &SessionId) -> bool {
+pub(crate) fn holds(n: &TreeNode, id: &SessionId) -> bool {
     &n.id == id || n.children.iter().any(|c| holds(c, id))
 }
 
@@ -112,6 +120,10 @@ fn leaf_row(a: &neil_board::SubagentView, depth: u8) -> FleetRow {
             id: a.id.clone(),
             running: a.running,
         }),
+        group: None,
+        stats: neil_board::GroupStats::default(),
+        dragging: false,
+        drop: "",
     }
 }
 
@@ -137,6 +149,7 @@ pub fn fleet_rows_for(st: &UiState) -> Vec<FleetRow> {
             r.archived = st.archived.contains(id);
         }
     }
+    crate::groups::mark_rows(st, &mut rows);
     rows
 }
 
@@ -186,6 +199,10 @@ pub fn fleet_rows_with(
             inferred: n.discovered && depth > 0 && !n.status_child,
             linked: n.status_child,
             leaf: None,
+            group: None,
+            stats: neil_board::GroupStats::default(),
+            dragging: false,
+            drop: "",
         });
         if !is_folded {
             for a in &n.subagents {
@@ -231,6 +248,10 @@ pub fn fleet_rows_with(
             inferred: false,
             linked: false,
             leaf: None,
+            group: g.user,
+            stats: g.stats,
+            dragging: false,
+            drop: "",
         });
         if !collapsed.contains(&g.key) {
             g.roots.iter().for_each(|r| go(r, 0, &cx, &mut out));
@@ -289,6 +310,7 @@ pub fn archive_drawer(mut b: Board, archived: &BTreeSet<SessionId>) -> Board {
             light: Light::Grey,
             stats: neil_board::GroupStats::of(&drawer),
             user: None,
+            collapsed: false,
             roots: drawer,
         }],
         needs_me: vec![],
@@ -331,7 +353,11 @@ pub fn sort_stable(b: &mut Board) {
         });
         v.iter_mut().for_each(|n| go(&mut n.children));
     }
-    b.groups.iter_mut().for_each(|g| go(&mut g.roots));
+    // User groups keep the order the user gave them.
+    b.groups
+        .iter_mut()
+        .filter(|g| g.user.is_none())
+        .for_each(|g| go(&mut g.roots));
 }
 
 /// Session ids the rail lists right now (folded groups excluded), in display order.
@@ -999,6 +1025,12 @@ pub fn footer_hints(
             fixed("Esc", "close"),
         ],
         Mode::Note { .. } => vec![fixed("Enter", "save note"), fixed("Esc", "cancel")],
+        Mode::GroupName { .. } => vec![fixed("Enter", "save group"), fixed("Esc", "cancel")],
+        Mode::MoveTo { .. } => vec![
+            fixed("↑/↓", "choose"),
+            fixed("Enter", "move"),
+            fixed("Esc", "cancel"),
+        ],
         Mode::Diary { .. } => vec![fixed("Enter", "save"), fixed("Esc", "cancel")],
         Mode::Narro { .. } => vec![fixed("Enter", "run check"), fixed("Esc", "cancel")],
         Mode::Search => vec![
@@ -1036,6 +1068,7 @@ pub fn footer_hints(
                     ConfirmKind::ArchiveMany => "archive all",
                     ConfirmKind::Unarchive => "with its children",
                     ConfirmKind::Terminate => "terminate",
+                    ConfirmKind::DeleteGroup => "delete group",
                 },
             ),
             fixed("n", "keep it"),
@@ -1099,6 +1132,8 @@ pub fn mode_label(st: &UiState) -> &'static str {
         Mode::Filter => "FILTER",
         Mode::Palette => "COMMAND",
         Mode::Note { .. } => "NOTE",
+        Mode::GroupName { .. } => "GROUP",
+        Mode::MoveTo { .. } => "MOVE",
         Mode::Diary { .. } => "DIARY",
         Mode::Narro { .. } => "CHECK",
         Mode::Search => "SEARCH",
@@ -1647,6 +1682,41 @@ pub fn prompt_view(st: &UiState, _cfg: &Config) -> Option<PromptView> {
                 ..Default::default()
             })
         }
+        Mode::GroupName { buf, target } => Some(PromptView {
+            label: match target {
+                crate::model::GroupTarget::New(ids) if ids.len() > 1 => {
+                    format!("new group for {} sessions ›", ids.len())
+                }
+                crate::model::GroupTarget::New(_) => "new group ›".into(),
+                crate::model::GroupTarget::Rename(_) => "rename group ›".into(),
+            },
+            step: None,
+            buf: buf.clone(),
+            choices: vec![],
+            picked: None,
+            done: vec![],
+            placeholder: Some("name of the group".into()),
+            ..Default::default()
+        }),
+        Mode::MoveTo { ids } => Some(PromptView {
+            label: match ids.as_slice() {
+                [one] => match st.all.find(one) {
+                    Some(n) => format!("move “{}” to ›", clip(&n.title, 40)),
+                    None => "move to ›".into(),
+                },
+                many => format!("move {} sessions to ›", many.len()),
+            },
+            step: None,
+            buf: crate::lineedit::LineEdit::default(),
+            choices: crate::groups::move_dests(st)
+                .into_iter()
+                .map(|(l, _)| l)
+                .collect(),
+            picked: Some(st.choice),
+            done: vec![],
+            list: true,
+            ..Default::default()
+        }),
         Mode::Note { buf, id } => Some(PromptView {
             label: match st.all.find(id) {
                 Some(n) => format!("note for “{}” ›", clip(&n.title, 40)),
@@ -2404,6 +2474,15 @@ pub fn confirm_view(st: &UiState) -> Option<ConfirmView> {
                 alt: None,
             }
         }
+        ConfirmKind::DeleteGroup => ConfirmView {
+            title: "Delete this group?".into(),
+            body: "Its sessions stay in the fleet and fall back to the automatic groups. \
+                   Nothing else is deleted."
+                .into(),
+            yes: "delete group".into(),
+            danger: false,
+            alt: None,
+        },
         ConfirmKind::Terminate => ConfirmView {
             title: format!("Terminate “{name}”?"),
             body: "The cloud session is stopped and its terminal closes. Work that was not \
@@ -2600,6 +2679,23 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
             format!("Teleporting here{}", name(id))
         }
         Cmd::Local(_) => return None,
+        Cmd::Group(e) => match e {
+            neil_orchestrator::GroupEdit::Create { title, .. } => {
+                format!("Group “{}” created", clip(title, 40))
+            }
+            neil_orchestrator::GroupEdit::Rename { .. } => "Group renamed".into(),
+            // The fold is quiet: it is not worth a toast.
+            neil_orchestrator::GroupEdit::Collapse { .. } => return None,
+            neil_orchestrator::GroupEdit::Move { .. } => "Group moved".into(),
+            neil_orchestrator::GroupEdit::Delete { .. } => "Group deleted".into(),
+            neil_orchestrator::GroupEdit::Assign {
+                sessions, group, ..
+            } => match (group, sessions.len()) {
+                (None, _) => "Taken out of the group".into(),
+                (Some(_), 1) => "Moved".into(),
+                (Some(_), n) => format!("Moved {n} sessions"),
+            },
+        },
         Cmd::Archive(id) => format!("Archived{}", name(id)),
         Cmd::Unarchive(id) => format!("Back in the fleet:{}", name(id)),
         Cmd::Terminate(id) => format!("Terminating{}", name(id)),

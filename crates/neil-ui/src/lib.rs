@@ -11,6 +11,7 @@ pub mod configure;
 pub mod contrast;
 pub mod decision;
 pub mod duration;
+pub mod groups;
 #[cfg(feature = "gui")]
 pub mod gui;
 pub mod help;
@@ -50,9 +51,9 @@ pub use keymap::{
     Action, CAPABILITIES_KEY, KeyChord, Keymap, SETTINGS_KEY, TERM_LEAVE_KEY, default_bindings,
 };
 pub use model::{
-    AnuAct, AnuLine, BrowserLink, ClaudeLink, Confirm, ConfirmKind, HeaderBar, Layout, Mode,
-    Notice, PluginCommand, PrInfo, PrLink, ScheduleLine, ScheduleOp, SessionDetail, SubLine,
-    TermSnap, Toast, ToastKind, ToolLine, UiState, Why, header,
+    AnuAct, AnuLine, BrowserLink, ClaudeLink, Confirm, ConfirmKind, Drag, DropTarget, GroupTarget,
+    HeaderBar, Layout, Mode, Notice, PluginCommand, PrInfo, PrLink, ScheduleLine, ScheduleOp,
+    SessionDetail, SubLine, TermSnap, Toast, ToastKind, ToolLine, UiState, Why, header,
 };
 pub use palette::PaletteItem;
 pub use render::{fleet_html, light_class, light_glyph};

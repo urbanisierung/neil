@@ -150,6 +150,11 @@ The fleet. Session keys (`a`, `y`, `x`, …) work only here. Rail on the left, t
 | `a` | archive / unarchive (marked: all) |
 | `b` | browser UI test of a URL (Narro) |
 | `c` | fold / unfold group |
+| `ctrl+n` | new group from selection (marked: all) |
+| `shift+g` | move to group… (marked: all) |
+| `f2` | rename the group of the session |
+| `alt+up` `alt+k` | move session / group up one place |
+| `alt+down` `alt+j` | move session / group down one place |
 | `ctrl+f` | search history |
 | `ctrl+g` | search: older match |
 | `ctrl+shift+a` | archived drawer |
@@ -193,6 +198,8 @@ The fleet. Session keys (`a`, `y`, `x`, …) work only here. Rail on the left, t
 | `x` | terminate (asks first) |
 | `y` | answer yes (guarded) |
 | `z` | snooze 1 h / wake (marked: all) |
+
+**User groups.** Groups you make sit at the top of the rail, in your order; the configured groups (repo, …) follow with the sessions that are in no group. A session is in at most one group; an empty group stays as a drop target. `ctrl+n` makes a group from the marked sessions (or the selected one) and asks for its title; `shift+g` opens "Move to group…" (every group, "New group…", "No group"); `f2` renames and the palette entry "Delete group…" removes the group of the selected session (its sessions stay). `alt+up` / `alt+down` (or `alt+k` / `alt+j`) move the session one place inside its group, or the whole group while it is folded; a session in a configured group first needs a group. Fold state is stored. Header: a small bar of needs-you (red) / working (green) / done (grey) counts, the same text on hover. Drag with the pointer: press a row, move over a header (into the group, at the end) or a row (before it; reorders), release; a configured header or row takes it out of its group; dragging a group header onto another moves the group; `Esc` or leaving the rail cancels. A click without a move still selects. All of it goes through the orchestrator (`GroupEdit`), never inline in render. See [design/sidebar.md](design/sidebar.md).
 
 **Cloud sessions found by Neil.** (Rows listed by the `cloud_api` source carry the `cloud` badge, not `discovered`: `discovered` only means "guessed from GitHub". A `cloud_waiting` row is red, counts in "need you" and is a stop for `g`. In the centre pane `Shift+D` runs `claude --cloud <id>` in a Neil terminal — the primary action when the session waits for you — next to `Shift+O` "open on claude.ai". The timeline shows what changed, e.g. "busy → waiting for you".) A cloud session you started on your phone or the web appears as a row with a quiet `discovered` mark (next to the `local` / `cloud` badge). Its light follows push activity, not the turn: `cloud_active` (green, last commit under 15 min), `cloud_quiet` (grey, under 24 h; not counted as review), `cloud_stale` (grey, dimmed), `cloud_pr` (PR open) and `cloud_done` (branch gone). Sessions on the same branch are drawn as children of the oldest one. Hover the indent line: "same branch (inferred)". It is a guess from the branch, not a real parent link. Every child row keeps its own light. See [CLOUD_FOLLOW.md](CLOUD_FOLLOW.md).
 

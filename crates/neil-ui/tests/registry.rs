@@ -149,8 +149,11 @@ fn every_palette_spec_is_offered_somewhere() {
         .map(|s| kind(&(s.action)()))
         .filter(|k| !offered.contains(k))
         .collect();
-    // Need a board with sessions (not built here).
-    assert_eq!(missing, ["ToggleInbox", "Select"]);
+    // Need a board with sessions (not built here); the group commands need a user group.
+    assert_eq!(
+        missing,
+        ["ToggleInbox", "Select", "GroupRename", "GroupDelete"]
+    );
     let _ = spec_of;
 }
 
@@ -287,6 +290,13 @@ fn the_config_names_are_the_ones_users_already_have() {
         "local_run",
         "local_skip",
         "local_result",
+        // user groups of the rail
+        "group_new",
+        "group_move_to",
+        "group_rename",
+        "group_delete",
+        "move_up",
+        "move_down",
     ];
     want.sort();
     assert_eq!(got, want);
