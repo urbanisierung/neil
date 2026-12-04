@@ -120,3 +120,35 @@ fn widening_rejected() {
         Err(ConfigError::WidensGuard { .. })
     ));
 }
+
+#[test]
+fn send_cloud_is_local_only() {
+    let mut c = load_str(include_str!("../../../examples/neil.toml")).unwrap();
+    assert_eq!(Verb::parse("send_cloud"), Some(Verb::SendCloud));
+    assert!(Gate::default().allow(Surface::Local, Verb::SendCloud));
+    let wide = GuardCeiling {
+        verbs: &[
+            "view",
+            "answer",
+            "send_line",
+            "compact",
+            "archive",
+            "spawn",
+            "terminate",
+            "send_cloud",
+        ],
+        ..CEIL
+    };
+    c.surface.web.enabled = true;
+    c.surface.web.verbs = vec!["send_cloud".into()];
+    // even a ceiling that lists it cannot open it on a remote surface
+    assert!(matches!(
+        Gate::from_config(&c, &wide),
+        Err(ConfigError::WidensGuard { .. })
+    ));
+    c.surface.web.verbs = vec!["view".into()];
+    let g = Gate::from_config(&c, &wide).unwrap();
+    assert!(!g.allow(Surface::Web, Verb::SendCloud));
+    assert!(!g.allow(Surface::Remote, Verb::SendCloud));
+    assert!(g.allow(Surface::Local, Verb::SendCloud));
+}
