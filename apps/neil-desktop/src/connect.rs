@@ -715,7 +715,7 @@ fn plugin_facts(data: &Path) -> PluginFacts {
                     parts.push(format!("events: {}", k.join(", ")));
                 }
                 for s in &m.secrets {
-                    let set = crate::plugin::secret_is_set(&s.keychain);
+                    let set = crate::plugin::secret_is_set(&m.name, &s.keychain);
                     parts.push(format!(
                         "secret {}: {}",
                         s.name,

@@ -126,15 +126,17 @@ pub fn cli(paths: &[PathBuf], c: PluginCmd) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// Keychain account of a plugin secret (`[[secret]] keychain = "<item>"`), service `neil`.
-/// Never a profile secret: the `plugin.` prefix keeps the two apart.
-pub fn secret_account(item: &str) -> String {
-    format!("plugin.{item}")
+/// Keychain account of a plugin secret (`[[secret]] keychain = "<item>"`), service `neil`:
+/// `neil-plugin/<plugin>/<item>`, from the broker's single scoping function. Never a
+/// profile secret or another plugin's; a hostile name maps to an account that holds nothing.
+pub fn secret_account(plugin: &str, item: &str) -> String {
+    neil_plugin::broker::scoped_secret_account(plugin, item)
+        .unwrap_or_else(|| "neil-plugin/invalid".to_string())
 }
 
-/// Whether the keychain holds the secret item (for the Integrations card).
-pub fn secret_is_set(item: &str) -> bool {
-    keychain::get(&secret_account(item)).is_some()
+/// Whether the keychain holds the plugin's secret item (for the Integrations card).
+pub fn secret_is_set(plugin: &str, item: &str) -> bool {
+    keychain::get(&secret_account(plugin, item)).is_some()
 }
 
 #[cfg(feature = "keychain")]
@@ -178,8 +180,12 @@ mod keychain {
 pub struct KeychainSecrets;
 
 impl neil_plugin::broker::SecretStore for KeychainSecrets {
-    fn get(&self, item: &str) -> Option<String> {
-        let v = keychain::get(&secret_account(item))?;
+    fn get(&self, account: &str) -> Option<String> {
+        // Only the plugin namespace; the broker already scoped the name.
+        if !account.starts_with(neil_plugin::broker::SECRET_NAMESPACE) || account.contains("..") {
+            return None;
+        }
+        let v = keychain::get(account)?;
         neil_runner::register_secret(&v);
         Some(v.to_string())
     }
@@ -187,7 +193,9 @@ impl neil_plugin::broker::SecretStore for KeychainSecrets {
 
 fn show(p: &neil_plugin::InstalledPlugin, json: bool) -> Result<()> {
     let m = &p.manifest;
-    let set = |s: &neil_plugin::SecretDecl| keychain::get(&secret_account(&s.keychain)).is_some();
+    let set = |s: &neil_plugin::SecretDecl| {
+        keychain::get(&secret_account(&m.name, &s.keychain)).is_some()
+    };
     if json {
         let v = serde_json::json!({
             "name": m.name, "version": m.version, "api": m.api, "description": m.description,
@@ -274,7 +282,7 @@ fn secret_cmd(r: &Registry, c: PluginSecretCmd) -> Result<ExitCode> {
             }
         ));
     };
-    let account = secret_account(&decl.keychain);
+    let account = secret_account(&p.manifest.name, &decl.keychain);
     if set {
         let v = read_secret(&format!("{plugin} secret {name}: "))?;
         keychain::set(&account, v.trim()).map_err(|e| anyhow!(e))?;

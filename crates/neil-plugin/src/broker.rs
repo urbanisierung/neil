@@ -15,7 +15,7 @@
 //! * Secrets live in the keychain ([`SecretStore`]). The plugin names a declared secret;
 //!   the broker adds the header, only for hosts the secret is allowed for, and removes the
 //!   value from everything it hands back. There is no way to read a secret.
-use crate::manifest::{PluginManifest, SecretDecl};
+use crate::manifest::{PluginManifest, SecretDecl, valid_ident};
 use std::{
     fmt,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
@@ -30,10 +30,24 @@ use url::{Host, Url};
 
 pub type RedactFn = dyn Fn(&str) -> String + Send + Sync;
 
+/// Keychain namespace of every plugin secret. Neil's own accounts (`<name>`,
+/// `<profile>/<name>`) never start with this and have at most one separator.
+pub const SECRET_NAMESPACE: &str = "neil-plugin/";
+
+/// The one place a plugin's keychain item becomes a keychain account:
+/// `neil-plugin/<plugin-id>/<item>`. `None` unless both are plain identifiers
+/// ([`valid_ident`]: no `/`, `\\`, `..`, whitespace, empty), so a hostile id or item can
+/// neither reach another plugin's entries nor one of Neil's own.
+pub fn scoped_secret_account(plugin: &str, item: &str) -> Option<String> {
+    (valid_ident(plugin) && valid_ident(item)).then(|| format!("{SECRET_NAMESPACE}{plugin}/{item}"))
+}
+
 /// Where secret values live (the OS keychain in the app). Looked up per request.
 pub trait SecretStore: Send + Sync {
-    /// The value of keychain item `item`, if set.
-    fn get(&self, item: &str) -> Option<String>;
+    /// The value of keychain account `account`, if set. The broker only ever passes a
+    /// [`scoped_secret_account`]; an implementation must refuse anything outside
+    /// [`SECRET_NAMESPACE`].
+    fn get(&self, account: &str) -> Option<String>;
 }
 
 /// A secret value; never printed.
@@ -161,6 +175,7 @@ pub struct Broker {
     post: bool,
     secrets: Vec<(SecretDecl, Vec<String>)>,
     store: Option<Arc<dyn SecretStore>>,
+    plugin: String,
     transport: Arc<dyn Transport>,
     policy: BrokerPolicy,
     redact: Arc<RedactFn>,
@@ -213,6 +228,7 @@ impl Broker {
                 .map(|s| (s.clone(), m.secret_hosts(s).to_vec()))
                 .collect(),
             store,
+            plugin: m.name.clone(),
             transport,
             policy,
             redact,
@@ -311,7 +327,8 @@ impl Broker {
                 let v = self
                     .store
                     .as_ref()
-                    .and_then(|s| s.get(&decl.keychain))
+                    .zip(scoped_secret_account(&self.plugin, &decl.keychain))
+                    .and_then(|(s, account)| s.get(&account))
                     .filter(|v| !v.is_empty() && !v.chars().any(|c| c.is_control()))
                     .ok_or(BrokerError::UnknownSecret)?;
                 Some((decl, hosts, Secret(v)))

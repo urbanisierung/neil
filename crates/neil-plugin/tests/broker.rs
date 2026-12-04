@@ -76,7 +76,10 @@ fn make(
         seen: Mutex::default(),
         h: Box::new(h),
     });
-    let store: Arc<dyn SecretStore> = Arc::new(Store(HashMap::from([("conn-token", "S3CRET")])));
+    let store: Arc<dyn SecretStore> = Arc::new(Store(HashMap::from([(
+        "neil-plugin/conn/conn-token",
+        "S3CRET",
+    )])));
     let b = Broker::new(
         &m,
         mock.clone(),

@@ -149,7 +149,7 @@ post = true                           # optional: allow POST (GraphQL); shown in
 [[secret]]
 name = "linear"                       # what the plugin passes as `secret`
 header = "Authorization"              # added by neil, never by the plugin
-keychain = "linear-api-key"           # OS keychain item that holds the value
+keychain = "linear-api-key"           # OS keychain item (stored as neil-plugin/<id>/linear-api-key)
 prefix = ""                           # text before the value, e.g. "Bearer "
 hosts = ["api.linear.app"]            # optional subset of [http].hosts
 
@@ -174,7 +174,7 @@ title = "Start a session on this issue"
   keychain item resets the grant on install; a hand-edited installed manifest does not load
   (`RegistryError::SurfaceChanged`).
 * **The plugin never sees a secret.** There is no `get-secret`. The plugin names a declared
-  secret in `http-req.secret`; the broker reads the keychain item, adds `header: prefix+value`
+  secret in `http-req.secret`; the broker reads the keychain item (always `neil-plugin/<plugin id>/<item>`: a plugin can reach only its own entries, never another plugin's or Neil's; ids and items with `/`, `..` or empty are refused), adds `header: prefix+value`
   only for hosts the secret is allowed for, and drops it on a redirect to another host. The
   value is removed from the response (body, text or binary, and headers) and the app's
   redactor runs over the text. Not covered: a server that returns the secret in a *transformed*

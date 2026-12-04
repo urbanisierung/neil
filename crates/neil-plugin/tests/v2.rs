@@ -106,7 +106,7 @@ impl Transport for Mock {
 struct Store;
 impl SecretStore for Store {
     fn get(&self, item: &str) -> Option<String> {
-        (item == "fx2-token").then(|| SECRET.to_string())
+        (item == "neil-plugin/fx2/fx2-token").then(|| SECRET.to_string())
     }
 }
 
