@@ -984,14 +984,31 @@ impl Wire {
         let cfg = self.orchestrator.cfg();
         let rank =
             LightRank::from_config(&cfg.light.rank).unwrap_or_else(|_| LightRank::default_rank());
+        let groups = user_groups(&self.db);
         build(&BoardInput {
             cfg: &cfg,
             rank: &rank,
             sessions: views,
             now: time::OffsetDateTime::now_utc().unix_timestamp(),
             filter,
+            user_groups: &groups,
         })
     }
+}
+
+/// The stored user groups as the board's I/O-free mirror (one query per table).
+pub fn user_groups(db: &Db) -> Vec<neil_board::UserGroup> {
+    db.groups_all()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|g| neil_board::UserGroup {
+            id: g.id,
+            title: g.title,
+            collapsed: g.collapsed,
+            auto: g.source == neil_storage::GroupSource::Auto,
+            members: g.members,
+        })
+        .collect()
 }
 
 fn snap_str(v: &serde_json::Value, k: &str) -> Option<String> {

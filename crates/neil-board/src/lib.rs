@@ -5,7 +5,8 @@ pub mod group;
 pub mod overlay;
 
 pub use board::{
-    Board, BoardFilter, BoardInput, GroupNode, PrView, SessionView, SubagentView, TreeNode, build,
+    Board, BoardFilter, BoardInput, GroupNode, GroupStats, PrView, SessionView, SubagentView,
+    TreeNode, UserGroup, build, user_key,
 };
 pub use gate::{Gate, Surface, Verb};
 pub use overlay::Overlay;

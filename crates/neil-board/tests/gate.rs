@@ -53,6 +53,7 @@ fn board() -> Board {
     };
     build(&BoardInput {
         cfg: &load_str(include_str!("../../../examples/neil.toml")).unwrap(),
+        user_groups: &[],
         rank: &LightRank::default_rank(),
         sessions: &[mk("a", None), mk("b", Some("a"))],
         now: 0,

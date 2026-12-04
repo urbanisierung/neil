@@ -70,6 +70,7 @@ pub fn state_for(views: &[SessionView], cfg: &Config) -> UiState {
     let rank = LightRank::default_rank();
     let b = build(&BoardInput {
         cfg,
+        user_groups: &[],
         rank: &rank,
         sessions: views,
         now: 0,

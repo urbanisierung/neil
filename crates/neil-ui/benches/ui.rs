@@ -23,6 +23,7 @@ fn frame(c: &mut Criterion) {
             b.iter(|| {
                 black_box(build(&BoardInput {
                     cfg: &cfg,
+                    user_groups: &[],
                     rank: &rank,
                     sessions: &views,
                     now: 0,

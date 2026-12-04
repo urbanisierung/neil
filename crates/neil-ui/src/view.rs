@@ -268,8 +268,10 @@ pub fn archive_drawer(mut b: Board, archived: &BTreeSet<SessionId>) -> Board {
     let mut drawer = vec![];
     for g in b.groups.iter_mut() {
         g.roots = split(std::mem::take(&mut g.roots), archived, &mut drawer);
+        g.stats = neil_board::GroupStats::of(&g.roots);
     }
-    b.groups.retain(|g| !g.roots.is_empty());
+    // An empty user group stays: it is a drop target.
+    b.groups.retain(|g| g.user.is_some() || !g.roots.is_empty());
     if drawer.is_empty() {
         return b;
     }
@@ -285,6 +287,8 @@ pub fn archive_drawer(mut b: Board, archived: &BTreeSet<SessionId>) -> Board {
             key: ARCHIVED_KEY.into(),
             title: "Archived".into(),
             light: Light::Grey,
+            stats: neil_board::GroupStats::of(&drawer),
+            user: None,
             roots: drawer,
         }],
         needs_me: vec![],

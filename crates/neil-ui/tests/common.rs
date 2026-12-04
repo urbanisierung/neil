@@ -52,6 +52,7 @@ pub fn board(cfg: &Config, v: &[SessionView], f: BoardFilter) -> Board {
     let rank = LightRank::default_rank();
     build(&BoardInput {
         cfg,
+        user_groups: &[],
         rank: &rank,
         sessions: v,
         now: 0,

@@ -4,6 +4,7 @@ mod bulk;
 mod db;
 mod diary;
 mod events;
+mod groups;
 mod hub;
 mod ingest;
 mod limits;
@@ -21,6 +22,7 @@ pub use backup::{
 };
 pub use db::{Db, StorageError, private_data_dir, use_lock_path};
 pub use diary::{LearningRow, SessionSummaryRow, TopicRow};
+pub use groups::{GroupId, GroupRow, GroupSource};
 pub use hub::ExtPrRow;
 pub use ingest::Ingest;
 pub use limits::{LimitRow, LimitSnapshot, UsageHourRow};

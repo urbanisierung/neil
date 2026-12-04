@@ -661,7 +661,9 @@ pub fn system_checkout(
 }
 
 /// `Orchestrator::send_keys` / `input_modes` (GUI terminal focus).
+mod groups;
 mod raw_input;
+pub use groups::GroupEdit;
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())

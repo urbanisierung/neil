@@ -63,6 +63,52 @@ pub struct BoardInput<'a> {
     pub sessions: &'a [SessionView],
     pub now: i64,
     pub filter: BoardFilter,
+    /// User groups (left rail), in rail order; empty = config grouping only.
+    pub user_groups: &'a [UserGroup],
+}
+
+/// A user group of sessions (an epic or a feature), as stored. I/O-free mirror of
+/// `neil_storage::GroupRow`; see `docs/design/sidebar.md`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UserGroup {
+    pub id: i64,
+    pub title: String,
+    pub collapsed: bool,
+    /// Made by automatic grouping, not by hand.
+    pub auto: bool,
+    /// Member sessions in rail order.
+    pub members: Vec<SessionId>,
+}
+
+/// Aggregate state of a group's sessions (subtrees included, silenced ones left out of
+/// `needs`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GroupStats {
+    pub sessions: usize,
+    /// Red: needs you.
+    pub needs: usize,
+    /// Green / pending: working or starting.
+    pub working: usize,
+    /// Grey: done.
+    pub done: usize,
+}
+
+impl GroupStats {
+    fn add(&mut self, n: &TreeNode) {
+        self.sessions += 1;
+        match n.own_light {
+            Light::Red if !n.silenced => self.needs += 1,
+            Light::Green | Light::Pending => self.working += 1,
+            Light::Grey => self.done += 1,
+            _ => {}
+        }
+        n.children.iter().for_each(|c| self.add(c));
+    }
+    pub fn of(roots: &[TreeNode]) -> Self {
+        let mut s = Self::default();
+        roots.iter().for_each(|r| s.add(r));
+        s
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -94,6 +140,14 @@ pub struct GroupNode {
     pub title: String,
     pub light: Light,
     pub roots: Vec<TreeNode>,
+    /// Id of the user group this node shows; `None` for a config group.
+    pub user: Option<i64>,
+    pub stats: GroupStats,
+}
+
+/// Rail key of a user group.
+pub fn user_key(id: i64) -> String {
+    format!("u:{id}")
 }
 
 #[derive(Clone, Debug, Default)]
@@ -198,11 +252,22 @@ pub fn build(i: &BoardInput) -> Board {
         .collect();
     vis.sort_by(|a, b| a.facts.id.cmp(&b.facts.id));
     let by_id: BTreeMap<_, _> = vis.iter().map(|s| (&s.facts.id, *s)).collect();
+    // A grouped session is a root of its group, whatever its parent.
+    let member: BTreeMap<&SessionId, (usize, usize)> = i
+        .user_groups
+        .iter()
+        .enumerate()
+        .flat_map(|(g, u)| u.members.iter().enumerate().map(move |(o, m)| (m, (g, o))))
+        .collect();
     let mut kids: BTreeMap<&SessionId, Vec<&SessionView>> = BTreeMap::new();
     let mut roots: Vec<&SessionView> = Vec::new();
     for s in &vis {
         match &s.parent {
-            Some(p) if p != &s.facts.id && by_id.contains_key(p) => {
+            Some(p)
+                if p != &s.facts.id
+                    && by_id.contains_key(p)
+                    && !member.contains_key(&s.facts.id) =>
+            {
                 kids.entry(p).or_default().push(s)
             }
             _ => roots.push(s),
@@ -220,11 +285,39 @@ pub fn build(i: &BoardInput) -> Board {
     }
     let rule = group::rule(i.cfg);
     let mut groups: BTreeMap<String, Vec<TreeNode>> = BTreeMap::new();
+    let mut user: Vec<Vec<(usize, TreeNode)>> = vec![vec![]; i.user_groups.len()];
+    let mut out = Vec::new();
     for (s, t) in trees {
+        if let Some(&(g, o)) = member.get(&s.facts.id) {
+            user[g].push((o, t));
+            continue;
+        }
         let k = rule.map_or_else(|| "all".to_string(), |(_, g)| group::key_of(&g.by, s));
         groups.entry(k).or_default().push(t);
     }
-    let mut out = Vec::new();
+    // User groups first, in their stored order; members in their dragged order. Empty
+    // groups stay (a drop target), except under the unread filter.
+    for (u, mut v) in i.user_groups.iter().zip(user) {
+        v.sort_by_key(|(o, _)| *o);
+        let mut roots: Vec<TreeNode> = v.into_iter().map(|(_, t)| t).collect();
+        if i.filter.unread_only {
+            roots = roots.into_iter().filter_map(prune_unread).collect();
+            if roots.is_empty() {
+                continue;
+            }
+        }
+        out.push(GroupNode {
+            by: "user".into(),
+            key: user_key(u.id),
+            title: u.title.clone(),
+            light: i
+                .rank
+                .worst(roots.iter().filter(|r| !r.silenced).map(|r| r.light)),
+            stats: GroupStats::of(&roots),
+            user: Some(u.id),
+            roots,
+        });
+    }
     for (key, mut roots) in groups {
         if i.filter.unread_only {
             roots = roots.into_iter().filter_map(prune_unread).collect();
@@ -242,6 +335,8 @@ pub fn build(i: &BoardInput) -> Board {
             key,
             title,
             light,
+            stats: GroupStats::of(&roots),
+            user: None,
             roots,
         });
     }
