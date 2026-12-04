@@ -258,6 +258,8 @@ struct ProbeResult {
 
 /// How long the pump thread sleeps when no session has output waiting.
 const PUMP_IDLE: Duration = Duration::from_millis(200);
+/// Longest the pump sleeps while no terminal is live.
+const PUMP_PARKED: Duration = Duration::from_secs(5);
 /// Longest wait for one bridge to take one notification (the tick waits for it).
 pub const BRIDGE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -515,6 +517,8 @@ pub struct Orchestrator {
     /// What `auto_archive` and `pending_question` need from each session's event log,
     /// kept up to date by reading only the events added since (blocking audit B7).
     scans: Mutex<HashMap<SessionId, EventScan>>,
+    /// The output pump thread: parked while no terminal is live, unparked when one starts.
+    pump_thread: std::sync::OnceLock<std::thread::Thread>,
 }
 
 /// Facts folded from a session's event log, up to event id `after`.
@@ -697,6 +701,7 @@ impl Orchestrator {
             start_failures: Mutex::new(HashMap::new()),
             teleports: Mutex::new(HashMap::new()),
             scans: Mutex::default(),
+            pump_thread: std::sync::OnceLock::new(),
             settings: RwLock::new(Arc::new(Settings {
                 cfg: deps.cfg.clone(),
                 rules: deps.rules.clone(),
@@ -1134,6 +1139,9 @@ impl Orchestrator {
                         pr_pending: vec![],
                     },
                 );
+                if let Some(t) = self.pump_thread.get() {
+                    t.unpark();
+                }
                 self.emit(&id, "session.spawned", json!({"pid": sp.pid}))
                     .await;
                 // Warn once per run: Neil cannot set or check opencode's permissions.
@@ -2148,27 +2156,36 @@ impl Orchestrator {
         // Output pump: its own thread, so a slow tick (a bridge, the database) never stops
         // the drain of any session (blocking audit B2). Busy while output is waiting.
         let (me, stop) = (Arc::downgrade(&self), shutdown.clone());
-        let _ = std::thread::Builder::new()
+        let pump = std::thread::Builder::new()
             .name("neil-pump".into())
             .spawn(move || {
                 while !stop.is_cancelled() {
                     let Some(o) = me.upgrade() else { break };
                     let more = o.pump_all();
+                    let idle = lock(&o.live).is_empty();
                     drop(o);
                     if more {
                         std::thread::yield_now();
+                    } else if idle {
+                        // No terminal: no wakeups until a spawn unparks it (the timeout only
+                        // bounds a missed unpark and lets shutdown be noticed).
+                        std::thread::park_timeout(PUMP_PARKED);
                     } else {
                         std::thread::sleep(PUMP_IDLE);
                     }
                 }
             });
+        if let Ok(h) = &pump {
+            let _ = self.pump_thread.set(h.thread().clone());
+        }
         let poll = || Duration::from_secs(self.cfg().thresholds.poll_secs.max(1));
         let mut last = tokio::time::Instant::now() - poll();
         loop {
             tokio::select! {
                 _ = shutdown.cancelled() => break,
-                _ = tokio::time::sleep(Duration::from_millis(200)) => {
-                    // Read each time: a reloaded config may change it.
+                // Sleep until the next tick is due, not on a fixed 200 ms beat (no idle
+                // wakeups). Read each time: a reloaded config may change the period.
+                _ = tokio::time::sleep(poll().saturating_sub(last.elapsed()).max(Duration::from_millis(50))) => {
                     if last.elapsed() >= poll() {
                         last = tokio::time::Instant::now();
                         self.tick().await;
