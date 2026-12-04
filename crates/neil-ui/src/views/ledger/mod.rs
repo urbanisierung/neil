@@ -472,7 +472,7 @@ fn learning_act(ui: &mut UiState, act: Act) -> Vec<Cmd> {
     if act == Act::LearnAdd {
         ui.mode = crate::model::Mode::Diary {
             kind: crate::model::DiaryInput::Learning,
-            buf: String::new(),
+            buf: String::new().into(),
             id: None,
         };
         return vec![];
@@ -492,7 +492,7 @@ fn learning_act(ui: &mut UiState, act: Act) -> Vec<Cmd> {
         Act::LearnEdit => {
             ui.mode = crate::model::Mode::Diary {
                 kind: crate::model::DiaryInput::EditLearning(l.id),
-                buf: l.text,
+                buf: l.text.into(),
                 id: None,
             };
             vec![]

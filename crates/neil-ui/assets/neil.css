@@ -263,7 +263,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .ns-label { flex: none; width: 96px; color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); padding-top: 1px; }
 .ns-row.on .ns-label { color: var(--cv-accent); font-weight: 600; }
 .ns-value { flex: 1; min-width: 0; display: flex; flex-direction: row; align-items: center; gap: 2px; font-family: var(--cv-mono); }
-.ns-value.multi { min-height: 76px; align-items: flex-start; white-space: pre-wrap; }
+.ns-value.multi { min-height: 76px; align-items: flex-start; }
 .ns-static { color: var(--cv-fg); overflow: hidden; white-space: nowrap; }
 .ns-row.done .ns-static, .ns-row.auto .ns-static { color: var(--cv-fg-dim); }
 .ns-row.todo .ns-static, .ns-row.auto .ns-static { color: var(--cv-fg-faint); }
@@ -280,6 +280,14 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .palette-input { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); height: 44px; flex: none; padding: 0 var(--cv-s4); border-bottom: 1px solid var(--cv-border); font-size: 14px; }
 .palette-ph { color: var(--cv-fg-faint); margin-left: var(--cv-s2); }
 .caret-first { margin-left: 0; }
+/* the shared text field (gui/widgets.rs TextField): one div per visual line, never wider than its box */
+.tf { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; font-family: var(--cv-mono); }
+.tf-line { display: flex; flex-direction: row; align-items: center; min-height: 18px; line-height: 18px; white-space: pre; overflow: hidden; }
+.tf-t { white-space: pre; }
+.tf-sel { background: var(--cv-accent); color: var(--cv-on-accent); }
+.tf .caret.tf-caret { flex: none; width: 2px; height: 16px; margin: 0 -1px; }
+.tf-ph { margin-left: 6px; white-space: pre; }
+.tf-more { flex: none; font-family: var(--cv-font); font-size: 10px; line-height: 12px; color: var(--cv-fg-faint); opacity: 0.8; }
 .palette-count, .palette-more, .palette-empty { color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); }
 .palette-more, .palette-empty { padding: var(--cv-s2) var(--cv-s4); }
 .palette-empty { font-size: var(--cv-fs-sm); padding: var(--cv-s4); }

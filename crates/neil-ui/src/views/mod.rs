@@ -299,6 +299,14 @@ pub fn edit_key(ui: &mut UiState, c: &KeyChord, typed: Option<&str>) {
     }
 }
 
+/// Text the field in edit just copied or cut (for the system clipboard).
+pub fn edit_yank(ui: &mut UiState) -> Option<String> {
+    if matches!(ui.mode, Mode::ViewEdit) {
+        return list_mut(ui, ui.view).filter.yank.take();
+    }
+    None
+}
+
 /// Pasted text into the field in edit (single-line fields keep the first line).
 pub fn edit_paste(ui: &mut UiState, text: &str) {
     if matches!(ui.mode, Mode::ViewEdit) {

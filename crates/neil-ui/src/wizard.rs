@@ -599,12 +599,12 @@ pub fn check_state(st: &crate::model::UiState, cfg: &Config) -> InputCheck {
     let note = st.follow_note.trim();
     if st.follow_task != st.follow_note
         && !note.is_empty()
-        && st.input.trim() == note
+        && st.input.as_str().trim() == note
         && let Some(v) = run.current(w, cfg).filter(|v| v.kind != "choice")
     {
         return InputCheck::Empty { step: v.prompt };
     }
-    run.check(w, cfg, &st.input)
+    run.check(w, cfg, st.input.as_str())
 }
 
 /// Inline message under the wizard input (`None` = nothing to say).
@@ -626,7 +626,7 @@ pub fn wants_search(st: &crate::model::UiState, cfg: &Config) -> Option<String> 
     if !is_repo_step(w, run.step) {
         return None;
     }
-    let q = st.input.trim();
+    let q = st.input.as_str().trim();
     (q.chars().count() >= SEARCH_MIN_CHARS
         && run.found_for != q
         && run.searching.as_deref() != Some(q))
@@ -647,7 +647,7 @@ pub fn search_done(
     query: &str,
     hits: Vec<neil_core::onboard::pick::Found>,
 ) {
-    let typed = st.input.trim().to_string();
+    let typed = st.input.as_str().trim().to_string();
     let Some(run) = st.wizard.as_mut() else {
         return;
     };
@@ -688,8 +688,8 @@ pub fn repo_prompt(st: &crate::model::UiState, cfg: &Config, v: &mut crate::view
     if !is_repo_step(w, run.step) {
         return;
     }
-    let rows = run.repo_rows(w, cfg, &st.input);
-    let t = st.input.trim();
+    let rows = run.repo_rows(w, cfg, st.input.as_str());
+    let t = st.input.as_str().trim();
     v.list = true;
     v.placeholder = Some("Repository — type to search".into());
     v.found_at = rows.iter().position(|(_, tag)| tag.found());
@@ -796,7 +796,7 @@ pub fn prompt(st: &crate::model::UiState, cfg: &Config) -> Option<crate::view::P
     let run = st.wizard.as_ref()?;
     let w = cfg.wizard.iter().find(|w| w.id == run.id)?;
     let v = run.current(w, cfg)?;
-    let choices = run.matches(w, cfg, &st.input);
+    let choices = run.matches(w, cfg, st.input.as_str());
     let mut pv = PromptView {
         label: v.prompt,
         // With several profiles the step tag says which one the session runs as.
@@ -820,13 +820,13 @@ pub fn prompt(st: &crate::model::UiState, cfg: &Config) -> Option<crate::view::P
     };
     repo_prompt(st, cfg, &mut pv);
     if is_dir_step(w, run.step) {
-        let rows = run.dir_rows(&st.input);
+        let rows = run.dir_rows(st.input.as_str());
         pv.list = true;
         pv.tags = rows.iter().map(|(_, t)| t.label().to_string()).collect();
         pv.placeholder = Some("Empty: the repository's checkout — or type a path".into());
-        pv.note = if st.input.trim().is_empty() && rows.is_empty() {
+        pv.note = if st.input.as_str().trim().is_empty() && rows.is_empty() {
             Some("No recent folders. Type a path; → browses into a folder.".into())
-        } else if !st.input.trim().is_empty() && rows.is_empty() {
+        } else if !st.input.as_str().trim().is_empty() && rows.is_empty() {
             Some("No folder here.".into())
         } else {
             None
@@ -856,7 +856,7 @@ pub fn form_view(st: &crate::model::UiState, cfg: &Config) -> Option<FormView> {
         .map(|(i, s)| {
             let answer = run.answers.get(&s.ask);
             let (value, state) = if i == run.step {
-                (st.input.clone(), RowState::Active)
+                (st.input.as_str().to_string(), RowState::Active)
             } else if let Some(a) = answer {
                 let auto = run.auto.contains(&s.ask);
                 let shown = if a.is_empty() {

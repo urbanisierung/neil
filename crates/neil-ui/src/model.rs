@@ -1,3 +1,4 @@
+use crate::lineedit::LineEdit;
 use crate::wizard::WizardRun;
 use neil_board::{Board, BoardFilter, SessionView};
 use neil_core::{Light, RepoSlug, SessionId};
@@ -10,7 +11,7 @@ pub enum Mode {
     /// Typing a line for session `id`. No guard is held while typing: it is issued at
     /// Enter, and only while `id` is still the selected session.
     LineInput {
-        buf: String,
+        buf: LineEdit,
         id: SessionId,
     },
     Wizard,
@@ -26,20 +27,20 @@ pub enum Mode {
     Palette,
     /// Editing the personal note of a session.
     Note {
-        buf: String,
+        buf: LineEdit,
         id: SessionId,
     },
     /// A yes / no question before something that cannot be undone from here.
     Confirm(Confirm),
     /// Typing a snooze duration (`90m`, `2h`, `3d`) for a session.
     Snooze {
-        buf: String,
+        buf: LineEdit,
         id: SessionId,
     },
     /// Typing / confirming the URL of a browser check (Narro) for session `id`. Nothing runs
     /// until Enter; the URL is never picked by Neil.
     Narro {
-        buf: String,
+        buf: LineEdit,
         id: SessionId,
         kind: neil_narro::CheckKind,
     },
@@ -53,7 +54,7 @@ pub enum Mode {
     /// Writing a post for anu.network (multi-line; `Shift+Enter` breaks the line). `Enter`
     /// only asks the app for a preview: nothing is posted from here.
     AnuCompose {
-        buf: String,
+        buf: LineEdit,
     },
     /// The app's rendered preview of `text` (redaction notes and confirm `code` included).
     /// Only `Enter` here posts, with exactly this text and code; `Esc` goes back to editing.
@@ -69,7 +70,7 @@ pub enum Mode {
     /// Nothing is stored until Enter.
     Diary {
         kind: DiaryInput,
-        buf: String,
+        buf: LineEdit,
         id: Option<SessionId>,
     },
 }
@@ -300,7 +301,7 @@ pub struct UiState {
     /// The board before the text filter; counts in the top bar come from here.
     pub all: Board,
     /// Fleet text filter (title / repo / state), case-insensitive.
-    pub query: String,
+    pub query: LineEdit,
     /// Highlighted wizard choice (index into the choices matching the input).
     pub choice: usize,
     pub selected: Option<SessionId>,
@@ -312,12 +313,12 @@ pub struct UiState {
     /// Working directories of recent new sessions, newest first (this run only).
     pub recent_dirs: Vec<String>,
     /// Text buffer while `Mode::Wizard`.
-    pub input: String,
+    pub input: LineEdit,
     pub toast: Option<Toast>,
     /// Keyboard help overlay.
     pub help: bool,
     /// Search text typed into the help overlay, and the page shown (`help.rs`).
-    pub help_query: String,
+    pub help_query: LineEdit,
     pub help_page: usize,
     /// The note a follow-up prefilled into the wizard's task input (`next_steps.rs`): the
     /// untouched note alone is not a task.
@@ -378,7 +379,9 @@ pub struct UiState {
     /// (see `paging.rs`). Reset when the selection changes.
     pub insp_top: usize,
     /// Search over the selected session's terminal history (kept after `Enter`).
-    pub search: String,
+    pub search: LineEdit,
+    /// Logical window width (px at 100 % zoom): wraps the text fields (`textfield::cols`).
+    pub win_w: f32,
     /// Matches as `back` offsets, newest first; refreshed by the shell, never by keys.
     pub search_matches: Vec<usize>,
     /// Current match (index into `search_matches`).

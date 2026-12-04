@@ -145,7 +145,7 @@ pub struct RowView {
 #[derive(Clone, Debug, Default)]
 pub struct CapUi {
     pub rows: Vec<Row>,
-    pub filter: String,
+    pub filter: crate::lineedit::LineEdit,
     /// Typing into the filter box.
     pub filtering: bool,
     /// Index into the visible rows.
@@ -171,7 +171,7 @@ impl CapUi {
 
     /// Visible rows in display order: by category, then registry order.
     pub fn visible(&self) -> Vec<&Row> {
-        let hit = filtered(&self.rows, &self.filter);
+        let hit = filtered(&self.rows, self.filter.as_str());
         Category::ALL
             .iter()
             .flat_map(|c| hit.iter().filter(move |r| r.category == *c).copied())
@@ -199,15 +199,32 @@ fn step(ui: &mut CapUi, ev: CapEvent) -> Vec<Action> {
     match ev {
         CapEvent::Type(t) => {
             if ui.filtering && !t.chars().any(char::is_control) {
-                ui.filter.push_str(&t);
+                ui.filter.insert_text(&t);
                 ui.cursor = 0;
             }
             vec![]
         }
         CapEvent::Backspace => {
             if ui.filtering {
-                ui.filter.pop();
+                ui.filter.handle(&KeyChord::plain("backspace"));
                 ui.cursor = 0;
+            }
+            vec![]
+        }
+        // The filter box is a text field: its editing keys (caret, selection, word moves …).
+        CapEvent::Key(c)
+            if ui.filtering
+                && !matches!(c.key.as_str(), "esc" | "enter" | "up" | "down")
+                && crate::textfield::is_edit_chord(&c) =>
+        {
+            use crate::lineedit::Outcome;
+            if ui.filter.handle(&c) == Outcome::Edited {
+                ui.cursor = 0;
+            }
+            if let Some(y) = ui.filter.yank.take() {
+                std::thread::spawn(move || {
+                    let _ = crate::clip::copy(&y);
+                });
             }
             vec![]
         }
@@ -220,7 +237,7 @@ fn step(ui: &mut CapUi, ev: CapEvent) -> Vec<Action> {
                 "esc" => {
                     if ui.filtering || !ui.filter.is_empty() {
                         ui.filtering = false;
-                        ui.filter.clear();
+                        ui.filter = Default::default();
                         ui.cursor = 0;
                     } else {
                         ui.closed = true;
@@ -278,7 +295,7 @@ pub const PAGE: usize = 8;
 pub struct CapView {
     /// The help overlay's tab strip, "What can I do" active.
     pub tabs: Vec<crate::help::TabView>,
-    pub filter: String,
+    pub filter: crate::lineedit::LineEdit,
     pub filtering: bool,
     pub groups: Vec<Group>,
     /// "12 of 40" while a filter narrows the list.
@@ -336,7 +353,7 @@ pub fn view(ui: &CapUi) -> CapView {
         tabs: crate::help::tabs(crate::help::HelpTab::Capabilities),
         filter: ui.filter.clone(),
         filtering: ui.filtering,
-        count: if ui.filter.trim().is_empty() {
+        count: if ui.filter.as_str().trim().is_empty() {
             format!("{} things", ui.rows.len())
         } else {
             format!("{} of {}", vis.len(), ui.rows.len())
@@ -344,7 +361,7 @@ pub fn view(ui: &CapUi) -> CapView {
         marker: (pages > 1).then(|| format!("page {}/{}", page + 1, pages)),
         empty: vis
             .is_empty()
-            .then(|| format!("Nothing matches '{}'", ui.filter.trim())),
+            .then(|| format!("Nothing matches '{}'", ui.filter.as_str().trim())),
         groups,
         hints,
     }

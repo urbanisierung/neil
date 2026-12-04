@@ -467,7 +467,7 @@ fn act_reduce(ui: &mut UiState, b: &Built, act: Act) -> Vec<Cmd> {
                 .unwrap_or_default();
             ui.mode = Mode::Diary {
                 kind: DiaryInput::Topic,
-                buf: cur,
+                buf: cur.into(),
                 id: Some(id),
             };
             vec![]
@@ -475,7 +475,7 @@ fn act_reduce(ui: &mut UiState, b: &Built, act: Act) -> Vec<Cmd> {
         Act::Learning => {
             ui.mode = Mode::Diary {
                 kind: DiaryInput::Learning,
-                buf: String::new(),
+                buf: String::new().into(),
                 id: Some(id),
             };
             vec![]
@@ -484,7 +484,7 @@ fn act_reduce(ui: &mut UiState, b: &Built, act: Act) -> Vec<Cmd> {
         Act::Summarise => vec![Cmd::Diary(DiaryCmd::Summarise(id))],
         Act::Note => {
             ui.mode = Mode::Note {
-                buf: e.note.unwrap_or_default(),
+                buf: e.note.unwrap_or_default().into(),
                 id,
             };
             vec![]
@@ -514,13 +514,21 @@ fn act_reduce(ui: &mut UiState, b: &Built, act: Act) -> Vec<Cmd> {
 pub fn submit(ui: &mut UiState, kind: DiaryInput, buf: String, id: Option<SessionId>) -> Vec<Cmd> {
     let text = buf.trim().to_string();
     if text.is_empty() {
-        ui.mode = Mode::Diary { kind, buf, id };
+        ui.mode = Mode::Diary {
+            kind,
+            buf: buf.into(),
+            id,
+        };
         return warn(ui, "Type something first (Esc cancels)");
     }
     match kind {
         DiaryInput::Topic => {
             if let Err(e) = diary::parse_topic_path(&text) {
-                ui.mode = Mode::Diary { kind, buf, id };
+                ui.mode = Mode::Diary {
+                    kind,
+                    buf: buf.into(),
+                    id,
+                };
                 return warn(
                     ui,
                     &match e {

@@ -1,3 +1,4 @@
+use crate::lineedit::LineEdit;
 use crate::{
     bulk::Batch,
     keymap::Action,
@@ -256,6 +257,7 @@ fn reduce_from(st: &mut UiState, a: Action, ctx: &ReduceCtx, palette: bool) -> V
     if st.selected != was {
         on_selection_changed(st);
     }
+    crate::textfield::sync(st, ctx.cfg);
     cmds
 }
 
@@ -266,7 +268,7 @@ fn on_selection_changed(st: &mut UiState) {
     st.term_back = 0;
     st.fleet_top = None;
     st.insp_top = 0;
-    st.search.clear();
+    st.search = LineEdit::default();
     st.search_jump = false;
     st.search_matches.clear();
     st.search_hit = 0;
@@ -567,7 +569,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             Some(w) => {
                 let run = fresh_run(st, ctx.cfg, w, None);
                 st.wizard = Some(run);
-                st.input.clear();
+                st.input = LineEdit::default();
                 st.follow_note.clear();
                 // The highlight is this wizard's own: never one left by another list.
                 st.choice = 0;
@@ -612,7 +614,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         Action::OpenHelp => {
             st.capabilities = None;
             st.help = true;
-            st.help_query.clear();
+            st.help_query = LineEdit::default();
             st.help_page = 0;
             vec![]
         }
@@ -768,7 +770,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         Action::Palette => {
             st.help = false;
             st.mode = Mode::Palette;
-            st.input.clear();
+            st.input = LineEdit::default();
             st.choice = 0;
             let sel = st.selected.as_ref().and_then(|id| (ctx.view)(id));
             st.palette = palette::snapshot(st, ctx.cfg, sel.as_ref(), None, ctx.now);
@@ -857,7 +859,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 .cloned()
                 .unwrap_or(v.facts.id.clone());
             st.mode = Mode::Snooze {
-                buf: String::new(),
+                buf: LineEdit::default(),
                 id,
             };
             vec![]
@@ -922,7 +924,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.help = false;
             // Answers go to the live screen: no history, no search while the list is open.
             st.term_back = 0;
-            st.search.clear();
+            st.search = LineEdit::default();
             st.search_matches.clear();
             st.search_hit = 0;
             st.mode = Mode::Inbox;
@@ -1071,11 +1073,11 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                                 .is_some_and(|s| s.ask == "task" && s.kind != "choice")
                         });
                     st.wizard = Some(run);
-                    st.input.clear();
+                    st.input = LineEdit::default();
                     st.follow_note.clear();
                     if at_task {
-                        st.input = crate::next_steps::follow_up_note(&v);
-                        st.follow_note = st.input.clone();
+                        st.follow_note = crate::next_steps::follow_up_note(&v);
+                        st.input = LineEdit::with_text(&st.follow_note, false);
                     }
                     st.choice = 0;
                     st.mode = Mode::Wizard;
@@ -1191,15 +1193,16 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 return toast(st, ANU_OFF);
             }
             st.help = false;
-            st.mode = Mode::AnuCompose { buf: String::new() };
+            st.mode = Mode::AnuCompose {
+                buf: LineEdit::new(true),
+            };
             vec![]
         }
         Action::AnuUse(name) => vec![Cmd::Anu(AnuAct::Use(name))],
         Action::AnuNewline => {
-            if let Mode::AnuCompose { buf } = &mut st.mode
-                && buf.chars().count() < ANU_MAX_TEXT
-            {
-                buf.push('\n');
+            if let Mode::AnuCompose { buf } = &mut st.mode {
+                buf.multiline = true;
+                buf.insert_text("\n");
             }
             vec![]
         }
@@ -1248,7 +1251,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 return toast(st, "“note” is switched off in config (overlay.allow)");
             }
             st.mode = Mode::Note {
-                buf: v.overlay.note.clone().unwrap_or_default(),
+                buf: LineEdit::with_text(&v.overlay.note.clone().unwrap_or_default(), false),
                 id: v.facts.id.clone(),
             };
             vec![]
@@ -1272,7 +1275,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             };
             st.mode = Mode::Diary {
                 kind,
-                buf,
+                buf: LineEdit::with_text(&buf, false),
                 id: Some(v.facts.id.clone()),
             };
             vec![]
@@ -1304,7 +1307,10 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             };
             let id = v.facts.id.clone();
             st.mode = Mode::Narro {
-                buf: st.narro_url.get(&id).cloned().unwrap_or_default(),
+                buf: LineEdit::with_text(
+                    &st.narro_url.get(&id).cloned().unwrap_or_default(),
+                    false,
+                ),
                 id,
                 kind,
             };
@@ -1365,11 +1371,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             // A choice step comes back with the old pick highlighted; text comes back as typed.
             let picks = run.matches(w, ctx.cfg, "");
             st.choice = picks.iter().position(|p| *p == prev).unwrap_or(0);
-            st.input = if picks.is_empty() {
-                prev
-            } else {
-                String::new()
-            };
+            st.input = LineEdit::with_text(if picks.is_empty() { &prev } else { "" }, false);
             vec![]
         }
         Action::WizardNewline => {
@@ -1379,8 +1381,9 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 .and_then(|r| Some((r, ctx.cfg.wizard.iter().find(|w| w.id == r.id)?)))
                 .and_then(|(r, w)| r.current(w, ctx.cfg))
                 .is_some_and(|v| v.kind != "choice");
-            if text_step && st.input.chars().count() < crate::wizard::MAX_TEXT + 1 {
-                st.input.push('\n');
+            if text_step && st.input.as_str().chars().count() < crate::wizard::MAX_TEXT + 1 {
+                st.input.multiline = true;
+                st.input.insert_text("\n");
             }
             vec![]
         }
@@ -1395,7 +1398,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             if on_dir {
                 let picks = wizard_matches(st, ctx.cfg);
                 if let Some(p) = picks.get(st.choice.min(picks.len().saturating_sub(1))) {
-                    st.input = format!("{}/", p.trim_end_matches('/'));
+                    st.input = LineEdit::with_text(&format!("{}/", p.trim_end_matches('/')), false);
                     st.choice = 0;
                 }
             }
@@ -1419,7 +1422,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             };
             // What a profile allows differs: the answers start over under the new one.
             st.wizard = Some(fresh_run(st, ctx.cfg, w, Some(next.name.clone())));
-            st.input.clear();
+            st.input = LineEdit::default();
             st.choice = 0;
             toast(st, &format!("Runs as {}", next.label))
         }
@@ -1441,7 +1444,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                         .find(|w| w.id == r.id)
                         .is_some_and(|w| r.optional(w, step))
                 });
-                if kind != "choice" && st.input.trim().is_empty() && !optional {
+                if kind != "choice" && st.input.as_str().trim().is_empty() && !optional {
                     if let Some(m) = crate::wizard::check_state(st, ctx.cfg).message() {
                         st.toast = Some(Toast::warn(m));
                     }
@@ -1503,7 +1506,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         Action::LineInput => match st.selected.clone().filter(|id| (ctx.guard)(id).is_some()) {
             Some(id) => {
                 st.mode = Mode::LineInput {
-                    buf: String::new(),
+                    buf: LineEdit::default(),
                     id,
                 };
                 vec![]
@@ -1561,13 +1564,13 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         }
         Action::PickChoice(c) => match st.mode {
             Mode::Wizard => {
-                st.input = c;
+                st.input = LineEdit::with_text(&c, false);
                 st.choice = 0;
                 reduce_inner(st, Action::Submit, ctx)
             }
             // A preset chip of the snooze prompt.
             Mode::Snooze { ref mut buf, .. } => {
-                *buf = c;
+                *buf = LineEdit::with_text(&c, false);
                 reduce_inner(st, Action::Submit, ctx)
             }
             _ => vec![],
@@ -1587,7 +1590,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         }
         Action::ToggleHelp => {
             st.help = !st.help;
-            st.help_query.clear();
+            st.help_query = LineEdit::default();
             st.help_page = 0;
             vec![]
         }
@@ -1608,7 +1611,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 return toast(st, "No session selected");
             }
             st.mode = Mode::Search;
-            st.search.clear();
+            st.search = LineEdit::default();
             st.search_matches.clear();
             st.search_hit = 0;
             vec![]
@@ -1673,7 +1676,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             // Esc peels one layer: help, then an open prompt, then terminal scrollback,
             // the fleet filter, the marks.
             if st.help && matches!(st.mode, Mode::Normal) && !st.help_query.is_empty() {
-                st.help_query.clear();
+                st.help_query = LineEdit::default();
                 st.help_page = 0;
                 return vec![];
             }
@@ -1682,11 +1685,11 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.choice = 0;
             let plain = !st.help && matches!(st.mode, Mode::Normal);
             if matches!(st.mode, Mode::Search) {
-                st.search.clear();
+                st.search = LineEdit::default();
                 st.search_matches.clear();
                 st.search_hit = 0;
             } else if plain && st.term_back == 0 && !st.search.is_empty() {
-                st.search.clear();
+                st.search = LineEdit::default();
                 st.search_matches.clear();
                 st.search_hit = 0;
                 return vec![];
@@ -1706,7 +1709,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             // back to editing the same text.
             st.mode = if let Mode::AnuPreview { text, .. } = &mut st.mode {
                 Mode::AnuCompose {
-                    buf: std::mem::take(text),
+                    buf: LineEdit::with_text(&std::mem::take(text), true),
                 }
             } else {
                 Mode::Normal
@@ -1714,7 +1717,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.bulk_snooze.clear();
             st.palette.clear();
             st.wizard = None;
-            st.input.clear();
+            st.input = LineEdit::default();
             vec![]
         }
         Action::Submit => match std::mem::take(&mut st.mode) {
@@ -1738,7 +1741,10 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 }
                 // The guard is issued now, for the session on screen.
                 match (ctx.guard)(&id) {
-                    Some(guard) => vec![Cmd::SendLine { guard, line: buf }],
+                    Some(guard) => vec![Cmd::SendLine {
+                        guard,
+                        line: buf.text,
+                    }],
                     None => {
                         // Nothing was sent: the line stays, to try again or cancel.
                         st.mode = Mode::LineInput { buf, id };
@@ -1749,7 +1755,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             // Enter keeps the filter and returns to the keys.
             Mode::Filter | Mode::Search => vec![],
             Mode::Narro { buf, id, kind } => {
-                let url = buf.trim().to_string();
+                let url = buf.as_str().trim().to_string();
                 if url.is_empty() {
                     st.mode = Mode::Narro { buf, id, kind };
                     return toast(st, "Type the URL to check (e.g. the session's preview)");
@@ -1757,10 +1763,10 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 st.narro_url.insert(id.clone(), url.clone());
                 vec![Cmd::Narro { id, kind, url }]
             }
-            Mode::Diary { kind, buf, id } => crate::views::diary::submit(st, kind, buf, id),
+            Mode::Diary { kind, buf, id } => crate::views::diary::submit(st, kind, buf.text, id),
             Mode::Note { buf, id } => vec![Cmd::Overlay {
                 id,
-                edit: OverlayEdit::Note(Some(buf)),
+                edit: OverlayEdit::Note(Some(buf.text)),
             }],
             Mode::Confirm(c) => match c.kind {
                 ConfirmKind::Archive => vec![Cmd::Batch(Batch::Archive(vec![c.id]))],
@@ -1774,10 +1780,10 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             Mode::Snooze { buf, id } => {
                 // Nothing typed: the highlighted preset. Typed text is never guessed at.
                 let presets = crate::duration::SNOOZE_PRESETS;
-                let text = if buf.trim().is_empty() {
+                let text = if buf.as_str().trim().is_empty() {
                     presets[st.choice.min(presets.len() - 1)].to_string()
                 } else {
-                    buf.clone()
+                    buf.text.clone()
                 };
                 match crate::duration::parse_duration(&text) {
                     Ok(secs) if !st.bulk_snooze.is_empty() => {
@@ -1799,12 +1805,12 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             // Enter in the compose box only asks for the preview; the text stays here
             // until the app answers (`anu_previewed`) or reports why it cannot.
             Mode::AnuCompose { buf } => {
-                if buf.trim().is_empty() {
+                if buf.as_str().trim().is_empty() {
                     st.mode = Mode::AnuCompose { buf };
                     return toast(st, "Nothing to post — write something first");
                 }
                 st.mode = Mode::AnuCompose { buf: buf.clone() };
-                vec![Cmd::Anu(AnuAct::Preview(buf))]
+                vec![Cmd::Anu(AnuAct::Preview(buf.text))]
             }
             // The one place a post is emitted: the text and code the preview showed.
             Mode::AnuPreview { text, code, .. } => vec![Cmd::Anu(AnuAct::Post { text, code })],
@@ -1828,7 +1834,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                     return vec![];
                 }
                 let picks = wizard_matches(st, ctx.cfg);
-                let typed = std::mem::take(&mut st.input);
+                let typed = std::mem::take(&mut st.input).text;
                 let on_dir = st
                     .wizard
                     .as_ref()
@@ -1856,7 +1862,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                             .current(w, ctx.cfg)
                             .is_some_and(|v| v.prompt == "task" && v.kind != "choice");
                         if task_next && !st.follow_note.is_empty() {
-                            st.input = st.follow_note.clone();
+                            st.input = LineEdit::with_text(&st.follow_note, false);
                         }
                         st.wizard = Some(run);
                         st.mode = Mode::Wizard;
@@ -1894,24 +1900,24 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
 
 const ANU_OFF: &str = "No anu identity for this profile (add one with `neil anu`)";
 /// Longest compose text the box takes.
-const ANU_MAX_TEXT: usize = 8000;
+pub(crate) const ANU_MAX_TEXT: usize = 8000;
 
 /// The app's answer to `AnuAct::Preview(text)`: show the preview, but only while the
 /// compose box still holds exactly that text (an edit meanwhile asks again at Enter).
 pub fn anu_previewed(st: &mut UiState, text: String, code: String, render: String) {
-    if matches!(&st.mode, Mode::AnuCompose { buf } if *buf == text) {
+    if matches!(&st.mode, Mode::AnuCompose { buf } if buf.as_str() == text) {
         st.mode = Mode::AnuPreview { text, code, render };
     }
 }
 
 fn palette_hits(st: &UiState) -> Vec<palette::PaletteItem> {
-    palette::search(&st.palette, &st.input)
+    palette::search(&st.palette, st.input.as_str())
 }
 
 /// Close the palette and run the picked entry like the key it stands for.
 fn run_palette(st: &mut UiState, hit: Option<palette::PaletteItem>, ctx: &ReduceCtx) -> Vec<Cmd> {
     st.mode = Mode::Normal;
-    st.input.clear();
+    st.input = LineEdit::default();
     st.choice = 0;
     st.palette.clear();
     let listed_for = st.palette_for.take();
@@ -1933,20 +1939,25 @@ fn wizard_matches(st: &UiState, cfg: &Config) -> Vec<String> {
     cfg.wizard
         .iter()
         .find(|w| w.id == run.id)
-        .map(|w| run.matches(w, cfg, &st.input))
+        .map(|w| run.matches(w, cfg, st.input.as_str()))
         .unwrap_or_default()
 }
 
 /// Set the fleet filter and re-derive the shown board and selection at once.
 pub fn set_query(st: &mut UiState, q: String) {
-    st.query = q;
+    st.query = LineEdit::with_text(&q, false);
+    refilter(st);
+}
+
+/// Re-derive the shown board after the filter text changed.
+pub fn refilter(st: &mut UiState) {
     rederive(st);
     drop_stale_line(st);
 }
 
 /// Shown board = all sessions, narrowed by the text filter, in the chosen order.
 fn rederive(st: &mut UiState) {
-    let mut b = crate::view::filter_board(&st.all, &st.query);
+    let mut b = crate::view::filter_board(&st.all, st.query.as_str());
     if st.stable {
         crate::view::sort_stable(&mut b);
     }
@@ -2016,109 +2027,22 @@ pub fn set_board(st: &mut UiState, all: Board) {
     }
 }
 
-/// Text typed while in `LineInput` / `Wizard` / `Filter`.
+/// Text typed while in a text mode (or behind the help overlay): inserted at the caret of the
+/// focused field, replacing a selection (`textfield`).
 pub fn type_text(st: &mut UiState, text: &str) {
-    if st.help && matches!(st.mode, Mode::Normal) {
-        if crate::help::type_text(&mut st.help_query, text) {
-            st.help_page = 0;
-        }
-        return;
-    }
     if matches!(st.mode, Mode::ViewEdit) {
         crate::views::edit_paste(st, text);
         return;
     }
-    match &mut st.mode {
-        Mode::ViewEdit => {}
-        Mode::LineInput { buf, .. } => buf.push_str(text),
-        Mode::Note { buf, .. } | Mode::Diary { buf, .. } => buf.push_str(text),
-        Mode::Narro { buf, .. } => {
-            if buf.len() + text.len() <= neil_narro::target::MAX_URL {
-                buf.push_str(text);
-            }
-        }
-        // A duration is short; anything else is refused at Enter.
-        Mode::Snooze { buf, .. } => {
-            if buf.chars().count() + text.chars().count() <= 12 {
-                buf.push_str(text);
-            }
-        }
-        Mode::Wizard | Mode::Palette => {
-            st.input.push_str(text);
-            st.choice = 0;
-        }
-        Mode::Filter => {
-            let q = format!("{}{text}", st.query);
-            set_query(st, q);
-        }
-        Mode::Search => {
-            if st.search.chars().count() + text.chars().count() <= crate::search::MAX_QUERY {
-                st.search.push_str(text);
-                st.search_hit = 0;
-                st.search_jump = true;
-            }
-        }
-        Mode::AnuCompose { buf } => {
-            if buf.chars().count() + text.chars().count() <= ANU_MAX_TEXT {
-                buf.push_str(text);
-            }
-        }
-        Mode::Normal
-        | Mode::Confirm(_)
-        | Mode::Notices
-        | Mode::Inbox
-        | Mode::AnuPreview { .. }
-        | Mode::Terminal { .. } => {}
-    }
+    crate::textfield::type_text(st, text);
 }
 
+/// A backspace in the focused text field.
 pub fn backspace(st: &mut UiState) {
-    if st.help && matches!(st.mode, Mode::Normal) {
-        st.help_query.pop();
-        st.help_page = 0;
-        return;
-    }
     if matches!(st.mode, Mode::ViewEdit) {
         let b = crate::keymap::KeyChord::plain("backspace");
         crate::views::edit_key(st, &b, None);
         return;
     }
-    match &mut st.mode {
-        Mode::ViewEdit => {}
-        Mode::LineInput { buf, .. } => {
-            buf.pop();
-        }
-        Mode::Note { buf, .. }
-        | Mode::Diary { buf, .. }
-        | Mode::Snooze { buf, .. }
-        | Mode::Narro { buf, .. }
-        | Mode::AnuCompose { buf } => {
-            buf.pop();
-        }
-        Mode::Wizard | Mode::Palette => {
-            st.input.pop();
-            st.choice = 0;
-        }
-        Mode::Filter => {
-            let mut q = std::mem::take(&mut st.query);
-            q.pop();
-            set_query(st, q);
-        }
-        Mode::Search => {
-            st.search.pop();
-            st.search_hit = 0;
-            st.search_jump = true;
-            // No query, no matches (the shell only re-reads matches for a query).
-            if st.search.is_empty() {
-                st.search_matches.clear();
-                st.search_jump = false;
-            }
-        }
-        Mode::Normal
-        | Mode::Confirm(_)
-        | Mode::Notices
-        | Mode::Inbox
-        | Mode::AnuPreview { .. }
-        | Mode::Terminal { .. } => {}
-    }
+    crate::textfield::backspace(st);
 }

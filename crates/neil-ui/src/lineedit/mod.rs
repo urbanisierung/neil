@@ -93,6 +93,51 @@ impl Default for LineEdit {
     }
 }
 
+impl From<&str> for LineEdit {
+    /// A single-line field holding `s`, caret at the end.
+    fn from(s: &str) -> Self {
+        Self::with_text(s, false)
+    }
+}
+
+/// A field reads as its text (`field.trim()`, `field.starts_with(..)`), never writes through it.
+impl std::ops::Deref for LineEdit {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl std::fmt::Display for LineEdit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl PartialEq<&str> for LineEdit {
+    fn eq(&self, o: &&str) -> bool {
+        self.text == *o
+    }
+}
+
+impl PartialEq<String> for LineEdit {
+    fn eq(&self, o: &String) -> bool {
+        self.text == *o
+    }
+}
+
+impl PartialEq<str> for LineEdit {
+    fn eq(&self, o: &str) -> bool {
+        self.text == o
+    }
+}
+
+impl From<String> for LineEdit {
+    fn from(s: String) -> Self {
+        Self::with_text(&s, false)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Edited,
@@ -164,6 +209,17 @@ impl LineEdit {
         self.typing = false;
         self.goal_col = None;
         self.fix_scroll();
+    }
+
+    /// Set the soft-wrap columns and visible rows (a renderer's width / height), keeping the
+    /// caret in view.
+    pub fn set_layout(&mut self, wrap: usize, rows: usize) {
+        if (self.wrap, self.rows) != (wrap, rows) {
+            self.wrap = wrap;
+            self.rows = rows;
+            self.clamp();
+            self.fix_scroll();
+        }
     }
 
     pub fn clear(&mut self) {

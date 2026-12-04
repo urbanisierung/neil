@@ -110,6 +110,14 @@ pub fn DecisionCard(d: DecisionView, onaction: EventHandler<Action>) -> Element 
     }
 }
 
+/// The logical window width the shell last saw (a reasonable default before the first tick).
+fn win_w() -> f32 {
+    try_use_context::<Signal<crate::model::UiState>>()
+        .map(|u| u.read().win_w)
+        .filter(|w| *w > 100.0)
+        .unwrap_or(1200.0)
+}
+
 fn cur(on: bool) -> &'static str {
     if on { " cur" } else { "" }
 }
@@ -128,20 +136,19 @@ fn strip_number(label: &str, keyed: bool) -> &str {
 
 #[component]
 pub fn Palette(p: PaletteView, onaction: EventHandler<Action>) -> Element {
+    let win_w = win_w();
     let shown = p.items.len();
     rsx! {
         div { class: "overlay overlay-top",
             div { class: "palette",
                 div { class: "palette-input",
                     span { class: "prompt-label", "›" }
-                    if p.query.is_empty() {
-                        span { class: "caret caret-first" }
-                        span { class: "palette-ph", "Type a command or a session name" }
-                    } else {
-                        span { class: "prompt-buf", "{p.query}" }
-                        span { class: "caret" }
+                    TextField {
+                        edit: p.query.clone(),
+                        placeholder: Some("Type a command or a session name".to_string()),
+                        cols: crate::textfield::cols_px((win_w * 0.92).min(620.0) - 32.0 - 170.0),
+                        click: true,
                     }
-                    span { class: "spacer" }
                     span { class: "palette-count", "{p.total} results" }
                 }
                 if p.items.is_empty() {
@@ -189,6 +196,7 @@ pub fn Palette(p: PaletteView, onaction: EventHandler<Action>) -> Element {
 #[component]
 pub fn NewSession(f: crate::wizard::FormView, onaction: EventHandler<Action>) -> Element {
     use crate::wizard::RowState;
+    let win_w = win_w();
     let p = f.active.clone();
     rsx! {
         div { class: "overlay",
@@ -217,10 +225,11 @@ pub fn NewSession(f: crate::wizard::FormView, onaction: EventHandler<Action>) ->
                             span { class: "ns-label", "{r.label}" }
                             if r.state == RowState::Active {
                                 span { class: if f.multiline { "ns-value multi" } else { "ns-value" },
-                                    span { class: "prompt-buf", "{p.buf}" }
-                                    span { class: "caret" }
-                                    if p.buf.is_empty() && let Some(ph) = p.placeholder.clone() {
-                                        span { class: "setup-ph", "{ph}" }
+                                    TextField {
+                                        edit: p.buf.clone(),
+                                        placeholder: p.placeholder.clone(),
+                                        cols: crate::textfield::cols_for(&crate::model::Mode::Wizard, win_w),
+                                        click: true,
                                     }
                                 }
                             } else {
@@ -400,7 +409,7 @@ pub fn WfLog(lines: Vec<String>, onaction: EventHandler<Action>) -> Element {
 /// redaction notes and the confirm code); keys do the rest (Enter / Esc).
 #[component]
 pub fn AnuCompose(v: crate::AnuView) -> Element {
-    let last = v.lines.len().saturating_sub(1);
+    let win_w = win_w();
     rsx! {
         div { class: "overlay overlay-top",
             div { class: "palette", role: "dialog", aria_label: "{v.title}",
@@ -410,11 +419,16 @@ pub fn AnuCompose(v: crate::AnuView) -> Element {
                     span { class: "palette-count", "{v.identity}" }
                 }
                 div { class: if v.preview { "anu-body anu-preview" } else { "anu-body" },
-                    for (i, l) in v.lines.iter().enumerate() {
-                        div { class: "anu-line", key: "{i}",
-                            span { class: "prompt-buf", "{l}" }
-                            if !v.preview && i == last {
-                                span { class: "caret" }
+                    if let Some(e) = v.edit.clone() {
+                        TextField {
+                            edit: e,
+                            cols: crate::textfield::cols_for(&crate::model::Mode::AnuCompose { buf: Default::default() }, win_w),
+                            click: true,
+                        }
+                    } else {
+                        for (i, l) in v.lines.iter().enumerate() {
+                            div { class: "anu-line", key: "{i}",
+                                span { class: "prompt-buf", "{l}" }
                             }
                         }
                     }
@@ -463,8 +477,7 @@ pub fn HelpOverlay(v: crate::help::HelpView, onaction: EventHandler<crate::Actio
                 }
                 div { class: "help-search",
                     span { class: "prompt-label", "search ›" }
-                    span { class: "prompt-buf", "{v.query}" }
-                    span { class: "caret" }
+                    TextField { edit: v.edit.clone(), cols: 28, click: true }
                     if !v.query.is_empty() {
                         span { class: "help-count", "{v.matches} of {v.total}" }
                     }
@@ -508,16 +521,59 @@ pub fn HelpOverlay(v: crate::help::HelpView, onaction: EventHandler<crate::Actio
     }
 }
 
-/// Draws a `LineEdit`'s text with a caret at its cursor. Newlines are kept
-/// (`white-space: pre-wrap` on `.prompt-buf` is the stylesheet's call).
+/// The one text-field component: draws a [`LineEdit`](crate::lineedit::LineEdit)'s visible rows
+/// (`.tf-line`, one div per visual line), the selection (`.tf-sel`) and the caret between
+/// characters. `mask` draws `•` for every char (secrets) with the same caret and selection;
+/// `cols` > 0 crops a one-line field to the part around the caret; `click` makes a click
+/// place the caret (the field must be the focused one of the shared state).
 #[component]
-pub fn LineEditView(edit: crate::lineedit::LineEdit) -> Element {
-    let (before, after) = edit.split_at_cursor();
-    let (before, after) = (before.to_string(), after.to_string());
+pub fn TextField(
+    edit: crate::lineedit::LineEdit,
+    #[props(default)] placeholder: Option<String>,
+    #[props(default)] mask: bool,
+    #[props(default)] cols: usize,
+    #[props(default)] click: bool,
+) -> Element {
+    use crate::textfield::{Piece, crop_line, mask_line, pieces};
+    let ui = try_use_context::<Signal<crate::model::UiState>>();
+    let multi = edit.multiline;
+    let lines: Vec<_> = edit
+        .view()
+        .into_iter()
+        .map(|l| if mask { mask_line(&l) } else { l })
+        .map(|l| if multi { l } else { crop_line(&l, cols) })
+        .collect();
+    let (up, down) = (edit.more_above(), edit.more_below());
+    let empty = edit.is_empty();
     rsx! {
-        span { class: "prompt-buf", "{before}" }
-        span { class: "caret" }
-        span { class: "prompt-buf", "{after}" }
+        div { class: if multi { "tf tf-multi" } else { "tf" },
+            if up { div { class: "tf-more tf-up", "▲ more above" } }
+            for (row, l) in lines.into_iter().enumerate() {
+                div {
+                    class: "tf-line",
+                    key: "{row}",
+                    onclick: move |ev| {
+                        if click && let Some(mut ui) = ui {
+                            let x = ev.element_coordinates().x.max(0.0);
+                            let col = (x / (13.0 * 0.6)).floor() as usize;
+                            let shift = ev.modifiers().shift();
+                            crate::textfield::click(&mut ui.write(), row, col, shift);
+                        }
+                    },
+                    for (k, p) in pieces(&l).into_iter().enumerate() {
+                        match p {
+                            Piece::Text(t) => rsx! { span { key: "{k}", class: "tf-t", "{t}" } },
+                            Piece::Sel(t) => rsx! { span { key: "{k}", class: "tf-t tf-sel", "{t}" } },
+                            Piece::Caret => rsx! { span { key: "{k}", class: "caret tf-caret" } },
+                        }
+                    }
+                    if empty && row == 0 && let Some(ph) = placeholder.clone() {
+                        span { class: "setup-ph tf-ph", "{ph}" }
+                    }
+                }
+            }
+            if down { div { class: "tf-more tf-down", "▼ more below" } }
+        }
     }
 }
 
@@ -525,6 +581,15 @@ pub fn LineEditView(edit: crate::lineedit::LineEdit) -> Element {
 /// Sessions center pane and the hub views.
 #[component]
 pub fn PromptBar(p: crate::view::PromptView, onaction: EventHandler<crate::Action>) -> Element {
+    let win_w = win_w();
+    // What the label, step tag and answered chips of the line take (7.8 px a char, 8 px gaps).
+    let chars = p.label.chars().count()
+        + p.step.as_ref().map_or(0, |s| s.chars().count() + 2)
+        + p.done
+            .iter()
+            .map(|(k, v)| k.chars().count() + v.chars().count() + 1)
+            .sum::<usize>();
+    let reserved = chars as f32 * 7.8 + 8.0 * (2 + p.done.len()) as f32;
     rsx! {
         div { class: "prompt",
             div { class: "prompt-line",
@@ -533,10 +598,11 @@ pub fn PromptBar(p: crate::view::PromptView, onaction: EventHandler<crate::Actio
                     span { class: "prompt-done", key: "{k}", "{k} {v}" }
                 }
                 span { class: "prompt-label", "{p.label}" }
-                span { class: "prompt-buf", "{p.buf}" }
-                span { class: "caret" }
-                if p.buf.is_empty() && let Some(ph) = p.placeholder.clone() {
-                    span { class: "setup-ph", "{ph}" }
+                TextField {
+                    edit: p.buf.clone(),
+                    placeholder: p.placeholder.clone(),
+                    cols: crate::textfield::cols_px(crate::textfield::pane_px(win_w) - 32.0 - reserved),
+                    click: true,
                 }
             }
             if p.list {

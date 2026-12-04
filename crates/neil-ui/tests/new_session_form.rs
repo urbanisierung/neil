@@ -201,7 +201,7 @@ fn the_prompt_takes_line_breaks_and_only_the_prompt() {
     }
     typed(&mut st, "first");
     reduce(&mut st, Action::WizardNewline, &ctx(&c));
-    st.input.push_str("second");
+    st.input.insert_text("second");
     assert_eq!(st.input, "first\nsecond");
     assert!(wizard::form_view(&st, &c).unwrap().multiline);
     let r = spawned(&reduce(&mut st, Action::Submit, &ctx(&c))).unwrap();

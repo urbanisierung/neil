@@ -7,7 +7,7 @@ mod ledger;
 mod prs;
 mod settings;
 
-use super::widgets::{Empty, LineEditView, PromptBar};
+use super::widgets::{Empty, PromptBar, TextField};
 use crate::Action;
 use crate::registry::ViewId;
 use crate::views::{DetailLine, LineStyle, Screen};
@@ -43,7 +43,7 @@ pub fn ViewScreen(screen: Screen, inspector: bool, onaction: EventHandler<Action
                     div { class: if screen.editing { "view-filter on" } else { "view-filter" },
                         span { class: "view-filter-label", "/" }
                         if screen.editing {
-                            LineEditView { edit: f }
+                            TextField { edit: f, cols: 40 }
                         } else {
                             span { "{f.text}" }
                         }

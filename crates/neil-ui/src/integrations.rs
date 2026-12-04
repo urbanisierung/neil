@@ -124,7 +124,7 @@ pub enum Focus {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FieldState {
     pub spec: &'static FieldSpec,
-    pub text: String,
+    pub text: crate::lineedit::LineEdit,
     /// The value it had when the card loaded (the edit is `text != original`).
     pub original: String,
     pub problem: Option<String>,
@@ -168,7 +168,7 @@ impl CardState {
             .iter()
             .map(|f| FieldState {
                 spec: f,
-                text: String::new(),
+                text: Default::default(),
                 original: String::new(),
                 problem: None,
             })
@@ -188,7 +188,7 @@ impl CardState {
                 .iter()
                 .map(|f| FieldState {
                     spec: f,
-                    text: String::new(),
+                    text: Default::default(),
                     original: String::new(),
                     problem: None,
                 })
@@ -254,6 +254,11 @@ impl CardState {
         self.fields.iter_mut().find(|f| f.spec.key == key)
     }
 
+    /// The focused box is a field (not a secret): it takes the editing keys.
+    pub fn focused_field(&self) -> bool {
+        matches!(self.focus, Some(Focus::Field(_)))
+    }
+
     /// The text of the focused box (secrets: only whether it is empty matters).
     pub fn focused_empty(&self) -> Option<bool> {
         match self.focus? {
@@ -301,6 +306,8 @@ pub enum HubEvent {
     Paste(Masked),
     /// One character off the end of the focused box.
     Backspace,
+    /// An editing key for the focused field (caret moves, selection, word delete, undo …).
+    Edit(KeyChord),
     /// The answer to [`HubCmd::Reload`].
     Reports(Vec<Report>),
     /// The answer to [`HubCmd::LoadCard`].
@@ -520,6 +527,10 @@ pub fn reduce(ui: &mut HubUi, ev: HubEvent) -> Vec<HubCmd> {
             on_type(ui, None);
             vec![]
         }
+        HubEvent::Edit(c) => {
+            on_edit(ui, &c);
+            vec![]
+        }
         HubEvent::Reports(mut r) => {
             neil_core::integrations::sort_worst_first(&mut r);
             // The highlight stays on the same integration when the order changes.
@@ -544,7 +555,7 @@ pub fn reduce(ui: &mut HubUi, ev: HubEvent) -> Vec<HubCmd> {
                     .map(|x| x.1.clone())
                     .unwrap_or_default();
                 if !f.dirty() {
-                    f.text.clone_from(&v);
+                    f.text = v.as_str().into();
                 }
                 f.original = v;
             }
@@ -641,6 +652,26 @@ pub fn reduce(ui: &mut HubUi, ev: HubEvent) -> Vec<HubCmd> {
     }
 }
 
+/// An editing key into the focused field (a secret box takes none: it only appends and
+/// backspaces, so nothing of it is kept in an undo history).
+fn on_edit(ui: &mut HubUi, c: &KeyChord) {
+    let Some(card) = ui.card.as_mut() else { return };
+    if card.busy.is_some() {
+        return;
+    }
+    if let Some(Focus::Field(k)) = card.focus
+        && let Some(f) = card.field_mut(k)
+    {
+        f.text.handle(c);
+        if let Some(y) = f.text.yank.take() {
+            std::thread::spawn(move || {
+                let _ = crate::clip::copy(&y);
+            });
+        }
+        f.problem = field_problem(f.spec, f.text.as_str());
+    }
+}
+
 /// Type into (or delete from) the focused box, checking it at once.
 fn on_type(ui: &mut HubUi, text: Option<&str>) {
     let Some(c) = ui.card.as_mut() else { return };
@@ -664,12 +695,12 @@ fn on_type(ui: &mut HubUi, text: Option<&str>) {
         Some(Focus::Field(k)) => {
             let Some(f) = c.field_mut(k) else { return };
             match text {
-                Some(t) => f.text.push_str(t),
+                Some(t) => f.text.insert_text(t),
                 None => {
-                    f.text.pop();
+                    f.text.handle(&KeyChord::plain("backspace"));
                 }
             }
-            f.problem = field_problem(f.spec, &f.text);
+            f.problem = field_problem(f.spec, f.text.as_str());
         }
         None => {}
     }
@@ -805,7 +836,7 @@ fn submit(ui: &mut HubUi, id: Id) -> Vec<HubCmd> {
     if any_field {
         let mut first_bad = None;
         for f in &mut c.fields {
-            f.problem = field_problem(f.spec, &f.text);
+            f.problem = field_problem(f.spec, f.text.as_str());
             if f.problem.is_none() && f.spec.required && f.text.trim().is_empty() {
                 f.problem = Some(format!("{} is required", f.spec.label));
             }
@@ -1170,6 +1201,8 @@ pub struct FieldView {
     pub key: String,
     pub label: String,
     pub value: String,
+    /// The field itself (caret, selection) for drawing.
+    pub edit: crate::lineedit::LineEdit,
     /// The default, shown while empty.
     pub placeholder: String,
     /// One-line explanation (`config::docs`).
@@ -1333,7 +1366,8 @@ pub fn card_view(ui: &HubUi) -> Option<CardView> {
     let field = |f: &FieldState| FieldView {
         key: f.spec.key.into(),
         label: f.spec.label.into(),
-        value: f.text.clone(),
+        value: f.text.text.clone(),
+        edit: f.text.clone(),
         placeholder: {
             let d = f.spec.default_text().replace('`', "");
             if d.is_empty() || d == "none" {

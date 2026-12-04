@@ -62,6 +62,8 @@ pub enum HelpLine {
 pub struct HelpView {
     pub tabs: Vec<TabView>,
     pub query: String,
+    /// The search field (caret, selection) the query came from.
+    pub edit: crate::lineedit::LineEdit,
     /// The page shown (0-based, clamped) and the number of pages (≥ 1).
     pub page: usize,
     pub pages: usize,
@@ -184,7 +186,15 @@ pub fn view_in(
     page: usize,
     height: f32,
 ) -> HelpView {
-    view_of(km, sections_for(km, cfg, st), &st.help_query, page, height)
+    let mut v = view_of(
+        km,
+        sections_for(km, cfg, st),
+        st.help_query.as_str(),
+        page,
+        height,
+    );
+    v.edit = st.help_query.clone();
+    v
 }
 
 fn view_of(km: &Keymap, all: Vec<HelpSection>, query: &str, page: usize, height: f32) -> HelpView {
@@ -231,6 +241,7 @@ fn view_of(km: &Keymap, all: Vec<HelpSection>, query: &str, page: usize, height:
     HelpView {
         tabs: tabs(HelpTab::Keys),
         query: query.to_string(),
+        edit: crate::lineedit::LineEdit::from(query),
         page,
         pages,
         marker: (pages > 1).then(|| format!("page {}/{}", page + 1, pages)),

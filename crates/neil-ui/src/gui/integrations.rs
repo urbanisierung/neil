@@ -2,7 +2,10 @@
 //! `crate::integrations::reduce` decides, this module draws its views and carries out its
 //! commands. Every hook blocks (reports, tests, the keychain, config writes), so each runs on
 //! `rt.spawn_blocking` and answers with a [`Msg`] the app loop drains: the window never waits.
-use super::{IntegrationsHooks, handle, widgets::Hints};
+use super::{
+    IntegrationsHooks, handle,
+    widgets::{Hints, TextField},
+};
 use crate::{
     Hint, KeyChord, Toast, UiState,
     integrations::{
@@ -276,6 +279,23 @@ impl Shell {
         if let Some(empty) = empty {
             if c.ctrl && !c.alt && !c.shift && c.key == "v" {
                 self.paste();
+                return true;
+            }
+            // A focused field is an editor (caret, selection, word moves, undo); a secret box
+            // only appends and backspaces.
+            if self
+                .hub
+                .peek()
+                .as_ref()
+                .and_then(|h| h.card.as_ref())
+                .is_some_and(|c| c.focused_field())
+                && !matches!(c.key.as_str(), "enter" | "esc" | "tab" | "up" | "down")
+                && crate::textfield::is_edit_chord(c)
+                && (c.ctrl
+                    || c.alt
+                    || matches!(c.key.as_str(), "left" | "right" | "home" | "end" | "delete"))
+            {
+                self.feed(HubEvent::Edit(c.clone()));
                 return true;
             }
             if !c.ctrl && !c.alt {
@@ -565,9 +585,12 @@ fn FieldBlock(f: hub::FieldView) -> Element {
                 if f.dirty { span { class: "hub-test setup-you", "changed" } }
             }
             div { class: cls,
-                span { class: "prompt-buf", "{f.value}" }
-                if f.focused { span { class: if f.value.is_empty() { "caret caret-first" } else { "caret" } } }
-                if f.value.is_empty() { span { class: "setup-ph", "{f.placeholder}" } }
+                if f.focused {
+                    TextField { edit: f.edit.clone(), placeholder: Some(f.placeholder.clone()), cols: 56 }
+                } else {
+                    span { class: "prompt-buf", "{f.value}" }
+                    if f.value.is_empty() { span { class: "setup-ph", "{f.placeholder}" } }
+                }
             }
             if let Some(p) = f.problem.clone() { div { class: "prompt-problem", "{p}" } }
             div { class: "hub-help", "{f.help}" }

@@ -393,11 +393,11 @@ fn spawn(ui: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
                 .is_some_and(|s| s.ask == "task" && s.kind != "choice")
         });
     ui.wizard = Some(run);
-    ui.input.clear();
+    ui.input = Default::default();
     // The note waits in `follow_note` and fills the task step when it is reached (an
     // untouched note alone is not a task).
     if at_task {
-        ui.input = note.clone();
+        ui.input = note.as_str().into();
     }
     ui.follow_note = note;
     ui.choice = 0;

@@ -42,11 +42,29 @@ pub(crate) fn key(
     c: &KeyChord,
     text: Option<&str>,
     dispatch: &Callback<Action>,
+    rt: &tokio::runtime::Handle,
 ) -> bool {
     let mut w = ui.write();
     let Some(cu) = w.capabilities.as_mut() else {
         return false;
     };
+    // Ctrl+V / Shift+Insert into the filter: the clipboard is read off the UI thread.
+    if cu.filtering
+        && ((c.ctrl && !c.alt && c.key == "v") || (c.shift && !c.ctrl && c.key == "insert"))
+    {
+        drop(w);
+        let task = rt.spawn_blocking(|| crate::clip::paste_max(4096).map(|t| t.to_string()));
+        let mut ui = *ui;
+        spawn(async move {
+            if let Ok(Ok(t)) = tokio::task::unconstrained(task).await
+                && let Some(cu) = ui.write().capabilities.as_mut()
+            {
+                cu.filter.paste(&t);
+                cu.cursor = 0;
+            }
+        });
+        return true;
+    }
     let ev = if cu.filtering && !c.ctrl && !c.alt && c.key == "backspace" {
         CapEvent::Backspace
     } else if let Some(t) = text
@@ -89,9 +107,11 @@ pub(crate) fn CapabilitiesOverlay(v: CapView, onaction: EventHandler<Action>) ->
                 }
                 div { class: "setup-input cap-filter",
                     span { class: "prompt-label", "filter ›" }
-                    span { class: "prompt-buf", "{v.filter}" }
-                    if v.filtering { span { class: "caret" } }
-                    if v.filter.is_empty() && !v.filtering { span { class: "setup-ph", "press / to filter" } }
+                    if v.filtering || !v.filter.is_empty() {
+                        super::widgets::TextField { edit: v.filter.clone(), cols: 60 }
+                    } else {
+                        span { class: "setup-ph", "press / to filter" }
+                    }
                 }
                 div { class: "hub-rows",
                     for g in v.groups.into_iter() {

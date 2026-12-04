@@ -13,8 +13,8 @@ use super::{
 };
 use crate::registry::ViewId;
 use crate::{
-    Action, Cmd, KeyChord, Keymap, Mode, ReduceCtx, SessionDetail, TermSnap, UiState, backspace,
-    header, reduce, set_board, type_text, view,
+    Action, Cmd, KeyChord, Keymap, Mode, ReduceCtx, SessionDetail, TermSnap, UiState, header,
+    reduce, set_board, view,
 };
 use dioxus::prelude::*;
 use dioxus_native::winit::{
@@ -186,6 +186,8 @@ fn Main() -> Element {
         );
         st
     });
+    // The text fields find the state through the context (click to place the caret).
+    use_context_provider(move || ui);
     // Config status (safe mode, restart needed), polled from the watch at 1 Hz.
     let mut cfg_status = use_signal(super::setup::status_now);
     // "Configure with Claude": the file as it was before Claude's session, whether it differs
@@ -310,8 +312,8 @@ fn Main() -> Element {
                 }
                 // New-session picker: once the typed text has been still for a moment,
                 // search in the background; results come back without blocking typing.
-                if ui.peek().input != typed_seen {
-                    typed_seen = ui.peek().input.clone();
+                if ui.peek().input.as_str() != typed_seen {
+                    typed_seen = ui.peek().input.as_str().to_string();
                     typed_at = std::time::Instant::now();
                 } else if typed_at.elapsed()
                     >= Duration::from_millis(crate::wizard::SEARCH_DEBOUNCE_MS)
@@ -539,6 +541,11 @@ fn Main() -> Element {
                     sz.height as f32 / sf,
                     ui.peek().zoom,
                 );
+                if (ui.peek().win_w - win_w).abs() > 0.5 {
+                    let mut st = ui.write();
+                    st.win_w = win_w;
+                    crate::textfield::sync(&mut st, &h.cfg);
+                }
                 if *win_h_px.peek() != win_h.round() {
                     win_h_px.set(win_h.round());
                 }
@@ -559,7 +566,7 @@ fn Main() -> Element {
                 // query changes (output moves the offsets); the first match is jumped to once.
                 let (query, jump) = {
                     let st = ui.peek();
-                    (st.search.clone(), st.search_jump)
+                    (st.search.as_str().to_string(), st.search_jump)
                 };
                 if let (false, Some(id)) = (query.is_empty(), sel.as_ref())
                     && (jump || tick.is_multiple_of(6))
@@ -1137,14 +1144,32 @@ fn Main() -> Element {
                     return;
                 }
             }
-            let c = KeyChord::from_key_name(&name, ctrl, shift, alt);
+            let mut c = KeyChord::from_key_name(&name, ctrl, shift, alt);
+            // Cmd chords (macOS) are the system's, except in a text field, where the usual
+            // editing ones (a c x v z, arrows, backspace) are its own: mapped to ctrl / home / end.
+            let mut is_meta = *meta.peek();
+            let text_open = {
+                let st = ui.peek();
+                crate::textfield::is_active(&st) || matches!(st.mode, Mode::ViewEdit)
+            };
+            if is_meta && text_open {
+                match crate::textfield::cmd_chord(&c.key, c.shift, c.alt) {
+                    Some(m) => {
+                        c = m;
+                        is_meta = false;
+                    }
+                    None => return,
+                }
+            }
+            let (ctrl, shift, alt) = (c.ctrl, c.shift, c.alt);
             // Go to a view: before every overlay and terminal focus (plan 3 §3.1). The
             // overlays stay open over the new view; terminal focus ends.
             // (The view is copied out first: no borrow of the state may live across the
             // dispatch, which writes it.)
             let on_view = ui.peek().view;
             if (ctrl || alt)
-                && !*meta.peek()
+                && !is_meta
+                && !(text_open && crate::textfield::is_edit_chord(&c))
                 && !event.repeat
                 && let Some(a @ Action::GoView(_)) = km.resolve_for(&c, &Mode::Normal, on_view)
             {
@@ -1157,7 +1182,7 @@ fn Main() -> Element {
             };
             // Super / Cmd chords are the system's (zoom aside, handled above): never keys here,
             // except Cmd+V, a paste into the focused terminal.
-            if *meta.peek() && !(focus.is_some() && c.key == "v") {
+            if is_meta && !(focus.is_some() && c.key == "v") {
                 return;
             }
             let typed = event.text.as_deref();
@@ -1198,7 +1223,7 @@ fn Main() -> Element {
             if super::memory::key(&mut ui, &c, &dispatch) {
                 return;
             }
-            if super::capabilities::key(&mut ui, &c, typed, &dispatch) {
+            if super::capabilities::key(&mut ui, &c, typed, &dispatch, &h.rt) {
                 return;
             }
             // The safe-mode panel (S06): its own keys, modal while open.
@@ -1225,10 +1250,58 @@ fn Main() -> Element {
                 }
                 return;
             }
+            // Every text field (new session, palette, prompts, filter, search, help search) is a
+            // `LineEdit`: its editing keys win over the keymap, so no editing chord can reach a
+            // global shortcut. What the field does not use (up / down / tab for the choice list,
+            // `→` at the end of the wizard's text) falls through to the keymap below.
+            if text_open {
+                let help = {
+                    let st = ui.peek();
+                    st.help && matches!(st.mode, Mode::Normal)
+                };
+                // Behind the help overlay its own close / page keys come first.
+                let own = help
+                    && km
+                        .resolve_meta(&c, &ui.peek(), event.repeat, false)
+                        .is_some();
+                if !own {
+                    use crate::textfield::EditResult as R;
+                    let r = crate::textfield::edit_key(&mut ui.write(), &c, typed);
+                    match r {
+                        R::Handled => return,
+                        R::Do(a) => {
+                            // A held key only repeats movement, never an answer.
+                            if !event.repeat || matches!(a, Action::ChoiceNext | Action::ChoicePrev)
+                            {
+                                dispatch.call(a);
+                            }
+                            return;
+                        }
+                        R::Paste => {
+                            let task = h.rt.spawn_blocking(|| {
+                                crate::clip::paste_max(16 * 1024).map(|t| t.to_string())
+                            });
+                            spawn(async move {
+                                match tokio::task::unconstrained(task).await {
+                                    Ok(Ok(t)) => crate::textfield::paste(&mut ui.write(), &t),
+                                    Ok(Err(e)) => {
+                                        ui.write().toast = Some(crate::Toast::warn(format!(
+                                            "Nothing pasted — {e}"
+                                        )))
+                                    }
+                                    Err(_) => {}
+                                }
+                            });
+                            return;
+                        }
+                        R::Pass => {}
+                    }
+                }
+            }
             // A view's field in edit (its filter, a form field) takes every key; Ctrl+V and
             // Ctrl+Shift+V paste into it.
             if matches!(ui.peek().mode, Mode::ViewEdit) {
-                if ctrl && !alt && c.key == "v" {
+                if (ctrl && !alt && c.key == "v") || (shift && !ctrl && c.key == "insert") {
                     let task =
                         h.rt.spawn_blocking(|| crate::clip::paste_max(4096).map(|t| t.to_string()));
                     spawn(async move {
@@ -1242,7 +1315,13 @@ fn Main() -> Element {
                         }
                     });
                 } else {
-                    crate::views::edit_key(&mut ui.write(), &c, typed);
+                    let mut w = ui.write();
+                    crate::views::edit_key(&mut w, &c, typed);
+                    if let Some(y) = crate::views::edit_yank(&mut w) {
+                        std::thread::spawn(move || {
+                            let _ = crate::clip::copy(&y);
+                        });
+                    }
                 }
                 return;
             }
@@ -1262,7 +1341,7 @@ fn Main() -> Element {
                     return;
                 };
                 let chord = ctrl && shift && !alt;
-                if (chord || *meta.peek()) && c.key == "v" {
+                if (chord || is_meta) && c.key == "v" {
                     let (o, tx) = (h.orch.clone(), keys_tx.clone());
                     let task = h.rt.spawn_blocking(move || {
                         let t = crate::clip::paste_max(crate::clip::TERM_PASTE_MAX)
@@ -1307,30 +1386,8 @@ fn Main() -> Element {
                 return;
             }
             let action = km.resolve_meta(&c, &ui.peek(), event.repeat, false);
-            match action {
-                Some(a) => dispatch.call(a),
-                // Backspace on an empty wizard input steps back.
-                None if c.key == "backspace"
-                    && !event.repeat
-                    && matches!(ui.peek().mode, Mode::Wizard)
-                    && ui.peek().input.is_empty() =>
-                {
-                    dispatch.call(Action::WizardBack)
-                }
-                None if c.key == "backspace" => backspace(&mut ui.write()),
-                // Behind the help overlay a key that is not close / page is search text
-                // (never on auto-repeat: a held `?` must not write into the search).
-                None if !ctrl
-                    && !alt
-                    && (!matches!(ui.peek().mode, Mode::Normal)
-                        || (ui.peek().help && !event.repeat)) =>
-                {
-                    let text = event.text.as_deref().unwrap_or_default();
-                    if !text.is_empty() && !text.chars().any(char::is_control) {
-                        type_text(&mut ui.write(), text);
-                    }
-                }
-                None => {}
+            if let Some(a) = action {
+                dispatch.call(a);
             }
         }
         _ => {}
@@ -1491,14 +1548,15 @@ fn Main() -> Element {
         || cap_view.is_some()
         || guide_view.is_some()
         || mem_view.is_some();
-    let fleet_empty = view::fleet_rows(&st.all, None).is_empty() && st.query.trim().is_empty();
+    let fleet_empty =
+        view::fleet_rows(&st.all, None).is_empty() && st.query.as_str().trim().is_empty();
     let checklist = st
         .setup
         .as_ref()
         .filter(|_| fleet_empty)
         .and_then(super::setup::checklist);
     let fleet_empty_state = view::empty_fleet_setup(&st, &keymap, &h.cfg)
-        .unwrap_or_else(|| view::empty_fleet(&st.filter, &st.query, &keymap, &h.cfg));
+        .unwrap_or_else(|| view::empty_fleet(&st.filter, st.query.as_str(), &keymap, &h.cfg));
     rsx! {
         style { {CSS} }
         div {
@@ -1580,7 +1638,7 @@ fn Main() -> Element {
                                     "{l}"
                                 }
                             }
-                            if let Some(l) = crate::search::label(&st.search, st.search_hit, st.search_matches.len(), None) {
+                            if let Some(l) = crate::search::label(st.search.as_str(), st.search_hit, st.search_matches.len(), None) {
                                 span { class: "tag tag-scroll", "{l}" }
                             }
                             span { class: "spacer" }
@@ -1599,7 +1657,7 @@ fn Main() -> Element {
                     }
                     if let Some(t) = snap {
                         Terminal {
-                            html: view::mark_match(t.html, &st.search, &st.search_matches, st.search_hit, t.back),
+                            html: view::mark_match(t.html, st.search.as_str(), &st.search_matches, st.search_hit, t.back),
                             focused: matches!(st.mode, Mode::Terminal { .. }),
                             // A click on a live terminal types into it (as `t` does).
                             onfocus: move |_| {

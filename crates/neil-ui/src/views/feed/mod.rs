@@ -361,11 +361,11 @@ fn start_session(ui: &mut UiState, ctx: &ReduceCtx, e: &Event) -> Vec<Cmd> {
                 .is_some_and(|s| s.ask == "task" && s.kind != "choice")
         });
     ui.wizard = Some(run);
-    ui.input.clear();
+    ui.input = Default::default();
     ui.follow_note.clear();
     if at_task {
-        ui.input = format!("Re {}: ", link.label());
-        ui.follow_note = ui.input.clone();
+        ui.follow_note = format!("Re {}: ", link.label());
+        ui.input = ui.follow_note.as_str().into();
     }
     ui.choice = 0;
     ui.mode = crate::model::Mode::Wizard;

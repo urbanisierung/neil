@@ -31,6 +31,7 @@ pub mod render;
 pub mod search;
 pub mod setup;
 pub mod termkeys;
+pub mod textfield;
 pub mod view;
 pub mod views;
 pub mod wizard;

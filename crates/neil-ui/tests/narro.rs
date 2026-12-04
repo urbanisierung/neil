@@ -112,7 +112,7 @@ fn url_input_is_bounded() {
     let Mode::Narro { buf, .. } = &st.mode else {
         panic!()
     };
-    assert!(buf.len() <= neil_narro::target::MAX_URL);
+    assert!(buf.as_str().len() <= neil_narro::target::MAX_URL);
 }
 
 fn ev(ago: i64, kind: &str, data: serde_json::Value) -> Event {

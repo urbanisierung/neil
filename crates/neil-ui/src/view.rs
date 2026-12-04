@@ -641,7 +641,7 @@ pub fn top_bar(b: &Board, f: &BoardFilter, query: &str) -> TopBar {
 
 /// Top bar for the whole UI state: the order chip appears while rows are kept by name.
 pub fn top_bar_for(st: &UiState) -> TopBar {
-    let mut bar = top_bar(&st.all, &st.filter, &st.query);
+    let mut bar = top_bar(&st.all, &st.filter, st.query.as_str());
     bar.tabs = crate::registry::ViewId::ALL
         .iter()
         .map(|v| Tab {
@@ -777,6 +777,8 @@ pub struct AnuView {
     /// What the box takes (compose) or what happens next (preview).
     pub hint: String,
     pub lines: Vec<String>,
+    /// The compose box's field (caret, selection, wrap); `None` in the preview.
+    pub edit: Option<crate::lineedit::LineEdit>,
     /// The preview (Enter posts) rather than the editable compose box.
     pub preview: bool,
 }
@@ -799,7 +801,8 @@ pub fn anu_view(st: &UiState) -> Option<AnuView> {
             title: "Post to anu".into(),
             identity,
             hint: ANU_COMPOSE_HINT.into(),
-            lines: split(buf),
+            lines: split(buf.as_str()),
+            edit: Some(buf.clone()),
             preview: false,
         }),
         Mode::AnuPreview { render, .. } => Some(AnuView {
@@ -807,6 +810,7 @@ pub fn anu_view(st: &UiState) -> Option<AnuView> {
             identity,
             hint: "Enter: post · Esc: edit".into(),
             lines: split(render),
+            edit: None,
             preview: true,
         }),
         _ => None,
@@ -1099,7 +1103,7 @@ pub fn empty_fleet(f: &BoardFilter, query: &str, km: &Keymap, cfg: &Config) -> E
 pub fn empty_fleet_setup(st: &UiState, km: &Keymap, cfg: &Config) -> Option<EmptyState> {
     use neil_core::onboard::detect::Claude;
     let info = st.setup.as_ref()?;
-    if !st.query.trim().is_empty() || st.filter.unread_only {
+    if !st.query.as_str().trim().is_empty() || st.filter.unread_only {
         return None;
     }
     matches!(info.detected.claude, Claude::Missing { .. })
@@ -1445,7 +1449,7 @@ pub fn empty_terminal(s: &SessionView, d: &SessionDetail, km: &Keymap, cfg: &Con
 pub struct PromptView {
     pub label: String,
     pub step: Option<String>,
-    pub buf: String,
+    pub buf: crate::lineedit::LineEdit,
     pub choices: Vec<String>,
     /// Index of the highlighted choice (`Enter` takes it).
     pub picked: Option<usize>,
@@ -1491,6 +1495,7 @@ pub fn prompt_view(st: &UiState, _cfg: &Config) -> Option<PromptView> {
                 .collect(),
             // A preset is only taken while nothing is typed.
             picked: buf
+                .as_str()
                 .trim()
                 .is_empty()
                 .then(|| st.choice.min(crate::duration::SNOOZE_PRESETS.len() - 1)),
@@ -1538,7 +1543,7 @@ pub fn prompt_view(st: &UiState, _cfg: &Config) -> Option<PromptView> {
                 }
             };
             let choices = if matches!(kind, crate::model::DiaryInput::Topic) {
-                crate::views::diary::topic_choices(st, buf)
+                crate::views::diary::topic_choices(st, buf.as_str())
             } else {
                 vec![]
             };
@@ -2190,7 +2195,7 @@ pub fn decision_view(
 /// The open command palette: the hits around the highlighted one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaletteView {
-    pub query: String,
+    pub query: crate::lineedit::LineEdit,
     pub items: Vec<PaletteItem>,
     /// Index of the highlighted hit inside `items`.
     pub picked: usize,
@@ -2206,7 +2211,7 @@ pub fn palette_view(st: &UiState, km: &Keymap) -> Option<PaletteView> {
     if !matches!(st.mode, Mode::Palette) {
         return None;
     }
-    let mut hits = palette::search(&st.palette, &st.input);
+    let mut hits = palette::search(&st.palette, st.input.as_str());
     hits.iter_mut().for_each(|h| h.keys = km.key_for(&h.action));
     let total = hits.len();
     let at = st.choice.min(total.saturating_sub(1));

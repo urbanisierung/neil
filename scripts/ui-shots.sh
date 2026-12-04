@@ -454,6 +454,16 @@ key ctrl+k; sleep 0.8
 park
 shot 96-new-session-repo-recent  # the last pick comes first, tagged recent
 key Escape
+# The prompt is a real editor: soft wrap at the dialog width, caret and selection.
+key ctrl+k; typ "api"; key Return; key Return; sleep 0.6
+typ "Rework the login flow so that a failed password attempt never reveals whether the account exists, rate limit by address and by account, and add a regression test for each path"
+key shift+Return; typ "Second paragraph: keep the existing error copy and update the docs."
+park
+shot 144-new-session-long-prompt # wrapped lines inside the box, the caret on the second paragraph
+key shift+Home                   # select back to the start of the visual line
+park
+shot 145-new-session-selection   # highlighted selection with contrast text, caret at its end
+key Escape
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == integrations ]]; then

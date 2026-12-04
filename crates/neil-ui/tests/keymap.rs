@@ -87,7 +87,7 @@ fn text_modes_swallow_keys() {
         issued_at: std::time::Instant::now(),
     };
     let li = Mode::LineInput {
-        buf: String::new(),
+        buf: Default::default(),
         id: g.session_id.clone(),
     };
     for mode in [&li, &Mode::Wizard] {
