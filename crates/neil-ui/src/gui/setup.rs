@@ -375,6 +375,7 @@ impl Shell {
             }
             SetupCmd::OpenHub => self.hub.open(None),
             SetupCmd::OpenCapabilities => super::capabilities::open(&mut self.ui.write()),
+            SetupCmd::OpenCloudGuide => super::cloud_guide::open(self.ui),
             SetupCmd::Check { field, text } => {
                 let f = h.check.clone();
                 self.bg(move || {

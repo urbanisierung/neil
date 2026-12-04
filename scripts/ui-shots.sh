@@ -16,6 +16,7 @@
 #   ONLY=prs scripts/ui-shots.sh      # the PRs view (122-123)
 #   ONLY=feed scripts/ui-shots.sh     # the Feed view (124-125)
 #   ONLY=cloud scripts/ui-shots.sh    # 02, 33 and the cloud status tree (141-143)
+#   ONLY=cloudguide scripts/ui-shots.sh # the "Try cloud discovery" guide: top, a failing step, the hook step (144-146)
 #   ONLY=ledger scripts/ui-shots.sh   # the Ledger view (126-129)
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
@@ -531,6 +532,21 @@ pick "Port the router"           # the true child: its Branch row names the pare
 shot 142-cloud-child-inspector
 pick "Fix the import"            # same branch, no status ref: parent stays inferred
 shot 143-cloud-inferred-inspector
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == cloudguide ]]; then
+# --- "Try cloud discovery" guide (`NEIL_DEMO_CLOUDGUIDE`: canned results, nothing read or written) ---
+NEIL_DEMO_CLOUDGUIDE=top launch demo; fit "$W" "$H"; sleep 1.2
+park
+shot 144-cloud-guide             # step 1 open; steps 1-3 pass
+stop
+NEIL_DEMO_CLOUDGUIDE=failing launch demo; fit "$W" "$H"; sleep 1.2
+park
+shot 145-cloud-guide-failing     # step 3 fails: no claude/* push, with what to do
+stop
+NEIL_DEMO_CLOUDGUIDE=hook launch demo; fit "$W" "$H"; sleep 1.2
+park
+shot 146-cloud-guide-hook        # the optional hook step: copy script, status_ref, no status branch yet
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == ledger ]]; then

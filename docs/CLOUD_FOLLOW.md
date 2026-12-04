@@ -81,6 +81,8 @@ claude refuses it for accounts that do not have it.
 
 ## Discovery: sessions Neil did not start
 
+Or run the checks in the app: palette → Try cloud discovery.
+
 A cloud session you start on your phone or on the web is not known to Neil. Neil finds it
 from what the session leaves on GitHub, with your own local `gh` login (source
 `kind = "cloud_discovery"`, in the example config). No hook, no setup script and no secret is

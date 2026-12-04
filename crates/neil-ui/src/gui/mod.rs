@@ -1,6 +1,7 @@
 //! dioxus-native shell (feature `gui`). All logic lives in the feature-free modules.
 mod app;
 mod capabilities;
+mod cloud_guide;
 mod configure;
 mod fleet;
 mod info;
@@ -209,6 +210,29 @@ pub struct IntegrationsHooks {
     pub start: Option<Option<neil_core::integrations::Id>>,
 }
 
+/// Result of one guide check (never a secret: the shell reduces what it reads).
+pub type GuideRes = Result<String, String>;
+
+/// The "Try cloud discovery" guide's side of the app (`crate::cloud_guide`). Every hook
+/// blocks; the shell only calls them on `rt.spawn_blocking`. The `gh` ones go through the
+/// existing read-only runner; the writes go through the checked config writer.
+pub struct CloudGuideHooks {
+    /// Raw `gh api -i user` (the reducer keeps the login and the scope flags only).
+    pub gh_user: Arc<dyn Fn() -> GuideRes + Send + Sync>,
+    /// Body of `users/<login>/events?per_page=100`.
+    pub gh_events: Arc<dyn Fn(&str) -> GuideRes + Send + Sync>,
+    /// Body of `repos/<repo>/git/matching-refs/heads/claude/`.
+    pub gh_refs: Arc<dyn Fn(&str) -> GuideRes + Send + Sync>,
+    pub config: Arc<dyn Fn() -> Result<crate::cloud_guide::ConfigFacts, String> + Send + Sync>,
+    /// Append the `cloud_discovery` source to the user config (validated, `.bak`).
+    pub add_source: Arc<dyn Fn() -> GuideRes + Send + Sync>,
+    pub set_status_ref: Arc<dyn Fn(bool) -> GuideRes + Send + Sync>,
+    /// Put the file back as it was before the last guide write.
+    pub undo: Arc<dyn Fn() -> GuideRes + Send + Sync>,
+    /// The demo opens the guide on this fixture at start.
+    pub start: Option<crate::cloud_guide::DemoKind>,
+}
+
 /// Everything the GUI needs; built by `neil-desktop::wire`.
 pub struct GuiHandle {
     pub cfg: Arc<Config>,
@@ -257,6 +281,8 @@ pub struct GuiHandle {
     pub setup: Option<SetupHooks>,
     /// The integrations hub (`None`: off).
     pub integrations: Option<IntegrationsHooks>,
+    /// The "Try cloud discovery" guide (`None`: the entry says it is not available).
+    pub cloud_guide: Option<CloudGuideHooks>,
 }
 
 /// Loads one view's data (`hub::<view>::load` in the app). Called on a blocking thread.

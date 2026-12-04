@@ -451,6 +451,8 @@ pub enum SetupCmd {
     OpenHub,
     /// Close setup and open "What can I do".
     OpenCapabilities,
+    /// Close setup and open the "Try cloud discovery" guide.
+    OpenCloudGuide,
     /// Show a short message.
     Notice(String),
 }
@@ -1833,6 +1835,11 @@ fn on_page_key(ui: &mut SetupUi, p: Page, k: K) -> Vec<SetupCmd> {
             cmds.push(SetupCmd::OpenCapabilities);
             cmds
         }
+        (Page::Review, K::Char('g')) => {
+            let mut cmds = ui.close();
+            cmds.push(SetupCmd::OpenCloudGuide);
+            cmds
+        }
         (Page::Review, K::Space) => row_action(ui),
         (Page::Review, K::Enter) => ui.done_with(p, None),
         (_, K::Enter) => {
@@ -2883,6 +2890,7 @@ pub fn hints(ui: &SetupUi) -> Vec<SetupHint> {
                 out.push(h(&[" "], "go to page"));
             }
             out.push(h(&["w"], "See everything Neil can do"));
+            out.push(h(&["g"], "Try cloud discovery (optional)"));
         }
     }
     if p != Page::Config {

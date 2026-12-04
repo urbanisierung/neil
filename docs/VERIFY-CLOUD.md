@@ -1,5 +1,7 @@
 # Verify cloud discovery on your machine
 
+Or run it in the app: palette → Try cloud discovery.
+
 Two facts could not be checked from inside a cloud session. Each check takes a few minutes.
 Report the result as a row in `docs/design/claude-wrapper-audit.md` section 4.
 

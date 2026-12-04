@@ -369,7 +369,7 @@ pub static ALL: &[Capability] = &[
     Capability {
         id: "sessions.cloud_discovery",
         title: "Cloud discovery",
-        summary: "Find cloud sessions you started on the phone or the web, and follow them. Try it step by step.",
+        summary: "Find cloud sessions you started on the phone or the web. Try it step by step.",
         category: Category::Sessions,
         sections: &["source"],
         files: &[ConfigFile::NeilToml],

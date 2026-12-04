@@ -648,6 +648,16 @@ moves 0.1–3 k px in most shots, and under CPU load a late key step flips a who
 (> 100 k px). It also depends on the exact font packages. Run it locally before a UI push
 and rerun a failure once before believing it.
 
+### Try cloud discovery (overlay)
+
+A modal overlay, like the integrations hub: six steps, the selected one open, each with a live
+chip (pending, checking, pass, fail, skipped) and its keys shown as buttons. Keys: `j k` / arrows
+move, `Enter` acts, `r` recheck, `c` copy, `a` add the source (step 2), `n` new session with the
+test prompt (step 4), `t` / `s` toggle `status_ref` / skip (step 5), `u` undo (10 s), `Esc` closes.
+Entry points: palette "Try cloud discovery", the "What can I do" row "Cloud discovery", key `g`
+on the last setup page. Logic: `neil-ui::cloud_guide` (pure); shots 144-146
+(`ONLY=cloudguide scripts/ui-shots.sh`). Steps and checks: [ONBOARDING.md](ONBOARDING.md).
+
 ## 8. Iteration log
 
 ### Iteration 1 (2026-12-01)

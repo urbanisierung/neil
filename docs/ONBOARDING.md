@@ -96,6 +96,36 @@ partly written file, a file you edited by hand, and a file with a removed key al
 starts at the first page that is missing or broken. Skipped pages are remembered in
 `<data_dir>/onboarding.toml`. To ask them again, open them from the palette.
 
+## Try cloud discovery
+
+An optional guide that checks, step by step, that Neil finds cloud sessions you start on the phone
+or the web. It never makes setup "open": without a `cloud_discovery` source it is a gentle
+suggestion. Open it from the palette (`Try cloud discovery`), from "What can I do" (row
+"Cloud discovery"), or from the last setup page (key `g`). Each step shows a live chip: pending,
+checking, pass, fail or skipped. The checks only read (`gh`, your config); the one write is the
+config block, with undo.
+
+| Step | What it checks | Keys |
+|---|---|---|
+| 1. gh login | `gh` is logged in with the `repo` scope (login and scope only are kept, never the token) | `r` recheck, `c` copy `gh auth login -s repo` |
+| 2. Turn discovery on | a `[[source]] kind = "cloud_discovery"` is in your config | `a` add it (`id = "cloud"`, `every_secs = 60`), `u` undo for 10 s |
+| 3. Cloud pushes | your event feed lists `claude/*` pushes; repositories are listed, private ones marked | `r` recheck |
+| 4. Test session | a cloud row for one of those repositories is in the session list | `n` new session with the test prompt, `c` copy it |
+| 5. Status hook (optional) | a `claude/neil-status/*` branch exists in one of the repositories | `t` toggle `status_ref`, `c` copy the setup script, `s` skip |
+| 6. If something is missing | a fixed list; the line that matches your results is marked | none |
+
+Keys: `j k` or arrows move, `Enter` acts, `r` rechecks, `c` copies, `u` undoes, `Esc` closes. Every
+key is also a button. A write needs a restart of Neil (there is no restart button yet; quit and
+start Neil again). The test prompt makes the cloud session start two child sessions and two
+subagents; without the hook rows show cloud_active / quiet / stale and children as "same branch
+(inferred)", with the hook busy / idle / done, true children and subagents.
+
+| | |
+|---|---|
+| Top | ![guide](screenshots/144-cloud-guide.png) |
+| A failing step | ![failing](screenshots/145-cloud-guide-failing.png) |
+| The hook step | ![hook](screenshots/146-cloud-guide-hook.png) |
+
 ## Screenshots
 
 | | |

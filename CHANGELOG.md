@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Features
+
+- UI: "Try cloud discovery", an in-app guide (palette, "What can I do", last setup page): checks `gh` login and `repo` scope, adds the `cloud_discovery` source (with undo), lists the `claude/*` pushes found (private repositories marked), offers a test prompt for a new session and the optional status hook, and explains what is missing. Read-only checks; see docs/ONBOARDING.md.
+
 ### Refactor
 
 - UI: one action registry (`neil-ui::registry`) with key scopes now derives the default bindings, config action names, palette availability and both help references; new `LineEdit` line editor. No key or config changes.

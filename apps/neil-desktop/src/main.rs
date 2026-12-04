@@ -2,6 +2,8 @@
 mod anu;
 mod capabilities;
 mod cli;
+#[cfg(feature = "gui")]
+mod cloud_guide;
 mod cloud_source;
 mod config_cmd;
 mod connect;
@@ -988,6 +990,11 @@ fn gui_handle(
         plugins,
         setup: Some(setup_hooks(w, status, paths)),
         integrations: Some(integration_hooks(profile, paths)),
+        cloud_guide: Some(cloud_guide::live_hooks(
+            w.runner.clone(),
+            cfg.clone(),
+            tokio::runtime::Handle::current(),
+        )),
     }
 }
 

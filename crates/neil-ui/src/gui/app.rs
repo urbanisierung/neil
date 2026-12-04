@@ -177,6 +177,7 @@ fn Main() -> Element {
         // Setup info and safe mode (onboarding), when the shell supplies them.
         super::setup::initial(&mut st);
         super::integrations::initial(&mut st);
+        super::cloud_guide::initial(&mut st);
         // The view shown last; first run and safe mode open Settings.
         st.view = crate::views::start_view(
             super::hub().and_then(|x| x.last_view.as_deref()),
@@ -702,6 +703,10 @@ fn Main() -> Element {
                     super::capabilities::open(&mut ui.write());
                     continue;
                 }
+                Cmd::OpenCloudGuide => {
+                    super::cloud_guide::open(ui);
+                    continue;
+                }
                 Cmd::ConfigureWithClaude(id) => {
                     let env = |k: &str| std::env::var_os(k);
                     let target = h
@@ -1185,6 +1190,10 @@ fn Main() -> Element {
             if key_hub.clone().key(&c, typed) {
                 return;
             }
+            // So is the cloud guide.
+            if super::cloud_guide::key(ui, &c, &dispatch) {
+                return;
+            }
             // So is "What can I do" (its chord closes nothing: Esc does).
             if super::memory::key(&mut ui, &c, &dispatch) {
                 return;
@@ -1472,6 +1481,7 @@ fn Main() -> Element {
         .as_ref()
         .and_then(super::integrations::screen_view);
     let cap_view = super::capabilities::screen_view(&st);
+    let guide_view = super::cloud_guide::screen_view(&st);
     let mem_view = super::memory::screen_view(&st);
     // Over a modal the toast must stay readable: drawn after it.
     let toast_top = setup_view.is_some()
@@ -1479,6 +1489,7 @@ fn Main() -> Element {
         || explain_q.is_some()
         || hub_view.is_some()
         || cap_view.is_some()
+        || guide_view.is_some()
         || mem_view.is_some();
     let fleet_empty = view::fleet_rows(&st.all, None).is_empty() && st.query.trim().is_empty();
     let checklist = st
@@ -1691,6 +1702,14 @@ fn Main() -> Element {
             }
             if let Some(v) = mem_view {
                 super::memory::MemoryOverlay { v }
+            }
+            if let Some(v) = guide_view {
+                super::cloud_guide::GuideOverlay {
+                    v,
+                    onkey: move |k: &'static str| {
+                        super::cloud_guide::key(ui, &KeyChord::plain(k), &dispatch);
+                    },
+                }
             }
             if let Some(v) = cap_view {
                 super::capabilities::CapabilitiesOverlay { v, onaction: move |a| dispatch.call(a) }

@@ -934,6 +934,9 @@ pub async fn run() -> Result<ExitCode> {
             .map(|k| demo_setup(k, &dir))
             .transpose()?,
         integrations: demo_integrations(),
+        cloud_guide: Some(crate::cloud_guide::demo_hooks(
+            crate::cloud_guide::demo_start().flatten(),
+        )),
     });
     stop.cancel();
     let _ = std::fs::remove_dir_all(&dir);
