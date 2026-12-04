@@ -137,6 +137,9 @@ pub enum Cmd {
     /// Remember one view setting in `ui_kv` (key, value); the shell stores it off the UI
     /// thread. Only for small view state such as the Feed's read watermark.
     HubKv(String, String),
+    /// One audit event of the hand-off (`local_request.*`: lengths only, no text). The window
+    /// writes it off the UI thread.
+    Record(neil_core::NewEvent),
     /// Safe mode: apply this fix after the confirm. The shell reads the file, calls
     /// `QuickFix::render`, writes with `write::write` (backup, atomic) and reloads.
     ApplyQuickFix(crate::model::QuickFix),
@@ -451,6 +454,13 @@ fn advance_after(st: &mut UiState, cur: &SessionId) {
         st.mark_jumped();
         st.advanced_from = Some(cur.clone());
     }
+}
+
+/// The session is a row of the queue's "also waiting" section: a cloud session that asks to
+/// run something locally. It stays highlighted although no prompt is pending.
+fn local_row(st: &UiState, id: &SessionId) -> bool {
+    st.cloud_loop.request_of(id).is_some()
+        && st.all.find(id).is_some_and(|n| n.state == "cloud_waiting")
 }
 
 /// In the inbox an answer only goes to the highlighted row: the selected session, which
@@ -959,7 +969,15 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 set_query(st, String::new());
             }
             let order = crate::inbox::order(st);
-            let Some(first) = order.first().cloned() else {
+            // Nothing is asking a question, but something else may wait: the queue opens on
+            // it (its cloud session first, when it asks to run something locally).
+            let extras = crate::needs::extras(st, &|id| (ctx.view)(id), st.hub.data.feed.now);
+            let first = order
+                .first()
+                .cloned()
+                .or_else(|| extras.iter().find_map(|x| x.session.clone()));
+            let Some(first) = first.or_else(|| st.selected.clone().filter(|_| !extras.is_empty()))
+            else {
                 return toast(st, "Nothing needs you — all clear");
             };
             st.help = false;
@@ -2078,7 +2096,7 @@ pub fn set_board(st: &mut UiState, all: Board) {
         && st
             .selected
             .as_ref()
-            .is_none_or(|s| !st.board.needs_me.contains(s))
+            .is_none_or(|s| !st.board.needs_me.contains(s) && !local_row(st, s))
         && let Some(first) = {
             // The next one in inbox order (longest waiting), after where the highlight was.
             let order = crate::inbox::order(st);

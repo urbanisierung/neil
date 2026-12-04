@@ -194,7 +194,8 @@ impl Hub {
         local_request: Option<Arc<neil_ui::gui::LocalRequestFn>>,
     ) -> neil_ui::gui::HubHooks {
         let hub = Arc::new(self);
-        let (l, s, k, d, p) = (
+        let (l, s, k, d, p, rec) = (
+            hub.clone(),
             hub.clone(),
             hub.clone(),
             hub.clone(),
@@ -214,6 +215,9 @@ impl Hub {
                 hub.ctx.db.clone(),
                 hub.ctx.cfg.clone(),
             )),
+            record: Some(Arc::new(move |e| {
+                let _ = rec.ctx.db.append_event(&e, crate::ledger_cmd::now_unix());
+            })),
         }
     }
 }

@@ -95,6 +95,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::Refresh
         | Cmd::ReloadView(_)
         | Cmd::HubKv(..)
+        | Cmd::Record(_)
         | Cmd::RunWorkflow(_)
         | Cmd::Schedule(..)
         | Cmd::SubPause(..)
@@ -122,6 +123,13 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
 
 /// Load view `v`'s data off the UI thread (the app's `hub::<v>::load`) and hand it to the
 /// view; its selection and filter stay. Without hub hooks (the demo) nothing happens.
+/// Write one audit event through the hub, off the UI thread (fire and forget).
+fn record_event(h: &'static super::GuiHandle, e: neil_core::NewEvent) {
+    if let Some(f) = super::hub().and_then(|x| x.record.clone()) {
+        h.rt.spawn_blocking(move || f(e));
+    }
+}
+
 fn load_view(v: ViewId, mut ui: Signal<UiState>) {
     let Some(x) = super::hub() else { return };
     let load = x.load.clone();
@@ -452,6 +460,8 @@ fn Main() -> Element {
             // The waiting cloud row whose local request was last asked for, and its state key.
             let mut asked_local: Option<(SessionId, Option<i64>)> = None;
             let mut perf_win = crate::perf::Window::new(std::time::Instant::now());
+            // Inbox: cloud rows already asked while the inbox is open (cleared when it closes).
+            let mut asked_inbox: std::collections::BTreeSet<SessionId> = Default::default();
             let mut sleep_for;
             let mut woke = false;
             loop {
@@ -997,12 +1007,57 @@ fn Main() -> Element {
                         spawn(async move {
                             if let Ok(r) = tokio::task::unconstrained(task).await {
                                 let mut st = ui.write();
+                                if let Some(r) = r.clone() {
+                                    st.cloud_loop.found.insert(id.clone(), r);
+                                }
                                 if st.selected.as_ref() == Some(&id) {
-                                    st.cloud_loop.req = r.map(|r| (id, r));
+                                    st.cloud_loop.req = r.map(|r| (id.clone(), r));
+                                }
+                                let shown = crate::view::note_shown(&mut st, &id);
+                                drop(st);
+                                if let Some(e) = shown {
+                                    record_event(h, e);
                                 }
                             }
                         });
                     }
+                }
+                // The inbox lists waiting cloud rows that ask to run something locally: each is
+                // read once per opening (off the UI thread, at most a few), never polled.
+                if matches!(ui.peek().mode, Mode::Inbox) {
+                    let todo: Vec<_> = views
+                        .peek()
+                        .iter()
+                        .filter(|v| v.facts.state == "cloud_waiting")
+                        .filter_map(|v| {
+                            Some((
+                                v.facts.id.clone(),
+                                v.profile.clone(),
+                                v.cloud_session_id.clone()?,
+                            ))
+                        })
+                        .filter(|(id, ..)| !asked_inbox.contains(id))
+                        .take(crate::needs::MAX_PREFETCH)
+                        .collect();
+                    let hook = super::hub().and_then(|x| x.local_request.clone());
+                    for (id, profile, csid) in todo {
+                        asked_inbox.insert(id.clone());
+                        let Some(f) = hook.clone() else { continue };
+                        let task = h.rt.spawn_blocking(move || f(&profile, &csid, None));
+                        spawn(async move {
+                            if let Ok(Some(r)) = tokio::task::unconstrained(task).await {
+                                let mut st = ui.write();
+                                st.cloud_loop.found.insert(id.clone(), r);
+                                let shown = crate::view::note_shown(&mut st, &id);
+                                drop(st);
+                                if let Some(e) = shown {
+                                    record_event(h, e);
+                                }
+                            }
+                        });
+                    }
+                } else if !asked_inbox.is_empty() {
+                    asked_inbox.clear();
                 }
                 tick = tick.wrapping_add(1);
                 // P5: idle (no live session, window not focused, nothing counting down or
@@ -1359,6 +1414,10 @@ fn Main() -> Element {
                     Ok(()) => crate::Toast::ok(format!("Workflow {n} started")),
                     Err(e) => crate::Toast::error(format!("Workflow {n} not started — {e}")),
                 });
+                continue;
+            }
+            if let Cmd::Record(e) = &cmd {
+                record_event(h, e.clone());
                 continue;
             }
             if let Cmd::HubKv(k, v) = &cmd {

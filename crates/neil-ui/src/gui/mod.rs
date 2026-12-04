@@ -321,11 +321,16 @@ pub struct HubHooks {
     /// Search everything for the palette (PRs, Feed, Diary…): blocking, called off the UI
     /// thread with the query and a "stale, stop early" flag. `None`: sessions and commands only.
     pub search: Option<Arc<SearchFn>>,
+    /// Writes one audit event (`local_request.*`). Blocking: called off the UI thread.
+    pub record: Option<Arc<RecordFn>>,
 }
 
 /// See [`HubHooks::search`].
 pub type SearchFn =
     dyn Fn(&str, &dyn Fn() -> bool) -> Vec<crate::palette::PaletteItem> + Send + Sync;
+
+/// See [`HubHooks::record`].
+pub type RecordFn = dyn Fn(neil_core::NewEvent) + Send + Sync;
 
 /// See [`HubHooks::local_request`].
 pub type LocalRequestFn = dyn Fn(&str, &str, Option<i64>) -> Option<neil_orchestrator::handoff::LocalRequest>

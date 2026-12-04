@@ -176,6 +176,21 @@ pub struct InboxView {
     pub below: usize,
     /// Where the next answer goes after this one (title), when auto-advance is on.
     pub next: Option<String>,
+    /// "Also waiting": what needs you besides a session prompt (see [`crate::needs`]), oldest
+    /// first. Counted in `total`.
+    pub also: Vec<AlsoRow>,
+}
+
+/// A row of the "also waiting" section.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AlsoRow {
+    pub extra: crate::needs::Extra,
+    pub wait_tone: WaitTone,
+    /// The highlighted row of a cloud session that asks to run something locally: its card
+    /// (question, command, buttons). Nothing runs from the card.
+    pub card: Option<crate::view::LocalCard>,
+    pub selected: bool,
+    pub label: String,
 }
 
 /// The overlay's content. `screen` is the live terminal text of a session hosted here,
@@ -254,8 +269,35 @@ pub fn inbox_view(
     let next = next_after(&ids, ids.get(at).unwrap_or(&SessionId::new()))
         .and_then(|n| find(&n))
         .map(|v| v.title);
+    let extras = crate::needs::extras(st, &|id| find(id), now);
+    let also: Vec<AlsoRow> = extras
+        .into_iter()
+        .map(|x| {
+            let selected = x.session.is_some()
+                && x.session == st.selected
+                && matches!(x.kind, crate::needs::Kind::Local);
+            let card = selected
+                .then(|| x.session.as_ref().and_then(find))
+                .flatten()
+                .and_then(|v| crate::view::local_card(st, &v, km));
+            let secs = x.since.map(|t| now.saturating_sub(t).max(0) as u64);
+            AlsoRow {
+                wait_tone: secs.map_or(WaitTone::Normal, wait_tone),
+                label: format!(
+                    "{}: {}, waiting {}",
+                    x.kind.tag(),
+                    x.title,
+                    x.wait.clone().unwrap_or_else(|| "unknown".into())
+                ),
+                card,
+                selected,
+                extra: x,
+            }
+        })
+        .collect();
     InboxView {
-        total: ids.len(),
+        total: crate::needs::total(ids.len(), also.len()),
+        also,
         above: start,
         below: ids.len().saturating_sub(start + rows.len()),
         rows,

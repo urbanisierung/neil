@@ -2654,7 +2654,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
             return None;
         }
         Cmd::Plugin { plugin, .. } => format!("Sent to plugin {plugin}"),
-        Cmd::Refresh | Cmd::ReloadView(_) | Cmd::HubKv(..) => return None,
+        Cmd::Refresh | Cmd::ReloadView(_) | Cmd::HubKv(..) | Cmd::Record(_) => return None,
         Cmd::RunWorkflow(n) => format!("Workflow {n} started"),
         Cmd::Schedule(n, op) => format!("Schedule {n}: {op:?}"),
         Cmd::SubPause(id, p) => {
@@ -2856,6 +2856,12 @@ use neil_orchestrator::handoff::{self, Capture, LocalRequest, Route, RouteCaps};
 pub struct CloudLoop {
     /// The local request of the selected session, with the session it was read for.
     pub req: Option<(SessionId, LocalRequest)>,
+    /// Requests found for waiting sessions the inbox lists (read off the UI thread, once
+    /// per state of each session). `req` is the selected session's own.
+    pub found: std::collections::BTreeMap<SessionId, LocalRequest>,
+    /// Sessions of `found` that were shown in the inbox: `local_request.shown` is recorded
+    /// once per (session, command).
+    pub shown: BTreeSet<(SessionId, String)>,
     /// Requests the user skipped: (session, command).
     pub skipped: BTreeSet<(SessionId, String)>,
     /// The local terminal, while one is open (one at a time).
@@ -2865,6 +2871,25 @@ pub struct CloudLoop {
 }
 
 impl CloudLoop {
+    /// Every request known now: the selected session's, then the inbox's finds.
+    pub fn known(&self) -> Vec<(SessionId, LocalRequest)> {
+        let mut v: Vec<_> = self.req.iter().cloned().collect();
+        for (id, r) in &self.found {
+            if !v.iter().any(|(i, _)| i == id) {
+                v.push((id.clone(), r.clone()));
+            }
+        }
+        v
+    }
+
+    /// The request of `id`, whichever way it was read.
+    pub fn request_of(&self, id: &SessionId) -> Option<&LocalRequest> {
+        match &self.req {
+            Some((i, r)) if i == id => Some(r),
+            _ => self.found.get(id),
+        }
+    }
+
     /// The local terminal is open for `id`.
     pub fn shell_for(&self, id: &SessionId) -> bool {
         self.shell.as_ref().is_some_and(|t| &t.for_id == id)
@@ -2924,6 +2949,16 @@ pub struct LocalCard {
     pub actions: Vec<Choice>,
 }
 
+/// The first time a request is on screen for `id`: its `local_request.shown` event (lengths
+/// only). `None` when it was recorded already, or when no request is known for `id`.
+pub fn note_shown(st: &mut UiState, id: &SessionId) -> Option<neil_core::NewEvent> {
+    let r = st.cloud_loop.request_of(id)?.clone();
+    st.cloud_loop
+        .shown
+        .insert((id.clone(), r.command.clone()))
+        .then(|| handoff::record(id, handoff::Stage::Shown, &r, None))
+}
+
 /// The card is shown for the selected `cloud_waiting` session with a request not skipped.
 pub fn local_card_for(st: &UiState, ctx: &crate::ReduceCtx) -> Option<LocalCard> {
     let v = st.selected.as_ref().and_then(|id| (ctx.view)(id))?;
@@ -2932,10 +2967,10 @@ pub fn local_card_for(st: &UiState, ctx: &crate::ReduceCtx) -> Option<LocalCard>
 
 /// [`local_card_for`] for a known view; `km` names the keys.
 pub fn local_card(st: &UiState, v: &SessionView, km: &Keymap) -> Option<LocalCard> {
-    let (id, r) = st.cloud_loop.req.as_ref()?;
+    let id = &v.facts.id;
+    let r = st.cloud_loop.request_of(id)?;
     let open = st.cloud_loop.shell_for(id);
-    if id != &v.facts.id
-        || (!open && v.facts.state != "cloud_waiting")
+    if (!open && v.facts.state != "cloud_waiting")
         || st
             .cloud_loop
             .skipped
@@ -3039,12 +3074,18 @@ pub fn reduce_local(st: &mut UiState, a: Action, ctx: &crate::ReduceCtx) -> Vec<
                     &format!("A local terminal is open for {name:?}: close it first"),
                 );
             }
-            vec![Cmd::Local(LocalCmd::Open {
+            let ev = st
+                .cloud_loop
+                .request_of(&v.facts.id)
+                .map(|r| Cmd::Record(handoff::record(&v.facts.id, handoff::Stage::Run, r, None)));
+            let mut out = vec![Cmd::Local(LocalCmd::Open {
                 for_id: v.facts.id,
                 profile: v.profile,
                 work_dir: v.work_dir,
                 command: card.command,
-            })]
+            })];
+            out.extend(ev);
+            out
         }
         Action::LocalSkip => {
             match st.cloud_loop.req.clone() {
@@ -3065,7 +3106,17 @@ pub fn reduce_local(st: &mut UiState, a: Action, ctx: &crate::ReduceCtx) -> Vec<
                 return vec![];
             };
             let v = (ctx.view)(&p.for_id);
-            let mut out = vec![Cmd::CopyText(p.capture.text)];
+            let req = st.cloud_loop.request_of(&p.for_id).cloned();
+            let mut out = vec![];
+            if let Some(r) = &req {
+                out.push(Cmd::Record(handoff::record(
+                    &p.for_id,
+                    handoff::Stage::Returned(Route::Copy),
+                    r,
+                    Some(&p.capture),
+                )));
+            }
+            out.push(Cmd::CopyText(p.capture.text));
             match v.as_ref().and_then(crate::profiles::session_link) {
                 Some(link) => out.push(Cmd::OpenClaude {
                     link,

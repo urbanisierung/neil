@@ -362,6 +362,8 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .inbox-opt { color: var(--cv-fg-faint); font-size: var(--cv-fs-sm); }
 .inbox-next { color: var(--cv-fg); font-weight: 600; }
 .inbox-foot { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s1); white-space: nowrap; font-size: var(--cv-fs-sm); padding: var(--cv-s2) var(--cv-s4); border-top: 1px solid var(--cv-border); background: var(--cv-bg-panel); }
+.inbox-also { font-size: var(--cv-fs-sm); text-transform: uppercase; letter-spacing: .06em; color: var(--cv-fg-dim); padding: var(--cv-s3) var(--cv-s4) var(--cv-s1); border-top: 1px solid var(--cv-border); }
+.inbox-kind { white-space: nowrap; }
 .ended-pr { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); margin-top: var(--cv-s2); }
 .ended-label { margin-top: var(--cv-s4); }
 .empty.ended .decision-actions { margin-top: var(--cv-s2); justify-content: center; flex-wrap: wrap; }

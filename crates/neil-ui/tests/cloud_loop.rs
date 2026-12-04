@@ -160,7 +160,9 @@ fn enter_opens_the_local_terminal_prefilled_never_run() {
                 work_dir,
                 command,
             }),
+            Cmd::Record(ev),
         ] => {
+            assert_eq!(ev.kind, "local_request.run");
             assert_eq!(for_id, &sid(ID));
             assert_eq!(profile, &waiting().profile);
             assert_eq!(work_dir.as_deref(), Some("/home/u/src/api"));
@@ -237,7 +239,8 @@ fn the_result_is_previewed_then_copied_and_claude_ai_opened() {
     });
     let cmds = run(&mut st, &waiting(), Action::LocalReturn);
     assert!(
-        matches!(&cmds[..], [Cmd::CopyText(t), Cmd::OpenClaude { .. }] if t == "migrated 3"),
+        matches!(&cmds[..], [Cmd::Record(e), Cmd::CopyText(t), Cmd::OpenClaude { .. }]
+            if t == "migrated 3" && e.kind == "local_request.returned"),
         "{cmds:?}"
     );
     assert!(st.cloud_loop.preview.is_none());
@@ -251,4 +254,91 @@ fn routes_end_with_copy() {
         r.last().map(|x| x.0),
         Some(neil_orchestrator::handoff::Route::Copy)
     );
+}
+
+// ---- Wave 4 / idea 8: the needs-me queue ----
+
+mod needs_queue {
+    use neil_core::{NewEvent, SessionId};
+    use neil_orchestrator::handoff::{self, LocalRequest};
+    use neil_ui::UiState;
+
+    fn req() -> LocalRequest {
+        LocalRequest {
+            question: "SECRET question".into(),
+            command: "npm whoami".into(),
+            explicit: true,
+        }
+    }
+
+    #[test]
+    fn found_requests_are_known_and_recorded_once() {
+        let id = SessionId::new();
+        let mut st = UiState::default();
+        assert!(st.cloud_loop.known().is_empty());
+        st.cloud_loop.found.insert(id.clone(), req());
+        assert_eq!(st.cloud_loop.known().len(), 1);
+        let e: NewEvent = neil_ui::view::note_shown(&mut st, &id).expect("first time");
+        assert_eq!(e.kind, "local_request.shown");
+        assert!(!e.data.to_string().contains("SECRET"));
+        assert!(neil_ui::view::note_shown(&mut st, &id).is_none(), "once");
+        assert!(neil_ui::view::note_shown(&mut st, &SessionId::new()).is_none());
+        let _ = handoff::Stage::Run;
+    }
+
+    #[test]
+    fn the_selected_read_wins_over_the_inbox_find() {
+        let id = SessionId::new();
+        let mut st = UiState::default();
+        st.cloud_loop.found.insert(id.clone(), req());
+        let mut other = req();
+        other.command = "ls".into();
+        st.cloud_loop.req = Some((id.clone(), other));
+        let k = st.cloud_loop.known();
+        assert_eq!(k.len(), 1);
+        assert_eq!(k[0].1.command, "ls");
+    }
+}
+
+#[test]
+fn queue_lists_the_local_request_and_opens_on_it_without_any_prompt() {
+    let v = waiting();
+    let mut st = state();
+    st.cloud_loop.found.insert(sid(ID), req());
+    // inbox view: no session prompt, one "also waiting" row; highlighted: its card
+    let km = neil_ui::Keymap::defaults();
+    let iv = neil_ui::inbox::inbox_view(
+        &st,
+        std::slice::from_ref(&v),
+        &|_| None,
+        &|_| false,
+        &km,
+        10_000,
+    );
+    assert!(iv.rows.is_empty());
+    assert_eq!(iv.total, 1);
+    assert_eq!(iv.also.len(), 1);
+    assert_eq!(iv.also[0].extra.kind, neil_ui::needs::Kind::Local);
+    assert!(iv.also[0].selected);
+    let card = iv.also[0]
+        .card
+        .as_ref()
+        .expect("card on the highlighted row");
+    assert_eq!(card.command, "npm run migrate");
+    // `g` opens although nothing asks a question
+    st.mode = neil_ui::Mode::Normal;
+    run(&mut st, &v, Action::ToggleInbox);
+    assert!(matches!(st.mode, neil_ui::Mode::Inbox));
+    // skipping the request empties the queue again
+    st.mode = neil_ui::Mode::Normal;
+    run(&mut st, &v, Action::LocalSkip);
+    let iv = neil_ui::inbox::inbox_view(
+        &st,
+        std::slice::from_ref(&v),
+        &|_| None,
+        &|_| false,
+        &km,
+        10_000,
+    );
+    assert_eq!(iv.total, 0);
 }

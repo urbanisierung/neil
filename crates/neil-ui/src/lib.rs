@@ -20,6 +20,7 @@ pub mod keymap;
 pub mod lineedit;
 pub mod model;
 pub mod narro;
+pub mod needs;
 pub mod next_steps;
 pub mod open_link;
 pub mod paging;
