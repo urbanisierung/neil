@@ -4,6 +4,7 @@
 //! window writes it back through `Cmd::HubKv`.
 use super::HubCtx;
 use neil_core::Event as Stored;
+use neil_ui::chart::ChartSource;
 use neil_ui::registry::ViewId;
 use neil_ui::views::feed::{Data, Event, READ_KEY, SubInfo};
 use serde_json::Value;
@@ -42,7 +43,13 @@ pub(crate) fn kinds(decls: &[neil_plugin::manifest::EmitDecl]) -> Vec<String> {
         ]
         .map(String::from),
     );
-    v.extend(decls.iter().map(|d| d.kind.clone()));
+    // `<plugin>.metric` events feed the charts, not the list.
+    v.extend(
+        decls
+            .iter()
+            .filter(|d| !d.kind.ends_with(".metric"))
+            .map(|d| d.kind.clone()),
+    );
     v
 }
 
@@ -85,7 +92,7 @@ fn signature(ctx: &HubCtx) -> String {
         })
         .collect::<Vec<_>>()
         .join(";");
-    format!("{max};{subs}")
+    format!("{max};{};{subs}", super::charts::metric_max_id(ctx))
 }
 
 /// Looks for new events every [`POLL`] and tells the window; ends with the hub.
@@ -226,11 +233,16 @@ pub fn load(ctx: &HubCtx) -> Data {
     let at = now();
     let host = ctx.db.sub_host(at).ok();
     let decls = declared(ctx);
-    let events = recent(ctx, LIMIT)
-        .iter()
+    let stored: Vec<Stored> = recent(ctx, LIMIT)
+        .into_iter()
         .filter(|e| host.as_ref().is_none_or(|h| e.session_id == *h))
-        .map(|e| event(e, &decls))
         .collect();
+    let events = stored.iter().map(|e| event(e, &decls)).collect();
+    let charts = super::charts::FeedEvents {
+        ctx,
+        ts: stored.iter().map(|e| e.ts.unix_timestamp()).collect(),
+    }
+    .charts();
     let today = neil_subscribe::connector::utc_day(at);
     let spend = ctx
         .db
@@ -273,6 +285,7 @@ pub fn load(ctx: &HubCtx) -> Data {
         read_upto,
         now: at,
         utc_offset: utc_offset(),
+        charts,
     }
 }
 

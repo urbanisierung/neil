@@ -3,6 +3,7 @@
 use super::HubCtx;
 use crate::ledger_cmd::{Scope, budget_check, collect, home, ingest_pass, local_offset, now_unix};
 use crate::limits_cmd;
+use neil_ui::chart::ChartSource;
 use neil_ui::registry::ViewId;
 use neil_ui::views::ledger::Data;
 use std::sync::Arc;
@@ -132,5 +133,11 @@ pub fn load(ctx: &HubCtx) -> Data {
     let (offset, now) = (local_offset(), now_unix());
     let mut d = collect(&ctx.db, &ctx.cfg, offset, now);
     d.limits = limits_cmd::view(&ctx.db, &ctx.cfg, now, offset);
+    d.charts = super::charts::Budget {
+        ctx,
+        rows: &d.rows,
+        prices: &d.prices,
+    }
+    .charts();
     d
 }

@@ -5,6 +5,7 @@
 //!
 //! A background task says "the data of view X changed" with [`HubCtx::changed`]; the window
 //! then calls that view's `load` again, off the UI thread.
+mod charts;
 mod diary;
 pub(crate) use diary::ensure_topic;
 pub(crate) mod feed;

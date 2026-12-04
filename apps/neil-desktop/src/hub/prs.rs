@@ -7,6 +7,7 @@ use super::HubCtx;
 use neil_core::Light;
 use neil_github::ext_prs::{self, KV_SIGNED_OUT};
 use neil_storage::SessionFilter;
+use neil_ui::chart::ChartSource;
 use neil_ui::registry::ViewId;
 use neil_ui::views::prs::{Data, ExtPr, Gh, NeilPr, Role, SCOPE_KEY};
 use std::sync::Arc;
@@ -151,5 +152,6 @@ pub fn load(ctx: &HubCtx) -> Data {
         external_all: kv(SCOPE_KEY) == "1",
         gh,
         now: t,
+        charts: super::charts::PrStats(ctx).charts(),
     }
 }

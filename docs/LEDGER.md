@@ -22,6 +22,7 @@ when a session ends. A file is read again only when its size or time changed.
 It is notional on a flat-rate plan. It does **not** model fast mode, service tiers, server tool
 fees or batch discounts. A model without a price keeps its tokens and shows `unknown`.
 Costs that Claude reported (`✓`) are summed separately and never mixed into the estimate.
+The Ledger also draws tokens per hour (last 7 days) and cost per day as charts (`docs/CHARTS.md`).
 Press `$` to hide or show every USD figure; tokens always stay.
 
 ## Keys (Ledger view)

@@ -14,6 +14,10 @@ use tokio_util::sync::CancellationToken;
 
 const CONFIG: &str = include_str!("../../../examples/neil.toml");
 
+/// A plugin subscription whose `tsuga-metrics.metric` points feed a Feed chart (seeded below).
+const TSUGA_SUB: &str =
+    "\n[[subscription]]\nid = \"tsuga\"\nkind = \"plugin\"\nplugin = \"tsuga-metrics\"\n";
+
 /// Web-surface extras for `NEIL_DEMO_WEB`: a view of every session that is not done.
 const WEB_EXTRA: &str = r#"
 [[queue]]
@@ -841,8 +845,8 @@ pub async fn run() -> Result<ExitCode> {
         .ok()
         .and_then(|p| p.parse::<u16>().ok());
     let mut cfg = match web_port {
-        Some(_) => neil_core::config::load_str(&format!("{CONFIG}{WEB_EXTRA}"))?,
-        None => neil_core::config::load_str(CONFIG)?,
+        Some(_) => neil_core::config::load_str(&format!("{CONFIG}{TSUGA_SUB}{WEB_EXTRA}"))?,
+        None => neil_core::config::load_str(&format!("{CONFIG}{TSUGA_SUB}"))?,
     };
     if let Some(port) = web_port {
         let web = &mut cfg.surface.web;
@@ -1367,6 +1371,60 @@ fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> 
             now - ago,
         )
     };
+    // --- charts: PR flow / CI / time to merge over 14 days, tokens per hour over 7 days, feed
+    // events over 48 h, and a day of `tsuga-metrics.metric` points (as a plugin poll stores them).
+    for n in 0..14i64 {
+        let day_ago = (13 - n) * 86_400;
+        for k in 0..(1 + n % 3) {
+            let num = 100 + n * 3 + k;
+            let seen = day_ago + 6 * 3600 + k * 1800;
+            ev(seen, "pr.seen", json!({"number": num}))?;
+            ev(seen - 600, "pr.checks_passed", json!({"number": num}))?;
+            if (n + k) % 4 == 0 {
+                ev(seen - 300, "pr.checks_failed", json!({"number": num}))?;
+            }
+            if (n + k) % 5 != 4 && day_ago > 3600 * 12 {
+                ev(
+                    seen - (2 + (n * 7 + k * 3) % 20) * 3600,
+                    "pr.merged",
+                    json!({"number": num}),
+                )?;
+            }
+        }
+    }
+    for h in 0..7 * 24i64 {
+        let k = 1 + (h * 37 % 11) as u64;
+        db.add_usage_hour(&neil_storage::UsageHourRow {
+            profile: "work".into(),
+            hour: (now / 3600 - h) * 3600,
+            model: "claude-sonnet-4-5".into(),
+            input: 4_000 * k,
+            output: 900 * k,
+            cache_read: 60_000 * k,
+            cache_write_5m: 3_000 * k,
+            cache_write_1h: 0,
+            messages: 5 * k,
+        })?;
+    }
+    for h in 0..48i64 {
+        for k in 0..(h * 5 % 4) {
+            ev(
+                h * 3600 + k * 120 + 60,
+                "gh.push",
+                json!({"sub": "acme-deploys", "repo": "acme/api", "actor": "jo-lin", "title": "push"}),
+            )?;
+        }
+    }
+    for h in 0..24i64 {
+        for (series, base) in [("errors", 3), ("warnings", 9)] {
+            ev(
+                h * 3600,
+                "tsuga-metrics.metric",
+                json!({"plugin": "tsuga-metrics", "sub": "tsuga", "chart": "log levels",
+                    "series": series, "value": base + (h * 7 + base) % 6, "unit": "logs"}),
+            )?;
+        }
+    }
     ev(
         240,
         "gh.review_requested",
@@ -1810,7 +1868,7 @@ mod tests {
             ids.insert(k, id);
         }
         seed_hub(&db, &ids, now).unwrap();
-        let cfg = Arc::new(neil_core::config::load_str(CONFIG).unwrap());
+        let cfg = Arc::new(neil_core::config::load_str(&format!("{CONFIG}{TSUGA_SUB}")).unwrap());
         let runner = Arc::new(neil_runner::Runner::new(
             neil_runner::ProcessExec::new(),
             neil_runner::RunnerPolicy::with_writes(&[]).unwrap(),
@@ -1838,6 +1896,14 @@ mod tests {
             panic!()
         };
         assert!(!l.rows.is_empty() && !l.sessions.is_empty());
+        assert!(l.charts.iter().any(|c| !c.is_empty()));
+        assert!(p.charts.iter().any(|c| !c.is_empty()));
+        assert!(f.charts.iter().any(|c| !c.is_empty()));
+        assert!(
+            f.charts
+                .iter()
+                .any(|c| c.key == "plugin.tsuga-metrics.log levels")
+        );
         let Some(ViewData::Diary(d)) = hub.load(ViewId::Diary) else {
             panic!()
         };

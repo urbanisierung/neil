@@ -217,6 +217,13 @@ title = "Start a session on this issue"
 args_json)`. The app supplies `HostConfig::secrets` (a `SecretStore`
 over the keychain) and, optionally, a custom `transport`.
 
+### Charts: `<plugin>.metric` events
+
+A plugin with `poll` and `emit-events` that declares `[[emits]] kind = "<plugin>.metric"` gets
+a line chart in the Feed (and the Charts overlay) with no WIT change. Emit data
+`{"chart": "...", "series": "...", "value": <number>, "ts": <unix secs, optional>, "unit": "..."}`.
+Metric events are not listed as Feed rows. See `docs/CHARTS.md` and `examples/plugins/tsuga-metrics/`.
+
 ## Manifest (`plugin.toml`)
 
 ```toml

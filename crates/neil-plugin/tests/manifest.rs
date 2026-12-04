@@ -243,3 +243,15 @@ fn v1_cannot_ask_for_v2_capabilities() {
     let s = OK.replace("\"notify\"", "\"notify\", \"kv\"");
     assert!(PluginManifest::from_toml(&s).is_err());
 }
+
+#[test]
+fn tsuga_metrics_example_manifest_is_valid() {
+    let p = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/plugins/tsuga-metrics/plugin.toml"
+    );
+    let m = PluginManifest::from_toml(&std::fs::read_to_string(p).unwrap()).unwrap();
+    assert_eq!((m.name.as_str(), m.api), ("tsuga-metrics", 2));
+    assert_eq!(m.emits[0].kind, "tsuga-metrics.metric");
+    assert_eq!(m.poll.unwrap().every_secs, 300);
+}
