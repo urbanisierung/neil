@@ -99,6 +99,9 @@ pub fn gather(db: &Db, cfg: &Config, now: i64) -> Vec<Owned> {
         for h in db
             .usage_hours(Some(&p), from, now + 3600)
             .unwrap_or_default()
+            .into_iter()
+            // per-hour spend rows (cloud_api_source::SPEND_MODEL_PREFIX) are money, not tokens
+            .filter(|h| !h.model.starts_with("spend:"))
         {
             *tokens.entry(h.hour / 3600).or_default() += (h.input + h.output) as f64;
         }
