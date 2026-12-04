@@ -206,6 +206,10 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `source.id` | Short name of an outside feed Neil reads (pull requests). | none |
 | `source.kind` | The kind of outside feed, for example `github_pr`. | none |
 | `source.every_secs` | How often Neil reads that feed. | `60` |
+| `source.repos` | `cloud_discovery`: repositories (owner/name) always watched for cloud sessions. | none |
+| `source.scan_account` | `cloud_discovery`: also find repositories from your own push events. | `true` |
+| `source.all_branches` | `cloud_discovery`: not implemented yet. | `false` |
+| `source.adopt_max_age_days` | `cloud_discovery`: sessions whose last commit is older are not added. | `30` |
 | `subscription.id` | Short name of something outside Neil you watch. | none |
 | `subscription.kind` | What to watch: `github` repositories or a `claude` connector. | none |
 | `subscription.enabled` | Turn this subscription on or off. | `true` |

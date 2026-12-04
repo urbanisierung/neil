@@ -22,24 +22,30 @@ fn example_loads_and_validates() {
     let c = load_str(EX).unwrap();
     validate(&c, &ctx(&ok)).unwrap();
     assert_eq!(c.repos[0].match_globs, ["acme/api*"]);
-    assert_eq!(c.state.len(), 13);
+    assert_eq!(c.state.len(), 15);
 }
 
-/// The cloud status states of the example exist and follow `session.cloud_status`.
+/// The cloud discovery states of the example follow `session.discovered` / `session.cloud_activity`.
 #[test]
-fn example_has_the_cloud_status_states() {
+fn example_has_the_cloud_discovery_states() {
     let c = load_str(EX).unwrap();
-    for (name, st) in [
-        ("cloud_busy", "busy"),
-        ("cloud_idle", "idle"),
-        ("cloud_done", "done"),
+    for (name, ev) in [
+        ("discovered", "session.discovered"),
+        ("cloud_active", "session.cloud_activity"),
+        ("cloud_quiet", "session.cloud_activity"),
+        ("cloud_stale", "session.cloud_activity"),
+        ("cloud_done", "session.cloud_activity"),
     ] {
         let s = c.state.iter().find(|s| s.name == name).unwrap();
         assert!(
-            s.enter.contains("session.cloud_status") && s.enter.contains(st),
+            s.enter.contains(ev) && (name == "discovered" || s.enter.contains(name)),
             "{name}"
         );
     }
+    for gone in ["cloud_busy", "cloud_idle"] {
+        assert!(c.state.iter().all(|s| s.name != gone), "{gone}");
+    }
+    assert!(c.source.iter().any(|s| s.kind == "cloud_discovery"));
 }
 
 #[test]
@@ -117,4 +123,18 @@ fn layered_missing_skipped_and_defaults() {
         load_layered(&[d.path().join("missing.toml")]).unwrap(),
         want
     );
+}
+
+#[test]
+fn cloud_discovery_source_defaults_and_validation() {
+    let c = load_str("[[source]]\nid = \"c\"\nkind = \"cloud_discovery\"\n").unwrap();
+    let s = &c.source[0];
+    assert!(s.repos.is_empty() && s.scan_account && !s.all_branches);
+    assert_eq!(s.adopt_max_age_days, 30);
+    let bad = load_str(
+        "[[source]]\nid = \"c\"\nkind = \"cloud_discovery\"\nrepos = [\"nope\"]\nadopt_max_age_days = 0\n",
+    )
+    .unwrap();
+    let errs = validate(&bad, &ctx(&ok)).unwrap_err();
+    assert_eq!(errs.len(), 2, "{errs:?}");
 }

@@ -41,6 +41,17 @@ id = "prs"
 kind = "github_pr"
 every_secs = 60
 
+# Find and follow Claude Code cloud sessions you did not start from Neil (phone, web, other
+# machine): reads the `claude/*` branches and `Claude-Session` commit trailers on GitHub
+# with your local `gh` login (docs/design/cloud-discovery.md). Nothing is written to GitHub.
+[[source]]
+id = "cloud"
+kind = "cloud_discovery"
+every_secs = 60
+# repos = ["acme/api"]        # always watch these (profile repos are added automatically)
+# scan_account = true         # also find repos from your own push events
+# adopt_max_age_days = 30     # ignore sessions whose last commit is older
+
 # Subscriptions: watch things outside Neil and react (docs/SUBSCRIPTIONS.md).
 # GitHub: polled with `gh api` (ETag, so an unchanged repository costs nothing).
 [[subscription]]
@@ -120,24 +131,37 @@ name = "in_cloud"
 light = "green"
 enter = 'event.kind == "session.in_cloud"'
 
-# A pull request of a cloud session was found on GitHub: its result is back.
-# Live status from the hook of `neil sessions cloud-hook --setup-script` (docs/CLOUD_FOLLOW.md):
-# a turn is running / the turn ended, waiting for you / the session ended.
+# Cloud sessions Neil follows from what they push to GitHub (docs/design/cloud-discovery.md):
+# found (`session.discovered`, also for sessions started on the phone or the web), then
+# `session.cloud_activity` with the age of the last commit: under 15 min, under 24 h, older.
+# Push activity, not busy/idle of the turn.
 [[state]]
-name = "cloud_busy"
-light = "green"
-enter = 'event.kind == "session.cloud_status" && event.data.state == "busy"'
-
-[[state]]
-name = "cloud_idle"
+name = "discovered"
 light = "blue"
-enter = 'event.kind == "session.cloud_status" && event.data.state == "idle"'
+enter = 'event.kind == "session.discovered"'
 
+[[state]]
+name = "cloud_active"
+light = "green"
+enter = 'event.kind == "session.cloud_activity" && event.data.state == "cloud_active"'
+
+[[state]]
+name = "cloud_quiet"
+light = "blue"
+enter = 'event.kind == "session.cloud_activity" && event.data.state == "cloud_quiet"'
+
+[[state]]
+name = "cloud_stale"
+light = "grey"
+enter = 'event.kind == "session.cloud_activity" && event.data.state == "cloud_stale"'
+
+# The branch is gone from GitHub (merged and deleted, or abandoned).
 [[state]]
 name = "cloud_done"
 light = "grey"
-enter = 'event.kind == "session.cloud_status" && event.data.state == "done"'
+enter = 'event.kind == "session.cloud_activity" && event.data.state == "cloud_done"'
 
+# A pull request of a cloud session was found on GitHub: its result is back.
 [[state]]
 name = "cloud_pr"
 light = "blue"

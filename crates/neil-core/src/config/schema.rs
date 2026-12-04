@@ -200,10 +200,25 @@ cfg!(
         pub kind: String,
         #[serde(default = "d_60")]
         pub every_secs: u64,
+        /// `cloud_discovery`: repositories (`owner/name`) always watched for cloud sessions.
+        #[serde(default)]
+        pub repos: Vec<String>,
+        /// `cloud_discovery`: also find repositories from the user's own push events.
+        #[serde(default = "d_true")]
+        pub scan_account: bool,
+        /// `cloud_discovery`: not implemented yet (accepted, ignored): non-`claude/` branches.
+        #[serde(default)]
+        pub all_branches: bool,
+        /// `cloud_discovery`: sessions whose last commit is older are not adopted.
+        #[serde(default = "d_30")]
+        pub adopt_max_age_days: u64,
     }
 );
 fn d_60() -> u64 {
     60
+}
+fn d_30() -> u64 {
+    30
 }
 
 cfg!(

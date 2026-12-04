@@ -36,6 +36,22 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
         cfg.subscription.iter().map(|x| x.id.as_str()),
         &mut e,
     );
+    for s in &cfg.source {
+        for (i, r) in s.repos.iter().enumerate() {
+            if r.parse::<crate::RepoSlug>().is_err() {
+                e.push(ConfigError::invalid(
+                    format!("source[{}].repos[{i}]", s.id),
+                    format!("{r:?} is not owner/name"),
+                ));
+            }
+        }
+        if s.adopt_max_age_days == 0 {
+            e.push(ConfigError::invalid(
+                format!("source[{}].adopt_max_age_days", s.id),
+                "must be at least 1",
+            ));
+        }
+    }
     for s in &cfg.subscription {
         e.extend(super::subscription::validate_subscription(s));
     }
