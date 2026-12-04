@@ -655,6 +655,28 @@ const CORE: &[ActionSpec] = &[
         NO
     ),
     sp!(
+        Action::OpenCloudGuide,
+        "open_cloud_guide",
+        "try cloud discovery (guide)",
+        &[],
+        G,
+        true,
+        Some("View"),
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::SpawnWithPrompt(String::new()),
+        "",
+        "",
+        &[],
+        G,
+        false,
+        NO,
+        NOL,
+        OVERLAY
+    ),
+    sp!(
         Action::AddTool,
         "add_tool",
         "add a CLI tool (in the integrations hub)",
@@ -1702,6 +1724,8 @@ kinds! {
     Action::OpenIntegrations(_) => "OpenIntegrations",
     Action::AddTool => "AddTool",
     Action::OpenCapabilities => "OpenCapabilities",
+    Action::OpenCloudGuide => "OpenCloudGuide",
+    Action::SpawnWithPrompt(_) => "SpawnWithPrompt",
     Action::OpenHelp => "OpenHelp",
     Action::ConfigureWithClaude(_) => "ConfigureWithClaude",
     Action::OpenDocs(_) => "OpenDocs",

@@ -117,6 +117,8 @@ pub enum Cmd {
     OpenAddTool,
     /// Open "What can I do" (the shell builds it from the registry).
     OpenCapabilities,
+    /// Open the "Try cloud discovery" guide (the shell runs its checks off the UI thread).
+    OpenCloudGuide,
     /// "Configure with Claude" for one capability or (`None`) everything. Slice 5 starts the
     /// session; until then the shell shows the command line to run.
     ConfigureWithClaude(Option<&'static str>),
@@ -586,6 +588,26 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         Action::OpenCapabilities => {
             st.help = false;
             vec![Cmd::OpenCapabilities]
+        }
+        Action::OpenCloudGuide => {
+            st.help = false;
+            st.capabilities = None;
+            vec![Cmd::OpenCloudGuide]
+        }
+        Action::SpawnWithPrompt(text) => {
+            let id = spawn_wizard_id(ctx.cfg);
+            let Some(w) = ctx.cfg.wizard.iter().find(|w| w.id == id) else {
+                return toast(st, "No new-session wizard is configured");
+            };
+            let run = fresh_run(st, ctx.cfg, w, None);
+            st.wizard = Some(run);
+            st.input.clear();
+            // The text lands in the task step when it is reached, and counts as the task.
+            st.follow_task.clone_from(&text);
+            st.follow_note = text;
+            st.choice = 0;
+            st.mode = Mode::Wizard;
+            vec![]
         }
         Action::OpenHelp => {
             st.capabilities = None;

@@ -85,6 +85,8 @@ impl ConfigFile {
 pub enum Act {
     OpenSetup(Page),
     OpenIntegrations,
+    /// The in-app guide "Try cloud discovery".
+    OpenCloudGuide,
     Create(&'static str),
     EditFile(ConfigFile),
     Docs,
@@ -363,6 +365,25 @@ pub static ALL: &[Capability] = &[
         setup: Some(Page::Config),
         primary: Act::OpenSetup(Page::Config),
         check: |c| setup_page(c, Page::Config, Status::Default),
+    },
+    Capability {
+        id: "sessions.cloud_discovery",
+        title: "Cloud discovery",
+        summary: "Find cloud sessions you started on the phone or the web, and follow them. Try it step by step.",
+        category: Category::Sessions,
+        sections: &["source"],
+        files: &[ConfigFile::NeilToml],
+        commands: &[],
+        docs: "docs/CLOUD_FOLLOW.md",
+        setup: None,
+        primary: Act::OpenCloudGuide,
+        check: |c| {
+            if c.cfg.source.iter().any(|s| s.kind == "cloud_discovery") {
+                (Status::Ready, None)
+            } else {
+                (Status::Default, Some("not enabled".into()))
+            }
+        },
     },
     Capability {
         id: "sessions.local",

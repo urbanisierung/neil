@@ -597,7 +597,8 @@ pub fn check_state(st: &crate::model::UiState, cfg: &Config) -> InputCheck {
     };
     // A follow-up's prefilled note alone says nothing to do: it counts as empty.
     let note = st.follow_note.trim();
-    if !note.is_empty()
+    if st.follow_task != st.follow_note
+        && !note.is_empty()
         && st.input.trim() == note
         && let Some(v) = run.current(w, cfg).filter(|v| v.kind != "choice")
     {

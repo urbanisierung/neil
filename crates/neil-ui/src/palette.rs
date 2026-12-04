@@ -312,6 +312,7 @@ fn commands(
     }
     add("Keyboard shortcuts", "view", Action::ToggleHelp);
     add("What can I do", "overview", Action::OpenCapabilities);
+    add("Try cloud discovery", "onboarding", Action::OpenCloudGuide);
     v
 }
 

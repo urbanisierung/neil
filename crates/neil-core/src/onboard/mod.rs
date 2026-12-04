@@ -2,6 +2,7 @@
 
 pub mod answers;
 pub mod claude_env;
+pub mod cloud_source;
 pub mod detect;
 pub mod pick;
 pub mod probe;

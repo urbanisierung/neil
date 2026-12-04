@@ -28,6 +28,7 @@ pub fn primary(c: &Capability) -> (Action, &'static str) {
     match c.primary {
         Act::OpenSetup(p) => (Action::OpenSetupPage(p), "Set up"),
         Act::OpenIntegrations => (Action::OpenIntegrations(None), "Open"),
+        Act::OpenCloudGuide => (Action::OpenCloudGuide, "Try it"),
         Act::Create("tool") => (Action::AddTool, "Add a tool"),
         Act::Create(_)
         | Act::Docs

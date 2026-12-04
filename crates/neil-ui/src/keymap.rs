@@ -322,6 +322,10 @@ pub enum Action {
     AddTool,
     /// "What can I do": every capability with its status and one action (`open_capabilities`).
     OpenCapabilities,
+    /// The "Try cloud discovery" guide (`open_cloud_guide`).
+    OpenCloudGuide,
+    /// The new-session wizard with this text waiting in its task step (the guide's test prompt).
+    SpawnWithPrompt(String),
     /// The `?` overlay on its "Keys" tab (the other tab of the "What can I do" overlay).
     OpenHelp,
     /// "Configure with Claude" for one capability (its id) or globally (`None`). Palette /

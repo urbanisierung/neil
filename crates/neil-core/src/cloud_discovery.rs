@@ -112,6 +112,73 @@ pub fn parse_user_events(json: &str) -> Vec<PushedRef> {
     out
 }
 
+/// A `claude/*` push seen in the event feed, with the feed's own `public` flag (`None` when the
+/// feed does not say). Used by the in-app guide to mark private repositories.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PushedRepo {
+    pub repo: String,
+    pub branch: String,
+    pub public: Option<bool>,
+}
+
+/// Like [`parse_user_events`], with the `public` flag of the first event that names each branch.
+pub fn parse_user_events_vis(json: &str) -> Vec<PushedRepo> {
+    let Ok(Value::Array(evs)) = serde_json::from_str::<Value>(json) else {
+        return vec![];
+    };
+    let mut out: Vec<PushedRepo> = vec![];
+    for e in &evs {
+        let one = serde_json::to_string(&[e]).unwrap_or_default();
+        for p in parse_user_events(&one) {
+            if out.iter().any(|o| o.repo == p.repo && o.branch == p.branch) {
+                continue;
+            }
+            out.push(PushedRepo {
+                repo: p.repo,
+                branch: p.branch,
+                public: e["public"].as_bool(),
+            });
+        }
+    }
+    out
+}
+
+/// What `gh api -i user` says about the login, reduced: the login and whether the token
+/// carries the `repo` scope (`None`: the `x-oauth-scopes` header is absent, as for
+/// fine-grained tokens). Never the token, never other headers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GhLogin {
+    pub login: Option<String>,
+    pub repo_scope: Option<bool>,
+}
+
+/// Reduce the raw output of `gh api -i user` (status line, headers, blank line, body).
+pub fn parse_gh_login(raw: &str) -> GhLogin {
+    let (head, body) = raw
+        .split_once("\r\n\r\n")
+        .or_else(|| raw.split_once("\n\n"))
+        .unwrap_or((raw, ""));
+    let repo_scope = head.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.trim()
+            .eq_ignore_ascii_case("x-oauth-scopes")
+            .then(|| v.split(',').any(|s| s.trim() == "repo"))
+    });
+    GhLogin {
+        login: parse_user_login(body),
+        repo_scope,
+    }
+}
+
+/// The session branches of a `matching-refs/heads/claude/` reply that are status branches
+/// (`claude/neil-status/<id>`), as ids.
+pub fn status_ids(refs_json: &str) -> Vec<String> {
+    parse_refs(refs_json)
+        .into_iter()
+        .filter_map(|(b, _)| status_branch_id(&b).map(str::to_string))
+        .collect()
+}
+
 fn valid_repo(s: &str) -> bool {
     let ok = |p: &str| {
         !p.is_empty()
@@ -418,5 +485,49 @@ mod tests {
         assert_eq!(root_index(&g, |x| x.key == "c"), Some(2));
         assert_eq!(root_index(&g, |x| x.key != "a"), Some(1));
         assert_eq!(root_index(&[], |_| false), None);
+    }
+}
+
+#[cfg(test)]
+mod guide_tests {
+    use super::*;
+
+    #[test]
+    fn events_keep_the_public_flag() {
+        let j = r#"[
+          {"type":"PushEvent","public":false,"repo":{"name":"me/priv"},"payload":{"ref":"refs/heads/claude/a"}},
+          {"type":"PushEvent","public":true,"repo":{"name":"me/pub"},"payload":{"ref":"refs/heads/claude/b"}},
+          {"type":"PushEvent","repo":{"name":"me/unk"},"payload":{"ref":"refs/heads/claude/c"}},
+          {"type":"PushEvent","public":true,"repo":{"name":"me/x"},"payload":{"ref":"refs/heads/main"}}]"#;
+        let v = parse_user_events_vis(j);
+        let got: Vec<_> = v.iter().map(|p| (p.repo.as_str(), p.public)).collect();
+        assert_eq!(
+            got,
+            [
+                ("me/priv", Some(false)),
+                ("me/pub", Some(true)),
+                ("me/unk", None)
+            ]
+        );
+    }
+
+    #[test]
+    fn gh_login_reduces_headers_and_body() {
+        let raw = "HTTP/2.0 200 OK\r\nX-Oauth-Scopes: gist, read:org, repo\r\nAuthorization: token ghp_SECRET\r\n\r\n{\"login\":\"octo\"}";
+        let g = parse_gh_login(raw);
+        assert_eq!(g.login.as_deref(), Some("octo"));
+        assert_eq!(g.repo_scope, Some(true));
+        let no = parse_gh_login("HTTP/2.0 200 OK\nx-oauth-scopes: gist\n\n{\"login\":\"o\"}");
+        assert_eq!(no.repo_scope, Some(false));
+        let fine = parse_gh_login("HTTP/2.0 200 OK\netag: x\n\n{\"login\":\"o\"}");
+        assert_eq!(fine.repo_scope, None);
+        assert!(!format!("{g:?}").contains("SECRET"));
+    }
+
+    #[test]
+    fn status_ids_pick_only_status_branches() {
+        let j = r#"[{"ref":"refs/heads/claude/neil-status/cse_1","object":{"sha":"a"}},
+                    {"ref":"refs/heads/claude/work","object":{"sha":"b"}}]"#;
+        assert_eq!(status_ids(j), ["cse_1"]);
     }
 }

@@ -111,6 +111,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::OpenIntegrations(_)
         | Cmd::OpenAddTool
         | Cmd::OpenCapabilities
+        | Cmd::OpenCloudGuide
         | Cmd::ConfigureWithClaude(_)
         | Cmd::ApplyQuickFix(_) => Ok(()),
     };

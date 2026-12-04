@@ -322,6 +322,9 @@ pub struct UiState {
     /// The note a follow-up prefilled into the wizard's task input (`next_steps.rs`): the
     /// untouched note alone is not a task.
     pub follow_note: String,
+    /// The prefilled note is itself the task (the cloud guide's test prompt), not a mere
+    /// reference to edit.
+    pub follow_task: String,
     /// Collapsed fleet groups (by group key).
     pub collapsed: BTreeSet<String>,
     /// Fleet order: by name (rows never move when a light changes) instead of by urgency.
@@ -400,6 +403,8 @@ pub struct UiState {
     pub integrations: Option<crate::integrations::HubInfo>,
     /// The "What can I do" overlay while it is open.
     pub capabilities: Option<crate::capabilities::CapUi>,
+    /// The "Try cloud discovery" guide (`cloud_guide.rs`).
+    pub cloud_guide: Option<crate::cloud_guide::CloudGuide>,
     /// The memory overlay (read-only) while it is open.
     pub memory: Option<crate::views::diary::memory::MemoryUi>,
     /// Session info panel (`Shift+S`) instead of the inspector.
