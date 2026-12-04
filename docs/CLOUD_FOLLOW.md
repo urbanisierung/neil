@@ -79,82 +79,70 @@ claude refuses it for accounts that do not have it.
   substring `not enabled for your account`).
 * Attach on an account where it is enabled.
 
-## Live status: the status branch (opt-in, no repository commit)
+## Discovery: sessions Neil did not start
 
-claude has no CLI, webhook or public API for a cloud session's status. (The `--teleport`
-picker reads the private `GET /v1/code/sessions` with claude's own token. Neil does not call
-that endpoint and does not read the token.) What cloud sessions *can* do is run hooks and
-push `claude/*` branches. Neil uses both.
+A cloud session you start on your phone or on the web is not known to Neil. Neil finds it
+from what the session leaves on GitHub, with your own local `gh` login (source
+`kind = "cloud_discovery"`, in the example config). No hook, no setup script and no secret is
+involved. Nothing is installed in or sent to the cloud session. Neil writes nothing remote
+except one thing: it deletes leftover `claude/neil-status/*` branches of the old status hook,
+once, only in a repository where it already has a checkout.
 
-**Hook.** `neil sessions cloud-hook --setup-script` prints a bash script (94 lines, at most
-154 bytes per line; the environment box allows 100 and 200). Paste it into the setup script
-of your claude.ai cloud environment. It installs `~/.claude/hooks/neil-status.sh` and merges
-the hook entries into `~/.claude/settings.json` (user level: any repository, no commit). It
-is idempotent and always exits 0. A `settings.json` it cannot parse is left alone. It needs
-`python3` for the merge; without it only the script file is installed.
+**What is read** (all read-only `gh api` calls with ETag):
 
-| Hook event | Meaning |
+1. Your own push events (`users/<login>/events`): a push to a `claude/*` branch tells Neil
+   which repository to watch. This is why a phone session needs no Neil config.
+2. The `claude/*` branches of each watched repository (`git/matching-refs/heads/claude/`).
+3. For a branch that changed: its last 50 commits. Each commit of a cloud session ends with
+   `Claude-Session: https://claude.ai/code/session_<id>`. That trailer is the session id.
+   One branch can hold many sessions; Neil splits them by trailer.
+
+A session Neil has not seen gets a row: location cloud, status exited, state `discovered`,
+event `session.discovered {repo, branch, url}`. A session Neil started, or already archived,
+gets no second row. A `claude/*` branch with no trailer at all gets one row without a
+claude.ai link.
+
+**States.** They show push activity, not whether the turn is busy or idle (events
+`session.cloud_activity {branch, last_commit_at, commits, state}`):
+
+| State | Meaning |
 |---|---|
-| `UserPromptSubmit` | `busy` |
-| `Stop` | `idle` (the turn ended; the session waits for you) |
-| `SessionEnd` | `done` |
-| `SubagentStart` / `SubagentStop` | subagent list: id, type, `running` / `done` |
-| `PostToolUse` on `mcp__claude-code-remote__create_session` | ids of the cloud sessions this one started (`children`) |
+| `cloud_active` | last commit less than 15 minutes ago |
+| `cloud_quiet` | last commit less than 24 hours ago |
+| `cloud_stale` | last commit 24 hours ago or more |
+| `cloud_pr` | a PR exists (as before; activity never overwrites it) |
+| `cloud_done` | the branch is gone (a merged PR usually deletes it) |
 
-**What the hook does.** Plain `sh` and `git`. No model, no agent, no token spent. It prints
-nothing (not to stdout, which `UserPromptSubmit` would add to Claude's context, and not to
-stderr) and always exits 0. It builds the JSON with sorted keys, then one orphan commit with
-exactly one file, `status.json`, using plumbing only (`hash-object -w`, `mktree`,
-`commit-tree`). The commit has a fixed author, committer and date, so the same status is
-the same commit hash on every machine, and a second identical event pushes nothing. A commit
-with only that file starts no CI workflow. It never touches the work tree, the real index,
-the session branch or (after the push) the checkout's refs: some git versions write a
-remote-tracking ref when pushing, and the hook deletes it again. The push is `git push --force` to
-`claude/neil-status/<id>` (`<id>` = the session id without `session_` / `cse_`), in the
-background (`setsid`, 20 s `timeout`). A small state file per session lives in
-`~/.claude/neil-status/<id>/`.
+**Tree.** Sessions on the same repository and branch are grouped: the one with the oldest
+commit is the root, the others are its children, shown as "same branch (inferred)". A
+session Neil started stays the root of its branch.
 
-```json
-{"children":["01Kid"],"state":"busy","subagents":[{"id":"a1b2","state":"running","type":"Explore"}],"v":1}
+**Limits.**
+
+* A session with no commit yet, or with no repository, is invisible. It appears at its first push.
+* There is no true parent and child between cloud sessions, and no cloud subagents. Nothing on
+  GitHub shows them. Only the inferred same-branch grouping exists.
+* One `gh` login is used for everything (`gh auth switch` decides which).
+* A branch that is deleted while Neil is closed is not noticed as `cloud_done`.
+* After a restart, a repository that is not in your config is found again at your next push.
+* Branches not under `claude/` are not found (`all_branches` is not implemented yet).
+
+**Config.** The example config has this; `scan_account = false` turns off the event scan.
+
+```toml
+[[source]]
+id = "cloud"
+kind = "cloud_discovery"
+every_secs = 60
+# repos = ["acme/api"]     # always watch these (profile repos are added automatically)
+# scan_account = true      # find repositories from your own push events
+# adopt_max_age_days = 30  # ignore sessions whose last commit is older
 ```
 
-**Neil side.** With the user's own git login (no secret passes through Neil), in the
-session's checkout, all new read-only runner shapes with `protocol.ext.allow=never`:
-
-1. `git ls-remote --refs origin 'refs/heads/claude/neil-status/*'` (`git_ls_remote_status`),
-   once per checkout and poll, for cloud sessions in `in_cloud`, `cloud_busy`, `cloud_idle`
-   or `cloud_pr`.
-2. A branch whose commit is new: `git fetch --no-tags --no-write-fetch-head --refmap= origin
-   refs/heads/claude/neil-status/<id>` (`git_fetch_status`: that ref only, no local ref, no
-   `FETCH_HEAD`) and `git cat-file blob <commit>:status.json` (`git_cat_status`).
-3. `status.json` is parsed strictly (version, state, id characters). Each change becomes
-   `session.cloud_status { state, subagents, children }`; states `cloud_busy` (green),
-   `cloud_idle` (blue), `cloud_done` (grey) are in `examples/neil.toml`. `cloud_pr` still
-   comes from PR discovery.
-4. When the session is done, or archived, Neil deletes the branch:
-   `git push origin --delete refs/heads/claude/neil-status/<id>` (`git_delete_status`). This
-   is the only `git push` Neil runs; `deny_scan` accepts exactly that argv tail. The cloud
-   git proxy refuses deletes from inside a cloud session, so the cleanup is Neil's job.
-   Neil tries once per run; a failed delete leaves a stale branch you can delete by hand.
-
-**What the proxy allows** (probe-tested from inside a cloud session on 2026-12-03): create
-and force-update of `claude/*` branches yes; delete (`git push --delete` and the REST API)
-no; `refs/neil/*` no; commit-status API writes no. That is why the older `refs/neil/<id>/…`
-marker refs were removed, and why the status lives on a branch.
-
-**Unverified: whether cloud claude loads the user-level `~/.claude/settings.json` that the
-setup script writes.** The hook files are verified on a local scratch repository with a bare
-origin (tests in `crates/neil-core/src/cloud_hook.rs`). Also unverified: that `$HOME` of the
-setup script is the `$HOME` of the session's claude; that the `SubagentStart` /
-`SubagentStop` / `PostToolUse` hook input has the fields the script reads (`agent_id`,
-`agent_type`, `tool_response` with a `session_…` id); that the hook runs in the checkout (the
-script uses `CLAUDE_PROJECT_DIR`); that a detached background push survives the end of the
-hook process; and that Neil's checkout has an `origin` that is the same repository. If a
-check fails, nothing breaks: no status branch, no `cloud_busy` / `cloud_idle`, and
-`in_cloud` / `cloud_pr` as before.
-
-Child cloud sessions and subagents are in the stored `session.cloud_status` events. The
-Sessions tree does not draw them yet (see the changelog).
+**Traffic.** Per 60 s tick: one events call, one branch list per watched repository, and one
+commits call per branch that changed. Unchanged answers (304) cost no rate limit. At most 30
+repositories and 10 commit reads per tick. On 403, 429 or a missing `gh`, Neil backs off
+(doubling, at most 30 minutes). The design is in `docs/design/cloud-discovery.md`.
 
 ## How to verify on a logged-in machine
 
@@ -173,9 +161,14 @@ Sessions tree does not draw them yet (see the changelog).
    checkout is dirty. Then the branch is checked out and the conversation goes on locally.
    Restart Neil: "Resume session" is offered for it.
 
-5. Paste `neil sessions cloud-hook --setup-script` into the environment's setup script and
-   start a cloud session in it. Expected: `git ls-remote origin 'refs/heads/claude/neil-status/*'`
-   lists one branch; the session shows `cloud_busy`, then `cloud_idle` after the first turn;
-   when it ends it is `cloud_done` and the branch is gone.
+5. Discovery. Run `gh api users/<login>/events` and look for a `PushEvent` to a `claude/*`
+   branch of a **private** repository. (Not yet verified: the docs say private pushes are
+   listed for your own token.) Start a cloud session on your phone, make it commit, and
+   note when the event shows up (not yet verified: GitHub documents a delay of 30 seconds to
+   6 hours). Expected in Neil within a minute or two of the branch appearing:
+   a row in the repository's group with the `discovered` mark, state `cloud_active`, then
+   `cloud_quiet` after 15 minutes. Check by hand with
+   `gh api repos/<repo>/git/matching-refs/heads/claude/`. A session that has not committed
+   yet must not show up. A second session on the same branch shows as an indented child.
 
 Report any difference as a row in `docs/design/claude-wrapper-audit.md` section 4.

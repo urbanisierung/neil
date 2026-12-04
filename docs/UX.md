@@ -190,6 +190,8 @@ The fleet. Session keys (`a`, `y`, `x`, …) work only here. Rail on the left, t
 | `y` | answer yes (guarded) |
 | `z` | snooze 1 h / wake (marked: all) |
 
+**Cloud sessions found by Neil.** A cloud session you started on your phone or the web appears as a row with a quiet `discovered` mark (next to the `local` / `cloud` badge). Its light follows push activity, not the turn: `cloud_active` (green, last commit under 15 min), `cloud_quiet` (blue, under 24 h), `cloud_stale` (grey), `cloud_pr` (PR open) and `cloud_done` (branch gone). Sessions on the same branch are drawn as children of the oldest one. Hover the indent line: "same branch (inferred)". It is a guess from the branch, not a real parent link. Every child row keeps its own light. See [CLOUD_FOLLOW.md](CLOUD_FOLLOW.md).
+
 ### PRs
 
 Pull requests in five groups: needs me, waiting, mine (not from Neil), review requested. Rows come from Neil's sessions (the tracker) and from the external poller (`gh`, your own and review-requested PRs). The first row of the list is a group header; the center says so until you press `j`.

@@ -12,7 +12,7 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 | `[prompts]` | `base`, `layers` (`base < environment < repo < task`) |
 | `[[environments]]` | `id`, `cloud_env_id`, `prompt` |
 | `[[repos]]` | `slug`, `environment` (unset by default), `match` (globs), `prompt`, `policy` (`keelstack\|bosun\|none`), `[repos.review_flow]` `steps`, `reviewers`, `auto_merge` |
-| `[[source]]` | `id`, `kind` (`github_pr` active; others v0.4), `every_secs` |
+| `[[source]]` | `id`, `kind` (`github_pr` and `cloud_discovery`), `every_secs`; `cloud_discovery` also `repos`, `scan_account`, `all_branches`, `adopt_max_age_days` |
 | `[[state]]` | `name`, `light`, `enter`, `exit` (CEL; first matching `enter` wins, top-down) |
 | `[flow.<name>]` | `stages`, `stage.<s>.when`, `[[flow.<name>.problems]]` `name`, `when`, `light` |
 | `[[attention]]` | `name`, `when`, `priority`, `notify` |
@@ -286,6 +286,10 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `diary.summary_budget_usd` | Most US dollars one diary summary may spend. | `0.02` |
 | `diary.summary_max_per_day` | Most diary summaries per day. | `50` |
 <!-- config-docs:end -->
+
+### Cloud discovery source
+
+`[[source]] kind = "cloud_discovery"` finds cloud sessions you started outside Neil (phone, web). It reads GitHub with your local `gh` login and writes nothing. It adds a row for each session it finds, in state `discovered`, and then follows it with the states `cloud_active`, `cloud_quiet`, `cloud_stale`, `cloud_done` (events `session.discovered`, `session.cloud_activity`). `repos` lists repositories to watch always (repositories of your profiles are added). `scan_account` (default on) also finds repositories from your own push events. `adopt_max_age_days` skips sessions whose last commit is older. `all_branches` is read but not used yet. How it works and its limits: [CLOUD_FOLLOW.md](CLOUD_FOLLOW.md).
 
 ### Built-in states and attention rules
 
