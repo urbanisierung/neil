@@ -6,7 +6,10 @@
 //! Blocking (std process + one reader thread): call it from `spawn_blocking`.
 
 use crate::CommandLine;
-use neil_core::cloud_api::{self, CloudSession, ListAnswer, Unavailable};
+use neil_core::{
+    cloud_api::{self, CloudSession, ListAnswer, TranscriptPage, Unavailable},
+    limits::{self, LiveStatus},
+};
 use std::{
     io::{BufRead, BufReader, Read, Write},
     path::PathBuf,
@@ -26,6 +29,11 @@ pub const CLOUD_HOST_ARGS: &[&str] = &[
 ];
 /// Longest stdout line read; a longer one is cut (and then does not parse: "no answer").
 pub const MAX_LINE: u64 = 16 * 1024 * 1024;
+/// Longest wait for the `get_usage` answer after a list: an old CLI may never answer it, and the
+/// list must not wait a whole timeout for that.
+pub const USAGE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Most `rate_limit_event` lines kept per helper run.
+const MAX_LIVE: usize = 16;
 
 #[derive(Clone, Debug)]
 pub struct CloudHostSpec {
@@ -52,12 +60,17 @@ pub enum CloudHostError {
 }
 
 /// Result of one poll.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct CloudList {
     pub sessions: Vec<CloudSession>,
     /// True when the poll stopped before the end of the list (older pages were not read).
     pub partial: bool,
     pub pages: usize,
+    /// The `get_usage` body for the login, when the CLI answered it (experimental: parse with
+    /// `neil_core::limits::usage_from_value`). `None` never fails the list.
+    pub usage: Option<serde_json::Value>,
+    /// `rate_limit_event` lines the helper printed meanwhile (rare: no turn runs).
+    pub live: Vec<LiveStatus>,
 }
 
 /// Pure. The child gets exactly this environment (`env_clear` first): the allowlisted part of
@@ -80,6 +93,7 @@ struct Host {
     lines: Receiver<String>,
     timeout: Duration,
     next: u32,
+    live: Vec<LiveStatus>,
 }
 
 impl Host {
@@ -107,9 +121,10 @@ impl Host {
                     Ok(0) | Err(_) => return,
                     Ok(_) => {}
                 }
-                // Only control responses matter; session output is dropped here.
+                // Only control responses and limit events matter; other output is dropped here.
                 let line = String::from_utf8_lossy(&buf);
-                if line.contains("control_response") && tx.send(line.into_owned()).is_err() {
+                let keep = line.contains("control_response") || line.contains("rate_limit_event");
+                if keep && tx.send(line.into_owned()).is_err() {
                     return;
                 }
             }
@@ -120,6 +135,7 @@ impl Host {
             lines,
             timeout: spec.timeout,
             next: 0,
+            live: vec![],
         })
     }
 
@@ -129,17 +145,33 @@ impl Host {
         make: impl FnOnce(&str) -> String,
         parse: impl Fn(&str, &str) -> Option<T>,
     ) -> Result<T, CloudHostError> {
+        let timeout = self.timeout;
+        self.ask_within(timeout, make, parse)
+    }
+
+    fn ask_within<T>(
+        &mut self,
+        timeout: Duration,
+        make: impl FnOnce(&str) -> String,
+        parse: impl Fn(&str, &str) -> Option<T>,
+    ) -> Result<T, CloudHostError> {
         self.next += 1;
         let id = format!("neil-{}", self.next);
         let stdin = self.stdin.as_mut().ok_or(CloudHostError::NoAnswer)?;
         writeln!(stdin, "{}", make(&id))
             .and_then(|()| stdin.flush())
             .map_err(|_| CloudHostError::NoAnswer)?;
-        let until = Instant::now() + self.timeout;
+        let until = Instant::now() + timeout;
         loop {
             let left = until.saturating_duration_since(Instant::now());
             match self.lines.recv_timeout(left) {
                 Ok(line) => {
+                    if let Some(l) = limits::parse_rate_limit_event(&line) {
+                        if self.live.len() < MAX_LIVE {
+                            self.live.push(l);
+                        }
+                        continue;
+                    }
                     if let Some(a) = parse(&line, &id) {
                         return Ok(a);
                     }
@@ -193,7 +225,38 @@ pub fn list_sessions(
         }
         if stop || repeated || out.pages >= cloud_api::MAX_PAGES {
             out.partial = more;
-            return Ok(out);
+            break;
         }
     }
+    // Same helper, one more request: the login's usage. A missing answer is no failure.
+    let wait = spec.timeout.min(USAGE_TIMEOUT);
+    out.usage = host
+        .ask_within(
+            wait,
+            cloud_api::usage_request,
+            cloud_api::parse_usage_answer,
+        )
+        .ok()
+        .and_then(Result::ok);
+    out.live = std::mem::take(&mut host.live);
+    Ok(out)
+}
+
+/// One transcript page of `session_id` (the newest page the CLI gives without a cursor), at
+/// most `limit` entries. Starts and stops one helper process. Read once when a waiting row is
+/// opened, never polled.
+pub fn transcript(
+    spec: &CloudHostSpec,
+    session_id: &str,
+    limit: u32,
+) -> Result<TranscriptPage, CloudHostError> {
+    // checked before a process starts
+    cloud_api::transcript_request("x", session_id, None, limit)
+        .ok_or(CloudHostError::Unavailable(Unavailable::Unsupported))?;
+    let mut host = Host::start(spec)?;
+    host.ask(
+        |id| cloud_api::transcript_request(id, session_id, None, limit).unwrap_or_default(),
+        cloud_api::parse_transcript,
+    )?
+    .map_err(CloudHostError::Unavailable)
 }

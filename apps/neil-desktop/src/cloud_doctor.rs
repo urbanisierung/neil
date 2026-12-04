@@ -2229,6 +2229,7 @@ mod api_tests {
             ],
             partial: true,
             pages: 2,
+            ..Default::default()
         });
         let c = api_check("work", &ok, now, 3 * 86_400);
         assert_eq!(c.status, Status::Ok);
@@ -2265,6 +2266,7 @@ mod api_tests {
             sessions: vec![s("running", 60), s("requires_action", 90), s("idle", 600)],
             partial: false,
             pages: 1,
+            ..Default::default()
         });
         let text: String = [
             api_check("work", &ok, now, 3 * 86_400),

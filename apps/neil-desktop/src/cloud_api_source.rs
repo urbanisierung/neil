@@ -418,6 +418,7 @@ mod tests {
             sessions,
             partial: false,
             pages: 1,
+            ..Default::default()
         })
     }
 

@@ -19,8 +19,9 @@ pub use cloud_cli::{
     prompt_text_ok,
 };
 pub use cloud_host::{
-    CLOUD_HOST_ARGS, CloudHostError, CloudHostSpec, CloudList, command_for as cloud_host_command,
-    list_sessions as list_cloud_sessions,
+    CLOUD_HOST_ARGS, CloudHostError, CloudHostSpec, CloudList, USAGE_TIMEOUT,
+    command_for as cloud_host_command, list_sessions as list_cloud_sessions,
+    transcript as cloud_transcript,
 };
 pub use direct_api::DirectApiBackend;
 pub use fake::FakeBackend;

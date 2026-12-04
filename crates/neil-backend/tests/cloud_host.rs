@@ -104,8 +104,16 @@ fn lists_one_page_and_sends_no_user_message() {
     assert_eq!(l.sessions[0].repo.as_deref(), Some("acme/app"));
     assert_eq!(l.sessions[1].parent.as_deref(), Some(A));
     let requests = std::fs::read_to_string(d.path().join("requests")).unwrap();
-    assert_eq!(requests.lines().count(), 1);
+    // the list, then the usage of the login
+    assert_eq!(requests.lines().count(), 2);
     assert!(requests.contains(r#""subtype":"list_cloud_sessions""#));
+    assert!(
+        requests
+            .lines()
+            .nth(1)
+            .unwrap()
+            .contains(r#""subtype":"get_usage""#)
+    );
     assert!(!requests.contains(r#""type":"user""#));
     let env = std::fs::read_to_string(d.path().join("env")).unwrap();
     assert!(env.contains("CLAUDE_CONFIG_DIR=/profiles/work"));
@@ -131,7 +139,7 @@ fn follows_the_cursor_and_stops_at_an_old_page() {
     let requests = std::fs::read_to_string(d.path().join("requests")).unwrap();
     let second = requests.lines().nth(1).unwrap();
     assert!(second.contains(r#""cursor":"c1""#));
-    assert_eq!(requests.lines().count(), 2);
+    assert_eq!(requests.lines().count(), 3);
 }
 
 #[test]
@@ -192,4 +200,73 @@ fn unavailable_no_answer_and_missing_binary() {
         list_cloud_sessions(&spec, NOW, DAY),
         Err(CloudHostError::Spawn(_))
     ));
+}
+
+#[test]
+fn usage_and_rate_limit_events_ride_along() {
+    let _serial = serial();
+    let d = tempfile::tempdir().unwrap();
+    let list = format!(
+        r#"{{"status":"ok","sessions":[{{"id":"{A}","lifecycle_status":"active","last_event_at":"2026-12-04T10:59:00Z"}}]}}"#
+    );
+    let usage = r#"{"rate_limits_available":true,"subscription_type":"enterprise","rate_limits":{"five_hour":null,"spend":{"percent":42.5,"used":{"amount_minor":4250,"exponent":2,"currency":"USD"},"limit":{"amount_minor":10000,"exponent":2}}}}"#;
+    let event = r#"printf '%s\n' '{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"overage","resetsAt":1796385600}}'"#;
+    let reply = format!(
+        "if [ $n -eq 1 ]; then {event}; {}; else {}; fi",
+        ok(&list),
+        ok(usage)
+    );
+    let spec = stub(d.path(), &reply);
+    let l = list_cloud_sessions(&spec, NOW, 3 * DAY).unwrap();
+    assert_eq!(l.sessions.len(), 1);
+    let u = neil_core::limits::usage_from_value(l.usage.as_ref().unwrap());
+    assert_eq!(u.spend.unwrap().percent, Some(42.5));
+    assert_eq!(l.live.len(), 1);
+    assert_eq!(l.live[0].limit_type.as_deref(), Some("overage"));
+    assert_eq!(l.live[0].resets_at, Some(1_796_385_600));
+}
+
+#[test]
+fn a_cli_without_get_usage_still_lists() {
+    let _serial = serial();
+    let d = tempfile::tempdir().unwrap();
+    let list = format!(
+        r#"{{"status":"ok","sessions":[{{"id":"{A}","lifecycle_status":"active","last_event_at":"2026-12-04T10:59:00Z"}}]}}"#
+    );
+    // answers the list, an error envelope to the usage request
+    let err = r#"printf '%s\n' "{\"type\":\"control_response\",\"response\":{\"subtype\":\"error\",\"request_id\":\"$id\",\"error\":\"unknown\"}}""#;
+    let reply = format!("if [ $n -eq 1 ]; then {}; else {err}; fi", ok(&list));
+    let spec = stub(d.path(), &reply);
+    let l = list_cloud_sessions(&spec, NOW, 3 * DAY).unwrap();
+    assert_eq!((l.sessions.len(), l.usage.is_none()), (1, true));
+
+    // never answers the usage request: the list comes back within the short usage wait
+    let d = tempfile::tempdir().unwrap();
+    let reply = format!("if [ $n -eq 1 ]; then {}; fi", ok(&list));
+    let mut spec = stub(d.path(), &reply);
+    spec.timeout = Duration::from_millis(400);
+    let t = std::time::Instant::now();
+    let l = list_cloud_sessions(&spec, NOW, 3 * DAY).unwrap();
+    assert!(l.usage.is_none() && t.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn transcript_reads_one_page() {
+    let _serial = serial();
+    let d = tempfile::tempdir().unwrap();
+    let body = r#"{"entries":[{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"run npm login"}]}}],"next_cursor":"c1"}"#;
+    let spec = stub(d.path(), &ok(body));
+    let p = cloud_transcript(&spec, A, 50).unwrap();
+    assert_eq!(p.last_assistant().unwrap().text, "run npm login");
+    let requests = std::fs::read_to_string(d.path().join("requests")).unwrap();
+    assert_eq!(requests.lines().count(), 1);
+    assert!(requests.contains(r#""subtype":"get_cloud_session_transcript""#));
+    assert!(requests.contains(&format!(r#""session_id":"{A}""#)));
+    assert!(!requests.contains(r#""type":"user""#));
+
+    // a bad id starts no process
+    let d = tempfile::tempdir().unwrap();
+    let spec = stub(d.path(), &ok(body));
+    assert!(cloud_transcript(&spec, "../x", 50).is_err());
+    assert!(!d.path().join("args").exists());
 }

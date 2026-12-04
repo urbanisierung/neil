@@ -16,6 +16,10 @@ pub const MAX_ROWS: usize = 1000;
 pub const MAX_PAGES: usize = 5;
 /// `origin` of a session that another session started.
 pub const ORIGIN_CHILD: &str = "claude_code_mcp_seed";
+/// Most characters of `status_detail`, `recap` and `pending_action` Neil keeps.
+pub const MAX_DETAIL: usize = 500;
+/// Most characters of one transcript entry's text Neil keeps.
+pub const MAX_ENTRY_TEXT: usize = 16 * 1024;
 
 /// One control request line (no trailing newline). `request` is the inner object.
 fn envelope(request_id: &str, request: Value) -> String {
@@ -60,6 +64,21 @@ pub fn transcript_request(
         r["cursor"] = Value::from(c);
     }
     Some(envelope(request_id, r))
+}
+
+/// `get_usage`: the login's plan usage (experimental in the CLI; parse with
+/// [`crate::limits::usage_from_value`]). The CLI answers from its own login.
+pub fn usage_request(request_id: &str) -> String {
+    envelope(request_id, json!({"subtype": "get_usage"}))
+}
+
+/// The `get_usage` body in `line`, `None` when the line is not the answer to `request_id`.
+/// `Err` is an error envelope (a CLI without the request).
+pub fn parse_usage_answer(line: &str, request_id: &str) -> Option<Result<Value, Unavailable>> {
+    Some(match response_for(line, request_id)? {
+        Ok(body) if body.is_object() => Ok(body),
+        _ => Err(Unavailable::Unsupported),
+    })
 }
 
 /// Why the CLI did not serve the list. `hint` is the one line Setup status shows.
@@ -132,6 +151,13 @@ pub struct CloudSession {
     /// `blocked`, `waiting`, `completed`, `review_ready`, `failed` (empty when absent).
     pub status_category: String,
     pub needs_action: bool,
+    /// `summary.status_detail`: what the session says it waits for. Cleaned by [`clean_text`],
+    /// at most [`MAX_DETAIL`] characters; not redacted here (the caller redacts).
+    pub status_detail: String,
+    /// `external_metadata.recap` (a string or `{text|summary}`), cleaned like `status_detail`.
+    pub recap: String,
+    /// `pending_action` (a string or `{description|title|message|text}`), cleaned likewise.
+    pub pending_action: String,
 }
 
 /// One page of the list.
@@ -271,7 +297,160 @@ fn session_from(row: &Value) -> Option<CloudSession> {
             Value::Bool(b) => *b,
             _ => false,
         }),
+        status_detail: prose(s("status_detail"), &[]),
+        recap: prose(
+            row.pointer("/external_metadata/recap"),
+            &["text", "summary", "content"],
+        ),
+        pending_action: prose(
+            row.get("pending_action").or_else(|| s("pending_action")),
+            &["description", "title", "message", "text", "summary"],
+        ),
     })
+}
+
+/// Text of a field that is a string, or an object with one of `keys` as a string. Cleaned and
+/// cut to [`MAX_DETAIL`]; empty for anything else.
+fn prose(v: Option<&Value>, keys: &[&str]) -> String {
+    let t = match v {
+        Some(Value::String(t)) => t.as_str(),
+        Some(o @ Value::Object(_)) => keys
+            .iter()
+            .find_map(|k| o.get(*k).and_then(Value::as_str))
+            .unwrap_or(""),
+        _ => "",
+    };
+    clean_text(t, MAX_DETAIL)
+}
+
+/// One entry of a cloud session transcript, reduced to what Neil reads.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TranscriptEntry {
+    /// `assistant`, `user`, `system`, `attachment`, … (a safe word; empty when absent).
+    pub kind: String,
+    /// The text blocks joined by blank lines, line breaks kept, other controls removed, cut to
+    /// [`MAX_ENTRY_TEXT`]. Tool calls and tool results are not text.
+    pub text: String,
+    /// `message.stop_reason` of an assistant entry (`end_turn`, `tool_use`, …).
+    pub stop_reason: String,
+    /// Unix seconds, when the entry has a time.
+    pub at: Option<i64>,
+}
+
+/// One transcript page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TranscriptPage {
+    pub entries: Vec<TranscriptEntry>,
+    pub next_cursor: Option<String>,
+}
+
+impl TranscriptPage {
+    /// The newest assistant entry that has text: by time when every candidate has one, else the
+    /// last in page order. (The page order is not known for sure: see roadmap-next 4.3.)
+    pub fn last_assistant(&self) -> Option<&TranscriptEntry> {
+        let c: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|e| e.kind == "assistant" && !e.text.is_empty())
+            .collect();
+        if !c.is_empty() && c.iter().all(|e| e.at.is_some()) {
+            return c.into_iter().rev().max_by_key(|e| e.at);
+        }
+        c.last().copied()
+    }
+}
+
+/// The transcript answer in `line`, `None` when the line is not the answer to `request_id`.
+/// Lenient: the entry list is read from `entries`, `events`, `transcript`, `messages` or `data`.
+pub fn parse_transcript(
+    line: &str,
+    request_id: &str,
+) -> Option<Result<TranscriptPage, Unavailable>> {
+    let body = match response_for(line, request_id)? {
+        Ok(b) => b,
+        Err(()) => return Some(Err(Unavailable::Unsupported)),
+    };
+    if body.get("status").and_then(Value::as_str) == Some("unavailable") {
+        let reason = body.get("reason").and_then(Value::as_str).unwrap_or("");
+        return Some(Err(Unavailable::from_reason(reason)));
+    }
+    let rows = ["entries", "events", "transcript", "messages", "data"]
+        .iter()
+        .find_map(|k| body.get(*k).and_then(Value::as_array))
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    Some(Ok(TranscriptPage {
+        entries: rows.iter().take(MAX_ROWS).map(entry_from).collect(),
+        next_cursor: body
+            .get("next_cursor")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty() && c.len() <= 4096)
+            .map(str::to_string),
+    }))
+}
+
+fn entry_from(row: &Value) -> TranscriptEntry {
+    // some shapes wrap the entry: `{type, data|entry|event: {...}}`
+    let inner = ["data", "entry", "event"]
+        .iter()
+        .find_map(|k| row.get(*k).filter(|v| v.is_object()))
+        .filter(|v| v.get("message").is_some() || v.get("type").is_some())
+        .unwrap_or(row);
+    let kind = {
+        let k = word(inner, "type");
+        if k.is_empty() { word(row, "type") } else { k }
+    };
+    let msg = inner.get("message").unwrap_or(inner);
+    let mut text = String::new();
+    let mut add = |t: &str| {
+        if !t.trim().is_empty() {
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            text.push_str(t);
+        }
+    };
+    match msg.get("content") {
+        Some(Value::String(t)) => add(t),
+        Some(Value::Array(blocks)) => {
+            for b in blocks {
+                match b {
+                    Value::String(t) => add(t),
+                    o if o.get("type").and_then(Value::as_str) == Some("text") => {
+                        add(o.get("text").and_then(Value::as_str).unwrap_or(""))
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {
+            if let Some(t) = inner.get("text").and_then(Value::as_str) {
+                add(t)
+            }
+        }
+    }
+    TranscriptEntry {
+        kind,
+        text: clean_block(&text, MAX_ENTRY_TEXT),
+        stop_reason: word(msg, "stop_reason"),
+        at: ["timestamp", "created_at", "at"]
+            .iter()
+            .find_map(|k| inner.get(*k).or_else(|| row.get(*k)).and_then(time_of)),
+    }
+}
+
+/// Service text that keeps its line breaks: `\r\n` becomes `\n`, a tab stays, every other control
+/// and the invisible direction / zero-width marks are removed. Cut at `max` characters.
+pub fn clean_block(s: &str, max: usize) -> String {
+    s.replace("\r\n", "\n")
+        .chars()
+        .filter(|c| {
+            matches!(c, '\n' | '\t')
+                || !(c.is_control()
+                    || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'))
+        })
+        .take(max)
+        .collect()
 }
 
 /// Unix seconds of an RFC 3339 string, or of a number (seconds, or milliseconds when large).
@@ -704,5 +883,90 @@ mod tests {
         let rows: Vec<Value> = (0..MAX_ROWS + 3).map(|_| json!({"id": A})).collect();
         let p = page(Value::Array(rows), None);
         assert_eq!((p.sessions.len(), p.dropped), (MAX_ROWS, 3));
+    }
+
+    #[test]
+    fn detail_fields_are_kept_cleaned_and_cut() {
+        let row = json!({
+            "id": A,
+            "summary": {"status_detail": "Waiting:\n run `npm login`\u{7}", "needs_action": "yes"},
+            "external_metadata": {"recap": {"text": "did  things"}},
+            "pending_action": {"description": "x".repeat(900)},
+        });
+        let s = session_from(&row).unwrap();
+        assert_eq!(s.status_detail, "Waiting: run `npm login`");
+        assert_eq!(s.recap, "did things");
+        assert_eq!(s.pending_action.chars().count(), MAX_DETAIL);
+        let row = json!({"id": A, "external_metadata": {"recap": 5}, "pending_action": "go"});
+        let s = session_from(&row).unwrap();
+        assert_eq!((s.recap.as_str(), s.pending_action.as_str()), ("", "go"));
+    }
+
+    #[test]
+    fn usage_request_and_answer() {
+        let r: Value = serde_json::from_str(&usage_request("u1")).unwrap();
+        assert_eq!(r["request"]["subtype"], "get_usage");
+        assert_eq!(r["request_id"], "u1");
+        let ok = line("u1", json!({"rate_limits": {}}));
+        assert!(parse_usage_answer(&ok, "u1").unwrap().is_ok());
+        assert!(parse_usage_answer(&ok, "u2").is_none());
+        let bad =
+            json!({"type":"control_response","response":{"subtype":"error","request_id":"u1"}})
+                .to_string();
+        assert_eq!(
+            parse_usage_answer(&bad, "u1"),
+            Some(Err(Unavailable::Unsupported))
+        );
+        assert!(parse_usage_answer("not json", "u1").is_none());
+    }
+
+    #[test]
+    fn transcript_is_read_leniently() {
+        let body = json!({
+            "entries": [
+                {"type": "user", "message": {"content": "hi"}, "timestamp": "2026-01-01T00:00:00Z"},
+                {"type": "assistant", "timestamp": "2026-01-01T00:00:05Z",
+                 "message": {"stop_reason": "end_turn", "content": [
+                    {"type": "text", "text": "Run this on your machine:\r\n```sh\nnpm login\n```"},
+                    {"type": "tool_use", "name": "Bash", "input": {"command": "rm -rf /"}}]}},
+                {"type": "assistant", "timestamp": "2026-01-01T00:00:01Z",
+                 "message": {"content": [{"type": "text", "text": "older"}]}},
+                {"type": "system", "subtype": "x"},
+                {"type": "attachment", "data": {"type": "attachment"}},
+                42
+            ],
+            "next_cursor": "c2"
+        });
+        let p = parse_transcript(&line("t", body), "t").unwrap().unwrap();
+        assert_eq!(p.entries.len(), 6);
+        assert_eq!(p.next_cursor.as_deref(), Some("c2"));
+        let last = p.last_assistant().unwrap();
+        assert_eq!(
+            last.text,
+            "Run this on your machine:\n```sh\nnpm login\n```"
+        );
+        assert_eq!(last.stop_reason, "end_turn");
+        assert!(!last.text.contains("rm -rf"));
+        assert_eq!(p.entries[5], TranscriptEntry::default());
+        // no times: page order decides
+        let body = json!({"events": [
+            {"type": "assistant", "message": {"content": "a"}},
+            {"type": "assistant", "message": {"content": "b"}}]});
+        let p = parse_transcript(&line("t", body), "t").unwrap().unwrap();
+        assert_eq!(p.last_assistant().unwrap().text, "b");
+        let u = json!({"status": "unavailable", "reason": "policy"});
+        assert_eq!(
+            parse_transcript(&line("t", u), "t"),
+            Some(Err(Unavailable::Policy))
+        );
+    }
+
+    #[test]
+    fn clean_block_keeps_lines_drops_controls() {
+        assert_eq!(
+            clean_block("a\r\nb\t\u{1b}[31mc\u{202E}d", 100),
+            "a\nb\t[31mcd"
+        );
+        assert_eq!(clean_block("abcdef", 3), "abc");
     }
 }
