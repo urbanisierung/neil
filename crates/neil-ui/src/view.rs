@@ -68,6 +68,73 @@ pub struct FleetRow {
     pub dragging: bool,
     /// Drop indicator of the drag in progress: `""`, `drop-into` or `drop-before`.
     pub drop: &'static str,
+    /// LLM usage counts of the last 24 h (local transcripts; not auth tokens). Filled by
+    /// [`annotate_tokens`] for the visible window only.
+    pub tokens: u64,
+    /// 24 hourly buckets, zeros filled; `None` without usage.
+    pub spark: Option<Spark>,
+}
+
+/// Hourly usage points (x = hour index, y = tokens). Never NaN, so equality is total.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spark(pub std::sync::Arc<[(f64, f64)]>);
+impl Eq for Spark {}
+
+/// Hourly usage per session as 24 buckets ending at the hour of `now`.
+fn buckets(h: &[(i64, u64)], now: i64, into: &mut [u64; 24]) {
+    let last = now.div_euclid(3600);
+    for &(hour, t) in h {
+        let back = last - hour.div_euclid(3600);
+        if (0..24).contains(&back) {
+            into[(23 - back) as usize] += t;
+        }
+    }
+}
+
+/// Fill the token sum and sparkline of the visible rows: a session's own, a group
+/// header's over all its sessions (subtrees included). Cost follows the window, not the
+/// fleet.
+pub fn annotate_tokens(
+    rows: &mut [FleetRow],
+    board: &Board,
+    tokens: &std::collections::HashMap<SessionId, Vec<(i64, u64)>>,
+    now: i64,
+) {
+    if tokens.is_empty() {
+        return;
+    }
+    fn walk(
+        n: &TreeNode,
+        t: &std::collections::HashMap<SessionId, Vec<(i64, u64)>>,
+        now: i64,
+        into: &mut [u64; 24],
+    ) {
+        if let Some(h) = t.get(&n.id) {
+            buckets(h, now, into);
+        }
+        n.children.iter().for_each(|c| walk(c, t, now, into));
+    }
+    for r in rows.iter_mut() {
+        let mut b = [0u64; 24];
+        if let Some(id) = &r.id {
+            if let Some(h) = tokens.get(id) {
+                buckets(h, now, &mut b);
+            }
+        } else if r.leaf.is_none()
+            && let Some(g) = board.groups.iter().find(|g| g.key == r.key)
+        {
+            g.roots.iter().for_each(|n| walk(n, tokens, now, &mut b));
+        }
+        r.tokens = b.iter().sum();
+        r.spark = (r.tokens > 0).then(|| {
+            Spark(
+                b.iter()
+                    .enumerate()
+                    .map(|(i, v)| (i as f64, *v as f64))
+                    .collect(),
+            )
+        });
+    }
 }
 
 /// What a subagent leaf row shows: type as the label, `running` or done.
@@ -87,6 +154,13 @@ fn count(n: &TreeNode) -> usize {
 
 fn needs(n: &TreeNode) -> usize {
     (n.state == "needs_me") as usize + n.children.iter().map(needs).sum::<usize>()
+}
+
+/// Whether a session row has room for its sparkline: the title keeps at least 110 px.
+pub fn spark_fits(r: &FleetRow, compact: bool) -> bool {
+    let mut c = r.clone();
+    c.spark = None;
+    !compact && title_px(&c, false) - 38.0 >= 110.0
 }
 
 /// A subagent under its session: light (green running, grey done), its type as label.
@@ -124,6 +198,8 @@ fn leaf_row(a: &neil_board::SubagentView, depth: u8) -> FleetRow {
         stats: neil_board::GroupStats::default(),
         dragging: false,
         drop: "",
+        tokens: 0,
+        spark: None,
     }
 }
 
@@ -203,6 +279,8 @@ pub fn fleet_rows_with(
             stats: neil_board::GroupStats::default(),
             dragging: false,
             drop: "",
+            tokens: 0,
+            spark: None,
         });
         if !is_folded {
             for a in &n.subagents {
@@ -252,6 +330,8 @@ pub fn fleet_rows_with(
             stats: g.stats,
             dragging: false,
             drop: "",
+            tokens: 0,
+            spark: None,
         });
         if !collapsed.contains(&g.key) {
             g.roots.iter().for_each(|r| go(r, 0, &cx, &mut out));
@@ -1769,6 +1849,7 @@ pub fn prompt_view(st: &UiState, _cfg: &Config) -> Option<PromptView> {
             choices: vec![],
             picked: None,
             done: vec![],
+            placeholder: Some("Search title, repo, branch, #PR, group, output".into()),
             ..Default::default()
         }),
         // The new-session form is a dialog of its own (`wizard::form_view`).
@@ -2003,6 +2084,10 @@ pub fn title_px(r: &FleetRow, compact: bool) -> f32 {
     take(r.state == "needs_me" && !compact, 64.0);
     take(r.folded && r.needs > 0 && !compact, 52.0);
     take(r.unread > 0, 12.0 + 7.0 * r.unread.to_string().len() as f32);
+    take(
+        r.spark.is_some() && r.id.is_some() && !compact,
+        40.0 - 8.0 + 6.0,
+    );
     px.max(40.0)
 }
 

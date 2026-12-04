@@ -1000,6 +1000,48 @@ pub async fn run() -> Result<ExitCode> {
         }
         ids.insert(s.key, id);
     }
+    // Two user groups (through the real verb) and a day of usage per session, so the rail
+    // shows state bars and sparklines. Usage counts are LLM tokens from transcripts.
+    for (title, keys) in [
+        ("Auth epic", &["auth", "auth-tests", "page"][..]),
+        ("Billing", &["flaky", "deps"][..]),
+    ] {
+        let sessions: Vec<SessionId> = keys.iter().filter_map(|k| ids.get(k).cloned()).collect();
+        if sessions.len() == keys.len() {
+            let _ = w.orchestrator.edit_group(
+                neil_orchestrator::GroupEdit::Create {
+                    title: title.into(),
+                    sessions,
+                    auto: false,
+                },
+                neil_board::Surface::Local,
+            );
+        }
+    }
+    for (n, key) in ["auth", "auth-tests", "page", "flaky", "deps", "dark"]
+        .iter()
+        .enumerate()
+    {
+        let Some(id) = ids.get(key) else { continue };
+        let rows: Vec<neil_storage::UsageHourRow> = (0..24i64)
+            .filter(|h| (h + n as i64) % 5 != 0)
+            .map(|h| {
+                let k = 1 + ((h * 7 + n as i64 * 3) % 9) as u64;
+                neil_storage::UsageHourRow {
+                    profile: "work".into(),
+                    hour: (now / 3600 - h) * 3600,
+                    model: "claude-sonnet-4-5".into(),
+                    input: 900 * k,
+                    output: 300 * k,
+                    cache_read: 8_000 * k,
+                    cache_write_5m: 500 * k,
+                    cache_write_1h: 0,
+                    messages: k,
+                }
+            })
+            .collect();
+        let _ = w.db.replace_session_hours(id.as_str(), "work", &rows);
+    }
     // One UI test already ran on the "Dark mode" session (through the real verb, as if
     // the user had started it): a failing result with findings and a screenshot.
     if let Some(id) = ids.get("dark") {

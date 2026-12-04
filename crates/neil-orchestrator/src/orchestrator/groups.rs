@@ -137,4 +137,13 @@ impl Orchestrator {
     pub fn groups(&self) -> Vec<GroupRow> {
         self.d.db.groups_all().unwrap_or_default()
     }
+
+    /// LLM usage counts per session and hour since `from` (unix seconds), read from local
+    /// transcripts. Not auth tokens; Neil never reads those. Blocks on the DB.
+    pub fn session_tokens_since(
+        &self,
+        from: i64,
+    ) -> std::collections::HashMap<SessionId, Vec<(i64, u64)>> {
+        self.d.db.session_tokens_since(from).unwrap_or_default()
+    }
 }

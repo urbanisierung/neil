@@ -11,7 +11,11 @@ pub type Index = HashMap<SessionId, String>;
 
 /// Build the index. `last` gives a session's last non-empty screen line (live sessions
 /// only); it is searched, never shown.
-pub fn index(views: &[SessionView], b: &Board, last: impl Fn(&SessionId) -> Option<String>) -> Index {
+pub fn index(
+    views: &[SessionView],
+    b: &Board,
+    last: impl Fn(&SessionId) -> Option<String>,
+) -> Index {
     let mut group: HashMap<&SessionId, &str> = HashMap::new();
     fn walk<'a>(n: &'a TreeNode, g: &'a str, out: &mut HashMap<&'a SessionId, &'a str>) {
         out.insert(&n.id, g);
@@ -76,7 +80,7 @@ pub fn filter(b: &Board, q: &str, idx: &Index) -> Board {
         let mut kids: Vec<(i32, TreeNode)> =
             n.children.iter().filter_map(|c| keep(c, q, idx)).collect();
         let best = kids.iter().map(|k| k.0).max()?;
-        kids.sort_by(|a, b| b.0.cmp(&a.0));
+        kids.sort_by_key(|k| std::cmp::Reverse(k.0));
         Some((
             best,
             TreeNode {
@@ -92,7 +96,7 @@ pub fn filter(b: &Board, q: &str, idx: &Index) -> Board {
             let mut roots: Vec<(i32, TreeNode)> =
                 g.roots.iter().filter_map(|r| keep(r, q, idx)).collect();
             let best = roots.iter().map(|r| r.0).max()?;
-            roots.sort_by(|a, b| b.0.cmp(&a.0));
+            roots.sort_by_key(|r| std::cmp::Reverse(r.0));
             let roots: Vec<TreeNode> = roots.into_iter().map(|r| r.1).collect();
             Some((
                 best,
@@ -104,7 +108,7 @@ pub fn filter(b: &Board, q: &str, idx: &Index) -> Board {
             ))
         })
         .collect();
-    groups.sort_by(|a, b| b.0.cmp(&a.0));
+    groups.sort_by_key(|g| std::cmp::Reverse(g.0));
     let mut out = Board {
         groups: groups.into_iter().map(|g| g.1).collect(),
         needs_me: vec![],

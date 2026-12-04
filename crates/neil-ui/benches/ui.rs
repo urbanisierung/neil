@@ -134,5 +134,38 @@ fn search_everything(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(benches, frame, palette, search_everything);
+/// The rail with 500 sessions: the search index (built off-thread), a key press in the
+/// filter, the rows and the visible window.
+fn rail_500(c: &mut Criterion) {
+    let cfg = cfg();
+    let views = fleet(500);
+    let st = state_for(&views, &cfg);
+    let idx = neil_ui::rail_search::index(&views, &st.all, |_| Some("last output line".into()));
+    let mut g = c.benchmark_group("rail500");
+    g.bench_function("search_index_build", |b| {
+        b.iter(|| {
+            black_box(neil_ui::rail_search::index(&views, &st.all, |_| {
+                Some("last output line".into())
+            }))
+        })
+    });
+    for q in ["repo7", "rfm 3"] {
+        g.bench_function(format!("search_filter/{q}"), |b| {
+            b.iter(|| black_box(neil_ui::rail_search::filter(&st.all, q, &idx)))
+        });
+    }
+    g.bench_function("fleet_rows_for", |b| {
+        b.iter(|| black_box(fleet_rows_for(&st)))
+    });
+    g.bench_function("fleet_window_at", |b| {
+        b.iter_batched(
+            || fleet_rows_for(&st),
+            |r| black_box(fleet_window_at(r, 800.0, Some(150))),
+            criterion::BatchSize::SmallInput,
+        )
+    });
+    g.finish();
+}
+
+criterion_group!(benches, frame, palette, search_everything, rail_500);
 criterion_main!(benches);

@@ -15,6 +15,7 @@
 #   ONLY=charts scripts/ui-shots.sh        # only the chart shots (173-177)
 #   ONLY=sidebar scripts/ui-shots.sh       # the Claude slash commands: picker, arguments, confirmation (191-193; 190 is the vitals shot)
 #   ONLY=search scripts/ui-shots.sh   # palette search across PRs, Feed, Diary, learnings (170-172)
+#   ONLY=rail scripts/ui-shots.sh     # user groups, rail search, Move to group, drag (180-182, 184)
 #   ONLY=nav scripts/ui-shots.sh      # the six views in a row: ctrl+1..6, tab / shift+tab, ctrl+, (120, 121)
 #   ONLY=prs scripts/ui-shots.sh      # the PRs view (122-123), fix CI to the wizard (157-158)
 #   ONLY=feed scripts/ui-shots.sh     # the Feed view (124-125)
@@ -665,6 +666,25 @@ key Escape; sleep 0.6
 key ctrl+p; typ "/clear"; key Return; sleep 1.0
 shot 193-slash-confirm           # /clear cannot be undone: asked first
 key Escape
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == rail ]]; then
+# --- rail: user groups with state bars and sparklines, search, Move to group, drag -----------
+launch demo; fit "$W" "$H"; sleep 2.0
+park
+shot 180-rail-groups             # "Auth epic" and "Billing": state bars, 24 h token sparklines
+key slash; typ "#479"; sleep 1.0
+shot 181-rail-search             # fuzzy search over title, repo, branch, #PR, group, output
+key Return; sleep 0.6
+key Escape; sleep 0.6
+key shift+g; sleep 1.0
+shot 182-rail-move-to            # "Move to group…": the list of groups, plus "New group…"
+key Escape; sleep 0.6
+# 183-rail-drag is not scripted: xdotool pointer moves do not arm the rail's drag under
+# Xvfb (it only selects text); the drag is covered by tests/groups.rs.
+park
+key ctrl+t; sleep 1.0            # light theme
+shot 184-rail-groups-light
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == diary ]]; then

@@ -344,6 +344,11 @@ pub struct UiState {
     pub all: Board,
     /// Fleet text filter (title / repo / state), case-insensitive.
     pub query: LineEdit,
+    /// Prepared search text per session (built with the board read, off the UI thread).
+    pub search_idx: std::sync::Arc<crate::rail_search::Index>,
+    /// LLM usage counts per session and hour for the last 24 h, from local transcripts
+    /// (not auth tokens; Neil never reads those).
+    pub tokens: std::sync::Arc<std::collections::HashMap<SessionId, Vec<(i64, u64)>>>,
     /// Highlighted wizard choice (index into the choices matching the input).
     pub choice: usize,
     pub selected: Option<SessionId>,

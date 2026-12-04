@@ -3,12 +3,37 @@ use crate::{Action, DropTarget, EmptyState, FleetWindow};
 use dioxus::html::input_data::MouseButton;
 use dioxus::prelude::*;
 
+/// A tiny inline sparkline of hourly LLM usage (local transcripts; not auth tokens),
+/// drawn from the chart layout like every other chart.
+#[component]
+fn Spark(points: crate::view::Spark, theme: crate::chart::Theme) -> Element {
+    use crate::chart::{self, Axis, Chart, Kind};
+    const W: f32 = 40.0;
+    const H: f32 = 12.0;
+    let c = chart::prepare(
+        Chart::new("spark", "", Kind::Spark, Axis::Time, "tok").series("tokens", points.0.to_vec()),
+    );
+    let l = chart::cached(&c, W, H, theme);
+    rsx! {
+        svg {
+            class: "spark",
+            width: "{W}",
+            height: "{H}",
+            view_box: "0 0 {W} {H}",
+            for (i, p) in l.paths.iter().enumerate() {
+                path { key: "{i}", d: "{p.d}", stroke: "{p.stroke}", fill: "{p.fill}", stroke_width: "{p.width}", opacity: "{p.opacity}" }
+            }
+        }
+    }
+}
+
 #[component]
 pub fn Fleet(
     win: FleetWindow,
     empty: EmptyState,
     /// Narrow rail: the row keeps its title; tag and pin chip are left out.
     compact: bool,
+    #[props(default)] theme: crate::chart::Theme,
     onaction: EventHandler<Action>,
 ) -> Element {
     if win.rows.is_empty() {
@@ -47,6 +72,10 @@ pub fn Fleet(
                     }
                 } else if let Some(id) = r.id.clone() {
                     {
+                    let mut r = r;
+                    if r.spark.is_some() && !crate::view::spark_fits(&r, compact) {
+                        r.spark = None;
+                    }
                     let title = crate::view::ellipsize(&r.title, crate::view::title_px(&r, compact), 13.0, r.selected);
                     // The second line shares the title's column: cut it in words, not mid-glyph.
                     let sub = crate::view::fit_sub(&r.sub, crate::view::title_px(&r, compact));
@@ -102,6 +131,11 @@ pub fn Fleet(
                             span { class: "row-title", "{title}" }
                             if !sub.is_empty() { span { class: "row-sub", "{sub}" } }
                         }
+                        if let Some(sp) = r.spark.clone().filter(|_| !compact && r.tokens > 0) {
+                            span { class: "row-spark", title: "Tokens, last 24 h: {r.tokens}",
+                                Spark { points: sp, theme }
+                            }
+                        }
                         if r.moved { span { class: "row-meta row-moved", "moved" } }
                         if r.folded { span { class: "mark", "+{r.kids}" } }
                         if r.folded && r.needs > 0 && !compact {
@@ -150,6 +184,12 @@ pub fn Fleet(
                                 span { class: "bar-red", style: "flex-grow: {r.stats.needs}" }
                                 span { class: "bar-green", style: "flex-grow: {r.stats.working}" }
                                 span { class: "bar-grey", style: "flex-grow: {r.stats.done}" }
+                            }
+                        }
+                        if let Some(sp) = r.spark.clone() {
+                            span { class: "group-spark", title: "Tokens, last 24 h: {r.tokens}",
+                                Spark { points: sp, theme }
+                                if !compact && r.group.is_some() { span { class: "group-tok", "{crate::chart::fmt_value(r.tokens as f64, \"tok\")}" } }
                             }
                         }
                         span { class: "group-count", "{r.count}" }

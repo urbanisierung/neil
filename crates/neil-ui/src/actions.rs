@@ -2221,12 +2221,26 @@ pub fn set_query(st: &mut UiState, q: String) {
 /// Re-derive the shown board after the filter text changed.
 pub fn refilter(st: &mut UiState) {
     rederive(st);
+    // A changed query puts the best hit (the first row) under the selection.
+    if !st.query.is_empty()
+        && let Some(first) = crate::view::visible_ids(st).into_iter().next()
+        && st.selected.as_ref() != Some(&first)
+    {
+        st.selected = Some(first);
+        st.mark_jumped();
+    }
+    drop_stale_line(st);
+}
+
+/// The search index changed under a standing query: re-rank, keep the selection.
+pub fn rerank(st: &mut UiState) {
+    rederive(st);
     drop_stale_line(st);
 }
 
 /// Shown board = all sessions, narrowed by the text filter, in the chosen order.
 fn rederive(st: &mut UiState) {
-    let mut b = crate::view::filter_board(&st.all, st.query.as_str());
+    let mut b = crate::rail_search::filter(&st.all, st.query.as_str(), &st.search_idx);
     if st.stable {
         crate::view::sort_stable(&mut b);
     }

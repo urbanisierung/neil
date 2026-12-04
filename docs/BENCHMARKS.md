@@ -165,6 +165,19 @@ comparing.
 | storage `events_since` / `recent_events(50)` | 63-67 µs / 2.8 ms |
 | storage `unread_count` one / all 2000 | 17 µs / 33.6 ms |
 
+## Rail with 500 sessions (search and groups)
+
+`cargo bench -p neil-ui --bench ui -- rail500 --quick`, container, release profile.
+
+| Step | Time |
+|---|---|
+| `rail_search::index` (once per board read, off the UI thread) | 104 µs |
+| `rail_search::filter` per key press | about 0.51-0.52 ms |
+| `fleet_rows_for` | 62 µs |
+| `fleet_window_at` | 23 µs |
+
+A key press in the rail filter scores prepared strings only, so it stays well under one frame.
+
 ## Hot spots found
 
 - `unread_count` called per session is an N+1: 33 ms for a 2000-session board read. One

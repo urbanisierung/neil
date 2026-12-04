@@ -32,6 +32,7 @@ pub mod palette;
 pub mod perf;
 pub mod prefs;
 pub mod profiles;
+pub mod rail_search;
 pub mod recents;
 pub mod registry;
 pub mod render;

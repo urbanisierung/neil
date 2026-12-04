@@ -229,6 +229,10 @@ struct BoardRead {
     notices: Vec<crate::Notice>,
     /// Since when each needs-you session waits (inbox order, auto-advance).
     waits: std::collections::BTreeMap<SessionId, i64>,
+    /// Prepared rail search text.
+    search_idx: crate::rail_search::Index,
+    /// LLM usage counts (local transcripts; not auth tokens) per session and hour, 24 h.
+    tokens: std::collections::HashMap<SessionId, Vec<(i64, u64)>>,
 }
 
 /// The board read; `narrow` carries the profile fields of the UI state, `filter` the board
@@ -256,6 +260,17 @@ fn read_board(
             Some((id.clone(), t))
         })
         .collect();
+    // Search text (last screen line of live sessions) and the 24 h usage counts.
+    let search_idx = crate::rail_search::index(&v, &board, |id| {
+        h.orch
+            .screen_text(id)
+            .and_then(|t| crate::rail_search::last_line(&t))
+    });
+    let from = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+        - 24 * 3600;
+    let tokens = h.orch.session_tokens_since(from);
     // Sessions a restart left behind: offered in the palette, and announced once.
     let resumable = h
         .orch
@@ -269,6 +284,8 @@ fn read_board(
         archived,
         board,
         waits,
+        search_idx,
+        tokens,
         resumable,
         tools: (h.tools)(),
         attach_unavailable: h.orch.attach_unavailable_profiles(),
@@ -677,7 +694,17 @@ fn Main() -> Element {
                         anu: al,
                         notices: n,
                         waits,
+                        search_idx,
+                        tokens,
                     } = r;
+                    let mut reindex = false;
+                    if *ui.peek().search_idx != search_idx {
+                        ui.write().search_idx = std::sync::Arc::new(search_idx);
+                        reindex = true;
+                    }
+                    if *ui.peek().tokens != tokens {
+                        ui.write().tokens = std::sync::Arc::new(tokens);
+                    }
                     if ui.peek().archived != archived {
                         ui.write().archived = archived;
                     }
@@ -725,6 +752,8 @@ fn Main() -> Element {
                     };
                     if changed {
                         set_board(&mut ui.write(), b);
+                    } else if reindex && !ui.peek().query.is_empty() {
+                        crate::actions::rerank(&mut ui.write());
                     }
                     if ui.peek().inbox_waits != waits {
                         ui.write().inbox_waits = waits;
@@ -2012,6 +2041,7 @@ fn Main() -> Element {
     // Only the rows of the visible window are annotated and rendered.
     let mut rows = view::fleet_window_at(view::fleet_rows_for(&st), fleet_px(), st.fleet_top);
     view::annotate_rows(&mut rows.rows, &views.read(), det.now, &st.moved);
+    view::annotate_tokens(&mut rows.rows, &st.board, &st.tokens, det.now);
     crate::profiles::tag_rows(&mut rows.rows, &views.read(), &st);
     let inbox = matches!(st.mode, Mode::Inbox).then(|| {
         let vs = views.read();
@@ -2250,6 +2280,7 @@ fn Main() -> Element {
                     Fleet {
                         win: rows,
                         compact: fit.compact,
+                        theme: super::chart::theme(&st),
                         empty: fleet_empty_state,
                         onaction: move |a| dispatch.call(a),
                     }

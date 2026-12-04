@@ -64,6 +64,12 @@ Charts use `chart.rs` (`Series`, `line_path`), computed off the UI thread with t
 Token counts are LLM usage numbers from local transcripts (`usage_hour_session`) — never an
 auth token.
 
+**Implemented.** `Orchestrator::session_tokens_since` is read in `read_board` (24 h) into
+`UiState.tokens`; `view::annotate_tokens` fills `FleetRow.tokens` / `spark` for the visible
+window only (a header sums its sessions, subtrees included). A session row shows a 40x12
+sparkline when it has usage and the title keeps 110 px; a user-group header adds a compact
+label ("12.3k tok"). The state bar was done earlier.
+
 ### 3.3 Drag and drop
 
 Blitz (blitz-dom 0.3 beta) dispatches `mousedown`, `mousemove`, `mouseenter`, `mouseup`
@@ -81,6 +87,12 @@ selected group header) one place.
 `/` (rail) and `Ctrl+K` already exist. The rail filter becomes fuzzy (subsequence, ranked)
 and matches title, repo, branch, PR (`#12`), group title, and the last screen line. Results
 keep their group; matched characters are not highlighted (Blitz text runs cost layout).
+
+**Implemented.** `rail_search.rs`: the index (title, repo, state, branch, `#PR`, group, last
+screen line of live sessions) is built in `read_board` (blocking thread) and stored in
+`UiState.search_idx`; a key press only scores prepared strings. A changed query selects the
+top hit; `Enter` keeps the filter. `/` focuses it (`Ctrl+F` stays "search history" in the
+terminal view). The field shows a placeholder.
 
 ### 3.5 Performance
 
@@ -129,3 +141,18 @@ Option<i64>`, `GroupNode.stats: GroupStats { sessions, needs, working, done }`; 
 
 Rules for automatic grouping: create with `auto: true`; never move a session out of a
 `User` group; a user edit of an `auto` group (rename, assign) is a signal to stop changing it.
+
+## 5. Implemented keys
+
+| Action | Key | Note |
+|---|---|---|
+| GroupNew | `ctrl+n` | from the marked sessions, or the selected one |
+| GroupMoveTo | `shift+g` | `m` is mute |
+| GroupRename | `f2` | |
+| MoveUp / MoveDown | `alt+up` / `alt+down`, `alt+k` / `alt+j` | |
+| Filter | `/` | rail search |
+| Drag | pointer | mouse down, move, up on a row or header |
+
+Drag has unit tests (`tests/groups.rs`); a scripted xdotool drag did not arm under Xvfb, so
+there is no drag screenshot. Shots: `180-rail-groups`, `181-rail-search`,
+`182-rail-move-to`, `184-rail-groups-light` (`ONLY=rail scripts/ui-shots.sh`).
