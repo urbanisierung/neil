@@ -63,7 +63,23 @@ the hot paths: frame view-model at 2000 sessions about 0.5 ms (budget 2 ms), `pr
 
 ### 2.2 GUI numbers
 
-Not measured yet: the GUI release build was still running when this version was committed.
+Build: `--no-default-features --features "gui,web,keychain,plugins,os-notify"`, run as
+`neil --foreground demo` (scripted live sessions) under Xvfb 1600x1000 with Mesa's software
+Vulkan (lavapipe). No GPU, so these are not numbers for real hardware.
+
+| What | Value |
+|---|---|
+| Release binary with the GUI | 115.5 MB, 84.2 MB after `strip` |
+| Clean release build with the GUI | 11 min 4 s (4 cores) |
+| Process start to window mapped | about 0.2-0.3 s (polled each 100 ms) |
+| RSS after 10 s and after 30 s, demo fleet | 248 MB (anonymous 91 MB, file-backed 134 MB, shared 24 MB); stable |
+| Threads | 37 |
+| CPU with the demo fleet running | 13 % of one core (262 ticks in 20 s), software rasteriser, sessions animating |
+| Frame time | not measured: there is no frame timer in the app (idea 13) and no GPU here |
+
+The GUI doubles the binary (the renderer, wgpu, fonts, the HTML/CSS engine). The file-backed
+134 MB is mostly the mapped binary and the software Vulkan driver; a smaller binary lowers
+it directly. 37 threads against 5 headless: tokio workers per core, wgpu and rayon pools.
 
 ### 2.3 Findings
 
@@ -97,7 +113,7 @@ Not measured yet: the GUI release build was still running when this version was 
 | P6 | SQLite: a second read-only connection for the UI (section 3), `cache_size` and `mmap_size` set on purpose | no UI stall, bounded RSS | `crates/neil-storage/src/db.rs` |
 | P7 | CI budget job `perf`: binary size (fail above budget), `neil --version` and `neil sessions list` start time, idle RSS and wakeups of the headless host with 0 / 20 / 200 scripted sessions (`neil demo` data without a window), results as an artifact and in the job summary; `cargo bloat --crates` in the summary | regressions fail the PR | `.github/workflows/bench.yml`, `scripts/perf-baseline.sh`, `docs/BENCHMARKS.md` |
 
-Proposed budgets (to confirm on the release runner): binary 30 MB (GUI: decide after 2.2),
+Proposed budgets (to confirm on the release runner): binary 30 MB headless and 60 MB with the GUI,
 `--version` 20 ms, DB-opening command 50 ms, headless idle RSS 30 MB, idle CPU below 0.1 % of
 one core, frame view-model 2 ms at 2000 sessions (exists).
 
