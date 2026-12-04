@@ -276,7 +276,9 @@ pub fn App() -> Element {
     let mut generation = use_signal(super::generation);
     use_future(move || async move {
         loop {
-            tokio::task::unconstrained(tokio::time::sleep(Duration::from_millis(250))).await;
+            // Woken by a swap, not polled (P5); the permit covers a swap made before this
+            // future first waits.
+            tokio::task::unconstrained(super::swapped()).await;
             let g = super::generation();
             if *generation.peek() != g {
                 generation.set(g);
@@ -1221,13 +1223,18 @@ fn Main() -> Element {
                 });
                 continue;
             }
-            if let Cmd::OpenPath(p) = &cmd {
-                ui.write().toast = Some(
-                    match super::setup::open_file_os(std::path::Path::new(p), None) {
-                        Ok(()) => crate::Toast::ok("Opened"),
-                        Err(e) => crate::Toast::warn(format!("Not opened — {e}")),
-                    },
-                );
+            // Starting the opener is a process spawn: off the UI thread.
+            if let Cmd::OpenPath(p) = cmd {
+                let task = h.rt.spawn_blocking(move || {
+                    super::setup::open_file_os(std::path::Path::new(&p), None)
+                });
+                spawn(async move {
+                    ui.write().toast = Some(match tokio::task::unconstrained(task).await {
+                        Ok(Ok(())) => crate::Toast::ok("Opened"),
+                        Ok(Err(e)) => crate::Toast::warn(format!("Not opened — {e}")),
+                        Err(e) => crate::Toast::error(format!("Not opened — {e}")),
+                    });
+                });
                 continue;
             }
             if let Cmd::OpenMemory(id) = &cmd {

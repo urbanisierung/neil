@@ -394,6 +394,17 @@ impl<T: Send + Sync + 'static> Slot<T> {
 /// AC5, no restart). Before [`launch`] it only installs `h`.
 pub fn reload(h: GuiHandle) {
     HANDLE.set(h);
+    // One waiter (the window root); a permit is kept when it is not waiting yet.
+    SWAPPED.notify_one();
+}
+
+/// Signalled when [`reload`] swapped the handle: the window root waits on it instead of
+/// polling (P5).
+static SWAPPED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Waits until the handle is swapped again (returns at once if a swap was not yet seen).
+pub(crate) async fn swapped() {
+    SWAPPED.notified().await;
 }
 
 static CFG_APPLIED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
