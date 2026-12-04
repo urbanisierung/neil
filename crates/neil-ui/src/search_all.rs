@@ -220,7 +220,7 @@ mod tests {
 
     #[test]
     fn control_characters_are_dropped_and_cancel_stops_early() {
-        let d = vec![Doc::new(Kind::Feed, "a\u{1b}[31mred", "", "k", 0, "")];
+        let d = [Doc::new(Kind::Feed, "a\u{1b}[31mred", "", "k", 0, "")];
         assert_eq!(d[0].title, "a[31mred");
         let many: Vec<Doc> = (0..2000)
             .map(|i| Doc::new(Kind::Pr, "needle", "", &i.to_string(), i, ""))
