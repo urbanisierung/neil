@@ -194,10 +194,9 @@ pub fn is_edit_chord(c: &KeyChord) -> bool {
     !c.ctrl && !c.alt
 }
 
+/// Never waits (B9): `clip::copy` hands the helper to its own thread.
 fn spawn_copy(text: String) {
-    std::thread::spawn(move || {
-        let _ = crate::clip::copy(&text);
-    });
+    let _ = crate::clip::copy(&text);
 }
 
 /// Run the key through the focused field. `typed` is the text the window system produced for

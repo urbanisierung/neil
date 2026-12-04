@@ -869,7 +869,7 @@ fn Main() -> Element {
                     None => Err("Terminal not attached here — nothing to copy".to_string()),
                     Some(t) => {
                         let n = crate::search::line_count(&t);
-                        crate::clip::copy(&t)
+                        crate::clip::copy_wait(&t)
                             .map(|()| n)
                             .map_err(|e| format!("Not copied — {e}"))
                     }
@@ -909,7 +909,7 @@ fn Main() -> Element {
                     };
                     match text {
                         None => Err(none.to_string()),
-                        Some(t) => crate::clip::copy(&t)
+                        Some(t) => crate::clip::copy_wait(&t)
                             .map(|()| done)
                             .map_err(|e| format!("Not copied — {e}")),
                     }
@@ -973,10 +973,15 @@ fn Main() -> Element {
                 }
                 continue;
             }
-            if let Cmd::CopyText(t) = &cmd {
-                ui.write().toast = Some(match crate::clip::copy(t) {
-                    Ok(()) => crate::Toast::ok("Copied"),
-                    Err(e) => crate::Toast::warn(format!("Not copied — {e}")),
+            // The helper runs off the UI thread (B9); the verdict comes back as a toast.
+            if let Cmd::CopyText(t) = cmd {
+                let task = h.rt.spawn_blocking(move || crate::clip::copy_wait(&t));
+                spawn(async move {
+                    ui.write().toast = Some(match tokio::task::unconstrained(task).await {
+                        Ok(Ok(())) => crate::Toast::ok("Copied"),
+                        Ok(Err(e)) => crate::Toast::warn(format!("Not copied — {e}")),
+                        Err(e) => crate::Toast::error(format!("Not copied — {e}")),
+                    });
                 });
                 continue;
             }
@@ -1318,9 +1323,8 @@ fn Main() -> Element {
                     let mut w = ui.write();
                     crate::views::edit_key(&mut w, &c, typed);
                     if let Some(y) = crate::views::edit_yank(&mut w) {
-                        std::thread::spawn(move || {
-                            let _ = crate::clip::copy(&y);
-                        });
+                        // Never waits: the helper runs on its own thread.
+                        let _ = crate::clip::copy(&y);
                     }
                 }
                 return;
