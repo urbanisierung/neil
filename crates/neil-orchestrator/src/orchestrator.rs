@@ -403,8 +403,7 @@ impl Pump {
             return self.live_html();
         };
         let (generation, size, scrollback) = (vt.generation(), vt.size(), vt.scrollback_len());
-        let mut shown = lock(&self.shown);
-        if let Some(h) = shown
+        if let Some(h) = lock(&self.shown)
             .html
             .as_mut()
             .filter(|h| h.generation == generation && h.size == size)
@@ -412,8 +411,9 @@ impl Pump {
             h.scrollback = scrollback;
             return (h.html.clone(), scrollback);
         }
+        // Render without holding `shown`: other readers (input_modes) use its cached values.
         let html = render_html_trimmed(&**vt, &Default::default());
-        shown.html = Some(ShownHtml {
+        lock(&self.shown).html = Some(ShownHtml {
             generation,
             size,
             html: html.clone(),
