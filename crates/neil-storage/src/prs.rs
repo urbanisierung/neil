@@ -12,6 +12,9 @@ pub struct PrTrackerRow {
     pub updated_at: i64,
 }
 
+/// `(repo, number, stage, session title, updated_at)` for search.
+pub type PrSearchRow = (String, u64, String, String, i64);
+
 impl Db {
     pub fn upsert_pr(&self, p: &PrTrackerRow) -> Result<()> {
         self.conn().execute(
@@ -25,7 +28,7 @@ impl Db {
     }
     /// Every tracked PR as `(repo, number, stage, session title, updated_at)`, newest first
     /// (search; read connection, capped).
-    pub fn pr_search_rows(&self, limit: usize) -> Result<Vec<(String, u64, String, String, i64)>> {
+    pub fn pr_search_rows(&self, limit: usize) -> Result<Vec<PrSearchRow>> {
         let c = self.rconn();
         let mut st = c.prepare(
             "SELECT p.repo,p.number,p.stage,COALESCE(s.title,''),p.updated_at FROM pr_trackers p

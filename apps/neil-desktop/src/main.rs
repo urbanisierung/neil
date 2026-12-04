@@ -19,6 +19,7 @@ mod init;
 mod ledger_cmd;
 mod limits_cmd;
 mod plugin;
+#[cfg(feature = "gui")]
 mod search_corpus;
 mod sessions;
 mod source;

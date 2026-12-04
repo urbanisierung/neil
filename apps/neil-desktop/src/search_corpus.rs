@@ -113,7 +113,7 @@ pub fn load(db: &Db, cfg: &Config) -> Vec<Doc> {
 }
 
 fn feed_ctx_decls(cfg: &Config) -> Vec<neil_plugin::manifest::EmitDecl> {
-    neil_plugin::Registry::open(&crate::wire::data_dir(cfg).join("plugins"))
+    neil_plugin::Registry::open(crate::wire::data_dir(cfg).join("plugins"))
         .list()
         .unwrap_or_default()
         .into_iter()
