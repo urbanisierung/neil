@@ -126,3 +126,31 @@ git push origin --delete claude/neil-status/probe
 ```
 
 Then remove the probe from the environment's setup script.
+
+## (c) Return routes R1 and R2: `scripts/probe-cloud-return.sh`
+
+Checks on your own machine (not in a cloud session; the script refuses there) whether the
+return routes of the cloud loop work for your login: R1 Remote Control (`claude remote-control`
+serves a folder) and R2 attach (`claude --cloud <id>` plus one guarded line, 4 KiB).
+
+```sh
+scripts/probe-cloud-return.sh                       # R1 checks, R2 flag check
+scripts/probe-cloud-return.sh --session <id>        # also try an attach to one of your sessions
+scripts/probe-cloud-return.sh --session <id> --send-test   # also send ONE fixed harmless line
+```
+
+Options: `--out FILE` (default `./probe-cloud-return-results.txt`, mode 0600), `--timeout N`
+seconds per start or attach (default 12), `--profile-dir DIR` (another account).
+
+* No model usage and nothing is sent to a session by default. `--send-test` needs `--session`,
+  prints the fixed line it sends, and the session may answer it (a little quota).
+* R1 starts `claude remote-control` once, in an empty temporary directory, and kills it after
+  the timeout. It may register briefly with your account; check your Remote Control list if
+  you care. The R2 attach needs the `script` tool for a PTY (else it reports UNKNOWN).
+* It prints and writes only `PASS`, `FAIL`, `SKIP` or `UNKNOWN` with a one-line reason. CLI
+  output is redacted and only searched for status words, never shown. No token, id, title,
+  prompt or path is printed, and no credential file is read.
+* `UNKNOWN` means the CLI neither refused nor clearly accepted. Look at it by hand once.
+
+Send back: paste the contents of the results file (`cat probe-cloud-return-results.txt`) into
+the Neil session. It holds no secret. Then delete it.
