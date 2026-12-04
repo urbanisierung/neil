@@ -380,6 +380,43 @@ pub struct Orchestrator {
     start_failures: Mutex<HashMap<SessionId, String>>,
     /// Teleported sessions whose local claude id is not known yet (`crate::cloud_follow`).
     pub(crate) teleports: Mutex<HashMap<SessionId, crate::cloud_follow::Teleport>>,
+    /// What `auto_archive` and `pending_question` need from each session's event log,
+    /// kept up to date by reading only the events added since (blocking audit B7).
+    scans: Mutex<HashMap<SessionId, EventScan>>,
+}
+
+/// Facts folded from a session's event log, up to event id `after`.
+#[derive(Clone, Default)]
+struct EventScan {
+    after: i64,
+    /// A person brought the session back from the archive.
+    unarchived: bool,
+    /// Unix time of the last `session.exited`.
+    exited_at: Option<i64>,
+    /// The last event that decides whether a question is pending (see
+    /// [`Orchestrator::pending_question`]).
+    question: Option<neil_core::Event>,
+}
+
+impl EventScan {
+    fn fold(&mut self, evs: Vec<neil_core::Event>) {
+        for e in evs {
+            self.after = self.after.max(e.id);
+            match e.kind.as_str() {
+                "session.unarchived" => self.unarchived = true,
+                "session.exited" => {
+                    self.exited_at = Some(e.ts.unix_timestamp());
+                    self.question = Some(e);
+                }
+                "vt.decision"
+                | "vt.decision_cleared"
+                | "vt.blocked"
+                | "vt.blocked_cleared"
+                | "user.answered" => self.question = Some(e),
+                _ => {}
+            }
+        }
+    }
 }
 
 /// `(repo, profile work_dirs, HOME)` → a local checkout of the repository, if any.
@@ -524,6 +561,7 @@ impl Orchestrator {
             checkouts: Mutex::new(Arc::new(system_checkout)),
             start_failures: Mutex::new(HashMap::new()),
             teleports: Mutex::new(HashMap::new()),
+            scans: Mutex::default(),
             settings: RwLock::new(Arc::new(Settings {
                 cfg: deps.cfg.clone(),
                 rules: deps.rules.clone(),
@@ -1082,18 +1120,7 @@ impl Orchestrator {
     /// Question of the decision the session is waiting on, as recorded by `vt.decision` (or
     /// the summary of the blocking screen, `vt.blocked`): redacted again, then cut to `NOTIFY_QUESTION_CHARS` (140).
     fn pending_question(&self, id: &SessionId) -> Option<String> {
-        let evs = self.d.db.events_since(id, 0).ok()?;
-        let last = evs.iter().rev().find(|e| {
-            matches!(
-                e.kind.as_str(),
-                "vt.decision"
-                    | "vt.decision_cleared"
-                    | "vt.blocked"
-                    | "vt.blocked_cleared"
-                    | "user.answered"
-                    | "session.exited"
-            )
-        })?;
+        let last = self.scan(id)?.question?;
         // A blocking screen (trust, login, ...) has no question; its one-line summary is it.
         let field = match last.kind.as_str() {
             "vt.decision" => "question",
@@ -1895,25 +1922,39 @@ impl Orchestrator {
         }
     }
 
+    /// The session's [`EventScan`], after reading only the events added since the last
+    /// call. `None` when the log cannot be read.
+    fn scan(&self, id: &SessionId) -> Option<EventScan> {
+        let after = lock(&self.scans).get(id).map_or(0, |s| s.after);
+        let evs = self.d.db.events_since(id, after).ok()?;
+        let mut g = lock(&self.scans);
+        let s = g.entry(id.clone()).or_default();
+        // Another caller may have folded these meanwhile: only newer ones count.
+        let cut = s.after;
+        s.fold(evs.into_iter().filter(|e| e.id > cut).collect());
+        Some(s.clone())
+    }
+
     async fn auto_archive(&self) {
         let now = self.d.clock.now();
         let Ok(rows) = self.d.db.list_sessions(SessionFilter::default()) else {
             return;
         };
+        // Forget sessions no longer listed (archived, deleted).
+        {
+            let ids: HashSet<&SessionId> = rows.iter().map(|r| &r.id).collect();
+            lock(&self.scans).retain(|k, _| ids.contains(k));
+        }
         for r in rows {
             let Some(pid) = r.parent_id.clone() else {
                 continue;
             };
             let parent = self.d.db.get_session(&pid).ok();
-            let evs = self.d.db.events_since(&r.id, 0).unwrap_or_default();
-            if evs.iter().any(|e| e.kind == "session.unarchived") {
+            let scan = self.scan(&r.id).unwrap_or_default();
+            if scan.unarchived {
                 continue; // a person brought it back; it stays until they archive it again
             }
-            let ended = evs
-                .iter()
-                .rev()
-                .find(|e| e.kind == "session.exited")
-                .map(|e| e.ts.unix_timestamp());
+            let ended = scan.exited_at;
             if should_archive(&r, parent.as_ref(), ended, now, &self.cfg().thresholds) {
                 let _ = self.archive(&r.id).await;
             }
@@ -2009,6 +2050,34 @@ mod tests {
             task: task.into(),
             ..Default::default()
         }
+    }
+
+    #[tokio::test]
+    async fn event_scan_reads_only_new_events_and_matches_a_full_read() {
+        let (o, _fake) = orch(vec![]);
+        let id = o.spawn(req("scan")).await.unwrap();
+        o.record(&id, "vt.decision", json!({"question": "Proceed?"}));
+        let first = o.scan(&id).unwrap();
+        assert_eq!(
+            first.question.as_ref().map(|e| e.kind.as_str()),
+            Some("vt.decision")
+        );
+        assert_eq!(o.pending_question(&id).as_deref(), Some("Proceed?"));
+        o.record(&id, "user.answered", json!({}));
+        o.record(&id, "session.exited", json!({"code": 0}));
+        o.record(&id, "session.unarchived", json!({}));
+        let second = o.scan(&id).unwrap();
+        assert!(second.after > first.after);
+        // Same as folding the whole log at once.
+        let mut full = EventScan::default();
+        full.fold(o.d.db.events_since(&id, 0).unwrap());
+        assert_eq!(second.after, full.after);
+        assert_eq!(second.unarchived, full.unarchived);
+        assert!(second.unarchived);
+        assert_eq!(second.exited_at, full.exited_at);
+        assert!(second.exited_at.is_some());
+        assert_eq!(second.question.map(|e| e.id), full.question.map(|e| e.id));
+        assert_eq!(o.pending_question(&id), None);
     }
 
     #[tokio::test]
