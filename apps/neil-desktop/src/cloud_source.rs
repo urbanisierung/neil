@@ -574,8 +574,9 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
             })
     }
 
-    /// Branches whose commits are not read for their current sha yet, oldest repo first. Only
-    /// branches that are the user's (their pushes, or any branch of a configured repository).
+    /// Branches whose commits are not read for their current sha yet, oldest repo first: the
+    /// user's own pushes, and every branch of a configured repository (read only, so a session
+    /// Neil already follows there is found; reading does not adopt).
     fn pending_reads(&self) -> Vec<(String, String, String, String)> {
         let configured = self.configured();
         let st = self.st();
@@ -1231,10 +1232,11 @@ impl<E: Exec + 'static> Source for CloudDiscoverySource<E> {
             return Err(self.failed(why, now));
         }
         // Step 2: activity (who pushed) and refs of every watched repository.
-        let configured = self.configured();
+        // A configured repository is watched always, but that does not make its branches the
+        // user's: in a shared repository only the user's own pushes are adopted.
         let watch = self.watch_list(now);
         let mut login = None;
-        if watch.iter().any(|(lc, _)| !configured.contains(lc)) {
+        if !watch.is_empty() {
             match self.login().await {
                 Ok(l) => login = l,
                 Err(Fail::Backoff(why)) => return Err(self.failed(why, now)),
@@ -1243,7 +1245,7 @@ impl<E: Exec + 'static> Source for CloudDiscoverySource<E> {
         }
         let mut gone_all: Vec<(String, Vec<SessionSummary>)> = vec![];
         for (lc, name) in watch {
-            if let Some(l) = login.as_ref().filter(|_| !configured.contains(&lc))
+            if let Some(l) = login.as_ref()
                 && let Err(Fail::Backoff(why)) = self.refresh_activity(&lc, &name, l, now).await
             {
                 return Err(self.failed(why, now));
@@ -1307,8 +1309,7 @@ impl<E: Exec + 'static> Source for CloudDiscoverySource<E> {
                 .iter()
                 .flat_map(|(lc, r)| {
                     r.summaries.iter().map(|(b, g)| {
-                        let owned = configured.contains(lc)
-                            || st.own.contains_key(&(lc.clone(), b.clone()));
+                        let owned = st.own.contains_key(&(lc.clone(), b.clone()));
                         (r.name.clone(), b.clone(), g.clone(), owned)
                     })
                 })
@@ -1977,20 +1978,100 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn configured_repo_needs_no_account_scan() {
+    async fn configured_repo_needs_no_event_feed() {
         let (f, db, clock) = setup();
-        f.on(REFS, &refs(&[("claude/x", "s1")]))
+        f.on(USER, &ok(r#"{"login":"octo"}"#))
+            .on(ACT, &pushed_by("octo", "claude/x"))
+            .on(REFS, &refs(&[("claude/x", "s1")]))
             .on(X, &commits(&[commit("a", Some(A), NOW - 60)]));
         let mut s = src(&f, &db, &clock);
         s.repos = vec!["acme/api".into()];
         s.scan_account = false;
         s.poll().await.unwrap();
         assert_eq!(rows(&db).len(), 1);
+        assert!(f.keys().iter().all(|k| !k.starts_with("users/")));
+    }
+
+    /// A push of `branch` by `login` in a `repos/<r>/activity` reply.
+    fn pushed_by(login: &str, branch: &str) -> String {
+        ok(
+            &json!([{"ref": format!("refs/heads/{branch}"), "activity_type": "push",
+                    "timestamp": iso(NOW - 90), "actor": {"login": login}}])
+            .to_string(),
+        )
+    }
+
+    #[tokio::test]
+    async fn configured_repo_adopts_only_the_users_own_pushes() {
+        let (f, db, clock) = setup();
+        // a shared repository from `source.repos` / `[[repos]]` / a profile's `repos`:
+        // claude/x is a colleague's branch, claude/mine is the user's
+        f.on(USER, &ok(r#"{"login":"octo"}"#))
+            .on(ACT, &pushed_by("octo", "claude/mine"))
+            .on(REFS, &refs(&[("claude/mine", "s1"), ("claude/x", "s2")]))
+            .on(
+                "repos/acme/api/commits?sha=claude/mine&per_page=50",
+                &commits(&[commit("m", Some(A), NOW - 60)]),
+            )
+            .on(X, &commits(&[commit("theirs", Some(B), NOW - 60)]));
+        let mut s = src(&f, &db, &clock);
+        s.repos = vec!["acme/api".into()];
+        s.scan_account = false;
+        let evs = s.poll().await.unwrap();
+        let all = rows(&db);
+        assert_eq!(all.len(), 1, "{evs:?}");
+        assert_eq!(all[0].cloud_session_id.as_deref(), Some(A));
+        assert!(evs.iter().all(|e| e.session_id == all[0].id));
+        // nothing but reads went out
         assert!(
-            f.keys()
+            f.calls
+                .lock()
+                .unwrap()
                 .iter()
-                .all(|k| k != USER && !k.starts_with("users/"))
+                .all(|(k, _)| k != "gh_api_delete")
         );
+    }
+
+    #[tokio::test]
+    async fn configured_repo_without_ownership_info_adopts_nothing_but_follows_known_rows() {
+        let (f, db, clock) = setup();
+        // the activity API is refused (403) and the event feed is off: nobody's branch is
+        // known to be the user's
+        f.on(USER, &ok(r#"{"login":"octo"}"#))
+            .on(ACT, "HTTP/2.0 403 Forbidden\r\n\r\n{}")
+            .on(REFS, &refs(&[("claude/x", "s1")]))
+            .on(
+                X,
+                &commits(&[
+                    commit("theirs", Some(B), NOW - 60),
+                    commit("mine", Some(A), NOW - 120),
+                ]),
+            );
+        // A is a session Neil started; B is somebody's
+        let mine = known(&db, Some(A), "in_cloud", None);
+        let mut s = src(&f, &db, &clock);
+        s.repos = vec!["acme/api".into()];
+        s.scan_account = false;
+        let evs = s.poll().await.unwrap();
+        assert!(
+            evs.iter()
+                .any(|e| e.session_id == mine.id && e.kind == "session.cloud_activity")
+        );
+        // B shares the branch of a session Neil follows, so it is taken as the user's
+        // (existing rule for a branch Neil already follows)
+        assert_eq!(rows(&db).len(), 2);
+
+        // the same repository with no known row: nothing is adopted
+        let (f, db, clock) = setup();
+        f.on(USER, &ok(r#"{"login":"octo"}"#))
+            .on(ACT, "HTTP/2.0 403 Forbidden\r\n\r\n{}")
+            .on(REFS, &refs(&[("claude/x", "s1")]))
+            .on(X, &commits(&[commit("theirs", Some(B), NOW - 60)]));
+        let mut s = src(&f, &db, &clock);
+        s.repos = vec!["acme/api".into()];
+        s.scan_account = false;
+        assert!(s.poll().await.unwrap().is_empty());
+        assert!(rows(&db).is_empty());
     }
 
     #[tokio::test]
@@ -2008,7 +2089,16 @@ mod tests {
         let (f, db, clock) = setup();
         let names: Vec<String> = (0..12).map(|i| format!("claude/b{i:02}")).collect();
         let list: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "s")).collect();
-        f.on(REFS, &refs(&list));
+        let mine: Vec<Value> = names
+            .iter()
+            .map(|n| {
+                json!({"ref": format!("refs/heads/{n}"), "activity_type": "push",
+                       "timestamp": iso(NOW - 90), "actor": {"login": "octo"}})
+            })
+            .collect();
+        f.on(USER, &ok(r#"{"login":"octo"}"#))
+            .on(ACT, &ok(&json!(mine).to_string()))
+            .on(REFS, &refs(&list));
         for n in &names {
             f.on(
                 &format!("repos/acme/api/commits?sha={n}&per_page=50"),

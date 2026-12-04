@@ -111,7 +111,7 @@ Source kind `cloud_discovery` (`apps/neil-desktop/src/source.rs`), pure parsing 
 | Several GitHub accounts / profiles | A profile with `gh_config_dir` has its own source and login. `profiles.<p>.cloud_scope` routes repos to profiles (first match, else the default profile if it has no scope). |
 | Force-push / rebase | Sessions are re-read from the new tip; a session that vanished from the branch keeps its row and gets no further activity. |
 | Branch deleted while Neil is closed | Not noticed (the branch-gone check compares with the refs seen earlier in the same run). |
-| Shared repo (other people's `claude/*` branches) | Adopt only when the repo is in the configured `repos` list (or a profile's) or the branch was pushed by the user (activity API or own event feed, kept in memory 14 days), or a session of the branch is already a live row; else ignored and never read. A session Neil already knows still gets activity. |
+| Shared repo (other people's `claude/*` branches) | Adopt only when the branch was pushed by the user (activity API or own event feed, kept in memory 14 days), or a session of the branch is already a live row. This holds for a configured repository too (`source.repos`, `[[repos]]`, a profile's `repos`): being listed makes it watched, not yours. In a configured repository other branches are read (never adopted) so that a session Neil already knows gets activity; elsewhere they are not read. No ownership information (activity API refused and no event feed) means nothing is adopted. |
 
 ## Traffic budget (per 60 s tick)
 
