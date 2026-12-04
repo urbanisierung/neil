@@ -152,7 +152,7 @@ struct Place {
 fn state_light(state: &str) -> Light {
     match state {
         "cloud_active" => Light::Green,
-        "cloud_quiet" => Light::Blue,
+        // quiet (no push for under 24 h) is not "review": push age says nothing about the turn
         _ => Light::Grey,
     }
 }

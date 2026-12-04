@@ -190,7 +190,7 @@ The fleet. Session keys (`a`, `y`, `x`, …) work only here. Rail on the left, t
 | `y` | answer yes (guarded) |
 | `z` | snooze 1 h / wake (marked: all) |
 
-**Cloud sessions found by Neil.** A cloud session you started on your phone or the web appears as a row with a quiet `discovered` mark (next to the `local` / `cloud` badge). Its light follows push activity, not the turn: `cloud_active` (green, last commit under 15 min), `cloud_quiet` (blue, under 24 h), `cloud_stale` (grey, dimmed), `cloud_pr` (PR open) and `cloud_done` (branch gone). Sessions on the same branch are drawn as children of the oldest one. Hover the indent line: "same branch (inferred)". It is a guess from the branch, not a real parent link. Every child row keeps its own light. See [CLOUD_FOLLOW.md](CLOUD_FOLLOW.md).
+**Cloud sessions found by Neil.** A cloud session you started on your phone or the web appears as a row with a quiet `discovered` mark (next to the `local` / `cloud` badge). Its light follows push activity, not the turn: `cloud_active` (green, last commit under 15 min), `cloud_quiet` (grey, under 24 h; not counted as review), `cloud_stale` (grey, dimmed), `cloud_pr` (PR open) and `cloud_done` (branch gone). Sessions on the same branch are drawn as children of the oldest one. Hover the indent line: "same branch (inferred)". It is a guess from the branch, not a real parent link. Every child row keeps its own light. See [CLOUD_FOLLOW.md](CLOUD_FOLLOW.md).
 
 **Status layer (opt-in, `status_ref = true`).** With the hook installed in the cloud environment, a busy / idle / done light (`cloud_busy` green, `cloud_idle` blue, `cloud_done` grey) replaces the commit-time one (never `cloud_pr`). Three more things appear:
 

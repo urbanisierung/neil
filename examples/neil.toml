@@ -160,7 +160,7 @@ enter = 'event.kind == "session.cloud_activity" && event.data.state == "cloud_ac
 
 [[state]]
 name = "cloud_quiet"
-light = "blue"
+light = "grey"
 enter = 'event.kind == "session.cloud_activity" && event.data.state == "cloud_quiet"'
 
 [[state]]

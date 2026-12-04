@@ -98,7 +98,7 @@ mod tests {
         }
         let d = |n: &str| default_states().into_iter().find(|s| s.name == n).unwrap();
         assert_eq!(d("discovered").light, crate::Light::Grey);
-        assert_eq!(d("cloud_quiet").light, crate::Light::Blue);
+        assert_eq!(d("cloud_quiet").light, crate::Light::Grey);
         assert_eq!(d("cloud_stale").light, crate::Light::Grey);
         assert_eq!(d("cloud_done").light, crate::Light::Grey);
     }
