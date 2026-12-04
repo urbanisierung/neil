@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# perf-probe.sh BINARY [ARGS...]  -- start-to-first-frame, idle CPU, ctx switches/s, RSS, threads.
+# Needs xvfb-run. Binary must support NEIL_PERF=1 (prints "neil-perf first-frame <ms>").
+# Env: IDLE_SECS=30 RUNS=3 WORK=<dir>  Budgets (optional, non-zero exit if exceeded):
+#      BUDGET_START_MS BUDGET_IDLE_CPU_PCT BUDGET_RSS_MB BUDGET_CTX_PER_S
+set -u
+BIN=${1:?usage: perf-probe.sh BINARY [ARGS...]}; shift
+ARGS=("$@"); [ ${#ARGS[@]} -eq 0 ] && ARGS=(--foreground); IDLE=${IDLE_SECS:-30}; RUNS=${RUNS:-3}
+WORK=${WORK:-$(mktemp -d)}; mkdir -p "$WORK"
+HZ=$(getconf CLK_TCK)
+median() { sort -g | awk '{a[NR]=$1} END{print (NR? a[int((NR+1)/2)] : "nan")}'; }
+ctx_sum() { local s=0 f v; for f in /proc/$1/task/*/status; do
+  v=$(awk '/ctxt_switches/{s+=$2} END{print s+0}' "$f" 2>/dev/null); s=$((s+v)); done; echo $s; }
+cpu_ticks() { local t; t=$(cat /proc/$1/stat 2>/dev/null) || { echo 0; return; }
+  t=${t##*) }; set -- $t; echo $((${12}+${13})); }
+start=(); cpu=(); ctx=(); rss=(); thr=()
+for i in $(seq "$RUNS"); do
+  H="$WORK/home$i"; rm -rf "$H"; mkdir -p "$H"/{cfg,data,state,cache}
+  # 1. first frame (process exits right after)
+  t=$(env HOME="$H" XDG_CONFIG_HOME="$H/cfg" XDG_DATA_HOME="$H/data" XDG_STATE_HOME="$H/state" \
+      XDG_CACHE_HOME="$H/cache" NEIL_PERF=1 NEIL_PERF_EXIT=1 \
+      timeout 60 xvfb-run -a "$BIN" "${ARGS[@]}" 2>&1 | awk '/neil-perf first-frame/{print $3; exit}')
+  start+=("${t:-nan}")
+  # 2. idle sample
+  env HOME="$H" XDG_CONFIG_HOME="$H/cfg" XDG_DATA_HOME="$H/data" XDG_STATE_HOME="$H/state" \
+      XDG_CACHE_HOME="$H/cache" NEIL_PERF=1 xvfb-run -a "$BIN" "${ARGS[@]}" >"$WORK/err$i" 2>&1 &
+  XP=$!
+  PID=""; for _ in $(seq 100); do sleep 0.2
+    PID=$(pgrep -P "$(pgrep -P $XP | head -1)" -f "$(basename "$BIN")" 2>/dev/null | head -1)
+    [ -z "$PID" ] && PID=$(pgrep -nx "$(basename "$BIN")")
+    grep -q first-frame "$WORK/err$i" 2>/dev/null && [ -n "$PID" ] && break; done
+  if [ -z "$PID" ]; then echo "no process" >&2; kill $XP 2>/dev/null; continue; fi
+  sleep 3   # settle
+  c0=$(cpu_ticks "$PID"); x0=$(ctx_sum "$PID"); sleep "$IDLE"; c1=$(cpu_ticks "$PID"); x1=$(ctx_sum "$PID")
+  cpu+=("$(awk -v a=$c0 -v b=$c1 -v hz=$HZ -v s=$IDLE 'BEGIN{printf "%.2f",(b-a)/hz/s*100}')")
+  ctx+=("$(awk -v a=$x0 -v b=$x1 -v s=$IDLE 'BEGIN{printf "%.0f",(b-a)/s}')")
+  rss+=("$(awk '/VmRSS/{printf "%.1f",$2/1024}' /proc/$PID/status)")
+  thr+=("$(ls /proc/$PID/task | wc -l)")
+  kill "$PID" 2>/dev/null; sleep 0.5; kill $XP 2>/dev/null; pkill -P $XP 2>/dev/null; wait 2>/dev/null
+done
+M() { printf '%s\n' "$@" | median; }
+S=$(M "${start[@]}"); C=$(M "${cpu[@]}"); X=$(M "${ctx[@]}"); R=$(M "${rss[@]}"); T=$(M "${thr[@]}")
+echo "| metric | median of $RUNS |"; echo "|---|---|"
+echo "| start to first frame (ms) | $S |"; echo "| idle CPU % (${IDLE}s) | $C |"
+echo "| ctx switches/s | $X |"; echo "| RSS MB | $R |"; echo "| threads | $T |"
+rc=0
+over() { awk -v v="$1" -v b="${2:-}" 'BEGIN{exit !(b!="" && v+0>b+0)}'; }
+over "$S" "${BUDGET_START_MS:-}" && { echo "OVER BUDGET: start $S > $BUDGET_START_MS ms" >&2; rc=1; }
+over "$C" "${BUDGET_IDLE_CPU_PCT:-}" && { echo "OVER BUDGET: idle cpu $C > $BUDGET_IDLE_CPU_PCT %" >&2; rc=1; }
+over "$R" "${BUDGET_RSS_MB:-}" && { echo "OVER BUDGET: rss $R > $BUDGET_RSS_MB MB" >&2; rc=1; }
+over "$X" "${BUDGET_CTX_PER_S:-}" && { echo "OVER BUDGET: ctx/s $X > $BUDGET_CTX_PER_S" >&2; rc=1; }
+exit $rc

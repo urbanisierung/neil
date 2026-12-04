@@ -315,6 +315,19 @@ pub fn App() -> Element {
             }
         }
     });
+    // NEIL_PERF=1: report once when the first render has been committed (NEIL_PERF_EXIT=1: then exit).
+    use_effect(|| {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        if std::env::var_os("NEIL_PERF").is_some() {
+            ONCE.call_once(|| {
+                let ms = perf_start().elapsed().as_secs_f64() * 1000.0;
+                eprintln!("neil-perf first-frame {ms:.0}");
+                if std::env::var_os("NEIL_PERF_EXIT").is_some() {
+                    std::process::exit(0);
+                }
+            });
+        }
+    });
     let g = generation();
     rsx! {
         Main { key: "{g}" }
@@ -2485,6 +2498,26 @@ fn Main() -> Element {
             }
         }
     }
+}
+
+/// Process start time for `NEIL_PERF` (Linux: from /proc, else first call).
+fn perf_start() -> std::time::Instant {
+    let up = std::fs::read_to_string("/proc/self/stat")
+        .ok()
+        .and_then(|t| {
+            let f: Vec<&str> = t.rsplit_once(')')?.1.split_whitespace().collect();
+            let ticks: f64 = f.get(19)?.parse().ok()?;
+            let boot: f64 = std::fs::read_to_string("/proc/uptime")
+                .ok()?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()?;
+            Some((boot - ticks / 100.0).max(0.0))
+        });
+    let now = std::time::Instant::now();
+    now.checked_sub(std::time::Duration::from_secs_f64(up.unwrap_or(0.0)))
+        .unwrap_or(now)
 }
 
 #[cfg(test)]
