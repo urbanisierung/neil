@@ -1,4 +1,4 @@
-## default_bindings (130)
+## default_bindings (131)
   => Settings(Toggle)
 $ => Ledger(ToggleUsd)
 * => Settings(MakeDefault)
