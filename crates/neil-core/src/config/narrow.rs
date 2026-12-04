@@ -87,7 +87,7 @@ fn inter_opt<T: Clone + PartialEq>(b: Option<Vec<T>>, o: Option<Vec<T>>) -> Opti
 }
 
 /// Profiles merge per name. A later layer cannot introduce a profile (put profiles in your
-/// user config), cannot change its identity (`claude_bin`, `claude_config_dir`, `home`,
+/// user config), cannot change its identity (`claude_bin`, `claude_config_dir`, `gh_config_dir`, `home`,
 /// `data_dir`: fixed by the introducing layer), and can only narrow its allowlists
 /// (`environments`, `repos`, `notify`, `work_dirs`, `local_env`; `permission_mode` only gets
 /// stricter; `default_location` is fixed). `label` and `default_environment` may
@@ -122,6 +122,7 @@ fn merge_profiles(
                 label: if o.label.is_empty() { b.label } else { o.label },
                 claude_bin: b.claude_bin,
                 claude_config_dir: b.claude_config_dir,
+                gh_config_dir: b.gh_config_dir,
                 opencode_bin: b.opencode_bin,
                 default_agent: b.default_agent,
                 home: b.home,

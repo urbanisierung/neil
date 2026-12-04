@@ -212,6 +212,10 @@ cfg!(
         /// `cloud_discovery`: sessions whose last commit is older are not adopted.
         #[serde(default = "d_30")]
         pub adopt_max_age_days: u64,
+        /// `cloud_discovery`: also read the optional status ref `claude/neil-status/<id>`
+        /// a hook in the cloud session writes (busy / idle / done, children, subagents).
+        #[serde(default)]
+        pub status_ref: bool,
     }
 );
 fn d_60() -> u64 {
@@ -513,6 +517,10 @@ cfg!(
         /// `CLAUDE_CONFIG_DIR` for this profile's processes (absolute or `~/…`).
         #[serde(default)]
         pub claude_config_dir: Option<String>,
+        /// `GH_CONFIG_DIR` for the `gh` calls of this profile's cloud discovery (absolute or
+        /// `~/…`): another GitHub login. Unset: the one login `gh` has by default.
+        #[serde(default)]
+        pub gh_config_dir: Option<String>,
         /// opencode program for this profile (default: `global.opencode_bin`).
         #[serde(default)]
         pub opencode_bin: Option<String>,

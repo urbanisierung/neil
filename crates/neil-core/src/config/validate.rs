@@ -328,6 +328,7 @@ fn validate_profiles(cfg: &Config, env_names: &[String], e: &mut Vec<ConfigError
         }
         for (k, v) in [
             ("claude_config_dir", &p.claude_config_dir),
+            ("gh_config_dir", &p.gh_config_dir),
             ("home", &p.home),
             ("data_dir", &p.data_dir),
         ] {

@@ -168,6 +168,12 @@ pub enum SessionsCmd {
         #[arg(long, conflicts_with = "id")]
         all: bool,
     },
+    /// Cloud sessions' live status (optional `status_ref` layer): print the bash script for a
+    /// claude.ai environment's setup script (user-level hook, nothing committed anywhere)
+    CloudHook {
+        #[arg(long, required = true)]
+        setup_script: bool,
+    },
 }
 
 #[derive(Subcommand)]

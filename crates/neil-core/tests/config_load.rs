@@ -131,6 +131,19 @@ fn cloud_discovery_source_defaults_and_validation() {
     let s = &c.source[0];
     assert!(s.repos.is_empty() && s.scan_account && !s.all_branches);
     assert_eq!(s.adopt_max_age_days, 30);
+    assert!(!s.status_ref, "status ref is opt-in");
+    let on = load_str(
+        "[[source]]\nid = \"c\"\nkind = \"cloud_discovery\"\nstatus_ref = true\nscan_account = false\n\n[profiles.work]\ngh_config_dir = \"~/.config/gh-work\"\n",
+    )
+    .unwrap();
+    assert!(on.source[0].status_ref && !on.source[0].scan_account);
+    assert_eq!(
+        on.profiles["work"].gh_config_dir.as_deref(),
+        Some("~/.config/gh-work")
+    );
+    assert!(validate(&on, &ctx(&ok)).is_ok());
+    let rel = load_str("[profiles.work]\ngh_config_dir = \"relative/dir\"\n").unwrap();
+    assert!(validate(&rel, &ctx(&ok)).is_err());
     let bad = load_str(
         "[[source]]\nid = \"c\"\nkind = \"cloud_discovery\"\nrepos = [\"nope\"]\nadopt_max_age_days = 0\n",
     )
