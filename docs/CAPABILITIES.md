@@ -52,7 +52,7 @@ new config section or command without an entry there fails CI.
 | What can I do | This list: every capability, its status and where its settings live. | - | `capabilities` | [CAPABILITIES.md](CAPABILITIES.md) |
 | Backup and restore | Save the session database safely, by hand or on a timer, and restore it. | `backup` | `backup`, `restore` | [BACKUP.md](BACKUP.md) |
 | Updates | Check GitHub for a newer Neil at startup and replace it after checking its hash. | `update` | `update` | [INSTALL.md](INSTALL.md) |
-| Ledger | Tokens and an estimated cost per session and day, with an optional daily warning. | `ledger` | `ledger` | [LEDGER.md](LEDGER.md) |
+| Ledger | Tokens and an estimated cost per session and day, with an optional daily warning. | `ledger` | `ledger`, `usage` | [LEDGER.md](LEDGER.md) |
 | Diary | Optional short summaries of finished sessions, per profile, with a spending cap. | `diary` | - | [CONFIG.md](CONFIG.md) |
 | Global settings | Where Neil keeps its data, how many sessions run at once, and which programs it calls. | `global` | - | [CONFIG.md](CONFIG.md) |
 <!-- capabilities:end -->
