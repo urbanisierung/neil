@@ -109,3 +109,4 @@ comparing.
   rule engine's linear cost. Keep replays off the frame path.
 - The frame itself builds rows for the whole fleet and windows afterwards
   (`fleet_rows_for`, 232 µs at 2000): under budget, but it grows with the fleet.
+- [Allocator study](design/alloc-study.md): system allocator kept; container numbers, local repro script.
