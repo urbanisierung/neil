@@ -221,7 +221,7 @@ every_secs = 60
 **Check it.** `neil doctor cloud` (or Settings → Profiles → `t`) runs every step live
 and read-only, and prints pass / fail with the fix: `gh` login and scopes, SSO per
 organization, repository listing, the event feed, activity, branch list and ETag, trailers,
-adoption and duplicates, status refs, delete permission. `--repo owner/name` adds a repository.
+adoption and duplicates, status refs, delete permission (only while `status_ref` is on). `--repo owner/name` adds a repository. Trailers and adoption print one summary line per repository ("26 sessions in last 50 commits; 21 tracked, 5 pending"); `--verbose` names each session id, and `--json` always does. For a profile that `cloud_api` serves the adoption check says "followed via cloud.api": GitHub discovery adopts nothing there.
 
 **Traffic.** Per 60 s tick: one events call, one activity call and one branch list per
 watched repository, and one commits call per branch of yours that changed. Unchanged answers (304) cost no rate limit. At most 30

@@ -162,8 +162,8 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         )) => Ok(config_cmd::run(c)),
         Some(Cmd::Doctor {
             json,
-            what: Some(DoctorCmd::Cloud { repos }),
-        }) => Ok(cloud_doctor::run_cloud(json, repos, &paths)),
+            what: Some(DoctorCmd::Cloud { repos, verbose }),
+        }) => Ok(cloud_doctor::run_cloud(json, verbose, repos, &paths)),
         Some(Cmd::Doctor { json, what: None }) => Ok(doctor::run(json, &paths)),
         Some(Cmd::Capabilities { json }) => Ok(capabilities::run(json, &paths)),
         Some(Cmd::Connect(a)) => {

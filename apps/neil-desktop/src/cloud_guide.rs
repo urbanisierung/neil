@@ -117,7 +117,7 @@ fn doctor_lines(cfg: &Config) -> Vec<DoctorLine> {
     use crate::doctor::Status;
     let db = crate::cloud_doctor::open_db_read_only(cfg);
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
-    crate::cloud_doctor::block_on_checks(cfg, db.as_ref(), &[], now)
+    crate::cloud_doctor::block_on_checks(cfg, db.as_ref(), &[], false, now)
         .into_iter()
         .map(|c| DoctorLine {
             id: c.id.to_string(),

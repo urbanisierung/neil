@@ -222,7 +222,7 @@ fn cloud_doctor(env: Env<'_>, running: &Config, db: Option<&Db>) -> Vec<io::Chec
         .map(|l| l.cfg)
         .unwrap_or_else(|_| running.clone());
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
-    crate::cloud_doctor::block_on_checks(&cfg, db, &[], now)
+    crate::cloud_doctor::block_on_checks(&cfg, db, &[], false, now)
         .into_iter()
         .map(|c| io::CheckLine {
             level: match c.status {

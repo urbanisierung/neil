@@ -31,8 +31,8 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_REPOS: usize = 8;
 /// Most recently pushed repositories probed per scoped owner.
 const PER_OWNER: usize = 3;
-/// Most session ids whose adoption is checked per repository.
-const MAX_SESSIONS: usize = 5;
+/// Marks an adoption check whose session the next poll adopts (counted as pending).
+const PENDING: &str = "will be adopted on the next poll";
 /// An event feed whose newest event is older than this, while the activity API shows newer
 /// pushes, is lagging.
 const FEED_LAG_SECS: i64 = 3600;
@@ -51,6 +51,12 @@ pub struct CloudDoctorOpts {
     /// details are prefixed with the profile. `None`: the default login, which serves every
     /// profile without a `gh_config_dir`.
     pub profile: Option<String>,
+    /// Session ids in the trailer and adoption checks (`--verbose`, and always in `--json`);
+    /// otherwise one summary line per repository.
+    pub verbose: bool,
+    /// Profiles whose session list comes from `cloud.api`: GitHub discovery adopts nothing
+    /// for them (see `cloud_source`), so the doctor does not report sessions as pending.
+    pub api_served: HashSet<String>,
 }
 
 /// The cloud checks of one `gh` login, in a stable order. Read-only; never panics, a failed
@@ -96,11 +102,15 @@ pub async fn cloud_checks_all(
     default_runner: Arc<Runner<ProcessExec>>,
     db: Option<&Db>,
     repos: &[String],
+    verbose: bool,
     now: i64,
 ) -> Vec<Check> {
+    let (api, api_served) = api_checks(cfg, now).await;
     let opts = CloudDoctorOpts {
         repos: repos.to_vec(),
         profile: None,
+        verbose,
+        api_served: api_served.clone(),
     };
     let mut out = cloud_checks(cfg, default_runner, db, &opts, now).await;
     for (name, p) in &cfg.profiles {
@@ -110,35 +120,48 @@ pub async fn cloud_checks_all(
         let opts = CloudDoctorOpts {
             repos: repos.to_vec(),
             profile: Some(name.clone()),
+            verbose,
+            api_served: api_served.clone(),
         };
         let runner = crate::source::gh_login_runner(dir);
         out.extend(cloud_checks(cfg, runner, db, &opts, now).await);
     }
-    out.extend(api_checks(cfg, now).await);
+    out.extend(api);
     out
 }
 
 /// `cloud.api`, one per claude login: asks the local `claude` for the session list, as the
 /// `cloud_api` source does. Read-only; Neil reads no token. `Skip` without that source.
-async fn api_checks(cfg: &Config, now: i64) -> Vec<Check> {
+/// Also the profiles the list was read for: the ones `cloud_api` serves.
+async fn api_checks(cfg: &Config, now: i64) -> (Vec<Check>, HashSet<String>) {
     let Some(src) = cfg.source.iter().find(|s| s.kind == "cloud_api") else {
-        return vec![check(
-            "cloud.api",
-            Status::Skip,
-            "no `cloud_api` source: the session list of your claude login is not read",
-            Some("add `[[source]]` with `kind = \"cloud_api\"` (docs/CLOUD_FOLLOW.md)"),
-        )];
+        return (
+            vec![check(
+                "cloud.api",
+                Status::Skip,
+                "no `cloud_api` source: the session list of your claude login is not read",
+                Some("add `[[source]]` with `kind = \"cloud_api\"` (docs/CLOUD_FOLLOW.md)"),
+            )],
+            HashSet::new(),
+        );
     };
     let age = i64::try_from(src.adopt_max_age_days.saturating_mul(86_400)).unwrap_or(i64::MAX);
     let mut out = vec![];
+    let mut served = HashSet::new();
     for login in crate::source::cloud_api_logins(cfg) {
         let profile = login.profile.clone();
+        let names: Vec<String> = std::iter::once(profile.clone())
+            .chain(login.serves.iter().cloned())
+            .collect();
         let listed = tokio::task::spawn_blocking(move || login.list(now, age))
             .await
             .unwrap_or(Err(neil_backend::CloudHostError::NoAnswer));
+        if listed.is_ok() {
+            served.extend(names);
+        }
         out.push(api_check(&profile, &listed, now, age));
     }
-    out
+    (out, served)
 }
 
 /// The `cloud.api` check of one login from what its CLI answered. Pure.
@@ -213,7 +236,13 @@ fn api_check(
 
 /// Run [`cloud_checks_all`] to completion from synchronous code (own runtime on its own
 /// thread, so it is safe inside another runtime).
-pub fn block_on_checks(cfg: &Config, db: Option<&Db>, repos: &[String], now: i64) -> Vec<Check> {
+pub fn block_on_checks(
+    cfg: &Config,
+    db: Option<&Db>,
+    repos: &[String],
+    verbose: bool,
+    now: i64,
+) -> Vec<Check> {
     let runner = Arc::new(Runner::new(
         ProcessExec::new(),
         neil_runner::RunnerPolicy::read_only(),
@@ -225,7 +254,7 @@ pub fn block_on_checks(cfg: &Config, db: Option<&Db>, repos: &[String], now: i64
                 .enable_all()
                 .build()
                 .ok()?;
-            Some(rt.block_on(cloud_checks_all(cfg, runner, db, repos, now)))
+            Some(rt.block_on(cloud_checks_all(cfg, runner, db, repos, verbose, now)))
         })
         .join()
         .ok()
@@ -251,8 +280,8 @@ pub fn open_db_read_only(cfg: &Config) -> Option<Db> {
         .flatten()
 }
 
-/// `neil doctor cloud [--json] [--repo owner/name]...`: exit 1 when a check failed.
-pub fn run_cloud(json: bool, repos: Vec<String>, paths: &[PathBuf]) -> ExitCode {
+/// `neil doctor cloud [--json] [--verbose] [--repo owner/name]...`: exit 1 when a check failed.
+pub fn run_cloud(json: bool, verbose: bool, repos: Vec<String>, paths: &[PathBuf]) -> ExitCode {
     let cfg = match crate::wire::startup(paths) {
         crate::wire::Startup::Ready(cfg, _) => cfg,
         crate::wire::Startup::Safe(es) => {
@@ -262,7 +291,8 @@ pub fn run_cloud(json: bool, repos: Vec<String>, paths: &[PathBuf]) -> ExitCode 
     };
     let db = open_db_read_only(&cfg);
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
-    let checks = block_on_checks(&cfg, db.as_ref(), &repos, now);
+    // `--json` stays complete: it carries the session ids too.
+    let checks = block_on_checks(&cfg, db.as_ref(), &repos, verbose || json, now);
     if json {
         match serde_json::to_string_pretty(&checks) {
             Ok(s) => println!("{s}"),
@@ -1178,7 +1208,11 @@ impl<E: Exec + 'static> Doctor<'_, E> {
                 )
             });
         }
-        // delete: the permission only, never a delete
+        // delete: the permission only, never a delete. Only status refs are ever deleted,
+        // so there is nothing to check while the status layer is off.
+        if !self.s.status_ref {
+            return out;
+        }
         out.push(match self.probe.get(ApiPath::Repo(slug), None).await {
             Err(e) => check(
                 "cloud.delete",
@@ -1287,18 +1321,16 @@ impl<E: Exec + 'static> Doctor<'_, E> {
                         .iter()
                         .filter_map(|s| s.session_id.as_deref())
                         .collect();
-                    (
-                        check(
-                            id,
-                            Status::Ok,
-                            format!(
-                                "{name}: branch {branch}: {n} commits, sessions: {}",
-                                ids.join(", ")
-                            ),
-                            None,
-                        ),
-                        sums,
-                    )
+                    let head = format!(
+                        "{name}: branch {branch}: {} sessions in last {n} commits",
+                        ids.len()
+                    );
+                    let detail = if self.opts.verbose {
+                        format!("{head}, sessions: {}", ids.join(", "))
+                    } else {
+                        head
+                    };
+                    (check(id, Status::Ok, detail, None), sums)
                 }
             }
             Ok(r) => {
@@ -1346,14 +1378,17 @@ impl<E: Exec + 'static> Doctor<'_, E> {
                 None,
             )];
         }
-        sessions
+        let all: Vec<Check> = sessions
             .iter()
-            .take(MAX_SESSIONS)
             .filter_map(|s| {
                 let sid = s.session_id.as_deref()?;
                 Some(self.adoption_of(name, sid, s.last_commit_at, rows))
             })
-            .collect()
+            .collect();
+        if self.opts.verbose {
+            return all;
+        }
+        vec![adoption_summary(name, &all)]
     }
 
     fn adoption_of(&self, repo: &str, sid: &str, last_commit: i64, rows: &[SessionRow]) -> Check {
@@ -1417,6 +1452,21 @@ impl<E: Exec + 'static> Doctor<'_, E> {
                 None,
             );
         }
+        // The session list of the login adopts; GitHub discovery only adds commit facts.
+        if let Some(p) = want
+            .as_ref()
+            .or(Some(&self.s.default_profile))
+            .filter(|p| self.opts.api_served.contains(*p))
+        {
+            return check(
+                id,
+                Status::Ok,
+                format!(
+                    "{repo}: {sid}: followed via cloud.api (profile {p}); GitHub discovery adopts nothing for it"
+                ),
+                None,
+            );
+        }
         if !self.s.has_source {
             return check(
                 id,
@@ -1451,10 +1501,47 @@ impl<E: Exec + 'static> Doctor<'_, E> {
         check(
             id,
             Status::Ok,
-            format!("{repo}: {sid}: will be adopted on the next poll (profile {profile})"),
+            format!("{repo}: {sid}: {PENDING} (profile {profile})"),
             None,
         )
     }
+}
+
+/// One line for the per-session adoption checks of a repository: how many are tracked, how
+/// many the next poll adopts, how many need a look (`--verbose` lists them with their ids).
+fn adoption_summary(name: &str, all: &[Check]) -> Check {
+    let pending = all
+        .iter()
+        .filter(|c| c.status == Status::Ok && c.detail.contains(PENDING))
+        .count();
+    let tracked = all.iter().filter(|c| c.status == Status::Ok).count() - pending;
+    let bad: Vec<&Check> = all
+        .iter()
+        .filter(|c| matches!(c.status, Status::Warn | Status::Fail))
+        .collect();
+    let mut detail = format!(
+        "{name}: {} sessions: {tracked} tracked, {pending} pending",
+        all.len()
+    );
+    if !bad.is_empty() {
+        detail.push_str(&format!(
+            ", {} need a look (--verbose names them)",
+            bad.len()
+        ));
+    }
+    let status = if bad.iter().any(|c| c.status == Status::Fail) {
+        Status::Fail
+    } else if bad.is_empty() {
+        Status::Ok
+    } else {
+        Status::Warn
+    };
+    check(
+        "cloud.adoption",
+        status,
+        detail,
+        bad.iter().find_map(|c| c.fix.clone()).as_deref(),
+    )
 }
 
 /// `permissions.push` of a `repos/<r>` reply. The redactor may have masked a value and left
@@ -1631,6 +1718,17 @@ mod tests {
         repos: &[&str],
         profile: Option<&str>,
     ) -> Vec<Check> {
+        run_with(toml, f, db, repos, profile, true, &[]).await
+    }
+    async fn run_with(
+        toml: &str,
+        f: &Arc<Fake>,
+        db: Option<&Db>,
+        repos: &[&str],
+        profile: Option<&str>,
+        verbose: bool,
+        served: &[&str],
+    ) -> Vec<Check> {
         let cfg = neil_core::config::load_str(toml).unwrap();
         let runner = Arc::new(Runner::new(
             Fx(f.clone()),
@@ -1640,6 +1738,8 @@ mod tests {
         let opts = CloudDoctorOpts {
             repos: repos.iter().map(ToString::to_string).collect(),
             profile: profile.map(Into::into),
+            verbose,
+            api_served: served.iter().map(ToString::to_string).collect(),
         };
         cloud_checks(&cfg, runner, db, &opts, NOW).await
     }
@@ -1787,6 +1887,71 @@ mod tests {
                 assert!(c.fix.as_deref().unwrap().contains("-s read:org"));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn an_api_served_profile_is_followed_via_cloud_api_not_pending() {
+        let f = Arc::new(Fake::default());
+        green(&f);
+        let db = Db::open_in_memory().unwrap();
+        let src = format!("{SRC}{SCOPED}");
+        // without the API: the session is pending adoption by GitHub discovery
+        let cs = run(&src, &f, Some(&db), &["acme/api"], None).await;
+        assert!(one(&cs, "cloud.adoption").detail.contains(PENDING));
+        // the API serves the profile: nothing is pending, and the doctor says who follows it
+        let f = Arc::new(Fake::default());
+        green(&f);
+        let cs = run_with(
+            &src,
+            &f,
+            Some(&db),
+            &["acme/api"],
+            None,
+            true,
+            &["work", "default"],
+        )
+        .await;
+        let a = one(&cs, "cloud.adoption");
+        assert_eq!(a.status, Status::Ok);
+        assert!(a.detail.contains("followed via cloud.api"), "{}", a.detail);
+        assert!(!a.detail.contains(PENDING));
+    }
+
+    #[tokio::test]
+    async fn terse_output_is_one_summary_line_per_repo_and_verbose_names_the_ids() {
+        let f = Arc::new(Fake::default());
+        green(&f);
+        let db = Db::open_in_memory().unwrap();
+        let cs = run_with(SRC, &f, Some(&db), &["acme/api"], None, false, &[]).await;
+        let t = one(&cs, "cloud.trailer");
+        assert!(
+            t.detail.contains("1 sessions in last 1 commits"),
+            "{}",
+            t.detail
+        );
+        assert!(!t.detail.contains(A), "{}", t.detail);
+        let a = one(&cs, "cloud.adoption");
+        assert!(
+            a.detail.contains("1 sessions: 0 tracked, 1 pending"),
+            "{}",
+            a.detail
+        );
+        assert!(!a.detail.contains(A), "{}", a.detail);
+        // verbose (and so --json) keeps the ids
+        let f = Arc::new(Fake::default());
+        green(&f);
+        let cs = run_with(SRC, &f, Some(&db), &["acme/api"], None, true, &[]).await;
+        assert!(one(&cs, "cloud.trailer").detail.contains(A));
+        assert!(one(&cs, "cloud.adoption").detail.contains(A));
+    }
+
+    #[tokio::test]
+    async fn no_delete_check_while_the_status_layer_is_off() {
+        let f = Arc::new(Fake::default());
+        green(&f);
+        let cs = run("", &f, None, &["acme/api"], None).await;
+        assert!(of(&cs, "cloud.delete").is_empty(), "{cs:#?}");
+        assert_eq!(one(&cs, "cloud.status_ref").status, Status::Skip);
     }
 
     #[tokio::test]

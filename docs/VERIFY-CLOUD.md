@@ -10,6 +10,7 @@ Report the result as a row in `docs/design/claude-wrapper-audit.md` section 4.
 ```sh
 neil doctor cloud                      # every sync step, live, read-only, with the fix per failure
 neil doctor cloud --repo owner/name    # also probe this repository
+neil doctor cloud --verbose            # name every session id (default: one summary line per repository; --json always does)
 ```
 
 ## What was checked from a cloud session (2026-12-04, repository `urbanisierung/neil`)

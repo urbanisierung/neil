@@ -131,6 +131,9 @@ pub enum DoctorCmd {
         /// Also probe this repository (`owner/name`); repeatable
         #[arg(long = "repo", value_name = "OWNER/NAME")]
         repos: Vec<String>,
+        /// Name every session id (default: one summary line per repository). `--json` always does
+        #[arg(long)]
+        verbose: bool,
     },
 }
 
