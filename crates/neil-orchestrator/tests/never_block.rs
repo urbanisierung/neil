@@ -176,16 +176,33 @@ async fn a_flooding_session_does_not_stall_others_or_the_ui() {
     let ui = {
         let (o, flood, echo) = (o.clone(), flood.clone(), echo.clone());
         tokio::task::spawn_blocking(move || {
-            let mut worst = Duration::ZERO;
+            // Worst time of each call, so a failure names the call that stalled.
+            let mut worst = [
+                ("is_live", Duration::ZERO),
+                ("input_modes", Duration::ZERO),
+                ("screen_text", Duration::ZERO),
+                ("vt_html", Duration::ZERO),
+            ];
             let end = Instant::now() + Duration::from_secs(2);
             let mut calls = 0;
-            while Instant::now() < end {
+            let mut time = |i: usize, f: &mut dyn FnMut()| {
                 let t = Instant::now();
-                let _ = o.is_live(&flood);
-                let _ = o.input_modes(&flood);
-                let _ = o.screen_text(&echo);
-                let _ = o.vt_html(&flood);
-                worst = worst.max(t.elapsed());
+                f();
+                worst[i].1 = worst[i].1.max(t.elapsed());
+            };
+            while Instant::now() < end {
+                time(0, &mut || {
+                    let _ = o.is_live(&flood);
+                });
+                time(1, &mut || {
+                    let _ = o.input_modes(&flood);
+                });
+                time(2, &mut || {
+                    let _ = o.screen_text(&echo);
+                });
+                time(3, &mut || {
+                    let _ = o.vt_html(&flood);
+                });
                 calls += 1;
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -202,9 +219,14 @@ async fn a_flooding_session_does_not_stall_others_or_the_ui() {
     .await;
     let round_trip = t.elapsed();
     let (worst, calls) = ui.await.unwrap();
-    eprintln!("beside a flood: round trip {round_trip:?}, worst UI call {worst:?} of {calls}");
+    eprintln!("beside a flood: round trip {round_trip:?}, worst UI calls {worst:?} of {calls}");
     assert!(round_trip < Duration::from_secs(3), "{round_trip:?}");
-    assert!(worst < Duration::from_secs(1), "{worst:?}");
+    for (call, w) in worst {
+        assert!(
+            w < Duration::from_millis(250),
+            "{call} took {w:?} ({worst:?})"
+        );
+    }
 
     stop.cancel();
     let _ = tokio::time::timeout(Duration::from_secs(15), run).await;

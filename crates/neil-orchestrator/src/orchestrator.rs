@@ -197,7 +197,7 @@ pub(crate) struct Live {
     agent: neil_core::Agent,
     vt: Arc<Mutex<Box<dyn VtEngine>>>,
     /// Shared with [`Pump`]: drained outside the global `live` lock.
-    out: Arc<Mutex<mpsc::Receiver<Bytes>>>,
+    out: Arc<Mutex<Out>>,
     exit: Option<oneshot::Receiver<ExitStatus>>,
     pid: u32,
     watch: WatchState,
@@ -258,23 +258,58 @@ const PUMP_IDLE: Duration = Duration::from_millis(200);
 pub const BRIDGE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Most output bytes one [`Pump::run`] feeds to a session's terminal; the rest waits for
-/// the next run. Keeps any one lock (and any one caller) short while a session floods.
+/// the next run. Keeps any one caller short while a session floods.
 const PUMP_BUDGET: usize = 1 << 20;
-/// Most output bytes a UI call ([`Orchestrator::live_vt`], guards) feeds before reading.
-const UI_PUMP_BUDGET: usize = 256 << 10;
+/// Most output bytes a UI call ([`Orchestrator::live_vt`], guards) feeds before reading:
+/// one slice. Enough for an echo or a prompt; the pump thread takes the bulk of a flood,
+/// so a screen read never parses a flood on the caller's thread.
+const UI_PUMP_BUDGET: usize = FEED_SLICE;
+/// Most bytes fed to a terminal per hold of its lock. The backend hands output over in
+/// chunks of up to 256 KB; parsing one under the lock kept every screen read waiting for
+/// it (a flood stalled the UI's reads for up to a second on a slow, debug-built runner).
+const FEED_SLICE: usize = 16 << 10;
+
+/// A session's received output not yet fed to its terminal.
+pub(crate) struct Out {
+    rx: mpsc::Receiver<Bytes>,
+    /// The rest of a chunk a budget or slice cut short; fed before the next chunk.
+    carry: Bytes,
+}
+
+impl Out {
+    fn new(rx: mpsc::Receiver<Bytes>) -> Self {
+        Self {
+            rx,
+            carry: Bytes::new(),
+        }
+    }
+
+    /// The next at most `max` bytes, in order.
+    fn next(&mut self, max: usize) -> Option<Bytes> {
+        if self.carry.is_empty() {
+            self.carry = self.rx.try_recv().ok()?;
+        }
+        let n = self.carry.len().min(max);
+        Some(self.carry.split_to(n))
+    }
+
+    fn is_empty(&self) -> bool {
+        self.carry.is_empty() && self.rx.is_empty()
+    }
+}
 
 /// What draining one session's output needs, taken under the global `live` lock and run
 /// after it is released (blocking audit B8).
 #[derive(Clone)]
 pub(crate) struct Pump {
-    out: Arc<Mutex<mpsc::Receiver<Bytes>>>,
+    out: Arc<Mutex<Out>>,
     vt: Arc<Mutex<Box<dyn VtEngine>>>,
 }
 
 impl Pump {
     /// Feeds received output to the terminal, at most [`PUMP_BUDGET`] bytes. The terminal
-    /// lock is taken per chunk, so readers of the screen get in between. `true` when more
-    /// output is waiting. Never waits for another pump of the same session.
+    /// lock is taken per [`FEED_SLICE`], so readers of the screen get in between. `true`
+    /// when more output is waiting. Never waits for another pump of the same session.
     pub(crate) fn run(&self) -> bool {
         self.run_budget(PUMP_BUDGET)
     }
@@ -295,13 +330,16 @@ impl Pump {
         };
         let mut fed = 0;
         while fed < budget {
-            match out.try_recv() {
-                Ok(b) => {
-                    fed += b.len();
-                    lock(&self.vt).feed(&b);
-                }
-                Err(_) => return false,
+            if fed > 0 {
+                // A reader woken by the unlock gets the terminal before the next slice
+                // (std's mutex is not fair: this thread would otherwise take it again).
+                std::thread::yield_now();
             }
+            let Some(b) = out.next(FEED_SLICE.min(budget - fed)) else {
+                return false;
+            };
+            fed += b.len();
+            lock(&self.vt).feed(&b);
         }
         !out.is_empty()
     }
@@ -954,7 +992,7 @@ impl Orchestrator {
                             rows: size.rows,
                             cols: size.cols,
                         }))),
-                        out: Arc::new(Mutex::new(sp.output)),
+                        out: Arc::new(Mutex::new(Out::new(sp.output))),
                         exit: Some(sp.exit),
                         pid: sp.pid,
                         watch: WatchState::default(),
