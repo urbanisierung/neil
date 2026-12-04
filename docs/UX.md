@@ -676,7 +676,7 @@ the fleet by profile.
 | `37-notices` | `Shift+N`: notification trace |
 | `38-light` / `39-light-palette` / `40-light-why` | light theme: decision card, palette, rule trace |
 | `41-inbox` / `42-inbox-skip` / `43-inbox-advanced` | `Shift+I`: opens on row 1 with terminal context; `s` skips; after `y` the next one is up |
-| `157-needs-me-queue` | `Shift+I`: the queue: session prompts, then "also waiting" with the cloud request card |
+| `159-needs-me-queue` | `Shift+I`: the queue: session prompts, then "also waiting" with the cloud request card |
 | `44-ended-next-steps` / `45-follow-up-wizard` | ended session: PR state + next steps; `f` opens the wizard with the repo set |
 | `46-bulk-pin` | `Shift+J` ×2 then `p`: chips say "(2 marked)", toast "Pinned 2" |
 | `47-archive-undo` / `48-undone` | archive toast with `Ctrl+Z`; restored |

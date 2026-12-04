@@ -19,7 +19,7 @@
 #   ONLY=cloud scripts/ui-shots.sh    # 02, 33, the cloud status tree (141-143) and tree folding (147-148)
 #   ONLY=cloudguide scripts/ui-shots.sh # the "Try cloud discovery" guide: top, a failing step, the hook step (144-146)
 #   ONLY=cloudapi scripts/ui-shots.sh # the session list of the claude login (`cloud_api`): tree, a real child, a phone session (150-152)
-#   ONLY=handoff scripts/ui-shots.sh  # a cloud session asks to run locally: card + usage pill, the local terminal, the result preview (154-156), the needs-me queue (157)
+#   ONLY=handoff scripts/ui-shots.sh  # a cloud session asks to run locally: card + usage pill, the local terminal, the result preview (154-156), the needs-me queue (159)
 #   ONLY=ledger scripts/ui-shots.sh   # the Ledger view (126-129)
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
@@ -605,7 +605,7 @@ park
 key ctrl+p; typ "Update the webhook"; key Return; park; sleep 2.0
 shot 154-cloud-asks-to-run-locally   # card in the inspector, words in the centre, usage pill on top
 key shift+i; sleep 2.5                     # the needs-me queue: prompts, then "also waiting" with the cloud request card
-shot 157-needs-me-queue
+shot 159-needs-me-queue
 key Escape; sleep 0.5
 key Return; sleep 3.0                # local terminal, command on the prompt line, not started
 shot 155-cloud-local-terminal
