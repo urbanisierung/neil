@@ -35,33 +35,39 @@ fn key(c: &Cell, cursor: bool) -> Key {
 
 fn open(k: &Key, p: &str, out: &mut String) {
     let (fg, bg, b, i, u, inv, cur) = *k;
-    let mut cls: Vec<String> = vec![];
-    let mut style = String::new();
-    match fg {
-        Color::Idx(n) => cls.push(format!("{p}-fg-{n}")),
-        Color::Rgb(r, g, b) => {
-            let _ = write!(style, "color:#{r:02x}{g:02x}{b:02x};");
-        }
-        Color::Default => {}
+    // Written straight into `out`: no class list or style string per span.
+    out.push_str("<span");
+    let mut first = true;
+    let mut class = |out: &mut String, name: std::fmt::Arguments<'_>| {
+        out.push_str(if first { " class=\"" } else { " " });
+        first = false;
+        let _ = out.write_fmt(name);
+    };
+    if let Color::Idx(n) = fg {
+        class(out, format_args!("{p}-fg-{n}"));
     }
-    match bg {
-        Color::Idx(n) => cls.push(format!("{p}-bg-{n}")),
-        Color::Rgb(r, g, b) => {
-            let _ = write!(style, "background-color:#{r:02x}{g:02x}{b:02x};");
-        }
-        Color::Default => {}
+    if let Color::Idx(n) = bg {
+        class(out, format_args!("{p}-bg-{n}"));
     }
     for (on, c) in [(b, "b"), (i, "i"), (u, "u"), (inv, "inv"), (cur, "cursor")] {
         if on {
-            cls.push(format!("{p}-{c}"));
+            class(out, format_args!("{p}-{c}"));
         }
     }
-    out.push_str("<span");
-    if !cls.is_empty() {
-        let _ = write!(out, " class=\"{}\"", cls.join(" "));
+    if !first {
+        out.push('"');
     }
-    if !style.is_empty() {
-        let _ = write!(out, " style=\"{style}\"");
+    let rgb_fg = matches!(fg, Color::Rgb(..));
+    let rgb_bg = matches!(bg, Color::Rgb(..));
+    if rgb_fg || rgb_bg {
+        out.push_str(" style=\"");
+        if let Color::Rgb(r, g, b) = fg {
+            let _ = write!(out, "color:#{r:02x}{g:02x}{b:02x};");
+        }
+        if let Color::Rgb(r, g, b) = bg {
+            let _ = write!(out, "background-color:#{r:02x}{g:02x}{b:02x};");
+        }
+        out.push('"');
     }
     out.push('>');
 }
@@ -89,20 +95,23 @@ fn render_rows(vt: &dyn VtEngine, o: &HtmlOpts, rows: u16) -> String {
     let p = o.class_prefix;
     let size = vt.size();
     let (cr, cc) = vt.cursor();
-    let mut out = format!("<pre class=\"{p}\">");
+    // ~40 bytes of markup per cell is a fair first guess; avoids most regrowth.
+    let mut out = String::with_capacity(usize::from(rows) * usize::from(size.cols) * 4 + 64);
+    let _ = write!(out, "<pre class=\"{p}\">");
     for r in 0..rows {
         let _ = write!(out, "<div class=\"{p}-row\">");
         let mut cur: Option<Key> = None;
+        let mut prev_wide = false;
         for c in 0..size.cols {
-            let Some(cell) = vt.cell(r, c) else { continue };
-            if cell.ch.is_empty()
-                && c > 0
-                && vt
-                    .cell(r, c - 1)
-                    .is_some_and(|x| x.ch.chars().count() == 1 && is_wide(&x.ch))
-            {
+            let Some(cell) = vt.cell(r, c) else {
+                prev_wide = false;
+                continue;
+            };
+            let wide = cell.ch.chars().count() == 1 && is_wide(&cell.ch);
+            if cell.ch.is_empty() && std::mem::replace(&mut prev_wide, wide) {
                 continue; // wide continuation
             }
+            prev_wide = wide;
             let k = key(&cell, o.show_cursor && r == cr && c == cc);
             if cur != Some(k) {
                 if cur.is_some() {

@@ -14,7 +14,8 @@ pub enum Color {
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Cell {
-    pub ch: String,
+    /// The grapheme in the cell, empty when blank. Inline (no heap) up to 23 bytes.
+    pub ch: smol_str::SmolStr,
     pub fg: Color,
     pub bg: Color,
     pub bold: bool,

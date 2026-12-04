@@ -4508,6 +4508,7 @@ dependencies = [
  "proptest",
  "regex",
  "sha2 0.11.3",
+ "smol_str",
  "thiserror 2.0.21",
  "vt100",
 ]
