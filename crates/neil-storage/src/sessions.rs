@@ -126,6 +126,42 @@ impl Db {
             .optional()?
             .ok_or(StorageError::NotFound)
     }
+    /// The session (archived ones too) of a claude.ai cloud session id, under either
+    /// spelling (`session_X` / `cse_X` name the same session).
+    pub fn find_by_cloud_session_id(&self, csid: &str) -> Result<Option<SessionRow>> {
+        let alt = if let Some(x) = csid.strip_prefix("session_") {
+            format!("cse_{x}")
+        } else if let Some(x) = csid.strip_prefix("cse_") {
+            format!("session_{x}")
+        } else {
+            csid.to_string()
+        };
+        Ok(self
+            .conn()
+            .query_row(
+                &format!(
+                    "SELECT {COLS} FROM sessions WHERE cloud_session_id IN (?1, ?2) ORDER BY created_at, id LIMIT 1"
+                ),
+                params![csid, alt],
+                row,
+            )
+            .optional()?)
+    }
+    /// The session (archived ones too) Neil adopted for a branch without a session trailer:
+    /// its key (`branch:<repo>#<branch>`) is kept in `prompt_sha`, which a discovered
+    /// session has no other use for.
+    pub fn find_by_discovery_key(&self, key: &str) -> Result<Option<SessionRow>> {
+        Ok(self
+            .conn()
+            .query_row(
+                &format!(
+                    "SELECT {COLS} FROM sessions WHERE prompt_sha=?1 AND prompt_sha LIKE 'branch:%' ORDER BY created_at, id LIMIT 1"
+                ),
+                params![key],
+                row,
+            )
+            .optional()?)
+    }
     /// Every listing (fleet, archive drawer, subtree, CLI) leaves out the hidden session
     /// that holds subscription events ([`crate::subs::SUB_HOST_LOCATION`]).
     pub fn list_sessions(&self, f: SessionFilter) -> Result<Vec<SessionRow>> {

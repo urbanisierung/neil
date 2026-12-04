@@ -360,3 +360,47 @@ fn resume_info_roundtrip() {
     );
     assert_eq!(db.list_resume(ResumeState::NotResumable).unwrap().len(), 2);
 }
+
+#[test]
+fn find_by_cloud_session_id_covers_archived_and_both_prefixes() {
+    let db = Db::open_in_memory().unwrap();
+    let mut a = sess(None);
+    a.cloud_session_id = Some("session_01AbCdEfGhIj".into());
+    db.insert_session(&a).unwrap();
+    let mut b = sess(None);
+    b.cloud_session_id = Some("cse_01ZzYyXxWwVv".into());
+    db.insert_session(&b).unwrap();
+    db.archive(&b.id, 5).unwrap();
+    db.insert_session(&sess(None)).unwrap();
+    let got = db.find_by_cloud_session_id("session_01AbCdEfGhIj").unwrap();
+    assert_eq!(got.unwrap().id, a.id);
+    // the same session under its other spelling
+    let got = db.find_by_cloud_session_id("cse_01AbCdEfGhIj").unwrap();
+    assert_eq!(got.unwrap().id, a.id);
+    let got = db.find_by_cloud_session_id("session_01ZzYyXxWwVv").unwrap();
+    let got = got.unwrap();
+    assert_eq!((got.id, got.archived_at), (b.id, Some(5)));
+    assert!(
+        db.find_by_cloud_session_id("session_nothing12")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn find_by_discovery_key_matches_the_prompt_sha_column() {
+    let db = Db::open_in_memory().unwrap();
+    let mut a = sess(None);
+    a.prompt_sha = "branch:acme/api#claude/x".into();
+    db.insert_session(&a).unwrap();
+    db.insert_session(&sess(None)).unwrap();
+    let got = db
+        .find_by_discovery_key("branch:acme/api#claude/x")
+        .unwrap();
+    assert_eq!(got.unwrap().id, a.id);
+    assert!(
+        db.find_by_discovery_key("branch:acme/api#claude/y")
+            .unwrap()
+            .is_none()
+    );
+}
