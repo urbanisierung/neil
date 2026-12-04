@@ -1,6 +1,6 @@
 use crate::{
     archive::should_archive,
-    queue::{SpawnQueue, admit},
+    queue::{QueueGate, QueueGateFn, SpawnQueue, admit},
     tree::subtree,
     watchdog::{WatchEvent, WatchState, assess, assess_screen},
 };
@@ -397,6 +397,8 @@ pub struct Orchestrator {
     settings: RwLock<Arc<Settings>>,
     pub(crate) live: Mutex<HashMap<SessionId, Live>>,
     pub(crate) queue: Mutex<SpawnQueue>,
+    /// Asked before queued work starts (plan limits). `None` = always go.
+    queue_gate: Mutex<Option<Arc<QueueGateFn>>>,
     /// Start time of a pid (liveness check; replaced in tests).
     pub(crate) probe: Mutex<Arc<ProcProbe>>,
     /// Whether a pid exists at all (used when its start time is unknown; replaced in tests).
@@ -588,6 +590,7 @@ impl Orchestrator {
         Arc::new(Self {
             live: Mutex::default(),
             queue: Mutex::default(),
+            queue_gate: Mutex::new(None),
             probe: Mutex::new(Arc::new(neil_core::local::proc_start_time)),
             exists: Mutex::new(Arc::new(neil_core::local::pid_exists)),
             notified: Mutex::default(),
@@ -949,13 +952,42 @@ impl Orchestrator {
         Ok(id)
     }
 
+    /// Install the check that runs before queued work starts. A `Wait` leaves the session
+    /// queued; it is looked at again on every start pass and `tick`. Never sleeps.
+    pub fn set_queue_gate(&self, g: Arc<QueueGateFn>) {
+        *lock(&self.queue_gate) = Some(g);
+    }
+
+    /// Profiles whose queued work may not start now.
+    fn blocked_profiles(&self) -> Vec<String> {
+        let Some(g) = lock(&self.queue_gate).clone() else {
+            return vec![];
+        };
+        let (cfg, now) = (self.cfg(), self.d.clock.now());
+        let profiles = lock(&self.queue).profiles();
+        profiles
+            .into_iter()
+            .filter(|p| match g(&cfg, p, now) {
+                QueueGate::Go => false,
+                QueueGate::Wait { until, why } => {
+                    tracing::debug!(profile = %p, ?until, %why, "queued work waits");
+                    true
+                }
+            })
+            .collect()
+    }
+
     async fn start_ready(&self) {
         let max = self.cfg().global.max_concurrent_sessions as usize;
+        if admit(lock(&self.live).len(), max) == 0 || lock(&self.queue).is_empty() {
+            return;
+        }
+        let blocked = self.blocked_profiles();
         loop {
             if admit(lock(&self.live).len(), max) == 0 {
                 break;
             }
-            let Some((id, spec)) = lock(&self.queue).pop() else {
+            let Some((id, spec)) = lock(&self.queue).pop_unblocked(&blocked) else {
                 break;
             };
             self.start_one(id, spec).await;

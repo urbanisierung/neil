@@ -668,6 +668,18 @@ fn wire_from(
         redactor: Arc::new(Redactor::default()),
         profile,
     });
+    {
+        // Queued work waits (stays queued) while the profile's plan limit is reached.
+        let gdb = db.clone();
+        orchestrator.set_queue_gate(Arc::new(move |cfg, profile, now| {
+            match crate::limits_cmd::queue_gate(&gdb, cfg, profile, now) {
+                crate::limits_cmd::Gate::Go => neil_orchestrator::queue::QueueGate::Go,
+                crate::limits_cmd::Gate::Wait { until, why } => {
+                    neil_orchestrator::queue::QueueGate::Wait { until, why }
+                }
+            }
+        }));
+    }
     Ok(Wire {
         gh: GhClient::new(runner.clone()),
         cfg,
