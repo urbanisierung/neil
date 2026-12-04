@@ -13,7 +13,7 @@
 #   ONLY=pick scripts/ui-shots.sh  # only the folder / repository picking shots (92-97)
 #   ONLY=integrations scripts/ui-shots.sh  # only the integrations hub shots (100-105)
 #   ONLY=nav scripts/ui-shots.sh      # the six views in a row: ctrl+1..6, tab / shift+tab, ctrl+, (120, 121)
-#   ONLY=prs scripts/ui-shots.sh      # the PRs view (122-123)
+#   ONLY=prs scripts/ui-shots.sh      # the PRs view (122-123), fix CI to the wizard (157-158)
 #   ONLY=feed scripts/ui-shots.sh     # the Feed view (124-125)
 #   ONLY=cloud scripts/ui-shots.sh    # 02, 33, the cloud status tree (141-143) and tree folding (147-148)
 #   ONLY=cloudguide scripts/ui-shots.sh # the "Try cloud discovery" guide: top, a failing step, the hook step (144-146)
@@ -516,6 +516,10 @@ key ctrl+2; sleep 1.8
 shot 122-prs                     # needs me / waiting / mine, not from Neil / review requested
 key j; sleep 0.8
 shot 123-prs-detail
+key f; sleep 1.5                 # fix CI on my own PR: the wizard opens on the repository's next open step
+shot 157-prs-fix-ci-wizard
+key Return; sleep 1.0            # take the default place (local or cloud is the user's choice here)
+shot 158-prs-fix-ci-task         # the task step holds the text GitHub gave: read it, edit it, Enter starts
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == feed ]]; then
