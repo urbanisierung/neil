@@ -257,21 +257,6 @@ pub enum Shape {
     GitStatus {
         dir: SafeDir,
     },
-    /// Every cloud status branch on `origin` (`git ls-remote`; read-only, the user's own git
-    /// login). See `neil_core::cloud_hook`.
-    GitLsRemoteStatus {
-        dir: SafeDir,
-    },
-    /// Fetch the objects of one status branch (no local ref, no FETCH_HEAD, no tags).
-    GitFetchStatus {
-        dir: SafeDir,
-        session: CloudSessionRef,
-    },
-    /// Print `status.json` of a fetched status commit.
-    GitCatStatus {
-        dir: SafeDir,
-        commit: CommitSha,
-    },
     /// Delete one status branch on `origin`: the only branch Neil's own hook created, and the
     /// only `git push` Neil runs (`deny_scan` allows exactly this argv tail).
     GitDeleteStatus {
@@ -335,9 +320,6 @@ impl Shape {
         "gh_api_get",
         "git_rev_parse",
         "git_status",
-        "git_ls_remote_status",
-        "git_fetch_status",
-        "git_cat_status",
         "git_delete_status",
         "gh_search_prs",
     ];
@@ -362,9 +344,6 @@ impl Shape {
             Shape::GhApiGet { .. } => "gh_api_get",
             Shape::GitRevParse { .. } => "git_rev_parse",
             Shape::GitStatus { .. } => "git_status",
-            Shape::GitLsRemoteStatus { .. } => "git_ls_remote_status",
-            Shape::GitFetchStatus { .. } => "git_fetch_status",
-            Shape::GitCatStatus { .. } => "git_cat_status",
             Shape::GitDeleteStatus { .. } => "git_delete_status",
             Shape::GhSearchPrs { .. } => "gh_search_prs",
         }
@@ -565,48 +544,6 @@ impl Shape {
             }
             Shape::GitRevParse { dir } => ("git", git(dir, &["rev-parse", "HEAD"]), None),
             Shape::GitStatus { dir } => ("git", git(dir, &["status", "--porcelain=v1"]), None),
-            Shape::GitLsRemoteStatus { dir } => (
-                "git",
-                git(
-                    dir,
-                    &[
-                        "-c",
-                        "protocol.ext.allow=never",
-                        "ls-remote",
-                        "--refs",
-                        "origin",
-                        neil_core::cloud_hook::LS_REMOTE_PATTERN,
-                    ],
-                ),
-                None,
-            ),
-            Shape::GitFetchStatus { dir, session } => {
-                let r = status_ref(session);
-                (
-                    "git",
-                    git(
-                        dir,
-                        &[
-                            "-c",
-                            "protocol.ext.allow=never",
-                            "-c",
-                            "gc.auto=0",
-                            "fetch",
-                            "--no-tags",
-                            "--no-write-fetch-head",
-                            "--no-recurse-submodules",
-                            "--refmap=",
-                            "origin",
-                            &r,
-                        ],
-                    ),
-                    None,
-                )
-            }
-            Shape::GitCatStatus { dir, commit } => {
-                let obj = format!("{commit}:{}", neil_core::cloud_hook::STATUS_FILE);
-                ("git", git(dir, &["cat-file", "blob", &obj]), None)
-            }
             Shape::GitDeleteStatus { dir, session } => {
                 let r = status_ref(session);
                 (
@@ -637,8 +574,11 @@ impl Shape {
 
 /// `refs/heads/claude/neil-status/<id>` of a cloud session.
 fn status_ref(session: &CloudSessionRef) -> String {
-    let id = neil_core::cloud_hook::ref_id(session.as_str()).unwrap_or_default();
-    format!("refs/heads/{}", neil_core::cloud_hook::status_branch(id))
+    let id = neil_core::cloud_discovery::ref_id(session.as_str()).unwrap_or_default();
+    format!(
+        "refs/heads/{}",
+        neil_core::cloud_discovery::status_branch(id)
+    )
 }
 
 /// Defence in depth over every rendered argv.
@@ -657,7 +597,7 @@ pub fn deny_scan_for(shape: &str, program: &str, argv: &[String]) -> Result<(), 
         return deny_scan_argv(program, argv);
     }
     let n = argv.len();
-    let prefix = format!("refs/heads/{}", neil_core::cloud_hook::BRANCH_PREFIX);
+    let prefix = format!("refs/heads/{}", neil_core::cloud_discovery::BRANCH_PREFIX);
     let ok = n >= 4
         && argv[n - 4..n - 1] == ["push", "origin", "--delete"]
         && argv[n - 1].strip_prefix(&prefix).is_some_and(|id| {

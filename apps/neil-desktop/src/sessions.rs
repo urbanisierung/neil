@@ -36,16 +36,7 @@ pub fn announce(w: &wire::Wire) {
     }
 }
 
-/// `neil sessions cloud-hook --setup-script`: the hook as an environment setup script.
-pub fn cloud_hook() -> ExitCode {
-    print!("{}", neil_core::cloud_hook::setup_script());
-    ExitCode::SUCCESS
-}
-
 pub async fn run(w: Arc<wire::Wire>, cmd: SessionsCmd) -> Result<ExitCode> {
-    if let SessionsCmd::CloudHook { .. } = cmd {
-        return Ok(cloud_hook()); // no data folder needed
-    }
     // With no Neil running this process owns the data folder, so unfinished rows are stale:
     // classify them first. With Neil running, rows are read as stored (the app did it).
     let lock = lock_data_dir(&wire::data_dir(&w.cfg));
@@ -78,7 +69,6 @@ pub async fn run(w: Arc<wire::Wire>, cmd: SessionsCmd) -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        SessionsCmd::CloudHook { .. } => Ok(cloud_hook()),
         SessionsCmd::Resume { id, all } => {
             if !owner {
                 return Err(anyhow!(

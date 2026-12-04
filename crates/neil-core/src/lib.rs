@@ -3,7 +3,6 @@ pub mod bus;
 pub mod capabilities;
 pub mod claude_ai;
 pub mod cloud_discovery;
-pub mod cloud_hook;
 pub mod config;
 pub mod diary;
 pub mod error;
