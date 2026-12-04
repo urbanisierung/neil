@@ -131,6 +131,7 @@ z => Snooze
 "Order fleet by name (rows stay put)" | view | Some("s") | ToggleStable
 "Keyboard shortcuts" | view | Some("?") | ToggleHelp
 "What can I do" | overview | Some("Ctrl+Shift+H") | OpenCapabilities
+"Try cloud discovery" | onboarding | None | OpenCloudGuide
 "Go to Sessions" | view | Some("Ctrl+1") | GoView(Sessions)
 "Go to PRs" | view | Some("Ctrl+2") | GoView(Prs)
 "Go to Feed" | view | Some("Ctrl+3") | GoView(Feed)
@@ -205,6 +206,7 @@ z => Snooze
 "Copy the visible terminal page" | view | Some("Ctrl+Y") | CopyTerm
 "Keyboard shortcuts" | view | Some("?") | ToggleHelp
 "What can I do" | overview | Some("Ctrl+Shift+H") | OpenCapabilities
+"Try cloud discovery" | onboarding | None | OpenCloudGuide
 "Go to Sessions" | view | Some("Ctrl+1") | GoView(Sessions)
 "Go to PRs" | view | Some("Ctrl+2") | GoView(Prs)
 "Go to Feed" | view | Some("Ctrl+3") | GoView(Feed)
