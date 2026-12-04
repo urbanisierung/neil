@@ -638,7 +638,12 @@ pub async fn run() -> Result<ExitCode> {
                     light: *light,
                     pid: None,
                     cloud_session_id: s.cloud.map(str::to_string),
-                    prompt_sha: String::new(),
+                    // Rows seeded as found by discovery carry its marker.
+                    prompt_sha: if events.iter().any(|e| e.1 == "session.discovered") {
+                        neil_core::cloud_discovery::ADOPTED_MARK.into()
+                    } else {
+                        String::new()
+                    },
                     created_at: now - age,
                     updated_at: now,
                     archived_at: None,

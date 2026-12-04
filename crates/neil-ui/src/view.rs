@@ -1706,7 +1706,9 @@ pub fn title_px(r: &FleetRow, compact: bool) -> f32 {
     take(r.folded, 24.0);
     take(r.moved, 36.0);
     take(r.pinned && !compact, 30.0);
-    take(r.location.is_some(), 38.0);
+    // A discovered row shows its `discovered` mark instead of the `cloud` badge.
+    take(r.discovered, 82.0);
+    take(r.location.is_some() && !r.discovered, 38.0);
     take(r.state == "needs_me" && !compact, 64.0);
     take(r.folded && r.needs > 0 && !compact, 52.0);
     take(r.unread > 0, 12.0 + 7.0 * r.unread.to_string().len() as f32);
