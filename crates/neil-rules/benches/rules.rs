@@ -34,8 +34,16 @@ fn rules(c: &mut Criterion) {
     // Fixed fixture (a copy of the example config): doc edits to examples/ must not move numbers.
     let cfg = load_str(include_str!("fixtures/neil.toml")).unwrap();
     let r = Rules::compile(&cfg).unwrap();
+    // Every expression is in the compile cache: what a reload costs.
     c.bench_function("rules/compile_example_config", |b| {
         b.iter(|| black_box(Rules::compile(&cfg).unwrap()))
+    });
+    // The cache is emptied first: what the first compile costs (parsing every expression).
+    c.bench_function("rules/compile_example_config_cold", |b| {
+        b.iter(|| {
+            neil_rules::clear_compile_cache();
+            black_box(Rules::compile(&cfg).unwrap())
+        })
     });
     let f = facts(1, "working");
     let e = ev(1, "vt.decision");

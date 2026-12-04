@@ -8,6 +8,8 @@ pub mod state;
 
 pub use attention::AttentionHit;
 pub use explain::{Explanation, RuleEval, explain};
+#[doc(hidden)]
+pub use expr::clear_compile_cache;
 pub use expr::{Expr, Vars, compile_check};
 pub use flow::{FlowEngine, FlowResult, Problem};
 pub use state::{ContextUsage, SessionFacts, StateMachine, Transition};

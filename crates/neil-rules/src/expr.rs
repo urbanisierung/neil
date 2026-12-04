@@ -38,6 +38,13 @@ impl Vars {
     }
 }
 
+/// Empties the compile cache. For benchmarks and tests that measure a first compile; the app
+/// never needs it.
+#[doc(hidden)]
+pub fn clear_compile_cache() {
+    cache().clear();
+}
+
 impl Expr {
     pub fn compile(src: &str) -> Result<Self, RuleError> {
         if let Some(prog) = cache().get(src).cloned() {
