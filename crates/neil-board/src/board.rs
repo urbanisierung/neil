@@ -31,6 +31,8 @@ pub struct SessionView {
     pub work_dir: Option<String>,
     /// Coding agent the session runs (claude or opencode); fixed at spawn.
     pub agent: Agent,
+    /// Adopted by cloud discovery: Neil did not start it.
+    pub discovered: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -62,6 +64,7 @@ pub struct TreeNode {
     /// Where the session runs (never its directory).
     pub location: Location,
     pub agent: Agent,
+    pub discovered: bool,
     pub children: Vec<TreeNode>,
 }
 
@@ -138,6 +141,7 @@ impl Ctx<'_> {
             silenced,
             location: s.location,
             agent: s.agent,
+            discovered: s.discovered,
             children,
         }
     }

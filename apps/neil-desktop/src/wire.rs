@@ -769,6 +769,7 @@ impl Wire {
                     work_dir: r.work_dir.clone(),
                     // Unreadable reads as claude (every row before the column existed).
                     agent: r.agent.parse().unwrap_or_default(),
+                    discovered: neil_core::cloud_discovery::is_adopted(&r.prompt_sha),
                 }
             })
             .collect()

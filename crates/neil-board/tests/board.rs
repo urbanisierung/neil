@@ -34,6 +34,7 @@ fn sv(i: &str, parent: Option<&str>, repo: &str, light: Light) -> SessionView {
         cloud_session_id: None,
         location: Default::default(),
         agent: Default::default(),
+        discovered: false,
         work_dir: None,
     }
 }
@@ -241,4 +242,14 @@ fn groups_by_profile() {
     assert_eq!(b.groups[2].title, "work");
     // A child stays under its parent, whatever group it would have had.
     assert_eq!(b.groups[2].roots[0].children[0].id, id("b"));
+}
+
+#[test]
+fn discovered_flag_reaches_tree_nodes() {
+    let mut kid = sv("b", Some("a"), "x/1", Light::Green);
+    kid.discovered = true;
+    let b = def(&cfg(), &[sv("a", None, "x/1", Light::Grey), kid]);
+    let r = &b.groups[0].roots[0];
+    assert!(!r.discovered);
+    assert!(r.children[0].discovered);
 }

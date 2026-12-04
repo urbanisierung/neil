@@ -36,7 +36,11 @@ pub fn Fleet(
                         aria_label: "{crate::view::row_a11y(&r)}",
                         onclick: move |_| onaction.call(Action::Select(id.clone())),
                         for d in 0..r.depth {
-                            span { class: "guide", key: "{d}" }
+                            span {
+                                class: "guide",
+                                key: "{d}",
+                                title: if r.inferred && d + 1 == r.depth { "same branch (inferred)" } else { "" },
+                            }
                         }
                         if r.marked { span { class: "check" } }
                         if r.kids > 0 {
@@ -67,6 +71,7 @@ pub fn Fleet(
                         }
                         if r.pinned && !compact { span { class: "mark mark-pinned", "pin" } }
                         if let Some(l) = r.location { span { class: "mark mark-where mark-{l}", title: "runs: {l}", "{l}" } }
+                        if r.discovered { span { class: "mark mark-discovered", title: "found on GitHub; Neil did not start it", "discovered" } }
                         if let Some(a) = r.agent { span { class: "mark mark-agent", title: "agent: {a}", "{a}" } }
                         if r.state == "needs_me" && !compact { span { class: "tag tag-red", "needs you" } }
                         if r.unread > 0 { span { class: "badge", "{r.unread}" } }

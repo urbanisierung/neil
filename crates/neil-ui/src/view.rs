@@ -52,6 +52,10 @@ pub struct FleetRow {
     /// Agent badge: only for a session that does not run claude (claude-only fleets look as
     /// before).
     pub agent: Option<neil_core::Agent>,
+    /// Adopted by cloud discovery (quiet `discovered` marker).
+    pub discovered: bool,
+    /// Discovered child: its parent is inferred (same branch), not real.
+    pub inferred: bool,
 }
 
 fn count(n: &TreeNode) -> usize {
@@ -129,6 +133,8 @@ pub fn fleet_rows_with(
             archived: false,
             location: cx.badge.then_some(n.location),
             agent: (n.agent != neil_core::Agent::Claude).then_some(n.agent),
+            discovered: n.discovered,
+            inferred: n.discovered && depth > 0,
         });
         if !is_folded {
             n.children
@@ -165,6 +171,8 @@ pub fn fleet_rows_with(
             archived: g.key == ARCHIVED_KEY,
             location: None,
             agent: None,
+            discovered: false,
+            inferred: false,
         });
         if !collapsed.contains(&g.key) {
             g.roots.iter().for_each(|r| go(r, 0, &cx, &mut out));

@@ -40,6 +40,7 @@ pub fn fleet(n: usize) -> Vec<SessionView> {
                 cloud_session_id: None,
                 location: Default::default(),
                 agent: Default::default(),
+                discovered: false,
                 work_dir: None,
                 attention: if k == 1 {
                     vec![AttentionHit {

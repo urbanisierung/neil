@@ -641,3 +641,23 @@ fn context_label_agrees_across_surfaces() {
         assert_eq!(api["is_estimate"], u.is_estimate);
     }
 }
+
+#[test]
+fn discovered_children_are_marked_inferred_and_keep_their_own_light() {
+    let c = cfg();
+    let root = "01890000-0000-7000-8000-000000000001";
+    let kid = "01890000-0000-7000-8000-000000000002";
+    let mut r = view(root, Light::Grey, "cloud_quiet", None);
+    r.discovered = true;
+    let mut k = view(kid, Light::Green, "cloud_active", Some(root));
+    k.discovered = true;
+    let b = board(&c, &[r, k], BoardFilter::default());
+    let rows: Vec<_> = fleet_rows(&b, None)
+        .into_iter()
+        .filter(|r| r.id.is_some())
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].discovered && !rows[0].inferred && rows[0].depth == 0);
+    assert!(rows[1].discovered && rows[1].inferred && rows[1].depth == 1);
+    assert_eq!(rows[1].light, Light::Green);
+}

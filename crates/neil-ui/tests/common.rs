@@ -40,6 +40,7 @@ pub fn view(id: &str, light: Light, state: &str, parent: Option<&str>) -> Sessio
         cloud_session_id: None,
         location: Default::default(),
         agent: Default::default(),
+        discovered: false,
         work_dir: None,
     }
 }
