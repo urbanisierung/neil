@@ -21,6 +21,8 @@ mod limits_cmd;
 #[cfg(feature = "gui")]
 mod naming;
 mod open_cmd;
+#[cfg(feature = "gui")]
+mod organize;
 mod plugin;
 #[cfg(feature = "gui")]
 mod search_corpus;
@@ -394,6 +396,16 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
         Some(Cmd::Name { session, dry_run }) => {
             let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
             naming::cmd_name(&w, &parse(&session)?, dry_run).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        #[cfg(feature = "gui")]
+        Some(Cmd::Organize {
+            dry_run,
+            json,
+            apply,
+        }) => {
+            let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
+            organize::cmd_organize(&w, dry_run, json, apply).await?;
             Ok(ExitCode::SUCCESS)
         }
         #[cfg(feature = "gui")]
@@ -1141,6 +1153,7 @@ fn gui_handle(
             cfg.clone(),
             tokio::runtime::Handle::current(),
         )),
+        organize: Some(organize::gui_hooks(w)),
     }
 }
 

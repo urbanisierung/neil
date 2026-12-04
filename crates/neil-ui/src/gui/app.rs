@@ -115,6 +115,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::OpenAddTool
         | Cmd::OpenCapabilities
         | Cmd::OpenCharts
+        | Cmd::OpenOrganize
         | Cmd::OpenCloudGuide
         | Cmd::ConfigureWithClaude(_)
         | Cmd::ApplyQuickFix(_)
@@ -1203,6 +1204,10 @@ fn Main() -> Element {
                     super::chart::open(&mut ui.write());
                     continue;
                 }
+                Cmd::OpenOrganize => {
+                    super::organize::open(ui);
+                    continue;
+                }
                 Cmd::OpenCapabilities => {
                     super::capabilities::open(&mut ui.write());
                     continue;
@@ -1779,6 +1784,9 @@ fn Main() -> Element {
             if super::chart::key(&mut ui, &c) {
                 return;
             }
+            if super::organize::key(ui, &c) {
+                return;
+            }
             if super::capabilities::key(&mut ui, &c, typed, &dispatch, &h.rt) {
                 return;
             }
@@ -2160,6 +2168,7 @@ fn Main() -> Element {
     let cap_view = super::capabilities::screen_view(&st);
     let guide_view = super::cloud_guide::screen_view(&st);
     let mem_view = super::memory::screen_view(&st);
+    let org_view = super::organize::screen_view(&st);
     // Over a modal the toast must stay readable: drawn after it.
     let toast_top = setup_view.is_some()
         || safe_view.is_some()
@@ -2400,6 +2409,9 @@ fn Main() -> Element {
             }
             if st.charts.is_some() {
                 super::chart::ChartsOverlay { ui: st.charts.clone().unwrap_or_default(), charts: super::chart::all(&st), w: st.win_w, theme: super::chart::theme(&st) }
+            }
+            if let Some(v) = org_view {
+                super::organize::OrganizeOverlay { v }
             }
             if let Some(v) = mem_view {
                 super::memory::MemoryOverlay { v }

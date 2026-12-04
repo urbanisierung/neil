@@ -982,17 +982,17 @@ pub static ALL: &[Capability] = &[
     },
     Capability {
         id: "data.organize",
-        title: "Session names",
-        summary: "Optional AI names for sessions with a cheap model; a name you set always wins.",
+        title: "Session names and groups",
+        summary: "Optional AI names and group suggestions for sessions. Nothing is grouped without you.",
         category: Category::Data,
         sections: &["organize"],
         files: &[ConfigFile::NeilToml],
-        commands: &["name", "rename"],
+        commands: &["name", "rename", "organize"],
         docs: "docs/ORGANIZE.md",
         setup: None,
         primary: Act::EditFile(ConfigFile::NeilToml),
         check: |c| {
-            if c.cfg.organize.naming {
+            if c.cfg.organize.naming || c.cfg.organize.suggest {
                 (Status::Ready, None)
             } else {
                 (Status::Off, None)

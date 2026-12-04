@@ -28,7 +28,7 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 | `[bridges.slack]`, `[bridges.slack_threads]` | Removed. Slack now comes through Claude's own Slack connector (see [INTEGRATIONS.md](INTEGRATIONS.md)). An old section still loads and is ignored. |
 | `[ledger]` | `show_usd` (default true), `daily_warn_usd` (unset = off; when set, more than 0; notification kind `budget_warn` once a day), `[ledger.prices.<model>]` `input output cache_read cache_write_5m cache_write_1h` (US dollars per million, ≥ 0). User config only |
 | `[diary]` | `summary_model` (default `haiku`), `summary_budget_usd` (default 0.02, more than 0), `summary_max_per_day` (default 50). Only profiles with `summarise = true` are summarised. User config only |
-| `[organize]` | `naming` (default false), `model` (default `haiku`), `budget_usd` (default 0.01, more than 0), `max_per_day` (default 100). A manual name always wins. See [ORGANIZE.md](ORGANIZE.md). User config only |
+| `[organize]` | `naming` (default false), `suggest` (default false), `model` (default `haiku`), `budget_usd` (default 0.01, more than 0), `max_per_day` (default 100). A manual name always wins. See [ORGANIZE.md](ORGANIZE.md). User config only |
 | `[notify]` | `enabled`, `only_when_unfocused`, `dedupe_secs`, `max_per_minute`, `urgency`, `sound`, `sound_name`, `sound_file`, `[notify.quiet]` `start end utc_offset_minutes allow_critical`, `[notify.kinds.<kind>]` `enabled sound sound_name sound_file urgency`, `[notify.rules]` rule → kind; see NOTIFICATIONS.md |
 
 **Changes while Neil runs.** The files are watched. A change that touches only `[profiles]`,
@@ -292,9 +292,10 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `diary.summary_budget_usd` | Most US dollars one diary summary may spend. | `0.02` |
 | `diary.summary_max_per_day` | Most diary summaries per day. | `50` |
 | `organize.naming` | Let a cheap Claude model name sessions (costs money). | `false` |
-| `organize.model` | The Claude model that names sessions. | `haiku` |
-| `organize.budget_usd` | Most US dollars one session name may spend. | `0.01` |
-| `organize.max_per_day` | Most session names per day. | `100` |
+| `organize.suggest` | Let a cheap Claude model suggest session groups (costs money). | `false` |
+| `organize.model` | The Claude model that names and groups sessions. | `haiku` |
+| `organize.budget_usd` | Most US dollars one naming or grouping run may spend. | `0.01` |
+| `organize.max_per_day` | Most naming runs per day; grouping runs are counted apart. | `100` |
 <!-- config-docs:end -->
 
 ### Cloud discovery source

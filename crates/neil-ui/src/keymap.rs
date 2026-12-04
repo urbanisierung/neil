@@ -209,6 +209,8 @@ pub enum Action {
     OpenMemory,
     /// The charts overlay (palette).
     OpenCharts,
+    /// "Organize sessions": grouping suggestions to accept or dismiss (palette).
+    OpenOrganize,
     /// Pick option `n` (1–9) of a numbered prompt.
     AnswerOption(u8),
     /// Open the session's pull request in the browser.

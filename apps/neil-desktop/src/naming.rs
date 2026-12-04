@@ -158,6 +158,16 @@ pub fn check(cfg: &Config, db: &Db, now: i64, offset: i32, need_on: bool) -> Res
     Ok(())
 }
 
+/// The branch a session works on, from its latest cloud or discovery event.
+pub(crate) fn branch_of(db: &Db, id: &SessionId) -> Option<String> {
+    ["session.cloud_activity", "session.discovered"]
+        .iter()
+        .find_map(|k| {
+            let e = db.latest_event(id, k).ok()??;
+            e.data.get("branch")?.as_str().map(String::from)
+        })
+}
+
 fn input_of(db: &Db, s: &SessionRow) -> Input {
     let pr_titles = db
         .prs_for(&s.id)
@@ -166,12 +176,7 @@ fn input_of(db: &Db, s: &SessionRow) -> Input {
         .filter_map(|p| p.snapshot.get("title").and_then(|t| t.as_str()))
         .map(String::from)
         .collect();
-    let branch = ["session.cloud_activity", "session.discovered"]
-        .iter()
-        .find_map(|k| {
-            let e = db.latest_event(&s.id, k).ok()??;
-            e.data.get("branch")?.as_str().map(String::from)
-        });
+    let branch = branch_of(db, &s.id);
     let dir = s.work_dir.as_deref().and_then(|d| {
         std::path::Path::new(d)
             .file_name()

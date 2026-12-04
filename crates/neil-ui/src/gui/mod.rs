@@ -9,6 +9,7 @@ mod info;
 mod inspector;
 mod integrations;
 mod memory;
+mod organize;
 mod setup;
 mod terminal;
 mod triage;
@@ -236,6 +237,20 @@ pub struct CloudGuideHooks {
     pub start: Option<crate::cloud_guide::DemoKind>,
 }
 
+/// The list the window shows: the rows and an optional note, or why there are none.
+pub type OrganizeList = Result<(Vec<crate::organize::OrgItem>, Option<String>), String>;
+
+/// The "Organize sessions" overlay's side of the app (`crate::organize`). Every hook blocks;
+/// the window calls them on `rt.spawn_blocking`.
+pub struct OrganizeHooks {
+    /// The suggestions now; `true` also asks the model (when `organize.suggest` is on).
+    pub list: Arc<dyn Fn(bool) -> OrganizeList + Send + Sync>,
+    /// Accept one suggestion (`Some(id)`) or all (`None`); `Ok` is a toast line.
+    pub apply: Arc<dyn Fn(Option<String>) -> Result<String, String> + Send + Sync>,
+    /// Never show this suggestion again.
+    pub dismiss: Arc<dyn Fn(String) -> Result<String, String> + Send + Sync>,
+}
+
 /// Everything the GUI needs; built by `neil-desktop::wire`.
 pub struct GuiHandle {
     pub cfg: Arc<Config>,
@@ -286,6 +301,8 @@ pub struct GuiHandle {
     pub integrations: Option<IntegrationsHooks>,
     /// The "Try cloud discovery" guide (`None`: the entry says it is not available).
     pub cloud_guide: Option<CloudGuideHooks>,
+    /// "Organize sessions" (`None`: the entry says it is not available).
+    pub organize: Option<OrganizeHooks>,
 }
 
 /// Loads one view's data (`hub::<view>::load` in the app). Called on a blocking thread.

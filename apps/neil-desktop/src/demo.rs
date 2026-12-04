@@ -1163,6 +1163,7 @@ pub async fn run() -> Result<ExitCode> {
         cloud_guide: Some(crate::cloud_guide::demo_hooks(
             crate::cloud_guide::demo_start().flatten(),
         )),
+        organize: None,
     });
     stop.cancel();
     let _ = std::fs::remove_dir_all(&dir);

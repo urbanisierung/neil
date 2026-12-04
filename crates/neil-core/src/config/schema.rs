@@ -501,6 +501,9 @@ cfg!(
         /// Name sessions with a cheap model (costs money).
         #[serde(default)]
         pub naming: bool,
+        /// Let the model suggest session groups (costs money; `neil organize`).
+        #[serde(default)]
+        pub suggest: bool,
         #[serde(default = "d_haiku")]
         pub model: String,
         /// Most US dollars one naming run may spend.
@@ -514,6 +517,7 @@ impl Default for OrganizeCfg {
     fn default() -> Self {
         Self {
             naming: false,
+            suggest: false,
             model: d_haiku(),
             budget_usd: d_name_budget(),
             max_per_day: d_100(),

@@ -4,7 +4,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UsageDayRow {
-    /// `session` | `subscription` | `summariser` | `namer`.
+    /// `session` | `subscription` | `summariser` | `namer` | `organizer`.
     pub owner_kind: String,
     pub owner_id: String,
     /// Local date `YYYY-MM-DD`.

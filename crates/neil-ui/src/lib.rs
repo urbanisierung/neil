@@ -26,6 +26,7 @@ pub mod narro;
 pub mod needs;
 pub mod next_steps;
 pub mod open_link;
+pub mod organize;
 pub mod paging;
 pub mod palette;
 pub mod perf;

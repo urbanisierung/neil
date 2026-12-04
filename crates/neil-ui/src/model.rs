@@ -466,6 +466,8 @@ pub struct UiState {
     pub cloud_guide: Option<crate::cloud_guide::CloudGuide>,
     /// The memory overlay (read-only) while it is open.
     pub memory: Option<crate::views::diary::memory::MemoryUi>,
+    /// The "Organize sessions" overlay while it is open (`organize.rs`).
+    pub organize: Option<crate::organize::OrganizeUi>,
     /// The charts overlay while it is open.
     pub charts: Option<crate::chart::ChartsUi>,
     /// Session info panel (`Shift+S`) instead of the inspector.

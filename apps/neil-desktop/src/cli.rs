@@ -143,6 +143,19 @@ pub enum Cmd {
         dry_run: bool,
     },
     #[cfg(feature = "gui")]
+    /// Suggest session groups (docs/ORGANIZE.md); groups change only with --apply
+    Organize {
+        /// Print the free suggestions and what the model would be sent; run and write nothing
+        #[arg(long, conflicts_with = "apply")]
+        dry_run: bool,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+        /// Accept every suggestion shown
+        #[arg(long)]
+        apply: bool,
+    },
+    #[cfg(feature = "gui")]
     /// Give a session a manual name (always wins over an AI name)
     Rename { session: String, title: String },
     /// Update neil to the latest GitHub release (sha256-verified, atomic replace)

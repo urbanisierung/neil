@@ -991,6 +991,17 @@ const CORE: &[ActionSpec] = &[
         NO
     ),
     sp!(
+        Action::OpenOrganize,
+        "open_organize",
+        "organize sessions: accept or dismiss grouping suggestions",
+        &[],
+        G,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
         Action::OpenCapabilities,
         "open_capabilities",
         "what can I do",
@@ -1918,6 +1929,7 @@ kinds! {
     Action::AddLearning => "AddLearning",
     Action::OpenMemory => "OpenMemory",
     Action::OpenCharts => "OpenCharts",
+    Action::OpenOrganize => "OpenOrganize",
     Action::AnswerOption(_) => "AnswerOption",
     Action::OpenPr => "OpenPr",
     Action::ToggleCollapse => "ToggleCollapse",
