@@ -245,7 +245,10 @@ fn show(p: &neil_plugin::InstalledPlugin, json: bool) -> Result<()> {
             if set(s) {
                 "set in the keychain".to_string()
             } else {
-                format!("NOT SET (neil plugin secret set {} {})", m.name, s.name)
+                format!(
+                    "NOT SET: {}",
+                    neil_plugin::broker::secret_missing_hint(&m.name, &s.name)
+                )
             }
         );
     }

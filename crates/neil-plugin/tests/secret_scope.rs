@@ -105,7 +105,7 @@ fn same_item_name_in_another_plugin_is_a_different_entry() {
     assert_eq!(seen, ["BETA"]);
     // gamma has no entry of its own, although alpha and beta both have `token`.
     let (r, seen) = call("gamma", "token", keys());
-    assert_eq!(r.unwrap_err(), BrokerError::UnknownSecret);
+    assert_eq!(r.unwrap_err(), BrokerError::SecretNotSet);
     assert!(seen.is_empty());
 }
 
@@ -115,7 +115,7 @@ fn neils_own_keychain_names_are_unreachable() {
     // is prefixed with the plugin's namespace, so a plugin that wants them gets nothing.
     let k = keys();
     let (r, seen) = call("delta", "token", k.clone());
-    assert_eq!(r.unwrap_err(), BrokerError::UnknownSecret);
+    assert_eq!(r.unwrap_err(), BrokerError::SecretNotSet);
     assert!(seen.is_empty());
     for a in k.asked.lock().unwrap().iter() {
         assert!(a.starts_with(SECRET_NAMESPACE) && a.matches('/').count() == 2);
@@ -171,6 +171,24 @@ fn broker_never_queries_the_store_for_an_unscoped_name() {
             secret: Some("tok".into()),
         },
     );
-    assert_eq!(r.unwrap_err(), BrokerError::UnknownSecret);
+    assert_eq!(r.unwrap_err(), BrokerError::SecretNotSet);
     assert!(k.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn missing_secret_hint_names_the_command_and_no_migration() {
+    let h = neil_plugin::broker::secret_missing_hint("gamma", "tok");
+    assert!(h.contains("neil plugin secret set gamma tok"), "{h}");
+    assert!(h.contains("re-enter"), "{h}");
+    assert!(h.contains("not migrated"), "{h}");
+}
+
+#[test]
+fn old_flat_entry_is_not_read_and_reports_not_set() {
+    // `plugin.token` holds a value, but only the scoped account is ever asked for.
+    let k = keys();
+    let (r, seen) = call("gamma", "token", k.clone());
+    assert_eq!(r.unwrap_err(), BrokerError::SecretNotSet);
+    assert!(seen.is_empty());
+    assert_eq!(*k.asked.lock().unwrap(), ["neil-plugin/gamma/token"]);
 }

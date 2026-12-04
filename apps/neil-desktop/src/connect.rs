@@ -723,7 +723,11 @@ fn plugin_facts(data: &Path) -> PluginFacts {
                     ));
                     if p.enabled && !set {
                         f.missing_secrets.push((
-                            format!("{}: secret \"{}\" is not set", m.name, s.name),
+                            format!(
+                                "{}: {}",
+                                m.name,
+                                neil_plugin::broker::secret_missing_hint(&m.name, &s.name)
+                            ),
                             format!("neil plugin secret set {} {}", m.name, s.name),
                         ));
                     }

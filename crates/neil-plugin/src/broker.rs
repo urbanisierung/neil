@@ -42,6 +42,15 @@ pub fn scoped_secret_account(plugin: &str, item: &str) -> Option<String> {
     (valid_ident(plugin) && valid_ident(item)).then(|| format!("{SECRET_NAMESPACE}{plugin}/{item}"))
 }
 
+/// What to tell the user when a plugin's secret has no keychain value. Entries saved
+/// before per-plugin scoping (`plugin.<item>`) are never read or migrated, so the fix is
+/// always to enter the value again.
+pub fn secret_missing_hint(plugin: &str, secret: &str) -> String {
+    format!(
+        "secret \"{secret}\" is not set; re-enter it with `neil plugin secret set {plugin} {secret}` (older `plugin.<item>` entries are not migrated)"
+    )
+}
+
 /// Where secret values live (the OS keychain in the app). Looked up per request.
 pub trait SecretStore: Send + Sync {
     /// The value of keychain account `account`, if set. The broker only ever passes a
@@ -133,6 +142,8 @@ pub enum BrokerError {
     TooLarge,
     Network,
     UnknownSecret,
+    /// Declared and allowed, but the keychain holds no value for it.
+    SecretNotSet,
     RateLimited,
 }
 
@@ -330,7 +341,7 @@ impl Broker {
                     .zip(scoped_secret_account(&self.plugin, &decl.keychain))
                     .and_then(|(s, account)| s.get(&account))
                     .filter(|v| !v.is_empty() && !v.chars().any(|c| c.is_control()))
-                    .ok_or(BrokerError::UnknownSecret)?;
+                    .ok_or(BrokerError::SecretNotSet)?;
                 Some((decl, hosts, Secret(v)))
             }
         };

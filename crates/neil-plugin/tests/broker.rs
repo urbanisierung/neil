@@ -243,7 +243,7 @@ fn unset_secret_is_refused_not_sent_empty() {
     .unwrap();
     let mut r = get("https://api.example.com/");
     r.secret = Some("tok".into());
-    assert_eq!(run(&b, r).unwrap_err(), BrokerError::UnknownSecret);
+    assert_eq!(run(&b, r).unwrap_err(), BrokerError::SecretNotSet);
     assert!(mock.seen.lock().unwrap().is_empty());
 }
 

@@ -110,6 +110,13 @@ impl SecretStore for Store {
     }
 }
 
+struct EmptyStore;
+impl SecretStore for EmptyStore {
+    fn get(&self, _: &str) -> Option<String> {
+        None
+    }
+}
+
 fn text(s: &str) -> Result<WireResponse, TransportError> {
     Ok(WireResponse {
         status: 200,
@@ -166,7 +173,7 @@ fn rig_in(dir: &Path, grant: &str, mut cfg: HostConfig, h: Box<Handler>) -> Rig 
         h,
     });
     cfg.transport = Some(mock.clone());
-    cfg.secrets = Some(Arc::new(Store));
+    cfg.secrets.get_or_insert_with(|| Arc::new(Store));
     cfg.min_poll_interval = Duration::ZERO;
     cfg.redact = Arc::new(|s: &str| s.replace("hunter2", "[masked]"));
     let src = dir.join("src");
@@ -508,4 +515,20 @@ fn hand_edited_installed_manifest_is_not_loaded() {
         matches!(errs[0], neil_plugin::RegistryError::SurfaceChanged(_)),
         "{errs:?}"
     );
+}
+
+#[test]
+fn missing_secret_failure_event_tells_the_user_to_re_enter_it() {
+    let t = tempfile::tempdir().unwrap();
+    let cfg = HostConfig {
+        secrets: Some(Arc::new(EmptyStore)),
+        ..HostConfig::default()
+    };
+    let mut r = rig_in(t.path(), ALL, cfg, Box::new(api));
+    r.host.run_command("fx2", "show", None).unwrap();
+    let e = failed(&mut r.rx);
+    assert!(e.contains("neil plugin secret set fx2 tracker"), "{e}");
+    assert!(e.contains("re-enter"), "{e}");
+    // Refused before sending: nothing reached the transport.
+    assert!(r.mock.seen.lock().unwrap().is_empty());
 }

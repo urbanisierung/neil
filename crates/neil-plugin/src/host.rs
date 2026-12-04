@@ -575,6 +575,9 @@ struct State {
     emitted: Vec<(String, String)>,
     /// Whether the current call is a `poll` (the only call that may emit events).
     in_poll: bool,
+    /// Set when a request found a declared secret with no keychain value; appended to
+    /// the call's failure event.
+    secret_hint: Option<String>,
 }
 
 impl WasiView for State {
@@ -730,7 +733,7 @@ fn conv_broker(e: BrokerError) -> wit2::HostError {
         BrokerError::Timeout => wit2::HostError::Timeout,
         BrokerError::TooLarge => wit2::HostError::TooLarge,
         BrokerError::Network => wit2::HostError::Network,
-        BrokerError::UnknownSecret => wit2::HostError::UnknownSecret,
+        BrokerError::UnknownSecret | BrokerError::SecretNotSet => wit2::HostError::UnknownSecret,
         BrokerError::RateLimited => wit2::HostError::RateLimited,
     }
 }
@@ -796,6 +799,7 @@ impl wit2_host::Host for State {
         let Some(broker) = self.broker.clone() else {
             return Err(wit2::HostError::Denied);
         };
+        let secret = req.secret.clone();
         let r = broker
             .request(
                 &mut self.call,
@@ -807,7 +811,12 @@ impl wit2_host::Host for State {
                     secret: req.secret,
                 },
             )
-            .map_err(conv_broker)?;
+            .map_err(|e| {
+                if let (BrokerError::SecretNotSet, Some(s)) = (e, &secret) {
+                    self.secret_hint = Some(crate::broker::secret_missing_hint(&self.plugin, s));
+                }
+                conv_broker(e)
+            })?;
         Ok(wit2::HttpResp {
             status: r.status,
             headers: r
@@ -916,6 +925,7 @@ impl Worker {
             emit_kinds: self.manifest.emits.iter().map(|e| e.kind.clone()).collect(),
             emitted: vec![],
             in_poll: false,
+            secret_hint: None,
         };
         let mut store = Store::new(&self.engine, state);
         store.limiter(|s| &mut s.limits);
@@ -1050,6 +1060,11 @@ impl Worker {
             }
         };
         let emitted = std::mem::take(&mut store.data_mut().emitted);
+        let hint = store.data_mut().secret_hint.take();
+        let with_hint = |m: String| match &hint {
+            Some(h) => format!("{m} ({h})"),
+            None => m,
+        };
         if let Some((reply, out)) = poll_reply {
             let _ = reply.send(out.map(|cursor| PollOut {
                 cursor,
@@ -1073,14 +1088,14 @@ impl Worker {
                 let _ = self.effects.try_send(Effect::Failed {
                     plugin: self.plugin.clone(),
                     call: call.into(),
-                    error: clean_text(&*self.cfg.redact, &msg, LOG_MAX),
+                    error: clean_text(&*self.cfg.redact, &with_hint(msg), LOG_MAX),
                 });
                 true
             }
             Err(e) => {
                 // A trap leaves the instance in an unknown state: start fresh next time.
                 self.live = None;
-                self.failed(call, format!("{e:#}"))
+                self.failed(call, with_hint(format!("{e:#}")))
             }
         }
     }
