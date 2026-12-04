@@ -12,7 +12,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-build=1 gui=0 bench=0
+build=1 gui=0 bench=0 gbin=
 for a in "$@"; do
   case "$a" in
     --gui) gui=1 ;;
@@ -75,9 +75,10 @@ idle() { # name cmd...
   fi
   kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
 }
-# 0 sessions: the host with an empty data dir. Demo: the seeded demo fleet (fixed size).
+# 0 sessions: the host with an empty data dir. The demo fleet (fixed size, in memory) needs
+# the GUI binary: a headless `neil demo` exits at once, so it is measured only with --gui.
 idle host_0_sessions "$BIN" --foreground
-idle host_demo_fleet "$BIN" demo
+[ "$gui" = 1 ] && idle gui_demo_fleet "$gbin" demo
 
 if [ "$bench" = 1 ]; then
   echo; echo "Criterion quick profile (median):"
