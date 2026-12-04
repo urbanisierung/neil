@@ -161,9 +161,10 @@ The first cut removed the hook. After the feedback above it is restored behind `
 `cloud_busy` / `cloud_idle`. Not restored: the checkout-based `git ls-remote` / `fetch` /
 `cat-file` reader (replaced by the two `gh api` reads above).
 
-## Open questions for the user
+## Decisions (2026-12-04, confirmed by the user)
 
-1. Answered 2026-12-04: children and subagents must be visible → optional status ref above.
-   Open: external CI / deploy previews that build every pushed ref (see table). Acceptable?
-2. Several GitHub accounts: one `gh` login for all profiles, or per-profile `GH_CONFIG_DIR`?
-3. Account scan on by default (reads the user's own event feed, incl. private repo names, locally)?
+1. Status ref layer: off by default (`status_ref = false`). Docs warn that external preview deploys
+   (Vercel, Netlify) may build every pushed ref: keep it off in such repos or add an ignore rule
+   for `claude/neil-status/*`.
+2. GitHub accounts: one local `gh` login by default; optional per-profile `GH_CONFIG_DIR`.
+3. `scan_account` defaults to on (own event feed, read locally).
