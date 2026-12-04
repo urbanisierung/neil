@@ -13,8 +13,9 @@ that rule for Neil's default and finds a route where **Neil never reads the toke
 Yes. The `claude` CLI already holds a full client for the cloud session service, and it exposes
 that client to a host program over its `stream-json` control channel:
 `list_cloud_sessions`, `get_cloud_session`, `get_cloud_session_transcript`,
-`update_cloud_session`. The schema text names a `docs/desktop-host-contract.md`, so this is the
-channel the desktop app uses. Neil already spawns `claude`; it can be such a host.
+`update_cloud_session`. The schema text names a `docs/desktop-host-contract.md`, so the channel
+is made for a desktop host (unverified that the shipped desktop app sends these requests: see
+"Desktop bundle"). Neil already spawns `claude`; it can be such a host.
 
 Recommendation: new source `kind = "cloud_api"` that asks the local CLI (Route A). The CLI does
 the login, token renewal, organization choice, trusted-device proof and policy checks. Neil holds
@@ -240,4 +241,35 @@ Tested here only against a stub CLI (the real CLI was not run and no login was u
 
 ## Desktop bundle
 
-Not analysed yet: the desktop package is still being read. This section is filled in a later commit.
+Package: `claude-desktop_18.19841.1_amd64.deb` from the official apt repository
+`https://downloads.claude.ai/claude-desktop/apt/stable` (linked from
+`code.claude.com/docs/en/desktop-linux`), sha256
+`e286a4897154b8703ff3ff82cba09a40cf9ec8a8097064b06a15cea9f4e24959`. Read by a helper agent,
+static only, nothing run. `F` = `.vite/build/index.chunk-FTNmtlUY.js` inside
+`usr/lib/claude-desktop/resources/app.asar`; `F@n` is a character offset in that one-line file.
+
+* [read] Same API family: path constants `/v1/code/sessions`, `/v1/code/sessions/watch`
+  (F@1343961), `/v1/code/triggers`, `/v1/code/sessions/{id}/files`.
+* [read] Two auth ways. (1) Cookie: calls to the `https://claude.ai` origin
+  (`/v1/code/sessions/{id}/events`, `/v1/code/sessions/watch` with `X-Ccr-Device-Stream: true`)
+  carry no `Authorization` header and use the web login of the app's browser session.
+  (2) OAuth bearer on `https://api.anthropic.com`: the app turns the `sessionKey` cookie into an
+  OAuth token (`POST /v1/oauth/{org}/authorize`, PKCE, then `/v1/oauth/token`, F@3267326,
+  F@3262543) with the **same client id as the CLI** (`9d1c250a-…`, F@3236213) and scope
+  `user:sessions:claude_code` added (F@3240804). Stored encrypted with Electron `safeStorage`
+  under `oauth:tokenCacheV2` (F@3279898). Neil cannot and must not read that store.
+* [read] Organization: header `x-organization-uuid`, value from the `lastActiveOrg` cookie
+  (F@3256740); the OAuth authorize call names the organization in path and body. So the desktop
+  app can change organization by cookie; the CLI is fixed to its login's organization.
+* [read] The session list itself is drawn by the page loaded from claude.ai, not by code in the
+  package. The only list call in the package is a cookie `fetch("/v1/code/sessions?tags=…
+  &statuses=active&statuses=paused&limit=50")` in `resources/frame/shell/chunk-DDXjswbz.js@3449`.
+  This also shows list filters `tags` and `statuses` (repeatable).
+* [read] The app does not embed the CLI: it downloads it from
+  `https://downloads.claude.ai/claude-code-releases` (manifest at F@288594, SDK wrapper 0.3.334)
+  and registers itself as a Remote Control bridge host (`/v1/environments/bridge`, F@6599707).
+* (unverified) Whether the desktop app sends `list_cloud_sessions` to that CLI. The helper did
+  not search for it. It does not change the recommendation: the request is in the public CLI.
+
+What this means for Neil: the desktop app's own way (web cookie, or a token made from it) is not
+open to a third-party program. The CLI way (Route A) is.
