@@ -153,7 +153,13 @@ fn every_palette_spec_is_offered_somewhere() {
     // `SlashLine` is the free entry of a typed `/…` query, built in `palette::hits`.
     assert_eq!(
         missing,
-        ["ToggleInbox", "SlashLine", "Select", "GroupRename", "GroupDelete"]
+        [
+            "ToggleInbox",
+            "SlashLine",
+            "Select",
+            "GroupRename",
+            "GroupDelete"
+        ]
     );
     let _ = spec_of;
 }
