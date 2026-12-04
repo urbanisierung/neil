@@ -98,3 +98,26 @@ fn paths_mangle_and_discover() {
         2
     );
 }
+
+#[test]
+fn hours_sum_by_utc_hour_and_model_independent_of_offset() {
+    let line = |ts: &str, id: &str, out: u64| {
+        format!(
+            r#"{{"type":"assistant","timestamp":"{ts}","message":{{"id":"{id}","model":"m","usage":{{"input_tokens":1,"output_tokens":{out}}}}}}}"#
+        )
+    };
+    let text = [
+        line("2026-03-01T10:05:00Z", "a", 5),
+        line("2026-03-01T10:55:00Z", "b", 7),
+        line("2026-03-01T11:00:00Z", "c", 1),
+        line("2026-03-01T10:56:00Z", "b", 9), // same id: last wins
+    ]
+    .join("\n");
+    let mut a = Accumulator::new(5 * 3600);
+    a.read(BufReader::new(text.as_bytes()), false);
+    let (_, h) = a.finish_with_hours();
+    assert_eq!(h.len(), 2);
+    assert_eq!(h[0].hour % 3600, 0);
+    assert_eq!((h[0].messages, h[0].tokens.output), (2, 14));
+    assert_eq!(h[1].hour - h[0].hour, 3600);
+}

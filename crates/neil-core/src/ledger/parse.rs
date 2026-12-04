@@ -19,6 +19,16 @@ pub struct DaySum {
     pub messages: u64,
 }
 
+/// Sums for one (UTC hour, model); feeds the limit forecasts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HourSum {
+    /// Unix seconds at the start of the hour (UTC).
+    pub hour: i64,
+    pub model: String,
+    pub tokens: Tokens,
+    pub messages: u64,
+}
+
 /// What reading one file found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileStats {
@@ -99,6 +109,7 @@ pub fn day_string(unix: i64, offset_secs: i32) -> Option<String> {
 }
 
 struct Entry {
+    hour: i64,
     day: String,
     model: String,
     sidechain: bool,
@@ -146,16 +157,18 @@ impl Accumulator {
             if l.kind.as_deref() != Some("assistant") {
                 continue;
             }
-            let day = l
+            let unix = l
                 .timestamp
                 .as_deref()
                 .and_then(|t| OffsetDateTime::parse(t, &Rfc3339).ok())
-                .and_then(|t| day_string(t.unix_timestamp(), self.offset_secs));
-            let (Some(day), Some(m)) = (day, l.message) else {
+                .map(|t| t.unix_timestamp());
+            let day = unix.and_then(|u| day_string(u, self.offset_secs));
+            let (Some(day), Some(unix), Some(m)) = (day, unix, l.message) else {
                 st.skipped += 1;
                 continue;
             };
             let e = Entry {
+                hour: unix.div_euclid(3600) * 3600,
                 day,
                 model: m.model.unwrap_or_default(),
                 sidechain: sidechain || l.is_sidechain.unwrap_or(false),
@@ -173,8 +186,28 @@ impl Accumulator {
 
     /// Sums per (day, model, sidechain), ordered.
     pub fn finish(self) -> Vec<DaySum> {
+        self.finish_with_hours().0
+    }
+
+    /// Day sums and sums per (UTC hour, model), both ordered.
+    pub fn finish_with_hours(self) -> (Vec<DaySum>, Vec<HourSum>) {
+        let mut hours: BTreeMap<(i64, String), HourSum> = BTreeMap::new();
         let mut m: BTreeMap<(String, String, bool), DaySum> = BTreeMap::new();
         for e in self.by_id.into_values().chain(self.anon) {
+            let h = hours
+                .entry((e.hour, e.model.clone()))
+                .or_insert_with(|| HourSum {
+                    hour: e.hour,
+                    model: e.model.clone(),
+                    tokens: Tokens::default(),
+                    messages: 0,
+                });
+            h.messages += 1;
+            h.tokens.input += e.tokens.input;
+            h.tokens.output += e.tokens.output;
+            h.tokens.cache_read += e.tokens.cache_read;
+            h.tokens.cache_write_5m += e.tokens.cache_write_5m;
+            h.tokens.cache_write_1h += e.tokens.cache_write_1h;
             let s = m
                 .entry((e.day.clone(), e.model.clone(), e.sidechain))
                 .or_insert_with(|| DaySum {
@@ -191,7 +224,7 @@ impl Accumulator {
             s.tokens.cache_write_5m += e.tokens.cache_write_5m;
             s.tokens.cache_write_1h += e.tokens.cache_write_1h;
         }
-        m.into_values().collect()
+        (m.into_values().collect(), hours.into_values().collect())
     }
 }
 

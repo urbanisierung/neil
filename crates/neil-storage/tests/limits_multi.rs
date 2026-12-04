@@ -229,3 +229,29 @@ fn two_processes_one_db() {
     });
     assert_eq!(n, 900);
 }
+
+#[test]
+fn session_hours_rebuild_profile_sums_and_keep_spend_rows() {
+    let db = Db::open_in_memory().unwrap();
+    let r = |model: &str, hour: i64, input: u64| UsageHourRow {
+        profile: "p".into(),
+        hour: hour * 3600,
+        model: model.into(),
+        input,
+        output: 0,
+        cache_read: 0,
+        cache_write_5m: 0,
+        cache_write_1h: 0,
+        messages: 1,
+    };
+    db.add_usage_hour(&r("spend:USD", 1, 700)).unwrap();
+    db.replace_session_hours("a", "p", &[r("m", 1, 5)]).unwrap();
+    db.replace_session_hours("b", "p", &[r("m", 1, 7), r("m", 2, 1)])
+        .unwrap();
+    // A re-read of "a" replaces its rows; nothing is counted twice.
+    db.replace_session_hours("a", "p", &[r("m", 1, 6)]).unwrap();
+    let v = db.usage_hours(Some("p"), 0, 10 * 3600).unwrap();
+    let tok: u64 = v.iter().filter(|h| h.model == "m").map(|h| h.input).sum();
+    assert_eq!(tok, 14);
+    assert_eq!(v.iter().filter(|h| h.model == "spend:USD").count(), 1);
+}

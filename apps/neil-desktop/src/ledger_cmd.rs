@@ -76,7 +76,7 @@ fn ingest_one(
         .map(|r| r.claude_session_id)
         .filter(|r| !r.is_empty());
     let files = paths::transcript_files(&dir, cwd, s.id.as_str(), resume.as_deref());
-    match db.ingest_session_usage(s.id.as_str(), &files, offset, now) {
+    match db.ingest_session_usage_for(Some(&s.profile), s.id.as_str(), &files, offset, now) {
         Ok(Ingest::Updated { .. }) => true,
         Ok(_) => false,
         Err(e) => {
@@ -486,6 +486,10 @@ mod tests {
     use neil_core::{Light, SessionId};
     use std::cell::Cell;
 
+    fn s1_profile() -> String {
+        session("s1", "/", SessionStatus::Exited).profile
+    }
+
     fn session(id: &str, cwd: &str, status: SessionStatus) -> SessionRow {
         SessionRow {
             id: id.parse().unwrap(),
@@ -565,6 +569,9 @@ mod tests {
         assert_eq!((main.input, main.messages), (3000, 2));
         let side = rows.iter().find(|r| r.sidechain).unwrap();
         assert_eq!((side.model.as_str(), side.input), ("claude-haiku-5-5", 500));
+        // Hourly tokens (input + output only matter for forecasts) per profile.
+        let hours = db.usage_hours(Some(&s1_profile()), 0, i64::MAX).unwrap();
+        assert_eq!(hours.iter().map(|h| h.input).sum::<u64>(), 3500);
         // Unchanged files: nothing is written.
         assert!(!ingest_pass(&db, &cfg, Scope::All, 0, 1_796_300_100, None));
         assert_eq!(db.usage_files().unwrap()[0].parsed_at, 1_796_300_000);
@@ -582,6 +589,12 @@ mod tests {
         let rows = db.usage_rows("2026-12-03", "2026-12-03").unwrap();
         assert_eq!(rows.iter().find(|r| !r.sidechain).unwrap().input, 7000);
         assert_eq!(rows.len(), 2, "replaced, not added");
+        let hours = db.usage_hours(Some(&s1_profile()), 0, i64::MAX).unwrap();
+        assert_eq!(
+            hours.iter().map(|h| h.input).sum::<u64>(),
+            7500,
+            "rebuilt, not added"
+        );
         let _: SessionId = "s1".parse().unwrap();
     }
 

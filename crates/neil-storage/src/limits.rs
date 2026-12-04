@@ -194,10 +194,48 @@ impl Db {
             .query_map(params![profile, from, to], hour_row)?
             .collect::<rusqlite::Result<_>>()?)
     }
+    /// Replace one session's hourly rows, then rebuild the profile's token rows of
+    /// `usage_hour` (all but `spend:` rows) from every session of that profile.
+    pub fn replace_session_hours(
+        &self,
+        session_id: &str,
+        profile: &str,
+        rows: &[UsageHourRow],
+    ) -> Result<()> {
+        let mut c = self.conn();
+        let tx = c.transaction()?;
+        tx.execute(
+            "DELETE FROM usage_hour_session WHERE session_id=?1",
+            params![session_id],
+        )?;
+        for r in rows {
+            tx.execute(
+                "INSERT OR REPLACE INTO usage_hour_session(session_id,profile,hour,model,input,output,cache_read,cache_write_5m,cache_write_1h,messages) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                params![session_id, profile, r.hour, r.model, to_i(r.input), to_i(r.output),
+                    to_i(r.cache_read), to_i(r.cache_write_5m), to_i(r.cache_write_1h), to_i(r.messages)],
+            )?;
+        }
+        tx.execute(
+            "DELETE FROM usage_hour WHERE profile=?1 AND model NOT LIKE 'spend:%'",
+            params![profile],
+        )?;
+        tx.execute(
+            "INSERT INTO usage_hour(profile,hour,model,input,output,cache_read,cache_write_5m,cache_write_1h,messages)
+             SELECT profile,hour,model,SUM(input),SUM(output),SUM(cache_read),SUM(cache_write_5m),SUM(cache_write_1h),SUM(messages)
+             FROM usage_hour_session WHERE profile=?1 GROUP BY hour,model",
+            params![profile],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
     /// Delete hours older than `before`; returns rows removed.
     pub fn prune_usage_hours(&self, before: i64) -> Result<usize> {
-        Ok(self
-            .conn()
-            .execute("DELETE FROM usage_hour WHERE hour<?1", params![before])?)
+        let c = self.conn();
+        let n = c.execute("DELETE FROM usage_hour WHERE hour<?1", params![before])?;
+        c.execute(
+            "DELETE FROM usage_hour_session WHERE hour<?1",
+            params![before],
+        )?;
+        Ok(n)
     }
 }
