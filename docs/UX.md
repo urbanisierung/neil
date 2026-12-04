@@ -192,6 +192,16 @@ The fleet. Session keys (`a`, `y`, `x`, …) work only here. Rail on the left, t
 
 **Cloud sessions found by Neil.** A cloud session you started on your phone or the web appears as a row with a quiet `discovered` mark (next to the `local` / `cloud` badge). Its light follows push activity, not the turn: `cloud_active` (green, last commit under 15 min), `cloud_quiet` (blue, under 24 h), `cloud_stale` (grey), `cloud_pr` (PR open) and `cloud_done` (branch gone). Sessions on the same branch are drawn as children of the oldest one. Hover the indent line: "same branch (inferred)". It is a guess from the branch, not a real parent link. Every child row keeps its own light. See [CLOUD_FOLLOW.md](CLOUD_FOLLOW.md).
 
+**Status layer (opt-in, `status_ref = true`).** With the hook installed in the cloud environment, a busy / idle / done light (`cloud_busy` green, `cloud_idle` blue, `cloud_done` grey) replaces the commit-time one (never `cloud_pr`). Three more things appear:
+
+- **True children.** A session the root's status names as a child hangs under it for real. Those rows carry no "inferred" hint. A same-branch session with no status ref stays an inferred child (hover: "same branch (inferred)"). A child known only by its status ref becomes a `discovered` row.
+- **Subagent leaf rows.** Each subagent of a session is one row under it, its type as the label (`Explore`, `Plan`), one level deeper than the children. Running: green light and "running". Done: grey light, the whole row dimmed. A leaf is not a session: the cursor skips it, no key acts on it, and its screen-reader name is "Subagent Explore, running".
+- **Branch row.** The inspector's session card has a `Branch` row (short key, so the value is never cut) once the branch is known.
+
+In the Feed inspector the subscription of an event is labelled `SUB`.
+
+Shots: `141-cloud-tree` (root with its true child, the inferred child and two leaves, one running and one done), `142-cloud-child-inspector` (true child, Branch row), `143-cloud-inferred-inspector`. Run `ONLY=cloud scripts/ui-shots.sh` (also regenerates `02-fleet` and `33-subtree-folded`).
+
 ### PRs
 
 Pull requests in five groups: needs me, waiting, mine (not from Neil), review requested. Rows come from Neil's sessions (the tracker) and from the external poller (`gh`, your own and review-requested PRs). The first row of the list is a group header; the center says so until you press `j`.
@@ -596,6 +606,7 @@ the fleet by profile.
 | `29-archived-drawer` / `30-unarchived` | drawer at the end of the rail; `a` brings the session back |
 | `31-marks` / `32-confirm-bulk` | `Space` marks, chip "2 marked"; one question, skipped sessions counted |
 | `33-subtree-folded` | `h`: children folded into the parent (`+1`) |
+| `141-cloud-tree` / `142-cloud-child-inspector` / `143-cloud-inferred-inspector` | status layer: busy root, true and inferred child, subagent leaves (running, done dimmed); Branch row in the inspector |
 | `34-snooze-prompt` / `35-snoozed` | `Shift+Z`, typed `90m`, presets; toast |
 | `36-scrollback` | `PgUp`: history, header tag "scrolled back … · End for live" |
 | `37-notices` | `Shift+N`: notification trace |

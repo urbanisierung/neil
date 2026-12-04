@@ -15,6 +15,7 @@
 #   ONLY=nav scripts/ui-shots.sh      # the six views in a row: ctrl+1..6, tab / shift+tab, ctrl+, (120, 121)
 #   ONLY=prs scripts/ui-shots.sh      # the PRs view (122-123)
 #   ONLY=feed scripts/ui-shots.sh     # the Feed view (124-125)
+#   ONLY=cloud scripts/ui-shots.sh    # 02, 33 and the cloud status tree (141-143)
 #   ONLY=ledger scripts/ui-shots.sh   # the Ledger view (126-129)
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
@@ -512,6 +513,24 @@ key j; sleep 0.8
 shot 124-feed                    # one row per subscription event, unread first
 key space; sleep 0.8; key j; key space; sleep 0.8   # Space: mark read and move on
 shot 125-feed-read
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == cloud ]]; then
+# --- opt-in cloud status layer: discovered rows, subagent leaves, true vs inferred child ------
+launch demo; fit "$W" "$H"; sleep 1.0
+park
+pick() { key ctrl+p; typ "$1"; key Return; park; }
+if [[ "$ONLY" == cloud ]]; then
+  shot 02-fleet
+  pick "Rotate auth"; key 1; sleep 1.2   # answer the card first, as the full run does
+  sleep 3.5; key h; sleep 0.4; shot 33-subtree-folded; key l   # past the 3 s "moved" tint
+fi
+pick "Split the router mod"      # busy root: children (true + inferred) and two subagent leaves
+shot 141-cloud-tree              # Explore (running) and Plan (done, dimmed) leaves under the root
+pick "Port the router"           # the true child: its Branch row names the parent by status ref
+shot 142-cloud-child-inspector
+pick "Fix the import"            # same branch, no status ref: parent stays inferred
+shot 143-cloud-inferred-inspector
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == ledger ]]; then

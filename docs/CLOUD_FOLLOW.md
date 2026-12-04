@@ -189,4 +189,35 @@ row), subagents are in the event data. Neil deletes the ref (`gh api -X DELETE`)
 sessions it has a row for, in that row's repository, when the session is done, archived, or
 the ref did not change for 7 days (counted from when Neil first saw it). Off: the refs are
 ignored. A profile may set `gh_config_dir` to scan with another `gh` login.
+
+**Enable it (opt-in, off by default).**
+
+1. In the config, on the `cloud_discovery` source: `status_ref = true`.
+2. Run `neil sessions cloud-hook --setup-script` and paste the output into the claude.ai
+   environment's setup script. Nothing is committed to the repository.
+3. `scan_account` (default `true`) still finds repositories from your own push events; set it
+   to `false` to watch only `repos` and the profile repositories.
+4. For a second GitHub login set `profiles.<p>.gh_config_dir` (a `gh` config folder). Neil
+   scans that profile's repositories with that login, other profiles keep the default one.
+
+```toml
+[[source]]
+id = "cloud"
+kind = "cloud_discovery"
+status_ref = true
+# scan_account = true      # default
+
+[profiles.work]
+gh_config_dir = "~/.config/gh-work"
+```
+
+**WARNING: external preview deploys.** The hook pushes a branch `claude/neil-status/<session id>`
+to the repository. Services that build every pushed ref (Vercel, Netlify, Cloudflare Pages
+previews and the like) may start a build for each of these pushes. Keep `status_ref` off in
+such repositories, or add an ignore rule for `claude/neil-status/*` (for example Vercel's
+Ignored Build Step or the branch filter of the Netlify deploy settings) before you turn it on.
+
+What it shows in the window (true children, subagent leaf rows, Branch row): UX.md section
+"Sessions" and shots 141-143.
+
 Design and side effects: [design/cloud-discovery.md](design/cloud-discovery.md).
