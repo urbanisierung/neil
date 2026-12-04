@@ -47,15 +47,18 @@ app ◀── effects (redacted, cut, rate limited): notice · inbox item · wri
 - **Instantiation runs on the plugin's thread**, after the epoch ticker has started, under
   the same fuel and wall-clock budget as `on-command`; starting neil never runs plugin
   code on the caller's thread.
-- **AOT cache.** The first start compiles the component and writes `plugin.cwasm` next to
-  it. Later starts load the cache only if its key matches: component sha256, the engine's
-  compatibility hash and the cache file's own sha256. Loading compiled code runs it
-  natively, so the cache is also used only when it is private to the user (Unix): the
-  plugin directory is owned by the user and not group/world-writable (`install` creates it
-  0700; a looser directory owned by the user is tightened to 0700), and `plugin.cwasm` /
-  `plugin.cwasm.key` are regular files (symlinks are not followed) owned by the user and
-  not group/world-writable (they are written 0600). Anything else recompiles from the
-  sha256-verified `plugin.wasm`.
+- **Precompiled `.cwasm` only.** The runtime has no compiler: it loads `plugin.cwasm`
+  (written by `neil-plugin-compile`, see "Building without the compiler" below) and never
+  compiles a `.wasm` itself. The `.cwasm` is loaded only if its `plugin.cwasm.key` matches:
+  component sha256, the engine's compatibility hash and the cache file's own sha256.
+  Loading compiled code runs it natively, so it is also used only when it is private to
+  the user (Unix): the plugin directory is owned by the user and not group/world-writable
+  (`install` creates it 0700; a looser directory owned by the user is tightened to 0700),
+  and `plugin.cwasm` / `plugin.cwasm.key` are regular files (symlinks are not followed)
+  owned by the user and not group/world-writable (they are written 0600). A missing,
+  stale or untrusted `.cwasm` makes the plugin fail to load with the error described
+  below. (Only a build with the `compile` feature, such as this crate's tests, compiles
+  and refreshes the cache itself.)
 - **Empty WASI context.** No preopened directories, no environment, no arguments, no
   sockets; stdout/stderr go nowhere. The only way out is the `host` interface below.
 - **Plugin output is untrusted.** Every string a plugin hands back has its control
@@ -291,7 +294,7 @@ way; only WASI imports neil provides (an empty p2 context) may be used.
 | `dispatch`, no plugin wants the kind (caller side) | ~17 ns | 2 µs |
 | `dispatch`, one plugin wants it (caller side, `try_send`) | ~60 ns | 20 µs |
 | `on-event` end to end per event (queue hop + wasm call) | ~0.6 µs | 200 µs |
-| Start with the cached `.cwasm` (one plugin) | ~1.5 ms (first start compiles: ~80 ms) | 250 ms |
+| Start with the cached `.cwasm` (one plugin) | ~1.5 ms (`neil-plugin-compile` takes ~80 ms, once) | 250 ms |
 
 `cargo bench -p neil-plugin --bench plugin` has the criterion versions. The orchestrator
 only pays the caller-side cost; the rest runs on the plugin's thread.
@@ -304,15 +307,32 @@ feature `compile` of `neil-plugin`; `runtime` alone can only run *precompiled* c
 | Feature | Contains | Use |
 |---|---|---|
 | `runtime` | wasmtime runtime, broker transport (reqwest) | neil itself (`default-features = false`) |
-| `compile` | + cranelift | the `neil-plugin-compile` helper binary, this crate's tests |
+| `compile` | + cranelift | the `neil-plugin-compile` helper binary, this crate's host tests (`--features compile`) |
 | `http` | reqwest transport (part of `runtime`) | |
 
 `neil-plugin-compile <plugins dir> [name…]` compiles installed plugins into
 `plugin.cwasm` + `plugin.cwasm.key` (same sha256-bound, user-private cache as before). A
-runtime-only neil loads that cache, and refuses a plugin without one with a clear error
-(`run neil-plugin-compile`). `neil plugin install` should run the helper (shipped next to
-`neil`) after copying. The cache is tied to the wasmtime version and settings: after a neil
-upgrade, run the helper again.
+runtime-only neil loads that cache and nothing else. For example:
+
+```sh
+neil-plugin-compile ~/.config/neil/plugins fleet-digest
+```
+
+A plugin that has only a raw `plugin.wasm` (or a stale `.cwasm` after a neil upgrade)
+fails to load with:
+
+```
+plugin.wasm in <dir> is a raw WebAssembly component; this neil loads only precompiled
+`plugin.cwasm` (no compiler at run time). Run `neil-plugin-compile <plugins dir> <name>`
+to produce plugin.cwasm, then restart neil
+```
+
+It means exactly that: run the printed command (the plugin must already be installed and
+enabled; the helper refuses a component whose sha256 differs from the grant), then restart
+neil. `neil plugin install` should run the helper (shipped next to `neil`) after copying.
+The cache is tied to the wasmtime version and settings: after a neil upgrade, run the
+helper again. The crate's default features are `runtime` only; build the helper and the
+host tests with `--features compile`.
 
 ## Building without plugins
 

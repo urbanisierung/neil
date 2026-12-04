@@ -25,10 +25,9 @@ wasmtime-wasi = { version = "51", default-features = false, features = ["p2"], o
 libc = "0.2"
 
 [features]
-## `compile` is on here so this crate's own tests run everything; the root workspace
-## depends on neil-plugin with `default-features = false`, so neil itself ships `runtime`
-## only (decision D4).
-default = ["runtime", "compile"]
+## Runtime only (decision D4): no Cranelift, `.cwasm` only. Enable `compile` for the
+## `neil-plugin-compile` helper and the host tests (`--features compile`).
+default = ["runtime"]
 ## The wasmtime runtime. Without it the manifest, registry, broker policy and CLI still
 ## work, but nothing is loaded or run. Runs precompiled components (`plugin.cwasm`,
 ## written by `neil-plugin-compile`); it has no compiler, so it cannot JIT a `.wasm`.

@@ -401,13 +401,30 @@ mod cache_fs {
 /// compiler in this binary: the component must have been precompiled by
 /// `neil-plugin-compile`.
 #[cfg(feature = "compile")]
-fn compile_component(engine: &Engine, wasm: &[u8]) -> Result<Component, String> {
+fn compile_component(engine: &Engine, wasm: &[u8], _dir: &Path) -> Result<Component, String> {
     Component::new(engine, wasm).map_err(|e| e.to_string())
 }
 
 #[cfg(not(feature = "compile"))]
-fn compile_component(_engine: &Engine, _wasm: &[u8]) -> Result<Component, String> {
-    Err("no precompiled component (plugin.cwasm) for this neil build; run `neil-plugin-compile <plugin dir>`".into())
+fn compile_component(_engine: &Engine, _wasm: &[u8], dir: &Path) -> Result<Component, String> {
+    Err(raw_wasm_error(dir))
+}
+
+/// The error for a plugin that has only a raw `plugin.wasm` (no usable `plugin.cwasm`):
+/// the runtime loads precompiled `.cwasm` only, so it names the helper and the command.
+pub fn raw_wasm_error(dir: &Path) -> String {
+    let name = dir
+        .file_name()
+        .map_or_else(|| "<name>".into(), |n| n.to_string_lossy().into_owned());
+    let root = dir
+        .parent()
+        .map_or_else(|| "<plugins dir>".into(), |p| p.display().to_string());
+    format!(
+        "plugin.wasm in {} is a raw WebAssembly component; this neil loads only precompiled \
+         `plugin.cwasm` (no compiler at run time). Run `neil-plugin-compile {root} {name}` \
+         to produce plugin.cwasm, then restart neil",
+        dir.display()
+    )
 }
 
 /// The cache files of a plugin directory: (`plugin.cwasm`, `plugin.cwasm.key`).
@@ -456,7 +473,7 @@ pub fn load_component(
         return Ok(c);
     }
     if !use_cache || !cfg!(feature = "compile") {
-        return compile_component(engine, &wasm);
+        return compile_component(engine, &wasm, dir);
     }
     #[cfg(feature = "compile")]
     {
@@ -470,7 +487,7 @@ pub fn load_component(
         if cache_fs::write(&tmp, &bytes).is_ok() && fs::rename(&tmp, &cwasm_p).is_ok() {
             let _ = cache_fs::write(&key_p, key.as_bytes());
         }
-        compile_component(engine, &wasm)
+        compile_component(engine, &wasm, dir)
     }
     #[cfg(not(feature = "compile"))]
     unreachable!()
