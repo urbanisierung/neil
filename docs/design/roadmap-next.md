@@ -458,16 +458,23 @@ manager (12) needs its own design first.
 
 ## 10. Decisions for the user
 
-* **D1.** Run the two probes of wave 0 on your machine. Sections 4 and 5 depend on the answers.
-* **D2.** `get_usage` is marked experimental by Anthropic. Accept it as the first source with
-  the documented status line as the fallback, or use only the status line?
-* **D3.** Cloud loop return route: is Remote Control acceptable as the main route (Neil runs
-  `claude remote-control` for a checkout), with attach and copy as fallbacks?
-* **D4.** Plugin compiler: keep cranelift in the main binary (simple, about 7 MB) or move it
-  out (smaller, one more file to ship)?
-* **D5.** `panic = "abort"` in release builds: smaller, but a panic in any thread ends the app.
-* **D6.** A named instance pins one profile and hides the profile switch. Agreed?
-* **D7.** Order: this document puts "never block" before the new features. Agreed?
+All seven are **decided** (the user approved "all recommendations").
+
+* **D1. Decided: yes.** Run the two probes of wave 0 on your machine (`scripts/probe-usage.sh`,
+  `scripts/probe-cloud-loop.sh`). Sections 4 and 5 depend on the answers.
+* **D2. Decided: yes.** `get_usage` is the first source, with the documented status line
+  (`rate_limits`) as the fallback. Parse leniently and degrade, because the API is experimental.
+* **D3. Decided: yes, if the probe confirms it.** Remote Control is the main return route
+  (Neil runs `claude remote-control` for a checkout); attach and copy stay as fallbacks. If the
+  probe shows no `claude remote-control` for the login, R2 then R3 apply.
+* **D4. Decided: separate.** The plugin compiler is shipped separately, not in the main binary.
+* **D5. Decided: conditional.** `panic = "abort"` only if an audit finds no `catch_unwind` and
+  no unwind-based cleanup. It is not the default.
+* **D6. Decided: yes.** A named instance pins one profile and hides the profile switch.
+* **D7. Decided: yes.** Blocking fixes ("never block") come before features.
+
+Model plan: Opus only for wave 1 session A and the cloud loop (H, K) as the tables in section 9
+show; Sonnet for all other sessions.
 
 ## 11. Limits of this research
 
