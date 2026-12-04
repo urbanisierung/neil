@@ -1,12 +1,15 @@
 //! `cloud_discovery` source (docs/design/cloud-discovery.md): finds Claude Code cloud sessions
 //! Neil did not start, from what they leave on GitHub (`claude/*` branches and the
 //! `Claude-Session` commit trailer), read with the user's own `gh` login. Read-only: the one
-//! write is the one-time delete of a leftover `claude/neil-status/*` branch.
+//! write is the delete of a leftover / finished `claude/neil-status/*` ref. With
+//! `status_ref = true` it also reads the optional status ref a hook in the session writes
+//! (busy / idle / done, children, subagents); see the "status ref" section of the design doc.
 use crate::source::{Source, SourceError};
 use async_trait::async_trait;
 use neil_core::{
     Light, NewEvent, RepoSlug, SessionId,
     cloud_discovery::{self as cd, PushedRef, SessionSummary},
+    cloud_hook::{self, CloudStatus},
 };
 use neil_github::GhError;
 use neil_runner::{
@@ -35,6 +38,10 @@ const MAX_WAIT: i64 = 30 * 60;
 /// A repository that answered 404 is left alone this long.
 const MISSING_WAIT: i64 = 3600;
 const TITLE_MAX: usize = 160;
+/// Most `status.json` reads per tick.
+const MAX_STATUS_READS: usize = 10;
+/// A status ref nobody changed for this long is deleted (own sessions only).
+const STATUS_MAX_AGE: i64 = 7 * 24 * 3600;
 
 pub struct CloudDiscoverySource<E: Exec> {
     pub id: String,
@@ -45,6 +52,8 @@ pub struct CloudDiscoverySource<E: Exec> {
     pub repos: Vec<String>,
     pub scan_account: bool,
     pub adopt_max_age_secs: i64,
+    /// Also read (and later delete) the optional status refs `claude/neil-status/<id>`.
+    pub status_ref: bool,
     /// Profile an adopted session gets.
     pub profile: String,
     pub call_timeout: Duration,
@@ -65,7 +74,22 @@ struct St {
     memo: HashMap<SessionId, Memo>,
     /// Leftover status branches a delete was already attempted for in this run.
     cleaned: HashSet<(String, String)>,
+    /// Status refs (lowercase repo, id) read this run.
+    statuses: HashMap<(String, String), StatusSt>,
+    /// Status refs a delete was already attempted for in this run.
+    status_deleted: HashSet<(String, String)>,
     tick: u64,
+}
+
+struct StatusSt {
+    /// Sha of the ref whose `status.json` was read.
+    sha: String,
+    /// `None`: the file was missing or malformed.
+    status: Option<CloudStatus>,
+    /// When Neil first saw this sha (the 7-day sweep counts from here).
+    changed_at: i64,
+    /// What was last emitted: (sha, state).
+    emitted: Option<(String, &'static str)>,
 }
 
 #[derive(Default)]
@@ -115,6 +139,7 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
             repos: vec![],
             scan_account: true,
             adopt_max_age_secs: 30 * 24 * 3600,
+            status_ref: false,
             profile: "default".into(),
             call_timeout: Duration::from_secs(20),
             state: Mutex::default(),
@@ -450,6 +475,10 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
             if matches!(current, Some("cloud_pr" | "cloud_done")) {
                 continue;
             }
+            // the hook's busy / idle is the better signal while the status ref is on
+            if self.status_ref && matches!(current, Some("cloud_busy" | "cloud_idle")) {
+                continue;
+            }
             let memo = Memo {
                 state,
                 last_commit_at: s.last_commit_at,
@@ -504,6 +533,260 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
         };
         self.db.insert_session(&row).ok()?;
         Some(id)
+    }
+
+    /// The row of cloud session `id` (the part after `session_` / `cse_`), archived too.
+    fn row_of_id(&self, id: &str) -> Option<SessionRow> {
+        self.db
+            .find_by_cloud_session_id(&format!("session_{id}"))
+            .ok()
+            .flatten()
+    }
+
+    /// Status refs currently listed per repository: (lc, name, id, sha).
+    fn status_refs(&self) -> Vec<(String, String, String, String)> {
+        let st = self.st();
+        let mut v: Vec<_> = st
+            .repos
+            .iter()
+            .flat_map(|(lc, r)| {
+                r.refs.iter().flatten().filter_map(move |(b, sha)| {
+                    let id = cd::status_branch_id(b)?;
+                    Some((lc.clone(), r.name.clone(), id.to_string(), sha.clone()))
+                })
+            })
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// Read `status.json` of every status ref whose sha changed, for sessions Neil knows (a
+    /// row exists) and for children a known session names. Unknown refs are never read.
+    async fn read_statuses(&self, now: i64) -> Result<(), Fail> {
+        let mut budget = MAX_STATUS_READS;
+        for _ in 0..3 {
+            let refs = self.status_refs();
+            // children named by statuses read so far, per repository
+            let wanted: HashSet<(String, String)> = self
+                .st()
+                .statuses
+                .iter()
+                .filter_map(|((lc, _), s)| s.status.as_ref().map(|s| (lc, s)))
+                .flat_map(|(lc, s)| s.children.iter().map(|c| (lc.clone(), c.clone())))
+                .collect();
+            let todo: Vec<_> = refs
+                .into_iter()
+                .filter(|(lc, _, id, sha)| {
+                    self.st()
+                        .statuses
+                        .get(&(lc.clone(), id.clone()))
+                        .is_none_or(|s| s.sha != *sha)
+                        && (self.row_of_id(id).is_some_and(|r| r.archived_at.is_none())
+                            || wanted.contains(&(lc.clone(), id.clone())))
+                })
+                .take(budget)
+                .collect();
+            if todo.is_empty() {
+                break;
+            }
+            budget -= todo.len();
+            for (lc, name, id, sha) in todo {
+                let (Ok(slug), Ok(session)) = (
+                    name.parse::<RepoSlug>(),
+                    CloudSessionRef::new(&format!("session_{id}")),
+                ) else {
+                    continue;
+                };
+                let status = match self.get(ApiPath::StatusFile(slug, session), None).await {
+                    Ok(Fetched::Fresh(_, body)) => cloud_hook::parse_status(&body),
+                    Ok(Fetched::NotModified) | Err(Fail::Missing) => None,
+                    Err(f) => return Err(f),
+                };
+                self.st().statuses.insert(
+                    (lc, id),
+                    StatusSt {
+                        sha,
+                        status,
+                        changed_at: now,
+                        emitted: None,
+                    },
+                );
+            }
+            if budget == 0 {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// True when `ancestor` is `id` or one of its ancestors.
+    fn is_ancestor(&self, ancestor: &SessionId, id: &SessionId) -> bool {
+        let mut cur = Some(id.clone());
+        for _ in 0..64 {
+            let Some(c) = cur else { return false };
+            if c == *ancestor {
+                return true;
+            }
+            cur = self
+                .db
+                .get_session(&c)
+                .ok()
+                .and_then(|r| r.parent_id.clone());
+        }
+        true
+    }
+
+    /// Effects of the statuses (database work only): events, true parent links, rows of
+    /// children that have a status ref but no commit yet.
+    fn apply_statuses(&self, now: i64, out: &mut Vec<NewEvent>) {
+        let mut items: Vec<_> = self
+            .st()
+            .statuses
+            .iter()
+            .filter_map(|((lc, id), s)| {
+                Some((lc.clone(), id.clone(), s.status.clone()?, s.sha.clone()))
+            })
+            .collect();
+        items.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+        for (lc, id, status, sha) in items {
+            let Some(row) = self.row_of_id(&id) else {
+                continue;
+            };
+            if row.archived_at.is_some() || row.location != "cloud" {
+                continue;
+            }
+            let repo = row.repo.clone().unwrap_or_else(|| lc.clone());
+            for c in &status.children {
+                if *c == id {
+                    continue;
+                }
+                match self.row_of_id(c) {
+                    Some(k) if k.archived_at.is_none() => {
+                        if k.parent_id.as_ref() != Some(&row.id)
+                            && !self.is_ancestor(&k.id, &row.id)
+                        {
+                            let _ = self.db.set_parent(&k.id, Some(&row.id));
+                        }
+                    }
+                    Some(_) => {}
+                    None => {
+                        // a child with a status ref but no commit yet
+                        let listed = self.st().statuses.contains_key(&(lc.clone(), c.clone()))
+                            || self
+                                .status_refs()
+                                .iter()
+                                .any(|(l, _, i, _)| *l == lc && i == c);
+                        if !listed {
+                            continue;
+                        }
+                        let s = SessionSummary {
+                            key: format!("status:{lc}#{c}"),
+                            session_id: Some(format!("session_{c}")),
+                            first_commit_at: now,
+                            last_commit_at: now,
+                            commits: 0,
+                            last_subject: "no commit yet".into(),
+                        };
+                        if let Some(kid) = self.adopt(&repo, "cloud", &s, Some(row.id.clone())) {
+                            out.push(NewEvent {
+                                session_id: kid,
+                                kind: "session.discovered".into(),
+                                data: serde_json::json!({
+                                    "repo": repo,
+                                    "branch": "",
+                                    "url": neil_core::claude_ai::session_url(&format!("session_{c}")),
+                                }),
+                            });
+                        }
+                    }
+                }
+            }
+            // never over the result of the session
+            let want = if row.state == "cloud_pr" {
+                "cloud_pr"
+            } else {
+                status.cloud_state()
+            };
+            if row.status != SessionStatus::Exited {
+                continue;
+            }
+            let mut st = self.st();
+            let Some(entry) = st.statuses.get_mut(&(lc.clone(), id.clone())) else {
+                continue;
+            };
+            let changed = match &entry.emitted {
+                Some((s, w)) => *s != sha || *w != want,
+                None => row.state != want,
+            };
+            entry.emitted = Some((sha.clone(), want));
+            drop(st);
+            if changed {
+                out.push(NewEvent {
+                    session_id: row.id.clone(),
+                    kind: "session.cloud_status".into(),
+                    data: serde_json::json!({
+                        "state": want,
+                        "hook_state": status.state,
+                        "children": status.children,
+                        "subagents": status.subagents,
+                        "ref": cd::status_branch(&id),
+                    }),
+                });
+            }
+        }
+    }
+
+    /// Delete the status refs of sessions Neil owns (a row exists, same repository) that are
+    /// done, archived or untouched for 7 days. Refs of unknown sessions are never touched.
+    /// Forgets statuses whose ref is gone.
+    async fn sweep_statuses(&self, now: i64) {
+        let refs = self.status_refs();
+        {
+            let live: HashSet<(String, String)> = refs
+                .iter()
+                .map(|(l, _, i, _)| (l.clone(), i.clone()))
+                .collect();
+            let mut st = self.st();
+            st.statuses.retain(|k, _| live.contains(k));
+            st.status_deleted.retain(|k| live.contains(k));
+        }
+        for (lc, name, id, sha) in refs {
+            let key = (lc.clone(), id.clone());
+            let Some(row) = self.row_of_id(&id) else {
+                continue;
+            };
+            if row.location != "cloud"
+                || !row
+                    .repo
+                    .as_deref()
+                    .is_some_and(|r| r.eq_ignore_ascii_case(&lc))
+            {
+                continue;
+            }
+            let (done, old) = {
+                let st = self.st();
+                let s = st.statuses.get(&key);
+                (
+                    s.and_then(|s| s.status.as_ref())
+                        .is_some_and(|s| s.state == "done"),
+                    s.is_some_and(|s| s.sha == sha && now - s.changed_at > STATUS_MAX_AGE),
+                )
+            };
+            if !(done || old || row.archived_at.is_some())
+                || self.st().status_deleted.contains(&key)
+            {
+                continue;
+            }
+            let (Ok(repo), Ok(session)) = (
+                name.parse::<RepoSlug>(),
+                CloudSessionRef::new(&format!("session_{id}")),
+            ) else {
+                continue;
+            };
+            self.st().status_deleted.insert(key);
+            let run = self.runner.run(Shape::GhApiDeleteStatus { repo, session });
+            let _ = tokio::time::timeout(self.call_timeout, run).await;
+        }
     }
 
     /// Back off after a failed read.
@@ -571,13 +854,20 @@ impl<E: Exec + 'static> Source for CloudDiscoverySource<E> {
                         .collect()
                 })
                 .unwrap_or_default();
-            self.clean_leftovers(&lc, leftovers).await;
+            if !self.status_ref {
+                self.clean_leftovers(&lc, leftovers).await;
+            }
         }
         // Step 3: commits of the branches whose tip moved (capped per tick).
         for (lc, name, branch, sha) in self.pending_reads() {
             if let Err(Fail::Backoff(why)) = self.read_commits(&lc, &name, &branch, &sha).await {
                 return Err(self.failed(why, now));
             }
+        }
+        if self.status_ref
+            && let Err(Fail::Backoff(why)) = self.read_statuses(now).await
+        {
+            return Err(self.failed(why, now));
         }
         // Steps 4-6: rows and events, from the cached summaries (time moves states on).
         for (branch, group) in gone_all {
@@ -617,6 +907,10 @@ impl<E: Exec + 'static> Source for CloudDiscoverySource<E> {
         work.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
         for (repo, branch, group, owned) in work {
             self.process_branch(&repo, &branch, &group, owned, now, &mut out);
+        }
+        if self.status_ref {
+            self.apply_statuses(now, &mut out);
+            self.sweep_statuses(now).await;
         }
         self.st().backoff = None;
         Ok(out)
@@ -1191,5 +1485,194 @@ mod tests {
         s.poll().await.unwrap();
         assert_eq!(f.count("git_delete_status"), 0);
         assert!(rows(&db).is_empty());
+    }
+
+    const IA: &str = "01AbCdEfGhIjKlMn";
+    const IB: &str = "01ZzYyXxWwVvUuTt";
+    const IU: &str = "01UnKnOwNxxxxxxx";
+    fn sref(id: &str) -> String {
+        format!("claude/neil-status/{id}")
+    }
+    fn sfile(id: &str) -> String {
+        format!("repos/acme/api/contents/status.json?ref=claude/neil-status/{id}")
+    }
+    fn status_json(state: &str, kids: &[&str]) -> String {
+        let k: Vec<String> = kids.iter().map(|k| format!("\"{k}\"")).collect();
+        ok(&format!(
+            r#"{{"children":[{}],"state":"{state}","subagents":[{{"id":"a1","state":"running","type":"Explore"}}],"v":1}}"#,
+            k.join(",")
+        ))
+    }
+    fn on_status(f: &Fake, list: &[(&str, &str)]) {
+        let sr: Vec<(String, &str)> = list.iter().map(|(i, s)| (sref(i), *s)).collect();
+        let r: Vec<(&str, &str)> = sr.iter().map(|(b, s)| (b.as_str(), *s)).collect();
+        f.on(REFS, &refs(&r));
+    }
+    fn status_src(f: &Arc<Fake>, db: &Db, clock: &Arc<AtomicI64>) -> CloudDiscoverySource<Fx> {
+        let mut s = src(f, db, clock);
+        s.repos = vec!["acme/api".into()];
+        s.scan_account = false;
+        s.status_ref = true;
+        s
+    }
+
+    #[tokio::test]
+    async fn status_refs_are_ignored_when_off() {
+        let (f, db, clock) = setup();
+        known(&db, Some(A), "cloud_quiet", None);
+        on_status(&f, &[(IA, "s1")]);
+        let mut s = status_src(&f, &db, &clock);
+        s.status_ref = false;
+        assert!(s.poll().await.unwrap().is_empty());
+        assert_eq!(f.count(&sfile(IA)), 0);
+        assert_eq!(f.count("gh_api_delete_status"), 0);
+    }
+
+    #[tokio::test]
+    async fn status_sets_state_children_subagents_and_a_commitless_child_row() {
+        let (f, db, clock) = setup();
+        let a = known(&db, Some(A), "cloud_quiet", None);
+        on_status(&f, &[(IA, "s1"), (IB, "s2")]);
+        f.on(&sfile(IA), &status_json("busy", &[IB]))
+            .on(&sfile(IB), &status_json("idle", &[]));
+        let s = status_src(&f, &db, &clock);
+        let evs = s.poll().await.unwrap();
+        let st: Vec<_> = evs
+            .iter()
+            .filter(|e| e.kind == "session.cloud_status" && e.session_id == a.id)
+            .collect();
+        assert_eq!(st.len(), 1, "{:?}", kinds(&evs));
+        assert_eq!(st[0].data["state"], "cloud_busy");
+        assert_eq!(st[0].data["children"], json!([IB]));
+        assert_eq!(
+            st[0].data["subagents"],
+            json!([{"id":"a1","state":"running","type":"Explore"}])
+        );
+        // the child had a status ref but no commit: a discovered row under the true parent
+        let all = rows(&db);
+        let kid = all.iter().find(|r| r.id != a.id).unwrap();
+        assert_eq!(kid.parent_id.as_ref(), Some(&a.id));
+        assert_eq!(kid.cloud_session_id.as_deref(), Some(B));
+        assert_eq!(kid.state, "discovered");
+        assert!(
+            evs.iter()
+                .any(|e| e.kind == "session.discovered" && e.session_id == kid.id)
+        );
+        // unchanged sha: nothing again, no second read
+        assert!(
+            s.poll()
+                .await
+                .unwrap()
+                .iter()
+                .all(|e| e.kind != "session.cloud_status" || e.session_id != a.id)
+        );
+        assert_eq!(f.count(&sfile(IA)), 1);
+    }
+
+    #[tokio::test]
+    async fn status_links_an_existing_child_row_and_never_makes_a_cycle() {
+        let (f, db, clock) = setup();
+        let a = known(&db, Some(A), "cloud_quiet", None);
+        let b = known(&db, Some(B), "cloud_quiet", None);
+        on_status(&f, &[(IA, "s1"), (IB, "s2")]);
+        f.on(&sfile(IA), &status_json("idle", &[IB]))
+            .on(&sfile(IB), &status_json("idle", &[IA]));
+        let s = status_src(&f, &db, &clock);
+        s.poll().await.unwrap();
+        assert_eq!(
+            db.get_session(&b.id).unwrap().parent_id.as_ref(),
+            Some(&a.id)
+        );
+        assert_eq!(db.get_session(&a.id).unwrap().parent_id, None);
+    }
+
+    #[tokio::test]
+    async fn status_never_overwrites_cloud_pr_and_beats_commit_time_states() {
+        let (f, db, clock) = setup();
+        let a = known(&db, Some(A), "cloud_pr", None);
+        on_status(&f, &[(IA, "s1")]);
+        f.on(&sfile(IA), &status_json("busy", &[]));
+        let s = status_src(&f, &db, &clock);
+        let evs = s.poll().await.unwrap();
+        let st = evs.iter().find(|e| e.kind == "session.cloud_status");
+        assert!(st.is_none_or(|e| e.data["state"] == "cloud_pr"), "{evs:?}");
+        assert_eq!(db.get_session(&a.id).unwrap().state, "cloud_pr");
+
+        // a busy session: commits do not turn it into cloud_active
+        let (f, db, clock) = setup();
+        known(&db, Some(A), "cloud_busy", None);
+        f.on(REFS, &refs(&[("claude/x", "s1"), (&sref(IA), "s9")]))
+            .on(X, &commits(&[commit("c", Some(A), NOW - 10)]))
+            .on(&sfile(IA), &status_json("busy", &[]));
+        let s = status_src(&f, &db, &clock);
+        let evs = s.poll().await.unwrap();
+        assert!(
+            evs.iter().all(|e| e.kind != "session.cloud_activity"),
+            "{evs:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn status_delete_only_for_owned_done_sessions() {
+        let (f, db, clock) = setup();
+        known(&db, Some(A), "cloud_idle", None);
+        on_status(&f, &[(IA, "s1"), (IU, "s2")]);
+        f.on(&sfile(IA), &status_json("done", &[]))
+            .on("gh_api_delete_status", "");
+        let s = status_src(&f, &db, &clock);
+        s.poll().await.unwrap();
+        s.poll().await.unwrap();
+        // the unknown ref is neither read nor deleted; the owned one is deleted once
+        assert_eq!(f.count(&sfile(IU)), 0);
+        assert_eq!(f.count("gh_api_delete_status"), 1);
+        let calls = f.calls.lock().unwrap();
+        let del = calls
+            .iter()
+            .find(|c| c.0 == "gh_api_delete_status")
+            .unwrap();
+        assert_eq!(
+            del.1.last().unwrap(),
+            &format!("repos/acme/api/git/refs/heads/claude/neil-status/{IA}")
+        );
+    }
+
+    #[tokio::test]
+    async fn unknown_status_refs_are_never_touched_even_when_old() {
+        let (f, db, clock) = setup();
+        on_status(&f, &[(IU, "s2")]);
+        let s = status_src(&f, &db, &clock);
+        s.poll().await.unwrap();
+        clock.store(NOW + 30 * 24 * 3600, Ordering::SeqCst);
+        s.poll().await.unwrap();
+        assert_eq!(f.count("gh_api_delete_status"), 0);
+        assert_eq!(f.count(&sfile(IU)), 0);
+        assert!(rows(&db).is_empty());
+        // a legacy leftover is not deleted by the old path either while the layer is on
+        assert_eq!(f.count("git_delete_status"), 0);
+    }
+
+    #[tokio::test]
+    async fn owned_status_ref_goes_when_archived_or_after_seven_days() {
+        let (f, db, clock) = setup();
+        let a = known(&db, Some(A), "cloud_idle", None);
+        on_status(&f, &[(IA, "s1")]);
+        f.on(&sfile(IA), &status_json("idle", &[]))
+            .on("gh_api_delete_status", "");
+        let s = status_src(&f, &db, &clock);
+        s.poll().await.unwrap();
+        assert_eq!(f.count("gh_api_delete_status"), 0, "alive and fresh");
+        clock.store(NOW + 8 * 24 * 3600, Ordering::SeqCst);
+        s.poll().await.unwrap();
+        assert_eq!(f.count("gh_api_delete_status"), 1, "older than 7 days");
+
+        let (f, db, clock) = setup();
+        let a2 = known(&db, Some(A), "cloud_idle", None);
+        db.archive(&a2.id, 5).unwrap();
+        on_status(&f, &[(IA, "s1")]);
+        f.on("gh_api_delete_status", "");
+        let s = status_src(&f, &db, &clock);
+        s.poll().await.unwrap();
+        assert_eq!(f.count("gh_api_delete_status"), 1, "archived");
+        let _ = a;
     }
 }

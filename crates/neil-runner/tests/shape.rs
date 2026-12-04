@@ -871,12 +871,20 @@ fn api_status_delete_is_fixed_to_the_status_prefix() {
             "{bad}"
         );
     }
-    let v = s(&["api", "-X", "PUT", "repos/a/b/git/refs/heads/claude/neil-status/x"]);
+    let v = s(&[
+        "api",
+        "-X",
+        "PUT",
+        "repos/a/b/git/refs/heads/claude/neil-status/x",
+    ]);
     assert!(shape::deny_scan_for("gh_api_delete_status", "gh", &v).is_err());
     for sh in all(&dir().1) {
         if sh.name() != "gh_api_delete_status" {
             assert!(
-                !sh.render().argv().iter().any(|a| a == "DELETE" || a == "-X"),
+                !sh.render()
+                    .argv()
+                    .iter()
+                    .any(|a| a == "DELETE" || a == "-X"),
                 "{}",
                 sh.name()
             );

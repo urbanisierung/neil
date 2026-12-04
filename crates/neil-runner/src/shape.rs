@@ -556,6 +556,11 @@ impl Shape {
                     v.push("-H".into());
                     v.push(format!("If-None-Match: {e}"));
                 }
+                if matches!(path, ApiPath::StatusFile(..)) {
+                    // the file itself, not the base64 JSON envelope
+                    v.push("-H".into());
+                    v.push("Accept: application/vnd.github.raw+json".into());
+                }
                 v.push(path.render());
                 ("gh", v, None)
             }
@@ -639,9 +644,9 @@ pub fn deny_scan_for(shape: &str, program: &str, argv: &[String]) -> Result<(), 
                         && b.strip_prefix(neil_core::cloud_discovery::BRANCH_PREFIX)
                             .is_some_and(|id| {
                                 !id.is_empty()
-                                    && id
-                                        .bytes()
-                                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                                    && id.bytes().all(|b| {
+                                        b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+                                    })
                             })
                 });
         return if ok {

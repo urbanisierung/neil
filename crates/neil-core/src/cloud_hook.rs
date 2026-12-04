@@ -176,6 +176,17 @@ pub struct CloudStatus {
     pub children: Vec<String>,
 }
 
+impl CloudStatus {
+    /// The Neil state this status maps to (`cloud_busy` / `cloud_idle` / `cloud_done`).
+    pub fn cloud_state(&self) -> &'static str {
+        match self.state.as_str() {
+            "busy" => "cloud_busy",
+            "done" => "cloud_done",
+            _ => "cloud_idle",
+        }
+    }
+}
+
 /// Parse `status.json`. Strict: unknown version, state or odd characters in an id → None
 /// (the file comes from a remote branch; nothing in it is trusted).
 pub fn parse_status(json: &str) -> Option<CloudStatus> {
@@ -675,9 +686,7 @@ mod tests {
         }
         let c = Cloud::new();
         for i in 0..60 {
-            let t = format!(
-                r#"{{"tool_response":"{{\"session_id\":\"session_01Kid{i:08}\"}}"}}"#
-            );
+            let t = format!(r#"{{"tool_response":"{{\"session_id\":\"session_01Kid{i:08}\"}}"}}"#);
             assert!(c.run("tool", &t, true).status.success());
         }
         let head = c.head(Some(&c.want())).unwrap();

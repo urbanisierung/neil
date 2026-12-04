@@ -172,3 +172,21 @@ repositories and 10 commit reads per tick. On 403, 429 or a missing `gh`, Neil b
    yet must not show up. A second session on the same branch shows as an indented child.
 
 Report any difference as a row in `docs/design/claude-wrapper-audit.md` section 4.
+
+## Optional status ref (`status_ref = true`)
+
+`neil sessions cloud-hook --setup-script` prints a bash script for the environment's setup
+script. It installs a user-level hook (plain `sh` + git plumbing, silent, always exit 0, no
+secret) that force-pushes one orphan commit holding `status.json`
+(`{children, state: busy|idle|done, subagents:[{id,state,type}], v:1}`, at most 50 children /
+subagents) to `claude/neil-status/<own session id>`. Same status, same commit, no push.
+With `status_ref = true` on the `cloud_discovery` source Neil reads it (`gh api
+repos/<r>/contents/status.json?ref=...`, no checkout) for sessions it knows: event
+`session.cloud_status {state, hook_state, children, subagents, ref}`, states `cloud_busy` /
+`cloud_idle` / `cloud_done` (they win over the commit-time states, never over `cloud_pr`),
+`children` become the true `parent_id` (a child with only a status ref becomes a `discovered`
+row), subagents are in the event data. Neil deletes the ref (`gh api -X DELETE`) only for
+sessions it has a row for, in that row's repository, when the session is done, archived, or
+the ref did not change for 7 days (counted from when Neil first saw it). Off: the refs are
+ignored. A profile may set `gh_config_dir` to scan with another `gh` login.
+Design and side effects: [design/cloud-discovery.md](design/cloud-discovery.md).

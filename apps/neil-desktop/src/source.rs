@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use neil_core::{NewEvent, PrRef, RepoSlug, SessionId};
 use neil_github::{GhClient, GhError, PrSnapshot, pr_refs_in, to_tracker_event};
 use neil_rules::Rules;
-use neil_runner::{BranchName, CloudSessionRef, Exec, RunnerError};
+use neil_runner::{BranchName, CloudSessionRef, Exec, Runner, RunnerError, RunnerPolicy};
 use neil_storage::{Db, PrTrackerRow, SessionFilter, SessionRow};
 use std::{
     collections::{HashMap, HashSet},
@@ -420,6 +420,7 @@ impl Source for GenericSource {
 /// Poll every configured source forever; events are appended + published on the bus.
 /// Only `github_pr` and `cloud_discovery` are active; other kinds log once and stop (v0.4).
 pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
+    let mut all: Vec<(Box<dyn Source>, u64)> = vec![];
     for s in &w.cfg.source {
         let src: Box<dyn Source> = if s.kind == "github_pr" {
             Box::new(GithubPrSource::new(
@@ -435,34 +436,64 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
         } else if s.kind == "cloud_discovery" {
             let mut repos = s.repos.clone();
             repos.extend(w.cfg.repos.iter().map(|r| r.slug.to_string()));
+            // a profile with its own `gh` login is scanned with that login, by its own source
+            let own: Vec<_> = w
+                .cfg
+                .profiles
+                .iter()
+                .filter(|(_, p)| p.gh_config_dir.is_some())
+                .collect();
             repos.extend(
                 w.cfg
                     .profiles
                     .values()
+                    .filter(|p| p.gh_config_dir.is_none())
                     .flat_map(|p| p.repos.iter().flatten().map(ToString::to_string)),
             );
-            let mut seen = HashSet::new();
-            repos.retain(|r| seen.insert(r.to_ascii_lowercase()));
-            let mut src = crate::cloud_source::CloudDiscoverySource::new(
+            let default_profile = neil_core::config::active_profile_name(&w.cfg, None, None)
+                .unwrap_or_else(|_| "default".into());
+            for (name, p) in own {
+                let Some(dir) = p.gh_config_dir.as_deref() else {
+                    continue;
+                };
+                let dir = neil_core::config::expand_home(dir, None);
+                let exec = neil_runner::ProcessExec::from_env(
+                    std::env::vars().chain([("GH_CONFIG_DIR".into(), dir.display().to_string())]),
+                );
+                let runner = Arc::new(Runner::new(
+                    exec,
+                    RunnerPolicy::read_only(),
+                    neil_runner::Redactor::default(),
+                ));
+                let prepos = p.repos.iter().flatten().map(ToString::to_string).collect();
+                let src = cloud_source(
+                    format!("{}:{name}", s.id),
+                    runner,
+                    w,
+                    s,
+                    prepos,
+                    name.clone(),
+                );
+                all.push((Box::new(src), s.every_secs));
+            }
+            Box::new(cloud_source(
                 s.id.clone(),
                 w.runner.clone(),
-                w.db.clone(),
-                Arc::new(|| time::OffsetDateTime::now_utc().unix_timestamp()),
-            );
-            src.repos = repos;
-            src.scan_account = s.scan_account;
-            src.adopt_max_age_secs =
-                i64::try_from(s.adopt_max_age_days.saturating_mul(86_400)).unwrap_or(i64::MAX);
-            src.profile = neil_core::config::active_profile_name(&w.cfg, None, None)
-                .unwrap_or_else(|_| "default".into());
-            Box::new(src)
+                w,
+                s,
+                repos,
+                default_profile,
+            ))
         } else {
             Box::new(GenericSource(s.id.clone()))
         };
+        all.push((src, s.every_secs));
+    }
+    for (src, every_secs) in all {
         let (w, stop, every) = (
             w.clone(),
             stop.clone(),
-            Duration::from_secs(s.every_secs.max(1)),
+            Duration::from_secs(every_secs.max(1)),
         );
         tokio::spawn(async move {
             loop {
@@ -486,6 +517,35 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
             }
         });
     }
+}
+
+/// One `cloud_discovery` source for the `gh` login behind `runner`.
+fn cloud_source<E: neil_runner::Exec + 'static>(
+    id: String,
+    runner: Arc<Runner<E>>,
+    w: &Arc<Wire>,
+    s: &neil_core::config::schema::Source,
+    repos: Vec<String>,
+    profile: String,
+) -> crate::cloud_source::CloudDiscoverySource<E> {
+    let mut seen = HashSet::new();
+    let repos = repos
+        .into_iter()
+        .filter(|r| seen.insert(r.to_ascii_lowercase()))
+        .collect();
+    let mut src = crate::cloud_source::CloudDiscoverySource::new(
+        id,
+        runner,
+        w.db.clone(),
+        Arc::new(|| time::OffsetDateTime::now_utc().unix_timestamp()),
+    );
+    src.repos = repos;
+    src.scan_account = s.scan_account;
+    src.status_ref = s.status_ref;
+    src.adopt_max_age_secs =
+        i64::try_from(s.adopt_max_age_days.saturating_mul(86_400)).unwrap_or(i64::MAX);
+    src.profile = profile;
+    src
 }
 
 /// Source events skip `Orchestrator::emit`, so they get its redaction here: error text and

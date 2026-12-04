@@ -22,7 +22,7 @@ fn example_loads_and_validates() {
     let c = load_str(EX).unwrap();
     validate(&c, &ctx(&ok)).unwrap();
     assert_eq!(c.repos[0].match_globs, ["acme/api*"]);
-    assert_eq!(c.state.len(), 15);
+    assert_eq!(c.state.len(), 17);
 }
 
 /// The cloud discovery states of the example follow `session.discovered` / `session.cloud_activity`.
@@ -42,9 +42,12 @@ fn example_has_the_cloud_discovery_states() {
             "{name}"
         );
     }
-    for gone in ["cloud_busy", "cloud_idle"] {
-        assert!(c.state.iter().all(|s| s.name != gone), "{gone}");
+    for name in ["cloud_busy", "cloud_idle"] {
+        let s = c.state.iter().find(|s| s.name == name).unwrap();
+        assert!(s.enter.contains("session.cloud_status") && s.enter.contains(name));
     }
+    let d = c.state.iter().find(|s| s.name == "cloud_done").unwrap();
+    assert!(d.enter.contains("session.cloud_status"));
     assert!(c.source.iter().any(|s| s.kind == "cloud_discovery"));
 }
 

@@ -207,6 +207,11 @@ impl Db {
         )?;
         Ok(n == 1)
     }
+    /// Set (or clear) the parent of a session. The caller keeps the tree free of cycles.
+    pub fn set_parent(&self, id: &SessionId, parent: Option<&SessionId>) -> Result<()> {
+        let p = parent.map(SessionId::as_str);
+        self.touch(id, "parent_id=?1", &[&p])
+    }
     /// Where the session now runs (a cloud session teleported here becomes `local`).
     pub fn set_location(&self, id: &SessionId, location: &str) -> Result<()> {
         self.touch(id, "location=?1", &[&location])
