@@ -35,11 +35,12 @@ impl Rules {
     /// Compiles the rules of `cfg`; a config with no `[[state]]` (or no `[[attention]]`)
     /// gets the built-in ones (`neil_core::config::defaults`) for that part.
     pub fn compile(cfg: &Config) -> Result<Self, RuleError> {
-        let cfg = &*neil_core::config::with_default_rules(cfg);
+        let states = neil_core::config::effective_states(cfg);
+        let att = neil_core::config::effective_attention(cfg);
         Ok(Self {
-            states: StateMachine::compile(cfg)?,
+            states: StateMachine::compile_rules(&states)?,
             flows: FlowEngine::compile(cfg)?,
-            attention: attention::compile(cfg)?,
+            attention: attention::compile(&att)?,
             queues: queue::compile(cfg)?,
         })
     }

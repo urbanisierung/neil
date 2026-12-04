@@ -3,7 +3,10 @@ use crate::{
     explain::RuleEval,
     expr::{Expr, Vars},
 };
-use neil_core::{Event, Light, SessionId, config::Config};
+use neil_core::{
+    Event, Light, SessionId,
+    config::{Config, StateRule},
+};
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,6 +97,75 @@ struct Rule {
     light: Light,
     enter: Option<Expr>,
     exit: Option<Expr>,
+    /// Event kinds `enter` can be true for (`None`: no restriction known).
+    enter_kinds: Option<Vec<String>>,
+    exit_kinds: Option<Vec<String>>,
+}
+
+/// Necessary-condition prefilter: the set of `event.kind` values for which `src` can be
+/// true, if `src` has exactly one of the shapes
+/// `K` | `K && rest` | `(K) && rest` where `K` is `event.kind == "lit"` joined by `||`
+/// (the unparenthesised form with `||` takes no `&&`). Anything else yields `None`.
+pub fn kind_filter(src: &str) -> Option<Vec<String>> {
+    fn ws(s: &str) -> &str {
+        s.trim_start()
+    }
+    fn kind_eq(s: &str) -> Option<(&str, &str)> {
+        let s = ws(s).strip_prefix("event")?;
+        let s = ws(s).strip_prefix('.')?;
+        let s = ws(s).strip_prefix("kind")?;
+        let s = ws(s).strip_prefix("==")?;
+        let s = ws(s).strip_prefix('"')?;
+        let end = s.find('"')?;
+        let lit = &s[..end];
+        if lit.contains('\\') {
+            return None;
+        }
+        Some((lit, &s[end + 1..]))
+    }
+    // `K (|| K)*`; returns kinds and the remainder.
+    fn disj(mut s: &str) -> Option<(Vec<String>, &str)> {
+        let mut out = Vec::new();
+        loop {
+            let (k, rest) = kind_eq(s)?;
+            out.push(k.to_string());
+            match ws(rest).strip_prefix("||") {
+                Some(r) => s = r,
+                None => return Some((out, rest)),
+            }
+        }
+    }
+    // The remainder of a conjunction may not contain a lower-precedence operator.
+    fn conj_rest_ok(rest: &str) -> bool {
+        !rest.contains("||") && !rest.contains('?')
+    }
+    let s = ws(src);
+    if let Some(inner) = s.strip_prefix('(') {
+        let (kinds, rest) = disj(inner)?;
+        let rest = ws(rest).strip_prefix(')')?;
+        let rest = ws(rest).strip_prefix("&&")?;
+        return conj_rest_ok(rest).then_some(kinds);
+    }
+    let (kinds, rest) = disj(s)?;
+    let rest = ws(rest);
+    if rest.is_empty() {
+        return Some(kinds);
+    }
+    let rest = rest.strip_prefix("&&")?;
+    (kinds.len() == 1 && conj_rest_ok(rest)).then_some(kinds)
+}
+
+impl Rule {
+    fn enter_may_match(&self, kind: &str) -> bool {
+        self.enter_kinds
+            .as_ref()
+            .is_none_or(|ks| ks.iter().any(|k| k == kind))
+    }
+    fn exit_may_match(&self, kind: &str) -> bool {
+        self.exit_kinds
+            .as_ref()
+            .is_none_or(|ks| ks.iter().any(|k| k == kind))
+    }
 }
 
 pub struct StateMachine {
@@ -117,15 +189,21 @@ fn opt(src: &str) -> Result<Option<Expr>, RuleError> {
 
 impl StateMachine {
     pub fn compile(cfg: &Config) -> Result<Self, RuleError> {
-        let rules = cfg
-            .state
+        Self::compile_rules(&cfg.state)
+    }
+
+    pub fn compile_rules(states: &[StateRule]) -> Result<Self, RuleError> {
+        let rules = states
             .iter()
             .map(|s| {
+                let exit = s.exit.as_deref().map(opt).transpose()?.flatten();
                 Ok(Rule {
                     name: s.name.clone(),
                     light: s.light,
                     enter: opt(&s.enter)?,
-                    exit: s.exit.as_deref().map(opt).transpose()?.flatten(),
+                    enter_kinds: kind_filter(&s.enter),
+                    exit_kinds: s.exit.as_deref().and_then(kind_filter),
+                    exit,
                 })
             })
             .collect::<Result<_, RuleError>>()?;
@@ -140,7 +218,18 @@ impl StateMachine {
     }
 
     pub fn step(&self, cur: &str, ev: &Event, s: &SessionFacts) -> Result<Transition, RuleError> {
-        Ok(self.step_detailed(cur, ev, s).0)
+        Ok(self.step_impl(cur, ev, s, true).0)
+    }
+
+    /// Reference evaluation without the kind prefilter (tests).
+    #[doc(hidden)]
+    pub fn step_unfiltered(
+        &self,
+        cur: &str,
+        ev: &Event,
+        s: &SessionFacts,
+    ) -> Result<Transition, RuleError> {
+        Ok(self.step_impl(cur, ev, s, false).0)
     }
 
     /// Same as `step`, also returning every rule evaluation (for `explain`).
@@ -149,6 +238,19 @@ impl StateMachine {
         cur: &str,
         ev: &Event,
         s: &SessionFacts,
+    ) -> (Transition, Vec<RuleEval>) {
+        self.step_impl(cur, ev, s, false)
+    }
+
+    /// `prefilter`: skip rules whose kind set excludes the event (they count as a
+    /// successful `false`, exactly what evaluating them would give); `explain` passes
+    /// false so it reports every rule.
+    fn step_impl(
+        &self,
+        cur: &str,
+        ev: &Event,
+        s: &SessionFacts,
+        prefilter: bool,
     ) -> (Transition, Vec<RuleEval>) {
         let vars = event_vars(ev, s);
         let mut evals = Vec::new();
@@ -168,8 +270,13 @@ impl StateMachine {
         };
         let mut state = cur.to_string();
         let mut by: (String, String) = (String::new(), String::new());
+        let mut skipped = 0usize;
         if let Some(r) = self.rules.iter().find(|r| r.name == cur)
             && let Some(x) = &r.exit
+            && (!prefilter || r.exit_may_match(&ev.kind) || {
+                skipped += 1;
+                false
+            })
             && run(format!("{}.exit", r.name), x)
         {
             state = "unknown".into();
@@ -177,6 +284,10 @@ impl StateMachine {
         }
         for r in &self.rules {
             if let Some(x) = &r.enter
+                && (!prefilter || r.enter_may_match(&ev.kind) || {
+                    skipped += 1;
+                    false
+                })
                 && run(format!("{}.enter", r.name), x)
             {
                 if r.name != state {
@@ -186,7 +297,7 @@ impl StateMachine {
                 break;
             }
         }
-        if ok == 0 && errs > 0 {
+        if ok + skipped == 0 && errs > 0 {
             state = "unknown".into();
             by = ("all_rules_errored".into(), String::new());
         }
