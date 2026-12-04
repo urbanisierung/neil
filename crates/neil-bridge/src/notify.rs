@@ -15,13 +15,26 @@ use neil_runner::Redactor;
 use std::{
     collections::{HashMap, VecDeque},
     path::PathBuf,
-    sync::{Arc, Mutex, OnceLock, RwLock},
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{
+        Arc, Mutex, OnceLock, RwLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel},
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::mpsc;
 
 const MAX_TITLE: usize = 80;
 const MAX_BODY: usize = 160;
+
+/// How long [`Notifier::send`] waits for the OS to show one notification. The OS call (a
+/// D-Bus round trip on Linux) has no timeout of its own; a hung notification daemon must
+/// cost a caller at most this, never more.
+pub const SHOW_TIMEOUT: Duration = Duration::from_secs(5);
+/// Notifications waiting for the show thread. Beyond this they are dropped, not queued.
+const SHOW_QUEUE: usize = 16;
+/// Notifications waiting for [`OsNotifyBridge`]'s sender thread. Beyond this they are dropped.
+const BRIDGE_QUEUE: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -357,12 +370,48 @@ struct History {
     recent: VecDeque<i64>,
 }
 
+/// One notification for the show thread; the result goes back on `done`.
+struct ShowJob {
+    toast: Toast,
+    on_click: Box<dyn FnOnce() + Send>,
+    done: SyncSender<Result<(), BridgeError>>,
+}
+
+/// The one thread that talks to the OS. Callers wait for it at most [`Notifier::timeout`];
+/// while it is stuck in a call that does not return, new notifications fail at once.
+struct Shower {
+    tx: SyncSender<ShowJob>,
+    /// Set when a caller gave up waiting; cleared when the thread finishes that call.
+    stuck: Arc<AtomicBool>,
+}
+
+impl Shower {
+    fn start(backend: Arc<dyn ToastBackend>) -> Self {
+        let (tx, rx) = sync_channel::<ShowJob>(SHOW_QUEUE);
+        let stuck = Arc::new(AtomicBool::new(false));
+        let s = stuck.clone();
+        let _ = std::thread::Builder::new()
+            .name("neil-notify-show".into())
+            .spawn(move || {
+                // Ends when the notifier is dropped (every sender gone).
+                for job in rx {
+                    let r = backend.show(&job.toast, job.on_click);
+                    s.store(false, Ordering::Release);
+                    let _ = job.done.try_send(r);
+                }
+            });
+        Self { tx, stuck }
+    }
+}
+
 pub struct Notifier {
     /// Swapped by [`Notifier::set_cfg`] when the config changes in a running app.
     cfg: RwLock<Arc<NotifyCfg>>,
     redactor: Redactor,
     backend: Arc<dyn ToastBackend>,
     hist: Mutex<History>,
+    shower: OnceLock<Shower>,
+    timeout: Duration,
 }
 
 impl Notifier {
@@ -372,6 +421,58 @@ impl Notifier {
             redactor,
             backend,
             hist: Mutex::default(),
+            shower: OnceLock::new(),
+            timeout: SHOW_TIMEOUT,
+        }
+    }
+
+    /// The longest a caller waits for one notification to be shown (default
+    /// [`SHOW_TIMEOUT`]).
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// Shows `toast` on the show thread; waits at most `self.timeout`, never blocks on a
+    /// full queue or a stuck OS call.
+    fn show(&self, toast: Toast, on_click: Box<dyn FnOnce() + Send>) -> Result<(), BridgeError> {
+        let shower = self
+            .shower
+            .get_or_init(|| Shower::start(self.backend.clone()));
+        if shower.stuck.load(Ordering::Acquire) {
+            return Err(BridgeError::Transport(
+                "the notification service is not answering".into(),
+            ));
+        }
+        let (done, rx): (_, Receiver<_>) = sync_channel(1);
+        let job = ShowJob {
+            toast,
+            on_click,
+            done,
+        };
+        match shower.tx.try_send(job) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => {
+                return Err(BridgeError::Transport(
+                    "too many notifications waiting; dropped".into(),
+                ));
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                return Err(BridgeError::Transport("notification thread stopped".into()));
+            }
+        }
+        match rx.recv_timeout(self.timeout) {
+            Ok(r) => r,
+            Err(RecvTimeoutError::Timeout) => {
+                shower.stuck.store(true, Ordering::Release);
+                Err(BridgeError::Transport(format!(
+                    "the notification service did not answer in {} ms",
+                    self.timeout.as_millis()
+                )))
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                Err(BridgeError::Transport("notification thread stopped".into()))
+            }
         }
     }
 
@@ -505,7 +606,7 @@ impl Notifier {
         match self.decide(r, ctx) {
             Err(s) => Ok(Outcome::Skipped(s)),
             Ok(t) => {
-                self.backend.show(&t, on_click)?;
+                self.show(t, on_click)?;
                 if r.kind != Kind::Test {
                     self.record(r, ctx);
                 }
@@ -544,8 +645,12 @@ pub fn send_notification(r: &NotifyRequest) -> Result<Outcome, BridgeError> {
 }
 
 /// Desktop notification bridge for attention rules (`notify = ["os"]`).
+///
+/// [`CommBridge::notify`] never waits for the OS: it queues the notification for the
+/// bridge's own sender thread and returns. A full queue drops the notification.
 pub struct OsNotifyBridge {
     notifier: Arc<Notifier>,
+    queue: OnceLock<SyncSender<NotifyRequest>>,
 }
 
 impl Default for OsNotifyBridge {
@@ -562,7 +667,26 @@ impl OsNotifyBridge {
         Self::with_notifier(Arc::new(Notifier::os(cfg, redactor)))
     }
     pub fn with_notifier(notifier: Arc<Notifier>) -> Self {
-        Self { notifier }
+        Self {
+            notifier,
+            queue: OnceLock::new(),
+        }
+    }
+
+    fn queue(&self) -> &SyncSender<NotifyRequest> {
+        self.queue.get_or_init(|| {
+            let (tx, rx) = sync_channel::<NotifyRequest>(BRIDGE_QUEUE);
+            let n = self.notifier.clone();
+            let _ = std::thread::Builder::new()
+                .name("neil-notify-bridge".into())
+                .spawn(move || {
+                    for r in rx {
+                        // Bounded by the notifier's timeout. Nobody waits for the result.
+                        let _ = n.send(&r);
+                    }
+                });
+            tx
+        })
     }
     pub fn notifier(&self) -> Arc<Notifier> {
         self.notifier.clone()
@@ -591,12 +715,17 @@ impl CommBridge for OsNotifyBridge {
             body,
             session: Some(m.session_id.clone()),
         };
-        let n = self.notifier.clone();
-        // The OS call can block (D-Bus round trip): keep it off the async worker.
-        tokio::task::spawn_blocking(move || n.send(&r))
-            .await
-            .map_err(|e| BridgeError::Transport(e.to_string()))??;
-        Ok(None)
+        // The OS call can block (D-Bus round trip, no timeout of its own): never wait for it.
+        // The caller (the orchestrator's tick) goes on at once.
+        match self.queue().try_send(r) {
+            Ok(()) => Ok(None),
+            Err(TrySendError::Full(_)) => Err(BridgeError::Transport(
+                "too many desktop notifications waiting; dropped".into(),
+            )),
+            Err(TrySendError::Disconnected(_)) => Err(BridgeError::Transport(
+                "desktop notification thread stopped".into(),
+            )),
+        }
     }
     async fn inbound(&self) -> Option<mpsc::Receiver<Inbound>> {
         None
