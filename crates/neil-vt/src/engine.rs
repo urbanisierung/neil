@@ -52,6 +52,33 @@ pub struct InputModes {
     pub sgr_mouse: bool,
 }
 
+/// A borrowed view of one cell (no allocation), see [`VtEngine::for_row_cells`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellRef<'a> {
+    pub ch: &'a str,
+    pub fg: Color,
+    pub bg: Color,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub inverse: bool,
+}
+
+impl Cell {
+    #[must_use]
+    pub fn as_ref(&self) -> CellRef<'_> {
+        CellRef {
+            ch: self.ch.as_str(),
+            fg: self.fg,
+            bg: self.bg,
+            bold: self.bold,
+            italic: self.italic,
+            underline: self.underline,
+            inverse: self.inverse,
+        }
+    }
+}
+
 pub trait VtEngine: Send {
     fn feed(&mut self, bytes: &[u8]);
     fn resize(&mut self, size: Size);
@@ -59,6 +86,15 @@ pub trait VtEngine: Send {
     /// (row, col)
     fn cursor(&self) -> (u16, u16);
     fn cell(&self, row: u16, col: u16) -> Option<Cell>;
+    /// Call `f(col, cell)` for each cell of `row`, left to right, skipping columns for which
+    /// [`Self::cell`] is `None`. Engines override this to borrow instead of allocating.
+    fn for_row_cells(&self, row: u16, f: &mut dyn FnMut(u16, CellRef<'_>)) {
+        for c in 0..self.size().cols {
+            if let Some(cell) = self.cell(row, c) {
+                f(c, cell.as_ref());
+            }
+        }
+    }
     fn row_text(&self, row: u16) -> String;
     /// Rows joined by `\n`, trailing blanks trimmed per row and at the end.
     fn screen_text(&self) -> String;

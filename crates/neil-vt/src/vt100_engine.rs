@@ -1,4 +1,4 @@
-use crate::engine::{Cell as VtCell, Color, InputModes, MouseMode, Size, VtEngine};
+use crate::engine::{Cell as VtCell, CellRef, Color, InputModes, MouseMode, Size, VtEngine};
 use smol_str::SmolStr;
 use std::cell::{Cell, Ref, RefCell};
 use std::num::NonZeroU16;
@@ -92,6 +92,24 @@ fn cell_of(s: &vt100::Screen, row: u16, c: u16) -> Option<VtCell> {
         underline: x.underline(),
         inverse: x.inverse(),
     })
+}
+fn for_row_cells_of(s: &vt100::Screen, row: u16, f: &mut dyn FnMut(u16, CellRef<'_>)) {
+    for c in 0..size_of(s).cols {
+        if let Some(x) = s.cell(row, c) {
+            f(
+                c,
+                CellRef {
+                    ch: x.contents(),
+                    fg: col(x.fgcolor()),
+                    bg: col(x.bgcolor()),
+                    bold: x.bold(),
+                    italic: x.italic(),
+                    underline: x.underline(),
+                    inverse: x.inverse(),
+                },
+            );
+        }
+    }
 }
 fn row_text_of(s: &vt100::Screen, row: u16) -> String {
     let mut out = String::new();
@@ -191,6 +209,9 @@ impl VtEngine for Vt100Engine {
     fn cell(&self, row: u16, c: u16) -> Option<VtCell> {
         cell_of(&self.screen(), row, c)
     }
+    fn for_row_cells(&self, row: u16, f: &mut dyn FnMut(u16, CellRef<'_>)) {
+        for_row_cells_of(&self.screen(), row, f);
+    }
     fn row_text(&self, row: u16) -> String {
         row_text_of(&self.screen(), row)
     }
@@ -285,6 +306,16 @@ impl VtEngine for Frozen {
         }
         let i = usize::from(row) * usize::from(self.size.cols) + usize::from(c);
         self.cells.get(i).cloned()
+    }
+    fn for_row_cells(&self, row: u16, f: &mut dyn FnMut(u16, CellRef<'_>)) {
+        if row >= self.size.rows {
+            return;
+        }
+        let w = usize::from(self.size.cols);
+        let start = usize::from(row) * w;
+        for (c, cell) in self.cells.iter().skip(start).take(w).enumerate() {
+            f(u16::try_from(c).unwrap_or(u16::MAX), cell.as_ref());
+        }
     }
     fn row_text(&self, row: u16) -> String {
         self.text.get(usize::from(row)).cloned().unwrap_or_default()

@@ -14,7 +14,8 @@ pub mod search;
 mod vt100_engine;
 
 pub use engine::{
-    Cell, Color, InputModes, MouseMode, Size, VelloPainter, VtEngine, VtError, VtPainter,
+    Cell, CellRef, Color, InputModes, MouseMode, Size, VelloPainter, VtEngine, VtError,
+    VtPainter,
 };
 #[cfg(feature = "ghostty")]
 pub use ghostty_engine::GhosttyEngine;

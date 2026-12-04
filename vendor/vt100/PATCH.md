@@ -7,7 +7,7 @@ Single change, in `src/grid.rs`: `Grid::visible_row` indexes directly instead of
 `Screen::cell(row, col)` and `Screen::row_wrapped(row)` cost O(row) per call (a full-screen
 cell walk is O(rows^2 * cols)). The new form is O(1) and returns exactly the same row for
 every `(offset, row)`: the first `offset` visible rows come from the tail of scrollback, the rest
-from the live rows, and rows past the screen height yield `None` (the old `.take(rows.len())`).
+from the live rows, and rows at or past the screen height yield `None` (the old `.take(rows.len())`).
 
 No public API change. Suitable to send upstream as-is. Drop this vendor copy and the
 `[patch.crates-io]` entry in the root Cargo.toml once released.

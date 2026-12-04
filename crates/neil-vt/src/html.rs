@@ -1,4 +1,4 @@
-use crate::engine::{Cell, Color, VtEngine};
+use crate::engine::{CellRef, Color, VtEngine};
 use std::fmt::Write;
 
 pub struct HtmlOpts {
@@ -29,7 +29,7 @@ fn esc(s: &str, out: &mut String) {
 
 type Key = (Color, Color, bool, bool, bool, bool, bool);
 
-fn key(c: &Cell, cursor: bool) -> Key {
+fn key(c: &CellRef<'_>, cursor: bool) -> Key {
     (c.fg, c.bg, c.bold, c.italic, c.underline, c.inverse, cursor)
 }
 
@@ -101,17 +101,14 @@ fn render_rows(vt: &dyn VtEngine, o: &HtmlOpts, rows: u16) -> String {
     for r in 0..rows {
         let _ = write!(out, "<div class=\"{p}-row\">");
         let mut cur: Option<Key> = None;
-        let mut prev_wide = false;
-        for c in 0..size.cols {
-            let Some(cell) = vt.cell(r, c) else {
-                prev_wide = false;
-                continue;
-            };
-            let wide = cell.ch.chars().count() == 1 && is_wide(&cell.ch);
-            if cell.ch.is_empty() && std::mem::replace(&mut prev_wide, wide) {
-                continue; // wide continuation
+        // `(col, was a single wide char)` of the previous cell, for wide continuations.
+        let mut prev: Option<(u16, bool)> = None;
+        vt.for_row_cells(r, &mut |c, cell| {
+            let prev_wide = prev.is_some_and(|(pc, w)| c > 0 && pc == c - 1 && w);
+            prev = Some((c, is_wide(cell.ch) && cell.ch.chars().count() == 1));
+            if cell.ch.is_empty() && prev_wide {
+                return; // wide continuation
             }
-            prev_wide = wide;
             let k = key(&cell, o.show_cursor && r == cr && c == cc);
             if cur != Some(k) {
                 if cur.is_some() {
@@ -123,9 +120,9 @@ fn render_rows(vt: &dyn VtEngine, o: &HtmlOpts, rows: u16) -> String {
             if cell.ch.is_empty() {
                 out.push(' ');
             } else {
-                esc(&cell.ch, &mut out);
+                esc(cell.ch, &mut out);
             }
-        }
+        });
         if cur.is_some() {
             out.push_str("</span>");
         }

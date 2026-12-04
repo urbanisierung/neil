@@ -216,6 +216,9 @@ impl Grid {
 
     pub fn visible_row(&self, row: u16) -> Option<&crate::row::Row> {
         let row = usize::from(row);
+        if row >= self.rows.len() {
+            return None;
+        }
         match self.scrollback.as_ref().map(|s| s.offset) {
             // not scrolled back: index the live rows directly
             None | Some(0) => self.rows.get(row),
