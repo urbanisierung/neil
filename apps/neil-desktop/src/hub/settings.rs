@@ -165,6 +165,7 @@ pub fn read(env: Env<'_>) -> Data {
 
 /// Carry out one request. `running`: the config the app runs with (restart-only sections
 /// are compared against it).
+#[cfg(test)]
 pub fn perform(env: Env<'_>, running: &Config, r: Request) -> Done {
     perform_with(env, running, None, r)
 }

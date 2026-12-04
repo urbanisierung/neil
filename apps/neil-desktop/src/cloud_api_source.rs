@@ -76,7 +76,7 @@ fn light_of(state: &str) -> Light {
     match state {
         "cloud_busy" => Light::Green,
         "cloud_idle" => Light::Blue,
-        "cloud_waiting" => Light::Yellow,
+        "cloud_waiting" => Light::Red,
         "cloud_failed" => Light::Red,
         "cloud_unknown" => Light::Unknown,
         _ => Light::Grey,

@@ -814,3 +814,78 @@ fn neil_started_cloud_sessions_read_live_not_exited() {
     v.location = neil_core::Location::Local;
     assert_eq!(cloud_live(&v), None);
 }
+
+fn waiting_api_row() -> neil_board::SessionView {
+    let mut v = view("a", Light::Red, "cloud_waiting", None);
+    v.facts.status = "exited".into();
+    v.location = neil_core::Location::Cloud;
+    v.discovered = false; // listed by the claude login, not guessed from GitHub
+    v.cloud_session_id = Some("session_01AbCdEfGhIjKl".into());
+    v
+}
+
+#[test]
+fn a_waiting_cloud_session_makes_attach_the_primary_action() {
+    let (c, km) = (cfg(), Keymap::defaults());
+    let mut v = waiting_api_row();
+    let e = empty_terminal(&v, &SessionDetail::default(), &km, &c);
+    assert_eq!(e.title, "Waiting for you in the cloud");
+    assert!(e.hints[0].label.contains("attach"), "{:?}", e.hints);
+    assert_eq!(
+        Some(e.hints[0].keys.clone()),
+        km.key_for(&Action::CloudAttach)
+    );
+    assert!(e.hints.iter().any(|h| h.label == "open on claude.ai"));
+    // busy: attach is still offered, but not first
+    v.facts.state = "cloud_busy".into();
+    let e = empty_terminal(&v, &SessionDetail::default(), &km, &c);
+    assert_eq!(e.title, "Running in the cloud");
+    assert!(e.hints.iter().any(|h| h.label.contains("attach")));
+    // no known id: no attach
+    v.cloud_session_id = None;
+    let e = empty_terminal(&v, &SessionDetail::default(), &km, &c);
+    assert!(e.hints.iter().all(|h| !h.label.contains("attach")));
+}
+
+#[test]
+fn attach_has_a_default_key_and_a_waiting_session_needs_you() {
+    let km = Keymap::defaults();
+    assert!(km.key_for(&Action::CloudAttach).is_some());
+    let (c, mut v) = (cfg(), waiting_api_row());
+    // what the default `needs_me` attention rule yields (see neil-rules tests)
+    v.attention = vec![neil_rules::AttentionHit {
+        name: "needs_me".into(),
+        priority: 100,
+        notify: vec![],
+    }];
+    let b = board(&c, std::slice::from_ref(&v), BoardFilter::default());
+    assert_eq!(b.needs_me, [sid("a")], "g finds it");
+    let pills = top_bar(&b, &BoardFilter::default(), "").pills;
+    assert!(pills.iter().any(|p| p.label == "1 need you"), "{pills:?}");
+    assert!(
+        pills.iter().all(|p| !p.label.contains("stalled")),
+        "{pills:?}"
+    );
+}
+
+#[test]
+fn cloud_status_timeline_says_what_changed() {
+    let st = |id, ts, s: &str| {
+        ev(
+            id,
+            ts,
+            "session.cloud_status",
+            serde_json::json!({"state": s}),
+        )
+    };
+    let evs = vec![
+        st(1, 100, "cloud_idle"),
+        st(2, 200, "cloud_busy"),
+        st(3, 300, "cloud_waiting"),
+    ];
+    let t = timeline(&evs, 400, 10);
+    assert_eq!(t[0].label, "busy → waiting for you");
+    assert_eq!(t[1].label, "idle → busy");
+    assert_eq!(t[2].label, "Now idle");
+    assert!(t.iter().all(|i| !i.label.contains("cloud status")));
+}

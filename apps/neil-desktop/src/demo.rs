@@ -543,7 +543,7 @@ const API_SEEDS: &[Seed] = &[
         pr: None,
         kind: Kind::Row {
             state: "cloud_waiting",
-            light: Light::Yellow,
+            light: Light::Red,
             status: SessionStatus::Exited,
             age: 2700,
             events: &[
@@ -571,7 +571,7 @@ const API_SEEDS: &[Seed] = &[
         pr: None,
         kind: Kind::Row {
             state: "cloud_waiting",
-            light: Light::Yellow,
+            light: Light::Red,
             status: SessionStatus::Exited,
             age: 1500,
             events: &[

@@ -1406,16 +1406,34 @@ pub fn empty_terminal(s: &SessionView, d: &SessionDetail, km: &Keymap, cfg: &Con
         ) {
             body.push_str(&format!(" Last commit: {}.", s.title));
         }
+        // A session Neil can follow gets the attach action (`claude --cloud <id>` in a Neil
+        // terminal); when it waits for you, attach is the primary one.
+        let waiting = s.facts.state == "cloud_waiting";
+        let attach = s
+            .cloud_session_id
+            .as_ref()
+            .and_then(|_| hint(km, &Action::CloudAttach, "attach here (claude --cloud)"));
+        let open = fixed("Shift+O", "open on claude.ai");
+        let next = hint(km, &Action::NextNeedsMe, "next session that needs you");
+        let (title, hints) = if waiting {
+            (
+                "Waiting for you in the cloud",
+                [
+                    attach.map(|h| Hint {
+                        label: "answer it here: attach (claude --cloud)".into(),
+                        ..h
+                    }),
+                    open,
+                    next,
+                ],
+            )
+        } else {
+            ("Running in the cloud", [attach, open, next])
+        };
         return EmptyState {
-            title: "Running in the cloud".into(),
+            title: title.into(),
             body,
-            hints: [
-                fixed("Shift+O", "open on claude.ai"),
-                hint(km, &Action::NextNeedsMe, "next session that needs you"),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
+            hints: hints.into_iter().flatten().collect(),
         };
     }
     let (title, body) = match (s.facts.status.as_str(), d.live) {
@@ -1847,6 +1865,14 @@ pub fn title_px(r: &FleetRow, compact: bool) -> f32 {
     px.max(40.0)
 }
 
+/// A `cloud_*` state in words (`cloud_waiting` → "waiting for you").
+fn cloud_state_word(state: &str) -> &str {
+    match state {
+        "cloud_waiting" => "waiting for you",
+        s => s.strip_prefix("cloud_").unwrap_or(s),
+    }
+}
+
 /// Channel of a `notify.*` event in words (the event carries no other text).
 fn bridge_label(e: &Event) -> String {
     match e.data.get("bridge").and_then(|v| v.as_str()) {
@@ -1869,10 +1895,37 @@ pub fn timeline(events: &[Event], now: i64, max: usize) -> Vec<TimelineItem> {
     let num = |e: &Event, k: &str| e.data.get(k).and_then(|v| v.as_i64());
     events
         .iter()
+        .enumerate()
         .rev()
         .take(max)
-        .map(|e| {
+        .map(|(i, e)| {
             let (label, detail, tone) = match e.kind.as_str() {
+                // What changed, from the previous status event still in the window.
+                "session.cloud_status" => {
+                    let word = |e: &Event| {
+                        e.data
+                            .get("state")
+                            .and_then(|v| v.as_str())
+                            .map(|s| cloud_state_word(s).to_string())
+                    };
+                    let to = word(e).unwrap_or_else(|| "unknown".into());
+                    let from = events[..i]
+                        .iter()
+                        .rev()
+                        .find(|p| p.kind == "session.cloud_status")
+                        .and_then(word);
+                    let label = match from {
+                        Some(f) if f != to => format!("{f} → {to}"),
+                        Some(_) => format!("Still {to}"),
+                        None => format!("Now {to}"),
+                    };
+                    let tone = match to.as_str() {
+                        "waiting for you" | "failed" => Tone::Attention,
+                        "busy" => Tone::Good,
+                        _ => Tone::Neutral,
+                    };
+                    (label, String::new(), tone)
+                }
                 k if k.starts_with("narro.") => crate::narro::timeline_label(e).unwrap_or((
                     k.replace(['.', '_'], " "),
                     String::new(),

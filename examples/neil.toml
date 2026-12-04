@@ -191,7 +191,7 @@ enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_idle
 # you (a question, a permission), its last turn failed, or the service gave no state.
 [[state]]
 name = "cloud_waiting"
-light = "yellow"
+light = "red"
 enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_waiting"'
 
 [[state]]
@@ -226,7 +226,8 @@ light = "red"
 
 [[attention]]
 name = "decision"
-when = 'session.state == "needs_me"'
+# also a cloud session that waits for you (a question or approval at claude.ai)
+when = 'session.state == "needs_me" || session.state == "cloud_waiting"'
 priority = 100
 notify = ["os"]
 

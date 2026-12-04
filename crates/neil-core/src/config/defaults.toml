@@ -88,7 +88,7 @@ enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_idle
 
 [[state]]
 name = "cloud_waiting"
-light = "yellow"
+light = "red"
 enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_waiting"'
 
 [[state]]
@@ -113,7 +113,9 @@ enter = 'event.kind == "session.lost"'
 
 [[attention]]
 name = "needs_me"
-when = 'session.state == "needs_me"'
+# A cloud session that waits for you (a question or an approval at claude.ai) needs you like a
+# local one: red, in the top-bar count, a stop for `g`. One rule, so the evaluation stays cheap.
+when = 'session.state == "needs_me" || session.state == "cloud_waiting"'
 priority = 100
 notify = ["os"]
 

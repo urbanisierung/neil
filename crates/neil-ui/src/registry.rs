@@ -970,13 +970,13 @@ const CORE: &[ActionSpec] = &[
     ),
     sp!(
         Action::CloudAttach,
-        "",
+        "attach_cloud",
         "attach to a cloud session",
-        &[],
+        &["shift+d"],
         SESSIONS,
         true,
-        NO,
-        NOL,
+        Some("Session"),
+        Some(("Sessions", "attach to cloud session (claude --cloud)")),
         NO
     ),
     sp!(

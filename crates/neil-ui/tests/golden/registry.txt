@@ -1,4 +1,4 @@
-## default_bindings (116)
+## default_bindings (117)
   => Settings(Toggle)
 $ => Ledger(ToggleUsd)
 * => Settings(MakeDefault)
@@ -80,6 +80,7 @@ shift+. => Ledger(SizeLarger)
 shift+a => Ledger(LearnApply)
 shift+a => ToggleAdvance
 shift+b => NarroShot
+shift+d => CloudAttach
 shift+d => Settings(Diff)
 shift+f => Prs(ToggleScope)
 shift+i => ToggleInbox
@@ -271,6 +272,7 @@ Shift+Z | snooze for… (45m, 2h, 3d)
 a | archive / unarchive (marked: all)
 Ctrl+Z | undo archive (while its toast shows)
 x | terminate (asks first)
+Shift+D | attach to a cloud session
 # Sessions
 j | next session
 k | previous session
@@ -392,6 +394,7 @@ y | answer yes to the pending prompt
 # Sessions
 Ctrl+K | wizard: spawn
 Ctrl+Z | undo the last archive (while its toast shows)
+Shift+D | attach to cloud session (claude --cloud)
 Shift+J | mark and extend down (range)
 Shift+K | mark and extend up (range)
 Shift+L | add a learning

@@ -131,6 +131,17 @@ mod tests {
     }
 
     #[test]
+    fn cloud_waiting_is_red_and_needs_you() {
+        let d = |n: &str| default_states().into_iter().find(|s| s.name == n).unwrap();
+        assert_eq!(d("cloud_waiting").light, crate::Light::Red);
+        assert!(
+            default_attention()
+                .iter()
+                .any(|a| a.name == "needs_me" && a.when.contains("cloud_waiting"))
+        );
+    }
+
+    #[test]
     fn complete_config_is_borrowed() {
         let mut cfg = Config::default();
         cfg.state = with_default_rules(&cfg).state.clone();

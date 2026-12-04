@@ -250,6 +250,7 @@ fn the_config_names_are_the_ones_users_already_have() {
         "ledger.learning_add",
         // the Diary view and the session keys of plan 3 §3.6
         "assign_topic",
+        "attach_cloud",
         "add_learning",
         "open_memory",
         "diary.topic",

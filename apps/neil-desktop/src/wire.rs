@@ -728,7 +728,8 @@ impl Wire {
         rows.iter()
             .map(|r| {
                 let facts = self.facts(r, now);
-                let (branch, subagents, status_child) = self.status_bits(r, &rows, &status);
+                let (branch, subagents, status_child, from_api) =
+                    self.status_bits(r, &rows, &status);
                 let o = self
                     .db
                     .get_overlay(&r.id)
@@ -783,7 +784,9 @@ impl Wire {
                     work_dir: r.work_dir.clone(),
                     // Unreadable reads as claude (every row before the column existed).
                     agent: r.agent.parse().unwrap_or_default(),
-                    discovered: neil_core::cloud_discovery::is_adopted(&r.prompt_sha),
+                    // DISCOVERED means "guessed from GitHub"; a row the claude login listed is a
+                    // plain cloud row (CLOUD badge).
+                    discovered: neil_core::cloud_discovery::is_adopted(&r.prompt_sha) && !from_api,
                     branch,
                     subagents,
                     status_child,
@@ -799,9 +802,9 @@ impl Wire {
         r: &neil_storage::SessionRow,
         rows: &[neil_storage::SessionRow],
         status: &std::collections::HashMap<neil_core::SessionId, serde_json::Value>,
-    ) -> (Option<String>, Vec<neil_board::SubagentView>, bool) {
+    ) -> (Option<String>, Vec<neil_board::SubagentView>, bool, bool) {
         if !neil_core::cloud_discovery::is_adopted(&r.prompt_sha) {
-            return (None, vec![], false);
+            return (None, vec![], false, false);
         }
         let found = self
             .db
@@ -813,6 +816,7 @@ impl Wire {
             .as_ref()
             .and_then(|d| d.get("branch")?.as_str().map(str::to_string));
         let subagents = status.get(&r.id).map(subagents_of).unwrap_or_default();
+        let from_api = found_by_api(found.as_ref());
         // `cloud_api`: the service named the parent when the session was found
         let api_child = r.parent_id.as_ref().is_some_and(|p| {
             let named = found
@@ -841,7 +845,7 @@ impl Wire {
                     })
                     && rows.iter().any(|x| &x.id == p)
             });
-        (branch, subagents, status_child)
+        (branch, subagents, status_child, from_api)
     }
 
     /// Read-only detail for the GUI's center pane and inspector (and the web info route).
@@ -1145,6 +1149,14 @@ mod tests {
     }
 
     #[test]
+    fn api_rows_are_not_discovered() {
+        use serde_json::json;
+        assert!(super::found_by_api(Some(&json!({"source": "cloud_api"}))));
+        assert!(!super::found_by_api(Some(&json!({"branch": "claude/x"}))));
+        assert!(!super::found_by_api(None));
+    }
+
+    #[test]
     fn data_dir_and_db_are_owner_only() {
         let t = tempfile::tempdir().unwrap();
         let cfg_path = t.path().join("neil.toml");
@@ -1437,6 +1449,12 @@ mod startup_tests {
         r.apply(&Change::Applied(Config::default()));
         assert!(!r.restart_needed && r.problems.is_empty());
     }
+}
+
+/// True when the `session.discovered` event came from the `cloud_api` source (the session list
+/// of the claude login), not from GitHub discovery.
+pub(crate) fn found_by_api(found: Option<&serde_json::Value>) -> bool {
+    found.and_then(|d| d.get("source")?.as_str()) == Some("cloud_api")
 }
 
 /// `subagents` of a `session.cloud_status` event: `[{id,type,state running|done}]`.

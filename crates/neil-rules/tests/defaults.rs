@@ -143,3 +143,19 @@ fn cloud_activity_moves_rows_with_built_in_and_custom_states() {
             .unwrap();
     assert_eq!(one(&custom), ("cloud_stale".to_string(), Light::Grey));
 }
+
+#[test]
+fn a_waiting_cloud_session_needs_you_with_the_default_rules() {
+    let r = Rules::compile(&Config::default()).unwrap();
+    let e = evd(
+        1,
+        "session.cloud_status",
+        serde_json::json!({"state": "cloud_waiting"}),
+    );
+    assert_eq!(step(&r, "cloud_busy", &e), "cloud_waiting");
+    let h = hits(&r, "cloud_waiting", Light::Red);
+    assert!(h.iter().any(|a| a.name == "needs_me"), "{h:?}");
+    // a busy or idle cloud session does not
+    assert!(hits(&r, "cloud_busy", Light::Green).is_empty());
+    assert!(hits(&r, "cloud_idle", Light::Blue).is_empty());
+}
