@@ -226,7 +226,11 @@ Pull requests in five groups: needs me, waiting, mine (not from Neil), review re
 | Key | Action |
 |---|---|
 | `s` | start a session for this pull request |
+| `f` | fix the failing check of my pull request: new session |
+| `a` | address the review of my pull request: new session |
 | `shift+f` | other people's PRs: configured repos only / all |
+
+**`f` and `a` (PR to session).** Only on a PR of your own (a Neil PR, or one you authored) in a configured repository; on a PR waiting for your review they say so and do nothing. Neil reads GitHub with your `gh` login (read-only; it never sees a token): `f` takes the failing checks and the end of the log of the first failed run, `a` takes the unresolved review threads (file, line, author, first words). The text is redacted, cleaned of terminal escapes and cut to the 2000 characters of a task; the full source is named as a `gh` command in it. It then opens the normal new-session wizard on that repository with the text in the task step: you read it, edit it, and pick local or cloud on the wizard's steps. Nothing starts until you press Enter there. The text tells the session to work on that PR's branch only, to push only if the branch is yours, never to push elsewhere and never to comment on GitHub; text from GitHub is marked as data. Neil itself writes nothing to GitHub. If the PR is closed, has no failing check or no open thread, or `gh` is signed out, a toast says so and nothing opens.
 
 ### Feed
 

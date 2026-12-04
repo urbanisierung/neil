@@ -5,6 +5,7 @@
 | Config can only narrow guards | `neil-core::config::narrow` | `config_narrow.rs` |
 | No writes outside compiled shapes | `neil-runner::shape` (closed enum, no string exec) | `shape.rs` |
 | Fresh PTY guard (session+pid+state+vt generation, ≤30 s) | `neil-runner::guard` | `guard.rs` |
+| PR to session actions (`f` fix CI, `a` address review in the PRs view): read-only shapes (`gh_pr_checks_links`, `gh_run_log_failed` of a run linked from the same repository only, `gh_pr_threads` one fixed GraphQL query, no mutation); only your own PRs; GitHub text is cleaned, redacted, clipped and marked as data; the user reads and edits the text in the wizard before a session starts; no GitHub write | `neil-github::pr_task`, `neil-ui::views::prs` | `neil-github/tests/pr_task.rs`, `neil-runner/tests/shape.rs`, `neil-ui/tests/prs_view.rs` |
 | Never `--force`, `--delete-branch`, direct merge, tags, release | no such shape + `deny_scan` | `shape.rs`, `policy.rs` |
 | Fail closed | guards/gates/verify errors deny; `Gate::default()` denies | `gate.rs`, `write_cas.rs` |
 | `checking` writes never auto-retried | `neil-runner::write` | `write_cas.rs` |
