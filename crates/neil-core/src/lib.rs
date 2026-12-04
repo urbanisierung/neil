@@ -2,6 +2,7 @@
 pub mod bus;
 pub mod capabilities;
 pub mod claude_ai;
+pub mod cloud_api;
 pub mod cloud_discovery;
 pub mod cloud_hook;
 pub mod config;

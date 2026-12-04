@@ -4,6 +4,7 @@
 //! direct-API stub.
 mod backend;
 mod cloud_cli;
+mod cloud_host;
 mod direct_api;
 mod fake;
 mod fleet;
@@ -16,6 +17,10 @@ pub use backend::*;
 pub use cloud_cli::{
     CLOUD_ARGS, CloudCliBackend, CommandLine, MAX_PROMPT_ARG, prompt_arg, prompt_bytes,
     prompt_text_ok,
+};
+pub use cloud_host::{
+    CLOUD_HOST_ARGS, CloudHostError, CloudHostSpec, CloudList, command_for as cloud_host_command,
+    list_sessions as list_cloud_sessions,
 };
 pub use direct_api::DirectApiBackend;
 pub use fake::FakeBackend;
