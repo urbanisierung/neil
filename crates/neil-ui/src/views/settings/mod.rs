@@ -1466,7 +1466,11 @@ pub fn edit_key(ui: &mut UiState, c: &KeyChord, typed: Option<&str>) -> bool {
             }
             false
         }
-        EditOutcome::Moved | EditOutcome::Ignored => false,
+        EditOutcome::Moved
+        | EditOutcome::Ignored
+        | EditOutcome::Copied
+        | EditOutcome::Paste
+        | EditOutcome::External => false,
     }
 }
 

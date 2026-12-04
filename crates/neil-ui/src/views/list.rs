@@ -238,6 +238,6 @@ pub fn edit_key(st: &mut ListState, c: &crate::keymap::KeyChord, typed: Option<&
             st.sel = 0;
             true
         }
-        O::Moved | O::Ignored => false,
+        O::Moved | O::Ignored | O::Copied | O::Paste | O::External => false,
     }
 }
