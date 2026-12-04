@@ -91,6 +91,8 @@ pub struct Data {
     pub skipped: u64,
     /// Profiles whose transcript folder could not be read: `(profile, folder)`.
     pub unreadable: Vec<(String, String)>,
+    /// Plan limits (server numbers; forecasts are estimates).
+    pub limits: super::limits::LimitsView,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

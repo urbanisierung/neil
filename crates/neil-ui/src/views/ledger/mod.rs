@@ -4,6 +4,7 @@
 //!
 //! S8 adds the Learnings list mode: raise [`MODES`] and answer it in [`rows`].
 pub mod date;
+pub mod limits;
 pub mod model;
 pub mod period;
 
@@ -531,6 +532,10 @@ pub fn detail(ui: &UiState) -> Vec<String> {
     let b = build(ui);
     let usd = usd_on(ui);
     let mut v = vec![];
+    if !learnings_mode(ui) {
+        v.extend(ui.hub.data.ledger.limits.text());
+        v.push(String::new());
+    }
     if learnings_mode(ui) {
         if let Some(r) = list::selected(&b.rows, &ui.hub.ledger.list)
             && let Some(d) = b.details.get(&r.key)
