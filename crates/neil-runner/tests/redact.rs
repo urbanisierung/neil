@@ -147,3 +147,52 @@ fn http_json_bodies_stay_valid_json() {
             .contains("ghp_abc")
     );
 }
+
+#[test]
+fn space_separated_secret_flag_values_are_masked() {
+    let r = Redactor::default();
+    for (input, leak) in [
+        ("neil run --token abc123", "abc123"),
+        ("tool --api-key abc123 --json", "abc123"),
+        ("tool --api_key abc123", "abc123"),
+        ("tool --password hunter2x", "hunter2x"),
+        ("tool --password \"two words\"", "two words"),
+        ("tool --client-secret 's3 cret'", "s3 cret"),
+        ("tool -token abc123", "abc123"),
+        ("--token abc123", "abc123"),
+        ("a --token one --password two", "two"),
+    ] {
+        let out = r.redact(input);
+        assert!(!out.contains(leak), "{input} -> {out}");
+        assert!(out.contains("[REDACTED]"), "{input} -> {out}");
+    }
+    // Flag name stays readable, later flags survive.
+    assert_eq!(
+        r.redact("tool --api-key abc123 --json"),
+        "tool --api-key [REDACTED] --json"
+    );
+}
+
+#[test]
+fn equals_form_still_masked() {
+    let r = Redactor::default();
+    let out = r.redact("tool --token=abc123 --password=zzz999");
+    assert!(!out.contains("abc123") && !out.contains("zzz999"), "{out}");
+}
+
+#[test]
+fn non_secret_flags_are_not_masked() {
+    let r = Redactor::default();
+    for input in [
+        "tool --port 8080 --profile work",
+        "tool -p 8080",
+        "tool -p work --name demo",
+        "tool --output out.json --verbose",
+        "tool --token-stdin --json",
+        "tool --token",
+        "tool --token --json",
+        "tool --count 5",
+    ] {
+        assert_eq!(r.redact(input), input);
+    }
+}

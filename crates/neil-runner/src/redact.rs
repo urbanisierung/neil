@@ -27,6 +27,12 @@ static PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
             r#"(?i)([A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key)[A-Za-z0-9_-]*"?\s*[=:]\s*"?)[^\s"'&,;}\]]+"#,
             "${1}[REDACTED]",
         ),
+        // A secret-like flag with its value after a space: `--token abc`, `--api-key "a b"`.
+        // A value that starts with `-` is the next flag, so `--token-stdin --json` is left alone.
+        p(
+            r#"(?i)((?:^|\s)--?[A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key)[A-Za-z0-9_-]*[ \t]+)(?:"[^"]*"|'[^']*'|[^\s"'-][^\s"']*)"#,
+            "${1}[REDACTED]",
+        ),
     ]
 });
 
