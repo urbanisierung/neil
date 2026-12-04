@@ -22,7 +22,7 @@ fn example_loads_and_validates() {
     let c = load_str(EX).unwrap();
     validate(&c, &ctx(&ok)).unwrap();
     assert_eq!(c.repos[0].match_globs, ["acme/api*"]);
-    assert_eq!(c.state.len(), 17);
+    assert_eq!(c.state.len(), 20);
 }
 
 /// The cloud discovery states of the example follow `session.discovered` / `session.cloud_activity`.

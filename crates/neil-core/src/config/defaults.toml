@@ -87,6 +87,21 @@ light = "blue"
 enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_idle"'
 
 [[state]]
+name = "cloud_waiting"
+light = "yellow"
+enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_waiting"'
+
+[[state]]
+name = "cloud_failed"
+light = "red"
+enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_failed"'
+
+[[state]]
+name = "cloud_unknown"
+light = "unknown"
+enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_unknown"'
+
+[[state]]
 name = "cloud_pr"
 light = "blue"
 enter = 'event.kind == "session.cloud_pr"'

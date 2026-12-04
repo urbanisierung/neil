@@ -418,10 +418,17 @@ impl Source for GenericSource {
 }
 
 /// Poll every configured source forever; events are appended + published on the bus.
-/// Only `github_pr` and `cloud_discovery` are active; other kinds log once and stop (v0.4).
+/// `github_pr`, `cloud_discovery` and `cloud_api` are active; other kinds log once and stop.
 pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
     let mut all: Vec<(Box<dyn Source>, u64)> = vec![];
+    let api_served = crate::cloud_api_source::ApiServed::default();
     for s in &w.cfg.source {
+        if s.kind == "cloud_api" {
+            for src in cloud_api_sources(w, s, &api_served) {
+                all.push((Box::new(src), s.every_secs));
+            }
+            continue;
+        }
         let src: Box<dyn Source> = if s.kind == "github_pr" {
             Box::new(GithubPrSource::new(
                 s.id.clone(),
@@ -463,7 +470,7 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
                     .iter()
                     .map(|sc| (name.clone(), sc.clone()))
                     .collect();
-                let src = cloud_source(
+                let mut src = cloud_source(
                     format!("{}:{name}", s.id),
                     runner,
                     w,
@@ -475,6 +482,7 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
                         serves: vec![],
                     },
                 );
+                src.api_served = api_served.clone();
                 all.push((Box::new(src), s.every_secs));
             }
             // the default login serves every profile without its own `gh` login
@@ -488,7 +496,7 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
                 .filter_map(|(n, p)| Some((n.clone(), p.cloud_scope.clone()?)))
                 .collect();
             let serves = shared().map(|(n, _)| n.clone()).collect();
-            Box::new(cloud_source(
+            let mut src = cloud_source(
                 s.id.clone(),
                 w.runner.clone(),
                 w,
@@ -499,7 +507,9 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
                     scopes,
                     serves,
                 },
-            ))
+            );
+            src.api_served = api_served.clone();
+            Box::new(src)
         } else {
             Box::new(GenericSource(s.id.clone()))
         };
@@ -533,6 +543,58 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
             }
         });
     }
+}
+
+/// How long the helper waits for one answer of the CLI.
+const CLOUD_API_TIMEOUT: Duration = Duration::from_secs(40);
+
+/// One `cloud_api` source per claude login: profiles that share a login (same
+/// `claude_config_dir`, `home` and binary) are asked once, under the first of them (the
+/// default profile first).
+fn cloud_api_sources(
+    w: &Arc<Wire>,
+    s: &neil_core::config::schema::Source,
+    served: &crate::cloud_api_source::ApiServed,
+) -> Vec<crate::cloud_api_source::CloudApiSource> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let default_profile = neil_core::config::active_profile_name(&w.cfg, None, None)
+        .unwrap_or_else(|_| "default".into());
+    let mut names: Vec<&String> = w.cfg.profiles.keys().collect();
+    names.sort_by_key(|n| (**n != default_profile, (*n).clone()));
+    let scratch = crate::wire::data_dir(&w.cfg).join("cloud-host");
+    let mut logins = HashSet::new();
+    let mut out = vec![];
+    for name in names {
+        let p = &w.cfg.profiles[name];
+        let program = p.claude_bin(&w.cfg).to_string();
+        let profile_env = p.launch_env(home.as_deref());
+        if !logins.insert((program.clone(), profile_env.clone())) {
+            continue;
+        }
+        let spec = neil_backend::CloudHostSpec {
+            program,
+            profile_env,
+            cwd: scratch.clone(),
+            timeout: CLOUD_API_TIMEOUT,
+        };
+        let lister: crate::cloud_api_source::Lister = Arc::new(move |now, age| {
+            std::fs::create_dir_all(&spec.cwd)
+                .map_err(|e| neil_backend::CloudHostError::Spawn(e.kind().to_string()))?;
+            neil_backend::list_cloud_sessions(&spec, now, age)
+        });
+        let mut src = crate::cloud_api_source::CloudApiSource::new(
+            format!("{}:{name}", s.id),
+            name.clone(),
+            w.db.clone(),
+            Arc::new(|| time::OffsetDateTime::now_utc().unix_timestamp()),
+            lister,
+            served.clone(),
+        );
+        src.adopt_max_age_secs =
+            i64::try_from(s.adopt_max_age_days.saturating_mul(86_400)).unwrap_or(i64::MAX);
+        out.push(src);
+    }
+    out
 }
 
 /// Read-only runner whose `gh` calls use the login in `gh_config_dir` (absolute or `~/…`).

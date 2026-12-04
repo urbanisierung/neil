@@ -1371,6 +1371,8 @@ pub fn cloud_live(s: &SessionView) -> Option<&'static str> {
     Some(match s.facts.state.as_str() {
         "cloud_busy" => "busy",
         "cloud_idle" => "idle",
+        "cloud_waiting" => "waiting for you",
+        "cloud_unknown" => "in the cloud",
         "cloud_active" => "active",
         "cloud_quiet" => "quiet",
         "cloud_stale" => "stale",

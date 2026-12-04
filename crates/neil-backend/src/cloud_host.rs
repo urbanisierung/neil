@@ -39,7 +39,7 @@ pub struct CloudHostSpec {
     pub timeout: Duration,
 }
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
 pub enum CloudHostError {
     #[error("claude could not be started: {0}")]
     Spawn(String),

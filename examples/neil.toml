@@ -41,6 +41,16 @@ id = "prs"
 kind = "github_pr"
 every_secs = 60
 
+# The cloud sessions of your claude.ai login, as the Claude apps list them: Neil asks your local
+# `claude` (docs/CLOUD_FOLLOW.md). No token is read by Neil. Finds sessions with no commit and on
+# any repository, with the real state. Falls back to the GitHub discovery below when it can not
+# be used (not signed in, organization policy, old claude).
+[[source]]
+id = "cloud-api"
+kind = "cloud_api"
+every_secs = 60
+# adopt_max_age_days = 3      # sessions with no event for longer are not added
+
 # Find and follow Claude Code cloud sessions you did not start from Neil (phone, web, other
 # machine): reads the `claude/*` branches and `Claude-Session` commit trailers on GitHub
 # with your local `gh` login (docs/design/cloud-discovery.md). Nothing is written to GitHub.
@@ -176,6 +186,23 @@ enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_busy
 name = "cloud_idle"
 light = "blue"
 enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_idle"'
+
+# From the `cloud_api` source (the session list of your claude login): the session waits for
+# you (a question, a permission), its last turn failed, or the service gave no state.
+[[state]]
+name = "cloud_waiting"
+light = "yellow"
+enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_waiting"'
+
+[[state]]
+name = "cloud_failed"
+light = "red"
+enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_failed"'
+
+[[state]]
+name = "cloud_unknown"
+light = "unknown"
+enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_unknown"'
 
 # A pull request of a cloud session was found on GitHub: its result is back.
 [[state]]

@@ -2,6 +2,7 @@
 mod anu;
 mod capabilities;
 mod cli;
+mod cloud_api_source;
 mod cloud_doctor;
 #[cfg(feature = "gui")]
 mod cloud_guide;

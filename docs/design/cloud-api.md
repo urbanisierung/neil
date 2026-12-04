@@ -1,6 +1,7 @@
 # Cloud API: list and follow claude.ai cloud sessions the way the desktop app does
 
-Status: investigation, 2026-12-04. Static reading of public packages only. Nothing here was
+Status: implemented 2026-12-04 (`neil-core::cloud_api`, `neil-backend::cloud_host`,
+`apps/neil-desktop/src/cloud_api_source.rs`); see "What was built". Investigation: Static reading of public packages only. Nothing here was
 called with a real login. Each fact is marked [read] (seen in the bundle) or (unverified) (must be
 confirmed by `scripts/probe-cloud-api.sh` on the user's machine).
 
@@ -243,6 +244,16 @@ adopt_max_age_days = 3   # same meaning as cloud_discovery
 7. Docs: `CONFIG.md`, `CLOUD_FOLLOW.md`, changelog. Minimum CLI version from the probe.
 
 Steps 1–2 do not touch the files session S15 edits; 3 and 6 do, so they wait for S15.
+
+## What was built (differs from the plan)
+
+* No new storage columns: the state and the event data (`session.cloud_status` with
+  `source: "cloud_api"`, `worker`, `connected`, `needs_action`, `category`) hold the facts.
+* No `profiles` / `include_runs` keys: every distinct claude login of the profiles is asked.
+* One process start per poll (no keep-alive, no slower idle poll). Not measured yet.
+* `cloud_discovery` hand-over is live, per profile, through a shared set of served profiles.
+* Not built: Setup status row and guide step, title follow-up after a rename,
+  `update_cloud_session` (archive / rename from Neil), transcript reading.
 
 ## Open questions (1, 3 and 4 are answered: see "Probe result")
 

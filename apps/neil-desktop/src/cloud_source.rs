@@ -66,6 +66,9 @@ pub struct CloudDiscoverySource<E: Exec> {
     pub scopes: Vec<(String, Vec<String>)>,
     /// Profiles whose rows this source follows besides `profile` (same `gh` login).
     pub serves: Vec<String>,
+    /// Profiles whose session list comes from the `cloud_api` source right now: no adoption
+    /// and no clean-up for them here, and their busy / idle state is not replaced.
+    pub api_served: crate::cloud_api_source::ApiServed,
     pub call_timeout: Duration,
     state: Mutex<St>,
 }
@@ -187,6 +190,7 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
             profile: "default".into(),
             scopes: vec![],
             serves: vec![],
+            api_served: Arc::default(),
             call_timeout: Duration::from_secs(20),
             state: Mutex::default(),
         }
@@ -762,6 +766,10 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
                         _ => self.route_of(repo),
                     };
                     let Some(profile) = profile else { continue };
+                    // the API lists this login's sessions: it adopts, not the branch scan
+                    if crate::cloud_api_source::served(&self.api_served, &profile) {
+                        continue;
+                    }
                     let place = Place {
                         parent,
                         profile,
@@ -794,6 +802,14 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
             }
             // the hook's busy / idle is the better signal while the status ref is on
             if self.status_ref && matches!(current, Some("cloud_busy" | "cloud_idle")) {
+                continue;
+            }
+            // so is the state the `cloud_api` source reads from the service
+            if current.is_some_and(crate::cloud_api_source::api_state)
+                && rows[i]
+                    .as_ref()
+                    .is_some_and(|r| crate::cloud_api_source::served(&self.api_served, &r.profile))
+            {
                 continue;
             }
             let memo = Memo {
@@ -1134,6 +1150,7 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
                 || r.location != "cloud"
                 || r.status != SessionStatus::Exited
                 || !self.serves_profile(&r.profile)
+                || crate::cloud_api_source::served(&self.api_served, &r.profile)
             {
                 continue;
             }
@@ -1636,6 +1653,26 @@ mod tests {
         assert_eq!(state_of(B), "cloud_quiet");
         assert_eq!(state_of(A), "cloud_stale");
         assert!(evs.iter().any(|e| e.data["state"] == "cloud_stale"));
+    }
+
+    #[tokio::test]
+    async fn a_profile_the_api_serves_is_not_adopted_and_keeps_its_api_state() {
+        let (f, db, clock) = setup();
+        phone(
+            &f,
+            &[
+                commit("known work", Some(A), NOW - 60),
+                commit("unknown work", Some(B), NOW - 120),
+            ],
+        );
+        // A has a row with a state from the service; B has none
+        let a = known(&db, Some(A), "cloud_idle", None);
+        let s = src(&f, &db, &clock);
+        s.api_served.lock().unwrap().insert("default".into());
+        let evs = s.poll().await.unwrap();
+        assert!(evs.is_empty(), "{evs:?}");
+        assert_eq!(rows(&db).len(), 1);
+        assert_eq!(db.get_session(&a.id).unwrap().state, "cloud_idle");
     }
 
     #[tokio::test]

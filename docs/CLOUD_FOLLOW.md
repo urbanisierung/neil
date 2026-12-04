@@ -79,6 +79,38 @@ claude refuses it for accounts that do not have it.
   substring `not enabled for your account`).
 * Attach on an account where it is enabled.
 
+## The session list of your claude login (`cloud_api`)
+
+```toml
+[[source]]
+id = "cloud-api"
+kind = "cloud_api"
+every_secs = 60
+```
+
+With this source Neil asks your local `claude` for your cloud sessions, the same list the
+Claude apps show. Neil starts `claude` in headless mode for each poll, sends it one list request
+and stops it. Neil reads no token and sends no message to any session. It needs a `claude` that
+is signed in with a claude.ai account (checked with 2.1.336).
+
+* It finds sessions that have no commit yet, and sessions on repositories your `gh` login can
+  not read.
+* The state is the real one: `cloud_busy`, `cloud_idle`, `cloud_waiting` (a question or a
+  permission waits for you), `cloud_failed`, `cloud_done`.
+* A session that another session started is shown under its parent.
+* A session you archive at claude.ai is archived in Neil. Sessions older than
+  `adopt_max_age_days` (default 3) are not added.
+* One login is one organization. For a second organization, add a profile with its own
+  `claude_config_dir`.
+
+The requests Neil uses are internal to `claude` and not documented. If a `claude` update removes
+them, or you are not signed in, or your organization turned cloud sessions off, Neil writes the
+reason once to the log and the GitHub discovery below does the work as before. Keep both
+sources in the config. Check your machine with `bash scripts/probe-cloud-api.sh`.
+
+Not done yet: the title of a row does not follow a rename at claude.ai, and the reason is in
+the log only (no Setup status row).
+
 ## Discovery: sessions Neil did not start
 
 Or run the checks in the app: palette → Try cloud discovery.

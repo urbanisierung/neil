@@ -21,7 +21,7 @@ pub fn default_attention() -> Vec<Attention> {
 }
 
 /// Built-in states of cloud sessions; added to any config that does not define that name.
-pub const CLOUD_STATES: [&str; 9] = [
+pub const CLOUD_STATES: [&str; 12] = [
     "in_cloud",
     "discovered",
     "cloud_active",
@@ -30,6 +30,9 @@ pub const CLOUD_STATES: [&str; 9] = [
     "cloud_done",
     "cloud_busy",
     "cloud_idle",
+    "cloud_waiting",
+    "cloud_failed",
+    "cloud_unknown",
     "cloud_pr",
 ];
 
