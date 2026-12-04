@@ -30,7 +30,7 @@ impl Db {
 
     /// All rows, or one role; newest `updated_at` first.
     pub fn list_ext_prs(&self, role: Option<&str>) -> Result<Vec<ExtPrRow>> {
-        let c = self.conn();
+        let c = self.rconn();
         let mut st = c.prepare(
             "SELECT repo,number,role,title,url,author,state,draft,updated_at,fetched_at FROM ext_prs
              WHERE (?1 IS NULL OR role=?1) ORDER BY updated_at DESC, repo, number",
@@ -70,7 +70,7 @@ impl Db {
     }
 
     pub fn ui_kv_set(&self, key: &str, value: &str) -> Result<()> {
-        self.conn().execute(
+        self.rconn().execute(
             "INSERT INTO ui_kv(key,value) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             params![key, value],
         )?;

@@ -53,7 +53,7 @@ impl Db {
             }))
     }
     pub fn subs(&self) -> Result<Vec<SubRow>> {
-        let c = self.conn();
+        let c = self.rconn();
         let mut st = c.prepare(&format!("SELECT {COLS} FROM subscriptions ORDER BY id"))?;
         let v = st
             .query_map([], row)?

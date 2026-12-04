@@ -52,7 +52,7 @@ impl Db {
             .optional()?)
     }
     pub fn list_resume(&self, state: ResumeState) -> Result<Vec<ResumeRow>> {
-        let c = self.conn();
+        let c = self.rconn();
         let mut st = c.prepare(&format!("{SEL} WHERE state=?1 ORDER BY rowid"))?;
         Ok(st
             .query_map([state.as_str()], to_row)?

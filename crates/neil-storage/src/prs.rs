@@ -24,7 +24,7 @@ impl Db {
         Ok(())
     }
     pub fn prs_for(&self, id: &SessionId) -> Result<Vec<PrTrackerRow>> {
-        let c = self.conn();
+        let c = self.rconn();
         let mut st = c.prepare("SELECT session_id,repo,number,stage,problems,snapshot,updated_at FROM pr_trackers WHERE session_id=?1 ORDER BY id")?;
         let rows = st
             .query_map([id.as_str()], |r| {

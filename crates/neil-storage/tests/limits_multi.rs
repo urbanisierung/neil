@@ -1,0 +1,231 @@
+use neil_core::{Light, NewEvent, SessionId};
+use neil_storage::*;
+use serde_json::json;
+use std::{process::Command, thread, time::Duration};
+
+fn sess() -> SessionRow {
+    SessionRow {
+        id: SessionId::new(),
+        parent_id: None,
+        env_id: "default".into(),
+        repo: None,
+        title: "t".into(),
+        status: SessionStatus::Queued,
+        state: "unknown".into(),
+        light: Light::Unknown,
+        pid: None,
+        cloud_session_id: None,
+        prompt_sha: "x".into(),
+        created_at: 1,
+        updated_at: 1,
+        archived_at: None,
+        profile: "default".into(),
+        location: "cloud".into(),
+        work_dir: None,
+        agent: "claude".into(),
+    }
+}
+fn ne(id: &SessionId, kind: &str, n: i64) -> NewEvent {
+    NewEvent {
+        session_id: id.clone(),
+        kind: kind.into(),
+        data: json!({"n": n}),
+    }
+}
+
+#[test]
+fn last_events_and_kind() {
+    let db = Db::open_in_memory().unwrap();
+    let s = sess();
+    db.insert_session(&s).unwrap();
+    for i in 0..10 {
+        db.append_event(&ne(&s.id, if i % 3 == 0 { "a" } else { "b" }, i), i)
+            .unwrap();
+    }
+    let l = db.last_events(&s.id, 3).unwrap();
+    assert_eq!(
+        l.iter()
+            .map(|e| e.data["n"].as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        [7, 8, 9]
+    );
+    assert!(db.last_events(&s.id, 0).unwrap().is_empty());
+    assert_eq!(db.last_event_of_kind("a").unwrap().unwrap().data["n"], 9);
+    assert_eq!(db.last_event_of_kind("b").unwrap().unwrap().data["n"], 8);
+    assert!(db.last_event_of_kind("zz").unwrap().is_none());
+    let plan: String = db.with_conn(|c| {
+        c.query_row(
+            "EXPLAIN QUERY PLAN SELECT id FROM session_events WHERE kind='a' ORDER BY id DESC LIMIT 1",
+            [],
+            |r| r.get(3),
+        )
+        .unwrap()
+    });
+    assert!(plan.contains("session_events_kind_id"), "{plan}");
+}
+
+#[test]
+fn limits_roundtrip() {
+    let db = Db::open_in_memory().unwrap();
+    let l = |w: &str, p: f64| LimitRow {
+        profile: "p".into(),
+        window: w.into(),
+        used_pct: Some(p),
+        status: "allowed".into(),
+        resets_at: Some(100),
+        source: "get_usage".into(),
+        seen_at: 5,
+        raw: r#"{"x":1}"#.into(),
+    };
+    db.put_limit(&l("five_hour", 10.0)).unwrap();
+    db.put_limit(&l("five_hour", 20.0)).unwrap();
+    db.put_limit(&l("seven_day", 30.0)).unwrap();
+    let v = db.limits(Some("p")).unwrap();
+    assert_eq!(v.len(), 2);
+    assert_eq!(v[0].used_pct, Some(20.0));
+    assert!(db.limits(Some("q")).unwrap().is_empty());
+    db.replace_limits("p", &[l("seven_day", 1.0)]).unwrap();
+    assert_eq!(db.limits(None).unwrap().len(), 1);
+    assert_eq!(db.clear_limits("p").unwrap(), 1);
+    let s = LimitSnapshot {
+        profile: "p".into(),
+        source: "get_usage".into(),
+        seen_at: 1,
+        raw: "{}".into(),
+    };
+    db.put_limit_snapshot(&s).unwrap();
+    db.put_limit_snapshot(&LimitSnapshot {
+        raw: r#"{"a":2}"#.into(),
+        ..s.clone()
+    })
+    .unwrap();
+    assert_eq!(
+        db.limit_snapshot("p", "get_usage").unwrap().unwrap().raw,
+        r#"{"a":2}"#
+    );
+    assert!(db.limit_snapshot("p", "nope").unwrap().is_none());
+}
+
+#[test]
+fn usage_hour_roundtrip() {
+    let db = Db::open_in_memory().unwrap();
+    let r = |h: i64, n: u64| UsageHourRow {
+        profile: "p".into(),
+        hour: h * 3600,
+        model: "m".into(),
+        input: n,
+        output: 1,
+        cache_read: 0,
+        cache_write_5m: 0,
+        cache_write_1h: 0,
+        messages: 1,
+    };
+    db.add_usage_hour(&r(1, 5)).unwrap();
+    db.add_usage_hour(&r(1, 7)).unwrap();
+    db.add_usage_hour(&r(2, 1)).unwrap();
+    let v = db.usage_hours(Some("p"), 0, 10 * 3600).unwrap();
+    assert_eq!((v.len(), v[0].input, v[0].messages), (2, 12, 2));
+    db.replace_usage_hours("p", 0, 2 * 3600, &[r(1, 99)])
+        .unwrap();
+    let v = db.usage_hours(None, 0, 10 * 3600).unwrap();
+    assert_eq!((v[0].input, v[1].hour), (99, 2 * 3600));
+    assert_eq!(db.prune_usage_hours(2 * 3600).unwrap(), 1);
+}
+
+#[test]
+fn reads_do_not_wait_behind_a_writer() {
+    let d = tempfile::tempdir().unwrap();
+    let db = Db::open(&d.path().join("n.db")).unwrap();
+    let s = sess();
+    db.insert_session(&s).unwrap();
+    // Another connection holds the write lock for 3 s (longer than any read may take).
+    let p = d.path().join("n.db");
+    let h = thread::spawn(move || {
+        let c = rusqlite::Connection::open(p).unwrap();
+        c.execute_batch("BEGIN IMMEDIATE").unwrap();
+        thread::sleep(Duration::from_millis(1500));
+        c.execute_batch("COMMIT").unwrap();
+    });
+    thread::sleep(Duration::from_millis(200));
+    let t = std::time::Instant::now();
+    assert_eq!(db.list_sessions(SessionFilter::default()).unwrap().len(), 1);
+    assert!(db.last_events(&s.id, 5).unwrap().is_empty());
+    assert!(
+        t.elapsed() < Duration::from_millis(500),
+        "{:?}",
+        t.elapsed()
+    );
+    h.join().unwrap();
+}
+
+#[test]
+fn backup_under_write_load() {
+    let d = tempfile::tempdir().unwrap();
+    let db = Db::open(&d.path().join("n.db")).unwrap();
+    let s = sess();
+    db.insert_session(&s).unwrap();
+    for i in 0..200 {
+        db.append_event(&ne(&s.id, "k", i), i).unwrap();
+    }
+    let w = db.clone();
+    let id = s.id.clone();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let st = stop.clone();
+    let h = thread::spawn(move || {
+        let mut i = 1000;
+        while !st.load(std::sync::atomic::Ordering::Relaxed) {
+            w.append_event(&ne(&id, "k", i), i).unwrap();
+            i += 1;
+        }
+    });
+    let dest = d.path().join("b.db");
+    db.backup_to(&dest).unwrap();
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    h.join().unwrap();
+    verify(&dest).unwrap();
+}
+
+/// Several Neil processes (one per profile) on one data dir: separate connections write
+/// and read at once; nobody gets "locked", all rows land, and migration races are safe.
+#[test]
+fn two_processes_one_db() {
+    if let Ok(p) = std::env::var("NEIL_TEST_CHILD_DB") {
+        let db = Db::open(std::path::Path::new(&p)).unwrap();
+        let s = sess();
+        db.insert_session(&s).unwrap();
+        for i in 0..300 {
+            db.append_event(&ne(&s.id, "child", i), i).unwrap();
+            let _ = db.list_sessions(SessionFilter::default()).unwrap();
+        }
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("n.db");
+    let exe = std::env::current_exe().unwrap();
+    let kids: Vec<_> = (0..2)
+        .map(|_| {
+            Command::new(&exe)
+                .args(["two_processes_one_db", "--exact", "--nocapture"])
+                .env("NEIL_TEST_CHILD_DB", &p)
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let db = Db::open(&p).unwrap(); // opens (and migrates) concurrently with the children
+    let s = sess();
+    db.insert_session(&s).unwrap();
+    for i in 0..300 {
+        db.append_event(&ne(&s.id, "parent", i), i).unwrap();
+        let _ = db.list_sessions(SessionFilter::default()).unwrap();
+    }
+    for mut k in kids {
+        assert!(k.wait().unwrap().success());
+    }
+    assert_eq!(db.list_sessions(SessionFilter::default()).unwrap().len(), 3);
+    assert_eq!(db.last_events(&s.id, 1000).unwrap().len(), 300);
+    let n: i64 = db.with_conn(|c| {
+        c.query_row("SELECT COUNT(*) FROM session_events", [], |r| r.get(0))
+            .unwrap()
+    });
+    assert_eq!(n, 900);
+}

@@ -60,7 +60,7 @@ impl Db {
     }
 
     pub fn list_topics(&self) -> Result<Vec<TopicRow>> {
-        let c = self.conn();
+        let c = self.rconn();
         let mut st = c.prepare(
             "SELECT id,parent_id,title,created_at,archived_at FROM topics ORDER BY COALESCE(parent_id,id), parent_id IS NOT NULL, id",
         )?;
@@ -188,7 +188,7 @@ impl Db {
 
     /// All learnings, or one status; newest first.
     pub fn list_learnings(&self, status: Option<&str>) -> Result<Vec<LearningRow>> {
-        let c = self.conn();
+        let c = self.rconn();
         let mut st = c.prepare(
             "SELECT id,session_id,topic_id,kind,text,status,origin,created_at,decided_at FROM learnings
              WHERE (?1 IS NULL OR status=?1) ORDER BY created_at DESC, id DESC",
@@ -251,7 +251,7 @@ impl Db {
 
     /// Every session's topic row: `(session_id, topic_id, origin)`.
     pub fn list_session_topics(&self) -> Result<Vec<(String, i64, String)>> {
-        let c = self.conn();
+        let c = self.rconn();
         let mut st = c.prepare("SELECT session_id,topic_id,origin FROM session_topic")?;
         let rows = st
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
@@ -261,7 +261,7 @@ impl Db {
 
     /// Every session summary.
     pub fn list_session_summaries(&self) -> Result<Vec<SessionSummaryRow>> {
-        let c = self.conn();
+        let c = self.rconn();
         let mut st =
             c.prepare("SELECT session_id,text,origin,model,created_at FROM session_summary")?;
         let rows = st

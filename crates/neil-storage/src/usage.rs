@@ -182,7 +182,7 @@ impl Db {
             "SELECT {key},model,SUM(input),SUM(output),SUM(cache_read),SUM(cache_write_5m),SUM(cache_write_1h),SUM(messages),SUM(usd_actual)
              FROM usage_day WHERE day>=?1 AND day<=?2 GROUP BY 1,2 ORDER BY 1,2"
         );
-        let c = self.conn();
+        let c = self.rconn();
         let mut st = c.prepare(&sql)?;
         let rows = st
             .query_map(params![from, to], |r| {
@@ -207,7 +207,7 @@ impl Db {
     /// Every stored `usage_day` row for days `from..=to` (`YYYY-MM-DD`), in a stable order.
     /// The ledger view and `neil ledger` group and price them themselves.
     pub fn usage_rows(&self, from: &str, to: &str) -> Result<Vec<UsageDayRow>> {
-        let c = self.conn();
+        let c = self.rconn();
         let mut st = c.prepare(
             "SELECT owner_kind,owner_id,day,model,sidechain,input,output,cache_read,cache_write_5m,cache_write_1h,messages,usd_actual
              FROM usage_day WHERE day>=?1 AND day<=?2 ORDER BY day,owner_kind,owner_id,model,sidechain",
@@ -235,7 +235,7 @@ impl Db {
 
     /// Every `usage_file` row (coverage and skipped-line counts per transcript file).
     pub fn usage_files(&self) -> Result<Vec<UsageFileRow>> {
-        let c = self.conn();
+        let c = self.rconn();
         let mut st = c.prepare(
             "SELECT path,session_id,size,mtime,skipped,cli_version,coverage,parsed_at FROM usage_file ORDER BY path",
         )?;
