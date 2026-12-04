@@ -140,7 +140,7 @@ use Tier::{Advanced as A, Later as L, Required as R, Wizard as W};
 pub static FIELDS: &[FieldDoc] = &[
     f("global.claude_bin", "The Claude Code program Neil runs for every session.", "`claude` (on PATH)", R, Some(S::Claude), FieldKind::Path),
     f("global.opencode_bin", "The opencode program Neil runs for opencode sessions.", "`opencode` (on PATH)", A, None, FieldKind::Path),
-    f("global.data_dir", "Folder for Neil's database, logs and backups.", "`~/.local/share/neil`", L, None, FieldKind::Path),
+    f("global.data_dir", "Folder for Neil's database, logs and backups. A named instance (`neil --instance NAME`) uses `<data_dir>/instances/NAME`.", "`~/.local/share/neil`", L, None, FieldKind::Path),
     f("global.max_concurrent_sessions", "How many sessions run at once; more wait in line.", "`4`", L, None, FieldKind::Int { min: 1, max: 1_000 }),
     f("global.default_environment", "The environment a new session uses when you name none.", "`default`", A, None, FieldKind::Ref(RefKind::Environment)),
     f("global.default_profile", "The Claude login used when you name none; needed with several profiles.", "the only profile", L, Some(S::Profile), FieldKind::Ref(RefKind::Profile)),
@@ -255,7 +255,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("write.<n>.shape", "A kind of text Neil may type into a session.", "built-in set", A, None, FieldKind::Opaque),
     f("write.<n>.verify", "The check Neil runs after typing that kind of text.", "built-in set", A, None, FieldKind::Opaque),
     f("surface.web.enabled", "A read-only page of your fleet on this computer only.", "`false`", L, Some(S::Web), FieldKind::Bool),
-    f("surface.web.port", "Port of that page (always 127.0.0.1).", "`7341`", L, Some(S::Web), FieldKind::Int { min: 1, max: 65_535 }),
+    f("surface.web.port", "Port of that page (always 127.0.0.1). `0` = a free port, written to `<data_dir>/web.port`. A taken port falls back to a free one with a message.", "`7341`; `0` in a named instance", L, Some(S::Web), FieldKind::Int { min: 0, max: 65_535 }),
     f("surface.web.fields", "What the page may show; can only be less than the built-in limit.", "none", A, None, FieldKind::Opaque),
     f("surface.web.verbs", "What the page may do; can only be less than the built-in limit.", "none", A, None, FieldKind::Opaque),
     f("surface.remote.enabled", "Remote control through bridges.", "`false`", A, None, FieldKind::Bool),

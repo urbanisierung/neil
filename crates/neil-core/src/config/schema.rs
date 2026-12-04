@@ -11,8 +11,66 @@ macro_rules! cfg {
     };
 }
 
+/// Environment variable that names the instance (`neil --instance NAME`).
+pub const INSTANCE_ENV: &str = "NEIL_INSTANCE";
+
+static INSTANCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// A valid instance name: 1-32 chars of `a-z 0-9 - _`, starting with a letter or digit.
+/// It becomes a directory name, so nothing else is allowed.
+pub fn valid_instance_name(n: &str) -> bool {
+    let b = n.as_bytes();
+    (1..=32).contains(&b.len())
+        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_'))
+}
+
+/// Name this process as an instance. Call once, before the first config load; later calls
+/// (and a second name) are ignored. Returns the name in effect.
+pub fn set_instance(name: &str) -> Option<&'static str> {
+    if valid_instance_name(name) {
+        let _ = INSTANCE.set(name.to_string());
+    }
+    instance()
+}
+
+/// The instance this process runs as, if any.
+pub fn instance() -> Option<&'static str> {
+    INSTANCE.get().map(String::as_str)
+}
+
+/// `<base>/instances/<name>`; unchanged when `base` already ends that way (idempotent, so a
+/// config written back and read again keeps one suffix).
+pub fn instance_dir(base: &str, name: &str) -> String {
+    let tail = format!("instances/{name}");
+    let b = base.trim_end_matches('/');
+    if b.ends_with(&tail) {
+        b.to_string()
+    } else {
+        format!("{b}/{tail}")
+    }
+}
+
+fn scoped_dir(base: &str) -> String {
+    instance().map_or_else(|| base.to_string(), |n| instance_dir(base, n))
+}
+
+/// Web port when `surface.web.port` is unset: 7341, or 0 (the OS picks a free one, written
+/// to `<data_dir>/web.port`) for a named instance, so two instances never clash.
+pub fn default_web_port() -> u16 {
+    if instance().is_some() { 0 } else { 7341 }
+}
+
 fn d_data_dir() -> String {
-    "~/.local/share/neil".into()
+    scoped_dir("~/.local/share/neil")
+}
+
+/// `global.data_dir` as written, moved under `instances/<name>` for a named instance. The
+/// data dir holds the lock, the database, the log, prefs and plugins, so nothing is shared
+/// between instances.
+fn de_data_dir<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    String::deserialize(d).map(|s| scoped_dir(&s))
 }
 fn d_max() -> u32 {
     4
@@ -43,7 +101,7 @@ fn d_order() -> String {
 
 cfg!(
     pub struct Global {
-        #[serde(default = "d_data_dir")]
+        #[serde(default = "d_data_dir", deserialize_with = "de_data_dir")]
         pub data_dir: String,
         #[serde(default = "d_max")]
         pub max_concurrent_sessions: u32,
@@ -745,5 +803,37 @@ impl Default for NotifyCfg {
             kinds: BTreeMap::new(),
             rules: BTreeMap::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod instance_tests {
+    use super::*;
+
+    #[test]
+    fn names_are_directory_safe() {
+        for ok in ["a", "work", "w-1_x", "0a"] {
+            assert!(valid_instance_name(ok), "{ok}");
+        }
+        for bad in ["", "-a", "_a", "A", "a/b", "..", "a b", &"x".repeat(33)] {
+            assert!(!valid_instance_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn instance_dir_is_idempotent_and_distinct() {
+        let a = instance_dir("~/.local/share/neil", "a");
+        assert_eq!(a, "~/.local/share/neil/instances/a");
+        assert_eq!(instance_dir(&a, "a"), a);
+        assert_ne!(a, instance_dir("~/.local/share/neil", "b"));
+        assert_eq!(instance_dir("/d/", "a"), "/d/instances/a");
+    }
+
+    #[test]
+    fn no_instance_changes_nothing() {
+        // unit tests never name an instance
+        assert_eq!(instance(), None);
+        assert_eq!(d_data_dir(), "~/.local/share/neil");
+        assert_eq!(default_web_port(), 7341);
     }
 }

@@ -1155,7 +1155,16 @@ async fn run_test(
             if !cfg!(feature = "web") {
                 return TestOutcome::failed(vec!["this build has no web page".into()]);
             }
-            let port = cfg.surface.web.port.unwrap_or(ig::WEB_DEFAULT_PORT);
+            let port = cfg
+                .surface
+                .web
+                .port
+                .unwrap_or_else(neil_core::config::default_web_port);
+            if port == 0 {
+                return TestOutcome::ok(vec![
+                    "a free port is picked at start and written to <data dir>/web.port".into(),
+                ]);
+            }
             match std::net::TcpListener::bind(("127.0.0.1", port)) {
                 Ok(_) => TestOutcome::ok(vec![format!(
                     "port {port} is free: the page will be at http://127.0.0.1:{port}"

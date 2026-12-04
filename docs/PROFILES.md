@@ -152,3 +152,38 @@ so use one browser profile per Claude login if you switch often. The URL is buil
 place (`neil_core::claude_ai`), the host is fixed to `claude.ai`, the id must be
 `session_` + 8–64 letters/digits, and the browser is started with the URL as a single
 argument (no shell).
+
+## Several instances at once (`--instance`)
+
+One Neil window shows every profile. To run **several Neils side by side, one per profile**,
+give each a name:
+
+```sh
+neil --instance work      # profile "work"
+neil --instance home      # profile "home", at the same time
+NEIL_INSTANCE=work neil   # the same, from the environment
+```
+
+A named instance is a separate app with its own state. Nothing is shared that could block
+another instance:
+
+| What | Where, for instance `NAME` |
+|---|---|
+| Data dir (database, `neil.log`, prefs, plugins, backups) | `<global.data_dir>/instances/NAME` (default `~/.local/share/neil/instances/NAME`) |
+| App lock | `<data dir>/neil.lock`, one per instance. A try-lock: nothing waits for it |
+| Web page | a free port by default (`surface.web.port` unset or `0`), written to `<data dir>/web.port` |
+| Config files, keychain | shared, read-only at run time |
+
+* **Profile pin.** The instance runs one profile: `--profile P` if you give it, else the
+  profile called `NAME` when `[profiles.NAME]` exists, else the normal default. Switching
+  profile in the window (or by key) is refused with a message that names the pin.
+* **Same name twice.** The second start exits at once with
+  `Neil instance "NAME" is already running (data dir …)`. It never waits and never touches
+  the first. A different name starts normally.
+* **Names.** 1-32 characters of `a-z 0-9 - _`, starting with a letter or digit.
+* **Every command** accepts `--instance`: `neil --instance work sessions list` reads that
+  instance's database.
+* **Workflows and subscriptions.** Instances have separate databases. Two instances with the
+  same workflow files both fire them: scope a workflow to a profile, and give each instance
+  its own profile.
+* A taken web port never leaves the page dead: Neil says so on stderr and uses a free port.

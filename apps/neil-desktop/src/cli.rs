@@ -15,6 +15,11 @@ pub struct Cli {
     /// global.default_profile
     #[arg(long, global = true)]
     pub profile: Option<String>,
+    /// Run as a named instance (env NEIL_INSTANCE): own data dir, lock, database, log and web
+    /// port under `<data_dir>/instances/NAME`, pinned to one profile (`--profile`, else the
+    /// profile called NAME). Instances with different names run side by side.
+    #[arg(long, global = true, value_name = "NAME")]
+    pub instance: Option<String>,
     /// Open the GUI with the inbox up (what needs you, longest waiting first)
     #[cfg(feature = "gui")]
     #[arg(long, global = true)]

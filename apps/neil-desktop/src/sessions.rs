@@ -48,8 +48,9 @@ pub async fn run(w: Arc<wire::Wire>, cmd: SessionsCmd) -> Result<ExitCode> {
     }
     // With no Neil running this process owns the data folder, so unfinished rows are stale:
     // classify them first. With Neil running, rows are read as stored (the app did it).
-    let lock = lock_data_dir(&wire::data_dir(&w.cfg));
-    let owner = lock.is_ok();
+    let dir = wire::data_dir(&w.cfg);
+    let mut lock = lock_data_dir(&dir).ok();
+    let owner = lock.is_some();
     if owner {
         w.orchestrator.recover().await?;
     }
@@ -103,6 +104,9 @@ pub async fn run(w: Arc<wire::Wire>, cmd: SessionsCmd) -> Result<ExitCode> {
                         es.iter().for_each(|e| println!("{}", line(e)));
                         return Err(anyhow!("give a session id or --all"));
                     }
+                    // B13: never hold the app lock while waiting for a person. Release it,
+                    // ask, then take it again (the GUI may have started meanwhile).
+                    drop(lock.take());
                     let mut v = vec![];
                     for e in &es {
                         eprint!("resume {}  {}? [y/N] ", e.id, e.title);
@@ -112,9 +116,17 @@ pub async fn run(w: Arc<wire::Wire>, cmd: SessionsCmd) -> Result<ExitCode> {
                             v.push(e.id.clone());
                         }
                     }
+                    lock = lock_data_dir(&dir).ok();
+                    if lock.is_none() {
+                        return Err(anyhow!(
+                            "Neil started while you were choosing: resume from its window (palette: Resume session)"
+                        ));
+                    }
+                    w.orchestrator.recover().await?;
                     v
                 }
             };
+            let _held = &lock; // the lock lives until the sessions end
             for i in &pick {
                 w.orchestrator.resume(i).await?;
                 println!("{i}");

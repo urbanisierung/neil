@@ -111,6 +111,9 @@ pub struct Web {
     claude_probe: fn(&str) -> bool,
     /// Last Claude lookup, reused for a few seconds.
     claude_cache: Mutex<Option<(Instant, bool)>>,
+    /// The port actually bound (0 until `serve` has bound): with `port = 0` or a fallback it
+    /// differs from the configured one.
+    bound: std::sync::atomic::AtomicU16,
 }
 
 /// How long a Claude lookup is reused (the setup status is polled, probing is a subprocess).
@@ -144,6 +147,7 @@ impl Web {
             source,
             claude_probe: probe_claude,
             claude_cache: Mutex::new(None),
+            bound: std::sync::atomic::AtomicU16::new(0),
         }))
     }
     /// Claude found on this machine (cached, probed off the async threads).
@@ -184,7 +188,10 @@ impl Web {
         (steps, found)
     }
     fn port(&self) -> u16 {
-        port(&self.w)
+        match self.bound.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => port(&self.w),
+            p => p,
+        }
     }
     fn cookie_name(&self) -> String {
         // Per port: cookies are not isolated by port, two instances must not clash.
@@ -624,7 +631,29 @@ async fn auth(State(s): State<S>, Path(t): Path<String>) -> Response {
 }
 
 fn port(w: &Wire) -> u16 {
-    w.cfg.surface.web.port.unwrap_or(7341)
+    w.cfg
+        .surface
+        .web
+        .port
+        .unwrap_or_else(neil_core::config::default_web_port)
+}
+
+/// `<data_dir>/web.port`: the port in use, so scripts and a second `neil` can find it.
+pub fn port_file(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("web.port")
+}
+
+/// Bind the configured port; when that fails (B14) say why on stderr and take a free one,
+/// so the page is never silently dead and another process is never in the way.
+async fn bind(port: u16) -> anyhow::Result<tokio::net::TcpListener> {
+    match tokio::net::TcpListener::bind(LoopbackAddr::new(port).get()).await {
+        Ok(l) => Ok(l),
+        Err(e) if port != 0 => {
+            eprintln!("neil: web surface: port {port} is not available ({e}); using a free port");
+            Ok(tokio::net::TcpListener::bind(LoopbackAddr::new(0).get()).await?)
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 fn harden(mut r: Response) -> Response {
@@ -700,14 +729,30 @@ pub async fn serve(
     if !w.cfg.surface.web.enabled {
         return Ok(());
     }
-    let addr = LoopbackAddr::new(port(&w));
+    let dir = crate::wire::data_dir(&w.cfg);
+    let want = port(&w);
     let s = Web::new(w)?;
-    let l = tokio::net::TcpListener::bind(addr.get()).await?;
-    tracing::info!("web surface on http://{}", addr.get());
+    let l = match bind(want).await {
+        Ok(l) => l,
+        Err(e) => {
+            // B14: reported, not lost in a dropped task.
+            eprintln!("neil: web surface is off: cannot listen on 127.0.0.1: {e}");
+            return Err(e);
+        }
+    };
+    let got = l.local_addr()?.port();
+    s.bound.store(got, std::sync::atomic::Ordering::Relaxed);
+    let file = port_file(&dir);
+    if let Err(e) = std::fs::write(&file, format!("{got}\n")) {
+        tracing::warn!("web.port not written ({}): {e}", file.display());
+    }
+    tracing::info!("web surface on http://127.0.0.1:{got}");
     eprintln!("neil: open the web surface at {}", s.launch_url());
-    axum::serve(l, router(s))
+    let r = axum::serve(l, router(s))
         .with_graceful_shutdown(async move { shutdown.cancelled().await })
-        .await?;
+        .await;
+    let _ = std::fs::remove_file(&file);
+    r?;
     Ok(())
 }
 

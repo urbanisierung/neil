@@ -38,12 +38,31 @@ use neil_storage::SessionStatus;
 use std::{process::ExitCode, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
-#[tokio::main]
-async fn main() -> ExitCode {
+/// The one runtime (P3): 2 async workers and at most 8 blocking threads instead of one
+/// worker per core and 512 blocking threads. Everything slow runs on the blocking pool or its
+/// own thread, so a small pool keeps RSS and thread count low. Several instances on one
+/// machine multiply this, which is why it is small.
+fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(8)
+        .thread_name("neil-rt")
+        .enable_all()
+        .build()
+}
+
+fn main() -> ExitCode {
     // A Finder/Dock launch has a minimal PATH: re-exec with the login shell's (unix only).
     neil_core::local::import_login_shell_path();
     wire::init_tracing();
-    match run(Cli::parse()).await {
+    let rt = match runtime() {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("error: cannot start the async runtime: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    match rt.block_on(run(Cli::parse())) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("error: {e:#}");
@@ -70,16 +89,71 @@ macro_rules! cli_cfg {
     };
 }
 
-async fn run(cli: Cli) -> Result<ExitCode> {
+/// Name the instance (flag, else `NEIL_INSTANCE`) before any config is read: the data dir
+/// default and the web port default depend on it.
+fn init_instance(flag: Option<&str>) -> Result<()> {
+    let env = std::env::var(neil_core::config::INSTANCE_ENV).ok();
+    let Some(n) = flag
+        .or(env.as_deref())
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+    else {
+        return Ok(());
+    };
+    if !neil_core::config::valid_instance_name(n) {
+        return Err(anyhow!(
+            "invalid instance name {n:?}: use 1-32 of a-z 0-9 - _ (start with a letter or digit)"
+        ));
+    }
+    neil_core::config::set_instance(n);
+    Ok(())
+}
+
+/// A data dir moved under `instances/<name>` for a named instance (idempotent).
+fn scope_dir(p: std::path::PathBuf) -> std::path::PathBuf {
+    match neil_core::config::instance() {
+        Some(n) => neil_core::config::instance_dir(&p.to_string_lossy(), n).into(),
+        None => p,
+    }
+}
+
+/// The profile a named instance is pinned to: `--profile`, else the profile called like the
+/// instance when the config defines it. `None` for no instance or no such profile (the
+/// normal resolution then applies, and is what the instance keeps for its whole life).
+fn instance_pin(paths: &[std::path::PathBuf], flag: Option<&str>) -> Option<String> {
+    let n = neil_core::config::instance()?;
+    if let Some(f) = flag {
+        return Some(f.to_string());
+    }
+    match wire::startup(paths) {
+        wire::Startup::Ready(cfg, _) if neil_core::config::profile(&cfg, n).is_some() => {
+            Some(n.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// Fail early, in the foreground, when this instance (data dir) is already running, so the
+/// terminal says so instead of a background copy dying unseen. A try-lock: never waits,
+/// never holds.
+fn probe_running(dir: &std::path::Path) -> Result<()> {
+    drop(lock_data_dir(dir)?);
+    Ok(())
+}
+
+async fn run(mut cli: Cli) -> Result<ExitCode> {
+    init_instance(cli.instance.as_deref())?;
     let paths = wire::config_paths(cli.config.as_deref());
+    cli.profile = instance_pin(&paths, cli.profile.as_deref()).or(cli.profile);
     if cli.detached_child {
         detach::become_session_leader();
     } else if cli.cmd.is_none() {
         use std::io::IsTerminal;
         let dir = match wire::startup(&paths) {
             wire::Startup::Ready(cfg, _) => wire::data_dir(&cfg),
-            wire::Startup::Safe(_) => wire::safe_data_dir(&paths).dir,
+            wire::Startup::Safe(_) => scope_dir(wire::safe_data_dir(&paths).dir),
         };
+        probe_running(&dir)?;
         let detach = detach::should_detach(
             cfg!(feature = "gui"),
             gui_available(),
@@ -509,11 +583,15 @@ fn lock_data_dir(dir: &std::path::Path) -> Result<neil_storage::AppLock> {
         .append(true)
         .open(&lock)
         .map_err(|e| anyhow!("cannot write {}: {e}", lock.display()))?;
-    neil_storage::AppLock::acquire(dir).map_err(|_| {
-        anyhow!(
-            "Neil is already running (data dir {} is in use)",
+    neil_storage::AppLock::acquire(dir).map_err(|_| match neil_core::config::instance() {
+        Some(n) => anyhow!(
+            "Neil instance {n:?} is already running (data dir {} is in use): use its window, or start another instance with a different --instance name",
             dir.display()
-        )
+        ),
+        None => anyhow!(
+            "Neil is already running (data dir {} is in use); to run several at once give each its own name: neil --instance NAME",
+            dir.display()
+        ),
     })
 }
 
@@ -607,7 +685,8 @@ async fn run_safe(
     problems: Vec<neil_core::Located>,
     #[allow(unused_variables)] quit: &CancellationToken,
 ) -> Result<SafeEnd> {
-    let dd = wire::safe_data_dir(paths);
+    let mut dd = wire::safe_data_dir(paths);
+    dd.dir = scope_dir(dd.dir);
     print_problems(&problems);
     eprintln!(
         "neil: safe mode: the config is invalid, so new sessions, workflows, bridges, web and plugins are off. Fix the file (it is watched) or run: neil config check"
@@ -816,7 +895,14 @@ async fn start_ready(
     );
     spawn_auto_backup(&w, stop.clone());
     #[cfg(feature = "web")]
-    tokio::spawn(web::serve(w.clone(), stop.clone()));
+    {
+        let (w, stop) = (w.clone(), stop.clone());
+        tokio::spawn(async move {
+            if let Err(e) = web::serve(w, stop).await {
+                eprintln!("neil: web surface stopped: {e:#}");
+            }
+        });
+    }
     source::spawn_all(&w, stop.clone());
     subscribe::spawn_all(&w, stop.clone());
     let orch = tokio::spawn(w.orchestrator.clone().run(stop.clone()));
@@ -988,7 +1074,18 @@ fn gui_handle(
         detail: Arc::new(move |id| d.detail(id)),
         why: Arc::new(move |id| y.why(id)),
         open: Arc::new(wire::open_in_browser),
-        switch_profile: wire::profile_switcher(w.orchestrator.clone()),
+        switch_profile: match neil_core::config::instance() {
+            // D6: a named instance pins one profile; switching is refused with a reason.
+            Some(n) => {
+                let (n, p) = (n.to_string(), w.orchestrator.active_profile());
+                Arc::new(move |_: &str| {
+                    Err(format!(
+                        "instance {n:?} is pinned to profile {p:?}; start another instance for a different profile"
+                    ))
+                })
+            }
+            None => wire::profile_switcher(w.orchestrator.clone()),
+        },
         anu: Some(anu::gui_handle(w.orchestrator.clone())),
         // The active profile's own data_dir when it has one, else the shared one.
         prefs_dir: Some(wire::prefs_dir(&cfg, &w.orchestrator.active_profile())),
