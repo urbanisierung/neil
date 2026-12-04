@@ -424,6 +424,7 @@ fn Main() -> Element {
             let mut board_job = Bg::<BoardRead>::new();
             let mut detail_job = Bg::new();
             let mut search_job = Bg::new();
+            let mut term_job = Bg::new();
             let mut status_job = Bg::new();
             // Search everything (palette): one job at a time; the newest query wins and a
             // stale running one is told to stop (`pal_gen`).
@@ -831,11 +832,37 @@ fn Main() -> Element {
                 let back = ui.peek().term_back;
                 // A cloud session with its local terminal open shows that terminal.
                 let local = sel.as_ref().and_then(super::terminal::shell_of);
-                let t = sel.as_ref().and_then(|id| {
-                    (h.term)(id, back)
-                        .or_else(|| local.as_ref().map(|s| s.snap(back)))
-                        .map(|t| (id.clone(), t))
-                });
+                // B8: the snapshot (it takes the session's terminal lock and renders HTML) is
+                // read on a blocking thread, one read at a time; the pane keeps the last
+                // snapshot meanwhile. A read for another selection or scroll is dropped.
+                if let Some(id) = sel.clone()
+                    && term_job.ready()
+                {
+                    let (th, l) = (h.term.clone(), local.clone());
+                    term_job.run(h.rt.spawn_blocking(move || {
+                        let t = th(&id, back).or_else(|| l.as_ref().map(|s| s.snap(back)));
+                        (id, back, t)
+                    }));
+                }
+                let mut fresh = false;
+                let t = match term_job.take().await {
+                    Some((id, b, t)) if sel.as_ref() == Some(&id) && b == back => {
+                        fresh = true;
+                        t.map(|t| (id, t))
+                    }
+                    Some(_) => {
+                        term_job.ask();
+                        (*term.peek())
+                            .clone()
+                            .filter(|(i, _)| sel.as_ref() == Some(i))
+                    }
+                    None => (*term.peek())
+                        .clone()
+                        .filter(|(i, _)| sel.as_ref() == Some(i)),
+                };
+                if sel.is_some() {
+                    term_job.ask();
+                }
                 if let Some(s) = &local {
                     let grid = view::term_grid(win_w, win_h);
                     if sized.get(&s.for_id) != Some(&grid) {
@@ -861,7 +888,7 @@ fn Main() -> Element {
                 }
                 // The terminal says how far back it really went: keep the state honest.
                 let real = t.as_ref().map_or(0, |t| t.1.back);
-                if real != back {
+                if fresh && real != back {
                     ui.write().term_back = real;
                 }
                 if *term.peek() != t {
