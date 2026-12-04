@@ -427,7 +427,7 @@ mod runtime {
     }
 
     static HOST: std::sync::OnceLock<Arc<PluginHost>> = std::sync::OnceLock::new();
-
+    #[cfg(all(test, feature = "plugin-compile"))]
     #[cfg(test)]
     pub fn set_host_for_test(h: Arc<PluginHost>) {
         let _ = HOST.set(h);
@@ -650,6 +650,9 @@ mod runtime {
     }
 }
 
+#[cfg(all(test, feature = "plugin-compile"))]
+pub use runtime::set_host_for_test;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -682,7 +685,8 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "plugins"))]
+// Installs a raw `.wasm`, which only a build with the Cranelift compiler can load (decision D4).
+#[cfg(all(test, feature = "plugin-compile"))]
 mod runtime_tests {
     use super::*;
     use neil_plugin::host::{HostConfig, PluginHost};
@@ -708,7 +712,7 @@ mod runtime_tests {
         reg.enable("fx", &[Capability::WorkflowSteps].into())
             .unwrap();
         let (host, _rx, errs) = PluginHost::start(reg.loadable().0, HostConfig::default());
-        assert!(errs.is_empty());
+        assert!(errs.is_empty(), "{errs:?}");
         let host = Arc::new(host);
         let mut wf = neil_workflow::Registry::builtin();
         register_steps(&host, &mut wf);
@@ -720,6 +724,3 @@ mod runtime_tests {
         assert_eq!(rx.await.unwrap().unwrap(), "{\"kind\":\"echo\",\"len\":2}");
     }
 }
-
-#[cfg(all(test, feature = "plugins"))]
-pub use runtime::set_host_for_test;

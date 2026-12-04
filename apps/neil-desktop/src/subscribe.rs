@@ -847,7 +847,7 @@ mod tests {
 
     /// A real v2 plugin (fixture), a mock transport and a keychain-free secret store,
     /// driven through `tick`: baseline, then events, redaction, cursor and Feed data.
-    #[cfg(feature = "plugins")]
+    #[cfg(feature = "plugin-compile")]
     #[tokio::test]
     async fn plugin_subscription_polls_through_the_host() {
         use neil_plugin::{
