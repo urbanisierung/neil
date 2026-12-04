@@ -56,6 +56,72 @@ flake; a real regression of an order of magnitude still fails.
 | Plugin `on-event` end to end per event (queue hop + wasm call) | 200 µs | ~0.6 µs |
 | Start with a cached `.cwasm` (1 plugin) | 250 ms | ~1.5 ms |
 
+## Release profile and size
+
+Root `Cargo.toml` `[profile.release]`: `lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`,
+`debug = 0`, `opt-level = "s"`, and `opt-level = 3` for the hot crates (`neil-vt`, `neil-rules`,
+`neil-board`, `neil-storage`, `neil-ui`, `neil-core`, `vt100`, `vte`, `unicode-width`, `regex*`,
+`memchr`, `aho-corasick`, `cel-interpreter`, `libsqlite3-sys`). Headless binary
+(`cargo build --release -p neil-desktop`, default features), shared 4-core container:
+
+| Profile | Size | Clean build |
+|---|---|---|
+| none (before, cranelift in) | 58.7 MB | 6.4 min |
+| `strip` only | 42.5 MB | |
+| thin LTO, cgu 1, strip, opt 3 | 35.6 MB | 6.5 min |
+| fat LTO, cgu 1, strip, opt 3 | 34.6 MB | 8 min |
+| fat LTO, cgu 1, strip, opt "s" everywhere | 24.3 MB | 9 min |
+| fat, cgu 1, strip, opt "s" + opt 3 on hot crates, with `plugin-compile` | 26.5 MB | ~9 min |
+| **chosen**: same, default features (no cranelift, D4) | **19.1 MB** | ~6 min |
+
+(Rows 3 to 5 were built before the plugin session removed cranelift from the default build, so they include it; compare them with the 26.5 MB row. The `strip`-only row is from the roadmap baseline.)
+
+Speed: the quick bench profile on the old default release (no LTO, 16 codegen units) against the
+chosen profile, same machine, 41 benches: geometric mean 0.82 (faster). `vt` feed 1 MiB
+30.8 -> 17 ms, `probe` -10 to -20%, `list_sessions` -5%, rules attention per session -15%.
+With the hot crates left at opt "s" `vt` was 15-30% slower than before, so those stay at 3.
+Run-to-run noise of the same binary on this shared machine: median 6%, worst 55% (palette
+search at 2000). Opt "s" for the rest costs nothing visible in the benches.
+
+### Why `panic` stays "unwind" (decision D5)
+
+`panic = "abort"` was **not** set. Reasons found in the code:
+
+- `neil-rules/src/expr.rs` wraps the CEL parser and the evaluator in `catch_unwind`: a rule
+  written by the user that makes `cel-interpreter` panic becomes a rule error, not a crash. With
+  abort, one bad expression ends the app.
+- `Drop` impls that must run on unwind: `neil-backend` cloud `Host` (kills and waits for the
+  helper process), `neil-plugin` `PluginHost` (closes queues and joins worker threads),
+  `neil-bridge` `WaiterSlot`, `neil-orchestrator` `Busy`.
+- `std::thread` joins that treat a panicked thread as `unwrap_or_default()` (onboarding
+  detection, connect, cloud doctor) rely on the panic staying inside its thread.
+- Plugin traps (fuel, epoch, wasm trap) are `Result` errors from wasmtime, not panics, and are
+  unaffected either way.
+
+Abort would save a few percent of size. Revisit only after the CEL calls are moved to a
+sub-process or a panic-free evaluator.
+
+### Plugin compiler (decision D4)
+
+Done by the plugin session (`neil-plugin` feature `compile`, `neil-desktop` feature
+`plugin-compile`, helper `neil-plugin-compile`). Size with the chosen profile: **19.1 MB**
+without the compiler (default), **26.5 MB** with `--features plugin-compile`: cranelift costs
+7.4 MB. Not verified here: that `neil plugin install` works end to end without the compiler.
+
+## CI budgets
+
+| Check | Where | Limit | Why this number |
+|---|---|---|---|
+| Binary size, head vs base (headless release, same runner) | `bench.yml` job `size` (PRs) | fails above **+3%** | Size is deterministic for a fixed toolchain; typical PRs move it by under 1%. 3% of 19 MB is 0.6 MB: a new dependency has to be justified. |
+| Binary size, absolute (every release target, GUI features) | `release-build.yml` step `Size budget` | fails above **60 MB** | Was 115.5 MB with GUI before the profile; expected about 45 MB after. NOT measured on a GUI build yet: tighten after the first release run. |
+| Key bench, head vs base | `bench.yml` job `criterion`, step `Key bench gate` | fails above **+40%** twice in a row | Same-runner base and head cancel machine speed; run-to-run noise of the quick profile is 6% median, up to 55% on small benches. 40% with one automatic re-run keeps flakes rare. Slow benches (frame, probe, feed, `list_sessions`, `append_event`, rules attention) only. |
+| Per-op budgets | `budgets` job | see Budgets above | unchanged |
+
+`scripts/perf-baseline.sh` prints the same numbers locally (sizes, `--version` and
+`sessions list` start time, idle RSS and threads of the host with an empty data dir and with
+the demo fleet; `--bench` adds the quick criterion profile; `--gui` adds the GUI binary).
+Measured on the container above with the chosen profile: `--version` 5.2 ms, `sessions list` 11.4 ms, idle RSS of the host with no sessions 17.4 MB on 4 threads (before: 4.5 ms, 10.3 ms, 23.1 MB, 5 threads; the first two are within noise).
+
 ## Regression reporting (CI)
 
 `.github/workflows/bench.yml`:
