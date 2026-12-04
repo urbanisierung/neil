@@ -43,3 +43,7 @@ harness = false
 [[bench]]
 name = "budgets"
 harness = false
+
+[[bench]]
+name = "chart"
+harness = false

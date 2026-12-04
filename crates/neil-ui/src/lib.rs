@@ -3,6 +3,7 @@
 pub mod actions;
 pub mod bulk;
 pub mod capabilities;
+pub mod chart;
 pub mod clip;
 pub mod cloud_guide;
 pub mod configure;

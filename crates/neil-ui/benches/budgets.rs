@@ -24,6 +24,19 @@ fn main() {
     let st = state_for(&views, &cfg);
     let items = palette_items(&views);
     let ms = Duration::from_millis;
+    let chart = neil_ui::chart::Chart::new(
+        "b",
+        "bench",
+        neil_ui::chart::Kind::Line,
+        neil_ui::chart::Axis::Time,
+        "",
+    )
+    .series(
+        "s",
+        (0..10_000)
+            .map(|i| (f64::from(i) * 60.0, f64::from((i * 7919) % 1000)))
+            .collect(),
+    );
     let checks = vec![
         // The frame budget (60 fps = 16 ms) minus the GUI toolkit: view-model gets 2 ms.
         (
@@ -48,6 +61,21 @@ fn main() {
                 30,
             ),
             ms(15),
+        ),
+        (
+            "chart layout 10k points @900px",
+            median(
+                || {
+                    std::hint::black_box(neil_ui::chart::layout(
+                        &chart,
+                        900.0,
+                        160.0,
+                        neil_ui::chart::Theme::Dark,
+                    ));
+                },
+                30,
+            ),
+            ms(2),
         ),
     ];
     let mut bad = false;
