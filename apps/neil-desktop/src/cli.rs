@@ -71,6 +71,15 @@ pub enum Cmd {
     /// Open the GUI on a throwaway in-memory sample fleet (no process spawned, nothing written outside a temp dir)
     #[cfg(feature = "gui")]
     Demo,
+    /// Show a session, pull request or view in the running Neil window: a `neil://` link, a
+    /// GitHub pull request URL or a session id. Navigation only; nothing is started or changed
+    /// (starts Neil when it is not running)
+    Open {
+        link: String,
+        /// Only leave the link for a running Neil; do not start one
+        #[arg(long)]
+        no_start: bool,
+    },
     /// Write a consistent snapshot of the database (safe while Neil runs)
     Backup {
         /// Output file (default: <backup dir>/neil-<timestamp>.db)

@@ -432,6 +432,9 @@ fn Main() -> Element {
             let mut status_job = Bg::new();
             // Search everything (palette): one job at a time; the newest query wins and a
             // stale running one is told to stop (`pal_gen`).
+            // Deep links left by `neil open` for this instance (its data dir), shown when no
+            // prompt is open. Navigation only (`open_link`).
+            let mut links: Vec<neil_core::deeplink::Link> = vec![];
             let mut palette_job = Bg::<(String, Vec<crate::palette::PaletteItem>)>::new();
             let (mut pal_seen, pal_gen) = (
                 String::new(),
@@ -796,6 +799,26 @@ fn Main() -> Element {
                         }
                         st.search_matches = m;
                     }
+                }
+                if slow_due {
+                    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                    let dir =
+                        neil_core::config::expand_home(&h.cfg.global.data_dir, home.as_deref());
+                    links.extend(neil_core::deeplink::take(&dir, now().max(0) as u64));
+                }
+                if !links.is_empty() && crate::open_link::ready(&ui.peek()) {
+                    let link = links.remove(0);
+                    let mut st = ui.write();
+                    let ctx = ReduceCtx {
+                        cfg: &h.cfg,
+                        guard: &|id| h.orch.issue_guard(id),
+                        has_decision: &|_| false,
+                        view: &|id| views.peek().iter().find(|v| &v.facts.id == id).cloned(),
+                        screen: &|_| None,
+                        now: now(),
+                    };
+                    let own = neil_core::config::instance();
+                    crate::open_link::open_or_toast(&mut st, &link, own.as_deref(), &ctx);
                 }
                 {
                     use std::sync::atomic::Ordering::Relaxed;

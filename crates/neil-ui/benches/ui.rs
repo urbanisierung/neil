@@ -80,5 +80,58 @@ fn palette(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(benches, frame, palette);
+/// Search everything: a realistic corpus (2 000 PRs, 5 000 Feed events, 3 000 summaries,
+/// 2 000 learnings) and one keystroke's query, as the palette runs it off-thread.
+fn search_everything(c: &mut Criterion) {
+    use neil_ui::search_all::{Doc, Kind, search};
+    let words = [
+        "fix", "flaky", "login", "test", "refactor", "parser", "cache", "retry", "deploy",
+        "review", "rename", "helper", "bump", "docs", "clippy", "release", "queue", "limits",
+        "migrate", "auth",
+    ];
+    let text = |i: usize, n: usize| {
+        (0..n)
+            .map(|k| words[(i * 7 + k * 13 + k * k) % words.len()])
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut docs = vec![];
+    for i in 0..12_000usize {
+        let (kind, n) = match i % 12 {
+            0..=1 => (Kind::Pr, 6),
+            2..=6 => (Kind::Feed, 5),
+            7..=9 => (Kind::Diary, 8),
+            _ => (Kind::Learning, 12),
+        };
+        docs.push(Doc::new(
+            kind,
+            &text(i, 5),
+            "acme/api",
+            &format!("#{i}"),
+            i as i64,
+            &text(i + 1, n * 4),
+        ));
+    }
+    let mut g = c.benchmark_group("search_all");
+    for q in ["lo", "login", "flaky test", "refactor parser", "zzqq"] {
+        g.bench_function(BenchmarkId::new("12k_docs", q), |b| {
+            b.iter(|| black_box(search(black_box(&docs), q, &|| false)))
+        });
+    }
+    g.bench_function("build_12k_docs", |b| {
+        b.iter(|| {
+            black_box(Doc::new(
+                Kind::Feed,
+                &text(3, 5),
+                "acme/api",
+                "#3",
+                3,
+                &text(4, 20),
+            ))
+        })
+    });
+    g.finish();
+}
+
+criterion_group!(benches, frame, palette, search_everything);
 criterion_main!(benches);

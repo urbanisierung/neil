@@ -18,6 +18,7 @@ mod hub;
 mod init;
 mod ledger_cmd;
 mod limits_cmd;
+mod open_cmd;
 mod plugin;
 #[cfg(feature = "gui")]
 mod search_corpus;
@@ -145,7 +146,14 @@ fn probe_running(dir: &std::path::Path) -> Result<()> {
 }
 
 async fn run(mut cli: Cli) -> Result<ExitCode> {
-    init_instance(cli.instance.as_deref())?;
+    // `neil open <link>` runs as the instance the link names (or the flag's).
+    let instance = match &cli.cmd {
+        Some(Cmd::Open { link, .. }) => {
+            open_cmd::instance_for(cli.instance.as_deref(), Some(link))?
+        }
+        _ => cli.instance.clone(),
+    };
+    init_instance(instance.as_deref())?;
     let paths = wire::config_paths(cli.config.as_deref());
     cli.profile = instance_pin(&paths, cli.profile.as_deref()).or(cli.profile);
     if cli.detached_child {
@@ -401,6 +409,17 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
         Some(Cmd::Plugin(c)) => {
             cli_cfg!(&paths);
             plugin::cli(&paths, c)
+        }
+        Some(Cmd::Open { link, no_start }) => {
+            let cfg = cli_cfg!(&paths);
+            open_cmd::run(
+                &link,
+                &wire::data_dir(&cfg),
+                cli.config.as_deref(),
+                cli.profile.as_deref(),
+                neil_core::config::instance(),
+                !no_start,
+            )
         }
         Some(Cmd::Backup { out }) => backup_cmd(&cli_cfg!(&paths), out),
         Some(Cmd::Restore { path }) => restore_cmd(&cli_cfg!(&paths), &path),

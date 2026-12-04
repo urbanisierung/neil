@@ -50,6 +50,7 @@ new config section or command without an entry there fails CI.
 | Secrets | Store a token in the OS keychain from stdin; Neil never shows it back. | - | `secret` | [SECURITY.md](SECURITY.md) |
 | Demo | Try the app on a sample fleet; nothing real starts and nothing is written. | - | `demo` | [INSTALL.md](INSTALL.md) |
 | What can I do | This list: every capability, its status and where its settings live. | - | `capabilities` | [CAPABILITIES.md](CAPABILITIES.md) |
+| Deep links | Open a session, pull request or view from a link, in the right instance. | - | `open` | [DEEPLINKS.md](DEEPLINKS.md) |
 | Backup and restore | Save the session database safely, by hand or on a timer, and restore it. | `backup` | `backup`, `restore` | [BACKUP.md](BACKUP.md) |
 | Updates | Check GitHub for a newer Neil at startup and replace it after checking its hash. | `update` | `update` | [INSTALL.md](INSTALL.md) |
 | Ledger | Tokens and an estimated cost per session and day, with an optional daily warning. | `ledger` | `ledger`, `usage` | [LEDGER.md](LEDGER.md) |

@@ -89,11 +89,18 @@ fn open_log(dir: &Path) -> Option<(PathBuf, std::fs::File)> {
 /// Start the background copy. `Ok(Some(log))` once it runs (the caller exits 0);
 /// `Err` when it could not be started (the caller stays in the foreground).
 pub fn spawn_background(data_dir: &Path) -> std::io::Result<Option<PathBuf>> {
+    spawn_with(data_dir, std::env::args_os().skip(1).collect())
+}
+
+/// [`spawn_background`] with explicit arguments (`neil open` starts the app without its own
+/// `open <link>` arguments).
+pub fn spawn_with(
+    data_dir: &Path,
+    args: Vec<std::ffi::OsString>,
+) -> std::io::Result<Option<PathBuf>> {
     let exe = std::env::current_exe()?;
     let mut cmd = Command::new(exe);
-    cmd.args(std::env::args_os().skip(1))
-        .arg(CHILD_FLAG)
-        .stdin(Stdio::null());
+    cmd.args(args).arg(CHILD_FLAG).stdin(Stdio::null());
     let log = match open_log(data_dir) {
         Some((p, f)) => {
             cmd.stdout(Stdio::from(f.try_clone()?))

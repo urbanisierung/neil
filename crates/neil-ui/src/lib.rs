@@ -21,6 +21,7 @@ pub mod lineedit;
 pub mod model;
 pub mod narro;
 pub mod next_steps;
+pub mod open_link;
 pub mod paging;
 pub mod palette;
 pub mod perf;
