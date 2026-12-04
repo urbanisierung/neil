@@ -455,6 +455,9 @@ pub fn annotate_rows(rows: &mut [FleetRow], views: &[SessionView], now: i64, mov
         // A cloud session Neil never attached is not "exited": it shows its cloud signal.
         if let Some(sig) = cloud_live(v) {
             parts.push(sig.to_string());
+        } else if v.facts.state == "cloud_failed" && v.facts.status == "exited" {
+            // the last turn of the cloud session failed; its launcher did not "exit"
+            parts.push("failed".into());
         } else if v.facts.status != "running" {
             parts.push(v.facts.status.clone());
         } else if v.facts.state != "needs_me" {
@@ -1395,7 +1398,14 @@ pub fn empty_terminal(s: &SessionView, d: &SessionDetail, km: &Keymap, cfg: &Con
         if let Some(b) = &s.branch {
             body.push_str(&format!(" Branch {b}."));
         }
-        body.push_str(&format!(" Last commit: {}.", s.title));
+        // Only a row found from its commits is titled by one; a session listed by the claude
+        // login has its own title (already in the header).
+        if matches!(
+            s.facts.state.as_str(),
+            "cloud_active" | "cloud_quiet" | "cloud_stale" | "discovered"
+        ) {
+            body.push_str(&format!(" Last commit: {}.", s.title));
+        }
         return EmptyState {
             title: "Running in the cloud".into(),
             body,

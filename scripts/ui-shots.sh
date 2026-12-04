@@ -17,6 +17,7 @@
 #   ONLY=feed scripts/ui-shots.sh     # the Feed view (124-125)
 #   ONLY=cloud scripts/ui-shots.sh    # 02, 33, the cloud status tree (141-143) and tree folding (147-148)
 #   ONLY=cloudguide scripts/ui-shots.sh # the "Try cloud discovery" guide: top, a failing step, the hook step (144-146)
+#   ONLY=cloudapi scripts/ui-shots.sh # the session list of the claude login (`cloud_api`): tree, a real child, a phone session (150-152)
 #   ONLY=ledger scripts/ui-shots.sh   # the Ledger view (126-129)
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
@@ -562,6 +563,19 @@ stop
 NEIL_DEMO_CLOUDGUIDE=hook launch demo; fit "$W" "$H"; sleep 1.2
 park
 shot 146-cloud-guide-hook        # the optional hook step: copy script, status_ref, no status branch yet
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == cloudapi ]]; then
+# --- `cloud_api` source (`NEIL_DEMO_CLOUDAPI`: a seeded fleet, no claude is started) -----------
+NEIL_DEMO_CLOUDAPI=1 launch demo; fit "$W" "$H"; sleep 1.0
+park
+pick() { key ctrl+p; typ "$1"; key Return; park; }
+pick "Migrate billing"           # running root with its two real children; waiting, failed, no-state and idle rows
+shot 150-cloud-api-tree
+pick "Update the webhook"        # a real child that waits for the user: state, branch and parent in the inspector
+shot 151-cloud-api-child-waiting
+pick "Triage the flaky"          # started on the phone, no commit and no branch yet
+shot 152-cloud-api-phone-session
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == ledger ]]; then

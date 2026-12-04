@@ -54,7 +54,7 @@ pub fn Fleet(
                             span {
                                 class: "guide",
                                 key: "{d}",
-                                title: if d + 1 != r.depth { "" } else if r.inferred { "same branch (inferred)" } else if r.linked { "child (from its status ref)" } else { "" },
+                                title: if d + 1 != r.depth { "" } else if r.inferred { "same branch (inferred)" } else if r.linked { "child (real link)" } else { "" },
                             }
                         }
                         if r.marked { span { class: "check" } }

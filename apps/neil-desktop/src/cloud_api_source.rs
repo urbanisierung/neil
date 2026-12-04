@@ -266,6 +266,8 @@ impl CloudApiSource {
                         "url": neil_core::claude_ai::session_url(&s.id),
                         "source": "cloud_api",
                         "origin": s.origin,
+                        // the real parent, as the service names it (the UI draws a true link)
+                        "parent": s.parent,
                     }),
                 });
                 (id, None)

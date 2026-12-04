@@ -632,6 +632,10 @@ the fleet by profile.
 | `141-cloud-tree` / `142-cloud-child-inspector` / `143-cloud-inferred-inspector` | status layer: busy root, true and inferred child, subagent leaves (running, done dimmed); Branch row in the inspector |
 | `147-tree-parent-folded` / `148-tree-group-folded` | `h` on a parent folds its children (`+N`); `h` again on the root folds the group, whose header is then the cursor |
 | `149-cloud-scope-live` | a live capture (not from the script): sessions of `urbanisierung/neil` found on GitHub with `cloud_scope = ["urbanisierung/neil"]` and the built-in rules |
+| `150-cloud-api-tree` | `cloud_api` (`NEIL_DEMO_CLOUDAPI=1`): a running root with its two real children (idle, waiting for you), a phone session that waits, a failed one, one with no state (`in the cloud`) and an idle one |
+| `151-cloud-api-child-waiting` | a real child that waits for you: state, branch and the timeline in the inspector |
+| `152-cloud-api-phone-session` | a session started on the phone with no commit and no branch yet |
+| `153-doctor-cloud-api` | the `cloud.api` lines of `neil doctor cloud` (rendered from the tested output, not a live capture): the list works, the organization refuses it, not signed in |
 | `34-snooze-prompt` / `35-snoozed` | `Shift+Z`, typed `90m`, presets; toast |
 | `36-scrollback` | `PgUp`: history, header tag "scrolled back … · End for live" |
 | `37-notices` | `Shift+N`: notification trace |

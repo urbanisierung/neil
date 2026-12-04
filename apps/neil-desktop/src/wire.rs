@@ -803,29 +803,44 @@ impl Wire {
         if !neil_core::cloud_discovery::is_adopted(&r.prompt_sha) {
             return (None, vec![], false);
         }
-        let branch = self
+        let found = self
             .db
             .latest_event(&r.id, "session.discovered")
             .ok()
             .flatten()
-            .and_then(|e| e.data.get("branch")?.as_str().map(str::to_string));
+            .map(|e| e.data);
+        let branch = found
+            .as_ref()
+            .and_then(|d| d.get("branch")?.as_str().map(str::to_string));
         let subagents = status.get(&r.id).map(subagents_of).unwrap_or_default();
-        let status_child = r.parent_id.as_ref().is_some_and(|p| {
-            let (Some(cid), Some(d)) = (r.cloud_session_id.as_deref(), status.get(p)) else {
-                return false;
-            };
-            // ids in `children` are bare ids; the row holds `session_<id>`.
-            d.get("children")
-                .and_then(|c| c.as_array())
-                .is_some_and(|c| {
-                    c.iter().filter_map(|x| x.as_str()).any(|x| {
-                        cid == x
-                            || cid.strip_prefix("session_")
-                                == Some(x.trim_start_matches("session_"))
-                    })
-                })
-                && rows.iter().any(|x| &x.id == p)
+        // `cloud_api`: the service named the parent when the session was found
+        let api_child = r.parent_id.as_ref().is_some_and(|p| {
+            let named = found
+                .as_ref()
+                .filter(|d| d.get("source").and_then(|s| s.as_str()) == Some("cloud_api"))
+                .and_then(|d| d.get("parent")?.as_str());
+            named.is_some()
+                && rows
+                    .iter()
+                    .any(|x| &x.id == p && x.cloud_session_id.as_deref() == named)
         });
+        let status_child = api_child
+            || r.parent_id.as_ref().is_some_and(|p| {
+                let (Some(cid), Some(d)) = (r.cloud_session_id.as_deref(), status.get(p)) else {
+                    return false;
+                };
+                // ids in `children` are bare ids; the row holds `session_<id>`.
+                d.get("children")
+                    .and_then(|c| c.as_array())
+                    .is_some_and(|c| {
+                        c.iter().filter_map(|x| x.as_str()).any(|x| {
+                            cid == x
+                                || cid.strip_prefix("session_")
+                                    == Some(x.trim_start_matches("session_"))
+                        })
+                    })
+                    && rows.iter().any(|x| &x.id == p)
+            });
         (branch, subagents, status_child)
     }
 

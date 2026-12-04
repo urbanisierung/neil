@@ -2084,4 +2084,47 @@ mod api_tests {
         assert_eq!(st(CloudHostError::NoAnswer), Status::Fail);
         assert_eq!(st(CloudHostError::Spawn("not found".into())), Status::Fail);
     }
+
+    /// What `neil doctor cloud` prints for the `cloud.api` check (docs/screenshots/153).
+    #[test]
+    fn api_check_lines_as_the_command_prints_them() {
+        let now = 1_796_382_000;
+        let s = |worker: &str, age: i64| CloudSession {
+            id: "session_01AAAAAAAAAAAAAAAAAAAAAA".into(),
+            worker: worker.into(),
+            lifecycle: "active".into(),
+            last_event_at: Some(now - age),
+            ..Default::default()
+        };
+        let ok = Ok(CloudList {
+            sessions: vec![s("running", 60), s("requires_action", 90), s("idle", 600)],
+            partial: false,
+            pages: 1,
+        });
+        let text: String = [
+            api_check("work", &ok, now, 3 * 86_400),
+            api_check(
+                "client",
+                &Err(CloudHostError::Unavailable(Unavailable::Policy)),
+                now,
+                1,
+            ),
+            api_check(
+                "personal",
+                &Err(CloudHostError::Unavailable(Unavailable::NotSignedIn)),
+                now,
+                1,
+            ),
+        ]
+        .iter()
+        .map(|c| render_check(c, 9))
+        .collect();
+        assert_eq!(
+            text,
+            "  ok   cloud.api [profile work] claude lists 3 sessions: 3 to follow, 1 busy, 1 waiting for you\n  \
+             warn cloud.api [profile client] Your organization turned cloud sessions off for this login. GitHub discovery is used instead.\n  \
+             fail cloud.api [profile personal] Not signed in: run `claude` and /login. GitHub discovery is used instead.\n                 \
+             fix: run `claude` and /login\n"
+        );
+    }
 }

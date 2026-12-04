@@ -472,6 +472,208 @@ const SEEDS: &[Seed] = &[
     },
 ];
 
+/// `NEIL_DEMO_CLOUDAPI=1`: a fleet as the `cloud_api` source builds it (the session list of the
+/// claude login): a running root with two real children (idle, waiting), a phone session with
+/// no commit that waits for the user, a failed one, one with no state, one idle.
+const API_SEEDS: &[Seed] = &[
+    Seed {
+        key: "api-root",
+        profile: "work",
+        cloud: Some("session_01DemoApiBilling2Hk"),
+        parent: None,
+        repo: "acme/billing",
+        title: "Migrate billing webhooks",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_busy",
+            light: Light::Green,
+            status: SessionStatus::Exited,
+            age: 5400,
+            events: &[
+                (
+                    5380,
+                    "session.discovered",
+                    || json!({"repo": "acme/billing", "branch": "claude/billing-webhooks", "url": "https://claude.ai/code/session_01DemoApiBilling2Hk", "source": "cloud_api", "origin": "web_claude_ai", "parent": null}),
+                ),
+                (
+                    90,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": ""}),
+                ),
+            ],
+        },
+    },
+    Seed {
+        key: "api-kid-tests",
+        profile: "work",
+        cloud: Some("session_01DemoApiReplay5Tn"),
+        parent: Some("api-root"),
+        repo: "acme/billing",
+        title: "Write webhook replay tests",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_idle",
+            light: Light::Blue,
+            status: SessionStatus::Exited,
+            age: 3600,
+            events: &[
+                (
+                    3580,
+                    "session.discovered",
+                    || json!({"repo": "acme/billing", "branch": "claude/billing-webhooks-tests", "url": "https://claude.ai/code/session_01DemoApiReplay5Tn", "source": "cloud_api", "origin": "claude_code_mcp_seed", "parent": "session_01DemoApiBilling2Hk"}),
+                ),
+                (
+                    90,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_idle", "source": "cloud_api", "worker": "idle", "connected": false, "needs_action": false, "category": "review_ready"}),
+                ),
+            ],
+        },
+    },
+    Seed {
+        key: "api-kid-docs",
+        profile: "work",
+        cloud: Some("session_01DemoApiDocs8Lw"),
+        parent: Some("api-root"),
+        repo: "acme/billing",
+        title: "Update the webhook API docs",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_waiting",
+            light: Light::Yellow,
+            status: SessionStatus::Exited,
+            age: 2700,
+            events: &[
+                (
+                    2680,
+                    "session.discovered",
+                    || json!({"repo": "acme/billing", "branch": "claude/billing-webhooks-docs", "url": "https://claude.ai/code/session_01DemoApiDocs8Lw", "source": "cloud_api", "origin": "claude_code_mcp_seed", "parent": "session_01DemoApiBilling2Hk"}),
+                ),
+                (
+                    90,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_waiting", "source": "cloud_api", "worker": "requires_action", "connected": true, "needs_action": true, "category": "waiting"}),
+                ),
+            ],
+        },
+    },
+    Seed {
+        key: "api-phone",
+        profile: "work",
+        cloud: Some("session_01DemoApiPhone3Rc"),
+        parent: None,
+        repo: "acme/deploy",
+        title: "Triage the flaky deploy job",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_waiting",
+            light: Light::Yellow,
+            status: SessionStatus::Exited,
+            age: 1500,
+            events: &[
+                (
+                    1480,
+                    "session.discovered",
+                    || json!({"repo": "acme/deploy", "branch": null, "url": "https://claude.ai/code/session_01DemoApiPhone3Rc", "source": "cloud_api", "origin": "ios", "parent": null}),
+                ),
+                (
+                    90,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_waiting", "source": "cloud_api", "worker": "idle", "connected": false, "needs_action": true, "category": "blocked"}),
+                ),
+            ],
+        },
+    },
+    Seed {
+        key: "api-failed",
+        profile: "work",
+        cloud: Some("session_01DemoApiSdk6Zm"),
+        parent: None,
+        repo: "acme/sdk",
+        title: "Bump the SDK to v5",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_failed",
+            light: Light::Red,
+            status: SessionStatus::Exited,
+            age: 7200,
+            events: &[
+                (
+                    7180,
+                    "session.discovered",
+                    || json!({"repo": "acme/sdk", "branch": "claude/sdk-v5", "url": "https://claude.ai/code/session_01DemoApiSdk6Zm", "source": "cloud_api", "origin": "web_claude_ai", "parent": null}),
+                ),
+                (
+                    90,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_failed", "source": "cloud_api", "worker": "idle", "connected": false, "needs_action": false, "category": "failed"}),
+                ),
+            ],
+        },
+    },
+    Seed {
+        key: "api-unknown",
+        profile: "work",
+        cloud: Some("session_01DemoApiCache9Qd"),
+        parent: None,
+        repo: "acme/api",
+        title: "Explore caching options",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_unknown",
+            light: Light::Unknown,
+            status: SessionStatus::Exited,
+            age: 600,
+            events: &[
+                (
+                    580,
+                    "session.discovered",
+                    || json!({"repo": "acme/api", "branch": null, "url": "https://claude.ai/code/session_01DemoApiCache9Qd", "source": "cloud_api", "origin": "desktop_app", "parent": null}),
+                ),
+                (
+                    90,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_unknown", "source": "cloud_api", "worker": "WORKER_STATUS_UNSPECIFIED", "connected": false, "needs_action": false, "category": ""}),
+                ),
+            ],
+        },
+    },
+    Seed {
+        key: "api-idle",
+        profile: "personal",
+        cloud: Some("session_01DemoApiKeys4Bv"),
+        parent: None,
+        repo: "me/tools",
+        title: "Rename the config keys",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_idle",
+            light: Light::Blue,
+            status: SessionStatus::Exited,
+            age: 9000,
+            events: &[
+                (
+                    8980,
+                    "session.discovered",
+                    || json!({"repo": "me/tools", "branch": "claude/rename-config-keys", "url": "https://claude.ai/code/session_01DemoApiKeys4Bv", "source": "cloud_api", "origin": "claude_code_cli", "parent": null}),
+                ),
+                (
+                    90,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_idle", "source": "cloud_api", "worker": "idle", "connected": false, "needs_action": false, "category": "completed"}),
+                ),
+            ],
+        },
+    },
+];
+
 /// The one session that runs on this machine (`claude` in a local directory), so the fleet
 /// shows the local / cloud badge and the inspector its Where / Directory rows.
 const LOCAL: (&str, &str) = ("flaky", "~/code/acme-api");
@@ -672,7 +874,13 @@ pub async fn run() -> Result<ExitCode> {
     // `NEIL_DEMO_SETUP=plan|missing|empty|safe|nogh|partial|broken`: the onboarding screens on fixtures (no
     // detection, nothing outside the demo dir is read or written), on an empty fleet.
     let setup_kind = std::env::var("NEIL_DEMO_SETUP").ok();
-    let seeds: &[Seed] = if setup_kind.is_some() { &[] } else { SEEDS };
+    let seeds: &[Seed] = if setup_kind.is_some() {
+        &[]
+    } else if std::env::var_os("NEIL_DEMO_CLOUDAPI").is_some() {
+        API_SEEDS
+    } else {
+        SEEDS
+    };
     for s in seeds {
         let parent = s.parent.and_then(|p| ids.get(p).cloned());
         let id = match &s.kind {

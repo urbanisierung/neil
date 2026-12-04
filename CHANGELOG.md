@@ -17,6 +17,7 @@ All notable changes to this project are documented here.
 
 ### Fixes
 
+- Cloud sessions (`cloud_api`): a child session is drawn with a real link ("child (real link)"), not "same branch (inferred)"; a session whose last turn failed reads "failed", not "exited"; the centre pane says "Last commit: …" only for rows found from their commits. Screenshots 150-153.
 - Cloud sessions: `cloud_quiet` (a discovered session with no push for under 24 h) is grey, not blue, so it no longer counts as "review". Push age says nothing about the turn; the `cloud_api` source gives the real state (`cloud_idle` is the blue one). A config that defines its own `cloud_quiet` state keeps its light.
 - Rules: compiled expressions are kept in a process-wide cache by their text (at most 512, emptied when full), so compiling a config again (start, reload, validation) parses each expression once. Results are unchanged.
 - Cloud discovery: a repository named in `source.repos`, `[[repos]]` or a profile's `repos` no longer makes every `claude/*` branch in it yours. Only branches you pushed (activity API or your own event feed) are adopted, so a colleague's sessions in a shared repository never appear; with no ownership information nothing is adopted. Sessions Neil already follows there keep their activity.

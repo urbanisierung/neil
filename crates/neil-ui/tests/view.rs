@@ -742,8 +742,25 @@ fn unattached_cloud_sessions_show_their_cloud_signal_not_exited() {
     );
     let e = empty_terminal(&v, &SessionDetail::default(), &km, &c);
     assert_eq!(e.title, "Running in the cloud");
-    assert!(e.body.contains("fix-retry") && e.body.contains("Retry with jitter"));
+    // busy / idle is not read from commits: the title is no "last commit"
+    assert!(e.body.contains("fix-retry") && !e.body.contains("Last commit"));
     assert!(!e.body.contains("ended"));
+    // a row found from its commits is titled by the last one
+    let mut q = v.clone();
+    q.facts.state = "cloud_quiet".into();
+    let eq = empty_terminal(&q, &SessionDetail::default(), &km, &c);
+    assert!(eq.body.contains("Last commit: Retry with jitter."));
+    // a cloud session whose last turn failed reads "failed", not "exited"
+    let mut f = v.clone();
+    f.facts.state = "cloud_failed".into();
+    let bf = board(&c, std::slice::from_ref(&f), BoardFilter::default());
+    let mut rf = fleet_rows(&bf, None);
+    annotate_rows(&mut rf, std::slice::from_ref(&f), 0, &[]);
+    let subf = &rf.iter().find(|r| r.id.is_some()).unwrap().sub;
+    assert!(
+        subf.contains("failed") && !subf.contains("exited"),
+        "{subf}"
+    );
     let b = board(&c, std::slice::from_ref(&v), BoardFilter::default());
     let mut rows = fleet_rows(&b, None);
     annotate_rows(&mut rows, std::slice::from_ref(&v), 0, &[]);

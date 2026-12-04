@@ -114,6 +114,10 @@ them, or you are not signed in, or your organization turned cloud sessions off, 
 reason once to the log and the GitHub discovery below does the work as before. Keep both
 sources in the config. Check your machine with `bash scripts/probe-cloud-api.sh`.
 
+![The sessions of the claude login](screenshots/150-cloud-api-tree.png)
+
+![The cloud.api check](screenshots/153-doctor-cloud-api.png)
+
 Not done yet: the title of a row does not follow a rename at claude.ai. Outside
 `neil doctor cloud`, a refusal is in the log only (no Setup status row).
 
