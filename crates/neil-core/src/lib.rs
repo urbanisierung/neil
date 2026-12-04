@@ -6,6 +6,7 @@ pub mod cloud_api;
 pub mod cloud_discovery;
 pub mod cloud_hook;
 pub mod config;
+pub mod deeplink;
 pub mod diary;
 pub mod error;
 pub mod event;
