@@ -20,7 +20,9 @@ use neil_runner::{
 use neil_storage::{
     Db, ResumeState, SessionFilter, SessionRow, SessionStatus, StorageError, ThreadRow,
 };
-use neil_vt::{DecisionKind, ProbePatterns, Size, VtEngine, decision, render_html_trimmed};
+use neil_vt::{
+    DecisionKind, InputModes, ProbePatterns, Size, VtEngine, decision, render_html_trimmed,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -198,6 +200,8 @@ pub(crate) struct Live {
     vt: Arc<Mutex<Box<dyn VtEngine>>>,
     /// Shared with [`Pump`]: drained outside the global `live` lock.
     out: Arc<Mutex<Out>>,
+    /// Shared with [`Pump`]: see [`Shown`].
+    shown: Arc<Mutex<Shown>>,
     exit: Option<oneshot::Receiver<ExitStatus>>,
     pid: u32,
     watch: WatchState,
@@ -261,13 +265,15 @@ pub const BRIDGE_TIMEOUT: Duration = Duration::from_secs(10);
 /// the next run. Keeps any one caller short while a session floods.
 const PUMP_BUDGET: usize = 1 << 20;
 /// Most output bytes a UI call ([`Orchestrator::live_vt`], guards) feeds before reading:
-/// one slice. Enough for an echo or a prompt; the pump thread takes the bulk of a flood,
-/// so a screen read never parses a flood on the caller's thread.
+/// one slice, and only when no more than that is waiting (an echo, a prompt). A flood is
+/// left to the pump thread, so a screen read never parses one on the caller's thread.
 const UI_PUMP_BUDGET: usize = FEED_SLICE;
 /// Most bytes fed to a terminal per hold of its lock. The backend hands output over in
 /// chunks of up to 256 KB; parsing one under the lock kept every screen read waiting for
 /// it (a flood stalled the UI's reads for up to a second on a slow, debug-built runner).
-const FEED_SLICE: usize = 16 << 10;
+/// Smaller slices cost pump throughput (the engine digests the screen after each feed):
+/// 1 MB in debug takes 338 ms in 16 KB slices, 353 ms in 8 KB, 382 ms in 4 KB.
+const FEED_SLICE: usize = 8 << 10;
 
 /// A session's received output not yet fed to its terminal.
 pub(crate) struct Out {
@@ -296,6 +302,27 @@ impl Out {
     fn is_empty(&self) -> bool {
         self.carry.is_empty() && self.rx.is_empty()
     }
+
+    /// More is waiting than a UI call feeds: the rest of a cut chunk, or several chunks.
+    fn flooding(&self) -> bool {
+        !self.carry.is_empty() || self.rx.len() > 1
+    }
+}
+
+/// What UI calls last read from a session's terminal. Answered again while the terminal is
+/// busy taking output, so a UI call never waits for the parser; the HTML is also reused
+/// while the screen has not changed.
+#[derive(Default)]
+pub(crate) struct Shown {
+    html: Option<ShownHtml>,
+    modes: Option<InputModes>,
+}
+
+struct ShownHtml {
+    generation: u64,
+    size: Size,
+    html: String,
+    scrollback: usize,
 }
 
 /// What draining one session's output needs, taken under the global `live` lock and run
@@ -304,6 +331,7 @@ impl Out {
 pub(crate) struct Pump {
     out: Arc<Mutex<Out>>,
     vt: Arc<Mutex<Box<dyn VtEngine>>>,
+    shown: Arc<Mutex<Shown>>,
 }
 
 impl Pump {
@@ -314,9 +342,17 @@ impl Pump {
         self.run_budget(PUMP_BUDGET)
     }
 
-    /// [`Self::run`] with a smaller budget, for callers on the UI's path: the pump thread
-    /// takes the bulk of a flood, a screen read takes only what fits in [`UI_PUMP_BUDGET`].
+    /// [`Self::run`] for callers on the UI's path: feeds what fits in [`UI_PUMP_BUDGET`]
+    /// when that is all that is waiting, else nothing (the pump thread takes a flood).
     pub(crate) fn run_ui(&self) -> bool {
+        let flooding = match self.out.try_lock() {
+            Ok(g) => g.flooding(),
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner().flooding(),
+            Err(std::sync::TryLockError::WouldBlock) => return false,
+        };
+        if flooding {
+            return true;
+        }
         self.run_budget(UI_PUMP_BUDGET)
     }
 
@@ -343,6 +379,61 @@ impl Pump {
         }
         !out.is_empty()
     }
+
+    /// The terminal for a UI read, or `None` when the pump is feeding it right now and
+    /// `cached` can answer instead (no wait for the parser).
+    fn try_vt(&self, cached: bool) -> Option<MutexGuard<'_, Box<dyn VtEngine>>> {
+        match self.vt.try_lock() {
+            Ok(g) => Some(g),
+            Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) if cached => None,
+            Err(std::sync::TryLockError::WouldBlock) => Some(lock(&self.vt)),
+        }
+    }
+
+    /// HTML of the live screen and the scrollback length; rendered once per screen
+    /// generation. While output is being fed, the last HTML read (at most one
+    /// [`FEED_SLICE`] behind).
+    fn live_html(&self) -> (String, usize) {
+        let cached = lock(&self.shown).html.is_some();
+        let Some(vt) = self.try_vt(cached) else {
+            if let Some(h) = &lock(&self.shown).html {
+                return (h.html.clone(), h.scrollback);
+            }
+            return self.live_html();
+        };
+        let (generation, size, scrollback) = (vt.generation(), vt.size(), vt.scrollback_len());
+        let mut shown = lock(&self.shown);
+        if let Some(h) = shown
+            .html
+            .as_mut()
+            .filter(|h| h.generation == generation && h.size == size)
+        {
+            h.scrollback = scrollback;
+            return (h.html.clone(), scrollback);
+        }
+        let html = render_html_trimmed(&**vt, &Default::default());
+        shown.html = Some(ShownHtml {
+            generation,
+            size,
+            html: html.clone(),
+            scrollback,
+        });
+        (html, scrollback)
+    }
+
+    /// The terminal's input modes; while output is being fed, the last modes read.
+    pub(crate) fn input_modes(&self) -> InputModes {
+        let cached = lock(&self.shown).modes;
+        match self.try_vt(cached.is_some()) {
+            Some(vt) => {
+                let m = vt.input_modes();
+                lock(&self.shown).modes = Some(m);
+                m
+            }
+            None => cached.unwrap_or_default(),
+        }
+    }
 }
 
 impl Live {
@@ -350,6 +441,7 @@ impl Live {
         Pump {
             out: self.out.clone(),
             vt: self.vt.clone(),
+            shown: self.shown.clone(),
         }
     }
 }
@@ -1025,6 +1117,7 @@ impl Orchestrator {
                             cols: size.cols,
                         }))),
                         out: Arc::new(Mutex::new(Out::new(sp.output))),
+                        shown: Arc::default(),
                         exit: Some(sp.exit),
                         pid: sp.pid,
                         watch: WatchState::default(),
@@ -1640,16 +1733,19 @@ impl Orchestrator {
     /// bottom (clamped), plus the largest useful `back`. Read-only: the terminal is never
     /// scrolled, so probes, guards and answers keep judging the live screen.
     pub fn vt_html_at(&self, id: &SessionId, back: usize) -> Option<(String, usize)> {
-        let vt = self.live_vt(id)?;
-        let vt = lock(&vt);
-        let o = Default::default();
+        let p = self.live_pump(id)?;
+        if back > 0 {
+            // A scrolled view is a copy of the screen and its history, rendered fresh.
+            let vt = lock(&p.vt);
+            if let Some((view, _)) = vt.scrollback_view(back) {
+                return Some((
+                    render_html_trimmed(&*view, &Default::default()),
+                    vt.scrollback_len(),
+                ));
+            }
+        }
         // The live view (every ordinary render) must not copy the screen and its history.
-        let view = (back > 0).then(|| vt.scrollback_view(back)).flatten();
-        let html = match view {
-            Some((view, _)) => render_html_trimmed(&*view, &o),
-            None => render_html_trimmed(&**vt, &o),
-        };
-        Some((html, vt.scrollback_len()))
+        Some(p.live_html())
     }
 
     /// Lines of the session's terminal history (scrollback + live screen) that contain
@@ -1688,9 +1784,14 @@ impl Orchestrator {
     /// The session's terminal with all output received so far fed to it. The global `live`
     /// lock is held only to clone the handles.
     pub(crate) fn live_vt(&self, id: &SessionId) -> Option<Arc<Mutex<Box<dyn VtEngine>>>> {
+        self.live_pump(id).map(|p| p.vt)
+    }
+
+    /// The session's pump after feeding what a UI call may ([`Pump::run_ui`]).
+    pub(crate) fn live_pump(&self, id: &SessionId) -> Option<Pump> {
         let p = lock(&self.live).get(id)?.pump_handle();
         p.run_ui();
-        Some(p.vt)
+        Some(p)
     }
 
     /// Drains one session's received output outside the global `live` lock.

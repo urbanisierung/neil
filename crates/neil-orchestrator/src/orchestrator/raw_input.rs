@@ -45,8 +45,7 @@ impl Orchestrator {
     /// The input modes the session's application set (cursor keys, bracketed paste,
     /// mouse), after everything received so far. `None` when it is not running here.
     pub fn input_modes(&self, id: &SessionId) -> Option<InputModes> {
-        let vt = self.live_vt(id)?;
-        Some(lock(&vt).input_modes())
+        Some(self.live_pump(id)?.input_modes())
     }
 }
 
