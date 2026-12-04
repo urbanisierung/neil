@@ -144,7 +144,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 |---|---|---|
 | `global.claude_bin` | The Claude Code program Neil runs for every session. | `claude` (on PATH) |
 | `global.opencode_bin` | The opencode program Neil runs for opencode sessions. | `opencode` (on PATH) |
-| `global.data_dir` | Folder for Neil's database, logs and backups. A named instance (`neil --instance NAME`) uses `<data_dir>/instances/NAME`. | `~/.local/share/neil` |
+| `global.data_dir` | Folder for Neil's database, logs and backups (`--instance NAME`: its `instances/NAME`). | `~/.local/share/neil` |
 | `global.max_concurrent_sessions` | How many sessions run at once; more wait in line. | `4` |
 | `global.default_environment` | The environment a new session uses when you name none. | `default` |
 | `global.default_profile` | The Claude login used when you name none; needed with several profiles. | the only profile |
@@ -259,7 +259,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `write.<n>.shape` | A kind of text Neil may type into a session. | built-in set |
 | `write.<n>.verify` | The check Neil runs after typing that kind of text. | built-in set |
 | `surface.web.enabled` | A read-only page of your fleet on this computer only. | `false` |
-| `surface.web.port` | Port of that page (always 127.0.0.1). `0` = a free port, written to `<data_dir>/web.port`. A taken port falls back to a free one with a message. | `7341`; `0` in a named instance |
+| `surface.web.port` | Port of that page (always 127.0.0.1); `0` = a free port (see `web.port`). | `7341`; `0` in a named instance |
 | `surface.web.fields` | What the page may show; can only be less than the built-in limit. | none |
 | `surface.web.verbs` | What the page may do; can only be less than the built-in limit. | none |
 | `surface.remote.enabled` | Remote control through bridges. | `false` |
