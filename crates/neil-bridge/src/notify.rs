@@ -48,11 +48,17 @@ pub enum Kind {
     Subscription,
     /// The day's estimated cost passed `[ledger] daily_warn_usd`.
     BudgetWarn,
+    /// A plan limit window crossed its warning level.
+    LimitWarn,
+    /// A plan limit window is reached.
+    LimitHit,
+    /// A reached plan limit window is open again.
+    LimitReset,
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 9] = [
+    pub const ALL: [Kind; 12] = [
         Kind::QuestionWaiting,
         Kind::SessionDone,
         Kind::SessionFailed,
@@ -61,6 +67,9 @@ impl Kind {
         Kind::WorkflowDone,
         Kind::Subscription,
         Kind::BudgetWarn,
+        Kind::LimitWarn,
+        Kind::LimitHit,
+        Kind::LimitReset,
         Kind::Test,
     ];
     pub fn as_str(self) -> &'static str {
@@ -73,6 +82,9 @@ impl Kind {
             Kind::WorkflowDone => "workflow_done",
             Kind::Subscription => "subscription",
             Kind::BudgetWarn => "budget_warn",
+            Kind::LimitWarn => "limit_warn",
+            Kind::LimitHit => "limit_hit",
+            Kind::LimitReset => "limit_reset",
             Kind::Test => "test",
         }
     }

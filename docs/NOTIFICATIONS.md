@@ -47,7 +47,8 @@ needs_me = "question_waiting"
 
 Kinds: `question_waiting`, `session_done`, `session_failed`, `ci_failed`, `review_comment`,
 `workflow_done`, `subscription`, `budget_warn` (the day's estimated cost passed
-`[ledger] daily_warn_usd`, once per day) and `test` (used by `neil notify test`).
+`[ledger] daily_warn_usd`, once per day), `limit_warn`, `limit_hit`, `limit_reset` (a plan
+limit window passed its warning level, was reached, or opened again) and `test` (used by `neil notify test`).
 An attention rule's kind is its `[notify.rules]` entry, else guessed from its name
 (`ci`+`fail`, `review`, `workflow`, `fail`, `done`, `wait`/`need`/`question`), else
 red light ⇒ `question_waiting`, otherwise `session_done`.

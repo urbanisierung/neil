@@ -296,4 +296,6 @@ fn kinds_match_the_config_list() {
         NotifyKind::parse("budget_warn"),
         Some(NotifyKind::BudgetWarn)
     );
+    assert_eq!(NotifyKind::parse("limit_hit"), Some(NotifyKind::LimitHit));
+    assert_eq!(NotifyKind::LimitReset.as_str(), "limit_reset");
 }

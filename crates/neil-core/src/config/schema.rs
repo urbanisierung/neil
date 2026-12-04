@@ -700,7 +700,7 @@ pub struct Config {
 }
 
 /// Event kinds a native notification can announce (`[notify.kinds.<kind>]`).
-pub const NOTIFY_KINDS: [&str; 9] = [
+pub const NOTIFY_KINDS: [&str; 12] = [
     "question_waiting",
     "session_done",
     "session_failed",
@@ -709,6 +709,9 @@ pub const NOTIFY_KINDS: [&str; 9] = [
     "workflow_done",
     "subscription",
     "budget_warn",
+    "limit_warn",
+    "limit_hit",
+    "limit_reset",
     "test",
 ];
 pub const NOTIFY_URGENCIES: [&str; 3] = ["low", "normal", "critical"];

@@ -11,12 +11,27 @@ use std::time::Duration;
 /// Seconds between passes over the running local sessions.
 const TICK: Duration = Duration::from_secs(60);
 
-fn send_budget(title: &str, body: &str) -> bool {
-    use neil_bridge::{NotifyKind as Kind, NotifyOutcome as Outcome, NotifyRequest};
+fn send_kind(kind: neil_bridge::NotifyKind, title: &str, body: &str) -> bool {
+    use neil_bridge::{NotifyOutcome as Outcome, NotifyRequest};
     matches!(
-        neil_bridge::send_notification(&NotifyRequest::new(Kind::BudgetWarn, title, body)),
+        neil_bridge::send_notification(&NotifyRequest::new(kind, title, body)),
         Ok(Outcome::Shown)
     )
+}
+
+fn send_budget(title: &str, body: &str) -> bool {
+    send_kind(neil_bridge::NotifyKind::BudgetWarn, title, body)
+}
+
+fn send_limit(e: limits_cmd::Event, title: &str, body: &str) -> bool {
+    use limits_cmd::Event;
+    use neil_bridge::NotifyKind as Kind;
+    let kind = match e {
+        Event::Warn => Kind::LimitWarn,
+        Event::Hit => Kind::LimitHit,
+        Event::Reset => Kind::LimitReset,
+    };
+    send_kind(kind, title, body)
 }
 
 /// Seconds between limit checks. Reads the database only: no process, no network.
@@ -38,7 +53,7 @@ fn spawn_limits(ctx: &Arc<HubCtx>) {
             let v = tokio::task::spawn_blocking(move || {
                 let (offset, now) = (local_offset(), now_unix());
                 let v = limits_cmd::view(&c.db, &c.cfg, now, offset);
-                limits_cmd::notify_pass(&c.db, &v, now, offset, &send_budget);
+                limits_cmd::notify_pass(&c.db, &v, now, offset, &send_limit);
                 v
             })
             .await;

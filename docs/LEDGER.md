@@ -69,11 +69,13 @@ line at the top of the list.
   reached at 13:05, 50 min before the reset") is our estimate, starts with the word `estimate`,
   and is left out when there is too little data. It needs hourly token history (`usage_hour`).
 * **Notifications.** When a line crosses 75 % (warn), reaches 100 % or `rejected` (hit), or
-  opens again after a hit (reset). They use the `budget_warn` kind, so the `[notify]` switches for
-  that kind apply. Old data never notifies. A notification that was not shown is tried again.
+  opens again after a hit (reset). They use the kinds `limit_warn`, `limit_hit` and `limit_reset`, so the `[notify.kinds]`
+  switches for those kinds apply. Old data never notifies. A notification that was not shown is tried again.
 * **Queue hook.** `limits_cmd::queue_gate(db, cfg, profile, now)` answers `Go` or
   `Wait { until, why }`. It blocks only on a fresh limit that is reached (100 % or rejected),
-  never on a warning. It reads the database only.
+  never on a warning. It reads the database only. The orchestrator asks it before queued work
+  starts (`Orchestrator::set_queue_gate`); on `Wait` the session stays queued and is looked at
+  again on the next pass. Nothing sleeps.
 * **Where the data comes from.** The cloud host stores the last `get_usage` answer
   (`limits_snapshot`, source `get_usage`) and `rate_limit_event` rows (`limits`, source
   `rate_limit_event`). The status line fallback writes `limits` rows with another source. This

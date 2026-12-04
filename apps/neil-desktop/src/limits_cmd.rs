@@ -24,6 +24,7 @@ pub struct Owned {
     pub seen_at: i64,
     pub live: Option<LiveStatus>,
     pub tokens: Vec<HourBucket>,
+    pub spend: Vec<HourBucket>,
 }
 
 fn live_of(r: &LimitRow) -> LiveStatus {
@@ -96,24 +97,31 @@ pub fn gather(db: &Db, cfg: &Config, now: i64) -> Vec<Owned> {
             });
         let from = (now / 3600 - HISTORY_HOURS) * 3600;
         let mut tokens: std::collections::BTreeMap<i64, f64> = Default::default();
+        let mut spend: std::collections::BTreeMap<i64, f64> = Default::default();
         for h in db
             .usage_hours(Some(&p), from, now + 3600)
             .unwrap_or_default()
-            .into_iter()
-            // per-hour spend rows (cloud_api_source::SPEND_MODEL_PREFIX) are money, not tokens
-            .filter(|h| !h.model.starts_with("spend:"))
         {
-            *tokens.entry(h.hour / 3600).or_default() += (h.input + h.output) as f64;
+            // per-hour spend rows (cloud_api_source::SPEND_MODEL_PREFIX) are money (`input` in
+            // minor units), not tokens
+            if h.model.starts_with("spend:") {
+                *spend.entry(h.hour / 3600).or_default() += h.input as f64;
+            } else {
+                *tokens.entry(h.hour / 3600).or_default() += (h.input + h.output) as f64;
+            }
         }
+        let buckets = |m: std::collections::BTreeMap<i64, f64>| -> Vec<HourBucket> {
+            m.into_iter()
+                .map(|(hour, amount)| HourBucket { hour, amount })
+                .collect()
+        };
         out.push(Owned {
             profile: p,
             usage,
             seen_at,
             live,
-            tokens: tokens
-                .into_iter()
-                .map(|(hour, amount)| HourBucket { hour, amount })
-                .collect(),
+            tokens: buckets(tokens),
+            spend: buckets(spend),
         });
     }
     out
@@ -128,7 +136,7 @@ pub fn view_of(owned: &[Owned], now: i64, offset: i32) -> LimitsView {
             seen_at: o.seen_at,
             live: o.live.as_ref(),
             tokens: &o.tokens,
-            spend: &[],
+            spend: &o.spend,
         })
         .collect();
     limits::build(&inputs, now, offset)
@@ -247,7 +255,7 @@ pub fn notify_pass(
     v: &LimitsView,
     now: i64,
     offset: i32,
-    send: &dyn Fn(&str, &str) -> bool,
+    send: &dyn Fn(Event, &str, &str) -> bool,
 ) -> usize {
     let mut sent = 0;
     for l in &v.lines {
@@ -257,7 +265,7 @@ pub fn notify_pass(
         match ev {
             Some(e) => {
                 let (t, b) = message(l, e, offset);
-                if send(&t, &b) {
+                if send(e, &t, &b) {
                     let _ = db.ui_kv_set(&key, next);
                     sent += 1;
                 }
@@ -302,7 +310,6 @@ pub fn gate_of(v: &LimitsView, profile: &str, now: i64) -> Gate {
 }
 
 /// For the queue: read-only and cheap, call it from a blocking context.
-#[allow(dead_code)] // wired by the queue session; see docs/LEDGER.md
 pub fn queue_gate(db: &Db, cfg: &Config, profile: &str, now: i64) -> Gate {
     gate_of(&view(db, cfg, now, 0), profile, now)
 }
@@ -355,6 +362,44 @@ mod tests {
         let j: serde_json::Value = serde_json::from_str(&render(&v, true)).unwrap();
         assert_eq!(j["lines"][0]["window"], "spend");
         assert!(j["lines"][0]["forecast_estimate"].is_null());
+    }
+
+    #[test]
+    fn spend_rows_feed_the_spend_forecast_not_the_tokens() {
+        let db = Db::open_in_memory().unwrap();
+        db.put_limit_snapshot(&neil_storage::LimitSnapshot {
+            profile: "default".into(),
+            source: SRC_USAGE.into(),
+            seen_at: NOW - 10,
+            raw: include_str!(
+                "../../../crates/neil-core/src/ledger/fixtures/get_usage_enterprise.json"
+            )
+            .into(),
+        })
+        .unwrap();
+        let row = |hour: i64, model: &str, input: u64| neil_storage::UsageHourRow {
+            profile: "default".into(),
+            hour,
+            model: model.into(),
+            input,
+            output: 0,
+            cache_read: 0,
+            cache_write_5m: 0,
+            cache_write_1h: 0,
+            messages: 1,
+        };
+        db.add_usage_hour(&row(NOW / 3600 * 3600, "spend:USD", 500))
+            .unwrap();
+        let o = gather(&db, &Config::default(), NOW);
+        assert_eq!(o[0].spend.len(), 1);
+        assert_eq!(o[0].spend[0].amount, 500.0);
+        assert!(o[0].tokens.is_empty());
+        let v = view_of(&o, NOW, 0);
+        assert!(
+            v.lines[0].forecast.is_empty() || v.lines[0].forecast.starts_with("estimate"),
+            "{}",
+            v.lines[0].forecast
+        );
     }
 
     #[test]
@@ -449,12 +494,12 @@ mod tests {
         );
         let v = view(&db, &Config::default(), NOW, 0);
         let seen = RefCell::new(vec![]);
-        let no = |t: &str, _: &str| {
+        let no = |_: Event, t: &str, _: &str| {
             seen.borrow_mut().push(t.to_string());
             false
         };
         assert_eq!(notify_pass(&db, &v, NOW, 0, &no), 0);
-        let yes = |t: &str, _: &str| {
+        let yes = |_: Event, t: &str, _: &str| {
             seen.borrow_mut().push(t.to_string());
             true
         };
