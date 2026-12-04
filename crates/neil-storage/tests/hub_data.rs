@@ -256,6 +256,18 @@ fn ui_kv_get_set() {
     assert_eq!(db.ui_kv_get("k").unwrap().as_deref(), Some("2"));
 }
 
+/// A file database has a `query_only` reader: a view setting must go through the writer.
+#[test]
+fn ui_kv_set_works_on_a_file_database() {
+    let d = tempfile::tempdir().unwrap();
+    let db = Db::open(&d.path().join("neil.db")).unwrap();
+    db.ui_kv_set("ui.last_view", "ledger").unwrap();
+    assert_eq!(
+        db.ui_kv_get("ui.last_view").unwrap().as_deref(),
+        Some("ledger")
+    );
+}
+
 #[test]
 fn ingest_is_idempotent_and_resume_overlap_not_double_counted() {
     use neil_core::ledger::paths::TranscriptFile;

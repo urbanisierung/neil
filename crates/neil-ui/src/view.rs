@@ -746,7 +746,8 @@ pub fn usage_pill(st: &UiState) -> Pill {
     Pill {
         active: light == Some(Light::Red),
         light,
-        label: v.pill(),
+        // `pill()` joins windows with two spaces, which HTML collapses: a visible separator.
+        label: v.pill().replace("  ", " | "),
         action: Some(Action::GoView(crate::registry::ViewId::Ledger)),
     }
 }
@@ -3089,5 +3090,31 @@ pub fn reduce_local(st: &mut UiState, a: Action, ctx: &crate::ReduceCtx) -> Vec<
             vec![Cmd::Local(LocalCmd::Close)]
         }
         _ => vec![],
+    }
+}
+
+/// The centre pane of a waiting cloud session that asks you to run something locally: the
+/// question in words, the keys that act on it (the card on the right has the command).
+pub fn local_empty(c: &LocalCard, km: &Keymap) -> EmptyState {
+    let mut body = if c.question.is_empty() {
+        "The session waits for you to run a command on your machine.".to_string()
+    } else {
+        c.question.clone()
+    };
+    body.push_str(
+        " The command is on the card on the right. Neil puts it on a terminal's prompt line; \
+         nothing runs until you press Enter there.",
+    );
+    EmptyState {
+        title: "Asks you to run something locally".into(),
+        body,
+        hints: [
+            fixed("Enter", "open a local terminal with it"),
+            hint(km, &Action::OpenClaude, "open on claude.ai"),
+            hint(km, &Action::LocalSkip, "skip"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
     }
 }

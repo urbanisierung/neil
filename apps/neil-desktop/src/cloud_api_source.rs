@@ -390,22 +390,19 @@ impl CloudApiSource {
     }
 }
 
-// The inspector card (roadmap-next wave 3, K) constructs it; until then only tests do.
-#[cfg_attr(not(test), allow(dead_code))]
 /// Reads one transcript page of a cloud session (blocking: starts one helper). Built from the
 /// login's `CloudHostSpec` with `neil_backend::cloud_transcript`.
 pub type Transcriber =
     Arc<dyn Fn(&str) -> Result<cloud_api::TranscriptPage, CloudHostError> + Send + Sync>;
 
-// The inspector card (roadmap-next wave 3, K) constructs it; until then only tests do.
-#[cfg_attr(not(test), allow(dead_code))]
+// Used by the window's request card (`local_request_hook`); the headless build has no card.
+#[cfg_attr(not(any(test, feature = "gui")), allow(dead_code))]
 type Cached = (Option<i64>, Option<LocalRequest>);
 
 /// Most sessions whose answer is kept.
 const MAX_CACHED: usize = 128;
 
-// The inspector card (roadmap-next wave 3, K) constructs it; until then only tests do.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(any(test, feature = "gui")), allow(dead_code))]
 /// Steps 1-2 of the hand-off: the local request of a `cloud_waiting` session, read when its row
 /// is opened or shown in the inbox. One transcript read per session and `last_event_at`; a
 /// failed read is kept too, so a card drawn many times a second never polls the service.
@@ -415,8 +412,7 @@ pub struct LocalRequests {
     cache: Mutex<HashMap<String, Cached>>,
 }
 
-// The inspector card (roadmap-next wave 3, K) constructs it; until then only tests do.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(any(test, feature = "gui")), allow(dead_code))]
 impl LocalRequests {
     pub fn new(transcriber: Transcriber) -> Self {
         Self {
@@ -453,6 +449,34 @@ impl LocalRequests {
         found
     }
 }
+
+/// The window's `local_request` hook: one [`LocalRequests`] per claude login of `cfg`, each
+/// reading with that login's own CLI (Neil reads no token). A profile with no login of its
+/// own uses none: no request is shown.
+#[cfg(feature = "gui")]
+pub fn local_request_hook(cfg: &neil_core::config::Config) -> Arc<neil_ui::gui::LocalRequestFn> {
+    let readers: Vec<(Vec<String>, LocalRequests)> = crate::source::cloud_api_logins(cfg)
+        .into_iter()
+        .map(|l| {
+            let profiles = std::iter::once(l.profile.clone()).chain(l.serves).collect();
+            let spec = l.spec;
+            let t: Transcriber = Arc::new(move |id: &str| {
+                neil_backend::cloud_transcript(&spec, id, TRANSCRIPT_PAGE)
+            });
+            (profiles, LocalRequests::new(t))
+        })
+        .collect();
+    Arc::new(move |profile: &str, cloud_id: &str, at: Option<i64>| {
+        readers
+            .iter()
+            .find(|(p, _)| p.iter().any(|x| x == profile))
+            .and_then(|(_, r)| r.get(cloud_id, at))
+    })
+}
+
+/// Entries read per transcript page (the last answer is near the end).
+#[cfg(feature = "gui")]
+const TRANSCRIPT_PAGE: u32 = 50;
 
 /// `usage_hour.model` of the per-hour spend of an enterprise login (`input` = minor units spent
 /// in that hour; the other columns stay 0). Feeds `limits::forecast_spend`.

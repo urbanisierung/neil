@@ -4463,6 +4463,7 @@ dependencies = [
  "criterion",
  "dioxus",
  "dioxus-native",
+ "neil-backend",
  "neil-board",
  "neil-core",
  "neil-narro",

@@ -64,13 +64,14 @@ impl Db {
 
     pub fn ui_kv_get(&self, key: &str) -> Result<Option<String>> {
         Ok(self
-            .conn()
+            .rconn()
             .query_row("SELECT value FROM ui_kv WHERE key=?1", [key], |r| r.get(0))
             .optional()?)
     }
 
     pub fn ui_kv_set(&self, key: &str, value: &str) -> Result<()> {
-        self.rconn().execute(
+        // A write: the writer connection (the reader is `query_only`).
+        self.conn().execute(
             "INSERT INTO ui_kv(key,value) VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             params![key, value],
         )?;

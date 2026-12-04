@@ -50,7 +50,7 @@ fn usage_pill_shows_the_active_profile_and_its_worst_level() {
         ..Default::default()
     };
     let p = usage_pill(&st);
-    assert_eq!(p.label, "5h 80% · 14:20  7d 31% · 14:20");
+    assert_eq!(p.label, "5h 80% · 14:20 | 7d 31% · 14:20");
     assert_eq!(p.light, Some(Light::Yellow));
     // red from 90 % or rejected
     st.profile = "home".into();

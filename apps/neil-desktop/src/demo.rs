@@ -472,6 +472,20 @@ const SEEDS: &[Seed] = &[
     },
 ];
 
+/// The demo's transcript reader: the waiting docs session asks to run a command locally.
+/// Never starts claude.
+fn demo_local_request(
+    _profile: &str,
+    cloud_id: &str,
+    _at: Option<i64>,
+) -> Option<neil_orchestrator::handoff::LocalRequest> {
+    (cloud_id == "session_01DemoApiDocs8Lw").then(|| neil_orchestrator::handoff::LocalRequest {
+        question: "The docs build needs the private schema package. Please run this on your machine and paste the output: it checks your npm login and regenerates the API reference.".into(),
+        command: "npm whoami --registry https://npm.acme.dev\nnpm run docs:api".into(),
+        explicit: true,
+    })
+}
+
 /// `NEIL_DEMO_CLOUDAPI=1`: a fleet as the `cloud_api` source builds it (the session list of the
 /// claude login): a running root with two real children (idle, waiting), a phone session with
 /// no commit that waits for the user, a failed one, one with no state, one idle.
@@ -1041,7 +1055,7 @@ pub async fn run() -> Result<ExitCode> {
             w.runner.clone(),
             config_home,
         )
-        .hooks(),
+        .hooks_with(Some(Arc::new(demo_local_request))),
     );
 
     let stop = CancellationToken::new();
@@ -1190,6 +1204,19 @@ fn day(now: i64, days: i64) -> String {
 fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> Result<()> {
     use neil_storage::{ExtPrRow, SessionSummaryRow, SubRow, UsageDayRow};
     let sid = |k: &str| ids.get(k).map(|i| i.as_str().to_string());
+    // --- plan limits (the top-bar usage pill): as the status line reports them.
+    for (window, pct, resets) in [("five_hour", 62.0, 6000), ("seven_day", 31.0, 3 * 86_400)] {
+        db.put_limit(&neil_storage::LimitRow {
+            profile: "work".into(),
+            window: window.into(),
+            used_pct: Some(pct),
+            status: "allowed".into(),
+            resets_at: Some(now + resets),
+            source: "status_line".into(),
+            seen_at: now - 120,
+            raw: String::new(),
+        })?;
+    }
     // --- ledger: local sessions only (cloud sessions have no usage: their cost is "unknown").
     // Three finished local sessions sit in the archive; "Fix flaky upload test" is running.
     let mut owners = vec![];

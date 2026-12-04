@@ -146,8 +146,17 @@ impl Hub {
         r
     }
 
-    /// The window's hooks onto this hub.
+    /// The window's hooks onto this hub. Cloud transcripts are read with each login's CLI.
     pub fn hooks(self) -> neil_ui::gui::HubHooks {
+        let lr = crate::cloud_api_source::local_request_hook(&self.ctx.cfg);
+        self.hooks_with(Some(lr))
+    }
+
+    /// [`Self::hooks`] with another transcript reader (the demo's starts no claude).
+    pub fn hooks_with(
+        self,
+        local_request: Option<Arc<neil_ui::gui::LocalRequestFn>>,
+    ) -> neil_ui::gui::HubHooks {
         let hub = Arc::new(self);
         let (l, s, k, d) = (hub.clone(), hub.clone(), hub.clone(), hub.clone());
         neil_ui::gui::HubHooks {
@@ -157,6 +166,7 @@ impl Hub {
             save_view: Arc::new(move |v| s.save_view(v)),
             set_kv: Arc::new(move |key, value| k.set_kv(key, value)),
             diary: Arc::new(move |c| d.diary(c)),
+            local_request,
         }
     }
 }

@@ -616,3 +616,12 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .hub-name.guide-name { width: 290px; white-space: normal; overflow: visible; }
 .hub-tag.guide-tag, .cap-status.guide-tag { flex: none; min-width: 0; width: auto; justify-content: flex-start; padding: 1px 8px; align-self: flex-start; border-radius: 10px; }
 .hub-purpose.guide-line { padding-left: 300px; white-space: normal; overflow: visible; }
+/* Cloud hand-off: request card, local terminal tab, result preview (roadmap-next 4.2). */
+.local-req { border-left: 3px solid var(--cv-light-red); background: var(--cv-red-bg-soft); display: flex; flex-direction: column; gap: var(--cv-s2); }
+.local-q { font-size: var(--cv-fs-sm); font-weight: 600; overflow-wrap: anywhere; }
+.cmd { margin: 0; padding: var(--cv-s2) var(--cv-s3); border: 1px solid var(--cv-border); border-radius: var(--cv-r-sm); background: var(--cv-bg); color: var(--cv-fg); font-family: var(--cv-mono); font-size: var(--cv-fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.local-note { font-size: var(--cv-fs-xs); }
+.local-tab { flex: none; display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); margin: var(--cv-s2) var(--cv-s4) 0; padding: var(--cv-s1) var(--cv-s3); border: 1px solid var(--cv-border); border-bottom: 2px solid var(--cv-accent); border-radius: var(--cv-r) var(--cv-r) 0 0; background: var(--cv-bg-raised); }
+.local-tab-name { font-weight: 700; font-size: var(--cv-fs-sm); }
+.preview { padding: var(--cv-s3) var(--cv-s4); gap: var(--cv-s2); }
+.preview-text { max-height: 320px; overflow: hidden; }

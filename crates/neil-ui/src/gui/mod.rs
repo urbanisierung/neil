@@ -308,7 +308,15 @@ pub struct HubHooks {
     pub save_view: Arc<SaveViewFn>,
     pub set_kv: Arc<SetKvFn>,
     pub diary: Arc<DiaryFn>,
+    /// The local request of a waiting cloud session (`profile`, claude.ai id, state key):
+    /// one transcript read per state, cached by the app. Blocking: called off the UI thread.
+    pub local_request: Option<Arc<LocalRequestFn>>,
 }
+
+/// See [`HubHooks::local_request`].
+pub type LocalRequestFn = dyn Fn(&str, &str, Option<i64>) -> Option<neil_orchestrator::handoff::LocalRequest>
+    + Send
+    + Sync;
 
 static HUB: Slot<HubHooks> = Slot::new();
 

@@ -21,11 +21,13 @@ zeroize.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "sync", "time"], optional = true }
 dioxus = { version = "=0.8.0-alpha.4", optional = true }
 dioxus-native = { version = "=0.8.0-alpha.4", optional = true }
+# The local terminal of the cloud hand-off (a PTY for the user's shell).
+neil-backend = { workspace = true, optional = true }
 # Native folder picker (XDG desktop portal on Linux, no GTK).
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"], optional = true }
 
 [features]
-gui = ["dep:dioxus", "dep:dioxus-native", "dep:tokio", "dep:rfd"]
+gui = ["dep:dioxus", "dep:dioxus-native", "dep:tokio", "dep:rfd", "dep:neil-backend"]
 
 [dev-dependencies]
 tempfile.workspace = true

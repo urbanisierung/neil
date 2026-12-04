@@ -69,6 +69,41 @@ claude refuses it for accounts that do not have it.
 * No secret is involved. claude and gh use their own logins. Only the claude.ai id and
   PR URLs reach events and the UI.
 
+## A cloud session asks you to run something locally (hand-off)
+
+Design: [roadmap-next 4.2](design/roadmap-next.md). Steps 1-4 are in the window; the
+return routes R1 (Remote Control) and R2 (attach + `SendCloud`) are not built yet, so the
+result goes back by copy (R3).
+
+1. **Read.** When you open a `cloud_waiting` row, the window asks the desktop app's
+   `LocalRequests` (`apps/neil-desktop/src/cloud_api_source.rs`) on a blocking thread. It
+   reads one transcript page with the login's own CLI (`get_cloud_session_transcript`),
+   once per session and state (the last event's time is the key; a failed read is kept too).
+   Nothing polls transcripts. The question is redacted.
+2. **Classify** (`neil_orchestrator::handoff::classify`): the last assistant entry holds a
+   ` ```neil-run ` block, or a shell block plus words such as "on your machine". A hint only.
+3. **Show.** The inspector shows **Asks you to run locally**: the question, the command as
+   text, "asked explicitly" or "a guess", and a red tag for a command only a person can
+   type (a login, a password, a code). The centre pane says the same in words.
+   `Enter` / `Shift+R` open a local terminal, `Shift+O` opens claude.ai, `Shift+X` skips.
+4. **Run.** The local terminal (`crates/neil-ui/src/gui/terminal.rs`) is your `$SHELL`
+   (a known shell by absolute path, else `/bin/sh`; login shell) in a Neil PTY, in the
+   session's checkout when it is inside the profile's `work_dirs`, else the profile's first
+   folder, else home. Its environment is Neil's allowlist only
+   (`neil_backend::shell_command`): no token of Neil's reaches it. The command is pasted
+   as one bracketed paste, with escape sequences and control characters removed, so it
+   cannot end the paste or press Enter; it is pasted only once the shell turned bracketed
+   paste on. **Neil never runs it: your Enter does.** The terminal is a full terminal
+   (interactive commands and logins work). It replaces the centre pane of that cloud
+   session, under a tab bar with its folder. One local terminal at a time.
+   Local surface only: the web surface cannot open it or type into it.
+5. **Preview.** `Ctrl+Enter` (in the terminal, or from the tab bar) captures the output
+   from the line where you first pressed Enter: plain text, secrets masked (`Redactor`),
+   cut to 8 KB keeping the first and last lines. The preview shows the exact text that
+   would leave the machine. `Enter` copies it and opens the session on claude.ai; `Esc`
+   sends nothing. Input typed with echo off (passwords) never reaches the screen, so it is
+   never in the capture.
+
 ## Not verified against a real claude / GitHub
 
 * Whether GitHub search finds the session id inside the `claude.ai/code/session_…` link in

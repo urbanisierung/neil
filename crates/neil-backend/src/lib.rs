@@ -30,4 +30,4 @@ pub use fleet::FleetBackend;
 pub use local_claude::{LOCAL_FORBIDDEN_ARGS, LocalClaudeBackend};
 pub use local_opencode::LocalOpencodeBackend;
 pub use pty::PtyHost;
-pub use shell::{remote_control_command, remote_control_name, shell_command};
+pub use shell::{remote_control_command, remote_control_name, shell_builder, shell_command};

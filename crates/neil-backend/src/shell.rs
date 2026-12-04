@@ -22,6 +22,19 @@ pub fn shell_command(
     }
 }
 
+/// The PTY command for [`shell_command`]'s line: only its environment (nothing inherited
+/// beyond it), started in `cwd`.
+pub fn shell_builder(cl: &CommandLine, cwd: &Path) -> portable_pty::CommandBuilder {
+    let mut cmd = portable_pty::CommandBuilder::new(&cl.program);
+    cmd.args(&cl.args);
+    cmd.env_clear();
+    for (k, v) in &cl.env {
+        cmd.env(k, v);
+    }
+    cmd.cwd(cwd);
+    cmd
+}
+
 const SHELLS: &[&str] = &[
     "sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "nu",
 ];

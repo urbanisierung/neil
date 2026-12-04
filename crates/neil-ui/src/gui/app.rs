@@ -432,6 +432,8 @@ fn Main() -> Element {
             // Bumped when the terminal snapshot changes: history search re-reads only then
             // (or when the query changes).
             let (mut out_gen, mut searched) = (0u64, (u64::MAX, String::new()));
+            // The waiting cloud row whose local request was last asked for, and its state key.
+            let mut asked_local: Option<(SessionId, Option<i64>)> = None;
             let mut sleep_for;
             let mut woke = false;
             loop {
@@ -781,9 +783,36 @@ fn Main() -> Element {
                     }
                 }
                 let back = ui.peek().term_back;
-                let t = sel
-                    .as_ref()
-                    .and_then(|id| (h.term)(id, back).map(|t| (id.clone(), t)));
+                // A cloud session with its local terminal open shows that terminal.
+                let local = sel.as_ref().and_then(super::terminal::shell_of);
+                let t = sel.as_ref().and_then(|id| {
+                    (h.term)(id, back)
+                        .or_else(|| local.as_ref().map(|s| s.snap(back)))
+                        .map(|t| (id.clone(), t))
+                });
+                if let Some(s) = &local {
+                    let grid = view::term_grid(win_w, win_h);
+                    if sized.get(&s.for_id) != Some(&grid) {
+                        sized.insert(s.for_id.clone(), grid);
+                        s.resize(grid.0, grid.1);
+                    }
+                    let ended = s.ended();
+                    if ui
+                        .peek()
+                        .cloud_loop
+                        .shell
+                        .as_ref()
+                        .is_some_and(|t| t.ended != ended)
+                    {
+                        let mut st = ui.write();
+                        if let Some(t) = st.cloud_loop.shell.as_mut() {
+                            t.ended = ended;
+                        }
+                        if ended && matches!(st.mode, Mode::Terminal { .. }) {
+                            st.mode = Mode::Normal;
+                        }
+                    }
+                }
                 // The terminal says how far back it really went: keep the state honest.
                 let real = t.as_ref().map_or(0, |t| t.1.back);
                 if real != back {
@@ -841,6 +870,37 @@ fn Main() -> Element {
                             drop(cur);
                             detail.set((id, d));
                         }
+                    }
+                }
+                // Hand-off steps 1-2: a waiting cloud row, once opened, is read for a request to
+                // run something locally: once per state, off the UI thread, never polled.
+                let want = sel.as_ref().and_then(|id| {
+                    let d = detail.peek();
+                    if d.0.as_ref() != Some(id) {
+                        return None;
+                    }
+                    let vs = views.peek();
+                    let v = vs.iter().find(|v| &v.facts.id == id)?;
+                    let csid = v.cloud_session_id.clone()?;
+                    (v.facts.state == "cloud_waiting").then(|| {
+                        let at = d.1.events.last().map(|e| e.ts.unix_timestamp());
+                        (id.clone(), v.profile.clone(), csid, at)
+                    })
+                });
+                let key = want.as_ref().map(|w| (w.0.clone(), w.3));
+                if key.is_some() && key != asked_local {
+                    asked_local = key;
+                    let hook = super::hub().and_then(|x| x.local_request.clone());
+                    if let (Some((id, profile, csid, at)), Some(f)) = (want, hook) {
+                        let task = h.rt.spawn_blocking(move || f(&profile, &csid, at));
+                        spawn(async move {
+                            if let Ok(r) = tokio::task::unconstrained(task).await {
+                                let mut st = ui.write();
+                                if st.selected.as_ref() == Some(&id) {
+                                    st.cloud_loop.req = r.map(|r| (id, r));
+                                }
+                            }
+                        });
                     }
                 }
                 tick = tick.wrapping_add(1);
@@ -1212,6 +1272,18 @@ fn Main() -> Element {
                 }
                 continue;
             }
+            // The local terminal of the cloud hand-off lives here, not in the orchestrator.
+            if let Cmd::Local(c) = cmd {
+                let grid = view::term_grid(foot_w(), *win_h_px.peek());
+                let v = match &c {
+                    crate::view::LocalCmd::Capture(id) => {
+                        views.peek().iter().find(|v| &v.facts.id == id).cloned()
+                    }
+                    _ => None,
+                };
+                super::terminal::exec(ui, handle(), c, grid, v);
+                continue;
+            }
             // The helper runs off the UI thread (B9); the verdict comes back as a toast.
             if let Cmd::CopyText(t) = cmd {
                 let task = h.rt.spawn_blocking(move || crate::clip::copy_wait(&t));
@@ -1435,6 +1507,15 @@ fn Main() -> Element {
                 return;
             }
             let typed = event.text.as_deref();
+            // The result preview is modal: Enter sends (copy + claude.ai), Esc sends nothing.
+            if ui.peek().cloud_loop.preview.is_some() {
+                match c.key.as_str() {
+                    "enter" if !ctrl && !alt => dispatch.call(Action::LocalReturn),
+                    "esc" => dispatch.call(Action::LocalPreviewClose),
+                    _ => {}
+                }
+                return;
+            }
             // "Explain a setting": typing filters, Esc closes.
             let q = explain.peek().clone();
             if let Some(mut q) = q {
@@ -1581,6 +1662,39 @@ fn Main() -> Element {
                     dispatch.call(Action::TermLeave);
                     return;
                 }
+                // The local terminal of the cloud hand-off: keys go to the user's shell.
+                if let Some(sh) = super::terminal::shell_of(&id) {
+                    if c.key == "enter" && ctrl && !alt {
+                        dispatch.call(Action::LocalResult);
+                        return;
+                    }
+                    let modes = sh.modes();
+                    if (ctrl && shift && !alt || is_meta) && c.key == "v" {
+                        let task = h.rt.spawn_blocking(move || {
+                            let t = crate::clip::paste_max(crate::clip::TERM_PASTE_MAX)
+                                .map_err(|e| format!("Nothing pasted — {e}"))?;
+                            sh.write(&crate::termkeys::encode_paste(&t, sh.modes()));
+                            Ok::<(), String>(())
+                        });
+                        spawn(async move {
+                            if let Ok(Err(e)) = tokio::task::unconstrained(task).await {
+                                ui.write().toast = Some(crate::Toast::warn(e));
+                            }
+                        });
+                        return;
+                    }
+                    let m = crate::termkeys::Mods { ctrl, shift, alt };
+                    let alt_is_meta = !cfg!(target_os = "macos");
+                    if let Some(b) =
+                        crate::termkeys::encode_key(&name, typed, m, modes, alt_is_meta)
+                    {
+                        if ui.peek().term_back > 0 {
+                            dispatch.call(Action::TermLive);
+                        }
+                        sh.write(&b);
+                    }
+                    return;
+                }
                 let Some(modes) = h.orch.input_modes(&id) else {
                     dispatch.call(Action::TermLeave);
                     ui.write().toast = Some(crate::Toast::warn(
@@ -1702,6 +1816,15 @@ fn Main() -> Element {
         foot_w(),
         true,
     );
+    // Cloud hand-off: the request card and the local terminal of the selected session.
+    let local_card = view
+        .as_ref()
+        .and_then(|v| view::local_card(&st, v, &keymap));
+    let local_tab = sel
+        .as_ref()
+        .and_then(|id| st.cloud_loop.shell.clone().filter(|t| &t.for_id == id));
+    let local_on = local_tab.is_some();
+    let preview = st.cloud_loop.preview.clone();
     let details = view
         .as_ref()
         .map(|v| {
@@ -1913,13 +2036,20 @@ fn Main() -> Element {
                     if let Some(d) = decision {
                         DecisionCard { d, onaction: move |a| dispatch.call(a) }
                     }
+                    if let Some(tab) = local_tab {
+                        super::terminal::LocalTabBar {
+                            tab,
+                            result_key: keymap.key_for(&Action::LocalResult),
+                            onaction: move |a| dispatch.call(a),
+                        }
+                    }
                     if let Some(t) = snap {
                         Terminal {
                             html: view::mark_match(t.html, st.search.as_str(), &st.search_matches, st.search_hit, t.back),
                             focused: matches!(st.mode, Mode::Terminal { .. }),
                             // A click on a live terminal types into it (as `t` does).
                             onfocus: move |_| {
-                                if live && matches!(ui.peek().mode, Mode::Normal) && !ui.peek().help {
+                                if (live || local_on) && matches!(ui.peek().mode, Mode::Normal) && !ui.peek().help {
                                     dispatch.call(Action::TermFocus);
                                 }
                             },
@@ -1930,6 +2060,8 @@ fn Main() -> Element {
                             steps: crate::next_steps::next_steps(v, &det.prs, &keymap, &h.cfg),
                             onaction: move |a| dispatch.call(a),
                         }
+                    } else if let Some(c) = local_card.as_ref() {
+                        Empty { state: view::local_empty(c, &keymap) }
                     } else if let Some(v) = view.as_ref() {
                         Empty { state: view::empty_terminal(v, &det, &keymap, &h.cfg) }
                     } else {
@@ -1961,6 +2093,7 @@ fn Main() -> Element {
                         page_keys: (keymap.key_for(&Action::InspScroll(-crate::keymap::INSP_PAGE)), keymap.key_for(&Action::InspScroll(crate::keymap::INSP_PAGE))),
                         open_key: keymap.key_for(&Action::OpenPr),
                         timeline: tl,
+                        local: local_card,
                         onaction: move |a| dispatch.call(a),
                     }
                   }
@@ -1987,6 +2120,9 @@ fn Main() -> Element {
             }
             if let Some(p) = palette {
                 Palette { p, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some(p) = preview {
+                super::terminal::ResultPreviewCard { p, onaction: move |a| dispatch.call(a) }
             }
             if let Some(iv) = inbox {
                 InboxOverlay { v: iv, onaction: move |a| dispatch.call(a) }
