@@ -196,7 +196,8 @@ pub type ProcProbe = dyn Fn(u32) -> Option<u64> + Send + Sync;
 pub(crate) struct Live {
     agent: neil_core::Agent,
     vt: Arc<Mutex<Box<dyn VtEngine>>>,
-    out: mpsc::Receiver<Bytes>,
+    /// Shared with [`Pump`]: drained outside the global `live` lock.
+    out: Arc<Mutex<mpsc::Receiver<Bytes>>>,
     exit: Option<oneshot::Receiver<ExitStatus>>,
     pid: u32,
     watch: WatchState,
@@ -219,10 +220,81 @@ pub(crate) struct Live {
     pr_pending: Vec<String>,
 }
 
+/// A session's watch state copied out of [`Live`] for one tick's probe.
+struct ProbeSnap {
+    id: SessionId,
+    /// The program exited this tick: (code, stopped by Neil). Not probed.
+    ended: Option<(Option<i32>, bool)>,
+    pump: Pump,
+    agent: neil_core::Agent,
+    cloud: bool,
+    csid_known: bool,
+    csid_ignore: Vec<String>,
+    csid_pending: Option<String>,
+    pr_pending: Vec<String>,
+    ack_fp: Option<[u8; 32]>,
+    watch: WatchState,
+    active: bool,
+}
+
+/// One tick's probe of one session, written back into [`Live`] under the lock.
+struct ProbeResult {
+    id: SessionId,
+    ack_before: Option<[u8; 32]>,
+    ack: Option<[u8; 32]>,
+    watch: WatchState,
+    active: bool,
+    csid: Option<String>,
+    csid_pending: Option<String>,
+    pr_pending: Vec<String>,
+    urls: Vec<String>,
+    /// `None` for a session that exited this tick.
+    events: Option<Vec<(&'static str, Value)>>,
+}
+
+/// Most output bytes one [`Pump::run`] feeds to a session's terminal; the rest waits for
+/// the next run. Keeps any one lock (and any one caller) short while a session floods.
+const PUMP_BUDGET: usize = 1 << 20;
+
+/// What draining one session's output needs, taken under the global `live` lock and run
+/// after it is released (blocking audit B8).
+#[derive(Clone)]
+pub(crate) struct Pump {
+    out: Arc<Mutex<mpsc::Receiver<Bytes>>>,
+    vt: Arc<Mutex<Box<dyn VtEngine>>>,
+}
+
+impl Pump {
+    /// Feeds received output to the terminal, at most [`PUMP_BUDGET`] bytes. The terminal
+    /// lock is taken per chunk, so readers of the screen get in between. `true` when more
+    /// output is waiting. Never waits for another pump of the same session.
+    pub(crate) fn run(&self) -> bool {
+        // Held while draining: two pumps of one session keep the bytes in order. When
+        // another pump is draining this session, it takes the output; nobody waits for it.
+        let mut out = match self.out.try_lock() {
+            Ok(g) => g,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return false,
+        };
+        let mut fed = 0;
+        while fed < PUMP_BUDGET {
+            match out.try_recv() {
+                Ok(b) => {
+                    fed += b.len();
+                    lock(&self.vt).feed(&b);
+                }
+                Err(_) => return false,
+            }
+        }
+        !out.is_empty()
+    }
+}
+
 impl Live {
-    fn pump(&mut self) {
-        while let Ok(b) = self.out.try_recv() {
-            self.vt.lock().unwrap_or_else(|e| e.into_inner()).feed(&b);
+    fn pump_handle(&self) -> Pump {
+        Pump {
+            out: self.out.clone(),
+            vt: self.vt.clone(),
         }
     }
 }
@@ -827,7 +899,7 @@ impl Orchestrator {
                             rows: size.rows,
                             cols: size.cols,
                         }))),
-                        out: sp.output,
+                        out: Arc::new(Mutex::new(sp.output)),
                         exit: Some(sp.exit),
                         pid: sp.pid,
                         watch: WatchState::default(),
@@ -1045,10 +1117,10 @@ impl Orchestrator {
     /// caller that decided what to answer from a recorded question compares it with this one
     /// before answering with the guard (a newer prompt may be on screen).
     pub fn issue_guard_with_question(&self, id: &SessionId) -> Option<(PtyGuard, Option<String>)> {
+        self.pump_one(id);
         let (pid, generation, fingerprint, question) = {
-            let mut g = lock(&self.live);
-            let l = g.get_mut(id)?;
-            l.pump();
+            let g = lock(&self.live);
+            let l = g.get(id)?;
             let vt = lock(&l.vt);
             let p = probe_for(l.agent, &**vt, &self.pats);
             let pending = p.decision.is_some_and(|d| l.ack_fp != Some(d.fp));
@@ -1092,9 +1164,7 @@ impl Orchestrator {
     }
 
     fn guard(&self, g: &PtyGuard) -> Result<(), OrchError> {
-        if let Some(l) = lock(&self.live).get_mut(&g.session_id) {
-            l.pump(); // generation must reflect everything received so far
-        }
+        self.pump_one(&g.session_id); // generation must reflect everything received so far
         Ok(check_guard(g, self, GUARD_MAX_AGE)?)
     }
 
@@ -1106,9 +1176,9 @@ impl Orchestrator {
             // on the screen, the screen is the one the guard was issued for, it shows a
             // prompt, and that prompt has not been answered yet. The watchdog's last tick
             // is deliberately not trusted here (it can be seconds old).
+            self.pump_one(&g.session_id);
             let mut live = lock(&self.live);
             let l = live.get_mut(&g.session_id).ok_or(OrchError::NotRunning)?;
-            l.pump();
             let vt = lock(&l.vt);
             if vt.generation() != g.generation {
                 return Err(GuardError::Stale("screen changed".into()).into());
@@ -1169,9 +1239,9 @@ impl Orchestrator {
         }
         self.guard(&g)?;
         {
+            self.pump_one(&g.session_id);
             let mut live = lock(&self.live);
             let l = live.get_mut(&g.session_id).ok_or(OrchError::NotRunning)?;
-            l.pump();
             let vt = lock(&l.vt);
             if vt.generation() != g.generation {
                 return Err(GuardError::Stale("screen changed".into()).into());
@@ -1450,12 +1520,7 @@ impl Orchestrator {
     /// bottom (clamped), plus the largest useful `back`. Read-only: the terminal is never
     /// scrolled, so probes, guards and answers keep judging the live screen.
     pub fn vt_html_at(&self, id: &SessionId, back: usize) -> Option<(String, usize)> {
-        let vt = {
-            let mut g = lock(&self.live);
-            let l = g.get_mut(id)?;
-            l.pump();
-            l.vt.clone()
-        };
+        let vt = self.live_vt(id)?;
         let vt = lock(&vt);
         let o = Default::default();
         // The live view (every ordinary render) must not copy the screen and its history.
@@ -1500,11 +1565,20 @@ impl Orchestrator {
         neil_github::verdicts(cfg.repos.iter().find(|r| r.slug == pr.repo))
     }
 
-    fn live_vt(&self, id: &SessionId) -> Option<Arc<Mutex<Box<dyn VtEngine>>>> {
-        let mut g = lock(&self.live);
-        let l = g.get_mut(id)?;
-        l.pump();
-        Some(l.vt.clone())
+    /// The session's terminal with all output received so far fed to it. The global `live`
+    /// lock is held only to clone the handles.
+    pub(crate) fn live_vt(&self, id: &SessionId) -> Option<Arc<Mutex<Box<dyn VtEngine>>>> {
+        let p = lock(&self.live).get(id)?.pump_handle();
+        p.run();
+        Some(p.vt)
+    }
+
+    /// Drains one session's received output outside the global `live` lock.
+    pub(crate) fn pump_one(&self, id: &SessionId) {
+        let p = lock(&self.live).get(id).map(Live::pump_handle);
+        if let Some(p) = p {
+            p.run();
+        }
     }
 
     /// Whether this process hosts the session's terminal (read-only).
@@ -1514,12 +1588,7 @@ impl Orchestrator {
 
     /// Plain text of the current screen (read-only; same content the terminal pane shows).
     pub fn screen_text(&self, id: &SessionId) -> Option<String> {
-        let vt = {
-            let mut g = lock(&self.live);
-            let l = g.get_mut(id)?;
-            l.pump();
-            l.vt.clone()
-        };
+        let vt = self.live_vt(id)?;
         Some(lock(&vt).screen_text())
     }
 
@@ -1563,8 +1632,11 @@ impl Orchestrator {
 
     // ---------- watchdog tick ----------
 
-    pub fn pump_all(&self) {
-        lock(&self.live).values_mut().for_each(Live::pump);
+    /// Drains every session's received output. The global `live` lock is held only to
+    /// collect the handles. `true` when some session has more output waiting.
+    pub fn pump_all(&self) -> bool {
+        let pumps: Vec<Pump> = lock(&self.live).values().map(Live::pump_handle).collect();
+        pumps.iter().fold(false, |more, p| p.run() | more)
     }
 
     pub async fn tick(&self) {
@@ -1574,103 +1646,171 @@ impl Orchestrator {
         let mut probes = vec![];
         let mut csids = vec![];
         let mut pr_urls = vec![];
+        // 1. Under the global `live` lock: only handles, state copies and exit checks, all
+        //    cheap. Pumping and probing happen after it is released (blocking audit B8), so
+        //    the UI's terminal calls never wait for every session to be probed.
+        let mut snaps = vec![];
         {
             let mut g = lock(&self.live);
             for (id, l) in g.iter_mut() {
-                l.pump();
-                if !l.csid_known && l.cloud && l.agent.screen_signals() {
-                    let found =
-                        crate::csid::harvest(&**lock(&l.vt), &l.csid_ignore, &mut l.csid_pending);
-                    if let Some(c) = found {
-                        l.csid_known = true;
-                        csids.push((id.clone(), c));
-                    }
-                }
-                // PR links the cloud session prints (its PR tracker reads them from events).
-                if l.cloud && l.agent.screen_signals() {
-                    let urls = crate::pr_urls::harvest(&**lock(&l.vt), &mut l.pr_pending);
-                    for url in urls {
-                        if l.pr_seen.insert(url.clone()) {
-                            pr_urls.push((id.clone(), url));
-                        }
-                    }
-                }
                 let code = match l.exit.as_mut().map(|r| r.try_recv()) {
                     Some(Ok(s)) => Some(s.code),
                     Some(Err(oneshot::error::TryRecvError::Closed)) => Some(None),
                     _ => None,
                 };
-                if let Some(code) = code {
+                if code.is_some() {
                     l.exit = None;
-                    // Output that arrived while the exit was being noticed: the last words.
-                    l.pump();
-                    // Why it stopped, in the agent's own words (e.g. a refused argument).
-                    let reason = (code != Some(0) && !l.terminating)
-                        .then(|| exit_reason(&lock(&l.vt).screen_text()))
-                        .flatten();
-                    exits.push((id.clone(), code, l.terminating, reason));
-                    continue;
                 }
-                let mut p = probe_for(l.agent, &**lock(&l.vt), &self.pats);
-                match (l.ack_fp, &p.decision) {
-                    (Some(fp), Some(d)) if fp == d.fp => p.decision = None,
-                    _ => l.ack_fp = None,
+                snaps.push(ProbeSnap {
+                    ended: code.map(|c| (c, l.terminating)),
+                    id: id.clone(),
+                    pump: l.pump_handle(),
+                    agent: l.agent,
+                    cloud: l.cloud,
+                    csid_known: l.csid_known,
+                    csid_ignore: l.csid_ignore.clone(),
+                    csid_pending: l.csid_pending.take(),
+                    pr_pending: std::mem::take(&mut l.pr_pending),
+                    ack_fp: l.ack_fp,
+                    watch: l.watch.clone(),
+                    active: l.active,
+                });
+            }
+        }
+        // 2. Without it.
+        let mut results = vec![];
+        for mut sn in snaps {
+            sn.pump.run();
+            let vt = sn.pump.vt.clone();
+            let mut found_csid = None;
+            if !sn.csid_known && sn.cloud && sn.agent.screen_signals() {
+                found_csid =
+                    crate::csid::harvest(&**lock(&vt), &sn.csid_ignore, &mut sn.csid_pending);
+            }
+            // PR links the cloud session prints (its PR tracker reads them from events).
+            let urls = if sn.cloud && sn.agent.screen_signals() {
+                crate::pr_urls::harvest(&**lock(&vt), &mut sn.pr_pending)
+            } else {
+                vec![]
+            };
+            if let Some((code, terminating)) = sn.ended {
+                // Output that arrived while the exit was being noticed: the last words.
+                while sn.pump.run() {}
+                // Why it stopped, in the agent's own words (e.g. a refused argument).
+                let reason = (code != Some(0) && !terminating)
+                    .then(|| exit_reason(&lock(&vt).screen_text()))
+                    .flatten();
+                exits.push((sn.id.clone(), code, terminating, reason));
+                results.push(ProbeResult {
+                    id: sn.id,
+                    ack_before: sn.ack_fp,
+                    ack: sn.ack_fp,
+                    watch: sn.watch,
+                    active: sn.active,
+                    csid: found_csid,
+                    csid_pending: sn.csid_pending,
+                    pr_pending: sn.pr_pending,
+                    urls,
+                    events: None,
+                });
+                continue;
+            }
+            let mut p = probe_for(sn.agent, &**lock(&vt), &self.pats);
+            let mut ack = sn.ack_fp;
+            match (ack, &p.decision) {
+                (Some(fp), Some(d)) if fp == d.fp => p.decision = None,
+                _ => ack = None,
+            }
+            let prev = sn.watch;
+            // Screen probes first: a blocking screen or a finished turn suppresses stall.
+            let (mid, evs) = if sn.agent.screen_signals() {
+                assess_screen(&prev, &neil_vt::screen_state(&**lock(&vt)))
+            } else {
+                (prev.clone(), vec![])
+            };
+            let (ns, more) = assess(&mid, &p, now, th);
+            // Watch events first, then the screen's: a finished turn is the last word.
+            let evs: Vec<WatchEvent> = more.into_iter().chain(evs).collect();
+            let changed = prev.fp != ns.fp;
+            let mut active = sn.active;
+            let mut out: Vec<(&str, Value)> = vec![];
+            for e in evs {
+                out.push(match e {
+                    WatchEvent::Stall { secs } => {
+                        active = false;
+                        ("vt.stall", json!({"secs": secs}))
+                    }
+                    WatchEvent::Resumed => ("vt.resumed", json!({})),
+                    WatchEvent::Decision(d) => {
+                        active = false;
+                        let question = self.decision_question(&lock(&vt).screen_text());
+                        (
+                            "vt.decision",
+                            json!({"line": d.line, "kind": format!("{:?}", d.kind), "question": question}),
+                        )
+                    }
+                    WatchEvent::DecisionCleared => ("vt.decision_cleared", json!({})),
+                    WatchEvent::ContextHigh(p) => ("vt.context_high", json!({"pct": p})),
+                    WatchEvent::Blocked(b) => {
+                        active = false;
+                        (
+                            "vt.blocked",
+                            json!({"kind": format!("{:?}", b.kind), "summary": b.summary}),
+                        )
+                    }
+                    WatchEvent::BlockedCleared => ("vt.blocked_cleared", json!({})),
+                    WatchEvent::Working => ("vt.working", json!({})),
+                    WatchEvent::Idle { turn_done } => ("vt.idle", json!({"turn_done": turn_done})),
+                });
+            }
+            if changed && ns.decision.is_none() && ns.blocked.is_none() && !active {
+                active = true;
+                // Before the screen's events of this tick (a turn that already finished
+                // stays finished).
+                let at = out
+                    .iter()
+                    .position(|(k, _)| matches!(*k, "vt.working" | "vt.idle"))
+                    .unwrap_or(out.len());
+                out.insert(at, ("vt.activity", json!({})));
+            }
+            results.push(ProbeResult {
+                id: sn.id,
+                ack_before: sn.ack_fp,
+                ack,
+                watch: ns,
+                active,
+                csid: found_csid,
+                csid_pending: sn.csid_pending,
+                pr_pending: sn.pr_pending,
+                urls,
+                events: Some(out),
+            });
+        }
+        // 3. Under the lock again: write the new state back (a session stopped meanwhile is
+        //    skipped). An answer given meanwhile set its own `ack_fp`; it is kept.
+        {
+            let mut g = lock(&self.live);
+            for r in results {
+                let Some(l) = g.get_mut(&r.id) else { continue };
+                if l.ack_fp == r.ack_before {
+                    l.ack_fp = r.ack;
                 }
-                let prev = l.watch.clone();
-                // Screen probes first: a blocking screen or a finished turn suppresses stall.
-                let (mid, evs) = if l.agent.screen_signals() {
-                    assess_screen(&prev, &neil_vt::screen_state(&**lock(&l.vt)))
-                } else {
-                    (prev.clone(), vec![])
-                };
-                let (ns, more) = assess(&mid, &p, now, th);
-                // Watch events first, then the screen's: a finished turn is the last word.
-                let evs: Vec<WatchEvent> = more.into_iter().chain(evs).collect();
-                let changed = prev.fp != ns.fp;
-                l.watch = ns.clone();
-                let mut out: Vec<(&str, Value)> = vec![];
-                for e in evs {
-                    out.push(match e {
-                        WatchEvent::Stall { secs } => {
-                            l.active = false;
-                            ("vt.stall", json!({"secs": secs}))
-                        }
-                        WatchEvent::Resumed => ("vt.resumed", json!({})),
-                        WatchEvent::Decision(d) => {
-                            l.active = false;
-                            let question = self.decision_question(&lock(&l.vt).screen_text());
-                            (
-                                "vt.decision",
-                                json!({"line": d.line, "kind": format!("{:?}", d.kind), "question": question}),
-                            )
-                        }
-                        WatchEvent::DecisionCleared => ("vt.decision_cleared", json!({})),
-                        WatchEvent::ContextHigh(p) => ("vt.context_high", json!({"pct": p})),
-                        WatchEvent::Blocked(b) => {
-                            l.active = false;
-                            (
-                                "vt.blocked",
-                                json!({"kind": format!("{:?}", b.kind), "summary": b.summary}),
-                            )
-                        }
-                        WatchEvent::BlockedCleared => ("vt.blocked_cleared", json!({})),
-                        WatchEvent::Working => ("vt.working", json!({})),
-                        WatchEvent::Idle { turn_done } => {
-                            ("vt.idle", json!({"turn_done": turn_done}))
-                        }
-                    });
+                l.watch = r.watch;
+                l.active = r.active;
+                l.csid_pending = r.csid_pending;
+                l.pr_pending = r.pr_pending;
+                if let Some(c) = r.csid {
+                    l.csid_known = true;
+                    csids.push((r.id.clone(), c));
                 }
-                if changed && ns.decision.is_none() && ns.blocked.is_none() && !l.active {
-                    l.active = true;
-                    // Before the screen's events of this tick (a turn that already finished
-                    // stays finished).
-                    let at = out
-                        .iter()
-                        .position(|(k, _)| matches!(*k, "vt.working" | "vt.idle"))
-                        .unwrap_or(out.len());
-                    out.insert(at, ("vt.activity", json!({})));
+                for url in r.urls {
+                    if l.pr_seen.insert(url.clone()) {
+                        pr_urls.push((r.id.clone(), url));
+                    }
                 }
-                probes.push((id.clone(), out));
+                if let Some(out) = r.events {
+                    probes.push((r.id, out));
+                }
             }
         }
         // claude.ai jump target: first id seen wins, never overwritten (storage enforces it).
