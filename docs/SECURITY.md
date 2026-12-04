@@ -10,6 +10,8 @@
 | Fail closed | guards/gates/verify errors deny; `Gate::default()` denies | `gate.rs`, `write_cas.rs` |
 | `checking` writes never auto-retried | `neil-runner::write` | `write_cas.rs` |
 | Secrets only stdin/keychain; never logged/stored | `Secret` (no Debug/Serialize), `Redactor` on events, logs, bridge text | `redact.rs` |
+| Cloud hand-off command text (`local_request.*`, inbox, feed, card, pre-fill) is redacted in `handoff::classify` before it is cut or stored, and again when the card is built | `neil-orchestrator::handoff`, `neil-ui::view` | `handoff.rs` tests, `neil-ui/tests/cloud_loop.rs` |
+| Plugin secrets are scoped per plugin: keychain account `neil-plugin/<plugin id>/<item>`, built only by `scoped_secret_account` (ids/items must be plain identifiers: no `/`, `..`, empty), so a plugin never reaches another plugin's or Neil's own entries; plugins never receive a value (the broker injects it) | `neil-plugin::broker` (`scoped_secret_account`, `SecretStore`), `neil-desktop::plugin::KeychainSecrets` | `neil-plugin/tests/secret_scope.rs` |
 | Plugins never write; capabilities granted per sha256 | `neil-plugin` (closed `Capability` enum, grant bound to component sha256, `request-write` only queues an effect) | `neil-plugin/tests/{registry,host}.rs` |
 | Plugins never block the app | `PluginHost::dispatch` = `try_send` to a bounded queue; fuel + epoch budget per call; suspend after repeated failures | `neil-plugin/tests/host.rs`, `benches/budgets.rs` |
 | Browser checks (Narro): local window only, explicit URL, host allowlist, closed CLI shapes, screenshots only as checked files under the data dir | `neil-narro`, `Orchestrator::narro_check` | `neil-narro/tests/narro.rs`, `neil-orchestrator/tests/narro.rs`, [NARRO.md](NARRO.md) |
