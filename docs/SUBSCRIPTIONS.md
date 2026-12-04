@@ -1,12 +1,13 @@
 # Subscriptions
 
 A subscription watches something outside Neil and turns what is new into **events**. Rules,
-workflow `event` triggers and desktop notifications react to those events. There are two kinds:
+workflow `event` triggers and desktop notifications react to those events. There are three kinds:
 
 | Kind | Reads | Costs |
 |---|---|---|
 | `github` | Repository events and failed CI runs, with your own `gh` login (`gh api`) | Close to nothing: Neil sends the ETag, and GitHub does not count an unchanged answer (304) against your rate limit |
 | `claude` | A Claude connector (MCP server), for example Slack, through `claude -p` with your own Claude login | One small model run per look (default `haiku`), limited per day |
+| `plugin` | An installed plugin that polls a service, for example Linear or Buildkite (see [Plugin subscriptions](#plugin-subscriptions)) | One HTTPS request or a few per look, no model run |
 
 Neil does not store or send any login of its own. `gh` and `claude` use the logins you
 already have. No subscription can change anything: GitHub calls are read-only, and Claude
@@ -166,6 +167,38 @@ if = "has(event.pr)"
 inputs = { pr = "${{ event.pr }}" }
 ```
 
+## Plugin subscriptions
+
+A plugin that can poll (capability `poll`) connects a service Neil does not know. Four steps:
+
+```sh
+neil plugin install ./examples/plugins/linear   # see the README of the plugin
+neil plugin secret set linear linear            # the API key, read from stdin, kept in the keychain
+neil plugin enable linear --grant-all           # shows what it can reach; read it first
+neil plugin show linear                         # check: hosts, secret set, events
+```
+
+```toml
+[[subscription]]
+id = "linear"
+kind = "plugin"
+plugin = "linear"          # the installed plugin
+# every_secs = 120         # default: the plugin's own [poll] every_secs; minimum 60
+notify = true
+```
+
+- The first look only records where it is (no events): you get what is new from then on.
+- The events the plugin declares (`[[emits]]` in its `plugin.toml`, for example
+  `linear.issue_assigned`) appear in the [Feed](#feed) with the declared label. Rules and workflow
+  `event` triggers can use the same kind names.
+- Nothing waits for the service. A look that fails or is slow becomes `sub.failed` in the Feed;
+  the next look starts from the same place, so nothing is skipped.
+- Secrets live in the OS keychain only. They are not in `neil.toml`, not in the plugin and not
+  in a log. The plugin names a secret; Neil adds the header.
+- Plugin text is as untrusted as GitHub text: plain, cut, never run.
+- The Integrations view (Plugins card) lists each plugin: on or off, what it polls, which events
+  it shows, and whether its secret is set.
+
 ## Use
 
 ```sh
@@ -221,7 +254,7 @@ figure is notional.
 ## Feed
 
 The Feed view (`Ctrl+3`) lists what subscriptions recorded: the `gh.*` events, `claude.message`,
-`sub.failed`, `sub.recovered` and `sub.budget_exhausted`, newest first. They were redacted when they
+`sub.failed`, `sub.recovered`, `sub.budget_exhausted` and the kinds installed plugins declare, newest first. They were redacted when they
 were written, and the view adds no other way to read them. Nothing is stored for it but one number, the read mark.
 
 - **List modes** (`v`): by time (groups TODAY, YESTERDAY, then the date), by subscription, unread
@@ -231,6 +264,8 @@ were written, and the view adds no other way to read them. Nothing is stored for
   marks all. The mark never moves back. The Feed tab shows the unread count.
 - **Open.** `Enter` or `o` opens the event's own pull request or issue page in the browser (built
   from its repository and number). Events without one (`claude.message`, `sub.*`) open nothing.
+  A plugin event whose plugin declares a `url_field` shows that `https` link as text in the
+  detail pane (`Enter` shows it in a message). Neil does not open plugin links.
 - **Text is plain.** Event text comes from GitHub or from a connector. It is shown as plain text
   (control characters dropped): a link or markup inside it is not a link and does nothing.
 - `m` pauses or resumes the row's subscription (the same as `neil sub pause` /

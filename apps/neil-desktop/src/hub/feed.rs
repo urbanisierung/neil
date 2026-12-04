@@ -10,9 +10,25 @@ use serde_json::Value;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-/// Kinds the Feed shows: `gh.*` (one per GitHub event name), `claude.message` and the
-/// subscription status events.
-fn kinds() -> Vec<String> {
+/// Event kinds the installed plugins declare (`[[emits]]` of their manifests), read from the
+/// registry under the data dir. A plugin that is broken or missing adds nothing: the Feed
+/// never waits on, or fails because of, a plugin.
+fn declared(ctx: &HubCtx) -> Vec<neil_plugin::manifest::EmitDecl> {
+    declared_in(&crate::wire::data_dir(&ctx.cfg).join("plugins"))
+}
+
+fn declared_in(root: &std::path::Path) -> Vec<neil_plugin::manifest::EmitDecl> {
+    neil_plugin::Registry::open(root)
+        .list()
+        .unwrap_or_default()
+        .into_iter()
+        .flat_map(|p| p.manifest.emits)
+        .collect()
+}
+
+/// Kinds the Feed shows: `gh.*` (one per GitHub event name), `claude.message`, the
+/// subscription status events and the kinds installed plugins declare.
+fn kinds(decls: &[neil_plugin::manifest::EmitDecl]) -> Vec<String> {
     let mut v: Vec<String> = neil_core::config::subscription::GITHUB_EVENTS
         .iter()
         .map(|n| format!("gh.{n}"))
@@ -26,11 +42,12 @@ fn kinds() -> Vec<String> {
         ]
         .map(String::from),
     );
+    v.extend(decls.iter().map(|d| d.kind.clone()));
     v
 }
 
 fn recent(ctx: &HubCtx, limit: usize) -> Vec<Stored> {
-    let k = kinds();
+    let k = kinds(&declared(ctx));
     let k: Vec<&str> = k.iter().map(String::as_str).collect();
     ctx.db.recent_events(&k, limit).unwrap_or_default()
 }
@@ -99,8 +116,11 @@ fn text<'a>(d: &'a Value, k: &str) -> &'a str {
 }
 
 /// The one-line title and the plain body of a stored event.
-fn compose(e: &Stored) -> (String, String) {
+fn compose(e: &Stored, decls: &[neil_plugin::manifest::EmitDecl]) -> (String, String) {
     let d = &e.data;
+    if let Some(decl) = decls.iter().find(|x| x.kind == e.kind) {
+        return compose_plugin(e, &decl.label);
+    }
     let number = d.get("number").and_then(Value::as_u64);
     let n = number.map(|n| format!(" #{n}")).unwrap_or_default();
     match e.kind.as_str() {
@@ -135,8 +155,57 @@ fn compose(e: &Stored) -> (String, String) {
     }
 }
 
-fn event(e: &Stored) -> Event {
-    let (title, detail) = compose(e);
+/// A plugin event: the declared label, then the first of `identifier` / `number` / `key`;
+/// the body holds the usual text fields and a few short facts. All of it is plugin text:
+/// plain data, cut by the view, never a command.
+fn compose_plugin(e: &Stored, label: &str) -> (String, String) {
+    let d = &e.data;
+    let id = ["identifier", "number", "key"]
+        .iter()
+        .find_map(|k| match d.get(*k)? {
+            Value::String(s) if !s.is_empty() => Some(s.clone()),
+            Value::Number(n) => Some(format!("#{n}")),
+            _ => None,
+        });
+    let title = match id {
+        Some(i) => format!("{label} {i}"),
+        None => label.to_string(),
+    };
+    let mut lines: Vec<String> = ["title", "pipeline", "message", "body", "text"]
+        .iter()
+        .map(|k| text(d, k).to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let facts: Vec<String> = ["state", "branch", "actor"]
+        .iter()
+        .filter_map(|k| {
+            Some(format!(
+                "{k}: {}",
+                Some(text(d, k)).filter(|s| !s.is_empty())?
+            ))
+        })
+        .collect();
+    if !facts.is_empty() {
+        lines.push(facts.join(" · "));
+    }
+    (title, lines.join("\n"))
+}
+
+/// The https link of a plugin event, from the field its `[[emits]]` names (`url_field`).
+/// Anything that is not a plain https URL is dropped. It is shown as text, never opened.
+fn link(e: &Stored, decls: &[neil_plugin::manifest::EmitDecl]) -> Option<String> {
+    let f = decls
+        .iter()
+        .find(|x| x.kind == e.kind)?
+        .url_field
+        .as_deref()?;
+    let u = text(&e.data, f);
+    (u.starts_with("https://") && u.len() <= 500 && !u.chars().any(|c| c.is_control() || c == ' '))
+        .then(|| u.to_string())
+}
+
+fn event(e: &Stored, decls: &[neil_plugin::manifest::EmitDecl]) -> Event {
+    let (title, detail) = compose(e, decls);
     Event {
         id: e.id,
         ts: e.ts.unix_timestamp(),
@@ -148,6 +217,7 @@ fn event(e: &Stored) -> Event {
             .filter(|r| !r.is_empty())
             .map(str::to_string),
         number: e.data.get("number").and_then(Value::as_u64),
+        link: link(e, decls),
     }
 }
 
@@ -155,10 +225,11 @@ fn event(e: &Stored) -> Event {
 pub fn load(ctx: &HubCtx) -> Data {
     let at = now();
     let host = ctx.db.sub_host(at).ok();
+    let decls = declared(ctx);
     let events = recent(ctx, LIMIT)
         .iter()
         .filter(|e| host.as_ref().is_none_or(|h| e.session_id == *h))
-        .map(event)
+        .map(|e| event(e, &decls))
         .collect();
     let today = neil_subscribe::connector::utc_day(at);
     let spend = ctx
@@ -223,12 +294,15 @@ mod tests {
 
     #[test]
     fn a_github_event_keeps_its_source_and_shows_text_as_data() {
-        let e = event(&stored(
-            "gh.review",
-            json!({"sub": "api-prs", "repo": "acme/api", "number": 482, "actor": "sam",
+        let e = event(
+            &stored(
+                "gh.review",
+                json!({"sub": "api-prs", "repo": "acme/api", "number": 482, "actor": "sam",
                    "title": "Cap backoff", "body": "see https://x.example <b>hi</b>",
                    "url": "https://evil.example/not-used"}),
-        ));
+            ),
+            &[],
+        );
         assert_eq!(e.title, "review #482");
         assert_eq!((e.repo.as_deref(), e.number), (Some("acme/api"), Some(482)));
         assert!(e.detail.contains("https://x.example <b>hi</b>"));
@@ -237,19 +311,83 @@ mod tests {
 
     #[test]
     fn status_and_claude_events_have_no_source() {
-        let f = event(&stored("sub.failed", json!({"sub": "s", "error": "boom"})));
+        let f = event(
+            &stored("sub.failed", json!({"sub": "s", "error": "boom"})),
+            &[],
+        );
         assert_eq!((f.title.as_str(), f.detail.as_str()), ("failed", "boom"));
         assert!(f.repo.is_none() && f.number.is_none());
-        let m = event(&stored(
-            "claude.message",
-            json!({"sub": "s", "author": "ann", "target": "#ops", "text": "hi"}),
-        ));
+        let m = event(
+            &stored(
+                "claude.message",
+                json!({"sub": "s", "author": "ann", "target": "#ops", "text": "hi"}),
+            ),
+            &[],
+        );
         assert_eq!(m.title, "ann in #ops");
     }
 
     #[test]
     fn kinds_cover_every_github_event_name() {
-        let k = kinds();
+        let k = kinds(&[]);
         assert!(k.contains(&"gh.pr_merged".to_string()) && k.contains(&"sub.failed".to_string()));
+    }
+
+    fn decl(kind: &str, url: Option<&str>) -> neil_plugin::manifest::EmitDecl {
+        neil_plugin::manifest::EmitDecl {
+            kind: kind.into(),
+            label: "Issue assigned".into(),
+            url_field: url.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn a_declared_plugin_kind_is_listed_and_labelled() {
+        let d = [decl("linear.issue_assigned", Some("url"))];
+        assert!(kinds(&d).contains(&"linear.issue_assigned".to_string()));
+        let e = event(
+            &stored(
+                "linear.issue_assigned",
+                json!({"sub": "lin", "identifier": "ENG-4", "title": "Fix login",
+                       "state": "Todo", "url": "https://linear.app/x/issue/ENG-4"}),
+            ),
+            &d,
+        );
+        assert_eq!(e.title, "Issue assigned ENG-4");
+        assert_eq!(e.detail, "Fix login\nstate: Todo");
+        assert_eq!(e.link.as_deref(), Some("https://linear.app/x/issue/ENG-4"));
+        assert!(e.repo.is_none() && e.number.is_none());
+    }
+
+    #[test]
+    fn a_plugin_link_must_be_a_plain_https_url() {
+        let d = [decl("p.k", Some("url"))];
+        for bad in [
+            "http://x.example",
+            "javascript:alert(1)",
+            "https://a b",
+            "https://x\u{1b}[31m",
+        ] {
+            assert!(
+                event(&stored("p.k", json!({"url": bad})), &d)
+                    .link
+                    .is_none(),
+                "{bad}"
+            );
+        }
+        // No `url_field` declared: nothing is read.
+        let none = [decl("p.k", None)];
+        assert!(
+            event(&stored("p.k", json!({"url": "https://ok.example"})), &none)
+                .link
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn an_undeclared_plugin_kind_is_not_composed_as_github() {
+        let (t, _) = compose(&stored("zzz.thing", json!({})), &[]);
+        assert!(!t.is_empty());
+        assert!(declared_in(std::path::Path::new("/nonexistent/neil-plugins")).is_empty());
     }
 }

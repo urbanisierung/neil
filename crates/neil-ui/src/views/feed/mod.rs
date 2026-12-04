@@ -111,13 +111,16 @@ pub struct Event {
     /// The pull request / issue the event is about; the only thing `enter` opens.
     pub repo: Option<String>,
     pub number: Option<u64>,
+    /// A plugin event's `https` link (its declared `url_field`), checked by the app. Shown
+    /// as text in the detail; neil does not open it.
+    pub link: Option<String>,
 }
 
 /// One subscription, as the app loads it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SubInfo {
     pub id: String,
-    /// `github` | `claude`.
+    /// `github` | `claude` | `plugin`.
     pub kind: String,
     pub paused: bool,
     /// Unix seconds of the last check.
@@ -383,7 +386,10 @@ pub fn reduce(ui: &mut UiState, a: &Action, ctx: &ReduceCtx) -> Option<Vec<Cmd>>
                     Some(r) => Some(match event_of(ui, &r).and_then(source) {
                         Some(l) => vec![Cmd::OpenPr(l)],
                         None => {
-                            ui.toast = Some(Toast::warn("This event has no link"));
+                            ui.toast = Some(match event_of(ui, &r).and_then(|e| e.link.clone()) {
+                                Some(u) => Toast::ok(format!("Link: {u}")),
+                                None => Toast::warn("This event has no link"),
+                            });
                             vec![]
                         }
                     }),
@@ -521,6 +527,9 @@ pub fn lines(ui: &UiState) -> Vec<DetailLine> {
             "Source",
             l.url().trim_start_matches("https://").to_string(),
         ));
+    }
+    if let Some(u) = &e.link {
+        v.push(DetailLine::field("Link", one_line(u)));
     }
     let body = plain(&e.detail);
     if !body.trim().is_empty() {
