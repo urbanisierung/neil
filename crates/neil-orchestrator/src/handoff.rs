@@ -121,16 +121,19 @@ fn command_of(body: &str) -> String {
 /// everything else. A hint only.
 pub fn classify(page: &TranscriptPage) -> Option<LocalRequest> {
     let e = page.last_assistant()?;
-    let blocks = fences(&e.text);
+    // The earliest point: the whole entry is masked before the command or the question is
+    // cut, so nothing downstream (event, feed, inbox, card, pre-fill) sees a raw secret.
+    let text = Redactor::default().redact(&e.text);
+    let blocks = fences(&text);
     if let Some((_, body)) = blocks.iter().find(|(i, _)| i == "neil-run") {
         let command = command_of(body);
         return (!command.trim().is_empty()).then(|| LocalRequest {
-            question: prose(&e.text),
+            question: prose(&text),
             command,
             explicit: true,
         });
     }
-    let lower = e.text.to_lowercase();
+    let lower = text.to_lowercase();
     if !LOCAL_WORDS.iter().any(|w| lower.contains(w)) {
         return None;
     }
@@ -138,7 +141,7 @@ pub fn classify(page: &TranscriptPage) -> Option<LocalRequest> {
         .iter()
         .find(|(i, b)| SHELL_LANGS.contains(&i.as_str()) && !b.trim().is_empty())?;
     Some(LocalRequest {
-        question: prose(&e.text),
+        question: prose(&text),
         command: command_of(body),
         explicit: false,
     })
@@ -397,6 +400,31 @@ mod tests {
         assert!(classify(&page("Run it locally:\n```sh\nnpm login")).is_none());
         assert!(classify(&page("```neil-run\n\n```")).is_none());
         assert!(classify(&TranscriptPage::default()).is_none());
+    }
+
+    #[test]
+    fn command_text_is_redacted_at_ingestion() {
+        neil_runner::register_secret("hunter2-registered-value");
+        let r = classify(&page(
+            "Run on your machine, token=abc123def456:\n```neil-run\n$ curl -H 'Authorization: Bearer abcDEF123' \
+             https://x --token=s3cr3tvalue && gh auth login ghp_abcdefghijklmnop1234 hunter2-registered-value\n```",
+        ))
+        .unwrap();
+        for raw in [
+            "abcDEF123",
+            "s3cr3tvalue",
+            "ghp_abcdefghij",
+            "hunter2-registered",
+            "abc123def456",
+        ] {
+            assert!(
+                !r.command.contains(raw) && !r.question.contains(raw),
+                "{raw}"
+            );
+        }
+        assert!(r.command.contains("[REDACTED]"));
+        let e = record(&SessionId::new(), Stage::Shown, &r, None);
+        assert!(!e.data.to_string().contains("s3cr3t"));
     }
 
     #[test]

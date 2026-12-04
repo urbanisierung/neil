@@ -366,3 +366,39 @@ fn a_counted_cloud_prompt_is_always_listed() {
     assert!(iv.rows[0].local.is_some(), "its request card is on the row");
     assert!(iv.also.is_empty(), "not listed twice");
 }
+
+#[test]
+fn card_and_event_mask_secrets_in_the_command() {
+    neil_runner::register_secret("registered-secret-value");
+    let v = waiting();
+    let mut st = state();
+    let raw = LocalRequest {
+        question: "run it on your machine".into(),
+        command: "deploy --token=abc123XYZ ghp_abcdefghijklmnop1234 -H 'Bearer tok123456' registered-secret-value"
+            .into(),
+        explicit: true,
+    };
+    st.cloud_loop.req = Some((sid(ID), raw.clone()));
+    let c = cfg();
+    let vv = v.clone();
+    let view_of = move |_: &SessionId| Some(vv.clone());
+    let ctx = ReduceCtx {
+        cfg: &c,
+        guard: &no_guard,
+        has_decision: &|_| false,
+        view: &view_of,
+        screen: &|_| None,
+        now: 0,
+    };
+    let card = neil_ui::view::local_card_for(&st, &ctx).expect("card");
+    for s in [
+        "abc123XYZ",
+        "ghp_abcdefghij",
+        "tok123456",
+        "registered-secret",
+    ] {
+        assert!(!card.command.contains(s), "{s}");
+    }
+    let e = neil_ui::view::note_shown(&mut st, &sid(ID)).expect("shown");
+    assert!(!e.data.to_string().contains("abc123XYZ"));
+}

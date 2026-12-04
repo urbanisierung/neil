@@ -3023,9 +3023,11 @@ pub fn local_card(st: &UiState, v: &SessionView, km: &Keymap) -> Option<LocalCar
             ),
         ]
     };
+    // Defense at display: `classify` already masks, this covers a request built elsewhere.
+    let red = neil_runner::Redactor::default();
     Some(LocalCard {
-        question: r.question.clone(),
-        command: r.command.clone(),
+        question: red.redact(&r.question),
+        command: red.redact(&r.command),
         explicit: r.explicit,
         needs_person: handoff::needs_person(&r.command),
         open,
