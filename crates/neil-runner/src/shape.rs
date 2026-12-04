@@ -323,6 +323,23 @@ pub enum Shape {
     GhSearchPrs {
         role: PrSearchRole,
     },
+    /// Checks of a PR with their links (name, bucket, link): which run failed. Read-only.
+    GhPrChecksLinks {
+        repo: RepoSlug,
+        number: u64,
+    },
+    /// The log of the failed steps of one workflow run (`gh run view --log-failed`).
+    /// Read-only; the run id comes from a check link.
+    GhRunLogFailed {
+        repo: RepoSlug,
+        run: u64,
+    },
+    /// The review threads of a PR (resolved or not, path, line, first comments), one fixed
+    /// GraphQL query. Read-only: the query text is a constant with typed values inlined.
+    GhPrThreads {
+        repo: RepoSlug,
+        number: u64,
+    },
 }
 
 /// Which side of `gh search prs` a [`Shape::GhSearchPrs`] reads.
@@ -378,6 +395,9 @@ impl Shape {
         "git_delete_status",
         "gh_api_delete_status",
         "gh_search_prs",
+        "gh_pr_checks_links",
+        "gh_run_log_failed",
+        "gh_pr_threads",
     ];
     pub const WRITE_NAMES: &'static [&'static str] = &[
         "gh_pr_comment",
@@ -403,6 +423,9 @@ impl Shape {
             Shape::GitDeleteStatus { .. } => "git_delete_status",
             Shape::GhApiDeleteStatus { .. } => "gh_api_delete_status",
             Shape::GhSearchPrs { .. } => "gh_search_prs",
+            Shape::GhPrChecksLinks { .. } => "gh_pr_checks_links",
+            Shape::GhRunLogFailed { .. } => "gh_run_log_failed",
+            Shape::GhPrThreads { .. } => "gh_pr_threads",
         }
     }
 
@@ -413,7 +436,7 @@ impl Shape {
     /// Exit codes treated as success. `gh pr checks` exits 1 (failing) / 8 (pending).
     pub fn ok_codes(&self) -> &'static [i32] {
         match self {
-            Shape::GhPrChecks { .. } => &[0, 1, 8],
+            Shape::GhPrChecks { .. } | Shape::GhPrChecksLinks { .. } => &[0, 1, 8],
             Shape::GhApiGet { .. } => &[0, 1],
             _ => &[0],
         }
@@ -424,6 +447,8 @@ impl Shape {
         match self {
             Shape::GhPrView { repo, number }
             | Shape::GhPrChecks { repo, number }
+            | Shape::GhPrChecksLinks { repo, number }
+            | Shape::GhPrThreads { repo, number }
             | Shape::GhPrComment { repo, number, .. }
             | Shape::GhPrReviewRequest { repo, number, .. }
             | Shape::GhPrReady { repo, number }
@@ -440,7 +465,9 @@ impl Shape {
     pub fn validate(&self) -> Result<(), ArgError> {
         let repo = match self {
             Shape::GhApiGet { path, .. } => path.repo(),
-            Shape::GhApiDeleteStatus { repo, .. } => Some(repo),
+            Shape::GhApiDeleteStatus { repo, .. } | Shape::GhRunLogFailed { repo, .. } => {
+                Some(repo)
+            }
             _ => None,
         };
         if let Some(pr) = self.pr()
@@ -456,6 +483,9 @@ impl Shape {
             && r.as_str().split('/').any(|p| p.starts_with(['-', '.']))
         {
             return Err(arg_err("repo", "owner/name must not start with '-' or '.'"));
+        }
+        if let Shape::GhRunLogFailed { run: 0, .. } = self {
+            return Err(arg_err("run", "run id must be > 0"));
         }
         if let Some(pr) = self.pr()
             && pr.number == 0
@@ -574,6 +604,38 @@ impl Shape {
                 gh_pr("view", repo, *number, &["--json", "comments"]),
                 None,
             ),
+            Shape::GhPrChecksLinks { repo, number } => (
+                "gh",
+                gh_pr("checks", repo, *number, &["--json", "name,bucket,link"]),
+                None,
+            ),
+            Shape::GhRunLogFailed { repo, run } => (
+                "gh",
+                vec![
+                    "run".into(),
+                    "view".into(),
+                    run.to_string(),
+                    "-R".into(),
+                    repo.to_string(),
+                    "--log-failed".into(),
+                ],
+                None,
+            ),
+            Shape::GhPrThreads { repo, number } => {
+                let (owner, name) = repo.as_str().split_once('/').unwrap_or_default();
+                (
+                    "gh",
+                    vec![
+                        "api".into(),
+                        "graphql".into(),
+                        "--raw-field".into(),
+                        format!(
+                            "query=query{{repository(owner:\"{owner}\",name:\"{name}\"){{pullRequest(number:{number}){{reviewThreads(first:50){{nodes{{isResolved isOutdated path line comments(first:3){{nodes{{author{{login}} body}}}}}}}}}}}}}}"
+                        ),
+                    ],
+                    None,
+                )
+            }
             Shape::GhSearchPrs { role } => (
                 "gh",
                 vec![

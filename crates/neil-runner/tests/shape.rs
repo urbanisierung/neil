@@ -62,7 +62,7 @@ fn all(d: &SafeDir) -> Vec<Shape> {
             number: 7,
         },
         Shape::GhApiGet {
-            path: ApiPath::RepoEvents(r),
+            path: ApiPath::RepoEvents(r.clone()),
             etag: Some(Etag::new("W/\"abc123\"").unwrap()),
         },
         Shape::GitRevParse { dir: d.clone() },
@@ -77,6 +77,18 @@ fn all(d: &SafeDir) -> Vec<Shape> {
         },
         Shape::GhSearchPrs {
             role: PrSearchRole::Author,
+        },
+        Shape::GhPrChecksLinks {
+            repo: r.clone(),
+            number: 7,
+        },
+        Shape::GhRunLogFailed {
+            repo: r.clone(),
+            run: 4242,
+        },
+        Shape::GhPrThreads {
+            repo: r.clone(),
+            number: 7,
         },
     ]
 }
@@ -98,7 +110,10 @@ fn _exhaustive(x: &Shape) {
         | Shape::GitStatus { .. }
         | Shape::GitDeleteStatus { .. }
         | Shape::GhApiDeleteStatus { .. }
-        | Shape::GhSearchPrs { .. } => {}
+        | Shape::GhSearchPrs { .. }
+        | Shape::GhPrChecksLinks { .. }
+        | Shape::GhRunLogFailed { .. }
+        | Shape::GhPrThreads { .. } => {}
     }
 }
 
@@ -108,7 +123,7 @@ fn names_cover_all_variants() {
     let got: BTreeSet<_> = all(&d).iter().map(Shape::name).collect();
     let want: BTreeSet<_> = Shape::NAMES.iter().copied().collect();
     assert_eq!(got, want);
-    assert_eq!(Shape::NAMES.len(), 15);
+    assert_eq!(Shape::NAMES.len(), 18);
     for w in Shape::WRITE_NAMES {
         assert!(Shape::NAMES.contains(w));
     }
@@ -924,4 +939,58 @@ fn api_status_delete_is_fixed_to_the_status_prefix() {
             );
         }
     }
+}
+
+#[test]
+fn pr_task_shapes_are_read_only_and_pass_the_deny_scan() {
+    let r = repo();
+    let links = Shape::GhPrChecksLinks {
+        repo: r.clone(),
+        number: 7,
+    };
+    let log = Shape::GhRunLogFailed {
+        repo: r.clone(),
+        run: 4242,
+    };
+    let th = Shape::GhPrThreads {
+        repo: r.clone(),
+        number: 7,
+    };
+    for sh in [&links, &log, &th] {
+        assert!(!sh.is_write(), "{}", sh.name());
+        assert!(!Shape::WRITE_NAMES.contains(&sh.name()));
+        sh.validate().unwrap();
+        deny_scan(&sh.render()).unwrap();
+    }
+    assert_eq!(
+        links.render().argv(),
+        s(&["pr", "checks", "7", "-R", "acme/api", "--json", "name,bucket,link"])
+    );
+    assert_eq!(links.ok_codes(), &[0, 1, 8]);
+    assert_eq!(
+        log.render().argv(),
+        s(&["run", "view", "4242", "-R", "acme/api", "--log-failed"])
+    );
+    let q = th.render();
+    assert_eq!(&q.argv()[..3], &s(&["api", "graphql", "--raw-field"])[..]);
+    assert!(q.argv()[3].starts_with("query=query{repository(owner:\"acme\",name:\"api\")"));
+    assert!(q.argv()[3].contains("pullRequest(number:7)"));
+    // no mutation can be expressed
+    assert!(!q.argv()[3].contains("mutation"));
+    assert!(
+        Shape::GhRunLogFailed {
+            repo: r.clone(),
+            run: 0
+        }
+        .validate()
+        .is_err()
+    );
+    assert!(
+        Shape::GhPrThreads {
+            repo: r,
+            number: 0
+        }
+        .validate()
+        .is_err()
+    );
 }
