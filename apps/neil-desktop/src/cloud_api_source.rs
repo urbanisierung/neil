@@ -10,7 +10,9 @@ use neil_core::{
     Light, NewEvent, SessionId,
     cloud_api::{self, CloudSession, Unavailable},
     cloud_discovery as cd,
+    limits::{self, LiveStatus},
 };
+use neil_orchestrator::handoff::{self, LocalRequest};
 use neil_storage::{Db, SessionFilter, SessionRow, SessionStatus};
 use std::{
     collections::{HashMap, HashSet},
@@ -69,7 +71,7 @@ struct St {
     /// The last failure reported, so the same one is logged once.
     reported: Option<String>,
     /// Last state emitted per row.
-    memo: HashMap<SessionId, &'static str>,
+    memo: HashMap<SessionId, (&'static str, String)>,
 }
 
 fn light_of(state: &str) -> Light {
@@ -279,12 +281,15 @@ impl CloudApiSource {
         {
             return;
         }
+        // what the session says it waits for, masked before it is stored or sent anywhere
+        let r = neil_runner::Redactor::default();
+        let detail = r.redact(&s.status_detail);
         let mut st = self.st();
         let changed = match st.memo.get(&id) {
-            Some(m) => *m != state,
-            None => current.as_deref() != Some(state),
+            Some((m, d)) => *m != state || *d != detail,
+            None => current.as_deref() != Some(state) || !detail.is_empty(),
         };
-        st.memo.insert(id.clone(), state);
+        st.memo.insert(id.clone(), (state, detail.clone()));
         drop(st);
         if changed {
             out.push(NewEvent {
@@ -297,6 +302,9 @@ impl CloudApiSource {
                     "connected": s.connected,
                     "needs_action": s.needs_action,
                     "category": s.status_category,
+                    "detail": detail,
+                    "recap": r.redact(&s.recap),
+                    "pending_action": r.redact(&s.pending_action),
                 }),
             });
         }
@@ -352,6 +360,235 @@ impl CloudApiSource {
     }
 }
 
+impl CloudApiSource {
+    /// The login's usage (`get_usage`) and live limit events, stored for this source's profiles.
+    /// Errors are ignored: limits are a display aid, never a reason to fail the list.
+    fn record_limits(&self, list: &CloudList, now: i64) {
+        if list.usage.is_none() && list.live.is_empty() {
+            return;
+        }
+        for p in std::iter::once(&self.profile).chain(&self.serves) {
+            let prev = self.db.limits(Some(p)).unwrap_or_default();
+            let (rows, spend) = limit_rows(p, list.usage.as_ref(), &list.live, &prev, now);
+            for r in &rows {
+                let _ = self.db.put_limit(r);
+            }
+            if let Some(h) = spend {
+                let _ = self.db.add_usage_hour(&h);
+            }
+            if let Some(u) = &list.usage {
+                let mut raw = u.clone();
+                neil_runner::Redactor::default().redact_json(&mut raw);
+                let _ = self.db.put_limit_snapshot(&neil_storage::LimitSnapshot {
+                    profile: p.clone(),
+                    source: "get_usage".into(),
+                    seen_at: now,
+                    raw: raw.to_string(),
+                });
+            }
+        }
+    }
+}
+
+// The inspector card (roadmap-next wave 3, K) constructs it; until then only tests do.
+#[cfg_attr(not(test), allow(dead_code))]
+/// Reads one transcript page of a cloud session (blocking: starts one helper). Built from the
+/// login's `CloudHostSpec` with `neil_backend::cloud_transcript`.
+pub type Transcriber =
+    Arc<dyn Fn(&str) -> Result<cloud_api::TranscriptPage, CloudHostError> + Send + Sync>;
+
+// The inspector card (roadmap-next wave 3, K) constructs it; until then only tests do.
+#[cfg_attr(not(test), allow(dead_code))]
+type Cached = (Option<i64>, Option<LocalRequest>);
+
+/// Most sessions whose answer is kept.
+const MAX_CACHED: usize = 128;
+
+// The inspector card (roadmap-next wave 3, K) constructs it; until then only tests do.
+#[cfg_attr(not(test), allow(dead_code))]
+/// Steps 1-2 of the hand-off: the local request of a `cloud_waiting` session, read when its row
+/// is opened or shown in the inbox. One transcript read per session and `last_event_at`; a
+/// failed read is kept too, so a card drawn many times a second never polls the service.
+pub struct LocalRequests {
+    transcriber: Transcriber,
+    /// cloud id -> (`last_event_at` read at, the answer)
+    cache: Mutex<HashMap<String, Cached>>,
+}
+
+// The inspector card (roadmap-next wave 3, K) constructs it; until then only tests do.
+#[cfg_attr(not(test), allow(dead_code))]
+impl LocalRequests {
+    pub fn new(transcriber: Transcriber) -> Self {
+        Self {
+            transcriber,
+            cache: Mutex::default(),
+        }
+    }
+
+    /// Blocking (call from `spawn_blocking`). The question is redacted; the command is shown on
+    /// the local surface only and is never run by Neil.
+    pub fn get(&self, cloud_id: &str, last_event_at: Option<i64>) -> Option<LocalRequest> {
+        let lock = || {
+            self.cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        if let Some((at, r)) = lock().get(cloud_id)
+            && *at == last_event_at
+        {
+            return r.clone();
+        }
+        let found = (self.transcriber)(cloud_id)
+            .ok()
+            .and_then(|p| handoff::classify(&p))
+            .map(|mut r| {
+                r.question = neil_runner::Redactor::default().redact(&r.question);
+                r
+            });
+        let mut c = lock();
+        if c.len() >= MAX_CACHED {
+            c.clear();
+        }
+        c.insert(cloud_id.to_string(), (last_event_at, found.clone()));
+        found
+    }
+}
+
+/// `usage_hour.model` of the per-hour spend of an enterprise login (`input` = minor units spent
+/// in that hour; the other columns stay 0). Feeds `limits::forecast_spend`.
+pub const SPEND_MODEL_PREFIX: &str = "spend:";
+
+/// Pure. Limit rows from a `get_usage` body and live events, and the spend added since the last
+/// reading as one `usage_hour` row. `prev` is the profile's stored rows: a live event keeps the
+/// percentage `get_usage` gave its window, and the spend delta is taken against the last `used`.
+pub fn limit_rows(
+    profile: &str,
+    usage: Option<&serde_json::Value>,
+    live: &[LiveStatus],
+    prev: &[neil_storage::LimitRow],
+    now: i64,
+) -> (
+    Vec<neil_storage::LimitRow>,
+    Option<neil_storage::UsageHourRow>,
+) {
+    use serde_json::json;
+    let mut rows: Vec<neil_storage::LimitRow> = vec![];
+    let mut spend_hour = None;
+    let row = |window: &str, used_pct, status: &str, resets_at, source: &str, raw: String| {
+        neil_storage::LimitRow {
+            profile: profile.to_string(),
+            window: window.to_string(),
+            used_pct,
+            status: status.to_string(),
+            resets_at,
+            source: source.to_string(),
+            seen_at: now,
+            raw,
+        }
+    };
+    if let Some(v) = usage {
+        let u = limits::usage_from_value(v);
+        for w in &u.windows {
+            let raw = json!({"used_pct": w.used_pct, "resets_at": w.resets_at}).to_string();
+            let status = if w.used_pct.is_some_and(|p| p >= 100.0) {
+                "rejected"
+            } else {
+                "unknown"
+            };
+            rows.push(row(
+                w.kind.key(),
+                w.used_pct,
+                status,
+                w.resets_at,
+                "get_usage",
+                raw,
+            ));
+        }
+        if let Some(sp) = &u.spend {
+            let reached = sp.percent.is_some_and(|p| p >= 100.0)
+                || u.extra_usage
+                    .as_ref()
+                    .is_some_and(|e| e.spend_limit_reached == Some(true));
+            let used = sp.used.map(|m| m.amount_minor);
+            let raw = json!({
+                "severity": sp.severity,
+                "currency": sp.currency,
+                "used_minor": used,
+                "limit_minor": sp.limit.map(|m| m.amount_minor),
+                "exponent": sp.used.or(sp.limit).map(|m| m.exponent),
+            })
+            .to_string();
+            let status = if reached { "rejected" } else { "unknown" };
+            rows.push(row("spend", sp.percent, status, None, "get_usage", raw));
+            // spend since the last reading; a lower value is a new billing period
+            if let Some(used) = used {
+                let last = prev
+                    .iter()
+                    .find(|r| r.window == "spend")
+                    .and_then(|r| serde_json::from_str::<serde_json::Value>(&r.raw).ok())
+                    .and_then(|v| v.get("used_minor")?.as_i64());
+                let delta = match last {
+                    Some(l) if used >= l => used - l,
+                    Some(_) => used,
+                    // first reading: no history to split, start counting from here
+                    None => 0,
+                };
+                if delta > 0 {
+                    spend_hour = Some(neil_storage::UsageHourRow {
+                        profile: profile.to_string(),
+                        hour: now - now.rem_euclid(3600),
+                        model: format!(
+                            "{SPEND_MODEL_PREFIX}{}",
+                            sp.currency.as_deref().unwrap_or("?")
+                        ),
+                        input: delta as u64,
+                        output: 0,
+                        cache_read: 0,
+                        cache_write_5m: 0,
+                        cache_write_1h: 0,
+                        messages: 1,
+                    });
+                }
+            }
+        }
+    }
+    for l in live {
+        let window = l.limit_type.as_deref().unwrap_or("unknown");
+        if !window.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') || window.len() > 32 {
+            continue;
+        }
+        let used_pct = rows
+            .iter()
+            .chain(prev)
+            .find(|r| r.window == window)
+            .and_then(|r| r.used_pct);
+        let raw = json!({
+            "status": l.status_raw,
+            "using_overage": l.using_overage,
+            "overage_status": l.overage_status,
+            "overage_resets_at": l.overage_resets_at,
+        })
+        .to_string();
+        let status = match l.status {
+            limits::LimitStatus::Allowed => "allowed",
+            limits::LimitStatus::AllowedWarning => "allowed_warning",
+            limits::LimitStatus::Rejected => "rejected",
+            limits::LimitStatus::Unknown => "unknown",
+        };
+        let r = row(
+            window,
+            used_pct,
+            status,
+            l.resets_at,
+            "rate_limit_event",
+            raw,
+        );
+        rows.retain(|x| x.window != window);
+        rows.push(r);
+    }
+    (rows, spend_hour)
+}
+
 #[async_trait]
 impl Source for CloudApiSource {
     fn id(&self) -> &str {
@@ -383,6 +620,7 @@ impl Source for CloudApiSource {
         }
         self.apply_parents(&list.sessions);
         self.cleanup(now);
+        self.record_limits(&list, now);
         Ok(out)
     }
 }
@@ -731,5 +969,110 @@ mod tests {
         answers.lock().unwrap()[0] = list(vec![]);
         s.poll().await.unwrap();
         assert!(rows(&db)[0].archived_at.is_some());
+    }
+
+    #[test]
+    fn limit_rows_enterprise_spend_and_live() {
+        let usage = serde_json::json!({
+            "rate_limits_available": true,
+            "rate_limits": {
+                "five_hour": null,
+                "spend": {"percent": 42.5, "severity": "low",
+                    "used": {"amount_minor": 4250, "exponent": 2, "currency": "USD"},
+                    "limit": {"amount_minor": 10000, "exponent": 2}}
+            }
+        });
+        let t = 1_796_382_123;
+        let (rows, h) = limit_rows("work", Some(&usage), &[], &[], t);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0].window.as_str(), rows[0].used_pct),
+            ("spend", Some(42.5))
+        );
+        assert!(h.is_none(), "first reading has no delta");
+        // later reading: 1.00 USD more, counted in the hour it was seen
+        let mut u2 = usage.clone();
+        u2["rate_limits"]["spend"]["used"]["amount_minor"] = 4350.into();
+        let (_, h) = limit_rows("work", Some(&u2), &[], &rows, t + 600);
+        let h = h.unwrap();
+        assert_eq!((h.input, h.model.as_str()), (100, "spend:USD"));
+        assert_eq!(h.hour % 3600, 0);
+        // a live event keeps the window's percentage and sets the status
+        let live = limits::parse_rate_limit_event(
+            r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"spend","resetsAt":1796385600}}"#,
+        )
+        .unwrap();
+        let (rows2, _) = limit_rows("work", None, &[live], &rows, t);
+        assert_eq!(rows2.len(), 1);
+        assert_eq!(rows2[0].status, "rejected");
+        assert_eq!(rows2[0].used_pct, Some(42.5));
+        assert_eq!(rows2[0].source, "rate_limit_event");
+    }
+
+    #[tokio::test]
+    async fn poll_stores_usage_for_every_profile_of_the_login() {
+        let (db, clock) = setup();
+        let mut l = list(vec![sess(A, "running", 60)]);
+        if let Ok(l) = &mut l {
+            l.usage = Some(serde_json::json!({"rate_limits": {
+                "five_hour": {"utilization": 62.0, "resets_at": 1796385600}}}));
+        }
+        let (mut src, answers, _) = src(&db, &clock);
+        answers.lock().unwrap().push(l);
+        src.serves = vec!["home".into()];
+        src.poll().await.unwrap();
+        for p in ["work", "home"] {
+            let rows = db.limits(Some(p)).unwrap();
+            assert_eq!(rows.len(), 1, "{p}");
+            assert_eq!(rows[0].used_pct, Some(62.0));
+            assert!(db.limit_snapshot(p, "get_usage").unwrap().is_some());
+        }
+    }
+
+    #[test]
+    fn local_requests_read_once_per_state() {
+        let calls = Arc::new(AtomicI64::new(0));
+        let c = calls.clone();
+        let lr = LocalRequests::new(Arc::new(move |_id: &str| {
+            c.fetch_add(1, Ordering::SeqCst);
+            Ok(cloud_api::TranscriptPage {
+                entries: vec![cloud_api::TranscriptEntry {
+                    kind: "assistant".into(),
+                    text: "Run on your machine with ghp_0123456789abcdefghijABCDEFGHIJ012345:\n```sh\nnpm login\n```".into(),
+                    ..Default::default()
+                }],
+                next_cursor: None,
+            })
+        }));
+        let r = lr.get(A, Some(1)).unwrap();
+        assert_eq!(r.command, "npm login");
+        assert!(!r.question.contains("ghp_0123456789"));
+        assert!(lr.get(A, Some(1)).is_some());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        lr.get(A, Some(2));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        // a failed read is kept as well
+        let lr = LocalRequests::new(Arc::new(|_: &str| Err(CloudHostError::NoAnswer)));
+        assert!(lr.get(A, None).is_none() && lr.get(A, None).is_none());
+    }
+
+    #[tokio::test]
+    async fn status_event_carries_redacted_detail() {
+        let (db, clock) = setup();
+        let mut s = sess(A, "requires_action", 60);
+        s.status_detail = "needs token ghp_0123456789abcdefghijABCDEFGHIJ012345".into();
+        let (src, answers, _) = src(&db, &clock);
+        answers.lock().unwrap().push(list(vec![s]));
+        let ev = src.poll().await.unwrap();
+        let st = ev
+            .iter()
+            .find(|e| e.kind == "session.cloud_status")
+            .unwrap();
+        let d = st.data["detail"].as_str().unwrap();
+        assert!(d.starts_with("needs token") && !d.contains("ghp_0123456789"));
+        // same state and detail: no new event
+        clock.fetch_add(120, Ordering::SeqCst);
+        let ev = src.poll().await.unwrap();
+        assert!(!ev.iter().any(|e| e.kind == "session.cloud_status"));
     }
 }
