@@ -94,6 +94,11 @@ fn events_reach_plugin_and_output_is_redacted() {
     let t = tempfile::tempdir().unwrap();
     let cfg = HostConfig {
         redact: Arc::new(|s: &str| s.replace("hunter2", "[redacted]")),
+        // Not under test here: the default 20 ms wall-clock event budget is shorter than a
+        // loaded CI runner's scheduling gap. A trap after the first notify resets the plugin
+        // (its event counter included) and queues a `Failed` ahead of the `count` notify.
+        // Budgets are covered by `runaway_plugin_hits_budget_then_suspends`.
+        event_budget: Duration::from_secs(10),
         ..HostConfig::default()
     };
     let (h, mut rx) = setup(t.path(), "events,notify,palette", cfg);
