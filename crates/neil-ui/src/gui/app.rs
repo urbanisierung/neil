@@ -2115,10 +2115,17 @@ fn Main() -> Element {
         .and_then(|id| st.cloud_loop.shell.clone().filter(|t| &t.for_id == id));
     let local_on = local_tab.is_some();
     let preview = st.cloud_loop.preview.clone();
+    // Vitals (3.1) shows the context as a bar: the text row is not repeated in the card.
+    let vitals = view
+        .as_ref()
+        .and_then(|v| crate::vitals::vitals(&det, v.facts.context));
     let details = view
         .as_ref()
         .map(|v| {
             let mut d = view::session_details(v, live);
+            if vitals.as_ref().is_some_and(|x| x.context.is_some()) {
+                d.retain(|(k, _)| k != "Context");
+            }
             crate::profiles::detail_rows(&mut d, v, &st);
             let extra = crate::views::diary::sessions::rows(
                 &st,
@@ -2162,6 +2169,12 @@ fn Main() -> Element {
         &tl.iter().map(|t| !t.detail.is_empty()).collect::<Vec<_>>(),
     );
     crate::narro::insert_blocks(&mut blocks, crate::narro::blocks(&checks));
+    if let Some(v) = &vitals {
+        blocks.insert(
+            0,
+            (view::InspBlock::Vitals, crate::vitals::height(v) * 1.04),
+        );
+    }
     let (page, top) = view::inspector_page(&blocks, st.insp_top, insp_px());
     if top != st.insp_top {
         // A scroll position is view state: write the clamped value back.
@@ -2390,6 +2403,8 @@ fn Main() -> Element {
                         open_key: keymap.key_for(&Action::OpenPr),
                         timeline: tl,
                         local: local_card,
+                        vitals,
+                        theme: super::chart::theme(&st),
                         onaction: move |a| dispatch.call(a),
                     }
                   }

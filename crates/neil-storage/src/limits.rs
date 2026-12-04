@@ -194,6 +194,26 @@ impl Db {
             .query_map(params![profile, from, to], hour_row)?
             .collect::<rusqlite::Result<_>>()?)
     }
+    /// One session's tokens per hour for `from <= hour < to`: `(hour, input + output +
+    /// cache writes)`, ordered by hour. Cache reads are left out: they re-read an earlier
+    /// prefix and would dwarf the new work.
+    pub fn session_token_hours(
+        &self,
+        session_id: &str,
+        from: i64,
+        to: i64,
+    ) -> Result<Vec<(i64, u64)>> {
+        let c = self.rconn();
+        let mut st = c.prepare_cached(
+            "SELECT hour, SUM(input+output+cache_write_5m+cache_write_1h) FROM usage_hour_session
+             WHERE session_id=?1 AND hour>=?2 AND hour<?3 GROUP BY hour ORDER BY hour",
+        )?;
+        Ok(st
+            .query_map(params![session_id, from, to], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?.max(0) as u64))
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
     /// Replace one session's hourly rows, then rebuild the profile's token rows of
     /// `usage_hour` (all but `spend:` rows) from every session of that profile.
     pub fn replace_session_hours(

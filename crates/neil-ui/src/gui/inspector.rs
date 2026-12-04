@@ -22,6 +22,9 @@ pub fn InspectorPane(
     page_keys: (Option<String>, Option<String>),
     /// A cloud session that asks the user to run something locally (always on top).
     local: Option<crate::view::LocalCard>,
+    /// Activity strip, context bar and tokens sparkline (first block).
+    vitals: Option<crate::vitals::VitalsView>,
+    theme: crate::chart::Theme,
     onaction: EventHandler<Action>,
 ) -> Element {
     if !selected {
@@ -41,6 +44,9 @@ pub fn InspectorPane(
         }
         if let Some(c) = local {
             LocalRequestCard { c, onaction }
+        }
+        if let (true, Some(v)) = (p.has(B::Vitals), vitals) {
+            VitalsCard { v, theme }
         }
         if p.has(B::Session) {
         div { class: "section-label", "Session" }
@@ -253,6 +259,44 @@ pub fn LocalRequestCard(c: crate::view::LocalCard, onaction: EventHandler<Action
                 }
             }
             div { class: "muted local-note", "Neil never runs it: the command is put on the prompt line and you press Enter." }
+        }
+    }
+}
+
+/// Activity strip, context bar and tokens sparkline in one card. Plain flex segments with
+/// percentage widths (cheap in Blitz); the sparkline is the chart primitive without axes.
+#[component]
+fn VitalsCard(v: crate::vitals::VitalsView, theme: crate::chart::Theme) -> Element {
+    rsx! {
+        div { class: "section-label", "Vitals" }
+        div { class: "card vt-card",
+            if let Some(a) = v.activity {
+                div { class: "vt-head",
+                    span { class: "vt-cap", "{a.caption}" }
+                    span { class: "vt-sub", "{a.span}" }
+                }
+                div { class: "vt-strip",
+                    for (i, s) in a.segs.iter().enumerate() {
+                        div { class: "{s.kind.class()}", key: "{i}", style: "width: {s.pct}%;" }
+                    }
+                }
+            }
+            if let Some(c) = v.context {
+                div { class: "vt-head",
+                    span { class: "vt-cap", "Context" }
+                    span { class: "vt-sub", "{c.label}" }
+                }
+                div { class: "vt-bar",
+                    div { class: "vt-fill {c.level.class()}", style: "width: {c.percent}%;" }
+                }
+            }
+            if let Some(t) = v.tokens {
+                div { class: "vt-head",
+                    span { class: "vt-cap", "Tokens, 24 h" }
+                    span { class: "vt-sub", "{t.total} (excl. cache reads)" }
+                }
+                super::chart::Spark { chart: t.chart, w: 260.0, h: 28.0, theme }
+            }
         }
     }
 }

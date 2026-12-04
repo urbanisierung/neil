@@ -2119,128 +2119,142 @@ pub fn timeline(events: &[Event], now: i64, max: usize) -> Vec<TimelineItem> {
             .unwrap_or_default()
     };
     let num = |e: &Event, k: &str| e.data.get(k).and_then(|v| v.as_i64());
-    events
-        .iter()
-        .enumerate()
-        .rev()
-        .take(max)
-        .map(|(i, e)| {
-            let (label, detail, tone) = match e.kind.as_str() {
-                // What changed, from the previous status event still in the window.
-                "session.cloud_status" => {
-                    let word = |e: &Event| {
-                        e.data
-                            .get("state")
-                            .and_then(|v| v.as_str())
-                            .map(|s| cloud_state_word(s).to_string())
-                    };
-                    let to = word(e).unwrap_or_else(|| "unknown".into());
-                    let from = events[..i]
-                        .iter()
-                        .rev()
-                        .find(|p| p.kind == "session.cloud_status")
-                        .and_then(word);
-                    let label = match from {
-                        Some(f) if f != to => format!("{f} → {to}"),
-                        Some(_) => format!("Still {to}"),
-                        None => format!("Now {to}"),
-                    };
-                    let tone = match to.as_str() {
-                        "waiting for you" | "failed" => Tone::Attention,
-                        "busy" => Tone::Good,
-                        _ => Tone::Neutral,
-                    };
-                    (label, String::new(), tone)
-                }
-                k if k.starts_with("narro.") => crate::narro::timeline_label(e).unwrap_or((
-                    k.replace(['.', '_'], " "),
-                    String::new(),
-                    Tone::Neutral,
-                )),
-                "session.spawned" => ("Started".to_string(), String::new(), Tone::Good),
-                "session.failed" => ("Failed to start".into(), text(e, "error"), Tone::Attention),
-                "session.exited" => (
-                    match num(e, "code") {
-                        Some(0) => "Finished".into(),
-                        Some(c) => format!("Exited with code {c}"),
-                        None => "Exited".into(),
-                    },
-                    text(e, "reason"),
-                    if num(e, "code") == Some(0) {
-                        Tone::Neutral
-                    } else {
-                        Tone::Attention
-                    },
-                ),
-                "session.archived" => ("Archived".into(), String::new(), Tone::Neutral),
-                "session.unarchived" => ("Back in the fleet".into(), String::new(), Tone::Neutral),
-                "notify.sent" => ("Notified you".into(), bridge_label(e), Tone::Neutral),
-                "notify.failed" => ("Notification failed".into(), bridge_label(e), Tone::Warn),
-                "session.terminated" => ("Terminated".into(), String::new(), Tone::Neutral),
-                "user.overlay" => {
-                    let on = e.data.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
-                    let what = match (text(e, "kind").as_str(), on) {
-                        ("pin", true) => "pinned it",
-                        ("pin", false) => "unpinned it",
-                        ("mute", true) => "muted it",
-                        ("mute", false) => "unmuted it",
-                        ("snooze", true) => "snoozed it",
-                        ("snooze", false) => "woke it",
-                        ("note", true) => "saved a note",
-                        ("note", false) => "cleared the note",
-                        _ => "changed a flag",
-                    };
-                    (format!("You {what}"), String::new(), Tone::You)
-                }
-                "session.lost" => ("Lost contact".into(), String::new(), Tone::Warn),
-                // The question when it was recorded; else the probe line (not a bare menu row).
-                "vt.decision" => (
-                    "Asked you".into(),
-                    match text(e, "question") {
-                        q if q.is_empty() => decision::tidy(&text(e, "line")),
-                        q => q,
-                    },
-                    Tone::Attention,
-                ),
-                "vt.decision_cleared" => ("Prompt cleared".into(), String::new(), Tone::Neutral),
-                "vt.stall" => (
-                    "Stalled".into(),
-                    num(e, "secs")
-                        .map(|s| format!("no output for {}", fmt_age(s.max(0) as u64)))
-                        .unwrap_or_default(),
-                    Tone::Warn,
-                ),
-                "vt.resumed" => ("Resumed".into(), String::new(), Tone::Good),
-                "vt.activity" => ("Working".into(), String::new(), Tone::Good),
-                "vt.context_high" => (
-                    "Context high".into(),
-                    num(e, "pct").map(|p| format!("{p}%")).unwrap_or_default(),
-                    Tone::Warn,
-                ),
-                "user.answered" => (
-                    format!("You answered {}", text(e, "answer").to_lowercase()),
-                    match text(e, "via").as_str() {
-                        "" | "Local" => String::new(),
-                        v => format!("via {}", v.to_lowercase()),
-                    },
-                    Tone::You,
-                ),
-                "user.line" => (
-                    "You sent a line".into(),
-                    num(e, "len")
-                        .map(|n| format!("{n} chars"))
-                        .unwrap_or_default(),
-                    Tone::You,
-                ),
-                "user.compact" => ("You sent /compact".into(), String::new(), Tone::You),
-                k => (k.replace(['.', '_'], " "), String::new(), Tone::Neutral),
-            };
-            TimelineItem {
-                ago: fmt_age(now.saturating_sub(e.ts.unix_timestamp()).max(0) as u64),
-                label,
-                detail,
-                tone,
+    let items = events.iter().enumerate().rev().map(|(i, e)| {
+        let (label, detail, tone) = match e.kind.as_str() {
+            // What changed, from the previous status event still in the window.
+            "session.cloud_status" => {
+                let word = |e: &Event| {
+                    e.data
+                        .get("state")
+                        .and_then(|v| v.as_str())
+                        .map(|s| cloud_state_word(s).to_string())
+                };
+                let to = word(e).unwrap_or_else(|| "unknown".into());
+                let from = events[..i]
+                    .iter()
+                    .rev()
+                    .find(|p| p.kind == "session.cloud_status")
+                    .and_then(word);
+                let label = match from {
+                    Some(f) if f != to => format!("{f} → {to}"),
+                    Some(_) => format!("Still {to}"),
+                    None => format!("Now {to}"),
+                };
+                let tone = match to.as_str() {
+                    "waiting for you" | "failed" => Tone::Attention,
+                    "busy" => Tone::Good,
+                    _ => Tone::Neutral,
+                };
+                (label, String::new(), tone)
             }
+            k if k.starts_with("narro.") => crate::narro::timeline_label(e).unwrap_or((
+                k.replace(['.', '_'], " "),
+                String::new(),
+                Tone::Neutral,
+            )),
+            "session.spawned" => ("Started".to_string(), String::new(), Tone::Good),
+            "session.failed" => ("Failed to start".into(), text(e, "error"), Tone::Attention),
+            "session.exited" => (
+                match num(e, "code") {
+                    Some(0) => "Finished".into(),
+                    Some(c) => format!("Exited with code {c}"),
+                    None => "Exited".into(),
+                },
+                text(e, "reason"),
+                if num(e, "code") == Some(0) {
+                    Tone::Neutral
+                } else {
+                    Tone::Attention
+                },
+            ),
+            "session.archived" => ("Archived".into(), String::new(), Tone::Neutral),
+            "session.unarchived" => ("Back in the fleet".into(), String::new(), Tone::Neutral),
+            "notify.sent" => ("Notified you".into(), bridge_label(e), Tone::Neutral),
+            "notify.failed" => ("Notification failed".into(), bridge_label(e), Tone::Warn),
+            "session.terminated" => ("Terminated".into(), String::new(), Tone::Neutral),
+            "user.overlay" => {
+                let on = e.data.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
+                let what = match (text(e, "kind").as_str(), on) {
+                    ("pin", true) => "pinned it",
+                    ("pin", false) => "unpinned it",
+                    ("mute", true) => "muted it",
+                    ("mute", false) => "unmuted it",
+                    ("snooze", true) => "snoozed it",
+                    ("snooze", false) => "woke it",
+                    ("note", true) => "saved a note",
+                    ("note", false) => "cleared the note",
+                    _ => "changed a flag",
+                };
+                (format!("You {what}"), String::new(), Tone::You)
+            }
+            "session.lost" => ("Lost contact".into(), String::new(), Tone::Warn),
+            // The question when it was recorded; else the probe line (not a bare menu row).
+            "vt.decision" => (
+                "Asked you".into(),
+                match text(e, "question") {
+                    q if q.is_empty() => decision::tidy(&text(e, "line")),
+                    q => q,
+                },
+                Tone::Attention,
+            ),
+            "vt.decision_cleared" => ("Prompt cleared".into(), String::new(), Tone::Neutral),
+            "vt.stall" => (
+                "Stalled".into(),
+                num(e, "secs")
+                    .map(|s| format!("no output for {}", fmt_age(s.max(0) as u64)))
+                    .unwrap_or_default(),
+                Tone::Warn,
+            ),
+            "vt.resumed" => ("Resumed".into(), String::new(), Tone::Good),
+            "vt.activity" => ("Working".into(), String::new(), Tone::Good),
+            "vt.context_high" => (
+                "Context high".into(),
+                num(e, "pct").map(|p| format!("{p}%")).unwrap_or_default(),
+                Tone::Warn,
+            ),
+            "user.answered" => (
+                format!("You answered {}", text(e, "answer").to_lowercase()),
+                match text(e, "via").as_str() {
+                    "" | "Local" => String::new(),
+                    v => format!("via {}", v.to_lowercase()),
+                },
+                Tone::You,
+            ),
+            "user.line" => (
+                "You sent a line".into(),
+                num(e, "len")
+                    .map(|n| format!("{n} chars"))
+                    .unwrap_or_default(),
+                Tone::You,
+            ),
+            "user.compact" => ("You sent /compact".into(), String::new(), Tone::You),
+            k => (k.replace(['.', '_'], " "), String::new(), Tone::Neutral),
+        };
+        TimelineItem {
+            ago: fmt_age(now.saturating_sub(e.ts.unix_timestamp()).max(0) as u64),
+            label,
+            detail,
+            tone,
+        }
+    });
+    // Consecutive repeats are one row ("Working ×4", the newest one's age and detail), and
+    // the cut to `max` comes after, so the rows reach further back.
+    let mut out: Vec<(TimelineItem, usize)> = vec![];
+    for it in items {
+        if let Some((_, n)) = out.last_mut().filter(|(l, _)| l.label == it.label) {
+            *n += 1;
+        } else if out.len() >= max {
+            break;
+        } else {
+            out.push((it, 1));
+        }
+    }
+    out.into_iter()
+        .map(|(mut it, n)| {
+            if n > 1 {
+                it.label = format!("{} ×{n}", it.label);
+            }
+            it
         })
         .collect()
 }
@@ -2939,6 +2953,8 @@ pub fn mark_match(html: String, query: &str, matches: &[usize], hit: usize, back
 /// One pageable block of the inspector, with the height it takes (px at 100 % zoom).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InspBlock {
+    /// Activity strip, context bar and tokens sparkline (`vitals`).
+    Vitals,
     /// The session card (details, attention, actions).
     Session,
     /// A rule-trace entry (`why_view` trace line `i`).

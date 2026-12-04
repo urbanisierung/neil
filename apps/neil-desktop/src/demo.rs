@@ -1251,6 +1251,61 @@ fn day(now: i64, days: i64) -> String {
 fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> Result<()> {
     use neil_storage::{ExtPrRow, SessionSummaryRow, SubRow, UsageDayRow};
     let sid = |k: &str| ids.get(k).map(|i| i.as_str().to_string());
+    // The selected demo session has been at it for a while: a wait for the user, an idle
+    // stretch, then work again (the Vitals activity strip). Written after its spawn event,
+    // with older times; readers order by time.
+    if let Some(id) = ids.get("page") {
+        for (ago, kind, data) in [
+            (6600, "vt.working", json!({})),
+            (
+                5400,
+                "vt.decision",
+                json!({"line": "Apply the cursor migration? (y/n)"}),
+            ),
+            (
+                4300,
+                "user.answered",
+                json!({"via": "Local", "answer": "Yes"}),
+            ),
+            (3200, "vt.idle", json!({})),
+            (1500, "vt.working", json!({})),
+        ] {
+            db.append_event(
+                &NewEvent {
+                    session_id: id.clone(),
+                    kind: kind.into(),
+                    data,
+                },
+                now - ago,
+            )?;
+        }
+    }
+    // --- tokens per hour of the live sessions (the inspector's Vitals sparkline). Written to
+    // `usage_hour_session` directly: `replace_session_hours` would rebuild the profile's
+    // `usage_hour` rows and change the Ledger charts seeded below.
+    for (key, scale) in [("page", 3u64), ("auth", 2), ("auth-tests", 1)] {
+        let Some(id) = sid(key) else { continue };
+        for h in 0..24i64 {
+            // Quiet overnight, a morning burst, a lull, and the current hour busy.
+            let k = match h {
+                0..=2 | 6..=9 | 13..=14 => 0,
+                3..=5 => 2 + (h as u64 % 3),
+                10..=12 => 6 + (h as u64 * 5 % 7),
+                15..=20 => 3 + (h as u64 * 3 % 5),
+                _ => 9 + h as u64 % 4,
+            };
+            if k == 0 {
+                continue;
+            }
+            let (input, output) = (2_500 * k * scale, 700 * k * scale);
+            db.with_conn(|c| {
+                c.execute(
+                    "INSERT OR REPLACE INTO usage_hour_session(session_id,profile,hour,model,input,output,cache_read,cache_write_5m,cache_write_1h,messages) VALUES (?1,'work',?2,'claude-sonnet-4-5',?3,?4,?5,?6,0,?7)",
+                    (id.as_str(), (now / 3600 - 23 + h) * 3600, input as i64, output as i64, (30_000 * k) as i64, (1_500 * k) as i64, (3 * k) as i64),
+                )
+            })?;
+        }
+    }
     // --- plan limits (the top-bar usage pill): as the status line reports them.
     for (window, pct, resets) in [("five_hour", 62.0, 6000), ("seven_day", 31.0, 3 * 86_400)] {
         db.put_limit(&neil_storage::LimitRow {

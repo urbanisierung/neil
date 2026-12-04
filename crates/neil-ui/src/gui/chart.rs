@@ -177,3 +177,21 @@ pub(crate) fn ChartsOverlay(ui: ChartsUi, charts: Vec<Chart>, w: f32, theme: The
         }
     }
 }
+
+/// A chart without title, axes or hover: the shape only (`Kind::Spark`).
+#[component]
+pub(crate) fn Spark(chart: Chart, w: f32, h: f32, theme: Theme) -> Element {
+    let l = chart::cached(&chart, w, h, theme);
+    let vb = format!("0 0 {w} {h}");
+    rsx! {
+        div { class: "vt-spark", style: "width: {w}px; height: {h}px;",
+            if !l.empty {
+                svg { width: "{w}", height: "{h}", view_box: "{vb}",
+                    for (i, p) in l.paths.iter().enumerate() {
+                        path { key: "{i}", d: "{p.d}", stroke: "{p.stroke}", fill: "{p.fill}", stroke_width: "{p.width}", opacity: "{p.opacity}" }
+                    }
+                }
+            }
+        }
+    }
+}

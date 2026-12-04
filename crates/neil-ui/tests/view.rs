@@ -292,8 +292,8 @@ fn timeline_is_newest_first_humanised_and_redacted() {
         ev(6, 460, "custom.thing_happened", serde_json::json!({})),
     ];
     let t = timeline(&events, 520, 10);
-    assert_eq!(t.len(), 7);
-    assert_eq!(t[5].detail, "Overwrite? (y/n)");
+    // The two questions in a row are one row, with the newest one's detail.
+    assert_eq!(t.len(), 6);
     assert_eq!(
         (t[0].label.as_str(), t[0].ago.as_str()),
         ("custom thing happened", "1m")
@@ -316,9 +316,9 @@ fn timeline_is_newest_first_humanised_and_redacted() {
     );
     assert_eq!(
         (t[4].label.as_str(), t[4].detail.as_str()),
-        ("Asked you", "")
+        ("Asked you ×2", "")
     );
-    assert_eq!(t[6].label, "Started");
+    assert_eq!(t[5].label, "Started");
     assert_eq!(timeline(&events, 520, 2).len(), 2);
 }
 
@@ -888,4 +888,34 @@ fn cloud_status_timeline_says_what_changed() {
     assert_eq!(t[1].label, "idle → busy");
     assert_eq!(t[2].label, "Now idle");
     assert!(t.iter().all(|i| !i.label.contains("cloud status")));
+}
+
+#[test]
+fn timeline_collapses_repeats_before_cutting() {
+    let mut events = vec![ev(1, 100, "session.spawned", serde_json::json!({}))];
+    for i in 0..6 {
+        events.push(ev(
+            2 + i,
+            200 + i * 10,
+            "vt.activity",
+            serde_json::json!({}),
+        ));
+    }
+    events.push(ev(9, 400, "vt.stall", serde_json::json!({"secs": 900})));
+    for i in 0..3 {
+        events.push(ev(
+            10 + i,
+            500 + i * 10,
+            "vt.activity",
+            serde_json::json!({}),
+        ));
+    }
+    let t = timeline(&events, 600, 10);
+    let labels: Vec<&str> = t.iter().map(|i| i.label.as_str()).collect();
+    assert_eq!(labels, ["Working ×3", labels[1], "Working ×6", "Started"]);
+    assert_eq!(t[0].ago, "1m"); // the newest repeat's age
+    // Cut after collapsing: 2 rows reach back past the 6 repeats.
+    let t = timeline(&events, 600, 3);
+    assert_eq!(t.len(), 3);
+    assert_eq!(t[2].label, "Working ×6");
 }

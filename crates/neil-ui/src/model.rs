@@ -566,6 +566,9 @@ pub struct SessionDetail {
     pub why: Why,
     /// Configured environment the session was started in (`None`: not recorded).
     pub environment: Option<String>,
+    /// This session's tokens per hour over the last 24 h: `(hour start, tokens)`, oldest
+    /// first, hours without use left out. Cache reads are not counted.
+    pub usage: Vec<(i64, u64)>,
 }
 
 /// The rule engine's explanation of a session, as plain data.

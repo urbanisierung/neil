@@ -214,6 +214,18 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .step.cur .step-name { color: var(--cv-fg); font-weight: 600; }
 .timeline { display: flex; flex-direction: column; }
 .tl { display: flex; flex-direction: row; align-items: flex-start; gap: var(--cv-s2); padding: 5px 0; border-bottom: 1px solid var(--cv-border); font-size: var(--cv-fs-sm); }
+/* Vitals card (right-sidebar 3.1): activity strip, context bar, tokens sparkline */
+.vt-head { display: flex; flex-direction: row; gap: var(--cv-s2); font-size: var(--cv-fs-xs); line-height: 16px; margin-top: 6px; }
+.vt-head:first-child { margin-top: 0; }
+.vt-cap { flex: 1; min-width: 0; color: var(--cv-fg); font-size: var(--cv-fs-sm); }
+.vt-sub { flex: none; color: var(--cv-fg-faint); }
+.vt-strip, .vt-bar { display: flex; flex-direction: row; height: 10px; margin-top: 4px; border-radius: 3px; overflow: hidden; background: var(--cv-border); }
+.vt-bar { height: 6px; }
+.vt-strip div { height: 10px; flex: none; }
+.vt-seg-work { background: var(--cv-accent); } .vt-seg-wait { background: var(--cv-light-red); } .vt-seg-idle { background: var(--cv-light-grey); }
+.vt-fill { height: 6px; flex: none; }
+.vt-ctx-ok { background: var(--cv-light-green); } .vt-ctx-amber { background: var(--cv-light-yellow); } .vt-ctx-red { background: var(--cv-light-red); }
+.vt-spark { margin-top: 4px; }
 .tl-dot { display: block; flex: none; width: 6px; height: 6px; border-radius: 50%; margin-top: 6px; background: var(--cv-fg-faint); }
 .tl-good { background: var(--cv-light-green); } .tl-attention { background: var(--cv-light-red); }
 .tl-warn { background: var(--cv-light-yellow); } .tl-you { background: var(--cv-accent); }

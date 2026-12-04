@@ -658,6 +658,7 @@ if [[ -z "$ONLY" || "$ONLY" == sidebar ]]; then
 launch demo; fit "$W" "$H"; sleep 1.0
 key ctrl+p; typ "Paginate list"; key Return; park   # "Paginate list endpoints": live (fake terminal), Claude
 sleep 1.5
+shot 190-inspector-vitals        # right-sidebar 3.1: activity strip, context bar, tokens sparkline above the session card
 key ctrl+p; typ "/"; sleep 1.2
 shot 191-slash-picker            # the commands of the session: built-in, project, user
 key Escape; key ctrl+p; typ "/review"; key Return; sleep 1.0

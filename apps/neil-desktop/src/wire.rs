@@ -920,11 +920,21 @@ impl Wire {
                 updated_at: p.updated_at,
             })
             .collect();
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let usage = self
+            .db
+            .session_token_hours(
+                id.as_str(),
+                (now / 3600 - 23) * 3600,
+                (now / 3600 + 1) * 3600,
+            )
+            .unwrap_or_default();
         neil_ui::SessionDetail {
             live: self.orchestrator.is_live(id),
             events,
             prs,
-            now: time::OffsetDateTime::now_utc().unix_timestamp(),
+            now,
+            usage,
             why: Default::default(),
             environment: self.db.get_session(id).ok().map(|r| r.env_id),
         }

@@ -255,3 +255,37 @@ fn session_hours_rebuild_profile_sums_and_keep_spend_rows() {
     assert_eq!(tok, 14);
     assert_eq!(v.iter().filter(|h| h.model == "spend:USD").count(), 1);
 }
+
+#[test]
+fn session_token_hours_sum_per_hour_without_cache_reads() {
+    let db = Db::open_in_memory().unwrap();
+    let r = |model: &str, hour: i64, input: u64| UsageHourRow {
+        profile: "p".into(),
+        hour: hour * 3600,
+        model: model.into(),
+        input,
+        output: 2,
+        cache_read: 1000,
+        cache_write_5m: 3,
+        cache_write_1h: 4,
+        messages: 1,
+    };
+    db.replace_session_hours(
+        "a",
+        "p",
+        &[r("m", 1, 5), r("n", 1, 6), r("m", 3, 1), r("m", 9, 1)],
+    )
+    .unwrap();
+    db.replace_session_hours("b", "p", &[r("m", 1, 100)])
+        .unwrap();
+    let v = db.session_token_hours("a", 0, 5 * 3600).unwrap();
+    assert_eq!(
+        v,
+        vec![(3600, (5 + 2 + 3 + 4) + (6 + 2 + 3 + 4)), (3 * 3600, 1 + 9)]
+    );
+    assert!(
+        db.session_token_hours("zz", 0, 10 * 3600)
+            .unwrap()
+            .is_empty()
+    );
+}

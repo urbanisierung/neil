@@ -44,6 +44,7 @@ pub mod termkeys;
 pub mod textfield;
 pub mod view;
 pub mod views;
+pub mod vitals;
 pub mod wizard;
 pub mod zoom;
 
