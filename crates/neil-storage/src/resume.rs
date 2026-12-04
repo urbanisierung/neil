@@ -53,7 +53,7 @@ impl Db {
     }
     pub fn list_resume(&self, state: ResumeState) -> Result<Vec<ResumeRow>> {
         let c = self.rconn();
-        let mut st = c.prepare(&format!("{SEL} WHERE state=?1 ORDER BY rowid"))?;
+        let mut st = c.prepare_cached(&format!("{SEL} WHERE state=?1 ORDER BY rowid"))?;
         Ok(st
             .query_map([state.as_str()], to_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?)

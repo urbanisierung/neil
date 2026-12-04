@@ -119,7 +119,7 @@ impl Db {
         let mut c = self.conn();
         let tx = c.transaction()?;
         let mut ids: Vec<i64> = tx
-            .prepare("SELECT id FROM session_group ORDER BY ord,id")?
+            .prepare_cached("SELECT id FROM session_group ORDER BY ord,id")?
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         let Some(from) = ids.iter().position(|g| *g == id) else {
@@ -177,7 +177,7 @@ impl Db {
             return Ok(false); // rollback on drop
         }
         let mut cur: Vec<String> = tx
-            .prepare(
+            .prepare_cached(
                 "SELECT session_id FROM session_group_member WHERE group_id=?1 ORDER BY ord,session_id",
             )?
             .query_map(params![g], |r| r.get(0))?

@@ -78,7 +78,7 @@ impl Db {
     /// All windows of one profile, or of every profile; ordered by profile, window.
     pub fn limits(&self, profile: Option<&str>) -> Result<Vec<LimitRow>> {
         let c = self.rconn();
-        let mut st = c.prepare(
+        let mut st = c.prepare_cached(
             "SELECT profile,window,used_pct,status,resets_at,source,seen_at,raw FROM limits
              WHERE (?1 IS NULL OR profile=?1) ORDER BY profile,window",
         )?;
@@ -127,7 +127,7 @@ impl Db {
     }
     pub fn limit_snapshot(&self, profile: &str, source: &str) -> Result<Option<LimitSnapshot>> {
         let c = self.rconn();
-        let mut st = c.prepare(
+        let mut st = c.prepare_cached(
             "SELECT profile,source,seen_at,raw FROM limits_snapshot WHERE profile=?1 AND source=?2",
         )?;
         let mut rows = st.query_map(params![profile, source], |r| {
@@ -186,7 +186,7 @@ impl Db {
         to: i64,
     ) -> Result<Vec<UsageHourRow>> {
         let c = self.rconn();
-        let mut st = c.prepare(&format!(
+        let mut st = c.prepare_cached(&format!(
             "SELECT {HOUR_COLS} FROM usage_hour WHERE hour>=?2 AND hour<?3 AND (?1 IS NULL OR profile=?1)
              ORDER BY hour,profile,model"
         ))?;

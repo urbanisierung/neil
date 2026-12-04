@@ -30,7 +30,7 @@ impl Db {
     /// (search; read connection, capped).
     pub fn pr_search_rows(&self, limit: usize) -> Result<Vec<PrSearchRow>> {
         let c = self.rconn();
-        let mut st = c.prepare(
+        let mut st = c.prepare_cached(
             "SELECT p.repo,p.number,p.stage,COALESCE(s.title,''),p.updated_at FROM pr_trackers p
              LEFT JOIN sessions s ON s.id=p.session_id ORDER BY p.updated_at DESC LIMIT ?1",
         )?;
@@ -49,7 +49,7 @@ impl Db {
     }
     pub fn prs_for(&self, id: &SessionId) -> Result<Vec<PrTrackerRow>> {
         let c = self.rconn();
-        let mut st = c.prepare("SELECT session_id,repo,number,stage,problems,snapshot,updated_at FROM pr_trackers WHERE session_id=?1 ORDER BY id")?;
+        let mut st = c.prepare_cached("SELECT session_id,repo,number,stage,problems,snapshot,updated_at FROM pr_trackers WHERE session_id=?1 ORDER BY id")?;
         let rows = st
             .query_map([id.as_str()], |r| {
                 Ok((

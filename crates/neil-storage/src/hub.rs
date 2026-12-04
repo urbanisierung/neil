@@ -31,7 +31,7 @@ impl Db {
     /// All rows, or one role; newest `updated_at` first.
     pub fn list_ext_prs(&self, role: Option<&str>) -> Result<Vec<ExtPrRow>> {
         let c = self.rconn();
-        let mut st = c.prepare(
+        let mut st = c.prepare_cached(
             "SELECT repo,number,role,title,url,author,state,draft,updated_at,fetched_at FROM ext_prs
              WHERE (?1 IS NULL OR role=?1) ORDER BY updated_at DESC, repo, number",
         )?;

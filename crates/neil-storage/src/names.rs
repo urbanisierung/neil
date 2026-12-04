@@ -70,7 +70,7 @@ impl Db {
     /// Session id to name, for every named session.
     pub fn session_names(&self) -> Result<HashMap<String, String>> {
         let c = self.rconn();
-        let mut st = c.prepare("SELECT session_id,name FROM session_name")?;
+        let mut st = c.prepare_cached("SELECT session_id,name FROM session_name")?;
         let rows = st
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<rusqlite::Result<HashMap<_, _>>>()?;

@@ -35,7 +35,7 @@ impl Db {
     }
     pub fn events_since(&self, id: &SessionId, after: i64) -> Result<Vec<Event>> {
         let c = self.rconn();
-        let mut st = c.prepare("SELECT id,session_id,ts,kind,data FROM session_events WHERE session_id=?1 AND id>?2 ORDER BY id")?;
+        let mut st = c.prepare_cached("SELECT id,session_id,ts,kind,data FROM session_events WHERE session_id=?1 AND id>?2 ORDER BY id")?;
         Ok(st
             .query_map(rusqlite::params![id.as_str(), after], ev)?
             .collect::<rusqlite::Result<Vec<_>>>()?)
@@ -43,7 +43,7 @@ impl Db {
     /// The newest event of one kind of a session.
     pub fn latest_event(&self, id: &SessionId, kind: &str) -> Result<Option<Event>> {
         let c = self.rconn();
-        let mut st = c.prepare("SELECT id,session_id,ts,kind,data FROM session_events WHERE session_id=?1 AND kind=?2 ORDER BY id DESC LIMIT 1")?;
+        let mut st = c.prepare_cached("SELECT id,session_id,ts,kind,data FROM session_events WHERE session_id=?1 AND kind=?2 ORDER BY id DESC LIMIT 1")?;
         Ok(st
             .query_map(rusqlite::params![id.as_str(), kind], ev)?
             .collect::<rusqlite::Result<Vec<_>>>()?
@@ -79,7 +79,7 @@ impl Db {
             .collect::<Vec<_>>()
             .join(",");
         let c = self.rconn();
-        let mut st = c.prepare(&format!(
+        let mut st = c.prepare_cached(&format!(
             "SELECT id,session_id,ts,kind,data FROM session_events WHERE kind IN ({marks}) ORDER BY id DESC LIMIT ?1"
         ))?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);

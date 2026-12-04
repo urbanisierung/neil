@@ -166,7 +166,7 @@ impl Db {
     /// that holds subscription events ([`crate::subs::SUB_HOST_LOCATION`]).
     pub fn list_sessions(&self, f: SessionFilter) -> Result<Vec<SessionRow>> {
         let c = self.rconn();
-        let mut st = c.prepare(&format!(
+        let mut st = c.prepare_cached(&format!(
             "SELECT {COLS} FROM sessions WHERE (?1 OR archived_at IS NULL) AND (?2 IS NULL OR parent_id=?2) AND location <> '{}' ORDER BY created_at, id",
             crate::subs::SUB_HOST_LOCATION
         ))?;
