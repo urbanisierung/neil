@@ -1,0 +1,413 @@
+//! Find cloud sessions Neil did not start (docs/design/cloud-discovery.md). Pure parsing and
+//! grouping; the polling lives in `neil-desktop`'s `CloudDiscoverySource`.
+//!
+//! A cloud session pushes a `claude/<name>` branch and each of its commits ends with
+//! `Claude-Session: https://claude.ai/code/session_<id>`. Branch + trailer is the identity.
+
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+/// Last commit younger than this: `cloud_active`.
+pub const ACTIVE_SECS: i64 = 15 * 60;
+/// Last commit younger than this (and not active): `cloud_quiet`; older: `cloud_stale`.
+pub const QUIET_SECS: i64 = 24 * 60 * 60;
+/// Branches every cloud session pushes to.
+pub const CLAUDE_PREFIX: &str = "claude/";
+/// Branch prefix of the retired status hook; leftovers are cleaned up, never read.
+pub const BRANCH_PREFIX: &str = "claude/neil-status/";
+
+/// The id part of a session id (`cse_X` / `session_X` → `X`), used by leftover status refs.
+pub fn ref_id(cloud_session_id: &str) -> Option<&str> {
+    if !crate::claude_ai::valid_session_id(cloud_session_id) {
+        return None;
+    }
+    cloud_session_id
+        .strip_prefix("cse_")
+        .or_else(|| cloud_session_id.strip_prefix("session_"))
+}
+
+/// The remote branch of a leftover status branch (`id` from [`ref_id`]).
+pub fn status_branch(id: &str) -> String {
+    format!("{BRANCH_PREFIX}{id}")
+}
+
+/// `id` of a leftover `claude/neil-status/<id>` branch name.
+pub fn status_branch_id(branch: &str) -> Option<&str> {
+    let id = branch.strip_prefix(BRANCH_PREFIX)?;
+    (!id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+    .then_some(id)
+}
+
+/// Activity state from the last commit time: `cloud_active` (< 15 min), `cloud_quiet` (< 24 h),
+/// `cloud_stale`. Push activity, not busy/idle of the turn.
+pub fn activity_state(last_commit_at: i64, now: i64) -> &'static str {
+    let age = now - last_commit_at;
+    if age < ACTIVE_SECS {
+        "cloud_active"
+    } else if age < QUIET_SECS {
+        "cloud_quiet"
+    } else {
+        "cloud_stale"
+    }
+}
+
+/// Login of a `gh api user` reply.
+pub fn parse_user_login(json: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let l = v.get("login")?.as_str()?;
+    (!l.is_empty()).then(|| l.to_string())
+}
+
+/// A `claude/*` branch the user pushed or created, from their event feed.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PushedRef {
+    pub repo: String,
+    pub branch: String,
+}
+
+/// `PushEvent` / `CreateEvent` (branch) events whose ref is under `claude/` (the ref is
+/// `refs/heads/claude/x` or `claude/x`). Deduplicated, in feed order.
+pub fn parse_user_events(json: &str) -> Vec<PushedRef> {
+    let Ok(Value::Array(evs)) = serde_json::from_str::<Value>(json) else {
+        return vec![];
+    };
+    let mut out: Vec<PushedRef> = vec![];
+    for e in &evs {
+        let ty = e["type"].as_str().unwrap_or_default();
+        if ty != "PushEvent" && ty != "CreateEvent" {
+            continue;
+        }
+        let p = &e["payload"];
+        if ty == "CreateEvent" && p["ref_type"].as_str().is_some_and(|t| t != "branch") {
+            continue;
+        }
+        let Some(r) = p["ref"].as_str() else { continue };
+        let branch = r.strip_prefix("refs/heads/").unwrap_or(r);
+        let Some(repo) = e["repo"]["name"].as_str() else {
+            continue;
+        };
+        if !branch.starts_with(CLAUDE_PREFIX) || !valid_repo(repo) {
+            continue;
+        }
+        let item = PushedRef {
+            repo: repo.to_string(),
+            branch: branch.to_string(),
+        };
+        if !out.contains(&item) {
+            out.push(item);
+        }
+    }
+    out
+}
+
+fn valid_repo(s: &str) -> bool {
+    let ok = |p: &str| {
+        !p.is_empty()
+            && p.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    s.split_once('/').is_some_and(|(o, n)| {
+        ok(o) && ok(n) && !o.starts_with(['-', '.']) && !n.starts_with(['-', '.'])
+    })
+}
+
+/// `(branch, sha)` of every ref in a `matching-refs/heads/claude/` reply (`refs/heads/` stripped).
+pub fn parse_refs(json: &str) -> Vec<(String, String)> {
+    let Ok(Value::Array(refs)) = serde_json::from_str::<Value>(json) else {
+        return vec![];
+    };
+    refs.iter()
+        .filter_map(|r| {
+            let name = r["ref"].as_str()?.strip_prefix("refs/heads/")?;
+            let sha = r["object"]["sha"].as_str()?;
+            (name.starts_with(CLAUDE_PREFIX) && !sha.is_empty())
+                .then(|| (name.to_string(), sha.to_string()))
+        })
+        .collect()
+}
+
+/// What one session left on one branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionSummary {
+    /// Identity: the claude.ai session id, or `branch:<repo>#<branch>` for a branch whose
+    /// commits carry no trailer.
+    pub key: String,
+    /// The claude.ai session id; `None` for the trailer-less pseudo session.
+    pub session_id: Option<String>,
+    pub first_commit_at: i64,
+    pub last_commit_at: i64,
+    pub commits: u32,
+    pub last_subject: String,
+}
+
+/// Key of the pseudo session of a branch without trailers.
+pub fn branch_key(repo: &str, branch: &str) -> String {
+    format!("branch:{repo}#{branch}")
+}
+
+/// The session id in the LAST `Claude-Session:` trailer line of a commit message.
+pub fn trailer_session(message: &str) -> Option<String> {
+    let line = message
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| l.starts_with("Claude-Session:"))?;
+    let id = line
+        .strip_prefix("Claude-Session:")?
+        .trim()
+        .strip_prefix("https://claude.ai/code/")?;
+    crate::claude_ai::valid_session_id(id).then(|| id.to_string())
+}
+
+/// Unix seconds of an RFC 3339 timestamp (GitHub's `…Z`).
+pub fn parse_time(s: &str) -> Option<i64> {
+    time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339)
+        .ok()
+        .map(|t| t.unix_timestamp())
+}
+
+/// Sessions on one branch from a `commits?sha=<branch>` reply: split by trailer. Commits
+/// without a trailer are ignored; with no trailer at all the branch is one pseudo session.
+/// Sorted by `first_commit_at`, then key.
+pub fn parse_commits(json: &str, repo: &str, branch: &str) -> Vec<SessionSummary> {
+    let Ok(Value::Array(commits)) = serde_json::from_str::<Value>(json) else {
+        return vec![];
+    };
+    // (session id, time, subject) per readable commit, newest first as GitHub sends them
+    let rows: Vec<(Option<String>, i64, String)> = commits
+        .iter()
+        .filter_map(|c| {
+            let msg = c["commit"]["message"].as_str()?;
+            let at = parse_time(
+                c["commit"]["committer"]["date"]
+                    .as_str()
+                    .or_else(|| c["commit"]["author"]["date"].as_str())?,
+            )?;
+            let subject = msg.lines().next().unwrap_or_default().trim().to_string();
+            Some((trailer_session(msg), at, subject))
+        })
+        .collect();
+    let mut by: BTreeMap<String, SessionSummary> = BTreeMap::new();
+    let any = rows.iter().any(|(id, ..)| id.is_some());
+    for (id, at, subject) in rows {
+        let (key, session_id) = match id {
+            Some(i) => (i.clone(), Some(i)),
+            None if !any => (branch_key(repo, branch), None),
+            None => continue,
+        };
+        let s = by.entry(key.clone()).or_insert(SessionSummary {
+            key,
+            session_id,
+            first_commit_at: at,
+            last_commit_at: i64::MIN,
+            commits: 0,
+            last_subject: String::new(),
+        });
+        s.commits += 1;
+        s.first_commit_at = s.first_commit_at.min(at);
+        if at > s.last_commit_at {
+            s.last_commit_at = at;
+            s.last_subject = subject;
+        }
+    }
+    let mut v: Vec<_> = by.into_values().collect();
+    v.sort_by(|a, b| (a.first_commit_at, &a.key).cmp(&(b.first_commit_at, &b.key)));
+    v
+}
+
+/// Index of the root of a branch group: a session already known to Neil wins (oldest first
+/// among those), else the oldest `first_commit_at`. The others are its children.
+pub fn root_index(
+    group: &[SessionSummary],
+    is_known: impl Fn(&SessionSummary) -> bool,
+) -> Option<usize> {
+    let best = |known_only: bool| {
+        group
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !known_only || is_known(s))
+            .min_by(|(_, a), (_, b)| (a.first_commit_at, &a.key).cmp(&(b.first_commit_at, &b.key)))
+            .map(|(i, _)| i)
+    };
+    best(true).or_else(|| best(false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const A: &str = "session_01AbCdEfGhIjKlMn";
+    const B: &str = "session_01ZzYyXxWwVvUuTt";
+
+    fn msg(subject: &str, id: &str) -> String {
+        format!(
+            "{subject}\n\nbody\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/{id}"
+        )
+    }
+    fn commit(message: &str, date: &str) -> Value {
+        json!({"sha":"a","commit":{"message":message,"committer":{"date":date},"author":{"date":"2000-01-01T00:00:00Z"}}})
+    }
+
+    #[test]
+    fn activity_thresholds() {
+        assert_eq!(activity_state(1000, 1000), "cloud_active");
+        assert_eq!(activity_state(1000, 1000 + 899), "cloud_active");
+        assert_eq!(activity_state(1000, 1000 + 900), "cloud_quiet");
+        assert_eq!(activity_state(1000, 1000 + 86_399), "cloud_quiet");
+        assert_eq!(activity_state(1000, 1000 + 86_400), "cloud_stale");
+        assert_eq!(activity_state(2000, 1000), "cloud_active"); // clock skew
+    }
+
+    #[test]
+    fn user_events_keep_only_claude_pushes_and_creates() {
+        let j = json!([
+            {"type":"PushEvent","repo":{"name":"acme/api"},"payload":{"ref":"refs/heads/claude/x"}},
+            {"type":"PushEvent","repo":{"name":"acme/api"},"payload":{"ref":"refs/heads/claude/x"}},
+            {"type":"CreateEvent","repo":{"name":"me/phone"},"payload":{"ref":"claude/y","ref_type":"branch"}},
+            {"type":"CreateEvent","repo":{"name":"me/t"},"payload":{"ref":"claude/tag","ref_type":"tag"}},
+            {"type":"PushEvent","repo":{"name":"acme/api"},"payload":{"ref":"refs/heads/main"}},
+            {"type":"WatchEvent","repo":{"name":"acme/w"},"payload":{"ref":"claude/z"}},
+            {"type":"PushEvent","repo":{"name":"bad repo"},"payload":{"ref":"claude/z"}},
+            {"type":"PushEvent","payload":{"ref":"claude/z"}},
+        ])
+        .to_string();
+        let got = parse_user_events(&j);
+        let want = |r: &str, b: &str| PushedRef {
+            repo: r.into(),
+            branch: b.into(),
+        };
+        assert_eq!(
+            got,
+            vec![want("acme/api", "claude/x"), want("me/phone", "claude/y")]
+        );
+        assert!(parse_user_events("nope").is_empty());
+    }
+
+    #[test]
+    fn refs_and_login() {
+        let j = json!([
+            {"ref":"refs/heads/claude/a","object":{"sha":"1"}},
+            {"ref":"refs/heads/claude/neil-status/x","object":{"sha":"2"}},
+            {"ref":"refs/heads/other","object":{"sha":"3"}},
+            {"ref":"refs/heads/claude/nosha"},
+        ])
+        .to_string();
+        assert_eq!(
+            parse_refs(&j),
+            vec![
+                ("claude/a".to_string(), "1".to_string()),
+                ("claude/neil-status/x".to_string(), "2".to_string())
+            ]
+        );
+        assert_eq!(
+            parse_user_login(r#"{"login":"octo"}"#).as_deref(),
+            Some("octo")
+        );
+        assert_eq!(parse_user_login("{}"), None);
+        assert_eq!(
+            status_branch_id("claude/neil-status/01Ab_c-d"),
+            Some("01Ab_c-d")
+        );
+        assert_eq!(status_branch_id("claude/neil-status/"), None);
+        assert_eq!(status_branch_id("claude/neil-status/a/b"), None);
+        assert_eq!(status_branch_id("claude/x"), None);
+    }
+
+    #[test]
+    fn trailer_is_the_last_valid_line() {
+        assert_eq!(trailer_session(&msg("s", A)).as_deref(), Some(A));
+        let two = format!(
+            "s\n\nClaude-Session: https://claude.ai/code/{A}\nClaude-Session: https://claude.ai/code/{B}\n"
+        );
+        assert_eq!(trailer_session(&two).as_deref(), Some(B));
+        // the last trailer line decides, an invalid one does not fall back
+        let bad = format!(
+            "s\n\nClaude-Session: https://claude.ai/code/{A}\nClaude-Session: https://claude.ai/code/x"
+        );
+        assert_eq!(trailer_session(&bad), None);
+        for m in [
+            "s",
+            "Claude-Session: https://evil.example/code/session_01AbCdEfGhIj",
+            "Claude-Session: https://claude.ai.evil/code/session_01AbCdEfGhIj",
+            "Claude-Session: session_01AbCdEfGhIj",
+            "Claude-Session: https://claude.ai/code/session_01AbCdEfGhIj?x=1",
+            "Claude-Session: https://claude.ai/code/../../x",
+        ] {
+            assert_eq!(trailer_session(m), None, "{m}");
+        }
+    }
+
+    #[test]
+    fn commits_split_by_session() {
+        let j = json!([
+            commit(&msg("third", A), "2026-12-04T12:00:00Z"),
+            commit("no trailer", "2026-12-04T11:30:00Z"),
+            commit(&msg("second", B), "2026-12-04T11:00:00Z"),
+            commit(&msg("first", A), "2026-12-04T10:00:00Z"),
+        ])
+        .to_string();
+        let v = parse_commits(&j, "acme/api", "claude/x");
+        assert_eq!(v.len(), 2);
+        let a = v.iter().find(|s| s.key == A).unwrap();
+        assert_eq!(a.session_id.as_deref(), Some(A));
+        assert_eq!((a.commits, a.last_subject.as_str()), (2, "third"));
+        assert_eq!(a.last_commit_at - a.first_commit_at, 2 * 3600);
+        // oldest first
+        assert_eq!(v[0].key, A);
+        assert_eq!(v[1].key, B);
+        assert_eq!(v[1].first_commit_at, v[1].last_commit_at);
+    }
+
+    #[test]
+    fn trailerless_branch_is_one_pseudo_session() {
+        let j = json!([
+            commit("two", "2026-12-04T12:00:00Z"),
+            commit("one", "2026-12-04T10:00:00Z"),
+        ])
+        .to_string();
+        let v = parse_commits(&j, "acme/api", "claude/x");
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].key, "branch:acme/api#claude/x");
+        assert_eq!(v[0].session_id, None);
+        assert_eq!((v[0].commits, v[0].last_subject.as_str()), (2, "two"));
+        assert!(parse_commits("[]", "a/b", "claude/x").is_empty());
+        assert!(parse_commits("{}", "a/b", "claude/x").is_empty());
+    }
+
+    #[test]
+    fn invalid_ids_and_dates_are_ignored() {
+        let j = json!([
+            commit(&msg("bad id", "session_x"), "2026-12-04T12:00:00Z"),
+            commit(&msg("bad date", A), "yesterday"),
+        ])
+        .to_string();
+        // the bad-id commit has a trailer line but no valid id: counts as trailer-less
+        let v = parse_commits(&j, "a/b", "claude/x");
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].session_id, None);
+    }
+
+    fn s(key: &str, first: i64) -> SessionSummary {
+        SessionSummary {
+            key: key.into(),
+            session_id: Some(key.into()),
+            first_commit_at: first,
+            last_commit_at: first,
+            commits: 1,
+            last_subject: String::new(),
+        }
+    }
+
+    #[test]
+    fn root_is_oldest_unless_one_is_known() {
+        let g = vec![s("a", 10), s("b", 20), s("c", 30)];
+        assert_eq!(root_index(&g, |_| false), Some(0));
+        assert_eq!(root_index(&g, |x| x.key == "c"), Some(2));
+        assert_eq!(root_index(&g, |x| x.key != "a"), Some(1));
+        assert_eq!(root_index(&[], |_| false), None);
+    }
+}
