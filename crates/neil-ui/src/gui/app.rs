@@ -131,6 +131,144 @@ fn load_view(v: ViewId, mut ui: Signal<UiState>) {
     });
 }
 
+/// One background read at a time (B4): asks made while it runs fold into one more read
+/// after it, so a burst of bus events never queues a pile of blocking jobs.
+struct Bg<T> {
+    job: Option<tokio::task::JoinHandle<T>>,
+    again: bool,
+}
+
+impl<T: Send + 'static> Bg<T> {
+    fn new() -> Self {
+        Self {
+            job: None,
+            again: false,
+        }
+    }
+    /// A (new) read is wanted.
+    fn ask(&mut self) {
+        self.again = true;
+    }
+    /// A read is wanted and none runs: the caller may start one with [`Self::run`].
+    fn ready(&self) -> bool {
+        self.again && self.job.is_none()
+    }
+    fn run(&mut self, j: tokio::task::JoinHandle<T>) {
+        self.again = false;
+        self.job = Some(j);
+    }
+    /// The result of a finished read (never waits; a panicked read gives `None`).
+    async fn take(&mut self) -> Option<T> {
+        if !self.job.as_ref().is_some_and(|j| j.is_finished()) {
+            return None;
+        }
+        let j = self.job.take()?;
+        tokio::task::unconstrained(j).await.ok()
+    }
+}
+
+/// A period measured in real time, so the UI loop may sleep longer when idle (P5).
+struct Every {
+    last: Option<std::time::Instant>,
+    period: Duration,
+}
+
+impl Every {
+    fn new(period: Duration) -> Self {
+        Self { last: None, period }
+    }
+    /// Due now (the first call always is); restarts the period.
+    fn due(&mut self, now: std::time::Instant) -> bool {
+        let due = self
+            .last
+            .is_none_or(|l| now.duration_since(l) >= self.period);
+        if due {
+            self.last = Some(now);
+        }
+        due
+    }
+}
+
+/// How long the UI loop sleeps: a frame while anything may move on screen; up to a second
+/// when no session is live, the window is not focused and nothing counts down (P5; a bus
+/// event wakes it sooner).
+fn loop_sleep(live: bool, focused: bool, busy: bool) -> Duration {
+    if live || focused || busy {
+        Duration::from_millis(40)
+    } else {
+        Duration::from_secs(1)
+    }
+}
+
+/// Everything the board refresh reads (DB, registries), gathered on a blocking thread.
+struct BoardRead {
+    views: Vec<SessionView>,
+    board: neil_board::Board,
+    archived: std::collections::BTreeSet<SessionId>,
+    tools: Vec<crate::ToolLine>,
+    resumable: Vec<(SessionId, String)>,
+    attach_unavailable: Vec<String>,
+    workflows: Vec<String>,
+    subs: Vec<crate::SubLine>,
+    schedules: Vec<crate::ScheduleLine>,
+    wf_log: Vec<String>,
+    anu: Option<Vec<crate::AnuLine>>,
+    notices: Vec<crate::Notice>,
+    /// Since when each needs-you session waits (inbox order, auto-advance).
+    waits: std::collections::BTreeMap<SessionId, i64>,
+}
+
+/// The board read; `narrow` carries the profile fields of the UI state, `filter` the board
+/// filter. Blocks on the database: only on a blocking thread.
+fn read_board(
+    h: &super::GuiHandle,
+    narrow: &UiState,
+    filter: neil_board::BoardFilter,
+) -> BoardRead {
+    let v = (h.views)();
+    let archived: std::collections::BTreeSet<SessionId> = v
+        .iter()
+        .filter(|s| s.archived)
+        .map(|s| s.facts.id.clone())
+        .collect();
+    // Archived sessions (only listed while the drawer is open) get a group of their own
+    // at the end of the rail. "This profile only" narrows what the board is built from.
+    let shown = crate::profiles::narrow(&v, narrow);
+    let board = view::archive_drawer((h.build)(&shown, filter), &archived);
+    let waits = board
+        .needs_me
+        .iter()
+        .filter_map(|id| {
+            let t = crate::inbox::waiting_since(&(h.detail)(id).events)?;
+            Some((id.clone(), t))
+        })
+        .collect();
+    // Sessions a restart left behind: offered in the palette, and announced once.
+    let resumable = h
+        .orch
+        .resume_entries()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|e| e.resumable)
+        .map(|e| (e.id, e.title))
+        .collect();
+    BoardRead {
+        archived,
+        board,
+        waits,
+        resumable,
+        tools: (h.tools)(),
+        attach_unavailable: h.orch.attach_unavailable_profiles(),
+        workflows: (h.workflows)(),
+        subs: (h.subs)(),
+        schedules: (h.schedules)(),
+        wf_log: (h.wf_log)(),
+        anu: h.anu.as_ref().map(|an| (an.list)()),
+        notices: (h.notices)(),
+        views: v,
+    }
+}
+
 /// The window root. When safe mode ends the shell swaps in the fully wired handle
 /// ([`super::reload`]); the main view is then rebuilt from it (new key), without a restart.
 #[component]
@@ -217,7 +355,9 @@ fn Main() -> Element {
     let mut views = use_signal(Vec::<SessionView>::new);
     // The snapshot with the session it was taken for (`model::snap_for`).
     let mut term = use_signal(|| None::<(SessionId, TermSnap)>);
-    let mut detail = use_signal(SessionDetail::default);
+    // The detail with the session it was read for: a read still under way after a selection
+    // change must not show the previous session's events or answer for it.
+    let mut detail = use_signal(|| (None::<SessionId>, SessionDetail::default()));
     let mut fit = use_signal(|| view::fit(crate::Layout::WINDOW.0 as f32));
     let mut fleet_px = use_signal(|| view::fleet_px(crate::Layout::WINDOW.1 as f32));
     // Inspector height and footer width, both in logical px at 100 % zoom (`zoom::logical`).
@@ -274,7 +414,26 @@ fn Main() -> Element {
                 load_view(v, ui);
             }
             let mut view_saved = ui.peek().view;
+            // B4/B11/P5: database and scrollback reads run on blocking threads, one at a
+            // time each; the pace is real time, so the idle loop may sleep longer.
+            let mut board_job = Bg::<BoardRead>::new();
+            let mut detail_job = Bg::new();
+            let mut search_job = Bg::new();
+            let mut status_job = Bg::new();
+            let mut edit_job = Bg::new();
+            let (mut slow, mut fast) = (
+                Every::new(Duration::from_secs(1)),
+                Every::new(Duration::from_millis(250)),
+            );
+            let (mut query_seen, mut query_at) = (String::new(), std::time::Instant::now());
+            // Bumped when the terminal snapshot changes: history search re-reads only then
+            // (or when the query changes).
+            let (mut out_gen, mut searched) = (0u64, (u64::MAX, String::new()));
+            let mut sleep_for;
+            let mut woke = false;
             loop {
+                let tick_at = std::time::Instant::now();
+                let (slow_due, fast_due) = (slow.due(tick_at), fast.due(tick_at));
                 if let Some(rx) = views_rx.as_mut() {
                     while let Ok(v) = rx.try_recv() {
                         load_view(v, ui);
@@ -354,29 +513,44 @@ fn Main() -> Element {
                 if let Some(rx) = hub_rx.as_mut() {
                     hsh.drain(rx);
                 }
-                if tick.is_multiple_of(25)
+                // Both reads touch the config file: off the UI thread (B18).
+                if slow_due && cfg_edit.peek().is_some() {
+                    edit_job.ask();
+                }
+                if edit_job.ready()
                     && let Some(snap) = cfg_edit.peek().clone()
                 {
-                    let c = neil_core::onboard::snapshot::changed(&snap);
-                    if c != *cfg_edit_changed.peek() {
-                        cfg_edit_changed.set(c);
-                    }
+                    edit_job.run(
+                        h.rt.spawn_blocking(move || neil_core::onboard::snapshot::changed(&snap)),
+                    );
                 }
-                if tick.is_multiple_of(25)
+                if let Some(c) = edit_job.take().await
+                    && cfg_edit.peek().is_some()
+                    && c != *cfg_edit_changed.peek()
+                {
+                    cfg_edit_changed.set(c);
+                }
+                if slow_due && h.setup.is_some() {
+                    sh.tick();
+                    status_job.ask();
+                }
+                if status_job.ready()
                     && let Some(hk) = h.setup.as_ref()
                 {
-                    sh.tick();
-                    let now = (hk.status)();
-                    if *cfg_status.peek() != now {
-                        let sm = super::setup::safe_mode_for(&now, ui.peek().safe_mode.as_ref());
-                        if sm.is_none() && *safe_open.peek() {
-                            safe_open.set(false);
-                        }
-                        ui.write().safe_mode = sm;
-                        cfg_status.set(now);
-                        // The file changed: the setup status follows.
-                        sh.refresh();
+                    let st = hk.status.clone();
+                    status_job.run(h.rt.spawn_blocking(move || st()));
+                }
+                if let Some(now) = status_job.take().await
+                    && *cfg_status.peek() != now
+                {
+                    let sm = super::setup::safe_mode_for(&now, ui.peek().safe_mode.as_ref());
+                    if sm.is_none() && *safe_open.peek() {
+                        safe_open.set(false);
                     }
+                    ui.write().safe_mode = sm;
+                    cfg_status.set(now);
+                    // The file changed: the setup status follows.
+                    sh.refresh();
                 }
                 // A clicked notification: bring the window up with the inbox open.
                 if neil_core::notify_rt::take_inbox_request() {
@@ -384,7 +558,7 @@ fn Main() -> Element {
                     boot_inbox.set(true);
                 }
                 // Anything on the bus (or a lagged receiver) means the board may have changed.
-                let mut dirty = tick == 0;
+                let mut dirty = tick == 0 || std::mem::take(&mut woke);
                 loop {
                     use tokio::sync::broadcast::error::TryRecvError::*;
                     match events.try_recv() {
@@ -432,35 +606,45 @@ fn Main() -> Element {
                         toast_seen = None;
                     }
                 }
-                if dirty || tick.is_multiple_of(25) {
-                    let v = (h.views)();
-                    let archived: std::collections::BTreeSet<SessionId> = v
-                        .iter()
-                        .filter(|s| s.archived)
-                        .map(|s| s.facts.id.clone())
-                        .collect();
-                    // Archived sessions (only listed while the drawer is open) get a
-                    // group of their own at the end of the rail.
-                    // "This profile only" narrows what the board is built from.
-                    let shown = crate::profiles::narrow(&v, &ui.peek());
-                    let b = view::archive_drawer((h.build)(&shown, ui.peek().filter), &archived);
+                // The board read (B4): off the UI thread; signals change only on real diffs.
+                if dirty || slow_due {
+                    board_job.ask();
+                }
+                if board_job.ready() {
+                    let (narrow, filter) = {
+                        let st = ui.peek();
+                        let n = UiState {
+                            profiles: st.profiles.clone(),
+                            profile: st.profile.clone(),
+                            profile_only: st.profile_only,
+                            ..UiState::default()
+                        };
+                        (n, st.filter)
+                    };
+                    board_job.run(h.rt.spawn_blocking(move || read_board(h, &narrow, filter)));
+                }
+                if let Some(r) = board_job.take().await {
+                    let BoardRead {
+                        views: v,
+                        board: b,
+                        archived,
+                        tools: tl,
+                        resumable: rs,
+                        attach_unavailable: au,
+                        workflows: wf,
+                        subs: sb,
+                        schedules: sc,
+                        wf_log: wl,
+                        anu: al,
+                        notices: n,
+                        waits,
+                    } = r;
                     if ui.peek().archived != archived {
                         ui.write().archived = archived;
                     }
-                    let tl = (h.tools)();
                     if ui.peek().tools != tl {
                         ui.write().tools = tl;
                     }
-                    // Sessions a restart left behind (DB read): offered in the palette, and
-                    // announced once.
-                    let rs: Vec<_> = h
-                        .orch
-                        .resume_entries()
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter(|e| e.resumable)
-                        .map(|e| (e.id, e.title))
-                        .collect();
                     if ui.peek().resumable != rs {
                         let mut w = ui.write();
                         if !rs.is_empty() && !w.resume_offered {
@@ -472,33 +656,26 @@ fn Main() -> Element {
                         }
                         w.resumable = rs;
                     }
-                    let au = h.orch.attach_unavailable_profiles();
                     if ui.peek().attach_unavailable != au {
                         ui.write().attach_unavailable = au;
                     }
-                    let wf = (h.workflows)();
                     if ui.peek().workflows != wf {
                         ui.write().workflows = wf;
                     }
-                    let sb = (h.subs)();
                     if ui.peek().subs != sb {
                         ui.write().subs = sb;
                     }
-                    let sc = (h.schedules)();
                     if ui.peek().schedules != sc {
                         ui.write().schedules = sc;
                     }
-                    let wl = (h.wf_log)();
                     if ui.peek().wf_log != wl {
                         ui.write().wf_log = wl;
                     }
-                    if let Some(an) = h.anu.as_ref() {
-                        let al = (an.list)();
-                        if ui.peek().anu != al {
-                            ui.write().anu = al;
-                        }
+                    if let Some(al) = al
+                        && ui.peek().anu != al
+                    {
+                        ui.write().anu = al;
                     }
-                    let n = (h.notices)();
                     if ui.peek().notices != n && !matches!(ui.peek().mode, Mode::Notices) {
                         ui.write().notices = n;
                     }
@@ -510,6 +687,9 @@ fn Main() -> Element {
                     if changed {
                         set_board(&mut ui.write(), b);
                     }
+                    if ui.peek().inbox_waits != waits {
+                        ui.write().inbox_waits = waits;
+                    }
                     // Views carry ages, overlay flags and PRs: refresh when a read differs
                     // (an unconditional set would re-render the whole app on every read).
                     if !crate::model::same_views(&views.peek(), &v) {
@@ -518,20 +698,6 @@ fn Main() -> Element {
                     // The start flag is used up by the first board read, empty or not.
                     if super::take_start_inbox() {
                         boot_inbox.set(true);
-                    }
-                }
-                // Since when each needs-you session waits (inbox order, auto-advance): 1 Hz.
-                if tick.is_multiple_of(25) {
-                    let ids = ui.peek().all.needs_me.clone();
-                    let waits: std::collections::BTreeMap<SessionId, i64> = ids
-                        .iter()
-                        .filter_map(|id| {
-                            let t = crate::inbox::waiting_since(&(h.detail)(id).events)?;
-                            Some((id.clone(), t))
-                        })
-                        .collect();
-                    if ui.peek().inbox_waits != waits {
-                        ui.write().inbox_waits = waits;
                     }
                 }
                 let (sz, sf) = (win.surface_size(), win.scale_factor() as f32);
@@ -562,16 +728,41 @@ fn Main() -> Element {
                     fleet_px.set(view::fleet_px(win_h));
                 }
                 let sel = ui.peek().selected.clone();
-                // Search over the terminal history: matches are re-read at 4 Hz and when the
-                // query changes (output moves the offsets); the first match is jumped to once.
+                // Search over the terminal history (B11): off the UI thread, once the query
+                // has been still for a moment, and again only when the output changed; the
+                // first match is jumped to once.
                 let (query, jump) = {
                     let st = ui.peek();
                     (st.search.as_str().to_string(), st.search_jump)
                 };
-                if let (false, Some(id)) = (query.is_empty(), sel.as_ref())
-                    && (jump || tick.is_multiple_of(6))
+                if query != query_seen {
+                    query_seen.clone_from(&query);
+                    query_at = tick_at;
+                }
+                let still = tick_at.duration_since(query_at) >= Duration::from_millis(120);
+                if !query.is_empty()
+                    && sel.is_some()
+                    && still
+                    && (jump || (fast_due && searched != (out_gen, query.clone())))
                 {
-                    let m = h.orch.vt_search(id, &query);
+                    search_job.ask();
+                }
+                if search_job.ready()
+                    && !query.is_empty()
+                    && let Some(id) = sel.clone()
+                {
+                    let (o, q, g) = (h.orch.clone(), query.clone(), out_gen);
+                    search_job.run(h.rt.spawn_blocking(move || {
+                        let m = o.vt_search(&id, &q);
+                        (id, q, g, m)
+                    }));
+                }
+                if let Some((id, q, g, m)) = search_job.take().await
+                    && sel.as_ref() == Some(&id)
+                    && q == query
+                {
+                    searched = (g, q);
+                    let jump = ui.peek().search_jump;
                     let changed = ui.peek().search_matches != m;
                     if changed || jump {
                         let mut st = ui.write();
@@ -604,38 +795,83 @@ fn Main() -> Element {
                     {
                         ui.write().ctx_seen.insert(id.clone(), (c, now()));
                     }
+                    out_gen = out_gen.wrapping_add(1);
                     term.set(t);
                 }
-                // Detail (events, PRs, live flag): at once on selection change, else 4 Hz.
+                // Detail (events, PRs, live flag): asked at once on a selection change, else
+                // 4 Hz; read off the UI thread (B4). A read for an older selection is dropped.
                 let why = ui.peek().why;
-                if sel != shown || why != shown_why || dirty || tick.is_multiple_of(6) {
-                    let mut d = sel.as_ref().map(|id| (h.detail)(id)).unwrap_or_default();
-                    // The rule trace replays the whole event log: only while it is shown.
-                    if let (Some(id), true) = (sel.as_ref(), why) {
-                        d.why = (h.why)(id);
-                    }
+                if sel != shown || why != shown_why || dirty || fast_due {
+                    detail_job.ask();
+                    shown = sel.clone();
                     shown_why = why;
-                    // Keep the PTY grid equal to the pane so the snapshot is never clipped sideways.
-                    if let (Some(id), true) = (sel.as_ref(), d.live) {
-                        let grid = view::term_grid(win_w, win_h);
-                        if sized.get(id) != Some(&grid) {
-                            sized.insert(id.clone(), grid);
-                            let (o, id) = (h.orch.clone(), id.clone());
-                            h.rt.spawn(async move {
-                                let _ = o.resize(&id, grid.0, grid.1).await;
-                            });
+                }
+                if detail_job.ready() {
+                    let id = sel.clone();
+                    detail_job.run(h.rt.spawn_blocking(move || {
+                        let mut d = id.as_ref().map(|i| (h.detail)(i)).unwrap_or_default();
+                        // The rule trace replays the whole event log: only while it is shown.
+                        if let (Some(i), true) = (id.as_ref(), why) {
+                            d.why = (h.why)(i);
+                        }
+                        (id, why, d)
+                    }));
+                }
+                if let Some((id, w, d)) = detail_job.take().await {
+                    if id != sel || w != why {
+                        detail_job.ask();
+                    } else {
+                        // Keep the PTY grid equal to the pane so the snapshot is never clipped
+                        // sideways.
+                        if let (Some(id), true) = (sel.as_ref(), d.live) {
+                            let grid = view::term_grid(win_w, win_h);
+                            if sized.get(id) != Some(&grid) {
+                                sized.insert(id.clone(), grid);
+                                let (o, id) = (h.orch.clone(), id.clone());
+                                h.rt.spawn(async move {
+                                    let _ = o.resize(&id, grid.0, grid.1).await;
+                                });
+                            }
+                        }
+                        let cur = detail.peek();
+                        if cur.0 != id || cur.1 != d {
+                            drop(cur);
+                            detail.set((id, d));
                         }
                     }
-                    if *detail.peek() != d {
-                        detail.set(d);
-                    }
-                    shown = sel;
                 }
                 tick = tick.wrapping_add(1);
+                // P5: idle (no live session, window not focused, nothing counting down or
+                // being read) sleeps up to a second; a bus event wakes it at once.
+                let busy = toast_seen.is_some()
+                    || moved_left > 0
+                    || ui.peek().jumped
+                    || !query.is_empty()
+                    || board_job.job.is_some()
+                    || detail_job.job.is_some()
+                    || search_job.job.is_some()
+                    || status_job.job.is_some()
+                    || edit_job.job.is_some();
+                let live = views
+                    .peek()
+                    .iter()
+                    .any(|v| matches!(v.facts.status.as_str(), "queued" | "spawning" | "running"));
+                sleep_for = loop_sleep(live, win.has_focus(), busy);
                 // `unconstrained`: the winit loop runs inside one never-yielding `block_on` poll, so
                 // tokio's coop budget is never refilled; a budgeted timer would self-wake forever
                 // (UI thread spins, input dies) after ~128 ticks.
-                tokio::task::unconstrained(tokio::time::sleep(Duration::from_millis(40))).await;
+                if sleep_for > Duration::from_millis(40) {
+                    tokio::task::unconstrained(async {
+                        tokio::select! {
+                            _ = tokio::time::sleep(sleep_for) => {}
+                            r = events.recv() => woke = r.is_ok()
+                                || matches!(r, Err(tokio::sync::broadcast::error::RecvError::Lagged(_))),
+                        }
+                    })
+                    .await;
+                } else {
+                    tokio::task::unconstrained(tokio::time::sleep(sleep_for)).await;
+                }
             }
         }
     });
@@ -1402,7 +1638,17 @@ fn Main() -> Element {
     let view = sel
         .as_ref()
         .and_then(|id| views.read().iter().find(|v| &v.facts.id == id).cloned());
-    let det = detail.read().clone();
+    let det = {
+        let d = detail.read();
+        if d.0 == sel {
+            d.1.clone()
+        } else {
+            SessionDetail {
+                now: d.1.now,
+                ..SessionDetail::default()
+            }
+        }
+    };
     let live = view.is_some() && det.live;
     let hdr = view.as_ref().map(header);
     // Fitted to the window: whole quiet chips go before anything is clipped.
@@ -1802,5 +2048,71 @@ fn Main() -> Element {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod bg_tests {
+    use super::*;
+
+    #[test]
+    fn asks_during_a_read_fold_into_one_more_read() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let n = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let mut bg = Bg::<u32>::new();
+        assert!(!bg.ready(), "nothing asked yet");
+        bg.ask();
+        assert!(bg.ready());
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let c = n.clone();
+        bg.run(rt.spawn_blocking(move || {
+            rx.recv().unwrap();
+            c.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+        }));
+        // Three asks while the read runs: no second job now, one later.
+        bg.ask();
+        bg.ask();
+        bg.ask();
+        assert!(!bg.ready());
+        assert_eq!(
+            rt.block_on(bg.take()),
+            None,
+            "never waits on a running read"
+        );
+        tx.send(()).unwrap();
+        let got = rt.block_on(async {
+            loop {
+                if let Some(v) = bg.take().await {
+                    break v;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        assert_eq!(got, 1);
+        assert!(bg.ready(), "the folded asks give exactly one more read");
+        bg.run(rt.spawn_blocking(|| 2));
+        assert!(!bg.ready());
+    }
+
+    #[test]
+    fn every_is_due_once_per_period() {
+        let t0 = std::time::Instant::now();
+        let mut e = Every::new(Duration::from_millis(250));
+        assert!(e.due(t0));
+        assert!(!e.due(t0 + Duration::from_millis(100)));
+        assert!(e.due(t0 + Duration::from_millis(260)));
+        assert!(!e.due(t0 + Duration::from_millis(300)));
+    }
+
+    #[test]
+    fn idle_sleeps_long_only_when_nothing_moves() {
+        let frame = Duration::from_millis(40);
+        assert_eq!(loop_sleep(false, false, false), Duration::from_secs(1));
+        assert_eq!(loop_sleep(true, false, false), frame);
+        assert_eq!(loop_sleep(false, true, false), frame);
+        assert_eq!(loop_sleep(false, false, true), frame);
     }
 }
