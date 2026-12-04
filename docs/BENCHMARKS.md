@@ -32,6 +32,7 @@ harness, which rejects criterion flags. Name the benches with `--bench`.
 | `vt` (neil-vt) | feed 64 KiB / 1 MiB / warm 4 KiB chunk; `screen_text`, `render_html`, `history_lines`, `scrollback_view` on a 50x200 screen with 2 MiB of scrollback; `probe` and decision `locate` on the real-screen fixtures in `tests/screens`, and on a busy screen |
 | `board` (neil-board) | `build` for 20 / 200 / 2000 sessions (groups, trees, sorting, needs-me) |
 | `ui` (neil-ui) | per size 20 / 200 / 2000: board build, `fleet_rows_for`, `fleet_window_at`, the full frame (rows + window + annotate), top bar, `visible_ids`, `filter_board`, `fleet_html`; palette `score` and `search` |
+| `chart` (neil-ui) | `prepare` (min/max downsampling) of 10k points; `layout` of a 10k-point line and a 3x10k area chart at 900x160 (docs/CHARTS.md) |
 | `rules` (neil-rules) | CEL state step per event, attention per session and for 2000, queue, replay of 1000 events, config compile |
 | `plugin` (neil-plugin) | plugin host per event: `wants` / `dispatch` with no subscriber, `dispatch` caller side (`try_send`), end-to-end `on-event` round trip (queue hop + wasm call) in batches of 1000 |
 | `storage` (neil-storage) | on-disk WAL DB with 2000 sessions and 100k events: `append_event`, `list_sessions`, `events_since`, `recent_events`, `unread_count` (one and for all 2000) |
@@ -46,6 +47,7 @@ flake; a real regression of an order of magnitude still fails.
 |---|---|---|
 | Frame view-model at 2000 sessions (rows + window + annotate + top bar) | 2 ms | ~0.5 ms |
 | Palette search per keystroke, 2000 sessions | 15 ms | ~1 ms |
+| Chart layout, 10k points at 900 px (uncached) | 2 ms | ~0.15 ms |
 | `probe` of one 50x200 session (per tick) | 3 ms | ~0.23 ms |
 | `screen_text` / `render_html` / warm `feed` of 4 KiB, 50x200 | 2 / 10 / 3 ms | ~0.2 / 0.5 / 0.2 ms |
 | `list_sessions`, 2000 sessions | 25 ms | ~1.7 ms |

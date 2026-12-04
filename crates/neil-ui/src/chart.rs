@@ -442,7 +442,15 @@ pub fn layout(c: &Chart, w: f32, h: f32, theme: Theme) -> Layout {
             d.push(' ');
             l.y_ticks.push(Tick {
                 px: y as f32,
-                label: fmt_value(t, &c.unit),
+                // Ticks carry only short units ($, %); the readout has the full one.
+                label: fmt_value(
+                    t,
+                    if matches!(c.unit.as_str(), "$" | "%") {
+                        &c.unit
+                    } else {
+                        ""
+                    },
+                ),
             });
         }
         l.paths.push(spec(d, grid_colour(theme), "none", 1.0, 1.0));
@@ -495,14 +503,17 @@ pub fn layout(c: &Chart, w: f32, h: f32, theme: Theme) -> Layout {
                         (slot - g) / 2.0 + i as f64 * (g / ns as f64).max(1.0),
                     )
                 } else {
-                    ((pw / p.len() as f64).max(1.0), 0.0)
+                    // Series side by side within a point's slot (not on top of each other).
+                    let g = pw / p.len() as f64 * 0.8;
+                    let b = (g / ns as f64).max(1.0);
+                    (b, i as f64 * b - g / 2.0 + b / 2.0)
                 };
                 let mut d = String::with_capacity(p.len() * 32);
                 for &(x, y) in p {
                     let left = if cat {
                         f64::from(x0) + x.round() * pw / ncat as f64 + off
                     } else {
-                        (px(x) - bw / 2.0)
+                        (px(x) - bw / 2.0 + off)
                             .clamp(f64::from(x0), (f64::from(x1) - bw).max(f64::from(x0)))
                     };
                     let t = py(y);
@@ -523,7 +534,9 @@ pub fn layout(c: &Chart, w: f32, h: f32, theme: Theme) -> Layout {
     let cols = if cat {
         ncat
     } else {
-        ((pw / 6.0) as usize).clamp(1, 120)
+        // One column per data point when there are few (keyboard steps by point).
+        let pts = ds.iter().map(Vec::len).max().unwrap_or(1);
+        ((pw / 6.0) as usize).min(pts).clamp(1, 120)
     };
     let cw = pw / cols as f64;
     for j in 0..cols {

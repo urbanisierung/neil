@@ -139,7 +139,7 @@ fn line_class(l: &DetailLine) -> String {
 /// Up to three charts side by side above the detail.
 fn strip(charts: &[crate::chart::Chart], chart_w: f32, theme: crate::chart::Theme) -> Element {
     let n = charts.len().min(3);
-    let w = ((chart_w - 8.0 * (n as f32 - 1.0)) / n as f32)
+    let w = ((chart_w - 16.0 * (n as f32 - 1.0)) / n as f32)
         .floor()
         .max(80.0);
     rsx! {

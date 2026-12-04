@@ -12,6 +12,7 @@
 #   ONLY=info scripts/ui-shots.sh  # only the session info panel shots (90-91)
 #   ONLY=pick scripts/ui-shots.sh  # only the folder / repository picking shots (92-97)
 #   ONLY=integrations scripts/ui-shots.sh  # only the integrations hub shots (100-105)
+#   ONLY=charts scripts/ui-shots.sh        # only the chart shots (173-177)
 #   ONLY=search scripts/ui-shots.sh   # palette search across PRs, Feed, Diary, learnings (170-172)
 #   ONLY=nav scripts/ui-shots.sh      # the six views in a row: ctrl+1..6, tab / shift+tab, ctrl+, (120, 121)
 #   ONLY=prs scripts/ui-shots.sh      # the PRs view (122-123), fix CI to the wizard (157-158)
@@ -627,6 +628,27 @@ key v; sleep 1.0
 shot 128-ledger-models
 key v; key v; key v; sleep 1.0
 shot 129-ledger-learnings        # the learnings mode of the Ledger
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == charts ]]; then
+# --- charts: inline strips (PRs, Feed, Ledger) and the Charts overlay (docs/CHARTS.md) -------
+launch demo; fit "$W" "$H"; sleep 1.0
+park
+key ctrl+4; sleep 1.8
+shot 173-ledger-charts           # tokens per hour and cost per day above the ledger detail
+key ctrl+2; sleep 1.8
+shot 174-prs-charts              # opened / merged per day, CI pass rate, time to merge
+key ctrl+3; sleep 1.8
+DISPLAY=$DISP xdotool mousemove 900 160; sleep 0.8   # hover: the readout shows the bucket's values
+shot 175-feed-charts             # events per hour and the plugin's log levels (tsuga-metrics)
+park
+key ctrl+p; typ "charts"; key Return; sleep 1.2
+key l l l; sleep 0.6             # keyboard cursor: h/l move it, j/k pick the chart
+shot 176-charts-overlay
+key Escape; key ctrl+t; sleep 0.6   # light theme
+key ctrl+p; typ "charts"; key Return; sleep 1.2
+key j j; sleep 0.6
+shot 177-charts-overlay-light
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == diary ]]; then

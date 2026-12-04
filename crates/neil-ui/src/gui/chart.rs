@@ -123,7 +123,12 @@ pub(crate) fn ChartView(
                         span { class: "chart-tick", key: "y{i}", style: "left: 0px; top: {t.px - 7.0}px; width: {px0 - 4.0}px; text-align: right;", "{t.label}" }
                     }
                     for (i, t) in l.x_ticks.iter().enumerate() {
-                        span { class: "chart-tick", key: "x{i}", style: "left: {t.px - 30.0}px; top: {ph - 13.0}px; width: 60px; text-align: center;", "{t.label}" }
+                        // The last label ends at the plot edge instead of being cut by it.
+                        if i + 1 == l.x_ticks.len() && i > 0 {
+                            span { class: "chart-tick", key: "x{i}", style: "left: {(t.px - 80.0).min(w - 84.0)}px; top: {ph - 13.0}px; width: 80px; text-align: right;", "{t.label}" }
+                        } else {
+                            span { class: "chart-tick", key: "x{i}", style: "left: {t.px - 40.0}px; top: {ph - 13.0}px; width: 80px; text-align: center;", "{t.label}" }
+                        }
                     }
                     if let Some(c) = active.and_then(|i| l.hover.get(i)) {
                         div { class: "chart-cursor", style: "left: {c.cx}px; top: 0px; height: {ph}px;" }

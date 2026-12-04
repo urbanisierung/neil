@@ -631,7 +631,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .preview-text { max-height: 320px; overflow: hidden; }
 
 /* --- charts (inline SVG paths + HTML labels) --- */
-.chart-strip { display: flex; flex-direction: row; gap: 8px; flex: none; padding: var(--cv-s2) 0; }
+.chart-strip { display: flex; flex-direction: row; gap: var(--cv-s4); flex: none; padding: var(--cv-s2) var(--cv-s4); border-bottom: 1px solid var(--cv-border); }
 .chart { position: relative; display: flex; flex-direction: column; flex: none; overflow: hidden; }
 .chart-title { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); height: 18px; flex: none; font-size: var(--cv-fs-xs); color: var(--cv-fg-dim); overflow: hidden; }
 .chart-name { color: var(--cv-fg); flex: none; }

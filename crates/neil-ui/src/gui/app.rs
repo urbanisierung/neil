@@ -2192,7 +2192,7 @@ fn Main() -> Element {
             }
             if let Some(scr) = screen {
                 {{
-                    let cw = (st.win_w - crate::Layout::LEFT_PX as f32 - if fit.inspector { crate::Layout::RIGHT_PX as f32 } else { 0.0 } - 32.0).max(160.0);
+                    let cw = (st.win_w - crate::Layout::LEFT_PX as f32 - if fit.inspector { crate::Layout::RIGHT_PX as f32 + 24.0 } else { 0.0 } - 32.0).max(160.0);
                     super::views::body(scr, fit.inspector, cw, super::chart::theme(&st), EventHandler::new(move |a| dispatch.call(a)))
                 }}
             } else {
