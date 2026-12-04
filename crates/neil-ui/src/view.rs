@@ -692,6 +692,7 @@ pub fn top_bar_for(st: &UiState) -> TopBar {
     if let Some(who) = who {
         bar.filters.insert(0, who);
     }
+    bar.pills.push(usage_pill(st));
     // The bell: quiet until Neil has notified you about something you have not looked at.
     let unseen = unseen_notices(st);
     bar.filters.push(Pill {
@@ -704,6 +705,50 @@ pub fn top_bar_for(st: &UiState) -> TopBar {
         action: Some(Action::ToggleNotices),
     });
     bar
+}
+
+/// Top-bar plan-limit pill (roadmap-next 5.3): the active profile's tightest windows
+/// (`5h 62% · 14:20  7d 31% · Thu`), every profile when the active one has no data, and
+/// `usage: unknown` without data (never zero). Quiet below 75 %, amber from 75 %, red from
+/// 90 % or `rejected`, grey when stale. A click opens the Ledger. Read from the Ledger's
+/// data, which the hub loads off the UI thread.
+pub fn usage_pill(st: &UiState) -> Pill {
+    use crate::views::ledger::limits::{Level, LimitsView};
+    let all = &st.hub.data.ledger.limits;
+    let mine: Vec<_> = all
+        .lines
+        .iter()
+        .filter(|l| l.profile == st.profile)
+        .cloned()
+        .collect();
+    let v = if mine.iter().any(|l| l.pct.is_some()) {
+        LimitsView {
+            lines: mine,
+            ..all.clone()
+        }
+    } else {
+        all.clone()
+    };
+    let worst = v.lines.iter().map(|l| l.level).max_by_key(|l| match l {
+        Level::Hot => 3,
+        Level::Warn => 2,
+        Level::Quiet => 1,
+        Level::Grey => 0,
+    });
+    let light = match worst {
+        _ if v.is_unknown() => None,
+        _ if v.stale => Some(Light::Grey),
+        Some(Level::Hot) => Some(Light::Red),
+        Some(Level::Warn) => Some(Light::Yellow),
+        Some(Level::Grey) => Some(Light::Grey),
+        _ => None,
+    };
+    Pill {
+        active: light == Some(Light::Red),
+        light,
+        label: v.pill(),
+        action: Some(Action::GoView(crate::registry::ViewId::Ledger)),
+    }
 }
 
 /// Notifications sent since the trace was last opened.
