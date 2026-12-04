@@ -2,7 +2,22 @@
 //! `cloud_host` against a stub `claude` (a shell script): no real CLI, no login.
 use neil_backend::*;
 use neil_core::cloud_api::Unavailable;
-use std::{os::unix::fs::PermissionsExt, path::Path, time::Duration};
+use std::{
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    sync::{Mutex, MutexGuard},
+    time::Duration,
+};
+
+/// Tests that write an executable stub and spawn it run one at a time. Linux refuses to exec a
+/// file while any process holds it open for writing, and a child forked by a concurrent test in
+/// the window between our `write` and its `exec` inherits that descriptor: the spawn then fails
+/// with ETXTBSY ("executable file busy"). Same fix as `neil-narro`'s `FORKS`.
+static FORKS: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    FORKS.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 const A: &str = "session_01AAAAAAAAAAAAAAAAAAAAAA";
 const B: &str = "session_01BBBBBBBBBBBBBBBBBBBBBB";
@@ -41,6 +56,7 @@ fn ok(body: &str) -> String {
 
 #[test]
 fn command_is_headless_and_carries_only_the_profile_env() {
+    let _serial = serial();
     let spec = CloudHostSpec {
         program: "claude".into(),
         profile_env: vec![("CLAUDE_CONFIG_DIR".into(), "/p".into())],
@@ -76,6 +92,7 @@ fn command_is_headless_and_carries_only_the_profile_env() {
 
 #[test]
 fn lists_one_page_and_sends_no_user_message() {
+    let _serial = serial();
     let d = tempfile::tempdir().unwrap();
     let body = format!(
         r#"{{"status":"ok","truncated":false,"sessions":[{{"id":"{A}","title":"one","lifecycle_status":"active","worker_status":"running","last_event_at":"2026-12-04T10:59:00Z","repository":"acme/app","current_branch":"claude/x"}},{{"id":"{B}","parent_session_id":"{A}","lifecycle_status":"active","worker_status":"idle","last_event_at":"2026-12-04T10:00:00Z"}}]}}"#
@@ -98,6 +115,7 @@ fn lists_one_page_and_sends_no_user_message() {
 
 #[test]
 fn follows_the_cursor_and_stops_at_an_old_page() {
+    let _serial = serial();
     let d = tempfile::tempdir().unwrap();
     // page 1: fresh, cursor c1. page 2: archived only, cursor c2 → stop, partial.
     let p1 = format!(
@@ -118,6 +136,7 @@ fn follows_the_cursor_and_stops_at_an_old_page() {
 
 #[test]
 fn page_cap_and_repeated_cursor_end_the_poll() {
+    let _serial = serial();
     let d = tempfile::tempdir().unwrap();
     let p = format!(
         r#"{{"status":"ok","sessions":[{{"id":"{A}","lifecycle_status":"active","last_event_at":"2026-12-04T10:59:00Z"}}],"next_cursor":"c$n"}}"#
@@ -138,6 +157,7 @@ fn page_cap_and_repeated_cursor_end_the_poll() {
 
 #[test]
 fn unavailable_no_answer_and_missing_binary() {
+    let _serial = serial();
     let d = tempfile::tempdir().unwrap();
     let spec = stub(
         d.path(),
