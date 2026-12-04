@@ -1,6 +1,7 @@
 # Cloud discovery: find and follow cloud sessions Neil did not start
 
-Status: design, 2026-12-04. Replaces the status-branch hook (CLOUD_FOLLOW.md "Live status").
+Status: design, 2026-12-04. Base layer: hook-free discovery (always on). Optional layer: status ref
+written by a hook (opt-in, unverified until the user runs docs/VERIFY-CLOUD.md).
 
 ## Decision
 
@@ -76,7 +77,7 @@ Source kind `cloud_discovery` (`apps/neil-desktop/src/source.rs`), pure parsing 
 
 | Alternative | Why not |
 |---|---|
-| Status-branch hook via setup script | Unproven (see facts), needs per-environment setup so it never covers phone/web sessions, one push per turn = traffic and branch litter Neil must delete. User reports it does not work. |
+| Status hook as the **only** signal | Unproven load path, needs per-environment setup, so alone it never covers a phone session in a fresh environment. Kept as the optional layer below. |
 | Private `/v1/code/sessions` + claude OAuth token | Off-limits (security rule). |
 | Relay / webhook URL inside the session | Secret in a web session. Off-limits. |
 | Hook committed to each repo (`.claude/settings.json`) | Not "any repo", pollutes repos, still unproven. |
@@ -111,16 +112,58 @@ Source kind `cloud_discovery` (`apps/neil-desktop/src/source.rs`), pure parsing 
 * 1 × commits per branch whose sha changed. Typical: 0–2.
 * Idle steady state: ~0 rate-limit cost. Cap: 30 repos, 10 commit reads per tick, rest next tick.
 
-## Remove (done)
+## Optional layer: status ref (opt-in)
 
-`neil-core::cloud_hook` (script, setup-script, status parser), CLI `neil sessions cloud-hook`,
-the status poll in `source.rs` (`cloud_statuses`), shapes `git_ls_remote_status`,
-`git_fetch_status`, `git_cat_status`, states `cloud_busy`/`cloud_idle` in the example config,
-the doc section. Keep `git_delete_status` for the one-time cleanup, and `cloud_pr`.
+User feedback 2026-12-04: children and subagents must be visible (also when done), and a coarse
+live state (busy / idle / done) is wanted, no history. Only something running in the session can
+report that, and only a hook does it with zero model tokens. So the hook returns, as an opt-in
+layer **on top of** discovery. If it does not load, nothing breaks: the base layer still works.
+
+* **Writer** (cloud session, `neil sessions cloud-hook --setup-script` pasted into the environment's
+  setup script): plain `sh` + `git` plumbing, silent, always exit 0, no secret. One file
+  `status.json` `{v, state, children:[ids], subagents:[{id,type,state}]}`, sorted keys, as **one
+  orphan commit** with fixed author/date, force-pushed to `claude/neil-status/<own session id>`.
+  Same status = same hash = no push. Pushes only on a change of state/children/subagents, not per
+  tool call. Finished subagents and children stay in the file (state `done`), capped at 50.
+* **Reader** (Neil, on = `status_ref = true` on the `cloud_discovery` source): the refs arrive for
+  free in step 2 (`matching-refs/heads/claude/` already lists `claude/neil-status/*`). Changed sha →
+  `repos/{r}/contents/status.json?ref=claude/neil-status/<id>` → `session.cloud_status`. No
+  checkout needed, so it works for a repo Neil has never cloned.
+* **Effects in Neil:** state `cloud_busy` / `cloud_idle` / `cloud_done` wins over the commit-time
+  states. `children` gives the **true** parent (replaces "same branch, inferred"; a child with a
+  status ref but no commit yet becomes visible). `subagents` are drawn as leaf rows under the
+  session, with a light, kept when done.
+* **Cleanup** (Neil only; the proxy refuses deletes in the session): when the session is done or
+  archived, or the ref is older than 7 days, `gh api -X DELETE
+  repos/{r}/git/refs/heads/claude/neil-status/<id>` (new write shape, path fixed to that prefix +
+  a valid id). Neil deletes **only ids of sessions it has adopted for the scanned login**.
+
+### Multi-contributor side effects
+
+| Concern | What happens | Mitigation |
+|---|---|---|
+| CI on push (GitHub Actions) | A push runs the workflows found **in the pushed commit**. The orphan commit has only `status.json`, so none run. | By construction. (unverified: verify step b) |
+| External CI / deploy previews (Vercel, Netlify, CircleCI, webhooks) | They receive every push webhook and may build the ref. | Few pushes (state changes only). Documented; exclude `claude/neil-status/*` in that tool, or leave the layer off for that repo. |
+| Branch clutter for others | One extra branch per running session of users who opted in. | Fixed prefix, deleted when done, 7-day sweep of own refs. |
+| "Compare & pull request" banner | Shown only to the pusher (the user), for about an hour. | Accepted. |
+| Notifications / PR noise | Branch pushes send no notifications and create no PR. The orphan commit shares no history, so it can not be merged by accident. | By construction. |
+| History pollution | Force-push of an orphan: one unreachable commit per state, garbage-collected by GitHub. Nothing on any real branch. | By construction. |
+| Clobbering another user's status | The ref name contains the writer's own session id; nobody else writes it. | By construction. |
+| Another user's Neil deleting my ref | Deletes only adopted ids of its own login. Unknown refs are never touched. | Rule in the reader + test. |
+| Branch protection / rulesets on `claude/*` (no force-push, required PR) | The push is refused; the hook stays silent. | Falls back to the base layer. Verify guide says how to see it. |
+| Repo without push rights (fork PR session) | Push refused, silent. | Base layer. |
+| Collaborator forgets cleanup / Neil never runs | Stale refs stay. | `neil doctor` lists own stale status refs; they are tiny and inert. |
+
+## Removed, then restored as opt-in
+
+The first cut removed the hook. After the feedback above it is restored behind `status_ref`
+(default off): `neil-core::cloud_hook`, CLI `neil sessions cloud-hook --setup-script`, states
+`cloud_busy` / `cloud_idle`. Not restored: the checkout-based `git ls-remote` / `fetch` /
+`cat-file` reader (replaced by the two `gh api` reads above).
 
 ## Open questions for the user
 
-1. Subagents and true parent→child of cloud sessions are not visible without something running in
-   the session. Accept "same branch (inferred)" grouping and no cloud subagents?
+1. Answered 2026-12-04: children and subagents must be visible → optional status ref above.
+   Open: external CI / deploy previews that build every pushed ref (see table). Acceptable?
 2. Several GitHub accounts: one `gh` login for all profiles, or per-profile `GH_CONFIG_DIR`?
 3. Account scan on by default (reads the user's own event feed, incl. private repo names, locally)?
