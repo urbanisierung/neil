@@ -18,6 +18,8 @@ mod hub;
 mod init;
 mod ledger_cmd;
 mod limits_cmd;
+#[cfg(feature = "gui")]
+mod naming;
 mod open_cmd;
 mod plugin;
 #[cfg(feature = "gui")]
@@ -387,6 +389,18 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
                 cli.profile.as_deref(),
             )?);
             ledger_cmd::run(&w, &a)
+        }
+        #[cfg(feature = "gui")]
+        Some(Cmd::Name { session, dry_run }) => {
+            let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
+            naming::cmd_name(&w, &parse(&session)?, dry_run).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        #[cfg(feature = "gui")]
+        Some(Cmd::Rename { session, title }) => {
+            let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
+            naming::cmd_rename(&w, &parse(&session)?, &title)?;
+            Ok(ExitCode::SUCCESS)
         }
         Some(Cmd::Usage { json }) => {
             let w = Arc::new(wire::build_wire_cfg(

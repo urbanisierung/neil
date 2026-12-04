@@ -20,8 +20,8 @@ fn usage(day: &str, model: &str, side: bool, input: u64) -> UsageDayRow {
 #[test]
 fn fresh_and_v7_databases_reach_v13_and_rerun_is_noop() {
     let mut c = rusqlite::Connection::open_in_memory().unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 13);
-    assert_eq!(migrate(&mut c).unwrap(), 13);
+    assert_eq!(migrate(&mut c).unwrap(), 14);
+    assert_eq!(migrate(&mut c).unwrap(), 14);
     // a database at version 7
     let mut c = rusqlite::Connection::open_in_memory().unwrap();
     for sql in [
@@ -36,8 +36,8 @@ fn fresh_and_v7_databases_reach_v13_and_rerun_is_noop() {
         c.execute_batch(sql).unwrap();
     }
     c.pragma_update(None, "user_version", 7).unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 13);
-    assert_eq!(migrate(&mut c).unwrap(), 13);
+    assert_eq!(migrate(&mut c).unwrap(), 14);
+    assert_eq!(migrate(&mut c).unwrap(), 14);
     for t in ["usage_day", "usage_file", "topics", "ext_prs", "ui_kv"] {
         c.query_row(&format!("SELECT count(*) FROM {t}"), [], |r| {
             r.get::<_, i64>(0)

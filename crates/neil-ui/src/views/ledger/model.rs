@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 /// One stored `usage_day` row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UsageRow {
-    /// `session` | `subscription` | `summariser`.
+    /// `session` | `subscription` | `summariser` | `namer`.
     pub owner_kind: String,
     pub owner_id: String,
     pub day: String,
@@ -285,6 +285,7 @@ fn owner_label(d: &Data, o: &Owner) -> String {
         ),
         "subscription" => format!("sub: {}", d.subs.get(o.id).map_or(o.id, String::as_str)),
         "summariser" => "summariser".into(),
+        "namer" => "namer".into(),
         k => k.into(),
     }
 }

@@ -503,6 +503,16 @@ fn validate_hub(cfg: &Config, e: &mut Vec<ConfigError>) {
             "must be more than 0",
         ));
     }
+    let o = &cfg.organize;
+    if o.model.trim().is_empty() {
+        e.push(ConfigError::invalid("organize.model", "must not be empty"));
+    }
+    if !(o.budget_usd.is_finite() && o.budget_usd > 0.0) {
+        e.push(ConfigError::invalid(
+            "organize.budget_usd",
+            "must be more than 0",
+        ));
+    }
 }
 
 fn hhmm(s: &str) -> bool {

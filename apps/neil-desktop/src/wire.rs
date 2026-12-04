@@ -749,6 +749,8 @@ impl Wire {
         let unread = self.db.unread_counts().unwrap_or_default();
         let mut overlays = self.db.overlays_all().unwrap_or_default();
         let mut all_prs = self.db.prs_all().unwrap_or_default();
+        // Manual or AI names (docs/ORGANIZE.md); the stored title is the fallback.
+        let names = self.db.session_names().unwrap_or_default();
         rows.iter()
             .map(|r| {
                 let facts = self.facts_with(r, now, unread.get(&r.id).copied().unwrap_or(0));
@@ -782,7 +784,9 @@ impl Wire {
                     attention: rules.attention(&facts).unwrap_or_default(),
                     facts,
                     parent: r.parent_id.clone(),
-                    title: if branch.is_some() || r.state.starts_with("cloud_") {
+                    title: if let Some(n) = names.get(r.id.as_str()) {
+                        n.clone()
+                    } else if branch.is_some() || r.state.starts_with("cloud_") {
                         r.title.replace("claude/", "")
                     } else {
                         r.title.clone()

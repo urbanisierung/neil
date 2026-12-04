@@ -134,6 +134,17 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    #[cfg(feature = "gui")]
+    /// Name a session with a cheap model (docs/ORGANIZE.md); a manual name is never replaced
+    Name {
+        session: String,
+        /// Show the gate answer and the prompt; run nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    #[cfg(feature = "gui")]
+    /// Give a session a manual name (always wins over an AI name)
+    Rename { session: String, title: String },
     /// Update neil to the latest GitHub release (sha256-verified, atomic replace)
     Update {
         /// Only report whether a newer release exists

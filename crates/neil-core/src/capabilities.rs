@@ -981,6 +981,25 @@ pub static ALL: &[Capability] = &[
         },
     },
     Capability {
+        id: "data.organize",
+        title: "Session names",
+        summary: "Optional AI names for sessions with a cheap model; a name you set always wins.",
+        category: Category::Data,
+        sections: &["organize"],
+        files: &[ConfigFile::NeilToml],
+        commands: &["name", "rename"],
+        docs: "docs/ORGANIZE.md",
+        setup: None,
+        primary: Act::EditFile(ConfigFile::NeilToml),
+        check: |c| {
+            if c.cfg.organize.naming {
+                (Status::Ready, None)
+            } else {
+                (Status::Off, None)
+            }
+        },
+    },
+    Capability {
         id: "data.global",
         title: "Global settings",
         summary: "Where Neil keeps its data, how many sessions run at once, and which programs it calls.",

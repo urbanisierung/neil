@@ -286,6 +286,10 @@ pub static FIELDS: &[FieldDoc] = &[
     f("diary.summary_model", "The Claude model that writes diary summaries.", "`haiku`", L, None, FieldKind::Text),
     f("diary.summary_budget_usd", "Most US dollars one diary summary may spend.", "`0.02`", L, None, FieldKind::Float),
     f("diary.summary_max_per_day", "Most diary summaries per day.", "`50`", L, None, FieldKind::Int { min: 0, max: 100_000 }),
+    f("organize.naming", "Let a cheap Claude model name sessions (costs money).", "`false`", L, None, FieldKind::Bool),
+    f("organize.model", "The Claude model that names sessions.", "`haiku`", L, None, FieldKind::Text),
+    f("organize.budget_usd", "Most US dollars one session name may spend.", "`0.01`", L, None, FieldKind::Float),
+    f("organize.max_per_day", "Most session names per day.", "`100`", L, None, FieldKind::Int { min: 0, max: 100_000 }),
 ];
 
 /// Keys with no form editor, each with the reason (checked against `FIELDS` by tests).

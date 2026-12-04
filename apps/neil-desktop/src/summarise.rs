@@ -50,7 +50,7 @@ pub struct Out {
     pub learnings: Vec<String>,
 }
 
-fn cap(s: &str, max: usize) -> String {
+pub(crate) fn cap(s: &str, max: usize) -> String {
     let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
     one.chars().take(max).collect()
 }
@@ -183,7 +183,7 @@ impl std::fmt::Display for Skip {
     }
 }
 
-fn day(now: i64, offset: i32) -> String {
+pub(crate) fn day(now: i64, offset: i32) -> String {
     neil_core::ledger::parse::day_string(now, offset).unwrap_or_default()
 }
 
@@ -351,7 +351,7 @@ pub async fn run_one(
 /// Queue a run; used by the hub for session ends and for "Summarise session now".
 pub type Queue = tokio::sync::mpsc::UnboundedSender<SessionId>;
 
-fn claude_for(cfg: &Config, profile_name: &str) -> (String, ProcessClaude) {
+pub(crate) fn claude_for(cfg: &Config, profile_name: &str) -> (String, ProcessClaude) {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let (bin, env) = match profile(cfg, profile_name) {
         Some(p) => (p.claude_bin(cfg).to_string(), p.launch_env(home.as_deref())),
@@ -367,7 +367,7 @@ fn claude_for(cfg: &Config, profile_name: &str) -> (String, ProcessClaude) {
     )
 }
 
-fn send_notice(title: &str, body: &str) {
+pub(crate) fn send_notice(title: &str, body: &str) {
     use neil_bridge::{NotifyKind as Kind, NotifyRequest};
     let _ = neil_bridge::send_notification(&NotifyRequest::new(Kind::BudgetWarn, title, body));
 }

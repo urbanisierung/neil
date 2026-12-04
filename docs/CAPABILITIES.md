@@ -55,5 +55,6 @@ new config section or command without an entry there fails CI.
 | Updates | Check GitHub for a newer Neil at startup and replace it after checking its hash. | `update` | `update` | [INSTALL.md](INSTALL.md) |
 | Ledger | Tokens and an estimated cost per session and day, with an optional daily warning. | `ledger` | `ledger`, `usage` | [LEDGER.md](LEDGER.md) |
 | Diary | Optional short summaries of finished sessions, per profile, with a spending cap. | `diary` | - | [CONFIG.md](CONFIG.md) |
+| Session names | Optional AI names for sessions with a cheap model; a name you set always wins. | `organize` | `name`, `rename` | [ORGANIZE.md](ORGANIZE.md) |
 | Global settings | Where Neil keeps its data, how many sessions run at once, and which programs it calls. | `global` | - | [CONFIG.md](CONFIG.md) |
 <!-- capabilities:end -->

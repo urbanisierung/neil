@@ -489,6 +489,37 @@ impl Default for DiaryCfg {
         }
     }
 }
+fn d_name_budget() -> f64 {
+    0.01
+}
+fn d_100() -> u32 {
+    100
+}
+cfg!(
+    /// `[organize]`: AI names for sessions. User layer only; applied without restart.
+    pub struct OrganizeCfg {
+        /// Name sessions with a cheap model (costs money).
+        #[serde(default)]
+        pub naming: bool,
+        #[serde(default = "d_haiku")]
+        pub model: String,
+        /// Most US dollars one naming run may spend.
+        #[serde(default = "d_name_budget")]
+        pub budget_usd: f64,
+        #[serde(default = "d_100")]
+        pub max_per_day: u32,
+    }
+);
+impl Default for OrganizeCfg {
+    fn default() -> Self {
+        Self {
+            naming: false,
+            model: d_haiku(),
+            budget_usd: d_name_budget(),
+            max_per_day: d_100(),
+        }
+    }
+}
 cfg!(
     pub struct WizardStep {
         pub ask: String,
@@ -702,6 +733,7 @@ pub struct Config {
     pub notify: NotifyCfg,
     pub ledger: LedgerCfg,
     pub diary: DiaryCfg,
+    pub organize: OrganizeCfg,
 }
 
 /// Event kinds a native notification can announce (`[notify.kinds.<kind>]`).

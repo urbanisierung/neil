@@ -96,6 +96,7 @@ fn start_with(
         ledger::spawn(&ctx);
         diary::spawn(&ctx);
         settings::spawn(&ctx);
+        crate::naming::spawn(&ctx);
         crate::summarise::spawn(&ctx)
     } else {
         tokio::sync::mpsc::unbounded_channel().0 // nothing receives: "summarise now" is a no-op
