@@ -942,7 +942,7 @@ pub static ALL: &[Capability] = &[
         category: Category::Data,
         sections: &["ledger"],
         files: &[ConfigFile::NeilToml],
-        commands: &["ledger"],
+        commands: &["ledger", "usage"],
         docs: "docs/LEDGER.md",
         setup: None,
         primary: Act::EditFile(ConfigFile::NeilToml),
