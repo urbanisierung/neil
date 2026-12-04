@@ -62,6 +62,9 @@ ghostty = ["neil-vt/ghostty"]
 keychain = ["neil-runner/keychain", "dep:keyring"]
 ## WebAssembly plugins (wasmtime). Off: `neil plugin` still manages the registry, nothing runs.
 plugins = ["neil-plugin/runtime"]
+## Also compile `.wasm` at run time (cranelift, several MB). Off by default (decision D4):
+## `neil plugin install` then needs a precompiled component from `neil-plugin-compile`.
+plugin-compile = ["plugins", "neil-plugin/compile"]
 full = ["web", "os-notify", "gui", "ghostty", "keychain", "plugins"]
 
 [dev-dependencies]

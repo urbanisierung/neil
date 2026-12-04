@@ -81,6 +81,7 @@ impl<E: Exec> Poller for Live<E> {
                     cost,
                 }
             }
+            "plugin" => poll_plugin(sub, cursor).await,
             k => PollOut {
                 events: vec![],
                 cursor: cursor.into(),
@@ -90,6 +91,109 @@ impl<E: Exec> Poller for Live<E> {
             },
         }
     }
+}
+
+/// A `plugin` subscription's stored cursor: the plugin's own cursor string (opaque, up to
+/// 4 KiB) and whether the first poll has run. That poll is the baseline: it records the
+/// cursor and drops the events (the plugin sees `None` and may return everything it
+/// knows), like the `github` kind. Later polls emit.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct PluginCursor {
+    #[serde(default)]
+    c: Option<String>,
+    #[serde(default)]
+    init: bool,
+}
+
+/// At most this many events of one poll are kept (the rest are dropped, with an error).
+const PLUGIN_MAX_EVENTS: usize = 100;
+
+#[cfg(feature = "plugins")]
+async fn poll_plugin(sub: &Subscription, cursor: &str) -> PollOut {
+    let cur: PluginCursor = serde_json::from_str(cursor).unwrap_or_default();
+    let r = crate::plugin::poll_wait(&sub.plugin, cur.c.clone()).await;
+    plugin_out(sub, cur, cursor, r)
+}
+
+#[cfg(not(feature = "plugins"))]
+async fn poll_plugin(sub: &Subscription, cursor: &str) -> PollOut {
+    let cur: PluginCursor = serde_json::from_str(cursor).unwrap_or_default();
+    plugin_out(
+        sub,
+        cur,
+        cursor,
+        Err("this build has no plugin support (feature `plugins`)".into()),
+    )
+}
+
+/// Turns one plugin poll into a [`PollOut`]. On any failure the stored cursor is kept, so
+/// nothing is skipped; events carry `sub` and `plugin` and are redacted again on record.
+fn plugin_out(
+    sub: &Subscription,
+    cur: PluginCursor,
+    raw: &str,
+    r: Result<Option<neil_plugin::host::PollOut>, String>,
+) -> PollOut {
+    let keep = |errors: Vec<String>| PollOut {
+        events: vec![],
+        cursor: raw.into(),
+        errors,
+        ran: false,
+        cost: None,
+    };
+    let out = match r {
+        Err(e) => return keep(vec![e]),
+        Ok(None) => return keep(vec![]),
+        Ok(Some(o)) => o,
+    };
+    let mut errors = vec![];
+    let mut events = vec![];
+    if cur.init {
+        for (kind, json) in out.events.into_iter().take(PLUGIN_MAX_EVENTS + 1) {
+            if events.len() == PLUGIN_MAX_EVENTS {
+                errors.push(format!(
+                    "more than {PLUGIN_MAX_EVENTS} events in one poll; the rest dropped"
+                ));
+                break;
+            }
+            let mut data = match serde_json::from_str::<Value>(&json) {
+                Ok(Value::Object(m)) => m,
+                Ok(v) => [("value".to_string(), v)].into_iter().collect(),
+                Err(_) => continue,
+            };
+            data.insert("sub".into(), sub.id.clone().into());
+            data.insert("plugin".into(), sub.plugin.clone().into());
+            events.push(Emitted {
+                kind,
+                data: Value::Object(data),
+            });
+        }
+    }
+    let next = PluginCursor {
+        c: out.cursor.or(cur.c),
+        init: true,
+    };
+    PollOut {
+        events,
+        cursor: serde_json::to_string(&next).unwrap_or_else(|_| raw.into()),
+        errors,
+        ran: false,
+        cost: None,
+    }
+}
+
+/// Seconds between polls: the config's `every_secs`, else (for a plugin) the manifest's
+/// `[poll] every_secs`, never below the kind's minimum.
+fn interval_secs(sub: &Subscription) -> u64 {
+    #[cfg(feature = "plugins")]
+    if sub.kind == "plugin"
+        && sub.every_secs.is_none()
+        && let Some(h) = crate::plugin::host()
+        && let Some((_, n)) = h.pollers().into_iter().find(|(p, _)| *p == sub.plugin)
+    {
+        return n.max(neil_core::config::subscription::PLUGIN_MIN_SECS);
+    }
+    sub.interval_secs()
 }
 
 fn status_event(sub: &Subscription, kind: &str, extra: Value) -> Emitted {
@@ -260,6 +364,8 @@ pub fn repo_file_warning(cwd: Option<&Path>, user_config: Option<&Path>) -> Opti
 fn watch(s: &Subscription) -> String {
     if s.kind == "github" {
         s.repos.join(", ")
+    } else if s.kind == "plugin" {
+        s.plugin.clone()
     } else {
         format!("{} {}", s.connector, s.target)
     }
@@ -371,9 +477,9 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
     let poller: Arc<dyn Poller> = Arc::new(live(w));
     for sub in subs {
         let (w, stop, host, poller) = (w.clone(), stop.clone(), host.clone(), poller.clone());
-        let every = Duration::from_secs(sub.interval_secs());
         tokio::spawn(async move {
             loop {
+                let every = Duration::from_secs(interval_secs(&sub));
                 match tick(&w.db, &host, &sub, poller.as_ref(), now()).await {
                     Ok(evs) => record(&w, &sub, evs).await,
                     Err(e) => tracing::warn!("subscription {}: {e}", sub.id),
@@ -462,6 +568,10 @@ pub async fn cmd(w: Arc<Wire>, c: crate::cli::SubCmd) -> anyhow::Result<()> {
         }
         SubCmd::Check { id } => {
             let sub = find(&id)?;
+            #[cfg(feature = "plugins")]
+            if sub.kind == "plugin" {
+                crate::plugin::start_for_check(&w);
+            }
             let host = w.db.sub_host(now())?;
             let evs: Vec<NewEvent> = tick(&w.db, &host, &sub, &live(&w), now())
                 .await
@@ -639,6 +749,73 @@ mod tests {
         assert_eq!(db.sub("s").unwrap().runs_today, 1);
     }
 
+    fn pout(cursor: Option<&str>, evs: &[(&str, &str)]) -> neil_plugin::host::PollOut {
+        neil_plugin::host::PollOut {
+            cursor: cursor.map(Into::into),
+            events: evs
+                .iter()
+                .map(|(k, d)| (k.to_string(), d.to_string()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn plugin_first_poll_is_a_baseline_then_events_flow() {
+        let s = sub("id='p'\nkind='plugin'\nplugin='fx'");
+        let first = plugin_out(
+            &s,
+            PluginCursor::default(),
+            "",
+            Ok(Some(pout(Some("7"), &[("fx.issue", r#"{"n":1}"#)]))),
+        );
+        assert!(first.events.is_empty(), "baseline drops events");
+        assert_eq!(first.cursor, r#"{"c":"7","init":true}"#);
+        let cur: PluginCursor = serde_json::from_str(&first.cursor).unwrap();
+        let next = plugin_out(
+            &s,
+            cur,
+            &first.cursor,
+            Ok(Some(pout(
+                None,
+                &[("fx.issue", r#"{"n":2}"#), ("fx.issue", "nope")],
+            ))),
+        );
+        assert_eq!(next.events.len(), 1, "invalid JSON dropped");
+        assert_eq!(next.events[0].data, json!({"n":2,"sub":"p","plugin":"fx"}));
+        assert_eq!(
+            next.cursor, r#"{"c":"7","init":true}"#,
+            "None keeps the cursor"
+        );
+    }
+
+    #[test]
+    fn plugin_failure_or_too_soon_keeps_the_cursor() {
+        let s = sub("id='p'\nkind='plugin'\nplugin='fx'");
+        let raw = r#"{"c":"7","init":true}"#;
+        let cur = || serde_json::from_str::<PluginCursor>(raw).unwrap();
+        let f = plugin_out(&s, cur(), raw, Err("boom".into()));
+        assert_eq!(
+            (f.cursor.as_str(), f.errors.len(), f.events.len()),
+            (raw, 1, 0)
+        );
+        let t = plugin_out(&s, cur(), raw, Ok(None));
+        assert_eq!((t.cursor.as_str(), t.errors.len()), (raw, 0));
+    }
+
+    #[test]
+    fn plugin_event_flood_is_capped() {
+        let s = sub("id='p'\nkind='plugin'\nplugin='fx'");
+        let many: Vec<(&str, &str)> = (0..150).map(|_| ("fx.issue", "{}")).collect();
+        let raw = r#"{"init":true}"#;
+        let o = plugin_out(
+            &s,
+            serde_json::from_str(raw).unwrap(),
+            raw,
+            Ok(Some(pout(None, &many))),
+        );
+        assert_eq!((o.events.len(), o.errors.len()), (PLUGIN_MAX_EVENTS, 1));
+    }
+
     #[test]
     fn repo_subscription_file_is_ignored_and_named() {
         let t = tempfile::tempdir().unwrap();
@@ -666,5 +843,99 @@ mod tests {
         );
         let m = json!({"author": "Ann", "target": "#deploys", "text": "ship it"});
         assert_eq!(summary("claude.message", &m), "Ann in #deploys: ship it");
+    }
+
+    /// A real v2 plugin (fixture), a mock transport and a keychain-free secret store,
+    /// driven through `tick`: baseline, then events, redaction, cursor and Feed data.
+    #[cfg(feature = "plugins")]
+    #[tokio::test]
+    async fn plugin_subscription_polls_through_the_host() {
+        use neil_plugin::{
+            Registry,
+            broker::{SecretStore, Transport, TransportError, WireRequest, WireResponse},
+            host::{HostConfig, PluginHost},
+        };
+        struct Net;
+        impl Transport for Net {
+            fn send(
+                &self,
+                r: WireRequest,
+                _: Duration,
+                _: usize,
+            ) -> Result<WireResponse, TransportError> {
+                let since = r.url.query().unwrap_or_default();
+                let body = if since.ends_with("=0") {
+                    "7\nalpha\nbeta"
+                } else {
+                    "9\ngamma"
+                };
+                Ok(WireResponse {
+                    status: 200,
+                    headers: vec![],
+                    body: body.as_bytes().to_vec(),
+                })
+            }
+        }
+        struct Keys;
+        impl SecretStore for Keys {
+            fn get(&self, _: &str) -> Option<String> {
+                Some("tok-0123456789abcdef".into())
+            }
+        }
+        struct Via;
+        #[async_trait]
+        impl Poller for Via {
+            async fn poll(&self, s: &Subscription, c: &str, _: i64) -> PollOut {
+                poll_plugin(s, c).await
+            }
+        }
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(
+            src.join("plugin.toml"),
+            "name = \"fx2\"\nversion = \"1\"\napi = 2\n\
+             capabilities = [\"http\", \"poll\", \"emit-events\", \"kv\"]\n\
+             [http]\nhosts = [\"api.example.com\"]\n\
+             [[secret]]\nname = \"tracker\"\nheader = \"Authorization\"\nkeychain = \"fx2-token\"\n\
+             [poll]\nevery_secs = 60\n\
+             [[emits]]\nkind = \"fx2.issue\"\nlabel = \"Issue\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            src.join("plugin.wasm"),
+            include_bytes!("../../../crates/neil-plugin/tests/fixtures/test-plugin-v2.wasm"),
+        )
+        .unwrap();
+        let reg = Registry::open(t.path().join("plugins"));
+        reg.install(&src).unwrap();
+        reg.enable(
+            "fx2",
+            &neil_plugin::capability::parse_list("http,poll,emit-events,kv").unwrap(),
+        )
+        .unwrap();
+        let cfg = HostConfig {
+            transport: Some(Arc::new(Net)),
+            secrets: Some(Arc::new(Keys)),
+            min_poll_interval: Duration::ZERO,
+            ..HostConfig::default()
+        };
+        let (host, _fx, errs) = PluginHost::start(reg.loadable().0, cfg);
+        assert!(errs.is_empty(), "{errs:?}");
+        crate::plugin::set_host_for_test(Arc::new(host));
+
+        let db = Db::open_in_memory().unwrap();
+        let hostsess = db.sub_host(1).unwrap();
+        let s = sub("id='p'\nkind='plugin'\nplugin='fx2'");
+        assert!(tick(&db, &hostsess, &s, &Via, 10).await.unwrap().is_empty());
+        assert_eq!(db.sub("p").unwrap().cursor, r#"{"c":"7","init":true}"#);
+        let evs = tick(&db, &hostsess, &s, &Via, 20).await.unwrap();
+        assert_eq!(kinds(&evs), ["fx2.issue"]);
+        assert_eq!(evs[0].data["plugin"], "fx2");
+        assert_eq!(db.sub("p").unwrap().cursor, r#"{"c":"9","init":true}"#);
+        // An unknown plugin is an error event, once.
+        let bad = sub("id='q'\nkind='plugin'\nplugin='nope'");
+        let e = tick(&db, &hostsess, &bad, &Via, 30).await.unwrap();
+        assert_eq!(kinds(&e), ["sub.failed"]);
     }
 }

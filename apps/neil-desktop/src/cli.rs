@@ -504,6 +504,17 @@ pub enum PluginCmd {
         #[arg(long)]
         json: bool,
     },
+    /// Show one plugin: what it asks for, what is granted, hosts, secrets (set or not), poll, events
+    Show {
+        name: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Store or remove a plugin's keychain secret (the value is read from stdin or a no-echo prompt)
+    Secret {
+        #[command(subcommand)]
+        cmd: PluginSecretCmd,
+    },
     /// Grant capabilities and enable (the grant is bound to the component's sha256)
     Enable {
         name: String,
@@ -518,6 +529,14 @@ pub enum PluginCmd {
     Disable { name: String },
     /// Delete a plugin and its grants
     Remove { name: String },
+}
+
+#[derive(Subcommand)]
+pub enum PluginSecretCmd {
+    /// Store the secret in the OS keychain (never in a file, never printed)
+    Set { plugin: String, secret: String },
+    /// Remove it from the keychain
+    Forget { plugin: String, secret: String },
 }
 
 #[derive(clap::Args)]

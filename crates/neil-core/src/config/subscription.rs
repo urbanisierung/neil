@@ -22,6 +22,10 @@ pub const GITHUB_DEFAULT_SECS: u64 = 60;
 /// Shortest and default interval of a `claude` subscription (each poll is a model run).
 pub const CLAUDE_MIN_SECS: u64 = 300;
 pub const CLAUDE_DEFAULT_SECS: u64 = 900;
+/// Shortest and default interval of a `plugin` subscription (the plugin manifest's
+/// `[poll] every_secs` replaces the default; the minimum is the host's floor).
+pub const PLUGIN_MIN_SECS: u64 = 60;
+pub const PLUGIN_DEFAULT_SECS: u64 = 300;
 /// Default and highest `max_runs_per_day` of a `claude` subscription.
 pub const CLAUDE_DEFAULT_RUNS: u32 = 48;
 pub const CLAUDE_MAX_RUNS: u32 = 288;
@@ -53,7 +57,7 @@ fn d_true() -> bool {
 #[serde(deny_unknown_fields)]
 pub struct Subscription {
     pub id: String,
-    /// `github` | `claude`.
+    /// `github` | `claude` | `plugin`.
     pub kind: String,
     #[serde(default = "d_true")]
     pub enabled: bool,
@@ -75,6 +79,9 @@ pub struct Subscription {
     /// github: drop events by these logins (e.g. bots).
     #[serde(default)]
     pub ignore_authors: Vec<String>,
+    /// plugin: name of an installed, enabled plugin granted `poll` (and `emit-events`).
+    #[serde(default)]
+    pub plugin: String,
     /// claude: the MCP server name as Claude Code lists it (e.g. `slack`).
     #[serde(default)]
     pub connector: String,
@@ -98,6 +105,7 @@ impl Subscription {
     pub fn interval_secs(&self) -> u64 {
         let (min, d) = match self.kind.as_str() {
             "claude" => (CLAUDE_MIN_SECS, CLAUDE_DEFAULT_SECS),
+            "plugin" => (PLUGIN_MIN_SECS, PLUGIN_DEFAULT_SECS),
             _ => (GITHUB_MIN_SECS, GITHUB_DEFAULT_SECS),
         };
         self.every_secs.unwrap_or(d).max(min)
@@ -251,9 +259,17 @@ pub fn validate_subscription(s: &Subscription) -> Vec<ConfigError> {
                 ));
             }
         }
+        "plugin" => {
+            if !name_ok(&s.plugin) {
+                e.push(ConfigError::invalid(
+                    p("plugin"),
+                    "the name of an installed plugin (see `neil plugin list`)",
+                ));
+            }
+        }
         k => e.push(ConfigError::invalid(
             p("kind"),
-            format!("unknown {k:?}; use github or claude"),
+            format!("unknown {k:?}; use github, claude or plugin"),
         )),
     }
     e
@@ -323,6 +339,21 @@ mod tests {
             ));
             assert_eq!(validate_subscription(&s).len(), 1, "{bad}");
         }
+    }
+
+    #[test]
+    fn plugin_needs_a_name_and_has_a_floor() {
+        let s = sub("id='p'\nkind='plugin'\nplugin='linear'\nevery_secs=5");
+        assert!(validate_subscription(&s).is_empty());
+        assert_eq!(s.interval_secs(), PLUGIN_MIN_SECS);
+        let s = sub("id='p'\nkind='plugin'");
+        assert_eq!(validate_subscription(&s).len(), 1);
+        let s = sub("id='p'\nkind='plugin'\nplugin='../x'");
+        assert_eq!(validate_subscription(&s).len(), 1);
+        assert_eq!(
+            sub("id='p'\nkind='plugin'\nplugin='a'").interval_secs(),
+            PLUGIN_DEFAULT_SECS
+        );
     }
 
     #[test]
