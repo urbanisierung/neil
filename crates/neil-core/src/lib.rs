@@ -13,6 +13,7 @@ pub mod ids;
 pub mod integrations;
 pub mod ledger;
 pub mod light;
+pub mod limits;
 pub mod local;
 pub mod notify_rt;
 pub mod onboard;
