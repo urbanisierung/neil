@@ -66,7 +66,20 @@ impl Etag {
         Ok(Self(s.into()))
     }
 }
+str_newtype!(ClaudeBranch);
 str_newtype!(CloudSessionRef);
+
+impl ClaudeBranch {
+    /// A `claude/…` branch, safe to put in a query string unencoded: `[A-Za-z0-9._/-]`, no
+    /// `..`, something after the prefix.
+    pub fn new(s: &str) -> Result<Self, ArgError> {
+        let b = BranchName::new(s)?;
+        if s.strip_prefix("claude/").is_none_or(str::is_empty) {
+            return Err(arg_err("branch", "must be claude/<name>"));
+        }
+        Ok(Self(b.0))
+    }
+}
 
 impl CloudSessionRef {
     /// A claude.ai cloud session id (`session_…` / `cse_…`), checked by
@@ -84,11 +97,23 @@ impl CloudSessionRef {
 pub enum ApiPath {
     RepoEvents(RepoSlug),
     FailedRuns(RepoSlug),
+    /// The signed-in user (`gh api user`): the login the account scan reads events for.
+    User,
+    /// The signed-in user's own event feed.
+    UserEvents(Login),
+    /// Every `claude/*` ref of a repository (name + sha), one call.
+    ClaudeRefs(RepoSlug),
+    /// The newest 50 commits of one `claude/*` branch.
+    BranchCommits(RepoSlug, ClaudeBranch),
 }
 impl ApiPath {
-    pub fn repo(&self) -> &RepoSlug {
+    pub fn repo(&self) -> Option<&RepoSlug> {
         match self {
-            ApiPath::RepoEvents(r) | ApiPath::FailedRuns(r) => r,
+            ApiPath::RepoEvents(r)
+            | ApiPath::FailedRuns(r)
+            | ApiPath::ClaudeRefs(r)
+            | ApiPath::BranchCommits(r, _) => Some(r),
+            ApiPath::User | ApiPath::UserEvents(_) => None,
         }
     }
     pub fn render(&self) -> String {
@@ -97,6 +122,10 @@ impl ApiPath {
             ApiPath::FailedRuns(r) => {
                 format!("repos/{r}/actions/runs?status=failure&per_page=20")
             }
+            ApiPath::User => "user".into(),
+            ApiPath::UserEvents(l) => format!("users/{l}/events?per_page=100"),
+            ApiPath::ClaudeRefs(r) => format!("repos/{r}/git/matching-refs/heads/claude/"),
+            ApiPath::BranchCommits(r, b) => format!("repos/{r}/commits?sha={b}&per_page=50"),
         }
     }
 }
@@ -374,7 +403,7 @@ impl Shape {
     /// Structural checks the type system cannot express.
     pub fn validate(&self) -> Result<(), ArgError> {
         let repo = match self {
-            Shape::GhApiGet { path, .. } => Some(path.repo()),
+            Shape::GhApiGet { path, .. } => path.repo(),
             _ => None,
         };
         if let Some(pr) = self.pr()

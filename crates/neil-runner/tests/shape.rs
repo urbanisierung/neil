@@ -825,3 +825,49 @@ fn gh_search_prs_argv() {
     }
     assert!(!Shape::WRITE_NAMES.contains(&"gh_search_prs"));
 }
+
+#[test]
+fn cloud_discovery_api_paths() {
+    let r = repo();
+    let get = |path: ApiPath| Shape::GhApiGet { path, etag: None };
+    let path = |p: ApiPath| get(p).render().argv().last().cloned().unwrap();
+    assert_eq!(path(ApiPath::User), "user");
+    assert_eq!(
+        path(ApiPath::UserEvents(Login::new("octo-cat").unwrap())),
+        "users/octo-cat/events?per_page=100"
+    );
+    assert_eq!(
+        path(ApiPath::ClaudeRefs(r.clone())),
+        "repos/acme/api/git/matching-refs/heads/claude/"
+    );
+    let b = ClaudeBranch::new("claude/adoring-franklin-auyz4s").unwrap();
+    assert_eq!(
+        path(ApiPath::BranchCommits(r.clone(), b.clone())),
+        "repos/acme/api/commits?sha=claude/adoring-franklin-auyz4s&per_page=50"
+    );
+    for p in [
+        ApiPath::User,
+        ApiPath::UserEvents(Login::new("octo").unwrap()),
+        ApiPath::ClaudeRefs(r.clone()),
+        ApiPath::BranchCommits(r, b),
+    ] {
+        let sh = get(p);
+        sh.validate().unwrap();
+        deny_scan(&sh.render()).unwrap();
+    }
+    for bad in [
+        "main",
+        "claude",
+        "claude/",
+        "claude/a..b",
+        "claude/a b",
+        "claude/a?x=1",
+        "claude/a&b",
+        "claude/a\n",
+        "-claude/x",
+        "claude/é",
+    ] {
+        assert!(ClaudeBranch::new(bad).is_err(), "{bad:?}");
+    }
+    assert!(Login::new("-x").is_err() && Login::new("a/b").is_err());
+}
