@@ -327,10 +327,13 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
             .repos
             .iter()
             .flat_map(|(lc, r)| {
-                r.refs.iter().flatten().filter_map(move |(b, sha)| {
-                    (!b.starts_with(cd::BRANCH_PREFIX) && r.read.get(b) != Some(sha))
-                        .then(|| (lc.clone(), r.name.clone(), b.clone(), sha.clone()))
-                })
+                r.refs
+                    .iter()
+                    .flatten()
+                    .filter(move |(b, sha)| {
+                        !b.starts_with(cd::BRANCH_PREFIX) && r.read.get(*b) != Some(*sha)
+                    })
+                    .map(move |(b, sha)| (lc.clone(), r.name.clone(), b.clone(), sha.clone()))
             })
             .collect();
         v.sort();
