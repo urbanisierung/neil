@@ -2,8 +2,10 @@
 
 Plugins add behaviour to neil without a fork: react to session events, add palette
 commands, read the fleet, post notices and inbox items, contribute attention rules and
-workflow step kinds. They run as sandboxed WebAssembly components, off the UI and
-orchestrator paths, and they never write to a session.
+workflow step kinds. With API v2 they also **connect outside systems** (Linear, Jira, CI,
+PagerDuty, …): poll an HTTPS API, keep a cursor, and add their own events to the Feed. They
+run as sandboxed WebAssembly components, off the UI and orchestrator paths, and they never
+write to a session.
 
 ## Choice of technology
 
@@ -81,7 +83,17 @@ binary (re-install, or tampering) is not loaded until it is enabled again.
 | `workflow-steps` | the manifest's `[[step]]` kinds, run with `run-step` |
 | `request-write` | `host.request-write()`: *ask* for a guarded write (see below) |
 
-There is no capability for direct writes, secrets, files, network or the terminal.
+API v2 adds four capabilities (`api = 2` in the manifest; see [API v2](#api-v2-connectors)):
+
+| Capability | Allows |
+|---|---|
+| `http` | `host.http-request()` to the hosts in `[http]`, through the broker; secrets from `[[secret]]` |
+| `poll` | the `[poll]` schedule: a `kind = "plugin"` subscription calls `poll(cursor)` |
+| `emit-events` | `host.emit-event()` for the kinds in `[[emits]]`, inside `poll` only (they appear in the Feed) |
+| `kv` | `host.kv-get/-set/-delete`: a private store (keys 128 B, values 64 KiB, 256 keys, 1 MiB) |
+
+There is no capability for direct writes, files or the terminal, and none that hands a
+plugin a secret or a socket.
 
 **Writes.** `request-write(shape, session, args)` only queues a request. In this release
 the app logs it and drops it (fail closed). It will be routed through the same guarded
@@ -104,6 +116,103 @@ world plugin {
 An ungranted call returns `host-error::denied`; a limit returns `rate-limited`; a bad
 argument returns `invalid`. Instance state survives between calls but may be rebuilt
 at any time (after a trap, at restart), so treat it as a cache.
+
+## API v2: connectors
+
+A connector is a plugin that reads an external system. The app runs it on a schedule
+(`kind = "plugin"` subscription), passes the cursor of the last good poll and turns the
+events it returns into Feed rows. WIT: [`wit-v2/neil-plugin.wit`](../crates/neil-plugin/wit-v2/neil-plugin.wit)
+(package `neil:plugin@0.2.0`; v1 plugins keep using `wit/` and load unchanged).
+
+```wit
+world plugin {
+    import host;   // v1 imports + http-request, kv-get, kv-set, kv-delete, emit-event
+    export on-event; export on-command; export run-step;           // as in v1
+    export poll: func(cursor: option<string>) -> result<option<string>, string>;
+    export on-action: func(ctx: action-context) -> result<string, string>;
+}
+```
+
+```toml
+name = "linear"
+version = "0.1.0"
+api = 2
+capabilities = ["http", "poll", "emit-events", "kv", "palette"]
+
+[http]
+hosts = ["api.linear.app"]            # exact DNS names; https, port 443
+post = true                           # optional: allow POST (GraphQL); shown in the grant
+
+[[secret]]
+name = "linear"                       # what the plugin passes as `secret`
+header = "Authorization"              # added by neil, never by the plugin
+keychain = "linear-api-key"           # OS keychain item that holds the value
+prefix = ""                           # text before the value, e.g. "Bearer "
+hosts = ["api.linear.app"]            # optional subset of [http].hosts
+
+[poll]
+every_secs = 120                      # 60..=86400
+
+[[emits]]
+kind = "linear.issue_assigned"        # must start with "<plugin name>."
+label = "Issue assigned"
+url_field = "url"                     # JSON field with the link to open
+
+[[action]]
+id = "start-session"
+title = "Start a session on this issue"
+```
+
+### Safety model
+
+* **Deny by default, user approves.** `neil plugin enable` shows the hosts, `POST` and every
+  secret (`PluginManifest::network_summary`). The grant is bound to the component sha256
+  *and* to the network surface (hosts, `post`, secrets). A new host, secret, header or
+  keychain item resets the grant on install; a hand-edited installed manifest does not load
+  (`RegistryError::SurfaceChanged`).
+* **The plugin never sees a secret.** There is no `get-secret`. The plugin names a declared
+  secret in `http-req.secret`; the broker reads the keychain item, adds `header: prefix+value`
+  only for hosts the secret is allowed for, and drops it on a redirect to another host. The
+  value is removed from the response (body, text or binary, and headers) and the app's
+  redactor runs over the text. Not covered: a server that returns the secret in a *transformed*
+  form (base64, hashed); the redactor's patterns are the only help there.
+* **The broker is the only network.** WASI sockets and DNS stay off. Per request: `https`
+  only, port 443, no user info or fragment, no IP literal, host must equal one of
+  `[http].hosts` (also after every redirect, which the broker follows itself, at most 3);
+  methods `GET`/`HEAD` (`POST` only if declared); the plugin cannot set `Host`, `Cookie`,
+  hop-by-hop or secret headers; request body 64 KiB; response body 1 MiB (4 MiB per call);
+  10 s per request and never past the call's wall clock; 10 requests per call; 30 per
+  minute. The real transport resolves names itself and refuses *any* answer that holds a
+  loopback, private, link-local (cloud metadata), CGNAT, ULA, multicast or reserved address
+  (also IPv4-mapped, NAT64 and 6to4 forms), at connect time, so DNS rebinding does not help.
+  The system proxy is **off** unless `HostConfig::use_system_proxy` is set, because a proxy
+  resolves names itself (then the proxy is responsible for the address check). Only
+  response headers `content-type`, `link`, `etag`, `last-modified`, `retry-after`,
+  `location`, `x-ratelimit-*` are returned (no cookies).
+* **Reads only.** A change in the external system goes through `request-write` and the
+  approval card, as in v1. `POST` is for query APIs and is declared and shown.
+* **Output is untrusted.** Emitted events must be of a declared kind, valid JSON, at most
+  16 KiB, redacted; they are delivered only if the call succeeds (a failed poll emits
+  nothing and the cursor does not move). 100 events per call, 600 per minute.
+* **Never blocks Neil.** Every call has fuel and an epoch deadline (`poll` / `on-action`:
+  30 s, `on-event` 20 ms, so do HTTP in poll, command and action, not in events). The
+  app side only does `try_send` (`poll`, `run_action`, `dispatch` return at once; a busy
+  plugin drops the job). A request runs on a helper thread with a deadline: a hung server
+  or a transport that ignores its timeout costs one capped helper thread, not the plugin
+  or the app. A plugin thread stuck in a call does not delay other plugins. `Drop` aborts
+  pending HTTP waits and waits at most 3 s per plugin thread before it lets go of it (the
+  thread ends at its fuel or epoch limit). The host also refuses polls closer than
+  `min_poll_interval` (60 s).
+* **kv** is one 0600 JSON file per plugin (`<plugin dir>/kv.json`, written atomically,
+  removed with the plugin). It survives restarts and plugin upgrades; the host never reads it.
+
+### What the app wires (wave 2 J)
+
+`PluginHost` gives the app: `pollers()` (name, `every_secs`), `poll(plugin, cursor)` →
+`PollOut { cursor, events }` on a oneshot (the only way events leave a plugin), `emit_kinds()`
+(Feed kind list with label and `url_field`) and `actions()` / `run_action(plugin, action,
+args_json)`. The app supplies `HostConfig::secrets` (a `SecretStore`
+over the keychain) and, optionally, a custom `transport`.
 
 ## Manifest (`plugin.toml`)
 
@@ -187,7 +296,29 @@ way; only WASI imports neil provides (an empty p2 context) may be used.
 `cargo bench -p neil-plugin --bench plugin` has the criterion versions. The orchestrator
 only pays the caller-side cost; the rest runs on the plugin's thread.
 
+## Building without the compiler (D4)
+
+wasmtime's compiler (cranelift) is the bulk of the plugin cost. It is behind the cargo
+feature `compile` of `neil-plugin`; `runtime` alone can only run *precompiled* components.
+
+| Feature | Contains | Use |
+|---|---|---|
+| `runtime` | wasmtime runtime, broker transport (reqwest) | neil itself (`default-features = false`) |
+| `compile` | + cranelift | the `neil-plugin-compile` helper binary, this crate's tests |
+| `http` | reqwest transport (part of `runtime`) | |
+
+`neil-plugin-compile <plugins dir> [name…]` compiles installed plugins into
+`plugin.cwasm` + `plugin.cwasm.key` (same sha256-bound, user-private cache as before). A
+runtime-only neil loads that cache, and refuses a plugin without one with a clear error
+(`run neil-plugin-compile`). `neil plugin install` should run the helper (shipped next to
+`neil`) after copying. The cache is tied to the wasmtime version and settings: after a neil
+upgrade, run the helper again.
+
 ## Building without plugins
+
+Fixture plugins for the tests: `scripts/build-plugin-fixtures.sh` rebuilds `tests/fixture-src`
+(API v1); `crates/neil-plugin/tests/build-fixture-v2.sh` rebuilds `tests/fixture-src-v2` (a small
+connector that also misbehaves).
 
 The runtime is the `plugins` cargo feature of `neil-desktop` (on by default, in `full`).
 `cargo build -p neil-desktop --no-default-features --features web` leaves wasmtime out;
@@ -195,9 +326,13 @@ The runtime is the `plugins` cargo feature of `neil-desktop` (on by default, in 
 
 ## Status and follow-ups
 
-- Shipped: host, WIT API v1, manifest, registry with sha256-bound grants, CLI, palette
+- Shipped: API v2 (WIT v2, manifest, capabilities, HTTP broker, kv, poll/actions/emit),
+  compile/runtime split with `neil-plugin-compile`, fixture and tests; host, WIT API v1, manifest, registry with sha256-bound grants, CLI, palette
   commands, event delivery, fleet reads, notices, plugin rules as attention rules,
   `run-step` on the host (`PluginHost::run_step`), example plugin, budgets bench.
+- Not yet: the app side of connectors (subscription `kind = "plugin"`, Feed rows,
+  keychain `SecretStore`, `neil plugin show`), `neil plugin install` calling the compiler
+  helper, a pulley (interpreter) fallback for machines without the helper.
 - Inbox items show as local notices; a dedicated plugin inbox panel is a follow-up.
 - `request-write` is logged and dropped; routing it to an approval card on the guarded
   write path is a follow-up.

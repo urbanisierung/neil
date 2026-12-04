@@ -1,4 +1,4 @@
-#![cfg(feature = "runtime")]
+#![cfg(feature = "compile")]
 use neil_plugin::{
     Registry,
     capability::parse_list,

@@ -7,9 +7,15 @@
 //! suspended until restart. Plugin output (notices, inbox items, write requests,
 //! log lines) is redacted, cut and rate limited here, then handed to the app as
 //! [`Effect`]s. Nothing in this module writes to a session.
+//!
+//! Never block: every call into a plugin has fuel and an epoch deadline; the plugin's
+//! HTTP goes through the [`Broker`] (time limits, bounded wait, helper thread); an
+//! abandoned or hung plugin thread cannot hold up [`Drop`] for more than a few seconds.
 use crate::{
+    broker::{Broker, BrokerError, BrokerPolicy, CallBudget, HttpReq, SecretStore, Transport},
     capability::{Capability, CapabilitySet},
-    manifest::{CommandDecl, PluginManifest, StepDecl},
+    kv::{KvError, KvStore},
+    manifest::{ActionDecl, CommandDecl, EmitDecl, PluginManifest, StepDecl},
     registry::InstalledPlugin,
 };
 use sha2::{Digest, Sha256};
@@ -19,7 +25,7 @@ use std::{
     hash::{Hash, Hasher},
     path::Path,
     sync::{
-        Arc, RwLock,
+        Arc, Mutex, RwLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, SyncSender, TrySendError},
     },
@@ -39,6 +45,16 @@ mod bindings {
 use bindings::{
     Plugin,
     neil::plugin::{host as wit_host, types as wit},
+};
+
+/// API v2 (`wit-v2/`): same exports plus `poll` / `on-action`, and the http, kv and
+/// emit-event imports.
+mod bindings2 {
+    wasmtime::component::bindgen!({ path: "wit-v2", world: "plugin" });
+}
+use bindings2::{
+    Plugin as PluginV2,
+    neil::plugin::{host as wit2_host, types as wit2},
 };
 
 /// One epoch tick; budgets are counted in these.
@@ -74,6 +90,20 @@ pub struct HostConfig {
     pub redact: Arc<RedactFn>,
     /// Precompiled code cache (`.cwasm` next to the component). Off = compile each start.
     pub cache: bool,
+    /// Wall-clock budget of one `poll` / `on-action` call (they may use `http`).
+    pub poll_budget: Duration,
+    /// Shortest time between two polls of one plugin (the scheduler's `every_secs` is
+    /// the normal pace; this is the host's own floor).
+    pub min_poll_interval: Duration,
+    /// Where `[[secret]]` values come from (the keychain). `None`: secrets are unset.
+    pub secrets: Option<Arc<dyn SecretStore>>,
+    /// The HTTP transport. `None`: the real HTTPS transport (see `use_system_proxy`).
+    pub transport: Option<Arc<dyn Transport>>,
+    /// Honour the system proxy for plugin HTTP. Off by default: a proxy resolves names
+    /// itself, which would bypass the private-address check.
+    pub use_system_proxy: bool,
+    /// Network limits (timeouts, sizes, request counts).
+    pub broker: BrokerPolicy,
 }
 
 impl Default for HostConfig {
@@ -88,6 +118,12 @@ impl Default for HostConfig {
             max_failures: 3,
             redact: Arc::new(|s: &str| s.to_string()),
             cache: true,
+            poll_budget: Duration::from_secs(30),
+            min_poll_interval: Duration::from_secs(60),
+            secrets: None,
+            transport: None,
+            use_system_proxy: false,
+            broker: BrokerPolicy::default(),
         }
     }
 }
@@ -168,11 +204,32 @@ pub enum HostError {
     NoCommand(String),
     #[error("plugin {0:?} is busy (queue full) or suspended")]
     Busy(String),
+    #[error("plugin {0:?} was polled too soon")]
+    TooSoon(String),
+    #[error("plugin {0:?} has no such poll or action")]
+    NotV2(String),
+}
+
+/// The result of one `poll`: the cursor to pass next time and the events emitted
+/// (declared kinds, redacted, valid JSON). Nothing is returned if the poll failed.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct PollOut {
+    pub cursor: Option<String>,
+    pub events: Vec<(String, String)>,
 }
 
 type StepReply = oneshot::Sender<Result<String, String>>;
 
 enum Job {
+    Poll {
+        cursor: Option<String>,
+        reply: oneshot::Sender<Result<PollOut, String>>,
+    },
+    Action {
+        action: String,
+        args: String,
+        reply: StepReply,
+    },
     Event(Arc<PluginEvent>),
     Command {
         command: String,
@@ -193,6 +250,7 @@ struct Handle {
     tx: Option<SyncSender<Job>>,
     stats: Arc<Stats>,
     thread: Option<JoinHandle<()>>,
+    last_poll: std::sync::Mutex<Option<Instant>>,
 }
 
 impl Handle {
@@ -215,11 +273,18 @@ impl Handle {
 }
 
 pub struct PluginHost {
+    min_poll_interval: Duration,
     plugins: Vec<Handle>,
     fleet: Fleet,
     stop: Arc<AtomicBool>,
+    /// Set first thing in `Drop`: pending HTTP waits give up, the ticker starts its
+    /// grace period.
+    shutdown: Arc<AtomicBool>,
     ticker: Option<JoinHandle<()>>,
 }
+
+/// How long `Drop` waits for one plugin thread before it lets go of it.
+const JOIN_GRACE: Duration = Duration::from_secs(3);
 
 /// Builds the engine every plugin shares: fuel and epoch interruption on.
 pub fn engine() -> wasmtime::Result<Engine> {
@@ -230,9 +295,13 @@ pub fn engine() -> wasmtime::Result<Engine> {
     Engine::new(&c)
 }
 
-fn engine_hash(e: &Engine) -> u64 {
+/// Identifies the compiled-code format this build can load. It must be computable
+/// without a compiler (a runtime-only build has none), so it names the wasmtime major
+/// version, OS and architecture; `Component::deserialize` itself rejects anything
+/// compiled with other settings.
+fn engine_hash(_e: &Engine) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    e.precompile_compatibility_hash().hash(&mut h);
+    ("wasmtime-51", std::env::consts::OS, std::env::consts::ARCH).hash(&mut h);
     h.finish()
 }
 
@@ -242,9 +311,11 @@ fn engine_hash(e: &Engine) -> u64 {
 /// group/world-writable, and the file is not a symlink.
 #[cfg(unix)]
 mod cache_fs {
+    #[cfg(feature = "compile")]
+    use std::io::Write;
     use std::{
         fs,
-        io::{Read, Write},
+        io::Read,
         os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
         path::Path,
     };
@@ -293,6 +364,7 @@ mod cache_fs {
     }
 
     /// Creates `p` afresh, mode 0600.
+    #[cfg(feature = "compile")]
     pub fn write(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let _ = fs::remove_file(p);
         fs::OpenOptions::new()
@@ -318,17 +390,54 @@ mod cache_fs {
         }
         fs::read(p).ok()
     }
+    #[cfg(feature = "compile")]
     pub fn write(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let _ = fs::remove_file(p);
         fs::write(p, bytes)
     }
 }
 
+/// Compiles a component (cranelift). Without the `compile` feature there is no
+/// compiler in this binary: the component must have been precompiled by
+/// `neil-plugin-compile`.
+#[cfg(feature = "compile")]
+fn compile_component(engine: &Engine, wasm: &[u8]) -> Result<Component, String> {
+    Component::new(engine, wasm).map_err(|e| e.to_string())
+}
+
+#[cfg(not(feature = "compile"))]
+fn compile_component(_engine: &Engine, _wasm: &[u8]) -> Result<Component, String> {
+    Err("no precompiled component (plugin.cwasm) for this neil build; run `neil-plugin-compile <plugin dir>`".into())
+}
+
+/// The cache files of a plugin directory: (`plugin.cwasm`, `plugin.cwasm.key`).
+fn cache_paths(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    (dir.join("plugin.cwasm"), dir.join("plugin.cwasm.key"))
+}
+
+/// Reads a trusted `.cwasm` (key matches, files private to the user) if there is one.
+fn load_cached(engine: &Engine, dir: &Path, key_prefix: &str) -> Option<Component> {
+    let (cwasm_p, key_p) = cache_paths(dir);
+    let (key, bytes) = (cache_fs::read(&key_p)?, cache_fs::read(&cwasm_p)?);
+    if key != format!("{key_prefix}{}", hex::encode(Sha256::digest(&bytes))).as_bytes() {
+        return None;
+    }
+    // SAFETY: the bytes are exactly what `precompile_component` wrote for this
+    // engine configuration and this granted component: the key binds the
+    // component sha256, the engine's compatibility hash and the cwasm's own
+    // sha256, and both files (and their directory) are owned by the current user,
+    // not group/world-writable and not symlinks, so no other user can have
+    // planted them.
+    #[allow(unsafe_code)]
+    unsafe { Component::deserialize(engine, &bytes) }.ok()
+}
+
 /// Loads a component, using `<dir>/plugin.cwasm` when its key matches (component
-/// sha256, engine hash, cwasm sha256), else compiling and refreshing the cache.
-/// `expect_sha` is the granted sha256: anything else fails closed. The cache is
-/// used (read or written) only when the directory and the cache files are private
-/// to the current user (see `cache_fs`); otherwise the component is compiled.
+/// sha256, engine hash, cwasm sha256), else compiling (only with the `compile`
+/// feature) and refreshing the cache. `expect_sha` is the granted sha256: anything else
+/// fails closed. The cache is used (read or written) only when the directory and the
+/// cache files are private to the current user (see `cache_fs`); otherwise the component
+/// is compiled, or, in a build without a compiler, refused.
 pub fn load_component(
     engine: &Engine,
     dir: &Path,
@@ -340,37 +449,61 @@ pub fn load_component(
     if sha != expect_sha {
         return Err("tampered".into());
     }
-    let cache = cache && cache_fs::dir_ok(dir);
-    let (cwasm_p, key_p) = (dir.join("plugin.cwasm"), dir.join("plugin.cwasm.key"));
     let key_prefix = format!("{sha}:{:016x}:", engine_hash(engine));
-    if cache
-        && let (Some(key), Some(bytes)) = (cache_fs::read(&key_p), cache_fs::read(&cwasm_p))
-        && key == format!("{key_prefix}{}", hex::encode(Sha256::digest(&bytes))).as_bytes()
-    {
-        // SAFETY: the bytes are exactly what `precompile_component` wrote for this
-        // engine configuration and this granted component: the key binds the
-        // component sha256, the engine's compatibility hash and the cwasm's own
-        // sha256, and both files (and their directory) are owned by the current user,
-        // not group/world-writable and not symlinks, so no other user can have
-        // planted them.
-        #[allow(unsafe_code)]
-        if let Ok(c) = unsafe { Component::deserialize(engine, &bytes) } {
-            return Ok(c);
-        }
+    // A build without a compiler can only ever run cached code, so it always tries it.
+    let use_cache = (cache || !cfg!(feature = "compile")) && cache_fs::dir_ok(dir);
+    if use_cache && let Some(c) = load_cached(engine, dir, &key_prefix) {
+        return Ok(c);
     }
-    if !cache {
-        return Component::new(engine, &wasm).map_err(|e| e.to_string());
+    if !use_cache || !cfg!(feature = "compile") {
+        return compile_component(engine, &wasm);
+    }
+    #[cfg(feature = "compile")]
+    {
+        let (cwasm_p, key_p) = cache_paths(dir);
+        let bytes = engine
+            .precompile_component(&wasm)
+            .map_err(|e| e.to_string())?;
+        let key = format!("{key_prefix}{}", hex::encode(Sha256::digest(&bytes)));
+        let tmp = dir.join("plugin.cwasm.tmp");
+        let _ = fs::remove_file(&key_p);
+        if cache_fs::write(&tmp, &bytes).is_ok() && fs::rename(&tmp, &cwasm_p).is_ok() {
+            let _ = cache_fs::write(&key_p, key.as_bytes());
+        }
+        compile_component(engine, &wasm)
+    }
+    #[cfg(not(feature = "compile"))]
+    unreachable!()
+}
+
+/// Precompiles an installed plugin directory into `plugin.cwasm` (+ key) for a
+/// runtime-only neil. Used by the `neil-plugin-compile` helper; `expect_sha` is the
+/// plugin's recorded sha256 (a different component is refused).
+#[cfg(feature = "compile")]
+pub fn precompile_dir(dir: &Path, expect_sha: &str) -> Result<(), String> {
+    let engine = engine().map_err(|e| e.to_string())?;
+    let wasm = fs::read(dir.join("plugin.wasm")).map_err(|e| e.to_string())?;
+    let sha = hex::encode(Sha256::digest(&wasm));
+    if sha != expect_sha {
+        return Err("tampered".into());
+    }
+    if !cache_fs::dir_ok(dir) {
+        return Err("plugin directory is not private to this user".into());
     }
     let bytes = engine
         .precompile_component(&wasm)
         .map_err(|e| e.to_string())?;
-    let key = format!("{key_prefix}{}", hex::encode(Sha256::digest(&bytes)));
+    let key = format!(
+        "{sha}:{:016x}:{}",
+        engine_hash(&engine),
+        hex::encode(Sha256::digest(&bytes))
+    );
+    let (cwasm_p, key_p) = cache_paths(dir);
     let tmp = dir.join("plugin.cwasm.tmp");
     let _ = fs::remove_file(&key_p);
-    if cache_fs::write(&tmp, &bytes).is_ok() && fs::rename(&tmp, &cwasm_p).is_ok() {
-        let _ = cache_fs::write(&key_p, key.as_bytes());
-    }
-    Component::new(engine, &wasm).map_err(|e| e.to_string())
+    cache_fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &cwasm_p).map_err(|e| e.to_string())?;
+    cache_fs::write(&key_p, key.as_bytes()).map_err(|e| e.to_string())
 }
 
 /// The store limits every plugin instance runs under: one linear memory of at most
@@ -414,6 +547,17 @@ struct State {
     fleet: Fleet,
     redact: Arc<RedactFn>,
     rate: Rate,
+    /// API v2: `None` without the `http` capability and an `[http]` section.
+    broker: Option<Arc<Broker>>,
+    kv: Arc<Mutex<KvStore>>,
+    /// What the current call has left to spend on HTTP (reset per job).
+    call: CallBudget,
+    /// Event kinds declared in `[[emits]]`.
+    emit_kinds: Vec<String>,
+    /// Events emitted by the current `poll`; delivered only if it succeeds.
+    emitted: Vec<(String, String)>,
+    /// Whether the current call is a `poll` (the only call that may emit events).
+    in_poll: bool,
 }
 
 impl WasiView for State {
@@ -554,21 +698,183 @@ impl wit_host::Host for State {
     }
 }
 
+fn conv(e: wit::HostError) -> wit2::HostError {
+    match e {
+        wit::HostError::Denied => wit2::HostError::Denied,
+        wit::HostError::Invalid => wit2::HostError::Invalid,
+        wit::HostError::RateLimited => wit2::HostError::RateLimited,
+    }
+}
+
+fn conv_broker(e: BrokerError) -> wit2::HostError {
+    match e {
+        BrokerError::Invalid => wit2::HostError::Invalid,
+        BrokerError::HostNotAllowed => wit2::HostError::HostNotAllowed,
+        BrokerError::Timeout => wit2::HostError::Timeout,
+        BrokerError::TooLarge => wit2::HostError::TooLarge,
+        BrokerError::Network => wit2::HostError::Network,
+        BrokerError::UnknownSecret => wit2::HostError::UnknownSecret,
+        BrokerError::RateLimited => wit2::HostError::RateLimited,
+    }
+}
+
+fn conv_kv(e: KvError) -> wit2::HostError {
+    match e {
+        KvError::Invalid => wit2::HostError::Invalid,
+        KvError::Quota | KvError::Io => wit2::HostError::Quota,
+    }
+}
+
+/// Most events one call may emit, and the size of one event's data.
+const EMIT_PER_CALL: usize = 100;
+const EMIT_DATA_MAX: usize = 16 * 1024;
+
+impl wit2::Host for State {}
+
+impl wit2_host::Host for State {
+    fn fleet(&mut self) -> Result<Vec<wit2::SessionSummary>, wit2::HostError> {
+        let v = wit_host::Host::fleet(self).map_err(conv)?;
+        Ok(v.into_iter()
+            .map(|f| wit2::SessionSummary {
+                id: f.id,
+                title: f.title,
+                repo: f.repo,
+                status: f.status,
+                state: f.state,
+                light: f.light,
+            })
+            .collect())
+    }
+
+    fn notify(&mut self, title: String, body: String) -> Result<(), wit2::HostError> {
+        wit_host::Host::notify(self, title, body).map_err(conv)
+    }
+
+    fn add_inbox_item(
+        &mut self,
+        session_id: Option<String>,
+        title: String,
+        body: String,
+    ) -> Result<(), wit2::HostError> {
+        wit_host::Host::add_inbox_item(self, session_id, title, body).map_err(conv)
+    }
+
+    fn request_write(
+        &mut self,
+        shape: String,
+        session_id: String,
+        args_json: String,
+    ) -> Result<(), wit2::HostError> {
+        wit_host::Host::request_write(self, shape, session_id, args_json).map_err(conv)
+    }
+
+    fn log(&mut self, msg: String) {
+        wit_host::Host::log(self, msg);
+    }
+
+    fn http_request(&mut self, req: wit2::HttpReq) -> Result<wit2::HttpResp, wit2::HostError> {
+        if !self.granted.contains(&Capability::Http) {
+            return Err(wit2::HostError::Denied);
+        }
+        let Some(broker) = self.broker.clone() else {
+            return Err(wit2::HostError::Denied);
+        };
+        let r = broker
+            .request(
+                &mut self.call,
+                HttpReq {
+                    method: req.method,
+                    url: req.url,
+                    headers: req.headers.into_iter().map(|h| (h.name, h.value)).collect(),
+                    body: req.body,
+                    secret: req.secret,
+                },
+            )
+            .map_err(conv_broker)?;
+        Ok(wit2::HttpResp {
+            status: r.status,
+            headers: r
+                .headers
+                .into_iter()
+                .map(|(name, value)| wit2::Header { name, value })
+                .collect(),
+            body: r.body,
+        })
+    }
+
+    fn kv_get(&mut self, key: String) -> Result<Option<String>, wit2::HostError> {
+        self.gate(Capability::Kv, "kv", 600).map_err(conv)?;
+        self.kv
+            .lock()
+            .map_err(|_| wit2::HostError::Quota)?
+            .get(&key)
+            .map_err(conv_kv)
+    }
+
+    fn kv_set(&mut self, key: String, value: String) -> Result<(), wit2::HostError> {
+        self.gate(Capability::Kv, "kv", 600).map_err(conv)?;
+        self.kv
+            .lock()
+            .map_err(|_| wit2::HostError::Quota)?
+            .set(&key, &value)
+            .map_err(conv_kv)
+    }
+
+    fn kv_delete(&mut self, key: String) -> Result<(), wit2::HostError> {
+        self.gate(Capability::Kv, "kv", 600).map_err(conv)?;
+        self.kv
+            .lock()
+            .map_err(|_| wit2::HostError::Quota)?
+            .delete(&key)
+            .map_err(conv_kv)
+    }
+
+    fn emit_event(&mut self, kind: String, data_json: String) -> Result<(), wit2::HostError> {
+        if !self.in_poll
+            || !self.emit_kinds.contains(&kind)
+            || data_json.len() > EMIT_DATA_MAX
+            || serde_json::from_str::<serde_json::Value>(&data_json).is_err()
+        {
+            return Err(wit2::HostError::Invalid);
+        }
+        self.gate(Capability::EmitEvents, "emit", 600)
+            .map_err(conv)?;
+        if self.emitted.len() >= EMIT_PER_CALL {
+            return Err(wit2::HostError::RateLimited);
+        }
+        // Redaction must not break the JSON; if it does, the event is refused.
+        let data = (self.redact)(&data_json);
+        if serde_json::from_str::<serde_json::Value>(&data).is_err() {
+            return Err(wit2::HostError::Invalid);
+        }
+        self.emitted.push((kind, data));
+        Ok(())
+    }
+}
+
+enum Guest {
+    V1(Plugin),
+    V2(PluginV2),
+}
+
 struct Worker {
     engine: Engine,
     component: Component,
     linker: Linker<State>,
     cfg: HostConfig,
+    manifest: PluginManifest,
     plugin: String,
     granted: CapabilitySet,
     effects: tmpsc::Sender<Effect>,
     fleet: Fleet,
     stats: Arc<Stats>,
-    live: Option<(Store<State>, Plugin)>,
+    broker: Option<Arc<Broker>>,
+    kv: Arc<Mutex<KvStore>>,
+    live: Option<(Store<State>, Guest)>,
 }
 
 impl Worker {
-    fn instantiate(&self) -> wasmtime::Result<(Store<State>, Plugin)> {
+    fn instantiate(&self) -> wasmtime::Result<(Store<State>, Guest)> {
         let wasi = WasiCtx::builder()
             .allow_tcp(false)
             .allow_udp(false)
@@ -587,13 +893,31 @@ impl Worker {
                 window: Instant::now(),
                 counts: HashMap::new(),
             },
+            broker: self.broker.clone(),
+            kv: self.kv.clone(),
+            call: CallBudget::new(&self.cfg.broker, self.cfg.call_budget),
+            emit_kinds: self.manifest.emits.iter().map(|e| e.kind.clone()).collect(),
+            emitted: vec![],
+            in_poll: false,
         };
         let mut store = Store::new(&self.engine, state);
         store.limiter(|s| &mut s.limits);
         store.set_fuel(self.cfg.call_fuel)?;
         store.set_epoch_deadline(ticks(self.cfg.call_budget));
-        let p = Plugin::instantiate(&mut store, &self.component, &self.linker)?;
-        Ok((store, p))
+        let g = if self.manifest.api >= 2 {
+            Guest::V2(PluginV2::instantiate(
+                &mut store,
+                &self.component,
+                &self.linker,
+            )?)
+        } else {
+            Guest::V1(Plugin::instantiate(
+                &mut store,
+                &self.component,
+                &self.linker,
+            )?)
+        };
+        Ok((store, g))
     }
 
     /// Runs one job; returns false once the plugin is suspended.
@@ -604,46 +928,121 @@ impl Worker {
                 Err(e) => return self.failed("instantiate", e.to_string()),
             }
         }
-        let Some((store, p)) = self.live.as_mut() else {
+        let Some((store, g)) = self.live.as_mut() else {
             return false;
         };
         let (fuel, budget) = match job {
             Job::Event(_) => (self.cfg.event_fuel, self.cfg.event_budget),
+            Job::Poll { .. } | Job::Action { .. } => (self.cfg.call_fuel, self.cfg.poll_budget),
             _ => (self.cfg.call_fuel, self.cfg.call_budget),
         };
         if store.set_fuel(fuel).is_err() {
             return self.failed("fuel", "cannot set fuel".into());
         }
         store.set_epoch_deadline(ticks(budget));
+        store.data_mut().call = CallBudget::new(&self.cfg.broker, budget);
+        store.data_mut().emitted.clear();
+        store.data_mut().in_poll = matches!(job, Job::Poll { .. });
+        let redact = self.cfg.redact.clone();
         let t = Instant::now();
+        let mut poll_reply = None;
         let (call, r): (&str, wasmtime::Result<Result<(), String>>) = match job {
-            Job::Event(ev) => {
-                let e = wit::Event {
-                    session_id: ev.session_id.clone(),
-                    kind: ev.kind.clone(),
-                    data_json: ev.data_json.clone(),
-                    ts_unix: ev.ts_unix,
-                };
-                ("on-event", p.call_on_event(&mut *store, &e))
-            }
-            Job::Command { command, session } => {
-                let ctx = wit::CommandContext {
-                    command,
-                    session_id: session,
-                };
-                ("on-command", p.call_on_command(&mut *store, &ctx))
-            }
+            Job::Event(ev) => (
+                "on-event",
+                match g {
+                    Guest::V1(p) => p.call_on_event(
+                        &mut *store,
+                        &wit::Event {
+                            session_id: ev.session_id.clone(),
+                            kind: ev.kind.clone(),
+                            data_json: ev.data_json.clone(),
+                            ts_unix: ev.ts_unix,
+                        },
+                    ),
+                    Guest::V2(p) => p.call_on_event(
+                        &mut *store,
+                        &wit2::Event {
+                            session_id: ev.session_id.clone(),
+                            kind: ev.kind.clone(),
+                            data_json: ev.data_json.clone(),
+                            ts_unix: ev.ts_unix,
+                        },
+                    ),
+                },
+            ),
+            Job::Command { command, session } => (
+                "on-command",
+                match g {
+                    Guest::V1(p) => p.call_on_command(
+                        &mut *store,
+                        &wit::CommandContext {
+                            command,
+                            session_id: session,
+                        },
+                    ),
+                    Guest::V2(p) => p.call_on_command(
+                        &mut *store,
+                        &wit2::CommandContext {
+                            command,
+                            session_id: session,
+                        },
+                    ),
+                },
+            ),
             Job::Step { kind, input, reply } => {
-                let r = p.call_run_step(&mut *store, &kind, &input);
-                let (out, res) = match r {
-                    Ok(Ok(s)) => (Ok(clean_text(&*self.cfg.redact, &s, STEP_MAX)), Ok(Ok(()))),
-                    Ok(Err(e)) => (Err(clean_text(&*self.cfg.redact, &e, LOG_MAX)), Ok(Err(e))),
-                    Err(e) => (Err("plugin failed".into()), Err(e)),
+                let r = match g {
+                    Guest::V1(p) => p.call_run_step(&mut *store, &kind, &input),
+                    Guest::V2(p) => p.call_run_step(&mut *store, &kind, &input),
                 };
-                let _ = reply.send(out);
-                ("run-step", res)
+                ("run-step", answer(&*redact, r, STEP_MAX, reply))
+            }
+            Job::Action {
+                action,
+                args,
+                reply,
+            } => {
+                let r = match g {
+                    Guest::V2(p) => p.call_on_action(
+                        &mut *store,
+                        &wit2::ActionContext {
+                            action,
+                            args_json: args,
+                        },
+                    ),
+                    Guest::V1(_) => Ok(Err("not an api 2 plugin".into())),
+                };
+                ("on-action", answer(&*redact, r, STEP_MAX, reply))
+            }
+            Job::Poll { cursor, reply } => {
+                let r = match g {
+                    Guest::V2(p) => p.call_poll(&mut *store, cursor.as_deref()),
+                    Guest::V1(_) => Ok(Err("not an api 2 plugin".into())),
+                };
+                // The reply waits for the events, so it is sent below.
+                let (res, out) = match r {
+                    Ok(Ok(c)) if c.as_ref().is_some_and(|c| c.len() > 4096) => (
+                        Ok(Err("cursor too long".to_string())),
+                        Err("cursor too long".to_string()),
+                    ),
+                    Ok(Ok(c)) => (Ok(Ok(())), Ok(c)),
+                    Ok(Err(e)) => (Ok(Err(e.clone())), Err(clean_text(&*redact, &e, LOG_MAX))),
+                    Err(e) => (Err(e), Err("plugin failed".to_string())),
+                };
+                poll_reply = Some((reply, out));
+                ("poll", res)
             }
         };
+        let emitted = std::mem::take(&mut store.data_mut().emitted);
+        if let Some((reply, out)) = poll_reply {
+            let _ = reply.send(out.map(|cursor| PollOut {
+                cursor,
+                events: if matches!(r, Ok(Ok(()))) {
+                    emitted
+                } else {
+                    vec![]
+                },
+            }));
+        }
         self.stats
             .busy_ns
             .fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
@@ -687,6 +1086,22 @@ impl Worker {
     }
 }
 
+/// Sends a text answer (step / action) back, cleaned, and returns the call's outcome.
+fn answer(
+    redact: &RedactFn,
+    r: wasmtime::Result<Result<String, String>>,
+    max: usize,
+    reply: StepReply,
+) -> wasmtime::Result<Result<(), String>> {
+    let (out, res) = match r {
+        Ok(Ok(s)) => (Ok(clean_text(redact, &s, max)), Ok(Ok(()))),
+        Ok(Err(e)) => (Err(clean_text(redact, &e, LOG_MAX)), Ok(Err(e))),
+        Err(e) => (Err("plugin failed".into()), Err(e)),
+    };
+    let _ = reply.send(out);
+    res
+}
+
 fn ticks(d: Duration) -> u64 {
     (d.as_millis() as u64 / TICK.as_millis() as u64).max(1)
 }
@@ -701,6 +1116,7 @@ impl PluginHost {
         let (etx, erx) = tmpsc::channel(1024);
         let fleet: Fleet = Arc::default();
         let stop = Arc::new(AtomicBool::new(false));
+        let shutdown = Arc::new(AtomicBool::new(false));
         let mut errs = vec![];
         let mut handles = vec![];
         let engine = match engine() {
@@ -712,9 +1128,11 @@ impl PluginHost {
                     .collect();
                 return (
                     Self {
+                        min_poll_interval: cfg.min_poll_interval,
                         plugins: vec![],
                         fleet,
                         stop,
+                        shutdown,
                         ticker: None,
                     },
                     erx,
@@ -726,11 +1144,21 @@ impl PluginHost {
         // component's start function), so every call into a plugin has a wall-clock
         // deadline. It is stopped again below if no plugin loads.
         let ticker = (!plugins.is_empty()).then(|| {
-            let (engine, stop) = (engine.clone(), stop.clone());
+            let (engine, stop, shutdown) = (engine.clone(), stop.clone(), shutdown.clone());
             std::thread::Builder::new()
                 .name("plugin-epoch".into())
                 .spawn(move || {
+                    // After shutdown starts, keep ticking for a grace period so a plugin
+                    // thread that `Drop` let go of still hits its deadline.
+                    let mut end = None;
                     while !stop.load(Ordering::Relaxed) {
+                        if shutdown.load(Ordering::Relaxed) {
+                            let e = *end
+                                .get_or_insert_with(|| Instant::now() + Duration::from_secs(40));
+                            if Instant::now() > e {
+                                break;
+                            }
+                        }
                         std::thread::sleep(TICK);
                         engine.increment_epoch();
                     }
@@ -740,7 +1168,12 @@ impl PluginHost {
         let mut ticker = ticker.flatten();
         let mut linker = Linker::<State>::new(&engine);
         let linked = wasmtime_wasi::p2::add_to_linker_sync(&mut linker)
-            .and_then(|_| Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s));
+            .and_then(|_| Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s))
+            .and_then(|_| PluginV2::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s));
+        let transport: Arc<dyn Transport> = cfg
+            .transport
+            .clone()
+            .unwrap_or_else(|| crate::transport::ReqwestTransport::new(cfg.use_system_proxy));
         if let Err(e) = linked {
             errs.extend(
                 plugins
@@ -762,12 +1195,35 @@ impl PluginHost {
                     }
                 };
                 let stats = Arc::new(Stats::default());
+                let broker = p
+                    .granted
+                    .contains(&Capability::Http)
+                    .then(|| {
+                        Broker::new(
+                            &p.manifest,
+                            transport.clone(),
+                            cfg.secrets.clone(),
+                            cfg.broker.clone(),
+                            cfg.redact.clone(),
+                            shutdown.clone(),
+                        )
+                    })
+                    .flatten()
+                    .map(Arc::new);
+                let kv = Arc::new(Mutex::new(if p.granted.contains(&Capability::Kv) {
+                    KvStore::open(p.dir.join("kv.json"))
+                } else {
+                    KvStore::memory()
+                }));
                 let (tx, rx) = mpsc::sync_channel::<Job>(cfg.queue.max(1));
                 let mut w = Worker {
                     engine: engine.clone(),
                     component,
                     linker: linker.clone(),
                     cfg: cfg.clone(),
+                    manifest: p.manifest.clone(),
+                    broker,
+                    kv,
                     plugin: name.clone(),
                     granted: p.granted.clone(),
                     effects: etx.clone(),
@@ -797,6 +1253,7 @@ impl PluginHost {
                         tx: Some(tx),
                         stats,
                         thread: Some(t),
+                        last_poll: Mutex::new(None),
                     }),
                     Err(e) => errs.push(HostError::Load(name, e.to_string())),
                 }
@@ -810,14 +1267,21 @@ impl PluginHost {
         }
         (
             Self {
+                min_poll_interval: cfg.min_poll_interval,
                 plugins: handles,
                 fleet,
                 stop,
+                shutdown,
                 ticker,
             },
             erx,
             errs,
         )
+    }
+
+    /// Changes the floor between two polls of one plugin (tests, config reload).
+    pub fn set_min_poll_interval(&mut self, d: Duration) {
+        self.min_poll_interval = d;
     }
 
     /// Whether any plugin would receive an event of this kind (cheap; call it before
@@ -894,6 +1358,120 @@ impl PluginHost {
         }
     }
 
+    /// Queues a poll (API v2, capability `poll`, a `[poll]` section). The result (new
+    /// cursor and emitted events) arrives on the returned channel; never blocks the
+    /// caller. Polls closer together than `min_poll_interval` are refused.
+    pub fn poll(
+        &self,
+        plugin: &str,
+        cursor: Option<String>,
+    ) -> Result<oneshot::Receiver<Result<PollOut, String>>, HostError> {
+        let h = self
+            .plugins
+            .iter()
+            .find(|h| {
+                h.manifest.name == plugin
+                    && h.manifest.api >= 2
+                    && h.has(Capability::Poll)
+                    && h.manifest.poll.is_some()
+            })
+            .ok_or_else(|| HostError::NotV2(plugin.into()))?;
+        if cursor.as_ref().is_some_and(|c| c.len() > 4096) {
+            return Err(HostError::NotV2(plugin.into()));
+        }
+        {
+            let mut last = h
+                .last_poll
+                .lock()
+                .map_err(|_| HostError::Busy(plugin.into()))?;
+            if last.is_some_and(|t| t.elapsed() < self.min_poll_interval) {
+                return Err(HostError::TooSoon(plugin.into()));
+            }
+            *last = Some(Instant::now());
+        }
+        let (tx, rx) = oneshot::channel();
+        if h.send(Job::Poll { cursor, reply: tx }) {
+            Ok(rx)
+        } else {
+            Err(HostError::Busy(plugin.into()))
+        }
+    }
+
+    /// Runs a manifest `[[action]]` (API v2, capability `palette`). The answer arrives
+    /// on the returned channel (redacted); never blocks the caller.
+    pub fn run_action(
+        &self,
+        plugin: &str,
+        action: &str,
+        args_json: &str,
+    ) -> Result<oneshot::Receiver<Result<String, String>>, HostError> {
+        let h = self
+            .plugins
+            .iter()
+            .find(|h| {
+                h.manifest.name == plugin
+                    && h.manifest.api >= 2
+                    && h.has(Capability::Palette)
+                    && h.manifest.actions.iter().any(|a| a.id == action)
+            })
+            .ok_or_else(|| HostError::NoCommand(format!("{plugin}/{action}")))?;
+        if args_json.len() > 16 * 1024 {
+            return Err(HostError::NotV2(plugin.into()));
+        }
+        let (tx, rx) = oneshot::channel();
+        if h.send(Job::Action {
+            action: action.into(),
+            args: args_json.into(),
+            reply: tx,
+        }) {
+            Ok(rx)
+        } else {
+            Err(HostError::Busy(plugin.into()))
+        }
+    }
+
+    /// Plugins that can be polled: (plugin, `every_secs` from the manifest, never below
+    /// 60). The scheduler (a `kind = "plugin"` subscription) owns the pace.
+    pub fn pollers(&self) -> Vec<(String, u64)> {
+        self.plugins
+            .iter()
+            .filter(|h| h.has(Capability::Poll))
+            .filter_map(|h| {
+                let p = h.manifest.poll.as_ref()?;
+                Some((h.manifest.name.clone(), p.every_secs.max(60)))
+            })
+            .collect()
+    }
+
+    /// Event kinds plugins granted `emit-events` may emit: (plugin, declaration), for
+    /// the Feed's kind list.
+    pub fn emit_kinds(&self) -> Vec<(String, EmitDecl)> {
+        self.plugins
+            .iter()
+            .filter(|h| h.has(Capability::EmitEvents))
+            .flat_map(|h| {
+                h.manifest
+                    .emits
+                    .iter()
+                    .map(|e| (h.manifest.name.clone(), e.clone()))
+            })
+            .collect()
+    }
+
+    /// Actions of plugins granted `palette`: (plugin, action).
+    pub fn actions(&self) -> Vec<(String, ActionDecl)> {
+        self.plugins
+            .iter()
+            .filter(|h| h.has(Capability::Palette) && h.manifest.api >= 2)
+            .flat_map(|h| {
+                h.manifest
+                    .actions
+                    .iter()
+                    .map(|a| (h.manifest.name.clone(), a.clone()))
+            })
+            .collect()
+    }
+
     /// Palette commands of plugins granted `palette`: (plugin, command).
     pub fn commands(&self) -> Vec<(String, CommandDecl)> {
         self.plugins
@@ -944,19 +1522,33 @@ impl PluginHost {
 
 impl Drop for PluginHost {
     fn drop(&mut self) {
-        // Closing the queues ends each worker after its current job; the epoch ticker
-        // keeps running until then so a stuck call still hits its deadline.
+        // Closing the queues ends each worker after its current job. Pending HTTP waits
+        // give up at once (`shutdown`). A plugin thread that is still busy after
+        // `JOIN_GRACE` is let go (it ends by itself at its fuel / epoch limit), so a hung
+        // plugin can delay shutdown by seconds, never indefinitely.
+        self.shutdown.store(true, Ordering::Relaxed);
         for h in &mut self.plugins {
             h.tx.take();
         }
+        let end = Instant::now() + JOIN_GRACE;
+        let mut abandoned = false;
         for h in &mut self.plugins {
             if let Some(t) = h.thread.take() {
-                let _ = t.join();
+                while !t.is_finished() && Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                if t.is_finished() {
+                    let _ = t.join();
+                } else {
+                    abandoned = true;
+                }
             }
         }
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(t) = self.ticker.take() {
-            let _ = t.join();
+        if !abandoned {
+            self.stop.store(true, Ordering::Relaxed);
+            if let Some(t) = self.ticker.take() {
+                let _ = t.join();
+            }
         }
     }
 }

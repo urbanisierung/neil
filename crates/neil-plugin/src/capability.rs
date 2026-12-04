@@ -22,10 +22,18 @@ pub enum Capability {
     WorkflowSteps,
     /// Ask for a write through the compiled, guarded write shapes (never a direct write).
     RequestWrite,
+    /// API v2: HTTPS requests to the manifest's declared hosts, through the host broker.
+    Http,
+    /// API v2: be polled by a `kind = "plugin"` subscription (`[poll]`).
+    Poll,
+    /// API v2: emit events of the kinds declared in `[[emits]]`.
+    EmitEvents,
+    /// API v2: a small private key-value store.
+    Kv,
 }
 
 impl Capability {
-    pub const ALL: [Capability; 8] = [
+    pub const ALL: [Capability; 12] = [
         Self::ReadFleet,
         Self::Events,
         Self::Palette,
@@ -34,7 +42,16 @@ impl Capability {
         Self::Rules,
         Self::WorkflowSteps,
         Self::RequestWrite,
+        Self::Http,
+        Self::Poll,
+        Self::EmitEvents,
+        Self::Kv,
     ];
+
+    /// Capabilities that need `api = 2`.
+    pub fn needs_v2(self) -> bool {
+        matches!(self, Self::Http | Self::Poll | Self::EmitEvents | Self::Kv)
+    }
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -46,6 +63,10 @@ impl Capability {
             Self::Rules => "rules",
             Self::WorkflowSteps => "workflow-steps",
             Self::RequestWrite => "request-write",
+            Self::Http => "http",
+            Self::Poll => "poll",
+            Self::EmitEvents => "emit-events",
+            Self::Kv => "kv",
         }
     }
 
@@ -60,6 +81,10 @@ impl Capability {
             Self::Rules => "contribute attention rules (notify only)",
             Self::WorkflowSteps => "provide workflow step kinds",
             Self::RequestWrite => "ask for guarded writes (you or the gate still decide)",
+            Self::Http => "make HTTPS requests to the hosts listed below (neil adds secrets)",
+            Self::Poll => "be polled on a schedule by a plugin subscription",
+            Self::EmitEvents => "add its own events (declared kinds) to your Feed",
+            Self::Kv => "keep a small private key-value store",
         }
     }
 }

@@ -1,0 +1,124 @@
+// The neil plugin API v2 (manifest `api = 2`). A superset of v1: the same exports and
+// imports, plus brokered HTTPS, per-plugin key-value storage, plugin-defined events, a
+// poll export (run by a `kind = "plugin"` subscription) and actions. v1 plugins keep
+// working against `neil-plugin.wit` (package neil:plugin@0.1.0, api = 1).
+//
+// Safety model: the plugin never opens a socket and never sees a secret. It names a
+// declared secret, the host adds the header, makes the request (https only, declared
+// hosts only, size and time limits) and redacts the answer.
+package neil:plugin@0.2.0;
+
+interface types {
+    record event {
+        session-id: string,
+        kind: string,
+        /// The event data as JSON text.
+        data-json: string,
+        ts-unix: s64,
+    }
+
+    record session-summary {
+        id: string,
+        title: string,
+        repo: option<string>,
+        status: string,
+        state: string,
+        light: string,
+    }
+
+    record command-context {
+        command: string,
+        session-id: option<string>,
+    }
+
+    /// The user ran a manifest `[[action]]` (for example on a Feed row).
+    record action-context {
+        action: string,
+        /// Free-form JSON from the caller (for example the event the action was run on).
+        args-json: string,
+    }
+
+    record header {
+        name: string,
+        value: string,
+    }
+
+    record http-req {
+        /// `GET`, `HEAD` or (only with `post = true` in `[http]`) `POST`.
+        method: string,
+        /// `https://<declared host>/path?query`; no user info, no IP literal.
+        url: string,
+        /// Extra request headers (not `Authorization`-like secret headers, not hop headers).
+        headers: list<header>,
+        body: option<list<u8>>,
+        /// Name of a manifest `[[secret]]`; the host adds its header (never visible here).
+        secret: option<string>,
+    }
+
+    record http-resp {
+        status: u16,
+        headers: list<header>,
+        /// At most 1 MiB; text is redacted, the secret value never appears.
+        body: list<u8>,
+    }
+
+    enum host-error {
+        /// The capability for this call was not granted.
+        denied,
+        /// An argument was empty, too long or malformed.
+        invalid,
+        /// Too many calls of this kind in the last minute.
+        rate-limited,
+        /// The URL names a host the manifest does not declare (also after a redirect).
+        host-not-allowed,
+        /// The request took longer than the time limit.
+        timeout,
+        /// The response or request is larger than the limit.
+        too-large,
+        /// DNS, TLS or connection failure (or a refused address range).
+        network,
+        /// The named secret is not declared, not allowed for this host or not set.
+        unknown-secret,
+        /// Storage is full (kv).
+        quota,
+    }
+}
+
+interface host {
+    use types.{session-summary, host-error, http-req, http-resp};
+
+    /// Capability `read-fleet`.
+    fleet: func() -> result<list<session-summary>, host-error>;
+    /// Capability `notify`.
+    notify: func(title: string, body: string) -> result<_, host-error>;
+    /// Capability `inbox`.
+    add-inbox-item: func(session-id: option<string>, title: string, body: string) -> result<_, host-error>;
+    /// Capability `request-write`: queues a request, nothing is written here.
+    request-write: func(shape: string, session-id: string, args-json: string) -> result<_, host-error>;
+    /// Always allowed: a line in neil's log.
+    log: func(msg: string);
+
+    /// Capability `http`: one request, made by the host under the network rules.
+    http-request: func(req: http-req) -> result<http-resp, host-error>;
+    /// Capability `kv`: per-plugin storage (keys up to 128 bytes, values up to 64 KiB).
+    kv-get: func(key: string) -> result<option<string>, host-error>;
+    kv-set: func(key: string, value: string) -> result<_, host-error>;
+    kv-delete: func(key: string) -> result<_, host-error>;
+    /// Capability `emit-events`: an event of a kind declared in `[[emits]]`. Only
+    /// allowed inside `poll` (otherwise `invalid`); delivered only if the poll succeeds.
+    emit-event: func(kind: string, data-json: string) -> result<_, host-error>;
+}
+
+world plugin {
+    use types.{event, command-context, action-context};
+    import host;
+
+    export on-event: func(ev: event) -> result<_, string>;
+    export on-command: func(ctx: command-context) -> result<_, string>;
+    export run-step: func(kind: string, input-json: string) -> result<string, string>;
+    /// Capability `poll`: called by a subscription of `kind = "plugin"` with the cursor
+    /// the previous successful poll returned. Returns the next cursor (none = unchanged).
+    export poll: func(cursor: option<string>) -> result<option<string>, string>;
+    /// A manifest `[[action]]` was run. The answer (text or JSON) goes back to the caller.
+    export on-action: func(ctx: action-context) -> result<string, string>;
+}

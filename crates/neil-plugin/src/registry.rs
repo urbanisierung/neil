@@ -35,6 +35,10 @@ pub enum RegistryError {
     NotRequested(String),
     #[error("plugin {0:?}: component changed since it was granted; re-run `neil plugin enable`")]
     Tampered(String),
+    #[error(
+        "plugin {0:?}: its hosts or secrets changed since they were granted; re-run `neil plugin enable`"
+    )]
+    SurfaceChanged(String),
     #[error("component is larger than {MAX_COMPONENT_BYTES} bytes")]
     TooLarge,
 }
@@ -45,6 +49,10 @@ struct Entry {
     enabled: bool,
     granted: CapabilitySet,
     sha256: String,
+    /// `PluginManifest::surface_digest` at grant time (hosts, POST, secrets). Empty for
+    /// plugins without network access, and for state written before API v2.
+    #[serde(default)]
+    surface: String,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -162,11 +170,13 @@ impl Registry {
         let _ = fs::remove_file(dest.join("plugin.cwasm"));
         let mut st = self.state()?;
         let e = st.plugins.entry(m.name.clone()).or_default();
-        if e.sha256 != sha || !e.granted.is_subset(&m.capabilities) {
+        let surface = m.surface_digest();
+        if e.sha256 != sha || e.surface != surface || !e.granted.is_subset(&m.capabilities) {
             *e = Entry {
                 enabled: false,
                 granted: CapabilitySet::new(),
                 sha256: sha,
+                surface,
             };
         }
         let e = e.clone();
@@ -215,6 +225,7 @@ impl Registry {
             .ok_or_else(|| RegistryError::Unknown(name.into()))?;
         e.enabled = true;
         e.granted = caps.clone();
+        e.surface = p.manifest.surface_digest();
         let e = e.clone();
         self.save(&st)?;
         self.read(name, &e)
@@ -255,6 +266,9 @@ impl Registry {
             let r = self.read(n, e).and_then(|p| {
                 if sha256_file(&p.component_path())? != e.sha256 {
                     return Err(RegistryError::Tampered(n.clone()));
+                }
+                if p.manifest.surface_digest() != e.surface {
+                    return Err(RegistryError::SurfaceChanged(n.clone()));
                 }
                 if !p.granted.is_subset(&p.manifest.capabilities) {
                     return Err(RegistryError::NotRequested(n.clone()));
