@@ -564,6 +564,8 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 | Action::LineInput
                 | Action::TermFocus
                 | Action::Compact
+                | Action::Slash(_)
+                | Action::SlashLine(_)
                 | Action::RefreshContext
         )
     {
@@ -582,6 +584,8 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 | Action::AnswerOption(_)
                 | Action::LineInput
                 | Action::Compact
+                | Action::Slash(_)
+                | Action::SlashLine(_)
                 | Action::RefreshContext
         )
     {
@@ -1611,7 +1615,12 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         // Opening only checks that the terminal is hosted here; the guard that carries the
         // line is issued at Enter (a guard taken now would be stale by then).
         // Behind the inbox both only act on the highlighted row, like an answer.
-        Action::LineInput | Action::TermFocus | Action::Compact | Action::RefreshContext
+        Action::LineInput
+        | Action::TermFocus
+        | Action::Compact
+        | Action::Slash(_)
+        | Action::SlashLine(_)
+        | Action::RefreshContext
             if !inbox_row_is_selected(st) =>
         {
             toast(st, "Pick a session in the list first")
@@ -1651,6 +1660,9 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             Some(guard) => vec![Cmd::Compact { guard }],
             None => toast(st, NOT_LIVE),
         },
+        Action::SlashPicker => open_slash_picker(st, ctx),
+        Action::Slash(name) => slash_command(st, ctx, &name),
+        Action::SlashLine(line) => slash_line(st, ctx, line),
         Action::RefreshContext => match st.selected.as_ref().and_then(|id| (ctx.guard)(id)) {
             Some(guard) => vec![Cmd::SendLine {
                 guard,
@@ -1901,6 +1913,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                     st.marked.clear();
                     vec![Cmd::Batch(Batch::Archive(c.ids))]
                 }
+                ConfirmKind::Slash(line) => send_slash(st, ctx, &c.id, line),
             },
             Mode::Snooze { buf, id } => {
                 // Nothing typed: the highlighted preset. Typed text is never guessed at.
@@ -2052,6 +2065,109 @@ pub fn anu_previewed(st: &mut UiState, text: String, code: String, render: Strin
     }
 }
 
+/// A session Neil can type into whose agent is Claude: the only place slash commands apply.
+fn slash_target(st: &UiState, ctx: &ReduceCtx) -> Option<SessionId> {
+    let id = st.selected.clone()?;
+    let v = (ctx.view)(&id)?;
+    (v.agent == neil_core::local::Agent::Claude && (ctx.guard)(&id).is_some()).then_some(id)
+}
+
+const NOT_CLAUDE: &str = "Claude commands need a live Claude session you can type into";
+
+/// "Claude commands": the palette with `/` typed.
+fn open_slash_picker(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
+    if slash_target(st, ctx).is_none() {
+        return toast(st, NOT_CLAUDE);
+    }
+    let sel = st.selected.as_ref().and_then(|id| (ctx.view)(id));
+    st.help = false;
+    st.mode = Mode::Palette;
+    st.input = LineEdit::with_text("/", false);
+    st.choice = 0;
+    st.palette = palette::snapshot(st, ctx.cfg, sel.as_ref(), None, ctx.now);
+    st.palette_for = st.selected.clone();
+    st.search_hits.clear();
+    st.search_for.clear();
+    vec![]
+}
+
+/// A chosen command: ask first when it cannot be undone, open the prompt filled with
+/// `/name ` when it takes arguments, else send it.
+fn slash_command(st: &mut UiState, ctx: &ReduceCtx, name: &str) -> Vec<Cmd> {
+    let Some(id) = slash_target(st, ctx) else {
+        return toast(st, NOT_CLAUDE);
+    };
+    let cmd = if st.slash_for.as_ref() == Some(&id) {
+        crate::slash::find(&st.slash, name).cloned()
+    } else {
+        crate::slash::find(&crate::slash::builtins(), name).cloned()
+    };
+    let line = format!("/{name}");
+    match cmd {
+        Some(c) if c.danger.is_some() => {
+            st.mode = Mode::Confirm(Confirm {
+                kind: ConfirmKind::Slash(line),
+                id,
+                ids: vec![],
+            });
+            vec![]
+        }
+        Some(c) if c.takes_args() => {
+            st.mode = Mode::LineInput {
+                buf: LineEdit::with_text(&format!("{line} "), false),
+                id,
+            };
+            vec![]
+        }
+        _ => send_slash(st, ctx, &id, line),
+    }
+}
+
+/// A line typed after `/` in the palette: dangerous names still ask first.
+fn slash_line(st: &mut UiState, ctx: &ReduceCtx, line: String) -> Vec<Cmd> {
+    let Some(id) = slash_target(st, ctx) else {
+        return toast(st, NOT_CLAUDE);
+    };
+    let name = line
+        .trim_start_matches('/')
+        .split_whitespace()
+        .next()
+        .unwrap_or("");
+    if crate::slash::danger_of(name).is_some() {
+        st.mode = Mode::Confirm(Confirm {
+            kind: ConfirmKind::Slash(line),
+            id,
+            ids: vec![],
+        });
+        return vec![];
+    }
+    send_slash(st, ctx, &id, line)
+}
+
+/// The same checks as Enter in the line prompt: selection unchanged, live terminal, guard
+/// issued now.
+fn send_slash(st: &mut UiState, ctx: &ReduceCtx, id: &SessionId, line: String) -> Vec<Cmd> {
+    if st.selected.as_ref() != Some(id) {
+        return toast(st, "Selection changed — line not sent");
+    }
+    if st.jumped {
+        return toast(
+            st,
+            "The selection just changed — check the session, then send",
+        );
+    }
+    if st.term_back > 0 {
+        return toast(
+            st,
+            "The terminal is scrolled back — return to live (End) before sending",
+        );
+    }
+    match (ctx.guard)(id) {
+        Some(guard) => vec![Cmd::SendLine { guard, line }],
+        None => toast(st, NOT_LIVE),
+    }
+}
+
 fn palette_hits(st: &UiState) -> Vec<palette::PaletteItem> {
     palette::hits(st)
 }
@@ -2067,10 +2183,16 @@ fn run_palette(st: &mut UiState, hit: Option<palette::PaletteItem>, ctx: &Reduce
     let listed_for = st.palette_for.take();
     match hit {
         // A session command was listed for the session selected when the palette opened.
-        Some(i) if i.detail == "session" && st.selected != listed_for => toast(
-            st,
-            "The selection changed while the palette was open — nothing was done",
-        ),
+        Some(i)
+            if (i.detail == "session"
+                || matches!(i.action, Action::Slash(_) | Action::SlashLine(_)))
+                && st.selected != listed_for =>
+        {
+            toast(
+                st,
+                "The selection changed while the palette was open — nothing was done",
+            )
+        }
         Some(i) => reduce_from(st, i.action, ctx, true),
         None => toast(st, "No matching command"),
     }

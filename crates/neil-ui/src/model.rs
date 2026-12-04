@@ -123,7 +123,7 @@ pub enum DiaryInput {
     EditLearning(i64),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConfirmKind {
     Archive,
     Terminate,
@@ -134,6 +134,9 @@ pub enum ConfirmKind {
     Unarchive,
     /// Delete the user group of session `Confirm::id` (its sessions are kept).
     DeleteGroup,
+    /// A slash command that cannot be undone: the line is sent on yes (`Confirm::id` is the
+    /// session it was chosen for).
+    Slash(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -376,6 +379,10 @@ pub struct UiState {
     /// The session that was selected when the palette opened: its "session" commands were
     /// listed for that one and run for no other.
     pub palette_for: Option<SessionId>,
+    /// Slash commands found for the session `slash_for` (built-ins first); scanned by the
+    /// detail loader on a blocking thread, never by the reducer.
+    pub slash: Vec<crate::slash::SlashCmd>,
+    pub slash_for: Option<SessionId>,
     /// Search-everything hits (PRs, Feed, Diary…) for the query `search_for`, put here by the
     /// shell when its off-thread search finishes; listed after the commands and sessions.
     pub search_hits: Vec<crate::palette::PaletteItem>,

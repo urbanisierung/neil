@@ -159,6 +159,13 @@ pub enum Action {
     /// Leave terminal focus (the one key that is not sent to the terminal).
     TermLeave,
     Compact,
+    /// Send the Claude slash command `name` of the selected live session (palette; not
+    /// bindable).
+    Slash(String),
+    /// Send this whole line, as typed after `/` in the palette (not bindable).
+    SlashLine(String),
+    /// Open the palette with `/` typed: the Claude commands of the selected session.
+    SlashPicker,
     /// Send `/context` so the info panel breakdown fills in.
     RefreshContext,
     ToggleArchived,

@@ -414,6 +414,9 @@ fn Main() -> Element {
             }
             let mut tick = 0u32;
             let mut shown: Option<SessionId> = None;
+            // The session whose slash commands were last scanned (they are read again only
+            // when the selection changes).
+            let mut slash_done: Option<SessionId> = None;
             let (mut toast_seen, mut toast_left) = (None::<crate::Toast>, 0u32);
             let mut sized = HashMap::<SessionId, (u16, u16)>::new();
             let mut events = h.bus.subscribe();
@@ -953,19 +956,41 @@ fn Main() -> Element {
                 }
                 if detail_job.ready() {
                     let id = sel.clone();
+                    // Claude commands on disk: scanned on the blocking thread, once per
+                    // selection, for a Claude session only.
+                    let scan = (id != slash_done)
+                        .then(|| {
+                            let vs = views.peek();
+                            let v = vs.iter().find(|v| Some(&v.facts.id) == id.as_ref())?;
+                            (v.agent == neil_core::local::Agent::Claude)
+                                .then(|| v.work_dir.clone().unwrap_or_default())
+                        })
+                        .flatten();
                     detail_job.run(h.rt.spawn_blocking(move || {
+                        let slash = scan.map(|wd| {
+                            let home = crate::slash::home_dir();
+                            let dir = crate::slash::expand_home(&wd, home.as_deref())
+                                .filter(|_| !wd.is_empty());
+                            crate::slash::discover(dir.as_deref(), home.as_deref())
+                        });
                         let mut d = id.as_ref().map(|i| (h.detail)(i)).unwrap_or_default();
                         // The rule trace replays the whole event log: only while it is shown.
                         if let (Some(i), true) = (id.as_ref(), why) {
                             d.why = (h.why)(i);
                         }
-                        (id, why, d)
+                        (id, why, d, slash)
                     }));
                 }
-                if let Some((id, w, d)) = detail_job.take().await {
+                if let Some((id, w, d, slash)) = detail_job.take().await {
                     if id != sel || w != why {
                         detail_job.ask();
                     } else {
+                        slash_done = id.clone();
+                        if let Some(list) = slash {
+                            let mut u = ui.write();
+                            u.slash = list;
+                            u.slash_for = id.clone();
+                        }
                         // Keep the PTY grid equal to the pane so the snapshot is never clipped
                         // sideways.
                         if let (Some(id), true) = (sel.as_ref(), d.live) {
@@ -1993,7 +2018,7 @@ fn Main() -> Element {
     let wf_log = st.wf_log_open.then(|| st.wf_log.clone());
     let confirm = view::confirm_view(&st);
     let why = (st.why && view.is_some()).then(|| view::why_view(&det.why, 6));
-    let acts = view
+    let mut acts = view
         .as_ref()
         .map(|v| view::session_actions(v, &h.cfg, &keymap, det.now, st.why))
         .unwrap_or_default()
@@ -2005,6 +2030,19 @@ fn Main() -> Element {
             c
         })
         .collect::<Vec<_>>();
+    // A live Claude session: its slash commands (the palette, with `/` typed).
+    if live
+        && view
+            .as_ref()
+            .is_some_and(|v| v.agent == neil_core::local::Agent::Claude)
+    {
+        acts.push(view::Choice {
+            keys: keymap.key_for(&Action::SlashPicker).unwrap_or_default(),
+            label: "/ Commands".into(),
+            action: Action::SlashPicker,
+            primary: false,
+        });
+    }
     let fit = fit();
     // A view other than Sessions draws from its screen; its footer is its own.
     let screen = (st.view != ViewId::Sessions).then(|| crate::views::screen(&st, st.view, &keymap));

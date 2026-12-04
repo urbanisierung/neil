@@ -13,6 +13,7 @@
 #   ONLY=pick scripts/ui-shots.sh  # only the folder / repository picking shots (92-97)
 #   ONLY=integrations scripts/ui-shots.sh  # only the integrations hub shots (100-105)
 #   ONLY=charts scripts/ui-shots.sh        # only the chart shots (173-177)
+#   ONLY=sidebar scripts/ui-shots.sh       # the Claude slash commands: picker, arguments, confirmation (191-193; 190 is the vitals shot)
 #   ONLY=search scripts/ui-shots.sh   # palette search across PRs, Feed, Diary, learnings (170-172)
 #   ONLY=nav scripts/ui-shots.sh      # the six views in a row: ctrl+1..6, tab / shift+tab, ctrl+, (120, 121)
 #   ONLY=prs scripts/ui-shots.sh      # the PRs view (122-123), fix CI to the wizard (157-158)
@@ -649,6 +650,21 @@ key Escape; key ctrl+t; sleep 0.6   # light theme
 key ctrl+p; typ "charts"; key Return; sleep 1.2
 key j j; sleep 0.6
 shot 177-charts-overlay-light
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == sidebar ]]; then
+# --- sidebar: Claude slash commands of a live local session (docs/design/right-sidebar.md 3.4) ---
+launch demo; fit "$W" "$H"; sleep 1.0
+key ctrl+p; typ "Paginate list"; key Return; park   # "Paginate list endpoints": live (fake terminal), Claude
+sleep 1.5
+key ctrl+p; typ "/"; sleep 1.2
+shot 191-slash-picker            # the commands of the session: built-in, project, user
+key Escape; key ctrl+p; typ "/review"; key Return; sleep 1.0
+shot 192-slash-args              # /review takes an argument: the prompt is filled, the hint is on the label
+key Escape; sleep 0.6
+key ctrl+p; typ "/clear"; key Return; sleep 1.0
+shot 193-slash-confirm           # /clear cannot be undone: asked first
+key Escape
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == diary ]]; then

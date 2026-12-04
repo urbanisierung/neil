@@ -64,9 +64,9 @@ pub fn InspectorPane(
                     for c in actions {
                         span {
                             class: if c.primary { "act on" } else { "act" },
-                            key: "{c.keys}",
+                            key: "{c.label}",
                             onclick: move |_| onaction.call(c.action.clone()),
-                            span { class: "kbd", "{c.keys}" }
+                            if !c.keys.is_empty() { span { class: "kbd", "{c.keys}" } }
                             span { "{c.label}" }
                         }
                     }

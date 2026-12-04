@@ -37,6 +37,7 @@ pub mod render;
 pub mod search;
 pub mod search_all;
 pub mod setup;
+pub mod slash;
 pub mod termkeys;
 pub mod textfield;
 pub mod view;

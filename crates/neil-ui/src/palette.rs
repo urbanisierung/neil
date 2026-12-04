@@ -89,6 +89,9 @@ fn commands(
         if s.facts.status == "running" {
             add("Send a line…", "session", Action::LineInput);
             add("Send /compact", "session", Action::Compact);
+            if s.agent == neil_core::local::Agent::Claude {
+                add("Claude commands", "session", Action::SlashPicker);
+            }
             add(
                 "Session info: refresh /context",
                 "session",
@@ -580,8 +583,34 @@ pub fn snapshot(
         action: Action::AnuUse(a.name.clone()),
         light: None,
     }));
+    all.extend(slash_items(st, sel));
     all.extend(sessions(st));
     all
+}
+
+/// The Claude commands of the selected session: only while it runs and its agent is Claude
+/// (the reducer asks for the guard again when one is picked).
+fn slash_items(st: &UiState, sel: Option<&SessionView>) -> Vec<PaletteItem> {
+    let Some(s) = sel else { return vec![] };
+    if s.agent != neil_core::local::Agent::Claude || s.facts.status != "running" {
+        return vec![];
+    }
+    let builtin;
+    let list: &[crate::slash::SlashCmd] = if st.slash_for.as_ref() == Some(&s.facts.id) {
+        &st.slash
+    } else {
+        builtin = crate::slash::builtins();
+        &builtin
+    };
+    list.iter()
+        .map(|c| PaletteItem {
+            label: format!("/{}", c.name),
+            detail: c.detail(),
+            keys: None,
+            action: Action::Slash(c.name.clone()),
+            light: None,
+        })
+        .collect()
 }
 
 /// Entries of a snapshot matching `query`, best first (ties keep the listing order). An
@@ -606,6 +635,34 @@ pub fn search(all: &[PaletteItem], query: &str) -> Vec<PaletteItem> {
 /// memory), then the search-everything hits the shell found off-thread. Hits for an older
 /// query stay until the new ones arrive (no flicker); a hit is only ever navigation.
 pub fn hits(st: &UiState) -> Vec<PaletteItem> {
+    let q = st.input.as_str();
+    // A query that starts with `/` lists the Claude commands only, and a free entry that
+    // sends the line as typed (plugin commands and arguments).
+    if q.starts_with('/')
+        && st
+            .palette
+            .iter()
+            .any(|i| matches!(i.action, Action::Slash(_)))
+    {
+        let cmds: Vec<PaletteItem> = st
+            .palette
+            .iter()
+            .filter(|i| matches!(i.action, Action::Slash(_)))
+            .cloned()
+            .collect();
+        let mut v = search(&cmds, q);
+        let line = q.trim_end();
+        if line.len() > 1 && !v.iter().any(|i| i.label == line) {
+            v.push(PaletteItem {
+                label: format!("Send `{line}` as typed"),
+                detail: "claude · sent as a line to the session".into(),
+                keys: None,
+                action: Action::SlashLine(line.into()),
+                light: None,
+            });
+        }
+        return v;
+    }
     let mut v = search(&st.palette, st.input.as_str());
     if !st.input.as_str().trim().is_empty() {
         v.extend(st.search_hits.iter().cloned());

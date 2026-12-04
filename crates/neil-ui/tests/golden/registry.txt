@@ -22,6 +22,7 @@ c => Settings(AskClaude)
 c => ToggleCollapse
 ctrl+, => GoView(Settings)
 ctrl+- => ZoomOut
+ctrl+/ => SlashPicker
 ctrl+0 => ZoomReset
 ctrl+1 => GoView(Sessions)
 ctrl+2 => GoView(Prs)
@@ -184,6 +185,7 @@ z => Snooze
 ## palette commands (selected+marked)
 "Send a line…" | session | Some("i") | LineInput
 "Send /compact" | session | Some("Ctrl+Shift+M") | Compact
+"Claude commands" | session | Some("Ctrl+/") | SlashPicker
 "Session info: refresh /context" | session | None | RefreshContext
 "Open pull request in browser" | session | Some("o") | OpenPr
 "Pin 1 marked session to the top" | session | Some("p") | TogglePin
@@ -262,6 +264,32 @@ z => Snooze
 "Go to Settings → Updates" | view | None | Settings(Go(Updates))
 "Go to Settings → Advanced" | view | None | Settings(Go(Advanced))
 "Go to Settings → Config file" | view | None | Settings(Go(ConfigFile))
+"/compact" | claude · built-in · Summarize the conversation to free context | None | Slash("compact")
+"/clear" | claude · built-in · Start over with an empty conversation | None | Slash("clear")
+"/cost" | claude · built-in · Show token usage and cost of this session | None | Slash("cost")
+"/context" | claude · built-in · Show what fills the context window | None | Slash("context")
+"/review" | claude · built-in · Review a pull request | None | Slash("review")
+"/init" | claude · built-in · Create a CLAUDE.md for this repository | None | Slash("init")
+"/memory" | claude · built-in · Edit the memory files (CLAUDE.md) · opens a menu in the terminal | None | Slash("memory")
+"/model" | claude · built-in · Choose the model · opens a menu in the terminal | None | Slash("model")
+"/config" | claude · built-in · Open the settings · opens a menu in the terminal | None | Slash("config")
+"/agents" | claude · built-in · Manage sub-agents · opens a menu in the terminal | None | Slash("agents")
+"/mcp" | claude · built-in · Manage MCP servers · opens a menu in the terminal | None | Slash("mcp")
+"/permissions" | claude · built-in · Manage tool permissions · opens a menu in the terminal | None | Slash("permissions")
+"/hooks" | claude · built-in · Manage hooks · opens a menu in the terminal | None | Slash("hooks")
+"/resume" | claude · built-in · Resume an earlier conversation · opens a menu in the terminal | None | Slash("resume")
+"/rewind" | claude · built-in · Rewind the conversation to an earlier point · opens a menu in the terminal | None | Slash("rewind")
+"/export" | claude · built-in · Export the conversation · opens a menu in the terminal | None | Slash("export")
+"/status" | claude · built-in · Show version, model and account status · opens a menu in the terminal | None | Slash("status")
+"/help" | claude · built-in · Show the help and the command list | None | Slash("help")
+"/usage" | claude · built-in · Show plan usage and limits | None | Slash("usage")
+"/todos" | claude · built-in · Show the current to-do list | None | Slash("todos")
+"/add-dir" | claude · built-in · Add a working directory | None | Slash("add-dir")
+"/pr-comments" | claude · built-in · Show the comments of a pull request | None | Slash("pr-comments")
+"/security-review" | claude · built-in · Review the pending changes for security issues | None | Slash("security-review")
+"/doctor" | claude · built-in · Check the installation | None | Slash("doctor")
+"/exit" | claude · built-in · Leave Claude Code | None | Slash("exit")
+"/logout" | claude · built-in · Sign out of Claude · opens a menu in the terminal | None | Slash("logout")
 ## help::sections
 # Triage
 g | next session that needs you
@@ -275,6 +303,7 @@ i | type a line to send
 t | type straight into the terminal
 Ctrl+Shift+T | leave the terminal (typing in it)
 Ctrl+Shift+M | send /compact
+Ctrl+/ | Claude slash commands
 # Session
 Ctrl+K | wizard: spawn
 f | ended: follow-up in the same repo
@@ -417,6 +446,7 @@ j | next session
 k | previous session
 # Answer (guarded)
 1–9 | pick that option of a numbered prompt
+Ctrl+/ | Claude slash commands
 Ctrl+Shift+M | send /compact
 Ctrl+Shift+T | leave the terminal (while typing in it)
 Enter | confirm the default

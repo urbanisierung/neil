@@ -892,6 +892,39 @@ const CORE: &[ActionSpec] = &[
         KEYONLY
     ),
     sp!(
+        Action::SlashPicker,
+        "slash_picker",
+        "Claude slash commands",
+        &["ctrl+/"],
+        SESSIONS,
+        true,
+        Some("Triage"),
+        Some(("Answer (guarded)", "Claude slash commands")),
+        NO
+    ),
+    sp!(
+        Action::Slash(String::new()),
+        "",
+        "send a Claude slash command",
+        &[],
+        SESSIONS,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::SlashLine(String::new()),
+        "",
+        "send a typed slash line",
+        &[],
+        SESSIONS,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
         Action::RefreshContext,
         "refresh_context",
         "refresh /context",
@@ -1856,6 +1889,9 @@ kinds! {
     Action::TermFocus => "TermFocus",
     Action::TermLeave => "TermLeave",
     Action::Compact => "Compact",
+    Action::Slash(_) => "Slash",
+    Action::SlashLine(_) => "SlashLine",
+    Action::SlashPicker => "SlashPicker",
     Action::RefreshContext => "RefreshContext",
     Action::ToggleArchived => "ToggleArchived",
     Action::SelectUp => "SelectUp",

@@ -149,10 +149,11 @@ fn every_palette_spec_is_offered_somewhere() {
         .map(|s| kind(&(s.action)()))
         .filter(|k| !offered.contains(k))
         .collect();
-    // Need a board with sessions (not built here); the group commands need a user group.
+    // Need a board with sessions (not built here); the group commands need a user group;
+    // `SlashLine` is the free entry of a typed `/…` query, built in `palette::hits`.
     assert_eq!(
         missing,
-        ["ToggleInbox", "Select", "GroupRename", "GroupDelete"]
+        ["ToggleInbox", "SlashLine", "Select", "GroupRename", "GroupDelete"]
     );
     let _ = spec_of;
 }
@@ -201,6 +202,7 @@ fn the_config_names_are_the_ones_users_already_have() {
         "unfold_tree",
         "toggle_mark",
         "snooze_custom",
+        "slash_picker",
         "notifications",
         "toggle_theme",
         "inbox",

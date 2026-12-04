@@ -1069,6 +1069,7 @@ pub fn footer_hints(
                     ConfirmKind::Unarchive => "with its children",
                     ConfirmKind::Terminate => "terminate",
                     ConfirmKind::DeleteGroup => "delete group",
+                    ConfirmKind::Slash(_) => "send it",
                 },
             ),
             fixed("n", "keep it"),
@@ -1592,6 +1593,21 @@ pub struct PromptView {
     pub list: bool,
 }
 
+/// The argument hint of the slash command being typed (`/review 12` -> `[pr]`), if known.
+fn slash_hint(st: &UiState, id: &neil_core::SessionId, typed: &str) -> Option<String> {
+    let name = typed.strip_prefix('/')?.split_whitespace().next()?;
+    let found = if st.slash_for.as_ref() == Some(id) {
+        crate::slash::find(&st.slash, name).and_then(|c| c.arg_hint.clone())
+    } else {
+        None
+    };
+    found.or_else(|| {
+        crate::slash::find(&crate::slash::builtins(), name)?
+            .arg_hint
+            .clone()
+    })
+}
+
 pub fn prompt_view(st: &UiState, _cfg: &Config) -> Option<PromptView> {
     match &st.mode {
         Mode::Normal
@@ -1730,9 +1746,14 @@ pub fn prompt_view(st: &UiState, _cfg: &Config) -> Option<PromptView> {
             ..Default::default()
         }),
         Mode::LineInput { buf, id } => Some(PromptView {
-            label: match st.all.find(id) {
-                Some(n) => format!("send line to “{}” ›", clip(&n.title, 40)),
-                None => "send line ›".into(),
+            label: {
+                let hint = slash_hint(st, id, buf.as_str())
+                    .map(|h| format!(" · args: {h}"))
+                    .unwrap_or_default();
+                match st.all.find(id) {
+                    Some(n) => format!("send line to “{}”{hint} ›", clip(&n.title, 40)),
+                    None => format!("send line{hint} ›"),
+                }
             },
             step: None,
             buf: buf.clone(),
@@ -2440,7 +2461,7 @@ pub fn confirm_view(st: &UiState) -> Option<ConfirmView> {
         .find(&c.id)
         .map(|n| clip(&n.title, 48))
         .unwrap_or_else(|| "this session".into());
-    Some(match c.kind {
+    Some(match &c.kind {
         ConfirmKind::Archive => ConfirmView {
             title: format!("Archive “{name}”?"),
             body: "It leaves the fleet together with its child sessions. Nothing is deleted: \
@@ -2492,6 +2513,22 @@ pub fn confirm_view(st: &UiState) -> Option<ConfirmView> {
             danger: true,
             alt: None,
         },
+        ConfirmKind::Slash(line) => {
+            let n = line
+                .trim_start_matches('/')
+                .split_whitespace()
+                .next()
+                .unwrap_or("");
+            ConfirmView {
+                title: format!("Send {} to “{name}”?", clip(line, 60)),
+                body: crate::slash::danger_of(n)
+                    .unwrap_or("This command cannot be undone from here.")
+                    .into(),
+                yes: "send it".into(),
+                danger: true,
+                alt: None,
+            }
+        }
         ConfirmKind::Unarchive => {
             let n = c.ids.len();
             ConfirmView {
