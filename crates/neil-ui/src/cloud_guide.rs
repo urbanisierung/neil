@@ -11,6 +11,11 @@
 //! * **Gating.** The events check needs the login of step 1; the "root row" check needs a
 //!   found repository; the hook check needs a repository to look at. A gated step stays
 //!   `pending` and says what it waits for.
+//! * **One source of truth.** The pass/fail of steps 1, 3 and 5 comes from the app's live
+//!   checker (`neil doctor cloud`, [`GuideEvent::Doctor`]); [`step_ids`] maps a step onto its
+//!   check ids and [`verdict`] folds them (worst status wins). The raw `gh` reads stay only
+//!   to supply facts the checker does not return as data (the login, the repositories found,
+//!   the status branch count). Steps 2 and 4 are the guide's own (config file, session list).
 use crate::{
     keymap::KeyChord,
     view::{Hint, Tone},
@@ -97,6 +102,74 @@ impl Chip {
     }
 }
 
+/// How one doctor check came out (the app maps `doctor::Status` onto it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Sev {
+    Skip,
+    Ok,
+    Warn,
+    Fail,
+}
+
+/// One line of the app's cloud check (`cloud_doctor`): never a secret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DoctorLine {
+    pub id: String,
+    pub sev: Sev,
+    pub detail: String,
+    pub fix: Option<String>,
+}
+
+/// The doctor check ids that decide a step (`None` ids: the guide's own logic decides).
+pub fn step_ids(s: StepId) -> &'static [&'static str] {
+    match s {
+        StepId::Prereqs => &["cloud.gh", "cloud.scopes"],
+        StepId::Events => &[
+            "cloud.sso",
+            "cloud.events",
+            "cloud.repos",
+            "cloud.activity",
+            "cloud.refs",
+            "cloud.trailer",
+        ],
+        StepId::Hook => &["cloud.status_ref"],
+        StepId::Enable | StepId::TryIt | StepId::Trouble => &[],
+    }
+}
+
+/// What the doctor says about one step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Verdict {
+    pub chip: Chip,
+    pub worst: Sev,
+    /// The step's lines, worst first (skipped ones left out).
+    pub lines: Vec<DoctorLine>,
+}
+
+/// Fold the doctor's lines of a step: the worst status wins (fail and warn both show as a
+/// failing chip, the tone tells them apart). `None` when the doctor did not check the step
+/// (no ids, no line, or every line skipped): the guide's own result stands.
+pub fn verdict(lines: &[DoctorLine], s: StepId) -> Option<Verdict> {
+    let ids = step_ids(s);
+    let mut mine: Vec<DoctorLine> = lines
+        .iter()
+        .filter(|l| ids.contains(&l.id.as_str()) && l.sev != Sev::Skip)
+        .cloned()
+        .collect();
+    let worst = mine.iter().map(|l| l.sev).max()?;
+    mine.sort_by_key(|l| std::cmp::Reverse(l.sev));
+    let chip = if worst >= Sev::Warn {
+        Chip::Fail
+    } else {
+        Chip::Pass
+    };
+    Some(Verdict {
+        chip,
+        worst,
+        lines: mine,
+    })
+}
+
 /// What the config says about the source (the shell reads the loaded config).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConfigFacts {
@@ -135,6 +208,8 @@ pub enum GuideEvent {
     /// Raw reply of `gh api -i user`, or why `gh` did not answer.
     Auth(Result<String, String>),
     Config(Result<ConfigFacts, String>),
+    /// The live cloud check, line by line (or why it could not run).
+    Doctor(Result<Vec<DoctorLine>, String>),
     /// The config write finished; `seq` numbers the write (undo expiry is per write).
     Written {
         what: Write,
@@ -156,6 +231,7 @@ pub enum GuideEvent {
 pub enum GuideCmd {
     RunAuth,
     RunConfig,
+    RunDoctor,
     RunEvents {
         login: String,
     },
@@ -197,6 +273,9 @@ pub struct CloudGuide {
     pub hook_ids: usize,
     pub hook_err: Option<String>,
     pub notice: Option<String>,
+    /// The doctor's last answer; `None` while it runs or before it ran.
+    pub doctor: Option<Vec<DoctorLine>>,
+    pub doctor_err: Option<String>,
 }
 
 /// First line of an error, clipped: what the shell reports about a failed call.
@@ -235,26 +314,39 @@ impl CloudGuide {
             hook_ids: 0,
             hook_err: None,
             notice: None,
+            doctor: None,
+            doctor_err: None,
         };
-        (g, vec![GuideCmd::RunAuth, GuideCmd::RunConfig])
+        (
+            g,
+            vec![GuideCmd::RunAuth, GuideCmd::RunConfig, GuideCmd::RunDoctor],
+        )
     }
 
     pub fn step(&self) -> StepId {
         StepId::ALL[self.cursor.min(StepId::ALL.len() - 1)]
     }
 
-    /// The chip of a step (`None`: the step is plain text).
+    /// What the doctor says about a step, once it has answered.
+    pub fn verdict(&self, s: StepId) -> Option<Verdict> {
+        verdict(self.doctor.as_deref()?, s)
+    }
+
+    /// The chip of a step (`None`: the step is plain text). The doctor's verdict wins over
+    /// the guide's own read where it has one.
     pub fn chip(&self, s: StepId) -> Option<Chip> {
+        if s == StepId::Hook && self.hook_skipped {
+            return Some(Chip::Skipped);
+        }
+        if let Some(v) = self.verdict(s) {
+            return Some(v.chip);
+        }
         match s {
             StepId::Prereqs => Some(self.auth),
             StepId::Enable => Some(self.cfg_chip),
             StepId::Events => Some(self.events),
             StepId::TryIt => Some(self.roots),
-            StepId::Hook => Some(if self.hook_skipped {
-                Chip::Skipped
-            } else {
-                self.hook
-            }),
+            StepId::Hook => Some(self.hook),
             StepId::Trouble => None,
         }
     }
@@ -303,34 +395,46 @@ impl CloudGuide {
         match s {
             StepId::Prereqs => {
                 self.auth = Chip::Checking;
-                vec![GuideCmd::RunAuth]
+                self.doctor = None;
+                vec![GuideCmd::RunAuth, GuideCmd::RunDoctor]
             }
             StepId::Enable => {
                 self.cfg_chip = Chip::Checking;
                 vec![GuideCmd::RunConfig]
             }
-            StepId::Events => self.start_events(),
+            StepId::Events => {
+                self.doctor = None;
+                let mut c = self.start_events();
+                c.push(GuideCmd::RunDoctor);
+                c
+            }
             StepId::TryIt => self.start_roots(),
-            StepId::Hook => self.start_hook(),
+            StepId::Hook => {
+                self.doctor = None;
+                let mut c = self.start_hook();
+                c.push(GuideCmd::RunDoctor);
+                c
+            }
             StepId::Trouble => vec![],
         }
     }
 
     /// Which troubleshooting line matches the results so far (index into [`TROUBLE`]).
     pub fn highlight(&self) -> Option<usize> {
-        if self.auth == Chip::Fail {
+        let c = |s| self.chip(s);
+        if c(StepId::Prereqs) == Some(Chip::Fail) {
             return Some(0);
         }
         if self.cfg_chip == Chip::Fail || self.restart_needed {
             return Some(1);
         }
-        if self.events == Chip::Fail {
+        if c(StepId::Events) == Some(Chip::Fail) {
             return Some(2);
         }
         if self.roots == Chip::Fail {
             return Some(3);
         }
-        if self.roots == Chip::Pass && !self.hook_skipped && self.hook == Chip::Fail {
+        if self.roots == Chip::Pass && !self.hook_skipped && c(StepId::Hook) == Some(Chip::Fail) {
             return Some(4);
         }
         None
@@ -396,6 +500,19 @@ pub fn reduce(g: &mut CloudGuide, ev: GuideEvent) -> Vec<GuideCmd> {
                 Err(e) => {
                     g.cfg_chip = Chip::Fail;
                     g.cfg_err = Some(short(&e));
+                }
+            }
+            vec![]
+        }
+        GuideEvent::Doctor(r) => {
+            match r {
+                Ok(lines) => {
+                    g.doctor = Some(lines);
+                    g.doctor_err = None;
+                }
+                Err(e) => {
+                    g.doctor = None;
+                    g.doctor_err = Some(short(&e));
                 }
             }
             vec![]
@@ -970,6 +1087,36 @@ fn step_view(g: &CloudGuide, i: usize, id: StepId) -> StepView {
                 .collect();
         }
     }
+    let mut summary = summary;
+    if let Some(v) = g.verdict(id) {
+        if v.chip == Chip::Fail
+            && !g.hook_skipped
+            && let Some(l) = v.lines.first()
+        {
+            summary = short(&l.detail);
+        }
+        let mut shown: Vec<LineView> = vec![];
+        let (bad, ok): (Vec<_>, Vec<_>) = v.lines.iter().partition(|l| l.sev >= Sev::Warn);
+        // Failing lines with their fix; when all is well, a few lines of what was checked.
+        let take: Vec<&DoctorLine> = if bad.is_empty() {
+            ok.into_iter().take(3).collect()
+        } else {
+            bad
+        };
+        for l in take {
+            let tone = match l.sev {
+                Sev::Fail => Tone::Warn,
+                Sev::Warn => Tone::Attention,
+                _ => Tone::Good,
+            };
+            shown.push(line(l.detail.clone(), tone));
+            if let Some(f) = &l.fix {
+                shown.push(line(format!("fix: {f}"), tone));
+            }
+        }
+        shown.append(&mut lines);
+        lines = shown;
+    }
     StepView {
         id,
         n: i + 1,
@@ -1012,8 +1159,13 @@ pub fn demo_state(kind: DemoKind) -> CloudGuide {
     g.roots = Chip::Pass;
     g.roots_seen = 1;
     match kind {
-        DemoKind::Top => {}
+        DemoKind::Top => g.doctor = Some(demo_doctor(None)),
         DemoKind::Failing => {
+            g.doctor = Some(demo_doctor(Some((
+                "cloud.activity",
+                "acme/api: no own claude/* push in the last month",
+                "start a cloud session on this repository (step 4), then recheck",
+            ))));
             g.cursor = 2;
             g.found.clear();
             g.events = Chip::Fail;
@@ -1023,9 +1175,43 @@ pub fn demo_state(kind: DemoKind) -> CloudGuide {
         DemoKind::Hook => {
             g.cursor = 4;
             g.hook = Chip::Fail;
+            g.doctor = Some(demo_doctor(Some((
+                "cloud.status_ref",
+                "octo-demo/neil: no status ref although there are recent own branches",
+                "the hook is not installed in the cloud environment: `neil sessions cloud-hook --setup-script`",
+            ))));
         }
     }
     g
+}
+
+/// Doctor lines for the fixtures: all fine, except `bad` (id, detail, fix) as a failure.
+fn demo_doctor(bad: Option<(&str, &str, &str)>) -> Vec<DoctorLine> {
+    let ok = |id: &str, d: &str| DoctorLine {
+        id: id.into(),
+        sev: Sev::Ok,
+        detail: d.into(),
+        fix: None,
+    };
+    let mut v = vec![
+        ok("cloud.gh", "gh is logged in as octo-demo"),
+        ok("cloud.scopes", "token scopes: gist, read:org, repo"),
+        ok(
+            "cloud.events",
+            "octo-demo/neil: 2 claude/* pushes in your feed",
+        ),
+        ok("cloud.activity", "octo-demo/neil: 2 own claude/* branches"),
+    ];
+    if let Some((id, d, f)) = bad {
+        v.retain(|l| l.id != id);
+        v.push(DoctorLine {
+            id: id.into(),
+            sev: Sev::Warn,
+            detail: d.into(),
+            fix: Some(f.into()),
+        });
+    }
+    v
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1074,7 +1260,10 @@ mod tests {
     #[test]
     fn open_starts_auth_and_config_and_gates_the_rest() {
         let (g, cmds) = CloudGuide::open();
-        assert_eq!(cmds, [GuideCmd::RunAuth, GuideCmd::RunConfig]);
+        assert_eq!(
+            cmds,
+            [GuideCmd::RunAuth, GuideCmd::RunConfig, GuideCmd::RunDoctor]
+        );
         assert_eq!(g.events, Chip::Pending);
         assert_eq!(g.roots, Chip::Pending);
         assert_eq!(g.hook, Chip::Pending);
@@ -1147,7 +1336,7 @@ mod tests {
         );
         // and recheck of the gated step does nothing
         g.cursor = 2;
-        assert!(reduce(&mut g, k("r")).is_empty());
+        assert_eq!(reduce(&mut g, k("r")), [GuideCmd::RunDoctor]);
     }
 
     #[test]
@@ -1382,7 +1571,7 @@ mod tests {
     fn hook_step_is_skippable_and_gated_on_a_repository() {
         let (mut g, _) = CloudGuide::open();
         g.cursor = 4;
-        assert!(reduce(&mut g, k("r")).is_empty());
+        assert_eq!(reduce(&mut g, k("r")), [GuideCmd::RunDoctor]);
         assert_eq!(g.hook, Chip::Pending);
         reduce(&mut g, k("s"));
         assert_eq!(g.chip(StepId::Hook), Some(Chip::Skipped));
@@ -1391,9 +1580,12 @@ mod tests {
         g.cfg.repos = vec!["me/cfg".into()];
         assert_eq!(
             reduce(&mut g, k("r")),
-            [GuideCmd::RunRefs {
-                repos: vec!["me/cfg".into()]
-            }]
+            [
+                GuideCmd::RunRefs {
+                    repos: vec!["me/cfg".into()]
+                },
+                GuideCmd::RunDoctor
+            ]
         );
     }
 
@@ -1464,8 +1656,14 @@ mod tests {
         }
         assert_eq!(g.step(), StepId::Trouble);
         g.cursor = 0;
-        assert_eq!(reduce(&mut g, k("r")), [GuideCmd::RunAuth]);
-        assert_eq!(reduce(&mut g, k("enter")), [GuideCmd::RunAuth]);
+        assert_eq!(
+            reduce(&mut g, k("r")),
+            [GuideCmd::RunAuth, GuideCmd::RunDoctor]
+        );
+        assert_eq!(
+            reduce(&mut g, k("enter")),
+            [GuideCmd::RunAuth, GuideCmd::RunDoctor]
+        );
         let mut ctrl = KeyChord::plain("r");
         ctrl.ctrl = true;
         assert!(reduce(&mut g, GuideEvent::Key(ctrl)).is_empty());
@@ -1533,5 +1731,67 @@ mod tests {
         assert_eq!(f.events, Chip::Fail);
         assert_eq!(f.step(), StepId::Events);
         assert_eq!(demo_state(DemoKind::Hook).step(), StepId::Hook);
+    }
+
+    fn dl(id: &str, sev: Sev, fix: Option<&str>) -> DoctorLine {
+        DoctorLine {
+            id: id.into(),
+            sev,
+            detail: format!("{id} detail"),
+            fix: fix.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn verdict_worst_status_wins_per_step() {
+        let ls = vec![
+            dl("cloud.gh", Sev::Ok, None),
+            dl("cloud.scopes", Sev::Fail, Some("gh auth refresh -s repo")),
+            dl("cloud.activity", Sev::Ok, None),
+            dl("cloud.refs", Sev::Warn, Some("wait")),
+            dl("cloud.status_ref", Sev::Skip, None),
+        ];
+        let p = verdict(&ls, StepId::Prereqs).unwrap();
+        assert_eq!((p.chip, p.worst), (Chip::Fail, Sev::Fail));
+        assert_eq!(p.lines[0].id, "cloud.scopes");
+        let e = verdict(&ls, StepId::Events).unwrap();
+        assert_eq!((e.chip, e.worst), (Chip::Fail, Sev::Warn));
+        // Only skipped lines, or none: the guide's own logic decides.
+        assert!(verdict(&ls, StepId::Hook).is_none());
+        assert!(verdict(&ls, StepId::Enable).is_none());
+        assert!(verdict(&ls, StepId::TryIt).is_none());
+        let ok = [
+            dl("cloud.gh", Sev::Ok, None),
+            dl("cloud.scopes", Sev::Skip, None),
+        ];
+        assert_eq!(verdict(&ok, StepId::Prereqs).unwrap().chip, Chip::Pass);
+    }
+
+    #[test]
+    fn doctor_decides_chip_detail_and_fix() {
+        let (mut g, cmds) = CloudGuide::open();
+        assert!(cmds.contains(&GuideCmd::RunDoctor));
+        g.auth = Chip::Pass;
+        reduce(
+            &mut g,
+            GuideEvent::Doctor(Ok(vec![
+                dl("cloud.gh", Sev::Ok, None),
+                dl("cloud.scopes", Sev::Fail, Some("gh auth refresh -s repo")),
+            ])),
+        );
+        assert_eq!(g.chip(StepId::Prereqs), Some(Chip::Fail));
+        g.cursor = 0;
+        let v = view(&g);
+        let t: Vec<String> = v.steps[0].lines.iter().map(|l| l.text.clone()).collect();
+        assert_eq!(t[0], "cloud.scopes detail");
+        assert_eq!(t[1], "fix: gh auth refresh -s repo");
+        assert_eq!(g.highlight(), Some(0));
+        // A recheck drops the old answer and asks again.
+        let cmds = g.recheck(StepId::Prereqs);
+        assert!(cmds.contains(&GuideCmd::RunDoctor) && g.doctor.is_none());
+        // The doctor failing to run leaves the guide's own result.
+        reduce(&mut g, GuideEvent::Doctor(Err("boom".into())));
+        assert_eq!(g.chip(StepId::Prereqs), Some(Chip::Checking));
+        assert_eq!(g.doctor_err.as_deref(), Some("boom"));
     }
 }

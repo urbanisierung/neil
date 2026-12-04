@@ -1,14 +1,15 @@
 //! The app side of the "Try cloud discovery" guide (`neil_ui::cloud_guide`).
 //!
-//! ONE place holds every live check of the guide: [`live_hooks`]. Each hook is a thin read
-//! through the existing read-only runner (`GhApiGet`, no new shape) or the checked config
-//! writer. When `neil doctor cloud` exists, swap the bodies in this function for it; the guide
-//! itself does not change.
+//! ONE place holds every live check of the guide: [`live_hooks`]. The pass/fail of the guide's
+//! steps comes from the doctor ([`crate::cloud_doctor`]: `doctor` hook, one source of truth
+//! with Settings and `neil doctor cloud`). The `gh` hooks are thin reads through the existing
+//! read-only runner (`GhApiGet`) that only supply facts (login, repositories); the writes go
+//! through the checked config writer.
 use neil_core::RepoSlug;
 use neil_core::config::{Config, ValidateCtx, user_config_path, validate};
 use neil_core::onboard::{cloud_source as cs, write};
 use neil_runner::{ApiPath, Exec, Login, Runner, Shape};
-use neil_ui::cloud_guide::{ConfigFacts, DemoKind};
+use neil_ui::cloud_guide::{ConfigFacts, DemoKind, DoctorLine, Sev};
 use neil_ui::gui::CloudGuideHooks;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -110,6 +111,28 @@ fn undo() -> Res {
     Ok("undone".into())
 }
 
+/// The doctor's lines as the guide's: read-only, blocking (the shell calls it off the UI
+/// thread).
+fn doctor_lines(cfg: &Config) -> Vec<DoctorLine> {
+    use crate::doctor::Status;
+    let db = crate::cloud_doctor::open_db_read_only(cfg);
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    crate::cloud_doctor::block_on_checks(cfg, db.as_ref(), &[], now)
+        .into_iter()
+        .map(|c| DoctorLine {
+            id: c.id.to_string(),
+            sev: match c.status {
+                Status::Ok => Sev::Ok,
+                Status::Warn => Sev::Warn,
+                Status::Fail => Sev::Fail,
+                Status::Skip => Sev::Skip,
+            },
+            detail: c.detail,
+            fix: c.fix,
+        })
+        .collect()
+}
+
 /// The guide's live checks, on the real machine.
 pub fn live_hooks<E: Exec + 'static>(
     runner: Arc<Runner<E>>,
@@ -118,7 +141,9 @@ pub fn live_hooks<E: Exec + 'static>(
 ) -> CloudGuideHooks {
     let (r1, r2, r3) = (runner.clone(), runner.clone(), runner);
     let (t1, t2, t3) = (rt.clone(), rt.clone(), rt);
+    let doctor_cfg = cfg.clone();
     CloudGuideHooks {
+        doctor: Arc::new(move || Ok(doctor_lines(&doctor_cfg))),
         gh_user: Arc::new(move || gh_get(&t1, &r1, ApiPath::User, false)),
         gh_events: Arc::new(move |login| {
             let l = Login::new(login).map_err(|e| e.to_string())?;
@@ -167,6 +192,7 @@ const DEMO_EVENTS: &str = r#"[
 /// guide opens by itself on that fixture.
 pub fn demo_hooks(start: Option<DemoKind>) -> CloudGuideHooks {
     CloudGuideHooks {
+        doctor: Arc::new(|| Err("the demo runs no checks".into())),
         gh_user: Arc::new(|| {
             Ok(
                 "HTTP/2.0 200 OK\r\nX-OAuth-Scopes: gist, repo\r\n\r\n{\"login\":\"octo-demo\"}"

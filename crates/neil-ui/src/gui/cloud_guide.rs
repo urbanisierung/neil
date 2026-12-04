@@ -102,6 +102,10 @@ fn exec(ui: Signal<UiState>, cmds: Vec<GuideCmd>) {
                 let f = h.config.clone();
                 bg(ui, move || vec![GuideEvent::Config(f())]);
             }
+            GuideCmd::RunDoctor => {
+                let f = h.doctor.clone();
+                bg(ui, move || vec![GuideEvent::Doctor(f())]);
+            }
             GuideCmd::RunEvents { login } => {
                 let f = h.gh_events.clone();
                 bg(ui, move || vec![GuideEvent::Events(f(&login))]);
@@ -199,12 +203,12 @@ fn Step(s: StepView, onkey: EventHandler<&'static str>) -> Element {
         div { class: if s.selected { "hub-row cur" } else { "hub-row" }, style: "align-items: flex-start;",
             div { class: "hub-row-text",
                 div { class: "hub-row-head",
-                    span { class: "hub-name", "{s.n}. {s.title}" }
+                    span { class: "hub-name guide-name", "{s.n}. {s.title}" }
                     if !s.selected { span { class: "hub-summary", "{s.summary}" } }
                 }
                 if s.selected {
                     for (i, l) in s.lines.iter().enumerate() {
-                        div { class: "hub-purpose setup-{l.tone.class()}", key: "{i}", "{l.text}" }
+                        div { class: "hub-purpose guide-line setup-{l.tone.class()}", key: "{i}", "{l.text}" }
                     }
                     if !s.table.is_empty() {
                         table { class: "cap-meta",
@@ -218,7 +222,7 @@ fn Step(s: StepView, onkey: EventHandler<&'static str>) -> Element {
                         }
                     }
                     for (i, (t, hl)) in s.trouble.iter().enumerate() {
-                        div { class: if *hl { "hub-purpose setup-attention" } else { "hub-purpose" }, key: "t{i}",
+                        div { class: if *hl { "hub-purpose guide-line setup-attention" } else { "hub-purpose guide-line" }, key: "t{i}",
                             if *hl { "\u{25B8} " } else { "  " }
                             "{t}"
                         }
@@ -239,7 +243,7 @@ fn Step(s: StepView, onkey: EventHandler<&'static str>) -> Element {
                 }
             }
             if let Some((c, word)) = chip {
-                span { class: "tag hub-tag cap-status setup-{c.tone().class()}",
+                span { class: "tag hub-tag cap-status guide-tag setup-{c.tone().class()}",
                     span { class: "cap-light", "{c.glyph()}" }
                     "{word}"
                 }

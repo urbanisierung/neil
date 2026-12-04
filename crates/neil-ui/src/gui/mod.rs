@@ -224,6 +224,8 @@ pub struct CloudGuideHooks {
     /// Body of `repos/<repo>/git/matching-refs/heads/claude/`.
     pub gh_refs: Arc<dyn Fn(&str) -> GuideRes + Send + Sync>,
     pub config: Arc<dyn Fn() -> Result<crate::cloud_guide::ConfigFacts, String> + Send + Sync>,
+    /// The live cloud check (`neil doctor cloud`): the one source of the guide's pass/fail.
+    pub doctor: Arc<dyn Fn() -> Result<Vec<crate::cloud_guide::DoctorLine>, String> + Send + Sync>,
     /// Append the `cloud_discovery` source to the user config (validated, `.bak`).
     pub add_source: Arc<dyn Fn() -> GuideRes + Send + Sync>,
     pub set_status_ref: Arc<dyn Fn(bool) -> GuideRes + Send + Sync>,

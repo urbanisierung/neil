@@ -611,3 +611,8 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .view-field { display: flex; flex-direction: row; gap: var(--cv-s3); }
 .view-field-k { flex: none; width: 96px; color: var(--cv-fg-faint); }
 .view-field-v { flex: 1; color: var(--cv-fg); }
+
+/* The cloud guide: whole step titles, and a compact pass/pending pill. */
+.hub-name.guide-name { width: 290px; white-space: normal; overflow: visible; }
+.hub-tag.guide-tag, .cap-status.guide-tag { flex: none; min-width: 0; width: auto; justify-content: flex-start; padding: 1px 8px; align-self: flex-start; border-radius: 10px; }
+.hub-purpose.guide-line { padding-left: 300px; white-space: normal; overflow: visible; }
