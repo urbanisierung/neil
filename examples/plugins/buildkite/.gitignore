@@ -1,0 +1,4 @@
+target/
+plugin.wasm
+plugin.cwasm
+plugin.cwasm.key

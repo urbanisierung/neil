@@ -704,6 +704,32 @@ fn plugin_facts(data: &Path) -> PluginFacts {
             f.enabled = ps.iter().filter(|p| p.enabled).count();
             let (_, errs) = reg.loadable();
             f.problems = errs.iter().map(ToString::to_string).collect();
+            for p in &ps {
+                let m = &p.manifest;
+                let mut parts = vec![if p.enabled { "on" } else { "off" }.to_string()];
+                if let Some(poll) = &m.poll {
+                    parts.push(format!("polls every {}s", poll.every_secs.max(60)));
+                }
+                if !m.emits.is_empty() {
+                    let k: Vec<&str> = m.emits.iter().map(|e| e.kind.as_str()).collect();
+                    parts.push(format!("events: {}", k.join(", ")));
+                }
+                for s in &m.secrets {
+                    let set = crate::plugin::secret_is_set(&s.keychain);
+                    parts.push(format!(
+                        "secret {}: {}",
+                        s.name,
+                        if set { "set" } else { "not set" }
+                    ));
+                    if p.enabled && !set {
+                        f.missing_secrets.push((
+                            format!("{}: secret \"{}\" is not set", m.name, s.name),
+                            format!("neil plugin secret set {} {}", m.name, s.name),
+                        ));
+                    }
+                }
+                f.lines.push(format!("{} - {}", m.name, parts.join(" · ")));
+            }
         }
         Err(e) => f.problems.push(e.to_string()),
     }

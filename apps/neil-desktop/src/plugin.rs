@@ -132,6 +132,11 @@ pub fn secret_account(item: &str) -> String {
     format!("plugin.{item}")
 }
 
+/// Whether the keychain holds the secret item (for the Integrations card).
+pub fn secret_is_set(item: &str) -> bool {
+    keychain::get(&secret_account(item)).is_some()
+}
+
 #[cfg(feature = "keychain")]
 mod keychain {
     use zeroize::Zeroizing;

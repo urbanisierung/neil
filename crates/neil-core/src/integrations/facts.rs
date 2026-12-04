@@ -148,6 +148,10 @@ pub struct PluginFacts {
     pub enabled: usize,
     /// Why enabled plugins cannot load (tampered component, state file broken, …).
     pub problems: Vec<String>,
+    /// One plain line per installed plugin (state, poll, events, secrets).
+    pub lines: Vec<String>,
+    /// Enabled plugins that miss a keychain secret: (what, command that sets it).
+    pub missing_secrets: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]

@@ -441,15 +441,24 @@ fn plugins(f: &Facts) -> Report {
     }
     r.fact("installed", p.installed.to_string());
     r.fact("enabled", p.enabled.to_string());
+    for l in &p.lines {
+        r.fact("plugin", l.clone());
+    }
     for e in &p.problems {
         r.problem(e.clone(), Fix::Run("neil plugin list".into()));
+    }
+    for (what, cmd) in &p.missing_secrets {
+        r.problem(what.clone(), Fix::Run(cmd.clone()));
     }
     if !r.problems.is_empty() {
         let s = r.problems[0].what.clone();
         return r.done(Status::Error, s);
     }
     if p.enabled == 0 {
-        return r.done(Status::Off, "none enabled");
+        return r.done(
+            Status::Off,
+            "none enabled; `neil plugin enable <name> --grant-all`",
+        );
     }
     r.done(Status::Connected, format!("{} enabled", p.enabled))
 }
@@ -813,6 +822,23 @@ mod tests {
         assert_eq!(st(Id::Plugins, &f), Status::Error);
         f.features.plugins = false;
         assert_eq!(st(Id::Plugins, &f), Status::Unavailable);
+    }
+
+    #[test]
+    fn plugin_card_lists_plugins_and_a_missing_secret_has_a_fix() {
+        let mut f = base();
+        f.plugins.installed = 1;
+        f.plugins.enabled = 1;
+        f.plugins.lines = vec!["linear - on · secret linear: not set".into()];
+        f.plugins.missing_secrets = vec![(
+            "linear: secret \"linear\" is not set".into(),
+            "neil plugin secret set linear linear".into(),
+        )];
+        let r = assess(Id::Plugins, &f);
+        assert_eq!(r.status, Status::Error);
+        assert!(r.problems[0].what.contains("not set"));
+        assert!(matches!(&r.problems[0].fix, Fix::Run(c) if c.ends_with("linear linear")));
+        assert!(r.facts.iter().any(|x| x.label == "plugin"));
     }
 
     #[test]
