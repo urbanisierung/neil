@@ -38,7 +38,9 @@ pub mod views;
 pub mod wizard;
 pub mod zoom;
 
-pub use actions::{Cmd, ReduceCtx, anu_previewed, backspace, reduce, set_board, type_text};
+pub use actions::{
+    Cmd, ReduceCtx, anu_previewed, backspace, pr_task_ready, reduce, set_board, type_text,
+};
 pub use keymap::{
     Action, CAPABILITIES_KEY, KeyChord, Keymap, SETTINGS_KEY, TERM_LEAVE_KEY, default_bindings,
 };

@@ -146,6 +146,38 @@ impl Hub {
         r
     }
 
+    /// The task text of a session for one PR (`f` / `a` in the PRs view): read-only `gh`
+    /// reads through compiled shapes, redacted, clipped to the wizard's task limit.
+    pub fn pr_task(
+        &self,
+        kind: neil_ui::views::prs::TaskKind,
+        repo: String,
+        number: u64,
+    ) -> neil_ui::gui::ActFuture {
+        let ctx = self.ctx.clone();
+        Box::pin(async move {
+            let repo = repo
+                .parse::<neil_core::RepoSlug>()
+                .map_err(|_| "Not a repository name".to_string())?;
+            let pr = neil_core::PrRef { repo, number };
+            let kind = match kind {
+                neil_ui::views::prs::TaskKind::FixCi => neil_github::pr_task::PrTaskKind::FixCi,
+                neil_ui::views::prs::TaskKind::AddressReview => {
+                    neil_github::pr_task::PrTaskKind::AddressReview
+                }
+            };
+            neil_github::pr_task::gather(
+                &ctx.runner,
+                &ctx.redactor,
+                &pr,
+                kind,
+                neil_ui::views::prs::TASK_MAX,
+            )
+            .await
+            .map_err(|e| e.to_string())
+        })
+    }
+
     /// The window's hooks onto this hub. Cloud transcripts are read with each login's CLI.
     pub fn hooks(self) -> neil_ui::gui::HubHooks {
         let lr = crate::cloud_api_source::local_request_hook(&self.ctx.cfg);
@@ -158,7 +190,13 @@ impl Hub {
         local_request: Option<Arc<neil_ui::gui::LocalRequestFn>>,
     ) -> neil_ui::gui::HubHooks {
         let hub = Arc::new(self);
-        let (l, s, k, d) = (hub.clone(), hub.clone(), hub.clone(), hub.clone());
+        let (l, s, k, d, p) = (
+            hub.clone(),
+            hub.clone(),
+            hub.clone(),
+            hub.clone(),
+            hub.clone(),
+        );
         neil_ui::gui::HubHooks {
             load: Arc::new(move |v| l.load(v)),
             changed: hub.ctx.changed.clone(),
@@ -166,6 +204,7 @@ impl Hub {
             save_view: Arc::new(move |v| s.save_view(v)),
             set_kv: Arc::new(move |key, value| k.set_kv(key, value)),
             diary: Arc::new(move |c| d.diary(c)),
+            pr_task: Arc::new(move |kind, repo, n| p.pr_task(kind, repo, n)),
             local_request,
             search: Some(crate::search_corpus::hook(
                 hub.ctx.db.clone(),

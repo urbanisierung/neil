@@ -85,6 +85,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         }
         // Batches run through `bulk::run` (see `dispatch`).
         Cmd::Batch(_)
+        | Cmd::PrTask { .. }
         | Cmd::Anu(_)
         | Cmd::CopyTerm { .. }
         | Cmd::CopyQuestion(_)
@@ -1298,6 +1299,27 @@ fn Main() -> Element {
                 if let Some(x) = super::hub() {
                     let (set, k, v) = (x.set_kv.clone(), k.clone(), v.clone());
                     h.rt.spawn_blocking(move || set(&k, &v));
+                }
+                continue;
+            }
+            // PR actions: GitHub is read on the runtime (read-only `gh` shapes); the wizard
+            // opens with the text once it is here. A failure is a toast, nothing starts.
+            if let Cmd::PrTask { kind, repo, number } = &cmd {
+                if let Some(x) = super::hub() {
+                    let fut = (x.pr_task)(*kind, repo.clone(), *number);
+                    let (task, repo, cfg) = (h.rt.spawn(fut), repo.clone(), h.cfg.clone());
+                    spawn(async move {
+                        match tokio::task::unconstrained(task).await {
+                            Ok(Ok(text)) => {
+                                crate::pr_task_ready(&mut ui.write(), &cfg, &repo, text)
+                            }
+                            Ok(Err(e)) => ui.write().toast = Some(crate::Toast::warn(e)),
+                            Err(_) => {
+                                ui.write().toast =
+                                    Some(crate::Toast::error("Could not read the pull request"));
+                            }
+                        }
+                    });
                 }
                 continue;
             }

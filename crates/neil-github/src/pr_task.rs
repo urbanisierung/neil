@@ -120,11 +120,16 @@ fn failed_checks(json: &str, repo: &RepoSlug) -> Result<Vec<Failed>, Refusal> {
     }
     let v: Value = serde_json::from_str(json)
         .map_err(|_| Refusal::Gh("GitHub answered with something unexpected".into()))?;
-    let a = v.as_array().ok_or_else(|| Refusal::Gh("checks: not a list".into()))?;
+    let a = v
+        .as_array()
+        .ok_or_else(|| Refusal::Gh("checks: not a list".into()))?;
     Ok(a.iter()
         .filter(|c| matches!(c["bucket"].as_str(), Some("fail" | "cancel")))
         .map(|c| Failed {
-            name: clip(&clean(c["name"].as_str().unwrap_or("check")).replace('\n', " "), 80),
+            name: clip(
+                &clean(c["name"].as_str().unwrap_or("check")).replace('\n', " "),
+                80,
+            ),
             run: c["link"].as_str().and_then(|l| run_id(l, repo)),
         })
         .collect())
@@ -150,9 +155,15 @@ fn open_threads(json: &str) -> Result<Vec<Thread>, Refusal> {
         .map(|t| {
             let c = &t["comments"]["nodes"][0];
             Thread {
-                path: clip(&clean(t["path"].as_str().unwrap_or("")).replace('\n', " "), 100),
+                path: clip(
+                    &clean(t["path"].as_str().unwrap_or("")).replace('\n', " "),
+                    100,
+                ),
                 line: t["line"].as_u64(),
-                who: clip(&clean(c["author"]["login"].as_str().unwrap_or("someone")), 40),
+                who: clip(
+                    &clean(c["author"]["login"].as_str().unwrap_or("someone")),
+                    40,
+                ),
                 body: clean(c["body"].as_str().unwrap_or("")),
                 outdated: t["isOutdated"].as_bool() == Some(true),
             }
@@ -174,7 +185,10 @@ pub async fn gather<E: Exec>(
 ) -> Result<String, Refusal> {
     let (repo, number) = (pr.repo.clone(), pr.number);
     let o = runner
-        .run(Shape::GhPrView { repo: repo.clone(), number })
+        .run(Shape::GhPrView {
+            repo: repo.clone(),
+            number,
+        })
         .await
         .map_err(gh_err)?;
     let snap = parse_pr_view(&o.stdout).map_err(|e| Refusal::Gh(e.to_string()))?;
@@ -184,13 +198,19 @@ pub async fn gather<E: Exec>(
     let title = clip(&clean(&snap.title).replace('\n', " "), 100);
     let branch = snap.head_ref.as_deref().map(|b| clip(&clean(b), 100));
     let mut head = match kind {
-        PrTaskKind::FixCi => format!("Fix the failing CI of pull request #{number} in {repo}: {title}\n"),
+        PrTaskKind::FixCi => {
+            format!("Fix the failing CI of pull request #{number} in {repo}: {title}\n")
+        }
         PrTaskKind::AddressReview => {
-            format!("Address the open review comments on pull request #{number} in {repo}: {title}\n")
+            format!(
+                "Address the open review comments on pull request #{number} in {repo}: {title}\n"
+            )
         }
     };
     if let Some(b) = &branch {
-        head.push_str(&format!("Branch: {b} (check it out with `gh pr checkout {number} -R {repo}`)\n"));
+        head.push_str(&format!(
+            "Branch: {b} (check it out with `gh pr checkout {number} -R {repo}`)\n"
+        ));
     }
     let foot = format!("\n{RULES}");
     let room = max.saturating_sub(head.chars().count() + foot.chars().count() + 1);
@@ -210,7 +230,10 @@ async fn fix_ci_body<E: Exec>(
     room: usize,
 ) -> Result<String, Refusal> {
     let o = runner
-        .run(Shape::GhPrChecksLinks { repo: repo.clone(), number })
+        .run(Shape::GhPrChecksLinks {
+            repo: repo.clone(),
+            number,
+        })
         .await
         .map_err(gh_err)?;
     let failed = failed_checks(&o.stdout, repo)?;
@@ -225,7 +248,10 @@ async fn fix_ci_body<E: Exec>(
     let cmd = format!("Full log: gh run view {run} -R {repo} --log-failed\n");
     // A failed read (run still going, logs expired) leaves the command to run by hand.
     let log = runner
-        .run(Shape::GhRunLogFailed { repo: repo.clone(), run })
+        .run(Shape::GhRunLogFailed {
+            repo: repo.clone(),
+            run,
+        })
         .await
         .map(|o| clean(&o.stdout))
         .unwrap_or_default();
@@ -250,7 +276,10 @@ async fn review_body<E: Exec>(
     room: usize,
 ) -> Result<String, Refusal> {
     let o = runner
-        .run(Shape::GhPrThreads { repo: repo.clone(), number })
+        .run(Shape::GhPrThreads {
+            repo: repo.clone(),
+            number,
+        })
         .await
         .map_err(gh_err)?;
     let threads = open_threads(&o.stdout)?;
@@ -271,7 +300,9 @@ async fn review_body<E: Exec>(
         let line = format!("- {at}{mark} @{}: {}\n", t.who, clip(&flat, 240));
         // leave room for the "more" line and the footer
         let more = format!("- … and {} more\n", total - shown - 1);
-        if s.chars().count() + line.chars().count() + more.chars().count() + foot.chars().count() > room {
+        if s.chars().count() + line.chars().count() + more.chars().count() + foot.chars().count()
+            > room
+        {
             break;
         }
         s.push_str(&line);

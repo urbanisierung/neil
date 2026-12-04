@@ -964,7 +964,15 @@ fn pr_task_shapes_are_read_only_and_pass_the_deny_scan() {
     }
     assert_eq!(
         links.render().argv(),
-        s(&["pr", "checks", "7", "-R", "acme/api", "--json", "name,bucket,link"])
+        s(&[
+            "pr",
+            "checks",
+            "7",
+            "-R",
+            "acme/api",
+            "--json",
+            "name,bucket,link"
+        ])
     );
     assert_eq!(links.ok_codes(), &[0, 1, 8]);
     assert_eq!(
@@ -986,11 +994,8 @@ fn pr_task_shapes_are_read_only_and_pass_the_deny_scan() {
         .is_err()
     );
     assert!(
-        Shape::GhPrThreads {
-            repo: r,
-            number: 0
-        }
-        .validate()
-        .is_err()
+        Shape::GhPrThreads { repo: r, number: 0 }
+            .validate()
+            .is_err()
     );
 }

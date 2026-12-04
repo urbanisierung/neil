@@ -24,7 +24,31 @@ pub enum Act {
     Spawn,
     /// `shift+f`: configured repositories only <-> everything `gh` can see.
     ToggleScope,
+    /// `f`: read the failing check of the PR and start a session to fix it.
+    FixCi,
+    /// `a`: read the unresolved review threads of the PR and start a session to address them.
+    AddressReview,
 }
+
+/// What the session of a PR action is for (`Cmd::PrTask`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskKind {
+    FixCi,
+    AddressReview,
+}
+
+impl TaskKind {
+    /// "Reading the failing check…" for the toast while the app reads GitHub.
+    pub fn reading(self) -> &'static str {
+        match self {
+            Self::FixCi => "Reading the failing check",
+            Self::AddressReview => "Reading the review comments",
+        }
+    }
+}
+
+/// Most characters of a PR task: the wizard's task limit.
+pub const TASK_MAX: usize = crate::wizard::MAX_TEXT;
 
 /// This view's action specs; the registry appends them to its table.
 pub const SPECS: &[ActionSpec] = &[
@@ -44,6 +68,28 @@ pub const SPECS: &[ActionSpec] = &[
         "prs_toggle_scope",
         "other people's PRs: configured repos only / all",
         &["shift+f"],
+        Scope::View(VIEW),
+        false,
+        Some("PRs"),
+        None,
+        Some("a key of the PRs view: it acts on the row under the cursor")
+    ),
+    crate::action_spec!(
+        Action::Prs(Act::FixCi),
+        "prs_fix_ci",
+        "fix the failing check of my pull request (new session, you see the text first)",
+        &["f"],
+        Scope::View(VIEW),
+        false,
+        Some("PRs"),
+        None,
+        Some("a key of the PRs view: it acts on the row under the cursor")
+    ),
+    crate::action_spec!(
+        Action::Prs(Act::AddressReview),
+        "prs_address_review",
+        "address the review comments of my pull request (new session, you see the text first)",
+        &["a"],
         Scope::View(VIEW),
         false,
         Some("PRs"),
@@ -405,6 +451,32 @@ fn spawn(ui: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
     vec![]
 }
 
+/// `f` / `a`: only on a PR of the user's own (a Neil PR, or one they authored): a session
+/// that pushes fixes must never aim at someone else's branch. The app reads GitHub off the
+/// UI thread and answers with `pr_task_ready`, which opens the wizard with the text in
+/// its task step: the user sees and edits it, and picks local or cloud there.
+fn pr_task(ui: &mut UiState, ctx: &ReduceCtx, kind: TaskKind) -> Vec<Cmd> {
+    let Some((repo, number)) = selected_pr(ui) else {
+        return warn(ui, "Select a pull request first");
+    };
+    let d = &ui.hub.data.prs;
+    let own = d.neil.iter().any(|p| p.repo == repo && p.number == number)
+        || d.ext
+            .iter()
+            .any(|p| p.repo == repo && p.number == number && p.role == Role::Author);
+    if !own {
+        return warn(
+            ui,
+            "Only for your own pull requests: this one is for you to review",
+        );
+    }
+    if crate::next_steps::prefilled_wizard(ctx.cfg, &repo, None).is_none() {
+        return warn(ui, "This repository is not in the config");
+    }
+    ui.toast = Some(Toast::ok(format!("{}…", kind.reading())));
+    vec![Cmd::PrTask { kind, repo, number }]
+}
+
 fn open_url(ui: &UiState) -> Vec<Cmd> {
     selected_pr(ui)
         .and_then(|(r, n)| PrLink::new(&r, n))
@@ -417,6 +489,8 @@ fn open_url(ui: &UiState) -> Vec<Cmd> {
 pub fn reduce(ui: &mut UiState, a: &Action, ctx: &ReduceCtx) -> Option<Vec<Cmd>> {
     match a {
         Action::Prs(Act::Spawn) => Some(spawn(ui, ctx)),
+        Action::Prs(Act::FixCi) => Some(pr_task(ui, ctx, TaskKind::FixCi)),
+        Action::Prs(Act::AddressReview) => Some(pr_task(ui, ctx, TaskKind::AddressReview)),
         Action::Prs(Act::ToggleScope) => {
             let d = &mut ui.hub.data.prs;
             d.external_all = !d.external_all;
@@ -572,6 +646,8 @@ pub fn footer(_ui: &UiState, km: &Keymap) -> Vec<Hint> {
     let mut h = super::list_hints(km, "open");
     for (a, label) in [
         (Action::Prs(Act::Spawn), "start session"),
+        (Action::Prs(Act::FixCi), "fix CI"),
+        (Action::Prs(Act::AddressReview), "address review"),
         (Action::OpenPr, "browser"),
         (Action::Prs(Act::ToggleScope), "scope"),
     ] {

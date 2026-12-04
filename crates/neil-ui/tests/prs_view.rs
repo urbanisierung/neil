@@ -283,3 +283,102 @@ fn states_empty_signed_out_and_paused() {
         "{r:?}"
     );
 }
+
+fn select(st: &mut UiState, key: &str) {
+    st.hub.prs.list.sel = keys(st).iter().position(|k| k == key).unwrap();
+}
+
+#[test]
+fn f_and_a_ask_the_app_to_read_the_pr_of_my_own() {
+    for (act, kind) in [
+        (Act::FixCi, prs::TaskKind::FixCi),
+        (Act::AddressReview, prs::TaskKind::AddressReview),
+    ] {
+        // an authored PR that is not a Neil PR, and a Neil PR
+        for key in ["acme/api#500", "acme/api#482"] {
+            let mut st = ui(data());
+            select(&mut st, key);
+            let cmds = run(&mut st, Action::Prs(act));
+            let n: u64 = key.rsplit('#').next().unwrap().parse().unwrap();
+            match cmds.as_slice() {
+                [
+                    Cmd::PrTask {
+                        kind: k,
+                        repo,
+                        number,
+                    },
+                ] => {
+                    assert_eq!((*k, repo.as_str(), *number), (kind, "acme/api", n));
+                }
+                o => panic!("{o:?}"),
+            }
+            // it reads first: nothing starts, the wizard waits for the text
+            assert!(st.wizard.is_none());
+            assert!(st.toast.is_some());
+        }
+    }
+}
+
+#[test]
+fn f_and_a_refuse_a_pr_to_review_a_header_and_an_unconfigured_repo() {
+    for act in [Act::FixCi, Act::AddressReview] {
+        // someone else's PR: never an action that could push to their branch
+        let mut st = ui(data());
+        select(&mut st, "acme/web#40");
+        assert!(run(&mut st, Action::Prs(act)).is_empty());
+        assert!(st.toast.is_some() && st.wizard.is_none());
+        // a header
+        let mut st = ui(data());
+        assert!(run(&mut st, Action::Prs(act)).is_empty() && st.toast.is_some());
+        // my PR, repository not in the config
+        let mut d = data();
+        d.external_all = true;
+        let mut st = ui(d);
+        select(&mut st, "other/zzz#3");
+        assert!(run(&mut st, Action::Prs(act)).is_empty() && st.toast.is_some());
+    }
+}
+
+#[test]
+fn the_text_read_lands_in_the_task_step_for_the_user_to_see_and_edit() {
+    let c = cfg();
+    let mut st = ui(data());
+    let text = "Fix the failing CI of pull request #500\nFailing checks: build".to_string();
+    neil_ui::pr_task_ready(&mut st, &c, "acme/api", text.clone());
+    assert!(matches!(st.mode, Mode::Wizard));
+    assert_eq!(
+        st.wizard
+            .as_ref()
+            .unwrap()
+            .answers
+            .get("repo")
+            .map(String::as_str),
+        Some("acme/api")
+    );
+    for _ in 0..6 {
+        let at_task = {
+            let r = st.wizard.as_ref().unwrap();
+            let w = c.wizard.iter().find(|w| w.id == r.id);
+            w.and_then(|w| w.steps.get(r.step))
+                .is_some_and(|s| s.ask == "task")
+        };
+        if at_task {
+            break;
+        }
+        run(&mut st, Action::Submit);
+    }
+    assert_eq!(st.input, text.as_str());
+    // a repository that left the config starts nothing
+    let mut st = ui(data());
+    neil_ui::pr_task_ready(&mut st, &c, "gone/repo", "x".into());
+    assert!(st.wizard.is_none() && st.toast.is_some());
+}
+
+#[test]
+fn the_footer_names_the_two_actions() {
+    let km = neil_ui::Keymap::defaults();
+    let st = ui(data());
+    let labels: Vec<String> = prs::footer(&st, &km).into_iter().map(|h| h.label).collect();
+    assert!(labels.iter().any(|l| l == "fix CI"), "{labels:?}");
+    assert!(labels.iter().any(|l| l == "address review"), "{labels:?}");
+}

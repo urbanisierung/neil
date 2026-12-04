@@ -2627,6 +2627,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
                 .unwrap_or_default()
         ),
         Cmd::Batch(_)
+        | Cmd::PrTask { .. }
         | Cmd::Anu(_)
         | Cmd::CopyTerm { .. }
         | Cmd::CopyQuestion(_)

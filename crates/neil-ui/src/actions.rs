@@ -41,6 +41,13 @@ pub enum Cmd {
         edit: OverlayEdit,
     },
     OpenPr(PrLink),
+    /// Read the failing check / the review threads of this PR (the app does it off the UI
+    /// thread, read-only) and answer with `pr_task_ready`.
+    PrTask {
+        kind: crate::views::prs::TaskKind,
+        repo: String,
+        number: u64,
+    },
     /// Hand a claude.ai page to the browser. `profile` is the label the toast names: the
     /// session's own profile, or the active one for the claude.ai home page.
     OpenClaude {
@@ -1949,6 +1956,23 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
 const ANU_OFF: &str = "No anu identity for this profile (add one with `neil anu`)";
 /// Longest compose text the box takes.
 pub(crate) const ANU_MAX_TEXT: usize = 8000;
+
+/// The app's answer to `Cmd::PrTask`: the new-session wizard on `repo` with `text` waiting in
+/// its task step (it counts as the task; the user sees and edits it, and picks local or
+/// cloud on the wizard's own steps). Refused with a toast when the repository left the config.
+pub fn pr_task_ready(st: &mut UiState, cfg: &Config, repo: &str, text: String) {
+    let Some(mut run) = crate::next_steps::prefilled_wizard(cfg, repo, None) else {
+        st.toast = Some(Toast::warn("This repository is not in the config"));
+        return;
+    };
+    run.profile = Some(st.profile.clone()).filter(|p| !p.is_empty());
+    st.wizard = Some(run);
+    st.input.clear();
+    st.follow_task.clone_from(&text);
+    st.follow_note = text;
+    st.choice = 0;
+    st.mode = Mode::Wizard;
+}
 
 /// The app's answer to `AnuAct::Preview(text)`: show the preview, but only while the
 /// compose box still holds exactly that text (an edit meanwhile asks again at Enter).

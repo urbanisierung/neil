@@ -298,6 +298,10 @@ pub type SetKvFn = dyn Fn(&str, &str) + Send + Sync;
 /// toast text. Called on a blocking thread.
 pub type DiaryFn = dyn Fn(crate::views::diary::DiaryCmd) -> Result<String, String> + Send + Sync;
 
+/// (kind, repository, PR number) → the task text of a session for that PR, or the reason
+/// there is none (a toast line).
+pub type PrTaskFn = dyn Fn(crate::views::prs::TaskKind, String, u64) -> ActFuture + Send + Sync;
+
 /// The app's side of the hub views (plan 3 D16): loaders, the "data of view X changed"
 /// channel its background tasks publish on, and the remembered view.
 pub struct HubHooks {
@@ -308,6 +312,9 @@ pub struct HubHooks {
     pub save_view: Arc<SaveViewFn>,
     pub set_kv: Arc<SetKvFn>,
     pub diary: Arc<DiaryFn>,
+    /// Reads GitHub (read-only) for a PR action and answers with the task text, or why
+    /// there is none. Runs on `GuiHandle::rt`; never blocks the UI.
+    pub pr_task: Arc<PrTaskFn>,
     /// The local request of a waiting cloud session (`profile`, claude.ai id, state key):
     /// one transcript read per state, cached by the app. Blocking: called off the UI thread.
     pub local_request: Option<Arc<LocalRequestFn>>,
