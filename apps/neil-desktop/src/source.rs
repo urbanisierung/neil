@@ -130,14 +130,6 @@ fn checkout_branch(dir: &Path) -> Option<String> {
 }
 
 impl<E: Exec + 'static> GithubPrSource<E> {
-    async fn git(&self, shape: neil_runner::Shape) -> Option<String> {
-        let run = self.gh.runner().run(shape);
-        let Ok(Ok(o)) = tokio::time::timeout(self.call_timeout, run).await else {
-            return None;
-        };
-        Some(o.stdout)
-    }
-
     /// New PR links (session's own repository only) in events not scanned yet.
     fn linked_prs(&self, s: &SessionRow, repo: &str) -> Result<Vec<PrRef>, SourceError> {
         let after = self.st().scanned.get(&s.id).copied().unwrap_or(0);
@@ -426,7 +418,7 @@ impl Source for GenericSource {
 }
 
 /// Poll every configured source forever; events are appended + published on the bus.
-/// Only `github_pr` is active; other kinds log once and stop (v0.4).
+/// Only `github_pr` and `cloud_discovery` are active; other kinds log once and stop (v0.4).
 pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
     for s in &w.cfg.source {
         let src: Box<dyn Source> = if s.kind == "github_pr" {
@@ -440,6 +432,30 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
                 },
                 Arc::new(|| time::OffsetDateTime::now_utc().unix_timestamp()),
             ))
+        } else if s.kind == "cloud_discovery" {
+            let mut repos = s.repos.clone();
+            repos.extend(w.cfg.repos.iter().map(|r| r.slug.to_string()));
+            repos.extend(
+                w.cfg
+                    .profiles
+                    .values()
+                    .flat_map(|p| p.repos.iter().flatten().map(ToString::to_string)),
+            );
+            let mut seen = HashSet::new();
+            repos.retain(|r| seen.insert(r.to_ascii_lowercase()));
+            let mut src = crate::cloud_source::CloudDiscoverySource::new(
+                s.id.clone(),
+                w.runner.clone(),
+                w.db.clone(),
+                Arc::new(|| time::OffsetDateTime::now_utc().unix_timestamp()),
+            );
+            src.repos = repos;
+            src.scan_account = s.scan_account;
+            src.adopt_max_age_secs =
+                i64::try_from(s.adopt_max_age_days.saturating_mul(86_400)).unwrap_or(i64::MAX);
+            src.profile = neil_core::config::active_profile_name(&w.cfg, None, None)
+                .unwrap_or_else(|_| "default".into());
+            Box::new(src)
         } else {
             Box::new(GenericSource(s.id.clone()))
         };
@@ -787,8 +803,5 @@ mod tests {
         let failed = evs.iter().find(|e| e.kind == "pr.poll_failed").unwrap();
         assert_eq!(failed.data["pr"], 1);
         assert_eq!(failed.data["error"], "timeout");
-    }
-    fn shapes(m: &MockExec) -> Vec<&'static str> {
-        m.calls().iter().map(|c| c.shape()).collect()
     }
 }

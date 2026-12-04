@@ -2,6 +2,7 @@
 mod anu;
 mod capabilities;
 mod cli;
+mod cloud_source;
 mod config_cmd;
 mod connect;
 #[cfg(feature = "gui")]

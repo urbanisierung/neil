@@ -16,6 +16,15 @@ pub const CLAUDE_PREFIX: &str = "claude/";
 /// Branch prefix of the retired status hook; leftovers are cleaned up, never read.
 pub const BRANCH_PREFIX: &str = "claude/neil-status/";
 
+/// `prompt_sha` of a session Neil adopted (never one Neil started): marks it as discovered.
+/// A branch without trailers stores its `branch:<repo>#<branch>` key there instead.
+pub const ADOPTED_MARK: &str = "discovered";
+
+/// True for a row [`ADOPTED_MARK`] or a branch key was stored on.
+pub fn is_adopted(prompt_sha: &str) -> bool {
+    prompt_sha == ADOPTED_MARK || prompt_sha.starts_with("branch:")
+}
+
 /// The id part of a session id (`cse_X` / `session_X` → `X`), used by leftover status refs.
 pub fn ref_id(cloud_session_id: &str) -> Option<&str> {
     if !crate::claude_ai::valid_session_id(cloud_session_id) {
