@@ -17,6 +17,8 @@ pub enum Cmd {
     Resume(SessionId),
     /// Follow an ended cloud session again: attach live or teleport it here.
     FollowCloud(SessionId, neil_orchestrator::CloudFollow),
+    /// The local terminal of the cloud hand-off (the GUI hosts it).
+    Local(crate::view::LocalCmd),
     Answer {
         guard: PtyGuard,
         a: Answer,
@@ -1173,6 +1175,12 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             vec![]
         }
         Action::ResumeSession(id) => vec![Cmd::Resume(id)],
+        a @ (Action::LocalRun
+        | Action::LocalSkip
+        | Action::LocalResult
+        | Action::LocalReturn
+        | Action::LocalPreviewClose
+        | Action::LocalClose) => crate::view::reduce_local(st, a, ctx),
         Action::CloudAttach | Action::CloudTeleport => {
             let Some(v) = selected_view(st, ctx) else {
                 return vec![];
@@ -1493,6 +1501,13 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             let Some(id) = st.selected.clone() else {
                 return toast(st, "No session selected");
             };
+            // A cloud session that asks you to run something locally: Enter opens it.
+            if !(ctx.has_decision)(&id)
+                && matches!(ans, Answer::Enter)
+                && crate::view::local_card_for(st, ctx).is_some()
+            {
+                return crate::view::reduce_local(st, Action::LocalRun, ctx);
+            }
             if !(ctx.has_decision)(&id) {
                 return toast(st, "No pending prompt on this session");
             }
@@ -1541,7 +1556,11 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         },
         // Terminal focus: keys go to the terminal as typed (the shell encodes and sends
         // them); the live screen is shown, never history.
-        Action::TermFocus => match st.selected.clone().filter(|id| (ctx.guard)(id).is_some()) {
+        Action::TermFocus => match st
+            .selected
+            .clone()
+            .filter(|id| (ctx.guard)(id).is_some() || st.cloud_loop.shell_for(id))
+        {
             Some(id) => {
                 st.mode = Mode::Terminal { id };
                 st.term_back = 0;

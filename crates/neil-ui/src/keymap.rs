@@ -127,6 +127,19 @@ pub enum Action {
     CloudAttach,
     /// Continue the selected cloud session here with `claude --teleport <id>` (palette).
     CloudTeleport,
+    /// Cloud hand-off (roadmap-next 4.2): open the local terminal of the selected cloud
+    /// session with the command it asks for pre-filled. Never run: the user presses Enter.
+    LocalRun,
+    /// Hide the selected cloud session's request to run something locally.
+    LocalSkip,
+    /// Preview the local terminal's output as the result: the exact text that may leave.
+    LocalResult,
+    /// Copy the previewed result and open the session on claude.ai (route R3).
+    LocalReturn,
+    /// Close the result preview without sending anything.
+    LocalPreviewClose,
+    /// Close the local terminal (stops its shell).
+    LocalClose,
     /// Start a workflow by name (palette; not bindable).
     RunWorkflow(String),
     /// Run now / enable / disable a workflow's schedule (palette; not bindable).

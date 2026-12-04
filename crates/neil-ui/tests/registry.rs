@@ -280,6 +280,9 @@ fn the_config_names_are_the_ones_users_already_have() {
         "settings.open_file",
         "settings.pause",
         "settings.test",
+        "local_run",
+        "local_skip",
+        "local_result",
     ];
     want.sort();
     assert_eq!(got, want);

@@ -2594,6 +2594,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         Cmd::FollowCloud(id, neil_orchestrator::CloudFollow::Teleport) => {
             format!("Teleporting here{}", name(id))
         }
+        Cmd::Local(_) => return None,
         Cmd::Archive(id) => format!("Archived{}", name(id)),
         Cmd::Unarchive(id) => format!("Back in the fleet:{}", name(id)),
         Cmd::Terminate(id) => format!("Terminating{}", name(id)),
@@ -2840,4 +2841,253 @@ pub fn inspector_blocks(
 /// Height the inspector may use in a window `h` logical px tall (bars, padding).
 pub fn inspector_px(h: f32) -> f32 {
     h - 40.0 - 28.0 - 12.0
+}
+
+// ---- Cloud to local hand-off (roadmap-next 4.2 steps 3-5) ----
+
+use neil_orchestrator::handoff::{self, Capture, LocalRequest, Route, RouteCaps};
+
+/// The hand-off as the window holds it. The request is read off the UI thread when a
+/// `cloud_waiting` row is opened (one transcript read per state); the shell itself lives in
+/// the GUI (`gui/terminal.rs`), this is what the views draw.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CloudLoop {
+    /// The local request of the selected session, with the session it was read for.
+    pub req: Option<(SessionId, LocalRequest)>,
+    /// Requests the user skipped: (session, command).
+    pub skipped: BTreeSet<(SessionId, String)>,
+    /// The local terminal, while one is open (one at a time).
+    pub shell: Option<LocalTab>,
+    /// The result preview, while it is open.
+    pub preview: Option<ResultPreview>,
+}
+
+impl CloudLoop {
+    /// The local terminal is open for `id`.
+    pub fn shell_for(&self, id: &SessionId) -> bool {
+        self.shell.as_ref().is_some_and(|t| &t.for_id == id)
+    }
+}
+
+/// The local terminal tab of one cloud session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalTab {
+    pub for_id: SessionId,
+    /// Working directory as shown (`~/src/app`).
+    pub dir: String,
+    /// The command that was pre-filled (empty: nothing could be pre-filled).
+    pub command: String,
+    /// The shell ended (the tab stays until closed, its output can still be used).
+    pub ended: bool,
+}
+
+/// The exact text that would leave the machine, and how it would go back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResultPreview {
+    pub for_id: SessionId,
+    pub capture: Capture,
+    /// Routes the login allows, best first, each with the line that says why.
+    pub routes: Vec<(Route, &'static str)>,
+}
+
+/// What the GUI does for the hand-off (it hosts the shell).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalCmd {
+    /// Start the user's shell for `for_id` in the session's checkout (validated against the
+    /// profile's roots; else the profile's folder) and pre-fill `command`. Never run.
+    Open {
+        for_id: SessionId,
+        profile: String,
+        work_dir: Option<String>,
+        command: String,
+    },
+    /// Read the terminal's output since the command, redacted and cut, into the preview.
+    Capture(SessionId),
+    /// Stop the shell.
+    Close,
+}
+
+/// The request card of the selected session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalCard {
+    pub question: String,
+    pub command: String,
+    /// "Asked to run this locally" (a ` ```neil-run ` block) or a guess from the words.
+    pub explicit: bool,
+    /// A login, password or code: only a person can type it.
+    pub needs_person: bool,
+    /// The local terminal is open for this session.
+    pub open: bool,
+    /// Buttons, primary first.
+    pub actions: Vec<Choice>,
+}
+
+/// The card is shown for the selected `cloud_waiting` session with a request not skipped.
+pub fn local_card_for(st: &UiState, ctx: &crate::ReduceCtx) -> Option<LocalCard> {
+    let v = st.selected.as_ref().and_then(|id| (ctx.view)(id))?;
+    local_card(st, &v, &Keymap::defaults())
+}
+
+/// [`local_card_for`] for a known view; `km` names the keys.
+pub fn local_card(st: &UiState, v: &SessionView, km: &Keymap) -> Option<LocalCard> {
+    let (id, r) = st.cloud_loop.req.as_ref()?;
+    let open = st.cloud_loop.shell_for(id);
+    if id != &v.facts.id
+        || (!open && v.facts.state != "cloud_waiting")
+        || st
+            .cloud_loop
+            .skipped
+            .contains(&(id.clone(), r.command.clone()))
+    {
+        return None;
+    }
+    let key = |a: &Action, k: &str| km.key_for(a).unwrap_or_else(|| k.into());
+    let choice = |a: Action, keys: String, label: &str, primary| Choice {
+        keys,
+        label: label.into(),
+        action: a,
+        primary,
+    };
+    let actions = if open {
+        vec![
+            choice(
+                Action::TermFocus,
+                key(&Action::TermFocus, "t"),
+                "type in the local terminal",
+                false,
+            ),
+            choice(
+                Action::LocalResult,
+                key(&Action::LocalResult, "Ctrl+Enter"),
+                "use its output as the result",
+                true,
+            ),
+            choice(Action::LocalClose, String::new(), "close terminal", false),
+        ]
+    } else {
+        vec![
+            choice(
+                Action::LocalRun,
+                "Enter".into(),
+                "open a local terminal with it",
+                true,
+            ),
+            choice(
+                Action::OpenClaude,
+                key(&Action::OpenClaude, "Shift+O"),
+                "open on claude.ai",
+                false,
+            ),
+            choice(
+                Action::LocalSkip,
+                key(&Action::LocalSkip, "Shift+X"),
+                "skip",
+                false,
+            ),
+        ]
+    };
+    Some(LocalCard {
+        question: r.question.clone(),
+        command: r.command.clone(),
+        explicit: r.explicit,
+        needs_person: handoff::needs_person(&r.command),
+        open,
+        actions,
+    })
+}
+
+/// Return routes for a session: attach when the account allows it; Remote Control is not
+/// offered yet (its serve flow is a later step), so copy is the fallback.
+pub fn local_routes(st: &UiState, v: &SessionView, command: &str) -> Vec<(Route, &'static str)> {
+    handoff::routes(RouteCaps {
+        remote_control: false,
+        checkout: v.work_dir.is_some(),
+        // R2 needs the `SendCloud` verb (not built yet): only copy is offered for now.
+        attach: false,
+        needs_person: handoff::needs_person(command),
+    })
+    .into_iter()
+    .filter(|(r, _)| *r == Route::Copy || !st.attach_unavailable.contains(&v.profile))
+    .collect()
+}
+
+/// The hand-off actions. Pure: the shell is started, read and stopped by the GUI.
+pub fn reduce_local(st: &mut UiState, a: Action, ctx: &crate::ReduceCtx) -> Vec<crate::Cmd> {
+    use crate::{Cmd, Toast};
+    let warn = |st: &mut UiState, m: &str| {
+        st.toast = Some(Toast::warn(m));
+        vec![]
+    };
+    let sel = st.selected.clone();
+    let view = sel.as_ref().and_then(|id| (ctx.view)(id));
+    match a {
+        Action::LocalRun => {
+            let (Some(v), Some(card)) = (view, local_card_for(st, ctx)) else {
+                return warn(st, "This session does not ask you to run anything locally");
+            };
+            if card.open {
+                st.mode = Mode::Terminal { id: v.facts.id };
+                return vec![];
+            }
+            if let Some(t) = &st.cloud_loop.shell {
+                let other = t.for_id.clone();
+                let name = (ctx.view)(&other).map_or_else(String::new, |o| o.title);
+                return warn(
+                    st,
+                    &format!("A local terminal is open for {name:?}: close it first"),
+                );
+            }
+            vec![Cmd::Local(LocalCmd::Open {
+                for_id: v.facts.id,
+                profile: v.profile,
+                work_dir: v.work_dir,
+                command: card.command,
+            })]
+        }
+        Action::LocalSkip => {
+            match st.cloud_loop.req.clone() {
+                Some((id, r)) if Some(&id) == sel.as_ref() => {
+                    st.cloud_loop.skipped.insert((id, r.command));
+                    st.toast = Some(Toast::ok("Skipped — the session keeps waiting"));
+                }
+                _ => st.toast = Some(Toast::warn("Nothing to skip on this session")),
+            }
+            vec![]
+        }
+        Action::LocalResult => match st.cloud_loop.shell.as_ref().map(|t| t.for_id.clone()) {
+            Some(id) => vec![Cmd::Local(LocalCmd::Capture(id))],
+            None => warn(st, "No local terminal is open"),
+        },
+        Action::LocalReturn => {
+            let Some(p) = st.cloud_loop.preview.take() else {
+                return vec![];
+            };
+            let v = (ctx.view)(&p.for_id);
+            let mut out = vec![Cmd::CopyText(p.capture.text)];
+            match v.as_ref().and_then(crate::profiles::session_link) {
+                Some(link) => out.push(Cmd::OpenClaude {
+                    link,
+                    profile: v
+                        .map_or_else(String::new, |v| crate::profiles::label_of(st, &v.profile)),
+                }),
+                None => st.toast = Some(Toast::warn(crate::profiles::NO_LINK)),
+            }
+            out
+        }
+        Action::LocalPreviewClose => {
+            st.cloud_loop.preview = None;
+            vec![]
+        }
+        Action::LocalClose => {
+            st.cloud_loop.preview = None;
+            if st.cloud_loop.shell.take().is_none() {
+                return vec![];
+            }
+            if matches!(st.mode, Mode::Terminal { .. }) {
+                st.mode = Mode::Normal;
+            }
+            vec![Cmd::Local(LocalCmd::Close)]
+        }
+        _ => vec![],
+    }
 }

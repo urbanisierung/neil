@@ -980,6 +980,78 @@ const CORE: &[ActionSpec] = &[
         NO
     ),
     sp!(
+        Action::LocalRun,
+        "local_run",
+        "run what a cloud session asks in a local terminal",
+        &["shift+r"],
+        SESSIONS,
+        false,
+        Some("Session"),
+        Some((
+            "Sessions",
+            "cloud asks to run locally: open a local terminal with it (Enter too)"
+        )),
+        Some("on the cloud request card and the local terminal tab")
+    ),
+    sp!(
+        Action::LocalSkip,
+        "local_skip",
+        "skip a cloud session's local request",
+        &["shift+x"],
+        SESSIONS,
+        false,
+        Some("Session"),
+        Some(("Sessions", "skip the cloud session's local request")),
+        Some("on the cloud request card and the local terminal tab")
+    ),
+    sp!(
+        Action::LocalResult,
+        "local_result",
+        "preview the local terminal's output as the result",
+        &["ctrl+enter"],
+        SESSIONS,
+        false,
+        Some("Session"),
+        Some((
+            "Sessions",
+            "local terminal: preview its output as the result"
+        )),
+        Some("on the cloud request card and the local terminal tab")
+    ),
+    sp!(
+        Action::LocalReturn,
+        "",
+        "copy the result and open claude.ai",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        Some("on the cloud request card and the local terminal tab")
+    ),
+    sp!(
+        Action::LocalPreviewClose,
+        "",
+        "close the result preview",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        Some("on the cloud request card and the local terminal tab")
+    ),
+    sp!(
+        Action::LocalClose,
+        "",
+        "close the local terminal",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        Some("on the cloud request card and the local terminal tab")
+    ),
+    sp!(
         Action::CloudTeleport,
         "",
         "teleport a cloud session",
@@ -1620,6 +1692,12 @@ kinds! {
     Action::ResumeSession(_) => "ResumeSession",
     Action::CloudAttach => "CloudAttach",
     Action::CloudTeleport => "CloudTeleport",
+    Action::LocalRun => "LocalRun",
+    Action::LocalSkip => "LocalSkip",
+    Action::LocalResult => "LocalResult",
+    Action::LocalReturn => "LocalReturn",
+    Action::LocalPreviewClose => "LocalPreviewClose",
+    Action::LocalClose => "LocalClose",
     Action::RunWorkflow(_) => "RunWorkflow",
     Action::Schedule(..) => "Schedule",
     Action::SubPause(..) => "SubPause",

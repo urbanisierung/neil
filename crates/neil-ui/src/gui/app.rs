@@ -113,7 +113,8 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::OpenCapabilities
         | Cmd::OpenCloudGuide
         | Cmd::ConfigureWithClaude(_)
-        | Cmd::ApplyQuickFix(_) => Ok(()),
+        | Cmd::ApplyQuickFix(_)
+        | Cmd::Local(_) => Ok(()),
     };
     r.map_err(|e| neil_orchestrator::error_chain(&e))
 }

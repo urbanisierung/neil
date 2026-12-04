@@ -420,6 +420,8 @@ pub struct UiState {
     /// State and data of the views other than Sessions (Sessions is the fields above).
     /// Kept for the life of the process: nothing reloads on a switch.
     pub hub: crate::views::Hub,
+    /// Cloud to local hand-off: request card, local terminal tab, result preview.
+    pub cloud_loop: crate::view::CloudLoop,
 }
 
 /// A palette command a plugin contributed (from its manifest; listing it never calls

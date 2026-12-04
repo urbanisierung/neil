@@ -75,3 +75,180 @@ fn usage_pill_falls_back_to_every_profile() {
     assert_eq!(usage_pill(&st).label, "5h 50% · 14:20");
     let _ = cfg();
 }
+
+// ---- local request card, terminal tab, preview ----
+
+use neil_core::{Location, SessionId};
+use neil_orchestrator::handoff::{Capture, LocalRequest};
+use neil_runner::PtyGuard;
+use neil_ui::view::{LocalCmd, LocalTab, ResultPreview};
+use neil_ui::{Action, Cmd, Mode, ReduceCtx, reduce};
+
+const ID: &str = "01890000-0000-7000-8000-000000000001";
+
+fn no_guard(_: &SessionId) -> Option<PtyGuard> {
+    None
+}
+
+fn waiting() -> neil_board::SessionView {
+    let mut v = view(ID, Light::Red, "cloud_waiting", None);
+    v.location = Location::Cloud;
+    v.facts.status = "exited".into();
+    v.cloud_session_id = Some("session_01AbCdEfGhIjKl".into());
+    v.work_dir = Some("/home/u/src/api".into());
+    v
+}
+
+fn req() -> LocalRequest {
+    LocalRequest {
+        question: "Please run the migration on your machine".into(),
+        command: "npm run migrate".into(),
+        explicit: true,
+    }
+}
+
+fn state() -> UiState {
+    let mut st = UiState {
+        selected: Some(sid(ID)),
+        ..Default::default()
+    };
+    st.cloud_loop.req = Some((sid(ID), req()));
+    st
+}
+
+fn run(st: &mut UiState, v: &neil_board::SessionView, a: Action) -> Vec<Cmd> {
+    let c = cfg();
+    let vv = v.clone();
+    let view_of = move |_: &SessionId| Some(vv.clone());
+    let ctx = ReduceCtx {
+        cfg: &c,
+        guard: &no_guard,
+        has_decision: &|_| false,
+        view: &view_of,
+        screen: &|_| None,
+        now: 0,
+    };
+    reduce(st, a, &ctx)
+}
+
+#[test]
+fn card_shows_for_a_waiting_cloud_session_only() {
+    let (st, km) = (state(), neil_ui::Keymap::defaults());
+    let c = neil_ui::view::local_card(&st, &waiting(), &km).expect("card");
+    assert_eq!(c.command, "npm run migrate");
+    assert!(c.explicit && !c.open && !c.needs_person);
+    assert_eq!(c.actions[0].action, Action::LocalRun);
+    assert!(c.actions[0].primary);
+    let mut busy = waiting();
+    busy.facts.state = "cloud_busy".into();
+    assert!(neil_ui::view::local_card(&st, &busy, &km).is_none());
+    // a request read for another session never shows
+    let mut other = waiting();
+    other.facts.id = sid("01890000-0000-7000-8000-000000000002");
+    assert!(neil_ui::view::local_card(&st, &other, &km).is_none());
+}
+
+#[test]
+fn enter_opens_the_local_terminal_prefilled_never_run() {
+    let mut st = state();
+    let cmds = run(&mut st, &waiting(), Action::AnswerEnter);
+    match &cmds[..] {
+        [
+            Cmd::Local(LocalCmd::Open {
+                for_id,
+                profile,
+                work_dir,
+                command,
+            }),
+        ] => {
+            assert_eq!(for_id, &sid(ID));
+            assert_eq!(profile, &waiting().profile);
+            assert_eq!(work_dir.as_deref(), Some("/home/u/src/api"));
+            assert_eq!(command, "npm run migrate");
+        }
+        c => panic!("{c:?}"),
+    }
+    // nothing is started by the reducer itself
+    assert!(st.cloud_loop.shell.is_none());
+}
+
+#[test]
+fn skip_hides_the_card_and_keeps_the_session_waiting() {
+    let mut st = state();
+    assert!(run(&mut st, &waiting(), Action::LocalSkip).is_empty());
+    let km = neil_ui::Keymap::defaults();
+    assert!(neil_ui::view::local_card(&st, &waiting(), &km).is_none());
+    // Enter is a plain "no pending prompt" again
+    assert!(run(&mut st, &waiting(), Action::AnswerEnter).is_empty());
+}
+
+#[test]
+fn one_local_terminal_at_a_time_and_focus_reaches_it() {
+    let mut st = state();
+    st.cloud_loop.shell = Some(LocalTab {
+        for_id: sid("01890000-0000-7000-8000-000000000002"),
+        dir: "~/x".into(),
+        command: String::new(),
+        ended: false,
+    });
+    assert!(run(&mut st, &waiting(), Action::LocalRun).is_empty());
+    assert!(st.toast.as_ref().unwrap().text.contains("close it first"));
+    // its own terminal: focus works although the session has no PTY here
+    st.cloud_loop.shell.as_mut().unwrap().for_id = sid(ID);
+    assert!(run(&mut st, &waiting(), Action::TermFocus).is_empty());
+    assert!(matches!(&st.mode, Mode::Terminal { id } if *id == sid(ID)));
+    let km = neil_ui::Keymap::defaults();
+    let c = neil_ui::view::local_card(&st, &waiting(), &km).unwrap();
+    assert!(c.open);
+    assert!(
+        c.actions
+            .iter()
+            .any(|a| a.action == Action::LocalResult && a.primary)
+    );
+    // close: the shell stops, focus ends
+    let cmds = run(&mut st, &waiting(), Action::LocalClose);
+    assert!(matches!(&cmds[..], [Cmd::Local(LocalCmd::Close)]));
+    assert!(st.cloud_loop.shell.is_none());
+    assert!(matches!(st.mode, Mode::Normal));
+}
+
+#[test]
+fn the_result_is_previewed_then_copied_and_claude_ai_opened() {
+    let mut st = state();
+    assert!(
+        run(&mut st, &waiting(), Action::LocalResult).is_empty(),
+        "no terminal"
+    );
+    st.cloud_loop.shell = Some(LocalTab {
+        for_id: sid(ID),
+        dir: "~/src/api".into(),
+        command: "npm run migrate".into(),
+        ended: false,
+    });
+    let cmds = run(&mut st, &waiting(), Action::LocalResult);
+    assert!(matches!(&cmds[..], [Cmd::Local(LocalCmd::Capture(i))] if *i == sid(ID)));
+    st.cloud_loop.preview = Some(ResultPreview {
+        for_id: sid(ID),
+        capture: Capture {
+            text: "migrated 3".into(),
+            cut: false,
+        },
+        routes: neil_ui::view::local_routes(&st, &waiting(), "npm run migrate"),
+    });
+    let cmds = run(&mut st, &waiting(), Action::LocalReturn);
+    assert!(
+        matches!(&cmds[..], [Cmd::CopyText(t), Cmd::OpenClaude { .. }] if t == "migrated 3"),
+        "{cmds:?}"
+    );
+    assert!(st.cloud_loop.preview.is_none());
+}
+
+#[test]
+fn routes_end_with_copy() {
+    let st = state();
+    let r = neil_ui::view::local_routes(&st, &waiting(), "npm login");
+    assert_eq!(
+        r.last().map(|x| x.0),
+        Some(neil_orchestrator::handoff::Route::Copy)
+    );
+}

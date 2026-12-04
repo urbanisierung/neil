@@ -1,4 +1,4 @@
-## default_bindings (117)
+## default_bindings (120)
   => Settings(Toggle)
 $ => Ledger(ToggleUsd)
 * => Settings(MakeDefault)
@@ -26,6 +26,7 @@ ctrl+5 => GoView(Diary)
 ctrl+6 => GoView(Settings)
 ctrl+= => ZoomIn
 ctrl+e => Settings(OpenFile)
+ctrl+enter => LocalResult
 ctrl+f => SearchOpen
 ctrl+g => SearchNext
 ctrl+k => OpenWizard("spawn")
@@ -94,6 +95,7 @@ shift+m => OpenMemory
 shift+n => ToggleNotices
 shift+o => OpenClaude
 shift+p => ProfilePicker
+shift+r => LocalRun
 shift+r => Settings(Rename)
 shift+s => Diary(Summarise)
 shift+s => ToggleInfo
@@ -101,6 +103,7 @@ shift+space => Feed(MarkAllRead)
 shift+t => AssignTopic
 shift+t => Diary(Topic)
 shift+tab => ViewPrev
+shift+x => LocalSkip
 shift+z => SnoozeCustom
 space => Feed(MarkRead)
 t => Settings(Test)
@@ -273,6 +276,9 @@ a | archive / unarchive (marked: all)
 Ctrl+Z | undo archive (while its toast shows)
 x | terminate (asks first)
 Shift+D | attach to a cloud session
+Shift+R | run what a cloud session asks in a local terminal
+Shift+X | skip a cloud session's local request
+Ctrl+Enter | preview the local terminal's output as the result
 # Sessions
 j | next session
 k | previous session
@@ -392,6 +398,7 @@ n | answer no
 t | type straight into the terminal
 y | answer yes to the pending prompt
 # Sessions
+Ctrl+Enter | local terminal: preview its output as the result
 Ctrl+K | wizard: spawn
 Ctrl+Z | undo the last archive (while its toast shows)
 Shift+D | attach to cloud session (claude --cloud)
@@ -401,7 +408,9 @@ Shift+L | add a learning
 Shift+M | memory files of the repo
 Shift+O | open session on claude.ai
 Shift+P | switch profile for new sessions
+Shift+R | cloud asks to run locally: open a local terminal with it (Enter too)
 Shift+T | assign a topic
+Shift+X | skip the cloud session's local request
 Shift+Z | snooze for… (45m, 2h, 3d)
 Space | mark for a bulk action
 a | archive / unarchive (marked: all of them)

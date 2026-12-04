@@ -173,6 +173,9 @@ The fleet. Session keys (`a`, `y`, `x`, …) work only here. Rail on the left, t
 | `shift+a` | after an answer, go to the next |
 | `shift+b` | screenshot of a URL (Narro) |
 | `shift+d` | attach to cloud session (claude --cloud) |
+| `shift+r` | cloud asks to run locally: open a local terminal with it (Enter too) |
+| `shift+x` | skip the cloud session's local request |
+| `ctrl+enter` | local terminal: preview its output as the result |
 | `shift+i` | inbox: all that needs you |
 | `shift+j` | mark and extend down |
 | `shift+k` | mark and extend up |
@@ -192,6 +195,19 @@ The fleet. Session keys (`a`, `y`, `x`, …) work only here. Rail on the left, t
 | `z` | snooze 1 h / wake (marked: all) |
 
 **Cloud sessions found by Neil.** (Rows listed by the `cloud_api` source carry the `cloud` badge, not `discovered`: `discovered` only means "guessed from GitHub". A `cloud_waiting` row is red, counts in "need you" and is a stop for `g`. In the centre pane `Shift+D` runs `claude --cloud <id>` in a Neil terminal — the primary action when the session waits for you — next to `Shift+O` "open on claude.ai". The timeline shows what changed, e.g. "busy → waiting for you".) A cloud session you started on your phone or the web appears as a row with a quiet `discovered` mark (next to the `local` / `cloud` badge). Its light follows push activity, not the turn: `cloud_active` (green, last commit under 15 min), `cloud_quiet` (grey, under 24 h; not counted as review), `cloud_stale` (grey, dimmed), `cloud_pr` (PR open) and `cloud_done` (branch gone). Sessions on the same branch are drawn as children of the oldest one. Hover the indent line: "same branch (inferred)". It is a guess from the branch, not a real parent link. Every child row keeps its own light. See [CLOUD_FOLLOW.md](CLOUD_FOLLOW.md).
+
+**A cloud session asks you to run something locally.** When a `cloud_waiting` row is opened, Neil reads the last page of its transcript once (off the UI thread; never polled again until the session's state changes). If the last answer holds a ` ```neil-run ` block, or a shell block with words such as "on your machine", the inspector shows the card **Asks you to run locally**: the question, the command, and whether it was asked for explicitly or is a guess. The guess is a hint; you decide.
+
+| Key | What happens |
+|---|---|
+| **Enter** or **Shift+R** | A **local terminal** opens in the centre pane: your own `$SHELL`, in the session's checkout (checked against the profile's folders; else the profile's folder). The command is pasted into the prompt line and **not started**: you read it and press Enter. Keys go to the terminal; `Ctrl+Shift+T` leaves it, `t` goes back in. |
+| **Shift+O** | Open the session on claude.ai instead. |
+| **Shift+X** | Skip: the card goes away, the session keeps waiting. |
+| **Ctrl+Enter** | In the local terminal: **preview the result**, the output since you pressed Enter, without control sequences, secrets masked, cut to 8 KB (first and last lines kept). The preview shows the exact text that would leave the machine. `Enter` copies it and opens the session on claude.ai; `Esc` closes the preview and sends nothing. |
+
+Neil never runs a command a cloud session asks for: only your Enter in the terminal does. Neil reads no token; the shell gets only Neil's environment allowlist. One local terminal is open at a time; close it from its tab (`close`) or the palette. A command only a person can type (a login, a password, a one-time code) is marked on the card. See [CLOUD_FOLLOW.md](CLOUD_FOLLOW.md).
+
+**Usage pill.** The top bar shows the active profile's plan limits, `5h 62% · 14:20  7d 31% · Thu`: quiet below 75 %, amber from 75 %, red from 90 % or when a limit was hit, grey when older than 15 minutes. Without data it reads `usage: unknown`. Click it (or `Ctrl+4`) to open the Ledger. On a narrow window a quiet pill is dropped before the profile chip; an amber or red one always stays.
 
 **Status layer (opt-in, `status_ref = true`).** With the hook installed in the cloud environment, a busy / idle / done light (`cloud_busy` green, `cloud_idle` blue, `cloud_done` grey) replaces the commit-time one (never `cloud_pr`). Three more things appear:
 
