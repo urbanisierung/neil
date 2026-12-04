@@ -105,6 +105,8 @@ pub enum ApiPath {
     ClaudeRefs(RepoSlug),
     /// The newest 50 commits of one `claude/*` branch.
     BranchCommits(RepoSlug, ClaudeBranch),
+    /// `status.json` on the optional status ref `claude/neil-status/<id>` of a cloud session.
+    StatusFile(RepoSlug, CloudSessionRef),
 }
 impl ApiPath {
     pub fn repo(&self) -> Option<&RepoSlug> {
@@ -112,7 +114,8 @@ impl ApiPath {
             ApiPath::RepoEvents(r)
             | ApiPath::FailedRuns(r)
             | ApiPath::ClaudeRefs(r)
-            | ApiPath::BranchCommits(r, _) => Some(r),
+            | ApiPath::BranchCommits(r, _)
+            | ApiPath::StatusFile(r, _) => Some(r),
             ApiPath::User | ApiPath::UserEvents(_) => None,
         }
     }
@@ -126,6 +129,11 @@ impl ApiPath {
             ApiPath::UserEvents(l) => format!("users/{l}/events?per_page=100"),
             ApiPath::ClaudeRefs(r) => format!("repos/{r}/git/matching-refs/heads/claude/"),
             ApiPath::BranchCommits(r, b) => format!("repos/{r}/commits?sha={b}&per_page=50"),
+            ApiPath::StatusFile(r, s) => format!(
+                "repos/{r}/contents/{}?ref={}",
+                neil_core::cloud_hook::STATUS_FILE,
+                status_branch_of(s)
+            ),
         }
     }
 }
@@ -263,6 +271,12 @@ pub enum Shape {
         dir: SafeDir,
         session: CloudSessionRef,
     },
+    /// Delete one status ref through the API (`gh api -X DELETE`): the only ref Neil's own
+    /// hook creates; the path is fixed to the `claude/neil-status/` prefix + a valid id.
+    GhApiDeleteStatus {
+        repo: RepoSlug,
+        session: CloudSessionRef,
+    },
     /// Open PRs the signed-in user authored or must review (`@me` is a literal for `gh`).
     /// Read-only.
     GhSearchPrs {
@@ -321,6 +335,7 @@ impl Shape {
         "git_rev_parse",
         "git_status",
         "git_delete_status",
+        "gh_api_delete_status",
         "gh_search_prs",
     ];
     pub const WRITE_NAMES: &'static [&'static str] = &[
@@ -345,6 +360,7 @@ impl Shape {
             Shape::GitRevParse { .. } => "git_rev_parse",
             Shape::GitStatus { .. } => "git_status",
             Shape::GitDeleteStatus { .. } => "git_delete_status",
+            Shape::GhApiDeleteStatus { .. } => "gh_api_delete_status",
             Shape::GhSearchPrs { .. } => "gh_search_prs",
         }
     }
@@ -383,6 +399,7 @@ impl Shape {
     pub fn validate(&self) -> Result<(), ArgError> {
         let repo = match self {
             Shape::GhApiGet { path, .. } => path.repo(),
+            Shape::GhApiDeleteStatus { repo, .. } => Some(repo),
             _ => None,
         };
         if let Some(pr) = self.pr()
@@ -544,6 +561,16 @@ impl Shape {
             }
             Shape::GitRevParse { dir } => ("git", git(dir, &["rev-parse", "HEAD"]), None),
             Shape::GitStatus { dir } => ("git", git(dir, &["status", "--porcelain=v1"]), None),
+            Shape::GhApiDeleteStatus { repo, session } => (
+                "gh",
+                vec![
+                    "api".into(),
+                    "-X".into(),
+                    "DELETE".into(),
+                    format!("repos/{repo}/git/refs/heads/{}", status_branch_of(session)),
+                ],
+                None,
+            ),
             Shape::GitDeleteStatus { dir, session } => {
                 let r = status_ref(session);
                 (
@@ -581,6 +608,12 @@ fn status_ref(session: &CloudSessionRef) -> String {
     )
 }
 
+/// `claude/neil-status/<id>` of a cloud session.
+fn status_branch_of(session: &CloudSessionRef) -> String {
+    let id = neil_core::cloud_discovery::ref_id(session.as_str()).unwrap_or_default();
+    neil_core::cloud_discovery::status_branch(id)
+}
+
 /// Defence in depth over every rendered argv.
 pub fn deny_scan(r: &Rendered) -> Result<(), RunnerError> {
     deny_scan_for(r.shape, r.program, &r.argv).map_err(|why| RunnerError::Denied {
@@ -593,6 +626,30 @@ pub fn deny_scan(r: &Rendered) -> Result<(), RunnerError> {
 /// its argv must end in exactly `push origin --delete refs/heads/claude/neil-status/<id>`
 /// (the id a plain token); everything before that is scanned as usual.
 pub fn deny_scan_for(shape: &str, program: &str, argv: &[String]) -> Result<(), String> {
+    if shape == "gh_api_delete_status" {
+        // exactly `gh api -X DELETE repos/<o>/<r>/git/refs/heads/claude/neil-status/<id>`
+        let ok = program == "gh"
+            && argv.len() == 4
+            && argv[..3] == ["api", "-X", "DELETE"]
+            && argv[3]
+                .strip_prefix("repos/")
+                .and_then(|p| p.split_once("/git/refs/heads/"))
+                .is_some_and(|(repo, b)| {
+                    repo.split('/').count() == 2
+                        && b.strip_prefix(neil_core::cloud_discovery::BRANCH_PREFIX)
+                            .is_some_and(|id| {
+                                !id.is_empty()
+                                    && id
+                                        .bytes()
+                                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                            })
+                });
+        return if ok {
+            Ok(())
+        } else {
+            Err("not the status-ref delete".into())
+        };
+    }
     if shape != "git_delete_status" {
         return deny_scan_argv(program, argv);
     }

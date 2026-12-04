@@ -71,6 +71,10 @@ fn all(d: &SafeDir) -> Vec<Shape> {
             dir: d.clone(),
             session: shape::CloudSessionRef::new("session_01AbCdEfGhIj").unwrap(),
         },
+        Shape::GhApiDeleteStatus {
+            repo: repo(),
+            session: shape::CloudSessionRef::new("session_01AbCdEfGhIj").unwrap(),
+        },
         Shape::GhSearchPrs {
             role: PrSearchRole::Author,
         },
@@ -93,6 +97,7 @@ fn _exhaustive(x: &Shape) {
         | Shape::GitRevParse { .. }
         | Shape::GitStatus { .. }
         | Shape::GitDeleteStatus { .. }
+        | Shape::GhApiDeleteStatus { .. }
         | Shape::GhSearchPrs { .. } => {}
     }
 }
@@ -103,7 +108,7 @@ fn names_cover_all_variants() {
     let got: BTreeSet<_> = all(&d).iter().map(Shape::name).collect();
     let want: BTreeSet<_> = Shape::NAMES.iter().copied().collect();
     assert_eq!(got, want);
-    assert_eq!(Shape::NAMES.len(), 14);
+    assert_eq!(Shape::NAMES.len(), 15);
     for w in Shape::WRITE_NAMES {
         assert!(Shape::NAMES.contains(w));
     }
@@ -799,7 +804,13 @@ fn cloud_discovery_api_paths() {
         path(ApiPath::BranchCommits(r.clone(), b.clone())),
         "repos/acme/api/commits?sha=claude/adoring-franklin-auyz4s&per_page=50"
     );
+    let sess = shape::CloudSessionRef::new("session_01AbCdEfGhIj").unwrap();
+    assert_eq!(
+        path(ApiPath::StatusFile(r.clone(), sess.clone())),
+        "repos/acme/api/contents/status.json?ref=claude/neil-status/01AbCdEfGhIj"
+    );
     for p in [
+        ApiPath::StatusFile(r.clone(), sess),
         ApiPath::User,
         ApiPath::UserEvents(Login::new("octo").unwrap()),
         ApiPath::ClaudeRefs(r.clone()),
@@ -824,4 +835,51 @@ fn cloud_discovery_api_paths() {
         assert!(ClaudeBranch::new(bad).is_err(), "{bad:?}");
     }
     assert!(Login::new("-x").is_err() && Login::new("a/b").is_err());
+}
+
+#[test]
+fn api_status_delete_is_fixed_to_the_status_prefix() {
+    let sh = Shape::GhApiDeleteStatus {
+        repo: repo(),
+        session: shape::CloudSessionRef::new("cse_01AbCdEfGhIj").unwrap(),
+    };
+    sh.validate().unwrap();
+    let r = sh.render();
+    assert_eq!(
+        r.argv(),
+        s(&[
+            "api",
+            "-X",
+            "DELETE",
+            "repos/acme/api/git/refs/heads/claude/neil-status/01AbCdEfGhIj"
+        ])
+    );
+    assert!(deny_scan(&r).is_ok());
+    // the generic scan has no business with it, and nothing else may carry a DELETE
+    assert!(!Shape::WRITE_NAMES.contains(&"gh_api_delete_status"));
+    for bad in [
+        "repos/acme/api/git/refs/heads/main",
+        "repos/acme/api/git/refs/heads/claude/other",
+        "repos/acme/api/git/refs/heads/claude/neil-status/",
+        "repos/acme/api/git/refs/heads/claude/neil-status/a/b",
+        "repos/acme/api/git/refs/heads/claude/neil-status/a b",
+        "repos/acme/api/issues/1",
+    ] {
+        let v = s(&["api", "-X", "DELETE", bad]);
+        assert!(
+            shape::deny_scan_for("gh_api_delete_status", "gh", &v).is_err(),
+            "{bad}"
+        );
+    }
+    let v = s(&["api", "-X", "PUT", "repos/a/b/git/refs/heads/claude/neil-status/x"]);
+    assert!(shape::deny_scan_for("gh_api_delete_status", "gh", &v).is_err());
+    for sh in all(&dir().1) {
+        if sh.name() != "gh_api_delete_status" {
+            assert!(
+                !sh.render().argv().iter().any(|a| a == "DELETE" || a == "-X"),
+                "{}",
+                sh.name()
+            );
+        }
+    }
 }
