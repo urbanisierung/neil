@@ -218,7 +218,11 @@ fn a_session_key_does_nothing_in_another_view() {
     let km = Keymap::defaults();
     let mut st = with_board();
     run(&mut st, Action::GoView(ViewId::Prs));
-    assert_eq!(km.resolve_for(&k("a"), &Mode::Normal, ViewId::Prs), None);
+    // `a` is the PRs view's own key now ("address review"), never the session archive.
+    assert_eq!(
+        km.resolve_for(&k("a"), &Mode::Normal, ViewId::Prs),
+        Some(Action::Prs(neil_ui::views::prs::Act::AddressReview))
+    );
     assert_eq!(
         km.resolve_for(&k("a"), &Mode::Normal, ViewId::Sessions),
         Some(Action::Archive)
