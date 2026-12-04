@@ -37,7 +37,7 @@ fn word_start(text: &[char], i: usize) -> bool {
     i == 0 || !text[i - 1].is_alphanumeric()
 }
 
-fn substring(w: &[char], text: &[char]) -> Option<i32> {
+pub(crate) fn substring(w: &[char], text: &[char]) -> Option<i32> {
     let hits = (0..text.len().saturating_sub(w.len() - 1)).filter(|i| text[*i..].starts_with(w));
     hits.map(|i| {
         let start = if word_start(text, i) { 40 } else { 0 };
@@ -46,7 +46,7 @@ fn substring(w: &[char], text: &[char]) -> Option<i32> {
     .max()
 }
 
-fn subsequence(w: &[char], text: &[char]) -> Option<i32> {
+pub(crate) fn subsequence(w: &[char], text: &[char]) -> Option<i32> {
     let (mut score, mut at, mut last) = (0, 0, None::<usize>);
     for c in w {
         let i = (at..text.len()).find(|i| text[*i] == *c)?;
@@ -577,4 +577,15 @@ pub fn search(all: &[PaletteItem], query: &str) -> Vec<PaletteItem> {
         .collect();
     hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     hits.into_iter().map(|h| h.2).collect()
+}
+
+/// What the open palette shows for the typed query: commands and sessions (scored here, in
+/// memory), then the search-everything hits the shell found off-thread. Hits for an older
+/// query stay until the new ones arrive (no flicker); a hit is only ever navigation.
+pub fn hits(st: &UiState) -> Vec<PaletteItem> {
+    let mut v = search(&st.palette, st.input.as_str());
+    if !st.input.as_str().trim().is_empty() {
+        v.extend(st.search_hits.iter().cloned());
+    }
+    v
 }

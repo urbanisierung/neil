@@ -571,6 +571,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
     match a {
         // Handled by `views::reduce` before this; nothing reaches here.
         Action::GoView(_)
+        | Action::OpenHit(..)
         | Action::ViewNext
         | Action::ViewPrev
         | Action::ViewBack
@@ -796,6 +797,8 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             let sel = st.selected.as_ref().and_then(|id| (ctx.view)(id));
             st.palette = palette::snapshot(st, ctx.cfg, sel.as_ref(), None, ctx.now);
             st.palette_for = st.selected.clone();
+            st.search_hits.clear();
+            st.search_for.clear();
             vec![]
         }
         Action::Archive if !st.marked.is_empty() => bulk_archive(st, ctx),
@@ -1956,7 +1959,7 @@ pub fn anu_previewed(st: &mut UiState, text: String, code: String, render: Strin
 }
 
 fn palette_hits(st: &UiState) -> Vec<palette::PaletteItem> {
-    palette::search(&st.palette, st.input.as_str())
+    palette::hits(st)
 }
 
 /// Close the palette and run the picked entry like the key it stands for.
@@ -1965,6 +1968,8 @@ fn run_palette(st: &mut UiState, hit: Option<palette::PaletteItem>, ctx: &Reduce
     st.input = LineEdit::default();
     st.choice = 0;
     st.palette.clear();
+    st.search_hits.clear();
+    st.search_for.clear();
     let listed_for = st.palette_for.take();
     match hit {
         // A session command was listed for the session selected when the palette opened.

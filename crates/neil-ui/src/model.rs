@@ -337,6 +337,10 @@ pub struct UiState {
     /// The session that was selected when the palette opened: its "session" commands were
     /// listed for that one and run for no other.
     pub palette_for: Option<SessionId>,
+    /// Search-everything hits (PRs, Feed, Diary…) for the query `search_for`, put here by the
+    /// shell when its off-thread search finishes; listed after the commands and sessions.
+    pub search_hits: Vec<crate::palette::PaletteItem>,
+    pub search_for: String,
     /// The selection was just moved by the app, not by you (the selected session left
     /// the board): answers are held back for a moment so a key cannot land on a session
     /// you were not looking at.

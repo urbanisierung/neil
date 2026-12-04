@@ -2331,7 +2331,7 @@ pub fn palette_view(st: &UiState, km: &Keymap) -> Option<PaletteView> {
     if !matches!(st.mode, Mode::Palette) {
         return None;
     }
-    let mut hits = palette::search(&st.palette, st.input.as_str());
+    let mut hits = palette::hits(st);
     hits.iter_mut().for_each(|h| h.keys = km.key_for(&h.action));
     let total = hits.len();
     let at = st.choice.min(total.saturating_sub(1));

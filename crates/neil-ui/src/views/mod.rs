@@ -173,6 +173,15 @@ pub fn reduce(ui: &mut UiState, a: &Action, ctx: &ReduceCtx, palette: bool) -> O
             switch(ui, *v);
             return Some(vec![]);
         }
+        // A palette search hit: the view, its list narrowed to the hit (no side effect).
+        Action::OpenHit(v, key) if *v != ViewId::Sessions => {
+            switch(ui, *v);
+            let l = list_mut(ui, *v);
+            l.filter = crate::lineedit::LineEdit::with_text(key, false);
+            l.editing = false;
+            l.sel = 0;
+            return Some(vec![]);
+        }
         Action::ViewNext | Action::ViewPrev | Action::ViewBack => {
             if free(ui) || palette {
                 let to = match a {

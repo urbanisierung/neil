@@ -353,6 +353,9 @@ pub enum Action {
     /// Show this view (`view.go:<name>`; `ctrl+1..6`, `ctrl+,` for Settings). Works in
     /// every mode, terminal focus included.
     GoView(crate::registry::ViewId),
+    /// A search hit of the palette: show the view with its list filtered to the hit's key.
+    /// Navigation only; never starts, stops or sends anything (overlay only).
+    OpenHit(crate::registry::ViewId, String),
     /// Next / previous view in tab order (`tab` / `shift+tab`, Normal mode only).
     ViewNext,
     ViewPrev,

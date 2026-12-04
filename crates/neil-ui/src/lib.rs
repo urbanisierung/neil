@@ -29,6 +29,7 @@ pub mod recents;
 pub mod registry;
 pub mod render;
 pub mod search;
+pub mod search_all;
 pub mod setup;
 pub mod termkeys;
 pub mod textfield;

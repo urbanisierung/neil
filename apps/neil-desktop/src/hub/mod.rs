@@ -7,7 +7,7 @@
 //! then calls that view's `load` again, off the UI thread.
 mod diary;
 pub(crate) use diary::ensure_topic;
-mod feed;
+pub(crate) mod feed;
 mod ledger;
 mod prs;
 mod settings;
@@ -167,6 +167,10 @@ impl Hub {
             set_kv: Arc::new(move |key, value| k.set_kv(key, value)),
             diary: Arc::new(move |c| d.diary(c)),
             local_request,
+            search: Some(crate::search_corpus::hook(
+                hub.ctx.db.clone(),
+                hub.ctx.cfg.clone(),
+            )),
         }
     }
 }

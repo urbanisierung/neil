@@ -311,7 +311,14 @@ pub struct HubHooks {
     /// The local request of a waiting cloud session (`profile`, claude.ai id, state key):
     /// one transcript read per state, cached by the app. Blocking: called off the UI thread.
     pub local_request: Option<Arc<LocalRequestFn>>,
+    /// Search everything for the palette (PRs, Feed, Diary…): blocking, called off the UI
+    /// thread with the query and a "stale, stop early" flag. `None`: sessions and commands only.
+    pub search: Option<Arc<SearchFn>>,
 }
+
+/// See [`HubHooks::search`].
+pub type SearchFn =
+    dyn Fn(&str, &dyn Fn() -> bool) -> Vec<crate::palette::PaletteItem> + Send + Sync;
 
 /// See [`HubHooks::local_request`].
 pub type LocalRequestFn = dyn Fn(&str, &str, Option<i64>) -> Option<neil_orchestrator::handoff::LocalRequest>

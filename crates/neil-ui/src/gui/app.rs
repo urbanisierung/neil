@@ -423,6 +423,13 @@ fn Main() -> Element {
             let mut detail_job = Bg::new();
             let mut search_job = Bg::new();
             let mut status_job = Bg::new();
+            // Search everything (palette): one job at a time; the newest query wins and a
+            // stale running one is told to stop (`pal_gen`).
+            let mut palette_job = Bg::<(String, Vec<crate::palette::PaletteItem>)>::new();
+            let (mut pal_seen, pal_gen) = (
+                String::new(),
+                Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            );
             let mut edit_job = Bg::new();
             let (mut slow, mut fast) = (
                 Every::new(Duration::from_secs(1)),
@@ -782,6 +789,43 @@ fn Main() -> Element {
                         st.search_matches = m;
                     }
                 }
+                {
+                    use std::sync::atomic::Ordering::Relaxed;
+                    let (pq, open) = {
+                        let st = ui.peek();
+                        (
+                            st.input.as_str().to_string(),
+                            matches!(st.mode, Mode::Palette),
+                        )
+                    };
+                    let hook = super::hub().and_then(|x| x.search.clone());
+                    if !open {
+                        pal_seen.clear();
+                    } else if pq != pal_seen && hook.is_some() {
+                        pal_seen.clone_from(&pq);
+                        pal_gen.fetch_add(1, Relaxed);
+                        palette_job.ask();
+                    }
+                    if palette_job.ready()
+                        && open
+                        && let Some(f) = hook
+                    {
+                        let (g, mine) = (pal_gen.clone(), pal_gen.load(Relaxed));
+                        let q = pal_seen.clone();
+                        palette_job.run(h.rt.spawn_blocking(move || {
+                            let hits = f(&q, &|| g.load(Relaxed) != mine);
+                            (q, hits)
+                        }));
+                    }
+                    if let Some((q, hits)) = palette_job.take().await
+                        && ui.peek().input.as_str() == q
+                        && matches!(ui.peek().mode, Mode::Palette)
+                    {
+                        let mut st = ui.write();
+                        st.search_hits = hits;
+                        st.search_for = q;
+                    }
+                }
                 let back = ui.peek().term_back;
                 // A cloud session with its local terminal open shows that terminal.
                 let local = sel.as_ref().and_then(super::terminal::shell_of);
@@ -913,6 +957,7 @@ fn Main() -> Element {
                     || board_job.job.is_some()
                     || detail_job.job.is_some()
                     || search_job.job.is_some()
+                    || palette_job.job.is_some()
                     || status_job.job.is_some()
                     || edit_job.job.is_some();
                 let live = views

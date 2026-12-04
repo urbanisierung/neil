@@ -13,7 +13,7 @@ use std::time::Duration;
 /// Event kinds the installed plugins declare (`[[emits]]` of their manifests), read from the
 /// registry under the data dir. A plugin that is broken or missing adds nothing: the Feed
 /// never waits on, or fails because of, a plugin.
-fn declared(ctx: &HubCtx) -> Vec<neil_plugin::manifest::EmitDecl> {
+pub(crate) fn declared(ctx: &HubCtx) -> Vec<neil_plugin::manifest::EmitDecl> {
     declared_in(&crate::wire::data_dir(&ctx.cfg).join("plugins"))
 }
 
@@ -28,7 +28,7 @@ fn declared_in(root: &std::path::Path) -> Vec<neil_plugin::manifest::EmitDecl> {
 
 /// Kinds the Feed shows: `gh.*` (one per GitHub event name), `claude.message`, the
 /// subscription status events and the kinds installed plugins declare.
-fn kinds(decls: &[neil_plugin::manifest::EmitDecl]) -> Vec<String> {
+pub(crate) fn kinds(decls: &[neil_plugin::manifest::EmitDecl]) -> Vec<String> {
     let mut v: Vec<String> = neil_core::config::subscription::GITHUB_EVENTS
         .iter()
         .map(|n| format!("gh.{n}"))
@@ -116,7 +116,7 @@ fn text<'a>(d: &'a Value, k: &str) -> &'a str {
 }
 
 /// The one-line title and the plain body of a stored event.
-fn compose(e: &Stored, decls: &[neil_plugin::manifest::EmitDecl]) -> (String, String) {
+pub(crate) fn compose(e: &Stored, decls: &[neil_plugin::manifest::EmitDecl]) -> (String, String) {
     let d = &e.data;
     if let Some(decl) = decls.iter().find(|x| x.kind == e.kind) {
         return compose_plugin(e, &decl.label);

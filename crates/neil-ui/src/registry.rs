@@ -1506,6 +1506,17 @@ const CORE: &[ActionSpec] = &[
         NOL,
         OVERLAY
     ),
+    sp!(
+        Action::OpenHit(ViewId::Prs, String::new()),
+        "",
+        "",
+        &[],
+        G,
+        false,
+        NO,
+        NOL,
+        OVERLAY
+    ),
     sp!(Action::QuickFix(1), "", "", &[], G, false, NO, NOL, OVERLAY),
     sp!(Action::ConfirmFix, "", "", &[], G, false, NO, NOL, OVERLAY),
     // --- Views (plan 3 §3.1)
@@ -1810,6 +1821,7 @@ kinds! {
     Action::QuickFix(_) => "QuickFix",
     Action::ConfirmFix => "ConfirmFix",
     Action::GoView(_) => "GoView",
+    Action::OpenHit(..) => "OpenHit",
     Action::ViewNext => "ViewNext",
     Action::ViewPrev => "ViewPrev",
     Action::ViewBack => "ViewBack",
