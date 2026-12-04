@@ -8,6 +8,37 @@ Related: `docs/design/cloud-discovery.md` (GitHub discovery, today's source). Th
 rejected "private `/v1/code/sessions` + claude OAuth token" as off-limits. This document keeps
 that rule for Neil's default and finds a route where **Neil never reads the token**.
 
+## Probe result (2026-12-04, user's machine)
+
+Route A **works**. `bash scripts/probe-cloud-api.sh`, CLI 2.1.336, claude.ai login, subscription
+`enterprise` (a restricted organization), default config dir:
+
+* [checked] A plain local `claude -p --input-format stream-json --output-format stream-json
+  --verbose` answers `list_cloud_sessions`, `get_cloud_session` and
+  `get_cloud_session_transcript` with `status: ok`. The envelope is as assumed.
+* [checked] The enterprise login is not refused (no `policy`, no `forbidden`).
+* [checked] One page holds 200 sessions, `truncated: true`, `next_cursor` present. 43 `active`,
+  157 `archived`.
+* [checked] Origins seen: `web_claude_ai` 33, `claude_code_mcp_seed` 158, `claude_code_cli` 6,
+  `ios` 2, `desktop_app` 1. So phone sessions are in the list.
+* [checked] `parent_session_id` is filled on 158 rows (the count equals the
+  `claude_code_mcp_seed` rows: child sessions made by a session). Real parent links exist.
+* [checked] `worker_status` words: `idle`, `running`, `WORKER_STATUS_UNSPECIFIED`.
+  `connection_status`: `connected`, `disconnected`. `summary` is on 184 of 200 rows.
+* [checked] A list row already carries `repository`, `branch`, `current_branch`,
+  `other_repositories`, `title`, `model`, `effort_level`, `permission_mode`, `pinned`, `unread`,
+  `environment_id`, `environment_kind`, `created_at`, `last_event_at`, `updated_at`. No
+  `get_cloud_session` call is needed for repo and branch.
+* [checked] Transcript entry types: `user`, `assistant`, `system`, `attachment`.
+* Not measured: model usage of a helper call (no user message was sent), start time, memory,
+  a second organization, the minimum CLI version. Route B was not tried and is not needed.
+
+Changes to the design below that follow from this: read repo and branch from the list row;
+map `running` → `cloud_busy` and `WORKER_STATUS_UNSPECIFIED` → `unknown`; request
+`only_archived` never, and stop paging at the first page whose rows are all archived or older
+than `adopt_max_age_days` (157 of 200 rows were archived); treat `origin =
+claude_code_mcp_seed` rows as children, shown under their parent.
+
 ## Answer
 
 Yes. The `claude` CLI already holds a full client for the cloud session service, and it exposes
@@ -213,7 +244,7 @@ adopt_max_age_days = 3   # same meaning as cloud_discovery
 
 Steps 1–2 do not touch the files session S15 edits; 3 and 6 do, so they wait for S15.
 
-## Open questions (the probe answers 1–5)
+## Open questions (1, 3 and 4 are answered: see "Probe result")
 
 1. Does a plain local `claude -p … stream-json` serve `list_cloud_sessions` (the `Jct` gate), and
    is the envelope as assumed?
