@@ -256,6 +256,7 @@ fn the_config_names_are_the_ones_users_already_have() {
         "attach_cloud",
         "add_learning",
         "open_memory",
+        "open_charts",
         "diary.topic",
         "diary.learning",
         "diary.memory",

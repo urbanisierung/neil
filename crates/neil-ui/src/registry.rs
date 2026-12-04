@@ -947,6 +947,17 @@ const CORE: &[ActionSpec] = &[
         NO
     ),
     sp!(
+        Action::OpenCharts,
+        "open_charts",
+        "charts: every chart of PRs, Feed, Ledger and plugins",
+        &[],
+        G,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
         Action::OpenCapabilities,
         "open_capabilities",
         "what can I do",
@@ -1758,6 +1769,7 @@ kinds! {
     Action::AssignTopic => "AssignTopic",
     Action::AddLearning => "AddLearning",
     Action::OpenMemory => "OpenMemory",
+    Action::OpenCharts => "OpenCharts",
     Action::AnswerOption(_) => "AnswerOption",
     Action::OpenPr => "OpenPr",
     Action::ToggleCollapse => "ToggleCollapse",

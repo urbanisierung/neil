@@ -14,14 +14,20 @@ use crate::views::{DetailLine, LineStyle, Screen};
 use dioxus::prelude::*;
 
 /// The body of view `screen.view` (never Sessions).
-pub fn body(screen: Screen, inspector: bool, onaction: EventHandler<Action>) -> Element {
+pub fn body(
+    screen: Screen,
+    inspector: bool,
+    chart_w: f32,
+    theme: crate::chart::Theme,
+    onaction: EventHandler<Action>,
+) -> Element {
     match screen.view {
-        ViewId::Prs => rsx! { prs::Body { screen, inspector, onaction } },
-        ViewId::Feed => rsx! { feed::Body { screen, inspector, onaction } },
-        ViewId::Ledger => rsx! { ledger::Body { screen, inspector, onaction } },
-        ViewId::Diary => rsx! { diary::Body { screen, inspector, onaction } },
+        ViewId::Prs => rsx! { prs::Body { screen, inspector, chart_w, theme, onaction } },
+        ViewId::Feed => rsx! { feed::Body { screen, inspector, chart_w, theme, onaction } },
+        ViewId::Ledger => rsx! { ledger::Body { screen, inspector, chart_w, theme, onaction } },
+        ViewId::Diary => rsx! { diary::Body { screen, inspector, chart_w, theme, onaction } },
         ViewId::Settings | ViewId::Sessions => {
-            rsx! { settings::Body { screen, inspector, onaction } }
+            rsx! { settings::Body { screen, inspector, chart_w, theme, onaction } }
         }
     }
 }
@@ -29,7 +35,13 @@ pub fn body(screen: Screen, inspector: bool, onaction: EventHandler<Action>) -> 
 /// The shared three panes: the list (with its filter line and error line), the detail, and
 /// the inspector when the window is wide enough.
 #[component]
-pub fn ViewScreen(screen: Screen, inspector: bool, onaction: EventHandler<Action>) -> Element {
+pub fn ViewScreen(
+    screen: Screen,
+    inspector: bool,
+    chart_w: f32,
+    theme: crate::chart::Theme,
+    onaction: EventHandler<Action>,
+) -> Element {
     // Rows are keyboard-driven (j/k, enter); only the prompt's choices take a click.
     let label = screen.view.label();
     rsx! {
@@ -78,6 +90,9 @@ pub fn ViewScreen(screen: Screen, inspector: bool, onaction: EventHandler<Action
                 div { class: "header",
                     span { class: "header-title", "{screen.title}" }
                 }
+                if !screen.charts.is_empty() {
+                    {strip(&screen.charts, chart_w, theme)}
+                }
                 div { class: "view-detail",
                     for (i, l) in screen.lines.iter().enumerate() {
                         if l.style == LineStyle::Field {
@@ -119,4 +134,26 @@ fn line_class(l: &DetailLine) -> String {
         LineStyle::Note => " view-note",
     };
     format!("view-line{style} ind{}", l.indent.min(3))
+}
+
+/// Up to three charts side by side above the detail.
+fn strip(charts: &[crate::chart::Chart], chart_w: f32, theme: crate::chart::Theme) -> Element {
+    let n = charts.len().min(3);
+    let w = ((chart_w - 8.0 * (n as f32 - 1.0)) / n as f32)
+        .floor()
+        .max(80.0);
+    rsx! {
+        div { class: "chart-strip",
+            for c in charts.iter().take(3).cloned() {
+                super::chart::ChartView {
+                    key: "{c.key}",
+                    h: if c.kind == crate::chart::Kind::Spark { 48.0 } else { 132.0 },
+                    chart: c,
+                    w,
+                    theme,
+                    cursor: None,
+                }
+            }
+        }
+    }
 }

@@ -2648,6 +2648,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         | Cmd::OpenIntegrations(_)
         | Cmd::OpenAddTool
         | Cmd::OpenCapabilities
+        | Cmd::OpenCharts
         | Cmd::OpenCloudGuide
         | Cmd::ConfigureWithClaude(_)
         | Cmd::ApplyQuickFix(_) => {

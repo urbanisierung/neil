@@ -4,6 +4,12 @@ use crate::views::Screen;
 use dioxus::prelude::*;
 
 #[component]
-pub fn Body(screen: Screen, inspector: bool, onaction: EventHandler<Action>) -> Element {
-    rsx! { super::ViewScreen { screen, inspector, onaction } }
+pub fn Body(
+    screen: Screen,
+    inspector: bool,
+    chart_w: f32,
+    theme: crate::chart::Theme,
+    onaction: EventHandler<Action>,
+) -> Element {
+    rsx! { super::ViewScreen { screen, inspector, chart_w, theme, onaction } }
 }

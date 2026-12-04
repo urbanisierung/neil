@@ -127,6 +127,8 @@ pub enum Cmd {
     OpenAddTool,
     /// Open "What can I do" (the shell builds it from the registry).
     OpenCapabilities,
+    /// Open the charts overlay (the shell fills it).
+    OpenCharts,
     /// Open the "Try cloud discovery" guide (the shell runs its checks off the UI thread).
     OpenCloudGuide,
     /// "Configure with Claude" for one capability or (`None`) everything. Slice 5 starts the
@@ -621,6 +623,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         Action::OpenSetup(step) => vec![Cmd::OpenSetup(step)],
         Action::OpenSetupPage(p) => vec![Cmd::OpenSetupPage(p)],
         Action::OpenIntegrations(id) => vec![Cmd::OpenIntegrations(id)],
+        Action::OpenCharts => vec![Cmd::OpenCharts],
         Action::OpenCapabilities => {
             st.help = false;
             vec![Cmd::OpenCapabilities]

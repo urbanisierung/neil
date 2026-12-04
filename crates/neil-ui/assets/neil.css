@@ -629,3 +629,18 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .local-tab-name { font-weight: 700; font-size: var(--cv-fs-sm); }
 .preview { padding: var(--cv-s3) var(--cv-s4); gap: var(--cv-s2); }
 .preview-text { max-height: 320px; overflow: hidden; }
+
+/* --- charts (inline SVG paths + HTML labels) --- */
+.chart-strip { display: flex; flex-direction: row; gap: 8px; flex: none; padding: var(--cv-s2) 0; }
+.chart { position: relative; display: flex; flex-direction: column; flex: none; overflow: hidden; }
+.chart-title { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); height: 18px; flex: none; font-size: var(--cv-fs-xs); color: var(--cv-fg-dim); overflow: hidden; }
+.chart-name { color: var(--cv-fg); flex: none; }
+.chart-legend { display: flex; flex-direction: row; align-items: center; gap: 3px; flex: none; }
+.chart-swatch { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.chart-readout { flex: 1; min-width: 0; text-align: right; color: var(--cv-fg-dim); white-space: nowrap; overflow: hidden; }
+.chart-plot { position: relative; flex: none; }
+.chart-tick { position: absolute; font-size: var(--cv-fs-xs); color: var(--cv-fg-dim); white-space: nowrap; }
+.chart-cursor { position: absolute; width: 1px; background: var(--cv-fg-faint); }
+.chart-hover-col { position: absolute; top: 0; background: transparent; }
+.charts-body { display: flex; flex-direction: row; gap: var(--cv-s4); }
+.charts-list { display: flex; flex-direction: column; flex: none; border-top: 1px solid var(--cv-border); }

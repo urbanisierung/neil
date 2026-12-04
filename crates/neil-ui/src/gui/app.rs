@@ -113,6 +113,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::OpenIntegrations(_)
         | Cmd::OpenAddTool
         | Cmd::OpenCapabilities
+        | Cmd::OpenCharts
         | Cmd::OpenCloudGuide
         | Cmd::ConfigureWithClaude(_)
         | Cmd::ApplyQuickFix(_)
@@ -1172,6 +1173,10 @@ fn Main() -> Element {
                     hsh.open_add_tool();
                     continue;
                 }
+                Cmd::OpenCharts => {
+                    super::chart::open(&mut ui.write());
+                    continue;
+                }
                 Cmd::OpenCapabilities => {
                     super::capabilities::open(&mut ui.write());
                     continue;
@@ -1745,6 +1750,9 @@ fn Main() -> Element {
             if super::memory::key(&mut ui, &c, &dispatch) {
                 return;
             }
+            if super::chart::key(&mut ui, &c) {
+                return;
+            }
             if super::capabilities::key(&mut ui, &c, typed, &dispatch, &h.rt) {
                 return;
             }
@@ -2183,7 +2191,10 @@ fn Main() -> Element {
                 }
             }
             if let Some(scr) = screen {
-                {super::views::body(scr, fit.inspector, EventHandler::new(move |a| dispatch.call(a)))}
+                {{
+                    let cw = (st.win_w - crate::Layout::LEFT_PX as f32 - if fit.inspector { crate::Layout::RIGHT_PX as f32 } else { 0.0 } - 32.0).max(160.0);
+                    super::views::body(scr, fit.inspector, cw, super::chart::theme(&st), EventHandler::new(move |a| dispatch.call(a)))
+                }}
             } else {
             div { class: "body",
                 div { class: "left",
@@ -2347,6 +2358,9 @@ fn Main() -> Element {
             }
             if let Some(v) = hub_view {
                 super::integrations::HubOverlay { v }
+            }
+            if st.charts.is_some() {
+                super::chart::ChartsOverlay { ui: st.charts.clone().unwrap_or_default(), charts: super::chart::all(&st), w: st.win_w, theme: super::chart::theme(&st) }
             }
             if let Some(v) = mem_view {
                 super::memory::MemoryOverlay { v }
