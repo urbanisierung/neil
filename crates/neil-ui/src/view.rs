@@ -69,6 +69,10 @@ pub struct Leaf {
     pub running: bool,
 }
 
+fn holds(n: &TreeNode, id: &SessionId) -> bool {
+    &n.id == id || n.children.iter().any(|c| holds(c, id))
+}
+
 fn count(n: &TreeNode) -> usize {
     1 + n.children.iter().map(count).sum::<usize>()
 }
@@ -207,7 +211,9 @@ pub fn fleet_rows_with(
             state: String::new(),
             unread: 0,
             count: g.roots.iter().map(count).sum(),
-            selected: false,
+            // A selection hidden in a folded group shows on the header.
+            selected: collapsed.contains(&g.key)
+                && selected.is_some_and(|id| g.roots.iter().any(|r| holds(r, id))),
             pinned: false,
             sub: String::new(),
             key: g.key.clone(),
@@ -304,12 +310,9 @@ pub fn parent_of(b: &Board, id: &SessionId) -> Option<SessionId> {
 
 /// Key of the group a session is listed under.
 pub fn group_of(b: &Board, id: &SessionId) -> Option<String> {
-    fn has(n: &TreeNode, id: &SessionId) -> bool {
-        &n.id == id || n.children.iter().any(|c| has(c, id))
-    }
     b.groups
         .iter()
-        .find(|g| g.roots.iter().any(|r| has(r, id)))
+        .find(|g| g.roots.iter().any(|r| holds(r, id)))
         .map(|g| g.key.clone())
 }
 
@@ -828,7 +831,8 @@ pub fn row_a11y(r: &FleetRow) -> String {
     }
     if r.id.is_none() {
         let fold = if r.collapsed { ", folded" } else { "" };
-        return format!("Group {}, {} sessions{fold}", r.title, r.count);
+        let sel = if r.selected { ", selected" } else { "" };
+        return format!("Group {}, {} sessions{fold}{sel}", r.title, r.count);
     }
     let mut v = vec![r.title.clone()];
     if !r.sub.is_empty() {
@@ -1356,11 +1360,12 @@ pub fn empty_center(st: &UiState, km: &Keymap, cfg: &Config) -> EmptyState {
     }
 }
 
-/// A cloud session found on GitHub that Neil never attached: it is not "exited", its life
-/// is the cloud signal (busy / idle / active / quiet / stale). Done and PR sessions, and
-/// archived ones, count as ended.
+/// A cloud session whose local launcher ended (found on GitHub, or started by Neil): it is
+/// not "exited", its life is the cloud signal (busy / idle / active / quiet / stale). Done
+/// and PR sessions, and archived ones, count as ended.
 pub fn cloud_live(s: &SessionView) -> Option<&'static str> {
-    if !s.discovered || s.archived || s.facts.status != "exited" {
+    if (!s.discovered && s.location != Location::Cloud) || s.archived || s.facts.status != "exited"
+    {
         return None;
     }
     Some(match s.facts.state.as_str() {
@@ -1369,7 +1374,7 @@ pub fn cloud_live(s: &SessionView) -> Option<&'static str> {
         "cloud_active" => "active",
         "cloud_quiet" => "quiet",
         "cloud_stale" => "stale",
-        "discovered" => "in the cloud",
+        "discovered" | "in_cloud" => "in the cloud",
         _ => return None,
     })
 }
@@ -1378,9 +1383,13 @@ pub fn cloud_live(s: &SessionView) -> Option<&'static str> {
 /// (never "connecting" for a terminal that is not hosted here) and what still works.
 pub fn empty_terminal(s: &SessionView, d: &SessionDetail, km: &Keymap, cfg: &Config) -> EmptyState {
     if let Some(sig) = cloud_live(s) {
-        let mut body = format!(
-            "This session runs in the cloud ({sig}); Neil did not start it, so there is no terminal here."
-        );
+        let mut body = if s.discovered {
+            format!(
+                "This session runs in the cloud ({sig}); Neil did not start it, so there is no terminal here."
+            )
+        } else {
+            format!("This session runs in the cloud ({sig}); its terminal is not attached here.")
+        };
         if let Some(b) = &s.branch {
             body.push_str(&format!(" Branch {b}."));
         }

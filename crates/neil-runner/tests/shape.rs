@@ -797,7 +797,24 @@ fn cloud_discovery_api_paths() {
     );
     assert_eq!(
         path(ApiPath::ClaudeRefs(r.clone())),
-        "repos/acme/api/git/matching-refs/heads/claude/"
+        "repos/acme/api/git/matching-refs/heads/claude"
+    );
+    let octo = || Login::new("octo").unwrap();
+    assert_eq!(
+        path(ApiPath::RepoActivity(r.clone(), octo())),
+        "repos/acme/api/activity?actor=octo&time_period=month&per_page=100"
+    );
+    assert_eq!(
+        path(ApiPath::OrgRepos(octo())),
+        "orgs/octo/repos?sort=pushed&direction=desc&per_page=100"
+    );
+    assert_eq!(
+        path(ApiPath::OwnerRepos(octo())),
+        "users/octo/repos?sort=pushed&direction=desc&per_page=100"
+    );
+    assert_eq!(
+        path(ApiPath::UserRepos),
+        "user/repos?sort=pushed&direction=desc&per_page=100&affiliation=owner"
     );
     let b = ClaudeBranch::new("claude/adoring-franklin-auyz4s").unwrap();
     assert_eq!(
@@ -814,6 +831,10 @@ fn cloud_discovery_api_paths() {
         ApiPath::User,
         ApiPath::UserEvents(Login::new("octo").unwrap()),
         ApiPath::ClaudeRefs(r.clone()),
+        ApiPath::RepoActivity(r.clone(), octo()),
+        ApiPath::OrgRepos(octo()),
+        ApiPath::OwnerRepos(octo()),
+        ApiPath::UserRepos,
         ApiPath::BranchCommits(r, b),
     ] {
         let sh = get(p);

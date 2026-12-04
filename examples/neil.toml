@@ -50,7 +50,10 @@ kind = "cloud_discovery"
 every_secs = 60
 # repos = ["acme/api"]        # always watch these (profile repos are added automatically)
 # scan_account = true         # also find repos from your own push events
-# adopt_max_age_days = 30     # ignore sessions whose last commit is older
+# adopt_max_age_days = 3      # ignore sessions whose last commit is older; adopted rows that old are archived
+# Which profile owns which repositories (profile keys `cloud_scope`, `owner/*` or `owner/name`):
+# [profiles.work]
+# cloud_scope = ["acme/*", "me/tools"]
 
 # Subscriptions: watch things outside Neil and react (docs/SUBSCRIPTIONS.md).
 # GitHub: polled with `gh api` (ETag, so an unchanged repository costs nothing).

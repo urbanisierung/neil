@@ -30,6 +30,7 @@ const HAND_LIST: &[&str] = &[
     "profiles.<p>.claude_bin",
     "profiles.<p>.claude_config_dir",
     "profiles.<p>.gh_config_dir",
+    "profiles.<p>.cloud_scope",
     "profiles.<p>.opencode_bin",
     "profiles.<p>.default_agent",
     "profiles.<p>.home",

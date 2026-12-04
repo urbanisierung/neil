@@ -45,7 +45,7 @@ pub fn Fleet(
                     let sub = crate::view::fit_sub(&r.sub, crate::view::title_px(&r, compact));
                     rsx! {
                     div {
-                        class: "row{sel(r.selected)}{quiet(&r.marks, r.archived)}{moved(r.moved)}{marked(r.marked)}",
+                        class: "row{sel(r.selected)}{quiet(&r.marks, r.archived, &r.state)}{moved(r.moved)}{marked(r.marked)}",
                         key: "{id}",
                         role: "treeitem",
                         aria_label: "{crate::view::row_a11y(&r)}",
@@ -60,7 +60,7 @@ pub fn Fleet(
                         if r.marked { span { class: "check" } }
                         if r.kids > 0 {
                             span {
-                                class: if r.folded { "twist chev chev-right" } else { "twist chev chev-down" },
+                                class: "twist",
                                 onclick: {
                                     let (id, folded) = (r.id.clone(), r.folded);
                                     move |e: MouseEvent| {
@@ -72,6 +72,7 @@ pub fn Fleet(
                                         onaction.call(if folded { Action::UnfoldTree } else { Action::FoldTree });
                                     }
                                 },
+                                span { class: if r.folded { "chev chev-right" } else { "chev chev-down" } }
                             }
                         }
                         Dot { light: r.light }
@@ -95,7 +96,7 @@ pub fn Fleet(
                     }
                 } else {
                     div {
-                        class: if r.collapsed { "group click folded" } else { "group click" },
+                        class: "group click{fold(r.collapsed)}{sel(r.selected)}",
                         key: "g{i}",
                         role: "group",
                         aria_label: "{crate::view::row_a11y(&r)}",
@@ -126,6 +127,10 @@ fn sel(on: bool) -> &'static str {
     if on { " sel" } else { "" }
 }
 
+fn fold(on: bool) -> &'static str {
+    if on { " folded" } else { "" }
+}
+
 fn moved(on: bool) -> &'static str {
     if on { " moved" } else { "" }
 }
@@ -135,8 +140,11 @@ fn marked(on: bool) -> &'static str {
     if on { " marked" } else { "" }
 }
 
-fn quiet(marks: &[&'static str], archived: bool) -> &'static str {
-    if archived || marks.iter().any(|m| matches!(*m, "muted" | "snoozed")) {
+fn quiet(marks: &[&'static str], archived: bool, state: &str) -> &'static str {
+    if archived
+        || matches!(state, "cloud_stale" | "cloud_done")
+        || marks.iter().any(|m| matches!(*m, "muted" | "snoozed"))
+    {
         " quiet"
     } else {
         ""

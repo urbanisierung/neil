@@ -209,8 +209,9 @@ cfg!(
         /// `cloud_discovery`: not implemented yet (accepted, ignored): non-`claude/` branches.
         #[serde(default)]
         pub all_branches: bool,
-        /// `cloud_discovery`: sessions whose last commit is older are not adopted.
-        #[serde(default = "d_30")]
+        /// `cloud_discovery`: sessions whose last commit is older are not adopted (and
+        /// adopted rows that old and finished are archived).
+        #[serde(default = "d_3")]
         pub adopt_max_age_days: u64,
         /// `cloud_discovery`: also read the optional status ref `claude/neil-status/<id>`
         /// a hook in the cloud session writes (busy / idle / done, children, subagents).
@@ -221,8 +222,8 @@ cfg!(
 fn d_60() -> u64 {
     60
 }
-fn d_30() -> u64 {
-    30
+fn d_3() -> u64 {
+    3
 }
 
 cfg!(
@@ -521,6 +522,10 @@ cfg!(
         /// `~/…`): another GitHub login. Unset: the one login `gh` has by default.
         #[serde(default)]
         pub gh_config_dir: Option<String>,
+        /// `cloud_discovery`: repositories (`owner/*` or `owner/name`) whose cloud sessions
+        /// belong to this profile. Unset: no scope.
+        #[serde(default)]
+        pub cloud_scope: Option<Vec<String>>,
         /// opencode program for this profile (default: `global.opencode_bin`).
         #[serde(default)]
         pub opencode_bin: Option<String>,

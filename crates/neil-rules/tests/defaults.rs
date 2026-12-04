@@ -120,3 +120,26 @@ fn embedded_defaults_compile() {
     StateMachine::compile(&c).unwrap();
     Rules::compile(&c).unwrap();
 }
+
+#[test]
+fn cloud_activity_moves_rows_with_built_in_and_custom_states() {
+    let stale = serde_json::json!({"state": "cloud_stale"});
+    let one = |cfg: &Config| {
+        let r = Rules::compile(cfg).unwrap();
+        let e = evd(1, "session.cloud_activity", stale.clone());
+        let s = r
+            .states
+            .step("discovered", &e, &facts("discovered", Light::Grey, 0))
+            .unwrap();
+        let light = r.states.light_of(&s.to);
+        (s.to, light)
+    };
+    assert_eq!(
+        one(&Config::default()),
+        ("cloud_stale".to_string(), Light::Grey)
+    );
+    let custom =
+        load_str("[[state]]\nname = \"mine\"\nlight = \"red\"\nenter = 'event.kind == \"x\"'\n")
+            .unwrap();
+    assert_eq!(one(&custom), ("cloud_stale".to_string(), Light::Grey));
+}

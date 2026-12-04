@@ -152,6 +152,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `profiles.<p>.claude_bin` | A different Claude program for this login. | `global.claude_bin` |
 | `profiles.<p>.claude_config_dir` | Folder holding this login's Claude settings and credentials. | `~/.claude` |
 | `profiles.<p>.gh_config_dir` | Folder of another GitHub login (`gh`) used to find this login's cloud sessions. | the default `gh` login |
+| `profiles.<p>.cloud_scope` | Repositories (`owner/*` or `owner/name`) whose cloud sessions belong to this login. | none |
 | `profiles.<p>.opencode_bin` | A different opencode program for this login. | `global.opencode_bin` |
 | `profiles.<p>.default_agent` | Agent a new session runs when you do not say: `claude` or `opencode`. | `claude` |
 | `profiles.<p>.home` | Home folder sessions of this login see. | your home |
@@ -210,7 +211,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `source.repos` | `cloud_discovery`: repositories (owner/name) always watched for cloud sessions. | none |
 | `source.scan_account` | `cloud_discovery`: also find repositories from your own push events. | `true` |
 | `source.all_branches` | `cloud_discovery`: not implemented yet. | `false` |
-| `source.adopt_max_age_days` | `cloud_discovery`: sessions whose last commit is older are not added. | `30` |
+| `source.adopt_max_age_days` | `cloud_discovery`: older sessions are not added; finished adopted ones are archived. | `3` |
 | `source.status_ref` | `cloud_discovery`: also read the optional status branch a cloud-session hook writes. | `false` |
 | `subscription.id` | Short name of something outside Neil you watch. | none |
 | `subscription.kind` | What to watch: `github` repositories or a `claude` connector. | none |
@@ -291,7 +292,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 
 ### Cloud discovery source
 
-`[[source]] kind = "cloud_discovery"` finds cloud sessions you started outside Neil (phone, web). It reads GitHub with your local `gh` login and writes nothing. It adds a row for each session it finds, in state `discovered`, and then follows it with the states `cloud_active`, `cloud_quiet`, `cloud_stale`, `cloud_done` (events `session.discovered`, `session.cloud_activity`). `repos` lists repositories to watch always (repositories of your profiles are added). `scan_account` (default on) also finds repositories from your own push events. `adopt_max_age_days` skips sessions whose last commit is older. `all_branches` is read but not used yet. `status_ref = true` also reads the optional status branch `claude/neil-status/<id>` that a hook in the cloud session writes (install it with `neil sessions cloud-hook --setup-script`): states `cloud_busy` / `cloud_idle` / `cloud_done`, real parent/child links and subagents; Neil deletes the branches of the sessions it follows when they are done. A profile with `gh_config_dir` is scanned with that other `gh` login (`GH_CONFIG_DIR`). How it works and its limits: [CLOUD_FOLLOW.md](CLOUD_FOLLOW.md).
+`[[source]] kind = "cloud_discovery"` finds cloud sessions you started outside Neil (phone, web). It reads GitHub with your local `gh` login and writes nothing. It adds a row for each session it finds, in state `discovered`, and then follows it with the states `cloud_active`, `cloud_quiet`, `cloud_stale`, `cloud_done` (events `session.discovered`, `session.cloud_activity`). `repos` lists repositories to watch always (repositories of your profiles are added). `scan_account` (default on) also finds repositories from your own push events. `adopt_max_age_days` (default 3) skips sessions whose last commit is older, and archives adopted rows that old once they are finished. Ownership comes from the repository activity API (your own pushes), not only the event feed. `profiles.<p>.cloud_scope = ["owner/*", "owner/name"]` assigns repositories to a profile: the first profile whose scope matches adopts the session; with any scope set, event-feed repositories that match no scope are ignored (unless the default profile has no scope). `all_branches` is read but not used yet. `status_ref = true` also reads the optional status branch `claude/neil-status/<id>` that a hook in the cloud session writes (install it with `neil sessions cloud-hook --setup-script`): states `cloud_busy` / `cloud_idle` / `cloud_done`, real parent/child links and subagents; Neil deletes the branches of the sessions it follows when they are done. A profile with `gh_config_dir` is scanned with that other `gh` login (`GH_CONFIG_DIR`). How it works and its limits: [CLOUD_FOLLOW.md](CLOUD_FOLLOW.md).
 
 ### Built-in states and attention rules
 

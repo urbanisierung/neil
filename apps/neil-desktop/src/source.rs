@@ -466,23 +466,47 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
                     neil_runner::Redactor::default(),
                 ));
                 let prepos = p.repos.iter().flatten().map(ToString::to_string).collect();
+                let scopes = p
+                    .cloud_scope
+                    .iter()
+                    .map(|sc| (name.clone(), sc.clone()))
+                    .collect();
                 let src = cloud_source(
                     format!("{}:{name}", s.id),
                     runner,
                     w,
                     s,
-                    prepos,
-                    name.clone(),
+                    Scope {
+                        repos: prepos,
+                        profile: name.clone(),
+                        scopes,
+                        serves: vec![],
+                    },
                 );
                 all.push((Box::new(src), s.every_secs));
             }
+            // the default login serves every profile without its own `gh` login
+            let shared = || {
+                w.cfg
+                    .profiles
+                    .iter()
+                    .filter(|(_, p)| p.gh_config_dir.is_none())
+            };
+            let scopes = shared()
+                .filter_map(|(n, p)| Some((n.clone(), p.cloud_scope.clone()?)))
+                .collect();
+            let serves = shared().map(|(n, _)| n.clone()).collect();
             Box::new(cloud_source(
                 s.id.clone(),
                 w.runner.clone(),
                 w,
                 s,
-                repos,
-                default_profile,
+                Scope {
+                    repos,
+                    profile: default_profile,
+                    scopes,
+                    serves,
+                },
             ))
         } else {
             Box::new(GenericSource(s.id.clone()))
@@ -519,17 +543,25 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
     }
 }
 
+/// What one `cloud_discovery` source covers: its repositories, default profile and scopes.
+struct Scope {
+    repos: Vec<String>,
+    profile: String,
+    scopes: Vec<(String, Vec<String>)>,
+    serves: Vec<String>,
+}
+
 /// One `cloud_discovery` source for the `gh` login behind `runner`.
 fn cloud_source<E: neil_runner::Exec + 'static>(
     id: String,
     runner: Arc<Runner<E>>,
     w: &Arc<Wire>,
     s: &neil_core::config::schema::Source,
-    repos: Vec<String>,
-    profile: String,
+    sc: Scope,
 ) -> crate::cloud_source::CloudDiscoverySource<E> {
     let mut seen = HashSet::new();
-    let repos = repos
+    let repos = sc
+        .repos
         .into_iter()
         .filter(|r| seen.insert(r.to_ascii_lowercase()))
         .collect();
@@ -544,7 +576,9 @@ fn cloud_source<E: neil_runner::Exec + 'static>(
     src.status_ref = s.status_ref;
     src.adopt_max_age_secs =
         i64::try_from(s.adopt_max_age_days.saturating_mul(86_400)).unwrap_or(i64::MAX);
-    src.profile = profile;
+    src.profile = sc.profile;
+    src.scopes = sc.scopes;
+    src.serves = sc.serves;
     src
 }
 

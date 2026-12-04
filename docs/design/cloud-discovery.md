@@ -50,9 +50,17 @@ Source kind `cloud_discovery` (`apps/neil-desktop/src/source.rs`), pure parsing 
    (b) if `scan_account = true` (default): `user` (login, once) then `users/{login}/events`:
    every `PushEvent`/`CreateEvent` with `ref` under `claude/` adds its repo for 14 days.
    This is the phone case: no Neil config needed, the user's own push names the repo.
-2. **List branches.** Per repo: `repos/{r}/git/matching-refs/heads/claude/` gives every
+   (c) `cloud_scope` of the profiles: `owner/name` is watched directly, `owner/*` is enumerated
+   (`orgs/{o}/repos`, else `user/repos` / `users/{o}/repos`, sorted by push, at most every 10 min,
+   only repos pushed within the adopt age). (d) the repos of Neil-started cloud rows, so they are
+   followed without the event feed. With a scope configured, event-feed repos outside every scope
+   are not watched.
+2. **List branches.** Per repo: `repos/{r}/git/matching-refs/heads/claude` gives every
    `claude/*` ref + sha in one call. 304 = nothing changed anywhere in that repo.
-3. **Read sessions.** Per ref whose sha changed: `repos/{r}/commits?sha=<branch>&per_page=50`.
+   Ownership comes from `repos/{r}/activity?actor={login}&time_period=month` (read per
+   non-configured repo, ETag; the event feed lags by hours): a `claude/*` push or creation by
+   the user makes the branch theirs. A 403/404 there means "no info" for that repo, no back-off.
+3. **Read sessions.** Per ref the user owns (or any ref of a configured repo) whose sha changed: `repos/{r}/commits?sha=<branch>&per_page=50`.
    Parse trailers → per session id: first/last commit time, commit count, last subject.
    Ids pass `claude_ai::valid_session_id`. Commits without a trailer are ignored.
 4. **Adopt / dedupe.** Lookup by `cloud_session_id` over live + archived rows.
@@ -98,16 +106,16 @@ Source kind `cloud_discovery` (`apps/neil-desktop/src/source.rs`), pure parsing 
 | Rate limit | 304s are free. On 403/429 or `gh` down: back off like `github_pr` (doubling, max 30 min). |
 | Stale / abandoned | `cloud_stale` after 24 h; auto-archive by the existing rule after `auto_archive_after_secs`; branch deleted → `cloud_done`. |
 | Archived in Neil | Dedupe includes archived rows; never re-adopted. |
-| Offline Neil catching up | Step 2 lists current refs regardless of age; commits (last 50) rebuild sessions. Events are only a repo hint. Sessions whose commits are older than the 50 and already merged are not listed (default 30-day cutoff for adoption anyway). |
+| Offline Neil catching up | Step 2 lists current refs regardless of age; commits (last 50) rebuild sessions. Events are only a repo hint. Sessions whose commits are older than the 50 and already merged are not listed (default 3-day cutoff for adoption anyway; finished adopted rows older than that are archived on the next poll, Neil-started rows never). |
 | Sessions Neil started | Same `cloud_session_id` → no second row; they also get `cloud_activity`. |
-| Several GitHub accounts / profiles | v1: the one login of the local `gh` (`gh auth switch` decides). Per-profile `GH_CONFIG_DIR` is open (question below). |
+| Several GitHub accounts / profiles | A profile with `gh_config_dir` has its own source and login. `profiles.<p>.cloud_scope` routes repos to profiles (first match, else the default profile if it has no scope). |
 | Force-push / rebase | Sessions are re-read from the new tip; a session that vanished from the branch keeps its row and gets no further activity. |
 | Branch deleted while Neil is closed | Not noticed (the branch-gone check compares with the refs seen earlier in the same run). |
-| Shared repo (other people's `claude/*` branches) | Adopt only when the repo is in the configured `repos` list (or a profile's) or the branch was seen in the user's own event feed (kept in memory 14 days); else ignored. A session Neil already knows still gets activity. |
+| Shared repo (other people's `claude/*` branches) | Adopt only when the repo is in the configured `repos` list (or a profile's) or the branch was pushed by the user (activity API or own event feed, kept in memory 14 days), or a session of the branch is already a live row; else ignored and never read. A session Neil already knows still gets activity. |
 
 ## Traffic budget (per 60 s tick)
 
-* 1 × `users/{login}/events` (ETag, 304 free).
+* 1 × `users/{login}/events` (ETag, 304 free); 1 × `activity` per non-configured watched repo (ETag); owner listings every 10 min.
 * 1 × matching-refs per watched repo (ETag, 304 free). Repos with no change for 24 h: every 10th tick.
 * 1 × commits per branch whose sha changed. Typical: 0–2.
 * Idle steady state: ~0 rate-limit cost. Cap: 30 repos, 10 commit reads per tick, rest next tick.

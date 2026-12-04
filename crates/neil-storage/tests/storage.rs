@@ -286,6 +286,17 @@ fn profile_column_and_cloud_session_id_set_once() {
 }
 
 #[test]
+fn set_profile_moves_a_row_and_keeps_updated_at() {
+    let db = Db::open_in_memory().unwrap();
+    let s = sess(None);
+    db.insert_session(&s).unwrap();
+    db.set_profile(&s.id, "work").unwrap();
+    let r = db.get_session(&s.id).unwrap();
+    assert_eq!((r.profile.as_str(), r.updated_at), ("work", s.updated_at));
+    assert!(db.set_profile(&SessionId::new(), "x").is_err());
+}
+
+#[test]
 fn v1_database_migrates_to_default_profile() {
     let mut c = rusqlite::Connection::open_in_memory().unwrap();
     c.execute_batch(include_str!("../migrations/0001_init.sql"))

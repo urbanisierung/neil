@@ -27,7 +27,8 @@ use std::{
 const MAX_REPOS: usize = 30;
 /// Most `commits` reads per tick; the rest wait for the next one.
 const MAX_COMMIT_READS: usize = 10;
-/// A repository found only through the user's event feed stays watched this long.
+/// A repository found only through the user's event feed (or a row's repository) stays watched
+/// this long.
 const ACCOUNT_REPO_TTL: i64 = 14 * 24 * 3600;
 /// A repository with no change for this long is looked at every `IDLE_EVERY`th tick.
 const IDLE_AFTER: i64 = 24 * 3600;
@@ -42,6 +43,8 @@ const TITLE_MAX: usize = 160;
 const MAX_STATUS_READS: usize = 10;
 /// A status ref nobody changed for this long is deleted (own sessions only).
 const STATUS_MAX_AGE: i64 = 7 * 24 * 3600;
+/// `owner/*` scopes are enumerated at most this often per owner.
+const OWNER_EVERY: i64 = 600;
 
 pub struct CloudDiscoverySource<E: Exec> {
     pub id: String,
@@ -54,8 +57,13 @@ pub struct CloudDiscoverySource<E: Exec> {
     pub adopt_max_age_secs: i64,
     /// Also read (and later delete) the optional status refs `claude/neil-status/<id>`.
     pub status_ref: bool,
-    /// Profile an adopted session gets.
+    /// Profile an adopted session gets unless a scope routes it elsewhere (the default
+    /// profile of this source).
     pub profile: String,
+    /// `cloud_scope` of the profiles this login serves: (profile, `owner/*` | `owner/name`).
+    pub scopes: Vec<(String, Vec<String>)>,
+    /// Profiles whose rows this source follows besides `profile` (same `gh` login).
+    pub serves: Vec<String>,
     pub call_timeout: Duration,
     state: Mutex<St>,
 }
@@ -79,6 +87,16 @@ struct St {
     /// Status refs a delete was already attempted for in this run.
     status_deleted: HashSet<(String, String)>,
     tick: u64,
+    /// `owner/*` scopes: lowercase owner -> enumeration state.
+    owners: HashMap<String, OwnerSt>,
+    /// Last enumeration failure per owner (logged once per change).
+    scope_errors: HashMap<String, String>,
+}
+
+#[derive(Default)]
+struct OwnerSt {
+    next: i64,
+    repos: Vec<String>,
 }
 
 struct StatusSt {
@@ -103,6 +121,9 @@ struct RepoSt {
     summaries: HashMap<String, Vec<SessionSummary>>,
     last_change: i64,
     skip_until: i64,
+    /// The repository activity read: its ETag and the time it is left alone until.
+    act_etag: Option<String>,
+    act_skip: i64,
 }
 
 #[derive(PartialEq)]
@@ -110,6 +131,36 @@ struct Memo {
     state: &'static str,
     last_commit_at: i64,
     commits: u32,
+}
+
+/// Where and as what an adopted row is inserted.
+struct Place {
+    parent: Option<SessionId>,
+    profile: String,
+    state: &'static str,
+    light: Light,
+}
+
+/// Light of an activity state, as the built-in rules give it.
+fn state_light(state: &str) -> Light {
+    match state {
+        "cloud_active" => Light::Green,
+        "cloud_quiet" => Light::Blue,
+        _ => Light::Grey,
+    }
+}
+
+/// Value of header `name` in a `gh api -i` reply.
+fn header(out: &str, name: &str) -> Option<String> {
+    out.lines()
+        .take_while(|l| !l.trim().is_empty())
+        .skip(1)
+        .find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.trim()
+                .eq_ignore_ascii_case(name)
+                .then(|| v.trim().to_string())
+        })
 }
 
 enum Fetched {
@@ -122,6 +173,8 @@ enum Fail {
     Missing,
     /// Rate limit, `gh` down, network, anything else: back off.
     Backoff(String),
+    /// 403 on a read that may fail alone (soft): the reason, with the SSO hint if any.
+    Denied(String),
 }
 
 impl<E: Exec + 'static> CloudDiscoverySource<E> {
@@ -138,9 +191,11 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
             now,
             repos: vec![],
             scan_account: true,
-            adopt_max_age_secs: 30 * 24 * 3600,
+            adopt_max_age_secs: 3 * 24 * 3600,
             status_ref: false,
             profile: "default".into(),
+            scopes: vec![],
+            serves: vec![],
             call_timeout: Duration::from_secs(20),
             state: Mutex::default(),
         }
@@ -156,6 +211,11 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
 
     /// One conditional `gh api -i` read.
     async fn get(&self, path: ApiPath, etag: Option<&str>) -> Result<Fetched, Fail> {
+        self.get_x(path, etag, false).await
+    }
+
+    /// Like [`Self::get`]; with `soft`, a 403 is `Denied` (that read alone fails), not a back-off.
+    async fn get_x(&self, path: ApiPath, etag: Option<&str>, soft: bool) -> Result<Fetched, Fail> {
         let etag = etag.and_then(|e| Etag::new(e).ok());
         let run = self.runner.run(Shape::GhApiGet { path, etag });
         let o = match tokio::time::timeout(self.call_timeout, run).await {
@@ -174,6 +234,13 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
             304 => Ok(Fetched::NotModified),
             200..=299 => Ok(Fetched::Fresh(r.etag, r.body.to_string())),
             404 => Err(Fail::Missing),
+            403 if soft => {
+                let sso = header(&o.stdout, "x-github-sso");
+                Err(Fail::Denied(sso.map_or_else(
+                    || "HTTP 403".to_string(),
+                    |h| format!("HTTP 403, x-github-sso: {h}"),
+                )))
+            }
             403 | 429 => Err(Fail::Backoff(format!("HTTP {} (rate limit?)", r.status))),
             401 => Err(Fail::Backoff(
                 "gh is not authenticated: run `gh auth login`".into(),
@@ -182,24 +249,27 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
         }
     }
 
-    /// Account scan: the login (once), then the user's event feed. Feeds `account` / `own`.
-    async fn scan_events(&self, now: i64) -> Result<(), Fail> {
+    /// The login of the `gh` user (read once); `None` when it is not a usable name.
+    async fn login(&self) -> Result<Option<Login>, Fail> {
         if self.st().login.is_none() {
             let Fetched::Fresh(_, body) = self.get(ApiPath::User, None).await? else {
-                return Ok(());
+                return Ok(None);
             };
             let login = cd::parse_user_login(&body)
                 .filter(|l| Login::new(l).is_ok())
                 .ok_or_else(|| Fail::Backoff("gh api user: no login".into()))?;
             self.st().login = Some(login);
         }
-        let (login, etag) = {
-            let st = self.st();
-            (st.login.clone().unwrap_or_default(), st.events_etag.clone())
-        };
-        let Ok(login) = Login::new(&login) else {
+        let l = self.st().login.clone().unwrap_or_default();
+        Ok(Login::new(&l).ok())
+    }
+
+    /// Account scan: the login (once), then the user's event feed. Feeds `account` / `own`.
+    async fn scan_events(&self, now: i64) -> Result<(), Fail> {
+        let Some(login) = self.login().await? else {
             return Ok(());
         };
+        let etag = self.st().events_etag.clone();
         let fetched = self
             .get(ApiPath::UserEvents(login), etag.as_deref())
             .await?;
@@ -220,25 +290,202 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
         Ok(())
     }
 
-    /// Repositories to look at: configured first, then account-found (newest first).
-    fn watch_list(&self) -> Vec<(String, String)> {
+    /// Profile of a discovered session of `repo` (`None`: out of every scope, not adopted).
+    fn route_of(&self, repo: &str) -> Option<String> {
+        let p: Vec<_> = self
+            .scopes
+            .iter()
+            .map(|(n, s)| (n.clone(), Some(s.clone())))
+            .collect();
+        cd::route(&p, &self.profile, repo)
+    }
+
+    fn serves_profile(&self, p: &str) -> bool {
+        p == self.profile || self.serves.iter().any(|s| s == p)
+    }
+
+    /// Repositories of the cloud rows this source follows (Neil-started and adopted).
+    fn row_repos(&self, now: i64) -> Vec<String> {
+        let rows = self.db.list_sessions(SessionFilter::default());
+        let mut rows: Vec<_> = rows
+            .into_iter()
+            .flatten()
+            .filter(|r| {
+                r.location == "cloud"
+                    && r.cloud_session_id.is_some()
+                    && self.serves_profile(&r.profile)
+                    && now - r.updated_at < ACCOUNT_REPO_TTL
+            })
+            .collect();
+        rows.sort_by_key(|r| std::cmp::Reverse(r.updated_at));
+        rows.into_iter().filter_map(|r| r.repo).collect()
+    }
+
+    /// Repositories to look at: configured, those of followed rows, scoped (exact, then
+    /// enumerated), then account-found (newest first).
+    fn watch_list(&self, now: i64) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = vec![];
-        for r in &self.repos {
+        let add = |out: &mut Vec<(String, String)>, r: &str| {
             let lc = r.to_ascii_lowercase();
             if !out.iter().any(|(l, _)| *l == lc) {
-                out.push((lc, r.clone()));
+                out.push((lc, r.to_string()));
             }
+        };
+        for r in &self.repos {
+            add(&mut out, r);
+        }
+        for r in self.row_repos(now) {
+            add(&mut out, &r);
+        }
+        let patterns = || self.scopes.iter().flat_map(|(_, p)| p.iter());
+        for p in patterns().filter(|p| !p.ends_with("/*")) {
+            add(&mut out, p);
         }
         let st = self.st();
+        for p in patterns().filter_map(|p| p.strip_suffix("/*")) {
+            for r in st
+                .owners
+                .get(&p.to_ascii_lowercase())
+                .iter()
+                .flat_map(|o| &o.repos)
+            {
+                add(&mut out, r);
+            }
+        }
         let mut acc: Vec<_> = st.account.iter().collect();
         acc.sort_by(|a, b| b.1.1.cmp(&a.1.1).then(a.0.cmp(b.0)));
         for (lc, (name, _)) in acc {
-            if !out.iter().any(|(l, _)| l == lc) {
+            if !out.iter().any(|(l, _)| l == lc) && self.route_of(name).is_some() {
                 out.push((lc.clone(), name.clone()));
             }
         }
         out.truncate(MAX_REPOS);
         out
+    }
+
+    /// `owner/*` scopes: list the repositories pushed to lately, once per `OWNER_EVERY`.
+    /// A failure of one owner is remembered and logged, never a back-off.
+    async fn enumerate_scopes(&self, now: i64) -> Result<(), Fail> {
+        let owners: Vec<&str> = self
+            .scopes
+            .iter()
+            .flat_map(|(_, p)| p.iter())
+            .filter_map(|p| p.strip_suffix("/*"))
+            .collect();
+        for owner in owners {
+            let lc = owner.to_ascii_lowercase();
+            if self.st().owners.get(&lc).is_some_and(|o| now < o.next) {
+                continue;
+            }
+            let res = self.list_owner(owner).await;
+            let mut st = self.st();
+            let o = st.owners.entry(lc.clone()).or_default();
+            o.next = now + OWNER_EVERY;
+            let why = match res {
+                Ok(body) => {
+                    o.repos = cd::parse_owner_repos(&body, now - self.adopt_max_age_secs);
+                    None
+                }
+                Err(Fail::Backoff(w)) => {
+                    o.next = 0;
+                    return Err(Fail::Backoff(w));
+                }
+                Err(Fail::Missing) => Some("not found (HTTP 404)".to_string()),
+                Err(Fail::Denied(w)) => Some(w),
+            };
+            if let Some(w) = &why {
+                o.repos.clear();
+                if st.scope_errors.get(&lc) != Some(w) {
+                    tracing::warn!("cloud discovery: cannot list repositories of {owner}: {w}");
+                }
+            }
+            match why {
+                Some(w) => st.scope_errors.insert(lc, w),
+                None => st.scope_errors.remove(&lc),
+            };
+        }
+        Ok(())
+    }
+
+    /// The repository list of `owner`: as an organization, else as a user.
+    async fn list_owner(&self, owner: &str) -> Result<String, Fail> {
+        let Ok(o) = Login::new(owner) else {
+            return Err(Fail::Denied(format!(
+                "{owner:?} is not a GitHub owner name"
+            )));
+        };
+        let me = self.login().await?;
+        let fetched = match self.get_x(ApiPath::OrgRepos(o.clone()), None, true).await {
+            Err(Fail::Missing)
+                if me
+                    .as_ref()
+                    .is_some_and(|m| m.as_str().eq_ignore_ascii_case(owner)) =>
+            {
+                self.get_x(ApiPath::UserRepos, None, true).await
+            }
+            Err(Fail::Missing) => self.get_x(ApiPath::OwnerRepos(o), None, true).await,
+            r => r,
+        }?;
+        match fetched {
+            Fetched::Fresh(_, body) => Ok(body),
+            Fetched::NotModified => Ok("[]".into()),
+        }
+    }
+
+    /// Is repository `lc` due for a read now? Registers it; `act` picks the activity back-off.
+    fn due(&self, lc: &str, name: &str, now: i64, act: bool) -> bool {
+        let mut st = self.st();
+        let tick = st.tick;
+        let r = st.repos.entry(lc.to_string()).or_default();
+        if r.name.is_empty() {
+            r.name = name.to_string();
+            if r.last_change == 0 {
+                r.last_change = now;
+            }
+        }
+        let skip = if act { r.act_skip } else { r.skip_until };
+        !(now < skip || (now - r.last_change > IDLE_AFTER && !tick.is_multiple_of(IDLE_EVERY)))
+    }
+
+    /// `repos/<r>/activity?actor=<login>`: the `claude/*` branches the user pushed, which is
+    /// what makes a branch theirs (the event feed lags by hours). No answer: no info.
+    async fn refresh_activity(
+        &self,
+        lc: &str,
+        name: &str,
+        login: &Login,
+        now: i64,
+    ) -> Result<(), Fail> {
+        let Ok(slug) = name.parse::<RepoSlug>() else {
+            return Ok(());
+        };
+        if !self.due(lc, name, now, true) {
+            return Ok(());
+        }
+        let etag = self.st().repos.get(lc).and_then(|r| r.act_etag.clone());
+        let path = ApiPath::RepoActivity(slug, login.clone());
+        match self.get_x(path, etag.as_deref(), true).await {
+            Ok(Fetched::NotModified) => {}
+            Ok(Fetched::Fresh(etag, body)) => {
+                let mut st = self.st();
+                for (b, ts) in cd::parse_repo_activity(&body, login.as_str()) {
+                    let prev = st.own.get(&(lc.to_string(), b.clone())).copied();
+                    if prev.is_none_or(|p| ts > p) {
+                        st.own.insert((lc.to_string(), b), ts);
+                        // a new push: look at the repository now, whatever its idle history
+                        st.repos.entry(lc.to_string()).or_default().last_change = now;
+                    }
+                }
+                st.repos.entry(lc.to_string()).or_default().act_etag = etag;
+            }
+            Err(Fail::Missing | Fail::Denied(_)) => {
+                if let Some(r) = self.st().repos.get_mut(lc) {
+                    r.act_skip = now + MISSING_WAIT;
+                }
+            }
+            Err(f @ Fail::Backoff(_)) => return Err(f),
+        }
+        Ok(())
     }
 
     /// `matching-refs` of one repository; updates its cached refs. Returns the branches that
@@ -252,23 +499,10 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
         let Ok(slug) = name.parse::<RepoSlug>() else {
             return Ok(vec![]);
         };
-        let etag = {
-            let mut st = self.st();
-            let tick = st.tick;
-            let r = st.repos.entry(lc.to_string()).or_default();
-            if r.name.is_empty() {
-                r.name = name.to_string();
-                if r.last_change == 0 {
-                    r.last_change = now;
-                }
-            }
-            if now < r.skip_until
-                || (now - r.last_change > IDLE_AFTER && !tick.is_multiple_of(IDLE_EVERY))
-            {
-                return Ok(vec![]);
-            }
-            r.etag.clone()
-        };
+        if !self.due(lc, name, now, false) {
+            return Ok(vec![]);
+        }
+        let etag = self.st().repos.get(lc).and_then(|r| r.etag.clone());
         let fetched = match self.get(ApiPath::ClaudeRefs(slug), etag.as_deref()).await {
             Ok(f) => f,
             Err(Fail::Missing) => {
@@ -345,8 +579,10 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
             })
     }
 
-    /// Branches whose commits are not read for their current sha yet, oldest repo first.
+    /// Branches whose commits are not read for their current sha yet, oldest repo first. Only
+    /// branches that are the user's (their pushes, or any branch of a configured repository).
     fn pending_reads(&self) -> Vec<(String, String, String, String)> {
+        let configured = self.configured();
         let st = self.st();
         let mut v: Vec<_> = st
             .repos
@@ -355,8 +591,11 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
                 r.refs
                     .iter()
                     .flatten()
-                    .filter(move |(b, sha)| {
-                        !b.starts_with(cd::BRANCH_PREFIX) && r.read.get(*b) != Some(*sha)
+                    .filter(|(b, sha)| {
+                        !b.starts_with(cd::BRANCH_PREFIX)
+                            && r.read.get(*b) != Some(*sha)
+                            && (configured.contains(lc)
+                                || st.own.contains_key(&(lc.clone(), (*b).clone())))
                     })
                     .map(move |(b, sha)| (lc.clone(), r.name.clone(), b.clone(), sha.clone()))
             })
@@ -419,6 +658,8 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
         out: &mut Vec<NewEvent>,
     ) {
         let rows: Vec<Option<SessionRow>> = group.iter().map(|s| self.row_of(s)).collect();
+        // a session of the group that Neil follows already makes its siblings the user's
+        let owned = owned || rows.iter().flatten().any(|r| r.archived_at.is_none());
         // a session Neil started (or adopted earlier by hand) is the root; else the oldest
         let known = |s: &SessionSummary| {
             group
@@ -430,10 +671,9 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
         let Some(root) = cd::root_index(group, known) else {
             return;
         };
-        let mut root_id: Option<SessionId> = rows[root]
-            .as_ref()
-            .filter(|r| r.archived_at.is_none())
-            .map(|r| r.id.clone());
+        let root_row = rows[root].as_ref().filter(|r| r.archived_at.is_none());
+        let mut root_id: Option<SessionId> = root_row.map(|r| r.id.clone());
+        let root_profile = root_row.map(|r| r.profile.clone());
         let order = std::iter::once(root).chain((0..group.len()).filter(|i| *i != root));
         for i in order {
             let s = &group[i];
@@ -451,7 +691,19 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
                         continue;
                     }
                     let parent = (i != root).then(|| root_id.clone()).flatten();
-                    let Some(id) = self.adopt(repo, branch, s, parent) else {
+                    // a sibling goes where its root is; a root where the scopes say
+                    let profile = match (&parent, &root_profile) {
+                        (Some(_), Some(p)) => Some(p.clone()),
+                        _ => self.route_of(repo),
+                    };
+                    let Some(profile) = profile else { continue };
+                    let place = Place {
+                        parent,
+                        profile,
+                        state,
+                        light: state_light(state),
+                    };
+                    let Some(id) = self.adopt(repo, branch, s, place) else {
                         continue;
                     };
                     let url = s
@@ -503,7 +755,7 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
         repo: &str,
         branch: &str,
         s: &SessionSummary,
-        parent: Option<SessionId>,
+        place: Place,
     ) -> Option<SessionId> {
         let id = SessionId::new();
         // The last commit says what the session did; the branch is in the inspector.
@@ -520,13 +772,13 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
         };
         let row = SessionRow {
             id: id.clone(),
-            parent_id: parent,
+            parent_id: place.parent,
             env_id: "default".into(),
             repo: Some(repo.to_string()),
             title: subject,
             status: SessionStatus::Exited,
-            state: "discovered".into(),
-            light: Light::Blue,
+            state: place.state.into(),
+            light: place.light,
             pid: None,
             cloud_session_id: s.session_id.clone(),
             prompt_sha: if s.session_id.is_some() {
@@ -537,7 +789,7 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
             created_at: s.first_commit_at,
             updated_at: s.last_commit_at,
             archived_at: None,
-            profile: self.profile.clone(),
+            profile: place.profile,
             location: "cloud".into(),
             work_dir: None,
             agent: "claude".into(),
@@ -698,7 +950,13 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
                             commits: 0,
                             last_subject: "no commit yet".into(),
                         };
-                        if let Some(kid) = self.adopt(&repo, "cloud", &s, Some(row.id.clone())) {
+                        let place = Place {
+                            parent: Some(row.id.clone()),
+                            profile: row.profile.clone(),
+                            state: "discovered",
+                            light: Light::Grey,
+                        };
+                        if let Some(kid) = self.adopt(&repo, "cloud", &s, place) {
                             out.push(NewEvent {
                                 session_id: kid,
                                 kind: "session.discovered".into(),
@@ -800,6 +1058,48 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
         }
     }
 
+    /// Adopted rows (never Neil-started ones): out of every scope -> archived, in another
+    /// profile's scope -> moved, finished and older than the adopt age -> archived. DB only.
+    fn cleanup(&self, now: i64) {
+        let Ok(rows) = self.db.list_sessions(SessionFilter::default()) else {
+            return;
+        };
+        for r in rows {
+            if !cd::is_adopted(&r.prompt_sha)
+                || r.location != "cloud"
+                || r.status != SessionStatus::Exited
+                || !self.serves_profile(&r.profile)
+            {
+                continue;
+            }
+            if let Some(repo) = r.repo.as_deref().filter(|_| !self.scopes.is_empty()) {
+                match self.route_of(repo) {
+                    None => {
+                        let _ = self.db.archive(&r.id, now);
+                        continue;
+                    }
+                    Some(p) if p != r.profile => {
+                        let _ = self.db.set_profile(&r.id, &p);
+                    }
+                    Some(_) => {}
+                }
+            }
+            // `updated_at` moves with every state change; the last commit is the better age
+            let last = self
+                .st()
+                .memo
+                .get(&r.id)
+                .map_or(r.updated_at, |m| m.last_commit_at);
+            let finished = matches!(
+                r.state.as_str(),
+                "discovered" | "cloud_stale" | "cloud_done" | "cloud_quiet"
+            );
+            if finished && now - last > self.adopt_max_age_secs {
+                let _ = self.db.archive(&r.id, now);
+            }
+        }
+    }
+
     /// Back off after a failed read.
     fn failed(&self, why: String, now: i64) -> SourceError {
         let mut st = self.st();
@@ -845,12 +1145,30 @@ impl<E: Exec + 'static> Source for CloudDiscoverySource<E> {
         {
             return Err(self.failed(why, now));
         }
-        // Step 2: refs of every watched repository.
+        if let Err(Fail::Backoff(why)) = self.enumerate_scopes(now).await {
+            return Err(self.failed(why, now));
+        }
+        // Step 2: activity (who pushed) and refs of every watched repository.
+        let configured = self.configured();
+        let watch = self.watch_list(now);
+        let mut login = None;
+        if watch.iter().any(|(lc, _)| !configured.contains(lc)) {
+            match self.login().await {
+                Ok(l) => login = l,
+                Err(Fail::Backoff(why)) => return Err(self.failed(why, now)),
+                Err(_) => {}
+            }
+        }
         let mut gone_all: Vec<(String, Vec<SessionSummary>)> = vec![];
-        for (lc, name) in self.watch_list() {
+        for (lc, name) in watch {
+            if let Some(l) = login.as_ref().filter(|_| !configured.contains(&lc))
+                && let Err(Fail::Backoff(why)) = self.refresh_activity(&lc, &name, l, now).await
+            {
+                return Err(self.failed(why, now));
+            }
             match self.refresh_refs(&lc, &name, now).await {
                 Ok(gone) => gone_all.extend(gone),
-                Err(Fail::Missing) => {}
+                Err(Fail::Missing | Fail::Denied(_)) => {}
                 Err(Fail::Backoff(why)) => return Err(self.failed(why, now)),
             }
             let leftovers: Vec<String> = self
@@ -901,7 +1219,6 @@ impl<E: Exec + 'static> Source for CloudDiscoverySource<E> {
                 }
             }
         }
-        let configured = self.configured();
         let mut work: Vec<(String, String, Vec<SessionSummary>, bool)> = {
             let st = self.st();
             st.repos
@@ -923,6 +1240,7 @@ impl<E: Exec + 'static> Source for CloudDiscoverySource<E> {
             self.apply_statuses(now, &mut out);
             self.sweep_statuses(now).await;
         }
+        self.cleanup(now);
         self.st().backoff = None;
         Ok(out)
     }
@@ -945,7 +1263,8 @@ mod tests {
     const NM: &str = "HTTP/2.0 304 Not Modified\r\n\r\n";
     const USER: &str = "user";
     const EVENTS: &str = "users/octo/events?per_page=100";
-    const REFS: &str = "repos/acme/api/git/matching-refs/heads/claude/";
+    const REFS: &str = "repos/acme/api/git/matching-refs/heads/claude";
+    const ACT: &str = "repos/acme/api/activity?actor=octo&time_period=month&per_page=100";
     const X: &str = "repos/acme/api/commits?sha=claude/x&per_page=50";
 
     /// Replies by `gh api` path (other shapes: by name). The last reply of a key repeats.
@@ -1001,8 +1320,11 @@ mod tests {
                 Some(q) => q.front().cloned(),
                 None => None,
             };
-            let Some(stdout) = reply else {
-                return Err(RunnerError::Io(format!("unscripted {key}")));
+            let stdout = match reply {
+                Some(r) => r,
+                // an unscripted read: the endpoint does not exist
+                None if r.shape() == "gh_api_get" => "HTTP/2.0 404 Not Found\r\n\r\n{}".into(),
+                None => return Err(RunnerError::Io(format!("unscripted {key}"))),
             };
             let code = i32::from(!stdout.starts_with("HTTP/2.0 200"));
             Ok(Output {
@@ -1088,7 +1410,12 @@ mod tests {
         .unwrap()
     }
     fn known(db: &Db, csid: Option<&str>, state: &str, work_dir: Option<&Path>) -> SessionRow {
-        let r = SessionRow {
+        let r = row_of(csid, state, work_dir);
+        db.insert_session(&r).unwrap();
+        r
+    }
+    fn row_of(csid: Option<&str>, state: &str, work_dir: Option<&Path>) -> SessionRow {
+        SessionRow {
             id: SessionId::new(),
             parent_id: None,
             env_id: "default".into(),
@@ -1107,9 +1434,7 @@ mod tests {
             location: "cloud".into(),
             work_dir: work_dir.map(|p| p.display().to_string()),
             agent: "claude".into(),
-        };
-        db.insert_session(&r).unwrap();
-        r
+        }
     }
 
     #[tokio::test]
@@ -1144,7 +1469,7 @@ mod tests {
         assert_eq!(r.title, "add the thing");
         assert_eq!(
             (r.status, r.state.as_str(), r.light, r.location.as_str()),
-            (SessionStatus::Exited, "discovered", Light::Blue, "cloud")
+            (SessionStatus::Exited, "cloud_active", Light::Green, "cloud")
         );
         assert_eq!(r.repo.as_deref(), Some("acme/api"));
         assert_eq!((r.parent_id.clone(), r.work_dir.clone()), (None, None));
@@ -1700,12 +2025,276 @@ mod tests {
             last_subject: subj.into(),
         };
         let t = |subj: &str| {
+            let place = Place {
+                parent: None,
+                profile: "default".into(),
+                state: "discovered",
+                light: Light::Grey,
+            };
             let id = src
-                .adopt("acme/api", "claude/fix-retry", &sum(subj), None)
+                .adopt("acme/api", "claude/fix-retry", &sum(subj), place)
                 .unwrap();
             db.get_session(&id).unwrap().title
         };
         assert_eq!(t("Merge claude/x into main"), "Merge x into main");
         assert_eq!(t("  "), "fix-retry");
+    }
+
+    fn activity(list: &[(&str, &str, i64)]) -> String {
+        let v: Vec<_> = list
+            .iter()
+            .map(|(b, ty, t)| json!({"ref": format!("refs/heads/{b}"), "activity_type": ty, "timestamp": iso(*t), "actor": {"login": "octo"}}))
+            .collect();
+        ok(&json!(v).to_string())
+    }
+    fn owner_repos(list: &[(&str, i64)]) -> String {
+        let v: Vec<_> = list
+            .iter()
+            .map(|(n, t)| json!({"full_name": n, "pushed_at": iso(*t), "archived": false}))
+            .collect();
+        ok(&json!(v).to_string())
+    }
+    const ORG: &str = "orgs/camunda/repos?sort=pushed&direction=desc&per_page=100";
+    const ZACT: &str = "repos/camunda/zeebe/activity?actor=octo&time_period=month&per_page=100";
+    const ZREFS: &str = "repos/camunda/zeebe/git/matching-refs/heads/claude";
+    const ZMINE: &str = "repos/camunda/zeebe/commits?sha=claude/mine&per_page=50";
+    const ZTHEIRS: &str = "repos/camunda/zeebe/commits?sha=claude/theirs&per_page=50";
+
+    fn scoped(f: &Arc<Fake>, db: &Db, clock: &Arc<AtomicI64>) -> CloudDiscoverySource<Fx> {
+        let mut s = src(f, db, clock);
+        s.profile = "personal".into();
+        s.scopes = vec![("work".into(), vec!["camunda/*".into()])];
+        s.scan_account = false;
+        s
+    }
+
+    #[tokio::test]
+    async fn org_scope_adopts_only_the_users_branch_into_the_scoped_profile() {
+        let (f, db, clock) = setup();
+        f.on(USER, &ok(r#"{"login":"octo"}"#))
+            .on(
+                ORG,
+                &owner_repos(&[
+                    ("camunda/zeebe", NOW - 600),
+                    ("camunda/old", NOW - 9 * 86400),
+                ]),
+            )
+            .on(ZACT, &activity(&[("claude/mine", "push", NOW - 90)]))
+            .on(
+                ZREFS,
+                &refs(&[("claude/mine", "s1"), ("claude/theirs", "s2")]),
+            )
+            .on(ZMINE, &commits(&[commit("m", Some(A), NOW - 60)]))
+            .on(ZTHEIRS, &commits(&[commit("t", Some(B), NOW - 60)]));
+        let s = scoped(&f, &db, &clock);
+        let evs = s.poll().await.unwrap();
+        assert_eq!(
+            kinds(&evs),
+            ["session.discovered", "session.cloud_activity"]
+        );
+        let all = rows(&db);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].cloud_session_id.as_deref(), Some(A));
+        assert_eq!(all[0].profile, "work");
+        assert_eq!(f.count(ZTHEIRS), 0, "a colleague's branch is never read");
+        assert_eq!(
+            f.count("repos/camunda/old/activity?actor=octo&time_period=month&per_page=100"),
+            0
+        );
+        // the owner is listed once per ten minutes
+        s.poll().await.unwrap();
+        assert_eq!(f.count(ORG), 1);
+        clock.store(NOW + 601, Ordering::SeqCst);
+        s.poll().await.unwrap();
+        assert_eq!(f.count(ORG), 2);
+        assert_eq!(rows(&db).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn owner_listing_falls_back_and_a_failure_never_backs_off() {
+        let (f, db, clock) = setup();
+        f.on(USER, &ok(r#"{"login":"octo"}"#))
+            .on(
+                ORG,
+                "HTTP/2.0 403 Forbidden\r\nX-GitHub-SSO: required; url=https://x\r\n\r\n{}",
+            )
+            .on(
+                "users/me/repos?sort=pushed&direction=desc&per_page=100",
+                &owner_repos(&[("me/tool", NOW - 60)]),
+            );
+        let mut s = scoped(&f, &db, &clock);
+        s.scopes = vec![("work".into(), vec!["camunda/*".into(), "me/*".into()])];
+        assert!(s.poll().await.is_ok());
+        {
+            let st = s.st();
+            assert!(st.scope_errors["camunda"].contains("x-github-sso: required"));
+            assert!(!st.scope_errors.contains_key("me"));
+            assert_eq!(st.owners["me"].repos, ["me/tool"]);
+        }
+        // a 404 owner that is the login itself is read as the user's own repositories
+        assert_eq!(
+            f.count("orgs/me/repos?sort=pushed&direction=desc&per_page=100"),
+            1
+        );
+        assert!(s.st().backoff.is_none());
+    }
+
+    #[tokio::test]
+    async fn event_feed_repos_outside_every_scope_are_ignored() {
+        let (f, db, clock) = setup();
+        phone(&f, &[commit("a", Some(A), NOW - 60)]);
+        let mut s = scoped(&f, &db, &clock);
+        s.profile = "work".into();
+        s.scan_account = true;
+        s.poll().await.unwrap();
+        assert_eq!(f.count(REFS), 0);
+        assert!(rows(&db).is_empty());
+        // without the scope the same repository is followed
+        let (f, db, clock) = setup();
+        phone(&f, &[commit("a", Some(A), NOW - 60)]);
+        let mut s = scoped(&f, &db, &clock);
+        s.scan_account = true;
+        s.poll().await.unwrap();
+        assert_eq!(rows(&db)[0].profile, "personal");
+    }
+
+    #[tokio::test]
+    async fn colleagues_branches_in_an_event_feed_repo_are_not_read() {
+        let (f, db, clock) = setup();
+        f.on(USER, &ok(r#"{"login":"octo"}"#))
+            .on(EVENTS, &events(&[("acme/api", "claude/mine")]))
+            .on(ACT, &activity(&[("claude/mine", "push", NOW - 30)]))
+            .on(REFS, &refs(&[("claude/mine", "s1"), ("claude/x", "s2")]))
+            .on(
+                "repos/acme/api/commits?sha=claude/mine&per_page=50",
+                &commits(&[commit("m", Some(A), NOW - 60)]),
+            );
+        let s = src(&f, &db, &clock);
+        s.poll().await.unwrap();
+        assert_eq!(f.count(X), 0);
+        assert_eq!(rows(&db).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn activity_alone_makes_a_branch_the_users_and_a_missing_endpoint_is_no_error() {
+        let (f, db, clock) = setup();
+        // the event feed lags: nothing in it, the activity API knows the push
+        f.on(USER, &ok(r#"{"login":"octo"}"#))
+            .on(EVENTS, &events(&[("acme/api", "claude/other")]))
+            .on(
+                ACT,
+                &activity(&[
+                    ("claude/x", "push", NOW - 30),
+                    ("claude/old", "branch_deletion", NOW - 10),
+                ]),
+            )
+            .on(REFS, &refs(&[("claude/x", "s1")]))
+            .on(X, &commits(&[commit("a", Some(A), NOW - 60)]));
+        let s = src(&f, &db, &clock);
+        s.poll().await.unwrap();
+        assert_eq!(rows(&db).len(), 1);
+        // 403 / 404 of the endpoint: no activity info, no back-off
+        let (f, db, clock) = setup();
+        phone(&f, &[commit("a", Some(A), NOW - 60)]);
+        f.on(ACT, "HTTP/2.0 403 Forbidden\r\n\r\n{}");
+        let s = src(&f, &db, &clock);
+        s.poll().await.unwrap();
+        assert_eq!(rows(&db).len(), 1, "the event feed still decides");
+        s.poll().await.unwrap();
+        assert_eq!(f.count(ACT), 1, "left alone for a while");
+    }
+
+    #[tokio::test]
+    async fn neil_started_row_is_followed_without_the_event_feed_and_gets_its_siblings() {
+        let (f, db, clock) = setup();
+        // stored as cse_, the trailer says session_
+        let mine = SessionRow {
+            updated_at: NOW - 100,
+            ..row_of(Some("cse_01AbCdEfGhIjKlMn"), "in_cloud", None)
+        };
+        db.insert_session(&mine).unwrap();
+        f.on(USER, &ok(r#"{"login":"octo"}"#))
+            .on(ACT, &activity(&[("claude/x", "branch_creation", NOW - 90)]))
+            .on(REFS, &refs(&[("claude/x", "s1")]))
+            .on(
+                X,
+                &commits(&[
+                    commit("b", Some(B), NOW - 30),
+                    commit("a", Some(A), NOW - 60),
+                ]),
+            );
+        let mut s = src(&f, &db, &clock);
+        s.scan_account = false;
+        let evs = s.poll().await.unwrap();
+        assert_eq!(f.count(EVENTS), 0);
+        let all = rows(&db);
+        assert_eq!(all.len(), 2, "no duplicate of the Neil-started row");
+        let kid = all.iter().find(|r| r.id != mine.id).unwrap();
+        assert_eq!(kid.cloud_session_id.as_deref(), Some(B));
+        assert_eq!(kid.parent_id.as_ref(), Some(&mine.id));
+        let ours: Vec<_> = evs.iter().filter(|e| e.session_id == mine.id).collect();
+        assert_eq!(ours.len(), 1);
+        assert_eq!(ours[0].kind, "session.cloud_activity");
+        assert_eq!(ours[0].data["state"], "cloud_active");
+    }
+
+    fn adopted(db: &Db, csid: &str, state: &str, updated: i64) -> SessionRow {
+        let r = SessionRow {
+            prompt_sha: cd::ADOPTED_MARK.into(),
+            updated_at: updated,
+            ..row_of(Some(csid), state, None)
+        };
+        db.insert_session(&r).unwrap();
+        r
+    }
+
+    #[tokio::test]
+    async fn old_finished_adopted_rows_are_archived_once_and_not_adopted_again() {
+        let (f, db, clock) = setup();
+        let five = NOW - 5 * 86400;
+        let old = adopted(&db, A, "cloud_stale", five);
+        let live = adopted(&db, B, "cloud_active", NOW - 60);
+        let mine = known(&db, Some(C), "cloud_stale", None);
+        phone(&f, &[commit("a", Some(A), five)]);
+        let s = src(&f, &db, &clock);
+        assert!(s.poll().await.unwrap().is_empty());
+        let get = |id: &SessionId| db.get_session(id).unwrap();
+        assert!(get(&old.id).archived_at.is_some());
+        assert!(get(&live.id).archived_at.is_none());
+        assert!(
+            get(&mine.id).archived_at.is_none(),
+            "Neil-started rows stay"
+        );
+        assert!(s.poll().await.unwrap().is_empty());
+        assert_eq!(rows(&db).len(), 3);
+    }
+
+    #[tokio::test]
+    async fn adopted_rows_follow_the_scopes() {
+        let (f, db, clock) = setup();
+        let base = SessionRow {
+            prompt_sha: cd::ADOPTED_MARK.into(),
+            updated_at: NOW - 60,
+            profile: "personal".into(),
+            ..row_of(Some(A), "cloud_active", None)
+        };
+        let r = SessionRow {
+            repo: Some("camunda/zeebe".into()),
+            ..base.clone()
+        };
+        db.insert_session(&r).unwrap();
+        let b = SessionRow {
+            id: SessionId::new(),
+            cloud_session_id: Some(B.into()),
+            repo: Some("elsewhere/x".into()),
+            ..base
+        };
+        db.insert_session(&b).unwrap();
+        let mut s = scoped(&f, &db, &clock);
+        s.profile = "work".into();
+        s.serves = vec!["personal".into()];
+        s.poll().await.unwrap();
+        assert_eq!(db.get_session(&r.id).unwrap().profile, "work");
+        assert!(db.get_session(&b.id).unwrap().archived_at.is_some());
     }
 }

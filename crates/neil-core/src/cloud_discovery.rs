@@ -205,6 +205,92 @@ pub fn parse_refs(json: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// `(branch, newest timestamp)` of the `claude/*` branches `login` pushed or created, from a
+/// `repos/<r>/activity?actor=<login>` reply. Deletions are ignored; other actors are dropped.
+pub fn parse_repo_activity(json: &str, login: &str) -> Vec<(String, i64)> {
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(json) else {
+        return vec![];
+    };
+    let mut by: BTreeMap<String, i64> = BTreeMap::new();
+    for a in &items {
+        let Some(b) = a["ref"]
+            .as_str()
+            .and_then(|r| r.strip_prefix("refs/heads/"))
+            .filter(|b| b.starts_with(CLAUDE_PREFIX))
+        else {
+            continue;
+        };
+        let who = a["actor"]["login"].as_str().unwrap_or_default();
+        if a["activity_type"].as_str() == Some("branch_deletion")
+            || !who.eq_ignore_ascii_case(login)
+        {
+            continue;
+        }
+        let Some(t) = a["timestamp"].as_str().and_then(parse_time) else {
+            continue;
+        };
+        let e = by.entry(b.to_string()).or_insert(t);
+        *e = (*e).max(t);
+    }
+    by.into_iter().collect()
+}
+
+/// Non-archived repositories (`full_name`) pushed at or after `since`, newest first, from an
+/// `orgs/<o>/repos` / `users/<u>/repos` reply.
+pub fn parse_owner_repos(json: &str, since: i64) -> Vec<String> {
+    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(json) else {
+        return vec![];
+    };
+    let mut v: Vec<(i64, String)> = items
+        .iter()
+        .filter(|r| r["archived"].as_bool() != Some(true))
+        .filter_map(|r| {
+            let name = r["full_name"].as_str().filter(|n| valid_repo(n))?;
+            let at = parse_time(r["pushed_at"].as_str()?)?;
+            (at >= since).then(|| (at, name.to_string()))
+        })
+        .collect();
+    v.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    v.into_iter().map(|(_, n)| n).collect()
+}
+
+/// `owner/*` or `owner/name` (a `cloud_scope` entry).
+pub fn valid_scope(pattern: &str) -> bool {
+    match pattern.strip_suffix("/*") {
+        Some(o) => valid_repo(&format!("{o}/x")),
+        None => valid_repo(pattern),
+    }
+}
+
+/// Does `repo` (`owner/name`) match the scope `pattern`? Case-insensitive.
+pub fn scope_matches(pattern: &str, repo: &str) -> bool {
+    match pattern.strip_suffix("/*") {
+        Some(o) => repo
+            .split_once('/')
+            .is_some_and(|(ro, _)| ro.eq_ignore_ascii_case(o)),
+        None => pattern.eq_ignore_ascii_case(repo),
+    }
+}
+
+/// The profile a discovered session of `repo` goes to: the first profile whose `cloud_scope`
+/// matches; else `default_profile` when it has no scope (or is not listed); else `None`.
+pub fn route(
+    profiles: &[(String, Option<Vec<String>>)],
+    default_profile: &str,
+    repo: &str,
+) -> Option<String> {
+    let hit = profiles
+        .iter()
+        .find(|(_, sc)| sc.iter().flatten().any(|p| scope_matches(p, repo)));
+    if let Some((n, _)) = hit {
+        return Some(n.clone());
+    }
+    let default_scoped = profiles
+        .iter()
+        .any(|(n, sc)| n == default_profile && sc.is_some());
+    (!default_scoped).then(|| default_profile.to_string())
+}
+
 /// What one session left on one branch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionSummary {
@@ -476,6 +562,72 @@ mod tests {
             commits: 1,
             last_subject: String::new(),
         }
+    }
+
+    #[test]
+    fn repo_activity_keeps_own_claude_branches_newest_first_wins() {
+        let j = json!([
+            {"ref":"refs/heads/claude/x","activity_type":"push","timestamp":"2026-12-04T10:00:00Z","actor":{"login":"Octo"}},
+            {"ref":"refs/heads/claude/x","activity_type":"force_push","timestamp":"2026-12-04T12:00:00Z","actor":{"login":"octo"}},
+            {"ref":"refs/heads/claude/y","activity_type":"branch_deletion","timestamp":"2026-12-04T12:00:00Z","actor":{"login":"octo"}},
+            {"ref":"refs/heads/claude/z","activity_type":"push","timestamp":"2026-12-04T12:00:00Z","actor":{"login":"other"}},
+            {"ref":"refs/heads/main","activity_type":"push","timestamp":"2026-12-04T12:00:00Z","actor":{"login":"octo"}},
+            {"ref":"refs/heads/claude/w","activity_type":"branch_creation","timestamp":"bad","actor":{"login":"octo"}},
+        ])
+        .to_string();
+        assert_eq!(
+            parse_repo_activity(&j, "octo"),
+            vec![(
+                "claude/x".to_string(),
+                parse_time("2026-12-04T12:00:00Z").unwrap()
+            )]
+        );
+        assert!(parse_repo_activity("{}", "octo").is_empty());
+    }
+
+    #[test]
+    fn owner_repos_skip_archived_and_old_newest_first() {
+        let j = json!([
+            {"full_name":"acme/old","pushed_at":"2026-11-01T00:00:00Z","archived":false},
+            {"full_name":"acme/a","pushed_at":"2026-12-03T00:00:00Z","archived":false},
+            {"full_name":"acme/arch","pushed_at":"2026-12-04T00:00:00Z","archived":true},
+            {"full_name":"acme/b","pushed_at":"2026-12-04T00:00:00Z"},
+            {"full_name":"bad name","pushed_at":"2026-12-04T00:00:00Z"},
+        ])
+        .to_string();
+        let since = parse_time("2026-12-01T00:00:00Z").unwrap();
+        assert_eq!(parse_owner_repos(&j, since), ["acme/b", "acme/a"]);
+    }
+
+    #[test]
+    fn scope_patterns_and_routing() {
+        assert!(valid_scope("camunda/*") && valid_scope("me/neil"));
+        for bad in ["*", "a/*/b", "/*", "a", "a b/*", "*/x", "a/b/c"] {
+            assert!(!valid_scope(bad), "{bad}");
+        }
+        assert!(scope_matches("Camunda/*", "camunda/zeebe"));
+        assert!(scope_matches("me/Neil", "ME/neil"));
+        assert!(!scope_matches("me/neil", "me/neil2"));
+        assert!(!scope_matches("camunda/*", "camundax/a"));
+        let p = |n: &str, s: Option<&[&str]>| {
+            (
+                n.to_string(),
+                s.map(|s| s.iter().map(|x| x.to_string()).collect::<Vec<_>>()),
+            )
+        };
+        let list = vec![
+            p("personal", None),
+            p("work", Some(&["camunda/*", "me/tools"])),
+        ];
+        let r = |repo| route(&list, "personal", repo);
+        assert_eq!(r("camunda/zeebe").as_deref(), Some("work"));
+        assert_eq!(r("me/tools").as_deref(), Some("work"));
+        assert_eq!(r("me/other").as_deref(), Some("personal"));
+        // a scoped default adopts only its scope
+        let list = vec![p("work", Some(&["camunda/*"]))];
+        assert_eq!(route(&list, "work", "camunda/x").as_deref(), Some("work"));
+        assert_eq!(route(&list, "work", "me/x"), None);
+        assert_eq!(route(&[], "default", "me/x").as_deref(), Some("default"));
     }
 
     #[test]

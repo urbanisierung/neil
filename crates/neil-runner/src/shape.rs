@@ -103,6 +103,14 @@ pub enum ApiPath {
     UserEvents(Login),
     /// Every `claude/*` ref of a repository (name + sha), one call.
     ClaudeRefs(RepoSlug),
+    /// Pushes / branch creations of one actor in a repository (the last month).
+    RepoActivity(RepoSlug, Login),
+    /// Repositories of an organization, most recently pushed first.
+    OrgRepos(Login),
+    /// Repositories the signed-in user owns, most recently pushed first.
+    UserRepos,
+    /// Public repositories of another user, most recently pushed first.
+    OwnerRepos(Login),
     /// The newest 50 commits of one `claude/*` branch.
     BranchCommits(RepoSlug, ClaudeBranch),
     /// `status.json` on the optional status ref `claude/neil-status/<id>` of a cloud session.
@@ -114,9 +122,14 @@ impl ApiPath {
             ApiPath::RepoEvents(r)
             | ApiPath::FailedRuns(r)
             | ApiPath::ClaudeRefs(r)
+            | ApiPath::RepoActivity(r, _)
             | ApiPath::BranchCommits(r, _)
             | ApiPath::StatusFile(r, _) => Some(r),
-            ApiPath::User | ApiPath::UserEvents(_) => None,
+            ApiPath::User
+            | ApiPath::UserEvents(_)
+            | ApiPath::OrgRepos(_)
+            | ApiPath::UserRepos
+            | ApiPath::OwnerRepos(_) => None,
         }
     }
     pub fn render(&self) -> String {
@@ -127,7 +140,19 @@ impl ApiPath {
             }
             ApiPath::User => "user".into(),
             ApiPath::UserEvents(l) => format!("users/{l}/events?per_page=100"),
-            ApiPath::ClaudeRefs(r) => format!("repos/{r}/git/matching-refs/heads/claude/"),
+            ApiPath::ClaudeRefs(r) => format!("repos/{r}/git/matching-refs/heads/claude"),
+            ApiPath::RepoActivity(r, l) => {
+                format!("repos/{r}/activity?actor={l}&time_period=month&per_page=100")
+            }
+            ApiPath::OrgRepos(o) => {
+                format!("orgs/{o}/repos?sort=pushed&direction=desc&per_page=100")
+            }
+            ApiPath::UserRepos => {
+                "user/repos?sort=pushed&direction=desc&per_page=100&affiliation=owner".into()
+            }
+            ApiPath::OwnerRepos(o) => {
+                format!("users/{o}/repos?sort=pushed&direction=desc&per_page=100")
+            }
             ApiPath::BranchCommits(r, b) => format!("repos/{r}/commits?sha={b}&per_page=50"),
             ApiPath::StatusFile(r, s) => format!(
                 "repos/{r}/contents/{}?ref={}",

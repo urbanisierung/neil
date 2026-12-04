@@ -115,6 +115,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .row-meta { color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); flex: none; }
 .group.click:hover { color: var(--cv-fg); background: var(--cv-bg-hover); }
 .group.folded { color: var(--cv-fg-faint); }
+.group.sel { color: var(--cv-fg); background: var(--cv-sel); box-shadow: inset 2px 0 0 var(--cv-accent); }
 /* fold chevron: a CSS triangle (no glyph font needed) */
 .chev { display: block; flex: none; width: 0; height: 0; }
 .chev-down { border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid var(--cv-fg-faint); }
@@ -330,7 +331,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .vt-bg-0 { background-color: var(--cv-ansi-0); } .vt-bg-1 { background-color: var(--cv-ansi-1); } .vt-bg-2 { background-color: var(--cv-ansi-2); } .vt-bg-3 { background-color: var(--cv-ansi-3); } .vt-bg-4 { background-color: var(--cv-ansi-4); } .vt-bg-5 { background-color: var(--cv-ansi-5); } .vt-bg-6 { background-color: var(--cv-ansi-6); } .vt-bg-7 { background-color: var(--cv-ansi-7); } .vt-bg-8 { background-color: var(--cv-ansi-8); } .vt-bg-9 { background-color: var(--cv-ansi-9); } .vt-bg-10 { background-color: var(--cv-ansi-10); } .vt-bg-11 { background-color: var(--cv-ansi-11); } .vt-bg-12 { background-color: var(--cv-ansi-12); } .vt-bg-13 { background-color: var(--cv-ansi-13); } .vt-bg-14 { background-color: var(--cv-ansi-14); } .vt-bg-15 { background-color: var(--cv-ansi-15); }
 
 /* iteration 4: subtree twist, marks, archived drawer, scrollback tag */
-.twist { cursor: pointer; margin-right: -2px; }
+.twist { display: flex; align-items: center; justify-content: center; flex: none; width: 18px; height: 42px; margin: 0 -5px; cursor: pointer; }
 .check { display: block; flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--cv-accent); }
 .row.marked .row-title { color: var(--cv-fg); }
 .tag-scroll { border-color: var(--cv-accent); color: var(--cv-accent); background: var(--cv-sel); }

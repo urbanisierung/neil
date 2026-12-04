@@ -502,23 +502,23 @@ const CORE: &[ActionSpec] = &[
     sp!(
         Action::FoldTree,
         "fold_tree",
-        "fold children / go to parent",
+        "fold children / parent / group",
         &["left", "h"],
         G,
         true,
         Some("Sessions"),
-        Some(("View", "fold child sessions / go to parent")),
+        Some(("View", "fold children / parent / group")),
         NO
     ),
     sp!(
         Action::UnfoldTree,
         "unfold_tree",
-        "unfold / go to first child",
+        "unfold group / children / first child",
         &["right", "l"],
         G,
         true,
         Some("Sessions"),
-        Some(("View", "unfold / go to first child")),
+        Some(("View", "unfold group / children / first child")),
         NO
     ),
     sp!(

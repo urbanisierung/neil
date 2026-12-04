@@ -757,8 +757,43 @@ fn unattached_cloud_sessions_show_their_cloud_signal_not_exited() {
     );
     v.facts.state = "cloud_idle".into();
     v.discovered = false;
+    v.location = neil_core::Location::Local;
     assert_eq!(
         empty_terminal(&v, &SessionDetail::default(), &km, &c).title,
         "Session ended"
     );
+}
+
+#[test]
+fn neil_started_cloud_sessions_read_live_not_exited() {
+    let (c, km) = (cfg(), Keymap::defaults());
+    let mut v = view("a", Light::Green, "in_cloud", None);
+    v.facts.status = "exited".into();
+    v.location = neil_core::Location::Cloud;
+    assert_eq!(cloud_live(&v), Some("in the cloud"));
+    for (st, w) in [("cloud_busy", "busy"), ("cloud_stale", "stale")] {
+        v.facts.state = st.into();
+        assert_eq!(cloud_live(&v), Some(w));
+    }
+    let e = empty_terminal(&v, &SessionDetail::default(), &km, &c);
+    assert!(
+        e.body.contains("terminal is not attached here") && !e.body.contains("Neil did not start")
+    );
+    v.discovered = true;
+    assert!(
+        empty_terminal(&v, &SessionDetail::default(), &km, &c)
+            .body
+            .contains("Neil did not start")
+    );
+    v.discovered = false;
+    for st in ["cloud_done", "cloud_pr", "needs_me"] {
+        v.facts.state = st.into();
+        assert_eq!(cloud_live(&v), None, "{st}");
+    }
+    v.facts.state = "cloud_idle".into();
+    v.archived = true;
+    assert_eq!(cloud_live(&v), None);
+    v.archived = false;
+    v.location = neil_core::Location::Local;
+    assert_eq!(cloud_live(&v), None);
 }

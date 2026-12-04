@@ -206,6 +206,20 @@ fn reveal(st: &mut UiState, id: &SessionId) {
     }
 }
 
+/// Number of visible sessions above the header of a folded group that hides the selection.
+fn hidden_at(st: &UiState) -> Option<usize> {
+    let id = st.selected.as_ref()?;
+    let key = crate::view::group_of(&st.board, id)?;
+    let mut seen = 0;
+    for r in crate::view::fleet_rows_with(&st.board, None, &st.collapsed, &st.folded) {
+        if r.id.is_none() && r.key == key {
+            return Some(seen);
+        }
+        seen += usize::from(r.id.is_some());
+    }
+    None
+}
+
 fn select(st: &mut UiState, id: SessionId) {
     reveal(st, &id);
     st.selected = Some(id);
@@ -733,8 +747,13 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 .as_ref()
                 .and_then(|s| v.iter().position(|x| x == s));
             let n = match i {
-                None => 0,
                 Some(i) => (i as i64 + by).clamp(0, v.len() as i64 - 1) as usize,
+                None => match hidden_at(st) {
+                    // Selection folded away: move from the group header's place.
+                    Some(k) if by > 0 => (k as i64 + by - 1).clamp(0, v.len() as i64 - 1) as usize,
+                    Some(k) if by < 0 => (k as i64 + by).clamp(0, v.len() as i64 - 1) as usize,
+                    _ => 0,
+                },
             };
             st.selected = Some(v[n].clone());
             vec![]
@@ -868,6 +887,8 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             let Some(id) = st.selected.clone() else {
                 return vec![];
             };
+            let group = crate::view::group_of(&st.board, &id);
+            let hidden = group.as_ref().is_some_and(|k| st.collapsed.contains(k));
             let kids: Vec<SessionId> = st
                 .board
                 .find(&id)
@@ -875,12 +896,17 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 .unwrap_or_default();
             let folded = st.folded.contains(&id) && !kids.is_empty();
             match a {
+                Action::FoldTree if hidden => {}
                 Action::FoldTree if !kids.is_empty() && !folded => {
                     st.folded.insert(id);
                 }
-                Action::FoldTree => {
-                    if let Some(p) = crate::view::parent_of(&st.board, &id) {
-                        st.selected = Some(p);
+                Action::FoldTree => match crate::view::parent_of(&st.board, &id) {
+                    Some(p) => st.selected = Some(p),
+                    None => st.collapsed.extend(group),
+                },
+                _ if hidden => {
+                    if let Some(k) = group {
+                        st.collapsed.remove(&k);
                     }
                 }
                 _ if folded => {

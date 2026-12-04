@@ -133,7 +133,7 @@ fn cloud_discovery_source_defaults_and_validation() {
     let c = load_str("[[source]]\nid = \"c\"\nkind = \"cloud_discovery\"\n").unwrap();
     let s = &c.source[0];
     assert!(s.repos.is_empty() && s.scan_account && !s.all_branches);
-    assert_eq!(s.adopt_max_age_days, 30);
+    assert_eq!(s.adopt_max_age_days, 3);
     assert!(!s.status_ref, "status ref is opt-in");
     let on = load_str(
         "[[source]]\nid = \"c\"\nkind = \"cloud_discovery\"\nstatus_ref = true\nscan_account = false\n\n[profiles.work]\ngh_config_dir = \"~/.config/gh-work\"\n",
@@ -153,4 +153,17 @@ fn cloud_discovery_source_defaults_and_validation() {
     .unwrap();
     let errs = validate(&bad, &ctx(&ok)).unwrap_err();
     assert_eq!(errs.len(), 2, "{errs:?}");
+}
+
+#[test]
+fn cloud_scope_is_validated() {
+    let good = load_str("[profiles.work]\ncloud_scope = [\"camunda/*\", \"me/neil\"]\n").unwrap();
+    assert_eq!(good.profiles["work"].cloud_scope.as_ref().unwrap().len(), 2);
+    let bad = load_str("[profiles.work]\ncloud_scope = [\"camunda\"]\n").unwrap();
+    let errs = validate(&bad, &ctx(&ok)).unwrap_err();
+    assert!(
+        errs.iter()
+            .any(|e| e.to_string().contains("profiles.work.cloud_scope[0]")),
+        "{errs:?}"
+    );
 }

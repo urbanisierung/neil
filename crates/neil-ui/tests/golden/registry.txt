@@ -277,8 +277,8 @@ k | previous session
 Click | select a session
 / | filter sessions by text
 c | fold / unfold group
-h | fold children / go to parent
-l | unfold / go to first child
+h | fold children / parent / group
+l | unfold group / children / first child
 Space | mark for a bulk action
 Shift+J | mark and extend down
 Shift+K | mark and extend up
@@ -426,8 +426,8 @@ PgUp | terminal: scroll back
 Shift+N | notification trace
 ] | inspector: page down ([ up)
 c | fold / unfold group
-h | fold child sessions / go to parent
-l | unfold / go to first child
+h | fold children / parent / group
+l | unfold group / children / first child
 s | order by name / by urgency
 u | unread only
 w | why is it in this state?

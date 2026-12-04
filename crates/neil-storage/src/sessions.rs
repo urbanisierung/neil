@@ -216,6 +216,17 @@ impl Db {
     pub fn set_location(&self, id: &SessionId, location: &str) -> Result<()> {
         self.touch(id, "location=?1", &[&location])
     }
+    /// Move a session to another profile (discovery re-routing). `updated_at` stays.
+    pub fn set_profile(&self, id: &SessionId, profile: &str) -> Result<()> {
+        let n = self.conn().execute(
+            "UPDATE sessions SET profile=?1 WHERE id=?2",
+            rusqlite::params![profile, id.as_str()],
+        )?;
+        if n == 0 {
+            return Err(StorageError::NotFound);
+        }
+        Ok(())
+    }
     pub fn set_pid(&self, id: &SessionId, pid: Option<u32>) -> Result<()> {
         self.touch(id, "pid=?1", &[&pid])
     }

@@ -303,6 +303,14 @@ fn validate_profiles(cfg: &Config, env_names: &[String], e: &mut Vec<ConfigError
     let mut suffixes: std::collections::HashMap<String, &str> = Default::default();
     for (name, p) in &cfg.profiles {
         let at = |k: &str| format!("profiles.{name}.{k}");
+        for (i, pat) in p.cloud_scope.iter().flatten().enumerate() {
+            if !crate::cloud_discovery::valid_scope(pat) {
+                e.push(ConfigError::invalid(
+                    format!("profiles.{name}.cloud_scope[{i}]"),
+                    format!("{pat:?} is not owner/* or owner/name"),
+                ));
+            }
+        }
         if !valid_profile_name(name) {
             e.push(ConfigError::invalid(
                 format!("profiles.{name}"),
