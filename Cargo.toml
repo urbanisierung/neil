@@ -100,3 +100,7 @@ neil-workflow = { path = "crates/neil-workflow" }
 neil-tools = { path = "crates/neil-tools" }
 jiff = { version = "1.1.0", default-features = false, features = ["std", "tzdb-bundle-always"] }
 neil-anu = { path = "crates/neil-anu" }
+
+[patch.crates-io]
+# Local perf patch (O(1) Grid::visible_row); see vendor/vt100/PATCH.md
+vt100 = { path = "vendor/vt100" }
