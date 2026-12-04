@@ -56,6 +56,17 @@ pub struct FleetRow {
     pub discovered: bool,
     /// Discovered child: its parent is inferred (same branch), not real.
     pub inferred: bool,
+    /// Discovered child linked by its parent's status ref (a true child).
+    pub linked: bool,
+    /// A subagent leaf row (no session: not selectable, no actions).
+    pub leaf: Option<Leaf>,
+}
+
+/// What a subagent leaf row shows: type as the label, `running` or done.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Leaf {
+    pub id: String,
+    pub running: bool,
 }
 
 fn count(n: &TreeNode) -> usize {
@@ -64,6 +75,40 @@ fn count(n: &TreeNode) -> usize {
 
 fn needs(n: &TreeNode) -> usize {
     (n.state == "needs_me") as usize + n.children.iter().map(needs).sum::<usize>()
+}
+
+/// A subagent under its session: light (green running, grey done), its type as label.
+fn leaf_row(a: &neil_board::SubagentView, depth: u8) -> FleetRow {
+    FleetRow {
+        id: None,
+        depth,
+        title: a.kind.clone(),
+        light: if a.running { Light::Green } else { Light::Grey },
+        state: if a.running { "running" } else { "done" }.into(),
+        unread: 0,
+        count: 0,
+        selected: false,
+        pinned: false,
+        sub: String::new(),
+        key: String::new(),
+        collapsed: false,
+        needs: 0,
+        moved: false,
+        marks: vec![],
+        kids: 0,
+        folded: false,
+        marked: false,
+        archived: false,
+        location: None,
+        agent: None,
+        discovered: false,
+        inferred: false,
+        linked: false,
+        leaf: Some(Leaf {
+            id: a.id.clone(),
+            running: a.running,
+        }),
+    }
 }
 
 pub fn fleet_rows(b: &Board, selected: Option<&SessionId>) -> Vec<FleetRow> {
@@ -134,9 +179,14 @@ pub fn fleet_rows_with(
             location: cx.badge.then_some(n.location),
             agent: (n.agent != neil_core::Agent::Claude).then_some(n.agent),
             discovered: n.discovered,
-            inferred: n.discovered && depth > 0,
+            inferred: n.discovered && depth > 0 && !n.status_child,
+            linked: n.status_child,
+            leaf: None,
         });
         if !is_folded {
+            for a in &n.subagents {
+                out.push(leaf_row(a, depth.saturating_add(1)));
+            }
             n.children
                 .iter()
                 .for_each(|c| go(c, depth.saturating_add(1), cx, out));
@@ -173,6 +223,8 @@ pub fn fleet_rows_with(
             agent: None,
             discovered: false,
             inferred: false,
+            linked: false,
+            leaf: None,
         });
         if !collapsed.contains(&g.key) {
             g.roots.iter().for_each(|r| go(r, 0, &cx, &mut out));
@@ -761,6 +813,13 @@ pub fn anu_view(st: &UiState) -> Option<AnuView> {
 
 /// Accessible name of a fleet row: everything the row shows, as one sentence.
 pub fn row_a11y(r: &FleetRow) -> String {
+    if let Some(l) = &r.leaf {
+        return format!(
+            "Subagent {}, {}",
+            r.title,
+            if l.running { "running" } else { "done" }
+        );
+    }
     if r.id.is_none() {
         let fold = if r.collapsed { ", folded" } else { "" };
         return format!("Group {}, {} sessions{fold}", r.title, r.count);
@@ -1510,6 +1569,10 @@ pub fn session_details(s: &SessionView, live: bool) -> Vec<(String, String)> {
         v.push(("Repo".into(), r.clone()));
     }
     v.push(("Where".into(), s.location.to_string()));
+    // Short key, so the value is never cut (no text-overflow in Blitz).
+    if let Some(b) = &s.branch {
+        v.push(("Branch".into(), b.clone()));
+    }
     v.push(("Agent".into(), s.agent.to_string()));
     // This machine's own path, shown on this machine only (boards and bridges never get it).
     if s.location == Location::Local

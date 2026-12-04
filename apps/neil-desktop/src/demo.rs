@@ -383,6 +383,93 @@ const SEEDS: &[Seed] = &[
             ],
         },
     },
+    // Status layer (opt-in hook): a busy root with two subagents (one still running, one
+    // done), a true child named by the root's status ref, and a same-branch session with no
+    // status ref (its parent stays "inferred").
+    Seed {
+        key: "status",
+        profile: "work",
+        cloud: Some("session_01DemoStatusRoot4Ab"),
+        parent: None,
+        repo: "acme/api",
+        title: "claude/split-router · Split the router module",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_busy",
+            light: Light::Green,
+            status: SessionStatus::Exited,
+            age: 1800,
+            events: &[
+                (
+                    300,
+                    "session.discovered",
+                    || json!({"repo": "acme/api", "branch": "claude/split-router", "url": "https://claude.ai/code/session_01DemoStatusRoot4Ab"}),
+                ),
+                (
+                    60,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_busy", "hook_state": "busy", "children": ["session_01DemoStatusKid6Cd"], "subagents": [{"id": "a1", "type": "Explore", "state": "running"}, {"id": "a2", "type": "Plan", "state": "done"}], "ref": "claude/neil-status/session_01DemoStatusRoot4Ab"}),
+                ),
+            ],
+        },
+    },
+    Seed {
+        key: "status-kid",
+        profile: "work",
+        cloud: Some("session_01DemoStatusKid6Cd"),
+        parent: Some("status"),
+        repo: "acme/api",
+        title: "claude/split-router-tests · Port the router tests",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_idle",
+            light: Light::Blue,
+            status: SessionStatus::Exited,
+            age: 1200,
+            events: &[
+                (
+                    240,
+                    "session.discovered",
+                    || json!({"repo": "acme/api", "branch": "claude/split-router-tests", "url": "https://claude.ai/code/session_01DemoStatusKid6Cd"}),
+                ),
+                (
+                    50,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_idle", "hook_state": "idle", "children": [], "subagents": [], "ref": "claude/neil-status/session_01DemoStatusKid6Cd"}),
+                ),
+            ],
+        },
+    },
+    Seed {
+        key: "status-same",
+        profile: "work",
+        cloud: Some("session_01DemoStatusSame7Ef"),
+        parent: Some("status"),
+        repo: "acme/api",
+        title: "claude/split-router · Fix the import paths",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_quiet",
+            light: Light::Blue,
+            status: SessionStatus::Exited,
+            age: 900,
+            events: &[
+                (
+                    200,
+                    "session.discovered",
+                    || json!({"repo": "acme/api", "branch": "claude/split-router", "url": "https://claude.ai/code/session_01DemoStatusSame7Ef"}),
+                ),
+                (
+                    190,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/split-router", "last_commit_at": 0, "commits": 1, "state": "cloud_quiet"}),
+                ),
+            ],
+        },
+    },
 ];
 
 /// The one session that runs on this machine (`claude` in a local directory), so the fleet
@@ -1544,5 +1631,45 @@ mod tests {
             std::os::unix::fs::symlink(&planted, &link).unwrap();
             assert!(create_private_dir(&link).is_err());
         }
+    }
+
+    /// The status demo: a busy root with a running and a done subagent, a true child named by
+    /// the root's status and a same-branch child that is not.
+    #[test]
+    fn demo_has_status_root_with_subagents_true_and_inferred_children() {
+        let by = |k: &str| SEEDS.iter().find(|s| s.key == k).unwrap();
+        let Kind::Row { state, events, .. } = &by("status").kind else {
+            panic!()
+        };
+        assert_eq!(*state, "cloud_busy");
+        let st = events
+            .iter()
+            .find(|e| e.1 == "session.cloud_status")
+            .map(|e| (e.2)())
+            .unwrap();
+        let subs = crate::wire::subagents_of(&st);
+        assert_eq!(
+            subs.iter().map(|a| a.running).collect::<Vec<_>>(),
+            [true, false]
+        );
+        let kid = by("status-kid");
+        let same = by("status-same");
+        assert_eq!((kid.parent, same.parent), (Some("status"), Some("status")));
+        // the true child is named by the root's status; the other has no status ref
+        assert_eq!(st["children"], json!([kid.cloud.unwrap()]));
+        let Kind::Row {
+            state: ks,
+            events: ke,
+            ..
+        } = &kid.kind
+        else {
+            panic!()
+        };
+        assert_eq!(*ks, "cloud_idle");
+        assert!(ke.iter().any(|e| e.1 == "session.cloud_status"));
+        let Kind::Row { events: se, .. } = &same.kind else {
+            panic!()
+        };
+        assert!(se.iter().all(|e| e.1 != "session.cloud_status"));
     }
 }

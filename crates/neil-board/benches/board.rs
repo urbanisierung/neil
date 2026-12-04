@@ -41,6 +41,9 @@ pub fn fleet(n: usize) -> Vec<SessionView> {
                 location: Default::default(),
                 agent: Default::default(),
                 discovered: false,
+                subagents: vec![],
+                branch: None,
+                status_child: false,
                 work_dir: None,
                 attention: if k == 1 {
                     vec![AttentionHit {

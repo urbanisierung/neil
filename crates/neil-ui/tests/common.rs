@@ -41,6 +41,9 @@ pub fn view(id: &str, light: Light, state: &str, parent: Option<&str>) -> Sessio
         location: Default::default(),
         agent: Default::default(),
         discovered: false,
+        subagents: vec![],
+        branch: None,
+        status_child: false,
         work_dir: None,
     }
 }

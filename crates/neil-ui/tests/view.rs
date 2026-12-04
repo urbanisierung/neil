@@ -661,3 +661,69 @@ fn discovered_children_are_marked_inferred_and_keep_their_own_light() {
     assert!(rows[1].discovered && rows[1].inferred && rows[1].depth == 1);
     assert_eq!(rows[1].light, Light::Green);
 }
+
+#[test]
+fn true_children_and_subagent_leaves() {
+    use neil_board::SubagentView;
+    let c = cfg();
+    let root = "01890000-0000-7000-8000-000000000001";
+    let (kid, same) = (
+        "01890000-0000-7000-8000-000000000002",
+        "01890000-0000-7000-8000-000000000003",
+    );
+    let mut r = view(root, Light::Green, "cloud_busy", None);
+    r.discovered = true;
+    r.branch = Some("claude/x".into());
+    r.subagents = vec![
+        SubagentView {
+            id: "a1".into(),
+            kind: "Explore".into(),
+            running: true,
+        },
+        SubagentView {
+            id: "a2".into(),
+            kind: "Plan".into(),
+            running: false,
+        },
+    ];
+    let mut k = view(kid, Light::Blue, "cloud_idle", Some(root));
+    k.discovered = true;
+    k.status_child = true;
+    let mut s = view(same, Light::Blue, "cloud_quiet", Some(root));
+    s.discovered = true;
+    let b = board(&c, &[r.clone(), k, s], BoardFilter::default());
+    let rows: Vec<_> = fleet_rows(&b, None)
+        .into_iter()
+        .filter(|r| r.id.is_some() || r.leaf.is_some())
+        .collect();
+    // root, its two leaves, then the two child sessions
+    let shape: Vec<_> = rows
+        .iter()
+        .map(|r| (r.leaf.is_some(), r.depth, r.inferred, r.linked))
+        .collect();
+    assert_eq!(shape.len(), 5, "{shape:?}");
+    assert_eq!(shape[0], (false, 0, false, false));
+    assert_eq!(&shape[1..3], &[(true, 1, false, false); 2]);
+    assert!(shape[3..].contains(&(false, 1, false, true)));
+    assert!(shape[3..].contains(&(false, 1, true, false)));
+    let leaves: Vec<_> = rows.iter().filter(|r| r.leaf.is_some()).collect();
+    assert_eq!(
+        (leaves[0].title.as_str(), leaves[0].light),
+        ("Explore", Light::Green)
+    );
+    assert_eq!(
+        (leaves[1].title.as_str(), leaves[1].light),
+        ("Plan", Light::Grey)
+    );
+    assert!(leaves.iter().all(|l| l.id.is_none() && !l.selected));
+    assert!(row_a11y(leaves[1]).contains("done"));
+    // inspector: short key, value whole
+    assert!(session_details(&r, true).contains(&("Branch".to_string(), "claude/x".to_string())));
+    // a folded parent hides its leaves
+    let folded: std::collections::BTreeSet<_> = [root.parse().unwrap()].into();
+    let n = fleet_rows_with(&b, None, &Default::default(), &folded)
+        .iter()
+        .filter(|r| r.leaf.is_some())
+        .count();
+    assert_eq!(n, 0);
+}

@@ -40,6 +40,15 @@ impl Db {
             .query_map(rusqlite::params![id.as_str(), after], ev)?
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
+    /// The newest event of one kind of a session.
+    pub fn latest_event(&self, id: &SessionId, kind: &str) -> Result<Option<Event>> {
+        let c = self.conn();
+        let mut st = c.prepare("SELECT id,session_id,ts,kind,data FROM session_events WHERE session_id=?1 AND kind=?2 ORDER BY id DESC LIMIT 1")?;
+        Ok(st
+            .query_map(rusqlite::params![id.as_str(), kind], ev)?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .pop())
+    }
     /// Newest first, across all sessions, only the given kinds (none given → nothing).
     pub fn recent_events(&self, kinds: &[&str], limit: usize) -> Result<Vec<Event>> {
         if kinds.is_empty() || limit == 0 {

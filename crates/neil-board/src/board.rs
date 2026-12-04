@@ -33,6 +33,22 @@ pub struct SessionView {
     pub agent: Agent,
     /// Adopted by cloud discovery: Neil did not start it.
     pub discovered: bool,
+    /// Branch found by discovery (inspector only).
+    pub branch: Option<String>,
+    /// Subagents from the newest `session.cloud_status` event (not sessions: leaf rows).
+    pub subagents: Vec<SubagentView>,
+    /// The parent's status names this session as a child (a true link, not inferred).
+    pub status_child: bool,
+}
+
+/// A subagent a cloud session reported through its status ref.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubagentView {
+    pub id: String,
+    /// Agent type (`Explore`, ...): the leaf row's label.
+    pub kind: String,
+    /// `false`: finished (kept, drawn dimmed).
+    pub running: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -65,6 +81,8 @@ pub struct TreeNode {
     pub location: Location,
     pub agent: Agent,
     pub discovered: bool,
+    pub subagents: Vec<SubagentView>,
+    pub status_child: bool,
     pub children: Vec<TreeNode>,
 }
 
@@ -142,6 +160,8 @@ impl Ctx<'_> {
             location: s.location,
             agent: s.agent,
             discovered: s.discovered,
+            subagents: s.subagents.clone(),
+            status_child: s.status_child,
             children,
         }
     }

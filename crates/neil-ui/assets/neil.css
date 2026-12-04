@@ -101,6 +101,10 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .group-count { color: var(--cv-fg-faint); font-weight: 400; }
 .row { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); height: 42px; flex: none; padding: 0 var(--cv-s3) 0 10px; border-left: 2px solid transparent; cursor: pointer; }
 .guide { display: block; flex: none; width: 9px; height: 42px; margin-left: 3px; border-left: 1px solid var(--cv-border-strong); }
+.row.leaf { height: 30px; cursor: default; }
+.row.leaf:hover { background: transparent; }
+.row.leaf .guide { height: 30px; }
+.row.leaf .row-title { font-size: var(--cv-fs-sm); }
 .row-text { flex: 1; min-width: 0; overflow: hidden; display: flex; flex-direction: column; gap: 1px; }
 .row-sub { color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); overflow: hidden; white-space: nowrap; }
 .row.sel .row-sub { color: var(--cv-fg-dim); }

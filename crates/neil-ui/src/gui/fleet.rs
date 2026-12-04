@@ -23,7 +23,22 @@ pub fn Fleet(
                 }
             }
             for (i, r) in win.rows.into_iter().enumerate() {
-                if let Some(id) = r.id.clone() {
+                if let Some(leaf) = r.leaf.clone() {
+                    div {
+                        class: if leaf.running { "row leaf" } else { "row leaf quiet" },
+                        key: "leaf-{i}-{leaf.id}",
+                        role: "treeitem",
+                        aria_label: "{crate::view::row_a11y(&r)}",
+                        for d in 0..r.depth {
+                            span { class: "guide", key: "{d}" }
+                        }
+                        Dot { light: r.light }
+                        div { class: "row-text",
+                            span { class: "row-title", "{r.title}" }
+                        }
+                        span { class: "mark mark-leaf", title: "subagent of the session above", if leaf.running { "running" } else { "done" } }
+                    }
+                } else if let Some(id) = r.id.clone() {
                     {
                     let title = crate::view::ellipsize(&r.title, crate::view::title_px(&r, compact), 13.0, r.selected);
                     // The second line shares the title's column: cut it in words, not mid-glyph.
@@ -39,7 +54,7 @@ pub fn Fleet(
                             span {
                                 class: "guide",
                                 key: "{d}",
-                                title: if r.inferred && d + 1 == r.depth { "same branch (inferred)" } else { "" },
+                                title: if d + 1 != r.depth { "" } else if r.inferred { "same branch (inferred)" } else if r.linked { "child (from its status ref)" } else { "" },
                             }
                         }
                         if r.marked { span { class: "check" } }

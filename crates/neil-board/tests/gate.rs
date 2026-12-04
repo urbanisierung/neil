@@ -46,6 +46,9 @@ fn board() -> Board {
         location: Default::default(),
         agent: Default::default(),
         discovered: false,
+        subagents: vec![],
+        branch: None,
+        status_child: false,
         work_dir: None,
     };
     build(&BoardInput {

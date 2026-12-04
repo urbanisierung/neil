@@ -716,9 +716,19 @@ impl Wire {
             })
             .unwrap_or_default();
         let rules = self.orchestrator.rules();
+        // Status layer (opt-in): newest `session.cloud_status` of each adopted session.
+        let status: std::collections::HashMap<_, _> = rows
+            .iter()
+            .filter(|r| neil_core::cloud_discovery::is_adopted(&r.prompt_sha))
+            .filter_map(|r| {
+                let e = self.db.latest_event(&r.id, "session.cloud_status").ok()??;
+                Some((r.id.clone(), e.data))
+            })
+            .collect();
         rows.iter()
             .map(|r| {
                 let facts = self.facts(r, now);
+                let (branch, subagents, status_child) = self.status_bits(r, &rows, &status);
                 let o = self
                     .db
                     .get_overlay(&r.id)
@@ -770,9 +780,49 @@ impl Wire {
                     // Unreadable reads as claude (every row before the column existed).
                     agent: r.agent.parse().unwrap_or_default(),
                     discovered: neil_core::cloud_discovery::is_adopted(&r.prompt_sha),
+                    branch,
+                    subagents,
+                    status_child,
                 }
             })
             .collect()
+    }
+
+    /// Branch (discovery event), subagents (own newest status) and whether the parent's
+    /// status names this session a child (true link) for one adopted row.
+    fn status_bits(
+        &self,
+        r: &neil_storage::SessionRow,
+        rows: &[neil_storage::SessionRow],
+        status: &std::collections::HashMap<neil_core::SessionId, serde_json::Value>,
+    ) -> (Option<String>, Vec<neil_board::SubagentView>, bool) {
+        if !neil_core::cloud_discovery::is_adopted(&r.prompt_sha) {
+            return (None, vec![], false);
+        }
+        let branch = self
+            .db
+            .latest_event(&r.id, "session.discovered")
+            .ok()
+            .flatten()
+            .and_then(|e| e.data.get("branch")?.as_str().map(str::to_string));
+        let subagents = status.get(&r.id).map(subagents_of).unwrap_or_default();
+        let status_child = r.parent_id.as_ref().is_some_and(|p| {
+            let (Some(cid), Some(d)) = (r.cloud_session_id.as_deref(), status.get(p)) else {
+                return false;
+            };
+            // ids in `children` are bare ids; the row holds `session_<id>`.
+            d.get("children")
+                .and_then(|c| c.as_array())
+                .is_some_and(|c| {
+                    c.iter().filter_map(|x| x.as_str()).any(|x| {
+                        cid == x
+                            || cid.strip_prefix("session_")
+                                == Some(x.trim_start_matches("session_"))
+                    })
+                })
+                && rows.iter().any(|x| &x.id == p)
+        });
+        (branch, subagents, status_child)
     }
 
     /// Read-only detail for the GUI's center pane and inspector (and the web info route).
@@ -1368,4 +1418,24 @@ mod startup_tests {
         r.apply(&Change::Applied(Config::default()));
         assert!(!r.restart_needed && r.problems.is_empty());
     }
+}
+
+/// `subagents` of a `session.cloud_status` event: `[{id,type,state running|done}]`.
+pub fn subagents_of(d: &serde_json::Value) -> Vec<neil_board::SubagentView> {
+    d.get("subagents")
+        .and_then(|a| a.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| {
+                    let id = x.get("id")?.as_str()?.to_string();
+                    let kind = x.get("type").and_then(|t| t.as_str()).unwrap_or("subagent");
+                    Some(neil_board::SubagentView {
+                        id,
+                        kind: kind.chars().take(32).collect(),
+                        running: x.get("state").and_then(|s| s.as_str()) == Some("running"),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
