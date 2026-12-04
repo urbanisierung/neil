@@ -2,10 +2,10 @@ use crate::backend::*;
 use bytes::Bytes;
 use neil_core::ids::SessionId;
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize as PP, native_pty_system};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
@@ -62,6 +62,107 @@ impl Input {
             self.queued.fetch_sub(n, Ordering::AcqRel);
             BackendError::Closed
         })
+    }
+}
+
+/// Output read from a program and not yet taken by the session's consumer. Beyond this the
+/// oldest bytes are dropped: the reader never waits, so the program never blocks on its
+/// own output because Neil is slow (blocking audit B1). The screen keeps the newest output.
+const MAX_PENDING: usize = 16 << 20;
+/// Largest chunk handed to the consumer at once (pending output is coalesced up to this).
+const MAX_CHUNK: usize = 256 << 10;
+/// One `read` from the terminal.
+const READ_BUF: usize = 16 << 10;
+
+#[derive(Default)]
+struct PendingState {
+    chunks: VecDeque<Bytes>,
+    bytes: usize,
+    /// The program's output has ended (the reader stopped).
+    closed: bool,
+    /// The consumer is gone: output is read and thrown away.
+    gone: bool,
+    dropped: u64,
+}
+
+/// Between a session's reader thread (never blocks) and its forwarder thread (waits for the
+/// bounded output channel).
+#[derive(Default)]
+struct Pending {
+    st: Mutex<PendingState>,
+    ready: Condvar,
+}
+
+impl Pending {
+    fn lock(&self) -> std::sync::MutexGuard<'_, PendingState> {
+        self.st.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Reader side: queue `b`; drop the oldest output beyond [`MAX_PENDING`]. Never waits
+    /// for the consumer.
+    fn push(&self, b: &[u8]) {
+        let mut g = self.lock();
+        if g.gone {
+            return;
+        }
+        g.bytes += b.len();
+        g.chunks.push_back(Bytes::copy_from_slice(b));
+        let mut first_drop = false;
+        while g.bytes > MAX_PENDING
+            && let Some(old) = g.chunks.pop_front()
+        {
+            g.bytes -= old.len();
+            first_drop |= g.dropped == 0;
+            g.dropped += old.len() as u64;
+        }
+        drop(g);
+        if first_drop {
+            tracing::warn!("session output not taken in time: oldest output dropped");
+        }
+        self.ready.notify_one();
+    }
+
+    fn close(&self) {
+        self.lock().closed = true;
+        self.ready.notify_one();
+    }
+
+    /// Forwarder side: the next coalesced chunk (at most [`MAX_CHUNK`] unless one read was
+    /// larger); `None` once the output has ended and everything was taken.
+    fn take(&self) -> Option<Bytes> {
+        let mut g = self.lock();
+        loop {
+            if let Some(first) = g.chunks.pop_front() {
+                g.bytes -= first.len();
+                if g.chunks
+                    .front()
+                    .is_none_or(|n| first.len() + n.len() > MAX_CHUNK)
+                {
+                    return Some(first);
+                }
+                let mut out = Vec::with_capacity(MAX_CHUNK.min(g.bytes + first.len()));
+                out.extend_from_slice(&first);
+                while let Some(n) = g.chunks.front()
+                    && out.len() + n.len() <= MAX_CHUNK
+                {
+                    out.extend_from_slice(n);
+                    let n = g.chunks.pop_front().map_or(0, |n| n.len());
+                    g.bytes -= n;
+                }
+                return Some(Bytes::from(out));
+            }
+            if g.closed {
+                return None;
+            }
+            g = self.ready.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    fn consumer_gone(&self) {
+        let mut g = self.lock();
+        g.gone = true;
+        g.chunks.clear();
+        g.bytes = 0;
     }
 }
 
@@ -163,9 +264,20 @@ impl PtyHost {
         );
         let (otx, orx) = mpsc::channel(256);
         let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let pending = Arc::new(Pending::default());
+        // Forwarder: the only thread that waits for the consumer (the bounded channel).
+        let fwd = pending.clone();
+        std::thread::spawn(move || {
+            let _done = done_tx; // dropped when the last output was handed over
+            while let Some(b) = fwd.take() {
+                if otx.blocking_send(b).is_err() {
+                    fwd.consumer_gone();
+                    break;
+                }
+            }
+        });
         let (pmap, psid) = (self.map.clone(), id.clone());
         std::thread::spawn(move || {
-            let _done = done_tx; // dropped when the output ends
             let input = || {
                 pmap.lock()
                     .ok()
@@ -180,7 +292,9 @@ impl PtyHost {
             let mut known_size = pack(size.rows, size.cols);
             let mut paste = paste;
             let mut seen = Vec::<u8>::new();
-            let mut buf = [0u8; 4096];
+            let mut buf = vec![0u8; READ_BUF];
+            // Never waits for anything but the program: replies and pasted input are queued
+            // (see [`Input`]), output goes to `pending` (see [`Pending::push`]).
             while let Ok(n) = reader.read(&mut buf) {
                 if n == 0 {
                     break;
@@ -204,20 +318,14 @@ impl PtyHost {
                     responder.resize(neil_vt::Size { rows, cols });
                 }
                 let replies = responder.feed(&buf[..n]);
-                // Queued, never waited for: a program that is not reading its input must not
-                // stop its output from being read.
                 if !replies.is_empty()
                     && let Some(input) = input()
                 {
                     let _ = input.send(&replies);
                 }
-                if otx
-                    .blocking_send(Bytes::copy_from_slice(&buf[..n]))
-                    .is_err()
-                {
-                    break;
-                }
+                pending.push(&buf[..n]);
             }
+            pending.close();
         });
         let (etx, erx) = oneshot::channel();
         let map = self.map.clone();
