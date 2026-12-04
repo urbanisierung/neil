@@ -51,6 +51,8 @@ pub fn InboxOverlay(v: InboxView, onaction: EventHandler<Action>) -> Element {
                                     }
                                 }
                             }
+                        } else if let Some(c) = r.local.clone() {
+                            super::inspector::LocalRequestCard { c, onaction: move |a| onaction.call(a) }
                         } else {
                             div { class: "inbox-q", "{r.question}" }
                             if !r.options.is_empty() {

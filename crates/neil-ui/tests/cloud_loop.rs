@@ -342,3 +342,27 @@ fn queue_lists_the_local_request_and_opens_on_it_without_any_prompt() {
     );
     assert_eq!(iv.total, 0);
 }
+
+#[test]
+fn a_counted_cloud_prompt_is_always_listed() {
+    let v = waiting();
+    let mut st = state();
+    st.board.needs_me = vec![sid(ID)];
+    let km = neil_ui::Keymap::defaults();
+    let iv = neil_ui::inbox::inbox_view(
+        &st,
+        std::slice::from_ref(&v),
+        &|_| None,
+        &|_| false,
+        &km,
+        10_000,
+    );
+    assert_eq!(
+        iv.total,
+        iv.rows.len() + iv.also.len() + iv.below + iv.above
+    );
+    assert_eq!(iv.rows.len(), 1, "plain row, not dropped");
+    assert!(iv.rows[0].card.is_none() && iv.rows[0].question.contains("cloud"));
+    assert!(iv.rows[0].local.is_some(), "its request card is on the row");
+    assert!(iv.also.is_empty(), "not listed twice");
+}

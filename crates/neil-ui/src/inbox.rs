@@ -165,6 +165,8 @@ pub struct InboxRow {
     pub selected: bool,
     /// Answer keys and buttons, only on the highlighted row: the card of that session.
     pub card: Option<DecisionView>,
+    /// Highlighted cloud row that asks to run something locally: its card.
+    pub local: Option<crate::view::LocalCard>,
     pub label: String,
 }
 
@@ -223,23 +225,35 @@ pub fn inbox_view(
             let v = find(id)?;
             let sel = i == at;
             let text = screen(id);
-            let mut card = decision_view(&v, text.as_deref(), live(id), km)?;
-            // Terminal text on display goes through the redactor first.
-            card.question = red.redact(&card.question);
-            for o in card.options.iter_mut() {
-                o.label = red.redact(&o.label);
+            // A session that waits without a prompt on a terminal here (a cloud session) is
+            // a plain row: it is counted, so it must be listed.
+            let mut card = decision_view(&v, text.as_deref(), live(id), km);
+            if let Some(card) = card.as_mut() {
+                // Terminal text on display goes through the redactor first.
+                card.question = red.redact(&card.question);
+                for o in card.options.iter_mut() {
+                    o.label = red.redact(&o.label);
+                }
+                // "confirm “label”" quotes the current option.
+                for c in card.choices.iter_mut() {
+                    c.label = red.redact(&c.label);
+                }
             }
-            // "confirm “label”" quotes the current option.
-            for c in card.choices.iter_mut() {
-                c.label = red.redact(&c.label);
-            }
+            let question = card.as_ref().map_or_else(
+                || "Waiting for you in the cloud — open it to answer".to_string(),
+                |c| c.question.clone(),
+            );
+            let options: Vec<String> = card
+                .as_ref()
+                .map(|c| c.options.iter().map(|o| o.label.clone()).collect())
+                .unwrap_or_default();
             let waited = st
                 .inbox_waits
                 .get(id)
                 .map(|t| now.saturating_sub(*t).max(0) as u64);
             let wait = waited.map(fmt_age);
             let context = match (sel, text.as_deref()) {
-                (true, Some(t)) => context_lines(t, &card.question),
+                (true, Some(t)) => context_lines(t, &question),
                 _ => vec![],
             };
             let label = format!(
@@ -257,11 +271,12 @@ pub fn inbox_view(
                 wait,
                 wait_tone: waited.map_or(WaitTone::Normal, wait_tone),
                 context,
-                question: card.question.clone(),
-                options: card.options.iter().map(|o| o.label.clone()).collect(),
+                question,
+                options,
                 selected: sel,
                 // Keys and buttons exist only for the row whose question is expanded.
-                card: sel.then_some(card),
+                local: sel.then(|| crate::view::local_card(st, &v, km)).flatten(),
+                card: card.filter(|_| sel),
                 label,
             })
         })

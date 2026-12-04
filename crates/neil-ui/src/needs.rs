@@ -92,6 +92,10 @@ pub fn extras(
         let Some(sv) = view(&id) else {
             continue;
         };
+        // A prompt row of the inbox already shows the card.
+        if st.board.needs_me.contains(&id) {
+            continue;
+        }
         if sv.facts.state != "cloud_waiting" && !st.cloud_loop.shell_for(&id) {
             continue;
         }

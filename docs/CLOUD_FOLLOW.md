@@ -103,6 +103,16 @@ result goes back by copy (R3).
    would leave the machine. `Enter` copies it and opens the session on claude.ai; `Esc`
    sends nothing. Input typed with echo off (passwords) never reaches the screen, so it is
    never in the capture.
+6. **Queue and audit.** A waiting cloud row with a request is also a row of the needs-me
+   queue (inbox, `Shift+I`): the window reads up to six waiting rows once when the inbox opens.
+   Each stage writes one event, lengths only, never the question, the command or the
+   result: `local_request.shown` (first time a request is on screen), `local_request.run`
+   (you opened the terminal), `local_request.returned` (you copied the result; `route`
+   `copy`). Code: `handoff::record`, `Cmd::Record`, `HubHooks::record`.
+7. **Seam for R1 / R2.** `view::local_routes` is the only place that offers a return route.
+   R1 (`remote_control`) and R2 (`attach`, needs the `SendCloud` verb) are `false` there
+   until a real login is probed (`scripts/probe-cloud-loop.sh`); the card, the events and
+   the preview already carry a `Route`, so a new route is one arm in `LocalReturn`.
 
 ## Not verified against a real claude / GitHub
 

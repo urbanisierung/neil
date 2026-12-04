@@ -448,6 +448,19 @@ The config file, section by section. `Enter` goes in (sections → entries → f
   the keypress, every app-driven move restarts the full 0.8 s hold (`UiState::mark_jumped` /
   `model::hold_step`), opening or moving returns the terminal to live, and only answer keys,
   movement and close resolve in this mode.
+- **Needs-me queue** (wave 4, idea 8): under the session prompts the inbox has an **also
+  waiting for you** section with everything else that waits for you, oldest first, at most 12,
+  counted in the header: a cloud session that **asks you to run something locally** (its
+  card, with the command as text, is under the highlighted row), a **review requested** of
+  you (PRs view, drafts left out), a Neil PR whose **checks failed**, and an **unread Feed
+  item** (Slack thread, mention, plugin event; not subscription errors; last 3 days; a PR
+  already listed is not listed twice). `Shift+I` opens the queue also when no session
+  asks a question. A click on a PR row opens it on GitHub, a click on a Feed row opens the
+  Feed. Nothing here is read on the UI thread: the rows come from data the PRs and Feed
+  views already hold; the transcript of a waiting cloud row is read once when the inbox opens
+  (6 rows at most, off the UI thread). A cloud command is never run by a click on the queue:
+  "open a local terminal" puts it on a prompt line and you press Enter. Open: keys `j` / `k`
+  walk the session prompts and the cloud rows only; PR and Feed rows are clicked.
 - **Inbox depth** (it. 6): opening the inbox highlights row 1 — the longest-waiting session —
   and rows are numbered, so the header ("longest waiting first") and the highlight agree. That
   open is an app-driven move: full hold, terminal back to live. Under the question the
@@ -663,6 +676,7 @@ the fleet by profile.
 | `37-notices` | `Shift+N`: notification trace |
 | `38-light` / `39-light-palette` / `40-light-why` | light theme: decision card, palette, rule trace |
 | `41-inbox` / `42-inbox-skip` / `43-inbox-advanced` | `Shift+I`: opens on row 1 with terminal context; `s` skips; after `y` the next one is up |
+| `157-needs-me-queue` | `Shift+I`: the queue: session prompts, then "also waiting" with the cloud request card |
 | `44-ended-next-steps` / `45-follow-up-wizard` | ended session: PR state + next steps; `f` opens the wizard with the repo set |
 | `46-bulk-pin` | `Shift+J` ×2 then `p`: chips say "(2 marked)", toast "Pinned 2" |
 | `47-archive-undo` / `48-undone` | archive toast with `Ctrl+Z`; restored |
