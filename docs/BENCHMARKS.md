@@ -1,7 +1,8 @@
 # Benchmarks
 
 Criterion benches for the hot paths, per-op budgets that fail when exceeded, and a CI job
-that diffs every PR against its base.
+that diffs every PR against its base. Start time, idle cost and memory of the real window are in
+[PERFORMANCE.md](PERFORMANCE.md).
 
 ## Run
 
