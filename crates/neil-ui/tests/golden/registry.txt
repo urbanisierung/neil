@@ -1,4 +1,4 @@
-## default_bindings (121)
+## default_bindings (123)
   => Settings(Toggle)
 $ => Ledger(ToggleUsd)
 * => Settings(MakeDefault)
@@ -11,6 +11,7 @@ $ => Ledger(ToggleUsd)
 ` => ViewBack
 a => Archive
 a => Feed(AddSub)
+a => Prs(AddressReview)
 a => Settings(Add)
 b => NarroTest
 c => Settings(AskClaude)
@@ -55,6 +56,7 @@ end => TermLive
 enter => AnswerEnter
 esc => Cancel
 f => FollowUp
+f => Prs(FixCi)
 g => NextNeedsMe
 h => FoldTree
 i => LineInput
@@ -342,6 +344,8 @@ r | refresh the view
 # PRs
 s | start a session for this pull request
 Shift+F | other people's PRs: configured repos only / all
+f | fix the failing check of my pull request (new session, you see the text first)
+a | address the review comments of my pull request (new session, you see the text first)
 # Feed
 Space | mark read (this and older)
 Shift+Space | mark all read
