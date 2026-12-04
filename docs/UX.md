@@ -430,6 +430,7 @@ The config file, section by section. `Enter` goes in (sections → entries → f
   ANSI colours), lights ≥ 3.
 - **Notification trace**: `Shift+N` or the `notices` chip (counts what was sent since you
   last looked). Rows say session, rule and channel — never terminal text.
+- **Performance overlay**: `Ctrl+Shift+D` toggles one line with frame time, RSS, wakeups per second and the slowest tick (`global.perf_overlay` starts it on; screenshot 157). Off, it reads one atomic per frame and wakeup.
 - **Theme**: `Ctrl+T` switches light / dark (`.app.theme-light` overrides the tokens).
 - **Titles** are cut with an ellipsis in the view-model (`view::ellipsize`, width from the
   row's badges): blitz clips overflowing text but paints no ellipsis.

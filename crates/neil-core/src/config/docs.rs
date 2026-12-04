@@ -143,6 +143,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("global.data_dir", "Folder for Neil's database, logs and backups (`--instance NAME`: its `instances/NAME`).", "`~/.local/share/neil`", L, None, FieldKind::Path),
     f("global.max_concurrent_sessions", "How many sessions run at once; more wait in line.", "`4`", L, None, FieldKind::Int { min: 1, max: 1_000 }),
     f("global.default_environment", "The environment a new session uses when you name none.", "`default`", A, None, FieldKind::Ref(RefKind::Environment)),
+    f("global.perf_overlay", "Start with the performance overlay on; the key ctrl+shift+d toggles it.", "`false`", A, None, FieldKind::Bool),
     f("global.default_profile", "The Claude login used when you name none; needed with several profiles.", "the only profile", L, Some(S::Profile), FieldKind::Ref(RefKind::Profile)),
     f("profiles.<p>.label", "Name shown for this login in the window.", "the profile name", L, Some(S::Profile), FieldKind::Text),
     f("profiles.<p>.claude_bin", "A different Claude program for this login.", "`global.claude_bin`", A, None, FieldKind::Path),

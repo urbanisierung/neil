@@ -252,6 +252,8 @@ pub enum Action {
     InboxMove(i32),
     /// After an answer, go on to the next session that needs you.
     ToggleAdvance,
+    /// Show or hide the performance overlay (frame time, RSS, wakeups).
+    TogglePerf,
     /// Mute / unmute native notifications until restart (config stays as it is).
     ToggleNotifyMute,
     /// Ended session: spawn wizard prefilled with its repository (`next_steps.rs`).

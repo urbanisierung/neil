@@ -295,6 +295,7 @@ pub fn App() -> Element {
 
 #[component]
 fn Main() -> Element {
+    let frame = crate::perf::frame_start();
     let h = handle();
     let keymap = use_hook(|| {
         Arc::new(
@@ -306,6 +307,9 @@ fn Main() -> Element {
     // View preferences (theme, order, auto-advance) come back from the data dir; a missing
     // or broken file means defaults (`prefs.rs`).
     let mut ui = use_signal(|| {
+        if h.cfg.global.perf_overlay {
+            crate::perf::set_enabled(true);
+        }
         let mut st = UiState {
             profiles: crate::profiles::tags(&h.cfg),
             profile: h.orch.active_profile(),
@@ -444,6 +448,7 @@ fn Main() -> Element {
             let (mut out_gen, mut searched) = (0u64, (u64::MAX, String::new()));
             // The waiting cloud row whose local request was last asked for, and its state key.
             let mut asked_local: Option<(SessionId, Option<i64>)> = None;
+            let mut perf_win = crate::perf::Window::new(std::time::Instant::now());
             let mut sleep_for;
             let mut woke = false;
             loop {
@@ -993,6 +998,16 @@ fn Main() -> Element {
                     .peek()
                     .iter()
                     .any(|v| matches!(v.facts.status.as_str(), "queued" | "spawning" | "running"));
+                // Overlay: one relaxed load per pass while it is off.
+                if crate::perf::enabled() {
+                    perf_win.tick(tick_at.elapsed());
+                    let now = std::time::Instant::now();
+                    if let Some(s) =
+                        perf_win.sample(now, Duration::from_secs(1), crate::perf::rss_mb())
+                    {
+                        ui.write().perf = Some(s);
+                    }
+                }
                 sleep_for = loop_sleep(live, win.has_focus(), busy);
                 // `unconstrained`: the winit loop runs inside one never-yielding `block_on` poll, so
                 // tokio's coop budget is never refilled; a budgeted timer would self-wake forever
@@ -2033,6 +2048,7 @@ fn Main() -> Element {
         .and_then(super::setup::checklist);
     let fleet_empty_state = view::empty_fleet_setup(&st, &keymap, &h.cfg)
         .unwrap_or_else(|| view::empty_fleet(&st.filter, st.query.as_str(), &keymap, &h.cfg));
+    crate::perf::frame_end(frame);
     rsx! {
         style { {CSS} }
         div {
@@ -2194,6 +2210,9 @@ fn Main() -> Element {
                   }
                 }
             }
+            }
+            if let Some(p) = st.perf.as_ref() {
+                div { class: "perf", "{crate::perf::line(p)}" }
             }
             div { class: "footer",
                 span { class: "mode", "{view::mode_label(&st)}" }

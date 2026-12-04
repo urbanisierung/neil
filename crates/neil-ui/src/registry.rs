@@ -914,6 +914,17 @@ const CORE: &[ActionSpec] = &[
         NO
     ),
     sp!(
+        Action::TogglePerf,
+        "perf_overlay",
+        "performance overlay: frame time, memory, wakeups",
+        &["ctrl+shift+d"],
+        G,
+        true,
+        Some("View"),
+        Some(("View", "performance overlay (frame time, memory, wakeups)")),
+        NO
+    ),
+    sp!(
         Action::ToggleNotifyMute,
         "notify_mute",
         "mute desktop notifications",
@@ -1772,6 +1783,7 @@ kinds! {
     Action::InboxMove(_) => "InboxMove",
     Action::ToggleAdvance => "ToggleAdvance",
     Action::ToggleNotifyMute => "ToggleNotifyMute",
+    Action::TogglePerf => "TogglePerf",
     Action::FollowUp => "FollowUp",
     Action::OpenPrNum(..) => "OpenPrNum",
     Action::MarkDown => "MarkDown",

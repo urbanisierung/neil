@@ -1,4 +1,4 @@
-## default_bindings (120)
+## default_bindings (121)
   => Settings(Toggle)
 $ => Ledger(ToggleUsd)
 * => Settings(MakeDefault)
@@ -34,6 +34,7 @@ ctrl+o => OpenWizard("spawn")
 ctrl+p => Palette
 ctrl+s => Settings(Save)
 ctrl+shift+a => ToggleArchived
+ctrl+shift+d => TogglePerf
 ctrl+shift+g => SearchPrev
 ctrl+shift+h => OpenCapabilities
 ctrl+shift+m => Compact
@@ -126,6 +127,7 @@ z => Snooze
 "Auto-advance after an answer: turn on" | view | Some("Shift+A") | ToggleAdvance
 "Open claude.ai" | fleet | None | OpenClaudeHome
 "Desktop notifications: mute until restart" | settings | None | ToggleNotifyMute
+"Performance overlay: show" | view | Some("Ctrl+Shift+D") | TogglePerf
 "Filter sessions…" | view | Some("/") | Filter
 "Toggle unread only" | view | Some("u") | ToggleUnread
 "Open the Archived drawer" | view | Some("Ctrl+Shift+A") | ToggleArchived
@@ -196,6 +198,7 @@ z => Snooze
 "Auto-advance after an answer: turn on" | view | Some("Shift+A") | ToggleAdvance
 "Open claude.ai" | fleet | None | OpenClaudeHome
 "Desktop notifications: mute until restart" | settings | None | ToggleNotifyMute
+"Performance overlay: show" | view | Some("Ctrl+Shift+D") | TogglePerf
 "Filter sessions…" | view | Some("/") | Filter
 "Toggle unread only" | view | Some("u") | ToggleUnread
 "Open the Archived drawer" | view | Some("Ctrl+Shift+A") | ToggleArchived
@@ -303,6 +306,7 @@ Ctrl+T | light / dark theme
 Ctrl+= | zoom in (Ctrl+- out, Ctrl+0 reset)
 ? | this help
 Esc | close / cancel
+Ctrl+Shift+D | performance overlay: frame time, memory, wakeups
 # Terminal
 PgUp | scroll back
 PgDn | scroll forward
@@ -428,6 +432,7 @@ Ctrl+= | zoom in (Ctrl+- out, Ctrl+0 reset)
 Ctrl+F | search history (older / newer match: Ctrl+G / Ctrl+Shift+G)
 Ctrl+P | command palette: any action or session
 Ctrl+Shift+A | archived drawer
+Ctrl+Shift+D | performance overlay (frame time, memory, wakeups)
 Ctrl+Shift+P | this profile only
 Ctrl+Shift+Y | copy the matched line of a search
 Ctrl+T | light / dark theme

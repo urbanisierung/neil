@@ -400,6 +400,8 @@ pub struct UiState {
     pub profile_only: bool,
     /// Running as `--instance NAME`: pinned to one profile, so switching is off.
     pub profile_pinned: bool,
+    /// The performance overlay's latest sample (`None` while it is off).
+    pub perf: Option<crate::perf::PerfStats>,
     /// Palette commands contributed by enabled plugins granted `palette`.
     pub plugin_commands: Vec<PluginCommand>,
     /// First-run setup as the shell knows it. `None` (the default) leaves the setup palette

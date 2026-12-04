@@ -203,6 +203,7 @@ fn the_config_names_are_the_ones_users_already_have() {
         "inbox",
         "toggle_advance",
         "notify_mute",
+        "perf_overlay",
         "follow_up",
         "mark_down",
         "mark_up",

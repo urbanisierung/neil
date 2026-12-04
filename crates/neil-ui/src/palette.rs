@@ -276,6 +276,15 @@ fn commands(
         "settings",
         Action::ToggleNotifyMute,
     );
+    add(
+        if crate::perf::enabled() {
+            "Performance overlay: hide"
+        } else {
+            "Performance overlay: show"
+        },
+        "view",
+        Action::TogglePerf,
+    );
     add("Filter sessions…", "view", Action::Filter);
     if !st.query.is_empty() {
         add("Clear filter", "view", Action::ClearFilter);

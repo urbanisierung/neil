@@ -118,6 +118,10 @@ cfg!(
         /// several `[profiles.*]`: the first by name, with a warning.
         #[serde(default)]
         pub default_profile: String,
+        /// Start with the performance overlay on (frame time, memory, wakeups). A key
+        /// toggles it at any time.
+        #[serde(default)]
+        pub perf_overlay: bool,
     }
 );
 impl Default for Global {
@@ -129,6 +133,7 @@ impl Default for Global {
             opencode_bin: d_opencode(),
             default_environment: None,
             default_profile: String::new(),
+            perf_overlay: false,
         }
     }
 }

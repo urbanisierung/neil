@@ -1071,6 +1071,17 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             }));
             vec![]
         }
+        Action::TogglePerf => {
+            let on = !crate::perf::enabled();
+            crate::perf::set_enabled(on);
+            st.perf = None;
+            st.toast = Some(Toast::ok(if on {
+                "Performance overlay on"
+            } else {
+                "Performance overlay off"
+            }));
+            vec![]
+        }
         Action::ToggleAdvance => {
             st.advance = !st.advance;
             st.toast = Some(Toast::ok(if st.advance {

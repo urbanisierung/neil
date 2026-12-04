@@ -147,6 +147,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `global.data_dir` | Folder for Neil's database, logs and backups (`--instance NAME`: its `instances/NAME`). | `~/.local/share/neil` |
 | `global.max_concurrent_sessions` | How many sessions run at once; more wait in line. | `4` |
 | `global.default_environment` | The environment a new session uses when you name none. | `default` |
+| `global.perf_overlay` | Start with the performance overlay on; the key ctrl+shift+d toggles it. | `false` |
 | `global.default_profile` | The Claude login used when you name none; needed with several profiles. | the only profile |
 | `profiles.<p>.label` | Name shown for this login in the window. | the profile name |
 | `profiles.<p>.claude_bin` | A different Claude program for this login. | `global.claude_bin` |

@@ -23,6 +23,7 @@ pub mod narro;
 pub mod next_steps;
 pub mod paging;
 pub mod palette;
+pub mod perf;
 pub mod prefs;
 pub mod profiles;
 pub mod recents;
