@@ -12,6 +12,7 @@
 #   ONLY=info scripts/ui-shots.sh  # only the session info panel shots (90-91)
 #   ONLY=pick scripts/ui-shots.sh  # only the folder / repository picking shots (92-97)
 #   ONLY=integrations scripts/ui-shots.sh  # only the integrations hub shots (100-105)
+#   ONLY=search scripts/ui-shots.sh   # palette search across PRs, Feed, Diary, learnings (170-172)
 #   ONLY=nav scripts/ui-shots.sh      # the six views in a row: ctrl+1..6, tab / shift+tab, ctrl+, (120, 121)
 #   ONLY=prs scripts/ui-shots.sh      # the PRs view (122-123), fix CI to the wizard (157-158)
 #   ONLY=feed scripts/ui-shots.sh     # the Feed view (124-125)
@@ -493,6 +494,19 @@ key Escape; key ctrl+t; sleep 0.6
 key ctrl+p; typ "connect"        # every integration from the palette
 shot 105-palette-connect
 key Escape
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == search ]]; then
+# --- search everything: the palette lists PRs, Feed, Diary and learnings with the commands --
+launch demo; fit "$W" "$H"; sleep 2.0
+park
+key ctrl+p; typ "snapshots"; sleep 2.0
+shot 170-palette-search-learning   # a learning, tagged `learning`; Enter shows the Diary
+key Escape
+key ctrl+p; typ "fix"; sleep 2.0
+shot 171-palette-search-mixed      # commands and sessions first, then PR / feed / diary rows
+key Return; sleep 1.5
+shot 172-palette-search-opened     # Enter navigates: the view, its list filtered to the hit
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == nav ]]; then
