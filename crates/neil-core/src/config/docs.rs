@@ -218,6 +218,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("subscription.events", "Which GitHub events to report.", "all", L, None, FieldKind::List(&FieldKind::Enum(&super::subscription::GITHUB_EVENTS))),
     f("subscription.labels", "Report label events only for these labels.", "any", L, None, FieldKind::List(&FieldKind::Text)),
     f("subscription.ignore_authors", "Ignore events by these GitHub logins, for example bots.", "none", L, None, FieldKind::List(&FieldKind::Text)),
+    f("subscription.plugin", "The installed plugin to poll (kind `plugin`), see `neil plugin show`.", "none", L, None, FieldKind::Text),
     f("subscription.connector", "The Claude connector (MCP server) to read, for example `slack`.", "none", L, None, FieldKind::Text),
     f("subscription.target", "What to read with it, for example a channel name.", "none", L, None, FieldKind::Text),
     f("subscription.tools", "Read tools of that connector Claude may use.", "Slack read tools", A, None, FieldKind::List(&FieldKind::Text)),
