@@ -72,6 +72,20 @@ jobs:
           cargo build --release --locked -p neil-desktop
           --no-default-features --features "$FEATURES"
           --target "$TARGET"
+      # Size budget for the packed binary (headless + GUI features). Release profile:
+      # docs/BENCHMARKS.md. Raise it in the same PR that adds the weight.
+      - name: Size budget
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          MAX_MB: "60"
+        run: |
+          exe=neil
+          case "$TARGET" in *windows*) exe=neil.exe ;; esac
+          f="target/$TARGET/release/$exe"
+          size=$(wc -c < "$f" | tr -d ' ')
+          echo "neil binary $TARGET: $size bytes (budget $((MAX_MB * 1000000)))" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$size" -le $((MAX_MB * 1000000)) ] || { echo "binary over the size budget"; exit 1; }
       - name: Package
         shell: bash
         env:
