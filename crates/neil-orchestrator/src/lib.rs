@@ -3,6 +3,7 @@
 pub mod archive;
 mod cloud_follow;
 mod csid;
+pub mod handoff;
 pub mod narro;
 mod orchestrator;
 mod pr_urls;
