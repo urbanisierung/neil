@@ -177,11 +177,11 @@ Example: a cloud session says "run `npm login` on your machine and tell me the r
 |---|---|---|
 | Detect | `cloud_api` source: one `claude -p --input-format stream-json` helper per login, each 60 s; `summary.status_category` (`blocked`, `waiting`), `summary.needs_action`, `worker_status = requires_action` map to `cloud_waiting` [code: `crates/neil-core/src/cloud_api.rs:380-399`, `apps/neil-desktop/src/cloud_api_source.rs:285-302`] | Works. Latency up to 60 s. No push on this route. |
 | Detect, the text | `summary.status_detail`, `external_metadata.recap`, `pending_action` are in the row but are dropped [code: `cloud_api.rs:221`; named in `cloud-api.md:96`] | Small change. |
-| Read | `get_cloud_session_transcript` request builder exists and is tested, but nothing calls it [code: `cloud_api.rs:45-65`; `Host::ask` is generic, `cloud_host.rs:132`] | Small change. Entry body shape (unverified). |
-| Read, live | `claude --cloud <id>` in a PTY [code: `cloud_follow.rs:33`] | Works where the account allows attach. |
+| Read | `get_cloud_session_transcript` request builder exists and is tested, but nothing calls it [code: `cloud_api.rs:45-65`; `Host::ask` is generic, `cloud_host.rs:132`] | Small change. Entry shape verified by the probe (see 4.3); the shape of a *waiting* entry is still open. |
+| Read, live | `claude --cloud <id>` in a PTY [code: `cloud_follow.rs:33`] | Works where the account allows attach. Probe: `--cloud` is listed by the CLI; a real attach was not tried (unverified for the account). |
 | Run locally | No user terminal exists. `PtyHost` runs only `claude` and `opencode` [code: `crates/neil-backend/src/pty.rs:79`]. `neil-runner` shapes, `neil-tools` and the workflow `exec` step have no TTY and no stdin, so `npm login` does not fit. | New. |
 | Return | The CLI control channel has no "send a message to a cloud session" request [bin: only `list_`, `get_`, `get_…_transcript`, `update_cloud_session`]. | Missing. |
-| Return, R1 | **Remote Control** [bin: `subtype:"remote_control"`, `claude remote-control`]: the user's machine serves a folder; the cloud session asks to attach and then runs its commands on that machine itself. The result returns without a copy step. Anthropic's supported cloud to local channel. | (unverified) for the user's account. Best fit. |
+| Return, R1 | **Remote Control** [bin: `subtype:"remote_control"`, `claude remote-control`]: the user's machine serves a folder; the cloud session asks to attach and then runs its commands on that machine itself. The result returns without a copy step. Anthropic's supported cloud to local channel. | Verified: `claude remote-control` exists (flags `--capacity --continue --name --permission-mode --remote-control-session-name-prefix --session-id --settings --spawn`). Whether the account may serve a folder is not tried. Best fit. |
 | Return, R2 | `claude --cloud <id>` attach PTY plus the guarded `send_line` [code: `orchestrator.rs:1163`, `guard.rs:76`] | Account-gated. One line, 4 KiB. |
 | Return, R3 | Copy the redacted result and open the session on claude.ai | Always works. Manual. |
 | Rejected | Direct `POST /v1/code/sessions/{id}/events` with the CLI's token (Neil would read a subscription token; `cloud-api.md` Route B). A result file pushed to a branch (a side effect in a shared repository). | Not offered. |
@@ -222,7 +222,14 @@ Example: a cloud session says "run `npm login` on your machine and tell me the r
    * R3: copy and open claude.ai. The card says which route is in use and why.
 7. **Record.** Events `local_request.shown / run / returned` with lengths only, never the text.
 
-First step before code: `scripts/probe-cloud-loop.sh` on the user's machine (decision D1):
+### 4.3 Probe results (wave 0, enterprise login, CLI 2.1.336)
+
+* Verified: the transcript read works (50 entries, `next_cursor` present). Entry types: `assistant`, `attachment`, `system`, `user`. Fields include `user:permissionDecision`, `user:toolUseResult`, `system:subtype`, and `assistant` `message.stop_reason` (`end_turn`).
+* Verified: `claude remote-control` exists with the flags above. `--cloud`, `--teleport`, `--remote`, `--resume` are listed.
+* Open: 200 sessions, 0 waiting at probe time, so the entry shape of a session that waits is unseen. Re-run `scripts/probe-cloud-loop.sh` while one session waits.
+* Open: a real attach and a real Remote Control serve were not tried (the probe never does).
+
+First step before code (done, see 4.3): `scripts/probe-cloud-loop.sh` on the user's machine (decision D1):
 the transcript entry shape; if `claude remote-control` is offered for the login; if attach
 is enabled.
 
@@ -242,12 +249,20 @@ ledger keeps tokens per day (`usage_day`, migration 0008), which cannot give a 5
 
 | Rank | Source | What it gives | State |
 |---|---|---|---|
-| U1 | Control request `get_usage` on the helper Neil already runs for `list_cloud_sessions` [bin: `subtype:"get_usage"`, SDK method `usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET`; also `get_status`] | The server's numbers for the login, on demand, with no session running. The CLI holds the token; Neil reads none. | (unverified) answer shape and whether it works without a user message. Marked experimental: parse leniently and degrade. |
-| U2 | Status line input [doc: `rate_limits.five_hour.used_percentage`, `.resets_at`, `rate_limits.seven_day.*`] | Server numbers, refreshed while a session runs. Documented. | Neil passes a status line command to the sessions it starts through its own `--settings` object (it already merges one, `crates/neil-backend/src/cloud_cli.rs:14-32`). The user's settings files are not edited. The command writes the JSON to `<data_dir>/limits/<profile>.json` and then runs the user's own status line, if any. |
-| U3 | `rate_limit_event` in stream-json [observed, not in the SDK reference]: `status` (`allowed`, `allowed_warning`, `rejected`), `resetsAt`, `rateLimitType` (`five_hour`, `seven_day`, `seven_day_opus`, `seven_day_sonnet`, `overage`) [bin: the type names] | The moment a limit is near or hit. | The helper reader drops all lines but `control_response` (`cloud_host.rs:116-118`): keep these too. Subscription and summary runs use `--output-format json` (`neil-subscribe/src/connector.rs:36`) and report a limit as a generic failure. |
+| U1 | Control request `get_usage` on the helper Neil already runs for `list_cloud_sessions` [bin: `subtype:"get_usage"`, SDK method `usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET`; also `get_status`] | The server's numbers for the login, on demand, with no session running. The CLI holds the token; Neil reads none. | Verified: works without a user message; envelope `success`, body is an object. **On an enterprise account `rate_limits.five_hour`, `seven_day`, `seven_day_opus`, `seven_day_sonnet`, `seven_day_breakdown` and `pace` are all null.** Populated there: `rate_limits.spend.{percent, severity, enabled, used, limit, cap, disclaimer, can_purchase_credits, can_toggle}` and `rate_limits.extra_usage.{is_enabled, monthly_limit, used_credits, utilization, spend_limit_reached, currency, decimal_places, credits_can_pay, credits_ever_enabled, user_disabled}`, plus `rate_limits_available`, `member_dashboard_available`, `subscription_type`, `session.{total_cost_usd, …}`, `behaviors.session_usage`, `behaviors.day|week`. About 25 codename keys are null and unstable: ignore them. Marked experimental: parse leniently and degrade. Subscription (non-enterprise) shape is unverified. |
+| U2 | Status line input [doc: `rate_limits.five_hour.used_percentage`, `.resets_at`, `rate_limits.seven_day.*`] | **Probe: does not work in print mode.** The user's command status line did not run under `claude -p`, so no `rate_limits` JSON was captured. Usable only inside an interactive session (unverified). Server numbers, refreshed while a session runs. Documented. | Neil passes a status line command to the sessions it starts through its own `--settings` object (it already merges one, `crates/neil-backend/src/cloud_cli.rs:14-32`). The user's settings files are not edited. The command writes the JSON to `<data_dir>/limits/<profile>.json` and then runs the user's own status line, if any. |
+| U3 | `rate_limit_event` in stream-json [observed, not in the SDK reference]: `status` (`allowed`, `allowed_warning`, `rejected`), `resetsAt`, `rateLimitType` (`five_hour`, `seven_day`, `seven_day_opus`, `seven_day_sonnet`, `overage`) [bin: the type names] | Verified: arrives in a normal turn. Observed `rate_limit_info.{status:"allowed", rateLimitType:"overage", resetsAt, isUsingOverage, overageInUse, overageStatus, overageResetsAt}`. **No utilization field**: it is a live signal (state change), not a gauge. | The helper reader drops all lines but `control_response` (`cloud_host.rs:116-118`): keep these too. Subscription and summary runs use `--output-format json` (`neil-subscribe/src/connector.rs:36`) and report a limit as a generic failure. |
 | U4 | Local transcripts: per-message `timestamp` and `usage` [code: `ledger/parse.rs:41-60`] | An estimate of tokens in a rolling 5-hour and 7-day window, for local sessions on this machine only. No percentage: the plan's caps are not public. | New hourly table. Always labelled "estimate". |
 | No | `GET api.anthropic.com/api/oauth/usage` with the user's OAuth token; `anthropic-ratelimit-unified-*` headers | Same numbers as U1. | Rejected: Neil would read the subscription token. Same rule as `cloud-api.md` Route B. |
 | No | Scrape the `/usage` screen in a PTY | | Only as a last fallback; brittle. |
+
+### 5.1a Probe results (wave 0)
+
+* **Enterprise accounts have no 5-hour or 7-day windows.** Limits come from `spend.percent` and `spend.severity` plus `extra_usage`. The model in 5.2 needs a `spend` window kind (percent, severity, amounts in minor units with `exponent`) next to `five_hour` / `seven_day`; the pill shows spend percent for such logins.
+* `get_status` answers `sections[].{title, rows[].{label, value}}`, all strings, display only: not parsed.
+* The live signal is `rate_limit_event`; it has no utilization.
+* The status line fallback is unusable in print mode.
+* Still open: the `get_usage` shape for a subscription (Pro/Max) login, where the window fields should be populated. Run `scripts/probe-usage.sh` with such a profile (`--profile-dir`).
 
 ### 5.2 Model
 
