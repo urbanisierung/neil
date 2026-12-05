@@ -1176,20 +1176,29 @@ pub async fn run() -> Result<ExitCode> {
     {
         let needs = if n <= 63 { 3 } else { 3 + (n - 63) / 8 };
         let (stuck, ready, moving) = (n * 2 / 63, n * 5 / 63, n * 8 / 63);
-        const TITLES: [&str; 12] = [
-            "Split the router module",
-            "Retry with jitter",
-            "Cache the schema lookups",
-            "Rename the config keys",
-            "Trim the startup log",
-            "Batch the index writes",
-            "Fix the pagination cursor",
-            "Add a health endpoint",
-            "Drop the legacy flag",
-            "Tighten the CI matrix",
-            "Document the retry policy",
-            "Move fixtures to a folder",
+        // Titles are verb x object pairs, unique up to 72 sessions and never a seed title.
+        const VERBS: [&str; 9] = [
+            "Add", "Fix", "Speed up", "Clean up", "Document", "Test", "Refactor", "Harden",
+            "Profile",
         ];
+        const OBJECTS: [&str; 8] = [
+            "the billing export",
+            "the search index",
+            "the login form",
+            "the audit log",
+            "the image cache",
+            "the rate limiter",
+            "the email digest",
+            "the CSV import",
+        ];
+        let title_of = |i: usize| {
+            // (i % 9, (i % 9 + i / 9) % 8) is a different pair for every i below 72
+            let t = format!("{} {}", VERBS[i % 9], OBJECTS[(i % 9 + i / 9) % 8]);
+            match i / 72 {
+                0 => t,
+                k => format!("{t} ({})", k + 1),
+            }
+        };
         const REPOS: [&str; 5] = ["acme/api", "acme/web", "acme/infra", "acme/docs", "scratch"];
         let mut seen = Vec::new();
         for i in 0..n {
@@ -1252,7 +1261,7 @@ pub async fn run() -> Result<ExitCode> {
                 parent_id: None,
                 env_id: "default".into(),
                 repo: Some(repo.into()),
-                title: format!("{} {}", TITLES[i % TITLES.len()], i / TITLES.len() + 1),
+                title: title_of(i),
                 status,
                 state: state.into(),
                 light,
