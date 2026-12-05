@@ -13,6 +13,6 @@ pub use notify::{
     Urgency as NotifyUrgency, in_quiet, install as install_notifier, play_file, send_notification,
 };
 pub use slack::{
-    ClaudeSlack, MockSlack, Posted, SlackPostError, SlackPoster, SlackRun, ThreadPost,
+    ClaudeSlack, MockSlack, PairOutcome, Posted, SlackPostError, SlackPoster, SlackRun, ThreadPost,
     post_root_with_thread, prepare as prepare_slack_post, retry_thread, tool_server,
 };

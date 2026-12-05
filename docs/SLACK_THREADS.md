@@ -52,12 +52,16 @@ local path). `Tab` moves, `Enter` on the thread field posts (`Shift+Enter` is a 
 - **No token in Neil.** `ClaudeSlack` runs the user's own `claude -p` (cwd: Neil's data folder,
   `--tools ""`, `--setting-sources user`, `dontAsk`) with exactly one tool allowed:
   `mcp__<server>__slack_send_message`. The text goes into the prompt as a JSON string (data, not
-  instructions). It makes two runs, root first, then the reply with the root's `ts`. Neil
-  finds the server name the same way the hub does. Posting costs two small model runs
-  (`haiku`, ≤ 0.10 USD each cap).
+  instructions). One run posts both: the prompt asks for two calls of that
+  tool, root first, then the reply with the root's `ts`, and for one JSON answer with a result
+  per message. The retry (`r`) is a separate one-call run. Neil finds the server name the same
+  way the hub does. Posting costs one small model run (`haiku`, ≤ 0.10 USD cap).
 - **Checks before anything leaves:** channel shape, non-empty, no control characters (newline and
   tab allowed), length limits, then the redactor. Invalid input sends nothing.
-- **Partial failure.** Root failed: nothing is in Slack, the form keeps your text. Root posted
+- **Partial failure.** Root failed (Claude said so): nothing is in Slack, the form keeps your
+  text. The run itself failed or answered unreadably (timeout, bad output): the root may
+  already be posted, and the error says to check the channel before retrying. Anything unclear
+  counts as failure, never as success. Root posted
   but the reply failed: the dialog says so with the channel and ts, and `r` posts the reply
   only (never a second root). If the retry fails too, `r` is offered again.
 - The UI call runs off the UI thread; the window stays responsive while Claude works.
