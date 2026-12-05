@@ -79,12 +79,13 @@ impl Lists {
         files.sort_by_key(|f| std::cmp::Reverse(f.additions as u64 + f.deletions as u64));
         let cap = |n: u64| n.min(u32::MAX as u64) as u32;
         Self {
-            last_hour: Some(cap(l
-                .commits
-                .iter()
-                .filter(|c| c.at > 0 && now - c.at <= 3600)
-                .count() as u64))
-            .filter(|_| l.commits.len() as u64 >= l.total_commits.min(50)),
+            last_hour: (l.commits.len() as u64 >= l.total_commits.min(50)).then(|| {
+                cap(l
+                    .commits
+                    .iter()
+                    .filter(|c| c.at > 0 && now - c.at <= 3600)
+                    .count() as u64)
+            }),
             commits: commits
                 .into_iter()
                 .map(|c| {
