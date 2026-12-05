@@ -156,3 +156,18 @@ Rules for automatic grouping: create with `auto: true`; never move a session out
 Drag has unit tests (`tests/groups.rs`); a scripted xdotool drag did not arm under Xvfb, so
 there is no drag screenshot. Shots: `180-rail-groups`, `181-rail-search`,
 `182-rail-move-to`, `184-rail-groups-light` (`ONLY=rail scripts/ui-shots.sh`).
+
+## 6. Follow-ups
+
+- "Move to group…": a click on a row of the picker moves the session(s), as Enter does
+  (`PickChoice` is read by label in `Mode::MoveTo`).
+- Subagent leaf rows drag like sessions: a press on a leaf arms a drag of the session it
+  runs under (`Leaf::owner`); hovering a leaf drops before that session. The leaf shows the
+  drag classes of its owner.
+- Naming and "Organize sessions" share one daily cap, `organize.max_per_day`. The Organize
+  window shows the runs left today. Both read a short redacted snippet of the session's first
+  prompt (`session_prompt`, 200 characters at most, secrets, e-mails and URL credentials
+  masked before it is stored).
+- The cost-per-day chart is left out when `[ledger] show_usd = false`.
+- Inspector Vitals: a legend under the activity strip names the three colours. Shot
+  `190-inspector-vitals` predates the legend; re-render it as `200-inspector-vitals` where the GUI shots run (`ONLY=sidebar scripts/ui-shots.sh`).

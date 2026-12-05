@@ -223,6 +223,9 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .vt-bar { height: 6px; }
 .vt-strip div { height: 10px; flex: none; }
 .vt-seg-work { background: var(--cv-accent); } .vt-seg-wait { background: var(--cv-light-red); } .vt-seg-idle { background: var(--cv-light-grey); }
+.vt-legend { display: flex; flex-direction: row; gap: var(--cv-s2); margin-top: 4px; font-size: var(--cv-fs-xs); line-height: 14px; color: var(--cv-fg-faint); }
+.vt-key { display: flex; flex-direction: row; align-items: center; gap: 4px; }
+.vt-swatch { width: 8px; height: 8px; border-radius: 2px; flex: none; }
 .vt-fill { height: 6px; flex: none; }
 .vt-ctx-ok { background: var(--cv-light-green); } .vt-ctx-amber { background: var(--cv-light-yellow); } .vt-ctx-red { background: var(--cv-light-red); }
 .vt-spark { margin-top: 4px; }

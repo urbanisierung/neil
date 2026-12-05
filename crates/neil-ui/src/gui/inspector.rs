@@ -280,6 +280,14 @@ fn VitalsCard(v: crate::vitals::VitalsView, theme: crate::chart::Theme) -> Eleme
                         div { class: "{s.kind.class()}", key: "{i}", style: "width: {s.pct}%;" }
                     }
                 }
+                div { class: "vt-legend",
+                    for (k, l) in [(crate::vitals::Run::Working, "working"), (crate::vitals::Run::Waiting, "waiting for you"), (crate::vitals::Run::Idle, "idle")] {
+                        span { class: "vt-key", key: "{l}",
+                            span { class: "vt-swatch {k.class()}" }
+                            "{l}"
+                        }
+                    }
+                }
             }
             if let Some(c) = v.context {
                 div { class: "vt-head",

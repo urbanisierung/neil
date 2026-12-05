@@ -3,7 +3,8 @@
 //! Same pattern as `summarise.rs`: one local `claude -p` run, cheap model, no tools, input
 //! redacted then cut. The answer is one short title, stored in `session_name` with origin `ai`.
 //! A manual name always wins; unchanged input (same digest) never calls the model again.
-//! Cost: `usage_day` rows with `owner_kind = namer`; `organize.max_per_day` caps the runs.
+//! Cost: `usage_day` rows with `owner_kind = namer`; `organize.max_per_day` caps naming and
+//! grouping runs together (one shared daily cap).
 use crate::{
     hub::HubCtx,
     summarise::{cap, claude_for, day, send_notice},
@@ -30,8 +31,8 @@ const DEBOUNCE: Duration = Duration::from_secs(3);
 const NOTICE_KEY: &str = "namer.cap_notice_day";
 const OWNER: &str = "namer";
 
-/// The facts the model gets (all text redacted by [`data`]). Neil keeps no prompt text, so
-/// this is what it knows: title, repository, folder, branch and pull request titles.
+/// The facts the model gets (all text redacted by [`data`]): title, repository, folder,
+/// branch, pull request titles and a short redacted snippet of the first prompt.
 #[derive(Clone, Debug, Default)]
 pub struct Input {
     pub title: String,
@@ -39,6 +40,8 @@ pub struct Input {
     pub dir: Option<String>,
     pub branch: Option<String>,
     pub pr_titles: Vec<String>,
+    /// Stored snippet of the first prompt ([`snippet`]).
+    pub prompt: Option<String>,
 }
 
 /// The data block: each field redacted, then cut; the whole is cut last.
@@ -54,11 +57,16 @@ pub fn data(red: &Redactor, i: &Input) -> String {
     if let Some(r) = &i.branch {
         d.push_str(&format!("branch: {}\n", f(r, 100)));
     }
+    if let Some(p) = &i.prompt {
+        d.push_str(&format!("first prompt: {}\n", f(p, SNIPPET_MAX)));
+    }
     for t in i.pr_titles.iter().take(5) {
         d.push_str(&format!("pr: {}\n", f(t, 120)));
     }
     d.chars().take(MAX_DATA).collect()
 }
+
+use crate::ledger_cmd::SNIPPET_MAX;
 
 /// Stable 64-bit FNV-1a of the data block: the cache key.
 pub fn digest(d: &str) -> String {
@@ -127,23 +135,31 @@ impl std::fmt::Display for Skip {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Skip::Off => write!(f, "Naming is off (organize.naming)"),
-            Skip::DayCap(n) => write!(f, "Naming day limit reached ({n} runs)"),
+            Skip::DayCap(n) => write!(f, "Daily limit for naming and grouping reached ({n} runs)"),
             Skip::Manual => write!(f, "Session has a manual name"),
             Skip::Unchanged => write!(f, "Input unchanged since the last name"),
         }
     }
 }
 
-/// Runs counted today: the `messages` of today's `namer` rows.
+/// Runs counted today against the one shared cap: the `messages` of today's `namer` and
+/// `organizer` rows.
 pub fn runs_today(db: &Db, now: i64, offset: i32) -> u32 {
     let d = day(now, offset);
     db.usage_rows(&d, &d)
         .unwrap_or_default()
         .iter()
-        .filter(|r| r.owner_kind == OWNER)
+        .filter(|r| r.owner_kind == OWNER || r.owner_kind == crate::organize::OWNER)
         .map(|r| r.messages)
         .sum::<u64>()
         .min(u32::MAX as u64) as u32
+}
+
+/// Runs left today under the shared cap.
+pub fn remaining(cfg: &Config, db: &Db, now: i64, offset: i32) -> u32 {
+    cfg.organize
+        .max_per_day
+        .saturating_sub(runs_today(db, now, offset))
 }
 
 /// Gate before a run. `need_on`: the worker needs `organize.naming`; `neil name` does not.
@@ -188,6 +204,7 @@ fn input_of(db: &Db, s: &SessionRow) -> Input {
         dir,
         branch,
         pr_titles,
+        prompt: db.session_prompt(s.id.as_str()).ok().flatten(),
     }
 }
 

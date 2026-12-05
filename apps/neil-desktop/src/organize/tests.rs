@@ -495,3 +495,44 @@ fn dry_run_writes_nothing() {
     let (off, _) = model_dry_run(&cfg(false, 5), &db, &Redactor::default(), &snap, NOW, 0);
     assert_eq!(off, Err(Skip::Off));
 }
+
+#[tokio::test]
+async fn naming_and_grouping_share_one_daily_cap() {
+    let db = model_db();
+    // One naming run already used today: with a cap of 1 grouping is blocked too.
+    db.add_usage(&neil_storage::UsageDayRow {
+        owner_kind: "namer".into(),
+        owner_id: "s1".into(),
+        day: day(NOW, 0),
+        model: "haiku".into(),
+        sidechain: false,
+        input: 0,
+        output: 0,
+        cache_read: 0,
+        cache_write_5m: 0,
+        cache_write_1h: 0,
+        messages: 1,
+        usd_actual: None,
+    })
+    .unwrap();
+    let f = Fake::new(Ok(envelope(GOOD)));
+    assert_eq!(
+        run(&cfg(true, 1), &db, &f).await,
+        Done::Skipped(Skip::DayCap(1))
+    );
+    assert_eq!(f.n(), 0);
+    assert_eq!(crate::naming::remaining(&cfg(true, 3), &db, NOW, 0), 2);
+    // A grouping run counts for naming as well.
+    assert_eq!(run(&cfg(true, 3), &db, &f).await, Done::Suggested(1));
+    assert_eq!(crate::naming::remaining(&cfg(true, 3), &db, NOW, 0), 1);
+}
+
+#[test]
+fn the_snippet_reaches_the_model_input() {
+    let db = model_db();
+    db.put_session_prompt("s1", "fix retry backoff", NOW)
+        .unwrap();
+    let snap = gather(&db);
+    let d = data(&Redactor::default(), &model_input(&snap));
+    assert!(d.contains("prompt: fix retry backoff"), "{d}");
+}

@@ -179,6 +179,35 @@ fn move_to_lists_groups_new_and_none() {
 }
 
 #[test]
+fn clicking_a_move_to_row_moves_the_session() {
+    let (c, v) = (cfg(), views());
+    let mut st = state(&v);
+    st.selected = Some(sid("d"));
+    reduce(&mut st, GroupMoveTo, &ctx!(c, v));
+    assert_eq!(
+        only(reduce(
+            &mut st,
+            PickChoice("Move to: Other".into()),
+            &ctx!(c, v)
+        )),
+        assign(&["d"], Some(2), None)
+    );
+    reduce(&mut st, GroupMoveTo, &ctx!(c, v));
+    assert_eq!(
+        only(reduce(
+            &mut st,
+            PickChoice("Move to: No group".into()),
+            &ctx!(c, v)
+        )),
+        assign(&["d"], None, None)
+    );
+    // An unknown row (stale click) does nothing and keeps the picker open.
+    reduce(&mut st, GroupMoveTo, &ctx!(c, v));
+    assert!(reduce(&mut st, PickChoice("nope".into()), &ctx!(c, v)).is_empty());
+    assert!(matches!(st.mode, Mode::MoveTo { .. }));
+}
+
+#[test]
 fn move_up_and_down_step_one_place() {
     let (c, v) = (cfg(), views());
     let mut st = state(&v);
@@ -337,4 +366,34 @@ fn toggling_a_user_group_stores_the_fold_and_the_stored_fold_shows() {
         .find(|r| r.group == Some(1))
         .unwrap();
     assert_eq!(h.stats.sessions, 3);
+}
+
+#[test]
+fn subagent_leaf_drags_its_session() {
+    use neil_board::SubagentView;
+    let c = cfg();
+    let mut v = views();
+    v[3].subagents = vec![SubagentView {
+        id: "a1".into(),
+        kind: "Explore".into(),
+        running: true,
+    }];
+    let mut st = state(&v);
+    let leaf = fleet_rows_for(&st)
+        .into_iter()
+        .find_map(|r| r.leaf)
+        .expect("leaf row");
+    assert_eq!(leaf.owner, sid("d"));
+    // Press on the leaf, move over session b: the owner moves before b.
+    reduce(&mut st, DragArm(leaf.owner.clone()), &ctx!(c, v));
+    reduce(&mut st, DragOver(DropTarget::Before(sid("b"))), &ctx!(c, v));
+    let rows = fleet_rows_for(&st);
+    assert!(
+        rows.iter().any(|r| r.leaf.is_some() && r.dragging),
+        "leaf shows the drag"
+    );
+    assert_eq!(
+        only(reduce(&mut st, DragDrop, &ctx!(c, v))),
+        assign(&["d"], Some(1), Some(1))
+    );
 }

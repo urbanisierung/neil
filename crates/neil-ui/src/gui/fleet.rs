@@ -57,10 +57,23 @@ pub fn Fleet(
             for (i, r) in win.rows.into_iter().enumerate() {
                 if let Some(leaf) = r.leaf.clone() {
                     div {
-                        class: if leaf.running { "row leaf" } else { "row leaf quiet" },
+                        class: "{leaf_cls(leaf.running)}{drag_cls(r.dragging, r.drop)}",
                         key: "leaf-{i}-{leaf.id}",
                         role: "treeitem",
                         aria_label: "{crate::view::row_a11y(&r)}",
+                        // Like its session: press to arm a drag of the owner, hover to drop there.
+                        onmousedown: {
+                            let owner = leaf.owner.clone();
+                            move |e: MouseEvent| {
+                                if e.trigger_button() == Some(MouseButton::Primary) {
+                                    onaction.call(Action::DragArm(owner.clone()));
+                                }
+                            }
+                        },
+                        onmouseenter: {
+                            let owner = leaf.owner.clone();
+                            move |_| onaction.call(Action::DragOver(DropTarget::Before(owner.clone())))
+                        },
                         for d in 0..r.depth {
                             span { class: "guide", key: "{d}" }
                         }
@@ -230,6 +243,14 @@ fn quiet(marks: &[&'static str], archived: bool, state: &str) -> &'static str {
         " quiet"
     } else {
         ""
+    }
+}
+
+fn leaf_cls(running: bool) -> &'static str {
+    if running {
+        "row leaf"
+    } else {
+        "row leaf quiet"
     }
 }
 

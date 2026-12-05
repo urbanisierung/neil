@@ -290,7 +290,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("organize.suggest", "Let a cheap Claude model suggest session groups (costs money).", "`false`", L, None, FieldKind::Bool),
     f("organize.model", "The Claude model that names and groups sessions.", "`haiku`", L, None, FieldKind::Text),
     f("organize.budget_usd", "Most US dollars one naming or grouping run may spend.", "`0.01`", L, None, FieldKind::Float),
-    f("organize.max_per_day", "Most naming runs per day; grouping runs are counted apart.", "`100`", L, None, FieldKind::Int { min: 0, max: 100_000 }),
+    f("organize.max_per_day", "Most cheap-model runs per day, naming and grouping together (one shared cap).", "`100`", L, None, FieldKind::Int { min: 0, max: 100_000 }),
 ];
 
 /// Keys with no form editor, each with the reason (checked against `FIELDS` by tests).

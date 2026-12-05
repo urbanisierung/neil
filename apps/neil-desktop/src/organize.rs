@@ -7,7 +7,8 @@
 //! anything. Suggestions are stored in `ui_kv`; the user accepts, accepts all or dismisses.
 //! Accepting goes through `Orchestrator::edit_group` (new groups are `auto`). A session in a
 //! user group is never touched, and a dismissed suggestion is never shown again.
-//! Cost: `usage_day` rows with `owner_kind = organizer`; `organize.max_per_day` caps the runs.
+//! Cost: `usage_day` rows with `owner_kind = organizer`; `organize.max_per_day` caps grouping and naming
+//! runs together (one shared daily cap, counted by `naming::runs_today`).
 use crate::{
     naming::branch_of,
     summarise::{cap, claude_for, day},
@@ -25,7 +26,7 @@ use std::{
 };
 
 const TIMEOUT: Duration = Duration::from_secs(90);
-const OWNER: &str = "organizer";
+pub(crate) const OWNER: &str = "organizer";
 const OWNER_ID: &str = "organize";
 /// Most sessions in the digest sent to the model.
 const MAX_SESSIONS: usize = 60;
@@ -127,7 +128,7 @@ fn fnv(parts: &[&str]) -> String {
 
 // ---------- facts ----------
 
-/// What Neil knows of one session (Neil keeps no prompt text).
+/// What Neil knows of one session (the prompt only as a short redacted snippet).
 #[derive(Clone, Debug)]
 pub struct Facts {
     pub id: String,
@@ -138,6 +139,8 @@ pub struct Facts {
     /// (repo, number, title)
     pub prs: Vec<(String, u64, Option<String>)>,
     pub updated_at: i64,
+    /// Stored snippet of the first prompt.
+    pub prompt: Option<String>,
 }
 
 /// A group Neil made, as Neil left it. A changed title or member set means the user edited it.
@@ -170,6 +173,7 @@ fn kv_put<T: Serialize>(db: &Db, key: &str, v: &T) -> Result<(), String> {
 pub fn gather(db: &Db) -> Snap {
     let names = db.session_names().unwrap_or_default();
     let mut prs = db.prs_all().unwrap_or_default();
+    let mut prompts = db.session_prompts().unwrap_or_default();
     let facts = db
         .list_sessions(SessionFilter::default())
         .unwrap_or_default()
@@ -188,6 +192,7 @@ pub fn gather(db: &Db) -> Snap {
                 })
                 .collect(),
             updated_at: s.updated_at,
+            prompt: prompts.remove(s.id.as_str()),
             id: s.id.as_str().to_string(),
         })
         .collect();
@@ -431,6 +436,9 @@ pub fn data(red: &Redactor, i: &ModelInput) -> String {
         if let Some((r, n, _)) = s.prs.first() {
             l.push_str(&format!(" | pr: {}#{n}", f(r, 80)));
         }
+        if let Some(p) = &s.prompt {
+            l.push_str(&format!(" | prompt: {}", f(p, 100)));
+        }
         l.push('\n');
         d.push_str(&l);
     }
@@ -609,23 +617,16 @@ impl std::fmt::Display for Skip {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Skip::Off => write!(f, "Model suggestions are off (organize.suggest)"),
-            Skip::DayCap(n) => write!(f, "Grouping day limit reached ({n} runs)"),
+            Skip::DayCap(n) => write!(f, "Daily limit for naming and grouping reached ({n} runs)"),
             Skip::Unchanged => write!(f, "Sessions unchanged since the last model run"),
             Skip::NothingToDo => write!(f, "Fewer than two ungrouped sessions"),
         }
     }
 }
 
-/// Runs counted today: the `messages` of today's `organizer` rows.
+/// Runs counted today: shared with naming (see `naming::runs_today`).
 pub fn runs_today(db: &Db, now: i64, offset: i32) -> u32 {
-    let d = day(now, offset);
-    db.usage_rows(&d, &d)
-        .unwrap_or_default()
-        .iter()
-        .filter(|r| r.owner_kind == OWNER)
-        .map(|r| r.messages)
-        .sum::<u64>()
-        .min(u32::MAX as u64) as u32
+    crate::naming::runs_today(db, now, offset)
 }
 
 /// Gate before a run. `need_on`: the model layer needs `organize.suggest`.
@@ -1054,6 +1055,17 @@ pub fn gui_hooks(w: &std::sync::Arc<crate::wire::Wire>) -> neil_ui::gui::Organiz
                     sessions: cap(&describe(&snap, s), 160),
                 })
                 .collect();
+            if note.is_none() {
+                let (offset, now) = (
+                    crate::ledger_cmd::local_offset(),
+                    crate::ledger_cmd::now_unix(),
+                );
+                note = Some(format!(
+                    "{} of {} naming and grouping runs left today",
+                    crate::naming::remaining(&cfg, &a.db, now, offset),
+                    cfg.organize.max_per_day
+                ));
+            }
             Ok((items, note))
         }),
         apply: std::sync::Arc::new(move |id| match id {

@@ -333,7 +333,15 @@ pub(crate) fn mark_rows(st: &UiState, rows: &mut [crate::view::FleetRow]) {
                     r.drop = "drop-into";
                 }
             }
-            None => {}
+            // A subagent leaf drags (and drops) as the session it runs under.
+            None => {
+                if let Some(l) = &r.leaf {
+                    r.dragging = d.ids.contains(&l.owner);
+                    if d.over == Some(DropTarget::Before(l.owner.clone())) {
+                        r.drop = "drop-before";
+                    }
+                }
+            }
         }
     }
 }

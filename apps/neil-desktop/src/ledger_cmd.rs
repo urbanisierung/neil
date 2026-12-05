@@ -4,8 +4,10 @@
 //! Only token counters are read from a transcript (the parser has no content field). The
 //! pass runs off the UI thread: once at start, every 60 s for running local sessions, and
 //! when a session ends.
+use neil_core::SessionId;
 use neil_core::config::Config;
 use neil_core::ledger::{parse::day_string, paths};
+use neil_runner::Redactor;
 use neil_storage::{Db, Ingest, SessionFilter, SessionRow, SessionStatus};
 use neil_ui::views::ledger::Data;
 use neil_ui::views::ledger::model::{Result as Res, SessionMeta, UsageRow};
@@ -53,6 +55,42 @@ fn config_dir_of(
     Some(paths::config_dir(None, &h))
 }
 
+/// Longest stored first-prompt snippet.
+pub const SNIPPET_MAX: usize = 200;
+
+/// The snippet to store from the raw first prompt: secrets, e-mails and URL credentials
+/// masked first, then whitespace folded and the text cut. Empty when nothing is left.
+pub fn snippet(red: &Redactor, raw: &str) -> String {
+    red.redact_private(raw)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(SNIPPET_MAX)
+        .collect()
+}
+
+/// Store the snippet of a session's first prompt once (a no-op when one exists). `raw` is read
+/// lazily, so a session with a snippet costs no file read.
+pub fn store_snippet(
+    db: &Db,
+    red: &Redactor,
+    id: &SessionId,
+    now: i64,
+    raw: impl FnOnce() -> Option<String>,
+) {
+    if db.session_prompt(id.as_str()).ok().flatten().is_some() {
+        return;
+    }
+    if let Some(t) = raw().map(|r| snippet(red, &r)).filter(|t| !t.is_empty()) {
+        let _ = db.put_session_prompt(id.as_str(), &t, now);
+    }
+}
+
+fn paths_first_prompt(f: std::fs::File) -> Option<String> {
+    neil_core::ledger::parse::first_prompt(std::io::BufReader::new(f))
+}
+
 /// Read the transcripts of one local Claude session into the ledger.
 fn ingest_one(
     db: &Db,
@@ -76,6 +114,11 @@ fn ingest_one(
         .map(|r| r.claude_session_id)
         .filter(|r| !r.is_empty());
     let files = paths::transcript_files(&dir, cwd, s.id.as_str(), resume.as_deref());
+    // The first prompt is kept once, as a short redacted snippet, for naming and grouping.
+    store_snippet(db, &Redactor::default(), &s.id, now, || {
+        let f = std::fs::File::open(&files.first()?.path).ok()?;
+        paths_first_prompt(f)
+    });
     match db.ingest_session_usage_for(Some(&s.profile), s.id.as_str(), &files, offset, now) {
         Ok(Ingest::Updated { .. }) => true,
         Ok(_) => false,

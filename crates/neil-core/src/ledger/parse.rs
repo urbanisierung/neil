@@ -238,3 +238,96 @@ pub fn parse(r: impl BufRead, offset_secs: i32) -> Parsed {
         cli_version: st.cli_version,
     }
 }
+
+/// Most characters [`first_prompt`] returns (the caller redacts and cuts further).
+pub const FIRST_PROMPT_RAW: usize = 600;
+
+#[derive(Deserialize)]
+struct PromptLine {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    #[serde(rename = "isSidechain")]
+    is_sidechain: Option<bool>,
+    #[serde(rename = "isMeta")]
+    is_meta: Option<bool>,
+    message: Option<PromptMsg>,
+}
+
+#[derive(Deserialize)]
+struct PromptMsg {
+    content: Option<serde_json::Value>,
+}
+
+/// The text of the first real user prompt of a transcript, cut to [`FIRST_PROMPT_RAW`]
+/// characters, unredacted. Tool results, meta lines, sub-agent lines and slash-command or
+/// hook wrappers (`<command-name>`, `Caveat:`) are skipped. Stops at the first match.
+pub fn first_prompt(r: impl BufRead) -> Option<String> {
+    for line in r.split(b'\n').map_while(Result::ok) {
+        let Ok(l) = serde_json::from_slice::<PromptLine>(&line) else {
+            continue;
+        };
+        if l.kind.as_deref() != Some("user")
+            || l.is_meta == Some(true)
+            || l.is_sidechain == Some(true)
+        {
+            continue;
+        }
+        let text = match l.message?.content? {
+            serde_json::Value::String(s) => s,
+            serde_json::Value::Array(a) => a
+                .iter()
+                .find_map(|p| {
+                    (p.get("type")?.as_str()? == "text")
+                        .then(|| p.get("text")?.as_str().map(String::from))?
+                })
+                .unwrap_or_default(),
+            _ => continue,
+        };
+        let t = text.trim();
+        if t.is_empty() || t.starts_with('<') || t.starts_with("Caveat:") {
+            continue;
+        }
+        return Some(t.chars().take(FIRST_PROMPT_RAW).collect());
+    }
+    None
+}
+
+#[cfg(test)]
+mod first_prompt_tests {
+    use super::first_prompt;
+
+    #[test]
+    fn skips_meta_tool_results_and_wrappers() {
+        let t = concat!(
+            r#"{"type":"summary"}"#,
+            "\n",
+            r#"{"type":"user","isMeta":true,"message":{"content":"meta"}}"#,
+            "\n",
+            r#"{"type":"user","message":{"content":"<command-name>/x</command-name>"}}"#,
+            "\n",
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"x"}]}}"#,
+            "\n",
+            r#"{"type":"user","message":{"content":[{"type":"text","text":"  fix the login bug "}]}}"#,
+            "\n",
+            r#"{"type":"user","message":{"content":"later"}}"#,
+            "\n",
+        );
+        assert_eq!(
+            first_prompt(t.as_bytes()).as_deref(),
+            Some("fix the login bug")
+        );
+        assert_eq!(first_prompt(&b"not json\n"[..]), None);
+    }
+
+    #[test]
+    fn cut_to_the_raw_limit() {
+        let t = format!(
+            r#"{{"type":"user","message":{{"content":"{}"}}}}"#,
+            "a".repeat(2000)
+        );
+        assert_eq!(
+            first_prompt(t.as_bytes()).unwrap().chars().count(),
+            super::FIRST_PROMPT_RAW
+        );
+    }
+}

@@ -85,3 +85,54 @@ impl Db {
             .map_or_else(|| fallback.to_string(), |n| n.name)
     }
 }
+
+impl Db {
+    /// The stored first-prompt snippet of a session.
+    pub fn session_prompt(&self, session_id: &str) -> Result<Option<String>> {
+        Ok(self
+            .rconn()
+            .query_row(
+                "SELECT snippet FROM session_prompt WHERE session_id=?1",
+                [session_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Session id to snippet, for every session that has one.
+    pub fn session_prompts(&self) -> Result<HashMap<String, String>> {
+        let c = self.rconn();
+        let mut st = c.prepare_cached("SELECT session_id,snippet FROM session_prompt")?;
+        let rows = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+        Ok(rows)
+    }
+
+    /// Keep the first snippet only (a later one never replaces it). `true` when written.
+    pub fn put_session_prompt(&self, session_id: &str, snippet: &str, now: i64) -> Result<bool> {
+        let n = self.conn().execute(
+            "INSERT OR IGNORE INTO session_prompt(session_id,snippet,created_at) VALUES (?1,?2,?3)",
+            params![session_id, snippet, now],
+        )?;
+        Ok(n > 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Db;
+
+    #[test]
+    fn prompt_snippet_first_one_wins() {
+        let db = Db::open_in_memory().unwrap();
+        assert_eq!(db.session_prompt("s").unwrap(), None);
+        assert!(db.put_session_prompt("s", "fix the login bug", 1).unwrap());
+        assert!(!db.put_session_prompt("s", "other", 2).unwrap());
+        assert_eq!(
+            db.session_prompt("s").unwrap().as_deref(),
+            Some("fix the login bug")
+        );
+        assert_eq!(db.session_prompts().unwrap().len(), 1);
+    }
+}

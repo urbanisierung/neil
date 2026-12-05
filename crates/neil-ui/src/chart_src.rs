@@ -83,8 +83,14 @@ pub fn pr_stats(events: &[(i64, &str, &str)], now: i64, days: u32) -> Vec<Chart>
     .collect()
 }
 
-/// Tokens per hour (last 7 days, gaps are 0) and cost per day (omitted when empty).
-pub fn usage(hours: &[(i64, u64)], cost_days: &[(i64, f64)], now: i64) -> Vec<Chart> {
+/// Tokens per hour (last 7 days, gaps are 0) and cost per day (omitted when empty, or when
+/// `show_usd` is off: `[ledger] show_usd = false` hides every dollar figure).
+pub fn usage(
+    hours: &[(i64, u64)],
+    cost_days: &[(i64, f64)],
+    show_usd: bool,
+    now: i64,
+) -> Vec<Chart> {
     let last = hour_of(now);
     let first = last - 7 * 24 * HOUR;
     let mut by: HashMap<i64, f64> = HashMap::new();
@@ -107,7 +113,7 @@ pub fn usage(hours: &[(i64, u64)], cost_days: &[(i64, f64)], now: i64) -> Vec<Ch
         )
         .series("tokens", pts),
     ];
-    if !cost_days.is_empty() {
+    if show_usd && !cost_days.is_empty() {
         let mut d: BTreeMap<i64, f64> = BTreeMap::new();
         for &(t, c) in cost_days {
             *d.entry(day_of(t)).or_default() += c;
@@ -216,14 +222,23 @@ mod tests {
 
     #[test]
     fn usage_zero_fills_hours_and_omits_empty_cost() {
-        let c = usage(&[(NOW - 2 * HOUR, 50), (NOW - 2 * HOUR + 5, 25)], &[], NOW);
+        let c = usage(
+            &[(NOW - 2 * HOUR, 50), (NOW - 2 * HOUR + 5, 25)],
+            &[],
+            true,
+            NOW,
+        );
         assert_eq!(c.len(), 1);
         let v = vals(&c[0], 0);
         assert_eq!(v.len(), 7 * 24 + 1);
         assert_eq!(v.iter().sum::<f64>(), 75.0);
-        let c = usage(&[], &[(NOW, 1.5)], NOW);
+        let c = usage(&[], &[(NOW, 1.5)], true, NOW);
         assert_eq!(c[1].key, "ledger.cost");
         assert_eq!(vals(&c[1], 0), [1.5]);
+        // `show_usd = false`: tokens only.
+        let c = usage(&[], &[(NOW, 1.5)], false, NOW);
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].key, "ledger.tokens");
     }
 
     #[test]

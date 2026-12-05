@@ -94,7 +94,7 @@ impl ChartSource for Budget<'_> {
                 Some((date.midnight().assume_utc().unix_timestamp(), usd))
             })
             .collect();
-        chart_src::usage(&hours, &cost, t)
+        chart_src::usage(&hours, &cost, self.ctx.cfg.ledger.show_usd, t)
     }
 }
 

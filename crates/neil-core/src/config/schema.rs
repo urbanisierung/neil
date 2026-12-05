@@ -509,6 +509,7 @@ cfg!(
         /// Most US dollars one naming run may spend.
         #[serde(default = "d_name_budget")]
         pub budget_usd: f64,
+        /// One shared cap: most cheap-model runs per day, naming and grouping together.
         #[serde(default = "d_100")]
         pub max_per_day: u32,
     }

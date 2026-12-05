@@ -217,7 +217,7 @@ pub fn height(v: &VitalsView) -> f32 {
     // section label 34 + card padding/margin 26
     let mut h = 34.0 + 26.0;
     if v.activity.is_some() {
-        h += 38.0;
+        h += 38.0 + 18.0;
     }
     if v.context.is_some() {
         h += 30.0;

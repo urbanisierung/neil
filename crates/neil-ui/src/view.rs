@@ -141,6 +141,8 @@ pub fn annotate_tokens(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Leaf {
     pub id: String,
+    /// The session it runs under: a drag that starts on the leaf moves this session.
+    pub owner: SessionId,
     pub running: bool,
 }
 
@@ -164,7 +166,7 @@ pub fn spark_fits(r: &FleetRow, compact: bool) -> bool {
 }
 
 /// A subagent under its session: light (green running, grey done), its type as label.
-fn leaf_row(a: &neil_board::SubagentView, depth: u8) -> FleetRow {
+fn leaf_row(a: &neil_board::SubagentView, owner: &SessionId, depth: u8) -> FleetRow {
     FleetRow {
         id: None,
         depth,
@@ -192,6 +194,7 @@ fn leaf_row(a: &neil_board::SubagentView, depth: u8) -> FleetRow {
         linked: false,
         leaf: Some(Leaf {
             id: a.id.clone(),
+            owner: owner.clone(),
             running: a.running,
         }),
         group: None,
@@ -284,7 +287,7 @@ pub fn fleet_rows_with(
         });
         if !is_folded {
             for a in &n.subagents {
-                out.push(leaf_row(a, depth.saturating_add(1)));
+                out.push(leaf_row(a, &n.id, depth.saturating_add(1)));
             }
             n.children
                 .iter()

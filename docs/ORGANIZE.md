@@ -11,7 +11,7 @@ Neil can also suggest groups for your sessions. See [Group suggestions](#group-s
 naming = true        # default false
 model = "haiku"      # default haiku
 budget_usd = 0.01    # most one name may cost
-max_per_day = 100    # most names per day
+max_per_day = 100    # most cheap-model runs per day (naming and grouping share it)
 suggest = false      # default false; the model also suggests groups
 ```
 
@@ -36,11 +36,11 @@ replaces an older AI name.
 
 ## Privacy and cost
 
-- Neil knows no prompt text. The model gets the title, repository, folder, branch and pull request titles.
+- Neil stores a short snippet (200 characters at most) of each session's first prompt. It hides secrets, e-mail addresses and URL credentials first. The model gets the title, repository, folder, branch, pull request titles and this snippet.
 - Neil hides secrets in that text first, then cuts it to 1500 characters.
 - The text is marked as untrusted data. The model must answer one JSON object. Neil checks it.
 - Neil never reads your tokens or keys. The run uses your own `claude` login.
-- Cost shows in the Ledger as `namer`. A run counts against `max_per_day` before it starts.
+- Cost shows in the Ledger as `namer`. A run counts against `max_per_day` before it starts. Naming and grouping runs share this one daily cap.
 
 ## Group suggestions
 
@@ -84,8 +84,8 @@ out of it. If you rename or change a group Neil made, Neil stops adding sessions
 
 ### Privacy and cost
 
-- The model sees the same kind of facts as for names: name, repository and branch. It never
-  sees prompt text. Neil hides secrets first and cuts the text to 12000 characters.
+- The model sees the same kind of facts as for names: name, repository, branch and the
+  redacted first-prompt snippet (cut to 100 characters here). Neil hides secrets first and cuts the text to 12000 characters.
 - Cost shows in the Ledger as `organizer`. A run counts against `max_per_day` before it
-  starts, and the limit for grouping runs is counted apart from naming runs.
+  starts. The cap is shared with naming runs. The Organize window shows how many runs are left today.
 - Dismissed suggestions and the model answer are stored in Neil's local database only.

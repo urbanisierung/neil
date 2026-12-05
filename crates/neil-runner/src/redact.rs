@@ -36,6 +36,19 @@ static PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
     ]
 });
 
+/// Extra patterns for free text of the user's (a prompt snippet): e-mail addresses and
+/// credentials inside a URL (`scheme://user:pass@host`).
+static PRIVATE: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
+    let p = |re: &str, rep: &'static str| (Regex::new(re).expect("static regex"), rep);
+    vec![
+        p(
+            r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/@:]+(?::[^\s/@]*)?@",
+            "${1}[REDACTED]@",
+        ),
+        p(r"(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b", "[email]"),
+    ]
+});
+
 static SECRET_KEY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)token|secret|password|passwd|api[_-]?key").expect("static regex")
 });
@@ -118,6 +131,18 @@ impl Redactor {
         out
     }
 
+    /// [`Redactor::redact`] plus e-mail addresses and URL credentials: for free text of the
+    /// user's that is stored (a prompt snippet), not only logged.
+    pub fn redact_private(&self, s: &str) -> String {
+        let mut out = self.redact(s);
+        for (re, rep) in PRIVATE.iter() {
+            if re.is_match(&out) {
+                out = re.replace_all(&out, *rep).into_owned();
+            }
+        }
+        out
+    }
+
     /// Output of `gh api -i` (status line, headers, blank line, body). A JSON body is
     /// redacted value by value, so it stays valid JSON: the text patterns can cut a quote
     /// or a brace (`"secret_scanning": {` or `token: \"x\"` in a commit message) and leave
@@ -153,5 +178,29 @@ impl Redactor {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod private_tests {
+    use super::Redactor;
+
+    #[test]
+    fn masks_emails_and_url_credentials() {
+        let r = Redactor::default();
+        let o = r.redact_private(
+            "mail a.b+c@example.com, clone https://bob:hunter2@git.host/x.git or ssh://deploy@h/x; token=abc123 ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        );
+        for bad in [
+            "a.b+c@example.com",
+            "bob",
+            "hunter2",
+            "deploy",
+            "abc123",
+            "ghp_",
+        ] {
+            assert!(!o.contains(bad), "{bad} in {o}");
+        }
+        assert!(o.contains("git.host/x.git") && o.contains("[email]"), "{o}");
     }
 }

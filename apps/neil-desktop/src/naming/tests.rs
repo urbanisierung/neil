@@ -248,3 +248,59 @@ fn dry_run_shows_gate_and_prompt() {
     assert!(p.contains("title: t"));
     assert_eq!(db.usage_rows("2026-12-03", "2026-12-04").unwrap().len(), 0);
 }
+
+#[test]
+fn snippet_is_redacted_folded_and_cut() {
+    let red = Redactor::default();
+    let raw = format!(
+        "fix  the\nlogin; mail me@corp.io, clone https://u:pw@git.x/r.git token={TOK} {}",
+        "z".repeat(400)
+    );
+    let s = crate::ledger_cmd::snippet(&red, &raw);
+    assert!(s.chars().count() <= SNIPPET_MAX, "{}", s.len());
+    for bad in ["me@corp.io", "u:pw", TOK, "\n"] {
+        assert!(!s.contains(bad), "{bad} in {s}");
+    }
+    assert!(s.starts_with("fix the login;"), "{s}");
+}
+
+#[test]
+fn snippet_is_stored_once_and_used_in_the_data() {
+    let (db, s) = setup("t");
+    let red = Redactor::default();
+    crate::ledger_cmd::store_snippet(&db, &red, &s.id, NOW, || Some("first prompt".into()));
+    // A second read is never made.
+    crate::ledger_cmd::store_snippet(&db, &red, &s.id, NOW, || panic!("read again"));
+    assert_eq!(
+        db.session_prompt("s1").unwrap().as_deref(),
+        Some("first prompt")
+    );
+    let d = data(&red, &input_of(&db, &s));
+    assert!(d.contains("first prompt: first prompt"), "{d}");
+}
+
+#[test]
+fn the_cap_counts_grouping_runs_too() {
+    let (db, _) = setup("t");
+    db.add_usage(&UsageDayRow {
+        owner_kind: "organizer".into(),
+        owner_id: "organize".into(),
+        day: day(NOW, 0),
+        model: "haiku".into(),
+        sidechain: false,
+        input: 0,
+        output: 0,
+        cache_read: 0,
+        cache_write_5m: 0,
+        cache_write_1h: 0,
+        messages: 2,
+        usd_actual: None,
+    })
+    .unwrap();
+    assert_eq!(runs_today(&db, NOW, 0), 2);
+    assert_eq!(
+        check(&cfg(true, 2), &db, NOW, 0, true),
+        Err(Skip::DayCap(2))
+    );
+    assert_eq!(remaining(&cfg(true, 5), &db, NOW, 0), 3);
+}

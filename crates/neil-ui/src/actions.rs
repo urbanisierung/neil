@@ -1706,6 +1706,17 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 *buf = LineEdit::with_text(&c, false);
                 reduce_inner(st, Action::Submit, ctx)
             }
+            // A row of "Move to group…": picked by its label, as the picker draws them.
+            Mode::MoveTo { .. } => {
+                let Some(i) = crate::groups::move_dests(st)
+                    .iter()
+                    .position(|(l, _)| *l == c)
+                else {
+                    return vec![];
+                };
+                st.choice = i;
+                reduce_inner(st, Action::Submit, ctx)
+            }
             _ => vec![],
         },
         // A palette row is picked by its place in the list that is on screen, never by
