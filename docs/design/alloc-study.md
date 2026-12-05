@@ -43,6 +43,10 @@ neutral. No candidate passes the bar below, so the system allocator stays.
 * **Renderer:** the desktop window uses wgpu/Vello; the CPU renderer is not wired for desktop in
   dioxus-native 0.7 (roadmap 2.3), so there is nothing to compare in this container. Report only.
 
+## GUI idle memory
+
+Where the GUI's ~100 MB over headless goes, and the fix: docs/design/gui-memory.md.
+
 ## Recommendation
 
 Keep system. Revisit only if the local run shows a clear win at 200 sessions (> 10 % RSS or frame

@@ -4601,6 +4601,7 @@ dependencies = [
  "time",
  "tokio",
  "toml",
+ "wgpu 30.0.2",
  "zeroize",
 ]
 

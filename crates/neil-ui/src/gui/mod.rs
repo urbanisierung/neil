@@ -7,6 +7,7 @@ mod cloud_guide;
 mod configure;
 mod feedback;
 mod fleet;
+pub mod gpu;
 mod info;
 mod inspector;
 mod integrations;

@@ -177,13 +177,9 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
     cli.profile = instance_pin(&paths, cli.profile.as_deref()).or(cli.profile);
     if cli.detached_child {
         detach::become_session_leader();
+        prefer_gpu_backend();
     } else if cli.cmd.is_none() {
         use std::io::IsTerminal;
-        let dir = match wire::startup(&paths) {
-            wire::Startup::Ready(cfg, _) => wire::data_dir(&cfg),
-            wire::Startup::Safe(_) => scope_dir(wire::safe_data_dir(&paths).dir),
-        };
-        probe_running(&dir)?;
         let detach = detach::should_detach(
             cfg!(feature = "gui"),
             gui_available(),
@@ -191,6 +187,14 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
             cli.foreground,
             std::env::var("NEIL_FOREGROUND").ok().as_deref(),
         );
+        if !detach {
+            prefer_gpu_backend();
+        }
+        let dir = match wire::startup(&paths) {
+            wire::Startup::Ready(cfg, _) => wire::data_dir(&cfg),
+            wire::Startup::Safe(_) => scope_dir(wire::safe_data_dir(&paths).dir),
+        };
+        probe_running(&dir)?;
         let log = if detach {
             detach::log_file(&dir).display().to_string()
         } else {
@@ -956,6 +960,42 @@ async fn rewire_on_fix(
 /// Whether a window can be opened. On Linux and the BSDs a display server must be
 /// reachable; without one the GUI build runs headless instead of failing.
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+/// The process about to open the window starts only the GPU backend it will use
+/// (docs/design/gui-memory.md): with a hardware Vulkan adapter, re-exec with
+/// `WGPU_BACKEND=vulkan` so wgpu skips the GL driver (about 20 MB RSS; the answer is cached in
+/// `~/.cache/neil/gpu-backend`, so only the first start probes). Setting the variable
+/// in-process needs `unsafe`; the re-exec mirrors the login-PATH one. Returns when it does not
+/// re-exec (no window, the user chose a backend, no hardware Vulkan, or exec failed).
+#[cfg(all(feature = "gui", unix))]
+fn prefer_gpu_backend() {
+    use std::os::unix::process::CommandExt;
+    if !gui_available() {
+        return;
+    }
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".cache")))
+        .map(|d| d.join("neil").join("gpu-backend"));
+    let Some(backend) = neil_ui::gui::gpu::preferred_backend(cache.as_deref()) else {
+        return;
+    };
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let mut args = std::env::args_os();
+    let arg0 = args.next().unwrap_or_else(|| exe.clone().into_os_string());
+    let e = std::process::Command::new(&exe)
+        .arg0(arg0)
+        .args(args)
+        .env(neil_ui::gui::gpu::BACKEND_ENV, backend)
+        .exec();
+    tracing::debug!("gpu backend: re-exec failed ({e}); keeping the default backends");
+}
+
+#[cfg(not(all(feature = "gui", unix)))]
+fn prefer_gpu_backend() {}
+
 fn gui_available() -> bool {
     if cfg!(any(target_os = "macos", windows)) {
         return true;
