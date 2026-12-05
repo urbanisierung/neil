@@ -1209,11 +1209,13 @@ pub async fn run() -> Result<ExitCode> {
         // Nothing leaves the machine in the demo: a post "reaches" the root and then its
         // thread reply fails once, so the retry path can be shown.
         slack: Some(neil_ui::gui::SlackHooks {
-            post: Arc::new(|channel, _, _| neil_ui::slack_thread::SlackOutcome::Partial {
-                channel,
-                ts: "1700000000.000100".into(),
-                error: "ratelimited (demo, nothing was sent)".into(),
-            }),
+            post: Arc::new(
+                |channel, _, _| neil_ui::slack_thread::SlackOutcome::Partial {
+                    channel,
+                    ts: "1700000000.000100".into(),
+                    error: "ratelimited (demo, nothing was sent)".into(),
+                },
+            ),
             retry: Arc::new(|_, _, _| neil_ui::slack_thread::SlackOutcome::ThreadRetried),
         }),
     });
