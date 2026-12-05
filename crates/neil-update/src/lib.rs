@@ -1,12 +1,14 @@
 //! Self-update for the `neil` binary.
 //!
 //! Flow: ask the GitHub API for the latest release, pick the archive for this
-//! target, download it plus its `.sha256`, verify (fail closed), extract the
+//! target, download it plus its `.sha256` and `.minisig`, verify the checksum and
+//! the minisign signature against the compiled-in key (fail closed), extract the
 //! `neil` executable and atomically replace the running binary. Only HTTPS to
 //! GitHub hosts is allowed (redirects included); nothing downloaded is executed.
 #![forbid(unsafe_code)]
 
 pub mod progress;
+pub mod signature;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -45,6 +47,13 @@ pub enum Error {
     UrlNotAllowed(String),
     #[error("checksum file does not name {0}")]
     BadChecksumFile(String),
+    #[error(
+        "this build has no release signing key, so it cannot verify updates; \
+         install the new version with the installer (see docs/INSTALL.md)"
+    )]
+    SigningKeyNotConfigured,
+    #[error("release signature rejected: {0}")]
+    BadSignature(String),
     #[error("checksum mismatch: expected {expected}, got {actual}")]
     ChecksumMismatch { expected: String, actual: String },
     #[error("download larger than {MAX_DOWNLOAD} bytes")]
@@ -209,8 +218,16 @@ impl Release {
     }
 }
 
-/// The archive and its `.sha256` sibling for `target`.
-pub fn select_asset<'a>(rel: &'a Release, target: &str) -> Result<(&'a Asset, &'a Asset)> {
+/// The archive, its `.sha256` and its `.minisig` siblings for `target`.
+pub struct Selected<'a> {
+    pub archive: &'a Asset,
+    pub sha256: &'a Asset,
+    pub signature: &'a Asset,
+}
+
+/// The archive and its `.sha256` and `.minisig` siblings for `target`; any missing one is
+/// an error (an unsigned release is never installed).
+pub fn select_asset<'a>(rel: &'a Release, target: &str) -> Result<Selected<'a>> {
     let name = asset_name(&rel.version()?, target);
     let find = |n: &str| {
         rel.assets
@@ -221,7 +238,11 @@ pub fn select_asset<'a>(rel: &'a Release, target: &str) -> Result<(&'a Asset, &'
                 name: n.to_string(),
             })
     };
-    Ok((find(&name)?, find(&format!("{name}.sha256"))?))
+    Ok(Selected {
+        archive: find(&name)?,
+        sha256: find(&format!("{name}.sha256"))?,
+        signature: find(&signature::signature_name(&name))?,
+    })
 }
 
 /// Parse a `sha256sum`-style file (`<hex>  <name>` or a bare hash) and return the
@@ -313,10 +334,24 @@ pub fn extract_binary_capped(archive: &[u8], target: &str, limit: u64) -> Result
     Err(Error::NoBinary(want))
 }
 
-/// Only `https://` on [`ALLOWED_HOSTS`], default port.
+/// Only `https://` on [`ALLOWED_HOSTS`], default port; on `github.com` and
+/// `api.github.com` only paths of [`REPO`] (SA-32). The asset CDN hosts use signed,
+/// opaque paths.
 pub fn check_url(url: &reqwest::Url) -> Result<()> {
-    let host_ok = url.host_str().is_some_and(|h| ALLOWED_HOSTS.contains(&h));
-    if url.scheme() == "https" && host_ok && url.port().is_none() && url.username().is_empty() {
+    let host = url.host_str().unwrap_or("");
+    let host_ok = ALLOWED_HOSTS.contains(&host);
+    // `Url` normalises `..`, so the prefix test sees the real path.
+    let path_ok = match host {
+        "github.com" => url.path().starts_with(&format!("/{REPO}/")),
+        "api.github.com" => url.path().starts_with(&format!("/repos/{REPO}/")),
+        _ => true,
+    };
+    if url.scheme() == "https"
+        && host_ok
+        && path_ok
+        && url.port().is_none()
+        && url.username().is_empty()
+    {
         Ok(())
     } else {
         Err(Error::UrlNotAllowed(url.to_string()))
@@ -390,7 +425,7 @@ impl Event {
             Event::Download { .. } | Event::Progress { .. } | Event::Downloaded { .. } => {
                 "downloading"
             }
-            Event::Verifying => "verifying the checksum",
+            Event::Verifying => "verifying the checksum and signature",
             Event::Extracting => "extracting the archive",
             Event::Installing { .. } => "installing",
         }
@@ -492,15 +527,25 @@ pub async fn update_with(
     if check_only {
         return Ok(Outcome::Available(latest));
     }
+    // Fail closed before any download when this build cannot check signatures.
+    let key = signature::release_key()?;
     let target = current_target()?;
-    let (archive, sum) = select_asset(&rel, target)?;
+    let Selected {
+        archive,
+        sha256: sum,
+        signature: sig,
+    } = select_asset(&rel, target)?;
     let sum_text =
         String::from_utf8_lossy(&download(&c, &sum.name, &sum.browser_download_url, on).await?)
             .into_owned();
     let expected = parse_sha256_file(&sum_text, &archive.name)?;
+    let sig_text =
+        String::from_utf8_lossy(&download(&c, &sig.name, &sig.browser_download_url, on).await?)
+            .into_owned();
     let bytes = download(&c, &archive.name, &archive.browser_download_url, on).await?;
     on(Event::Verifying);
     verify_sha256(&bytes, &expected)?;
+    signature::verify_signature(&key, &bytes, &sig_text, &archive.name)?;
     on(Event::Extracting);
     let bin = extract_binary(&bytes, target)?;
     on(Event::Installing {

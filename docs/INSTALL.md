@@ -19,23 +19,36 @@ libraries that a desktop already has.
 Linux and macOS:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.sh | sh
+curl -fsSL https://github.com/urbanisierung/neil/releases/latest/download/install.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-irm https://raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.ps1 | iex
+irm https://github.com/urbanisierung/neil/releases/latest/download/install.ps1 | iex
 ```
 
-The script finds the latest release, downloads the archive for your platform and its
-`.sha256` file, checks the hash, and stops if the hash is wrong. It then puts `neil`
-in place:
+The installers come from the release itself, not from `main`. The script finds the latest
+release and downloads the archive for your platform, its `.sha256` file and its minisign
+signature (`.minisig`). It checks the hash and the signature against the release public
+key that the installer carries, and stops if either is wrong. It then puts `neil` in place:
 
 - Linux / macOS: `~/.local/bin/neil`. If that directory is not on your `PATH`, the
   script prints the line to add to your shell profile.
 - Windows: `%LOCALAPPDATA%\neil\bin\neil.exe`. The script adds that directory to your
   user `PATH`. Open a new terminal after the install.
+
+The signature check needs [minisign](https://jedisct1.github.io/minisign/) on your `PATH`
+(`brew install minisign`, `apt install minisign`, `scoop install minisign`). Without it the
+script stops. `--insecure-skip-signature` (`sh -s -- --insecure-skip-signature`; on
+Windows `-InsecureSkipSignature`) installs without the signature check and prints a loud
+warning. Do not use it unless you understand the risk: then only the `.sha256` from the
+same release protects you. The copy of the scripts in the repository has no key and always
+stops; use the copy from the release. To check an installer itself before you run it:
+`minisign -Vm install.sh -P <key>`, with `install.sh.minisig` from the release and the key
+from `crates/neil-update/release-key.pub`. `neil update` checks the same signature with the
+key compiled into the binary. Releases also carry a GitHub build provenance attestation
+(`gh attestation verify <file> --repo urbanisierung/neil`).
 
 Options (environment variables):
 

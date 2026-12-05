@@ -70,7 +70,7 @@ File and line are where the problem was before the fix.
 | SR-27 | Info | 6 Slack | `crates/neil-bridge/src/slack.rs:189` | Unwired webhook bridge: no timeout, any URL, no mrkdwn escaping | Fixed |
 | SR-28 | Info | 6 Narro | `crates/neil-narro/src/cli.rs` | Findings / screenshot files checked, then opened | Fixed |
 | SR-29 | Info | 10 Dependencies | `Cargo.lock` | Three unmaintained crates, no known vulnerability | Open: no upgrade exists |
-| SR-30 | Info | 7 Update | release process | Checksum comes from the same release as the binary; no signature | Open: needs signing |
+| SR-30 | Info | 7 Update | release process | Checksum comes from the same release as the binary; no signature | Fixed by SA-08 (minisign, docs/RELEASING.md; key pending) |
 
 ## Detail
 
@@ -423,7 +423,7 @@ checked file. Tests: `findings_fifo_is_refused_without_blocking`,
 CI now runs `cargo audit` and fails on a known vulnerability. `cargo deny` was not run.
 Action: watch `cel-interpreter` for a release that drops `chrono` / `paste`.
 
-### SR-30 Release integrity (Info, open)
+### SR-30 Release integrity (Info, fixed by SA-08)
 
 Installers and updater take the checksum from the same release as the archive. That detects
 corruption, not a compromised release or account. Action: sign releases (see below).

@@ -7,16 +7,16 @@ This page shows how to install Neil, update it, build it from source, and remove
 Linux and macOS:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.sh | sh
+curl -fsSL https://github.com/urbanisierung/neil/releases/latest/download/install.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-irm https://raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.ps1 | iex
+irm https://github.com/urbanisierung/neil/releases/latest/download/install.ps1 | iex
 ```
 
-Read a script before you pipe it to a shell. You can view them on GitHub: [install.sh](https://github.com/urbanisierung/neil/blob/main/scripts/install.sh) and [install.ps1](https://github.com/urbanisierung/neil/blob/main/scripts/install.ps1).
+Read a script before you pipe it to a shell. Download them from the latest release ([install.sh](https://github.com/urbanisierung/neil/releases/latest/download/install.sh), [install.ps1](https://github.com/urbanisierung/neil/releases/latest/download/install.ps1)). Each is signed (`.minisig` next to it) and checks the minisign signature of the archive; it needs [minisign](https://jedisct1.github.io/minisign/) on your `PATH`. See docs/INSTALL.md in the repository.
 
 ## Prebuilt binaries
 

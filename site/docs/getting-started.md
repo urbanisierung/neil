@@ -12,7 +12,7 @@ This page takes you from nothing to a first supervised Claude Code cloud session
 Run one command. The full steps for every platform are in [Install and update](install.md).
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.sh | sh
+curl -fsSL https://github.com/urbanisierung/neil/releases/latest/download/install.sh | sh
 ```
 
 ## Try the demo

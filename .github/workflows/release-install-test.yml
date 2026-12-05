@@ -2,9 +2,9 @@
 name: release-install-test
 on:
   push:
-    paths: ["scripts/install*", "scripts/test-install.sh", ".github/workflows/release-install-test.yml"]
+    paths: ["scripts/install*", "scripts/test-install.sh", "scripts/stamp-installers.sh", ".github/workflows/release-install-test.yml"]
   pull_request:
-    paths: ["scripts/install*", "scripts/test-install.sh", ".github/workflows/release-install-test.yml"]
+    paths: ["scripts/install*", "scripts/test-install.sh", "scripts/stamp-installers.sh", ".github/workflows/release-install-test.yml"]
   workflow_dispatch:
 
 permissions:
@@ -20,7 +20,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
       - if: runner.os == 'Linux'
-        run: shellcheck scripts/install.sh scripts/test-install.sh
+        run: shellcheck scripts/install.sh scripts/test-install.sh scripts/stamp-installers.sh
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y minisign
+      - if: runner.os == 'macOS'
+        run: brew install minisign
       - if: runner.os == 'macOS'
         # macOS has shasum, not sha256sum; the test fixture uses sha256sum.
         run: mkdir -p "$RUNNER_TEMP/bin" && printf '#!/bin/sh\nexec shasum -a 256 "$@"\n' > "$RUNNER_TEMP/bin/sha256sum" && chmod +x "$RUNNER_TEMP/bin/sha256sum" && echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
@@ -38,9 +42,18 @@ jobs:
           $r = Invoke-ScriptAnalyzer -Path scripts/install.ps1 -Severity Warning,Error -ExcludeRule PSAvoidUsingWriteHost
           $r | Format-Table
           if ($r) { exit 1 }
-      - name: Install from a fake release
+      - name: Pinned minisign 0.12 (checksum verified), not on PATH yet
         shell: pwsh
         run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'minisign.zip'
+          Invoke-WebRequest -Uri 'https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-win64.zip' -OutFile $zip -UseBasicParsing
+          $h = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          if ($h -ne '37b600344e20c19314b2e82813db2bfdcc408b77b876f7727889dbd46d539479') { throw "minisign checksum mismatch: $h" }
+          Expand-Archive $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'ms')
+      - name: Fake release, signed with a throwaway key made for this run
+        shell: pwsh
+        run: |
+          $ms = Join-Path $env:RUNNER_TEMP 'ms/minisign-win64/x86_64/minisign.exe'
           $w = Join-Path $env:RUNNER_TEMP 'fake'
           $ver = '9.8.7'; $name = "neil-$ver-x86_64-pc-windows-msvc"
           New-Item -ItemType Directory -Force "$w/rel/v$ver", "$w/pkg/$name" | Out-Null
@@ -49,6 +62,20 @@ jobs:
           $h = (Get-FileHash -Algorithm SHA256 "$w/rel/v$ver/$name.zip").Hash.ToLowerInvariant()
           Set-Content "$w/rel/v$ver/$name.zip.sha256" "$h  $name.zip"
           Set-Content "$w/latest.json" "{`"tag_name`": `"v$ver`"}"
+          & $ms -G -W -p "$env:RUNNER_TEMP/test.pub" -s "$env:RUNNER_TEMP/test.key"
+          if ($LASTEXITCODE -ne 0) { throw 'keygen failed' }
+          & $ms -S -s "$env:RUNNER_TEMP/test.key" -m "$w/rel/v$ver/$name.zip"
+          if ($LASTEXITCODE -ne 0) { throw 'sign failed' }
+          Remove-Item "$env:RUNNER_TEMP/test.key"
+      - name: Stamp the throwaway public key into the installers
+        shell: bash
+        run: sh scripts/stamp-installers.sh "$RUNNER_TEMP/stamped" "$RUNNER_TEMP/test.pub"
+      - name: Install from the fake release
+        shell: pwsh
+        run: |
+          $w = Join-Path $env:RUNNER_TEMP 'fake'
+          $ver = '9.8.7'; $name = "neil-$ver-x86_64-pc-windows-msvc"
+          $inst = Join-Path $env:RUNNER_TEMP 'stamped/install.ps1'
           $srv = Start-Process python -ArgumentList '-m','http.server','8765','--bind','127.0.0.1','--directory',$w -PassThru
           # Wait until the server answers (a fixed sleep was flaky on Windows runners).
           $up = $false
@@ -60,19 +87,39 @@ jobs:
           $env:NEIL_API_URL = 'http://127.0.0.1:8765/latest.json'
           $env:NEIL_DOWNLOAD_URL = 'http://127.0.0.1:8765/rel'
           $env:NEIL_INSTALL_DIR = "$w/bin"
+          function Expect-Fail([scriptblock]$b, [string]$what) {
+            $failed = $false
+            try { & $b } catch { $failed = $true; Write-Host "expected failure: $_" }
+            if (-not $failed) { throw "accepted: $what" }
+          }
           try {
             # Plain http is refused unless the loopback test switch is set.
-            $failed = $false
-            try { ./scripts/install.ps1 } catch { $failed = $true; Write-Host "expected failure: $_" }
-            if (-not $failed) { throw 'http URL accepted without NEIL_INSTALL_ALLOW_INSECURE_LOOPBACK' }
+            Expect-Fail { & $inst } 'http URL without NEIL_INSTALL_ALLOW_INSECURE_LOOPBACK'
             if (Test-Path "$w/bin/neil.exe") { throw 'installed from a refused URL' }
             $env:NEIL_INSTALL_ALLOW_INSECURE_LOOPBACK = '1'
-            ./scripts/install.ps1
+            # No minisign on PATH: refused, unless -InsecureSkipSignature.
+            Expect-Fail { & $inst } 'install without minisign'
+            if (Test-Path "$w/bin/neil.exe") { throw 'installed without a signature check' }
+            # The unstamped repository copy has no key and refuses.
+            Expect-Fail { ./scripts/install.ps1 } 'unstamped installer'
+            & $inst -InsecureSkipSignature
+            if (-not (Test-Path "$w/bin/neil.exe")) { throw 'not installed with -InsecureSkipSignature' }
+            Remove-Item "$w/bin/neil.exe"
+            # With minisign: verified install.
+            $env:Path = (Join-Path $env:RUNNER_TEMP 'ms/minisign-win64/x86_64') + ";$env:Path"
+            & $inst
             if (-not (Test-Path "$w/bin/neil.exe")) { throw 'not installed' }
+            # A bad signature must fail and keep the installed binary.
+            $sig = "$w/rel/v$ver/$name.zip.minisig"
+            Copy-Item $sig "$sig.good"
+            $lines = Get-Content $sig
+            $lines[1] = $lines[1].Substring(0, 20) + ('A' * ($lines[1].Length - 20))
+            Set-Content $sig $lines
+            Expect-Fail { & $inst } 'bad signature'
+            if (-not (Test-Path "$w/bin/neil.exe")) { throw 'binary removed on bad signature' }
+            Move-Item -Force "$sig.good" $sig
             # Mismatch must fail and keep the installed binary.
             Set-Content "$w/rel/v$ver/$name.zip.sha256" ('0' * 64)
-            $failed = $false
-            try { ./scripts/install.ps1 } catch { $failed = $true; Write-Host "expected failure: $_" }
-            if (-not $failed) { throw 'checksum mismatch accepted' }
+            Expect-Fail { & $inst } 'checksum mismatch'
             if (-not (Test-Path "$w/bin/neil.exe")) { throw 'binary removed on mismatch' }
           } finally { Stop-Process -Id $srv.Id -Force }

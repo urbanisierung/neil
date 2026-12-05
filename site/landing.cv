@@ -12,9 +12,9 @@ section "Overview" gap=6
   p size=lg muted "Neil runs Claude Code sessions in the cloud and on your machine side by side, in one fleet. Each session gets a light and a live terminal. Everything that waits for your answer lands in one keyboard-first queue. Pure Rust."
   tabs
     section "Linux / macOS"
-      code-snippet "curl -fsSL https://raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.sh | sh" language=bash showCopyButton
+      code-snippet "curl -fsSL https://github.com/urbanisierung/neil/releases/latest/download/install.sh | sh" language=bash showCopyButton
     section "Windows"
-      code-snippet "irm https://raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.ps1 | iex" showCopyButton
+      code-snippet "irm https://github.com/urbanisierung/neil/releases/latest/download/install.ps1 | iex" showCopyButton
   row gap=3 wrap align=center
     button "Get started" href=/docs/getting-started/
     button "Source on GitHub" variant=secondary href=https://github.com/urbanisierung/neil
@@ -252,9 +252,9 @@ section "Install" gap=6
     h2 "One command."
   tabs
     section "Linux / macOS"
-      code-snippet "curl -fsSL https://raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.sh | sh" language=bash showCopyButton
+      code-snippet "curl -fsSL https://github.com/urbanisierung/neil/releases/latest/download/install.sh | sh" language=bash showCopyButton
     section "Windows (PowerShell)"
-      code-snippet "irm https://raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.ps1 | iex" showCopyButton
+      code-snippet "irm https://github.com/urbanisierung/neil/releases/latest/download/install.ps1 | iex" showCopyButton
   data-list orientation=vertical Binaries.,Every release is on GitHub Releases. The install commands work from the first release on. Run one again\, or neil update\, to update. | From source.,cargo build --workspace builds the headless host; add --features gui to neil-desktop for the desktop app. | Try it first.,neil demo runs scripted in-memory sessions through the real orchestrator in a throwaway directory.
   row gap=3 wrap align=center
     button "Install and update guide" href=/docs/install/

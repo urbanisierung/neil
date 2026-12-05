@@ -62,8 +62,13 @@ jobs:
   build:
     needs: release
     if: ${{ needs.release.outputs.tag != '' }}
+    # release-build.yml: `publish` writes the release and the provenance attestation;
+    # `sign` reads the run's artifacts.
     permissions:
       contents: write
+      actions: read
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/release-build.yml
     with:
       tag: ${{ needs.release.outputs.tag }}

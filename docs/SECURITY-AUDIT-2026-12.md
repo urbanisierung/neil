@@ -34,9 +34,9 @@ Severity: High ≈ CVSS 7.0–8.9, Medium 4.0–6.9, Low 0.1–3.9, Info = harde
 |---|---|---|---|---|---|
 | Critical | 0 | 0 | 0 | 0 | 0 |
 | High | 2 | 2 | 0 | 0 | 0 |
-| Medium | 9 | 6 | 1 | 2 | 0 |
+| Medium | 9 | 8 | 1 | 0 | 0 |
 | Low | 17 | 14 | 1 | 0 | 2 |
-| Info | 6 | 2 | 2 | 0 | 2 |
+| Info | 6 | 3 | 1 | 0 | 2 |
 
 Gates after the fixes, on the merged tree: `cargo fmt --check`, `cargo clippy --workspace
 --all-targets -- -D warnings`, `cargo clippy -p neil-desktop --features gui --all-targets --
@@ -57,9 +57,9 @@ decide). What is left of each item is under "Open items" below.
 | SA-05 | Medium | `apps/neil-desktop/src/tools.rs:304`, `anu.rs:409,506`, `crates/neil-anu/src/client.rs:30` | `neil` CLI is a confused deputy for a steered session | Partly fixed (ef45fd5, 98f9aa8) |
 | SA-06 | Medium | `crates/neil-workflow/src/kinds.rs:430`, `proc.rs` | Workflow `run`: templated values reach `git` transports and `cwd` | Fixed (cd919ff) |
 | SA-07 | Medium | `crates/neil-subscribe/src/connector.rs:328` | `claude -p` helpers inherit Neil's whole environment | Fixed (cd919ff, 98f9aa8) |
-| SA-08 | Medium | `crates/neil-update/src/lib.rs:496`, `release-build.yml`, `scripts/install.*` | Releases have no signature (SR-30 still open) | Decision |
+| SA-08 | Medium | `crates/neil-update/src/lib.rs:496`, `release-build.yml`, `scripts/install.*` | Releases have no signature (SR-30 still open) | Fixed (minisign + provenance; key pending, docs/RELEASING.md) |
 | SA-09 | Medium | `crates/neil-core/src/config/load.rs:421` | Windows: `\etc\neil\neil.toml` base layer is writable by any user | Fixed (d0a7c66), not run on Windows |
-| SA-10 | Medium | `crates/neil-runner/src/shape.rs:592`, `crates/neil-github/src/review_flow.rs:218` | Auto-merge has no approval / checks precondition | Decision |
+| SA-10 | Medium | `crates/neil-runner/src/shape.rs:592`, `crates/neil-github/src/review_flow.rs:218` | Auto-merge has no approval / checks precondition | Fixed (6cbd649) |
 | SA-11 | Medium | `apps/neil-desktop/src/connect.rs:508` | `claude mcp list` runs inside a work folder | Fixed (98f9aa8) |
 | SA-12 | Low | `web.rs:196,615` | Cookie holds the API token; `/auth/<token>` replayable | Fixed (98f9aa8) |
 | SA-13 | Low | `web.rs:689,751` | No `Sec-Fetch-Site` check on GET; no connection limits | Fixed (98f9aa8); connection limits: follow-up |
@@ -73,7 +73,7 @@ decide). What is left of each item is under "Open items" below.
 | SA-21 | Low | `apps/neil-desktop/src/wire.rs:529`, `crates/neil-ui/src/gui/attach.rs:92` | Profile `data_dir`, attachments and thumbnails not private | Fixed (d943e84, 98f9aa8); thumbnail pruning: follow-up |
 | SA-22 | Low | `crates/neil-core/src/config/load.rs:164,287` | Project `./neil.toml` can force Safe mode, hang startup, rewrite states | Fixed (d0a7c66, 98f9aa8) |
 | SA-23 | Low | `crates/neil-plugin/src/host.rs:1192,1196,375` | Plugin: ticker failure fails open; WASI poll outlasts budget; cache check Unix-only | Fixed (fcc051d) |
-| SA-24 | Low | `.github/workflows/pages.yml:38`, `release-build.yml:63,148` | Site deploy from any branch; cache and `--clobber` in release build | Fixed (939ef04); `--clobber`: with SA-08 |
+| SA-24 | Low | `.github/workflows/pages.yml:38`, `release-build.yml:63,148` | Site deploy from any branch; cache and `--clobber` in release build | Fixed (939ef04; `--clobber` removed with SA-08) |
 | SA-25 | Low | `connector.rs:205` | Slack-derived event fields are model-asserted, uncapped | Fixed (cd919ff) |
 | SA-26 | Low | `shape.rs:680`, `apps/neil-desktop/src/cloud_source.rs:534` | `git push --delete` in a work dir trusts repo-local config | Follow-up |
 | SA-27 | Low | `crates/neil-runner/src/exec.rs:139`, `connector.rs:340`, `crates/neil-anu/src/client.rs:175` | Unbounded child / HTTP output | Fixed (cd919ff); Anu HTTP bodies: follow-up |
@@ -81,7 +81,7 @@ decide). What is left of each item is under "Open items" below.
 | SA-29 | Info | repo | No dependabot / `cargo deny`; pre-release GUI deps shipped; floating toolchain (SR-29) | Partly fixed (939ef04: dependabot) |
 | SA-30 | Info | `crates/neil-orchestrator/src/handoff.rs:163` | Hand-off text keeps bidi / zero-width characters | Fixed (5b0cff6) |
 | SA-31 | Info | `docs/SECURITY.md:36` | Docs say the prompt never goes to argv; it does | Fixed (939ef04) |
-| SA-32 | Info | `scripts/install.sh:106`, `crates/neil-update/src/lib.rs:317`, `crates/neil-plugin/src/{registry.rs:174,manifest.rs:229}` | Installer extracts whole archive; update URL path not pinned; manifest caps | Partly fixed (939ef04, fcc051d) |
+| SA-32 | Info | `scripts/install.sh:106`, `crates/neil-update/src/lib.rs:317`, `crates/neil-plugin/src/{registry.rs:174,manifest.rs:229}` | Installer extracts whole archive; update URL path not pinned; manifest caps | Fixed (939ef04, fcc051d; URL path pinned with SA-08) |
 | SA-33 | Info | `connect.rs:520`, `profile.rs:217`, `crates/neil-ui/src/gui/setup.rs:1278` | `~/.claude.json` parsed whole; `HOME` unset gives relative paths; Windows `cmd /C start` | Follow-up |
 | SA-34 | Info | `site/src/main.rs:41` | Dev preview server: no Host check, Windows path traversal | Follow-up |
 
@@ -155,7 +155,7 @@ Slack text and transcripts while holding `GH_TOKEN`, `NEIL_SECRET_*` and every p
 variables. Fix: `env_clear()` + the `process_env` allowlist; fail when the data dir (cwd) is
 missing.
 
-### SA-08 Release authenticity (Medium, Decision)
+### SA-08 Release authenticity (Medium, fixed; signing key pending)
 
 Checksums come from the same job and origin as the archive, assets are replaceable
 (`--clobber`), installers come from mutable `main`. A stolen `RELEASE_TOKEN` or malicious
@@ -164,18 +164,39 @@ build dependency yields code execution for every updater. Fix: sign in the `publ
 `neil-update`, verify before extraction, fail closed; verify in the installers.
 Needs the owner: a signing key and its custody.
 
+Done (owner decision): minisign signatures made in a separate `sign` job of
+`release-build.yml` that runs in the GitHub environment `release` (required reviewer: the
+owner) and holds the only secret (`MINISIGN_SECRET_KEY`, `MINISIGN_PASSWORD`). It checks
+out no code, signs only files whose sha256 matches the build job outputs, and uses
+minisign 0.12 from a pinned URL and sha256. `publish` checks the signatures against the
+key at the tag, adds `actions/attest-build-provenance`, and never replaces an asset (no
+`--clobber`; a release with assets is refused). The public key lives only in
+`crates/neil-update/release-key.pub`: `neil-update` compiles it in and checks the
+signature (pure-Rust `minisign-verify`, no dependencies; prehashed only; the trusted
+comment must name the archive) before extraction, fail closed; the installers are stamped
+with it, released and signed with the binaries, fetched from the release (not `main`),
+verify with `minisign`, and refuse without it unless `--insecure-skip-signature` (loud
+warning). Until the owner replaces the placeholder key (docs/RELEASING.md), `neil update`
+refuses to install and no release is published.
+
 ### SA-09 Windows system layer (Medium, unverified on Windows)
 
 `/etc/neil/neil.toml` is the first layer on every OS. On Windows it is
 `<drive>\etc\neil\neil.toml`, creatable by any authenticated user, and the first layer wins
 for `claude_bin`. Fix: Unix only.
 
-### SA-10 Auto-merge preconditions (Medium, Decision)
+### SA-10 Auto-merge preconditions (Medium, fixed)
 
 `gh pr merge --auto --squash --match-head-commit` on a repository without required reviews
 or checks merges at once. Neil's "never direct merge" then depends on branch protection.
 Fix: require `reviewDecision == APPROVED` and green checks in the snapshot before the write.
 This changes behaviour for repositories that rely on auto-merge without reviews.
+
+Done (owner decision): the `enable_auto_merge` step is denied unless the snapshot shows
+`reviewDecision == APPROVED` and all checks green (`gh pr checks`: success; none, pending
+or failing is not green). Per-repo opt-out `repos.review_flow.auto_merge_without_review =
+true` skips the approval test only; a later config layer cannot turn it on
+(docs/CONFIG.md).
 
 ### SA-11 `claude mcp list` in a work folder (Medium, low confidence)
 
@@ -206,7 +227,7 @@ data dir.
 - SA-22: a broken project layer is skipped with a warning, not Safe mode; regular file,
   256 KiB cap; thresholds cannot go below the base.
 - SA-23: no ticker ⇒ no plugins; trap WASI poll/subscribe; no cache on non-Unix.
-- SA-24: deploy only from `main`; no cache in release builds; no `--clobber`.
+- SA-24: deploy only from `main`; no cache in release builds; no `--clobber` (done with SA-08).
 - SA-25: clean and cap model-reported fields; document `event.author` as unauthenticated.
 - SA-26: use the API delete shape only, or pin `core.sshCommand`; count it as a write.
 - SA-27: capped readers.
@@ -233,15 +254,13 @@ the user's `neil.toml`; the cloud hook touches no repository file (it does creat
 
 ## Open items
 
-Owner decisions:
+Owner actions:
 
-- **SA-08 release signing.** Recommended: minisign key generated and kept offline by the
-  owner, public key compiled into `neil-update`, signature checked before extraction, fail
-  closed; installers verify too; drop `--clobber` and turn on immutable releases. Until
-  then a stolen release token gives code execution on every update.
-- **SA-10 auto-merge preconditions.** Recommended: refuse the auto-merge write unless the
-  snapshot shows an approving review and green checks. This breaks setups that auto-merge
-  without reviews, so it was not changed without the owner.
+- **SA-08 release signing key.** The code is done; the owner makes the key pair, stores it
+  in the `release` environment, replaces the placeholder in
+  `crates/neil-update/release-key.pub` and turns on immutable releases
+  (docs/RELEASING.md). Until then no release is published and `neil update` refuses to
+  install.
 
 Left from partly fixed items:
 
@@ -251,7 +270,6 @@ Left from partly fixed items:
 - SA-14: the local answer is still bound to the screen at key press, not to the card that
   was drawn (needs the prompt fingerprint in the UI command).
 - SA-29: `cargo deny`, pinned toolchain for release builds, pre-release GUI dependencies.
-- SA-32: `neil-update` accepts any `github.com` path on redirects.
 - SA-11: `claude auth status` (`claude_facts`) still runs with a work folder as cwd.
 
 Follow-ups, not fixed: SA-26, SA-28, SA-33, SA-34, connection limits for the web surface

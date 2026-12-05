@@ -176,7 +176,7 @@ mod tests {
         ] {
             r.event(&e);
         }
-        assert_eq!(r.step(), "verifying the checksum");
+        assert_eq!(r.step(), "verifying the checksum and signature");
         String::from_utf8(r.into_inner()).unwrap()
     }
 
