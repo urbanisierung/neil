@@ -21,7 +21,8 @@ start_x() { # width height
   XVFB=$!; sleep 1
 }
 launch() {
-  NEIL_FOREGROUND=1 DISPLAY=$DISP "$BIN" "$@" >"$TMP/app.log" 2>&1 &
+  # WSIZE: the first window size (newer builds; older ones ignore NEIL_WINDOW_SIZE)
+  NEIL_WINDOW_SIZE=${WSIZE:-} NEIL_FOREGROUND=1 DISPLAY=$DISP "$BIN" "$@" >"$TMP/app.log" 2>&1 &
   APP=$!; WIN=""
   for _ in $(seq 50); do
     WIN=$(DISPLAY=$DISP xdotool search --onlyvisible --name . 2>/dev/null | head -1 || true)
@@ -55,7 +56,7 @@ begin() { # w h "ENV=.. ENV=.." args...
   local w=$1 h=$2 envs=$3; shift 3
   start_x "$w" "$h"
   if [[ -n "$envs" ]]; then export $envs; fi
-  launch "$@"; fit "$w" "$h"; sleep 1.0; park
+  WSIZE="${w}x${h}" launch "$@"; fit "$w" "$h"; sleep 1.0; park
   if [[ -n "$envs" ]]; then unset $(sed 's/=[^ ]*//g' <<<"$envs"); fi
 }
 
@@ -72,7 +73,7 @@ pick "Dark mode for settings"; sleep 1.0; shot 04-waiting-permission; stop
 # 05 the app right after launch, no key pressed
 begin 1280 800 "NEIL_DEMO_FLEET=63" demo
 shot 05-start
-# 06 table: k twice
+# 06 table: one k (from the start pick, the oldest waiting row, to the NEEDS YOU head)
 key k; sleep 0.8; shot 06-table; stop
 # 05b empty state: the real app on the example config with a fresh data dir
 sed "s|^data_dir = .*|data_dir = \"$TMP/data\"|" examples/neil.toml >"$TMP/neil.toml"

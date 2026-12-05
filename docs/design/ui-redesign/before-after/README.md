@@ -1,0 +1,15 @@
+# UI redesign: before and after
+
+Left: base commit 0ffa8c6. Right: HEAD. Same demo data, from `scripts/before-after.sh` and `scripts/before-after-compose.sh`.
+
+| File | Scenario | Link |
+|---|---|---|
+| `01-cloud-discovered.png` | A discovered cloud session (watch-only, cannot attach), 63-session fleet, brief data | [01-cloud-discovered.png](01-cloud-discovered.png) |
+| `02-local-running.png` | A live local session with a running terminal (Paginate list endpoints) | [02-local-running.png](02-local-running.png) |
+| `03-waiting-question.png` | A session waiting on a numbered question (Rotate auth tokens) | [03-waiting-question.png](03-waiting-question.png) |
+| `04-waiting-permission.png` | A session waiting on a y/n permission prompt (Dark mode for settings) | [04-waiting-permission.png](04-waiting-permission.png) |
+| `05-start.png` | The app right after launch, no key pressed, 63-session fleet | [05-start.png](05-start.png) |
+| `05b-empty.png` | Empty state: no sessions | [05b-empty.png](05b-empty.png) |
+| `06-table.png` | 63-session fleet after one k: the NEEDS YOU head selected shows the waiting table (newer build); the base only moves the selection | [06-table.png](06-table.png) |
+| `07-narrow.png` | Narrow 1024 px window, discovered cloud session | [07-narrow.png](07-narrow.png) |
+| `08-light.png` | Light theme, discovered cloud session | [08-light.png](08-light.png) |

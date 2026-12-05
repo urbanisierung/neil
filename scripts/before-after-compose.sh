@@ -12,7 +12,7 @@ declare -A DESC=(
   [04-waiting-permission]="A session waiting on a y/n permission prompt (Dark mode for settings)"
   [05-start]="The app right after launch, no key pressed, 63-session fleet"
   [05b-empty]="Empty state: no sessions"
-  [06-table]="63-session fleet after pressing k twice (table / NEEDS YOU head on the newer build)"
+  [06-table]="63-session fleet after one k: the NEEDS YOU head selected shows the waiting table (newer build); the base only moves the selection"
   [07-narrow]="Narrow 1024 px window, discovered cloud session"
   [08-light]="Light theme, discovered cloud session"
 )
