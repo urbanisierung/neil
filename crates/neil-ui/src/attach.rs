@@ -132,6 +132,43 @@ pub fn thumb_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("thumbs")
 }
 
+/// Most bytes the thumbnail cache keeps.
+pub const THUMB_CAP_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Prune the thumbnail cache `dir` (blocking; call off the UI thread): delete regular files
+/// older than `max_age`, then oldest-first until the rest is at most `cap` bytes. Only
+/// direct children that are regular files are touched: symlinks and sub-folders are never
+/// followed or removed. Returns the number of files deleted.
+pub fn prune_files(dir: &Path, max_age: std::time::Duration, cap: u64) -> usize {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let now = std::time::SystemTime::now();
+    let mut files = vec![];
+    for e in rd.flatten() {
+        // `symlink_metadata`: a link is not a regular file here and is left alone.
+        let Ok(m) = std::fs::symlink_metadata(e.path()) else {
+            continue;
+        };
+        if !m.file_type().is_file() {
+            continue;
+        }
+        let t = m.modified().unwrap_or(now);
+        files.push((t, m.len(), e.path()));
+    }
+    files.sort_by_key(|f| f.0);
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    let mut removed = 0;
+    for (t, len, p) in files {
+        let old = now.duration_since(t).is_ok_and(|a| a > max_age);
+        if (old || total > cap) && std::fs::remove_file(&p).is_ok() {
+            total = total.saturating_sub(len);
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// A file name for the copy: `NN-` and the original name with everything but letters,
 /// digits, `.`, `-` and `_` replaced by `-` (no spaces, quotes or shell characters reach the
 /// CLI's prompt line), at most 64 characters, the extension kept.
@@ -487,6 +524,40 @@ mod tests {
         let order: Vec<_> = t.shown[&id].iter().map(|s| s.path.clone()).collect();
         assert_eq!(order, vec![PathBuf::from("/c"), "/a".into(), "/b".into()]);
         assert!(!t.show(&id, vec![sh("/c")]), "nothing new");
+    }
+
+    #[test]
+    fn prune_files_age_cap_and_symlinks() {
+        let d = tempfile::tempdir().unwrap();
+        let t = d.path().join("thumbs");
+        std::fs::create_dir(&t).unwrap();
+        let mk = |n: &str, age_days: u64, len: usize| {
+            let p = t.join(n);
+            std::fs::write(&p, vec![0u8; len]).unwrap();
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            let when =
+                std::time::SystemTime::now() - std::time::Duration::from_secs(age_days * 86_400);
+            f.set_modified(when).unwrap();
+        };
+        mk("old.png", 40, 10);
+        mk("a.png", 3, 10);
+        mk("b.png", 2, 10);
+        mk("c.png", 1, 10);
+        let outside = d.path().join("outside.txt");
+        std::fs::write(&outside, "keep").unwrap();
+        std::fs::create_dir(t.join("sub")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, t.join("link.png")).unwrap();
+        let day = std::time::Duration::from_secs(30 * 86_400);
+        assert_eq!(prune_files(&t, day, 1000), 1);
+        assert!(!t.join("old.png").exists() && t.join("a.png").exists());
+        // Cap 20 bytes: the oldest of the three 10-byte files goes.
+        assert_eq!(prune_files(&t, day, 20), 1);
+        assert!(!t.join("a.png").exists() && t.join("b.png").exists() && t.join("c.png").exists());
+        assert!(t.join("sub").is_dir() && outside.exists());
+        #[cfg(unix)]
+        assert!(t.join("link.png").symlink_metadata().is_ok());
+        assert_eq!(prune_files(&d.path().join("none"), day, 0), 0);
     }
 
     #[test]

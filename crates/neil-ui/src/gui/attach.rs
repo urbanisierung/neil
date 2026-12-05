@@ -15,6 +15,7 @@ fn data_dir(h: &super::GuiHandle) -> Option<PathBuf> {
 /// A preview of `src` at most `max` pixels on its longest side, cached under the data dir.
 /// SVG files are shown as they are (small ones only). `None`: not an image Neil can show.
 pub fn preview(data: &Path, src: &Path, max: u32) -> Option<PathBuf> {
+    prune(data);
     let meta = std::fs::metadata(src).ok().filter(|m| m.is_file())?;
     let ext = src.extension()?.to_str()?.to_ascii_lowercase();
     if ext == "svg" {
@@ -60,11 +61,13 @@ pub fn preview(data: &Path, src: &Path, max: u32) -> Option<PathBuf> {
     Some(out)
 }
 
-/// Remove attachment folders not touched for [`at::KEEP_DAYS`] (once per run).
+/// Remove thumbnails (age, size cap) and attachment folders not touched for [`at::KEEP_DAYS`] (once per run).
 fn prune(data: &Path) {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let keep = std::time::Duration::from_secs(at::KEEP_DAYS * 86_400);
+        // Thumbnails: same age limit plus a size cap, only inside our own `thumbs` folder.
+        at::prune_files(&at::thumb_dir(data), keep, at::THUMB_CAP_BYTES);
         let Ok(rd) = std::fs::read_dir(data.join("attachments")) else {
             return;
         };
