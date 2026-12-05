@@ -127,7 +127,8 @@ Inbox, Notices, Updates and Feed are different things. Inbox (`Shift+I`) lists t
 that wait for you. Notices (`Shift+N`) lists the desktop notifications Neil sent. Updates
 (`Shift+U`) is a drawer with the newest workflow results, subscription events and runs of
 your cloud routines (scheduled tasks). Feed
-(view 3) is the full history of your subscriptions and where you pause them.
+(view 3) is the full history of your subscriptions and where you pause them. Artifacts
+(`Shift+W`) is a drawer with the claude.ai pages your own sessions published or linked.
 
 Key delivery was checked on Linux (X11, Xvfb + xdotool, 2026-12-03): `Ctrl+1` … `Ctrl+6`,
 `Alt+1`, `Ctrl+,`, `` ` ``, `Tab` and `Shift+Tab` all arrive as key events with their
@@ -453,6 +454,18 @@ The config file, section by section. `Enter` goes in (sections → entries → f
   the routine on claude.ai. Schedule, next run and on/off are not shown: the CLI gives them
   only with a token Neil does not read; they are one `o` away. The line under the title says
   `routines · updated 4m ago`, `stale (…)` after 15 min, or why routines are not available.
+- **Artifacts drawer** ([design](design/artifacts.md)): `Shift+W` or the palette entry
+  "Artifacts" opens a drawer on the right edge with the claude.ai artifacts that the active
+  profile's sessions published or linked, newest first: title (or id), `published` / `linked`,
+  local / cloud, the session, age. `j`/`k` move, `Enter` opens the page in the profile's
+  browser (only the rebuilt `https://claude.ai/…artifact/<id>` URL), `Space` shows a quick look
+  of a published local `.md` / `.markdown` / `.txt` source (regular file, at most 256 KB, read
+  off the UI thread, redacted plain text; else `Space` opens the browser too), `g` goes to the
+  session, `f` filters all / published / linked, `Esc` or `Shift+W` closes. The footer says
+  that artifacts made elsewhere (claude.ai chat, other machines, shared with you) are not
+  listed, and "as of" the last scan. Neil never runs artifact HTML or JS. The inspector shows
+  up to 3 artifacts of the selected session in an "Artifacts" block after the pull request
+  (a click opens one); no block when it has none.
 - **Notification trace**: `Shift+N` or the `notices` chip (counts what was sent since you
   last looked). Rows say session, rule and channel — never terminal text.
 - **Performance overlay**: `Ctrl+Shift+D` toggles one line with frame time, RSS, wakeups per second and the slowest tick (`global.perf_overlay` starts it on; screenshot 157). Off, it reads one atomic per frame and wakeup.
@@ -734,6 +747,7 @@ the fleet by profile.
 | `122-prs` / `123-prs-detail` | PRs: needs me / waiting / mine / review requested; a PR with a failing check |
 | `124-feed` / `125-feed-read` | Feed: subscription events; `Space` marks read |
 | `260-updates-closed` / `261-updates-open` / `262-updates-session-result` | Updates: `updates N` chip; the drawer (`Shift+U`) with workflow results and subscription events; a run's result under "Workflow results" in the inspector |
+| `270-artifacts-closed` / `271-artifacts-open` / `272-artifacts-quicklook` | Artifacts: the inspector block after Pull request; the drawer (`Shift+W`) with published / linked rows, the note and "as of"; quick look of a published local markdown file |
 | `263-updates-routines` | Updates drawer, filter `routines`: one row per cloud routine (demo data), freshness line |
 | `126-ledger-days` … `128-ledger-models` | Ledger by day, session and model; cloud sessions "no cost data" |
 | `129-ledger-learnings` | Ledger learnings mode: proposed (`?`) and accepted rows |

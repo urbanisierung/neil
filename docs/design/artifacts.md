@@ -1,6 +1,8 @@
 # Artifacts: the claude.ai artifacts your sessions made
 
-Status: design 2026-12-05. Scope: desktop GUI. All names in shots are demo data.
+Status: implemented 2026-12-05 (drawer key `Shift+W`; shots 270-272). Scope: desktop GUI. All names in shots are demo data.
+Deviations: the drawer has no unread count or top-bar chip; quick look shows in the drawer body
+(`j`/`k` scroll) and refuses a symlink; the window reloads rows with each Feed reload and on a profile switch.
 
 ## Source (what works, what does not)
 
