@@ -45,6 +45,7 @@ thiserror.workspace = true
 time.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time", "net"] }
 tokio-util.workspace = true
+notify.workspace = true
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["fmt"] }
 axum = { version = "0.8", optional = true }

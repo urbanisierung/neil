@@ -46,10 +46,8 @@ fn spawn_limits(ctx: &Arc<HubCtx>) {
         return;
     };
     rt.spawn(async move {
-        let mut tick = tokio::time::interval(LIMITS_TICK);
         let mut last = None;
         loop {
-            tick.tick().await;
             let c = ctx.clone();
             let v = tokio::task::spawn_blocking(move || {
                 let (offset, now) = (local_offset(), now_unix());
@@ -66,6 +64,7 @@ fn spawn_limits(ctx: &Arc<HubCtx>) {
                     let _ = ctx.changed.send(ViewId::Ledger);
                 }
             }
+            neil_core::activity::sleep(LIMITS_TICK).await;
         }
     });
 }
@@ -79,8 +78,8 @@ pub fn spawn(ctx: &Arc<HubCtx>) {
     };
     rt.spawn(async move {
         let mut bus = ctx.bus.subscribe();
-        let mut tick = tokio::time::interval(TICK);
-        tick.tick().await; // the first one fires at once
+        // Backs off while the window is not in front; the timer survives bus events.
+        let mut nap = Box::pin(neil_core::activity::sleep(TICK));
         let mut scope = Some(None::<String>); // None = all
         loop {
             if let Some(one) = scope.take() {
@@ -103,7 +102,8 @@ pub fn spawn(ctx: &Arc<HubCtx>) {
                 }
             }
             tokio::select! {
-                _ = tick.tick() => {
+                () = &mut nap => {
+                    nap = Box::pin(neil_core::activity::sleep(TICK));
                     let c = ctx.clone();
                     let changed = tokio::task::spawn_blocking(move || {
                         let (offset, now) = (local_offset(), now_unix());

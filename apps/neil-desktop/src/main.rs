@@ -659,8 +659,29 @@ enum SafeEnd {
     Fixed,
 }
 
-/// Poll the config layers every second (D12); each change updates `status` and is handed
-/// to the caller.
+/// Watch the parent directories of the config files; every event pokes `poke`. `None` when
+/// the watcher cannot start (the slow poll then covers it).
+fn start_config_watcher(
+    paths: &[std::path::PathBuf],
+    poke: tokio::sync::mpsc::UnboundedSender<()>,
+) -> Option<notify::RecommendedWatcher> {
+    use notify::Watcher;
+    let mut w = notify::recommended_watcher(move |_ev: notify::Result<notify::Event>| {
+        let _ = poke.send(());
+    })
+    .ok()?;
+    let mut dirs: Vec<&std::path::Path> = paths.iter().filter_map(|p| p.parent()).collect();
+    dirs.sort();
+    dirs.dedup();
+    let mut any = false;
+    for d in dirs {
+        any |= w.watch(d, notify::RecursiveMode::NonRecursive).is_ok();
+    }
+    any.then_some(w)
+}
+
+/// Watch the config layers (D12): file events, with a slow poll as fallback; each change
+/// updates `status` and is handed to the caller.
 fn spawn_config_watch(
     paths: &[std::path::PathBuf],
     current: wire::Startup,
@@ -670,14 +691,28 @@ fn spawn_config_watch(
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let mut watch = wire::ConfigWatch::new(paths, current);
     let paths = paths.to_vec();
+    // File events wake the loop (the parent directories are watched, so a file that does not
+    // exist yet or is replaced atomically is still seen); the slow poll is the fallback for a
+    // watcher that did not start or misses events (network file systems).
+    let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let watcher = start_config_watcher(&paths, ev_tx);
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(1));
+        let _watcher = watcher; // dropped with the task
         loop {
             tokio::select! {
                 _ = stop.cancelled() => return,
-                _ = tick.tick() => {}
+                e = ev_rx.recv(), if _watcher.is_some() => {
+                    if e.is_none() {
+                        return;
+                    }
+                    // Debounce: one save is often several events.
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    while ev_rx.try_recv().is_ok() {}
+                }
+                // No watcher (a directory missing at start): poll every 5 s instead.
+                () = neil_core::activity::sleep(Duration::from_secs(if _watcher.is_some() { 30 } else { 5 })) => {}
             }
-            // A few small file reads per second: fine on the runtime thread.
+            // A few small file reads: fine on the runtime thread.
             let Some(c) = watch.poll() else {
                 continue;
             };

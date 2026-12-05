@@ -35,7 +35,7 @@ pub fn spawn(ctx: &Arc<HubCtx>) {
             ext_prs::poll(&c.db, &c.runner, &c.redactor, t).await;
             let _ = c.changed.send(ViewId::Prs);
             tokio::select! {
-                () = tokio::time::sleep(EVERY) => {}
+                () = neil_core::activity::sleep(EVERY) => {}
                 () = c.prs_poke.notified() => {}
             }
         }

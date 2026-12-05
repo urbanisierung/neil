@@ -100,8 +100,17 @@ pub fn spawn(ctx: &Arc<HubCtx>) {
     let ctx: Weak<HubCtx> = Arc::downgrade(ctx);
     let task = move || {
         let mut last = ctx.upgrade().map(|c| signature(&c));
+        // A tiny runtime only to wait on `activity::sleep` (backs off while the window is not
+        // in front, wakes at once on return); plain sleep if it cannot be built.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .ok();
         loop {
-            std::thread::sleep(POLL);
+            match &rt {
+                Some(rt) => rt.block_on(neil_core::activity::sleep(POLL)),
+                None => std::thread::sleep(POLL),
+            }
             let Some(c) = ctx.upgrade() else { return };
             let sig = signature(&c);
             if last.as_ref() != Some(&sig) {

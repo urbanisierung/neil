@@ -67,6 +67,7 @@ tempfile = { version = "3.27.0" }
 thiserror = { version = "2.0.21" }
 time = { version = "0.3.55", features = ["serde","formatting","parsing"] }
 tokio = { version = "1.54.1", features = ["sync"] }
+notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 toml = { version = "1.2.3" }
 uuid = { version = "1.29.3", features = ["v7","serde"] }
 vt100 = "0.18.1"
