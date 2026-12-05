@@ -380,6 +380,9 @@ pub enum Action {
     OpenCloudGuide,
     /// The new-session wizard with this text waiting in its task step (the guide's test prompt).
     SpawnWithPrompt(String),
+    /// Copy docs/AGENTS-CONFIG.md (how an agent edits Neil's config) to the clipboard
+    /// (`copy_agent_config_guide`).
+    CopyAgentGuide,
     /// The `?` overlay on its "Keys" tab (the other tab of the "What can I do" overlay).
     OpenHelp,
     /// "Configure with Claude" for one capability (its id) or globally (`None`). Palette /

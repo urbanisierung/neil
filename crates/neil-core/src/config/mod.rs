@@ -6,6 +6,7 @@ pub mod narrow;
 pub mod origin;
 pub mod profile;
 pub mod schema;
+pub mod spec;
 pub mod subscription;
 pub mod validate;
 

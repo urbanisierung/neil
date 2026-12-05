@@ -706,6 +706,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.help = false;
             vec![Cmd::OpenFeedbackDraft(id)]
         }
+        Action::CopyAgentGuide => vec![Cmd::CopyText(crate::configure::AGENT_GUIDE.to_string())],
         Action::OpenHelp => {
             st.capabilities = None;
             st.help = true;

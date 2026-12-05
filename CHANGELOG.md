@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Agents
+
+- Config spec for agents: `neil config schema --format json-schema` prints the JSON Schema (draft 2020-12) of `neil.toml` and of workflow files, generated from the real types by the new `neil-schema` crate (schemars derives behind a `schema` feature, not linked into the binary) and committed as `docs/neil.schema.json`; a test fails when it is stale and checks the example configs, workflows and guide snippets against it.
+- `neil config explain <key>` adds type, allowed values, keys, required keys, step-kind variants and a TOML example; it also explains sections and workflow keys (`subscription`, `source.kind`, `workflow.step`).
+- `neil config check --json` (errors with `path`, `message`, `hint`) and `--file <candidate>` (dry run in place of your user config, or a workflow file).
+- `docs/AGENTS-CONFIG.md` (edit loop, worked subscription and workflow, safety rules), a Claude Code skill (`docs/skills/neil-config/SKILL.md`) and a palette action "Copy agent config guide".
+
 ### Security
 
 - Security audit, December 2026 (docs/SECURITY-AUDIT-2026-12.md): 34 findings, no critical. Fixed: answers bind to the whole prompt dialog and are refused while output is pending; Enter from Slack or the web only answers a yes / no prompt; the web sign-in link is a single-use code printed on a terminal only, with a separate session cookie; helper `claude` runs get the session environment allowlist; workflow `run` steps cannot reach git remote helpers; more credential formats are redacted; plugins fail closed without their wall-clock ticker and cannot block in WASI poll; a repository `./neil.toml` cannot set `[thresholds]` or force safe mode; paste, image previews, attachments and logs are hardened. The doc lists every behaviour change.

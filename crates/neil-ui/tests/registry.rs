@@ -222,6 +222,7 @@ fn the_config_names_are_the_ones_users_already_have() {
         "term_page_up",
         "term_page_down",
         "term_live",
+        "copy_agent_config_guide",
         "copy_match",
         "profile_picker",
         "toggle_profile_filter",

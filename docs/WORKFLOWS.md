@@ -36,6 +36,8 @@ Only files in your own dirs are loaded, so all of them are yours and trusted. Co
 
 ## File format
 
+The exact format is `$defs/Workflow` of [neil.schema.json](neil.schema.json): `neil config explain workflow.step` lists each step kind with its keys, and `neil config check --file <file> --json` checks a workflow file before you install it ([AGENTS-CONFIG.md](AGENTS-CONFIG.md)).
+
 ```toml
 name = "fix-ci"                       # [a-z0-9-], unique
 description = "Ask Claude to fix the failing checks on a pull request"

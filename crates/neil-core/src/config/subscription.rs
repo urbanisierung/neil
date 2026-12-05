@@ -54,6 +54,7 @@ fn d_true() -> bool {
 /// `[[subscription]]`: watch GitHub repositories (`kind = "github"`) or a Claude
 /// connector such as Slack (`kind = "claude"`) and emit events.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Subscription {
     pub id: String,

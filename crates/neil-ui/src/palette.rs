@@ -352,6 +352,7 @@ fn commands(
     add("What can I do", "overview", Action::OpenCapabilities);
     add("Send feedback to Neil…", "overview", Action::SendFeedback);
     add("Try cloud discovery", "onboarding", Action::OpenCloudGuide);
+    add("Copy agent config guide", "config", Action::CopyAgentGuide);
     v
 }
 

@@ -84,6 +84,7 @@ zeroize = "1"
 static_assertions = "1"
 neil-runner = { path = "crates/neil-runner" }
 neil-subscribe = { path = "crates/neil-subscribe" }
+schemars = { version = "1.2.3", default-features = false, features = ["derive", "std"] }
 keyring = { version = "3", features = ["apple-native","windows-native","linux-native"] }
 neil-storage = { path = "crates/neil-storage" }
 neil-backend = { path = "crates/neil-backend" }

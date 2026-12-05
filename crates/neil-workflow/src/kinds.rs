@@ -109,13 +109,19 @@ pub fn vars(ctx: &Value) -> Vars {
 
 // ---- claude ---------------------------------------------------------------
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ClaudeP {
+    /// The task for Claude; `${{ ... }}` templates allowed.
     prompt: String,
+    /// Repository the session works in, as `owner/name`.
     repo: Option<String>,
+    /// Environment id (`[[environments]]`) the session runs in.
     env: Option<String>,
+    /// Session title shown in the fleet list.
     title: Option<String>,
+    /// Profile name (literal); absent ⇒ the run's profile.
     profile: Option<String>,
     /// `local` | `cloud` (a literal: anything else fails to parse). Absent ⇒ the profile's
     /// `default_location`.
@@ -238,32 +244,47 @@ impl StepKind for Claude {
 
 // ---- run ------------------------------------------------------------------
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(untagged)]
+/// An environment variable value: text, or `{ secret = "name" }` from `neil secret set`.
 enum EnvSpec {
     Plain(String),
     Secret(SecretRef),
 }
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SecretRef {
+    /// Name of a secret stored with `neil secret set` (the value never appears in a file).
     secret: String,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RunP {
+    /// Program and arguments on every OS; no shell is added.
     argv: Option<Vec<String>>,
+    /// argv on Linux only (wins over `argv_unix` and `argv`).
     argv_linux: Option<Vec<String>>,
+    /// argv on macOS only (wins over `argv_unix` and `argv`).
     argv_macos: Option<Vec<String>>,
+    /// argv on Linux and macOS (wins over `argv`).
     argv_unix: Option<Vec<String>>,
+    /// argv on Windows only (wins over `argv`).
     argv_windows: Option<Vec<String>>,
+    /// Working directory of the program.
     cwd: Option<String>,
+    /// Extra environment variables; secrets only as `{ secret = "name" }`.
     #[serde(default)]
     env: BTreeMap<String, EnvSpec>,
+    /// Parse stdout as JSON into the `json` output.
     #[serde(default)]
     json: bool,
+    /// Exit codes that count as success (default `[0]`).
     ok_codes: Option<Vec<i32>>,
+    /// Names of variables of Neil's own environment to pass through.
     #[serde(default)]
     inherit_env: Vec<String>,
 }
@@ -650,13 +671,18 @@ impl StepKind for Run {
 
 // ---- wait -----------------------------------------------------------------
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WaitP {
+    /// Fixed wait, for example `5m`.
     #[serde(rename = "for")]
     dur: Option<String>,
+    /// CEL condition polled until true (or the step `timeout`).
     until: Option<String>,
+    /// Poll interval for `until` (default `30s`).
     every: Option<String>,
+    /// Pull request `owner/name#number` read on each poll (`pr.state`, `pr.checks`).
     pr: Option<String>,
 }
 
@@ -729,11 +755,15 @@ impl StepKind for Wait {
 
 // ---- answer ---------------------------------------------------------------
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AnswerP {
+    /// Id of a session this run started, e.g. `${{ steps.fix.outputs.session_id }}`.
     session: String,
+    /// What to type: `y`, `n`, `enter` or `1`-`9`.
     answer: String,
+    /// CEL over `question`; false ⇒ nothing is typed.
     when: Option<String>,
 }
 const ANSWERS: &[&str] = &[
@@ -794,10 +824,13 @@ impl StepKind for Answer {
 
 // ---- notify ---------------------------------------------------------------
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NotifyP {
+    /// Notification title.
     title: String,
+    /// Notification body.
     #[serde(default)]
     text: String,
 }
@@ -828,11 +861,15 @@ impl StepKind for Notify {
 
 // ---- gh -------------------------------------------------------------------
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GhP {
+    /// `view` or `checks` (read), `comment` or `auto_merge` (write).
     action: String,
+    /// Pull request as `owner/name#number`.
     pr: String,
+    /// Comment text (`comment` only).
     body: Option<String>,
 }
 
@@ -1159,5 +1196,133 @@ answer = "y"
 when = "question.contains('tests')""#))
                 .is_ok()
         );
+    }
+}
+
+/// JSON Schema of one `[[step]]`: the common fields plus the params of each built-in kind
+/// (`crates/neil-schema` writes it into docs/neil.schema.json).
+#[cfg(feature = "schema")]
+pub mod schema {
+    use super::*;
+    use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+    use serde_json::{Map, Value as J};
+
+    fn params<T: JsonSchema>(g: &mut SchemaGenerator) -> Schema {
+        T::json_schema(g)
+    }
+
+    /// The built-in kinds with their params schema, in registry order.
+    pub fn kinds(g: &mut SchemaGenerator) -> Vec<(&'static str, &'static str, Schema)> {
+        vec![
+            (
+                "claude",
+                "Start a Claude Code session and wait until its turn ends.",
+                params::<ClaudeP>(g),
+            ),
+            (
+                "run",
+                "Run a program by argv (no shell is added).",
+                params::<RunP>(g),
+            ),
+            (
+                "wait",
+                "Wait a fixed time (`for`) or until a CEL condition (`until`) holds.",
+                params::<WaitP>(g),
+            ),
+            (
+                "answer",
+                "Answer the pending prompt of a session this run started.",
+                params::<AnswerP>(g),
+            ),
+            (
+                "notify",
+                "Show a desktop notification.",
+                params::<NotifyP>(g),
+            ),
+            (
+                "gh",
+                "Read or write a GitHub pull request through the checked writer.",
+                params::<GhP>(g),
+            ),
+        ]
+    }
+
+    fn common() -> Map<String, J> {
+        let s = |d: &str| serde_json::json!({ "type": "string", "description": d });
+        let mut m = Map::new();
+        m.insert(
+            "id".into(),
+            s("Unique step id; outputs are `steps.<id>.outputs`."),
+        );
+        m.insert(
+            "if".into(),
+            s("CEL condition; the step is skipped when false."),
+        );
+        m.insert(
+            "timeout".into(),
+            s("Step time limit (`90s`, `10m`, `2h`); default `[defaults] timeout`."),
+        );
+        m.insert("retries".into(), serde_json::json!({ "type": "integer", "minimum": 0, "default": 0, "description": "Extra attempts after a failure." }));
+        m.insert("backoff".into(), serde_json::json!({ "type": "string", "default": "10s", "description": "Wait between attempts." }));
+        m.insert("continue_on_error".into(), serde_json::json!({ "type": "boolean", "default": false, "description": "Run the next steps even when this one fails." }));
+        m
+    }
+
+    impl JsonSchema for crate::def::Step {
+        fn schema_name() -> std::borrow::Cow<'static, str> {
+            "Step".into()
+        }
+        fn json_schema(g: &mut SchemaGenerator) -> Schema {
+            let names: Vec<&str> = kinds(g).iter().map(|k| k.0).collect();
+            let mut branches: Vec<J> = kinds(g)
+                .into_iter()
+                .map(|(kind, about, p)| {
+                    let mut p = p.to_value();
+                    let o = p.as_object_mut().expect("params are an object");
+                    let props = o
+                        .entry("properties")
+                        .or_insert_with(|| J::Object(Map::new()))
+                        .as_object_mut()
+                        .expect("properties");
+                    for (k, v) in common() {
+                        props.entry(k).or_insert(v);
+                    }
+                    props.insert(
+                        "kind".into(),
+                        serde_json::json!({
+                            "const": kind,
+                            "description": format!("Step kind (`{}`, or one a plugin adds). `{kind}`: {about}", names.join("`, `")),
+                        }),
+                    );
+                    let req = o
+                        .entry("required")
+                        .or_insert_with(|| J::Array(vec![]))
+                        .as_array_mut()
+                        .expect("required");
+                    req.insert(0, J::from("kind"));
+                    req.insert(0, J::from("id"));
+                    o.insert("title".into(), J::from(format!("kind = \"{kind}\"")));
+                    o.insert("description".into(), J::from(about));
+                    o.insert("additionalProperties".into(), J::Bool(false));
+                    p
+                })
+                .collect();
+            let mut props = common();
+            props.insert(
+                "kind".into(),
+                serde_json::json!({ "type": "string", "not": { "enum": names }, "description": "A step kind added by a plugin; its params are checked by the plugin." }),
+            );
+            branches.push(serde_json::json!({
+                "title": "plugin step kind",
+                "type": "object",
+                "required": ["id", "kind"],
+                "properties": props,
+            }));
+            json_schema!({
+                "type": "object",
+                "description": "One `[[step]]`: `id`, `kind` and that kind's params. Steps run in order.",
+                "oneOf": branches,
+            })
+        }
     }
 }

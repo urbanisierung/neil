@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 mod anu;
 mod capabilities;
+mod check_cmd;
 mod cli;
 mod cloud_api_source;
 mod cloud_doctor;
@@ -211,7 +212,10 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
         neil_ui::gui::start_in_inbox();
     }
     match cli.cmd {
-        Some(Cmd::Config(ConfigCmd::Check { path })) => {
+        Some(Cmd::Config(ConfigCmd::Check { path, file, json })) if json || file.is_some() => {
+            Ok(check_cmd::run(path, file, json, &paths))
+        }
+        Some(Cmd::Config(ConfigCmd::Check { path, .. })) => {
             if let Some(p) = &path
                 && !p.exists()
             {

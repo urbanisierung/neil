@@ -259,15 +259,27 @@ pub enum SessionsCmd {
 
 #[derive(Subcommand)]
 pub enum ConfigCmd {
-    /// Validate config (exit 0 ok / 2 with every error listed)
-    Check { path: Option<PathBuf> },
-    /// What a setting does, its default, current value and which layer set it (no key: all)
+    /// Validate config (exit 0 ok / 2 with every error listed). PATH: that file alone
+    Check {
+        path: Option<PathBuf>,
+        /// Dry run: check a candidate file in place of your user config (other layers
+        /// still apply), or a workflow file; nothing is written
+        #[arg(long, conflicts_with = "path")]
+        file: Option<PathBuf>,
+        /// Machine-readable report: {ok, kind, files, errors: [{file, line, col, path,
+        /// message, hint}], warnings}
+        #[arg(long)]
+        json: bool,
+    },
+    /// What a setting does: docs, default, current value and layer, type, allowed values
+    /// and an example (`source.kind`, `subscription`, `workflow.step`; no key: all)
     Explain { key: Option<String> },
     /// The config layer paths, marking which exist and where `neil init` writes
     Path,
-    /// Every setting with its default and tier, for tools and Claude (`--format md|json`)
+    /// Every setting with its default and tier (`md`, `json`), or the full JSON Schema
+    /// (draft 2020-12) of the config and workflow files (`json-schema`, docs/neil.schema.json)
     Schema {
-        #[arg(long, default_value = "md", value_parser = ["md", "json"])]
+        #[arg(long, default_value = "md", value_parser = ["md", "json", "json-schema"])]
         format: String,
     },
     /// A ready prompt asking Claude to edit your config (optionally for one capability)

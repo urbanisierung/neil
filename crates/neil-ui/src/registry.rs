@@ -1035,6 +1035,17 @@ const CORE: &[ActionSpec] = &[
         NO
     ),
     sp!(
+        Action::CopyAgentGuide,
+        "copy_agent_config_guide",
+        "copy agent config guide",
+        &[],
+        G,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
         Action::OpenCapabilities,
         "open_capabilities",
         "what can I do",
@@ -2070,6 +2081,7 @@ kinds! {
     Action::SendFeedback => "SendFeedback",
     Action::OpenCloudGuide => "OpenCloudGuide",
     Action::SpawnWithPrompt(_) => "SpawnWithPrompt",
+    Action::CopyAgentGuide => "CopyAgentGuide",
     Action::OpenHelp => "OpenHelp",
     Action::ConfigureWithClaude(_) => "ConfigureWithClaude",
     Action::OpenDocs(_) => "OpenDocs",

@@ -665,6 +665,175 @@ fn print_one(d: &FieldDoc, origins: &neil_core::config::Origins) {
     print_value(d, d.path, origins);
 }
 
+fn list(vs: &[serde_json::Value]) -> String {
+    vs.iter()
+        .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+/// A property of one `oneOf` branch (`workflow.step.kind`): the constants of that property
+/// across all branches.
+fn sibling_consts(root: &serde_json::Value, ptr: &str) -> Option<Vec<serde_json::Value>> {
+    let (head, prop) = ptr.rsplit_once("/properties/")?;
+    let (base, idx) = head.rsplit_once('/')?;
+    idx.parse::<usize>().ok()?;
+    let arr = root
+        .pointer(base)?
+        .as_array()
+        .filter(|_| base.ends_with("/oneOf"))?;
+    let out: Vec<serde_json::Value> = arr
+        .iter()
+        .filter_map(|b| b.pointer(&format!("/properties/{prop}/const")).cloned())
+        .collect();
+    (!out.is_empty()).then_some(out)
+}
+
+/// One line per `oneOf` branch of a table (or of its items): title, required keys.
+fn variants(root: &serde_json::Value, ptr: &str) -> Vec<String> {
+    use neil_core::config::spec;
+    let (mut dp, mut n) = spec::deref(root, ptr.to_string());
+    if n.get("items").is_some() {
+        (dp, n) = spec::deref(root, format!("{dp}/items"));
+    }
+    let _ = dp;
+    let Some(arr) = n.get("oneOf").and_then(|a| a.as_array()) else {
+        return vec![];
+    };
+    arr.iter()
+        .filter(|b| b.get("properties").is_some())
+        .map(|b| {
+            let title = b.get("title").and_then(|t| t.as_str()).unwrap_or("variant");
+            let keys: Vec<&str> = b
+                .get("properties")
+                .and_then(|p| p.as_object())
+                .map(|p| p.keys().map(String::as_str).collect())
+                .unwrap_or_default();
+            let req = b
+                .get("required")
+                .and_then(|r| r.as_array())
+                .map(|r| list(r))
+                .unwrap_or_default();
+            format!("{title}: required {req}; keys {}", keys.join(", "))
+        })
+        .collect()
+}
+
+/// The value of `key` inside the example of its nearest ancestor that has one.
+fn from_parent_example(
+    root: &serde_json::Value,
+    key: &str,
+    f: &neil_core::config::spec::Found,
+) -> Option<serde_json::Value> {
+    use neil_core::config::spec;
+    let segs: Vec<&str> = key.split('.').collect();
+    for cut in (1..segs.len()).rev() {
+        let parent = segs[..cut].join(".");
+        let Some(pf) = spec::lookup(root, &parent) else {
+            continue;
+        };
+        let Some(ex) = spec::get(root, &pf.pointer, "examples").and_then(|e| e.get(0)) else {
+            continue;
+        };
+        let rest = &f.trail[pf.trail.len()..];
+        if let Some(v) = dig(ex, rest) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn dig(v: &serde_json::Value, rest: &[neil_core::config::spec::Seg]) -> Option<serde_json::Value> {
+    let Some((s, tail)) = rest.split_first() else {
+        return Some(v.clone());
+    };
+    match v {
+        serde_json::Value::Array(a) => a.iter().find_map(|x| dig(x, rest)),
+        serde_json::Value::Object(o) => match o.get(&s.key) {
+            Some(x) => dig(x, tail),
+            None if s.key.starts_with('<') || !o.is_empty() => o
+                .values()
+                .find_map(|x| dig(x, tail).filter(|_| x.is_object()))
+                .filter(|_| s.key.starts_with('<')),
+            None => None,
+        },
+        _ => None,
+    }
+}
+
+/// Type, allowed values, keys and an example for `key`, from docs/neil.schema.json.
+/// `None` when the schema has no such key.
+pub fn schema_lines(key: &str) -> Option<String> {
+    use neil_core::config::spec;
+    let root = spec::schema();
+    let f = spec::lookup(&root, key)?;
+    let p = &f.pointer;
+    let mut out = String::new();
+    if f.workflow {
+        out.push_str(
+            "  file: a workflow file (<config dir>/workflows/<name>.toml, docs/WORKFLOWS.md)\n",
+        );
+    }
+    out.push_str(&format!("  type: {}\n", spec::type_word(&root, p)));
+    let allowed = sibling_consts(&root, p)
+        .or_else(|| spec::allowed(&root, p))
+        .or_else(|| {
+            let (dp, n) = spec::deref(&root, p.clone());
+            n.get("items")
+                .and_then(|_| spec::allowed(&root, &format!("{dp}/items")))
+        });
+    if let Some(a) = &allowed {
+        out.push_str(&format!("  allowed: {}\n", list(a)));
+    }
+    let (_, target) = spec::deref(&root, p.clone());
+    if let Some(names) = target
+        .pointer("/propertyNames/enum")
+        .and_then(|e| e.as_array())
+    {
+        out.push_str(&format!("  names: {}\n", list(names)));
+    }
+    let variants = variants(&root, p);
+    if !variants.is_empty() {
+        out.push_str("  variants:\n");
+        for v in &variants {
+            out.push_str(&format!("    {v}\n"));
+        }
+    }
+    let keys = spec::children(&root, p);
+    if !keys.is_empty() && variants.is_empty() {
+        out.push_str(&format!("  keys: {}\n", keys.join(", ")));
+        let (mut dp, mut n) = spec::deref(&root, p.clone());
+        if n.get("items").is_some() {
+            (dp, n) = spec::deref(&root, format!("{dp}/items"));
+        }
+        let _ = dp;
+        if let Some(r) = n
+            .get("required")
+            .and_then(|r| r.as_array())
+            .filter(|r| !r.is_empty())
+        {
+            out.push_str(&format!("  required: {}\n", list(r)));
+        }
+    }
+    let example = spec::get(&root, p, "examples")
+        .and_then(|e| e.get(0))
+        .cloned()
+        .or_else(|| from_parent_example(&root, key, &f))
+        .or_else(|| {
+            spec::get(&root, p, "default")
+                .filter(|d| !d.is_null())
+                .cloned()
+        })
+        .or_else(|| allowed.as_ref().and_then(|a| a.first().cloned()));
+    if let Some(t) = example.and_then(|v| spec::as_toml(&f.trail, &v)) {
+        out.push_str("  example:\n");
+        for l in t.lines() {
+            out.push_str(&format!("    {l}\n"));
+        }
+    }
+    Some(out)
+}
+
 /// `neil config explain [KEY]`.
 pub fn explain(key: Option<&str>, explicit: Option<&Path>) -> ExitCode {
     let layers = wire::config_paths(explicit);
@@ -705,6 +874,20 @@ pub fn explain(key: Option<&str>, explicit: Option<&Path>) -> ExitCode {
             } else {
                 print_one(d, &origins);
             }
+            print!("{}", schema_lines(key).unwrap_or_default());
+            ExitCode::SUCCESS
+        }
+        None if schema_lines(key).is_some() => {
+            let root = neil_core::config::spec::schema();
+            let f = neil_core::config::spec::lookup(&root, key);
+            println!("{key}");
+            if let Some(d) = f.and_then(|f| neil_core::config::spec::description(&root, &f.pointer))
+            {
+                for l in d.lines() {
+                    println!("  {l}");
+                }
+            }
+            print!("{}", schema_lines(key).unwrap_or_default());
             ExitCode::SUCCESS
         }
         None => {
@@ -723,7 +906,9 @@ pub fn explain(key: Option<&str>, explicit: Option<&Path>) -> ExitCode {
 
 /// `neil config schema [--format md|json]`.
 pub fn schema(format: &str) -> ExitCode {
-    if format == "json" {
+    if format == "json-schema" {
+        print!("{}", neil_core::config::spec::SCHEMA_JSON);
+    } else if format == "json" {
         println!("{:#}", docs::schema_json());
     } else {
         print!("{}", docs::schema_markdown(None));

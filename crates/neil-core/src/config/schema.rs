@@ -6,6 +6,7 @@ macro_rules! cfg {
     ($(#[$m:meta])* pub struct $n:ident { $($body:tt)* }) => {
         $(#[$m])*
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         #[serde(deny_unknown_fields)]
         pub struct $n { $($body)* }
     };
@@ -251,6 +252,7 @@ cfg!(
         pub prompt: String,
         #[serde(default = "d_policy")]
         pub policy: String,
+        /// How pull requests of this repository are reviewed.
         #[serde(default)]
         pub review_flow: Option<ReviewFlow>,
         /// Local checkout of this repository on this machine (absolute or `~/…`). Sessions
@@ -374,8 +376,10 @@ cfg!(
 cfg!(
     #[derive(Default)]
     pub struct Surfaces {
+        /// A read-only page of your fleet on 127.0.0.1.
         #[serde(default)]
         pub web: Surface,
+        /// Remote control through bridges.
         #[serde(default)]
         pub remote: Surface,
     }
@@ -407,6 +411,7 @@ impl Default for UpdateCfg {
 cfg!(
     #[derive(Default)]
     pub struct WebCfg {
+        /// Tabs of the web page.
         #[serde(default)]
         pub view: Vec<WebView>,
     }
@@ -544,6 +549,7 @@ cfg!(
     pub struct Wizard {
         pub id: String,
         pub key: String,
+        /// The questions of the form, in order.
         #[serde(default)]
         pub steps: Vec<WizardStep>,
         pub run: String,
@@ -562,9 +568,11 @@ cfg!(
         /// Removed: Slack now comes through Claude's own Slack connector. A leftover section
         /// is accepted and ignored so an older `neil.toml` still loads.
         #[serde(default, skip_serializing)]
+        #[cfg_attr(feature = "schema", schemars(with = "Option<serde_json::Value>"))]
         pub slack: Option<toml::Value>,
         /// Removed with Slack threads; accepted and ignored, like `slack`.
         #[serde(default, skip_serializing)]
+        #[cfg_attr(feature = "schema", schemars(with = "Option<serde_json::Value>"))]
         pub slack_threads: Option<toml::Value>,
     }
 );
@@ -716,29 +724,52 @@ impl Default for BackupCfg {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
+    /// Programs, data folder and session limits (`[global]`).
     pub global: Global,
+    /// Status colours (`[light]`).
     pub light: LightCfg,
+    /// Timers and limits for watching sessions (`[thresholds]`).
     pub thresholds: Thresholds,
+    /// Personal marks on sessions (`[overlay]`).
     pub overlay: OverlayCfg,
+    /// Instructions added to sessions (`[prompts]`).
     pub prompts: Prompts,
+    /// Places sessions run in (`[[environments]]`).
     pub environments: Vec<Environment>,
+    /// Repositories offered for new sessions (`[[repos]]`).
     pub repos: Vec<Repo>,
+    /// Outside feeds Neil reads, such as pull requests (`[[source]]`, docs/CONFIG.md).
     pub source: Vec<Source>,
+    /// Things outside Neil to watch: GitHub repositories or a Claude connector (`[[subscription]]`, docs/SUBSCRIPTIONS.md).
     pub subscription: Vec<super::subscription::Subscription>,
+    /// Session state rules (`[[state]]`); replaces the built-in set.
     pub state: Vec<StateRule>,
+    /// Pull request flows by name (`[flow.<n>]`).
     pub flow: BTreeMap<String, Flow>,
+    /// Rules for when a session needs you (`[[attention]]`).
     pub attention: Vec<Attention>,
+    /// Saved lists of sessions (`[[queue]]`).
     pub queue: Vec<Queue>,
+    /// Groupings of the fleet list by name (`[group.<id>]`).
     pub group: BTreeMap<String, Group>,
+    /// Read-only web page and remote control (`[surface.web]`, `[surface.remote]`).
     pub surface: Surfaces,
+    /// Tabs of the web page (`[[web.view]]`).
     pub web: WebCfg,
+    /// Your own keys for actions (`[[bind]]`).
     pub bind: Vec<Bind>,
+    /// Your own "new session" forms (`[[wizard]]`).
     pub wizard: Vec<Wizard>,
+    /// Kinds of text Neil may type into a session (`[write.<n>]`).
     pub write: BTreeMap<String, WriteCfg>,
+    /// Removed bridges; accepted and ignored so older files still load.
     pub bridges: Bridges,
+    /// Optional integrations (`[integrations.narro]`).
     pub integrations: Integrations,
+    /// Claude logins by name (`[profiles.<p>]`, docs/PROFILES.md).
     pub profiles: BTreeMap<String, Profile>,
     pub backup: Option<BackupCfg>,
     pub update: UpdateCfg,
@@ -833,6 +864,7 @@ cfg!(
         pub sound_file: String,
         #[serde(default)]
         pub quiet: NotifyQuiet,
+        /// Per-kind overrides, keyed by event kind (`question_waiting`, `ci_failed`, ...).
         #[serde(default)]
         pub kinds: BTreeMap<String, NotifyKind>,
         /// Attention-rule name → kind, for rules the built-in name matching gets wrong.

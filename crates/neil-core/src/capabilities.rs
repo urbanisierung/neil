@@ -333,7 +333,7 @@ pub fn claude_prompt(
     let dir = target.parent().unwrap_or(target);
     let _ = writeln!(
         p,
-        "Rules: edit only {} (and files under {}/workflows for workflows); keep comments; never write tokens/passwords/API keys (use `neil secret set`); after editing run `neil config check {}` and fix every error.",
+        "Rules: edit only {} (and files under {}/workflows for workflows); keep comments; never write tokens/passwords/API keys (use `neil secret set`); after editing run `neil config check {}` and fix every error. Exact types, allowed values and examples: `neil config explain <key>` (e.g. `subscription.kind`, `workflow.step`); a workflow file: `neil config check --file <file> --json`; full JSON Schema: `neil config schema --format json-schema`.",
         target.display(),
         dir.display(),
         target.display()

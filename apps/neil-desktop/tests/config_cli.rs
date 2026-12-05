@@ -132,3 +132,117 @@ fn file_mode_is_private() {
     let m = std::fs::metadata(e.cfg()).unwrap().permissions().mode() & 0o777;
     assert_eq!(m, 0o600);
 }
+
+/// `neil config check --file X --json`: a dry run of a candidate in place of the user
+/// config, with key paths and hints; the user config is not touched.
+#[test]
+fn check_candidate_json() {
+    let e = Env::new();
+    e.ok(&["config", "add", "profiles", "--id", "work"]);
+    let before = e.text();
+    let cand = e.home.path().join("cand.toml");
+    std::fs::write(
+        &cand,
+        "[global]\ndefault_profile = \"work\"\n\n[profiles.work]\n\n[[subscription]]\nid = \"a\"\nkind = \"gitlab\"\n",
+    )
+    .unwrap();
+    let o = e.neil(&[
+        "config",
+        "check",
+        "--file",
+        cand.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(o.status.code(), Some(2), "{}", err(&o));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["kind"], "config");
+    let e0 = &v["errors"][0];
+    assert_eq!(e0["path"], "subscription[a].kind");
+    assert_eq!(e0["line"], 8);
+    assert!(
+        e0["hint"].as_str().unwrap().contains("github, claude"),
+        "{e0}"
+    );
+    assert_eq!(e.text(), before, "a dry run writes nothing");
+
+    std::fs::write(
+        &cand,
+        "[[subscription]]\nid = \"a\"\nkind = \"github\"\nrepos = [\"acme/api\"]\n",
+    )
+    .unwrap();
+    let o = e.neil(&[
+        "config",
+        "check",
+        "--file",
+        cand.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["ok"], true);
+}
+
+#[test]
+fn check_parse_error_has_path_and_hint() {
+    let e = Env::new();
+    let cand = e.home.path().join("cand.toml");
+    std::fs::write(&cand, "[global]\nmax_sessions = 3\n").unwrap();
+    let o = e.neil(&["config", "check", cand.to_str().unwrap(), "--json"]);
+    assert_eq!(o.status.code(), Some(2));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["errors"][0]["path"], "global.max_sessions");
+    assert_eq!(
+        v["errors"][0]["hint"],
+        "Rename `max_sessions` to `max_concurrent_sessions`. See: neil config explain global"
+    );
+}
+
+#[test]
+fn check_workflow_file() {
+    let e = Env::new();
+    let wf = e.home.path().join("wf.toml");
+    std::fs::write(
+        &wf,
+        "name = \"x\"\n[[step]]\nid = \"a\"\nkind = \"notify\"\ntitle = \"t\"\nargv = [\"ls\"]\n",
+    )
+    .unwrap();
+    let o = e.neil(&["config", "check", "--file", wf.to_str().unwrap(), "--json"]);
+    assert_eq!(o.status.code(), Some(2));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["kind"], "workflow");
+    assert_eq!(v["errors"][0]["path"], "workflow.step[a].argv");
+    std::fs::write(
+        &wf,
+        "name = \"x\"\n[[step]]\nid = \"a\"\nkind = \"notify\"\ntitle = \"t\"\n",
+    )
+    .unwrap();
+    e.ok(&["config", "check", "--file", wf.to_str().unwrap()]);
+}
+
+#[test]
+fn explain_and_json_schema() {
+    let e = Env::new();
+    let out = e.ok(&["config", "explain", "subscription.kind"]);
+    assert!(out.contains("allowed: github | claude"), "{out}");
+    assert!(
+        out.contains("[[subscription]]\n    kind = \"github\""),
+        "{out}"
+    );
+    let out = e.ok(&["config", "explain", "workflow.steps"]);
+    assert!(
+        out.contains("kind = \"claude\": required id | kind | prompt"),
+        "{out}"
+    );
+    let out = e.ok(&["config", "explain", "source"]);
+    assert!(out.contains("required: id | kind"), "{out}");
+    let s = e.ok(&["config", "schema", "--format", "json-schema"]);
+    let v: serde_json::Value = serde_json::from_str(&s).unwrap();
+    assert_eq!(v["$schema"], "https://json-schema.org/draft/2020-12/schema");
+    assert!(v["$defs"]["Workflow"].is_object());
+}

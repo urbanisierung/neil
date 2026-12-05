@@ -15,6 +15,8 @@ gets only the read tools of the connector.
 
 ## Configure
 
+An agent that edits subscriptions: see [AGENTS-CONFIG.md](AGENTS-CONFIG.md) (`neil config explain subscription`, `neil config check --file <candidate> --json`).
+
 Put subscriptions in your own config (`~/.config/neil/neil.toml`, see [CONFIG.md](CONFIG.md)).
 A later config layer replaces a subscription with the same `id`. It adds the others.
 

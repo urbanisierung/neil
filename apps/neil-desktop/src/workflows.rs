@@ -440,7 +440,7 @@ fn engines(w: &Wire, history: History, kinds: Registry, drive: bool) -> SharedEn
 
 /// A schedule whose profile is not configured makes the workflow invalid (fail closed at
 /// load, with the reason in `neil wf show` / `schedule ls`).
-fn check_profiles(ls: &mut [Loaded], cfg: &neil_core::config::Config) {
+pub(crate) fn check_profiles(ls: &mut [Loaded], cfg: &neil_core::config::Config) {
     for l in ls {
         if let Some(p) = l.wf.schedule.as_ref().and_then(|s| s.profile.as_deref())
             && neil_core::config::profile::valid_profile_name(p)

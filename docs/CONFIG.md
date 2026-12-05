@@ -1,6 +1,6 @@
 # Config reference (`neil.toml`)
 
-Unknown keys are rejected. Keys named like `token|secret|password|api_key` are rejected anywhere (secrets come from stdin/keychain only). `neil config check` reports every error as `path: message`.
+Unknown keys are rejected. Keys named like `token|secret|password|api_key` are rejected anywhere (secrets come from stdin/keychain only). `neil config check` reports every error as `path: message`; `--json` adds a `hint` per error and `--file X` checks a candidate file in place of your user config without writing (see [AGENTS-CONFIG.md](AGENTS-CONFIG.md)). The JSON Schema of the whole file is [neil.schema.json](neil.schema.json) (`neil config schema --format json-schema`).
 
 | Section | Keys |
 |---|---|
@@ -138,7 +138,7 @@ gives a warning and the first profile by name.
 
 ## Every setting: what it does and its default
 
-No file is needed: with no config Neil runs on these defaults. `neil config explain [KEY]` prints the same text with the current value and the layer that set it; `neil init` writes only the keys you change. This table is generated from the code (`neil_core::config::docs`) and a test keeps it current. `neil config schema [--format md|json]` prints the whole schema for tools, and `neil config prompt [--item ID] [--file PATH]` prints a ready prompt for asking Claude to edit your config (secret-like values shown as "set", output redacted).
+No file is needed: with no config Neil runs on these defaults. `neil config explain [KEY]` prints the same text with the current value and the layer that set it; `neil init` writes only the keys you change. This table is generated from the code (`neil_core::config::docs`) and a test keeps it current. `neil config schema [--format md|json|json-schema]` prints the whole schema for tools (`json-schema`: JSON Schema draft 2020-12 generated from the code, with workflow files under `$defs/Workflow`; `neil config explain <key>` also prints its type, allowed values and an example), and `neil config prompt [--item ID] [--file PATH]` prints a ready prompt for asking Claude to edit your config (secret-like values shown as "set", output redacted).
 
 <!-- config-docs:begin -->
 | Key | Explanation | Default |

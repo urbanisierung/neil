@@ -7,6 +7,9 @@ use neil_core::onboard::snapshot::{Snapshot, snapshot};
 use neil_orchestrator::SpawnRequest;
 use std::path::{Path, PathBuf};
 
+/// docs/AGENTS-CONFIG.md: how an agent edits Neil's config (palette "Copy agent config guide").
+pub const AGENT_GUIDE: &str = include_str!("../../../docs/AGENTS-CONFIG.md");
+
 /// The key's name looks like it holds a secret (shown as "set", never as a value).
 fn secret_like(key: &str) -> bool {
     let k = key.to_ascii_lowercase();

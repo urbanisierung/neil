@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 ///   process is only a client.
 /// * `Local`: `claude` itself in a chosen working directory on this machine — the agent's
 ///   tools (Bash, edits) act on this machine and can run local CLIs.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Location {
@@ -48,6 +49,7 @@ impl std::str::FromStr for Location {
 /// * `Claude`: Claude Code (`claude`, cloud or local).
 /// * `Opencode`: the opencode TUI (`opencode`), local only. Neil cannot read its permission
 ///   prompts or context usage off the screen; see docs/OPENCODE.md.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Agent {
@@ -97,6 +99,7 @@ impl std::str::FromStr for Agent {
 /// explicitly per profile and lets the agent run any command on this machine without asking.
 // VERIFY against `claude --help`: `--permission-mode` takes acceptEdits | bypassPermissions |
 // default | plan.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PermissionMode {
     /// Claude asks before edits and commands (Neil surfaces the prompts as usual).
