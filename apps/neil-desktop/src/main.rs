@@ -27,6 +27,8 @@ mod plugin;
 #[cfg(feature = "gui")]
 mod search_corpus;
 mod sessions;
+#[cfg(feature = "gui")]
+mod slack_post;
 mod source;
 mod subscribe;
 #[cfg(feature = "gui")]
@@ -1189,6 +1191,7 @@ fn gui_handle(
             tokio::runtime::Handle::current(),
         )),
         organize: Some(organize::gui_hooks(w)),
+        slack: Some(slack_post::gui_hooks(w)),
     }
 }
 

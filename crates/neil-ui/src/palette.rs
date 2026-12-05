@@ -315,6 +315,7 @@ fn commands(
     add("Notification trace", "view", Action::ToggleNotices);
     add("Charts", "view", Action::OpenCharts);
     add("Organize sessions", "view", Action::OpenOrganize);
+    add("Post to Slack thread", "view", Action::OpenSlackThread);
     add("Workflow log", "view", Action::ToggleWfLog);
     let theme = if st.light_theme {
         "Switch to dark theme"

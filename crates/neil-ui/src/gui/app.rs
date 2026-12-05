@@ -116,6 +116,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::OpenCapabilities
         | Cmd::OpenCharts
         | Cmd::OpenOrganize
+        | Cmd::OpenSlackThread(_)
         | Cmd::OpenCloudGuide
         | Cmd::ConfigureWithClaude(_)
         | Cmd::ApplyQuickFix(_)
@@ -1360,6 +1361,10 @@ fn Main() -> Element {
                     super::organize::open(ui);
                     continue;
                 }
+                Cmd::OpenSlackThread(p) => {
+                    super::slack_thread::open(ui, p);
+                    continue;
+                }
                 Cmd::OpenCapabilities => {
                     super::capabilities::open(&mut ui.write());
                     continue;
@@ -1968,6 +1973,9 @@ fn Main() -> Element {
             if super::organize::key(ui, &c) {
                 return;
             }
+            if super::slack_thread::key(ui, &c, typed) {
+                return;
+            }
             if super::capabilities::key(&mut ui, &c, typed, &dispatch, &h.rt) {
                 return;
             }
@@ -2364,6 +2372,7 @@ fn Main() -> Element {
     let guide_view = super::cloud_guide::screen_view(&st);
     let mem_view = super::memory::screen_view(&st);
     let org_view = super::organize::screen_view(&st);
+    let slack_view = super::slack_thread::screen_view(&st);
     // Over a modal the toast must stay readable: drawn after it.
     let toast_top = setup_view.is_some()
         || safe_view.is_some()
@@ -2610,6 +2619,9 @@ fn Main() -> Element {
             }
             if let Some(v) = org_view {
                 super::organize::OrganizeOverlay { v }
+            }
+            if let Some(v) = slack_view {
+                super::slack_thread::SlackThreadOverlay { v }
             }
             if let Some(v) = mem_view {
                 super::memory::MemoryOverlay { v }

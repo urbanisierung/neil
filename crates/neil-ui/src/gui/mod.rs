@@ -11,6 +11,7 @@ mod integrations;
 mod memory;
 mod organize;
 mod setup;
+mod slack_thread;
 mod terminal;
 mod triage;
 mod views;
@@ -251,6 +252,18 @@ pub struct OrganizeHooks {
     pub dismiss: Arc<dyn Fn(String) -> Result<String, String> + Send + Sync>,
 }
 
+/// How a Slack post ended (`crate::slack_thread`).
+pub type SlackResult = crate::slack_thread::SlackOutcome;
+
+/// The "Post to Slack thread" dialog's side of the app. Both hooks block; the window calls
+/// them on `rt.spawn_blocking`. Posting goes through Claude's Slack connector.
+pub struct SlackHooks {
+    /// Post the root and then its first thread reply: `(channel, root, thread)`.
+    pub post: Arc<dyn Fn(String, String, String) -> SlackResult + Send + Sync>,
+    /// Post only the thread reply under an existing root: `(channel, root ts, thread)`.
+    pub retry: Arc<dyn Fn(String, String, String) -> SlackResult + Send + Sync>,
+}
+
 /// Everything the GUI needs; built by `neil-desktop::wire`.
 pub struct GuiHandle {
     pub cfg: Arc<Config>,
@@ -303,6 +316,8 @@ pub struct GuiHandle {
     pub cloud_guide: Option<CloudGuideHooks>,
     /// "Organize sessions" (`None`: the entry says it is not available).
     pub organize: Option<OrganizeHooks>,
+    /// "Post to Slack thread" (`None`: the entry says it is not available).
+    pub slack: Option<SlackHooks>,
 }
 
 /// Loads one view's data (`hub::<view>::load` in the app). Called on a blocking thread.

@@ -473,6 +473,8 @@ pub struct UiState {
     pub memory: Option<crate::views::diary::memory::MemoryUi>,
     /// The "Organize sessions" overlay while it is open (`organize.rs`).
     pub organize: Option<crate::organize::OrganizeUi>,
+    /// The "Post to Slack thread" dialog while it is open (`slack_thread.rs`).
+    pub slack_thread: Option<crate::slack_thread::SlackThreadUi>,
     /// The charts overlay while it is open.
     pub charts: Option<crate::chart::ChartsUi>,
     /// Session info panel (`Shift+S`) instead of the inspector.

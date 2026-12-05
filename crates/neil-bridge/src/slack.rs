@@ -263,7 +263,8 @@ pub fn parse_reply(stdout: &str, asked_channel: &str) -> Result<Posted, String> 
     let (Some(a), Some(b)) = (a, b) else {
         return Err("answer is not the JSON asked".into());
     };
-    let v: Value = serde_json::from_str(&text[a..=b]).map_err(|_| "answer is not the JSON asked")?;
+    let v: Value =
+        serde_json::from_str(&text[a..=b]).map_err(|_| "answer is not the JSON asked")?;
     if v.get("ok").and_then(Value::as_bool) != Some(true) {
         let e = v.get("error").and_then(Value::as_str).unwrap_or("unknown");
         return Err(e.chars().take(200).collect());
@@ -431,11 +432,26 @@ mod tests {
         let m = MockSlack::new();
         let red = Redactor::default();
         for p in [
-            ThreadPost { channel: "".into(), ..post() },
-            ThreadPost { channel: "a b; rm".into(), ..post() },
-            ThreadPost { root: "  ".into(), ..post() },
-            ThreadPost { thread: "x\u{1b}[31m".into(), ..post() },
-            ThreadPost { root: "x".repeat(MAX_ROOT + 1), ..post() },
+            ThreadPost {
+                channel: "".into(),
+                ..post()
+            },
+            ThreadPost {
+                channel: "a b; rm".into(),
+                ..post()
+            },
+            ThreadPost {
+                root: "  ".into(),
+                ..post()
+            },
+            ThreadPost {
+                thread: "x\u{1b}[31m".into(),
+                ..post()
+            },
+            ThreadPost {
+                root: "x".repeat(MAX_ROOT + 1),
+                ..post()
+            },
         ] {
             assert!(matches!(
                 post_root_with_thread(&m, &red, &p).await,
@@ -448,7 +464,10 @@ mod tests {
     #[tokio::test]
     async fn text_and_errors_are_redacted() {
         let m = MockSlack::new();
-        m.fail_next(&[None, Some("bad token ghp_abcdefghijklmnopqrstuvwxyz0123456789")]);
+        m.fail_next(&[
+            None,
+            Some("bad token ghp_abcdefghijklmnopqrstuvwxyz0123456789"),
+        ]);
         let p = ThreadPost {
             thread: "key ghp_abcdefghijklmnopqrstuvwxyz0123456789".into(),
             ..post()
@@ -463,7 +482,10 @@ mod tests {
     #[tokio::test]
     async fn retry_rejects_bad_reference() {
         let m = MockSlack::new();
-        let bad = Posted { channel: "C1".into(), ts: "nope".into() };
+        let bad = Posted {
+            channel: "C1".into(),
+            ts: "nope".into(),
+        };
         assert!(matches!(
             retry_thread(&m, &Redactor::default(), &bad, "x").await,
             Err(SlackPostError::Invalid(_))
@@ -492,18 +514,29 @@ mod tests {
         ));
         let c = ClaudeSlack::new(f.clone(), "claude.ai Slack", "haiku", 0.05);
         let r = c.post_message("#dev", "hi \"there\"", None).await.unwrap();
-        assert_eq!(r, Posted { channel: "C0123ABCD".into(), ts: "1712345678.000200".into() });
+        assert_eq!(
+            r,
+            Posted {
+                channel: "C0123ABCD".into(),
+                ts: "1712345678.000200".into()
+            }
+        );
         let argv = f.0.lock().unwrap()[0].join(" ");
         assert!(argv.contains("--allowedTools mcp__claude_ai_Slack__slack_send_message"));
         assert!(argv.contains("--permission-mode dontAsk"));
-        assert!(argv.contains(r#"\"there\""#), "text is a JSON string: {argv}");
+        assert!(
+            argv.contains(r#"\"there\""#),
+            "text is a JSON string: {argv}"
+        );
         assert!(!argv.contains("thread_ts"));
     }
 
     #[test]
     fn parse_reply_fails_closed() {
         assert!(parse_reply("not json", "C1").is_err());
-        assert!(parse_reply(&envelope("{\"ok\":false,\"error\":\"nope\"}"), "C1") == Err("nope".into()));
+        assert!(
+            parse_reply(&envelope("{\"ok\":false,\"error\":\"nope\"}"), "C1") == Err("nope".into())
+        );
         assert!(parse_reply(&envelope("{\"ok\":true,\"ts\":\"x\"}"), "C1").is_err());
         assert!(parse_reply(&envelope("sorry"), "C1").is_err());
         let bad = serde_json::json!({"is_error":true,"result":"x"}).to_string();

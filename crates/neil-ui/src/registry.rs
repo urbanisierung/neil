@@ -991,6 +991,17 @@ const CORE: &[ActionSpec] = &[
         NO
     ),
     sp!(
+        Action::OpenSlackThread,
+        "open_slack_thread",
+        "post to Slack thread: a root message and its first reply",
+        &[],
+        G,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
         Action::OpenOrganize,
         "open_organize",
         "organize sessions: accept or dismiss grouping suggestions",
@@ -1930,6 +1941,7 @@ kinds! {
     Action::OpenMemory => "OpenMemory",
     Action::OpenCharts => "OpenCharts",
     Action::OpenOrganize => "OpenOrganize",
+    Action::OpenSlackThread => "OpenSlackThread",
     Action::AnswerOption(_) => "AnswerOption",
     Action::OpenPr => "OpenPr",
     Action::ToggleCollapse => "ToggleCollapse",

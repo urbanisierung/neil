@@ -724,7 +724,7 @@ pub static ALL: &[Capability] = &[
     Capability {
         id: "integrations.slack",
         title: "Slack",
-        summary: "Slack comes through Claude's own Slack connector; Neil only shows its state.",
+        summary: "Slack via Claude's connector: Neil shows its state and posts a root with a thread reply.",
         category: Category::Integrations,
         sections: &[],
         files: &[],

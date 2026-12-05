@@ -39,6 +39,7 @@ pub mod render;
 pub mod search;
 pub mod search_all;
 pub mod setup;
+pub mod slack_thread;
 pub mod slash;
 pub mod termkeys;
 pub mod textfield;

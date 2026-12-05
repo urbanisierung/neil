@@ -268,6 +268,7 @@ fn the_config_names_are_the_ones_users_already_have() {
         "add_learning",
         "open_memory",
         "open_organize",
+        "open_slack_thread",
         "open_charts",
         "diary.topic",
         "diary.learning",

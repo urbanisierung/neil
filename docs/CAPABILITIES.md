@@ -36,7 +36,7 @@ new config section or command without an entry there fails CI.
 | Integrations hub | One place to see, set up and test everything Neil talks to. | - | `connect` | [INTEGRATIONS.md](INTEGRATIONS.md) |
 | GitHub (gh) | Show pull request status and review comments using your gh login. | - | - | [INTEGRATIONS.md](INTEGRATIONS.md) |
 | Narro browser checks | Let Claude check a web page in a real browser, only on hosts you allow. | `integrations` | - | [NARRO.md](NARRO.md) |
-| Slack | Slack comes through Claude's own Slack connector; Neil only shows its state. | - | - | [SLACK_THREADS.md](SLACK_THREADS.md) |
+| Slack | Slack via Claude's connector: Neil shows its state and posts a root with a thread reply. | - | - | [SLACK_THREADS.md](SLACK_THREADS.md) |
 | anu.network | Read signals from anu and post with a preview first; keys stay in the keychain. | - | `anu` | [ANU.md](ANU.md) |
 | Old bridges | The old [bridges] section is accepted and ignored so older files still load. | `bridges` | - | [SLACK_THREADS.md](SLACK_THREADS.md) |
 | CLI tools | Register command-line tools Claude may use, with allowed arguments and no loose secrets. | - | `tools` | [TOOLS.md](TOOLS.md) |

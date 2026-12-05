@@ -12,7 +12,7 @@ Neil only looks, and says what it found:
 | `neil connect slack` | the same, what was found and where, exit 0 (3 if Claude says it needs signing in, 1 if the server fails) |
 | `neil doctor` | one line: `slack: via Claude (<server name>)` or `disabled for now` |
 
-It is read-only: nothing can be set, stored or switched for Slack in Neil. Sign in to the
+Neil stores no Slack setting, token or webhook; nothing can be set or switched for Slack in Neil. Sign in to the
 connector, or change it, in Claude.
 
 ## How Neil finds it
@@ -31,6 +31,36 @@ Only names and addresses are read, never a header or an environment value.
 
 In Claude: add a Slack connector (claude.ai Settings, Connectors) or run
 `claude mcp add` for a Slack MCP server. Then open the hub and press `r`.
+
+## Post to a Slack thread (for Claude in Slack)
+
+Palette: **Post to Slack thread**. One dialog, three fields:
+
+| Field | Use |
+|---|---|
+| Channel | an id (`C0123ABCD`) or a name (`#team-dev`) |
+| Root message | short, ≤1000 characters: the summary or the mention, e.g. `@Claude look at PR 12` |
+| Thread reply | the details, ≤8000 characters, posted at once as the first reply in the root's thread |
+
+It starts from the selected session (root `@Claude <title>`, thread: title and PR numbers; never a
+local path). `Tab` moves, `Enter` on the thread field posts (`Shift+Enter` is a new line),
+`Esc` cancels.
+
+- **Core API** (`neil-bridge`): `post_root_with_thread(poster, redactor, ThreadPost) -> Posted
+  { channel, ts }` (the root's), `retry_thread(poster, redactor, &Posted, text)`. `SlackPoster` is
+  the trait; `MockSlack` records calls and can script failures; `ClaudeSlack` is the real one.
+- **No token in Neil.** `ClaudeSlack` runs the user's own `claude -p` (cwd: Neil's data folder,
+  `--tools ""`, `--setting-sources user`, `dontAsk`) with exactly one tool allowed:
+  `mcp__<server>__slack_send_message`. The text goes into the prompt as a JSON string (data, not
+  instructions). It makes two runs, root first, then the reply with the root's `ts`. Neil
+  finds the server name the same way the hub does. Posting costs two small model runs
+  (`haiku`, ≤ 0.10 USD each cap).
+- **Checks before anything leaves:** channel shape, non-empty, no control characters (newline and
+  tab allowed), length limits, then the redactor. Invalid input sends nothing.
+- **Partial failure.** Root failed: nothing is in Slack, the form keeps your text. Root posted
+  but the reply failed: the dialog says so with the channel and ts, and `r` posts the reply
+  only (never a second root). If the retry fails too, `r` is offered again.
+- The UI call runs off the UI thread; the window stays responsive while Claude works.
 
 ## Removed
 

@@ -134,6 +134,8 @@ pub enum Cmd {
     OpenCharts,
     /// Open the "Organize sessions" overlay (the shell fills it).
     OpenOrganize,
+    /// Open the "Post to Slack thread" dialog, prefilled from the selected session.
+    OpenSlackThread(crate::slack_thread::Prefill),
     /// Open the "Try cloud discovery" guide (the shell runs its checks off the UI thread).
     OpenCloudGuide,
     /// "Configure with Claude" for one capability or (`None`) everything. Slice 5 starts the
@@ -176,6 +178,29 @@ fn selected_view(st: &mut UiState, ctx: &ReduceCtx) -> Option<SessionView> {
         st.toast = Some(Toast::warn("No session selected"));
     }
     v
+}
+
+/// The Slack dialog's start text from the selected session (nothing private: the title and
+/// PR numbers only, never a local path). Empty without a session.
+fn slack_prefill(v: Option<&SessionView>) -> crate::slack_thread::Prefill {
+    let Some(v) = v else {
+        return Default::default();
+    };
+    let title: String = v
+        .title
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(120)
+        .collect();
+    let mut thread = format!("Session: {title}\n");
+    for p in v.prs.iter().take(5) {
+        thread.push_str(&format!("PR: {}#{} ({})\n", p.repo, p.number, p.stage));
+    }
+    crate::slack_thread::Prefill {
+        channel: String::new(),
+        root: format!("@Claude {title}"),
+        thread: thread.trim_end().to_string(),
+    }
 }
 
 fn active(status: &str) -> bool {
@@ -634,6 +659,10 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         Action::OpenIntegrations(id) => vec![Cmd::OpenIntegrations(id)],
         Action::OpenCharts => vec![Cmd::OpenCharts],
         Action::OpenOrganize => vec![Cmd::OpenOrganize],
+        Action::OpenSlackThread => {
+            let v = st.selected.as_ref().and_then(|id| (ctx.view)(id));
+            vec![Cmd::OpenSlackThread(slack_prefill(v.as_ref()))]
+        }
         Action::OpenCapabilities => {
             st.help = false;
             vec![Cmd::OpenCapabilities]

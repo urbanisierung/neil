@@ -23,6 +23,7 @@
 #   ONLY=cloudguide scripts/ui-shots.sh # the "Try cloud discovery" guide: top, a failing step, the hook step (144-146)
 #   ONLY=cloudapi scripts/ui-shots.sh # the session list of the claude login (`cloud_api`): tree, a real child, a phone session (150-152)
 #   ONLY=handoff scripts/ui-shots.sh  # a cloud session asks to run locally: card + usage pill, the local terminal, the result preview (154-156), the needs-me queue (159)
+#   ONLY=slack scripts/ui-shots.sh    # the "Post to Slack thread" dialog: filled form, partial failure with retry (220-221)
 #   ONLY=ledger scripts/ui-shots.sh   # the Ledger view (126-129)
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
@@ -667,6 +668,17 @@ key Escape; sleep 0.6
 key ctrl+p; typ "/clear"; key Return; sleep 1.0
 shot 193-slash-confirm           # /clear cannot be undone: asked first
 key Escape
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == slack ]]; then
+# --- slack: post a root message and its first thread reply (docs/SLACK_THREADS.md) ----------
+launch demo; fit "$W" "$H"; sleep 1.5
+key ctrl+p; typ "Post to Slack"; key Return; sleep 1.0
+typ "#team-dev"; key Tab; typ "@Claude CI is red on PR 12, please look"; key Tab
+typ "Details: the build job fails in crate neil-ui; last green commit was a1b2c3d."; sleep 0.8
+shot 220-slack-thread-dialog      # channel, short root, thread details; nothing is sent yet
+key Return; sleep 1.2
+shot 221-slack-thread-partial     # demo: root posted, reply failed; r retries the reply only
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == rail ]]; then

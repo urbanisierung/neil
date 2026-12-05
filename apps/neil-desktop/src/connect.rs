@@ -356,6 +356,14 @@ fn claude_run_of(cfg: &Config, profile: &str, home: &Path) -> ClaudeRun {
     neil_core::onboard::claude_run(cfg, profile, home, std::env::vars())
 }
 
+/// The Slack connector's server name for `profile` (read only, like the hub); blocks on
+/// `claude mcp list`, so call it off the UI thread.
+#[cfg(feature = "gui")]
+pub(crate) fn slack_server(cfg: &Config, profile: &str) -> Option<String> {
+    let run = claude_run_of(cfg, profile, &home());
+    slack_via(&SystemSlackSource, &run).map(|v| v.name)
+}
+
 fn gather_with(ctx: &Ctx, cfg: &Config, profile: &str, probes: bool) -> Facts {
     let p = SystemProbe;
     let home = home();
