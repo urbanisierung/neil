@@ -135,6 +135,8 @@ pub enum Cmd {
     OpenCapabilities,
     /// Open the feedback dialog (the shell gathers the environment facts off the UI thread).
     OpenFeedback,
+    /// Open the feedback dialog on the agent draft with this id.
+    OpenFeedbackDraft(String),
     /// Open the charts overlay (the shell fills it).
     OpenCharts,
     /// Open the "Organize sessions" overlay (the shell fills it).
@@ -695,6 +697,14 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         Action::SendFeedback => {
             st.help = false;
             vec![Cmd::OpenFeedback]
+        }
+        Action::OpenFeedbackDraft(id) => {
+            if !st.feedback_drafts.iter().any(|d| d.id == id) {
+                return toast(st, "That feedback draft is gone");
+            }
+            st.mode = Mode::Normal;
+            st.help = false;
+            vec![Cmd::OpenFeedbackDraft(id)]
         }
         Action::OpenHelp => {
             st.capabilities = None;

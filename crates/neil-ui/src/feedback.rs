@@ -41,6 +41,14 @@ pub enum FeedbackEvent {
     Open(String),
     /// Not ready to send (what is missing).
     Invalid(&'static str),
+    /// Draft title and details with the AI: the shell runs it off the UI thread and answers
+    /// with [`FeedbackUi::apply_draft`] or [`FeedbackUi::draft_failed`].
+    Draft {
+        kind: Kind,
+        note: String,
+    },
+    /// Throw away the agent draft this dialog shows (its id), then close.
+    Discard(String),
 }
 
 #[derive(Clone, Debug)]
@@ -53,6 +61,12 @@ pub struct FeedbackUi {
     pub env: EnvFacts,
     /// `$HOME` of this process, so its paths are hidden in the text.
     pub home: Option<String>,
+    /// A drafting run is under way (keys that start another are ignored).
+    pub busy: bool,
+    /// Where the text came from: "Drafted by AI", "Plain template: ...", "Agent draft from X".
+    pub note: Option<String>,
+    /// The agent draft this dialog shows; opening the issue (or discarding) removes it.
+    pub draft_id: Option<String>,
 }
 
 /// What the overlay draws.
@@ -70,6 +84,8 @@ pub struct FeedbackView {
     pub truncated: bool,
     pub url_len: usize,
     pub can_send: bool,
+    pub busy: bool,
+    pub note: Option<String>,
     pub hints: Vec<Hint>,
 }
 
@@ -83,7 +99,43 @@ impl FeedbackUi {
             focus: Field::Title,
             env,
             home,
+            busy: false,
+            note: None,
+            draft_id: None,
         }
+    }
+
+    /// The dialog for a draft an agent left: kind, title and text filled, ready to review.
+    pub fn from_agent(
+        d: &neil_runner::feedback::AgentDraft,
+        env: EnvFacts,
+        home: Option<String>,
+    ) -> Self {
+        let mut u = Self::new(d.kind, env, home);
+        u.title = d.title.clone();
+        u.text = d.body.clone();
+        u.focus = Field::Send;
+        u.note = Some(format!(
+            "Draft from {}: review and edit it. Nothing is sent until you open it.",
+            d.agent
+        ));
+        u.draft_id = Some(d.id.clone());
+        u
+    }
+
+    /// Puts a drafted title and text into the dialog (the user can still edit both).
+    pub fn apply_draft(&mut self, title: String, text: String, note: String) {
+        self.title = title;
+        self.text = text;
+        self.note = Some(note);
+        self.busy = false;
+        self.focus = Field::Send;
+    }
+
+    /// The drafting run could not be started or failed; the dialog stays as it was.
+    pub fn draft_failed(&mut self, why: String) {
+        self.busy = false;
+        self.note = Some(why);
     }
 
     pub fn built(&self) -> Built {
@@ -125,6 +177,28 @@ impl FeedbackUi {
                 return FeedbackEvent::None;
             }
             "enter" if c.ctrl => return self.send(),
+            "g" if c.ctrl => {
+                if self.busy {
+                    return FeedbackEvent::None;
+                }
+                self.busy = true;
+                self.note = Some("Drafting with AI...".into());
+                // The note is what the user typed so far: details, else the title.
+                let note = if self.text.trim().is_empty() {
+                    self.title.clone()
+                } else {
+                    self.text.clone()
+                };
+                return FeedbackEvent::Draft {
+                    kind: self.kind,
+                    note,
+                };
+            }
+            "d" if c.ctrl => {
+                if let Some(id) = self.draft_id.clone() {
+                    return FeedbackEvent::Discard(id);
+                }
+            }
             _ => {}
         }
         match self.focus {
@@ -183,10 +257,18 @@ impl FeedbackUi {
     pub fn view(&self) -> FeedbackView {
         let b = self.built();
         let hidden = b.scrubbed.summary();
-        let hints = vec![
+        let mut hints = vec![
             Hint {
                 keys: "Tab".into(),
                 label: "next field".into(),
+            },
+            Hint {
+                keys: "Ctrl+G".into(),
+                label: if self.title.is_empty() && self.text.is_empty() {
+                    "draft with AI".into()
+                } else {
+                    "redraft with AI".into()
+                },
             },
             Hint {
                 keys: "Ctrl+Enter".into(),
@@ -197,6 +279,15 @@ impl FeedbackUi {
                 label: "cancel".into(),
             },
         ];
+        if self.draft_id.is_some() {
+            hints.insert(
+                3,
+                Hint {
+                    keys: "Ctrl+D".into(),
+                    label: "discard draft".into(),
+                },
+            );
+        }
         FeedbackView {
             kind: self.kind,
             title: self.title.clone(),
@@ -212,6 +303,8 @@ impl FeedbackUi {
             truncated: b.truncated,
             url_len: b.url.len(),
             can_send: self.ready().is_ok(),
+            busy: self.busy,
+            note: self.note.clone(),
             hints,
         }
     }

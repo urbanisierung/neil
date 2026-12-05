@@ -14,6 +14,42 @@ sends nothing itself and uses no token: it opens a **prefilled new-issue page** 
   details (or takes `--title`, `--text`, or a piped file: first line is the title).
   `--print` prints the link instead of opening it. `--no-env` leaves out the environment.
 
+### Let the AI write it
+
+You only need a kind and, if you like, a short note. In the dialog press `Ctrl+G` ("draft
+with AI"): Neil asks your own `claude -p --model haiku` (the same cheap path as session names)
+for a title and details and shows them in the preview. Edit them, or press `Ctrl+G` again to
+get a new draft. The model gets **only** your note (scrubbed as below) and the environment
+facts listed below; never a session, repository, path, config or log. Its answer is scrubbed
+again. A draft counts as one run against the shared daily limit
+(`organize.max_per_day`). Without `claude`, or when the limit is used up, Neil fills a plain
+template from your own words instead, and says so. Nothing is sent until you open the issue.
+
+### Agents can leave a draft
+
+An agent (or a script) can write feedback for you:
+
+```sh
+echo "Short title on the first line
+What happened and what would help." | neil feedback draft --kind bug --text -
+```
+
+`--kind` is `bug`, `feature` or `improvement`; `--text -` reads stdin (or pass the text
+directly); `--agent NAME` labels it. Neil scrubs and size-caps the text (3000 characters),
+stores at most **5 drafts per day**, and puts a row "Feedback draft from NAME" in the
+needs-me queue. You open it, edit it (or press `Ctrl+D` to discard it), and open the
+prefilled issue with `Ctrl+Enter`. The command never opens a browser and never submits. The
+text is data: Neil never gives it to a model or runs anything from it.
+
+Paste this into your `CLAUDE.md` so agents know the command:
+
+```md
+## Feedback to Neil
+If you find a bug in Neil, or have an idea for it, leave a draft for the user (never submit):
+`printf '%s\n%s\n' "<one-line title>" "<what happened / what would help>" | neil feedback draft --kind bug|feature|improvement --text - --agent "<your name>"`
+Write plain facts only. No secrets, paths, repository names or session content. Max 5 per day.
+```
+
 | Kind | Issue form | Label |
 |---|---|---|
 | Bug | `bug.yml` | `bug` |

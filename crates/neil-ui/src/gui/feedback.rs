@@ -29,12 +29,81 @@ pub(crate) fn open(mut ui: Signal<UiState>) {
     });
 }
 
+/// `Cmd::OpenFeedbackDraft`: the dialog filled with an agent's draft, ready to review.
+pub(crate) fn open_draft(mut ui: Signal<UiState>, id: String) {
+    let h = handle();
+    let Some(fb) = h.feedback.as_ref() else {
+        return;
+    };
+    let Some(d) = ui
+        .peek()
+        .feedback_drafts
+        .iter()
+        .find(|d| d.id == id)
+        .cloned()
+    else {
+        ui.write().toast = Some(Toast::warn("That feedback draft is gone"));
+        return;
+    };
+    let env = fb.env.clone();
+    let task = h.rt.spawn_blocking(move || env());
+    spawn(async move {
+        match tokio::task::unconstrained(task).await {
+            Ok(facts) => {
+                let home = std::env::var("HOME")
+                    .or_else(|_| std::env::var("USERPROFILE"))
+                    .ok();
+                ui.write().feedback = Some(FeedbackUi::from_agent(&d, facts, home));
+            }
+            Err(_) => ui.write().toast = Some(Toast::error("Could not read the environment")),
+        }
+    });
+}
+
+/// Ctrl+G: draft with the model off the UI thread, then fill the dialog.
+fn draft(mut ui: Signal<UiState>, kind: Kind, note: String) {
+    let h = handle();
+    let env = ui
+        .peek()
+        .feedback
+        .as_ref()
+        .filter(|f| f.include_env)
+        .map(|f| f.env.clone());
+    let Some(fb) = h.feedback.as_ref() else {
+        return;
+    };
+    let f = fb.draft.clone();
+    let task = h.rt.spawn_blocking(move || f(kind, note, env));
+    spawn(async move {
+        let r = tokio::task::unconstrained(task).await;
+        let mut w = ui.write();
+        let Some(d) = w.feedback.as_mut() else {
+            return;
+        };
+        match r {
+            Ok(x) => d.apply_draft(x.title, x.body, x.note),
+            Err(_) => d.draft_failed("Drafting failed; write it yourself".into()),
+        }
+    });
+}
+
+/// Forget an agent draft (after it was opened or discarded) off the UI thread.
+fn forget(mut ui: Signal<UiState>, id: String) {
+    ui.write().feedback_drafts.retain(|d| d.id != id);
+    let h = handle();
+    if let Some(fb) = h.feedback.as_ref() {
+        let f = fb.remove.clone();
+        h.rt.spawn_blocking(move || f(&id));
+    }
+}
+
 /// A key while the dialog is open (it is modal). Returns whether the key was its own.
 pub(crate) fn key(ui: &mut Signal<UiState>, c: &KeyChord, typed: Option<&str>) -> bool {
     let mut w = ui.write();
     let Some(f) = w.feedback.as_mut() else {
         return false;
     };
+    let draft_id = f.draft_id.clone();
     let ev = f.key(c, typed);
     match ev {
         FeedbackEvent::None => {}
@@ -43,7 +112,21 @@ pub(crate) fn key(ui: &mut Signal<UiState>, c: &KeyChord, typed: Option<&str>) -
         FeedbackEvent::Open(url) => {
             w.feedback = None;
             drop(w);
+            // The user opened it: the draft has done its job.
+            if let Some(id) = draft_id {
+                forget(*ui, id);
+            }
             open_link(*ui, url);
+        }
+        FeedbackEvent::Draft { kind, note } => {
+            drop(w);
+            draft(*ui, kind, note);
+        }
+        FeedbackEvent::Discard(id) => {
+            w.feedback = None;
+            drop(w);
+            forget(*ui, id);
+            ui.write().toast = Some(Toast::ok("Draft discarded"));
         }
     }
     true
@@ -132,6 +215,7 @@ pub(crate) fn FeedbackOverlay(v: FeedbackView) -> Element {
                                 div { class: "view-line", key: "{i}", "{l}" }
                             }
                         }
+                        if let Some(n) = v.note.clone() { div { class: "setup-note", "{n}" } }
                         if !v.hidden.is_empty() { div { class: "setup-note fb-hidden", "{v.hidden}" } }
                         if v.truncated { div { class: "setup-note fb-hidden", "Text cut to fit the link." } }
                         div { class: "hub-hint", "link: {v.url_len} bytes" }

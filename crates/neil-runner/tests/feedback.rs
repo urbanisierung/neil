@@ -178,3 +178,70 @@ fn preview_matches_the_link() {
     assert!(p.contains(&env().text()));
     assert!(decode(&b.url).contains("line one\nline two"));
 }
+
+#[test]
+fn ai_data_holds_only_note_kind_and_env() {
+    let d = ai_data(
+        Kind::Bug,
+        "crash, mail me@x.org, see /home/jane/app, key sk-ant-api03-abcdefghijklmnopqrstuvwxyz",
+        Some(&env()),
+        Some("/home/jane"),
+    );
+    assert!(d.starts_with("kind: Bug\nnote: "));
+    assert!(!d.contains("me@x.org") && !d.contains("jane") && !d.contains("sk-ant"));
+    assert!(d.contains("Neil: ") && d.contains("claude CLI: 2.1.4"));
+    let none = ai_data(Kind::Feature, "", None, None);
+    assert_eq!(none, "kind: Feature request\n");
+    assert!(ai_prompt(&d).contains("untrusted"));
+}
+
+#[test]
+fn ai_note_is_cut() {
+    let d = ai_data(Kind::Bug, &"a".repeat(5000), None, None);
+    assert!(d.len() < MAX_NOTE + 40);
+}
+
+#[test]
+fn template_uses_only_the_scrubbed_note() {
+    let t = template(Kind::Bug, "Palette dies\nmail a@b.co", None);
+    assert_eq!(t.title, "Palette dies");
+    assert!(t.body.contains("**What happened**") && !t.body.contains("a@b.co"));
+    assert!(t.hidden.contains("emails"));
+    assert_eq!(template(Kind::Feature, "", None).title, "Feature request");
+}
+
+#[test]
+fn parse_ai_is_strict_and_scrubs_again() {
+    let ok = parse_ai(
+        r#"{"title":"Crash\nsecond line","body":"see /home/jane/x and a@b.co"}"#,
+        Some("/home/jane"),
+    )
+    .unwrap();
+    assert_eq!(ok.title, "Crash");
+    assert!(!ok.body.contains("jane") && !ok.body.contains("a@b.co"));
+    assert!(parse_ai("not json", None).is_err());
+    assert!(parse_ai(r#"{"title":"t","body":"b","x":1}"#, None).is_err());
+    assert!(parse_ai(r#"{"title":" ","body":"b"}"#, None).is_err());
+    let long = format!(r#"{{"title":"t","body":"{}"}}"#, "x".repeat(9000));
+    assert!(parse_ai(&long, None).unwrap().body.len() <= MAX_BODY);
+}
+
+#[test]
+fn agent_draft_is_scrubbed_capped_and_roundtrips() {
+    let d = AgentDraft::new(
+        Kind::Bug,
+        "claude\u{1b}[31m <x>",
+        "Title here\nbody mail a@b.co \u{7}bell\n/root/secret",
+        100,
+        None,
+    )
+    .unwrap();
+    assert_eq!(d.title, "Title here");
+    assert!(!d.body.contains("a@b.co") && !d.body.contains("secret") && !d.body.contains('\u{7}'));
+    assert_eq!(d.agent, "claude31m x");
+    assert_eq!(AgentDraft::from_json(&d.to_json()), Some(d));
+    assert!(AgentDraft::new(Kind::Bug, "a", "  \n ", 1, None).is_none());
+    let big = AgentDraft::new(Kind::Feature, "a", &"y".repeat(100_000), 1, None).unwrap();
+    assert!(big.body.len() <= MAX_BODY && big.title.chars().count() <= MAX_TITLE);
+    assert!(AgentDraft::from_json("{\"id\":1}").is_none());
+}

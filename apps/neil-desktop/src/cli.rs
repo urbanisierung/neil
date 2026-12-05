@@ -159,7 +159,10 @@ pub enum Cmd {
     /// Give a session a manual name (always wins over an AI name)
     Rename { session: String, title: String },
     /// Send feedback to the Neil project: opens a prefilled GitHub issue to review and submit (docs/FEEDBACK.md)
+    #[command(args_conflicts_with_subcommands = true)]
     Feedback {
+        #[command(subcommand)]
+        sub: Option<FeedbackCmd>,
         /// bug, feature or idea (default: bug)
         kind: Option<String>,
         /// Issue title (asked for when missing)
@@ -621,4 +624,21 @@ pub enum SubCmd {
     Resume { id: String },
     /// Poll one now and print what is new (recorded like a normal tick)
     Check { id: String },
+}
+
+#[derive(Subcommand)]
+pub enum FeedbackCmd {
+    /// For agents: leave a feedback draft in the user's needs-me queue (never opens a browser,
+    /// never submits). The user reviews, edits and opens the issue. 5 per day.
+    Draft {
+        /// bug, feature or improvement
+        #[arg(long)]
+        kind: String,
+        /// The draft: first line is the title. `-` reads stdin.
+        #[arg(long)]
+        text: String,
+        /// Who writes it, shown in the queue (default: agent)
+        #[arg(long)]
+        agent: Option<String>,
+    },
 }

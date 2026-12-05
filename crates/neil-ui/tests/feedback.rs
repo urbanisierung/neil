@@ -11,6 +11,13 @@ fn ui() -> FeedbackUi {
     )
 }
 
+fn ctrl(key: &str) -> KeyChord {
+    KeyChord {
+        ctrl: true,
+        ..KeyChord::plain(key)
+    }
+}
+
 fn k(f: &mut FeedbackUi, key: &str, text: Option<&str>) -> FeedbackEvent {
     f.key(&KeyChord::plain(key), text)
 }
@@ -142,4 +149,97 @@ fn the_palette_offers_it_and_the_action_asks_the_shell() {
     };
     let cmds = neil_ui::reduce(&mut st, Action::SendFeedback, &ctx);
     assert!(matches!(cmds.as_slice(), [Cmd::OpenFeedback]));
+}
+
+#[test]
+fn ctrl_g_asks_for_a_draft_once_and_the_answer_fills_the_dialog() {
+    let mut f = ui();
+    f.focus = Field::Text;
+    type_str(&mut f, "palette loses focus");
+    let ev = f.key(&ctrl("g"), None);
+    assert_eq!(
+        ev,
+        FeedbackEvent::Draft {
+            kind: Kind::Bug,
+            note: "palette loses focus".into()
+        }
+    );
+    assert!(f.busy && f.view().busy);
+    // A second press while the run is under way starts nothing.
+    assert_eq!(f.key(&ctrl("g"), None), FeedbackEvent::None);
+    f.apply_draft(
+        "Palette focus".into(),
+        "Body".into(),
+        "Drafted by AI".into(),
+    );
+    assert!(!f.busy);
+    let v = f.view();
+    assert_eq!(v.note.as_deref(), Some("Drafted by AI"));
+    assert!(v.can_send, "the draft is complete and still editable");
+    f.focus = Field::Title;
+    type_str(&mut f, "!");
+    assert_eq!(f.title, "Palette focus!");
+    // Only a kind: the note is empty and that is allowed.
+    let mut g = ui();
+    g.kind = Kind::Feature;
+    assert_eq!(
+        g.key(&ctrl("g"), None),
+        FeedbackEvent::Draft {
+            kind: Kind::Feature,
+            note: String::new()
+        }
+    );
+    g.draft_failed("no".into());
+    assert!(!g.busy);
+}
+
+#[test]
+fn an_agent_draft_opens_prefilled_and_can_be_discarded() {
+    let d = neil_runner::feedback::AgentDraft::new(
+        Kind::Improvement,
+        "claude",
+        "Faster rail\nThe rail is slow.",
+        5,
+        None,
+    )
+    .unwrap();
+    let mut f = FeedbackUi::from_agent(&d, EnvFacts::new(&["gui"], true, None), None);
+    assert_eq!(
+        (f.kind, f.title.as_str()),
+        (Kind::Improvement, "Faster rail")
+    );
+    assert_eq!(f.draft_id.as_deref(), Some(d.id.as_str()));
+    assert!(f.view().note.unwrap().contains("claude"));
+    assert!(f.view().hints.iter().any(|h| h.keys == "Ctrl+D"));
+    // One action opens the link; the dialog never opens a browser itself.
+    assert!(matches!(
+        f.key(&ctrl("enter"), None),
+        FeedbackEvent::Open(u) if u.starts_with("https://github.com/urbanisierung/neil/issues/new")
+    ));
+    assert_eq!(
+        f.key(&ctrl("d"), None),
+        FeedbackEvent::Discard(d.id.clone())
+    );
+}
+
+#[test]
+fn opening_a_draft_from_the_queue_asks_the_shell_and_a_gone_draft_toasts() {
+    let c = common::cfg();
+    let mut st = UiState::default();
+    let ctx = ReduceCtx {
+        cfg: &c,
+        guard: &|_| None,
+        has_decision: &|_| false,
+        view: &|_| None,
+        screen: &|_| None,
+        now: 0,
+    };
+    neil_ui::reduce(&mut st, Action::OpenFeedbackDraft("x".into()), &ctx);
+    assert!(st.toast.is_some());
+    st.feedback_drafts = neil_runner::feedback::AgentDraft::new(Kind::Bug, "a", "t", 1, None)
+        .into_iter()
+        .collect();
+    let id = st.feedback_drafts[0].id.clone();
+    let cmds = neil_ui::reduce(&mut st, Action::OpenFeedbackDraft(id.clone()), &ctx);
+    assert!(matches!(cmds.as_slice(), [Cmd::OpenFeedbackDraft(i)] if *i == id));
 }

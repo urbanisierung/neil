@@ -256,6 +256,21 @@ fn ui_kv_get_set() {
     assert_eq!(db.ui_kv_get("k").unwrap().as_deref(), Some("2"));
 }
 
+#[test]
+fn ui_kv_list_by_prefix_and_delete() {
+    let db = Db::open_in_memory().unwrap();
+    for (k, v) in [("a.2", "2"), ("a.1", "1"), ("ab", "x"), ("b.1", "3")] {
+        db.ui_kv_set(k, v).unwrap();
+    }
+    let l = db.ui_kv_list("a.").unwrap();
+    assert_eq!(
+        l,
+        vec![("a.1".into(), "1".into()), ("a.2".into(), "2".into())]
+    );
+    db.ui_kv_delete("a.1").unwrap();
+    assert_eq!(db.ui_kv_list("a.").unwrap().len(), 1);
+}
+
 /// A file database has a `query_only` reader: a view setting must go through the writer.
 #[test]
 fn ui_kv_set_works_on_a_file_database() {

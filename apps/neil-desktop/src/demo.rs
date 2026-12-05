@@ -1232,6 +1232,31 @@ pub async fn run() -> Result<ExitCode> {
                     Err("refused".into())
                 }
             }),
+            // No model in the demo: a fixed draft, so the shots are the same everywhere.
+            draft: Arc::new(|kind, note, _env| {
+                let t = neil_runner::feedback::template(kind, &note, None);
+                neil_ui::gui::FeedbackDrafted {
+                    title: if note.trim().is_empty() {
+                        "Palette loses focus after Esc".into()
+                    } else {
+                        t.title
+                    },
+                    body: "After pressing Esc twice in the command palette, the keyboard focus is not on the session list any more. Arrow keys do nothing until I click.\n\nExpected: focus returns to the list.".into(),
+                    note: "Drafted by AI (7 of 10 drafting runs left today). Edit it, or Ctrl+G to draft again.".into(),
+                }
+            }),
+            drafts: Arc::new(|| {
+                neil_runner::feedback::AgentDraft::new(
+                    neil_runner::feedback::Kind::Bug,
+                    "claude (api-refactor)",
+                    "Session list jumps to the top after an answer\nWhen I answer a prompt in the inbox, the rail scrolls to the top and I lose my place.",
+                    crate::ledger_cmd::now_unix() - 600,
+                    None,
+                )
+                .into_iter()
+                .collect()
+            }),
+            remove: Arc::new(|_| {}),
         }),
         cloud_guide: Some(crate::cloud_guide::demo_hooks(
             crate::cloud_guide::demo_start().flatten(),

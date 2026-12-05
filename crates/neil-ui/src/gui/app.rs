@@ -116,6 +116,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::OpenAddTool
         | Cmd::OpenCapabilities
         | Cmd::OpenFeedback
+        | Cmd::OpenFeedbackDraft(_)
         | Cmd::OpenCharts
         | Cmd::OpenOrganize
         | Cmd::OpenSlackThread(_)
@@ -287,6 +288,7 @@ struct BoardRead {
     wf_log: Vec<String>,
     anu: Option<Vec<crate::AnuLine>>,
     notices: Vec<crate::Notice>,
+    feedback_drafts: Vec<neil_runner::feedback::AgentDraft>,
     /// Since when each needs-you session waits (inbox order, auto-advance).
     waits: std::collections::BTreeMap<SessionId, i64>,
     /// Prepared rail search text.
@@ -355,6 +357,11 @@ fn read_board(
         wf_log: (h.wf_log)(),
         anu: h.anu.as_ref().map(|an| (an.list)()),
         notices: (h.notices)(),
+        feedback_drafts: h
+            .feedback
+            .as_ref()
+            .map(|f| (f.drafts)())
+            .unwrap_or_default(),
         views: v,
     }
 }
@@ -772,6 +779,7 @@ fn Main() -> Element {
                         wf_log: wl,
                         anu: al,
                         notices: n,
+                        feedback_drafts: fd,
                         waits,
                         search_idx,
                         tokens,
@@ -820,6 +828,9 @@ fn Main() -> Element {
                         && ui.peek().anu != al
                     {
                         ui.write().anu = al;
+                    }
+                    if ui.peek().feedback_drafts != fd {
+                        ui.write().feedback_drafts = fd;
                     }
                     if ui.peek().notices != n && !matches!(ui.peek().mode, Mode::Notices) {
                         ui.write().notices = n;
@@ -1380,6 +1391,10 @@ fn Main() -> Element {
                 }
                 Cmd::OpenFeedback => {
                     super::feedback::open(ui);
+                    continue;
+                }
+                Cmd::OpenFeedbackDraft(id) => {
+                    super::feedback::open_draft(ui, id);
                     continue;
                 }
                 Cmd::OpenCapabilities => {

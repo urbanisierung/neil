@@ -77,4 +77,20 @@ impl Db {
         )?;
         Ok(())
     }
+
+    /// Rows whose key starts with `prefix`, oldest key first.
+    pub fn ui_kv_list(&self, prefix: &str) -> Result<Vec<(String, String)>> {
+        let c = self.rconn();
+        let mut st = c.prepare(
+            "SELECT key, value FROM ui_kv WHERE substr(key,1,length(?1))=?1 ORDER BY key",
+        )?;
+        let rows = st.query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    pub fn ui_kv_delete(&self, key: &str) -> Result<()> {
+        self.conn()
+            .execute("DELETE FROM ui_kv WHERE key=?1", [key])?;
+        Ok(())
+    }
 }

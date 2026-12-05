@@ -1641,6 +1641,17 @@ const CORE: &[ActionSpec] = &[
         KEYONLY
     ),
     sp!(
+        Action::OpenFeedbackDraft(String::new()),
+        "",
+        "",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        KEYONLY
+    ),
+    sp!(
         Action::OpenPrNum(String::new(), 0),
         "",
         "",
@@ -2014,6 +2025,7 @@ kinds! {
     Action::TogglePerf => "TogglePerf",
     Action::FollowUp => "FollowUp",
     Action::OpenPrNum(..) => "OpenPrNum",
+    Action::OpenFeedbackDraft(_) => "OpenFeedbackDraft",
     Action::MarkDown => "MarkDown",
     Action::MarkUp => "MarkUp",
     Action::Undo => "Undo",

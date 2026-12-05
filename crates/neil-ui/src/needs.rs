@@ -6,6 +6,7 @@
 //! * a cloud session that asks the user to run something locally ([`Kind::Local`]);
 //! * a review that is requested of the user ([`Kind::Review`]);
 //! * a Neil pull request whose checks fail ([`Kind::Checks`]);
+//! * a feedback draft an agent left (`neil feedback draft`, [`Kind::Feedback`]);
 //! * an unread Feed item (a Slack thread, a mention, a plugin event) ([`Kind::Feed`]).
 //!
 //! Nothing is acted on here. Each row names the one action a click or key dispatches; the
@@ -26,6 +27,7 @@ pub enum Kind {
     Local,
     Review,
     Checks,
+    Feedback,
     Feed,
 }
 
@@ -36,6 +38,7 @@ impl Kind {
             Self::Local => "run locally",
             Self::Review => "review",
             Self::Checks => "checks failed",
+            Self::Feedback => "feedback",
             Self::Feed => "feed",
         }
     }
@@ -159,6 +162,20 @@ pub fn extras(
             session: Some(p.session.clone()),
             action: Some(Action::OpenPrNum(p.repo.clone(), p.number)),
             verb: "open on GitHub",
+        });
+    }
+
+    for d in &st.feedback_drafts {
+        v.push(Extra {
+            key: format!("feedback:{}", d.id),
+            kind: Kind::Feedback,
+            title: format!("Feedback draft from {}", d.agent),
+            repo: Some(d.title.chars().take(40).collect()),
+            since: Some(d.at),
+            wait: wait(d.at),
+            session: None,
+            action: Some(Action::OpenFeedbackDraft(d.id.clone())),
+            verb: "review, edit and open the issue on GitHub",
         });
     }
 
@@ -329,5 +346,27 @@ mod tests {
         let v = extras(&s, &|_| None, 1_000_100);
         assert_eq!(v.len(), MAX_EXTRAS);
         assert!(v.iter().all(|e| e.key != "feed:99"));
+    }
+
+    #[test]
+    fn an_agent_feedback_draft_waits_with_one_action() {
+        let mut s = st();
+        s.feedback_drafts = vec![
+            neil_runner::feedback::AgentDraft::new(
+                neil_runner::feedback::Kind::Bug,
+                "claude",
+                "Crash on start\nit dies",
+                100,
+                None,
+            )
+            .unwrap(),
+        ];
+        let v = extras(&s, &|_| None, 700);
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].kind, Kind::Feedback);
+        assert_eq!(v[0].title, "Feedback draft from claude");
+        assert_eq!(v[0].repo.as_deref(), Some("Crash on start"));
+        assert_eq!(v[0].wait.as_deref(), Some("10m"));
+        assert!(matches!(v[0].action, Some(Action::OpenFeedbackDraft(_))));
     }
 }

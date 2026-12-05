@@ -13,6 +13,8 @@ mod connect;
 mod demo;
 mod detach;
 mod doctor;
+#[cfg(feature = "gui")]
+mod feedback_ai;
 mod feedback_cmd;
 #[cfg(feature = "gui")]
 mod hub;
@@ -42,7 +44,7 @@ mod workflows;
 
 use anyhow::{Result, anyhow};
 use clap::Parser;
-use cli::{Cli, Cmd, ConfigCmd, DoctorCmd, NotifyCmd, SecretCmd, ToolsCmd};
+use cli::{Cli, Cmd, ConfigCmd, DoctorCmd, FeedbackCmd, NotifyCmd, SecretCmd, ToolsCmd};
 use neil_core::{EnvId, RepoSlug, SessionId};
 use neil_orchestrator::SpawnRequest;
 use neil_storage::SessionStatus;
@@ -259,11 +261,21 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
         Some(Cmd::Doctor { json, what: None }) => Ok(doctor::run(json, &paths)),
         Some(Cmd::Capabilities { json }) => Ok(capabilities::run(json, &paths)),
         Some(Cmd::Feedback {
+            sub: Some(FeedbackCmd::Draft { kind, text, agent }),
+            ..
+        }) => Ok(feedback_cmd::run_draft(
+            &kind,
+            &text,
+            agent.as_deref(),
+            &paths,
+        )),
+        Some(Cmd::Feedback {
             kind,
             title,
             text,
             no_env,
             print,
+            sub: None,
         }) => Ok(feedback_cmd::run(
             feedback_cmd::Args {
                 kind,
@@ -1205,13 +1217,7 @@ fn gui_handle(
         plugins,
         setup: Some(setup_hooks(w, status, paths)),
         integrations: Some(integration_hooks(profile, paths)),
-        feedback: Some(neil_ui::gui::FeedbackHooks {
-            env: {
-                let bin = cfg.global.claude_bin.clone();
-                Arc::new(move || feedback_cmd::env_facts(&bin, true))
-            },
-            open: Arc::new(connect::open_url),
-        }),
+        feedback: Some(feedback_ai::gui_hooks(w)),
         cloud_guide: Some(cloud_guide::live_hooks(
             w.runner.clone(),
             cfg.clone(),

@@ -291,6 +291,8 @@ pub enum Action {
     FollowUp,
     /// Open this tracked pull request of the selected session (pointer; not bindable).
     OpenPrNum(String, u64),
+    /// Open the dialog on the feedback draft with this id (needs-me row).
+    OpenFeedbackDraft(String),
     /// Mark the selected row and extend the marks downwards / upwards while moving.
     MarkDown,
     MarkUp,

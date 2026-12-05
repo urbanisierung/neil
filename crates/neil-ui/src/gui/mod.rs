@@ -274,7 +274,32 @@ pub type FeedbackEnvFn = dyn Fn() -> neil_runner::feedback::EnvFacts + Send + Sy
 pub struct FeedbackHooks {
     pub env: Arc<FeedbackEnvFn>,
     pub open: Arc<OpenUrlFn>,
+    /// Draft title and details from a kind and a note with the cheap model (blocking; counts
+    /// against the shared daily cap; the plain template when there is no claude or no run
+    /// left). The facts are the environment the dialog holds, or `None` when it is left out.
+    pub draft: Arc<FeedbackDraftFn>,
+    /// The drafts agents left, oldest first (blocking read).
+    pub drafts: Arc<dyn Fn() -> Vec<neil_runner::feedback::AgentDraft> + Send + Sync>,
+    /// Forget one agent draft by id (blocking write).
+    pub remove: Arc<dyn Fn(&str) + Send + Sync>,
 }
+
+/// What the AI drafting hook answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FeedbackDrafted {
+    pub title: String,
+    pub body: String,
+    /// One line for the dialog: "Drafted by AI ..." or why the template was used.
+    pub note: String,
+}
+
+pub type FeedbackDraftFn = dyn Fn(
+        neil_runner::feedback::Kind,
+        String,
+        Option<neil_runner::feedback::EnvFacts>,
+    ) -> FeedbackDrafted
+    + Send
+    + Sync;
 
 /// Everything the GUI needs; built by `neil-desktop::wire`.
 pub struct GuiHandle {

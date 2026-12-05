@@ -149,7 +149,11 @@ pub fn runs_today(db: &Db, now: i64, offset: i32) -> u32 {
     db.usage_rows(&d, &d)
         .unwrap_or_default()
         .iter()
-        .filter(|r| r.owner_kind == OWNER || r.owner_kind == crate::organize::OWNER)
+        .filter(|r| {
+            r.owner_kind == OWNER
+                || r.owner_kind == crate::organize::OWNER
+                || r.owner_kind == crate::feedback_ai::OWNER
+        })
         .map(|r| r.messages)
         .sum::<u64>()
         .min(u32::MAX as u64) as u32

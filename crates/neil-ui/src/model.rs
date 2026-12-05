@@ -419,6 +419,9 @@ pub struct UiState {
     pub term_back: usize,
     /// Light theme instead of dark.
     pub light_theme: bool,
+    /// Feedback drafts agents left (`neil feedback draft`), oldest first; they wait in the
+    /// needs-me queue until the user opens or discards them.
+    pub feedback_drafts: Vec<neil_runner::feedback::AgentDraft>,
     /// Notification trace as listed while it is open (newest first).
     pub notices: Vec<Notice>,
     /// Timestamp of the newest notification the trace has shown (bell badge counts newer).

@@ -12,7 +12,7 @@
 #   ONLY=info scripts/ui-shots.sh  # only the session info panel shots (90-91)
 #   ONLY=pick scripts/ui-shots.sh  # only the folder / repository picking shots (92-97)
 #   ONLY=integrations scripts/ui-shots.sh  # only the integrations hub shots (100-105)
-#   ONLY=feedback scripts/ui-shots.sh      # only the feedback dialog shots (230-232)
+#   ONLY=feedback scripts/ui-shots.sh      # only the feedback dialog shots (230-235)
 #   ONLY=charts scripts/ui-shots.sh        # only the chart shots (173-177)
 #   ONLY=sidebar scripts/ui-shots.sh       # the Claude slash commands: picker, arguments, confirmation (191-193; 190 is the vitals shot)
 #   ONLY=search scripts/ui-shots.sh   # palette search across PRs, Feed, Diary, learnings (170-172)
@@ -771,6 +771,18 @@ typ "Palette loses focus after Esc"; key Tab
 typ "Open the palette, press Esc twice. Mail me at jane@example.com, see /home/jane/work/app."
 key Tab; key Tab; sleep 0.8      # focus on the send button; the preview shows what was hidden
 shot 232-feedback-filled
+key Escape
+# AI drafting (the demo's fixed draft stands in for the model): a short note, then Ctrl+G
+key ctrl+p; typ "send feedback"; key Return; sleep 1.5
+key Tab; key Tab; typ "palette loses focus after Esc"
+key ctrl+g; sleep 2.0            # title and details written, "Drafted by AI" note, still editable
+shot 233-feedback-ai-draft
+key Escape
+# An agent's draft waits in the needs-me queue; opening it fills the dialog for review
+key shift+i; sleep 0.8
+shot 234-feedback-queue
+click 720 330; sleep 2.0         # the "Feedback draft from ..." row
+shot 235-feedback-agent-draft
 key Escape
 stop
 fi

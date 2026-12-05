@@ -2,7 +2,8 @@
 //! uses. Neil sends nothing: it builds a prefilled GitHub issue link (docs/FEEDBACK.md); the
 //! user reviews and submits the issue in the browser.
 use crate::{connect, wire};
-use neil_runner::feedback::{Draft, EnvFacts, Kind, build};
+use neil_runner::feedback::{AgentDraft, Draft, EnvFacts, Kind, MAX_AGENT_PER_DAY, build};
+use neil_storage::Db;
 use std::{
     io::{IsTerminal, Read, Write},
     path::{Path, PathBuf},
@@ -142,5 +143,132 @@ pub fn run(a: Args, paths: &[PathBuf]) -> ExitCode {
             println!("{}", built.url);
             ExitCode::from(1)
         }
+    }
+}
+
+// ---------- agent drafts ----------
+//
+// `neil feedback draft`: stored scrubbed and size-capped in `ui_kv`, at most
+// `MAX_AGENT_PER_DAY` per local day. The text is data: it is shown to the user and never given
+// to a model; nothing here opens a browser or submits.
+
+const DRAFT_PREFIX: &str = "feedback.draft.";
+const COUNT_KEY: &str = "feedback.draft_count";
+
+/// Stores an agent draft. Refused after [`MAX_AGENT_PER_DAY`] for the local day (deleting a
+/// draft does not give the slot back).
+pub fn store_agent(db: &Db, d: &AgentDraft, today: &str) -> Result<(), String> {
+    let n = match db.ui_kv_get(COUNT_KEY).ok().flatten() {
+        Some(v) => match v.split_once(':') {
+            Some((dy, n)) if dy == today => n.parse::<u32>().unwrap_or(MAX_AGENT_PER_DAY),
+            _ => 0,
+        },
+        None => 0,
+    };
+    if n >= MAX_AGENT_PER_DAY {
+        return Err(format!(
+            "limit reached: {MAX_AGENT_PER_DAY} feedback drafts per day"
+        ));
+    }
+    db.ui_kv_set(&format!("{DRAFT_PREFIX}{}", d.id), &d.to_json())
+        .map_err(|e| e.to_string())?;
+    db.ui_kv_set(COUNT_KEY, &format!("{today}:{}", n + 1))
+        .map_err(|e| e.to_string())
+}
+
+/// The waiting agent drafts, oldest first. A damaged row is skipped.
+#[cfg(any(feature = "gui", test))]
+pub fn list_agent(db: &Db) -> Vec<AgentDraft> {
+    let mut v: Vec<AgentDraft> = db
+        .ui_kv_list(DRAFT_PREFIX)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|(_, s)| AgentDraft::from_json(s))
+        .collect();
+    v.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
+    v
+}
+
+#[cfg(any(feature = "gui", test))]
+pub fn remove_agent(db: &Db, id: &str) {
+    let _ = db.ui_kv_delete(&format!("{DRAFT_PREFIX}{id}"));
+}
+
+/// `neil feedback draft --kind K --text T|-  [--agent NAME]`: leaves a draft in the needs-me
+/// queue. Reads stdin for `-`. Never opens a browser, never submits.
+pub fn run_draft(kind: &str, text: &str, agent: Option<&str>, paths: &[PathBuf]) -> ExitCode {
+    let Some(kind) = Kind::parse(kind) else {
+        eprintln!("neil feedback draft: unknown kind `{kind}` (bug, feature or improvement)");
+        return ExitCode::from(2);
+    };
+    let mut raw = text.to_string();
+    if text == "-" {
+        raw.clear();
+        // Bounded: more than this is never kept anyway.
+        let _ = std::io::stdin().take(64 * 1024).read_to_string(&mut raw);
+    }
+    let now = crate::ledger_cmd::now_unix();
+    let Some(d) = AgentDraft::new(kind, agent.unwrap_or("agent"), &raw, now, home().as_deref())
+    else {
+        eprintln!("neil feedback draft: the text is empty");
+        return ExitCode::from(2);
+    };
+    let cfg = match wire::startup(paths) {
+        wire::Startup::Ready(c, _) => c,
+        wire::Startup::Safe(_) => neil_core::config::Config::default(),
+    };
+    let dir = wire::data_dir(&cfg);
+    let res = neil_storage::private_data_dir(&dir)
+        .map_err(|e| e.to_string())
+        .and_then(|()| Db::open(&dir.join("neil.db")).map_err(|e| e.to_string()))
+        .and_then(|db| {
+            let today =
+                neil_core::ledger::parse::day_string(now, crate::ledger_cmd::local_offset())
+                    .unwrap_or_default();
+            store_agent(&db, &d, &today)
+        });
+    match res {
+        Ok(()) => {
+            eprintln!(
+                "Feedback draft saved as \"{}\". It waits in Neil's needs-me queue: the user reviews it and decides. Nothing was sent.",
+                d.title
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("neil feedback draft: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_drafts_limit_per_day_and_list_oldest_first() {
+        let db = Db::open_in_memory().unwrap();
+        for i in 0..MAX_AGENT_PER_DAY {
+            let d = AgentDraft::new(
+                Kind::Bug,
+                "a",
+                &format!("t{i}\nb"),
+                100 + i64::from(i),
+                None,
+            )
+            .unwrap();
+            store_agent(&db, &d, "2026-12-05").unwrap();
+        }
+        let extra = AgentDraft::new(Kind::Bug, "a", "late", 999, None).unwrap();
+        assert!(store_agent(&db, &extra, "2026-12-05").is_err());
+        assert!(store_agent(&db, &extra, "2026-12-06").is_ok());
+        let l = list_agent(&db);
+        assert_eq!(l.len(), 6);
+        assert_eq!(l[0].title, "t0");
+        remove_agent(&db, &l[0].id);
+        assert_eq!(list_agent(&db).len(), 5);
+        db.ui_kv_set("feedback.draft.bad", "{").unwrap();
+        assert_eq!(list_agent(&db).len(), 5);
     }
 }
