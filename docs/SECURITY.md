@@ -41,4 +41,4 @@
 - Narro browser checks: the host allowlist covers the URL a check starts on. A page that is opened can still reach other hosts; this is reported (`off-allowlist`) but not blocked. See [NARRO.md](NARRO.md).
 - Packaging/signing (v0.4) is not part of this release.
 
-The last full review, with every finding and its fix, is in [SECURITY-REVIEW.md](SECURITY-REVIEW.md).
+The last full review, with every finding and its fix, is in [SECURITY-REVIEW.md](SECURITY-REVIEW.md). The December 2026 audit and its open items are in [SECURITY-AUDIT-2026-12.md](SECURITY-AUDIT-2026-12.md).

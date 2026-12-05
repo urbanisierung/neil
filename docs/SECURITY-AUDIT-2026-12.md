@@ -30,54 +30,60 @@ Severity: High ≈ CVSS 7.0–8.9, Medium 4.0–6.9, Low 0.1–3.9, Info = harde
 
 ## Summary
 
-| Severity | Found |
-|---|---|
-| Critical | 0 |
-| High | 2 |
-| Medium | 9 |
-| Low | 17 |
-| Info | 6 |
+| Severity | Found | Fixed | Partly fixed | Owner decision | Follow-up |
+|---|---|---|---|---|---|
+| Critical | 0 | 0 | 0 | 0 | 0 |
+| High | 2 | 2 | 0 | 0 | 0 |
+| Medium | 9 | 6 | 1 | 2 | 0 |
+| Low | 17 | 14 | 1 | 0 | 2 |
+| Info | 6 | 2 | 2 | 0 | 2 |
+
+Gates after the fixes, on the merged tree: `cargo fmt --check`, `cargo clippy --workspace
+--all-targets -- -D warnings`, `cargo clippy -p neil-desktop --features gui --all-targets --
+-D warnings`, `cargo test --workspace`, `cargo audit` (0 vulnerabilities, 7 warnings:
+unmaintained or yanked transitive crates, no fixed version available).
 
 ## Findings
 
-Status values: Open, Fixed (commit), Follow-up (listed, not fixed), Decision (owner must decide).
+Status values: Fixed (commit), Partly fixed, Follow-up (listed, not fixed), Decision (owner must
+decide). What is left of each item is under "Open items" below.
 
 | ID | Sev | Where | Finding | Status |
 |---|---|---|---|---|
-| SA-01 | High | `apps/neil-desktop/src/workflows.rs:238`, `crates/neil-vt/src/decision.rs:512` | Workflow `answer` is bound to the one-line question only | Open |
-| SA-02 | High | `crates/neil-orchestrator/src/orchestrator.rs:349,1393,1404` | Guards and answers judge a stale screen during an output flood | Open |
-| SA-03 | Medium | `orchestrator.rs:1420,1529`, `web.rs:594` | Enter from Remote/Web confirms a numbered menu | Open |
-| SA-04 | Medium | `apps/neil-desktop/src/web.rs:750`, `detach.rs:76,104` | Web token written to `neil.log` | Open |
-| SA-05 | Medium | `apps/neil-desktop/src/tools.rs:304`, `anu.rs:409,506`, `crates/neil-anu/src/client.rs:30` | `neil` CLI is a confused deputy for a steered session | Open |
-| SA-06 | Medium | `crates/neil-workflow/src/kinds.rs:430`, `proc.rs` | Workflow `run`: templated values reach `git` transports and `cwd` | Open |
-| SA-07 | Medium | `crates/neil-subscribe/src/connector.rs:328` | `claude -p` helpers inherit Neil's whole environment | Open |
-| SA-08 | Medium | `crates/neil-update/src/lib.rs:496`, `release-build.yml`, `scripts/install.*` | Releases have no signature (SR-30 still open) | Open |
-| SA-09 | Medium | `crates/neil-core/src/config/load.rs:421` | Windows: `\etc\neil\neil.toml` base layer is writable by any user | Open |
-| SA-10 | Medium | `crates/neil-runner/src/shape.rs:592`, `crates/neil-github/src/review_flow.rs:218` | Auto-merge has no approval / checks precondition | Open |
-| SA-11 | Medium | `apps/neil-desktop/src/connect.rs:508` | `claude mcp list` runs inside a work folder | Open |
-| SA-12 | Low | `web.rs:196,615` | Cookie holds the API token; `/auth/<token>` replayable | Open |
-| SA-13 | Low | `web.rs:689,751` | No `Sec-Fetch-Site` check on GET; no connection limits | Open |
-| SA-14 | Low | `crates/neil-ui/src/actions.rs:846`, `orchestrator.rs:1503` | Local answer not bound to the card; `compact` types into a pending prompt | Open |
-| SA-15 | Low | `crates/neil-ui/src/termkeys.rs:150` | Paste is raw when the session turns bracketed paste off | Open |
-| SA-16 | Low | `crates/neil-ui/src/gui/attach.rs:241`, `attach.rs:256` | Image paths in session output are opened anywhere on disk | Open |
-| SA-17 | Low | `vendor/vt100/Cargo.toml:46`, `crates/neil-vt/src/vt100_engine.rs:12` | Unbounded OSC/DCS buffering and title (unverified) | Open |
-| SA-18 | Low | `orchestrator.rs:2040`, `pr_urls.rs` | PR tracking from screen text is unbounded | Open |
-| SA-19 | Low | `crates/neil-runner/src/redact.rs:9` | Redaction pattern gaps | Open |
-| SA-20 | Low | `apps/neil-desktop/src/cloud_api_source.rs:190` | Adopted cloud session title stored unredacted | Open |
-| SA-21 | Low | `apps/neil-desktop/src/wire.rs:529`, `crates/neil-ui/src/gui/attach.rs:92` | Profile `data_dir`, attachments and thumbnails not private | Open |
-| SA-22 | Low | `crates/neil-core/src/config/load.rs:164,287` | Project `./neil.toml` can force Safe mode, hang startup, rewrite states | Open |
-| SA-23 | Low | `crates/neil-plugin/src/host.rs:1192,1196,375` | Plugin: ticker failure fails open; WASI poll outlasts budget; cache check Unix-only | Open |
-| SA-24 | Low | `.github/workflows/pages.yml:38`, `release-build.yml:63,148` | Site deploy from any branch; cache and `--clobber` in release build | Open |
-| SA-25 | Low | `connector.rs:205` | Slack-derived event fields are model-asserted, uncapped | Open |
-| SA-26 | Low | `shape.rs:680`, `apps/neil-desktop/src/cloud_source.rs:534` | `git push --delete` in a work dir trusts repo-local config | Open |
-| SA-27 | Low | `crates/neil-runner/src/exec.rs:139`, `connector.rs:340`, `crates/neil-anu/src/client.rs:175` | Unbounded child / HTTP output | Open |
-| SA-28 | Low | `crates/neil-storage/src/backup.rs:68,86` | Backup temp and directory residuals | Open |
-| SA-29 | Info | repo | No dependabot / `cargo deny`; pre-release GUI deps shipped; floating toolchain (SR-29) | Open |
-| SA-30 | Info | `crates/neil-orchestrator/src/handoff.rs:163` | Hand-off text keeps bidi / zero-width characters | Open |
-| SA-31 | Info | `docs/SECURITY.md:36` | Docs say the prompt never goes to argv; it does | Open |
-| SA-32 | Info | `scripts/install.sh:106`, `crates/neil-update/src/lib.rs:317`, `crates/neil-plugin/src/{registry.rs:174,manifest.rs:229}` | Installer extracts whole archive; update URL path not pinned; manifest caps | Open |
-| SA-33 | Info | `connect.rs:520`, `profile.rs:217`, `crates/neil-ui/src/gui/setup.rs:1278` | `~/.claude.json` parsed whole; `HOME` unset gives relative paths; Windows `cmd /C start` | Open |
-| SA-34 | Info | `site/src/main.rs:41` | Dev preview server: no Host check, Windows path traversal | Open |
+| SA-01 | High | `apps/neil-desktop/src/workflows.rs:238`, `crates/neil-vt/src/decision.rs:512` | Workflow `answer` is bound to the one-line question only | Fixed (5b0cff6) |
+| SA-02 | High | `crates/neil-orchestrator/src/orchestrator.rs:349,1393,1404` | Guards and answers judge a stale screen during an output flood | Fixed (5b0cff6) |
+| SA-03 | Medium | `orchestrator.rs:1420,1529`, `web.rs:594` | Enter from Remote/Web confirms a numbered menu | Fixed (5b0cff6) |
+| SA-04 | Medium | `apps/neil-desktop/src/web.rs:750`, `detach.rs:76,104` | Web token written to `neil.log` | Fixed (98f9aa8) |
+| SA-05 | Medium | `apps/neil-desktop/src/tools.rs:304`, `anu.rs:409,506`, `crates/neil-anu/src/client.rs:30` | `neil` CLI is a confused deputy for a steered session | Partly fixed (ef45fd5, 98f9aa8) |
+| SA-06 | Medium | `crates/neil-workflow/src/kinds.rs:430`, `proc.rs` | Workflow `run`: templated values reach `git` transports and `cwd` | Fixed (cd919ff) |
+| SA-07 | Medium | `crates/neil-subscribe/src/connector.rs:328` | `claude -p` helpers inherit Neil's whole environment | Fixed (cd919ff, 98f9aa8) |
+| SA-08 | Medium | `crates/neil-update/src/lib.rs:496`, `release-build.yml`, `scripts/install.*` | Releases have no signature (SR-30 still open) | Decision |
+| SA-09 | Medium | `crates/neil-core/src/config/load.rs:421` | Windows: `\etc\neil\neil.toml` base layer is writable by any user | Fixed (d0a7c66), not run on Windows |
+| SA-10 | Medium | `crates/neil-runner/src/shape.rs:592`, `crates/neil-github/src/review_flow.rs:218` | Auto-merge has no approval / checks precondition | Decision |
+| SA-11 | Medium | `apps/neil-desktop/src/connect.rs:508` | `claude mcp list` runs inside a work folder | Fixed (98f9aa8) |
+| SA-12 | Low | `web.rs:196,615` | Cookie holds the API token; `/auth/<token>` replayable | Fixed (98f9aa8) |
+| SA-13 | Low | `web.rs:689,751` | No `Sec-Fetch-Site` check on GET; no connection limits | Fixed (98f9aa8); connection limits: follow-up |
+| SA-14 | Low | `crates/neil-ui/src/actions.rs:846`, `orchestrator.rs:1503` | Local answer not bound to the card; `compact` types into a pending prompt | Partly fixed (5b0cff6) |
+| SA-15 | Low | `crates/neil-ui/src/termkeys.rs:150` | Paste is raw when the session turns bracketed paste off | Fixed (d943e84) |
+| SA-16 | Low | `crates/neil-ui/src/gui/attach.rs:241`, `attach.rs:256` | Image paths in session output are opened anywhere on disk | Fixed (d943e84) |
+| SA-17 | Low | `vendor/vt100/Cargo.toml:46`, `crates/neil-vt/src/vt100_engine.rs:12` | Unbounded OSC/DCS buffering and title (unverified) | Fixed (6e478d4) |
+| SA-18 | Low | `orchestrator.rs:2040`, `pr_urls.rs` | PR tracking from screen text is unbounded | Fixed (5b0cff6) |
+| SA-19 | Low | `crates/neil-runner/src/redact.rs:9` | Redaction pattern gaps | Fixed (d0a7c66) |
+| SA-20 | Low | `apps/neil-desktop/src/cloud_api_source.rs:190` | Adopted cloud session title stored unredacted | Fixed (98f9aa8) |
+| SA-21 | Low | `apps/neil-desktop/src/wire.rs:529`, `crates/neil-ui/src/gui/attach.rs:92` | Profile `data_dir`, attachments and thumbnails not private | Fixed (d943e84, 98f9aa8); thumbnail pruning: follow-up |
+| SA-22 | Low | `crates/neil-core/src/config/load.rs:164,287` | Project `./neil.toml` can force Safe mode, hang startup, rewrite states | Fixed (d0a7c66, 98f9aa8) |
+| SA-23 | Low | `crates/neil-plugin/src/host.rs:1192,1196,375` | Plugin: ticker failure fails open; WASI poll outlasts budget; cache check Unix-only | Fixed (fcc051d) |
+| SA-24 | Low | `.github/workflows/pages.yml:38`, `release-build.yml:63,148` | Site deploy from any branch; cache and `--clobber` in release build | Fixed (939ef04); `--clobber`: with SA-08 |
+| SA-25 | Low | `connector.rs:205` | Slack-derived event fields are model-asserted, uncapped | Fixed (cd919ff) |
+| SA-26 | Low | `shape.rs:680`, `apps/neil-desktop/src/cloud_source.rs:534` | `git push --delete` in a work dir trusts repo-local config | Follow-up |
+| SA-27 | Low | `crates/neil-runner/src/exec.rs:139`, `connector.rs:340`, `crates/neil-anu/src/client.rs:175` | Unbounded child / HTTP output | Fixed (cd919ff); Anu HTTP bodies: follow-up |
+| SA-28 | Low | `crates/neil-storage/src/backup.rs:68,86` | Backup temp and directory residuals | Follow-up |
+| SA-29 | Info | repo | No dependabot / `cargo deny`; pre-release GUI deps shipped; floating toolchain (SR-29) | Partly fixed (939ef04: dependabot) |
+| SA-30 | Info | `crates/neil-orchestrator/src/handoff.rs:163` | Hand-off text keeps bidi / zero-width characters | Fixed (5b0cff6) |
+| SA-31 | Info | `docs/SECURITY.md:36` | Docs say the prompt never goes to argv; it does | Fixed (939ef04) |
+| SA-32 | Info | `scripts/install.sh:106`, `crates/neil-update/src/lib.rs:317`, `crates/neil-plugin/src/{registry.rs:174,manifest.rs:229}` | Installer extracts whole archive; update URL path not pinned; manifest caps | Partly fixed (939ef04, fcc051d) |
+| SA-33 | Info | `connect.rs:520`, `profile.rs:217`, `crates/neil-ui/src/gui/setup.rs:1278` | `~/.claude.json` parsed whole; `HOME` unset gives relative paths; Windows `cmd /C start` | Follow-up |
+| SA-34 | Info | `site/src/main.rs:41` | Dev preview server: no Host check, Windows path traversal | Follow-up |
 
 ## Detail
 
@@ -224,3 +230,55 @@ bytes, secret scoping; updater transport, downgrade refusal, atomic install; CI 
 `pull_request_target`, SHA-pinned actions, read-only default token; onboarding writes only
 the user's `neil.toml`; the cloud hook touches no repository file (it does create
 `claude/neil-status/<id>` branches on the shared remote, by design).
+
+## Open items
+
+Owner decisions:
+
+- **SA-08 release signing.** Recommended: minisign key generated and kept offline by the
+  owner, public key compiled into `neil-update`, signature checked before extraction, fail
+  closed; installers verify too; drop `--clobber` and turn on immutable releases. Until
+  then a stolen release token gives code execution on every update.
+- **SA-10 auto-merge preconditions.** Recommended: refuse the auto-merge write unless the
+  snapshot shows an approving review and green checks. This breaks setups that auto-merge
+  without reviews, so it was not changed without the owner.
+
+Left from partly fixed items:
+
+- SA-05: a session can still run `neil` with its own `HOME` / `XDG_CONFIG_HOME` and so move
+  the "own file" check (needs the home directory from the user database, not the
+  environment). `neil anu post --auto --workflow <name>` is self-asserted.
+- SA-14: the local answer is still bound to the screen at key press, not to the card that
+  was drawn (needs the prompt fingerprint in the UI command).
+- SA-29: `cargo deny`, pinned toolchain for release builds, pre-release GUI dependencies.
+- SA-32: `neil-update` accepts any `github.com` path on redirects.
+- SA-11: `claude auth status` (`claude_facts`) still runs with a work folder as cwd.
+
+Follow-ups, not fixed: SA-26, SA-28, SA-33, SA-34, connection limits for the web surface
+(SA-13), thumbnail pruning (SA-21), capped Anu HTTP bodies (SA-27).
+
+Not verified:
+
+- No fix was run on Windows or macOS (SA-09, SA-23 cache stub, `.cmd` paths).
+- SA-02 is covered by tests with queued output, not by a real flood from a live `claude`.
+- SA-11 rests on how Claude Code treats a repository's MCP config; the fix is the
+  conservative reading.
+- `vendor/vt100`'s own test suite does not run standalone here; `neil-vt` conformance tests
+  cover the changed feature flag.
+- The new in-app feedback feature (landed during the audit) was read once and found sound:
+  fixed GitHub URL, full percent-encoding, user-initiated, fixed environment fields, text
+  passed through the redactor.
+
+Behaviour changes users will notice:
+
+- Web: the sign-in link is printed only on a terminal (`neil --foreground`); it is single
+  use; scripts keep the cookie instead of sending a token taken from the link.
+- Enter from Slack or the web no longer confirms a numbered menu. `/compact` is refused
+  while a prompt waits. Guarded input during heavy output answers "stale"; retry.
+- A paste into a program without bracketed paste arrives as one line.
+- Image previews from session output only for files inside the work folder; no SVG.
+- A repository `./neil.toml` can no longer set `[thresholds]`; a broken one is skipped.
+- `neil tools test|mcp --file` and `neil anu mcp --file` resolve secrets only for your own
+  files; posting to Anu needs a terminal; `NEIL_ANU_API` works in debug builds only.
+- A project-local Slack MCP server shows "not checked" instead of a health result.
+- A plugin re-installed with changed events, steps or rules must be enabled again.

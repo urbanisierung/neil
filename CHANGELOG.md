@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Security
+
+- Security audit, December 2026 (docs/SECURITY-AUDIT-2026-12.md): 34 findings, no critical. Fixed: answers bind to the whole prompt dialog and are refused while output is pending; Enter from Slack or the web only answers a yes / no prompt; the web sign-in link is a single-use code printed on a terminal only, with a separate session cookie; helper `claude` runs get the session environment allowlist; workflow `run` steps cannot reach git remote helpers; more credential formats are redacted; plugins fail closed without their wall-clock ticker and cannot block in WASI poll; a repository `./neil.toml` cannot set `[thresholds]` or force safe mode; paste, image previews, attachments and logs are hardened. Open: release signing and auto-merge preconditions (owner decisions). The doc lists every behaviour change.
+
 ### Features
 
 - Attachments and inline images (docs/ATTACHMENTS.md). Drop files on a local session's terminal, paste an image (`Ctrl+Shift+V` / `Cmd+V` when the clipboard holds one) or pick files from the palette; each shows as a chip with a preview, removable before your next Enter, which puts the paths on the claude prompt line (images as paths, other files as `@path`). Copies live in `<data_dir>/attachments/<session>/`, never in a repository. Image paths and markdown images in the session's output show as previews below the terminal; a click opens a large view. Copy, decode and delete run off the UI thread; previews are cached and size-capped; no URL is ever loaded.
