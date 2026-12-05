@@ -817,3 +817,17 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .tag3 { flex: none; padding: 0 6px; border-radius: var(--cv-r-sm); background: var(--cv-warn-bg); color: var(--cv-warn-fg); font-size: var(--cv-fs-xs); }
 .tbl-more { height: 28px; display: flex; flex-direction: row; align-items: center; padding: 0 var(--cv-s3); color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); }
 .tbl-help { color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); }
+/* Updates drawer (docs/design/updates-panel.md): right edge, over the inspector column. */
+.updates-drawer { position: absolute; top: 36px; right: 0; bottom: 28px; width: 440px; max-width: 92%; display: flex; flex-direction: column; background: var(--cv-bg-raised); border-left: 1px solid var(--cv-border-strong); z-index: 20; }
+.updates-head { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); height: 40px; flex: none; padding: 0 var(--cv-s4); border-bottom: 1px solid var(--cv-border); }
+.updates-close { color: var(--cv-fg-dim); font-size: var(--cv-fs); padding: 0 var(--cv-s1); }
+.updates-list { display: flex; flex-direction: column; flex: 1; overflow: hidden; }
+.upd { display: flex; flex-direction: column; padding: var(--cv-s2) var(--cv-s4) var(--cv-s2) 14px; border-left: 2px solid transparent; border-bottom: 1px solid var(--cv-border); }
+.upd.on { background: var(--cv-sel); border-left-color: var(--cv-accent); }
+.upd-line { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); }
+.upd-title { flex: 1; color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.upd-title.unread { color: var(--cv-fg); font-weight: 600; }
+.upd-unread { width: 6px; height: 6px; border-radius: 3px; background: var(--cv-accent); flex: none; }
+.upd-origin { color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); margin-top: 2px; padding-left: 16px; }
+.upd-detail { color: var(--cv-fg-dim); font-family: var(--cv-mono); font-size: var(--cv-fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: var(--cv-s1); padding-left: 16px; }
+.updates-keys { flex: none; padding: var(--cv-s2) var(--cv-s4); border-top: 1px solid var(--cv-border); color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); }

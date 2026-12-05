@@ -1388,6 +1388,11 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.notices_seen = st.notices.iter().map(|n| n.at).max().unwrap_or(0);
             vec![]
         }
+        Action::ToggleUpdates => {
+            st.help = false;
+            crate::updates::toggle(st);
+            vec![]
+        }
         Action::ResumeSession(id) => vec![Cmd::Resume(id)],
         a @ (Action::LocalRun
         | Action::LocalSkip

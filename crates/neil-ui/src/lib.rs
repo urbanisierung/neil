@@ -48,6 +48,7 @@ pub mod slash;
 pub mod table;
 pub mod termkeys;
 pub mod textfield;
+pub mod updates;
 pub mod view;
 pub mod views;
 pub mod vitals;

@@ -658,6 +658,17 @@ const CORE: &[ActionSpec] = &[
         NO
     ),
     sp!(
+        Action::ToggleUpdates,
+        "updates",
+        "updates: workflow results and subscription events",
+        &["shift+u"],
+        G,
+        true,
+        Some("View"),
+        Some(("View", "updates drawer")),
+        NO
+    ),
+    sp!(
         Action::OpenIntegrations(None),
         "open_integrations",
         "integrations: connect and test",
@@ -2066,6 +2077,7 @@ kinds! {
     Action::ToggleMark => "ToggleMark",
     Action::SnoozeCustom => "SnoozeCustom",
     Action::ToggleNotices => "ToggleNotices",
+    Action::ToggleUpdates => "ToggleUpdates",
     Action::ToggleTheme => "ToggleTheme",
     Action::ToggleInbox => "ToggleInbox",
     Action::InboxMove(_) => "InboxMove",

@@ -981,6 +981,14 @@ pub fn top_bar_for(st: &UiState) -> TopBar {
         active: unseen > 0 || matches!(st.mode, Mode::Notices),
         action: Some(Action::ToggleNotices),
     });
+    // Updates drawer: workflow results and subscription events not read yet.
+    let updates = crate::updates::unread(st);
+    bar.filters.push(Pill {
+        light: None,
+        label: crate::updates::pill_label(st),
+        active: updates > 0 || st.updates.open,
+        action: Some(Action::ToggleUpdates),
+    });
     bar
 }
 
@@ -3180,6 +3188,8 @@ pub enum InspBlock {
     TimelineNone,
     /// A browser-check result card (`narro::cards` entry `i`).
     Narro(usize),
+    /// A workflow result card of the session (`updates::session_cards` entry `i`).
+    Results(usize),
 }
 
 /// The blocks of one inspector page and what is cut off (rendered with "more" markers).

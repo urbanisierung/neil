@@ -20,6 +20,7 @@ mod slack_thread;
 mod table;
 mod terminal;
 mod triage;
+mod updates;
 mod views;
 mod widgets;
 

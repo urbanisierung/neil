@@ -280,6 +280,8 @@ pub enum Action {
     SnoozeCustom,
     /// Notification trace overlay.
     ToggleNotices,
+    /// Open / close the Updates drawer (workflow results, subscription events).
+    ToggleUpdates,
     /// Light / dark theme.
     ToggleTheme,
     /// Inbox overlay: what needs you, longest waiting first (`inbox.rs`).

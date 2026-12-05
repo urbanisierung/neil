@@ -318,6 +318,11 @@ fn commands(
         Action::CycleWhere,
     );
     add("Notification trace", "view", Action::ToggleNotices);
+    add(
+        "Updates: workflow results and subscriptions",
+        "view",
+        Action::ToggleUpdates,
+    );
     add("Charts", "view", Action::OpenCharts);
     add("Organize sessions", "view", Action::OpenOrganize);
     add("Post to Slack thread", "view", Action::OpenSlackThread);

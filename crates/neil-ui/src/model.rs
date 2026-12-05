@@ -543,6 +543,8 @@ pub struct UiState {
     pub notices: Vec<Notice>,
     /// Timestamp of the newest notification the trace has shown (bell badge counts newer).
     pub notices_seen: i64,
+    /// The Updates drawer (workflow results and subscription events).
+    pub updates: crate::updates::State,
     /// Auto-advance: after an answer the selection moves to the next session that needs
     /// you (always on while the inbox is open). The answer hold applies after the move.
     pub advance: bool,

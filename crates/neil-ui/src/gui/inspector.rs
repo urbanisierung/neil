@@ -12,6 +12,8 @@ pub fn InspectorPane(
     prs: Vec<PrCard>,
     /// Browser-check results (`narro::cards`), newest first.
     checks: Vec<crate::narro::NarroCard>,
+    /// Workflow results of this session (`updates::session_cards`), newest first.
+    results: Vec<crate::updates::ResultCard>,
     /// Key that opens the first pull request in the browser.
     open_key: Option<String>,
     timeline: Vec<TimelineItem>,
@@ -201,6 +203,7 @@ pub fn InspectorPane(
                 }
             }
         }
+        super::updates::ResultCards { cards: results, page: p.clone() }
         if p.has(B::TimelineNone) || p.has(B::Timeline(0)) {
             div { class: "section-label", "Timeline" }
         }

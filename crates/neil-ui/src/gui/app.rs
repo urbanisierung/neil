@@ -147,7 +147,11 @@ fn load_view(v: ViewId, mut ui: Signal<UiState>) {
     let task = handle().rt.spawn_blocking(move || load(v));
     spawn(async move {
         if let Ok(Some(d)) = tokio::task::unconstrained(task).await {
-            ui.write().hub.set(d);
+            let mut w = ui.write();
+            if let crate::views::ViewData::Feed(f) = &d {
+                crate::updates::on_feed_load(&mut w, f);
+            }
+            w.hub.set(d);
         }
     });
 }
@@ -2246,6 +2250,9 @@ fn Main() -> Element {
             if super::memory::key(&mut ui, &c, &dispatch) {
                 return;
             }
+            if super::updates::key(&mut ui, &c, &dispatch) {
+                return;
+            }
             if super::chart::key(&mut ui, &c) {
                 return;
             }
@@ -2514,6 +2521,7 @@ fn Main() -> Element {
         crate::inbox::inbox_view(&st, &vs, &screen, &live, &keymap, now())
     });
     let notices = view::notices_view(&st, det.now.max(now()));
+    let updates_view = super::updates::screen_view(&st);
     let anu = view::anu_view(&st);
     let theme = if st.light_theme { " theme-light" } else { "" };
     let palette = view::palette_view(&st, &keymap);
@@ -2688,6 +2696,11 @@ fn Main() -> Element {
         &tl.iter().map(|t| !t.detail.is_empty()).collect::<Vec<_>>(),
     );
     crate::narro::insert_blocks(&mut blocks, crate::narro::blocks(&checks));
+    let results = sel
+        .as_ref()
+        .map(|id| crate::updates::session_cards(&st, id.as_str(), det.now.max(now())))
+        .unwrap_or_default();
+    crate::narro::insert_blocks(&mut blocks, crate::updates::blocks(&results));
     if briefed {
         // D17: no row without a fact ("No pull request tracked").
         blocks.retain(|(b, _)| !matches!(b, view::InspBlock::PrNone));
@@ -3081,6 +3094,7 @@ fn Main() -> Element {
                         why,
                         prs,
                         checks,
+                        results,
                         page,
                         page_keys: (keymap.key_for(&Action::InspScroll(-crate::keymap::INSP_PAGE)), keymap.key_for(&Action::InspScroll(crate::keymap::INSP_PAGE))),
                         open_key: keymap.key_for(&Action::OpenPr),
@@ -3141,6 +3155,9 @@ fn Main() -> Element {
             }
             if let Some(n) = notices {
                 Notices { n, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some(v) = updates_view {
+                super::updates::UpdatesDrawer { v, onaction: move |a| dispatch.call(a) }
             }
             if let Some(lines) = wf_log {
                 WfLog { lines, onaction: move |a| dispatch.call(a) }

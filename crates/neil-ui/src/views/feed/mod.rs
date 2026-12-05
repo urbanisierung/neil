@@ -147,6 +147,10 @@ pub struct Data {
     pub utc_offset: i64,
     /// Charts of this view (`crate::chart`), built and downsampled by the loader off the UI thread.
     pub charts: Vec<crate::chart::Chart>,
+    /// The newest workflow runs (Updates drawer, inspector), newest first.
+    pub runs: Vec<crate::updates::RunResult>,
+    /// Workflow read watermark (`updates.wf_read_upto` in `ui_kv`).
+    pub wf_read_upto: i64,
 }
 
 /// What this view keeps for the life of the process.
