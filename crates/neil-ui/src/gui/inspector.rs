@@ -14,6 +14,8 @@ pub fn InspectorPane(
     checks: Vec<crate::narro::NarroCard>,
     /// Workflow results of this session (`updates::session_cards`), newest first.
     results: Vec<crate::updates::ResultCard>,
+    /// Artifacts of this session (`artifacts::session_rows`), newest first.
+    artifacts: Vec<crate::artifacts::SessionRow>,
     /// Key that opens the first pull request in the browser.
     open_key: Option<String>,
     timeline: Vec<TimelineItem>,
@@ -175,6 +177,7 @@ pub fn InspectorPane(
                 }
             }
         }
+        super::artifacts::ArtifactRows { rows: artifacts, page: p.clone(), onaction }
         if p.has(B::Narro(0)) {
             div { class: "section-label", "Browser checks" }
         }

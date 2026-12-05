@@ -323,6 +323,11 @@ fn commands(
         "view",
         Action::ToggleUpdates,
     );
+    add(
+        "Artifacts: claude.ai pages your sessions made",
+        "view",
+        Action::ToggleArtifacts,
+    );
     add("Charts", "view", Action::OpenCharts);
     add("Organize sessions", "view", Action::OpenOrganize);
     add("Post to Slack thread", "view", Action::OpenSlackThread);

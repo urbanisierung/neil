@@ -3084,6 +3084,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         | Cmd::CopyQuestion(_)
         | Cmd::CopyMatch { .. }
         | Cmd::OpenClaude { .. }
+        | Cmd::OpenArtifact { .. }
         | Cmd::SwitchProfile(_)
         | Cmd::Diary(_)
         | Cmd::CopyText(_)
@@ -3190,6 +3191,8 @@ pub enum InspBlock {
     Narro(usize),
     /// A workflow result card of the session (`updates::session_cards` entry `i`).
     Results(usize),
+    /// The artifacts of the session (`artifacts::session_rows`, one block).
+    Artifacts,
 }
 
 /// The blocks of one inspector page and what is cut off (rendered with "more" markers).

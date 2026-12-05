@@ -282,6 +282,10 @@ pub enum Action {
     ToggleNotices,
     /// Open / close the Updates drawer (workflow results, subscription events).
     ToggleUpdates,
+    /// Open / close the Artifacts drawer (claude.ai artifacts of your sessions).
+    ToggleArtifacts,
+    /// Open this loaded artifact in the profile's browser (drawer, inspector; not bindable).
+    OpenArtifact(String),
     /// Light / dark theme.
     ToggleTheme,
     /// Inbox overlay: what needs you, longest waiting first (`inbox.rs`).

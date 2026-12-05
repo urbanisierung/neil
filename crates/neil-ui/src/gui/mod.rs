@@ -1,5 +1,6 @@
 //! dioxus-native shell (feature `gui`). All logic lives in the feature-free modules.
 mod app;
+mod artifacts;
 mod attach;
 mod brief;
 mod capabilities;
@@ -404,7 +405,13 @@ pub struct HubHooks {
     /// Commits and files of a briefed session (round 3 WP6). Blocking and read-only: called
     /// off the UI thread at most once per selection rest. `None`: the lists stay empty.
     pub detail: Option<Arc<ListsFn>>,
+    /// The artifacts of a profile and the last scan time (`hub/artifacts.rs`). Blocking:
+    /// called off the UI thread. `None`: the drawer stays empty.
+    pub artifacts: Option<Arc<ArtifactsFn>>,
 }
+
+/// See [`HubHooks::artifacts`].
+pub type ArtifactsFn = dyn Fn(&str) -> crate::artifacts::Loaded + Send + Sync;
 
 /// See [`HubHooks::detail`]: the target and the ETag of the cached reply.
 pub type ListsFn =

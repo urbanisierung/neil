@@ -669,6 +669,17 @@ const CORE: &[ActionSpec] = &[
         NO
     ),
     sp!(
+        Action::ToggleArtifacts,
+        "artifacts",
+        "artifacts: claude.ai pages your sessions published or linked",
+        &["shift+w"],
+        G,
+        true,
+        Some("View"),
+        Some(("View", "artifacts drawer")),
+        NO
+    ),
+    sp!(
         Action::OpenIntegrations(None),
         "open_integrations",
         "integrations: connect and test",
@@ -1721,6 +1732,17 @@ const CORE: &[ActionSpec] = &[
         PTR
     ),
     sp!(
+        Action::OpenArtifact(String::new()),
+        "",
+        "",
+        &[],
+        G,
+        false,
+        NO,
+        NOL,
+        PTR
+    ),
+    sp!(
         Action::SubmitAlt,
         "",
         "",
@@ -2089,6 +2111,8 @@ kinds! {
     Action::SnoozeCustom => "SnoozeCustom",
     Action::ToggleNotices => "ToggleNotices",
     Action::ToggleUpdates => "ToggleUpdates",
+    Action::ToggleArtifacts => "ToggleArtifacts",
+    Action::OpenArtifact(_) => "OpenArtifact",
     Action::ToggleTheme => "ToggleTheme",
     Action::ToggleInbox => "ToggleInbox",
     Action::InboxMove(_) => "InboxMove",

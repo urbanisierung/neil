@@ -212,6 +212,7 @@ fn the_config_names_are_the_ones_users_already_have() {
         "slash_picker",
         "notifications",
         "updates",
+        "artifacts",
         "toggle_theme",
         "inbox",
         "toggle_advance",

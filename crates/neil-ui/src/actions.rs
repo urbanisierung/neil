@@ -46,6 +46,11 @@ pub enum Cmd {
     /// Edit the user groups of the rail (create, rename, fold, move, delete, assign).
     Group(neil_orchestrator::GroupEdit),
     OpenPr(PrLink),
+    /// Hand a claude.ai artifact page to the browser of `profile` (never rendered in Neil).
+    OpenArtifact {
+        link: crate::artifacts::ArtifactLink,
+        profile: String,
+    },
     /// Read the failing check / the review threads of this PR (the app does it off the UI
     /// thread, read-only) and answer with `pr_task_ready`.
     PrTask {
@@ -1398,6 +1403,16 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             crate::updates::toggle(st);
             vec![]
         }
+        Action::ToggleArtifacts => {
+            st.help = false;
+            crate::artifacts::toggle(st);
+            vec![]
+        }
+        // Only an artifact loaded for the active profile, only its rebuilt claude.ai URL.
+        Action::OpenArtifact(id) => match crate::artifacts::link_for(st, &id) {
+            Some((link, profile)) => vec![Cmd::OpenArtifact { link, profile }],
+            None => toast(st, "No such artifact for this profile"),
+        },
         Action::ResumeSession(id) => vec![Cmd::Resume(id)],
         a @ (Action::LocalRun
         | Action::LocalSkip

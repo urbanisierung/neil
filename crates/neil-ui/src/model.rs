@@ -242,6 +242,8 @@ pub enum BrowserLink {
     Pr(PrLink),
     Claude(ClaudeLink),
     Compare(CompareLink),
+    /// A claude.ai artifact page (`artifacts::ArtifactLink`, rebuilt from the id).
+    Artifact(crate::artifacts::ArtifactLink),
 }
 
 /// GitHub's "open a pull request" form for a branch (`/compare/<branch>?expand=1`): the
@@ -282,6 +284,7 @@ impl BrowserLink {
             Self::Pr(l) => l.url(),
             Self::Claude(l) => l.url(),
             Self::Compare(l) => l.url(),
+            Self::Artifact(l) => l.url(),
         }
     }
     /// The last check before a URL leaves the app: a github pull URL of a valid slug and
@@ -292,6 +295,7 @@ impl BrowserLink {
             Self::Pr(_) => is_github_pull_url(&u),
             Self::Claude(_) => neil_core::claude_ai::is_claude_ai_url(&u),
             Self::Compare(l) => CompareLink::new(&l.repo.to_string(), &l.branch).is_some(),
+            Self::Artifact(_) => crate::artifacts::ArtifactLink::is_valid(&u),
         };
         ok.then_some(u)
     }
@@ -549,6 +553,8 @@ pub struct UiState {
     pub notices_seen: i64,
     /// The Updates drawer (workflow results and subscription events).
     pub updates: crate::updates::State,
+    /// The Artifacts drawer and the loaded artifacts of the active profile.
+    pub artifacts: crate::artifacts::State,
     /// Auto-advance: after an answer the selection moves to the next session that needs
     /// you (always on while the inbox is open). The answer hold applies after the move.
     pub advance: bool,

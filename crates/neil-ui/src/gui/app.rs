@@ -73,6 +73,9 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         Cmd::Group(e) => o.edit_group(e, Surface::Local).map(|_| ()),
         Cmd::OpenPr(l) => return open(&crate::BrowserLink::Pr(l), None),
         Cmd::OpenCompare(l) => return open(&crate::BrowserLink::Compare(l), None),
+        Cmd::OpenArtifact { link, profile } => {
+            return open(&crate::BrowserLink::Artifact(link), Some(&profile));
+        }
         Cmd::OpenClaude { link, by, .. } => {
             return open(&crate::BrowserLink::Claude(link), Some(&by));
         }
@@ -148,10 +151,16 @@ fn load_view(v: ViewId, mut ui: Signal<UiState>) {
     spawn(async move {
         if let Ok(Some(d)) = tokio::task::unconstrained(task).await {
             let mut w = ui.write();
+            let feed = matches!(d, crate::views::ViewData::Feed(_));
             if let crate::views::ViewData::Feed(f) = &d {
                 crate::updates::on_feed_load(&mut w, f);
             }
             w.hub.set(d);
+            drop(w);
+            // Artifacts announce their changes as a Feed change (`hub/artifacts.rs`).
+            if feed {
+                super::artifacts::load(ui);
+            }
         }
     });
 }
@@ -648,6 +657,8 @@ fn Main() -> Element {
                 load_view(v, ui);
             }
             let mut view_saved = ui.peek().view;
+            // Artifacts are per profile: a switch loads the new profile's rows.
+            let mut art_profile = ui.peek().profile.clone();
             // B4/B11/P5: database and scrollback reads run on blocking threads, one at a
             // time each; the pace is real time, so the idle loop may sleep longer.
             let mut board_job = Bg::<BoardRead>::new();
@@ -700,6 +711,10 @@ fn Main() -> Element {
                     while let Ok(v) = rx.try_recv() {
                         load_view(v, ui);
                     }
+                }
+                if ui.peek().profile != art_profile {
+                    art_profile = ui.peek().profile.clone();
+                    super::artifacts::load(ui);
                 }
                 if ui.peek().view != view_saved {
                     view_saved = ui.peek().view;
@@ -1855,6 +1870,28 @@ fn Main() -> Element {
                 });
                 continue;
             }
+            // Artifact page: the profile's browser, off the UI thread; Neil never renders it.
+            if let Cmd::OpenArtifact { link, profile } = cmd {
+                let (open, l, p) = (h.open.clone(), link.clone(), profile.clone());
+                let task =
+                    h.rt.spawn_blocking(move || open(&crate::BrowserLink::Artifact(l), Some(&p)));
+                spawn(async move {
+                    let res = match tokio::task::unconstrained(task).await {
+                        Ok(r) => r,
+                        Err(e) => Err(e.to_string()),
+                    };
+                    ui.write().toast = Some(match res {
+                        Ok(()) => crate::Toast::ok(format!(
+                            "Opened the artifact in the {profile} browser"
+                        )),
+                        Err(e) => crate::Toast::error(format!(
+                            "Not opened — {}",
+                            crate::view::clip(&neil_runner::Redactor::default().redact(&e), 120)
+                        )),
+                    });
+                });
+                continue;
+            }
             // PR link: the same off-thread spawn as claude.ai (never on the UI thread).
             if let Cmd::OpenPr(l) = cmd {
                 let (open, link) = (h.open.clone(), l.clone());
@@ -2253,6 +2290,9 @@ fn Main() -> Element {
             if super::updates::key(&mut ui, &c, &dispatch) {
                 return;
             }
+            if super::artifacts::key(&mut ui, &c, &dispatch) {
+                return;
+            }
             if super::chart::key(&mut ui, &c) {
                 return;
             }
@@ -2522,6 +2562,7 @@ fn Main() -> Element {
     });
     let notices = view::notices_view(&st, det.now.max(now()));
     let updates_view = super::updates::screen_view(&st);
+    let artifacts_view = super::artifacts::screen_view(&st);
     let anu = view::anu_view(&st);
     let theme = if st.light_theme { " theme-light" } else { "" };
     let palette = view::palette_view(&st, &keymap);
@@ -2701,6 +2742,11 @@ fn Main() -> Element {
         .map(|id| crate::updates::session_cards(&st, id.as_str(), det.now.max(now())))
         .unwrap_or_default();
     crate::narro::insert_blocks(&mut blocks, crate::updates::blocks(&results));
+    let artifacts = sel
+        .as_ref()
+        .map(|id| crate::artifacts::session_rows(&st, id.as_str(), now()))
+        .unwrap_or_default();
+    crate::artifacts::insert_blocks(&mut blocks, crate::artifacts::blocks(&artifacts));
     if briefed {
         // D17: no row without a fact ("No pull request tracked").
         blocks.retain(|(b, _)| !matches!(b, view::InspBlock::PrNone));
@@ -3095,6 +3141,7 @@ fn Main() -> Element {
                         prs,
                         checks,
                         results,
+                        artifacts,
                         page,
                         page_keys: (keymap.key_for(&Action::InspScroll(-crate::keymap::INSP_PAGE)), keymap.key_for(&Action::InspScroll(crate::keymap::INSP_PAGE))),
                         open_key: keymap.key_for(&Action::OpenPr),
@@ -3158,6 +3205,9 @@ fn Main() -> Element {
             }
             if let Some(v) = updates_view {
                 super::updates::UpdatesDrawer { v, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some(v) = artifacts_view {
+                super::artifacts::ArtifactsDrawer { v, onaction: move |a| dispatch.call(a) }
             }
             if let Some(lines) = wf_log {
                 WfLog { lines, onaction: move |a| dispatch.call(a) }

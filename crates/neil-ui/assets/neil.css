@@ -831,3 +831,15 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .upd-origin { color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); margin-top: 2px; padding-left: 16px; }
 .upd-detail { color: var(--cv-fg-dim); font-family: var(--cv-mono); font-size: var(--cv-fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: var(--cv-s1); padding-left: 16px; }
 .updates-keys { flex: none; padding: var(--cv-s2) var(--cv-s4); border-top: 1px solid var(--cv-border); color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); }
+/* Artifacts drawer (docs/design/artifacts.md): the Updates drawer's frame; quick look is plain text. */
+.art-drawer.art-quick { width: 640px; }
+.art-rel { flex: none; }
+.art-pub { color: var(--cv-accent); border-color: var(--cv-accent); }
+.art-note { flex: none; padding: var(--cv-s2) var(--cv-s4); border-top: 1px solid var(--cv-border); color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); line-height: 16px; }
+.art-quick-head { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); flex: none; padding: var(--cv-s2) var(--cv-s4); border-bottom: 1px solid var(--cv-border); }
+.art-quick-title { flex: 1; color: var(--cv-fg); font-weight: 600; font-size: var(--cv-fs-sm); overflow: hidden; white-space: nowrap; }
+.art-quick-body { flex: 1; overflow: hidden; padding: var(--cv-s2) var(--cv-s4); }
+.art-quick-line { color: var(--cv-fg-dim); font-family: var(--cv-mono); font-size: var(--cv-fs-xs); line-height: 18px; min-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.art-card { display: flex; flex-direction: column; gap: 2px; }
+.art-row { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); height: 26px; }
+.art-row-title { flex: 1; color: var(--cv-fg); font-size: var(--cv-fs-sm); overflow: hidden; white-space: nowrap; }
