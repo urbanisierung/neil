@@ -430,7 +430,9 @@ impl Pump {
     /// The terminal's input modes; while output is being fed, the last modes read.
     pub(crate) fn input_modes(&self) -> InputModes {
         let cached = lock(&self.shown).modes;
-        match self.try_vt(cached.is_some()) {
+        // Never wait for the screen: while another reader holds it, the last modes (or the
+        // defaults, before the first read) are used; the next call reads the real ones.
+        match self.try_vt(true) {
             Some(vt) => {
                 let m = vt.input_modes();
                 lock(&self.shown).modes = Some(m);
