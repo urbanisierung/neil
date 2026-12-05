@@ -124,7 +124,18 @@ pub struct Web {
     /// The port actually bound (0 until `serve` has bound): with `port = 0` or a fallback it
     /// differs from the configured one.
     bound: std::sync::atomic::AtomicU16,
+    /// In-flight request permits (SA-13): beyond this a request gets 503, not a queue.
+    permits: Arc<tokio::sync::Semaphore>,
+    /// Longest a request may run before it is answered 408.
+    timeout: Duration,
 }
+
+/// Concurrent requests served at once (loopback, one user: generous but bounded).
+const MAX_INFLIGHT: usize = 64;
+/// Longest a handler may take.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Largest request body (the only body is a small JSON answer).
+const MAX_BODY: usize = 64 * 1024;
 
 /// How long a Claude lookup is reused (the setup status is polled, probing is a subprocess).
 const CLAUDE_TTL: Duration = Duration::from_secs(5);
@@ -162,6 +173,8 @@ impl Web {
             claude_probe: probe_claude,
             claude_cache: Mutex::new(None),
             bound: std::sync::atomic::AtomicU16::new(0),
+            permits: Arc::new(tokio::sync::Semaphore::new(MAX_INFLIGHT)),
+            timeout: REQUEST_TIMEOUT,
         }))
     }
     /// Claude found on this machine (cached, probed off the async threads).
@@ -748,6 +761,17 @@ async fn gatekeeper(State(s): State<S>, req: Request, next: Next) -> Response {
     harden(next.run(req).await)
 }
 
+/// SA-13: bounded concurrency (503 when full) and a per-request time limit (408).
+async fn limits(State(s): State<S>, req: Request, next: Next) -> Response {
+    let Ok(_permit) = s.permits.clone().try_acquire_owned() else {
+        return harden(StatusCode::SERVICE_UNAVAILABLE.into_response());
+    };
+    match tokio::time::timeout(s.timeout, next.run(req)).await {
+        Ok(r) => r,
+        Err(_) => harden(StatusCode::REQUEST_TIMEOUT.into_response()),
+    }
+}
+
 pub fn router(s: Arc<Web>) -> Router {
     Router::new()
         .route("/", get(index))
@@ -760,6 +784,8 @@ pub fn router(s: Arc<Web>) -> Router {
         .route("/api/session/{id}/info", get(api_session_info))
         .route("/api/answer", post(api_answer))
         .layer(middleware::from_fn_with_state(s.clone(), gatekeeper))
+        .layer(middleware::from_fn_with_state(s.clone(), limits))
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY))
         .with_state(s)
 }
 
@@ -851,6 +877,46 @@ mod tests {
 
     async fn call(s: &Arc<Web>, r: Request<Body>) -> StatusCode {
         send(s, r).await.status()
+    }
+
+    #[tokio::test]
+    async fn over_limit_is_rejected_and_slow_times_out() {
+        let (mut s, d) = wire("[]");
+        Arc::get_mut(&mut s).unwrap().timeout = Duration::from_millis(50);
+        // All permits taken: the next request is refused, not queued.
+        let held = s
+            .permits
+            .clone()
+            .try_acquire_many_owned(MAX_INFLIGHT as u32)
+            .unwrap();
+        let r = Request::get("/")
+            .header("host", format!("127.0.0.1:{}", s.port()))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(call(&s, r).await, StatusCode::SERVICE_UNAVAILABLE);
+        drop(held);
+        // A handler slower than the limit is answered 408 (virtual time).
+        let app = Router::new()
+            .route(
+                "/slow",
+                get(|| async { tokio::time::sleep(Duration::from_secs(30)).await }),
+            )
+            .layer(middleware::from_fn_with_state(s.clone(), limits))
+            .with_state(s.clone());
+        let r = Request::get("/slow").body(Body::empty()).unwrap();
+        assert_eq!(
+            app.oneshot(r).await.unwrap().status(),
+            StatusCode::REQUEST_TIMEOUT
+        );
+        // Oversized body: 413.
+        let r = Request::post("/api/answer")
+            .header("host", format!("127.0.0.1:{}", s.port()))
+            .header("x-neil-token", &s.token)
+            .header("content-type", "application/json")
+            .body(Body::from(vec![b'a'; MAX_BODY + 1]))
+            .unwrap();
+        assert_eq!(call(&s, r).await, StatusCode::PAYLOAD_TOO_LARGE);
+        std::fs::remove_dir_all(d).ok();
     }
 
     async fn body(r: Response) -> String {
