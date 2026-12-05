@@ -2,6 +2,7 @@ use crate::error::ConfigError;
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Light {

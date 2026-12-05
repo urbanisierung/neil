@@ -16,8 +16,10 @@ fn p(fp: u8, d: bool, ctx: Option<u8>) -> Probe {
             kind: DecisionKind::YesNo,
             line: "ok? (y/n)".into(),
             fp: [7; 32],
+            dialog: [7; 32],
         }),
         context_pct: ctx,
+        context_report_pct: None,
         fingerprint: [fp; 32],
     }
 }
@@ -69,8 +71,10 @@ fn decision_fires_again_when_the_prompt_changes() {
             kind: DecisionKind::YesNo,
             line: "ok? (y/n)".into(),
             fp: [prompt; 32],
+            dialog: [prompt; 32],
         }),
         context_pct: None,
+        context_report_pct: None,
         fingerprint: [screen; 32],
     };
     let (s, e) = assess(&WatchState::default(), &q(1, 10), 0, &th());
@@ -82,4 +86,107 @@ fn decision_fires_again_when_the_prompt_changes() {
         matches!(e.as_slice(), [WatchEvent::Decision(d)] if d.fp == [11; 32]),
         "{e:?}"
     );
+}
+
+#[test]
+fn report_is_sticky_and_beats_status_line() {
+    let mut pr = p(1, false, Some(70));
+    let (s, _) = assess(&WatchState::default(), &pr, 0, &th());
+    assert!(s.context_usage().unwrap().is_estimate);
+    pr.context_report_pct = Some(20);
+    let (s, _) = assess(&s, &pr, 1, &th());
+    pr.context_report_pct = None; // report scrolled off; status line ticks
+    pr.context_pct = Some(75);
+    let (s, _) = assess(&s, &pr, 2, &th());
+    let u = s.context_usage().unwrap();
+    assert_eq!((u.percent, u.is_estimate), (20, false));
+}
+
+// ---- screen probes (neil_vt::screen_state) ----
+
+use neil_vt::{Blocked, BlockedKind, ScreenState};
+
+fn scr(working: bool, idle: bool) -> ScreenState {
+    ScreenState {
+        input_ready: idle || working,
+        working,
+        turn_idle: idle,
+        turn_done: idle.then(|| "✻ Baked for 3s".to_string()),
+        ..Default::default()
+    }
+}
+
+fn trust() -> ScreenState {
+    ScreenState {
+        blocked: Some(Blocked {
+            kind: BlockedKind::TrustFolder,
+            summary: "Trust this folder? /w".into(),
+        }),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn blocked_screen_edges() {
+    let s = WatchState::default();
+    let (s, e) = assess_screen(&s, &trust());
+    assert_eq!(
+        e,
+        vec![WatchEvent::Blocked(Blocked {
+            kind: BlockedKind::TrustFolder,
+            summary: "Trust this folder? /w".into()
+        })]
+    );
+    let (s, e) = assess_screen(&s, &trust());
+    assert!(e.is_empty(), "no repeat while the same screen stays");
+    let (_, e) = assess_screen(&s, &scr(false, true));
+    assert_eq!(e, vec![WatchEvent::BlockedCleared]);
+}
+
+#[test]
+fn blocked_screen_suppresses_stall() {
+    let (s, _) = assess(&WatchState::default(), &p(1, false, None), 0, &th());
+    let (s, _) = assess_screen(&s, &trust());
+    let (_, e) = assess(&s, &p(1, false, None), 5000, &th());
+    assert!(e.is_empty(), "{e:?}");
+}
+
+#[test]
+fn turn_done_after_two_idle_ticks_then_working_again() {
+    let s = WatchState::default();
+    // idle before any turn ran (prompt not submitted yet): nothing
+    let (s, e) = assess_screen(&s, &scr(false, true));
+    assert!(e.is_empty());
+    let (s, e) = assess_screen(&s, &scr(true, false));
+    assert_eq!(e, vec![WatchEvent::Working]);
+    let (s, e) = assess_screen(&s, &scr(true, false));
+    assert!(e.is_empty(), "one working edge per turn");
+    let (s, e) = assess_screen(&s, &scr(false, true));
+    assert!(e.is_empty(), "idle must hold for two ticks");
+    // a flicker back to working before it settles restarts the count, no event
+    let (s, e) = assess_screen(&s, &scr(true, false));
+    assert!(e.is_empty());
+    let (s, _) = assess_screen(&s, &scr(false, true));
+    let (s, e) = assess_screen(&s, &scr(false, true));
+    assert_eq!(
+        e,
+        vec![WatchEvent::Idle {
+            turn_done: Some("✻ Baked for 3s".into())
+        }]
+    );
+    let (s, e) = assess_screen(&s, &scr(false, true));
+    assert!(e.is_empty(), "no repeat");
+    let (_, e) = assess_screen(&s, &scr(true, false));
+    assert_eq!(e, vec![WatchEvent::Working]);
+}
+
+#[test]
+fn idle_after_a_finished_turn_never_stalls() {
+    let (s, _) = assess(&WatchState::default(), &p(1, false, None), 0, &th());
+    let (s, _) = assess_screen(&s, &scr(true, false));
+    let (s, _) = assess_screen(&s, &scr(false, true));
+    let (s, e) = assess_screen(&s, &scr(false, true));
+    assert!(matches!(e.as_slice(), [WatchEvent::Idle { .. }]));
+    let (_, e) = assess(&s, &p(1, false, None), 100_000, &th());
+    assert!(e.is_empty(), "{e:?}");
 }

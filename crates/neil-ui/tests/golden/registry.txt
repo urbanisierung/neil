@@ -1,0 +1,518 @@
+## default_bindings (131)
+  => Settings(Toggle)
+$ => Ledger(ToggleUsd)
+* => Settings(MakeDefault)
+, => Ledger(PeriodPrev)
+. => Ledger(PeriodNext)
+/ => Filter
+? => ToggleHelp
+[ => InspScroll(-3)
+] => InspScroll(3)
+` => ViewBack
+a => Archive
+a => Feed(AddSub)
+a => Prs(AddressReview)
+a => Settings(Add)
+alt+down => MoveDown
+alt+j => MoveDown
+alt+k => MoveUp
+alt+up => MoveUp
+b => NarroTest
+c => Settings(AskClaude)
+c => ToggleCollapse
+ctrl+, => GoView(Settings)
+ctrl+- => ZoomOut
+ctrl+/ => SlashPicker
+ctrl+0 => ZoomReset
+ctrl+1 => GoView(Sessions)
+ctrl+2 => GoView(Prs)
+ctrl+3 => GoView(Feed)
+ctrl+4 => GoView(Ledger)
+ctrl+5 => GoView(Diary)
+ctrl+6 => GoView(Settings)
+ctrl+= => ZoomIn
+ctrl+e => Settings(OpenFile)
+ctrl+enter => LocalResult
+ctrl+f => SearchOpen
+ctrl+g => SearchNext
+ctrl+k => OpenWizard("spawn")
+ctrl+n => GroupNew
+ctrl+o => OpenWizard("spawn")
+ctrl+p => Palette
+ctrl+s => Settings(Save)
+ctrl+shift+a => ToggleArchived
+ctrl+shift+d => TogglePerf
+ctrl+shift+g => SearchPrev
+ctrl+shift+h => OpenCapabilities
+ctrl+shift+m => Compact
+ctrl+shift+p => ToggleProfileFilter
+ctrl+shift+t => TermLeave
+ctrl+shift+y => CopyMatch
+ctrl+t => ToggleTheme
+ctrl+y => CopyTerm
+ctrl+y => Ledger(LearnCopy)
+ctrl+z => Settings(Undo)
+ctrl+z => Undo
+d => Settings(Delete)
+down => SelectDown
+e => Diary(Note)
+e => EditNote
+e => Ledger(LearnEdit)
+end => TermLive
+enter => AnswerEnter
+esc => Cancel
+f => FollowUp
+f => Prs(FixCi)
+f2 => GroupRename
+g => NextNeedsMe
+h => FoldTree
+i => LineInput
+j => SelectDown
+k => SelectUp
+l => UnfoldTree
+left => FoldTree
+m => Feed(TogglePause)
+m => Settings(Pause)
+m => ToggleMute
+n => AnswerNo
+n => Diary(Reject)
+n => Ledger(LearnReject)
+o => OpenPr
+p => TogglePin
+pagedown => ScrollTerm(-20)
+pageup => ScrollTerm(20)
+r => Refresh
+right => UnfoldTree
+s => Feed(StartSession)
+s => Prs(Spawn)
+s => ToggleStable
+shift+, => Ledger(SizeSmaller)
+shift+. => Ledger(SizeLarger)
+shift+a => Ledger(LearnApply)
+shift+a => ToggleAdvance
+shift+b => NarroShot
+shift+d => CloudAttach
+shift+d => Settings(Diff)
+shift+f => Prs(ToggleScope)
+shift+g => GroupMoveTo
+shift+i => ToggleInbox
+shift+j => MarkDown
+shift+k => MarkUp
+shift+l => AddLearning
+shift+l => Diary(Learning)
+shift+l => Ledger(LearnAdd)
+shift+m => Diary(Memory)
+shift+m => OpenMemory
+shift+n => ToggleNotices
+shift+o => OpenClaude
+shift+p => ProfilePicker
+shift+r => LocalRun
+shift+r => Settings(Rename)
+shift+s => Diary(Summarise)
+shift+s => ToggleInfo
+shift+space => Feed(MarkAllRead)
+shift+t => AssignTopic
+shift+t => Diary(Topic)
+shift+tab => ViewPrev
+shift+x => LocalSkip
+shift+z => SnoozeCustom
+space => Feed(MarkRead)
+t => Settings(Test)
+t => TermFocus
+tab => ViewNext
+u => ToggleUnread
+up => SelectUp
+v => ListMode
+w => ToggleWhy
+x => Settings(Reset)
+x => Terminate
+y => AnswerYes
+y => Diary(Accept)
+y => Ledger(LearnAccept)
+z => Snooze
+## palette commands (none)
+"Spawn session…" | fleet | Some("Ctrl+K") | OpenWizard("spawn")
+"Spawn local session (this machine)…" | fleet | None | OpenWizard("spawn-local")
+"Jump to next session that needs you" | fleet | Some("g") | NextNeedsMe
+"Auto-advance after an answer: turn on" | view | Some("Shift+A") | ToggleAdvance
+"Open claude.ai" | fleet | None | OpenClaudeHome
+"Desktop notifications: mute until restart" | settings | None | ToggleNotifyMute
+"Performance overlay: show" | view | Some("Ctrl+Shift+D") | TogglePerf
+"Filter sessions…" | view | Some("/") | Filter
+"Toggle unread only" | view | Some("u") | ToggleUnread
+"Open the Archived drawer" | view | Some("Ctrl+Shift+A") | ToggleArchived
+"Notification trace" | view | Some("Shift+N") | ToggleNotices
+"Charts" | view | None | OpenCharts
+"Organize sessions" | view | None | OpenOrganize
+"Post to Slack thread" | view | None | OpenSlackThread
+"Workflow log" | view | None | ToggleWfLog
+"Switch to light theme" | view | Some("Ctrl+T") | ToggleTheme
+"Order fleet by name (rows stay put)" | view | Some("s") | ToggleStable
+"Keyboard shortcuts" | view | Some("?") | ToggleHelp
+"What can I do" | overview | Some("Ctrl+Shift+H") | OpenCapabilities
+"Send feedback to Neil…" | overview | None | SendFeedback
+"Try cloud discovery" | onboarding | None | OpenCloudGuide
+"Copy agent config guide" | config | None | CopyAgentGuide
+"Go to Sessions" | view | Some("Ctrl+1") | GoView(Sessions)
+"Go to PRs" | view | Some("Ctrl+2") | GoView(Prs)
+"Go to Feed" | view | Some("Ctrl+3") | GoView(Feed)
+"Go to Ledger" | view | Some("Ctrl+4") | GoView(Ledger)
+"Go to Diary" | view | Some("Ctrl+5") | GoView(Diary)
+"Go to Settings" | view | Some("Ctrl+,") | GoView(Settings)
+"Feed: mark all read" | view | Some("Shift+Space") | Feed(MarkAllRead)
+"Feed: add a subscription" | view | Some("a") | Feed(AddSub)
+"Ledger: previous period" | view | Some(",") | Ledger(PeriodPrev)
+"Ledger: next period" | view | Some(".") | Ledger(PeriodNext)
+"Ledger: longer period (day, week, month, all)" | view | Some("Shift+.") | Ledger(SizeLarger)
+"Ledger: shorter period" | view | Some("Shift+,") | Ledger(SizeSmaller)
+"Ledger: show or hide the USD estimate" | view | Some("$") | Ledger(ToggleUsd)
+"Diary: assign a topic" | view | Some("Shift+T") | Diary(Topic)
+"Diary: add a learning" | view | Some("Shift+L") | Diary(Learning)
+"Diary: memory files of the repo" | view | Some("Shift+M") | Diary(Memory)
+"Diary: edit the note" | view | Some("e") | Diary(Note)
+"Summarise session now" | view | Some("Shift+S") | Diary(Summarise)
+"Go to Settings → Get started" | view | None | Settings(Go(GetStarted))
+"Go to Settings → Profiles" | view | None | Settings(Go(Profiles))
+"Go to Settings → Environments" | view | None | Settings(Go(Environments))
+"Go to Settings → Repositories" | view | None | Settings(Go(Repos))
+"Go to Settings → Subscriptions" | view | None | Settings(Go(Subscriptions))
+"Go to Settings → Workflows" | view | None | Settings(Go(Workflows))
+"Go to Settings → Notifications" | view | None | Settings(Go(Notifications))
+"Go to Settings → Integrations" | view | None | Settings(Go(Integrations))
+"Go to Settings → Keys" | view | None | Settings(Go(Keys))
+"Go to Settings → Ledger" | view | None | Settings(Go(Ledger))
+"Go to Settings → Web" | view | None | Settings(Go(Web))
+"Go to Settings → Backup" | view | None | Settings(Go(Backup))
+"Go to Settings → Updates" | view | None | Settings(Go(Updates))
+"Go to Settings → Advanced" | view | None | Settings(Go(Advanced))
+"Go to Settings → Config file" | view | None | Settings(Go(ConfigFile))
+## palette commands (selected+marked)
+"Send a line…" | session | Some("i") | LineInput
+"Send /compact" | session | Some("Ctrl+Shift+M") | Compact
+"Claude commands" | session | Some("Ctrl+/") | SlashPicker
+"Session info: refresh /context" | session | None | RefreshContext
+"Open pull request in browser" | session | Some("o") | OpenPr
+"Pin 1 marked session to the top" | session | Some("p") | TogglePin
+"Mute 1 marked session" | session | Some("m") | ToggleMute
+"Snooze session for 1 hour" | session | None | SnoozeFor(3600)
+"Snooze session for 4 hours" | session | None | SnoozeFor(14400)
+"Snooze session until tomorrow" | session | None | SnoozeFor(86400)
+"Snooze 1 marked session for…" | session | Some("Shift+Z") | SnoozeCustom
+"Edit note…" | session | Some("e") | EditNote
+"New group from selection…" | session | Some("Ctrl+N") | GroupNew
+"Move to group…" | session | Some("Shift+G") | GroupMoveTo
+"Move up in its group" | session | Some("Alt+K") | MoveUp
+"Move down in its group" | session | Some("Alt+J") | MoveDown
+"Assign a topic…" | session | Some("Shift+T") | AssignTopic
+"Add a learning…" | session | Some("Shift+L") | AddLearning
+"Memory files of this repo" | session | Some("Shift+M") | OpenMemory
+"Explain state (rule trace)" | session | Some("w") | ToggleWhy
+"Session info (environment, context, pull request)" | session | Some("Shift+S") | ToggleInfo
+"Open session on claude.ai" | session | Some("Shift+O") | OpenClaude
+"Terminate session…" | session | Some("x") | Terminate
+"Unmark session" | session | Some("Space") | ToggleMark
+"Archive / unarchive 1 marked sessions…" | fleet | Some("a") | Archive
+"Spawn session…" | fleet | Some("Ctrl+K") | OpenWizard("spawn")
+"Spawn local session (this machine)…" | fleet | None | OpenWizard("spawn-local")
+"Jump to next session that needs you" | fleet | Some("g") | NextNeedsMe
+"Auto-advance after an answer: turn on" | view | Some("Shift+A") | ToggleAdvance
+"Open claude.ai" | fleet | None | OpenClaudeHome
+"Desktop notifications: mute until restart" | settings | None | ToggleNotifyMute
+"Performance overlay: show" | view | Some("Ctrl+Shift+D") | TogglePerf
+"Filter sessions…" | view | Some("/") | Filter
+"Toggle unread only" | view | Some("u") | ToggleUnread
+"Open the Archived drawer" | view | Some("Ctrl+Shift+A") | ToggleArchived
+"Notification trace" | view | Some("Shift+N") | ToggleNotices
+"Charts" | view | None | OpenCharts
+"Organize sessions" | view | None | OpenOrganize
+"Post to Slack thread" | view | None | OpenSlackThread
+"Workflow log" | view | None | ToggleWfLog
+"Switch to light theme" | view | Some("Ctrl+T") | ToggleTheme
+"Order fleet by name (rows stay put)" | view | Some("s") | ToggleStable
+"Fold / unfold this group" | view | Some("c") | ToggleCollapse
+"Fold child sessions" | view | Some("h") | FoldTree
+"Unfold child sessions" | view | Some("l") | UnfoldTree
+"Search terminal history…" | view | Some("Ctrl+F") | SearchOpen
+"Copy the visible terminal page" | view | Some("Ctrl+Y") | CopyTerm
+"Attach files to the next message…" | session | None | AttachFiles
+"Attach the clipboard image" | session | None | AttachClipboard
+"Keyboard shortcuts" | view | Some("?") | ToggleHelp
+"What can I do" | overview | Some("Ctrl+Shift+H") | OpenCapabilities
+"Send feedback to Neil…" | overview | None | SendFeedback
+"Try cloud discovery" | onboarding | None | OpenCloudGuide
+"Copy agent config guide" | config | None | CopyAgentGuide
+"Go to Sessions" | view | Some("Ctrl+1") | GoView(Sessions)
+"Go to PRs" | view | Some("Ctrl+2") | GoView(Prs)
+"Go to Feed" | view | Some("Ctrl+3") | GoView(Feed)
+"Go to Ledger" | view | Some("Ctrl+4") | GoView(Ledger)
+"Go to Diary" | view | Some("Ctrl+5") | GoView(Diary)
+"Go to Settings" | view | Some("Ctrl+,") | GoView(Settings)
+"Feed: mark all read" | view | Some("Shift+Space") | Feed(MarkAllRead)
+"Feed: add a subscription" | view | Some("a") | Feed(AddSub)
+"Ledger: previous period" | view | Some(",") | Ledger(PeriodPrev)
+"Ledger: next period" | view | Some(".") | Ledger(PeriodNext)
+"Ledger: longer period (day, week, month, all)" | view | Some("Shift+.") | Ledger(SizeLarger)
+"Ledger: shorter period" | view | Some("Shift+,") | Ledger(SizeSmaller)
+"Ledger: show or hide the USD estimate" | view | Some("$") | Ledger(ToggleUsd)
+"Diary: assign a topic" | view | Some("Shift+T") | Diary(Topic)
+"Diary: add a learning" | view | Some("Shift+L") | Diary(Learning)
+"Diary: memory files of the repo" | view | Some("Shift+M") | Diary(Memory)
+"Diary: edit the note" | view | Some("e") | Diary(Note)
+"Summarise session now" | view | Some("Shift+S") | Diary(Summarise)
+"Go to Settings → Get started" | view | None | Settings(Go(GetStarted))
+"Go to Settings → Profiles" | view | None | Settings(Go(Profiles))
+"Go to Settings → Environments" | view | None | Settings(Go(Environments))
+"Go to Settings → Repositories" | view | None | Settings(Go(Repos))
+"Go to Settings → Subscriptions" | view | None | Settings(Go(Subscriptions))
+"Go to Settings → Workflows" | view | None | Settings(Go(Workflows))
+"Go to Settings → Notifications" | view | None | Settings(Go(Notifications))
+"Go to Settings → Integrations" | view | None | Settings(Go(Integrations))
+"Go to Settings → Keys" | view | None | Settings(Go(Keys))
+"Go to Settings → Ledger" | view | None | Settings(Go(Ledger))
+"Go to Settings → Web" | view | None | Settings(Go(Web))
+"Go to Settings → Backup" | view | None | Settings(Go(Backup))
+"Go to Settings → Updates" | view | None | Settings(Go(Updates))
+"Go to Settings → Advanced" | view | None | Settings(Go(Advanced))
+"Go to Settings → Config file" | view | None | Settings(Go(ConfigFile))
+"/compact" | claude · built-in · Summarize the conversation to free context | None | Slash("compact")
+"/clear" | claude · built-in · Start over with an empty conversation | None | Slash("clear")
+"/cost" | claude · built-in · Show token usage and cost of this session | None | Slash("cost")
+"/context" | claude · built-in · Show what fills the context window | None | Slash("context")
+"/review" | claude · built-in · Review a pull request | None | Slash("review")
+"/init" | claude · built-in · Create a CLAUDE.md for this repository | None | Slash("init")
+"/memory" | claude · built-in · Edit the memory files (CLAUDE.md) · opens a menu in the terminal | None | Slash("memory")
+"/model" | claude · built-in · Choose the model · opens a menu in the terminal | None | Slash("model")
+"/config" | claude · built-in · Open the settings · opens a menu in the terminal | None | Slash("config")
+"/agents" | claude · built-in · Manage sub-agents · opens a menu in the terminal | None | Slash("agents")
+"/mcp" | claude · built-in · Manage MCP servers · opens a menu in the terminal | None | Slash("mcp")
+"/permissions" | claude · built-in · Manage tool permissions · opens a menu in the terminal | None | Slash("permissions")
+"/hooks" | claude · built-in · Manage hooks · opens a menu in the terminal | None | Slash("hooks")
+"/resume" | claude · built-in · Resume an earlier conversation · opens a menu in the terminal | None | Slash("resume")
+"/rewind" | claude · built-in · Rewind the conversation to an earlier point · opens a menu in the terminal | None | Slash("rewind")
+"/export" | claude · built-in · Export the conversation · opens a menu in the terminal | None | Slash("export")
+"/status" | claude · built-in · Show version, model and account status · opens a menu in the terminal | None | Slash("status")
+"/help" | claude · built-in · Show the help and the command list | None | Slash("help")
+"/usage" | claude · built-in · Show plan usage and limits | None | Slash("usage")
+"/todos" | claude · built-in · Show the current to-do list | None | Slash("todos")
+"/add-dir" | claude · built-in · Add a working directory | None | Slash("add-dir")
+"/pr-comments" | claude · built-in · Show the comments of a pull request | None | Slash("pr-comments")
+"/security-review" | claude · built-in · Review the pending changes for security issues | None | Slash("security-review")
+"/doctor" | claude · built-in · Check the installation | None | Slash("doctor")
+"/exit" | claude · built-in · Leave Claude Code | None | Slash("exit")
+"/logout" | claude · built-in · Sign out of Claude · opens a menu in the terminal | None | Slash("logout")
+## help::sections
+# Triage
+g | next session that needs you
+Shift+I | inbox: all that needs you
+Shift+A | after an answer, go to the next
+y | answer yes (guarded)
+n | answer no
+Enter | confirm the default
+1–9 | pick option of a numbered prompt
+i | type a line to send
+t | type straight into the terminal
+Ctrl+Shift+T | leave the terminal (typing in it)
+Ctrl+Shift+M | send /compact
+Ctrl+/ | Claude slash commands
+# Session
+Ctrl+K | wizard: spawn
+f | ended: follow-up in the same repo
+o | open pull request in browser
+Shift+O | open session on claude.ai
+e | edit note
+Shift+T | assign a topic (area / topic)
+Shift+L | add a learning (rule: … for a rule)
+Shift+M | memory: CLAUDE.md and Claude's memory files of this repo
+b | browser UI test of a URL (Narro)
+Shift+B | screenshot of a URL (Narro)
+p | pin / unpin (marked: all)
+m | mute / unmute (marked: all)
+z | snooze 1 h / wake (marked: all)
+Shift+Z | snooze for… (45m, 2h, 3d)
+a | archive / unarchive (marked: all)
+Ctrl+Z | undo archive (while its toast shows)
+x | terminate (asks first)
+Shift+D | attach to a cloud session
+Shift+R | run what a cloud session asks in a local terminal
+Shift+X | skip a cloud session's local request
+Ctrl+Enter | preview the local terminal's output as the result
+# Sessions
+j | next session
+k | previous session
+Click | select a session
+/ | filter sessions by text
+c | fold / unfold group
+h | fold children / parent / group
+l | unfold group / children / first child
+Space | mark for a bulk action
+Shift+J | mark and extend down
+Shift+K | mark and extend up
+s | order by name / by urgency
+u | unread only
+Ctrl+Shift+A | archived drawer
+# View
+Ctrl+P | command palette
+w | why is it in this state?
+Shift+S | session info panel
+] | inspector: page down ([ up)
+Shift+N | notification trace
+Ctrl+T | light / dark theme
+Ctrl+= | zoom in (Ctrl+- out, Ctrl+0 reset)
+? | this help
+Esc | close / cancel
+Ctrl+Shift+D | performance overlay: frame time, memory, wakeups
+# Terminal
+PgUp | scroll back
+PgDn | scroll forward
+End | back to live
+Ctrl+F | search history
+Ctrl+G | search: older match
+Ctrl+Shift+G | search: newer match
+Ctrl+Y | copy the visible page
+# Groups
+Ctrl+N | new group from selection (marked: all)
+Shift+G | move to group… (marked: all)
+f2 | rename the group of the session
+Alt+K | move session / group up one place
+Alt+J | move session / group down one place
+# New session dialog
+Enter | take the field, go on (prompt: start)
+Ctrl+Enter | start with the defaults of open fields
+Shift+Enter | new line in the prompt
+↑ ↓ Tab | move through the choices
+→ | directory: open the highlighted folder
+Backspace | empty field: back one field
+Alt+P | run as the next profile
+Esc | close, nothing is started
+# Profiles
+Shift+P | switch profile for new sessions
+Ctrl+Shift+P | fleet: this profile only
+# Views
+Ctrl+1 | go to Sessions
+Ctrl+2 | go to PRs
+Ctrl+3 | go to Feed
+Ctrl+4 | go to Ledger
+Ctrl+5 | go to Diary
+Ctrl+, | go to Settings
+Tab | next view
+Shift+Tab | previous view
+` | back to the previous view
+v | cycle the list mode of a view
+r | refresh the view
+# PRs
+s | start a session for this pull request
+Shift+F | other people's PRs: configured repos only / all
+f | fix the failing check of my pull request (new session, you see the text first)
+a | address the review comments of my pull request (new session, you see the text first)
+# Feed
+Space | mark read (this and older)
+Shift+Space | mark all read
+m | pause / resume the subscription
+s | start a session about this
+a | add a subscription (Settings)
+# Ledger
+, | ledger: previous period
+. | ledger: next period
+Shift+. | ledger: longer period (day, week, month, all)
+Shift+, | ledger: shorter period
+$ | ledger: show or hide the USD estimate
+y | ledger: accept the learning
+n | ledger: reject the learning
+e | ledger: edit the learning
+Ctrl+Y | ledger: copy the learning
+Shift+A | ledger: apply the learning to a profile prompt
+Shift+L | ledger: add a learning
+# Diary
+Shift+T | diary: assign a topic (area / topic)
+Shift+L | diary: add a learning (rule: … for a rule)
+Shift+M | diary: memory files of the repo
+y | diary: accept a proposed topic or summary
+n | diary: reject a proposed topic or summary
+e | diary: edit the note
+Shift+S | diary: summarise session now
+# Settings
+a | add an entry
+d | delete the entry (asks)
+Shift+R | rename the entry (references follow)
+* | make the entry the default
+x | reset the field (removes the key)
+Space | toggle / cycle / tick
+Shift+D | show the draft as a diff
+Ctrl+S | save the draft
+Ctrl+Z | undo the last save
+c | configure with Claude
+Ctrl+E | open the config file
+m | pause / resume the subscription
+t | send a test notification (Notifications) or check cloud sync (Profiles)
+# More
+Ctrl+Shift+Y | copy the matched line of a search
+## view::help_sections (sorted)
+# Navigate
+Click | select a session
+Shift+A | after an answer, go on to the next one
+Shift+I | inbox: everything that needs you, longest waiting first
+g | jump to next session that needs you
+j | next session
+k | previous session
+# Answer (guarded)
+1–9 | pick that option of a numbered prompt
+Ctrl+/ | Claude slash commands
+Ctrl+Shift+M | send /compact
+Ctrl+Shift+T | leave the terminal (while typing in it)
+Enter | confirm the default
+i | type a line to send
+n | answer no
+t | type straight into the terminal
+y | answer yes to the pending prompt
+# Sessions
+Alt+J | move down in its group
+Alt+K | move up in its group
+Ctrl+Enter | local terminal: preview its output as the result
+Ctrl+K | wizard: spawn
+Ctrl+N | new group from selection
+Ctrl+Z | undo the last archive (while its toast shows)
+Shift+D | attach to cloud session (claude --cloud)
+Shift+G | move to group
+Shift+J | mark and extend down (range)
+Shift+K | mark and extend up (range)
+Shift+L | add a learning
+Shift+M | memory files of the repo
+Shift+O | open session on claude.ai
+Shift+P | switch profile for new sessions
+Shift+R | cloud asks to run locally: open a local terminal with it (Enter too)
+Shift+T | assign a topic
+Shift+X | skip the cloud session's local request
+Shift+Z | snooze for… (45m, 2h, 3d)
+Space | mark for a bulk action
+a | archive / unarchive (marked: all of them)
+e | edit note
+f | ended session: follow-up in same repo
+f2 | rename group
+m | mute / unmute (marked: all)
+o | open pull request in browser
+p | pin / unpin (marked: all of them)
+x | terminate (asks first)
+z | snooze 1 h / wake (marked: all)
+# View
+/ | filter sessions by text
+? | this help
+Ctrl+= | zoom in (Ctrl+- out, Ctrl+0 reset)
+Ctrl+F | search history (older / newer match: Ctrl+G / Ctrl+Shift+G)
+Ctrl+P | command palette: any action or session
+Ctrl+Shift+A | archived drawer
+Ctrl+Shift+D | performance overlay (frame time, memory, wakeups)
+Ctrl+Shift+P | this profile only
+Ctrl+Shift+Y | copy the matched line of a search
+Ctrl+T | light / dark theme
+Ctrl+Y | copy the visible terminal page
+End | terminal: back to live
+Esc | close / cancel
+PgUp | terminal: scroll back
+Shift+N | notification trace
+] | inspector: page down ([ up)
+c | fold / unfold group
+h | fold children / parent / group
+l | unfold group / children / first child
+s | order by name / by urgency
+u | unread only
+w | why is it in this state?

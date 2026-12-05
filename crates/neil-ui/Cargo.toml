@@ -12,17 +12,28 @@ neil-core.workspace = true
 neil-board.workspace = true
 neil-rules.workspace = true
 neil-vt.workspace = true
+toml.workspace = true
 neil-orchestrator.workspace = true
 neil-runner.workspace = true
 neil-narro.workspace = true
-tokio = { workspace = true, features = ["rt", "sync", "time"], optional = true }
+# The secret typed into the integrations hub is wiped from memory when it is dropped.
+zeroize.workspace = true
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "sync", "time"], optional = true }
 dioxus = { version = "=0.8.0-alpha.4", optional = true }
 dioxus-native = { version = "=0.8.0-alpha.4", optional = true }
+# The local terminal of the cloud hand-off (a PTY for the user's shell).
+neil-backend = { workspace = true, optional = true }
+# Native folder picker (XDG desktop portal on Linux, no GTK).
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"], optional = true }
+# Previews of attached and referenced images (already in the tree through the renderer: same
+# decoders, no new code in the binary beyond the calls).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
 
 [features]
-gui = ["dep:dioxus", "dep:dioxus-native", "dep:tokio"]
+gui = ["dep:dioxus", "dep:dioxus-native", "dep:tokio", "dep:rfd", "dep:neil-backend", "dep:image"]
 
 [dev-dependencies]
+tempfile.workspace = true
 criterion = { version = "0.5", default-features = false }
 neil-core.workspace = true
 serde_json.workspace = true
@@ -34,4 +45,8 @@ harness = false
 
 [[bench]]
 name = "budgets"
+harness = false
+
+[[bench]]
+name = "chart"
 harness = false

@@ -1,0 +1,24 @@
+name: Improvement
+description: Make something that exists better
+labels: ["idea"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping Neil. "Send feedback to Neil" in the app (or `neil feedback`) fills this form for you.
+        Do not paste tokens, private repository names or session text.
+  - type: textarea
+    id: description
+    attributes:
+      label: What could be better?
+      description: Which part, and how would you change it?
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Neil version, build features, OS and architecture, claude version, GUI on or off. The app fills this in; you can delete it.
+      render: text
+    validations:
+      required: false

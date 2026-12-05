@@ -4,7 +4,7 @@ Every action in Neil has a key, and this page lists them all.
 
 You do not need to memorize them. The footer shows the keys that work right now. Press `?` for help. Type in the help overlay to search keys and labels. Press `Ctrl+P` for the command palette: every action and every session by name. The palette never offers answers, because a prompt is answered on its card where you can read the question.
 
-The footer badge names the mode: `NORMAL` (keys are actions), `INPUT` or `WIZARD` (keys are text), or the help overlay.
+The footer badge names the mode: `NORMAL` (keys are actions), `INPUT` or `WIZARD` (keys are text; `WIZARD` is the new-session dialog), or the help overlay.
 
 ## Move and triage
 
@@ -22,8 +22,6 @@ The footer badge names the mode: `NORMAL` (keys are actions), `INPUT` or `WIZARD
 
 In the inbox: `s` skips, `z` snoozes the highlighted session for 1 hour, `Ctrl+Y` copies the question.
 
-In the Slack threads list (palette: *Slack threads*, only when Slack thread following is on): `Enter` or `o` opens the thread in Slack and marks it read, `r` replies (`Tab` switches the `@Claude` mention, on by default), `m` marks read, `x` unfollows, `Esc` closes.
-
 ## Answer
 
 | Key | Action |
@@ -39,13 +37,19 @@ Answer keys only go to a prompt that is pending on the live screen. If the termi
 
 | Key | Action |
 |---|---|
-| `Ctrl+K` | New session (wizard) |
+| `Ctrl+K` | New session (dialog) |
+| In the dialog: `Enter` | Take the field and go on; on the prompt, start |
+| In the dialog: `Ctrl+Enter` | Start with the defaults of the open fields |
+| In the dialog: `Shift+Enter` | New line in the prompt |
+| In the dialog: `↑` `↓` `Tab` / `→` | Move through the choices / open the highlighted folder |
+| In the dialog: `Backspace` / `Alt+P` / `Esc` | Back one field (empty field) / switch profile / close |
 | `f` | Follow-up on an ended session, same repo |
 | `o` | Open the PR in your browser |
 | `a` | Archive an ended session (asks first); on an archived session, bring it back |
 | `x` | Terminate a running session (asks first) |
 | `Ctrl+Z` | Undo the last archive (while the toast shows) |
 | `Ctrl+Shift+A` | Archived drawer |
+| `Ctrl+Shift+M` | Send `/compact` to the session (Ctrl+Shift+C is left to the terminal for copy) |
 
 ## Housekeeping
 
@@ -85,6 +89,10 @@ With marks, `p`, `m`, `z`, `Shift+Z` and `a` act on all marked sessions. The lab
 
 | Key | Action |
 |---|---|
+| `Ctrl+1` … `Ctrl+6` | Go to Sessions, PRs, Feed, Ledger, Diary, Settings |
+| `Tab` / `Shift+Tab` | Next / previous view |
+| `Ctrl+,` | Settings |
+| `` ` `` | Back to the previous view |
 | `Ctrl+T` | Light / dark theme |
 | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
 | `Ctrl+P` | Command palette |

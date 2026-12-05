@@ -342,7 +342,7 @@ impl CloudCliBackend { pub fn new() -> Self; pub fn command_for(spec: &SpawnSpec
 pub struct DirectApiBackend;   // v0.4 stub: every method → NotSupported("direct api backend: v0.4")
 pub struct FakeBackend;        // fake.rs (pub, not cfg(test)): scripted output, records inputs; used by WP5/WP6 tests
 ```
-`command_for`: `[claude_bin, "--cloud"]`, env `CLAUDE_CODE_REMOTE_ENVIRONMENT_ID=<cloud_env_id>` + `NEIL_SESSION_ID`; prompt is **written to PTY stdin after spawn**, never placed in argv/env. Exact CLI flag for env id is unverified: keep it in one const block with a `// VERIFY against claude --help` note and expose `[global].claude_args` passthrough? **No** — passthrough would widen guards; instead constant only.
+`command_for`: `[claude_bin, "--cloud"]` plus `--settings '{"remote":{"defaultEnvironmentId":"<cloud_env_id>"}}'` (merged into the tooling's one `--settings` object), env `NEIL_SESSION_ID`; prompt is **written to PTY stdin after spawn**, never placed in argv/env. Exact CLI flag for env id is unverified: keep it in one const block with a `// VERIFY against claude --help` note and expose `[global].claude_args` passthrough? **No** — passthrough would widen guards; instead constant only.
 **Tests:** `pty` (unix: spawn `sh -c 'printf hi; read x; printf "got:%s" "$x"'`, assert output, send_input, exit code; resize ok; terminate kills `sleep 100` and exit resolves; unknown id → NotFound), `cloud_cli` (command_for golden; prompt absent from argv/env; spawn with `claude_bin` pointing at a temp shell script echoing its env id), fake backend unit, DirectApi → NotSupported.
 
 **Accept:** §0.4 + `cargo test -p neil-vt -p neil-backend`.
@@ -537,7 +537,7 @@ pub fn header(s:&SessionView)->HeaderBar;  pub fn inspector(s:&SessionView)->Ins
 pub struct KeyChord { pub ctrl:bool, pub shift:bool, pub alt:bool, pub key:String }  impl FromStr /* "ctrl+shift+c" */
 pub enum Action { OpenWizard(String), NextNeedsMe, ToggleUnread, AnswerYes, AnswerNo, AnswerEnter, LineInput, Compact, ToggleArchived, SelectUp, SelectDown, Cancel }
 pub struct Keymap; impl Keymap { pub fn defaults()->Self; pub fn with_config(self, binds:&[Bind], wizards:&[Wizard]) -> Result<Self, ConfigError> /* unknown action / duplicate chord → error */; pub fn resolve(&self, c:&KeyChord, mode:&Mode)->Option<Action> }
-  // defaults: ctrl+k & ctrl+o → OpenWizard("spawn"); g → NextNeedsMe; u → ToggleUnread; y/n/enter → Answer*; i → LineInput; ctrl+shift+c → Compact; ctrl+shift+a → ToggleArchived; j/k/arrows; esc
+  // defaults: ctrl+k & ctrl+o → OpenWizard("spawn"); g → NextNeedsMe; u → ToggleUnread; y/n/enter → Answer*; i → LineInput; ctrl+shift+m → Compact; ctrl+shift+a → ToggleArchived; j/k/arrows; esc
   // in Mode::LineInput / Wizard only enter+esc resolve; all else is text
 // wizard.rs
 pub struct WizardRun { pub id:String, pub step:usize, pub answers:BTreeMap<String,String> }
@@ -623,3 +623,4 @@ neil secret set slack-webhook     # reads one line from stdin → keychain (feat
   `cargo check --features full` still blocked here by missing `zig` (ghostty); `web,gui,keychain` checks fine.
 - 2026-12-01 `bridges.slack` narrowing-only: base `None` ⇒ stays `None` (a later layer, e.g. `./neil.toml` or `--config`, cannot introduce Slack — trade-off: Slack must be configured in the first layer that has it, normally `~/.config/neil/neil.toml`); later `None` ⇒ earlier kept (absence = no opinion, unlike `[surface.*]` whose defaults disable). Both set: `enabled = b ∧ o`; `mode` takes the later value unless empty or webhook→socket; `channel` first non-empty wins (channel is an outbound destination, so treated like `claude_bin`); `allowed_user_ids` intersect.
 - 2026-12-01 UX iteration 1: GUI design + backlog + iteration log live in `docs/UX.md`. Keys are read at window level (`use_window_event`), UI-thread tokio timers must be `unconstrained` (coop budget never refills inside the GUI's `block_on`). `neil demo` (feature `gui`) = read-only sample fleet; `scripts/ui-shots.sh` regenerates `docs/screenshots/`. Rail/inspector widths are now 280/300 (spec said 240/280) for title legibility. Gate added: `cargo clippy -p neil-desktop --features gui --all-targets -- -D warnings`.
+- 2026-12-05 open (perf backlog): GUI host idles at ~116 MB RSS with 0 sessions vs 18 MB headless (docs/design/alloc-study.md, Fedora 44, 22 CPUs). ~100 MB is the window: wgpu/Vello, fonts, glyph and image caches. Next memory target: measure the split (heaptrack / wgpu memory report), then trim caches, font loading and GPU buffers.

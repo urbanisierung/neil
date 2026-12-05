@@ -24,7 +24,16 @@ pub struct Secrets {
 }
 
 impl SecretSource for Secrets {
+    /// Every resolved value joins the process-wide redaction set.
     fn resolve(&self, r: &EnvRef) -> Result<Zeroizing<String>, String> {
+        let v = self.lookup(r)?;
+        neil_runner::register_secret(&v);
+        Ok(v)
+    }
+}
+
+impl Secrets {
+    fn lookup(&self, r: &EnvRef) -> Result<Zeroizing<String>, String> {
         match r {
             EnvRef::Env(v) if !self.env => Err(format!(
                 "env:{v}: not resolved by the MCP server (it runs inside the session); \
@@ -51,6 +60,59 @@ fn keychain(account: &str) -> Result<Zeroizing<String>, String> {
     Err(format!(
         "keychain entry {account:?}: keychain support not compiled in (rebuild with --features keychain)"
     ))
+}
+
+/// Refuses every ref. Used for a registry that is not the user's own: a steered session can
+/// write one (`bin = "sh"`, `test = ["-c", "printenv S|rev"]`) and run it through
+/// `neil tools test|mcp --file`, so it must never see a secret (SA-05).
+struct NoSecrets;
+
+impl SecretSource for NoSecrets {
+    fn resolve(&self, _: &EnvRef) -> Result<Zeroizing<String>, String> {
+        Err(
+            "secrets are only resolved for your own tools.toml (the default location); \
+             this registry file is elsewhere"
+                .into(),
+        )
+    }
+}
+
+/// The registry the user's config dir holds. `NEIL_TOOLS_FILE` only counts in debug
+/// builds: a session can set env vars for the `neil` it runs, so honouring it here would
+/// void the check.
+fn user_registry_path() -> PathBuf {
+    if cfg!(debug_assertions) {
+        return Registry::default_path();
+    }
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+    };
+    base.unwrap_or_else(|| PathBuf::from("."))
+        .join("neil")
+        .join("tools.toml")
+}
+
+/// True when `file` is `own` (same file after resolving links; a missing file is not).
+fn is_same_file(file: &std::path::Path, own: &std::path::Path) -> bool {
+    match (std::fs::canonicalize(file), std::fs::canonicalize(own)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn secrets_for(file: &std::path::Path, profile: &str, env: bool) -> Box<dyn SecretSource> {
+    if is_same_file(file, &user_registry_path()) {
+        Box::new(Secrets {
+            profile: profile.into(),
+            env,
+        })
+    } else {
+        Box::new(NoSecrets)
+    }
 }
 
 fn neil_exe() -> String {
@@ -96,7 +158,15 @@ impl ToolingBackend {
 #[async_trait]
 impl SessionBackend for ToolingBackend {
     async fn spawn(&self, mut spec: SpawnSpec) -> Result<SpawnedSession, BackendError> {
-        spec.extra = self.extras(&spec.profile).map_err(BackendError::Spawn)?;
+        // Registered CLI tools are `claude` argv; opencode sessions get none (unsupported).
+        if spec.agent == neil_core::Agent::Claude {
+            // The orchestrator's own args (`--session-id` / `--resume`) stay first: a tool's
+            // argv may take several values and would swallow what follows.
+            let own = std::mem::take(&mut spec.extra.args);
+            let mut x = self.extras(&spec.profile).map_err(BackendError::Spawn)?;
+            x.args.splice(0..0, own);
+            spec.extra = x;
+        }
         self.inner.spawn(spec).await
     }
     async fn send_input(&self, id: &SessionId, bytes: &[u8]) -> Result<(), BackendError> {
@@ -168,6 +238,103 @@ pub fn parse_env(s: &str) -> Result<ToolEnv> {
     })
 }
 
+/// Register (or replace) a tool: what `neil tools add` does, and the hub's "Add a tool".
+/// Checks the definition like the registry does; returns the line to print.
+pub fn register(file: &std::path::Path, add: crate::cli::AddTool) -> Result<String> {
+    let crate::cli::AddTool {
+        name,
+        bin,
+        purpose,
+        allow,
+        deny,
+        env,
+        pass_env,
+        expose,
+        cwd,
+        timeout,
+        test,
+        only_profile,
+    } = add;
+    let mut d = ToolDef::new(&name, &bin, &purpose);
+    d.allow = allow;
+    d.deny = deny;
+    d.env = env.iter().map(|e| parse_env(e)).collect::<Result<_>>()?;
+    d.pass_env = pass_env;
+    d.expose = match expose.as_str() {
+        "mcp" => Expose::Mcp,
+        "bash" => Expose::Bash,
+        "both" => Expose::Both,
+        x => return Err(anyhow!("--expose {x:?}: use mcp | bash | both")),
+    };
+    d.cwd = cwd;
+    d.timeout_secs = timeout;
+    if let Some(t) = test {
+        d.test = t.split_whitespace().map(String::from).collect();
+    }
+    d.profiles = only_profile;
+    let mut reg = Registry::load(file)?;
+    reg.upsert(d)?;
+    reg.save(file)?;
+    Ok(format!("registered {name} in {}", file.display()))
+}
+
+/// The flags of `neil tools add` from `key=value` pairs named like the flags (`name`, `bin`,
+/// `purpose`, `allow`, `deny`, `env`, `pass_env`, `expose`, `cwd`, `timeout`, `test`,
+/// `only_profile`; lists comma- or newline-separated). Used by the hub and
+/// `neil connect tools --set …`.
+pub fn add_from_sets(sets: &[(String, String)]) -> Result<crate::cli::AddTool> {
+    let list = |v: &str| -> Vec<String> {
+        v.split([',', '\n'])
+            .map(str::trim)
+            .filter(|x| !x.is_empty())
+            .map(String::from)
+            .collect()
+    };
+    let mut a = crate::cli::AddTool {
+        name: String::new(),
+        bin: String::new(),
+        purpose: String::new(),
+        allow: vec![],
+        deny: vec![],
+        env: vec![],
+        pass_env: vec![],
+        expose: "mcp".into(),
+        cwd: None,
+        timeout: 60,
+        test: None,
+        only_profile: vec![],
+    };
+    for (k, v) in sets {
+        let v = v.trim();
+        match k.as_str() {
+            "name" => a.name = v.into(),
+            "bin" => a.bin = v.into(),
+            "purpose" => a.purpose = v.into(),
+            "allow" => a.allow = list(v),
+            "deny" => a.deny = list(v),
+            "env" => a.env = list(v),
+            "pass_env" => a.pass_env = list(v),
+            "expose" if !v.is_empty() => a.expose = v.into(),
+            "test" if !v.is_empty() => a.test = Some(v.into()),
+            "cwd" if !v.is_empty() => a.cwd = Some(v.into()),
+            "timeout" if !v.is_empty() => {
+                a.timeout = v
+                    .parse()
+                    .map_err(|_| anyhow!("timeout: use a whole number of seconds"))?;
+            }
+            "only_profile" => a.only_profile = list(v),
+            "expose" | "test" | "cwd" | "timeout" => {}
+            other => return Err(anyhow!("tools has no setting {other:?}")),
+        }
+    }
+    for (k, v) in [("name", &a.name), ("bin", &a.bin), ("purpose", &a.purpose)] {
+        if v.is_empty() {
+            return Err(anyhow!("{k} is required"));
+        }
+    }
+    Ok(a)
+}
+
 pub fn file_or_default(f: Option<PathBuf>) -> PathBuf {
     f.unwrap_or_else(Registry::default_path)
 }
@@ -193,14 +360,11 @@ pub async fn test(file: &std::path::Path, name: Option<&str>, profile: &str) -> 
         Some(n) => vec![reg.get(n).ok_or_else(|| anyhow!("no tool named {n:?}"))?],
         None => reg.tools.iter().collect(),
     };
-    let src = Secrets {
-        profile: profile.into(),
-        env: true,
-    };
+    let src = secrets_for(file, profile, true);
     let mut failed = 0;
     for t in tools {
         let argv = t.test.join(" ");
-        match health(t, Some(profile), &src).await {
+        match health(t, Some(profile), src.as_ref()).await {
             Ok(o) if o.ok() => {
                 let first = o
                     .stdout
@@ -271,10 +435,7 @@ pub async fn mcp(file: &std::path::Path, profile: &str) -> Result<ExitCode> {
     let server = Server {
         registry: Registry::load(file)?,
         profile: Some(profile.into()),
-        secrets: Box::new(Secrets {
-            profile: profile.into(),
-            env: false,
-        }),
+        secrets: secrets_for(file, profile, false),
     };
     server
         .serve(

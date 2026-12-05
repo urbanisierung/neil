@@ -14,6 +14,10 @@ use tokio_util::sync::CancellationToken;
 
 const CONFIG: &str = include_str!("../../../examples/neil.toml");
 
+/// A plugin subscription whose `tsuga-metrics.metric` points feed a Feed chart (seeded below).
+const TSUGA_SUB: &str =
+    "\n[[subscription]]\nid = \"tsuga\"\nkind = \"plugin\"\nplugin = \"tsuga-metrics\"\n";
+
 /// Web-surface extras for `NEIL_DEMO_WEB`: a view of every session that is not done.
 const WEB_EXTRA: &str = r#"
 [[queue]]
@@ -109,6 +113,24 @@ const AFTER_YES: &str = "\x1b[2J\x1b[H\x1b[1m● Bash\x1b[0m cargo test -p auth\
 const AFTER_NO: &str = "\x1b[2J\x1b[H\x1b[1m●\x1b[0m Okay, I will not run that.\r\n\r\n\
 \x1b[35m✻\x1b[0m Looking for another way to verify the change… \x1b[90m(2s · esc to interrupt)\x1b[0m\r\n";
 
+/// What `/context` prints (the info panel reads it off the screen; `NEIL_DEMO_INFO=1`).
+const CONTEXT: &str = "\r\n> /context\r\n\
+  \x1b[90m⎿\x1b[0m  \x1b[1mContext Usage\x1b[0m\r\n\
+     claude-sonnet-4-5 · 92k/200k tokens (46%)\r\n\
+     ⛁ System prompt: 2.6k tokens (1.3%)\r\n\
+     ⛁ System tools: 13.4k tokens (6.7%)\r\n\
+     ⛁ MCP tools: 4.1k tokens (2.1%)\r\n\
+     ⛁ Memory files: 3.6k tokens (1.8%)\r\n\
+     ⛁ Messages: 68.3k tokens (34.2%)\r\n\
+     ⛶ Free space: 63k (31.4%)\r\n\
+     ⛝ Autocompact buffer: 45.0k tokens (22.5%)\r\n\r\n\
+     MCP tools · /mcp\r\n\
+     └ mcp__github__get_pull_request (github): 1.4k tokens\r\n\
+     └ mcp__github__list_checks (github): 1.3k tokens\r\n\
+     └ mcp__linear__get_issue (linear): 1.4k tokens\r\n\r\n\
+     Memory files · /memory\r\n\
+     └ Project (CLAUDE.md): 3.6k tokens\r\n";
+
 fn none() -> Value {
     json!({})
 }
@@ -149,12 +171,11 @@ const SEEDS: &[Seed] = &[
         repo: "acme/api",
         title: "Paginate list endpoints",
         unread: 0,
-        pr: Some(Pr(
-            479,
-            "open",
-            &["checks_failed"],
-            || json!({"review_requested": false, "approved": false, "checks": "failure", "auto_merge": false, "mergeable": "CONFLICTING"}),
-        )),
+        pr: Some(Pr(479, "open", &["checks_failed"], || {
+            json!({"review_requested": false, "approved": false, "checks": "failure", "auto_merge": false, "mergeable": "CONFLICTING",
+                "title": "Paginate list endpoints with opaque cursors", "additions": 214, "deletions": 38,
+                "head_ref": "feat/list-pagination", "checks_failing": 7})
+        })),
         kind: Kind::Live(WORKING),
     },
     Seed {
@@ -245,6 +266,430 @@ const SEEDS: &[Seed] = &[
             ],
         },
     },
+    // Follow-ups of the merged docs session, two levels deep: the rail nests them.
+    Seed {
+        key: "docs-sub",
+        profile: "personal",
+        cloud: None,
+        parent: Some("docs"),
+        repo: "acme/web",
+        title: "Announce the release flow",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "working",
+            light: Light::Green,
+            status: SessionStatus::Running,
+            age: 900,
+            events: &[(890, "session.spawned", none), (20, "vt.activity", none)],
+        },
+    },
+    Seed {
+        key: "docs-sub2",
+        profile: "personal",
+        cloud: None,
+        parent: Some("docs-sub"),
+        repo: "acme/web",
+        title: "Check release links",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "working",
+            light: Light::Green,
+            status: SessionStatus::Running,
+            age: 600,
+            events: &[(590, "session.spawned", none), (15, "vt.activity", none)],
+        },
+    },
+    // Found by cloud discovery (started on the phone): a root and two sessions that later
+    // pushed to the same branch, shown indented ("same branch, inferred").
+    Seed {
+        key: "phone",
+        profile: "work",
+        cloud: Some("session_01DemoPhoneRoot3Qn"),
+        parent: None,
+        repo: "acme/api",
+        title: "Retry with jitter",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_active",
+            light: Light::Green,
+            status: SessionStatus::Exited,
+            age: 5400,
+            events: &[
+                (
+                    300,
+                    "session.discovered",
+                    || json!({"repo": "acme/api", "branch": "claude/fix-retry-backoff", "url": "https://claude.ai/code/session_01DemoPhoneRoot3Qn"}),
+                ),
+                (
+                    240,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/fix-retry-backoff", "last_commit_at": 0, "commits": 4, "state": "cloud_active"}),
+                ),
+            ],
+        },
+    },
+    Seed {
+        key: "phone-2",
+        profile: "work",
+        cloud: Some("session_01DemoPhoneNext5Rt"),
+        parent: Some("phone"),
+        repo: "acme/api",
+        title: "Cap the backoff at 30 s",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_quiet",
+            light: Light::Blue,
+            status: SessionStatus::Exited,
+            age: 3600,
+            events: &[
+                (
+                    300,
+                    "session.discovered",
+                    || json!({"repo": "acme/api", "branch": "claude/fix-retry-backoff", "url": "https://claude.ai/code/session_01DemoPhoneNext5Rt"}),
+                ),
+                (
+                    240,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/fix-retry-backoff", "last_commit_at": 0, "commits": 2, "state": "cloud_quiet"}),
+                ),
+            ],
+        },
+    },
+    Seed {
+        key: "phone-3",
+        profile: "work",
+        cloud: Some("session_01DemoPhoneLast8Vz"),
+        parent: Some("phone"),
+        repo: "acme/api",
+        title: "Update the retry docs",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_stale",
+            light: Light::Grey,
+            status: SessionStatus::Exited,
+            age: 2 * 86_400,
+            events: &[
+                (
+                    300,
+                    "session.discovered",
+                    || json!({"repo": "acme/api", "branch": "claude/fix-retry-backoff", "url": "https://claude.ai/code/session_01DemoPhoneLast8Vz"}),
+                ),
+                (
+                    240,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/fix-retry-backoff", "last_commit_at": 0, "commits": 1, "state": "cloud_stale"}),
+                ),
+            ],
+        },
+    },
+    // Status layer (opt-in hook): a busy root with two subagents (one still running, one
+    // done), a true child named by the root's status ref, and a same-branch session with no
+    // status ref (its parent stays "inferred").
+    Seed {
+        key: "status",
+        profile: "work",
+        cloud: Some("session_01DemoStatusRoot4Ab"),
+        parent: None,
+        repo: "acme/api",
+        title: "Split the router module",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_busy",
+            light: Light::Green,
+            status: SessionStatus::Exited,
+            age: 1800,
+            events: &[
+                (
+                    300,
+                    "session.discovered",
+                    || json!({"repo": "acme/api", "branch": "claude/split-router", "url": "https://claude.ai/code/session_01DemoStatusRoot4Ab"}),
+                ),
+                (
+                    60,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_busy", "hook_state": "busy", "children": ["session_01DemoStatusKid6Cd"], "subagents": [{"id": "a1", "type": "Explore", "state": "running"}, {"id": "a2", "type": "Plan", "state": "done"}], "ref": "claude/neil-status/session_01DemoStatusRoot4Ab"}),
+                ),
+            ],
+        },
+    },
+    Seed {
+        key: "status-kid",
+        profile: "work",
+        cloud: Some("session_01DemoStatusKid6Cd"),
+        parent: Some("status"),
+        repo: "acme/api",
+        title: "Port the router tests",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_idle",
+            light: Light::Blue,
+            status: SessionStatus::Exited,
+            age: 1200,
+            events: &[
+                (
+                    240,
+                    "session.discovered",
+                    || json!({"repo": "acme/api", "branch": "claude/split-router-tests", "url": "https://claude.ai/code/session_01DemoStatusKid6Cd"}),
+                ),
+                (
+                    50,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_idle", "hook_state": "idle", "children": [], "subagents": [], "ref": "claude/neil-status/session_01DemoStatusKid6Cd"}),
+                ),
+            ],
+        },
+    },
+    Seed {
+        key: "status-same",
+        profile: "work",
+        cloud: Some("session_01DemoStatusSame7Ef"),
+        parent: Some("status"),
+        repo: "acme/api",
+        title: "Fix the import paths",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_quiet",
+            light: Light::Blue,
+            status: SessionStatus::Exited,
+            age: 900,
+            events: &[
+                (
+                    200,
+                    "session.discovered",
+                    || json!({"repo": "acme/api", "branch": "claude/split-router", "url": "https://claude.ai/code/session_01DemoStatusSame7Ef"}),
+                ),
+                (
+                    190,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/split-router", "last_commit_at": 0, "commits": 1, "state": "cloud_quiet"}),
+                ),
+            ],
+        },
+    },
+];
+
+/// The demo's transcript reader: the waiting docs session asks to run a command locally.
+/// Never starts claude.
+fn demo_local_request(
+    _profile: &str,
+    cloud_id: &str,
+    _at: Option<i64>,
+) -> Option<neil_orchestrator::handoff::LocalRequest> {
+    (cloud_id == "session_01DemoApiDocs8Lw").then(|| neil_orchestrator::handoff::LocalRequest {
+        question: "The docs build needs the private schema package. Please run this on your machine and paste the output: it checks your npm login and regenerates the API reference.".into(),
+        command: "npm whoami --registry https://npm.acme.dev\nnpm run docs:api".into(),
+        explicit: true,
+    })
+}
+
+/// `NEIL_DEMO_CLOUDAPI=1`: a fleet as the `cloud_api` source builds it (the session list of the
+/// claude login): a running root with two real children (idle, waiting), a phone session with
+/// no commit that waits for the user, a failed one, one with no state, one idle.
+const API_SEEDS: &[Seed] = &[
+    Seed {
+        key: "api-root",
+        profile: "work",
+        cloud: Some("session_01DemoApiBilling2Hk"),
+        parent: None,
+        repo: "acme/billing",
+        title: "Migrate billing webhooks",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_busy",
+            light: Light::Green,
+            status: SessionStatus::Exited,
+            age: 5400,
+            events: &[
+                (
+                    5380,
+                    "session.discovered",
+                    || json!({"repo": "acme/billing", "branch": "claude/billing-webhooks", "url": "https://claude.ai/code/session_01DemoApiBilling2Hk", "source": "cloud_api", "origin": "web_claude_ai", "parent": null}),
+                ),
+                (
+                    90,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": ""}),
+                ),
+            ],
+        },
+    },
+    Seed {
+        key: "api-kid-tests",
+        profile: "work",
+        cloud: Some("session_01DemoApiReplay5Tn"),
+        parent: Some("api-root"),
+        repo: "acme/billing",
+        title: "Write webhook replay tests",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_idle",
+            light: Light::Blue,
+            status: SessionStatus::Exited,
+            age: 3600,
+            events: &[
+                (
+                    3580,
+                    "session.discovered",
+                    || json!({"repo": "acme/billing", "branch": "claude/billing-webhooks-tests", "url": "https://claude.ai/code/session_01DemoApiReplay5Tn", "source": "cloud_api", "origin": "claude_code_mcp_seed", "parent": "session_01DemoApiBilling2Hk"}),
+                ),
+                (
+                    90,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_idle", "source": "cloud_api", "worker": "idle", "connected": false, "needs_action": false, "category": "review_ready"}),
+                ),
+            ],
+        },
+    },
+    Seed {
+        key: "api-kid-docs",
+        profile: "work",
+        cloud: Some("session_01DemoApiDocs8Lw"),
+        parent: Some("api-root"),
+        repo: "acme/billing",
+        title: "Update the webhook API docs",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_waiting",
+            light: Light::Red,
+            status: SessionStatus::Exited,
+            age: 2700,
+            events: &[
+                (
+                    2680,
+                    "session.discovered",
+                    || json!({"repo": "acme/billing", "branch": "claude/billing-webhooks-docs", "url": "https://claude.ai/code/session_01DemoApiDocs8Lw", "source": "cloud_api", "origin": "claude_code_mcp_seed", "parent": "session_01DemoApiBilling2Hk"}),
+                ),
+                (
+                    90,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_waiting", "source": "cloud_api", "worker": "requires_action", "connected": true, "needs_action": true, "category": "waiting"}),
+                ),
+            ],
+        },
+    },
+    Seed {
+        key: "api-phone",
+        profile: "work",
+        cloud: Some("session_01DemoApiPhone3Rc"),
+        parent: None,
+        repo: "acme/deploy",
+        title: "Triage the flaky deploy job",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_waiting",
+            light: Light::Red,
+            status: SessionStatus::Exited,
+            age: 1500,
+            events: &[
+                (
+                    1480,
+                    "session.discovered",
+                    || json!({"repo": "acme/deploy", "branch": null, "url": "https://claude.ai/code/session_01DemoApiPhone3Rc", "source": "cloud_api", "origin": "ios", "parent": null}),
+                ),
+                (
+                    90,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_waiting", "source": "cloud_api", "worker": "idle", "connected": false, "needs_action": true, "category": "blocked"}),
+                ),
+            ],
+        },
+    },
+    Seed {
+        key: "api-failed",
+        profile: "work",
+        cloud: Some("session_01DemoApiSdk6Zm"),
+        parent: None,
+        repo: "acme/sdk",
+        title: "Bump the SDK to v5",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_failed",
+            light: Light::Red,
+            status: SessionStatus::Exited,
+            age: 7200,
+            events: &[
+                (
+                    7180,
+                    "session.discovered",
+                    || json!({"repo": "acme/sdk", "branch": "claude/sdk-v5", "url": "https://claude.ai/code/session_01DemoApiSdk6Zm", "source": "cloud_api", "origin": "web_claude_ai", "parent": null}),
+                ),
+                (
+                    90,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_failed", "source": "cloud_api", "worker": "idle", "connected": false, "needs_action": false, "category": "failed"}),
+                ),
+            ],
+        },
+    },
+    Seed {
+        key: "api-unknown",
+        profile: "work",
+        cloud: Some("session_01DemoApiCache9Qd"),
+        parent: None,
+        repo: "acme/api",
+        title: "Explore caching options",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_unknown",
+            light: Light::Unknown,
+            status: SessionStatus::Exited,
+            age: 600,
+            events: &[
+                (
+                    580,
+                    "session.discovered",
+                    || json!({"repo": "acme/api", "branch": null, "url": "https://claude.ai/code/session_01DemoApiCache9Qd", "source": "cloud_api", "origin": "desktop_app", "parent": null}),
+                ),
+                (
+                    90,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_unknown", "source": "cloud_api", "worker": "WORKER_STATUS_UNSPECIFIED", "connected": false, "needs_action": false, "category": ""}),
+                ),
+            ],
+        },
+    },
+    Seed {
+        key: "api-idle",
+        profile: "personal",
+        cloud: Some("session_01DemoApiKeys4Bv"),
+        parent: None,
+        repo: "me/tools",
+        title: "Rename the config keys",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_idle",
+            light: Light::Blue,
+            status: SessionStatus::Exited,
+            age: 9000,
+            events: &[
+                (
+                    8980,
+                    "session.discovered",
+                    || json!({"repo": "me/tools", "branch": "claude/rename-config-keys", "url": "https://claude.ai/code/session_01DemoApiKeys4Bv", "source": "cloud_api", "origin": "claude_code_cli", "parent": null}),
+                ),
+                (
+                    90,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_idle", "source": "cloud_api", "worker": "idle", "connected": false, "needs_action": false, "category": "completed"}),
+                ),
+            ],
+        },
+    },
 ];
 
 /// The one session that runs on this machine (`claude` in a local directory), so the fleet
@@ -316,12 +761,13 @@ fn demo_schedules() -> (
 /// "Work" (every repository, the default) and "Personal" (only `acme/web`). No paths are
 /// set: the fake backend starts no process. `NEIL_DEMO_GROUP=profile` groups the fleet by
 /// profile instead of by repository (for the screenshots).
-fn profiles(cfg: &mut neil_core::config::Config) {
+fn profiles(cfg: &mut neil_core::config::Config, dir: &std::path::Path) {
     use neil_core::config::Profile;
     cfg.profiles.insert(
         "work".into(),
         Profile {
             label: "Work".into(),
+            claude_config_dir: Some(dir.join("claude").display().to_string()),
             ..Default::default()
         },
     );
@@ -329,6 +775,7 @@ fn profiles(cfg: &mut neil_core::config::Config) {
         "personal".into(),
         Profile {
             label: "Personal".into(),
+            claude_config_dir: Some(dir.join("claude").display().to_string()),
             repos: "acme/web".parse().ok().map(|r| vec![r]),
             ..Default::default()
         },
@@ -398,8 +845,8 @@ pub async fn run() -> Result<ExitCode> {
         .ok()
         .and_then(|p| p.parse::<u16>().ok());
     let mut cfg = match web_port {
-        Some(_) => neil_core::config::load_str(&format!("{CONFIG}{WEB_EXTRA}"))?,
-        None => neil_core::config::load_str(CONFIG)?,
+        Some(_) => neil_core::config::load_str(&format!("{CONFIG}{TSUGA_SUB}{WEB_EXTRA}"))?,
+        None => neil_core::config::load_str(&format!("{CONFIG}{TSUGA_SUB}"))?,
     };
     if let Some(port) = web_port {
         let web = &mut cfg.surface.web;
@@ -417,7 +864,12 @@ pub async fn run() -> Result<ExitCode> {
         web.review_flow = None;
         cfg.repos.push(web);
     }
-    profiles(&mut cfg);
+    profiles(&mut cfg, &dir);
+    seed_memory(&dir)?;
+    // The demo dir is the one work folder (see the checkout finder below).
+    for p in cfg.profiles.values_mut() {
+        p.work_dirs = vec![dir.display().to_string()];
+    }
     // Browser checks on the scripted Narro adapter (no browser, no network): the web
     // sessions' preview hosts are allowed, nothing else.
     if let Some(n) = cfg.integrations.narro.as_mut() {
@@ -429,17 +881,33 @@ pub async fn run() -> Result<ExitCode> {
         demo_findings(),
     )]));
     w.orchestrator.set_narro(narro, dir.join("narro"));
+    // Cloud sessions start in the repository's checkout: every demo repo has one (the demo
+    // dir itself), so seeding and the "new session" shots never depend on this machine.
+    let checkout = dir.clone();
+    w.orchestrator
+        .set_checkout_finder(Arc::new(move |_, _, _| Some(checkout.clone())));
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let mut ids = HashMap::<&str, SessionId>::new();
     let mut live = vec![];
-    // `NEIL_DEMO_SETUP=plan|missing|empty|safe`: the onboarding screens on fixtures (no
+    // `NEIL_DEMO_SETUP=plan|missing|empty|safe|nogh|partial|broken`: the onboarding screens on fixtures (no
     // detection, nothing outside the demo dir is read or written), on an empty fleet.
     let setup_kind = std::env::var("NEIL_DEMO_SETUP").ok();
-    let seeds: &[Seed] = if setup_kind.is_some() { &[] } else { SEEDS };
+    let seeds: &[Seed] = if setup_kind.is_some() {
+        &[]
+    } else if std::env::var_os("NEIL_DEMO_CLOUDAPI").is_some() {
+        API_SEEDS
+    } else {
+        SEEDS
+    };
     for s in seeds {
         let parent = s.parent.and_then(|p| ids.get(p).cloned());
         let id = match &s.kind {
             Kind::Live(screen) => {
+                // `NEIL_DEMO_ATTACH=<image>` (attachment screenshots): "Add token expiry
+                // tests" runs locally in the demo dir and its output names that image.
+                let attach = std::env::var_os("NEIL_DEMO_ATTACH")
+                    .filter(|_| s.key == "auth-tests")
+                    .map(std::path::PathBuf::from);
                 let id = w
                     .orchestrator
                     .spawn(SpawnRequest {
@@ -447,11 +915,20 @@ pub async fn run() -> Result<ExitCode> {
                         env: None,
                         task: s.title.into(),
                         title: Some(s.title.into()),
-                        parent,
+                        parent: parent.filter(|_| attach.is_none()),
                         profile: Some(s.profile.into()),
+                        location: attach.as_ref().map(|_| neil_core::Location::Local),
+                        dir: attach.as_ref().map(|_| dir.clone()),
                         ..Default::default()
                     })
                     .await?;
+                if let Some(img) = &attach {
+                    let line = format!(
+                        "\x1b[1m● Write\x1b[0m {0}\r\n  Saved the coverage chart to {0}\r\n\r\n",
+                        img.display()
+                    );
+                    let _ = fake.push_output(&id, line.as_bytes());
+                }
                 if let Some(c) = s.cloud {
                     w.db.set_cloud_session_id(&id, c)?;
                 }
@@ -459,6 +936,10 @@ pub async fn run() -> Result<ExitCode> {
                 // One session has a long log behind it, so scrollback has something to show.
                 if *screen == WORKING {
                     let _ = fake.push_output(&id, history().as_bytes());
+                }
+                // `NEIL_DEMO_INFO=1` (info panel screenshot): the session printed `/context`.
+                if s.key == "page" && std::env::var_os("NEIL_DEMO_INFO").is_some() {
+                    let _ = fake.push_output(&id, CONTEXT.as_bytes());
                 }
                 if fake.push_output(&id, screen.as_bytes()).is_ok() {
                     live.push(id.clone());
@@ -484,13 +965,19 @@ pub async fn run() -> Result<ExitCode> {
                     light: *light,
                     pid: None,
                     cloud_session_id: s.cloud.map(str::to_string),
-                    prompt_sha: String::new(),
+                    // Rows seeded as found by discovery carry its marker.
+                    prompt_sha: if events.iter().any(|e| e.1 == "session.discovered") {
+                        neil_core::cloud_discovery::ADOPTED_MARK.into()
+                    } else {
+                        String::new()
+                    },
                     created_at: now - age,
                     updated_at: now,
                     archived_at: None,
                     profile: s.profile.into(),
                     location: if s.key == LOCAL.0 { "local" } else { "cloud" }.into(),
                     work_dir: (s.key == LOCAL.0).then(|| LOCAL.1.into()),
+                    agent: "claude".into(),
                 })?;
                 for (ago, kind, data) in *events {
                     w.db.append_event(
@@ -526,6 +1013,48 @@ pub async fn run() -> Result<ExitCode> {
             })?;
         }
         ids.insert(s.key, id);
+    }
+    // Two user groups (through the real verb) and a day of usage per session, so the rail
+    // shows state bars and sparklines. Usage counts are LLM tokens from transcripts.
+    for (title, keys) in [
+        ("Auth epic", &["auth", "auth-tests", "page"][..]),
+        ("Billing", &["flaky", "deps"][..]),
+    ] {
+        let sessions: Vec<SessionId> = keys.iter().filter_map(|k| ids.get(k).cloned()).collect();
+        if sessions.len() == keys.len() {
+            let _ = w.orchestrator.edit_group(
+                neil_orchestrator::GroupEdit::Create {
+                    title: title.into(),
+                    sessions,
+                    auto: false,
+                },
+                neil_board::Surface::Local,
+            );
+        }
+    }
+    for (n, key) in ["auth", "auth-tests", "page", "flaky", "deps", "dark"]
+        .iter()
+        .enumerate()
+    {
+        let Some(id) = ids.get(key) else { continue };
+        let rows: Vec<neil_storage::UsageHourRow> = (0..24i64)
+            .filter(|h| (h + n as i64) % 5 != 0)
+            .map(|h| {
+                let k = 1 + ((h * 7 + n as i64 * 3) % 9) as u64;
+                neil_storage::UsageHourRow {
+                    profile: "work".into(),
+                    hour: (now / 3600 - h) * 3600,
+                    model: "claude-sonnet-4-5".into(),
+                    input: 900 * k,
+                    output: 300 * k,
+                    cache_read: 8_000 * k,
+                    cache_write_5m: 500 * k,
+                    cache_write_1h: 0,
+                    messages: k,
+                }
+            })
+            .collect();
+        let _ = w.db.replace_session_hours(id.as_str(), "work", &rows);
     }
     // One UI test already ran on the "Dark mode" session (through the real verb, as if
     // the user had started it): a failing result with findings and a screenshot.
@@ -565,6 +1094,29 @@ pub async fn run() -> Result<ExitCode> {
         let note = OverlayEdit::Note(Some("Sam is looking at the CI runner".into()));
         let _ = w.orchestrator.set_overlay(id, note, Local).await;
     }
+
+    seed_hub(&w.db, &ids, now)?;
+    // The hub views read the seeded rows only: no background task, and Settings uses a config
+    // under the demo dir (written below), never the real one.
+    let config_home = dir.join("xdg");
+    std::fs::create_dir_all(config_home.join("neil"))?;
+    std::fs::write(
+        config_home.join("neil/neil.toml"),
+        format!(
+            "{CONFIG}\n[profiles.work]\nlabel = \"Work\"\n\n[profiles.personal]\nlabel = \"Personal\"\nrepos = [\"acme/web\"]\n"
+        ),
+    )?;
+    neil_ui::gui::set_hub(
+        crate::hub::start_demo(
+            w.db.clone(),
+            w.bus.clone(),
+            w.orchestrator.cfg(),
+            Arc::new(neil_runner::Redactor::default()),
+            w.runner.clone(),
+            config_home,
+        )
+        .hooks_with(Some(Arc::new(demo_local_request))),
+    );
 
     let stop = CancellationToken::new();
     tokio::spawn(w.orchestrator.clone().run(stop.clone()));
@@ -619,6 +1171,8 @@ pub async fn run() -> Result<ExitCode> {
         run_workflow: Arc::new(|_: &str| Err("not available in the demo".into())),
         schedules,
         schedule,
+        subs: Arc::new(Vec::new),
+        sub_pause: Arc::new(|_: &str, _| Err("not in the demo".into())),
         wf_log: Arc::new(Vec::new),
         detail: Arc::new(move |id| d.detail(id)),
         why: Arc::new(move |id| y.why(id)),
@@ -629,38 +1183,622 @@ pub async fn run() -> Result<ExitCode> {
                 .ok_or_else(|| "refused: not a GitHub pull request or claude.ai address".into())
         }),
         switch_profile: wire::profile_switcher(w.orchestrator.clone()),
-        // The demo never talks to Slack.
-        slack: None,
         // Nor to anu.network: identities from a throwaway anu.toml, previews are local and
         // a post sends nothing.
         anu: Some(crate::anu::demo_handle(anu_file, "work")),
         // View preferences live in the demo's own throwaway dir (fresh on every run, removed
         // below): the demo never reads or writes the real data dir, so shots stay the same.
         prefs_dir: Some(dir.clone()),
+        // Fixed results so screenshots look the same on every machine.
+        find_repos: Some(Arc::new(|q: &str| {
+            use neil_core::onboard::pick::{Found, Source, fuzzy_filter};
+            let all = [
+                ("acme/api-gateway", Source::Local),
+                ("acme/payments", Source::Local),
+                ("acme/billing-api", Source::GitHub),
+                ("tokio-rs/axum", Source::GitHub),
+            ];
+            fuzzy_filter(q, all.iter().map(|(s, _)| *s))
+                .into_iter()
+                .filter_map(|s| all.iter().find(|(a, _)| *a == s))
+                .filter_map(|(s, src)| {
+                    Some(Found {
+                        slug: s.parse().ok()?,
+                        source: *src,
+                        path: None,
+                    })
+                })
+                .collect()
+        })),
         plugins: Default::default(),
         setup: setup_kind
             .as_deref()
             .map(|k| demo_setup(k, &dir))
             .transpose()?,
+        integrations: demo_integrations(),
+        // Fixed facts and no browser: the demo's shots are the same everywhere.
+        feedback: Some(neil_ui::gui::FeedbackHooks {
+            env: Arc::new(|| {
+                neil_runner::feedback::EnvFacts::new(
+                    &["web", "os-notify", "gui"],
+                    true,
+                    Some("2.1.4"),
+                )
+            }),
+            open: Arc::new(|u: &str| {
+                if u.starts_with("https://github.com/") {
+                    Ok(())
+                } else {
+                    Err("refused".into())
+                }
+            }),
+            // No model in the demo: a fixed draft, so the shots are the same everywhere.
+            draft: Arc::new(|kind, note, _env| {
+                let t = neil_runner::feedback::template(kind, &note, None);
+                neil_ui::gui::FeedbackDrafted {
+                    title: if note.trim().is_empty() {
+                        "Palette loses focus after Esc".into()
+                    } else {
+                        t.title
+                    },
+                    body: "After pressing Esc twice in the command palette, the keyboard focus is not on the session list any more. Arrow keys do nothing until I click.\n\nExpected: focus returns to the list.".into(),
+                    note: "Drafted by AI (7 of 10 drafting runs left today). Edit it, or Ctrl+G to draft again.".into(),
+                }
+            }),
+            drafts: Arc::new(|| {
+                neil_runner::feedback::AgentDraft::new(
+                    neil_runner::feedback::Kind::Bug,
+                    "claude (api-refactor)",
+                    "Session list jumps to the top after an answer\nWhen I answer a prompt in the inbox, the rail scrolls to the top and I lose my place.",
+                    crate::ledger_cmd::now_unix() - 600,
+                    None,
+                )
+                .into_iter()
+                .collect()
+            }),
+            remove: Arc::new(|_| {}),
+        }),
+        cloud_guide: Some(crate::cloud_guide::demo_hooks(
+            crate::cloud_guide::demo_start().flatten(),
+        )),
+        organize: None,
+        // Nothing leaves the machine in the demo: a post "reaches" the root and then its
+        // thread reply fails once, so the retry path can be shown.
+        slack: Some(neil_ui::gui::SlackHooks {
+            post: Arc::new(
+                |channel, _, _| neil_ui::slack_thread::SlackOutcome::Partial {
+                    channel,
+                    ts: "1700000000.000100".into(),
+                    error: "ratelimited (demo, nothing was sent)".into(),
+                },
+            ),
+            retry: Arc::new(|_, _, _| neil_ui::slack_thread::SlackOutcome::ThreadRetried),
+        }),
     });
     stop.cancel();
     let _ = std::fs::remove_dir_all(&dir);
     Ok(ExitCode::SUCCESS)
 }
 
+/// Claude's memory files and the repository's `CLAUDE.md` for the memory overlay: the demo
+/// profiles' config dir is `<dir>/claude`, and the checkout of every demo repo is `dir`.
+fn seed_memory(dir: &std::path::Path) -> Result<()> {
+    let mem =
+        neil_core::ledger::paths::project_dir(&dir.join("claude"), &dir.display().to_string())
+            .join("memory");
+    std::fs::create_dir_all(&mem)?;
+    std::fs::write(
+        mem.join("MEMORY.md"),
+        "# Memory index\n- [Release flow](release_flow.md)\n- [Auth conventions](auth_conventions.md)\n",
+    )?;
+    std::fs::write(
+        mem.join("release_flow.md"),
+        "Releases are cut from `main` on Thursdays; the changelog is generated by `cargo xtask changelog`.\n",
+    )?;
+    std::fs::write(
+        mem.join("auth_conventions.md"),
+        "Refresh tokens rotate with a 60 s grace window. Never log token values.\n",
+    )?;
+    std::fs::write(
+        dir.join("CLAUDE.md"),
+        "# acme\n\nRun `cargo test -p auth` before touching `src/auth`. Keep handlers under 40 lines.\n",
+    )?;
+    Ok(())
+}
+
+/// `YYYY-MM-DD` of `now - days` (UTC; the demo's ledger uses fixed offsets from today).
+fn day(now: i64, days: i64) -> String {
+    let d = time::OffsetDateTime::from_unix_timestamp(now - days * 86_400)
+        .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
+    format!("{}-{:02}-{:02}", d.year(), u8::from(d.month()), d.day())
+}
+
+/// Rows for the hub views: ledger usage (cloud sessions have none: their cost is "unknown"),
+/// external PRs to review and your own, feed events, topics, summaries and learnings. All ids,
+/// names and numbers are invented.
+fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> Result<()> {
+    use neil_storage::{ExtPrRow, SessionSummaryRow, SubRow, UsageDayRow};
+    let sid = |k: &str| ids.get(k).map(|i| i.as_str().to_string());
+    // The selected demo session has been at it for a while: a wait for the user, an idle
+    // stretch, then work again (the Vitals activity strip). Written after its spawn event,
+    // with older times; readers order by time.
+    if let Some(id) = ids.get("page") {
+        for (ago, kind, data) in [
+            (6600, "vt.working", json!({})),
+            (
+                5400,
+                "vt.decision",
+                json!({"line": "Apply the cursor migration? (y/n)"}),
+            ),
+            (
+                4300,
+                "user.answered",
+                json!({"via": "Local", "answer": "Yes"}),
+            ),
+            (3200, "vt.idle", json!({})),
+            (1500, "vt.working", json!({})),
+        ] {
+            db.append_event(
+                &NewEvent {
+                    session_id: id.clone(),
+                    kind: kind.into(),
+                    data,
+                },
+                now - ago,
+            )?;
+        }
+    }
+    // --- tokens per hour of the live sessions (the inspector's Vitals sparkline). Written to
+    // `usage_hour_session` directly: `replace_session_hours` would rebuild the profile's
+    // `usage_hour` rows and change the Ledger charts seeded below.
+    for (key, scale) in [("page", 3u64), ("auth", 2), ("auth-tests", 1)] {
+        let Some(id) = sid(key) else { continue };
+        for h in 0..24i64 {
+            // Quiet overnight, a morning burst, a lull, and the current hour busy.
+            let k = match h {
+                0..=2 | 6..=9 | 13..=14 => 0,
+                3..=5 => 2 + (h as u64 % 3),
+                10..=12 => 6 + (h as u64 * 5 % 7),
+                15..=20 => 3 + (h as u64 * 3 % 5),
+                _ => 9 + h as u64 % 4,
+            };
+            if k == 0 {
+                continue;
+            }
+            let (input, output) = (2_500 * k * scale, 700 * k * scale);
+            db.with_conn(|c| {
+                c.execute(
+                    "INSERT OR REPLACE INTO usage_hour_session(session_id,profile,hour,model,input,output,cache_read,cache_write_5m,cache_write_1h,messages) VALUES (?1,'work',?2,'claude-sonnet-4-5',?3,?4,?5,?6,0,?7)",
+                    (id.as_str(), (now / 3600 - 23 + h) * 3600, input as i64, output as i64, (30_000 * k) as i64, (1_500 * k) as i64, (3 * k) as i64),
+                )
+            })?;
+        }
+    }
+    // --- plan limits (the top-bar usage pill): as the status line reports them.
+    for (window, pct, resets) in [("five_hour", 62.0, 6000), ("seven_day", 31.0, 3 * 86_400)] {
+        db.put_limit(&neil_storage::LimitRow {
+            profile: "work".into(),
+            window: window.into(),
+            used_pct: Some(pct),
+            status: "allowed".into(),
+            resets_at: Some(now + resets),
+            source: "status_line".into(),
+            seen_at: now - 120,
+            raw: String::new(),
+        })?;
+    }
+    // --- ledger: local sessions only (cloud sessions have no usage: their cost is "unknown").
+    // Three finished local sessions sit in the archive; "Fix flaky upload test" is running.
+    let mut owners = vec![];
+    if let Some(id) = sid("flaky") {
+        owners.push(id);
+    }
+    for (title, repo) in [
+        ("Migrate logging to tracing", "acme/api"),
+        ("Tune the DB connection pool", "acme/api"),
+        ("Trim the web bundle", "acme/web"),
+    ] {
+        let id = SessionId::new();
+        db.insert_session(&SessionRow {
+            id: id.clone(),
+            parent_id: None,
+            env_id: "default".into(),
+            repo: Some(repo.into()),
+            title: title.into(),
+            status: SessionStatus::Archived,
+            state: "done".into(),
+            light: Light::Grey,
+            pid: None,
+            cloud_session_id: None,
+            prompt_sha: String::new(),
+            created_at: now - 9 * 86_400,
+            updated_at: now - 3 * 86_400,
+            archived_at: Some(now - 3 * 86_400),
+            profile: "work".into(),
+            location: "local".into(),
+            work_dir: Some("~/code/acme-api".into()),
+            agent: "claude".into(),
+        })?;
+        owners.push(id.as_str().to_string());
+    }
+    for back in 0..14i64 {
+        for (n, id) in owners.iter().enumerate() {
+            // The archived ones stopped three days ago; the running one never skips today.
+            if (n > 0 && back < 3) || (n == 0 && back > 0 && (back + 1) % 4 == 0) {
+                continue;
+            }
+            let k = 1 + ((back * 7 + n as i64 * 3) % 5) as u64;
+            for (model, scale) in [("claude-sonnet-4-5", 1u64), ("claude-haiku-4-5", 2)] {
+                db.add_usage(&UsageDayRow {
+                    owner_kind: "session".into(),
+                    owner_id: id.clone(),
+                    day: day(now, back),
+                    model: model.into(),
+                    sidechain: scale == 2,
+                    input: 9_000 * k / scale,
+                    output: 1_400 * k / scale,
+                    cache_read: 190_000 * k / scale,
+                    cache_write_5m: 16_000 * k / scale,
+                    cache_write_1h: 0,
+                    messages: 20 * k,
+                    usd_actual: None,
+                })?;
+            }
+        }
+    }
+    // One day of a session with a cost the transcript itself reported.
+    if let Some(id) = owners.get(1) {
+        db.add_usage(&UsageDayRow {
+            owner_kind: "session".into(),
+            owner_id: id.clone(),
+            day: day(now, 5),
+            model: "claude-opus-4-1".into(),
+            sidechain: false,
+            input: 4_000,
+            output: 900,
+            cache_read: 60_000,
+            cache_write_5m: 7_000,
+            cache_write_1h: 0,
+            messages: 18,
+            usd_actual: Some(1.37),
+        })?;
+    }
+    // --- PRs: yours and review requests (the session PRs come from the seeds) -------------
+    let pr = |repo: &str, number, role: &str, title: &str, author: &str, draft, ago| ExtPrRow {
+        repo: repo.into(),
+        number,
+        role: role.into(),
+        title: title.into(),
+        url: format!("https://github.com/{repo}/pull/{number}"),
+        author: author.into(),
+        state: "open".into(),
+        draft,
+        updated_at: now - ago,
+        fetched_at: now,
+    };
+    for p in [
+        pr(
+            "acme/api",
+            491,
+            "review",
+            "Add idempotency keys to POST /payments",
+            "jo-lin",
+            false,
+            1_800,
+        ),
+        pr(
+            "acme/web",
+            130,
+            "review",
+            "Move theme tokens to CSS variables",
+            "priya",
+            false,
+            9_400,
+        ),
+        pr(
+            "acme/payments",
+            57,
+            "review",
+            "Retry webhooks with backoff",
+            "sam",
+            true,
+            26_000,
+        ),
+        pr(
+            "acme/api",
+            488,
+            "author",
+            "Fix pagination cursor off-by-one",
+            "you",
+            false,
+            3_100,
+        ),
+        pr(
+            "acme/web",
+            127,
+            "author",
+            "Docs: release flow diagram",
+            "you",
+            true,
+            61_000,
+        ),
+    ] {
+        db.upsert_ext_pr(&p)?;
+    }
+    // --- feed: what the subscriptions saw, under the hidden host session ------------------
+    let host = db.sub_host(now)?;
+    let ev = |ago: i64, kind: &str, data: Value| {
+        db.append_event(
+            &NewEvent {
+                session_id: host.clone(),
+                kind: kind.into(),
+                data,
+            },
+            now - ago,
+        )
+    };
+    // --- charts: PR flow / CI / time to merge over 14 days, tokens per hour over 7 days, feed
+    // events over 48 h, and a day of `tsuga-metrics.metric` points (as a plugin poll stores them).
+    for n in 0..14i64 {
+        let day_ago = (13 - n) * 86_400;
+        for k in 0..(1 + n % 3) {
+            let num = 100 + n * 3 + k;
+            let seen = day_ago + 6 * 3600 + k * 1800;
+            ev(seen, "pr.seen", json!({"number": num}))?;
+            ev(seen - 600, "pr.checks_passed", json!({"number": num}))?;
+            if (n + k) % 4 == 0 {
+                ev(seen - 300, "pr.checks_failed", json!({"number": num}))?;
+            }
+            if (n + k) % 5 != 4 && day_ago > 3600 * 12 {
+                ev(
+                    seen - (2 + (n * 7 + k * 3) % 20) * 3600,
+                    "pr.merged",
+                    json!({"number": num}),
+                )?;
+            }
+        }
+    }
+    for h in 0..7 * 24i64 {
+        let k = 1 + (h * 37 % 11) as u64;
+        db.add_usage_hour(&neil_storage::UsageHourRow {
+            profile: "work".into(),
+            hour: (now / 3600 - h) * 3600,
+            model: "claude-sonnet-4-5".into(),
+            input: 4_000 * k,
+            output: 900 * k,
+            cache_read: 60_000 * k,
+            cache_write_5m: 3_000 * k,
+            cache_write_1h: 0,
+            messages: 5 * k,
+        })?;
+    }
+    for h in 0..48i64 {
+        for k in 0..(h * 5 % 4) {
+            ev(
+                h * 3600 + k * 120 + 60,
+                "gh.push",
+                json!({"sub": "acme-deploys", "repo": "acme/api", "actor": "jo-lin", "title": "push"}),
+            )?;
+        }
+    }
+    for h in 0..24i64 {
+        for (series, base) in [("errors", 3), ("warnings", 9)] {
+            ev(
+                h * 3600,
+                "tsuga-metrics.metric",
+                json!({"plugin": "tsuga-metrics", "sub": "tsuga", "chart": "log levels",
+                    "series": series, "value": base + (h * 7 + base) % 6, "unit": "logs"}),
+            )?;
+        }
+    }
+    ev(
+        240,
+        "gh.review_requested",
+        json!({"sub": "acme-deploys", "repo": "acme/api", "number": 491, "actor": "jo-lin", "title": "Add idempotency keys to POST /payments"}),
+    )?;
+    ev(
+        1_300,
+        "gh.ci_failed",
+        json!({"sub": "acme-deploys", "repo": "acme/api", "number": 479, "title": "Paginate list endpoints", "body": "7 checks failing: unit (ubuntu), clippy, e2e-auth"}),
+    )?;
+    ev(
+        4_000,
+        "gh.label_added",
+        json!({"sub": "acme-deploys", "repo": "acme/api", "number": 482, "label": "deploy", "actor": "sam"}),
+    )?;
+    ev(
+        9_000,
+        "gh.pr_merged",
+        json!({"sub": "acme-deploys", "repo": "acme/web", "number": 88, "actor": "priya", "title": "Document the release flow"}),
+    )?;
+    ev(
+        20_000,
+        "claude.message",
+        json!({"sub": "deploys-channel", "author": "ops-bot", "target": "#deploys", "text": "Deploy of api v2.14 finished; error rate steady at 0.2%."}),
+    )?;
+    ev(
+        50_000,
+        "sub.failed",
+        json!({"sub": "deploys-channel", "error": "connector slack: not signed in"}),
+    )?;
+    ev(51_000, "sub.recovered", json!({"sub": "deploys-channel"}))?;
+    db.put_sub(&SubRow {
+        id: "acme-deploys".into(),
+        day: day(now, 0),
+        runs_today: 12,
+        last_run: Some(now - 60),
+        events_total: 214,
+        ..Default::default()
+    })?;
+    db.put_sub(&SubRow {
+        id: "deploys-channel".into(),
+        day: day(now, 0),
+        runs_today: 3,
+        last_run: Some(now - 800),
+        events_total: 9,
+        ..Default::default()
+    })?;
+    // Three of the events are read.
+    db.ui_kv_set(
+        "feed.read_upto",
+        &db.recent_events(&["gh.pr_merged"], 1)?
+            .first()
+            .map_or(0, |e| e.id)
+            .to_string(),
+    )?;
+    // --- diary: areas, topics, summaries, learnings ------------------------------------------
+    let auth = db.create_topic(None, "Auth and tokens", now - 5 * 86_400)?;
+    let rot = db.create_topic(Some(auth), "Token rotation", now - 5 * 86_400)?;
+    let perf = db.create_topic(None, "API performance", now - 4 * 86_400)?;
+    let page = db.create_topic(Some(perf), "Pagination", now - 4 * 86_400)?;
+    let web = db.create_topic(None, "Web frontend", now - 3 * 86_400)?;
+    let docs = db.create_topic(None, "Release and docs", now - 2 * 86_400)?;
+    for (k, t, o) in [
+        ("auth", rot, "user"),
+        ("auth-tests", rot, "inherited"),
+        ("page", page, "accepted"),
+        ("flaky", auth, "proposed"),
+        ("dark", web, "accepted"),
+        ("deps", web, "proposed"),
+        ("docs", docs, "user"),
+    ] {
+        if let Some(id) = sid(k) {
+            db.set_session_topic(&id, t, o)?;
+        }
+    }
+    for (k, text, origin) in [
+        (
+            "auth",
+            "Moved refresh tokens to a rotating family with a 60 s grace window; old tokens stay valid during the window so mobile clients on a slow network do not log out.",
+            "user",
+        ),
+        (
+            "page",
+            "Switched list endpoints from offset to opaque cursors. Checks fail on the e2e suite, which still passes `offset=`.",
+            "accepted",
+        ),
+        (
+            "dark",
+            "Theme tokens now come from CSS variables; two snapshots are stale after the change.",
+            "proposed",
+        ),
+        (
+            "flaky",
+            "The upload test races the temp-dir cleanup; waiting on the writer handle makes it stable.",
+            "proposed",
+        ),
+    ] {
+        if let Some(id) = sid(k) {
+            db.put_session_summary(&SessionSummaryRow {
+                session_id: id,
+                text: text.into(),
+                origin: origin.into(),
+                model: if origin == "user" {
+                    String::new()
+                } else {
+                    "claude-haiku-4-5".into()
+                },
+                created_at: now - 600,
+            })?;
+        }
+    }
+    db.add_learning(
+        sid("auth").as_deref(),
+        Some(rot),
+        "rule",
+        "Never rotate a refresh token without a grace window for in-flight requests.",
+        "accepted",
+        "user",
+        now - 3 * 86_400,
+    )?;
+    db.add_learning(
+        sid("page").as_deref(),
+        Some(page),
+        "learning",
+        "The e2e client still sends `offset=`; check consumers before dropping a query parameter.",
+        "proposed",
+        "summariser",
+        now - 3_600,
+    )?;
+    db.add_learning(
+        sid("flaky").as_deref(),
+        Some(auth),
+        "todo",
+        "Add a retry-free CI job for the upload suite to catch races early.",
+        "proposed",
+        "summariser",
+        now - 7_200,
+    )?;
+    db.add_learning(sid("dark").as_deref(), Some(web), "learning", "Snapshots under web/tests/__snapshots__ must be regenerated with `npm run snap`, not by hand.", "accepted", "summariser", now - 86_400)?;
+    Ok(())
+}
+
+/// `NEIL_DEMO_INTEGRATIONS=mixed` (or `=<id>`: the hub opens on that card): the hub on fixed
+/// reports covering every status, a fake test (one fails), fake writes. Nothing is stored,
+/// written, opened or sent; no keychain, no network.
+#[cfg(feature = "gui")]
+fn demo_integrations() -> Option<neil_ui::gui::IntegrationsHooks> {
+    let v = std::env::var("NEIL_DEMO_INTEGRATIONS").ok()?;
+    let start = match v.as_str() {
+        "mixed" | "" => None,
+        id => Some(Some(neil_core::integrations::Id::parse(id)?)),
+    };
+    Some(crate::connect::gui_hooks(
+        crate::connect::Hooks::fixture(),
+        Arc::new(crate::connect::card_fixture),
+        // The demo opens nothing: the page is only named in the toast.
+        Arc::new(|_| Ok(())),
+        Arc::new(|_, _| Err("the demo opens nothing".into())),
+        start,
+    ))
+}
+
 /// Setup hooks on fixtures for `NEIL_DEMO_SETUP` (screenshots): detection is a fixture,
 /// writes go to the demo dir, the target is shown as the usual user path, nothing is opened
 /// or sent. `safe` loads two broken layers from the demo dir and shows them under the
-/// usual names.
+/// usual names. `partial` starts on a valid file with a local profile without work folders
+/// and a repository whose clone is found; `broken` on a file with an unknown key and a
+/// removed notification bridge (safe mode until setup repairs it).
 #[cfg(feature = "gui")]
 fn demo_setup(kind: &str, dir: &std::path::Path) -> Result<neil_ui::gui::SetupHooks> {
     use neil_core::onboard::{Answers, Detected, State, SystemProbe, write};
     use neil_ui::gui::ConfigStatus;
+    use std::path::{Path, PathBuf};
+    const SHOWN: &str = "~/.config/neil/neil.toml";
     let det = match kind {
         "missing" => Detected::fixture_claude_missing(),
+        // gh installed but not logged in: the repositories page says how to sign in.
+        "nogh" => Detected {
+            gh: neil_core::onboard::Gh::NotLoggedIn,
+            ..Detected::fixture_all_found()
+        },
         _ => Detected::fixture_all_found(),
     };
-    let status = match kind {
+    let written = dir.join("neil.toml");
+    match kind {
+        "partial" => std::fs::write(
+            &written,
+            "# My Neil settings\n\n[profiles.work]\nlabel = \"Work\"\ndefault_location = \"local\"\nwork_dirs = [\"~/src\"]\n\n\
+             # The API, cloned locally\n[[repos]]\nslug = \"acme/api\"\n",
+        )?,
+        "broken" => std::fs::write(
+            &written,
+            "# My Neil settings\n[global]\nclaude_bni = \"claude\"\n\n[profiles.work]\n\
+             default_location = \"local\"\nwork_dirs = [\"~/src\"]\n\
+             notify = [\"os\", \"slack\"]  # slack was removed\n",
+        )?,
+        _ => {}
+    }
+    let validator = neil_ui::setup::Validator::new(|c| {
+        neil_core::config::validate(
+            c,
+            &neil_core::config::ValidateCtx {
+                ceiling: &wire::GUARD_CEILING,
+                compile_expr: &neil_rules::compile_check,
+            },
+        )
+    });
+    let fixed = match kind {
         "safe" => {
             let a = dir.join("user.toml");
             let b = dir.join("local.toml");
@@ -682,7 +1820,7 @@ fn demo_setup(kind: &str, dir: &std::path::Path) -> Result<neil_ui::gui::SetupHo
                 .map(|mut p| {
                     p.file = p.file.map(|f| {
                         if f == a {
-                            "~/.config/neil/neil.toml".into()
+                            SHOWN.into()
                         } else if f == b {
                             "./neil.toml".into()
                         } else {
@@ -692,48 +1830,132 @@ fn demo_setup(kind: &str, dir: &std::path::Path) -> Result<neil_ui::gui::SetupHo
                     p
                 })
                 .collect();
-            ConfigStatus {
+            Some(ConfigStatus {
                 safe: true,
                 problems,
                 ..Default::default()
-            }
+            })
         }
-        _ => ConfigStatus {
+        "partial" | "broken" => None,
+        _ => Some(ConfigStatus {
             defaults: true,
             ..Default::default()
-        },
+        }),
     };
-    if kind == "empty" || kind == "safe" {
+    if kind != "plan" && kind != "missing" && kind != "nogh" {
         let mut st = State::default();
         st.seen_plan = true;
         st.save(dir)?;
     }
-    let written = dir.join("neil.toml");
+    // `partial` / `broken`: the status follows the file, like the real watch does.
+    let read_file = written.clone();
+    let v = validator.clone();
+    let status = move || {
+        fixed.clone().unwrap_or_else(|| {
+            let text = std::fs::read_to_string(&read_file).unwrap_or_default();
+            let (_, problems) =
+                neil_core::onboard::status::load(Path::new(SHOWN), &text, &|c| v.check(c));
+            ConfigStatus {
+                safe: !problems.is_empty(),
+                problems,
+                ..Default::default()
+            }
+        })
+    };
     let check_status = status.clone();
+    let read_from = written.clone();
     Ok(neil_ui::gui::SetupHooks {
-        status: Arc::new(move || status.clone()),
+        status: Arc::new(status),
         detect: Arc::new(move || det.clone()),
         check: Arc::new(|f, t| Answers::default().check(f, t, &SystemProbe)),
-        validator: neil_ui::setup::Validator::new(|c| {
-            neil_core::config::validate(
-                c,
-                &neil_core::config::ValidateCtx {
-                    ceiling: &wire::GUARD_CEILING,
-                    compile_expr: &neil_rules::compile_check,
-                },
-            )
-        }),
-        target: Some("~/.config/neil/neil.toml".into()),
+        validator,
+        target: Some(SHOWN.into()),
         write_config: Arc::new(move |t: &str| write::write(&written, t).map_err(|e| e.to_string())),
         open_file: Arc::new(|_, _| Err("the demo opens nothing".into())),
-        check_config: Arc::new(move || match check_status.problems.is_empty() {
-            true => Ok(()),
-            false => Err(check_status.problems.clone()),
+        check_config: Arc::new(move || {
+            let s = check_status();
+            match s.problems.is_empty() {
+                true => Ok(()),
+                false => Err(s.problems),
+            }
         }),
         test_notify: Arc::new(|| Err("the demo sends nothing".into())),
         state_dir: Some(dir.to_path_buf()),
         no_setup: false,
+        paths: vec![
+            ("config".into(), "none, using defaults (demo)".into()),
+            ("log".into(), "this terminal".into()),
+        ],
+        // Fixed answers so screenshots look the same on every machine.
+        complete: Arc::new(|t: &str| {
+            [
+                "~/src/",
+                "~/src/acme/",
+                "~/src/oss/",
+                "~/Documents/",
+                "~/Downloads/",
+            ]
+            .iter()
+            .filter(|c| t.len() > 1 && c.starts_with(t) && **c != t)
+            .map(|c| (*c).to_string())
+            .collect()
+        }),
+        gh_repos: Arc::new(|| {
+            Some(
+                [
+                    "acme/api",
+                    "acme/billing",
+                    "acme/design-system",
+                    "acme/docs",
+                    "acme/mobile",
+                ]
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+            )
+        }),
+        pick_folder: Arc::new(|| Ok(Some(PathBuf::from("~/clients/acme")))),
+        read_config: Arc::new(move || {
+            let text = std::fs::read_to_string(&read_from).ok()?;
+            Some((PathBuf::from(SHOWN), text))
+        }),
+        probe: Arc::new(DemoProbe),
+        home: None,
+        find_checkout: Arc::new(|slug: &str| {
+            (slug == "acme/billing").then(|| PathBuf::from("~/src/billing"))
+        }),
     })
+}
+
+/// The demo's machine: every folder a config names exists, except ones named `gone`.
+#[cfg(feature = "gui")]
+struct DemoProbe;
+
+#[cfg(feature = "gui")]
+impl neil_core::onboard::Probe for DemoProbe {
+    fn env(&self, _: &str) -> Option<String> {
+        None
+    }
+    fn is_file(&self, _: &std::path::Path) -> bool {
+        false
+    }
+    fn is_dir(&self, p: &std::path::Path) -> bool {
+        !p.to_string_lossy().contains("gone")
+    }
+    fn read_dir_names(&self, _: &std::path::Path, _: usize) -> Vec<String> {
+        vec![]
+    }
+    fn which(&self, _: &str) -> Option<std::path::PathBuf> {
+        None
+    }
+    fn run(
+        &self,
+        _: &std::path::Path,
+        _: &[&str],
+        _: std::time::Duration,
+    ) -> Option<(i32, String)> {
+        None
+    }
 }
 
 /// What the scripted UI test on the "Dark mode" session finds.
@@ -772,6 +1994,91 @@ fn demo_findings() -> Vec<neil_narro::Finding> {
 mod tests {
     use super::*;
 
+    /// Every hub view has something to show on the seeded demo database.
+    #[test]
+    fn seeded_demo_fills_every_hub_view() {
+        let db = neil_storage::Db::open_in_memory().unwrap();
+        let now = 1_800_000_000;
+        let mut ids = HashMap::new();
+        for k in [
+            "flaky",
+            "deps",
+            "auth-tests",
+            "docs",
+            "auth",
+            "page",
+            "dark",
+        ] {
+            let id = SessionId::new();
+            db.insert_session(&SessionRow {
+                id: id.clone(),
+                parent_id: None,
+                env_id: "default".into(),
+                repo: Some("acme/api".into()),
+                title: k.into(),
+                status: SessionStatus::Running,
+                state: "working".into(),
+                light: Light::Grey,
+                pid: None,
+                cloud_session_id: None,
+                prompt_sha: String::new(),
+                created_at: now - 100,
+                updated_at: now,
+                archived_at: None,
+                profile: "work".into(),
+                location: "local".into(),
+                work_dir: None,
+                agent: "claude".into(),
+            })
+            .unwrap();
+            ids.insert(k, id);
+        }
+        seed_hub(&db, &ids, now).unwrap();
+        let cfg = Arc::new(neil_core::config::load_str(&format!("{CONFIG}{TSUGA_SUB}")).unwrap());
+        let runner = Arc::new(neil_runner::Runner::new(
+            neil_runner::ProcessExec::new(),
+            neil_runner::RunnerPolicy::with_writes(&[]).unwrap(),
+            neil_runner::Redactor::default(),
+        ));
+        let hub = crate::hub::start_demo(
+            db.clone(),
+            neil_core::EventBus::new(8),
+            cfg,
+            Arc::new(neil_runner::Redactor::default()),
+            runner,
+            std::env::temp_dir().join("neil-demo-test-nonexistent"),
+        );
+        use neil_ui::registry::ViewId;
+        use neil_ui::views::ViewData;
+        let Some(ViewData::Prs(p)) = hub.load(ViewId::Prs) else {
+            panic!()
+        };
+        assert!(!p.ext.is_empty());
+        let Some(ViewData::Feed(f)) = hub.load(ViewId::Feed) else {
+            panic!()
+        };
+        assert!(f.events.len() >= 5 && !f.subs.is_empty());
+        let Some(ViewData::Ledger(l)) = hub.load(ViewId::Ledger) else {
+            panic!()
+        };
+        assert!(!l.rows.is_empty() && !l.sessions.is_empty());
+        assert!(l.charts.iter().any(|c| !c.is_empty()));
+        assert!(p.charts.iter().any(|c| !c.is_empty()));
+        assert!(f.charts.iter().any(|c| !c.is_empty()));
+        assert!(
+            f.charts
+                .iter()
+                .any(|c| c.key == "plugin.tsuga-metrics.log levels")
+        );
+        let Some(ViewData::Diary(d)) = hub.load(ViewId::Diary) else {
+            panic!()
+        };
+        assert!(!d.topics.is_empty() && !d.learnings.is_empty());
+        let Some(ViewData::Settings(_)) = hub.load(ViewId::Settings) else {
+            panic!()
+        };
+    }
+
     #[test]
     fn demo_dir_is_fresh_private_and_never_reused() {
         let t = tempfile::tempdir().unwrap();
@@ -794,5 +2101,45 @@ mod tests {
             std::os::unix::fs::symlink(&planted, &link).unwrap();
             assert!(create_private_dir(&link).is_err());
         }
+    }
+
+    /// The status demo: a busy root with a running and a done subagent, a true child named by
+    /// the root's status and a same-branch child that is not.
+    #[test]
+    fn demo_has_status_root_with_subagents_true_and_inferred_children() {
+        let by = |k: &str| SEEDS.iter().find(|s| s.key == k).unwrap();
+        let Kind::Row { state, events, .. } = &by("status").kind else {
+            panic!()
+        };
+        assert_eq!(*state, "cloud_busy");
+        let st = events
+            .iter()
+            .find(|e| e.1 == "session.cloud_status")
+            .map(|e| (e.2)())
+            .unwrap();
+        let subs = crate::wire::subagents_of(&st);
+        assert_eq!(
+            subs.iter().map(|a| a.running).collect::<Vec<_>>(),
+            [true, false]
+        );
+        let kid = by("status-kid");
+        let same = by("status-same");
+        assert_eq!((kid.parent, same.parent), (Some("status"), Some("status")));
+        // the true child is named by the root's status; the other has no status ref
+        assert_eq!(st["children"], json!([kid.cloud.unwrap()]));
+        let Kind::Row {
+            state: ks,
+            events: ke,
+            ..
+        } = &kid.kind
+        else {
+            panic!()
+        };
+        assert_eq!(*ks, "cloud_idle");
+        assert!(ke.iter().any(|e| e.1 == "session.cloud_status"));
+        let Kind::Row { events: se, .. } = &same.kind else {
+            panic!()
+        };
+        assert!(se.iter().all(|e| e.1 != "session.cloud_status"));
     }
 }

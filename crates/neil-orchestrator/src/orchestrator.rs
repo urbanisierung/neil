@@ -1,8 +1,8 @@
 use crate::{
     archive::should_archive,
-    queue::{SpawnQueue, admit},
+    queue::{QueueGate, QueueGateFn, SpawnQueue, admit},
     tree::subtree,
-    watchdog::{WatchEvent, WatchState, assess},
+    watchdog::{WatchEvent, WatchState, assess, assess_screen},
 };
 use bytes::Bytes;
 use neil_backend::{BackendError, ExitStatus, PtySize, SessionBackend, SpawnSpec, prompt_text_ok};
@@ -10,20 +10,24 @@ use neil_board::{Gate, Surface, Verb};
 use neil_bridge::{CommBridge, Inbound, Outbound};
 use neil_core::{
     ConfigError, EnvId, EventBus, NewEvent, RepoSlug, SessionId,
-    config::Config,
+    config::{Config, GuardCeiling},
     prompt::{PromptInput, compile_prompt},
 };
 use neil_rules::{RuleError, Rules, SessionFacts};
 use neil_runner::{
     Answer, GuardError, GuardSource, PtyGuard, Redactor, check_guard, sanitize_line,
 };
-use neil_storage::{Db, SessionFilter, SessionRow, SessionStatus, StorageError, ThreadRow};
-use neil_vt::{DecisionKind, ProbePatterns, Size, VtEngine, decision, render_html_trimmed};
+use neil_storage::{
+    Db, ResumeState, SessionFilter, SessionRow, SessionStatus, StorageError, ThreadRow,
+};
+use neil_vt::{
+    DecisionKind, InputModes, ProbePatterns, Size, VtEngine, decision, render_html_trimmed,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, RwLock},
     time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, oneshot};
@@ -51,6 +55,9 @@ pub enum OrchError {
     NoDecision,
     #[error("session not running")]
     NotRunning,
+    /// A resume was asked for a session that cannot be resumed (the reason is plain words).
+    #[error("cannot resume: {0}")]
+    NotResumable(String),
     #[error("session still active: {0}")]
     Active(SessionId),
     #[error(transparent)]
@@ -101,6 +108,8 @@ impl Clock for TestClock {
 }
 
 pub struct Deps {
+    /// Config, rules and gate at start. A reload swaps them ([`Orchestrator::reload_config`]):
+    /// read the current ones with [`Orchestrator::cfg`] / [`Orchestrator::rules`].
     pub cfg: Arc<Config>,
     pub db: Db,
     pub bus: EventBus,
@@ -156,14 +165,43 @@ pub struct SpawnRequest {
     /// `default_location` (default cloud).
     pub location: Option<neil_core::Location>,
     /// Working directory of a local session (absolute or `~/…`), validated against the
-    /// profile's `work_dirs`. `None` ⇒ the parent's for a child, else the first `work_dirs`.
-    /// Refused for a cloud session.
+    /// profile's `work_dirs`, cloud or local. `None` ⇒ the chosen repository's checkout
+    /// ([`Orchestrator::repo_checkout`]), else the parent's for a child, else (local only)
+    /// the first `work_dirs`. A cloud session with a repository but no checkout is refused.
     pub dir: Option<std::path::PathBuf>,
+    /// Coding agent. `None` ⇒ the parent's for a child, else the profile's `default_agent`
+    /// (default claude). An agent without cloud support needs a local session.
+    pub agent: Option<neil_core::Agent>,
+    /// One directory a local session may use in addition to the profile's `work_dirs` (still
+    /// canonicalized and checked). Only "Configure with Claude" sets it (Neil's own config
+    /// dir); it never widens the profile.
+    pub extra_root: Option<std::path::PathBuf>,
 }
 
-struct Live {
+/// [`neil_vt::probe`] for a session of `agent`. The decision and context parsers read
+/// Claude Code's screen; for an agent without supported screen signals both are left unset
+/// (unsupported, never guessed), so only the generic fingerprint (stall / resume) applies.
+static OPENCODE_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn probe_for(agent: neil_core::Agent, vt: &dyn VtEngine, pats: &ProbePatterns) -> neil_vt::Probe {
+    let mut p = neil_vt::probe(vt, pats);
+    if !agent.screen_signals() {
+        p.decision = None;
+        p.context_pct = None;
+    }
+    p
+}
+
+/// `pid` → process start time, `None` when unknown or gone.
+pub type ProcProbe = dyn Fn(u32) -> Option<u64> + Send + Sync;
+
+pub(crate) struct Live {
+    agent: neil_core::Agent,
     vt: Arc<Mutex<Box<dyn VtEngine>>>,
-    out: mpsc::Receiver<Bytes>,
+    /// Shared with [`Pump`]: drained outside the global `live` lock.
+    out: Arc<Mutex<Out>>,
+    /// Shared with [`Pump`]: see [`Shown`].
+    shown: Arc<Mutex<Shown>>,
     exit: Option<oneshot::Receiver<ExitStatus>>,
     pid: u32,
     watch: WatchState,
@@ -176,14 +214,291 @@ struct Live {
     csid_known: bool,
     /// claude.ai ids in the task prompt: echoed by Claude Code, never this session's own.
     csid_ignore: Vec<String>,
+    /// A cloud session: only those have a claude.ai id of their own on screen.
+    cloud: bool,
+    /// An id seen at the end of a line on the last read (see [`crate::csid::harvest`]).
+    csid_pending: Option<String>,
+    /// PR links already recorded (`session.pr_url`), and those seen at the end of a line on
+    /// the last read (see [`crate::pr_urls::harvest`]).
+    pr_seen: std::collections::HashSet<String>,
+    pr_pending: Vec<String>,
+}
+
+/// A session's watch state copied out of [`Live`] for one tick's probe.
+struct ProbeSnap {
+    id: SessionId,
+    /// The program exited this tick: (code, stopped by Neil). Not probed.
+    ended: Option<(Option<i32>, bool)>,
+    pump: Pump,
+    agent: neil_core::Agent,
+    cloud: bool,
+    csid_known: bool,
+    csid_ignore: Vec<String>,
+    csid_pending: Option<String>,
+    pr_pending: Vec<String>,
+    ack_fp: Option<[u8; 32]>,
+    watch: WatchState,
+    active: bool,
+}
+
+/// One tick's probe of one session, written back into [`Live`] under the lock.
+struct ProbeResult {
+    id: SessionId,
+    ack_before: Option<[u8; 32]>,
+    ack: Option<[u8; 32]>,
+    watch: WatchState,
+    active: bool,
+    csid: Option<String>,
+    csid_pending: Option<String>,
+    pr_pending: Vec<String>,
+    urls: Vec<String>,
+    /// `None` for a session that exited this tick.
+    events: Option<Vec<(&'static str, Value)>>,
+}
+
+/// How long the pump thread sleeps when no session has output waiting.
+const PUMP_IDLE: Duration = Duration::from_millis(200);
+/// Longest the pump sleeps while no terminal is live.
+const PUMP_PARKED: Duration = Duration::from_secs(5);
+/// Longest wait for one bridge to take one notification (the tick waits for it).
+pub const BRIDGE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Most output bytes one [`Pump::run`] feeds to a session's terminal; the rest waits for
+/// the next run. Keeps any one caller short while a session floods.
+const PUMP_BUDGET: usize = 1 << 20;
+/// Most output bytes a UI call ([`Orchestrator::live_vt`], guards) feeds before reading:
+/// one slice, and only when no more than that is waiting (an echo, a prompt). A flood is
+/// left to the pump thread, so a screen read never parses one on the caller's thread.
+const UI_PUMP_BUDGET: usize = FEED_SLICE;
+/// Most output bytes a guard or an answer feeds before judging the screen ([`Pump::settle`]):
+/// a little trailing output is fed on the spot; more than this refuses the input instead.
+const SETTLE_BUDGET: usize = 4 * FEED_SLICE;
+/// Most bytes fed to a terminal per hold of its lock. The backend hands output over in
+/// chunks of up to 256 KB; parsing one under the lock kept every screen read waiting for
+/// it (a flood stalled the UI's reads for up to a second on a slow, debug-built runner).
+/// Smaller slices cost pump throughput (the engine digests the screen after each feed):
+/// 1 MB in debug takes 338 ms in 16 KB slices, 353 ms in 8 KB, 382 ms in 4 KB.
+const FEED_SLICE: usize = 8 << 10;
+
+/// A session's received output not yet fed to its terminal.
+pub(crate) struct Out {
+    rx: mpsc::Receiver<Bytes>,
+    /// The rest of a chunk a budget or slice cut short; fed before the next chunk.
+    carry: Bytes,
+}
+
+impl Out {
+    fn new(rx: mpsc::Receiver<Bytes>) -> Self {
+        Self {
+            rx,
+            carry: Bytes::new(),
+        }
+    }
+
+    /// The next at most `max` bytes, in order.
+    fn next(&mut self, max: usize) -> Option<Bytes> {
+        if self.carry.is_empty() {
+            self.carry = self.rx.try_recv().ok()?;
+        }
+        let n = self.carry.len().min(max);
+        Some(self.carry.split_to(n))
+    }
+
+    fn is_empty(&self) -> bool {
+        self.carry.is_empty() && self.rx.is_empty()
+    }
+
+    /// More is waiting than a UI call feeds: the rest of a cut chunk, or several chunks.
+    fn flooding(&self) -> bool {
+        !self.carry.is_empty() || self.rx.len() > 1
+    }
+}
+
+/// What UI calls last read from a session's terminal. Answered again while the terminal is
+/// busy taking output, so a UI call never waits for the parser; the HTML is also reused
+/// while the screen has not changed.
+#[derive(Default)]
+pub(crate) struct Shown {
+    html: Option<ShownHtml>,
+    modes: Option<InputModes>,
+}
+
+struct ShownHtml {
+    generation: u64,
+    size: Size,
+    html: String,
+    scrollback: usize,
+}
+
+/// The pending prompt a guard was issued on ([`Orchestrator::issue_guard_with_question`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AskedPrompt {
+    /// Extracted and redacted as the `vt.decision` event records it.
+    pub question: String,
+    /// [`neil_vt::DecisionPrompt::dialog`]: the whole dialog, e.g. the command box above the
+    /// question (in memory only, never recorded).
+    pub dialog: [u8; 32],
+}
+
+/// What draining one session's output needs, taken under the global `live` lock and run
+/// after it is released (blocking audit B8).
+#[derive(Clone)]
+pub(crate) struct Pump {
+    out: Arc<Mutex<Out>>,
+    vt: Arc<Mutex<Box<dyn VtEngine>>>,
+    shown: Arc<Mutex<Shown>>,
+}
+
+impl Pump {
+    /// Feeds received output to the terminal, at most [`PUMP_BUDGET`] bytes. The terminal
+    /// lock is taken per [`FEED_SLICE`], so readers of the screen get in between. `true`
+    /// when more output is waiting. Never waits for another pump of the same session.
+    pub(crate) fn run(&self) -> bool {
+        self.run_budget(PUMP_BUDGET)
+    }
+
+    /// [`Self::run`] for callers on the UI's path: feeds what fits in [`UI_PUMP_BUDGET`]
+    /// when that is all that is waiting, else nothing (the pump thread takes a flood).
+    pub(crate) fn run_ui(&self) -> bool {
+        let flooding = match self.out.try_lock() {
+            Ok(g) => g.flooding(),
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner().flooding(),
+            Err(std::sync::TryLockError::WouldBlock) => return false,
+        };
+        if flooding {
+            return true;
+        }
+        self.run_budget(UI_PUMP_BUDGET)
+    }
+
+    /// `true` when all output received so far is on the terminal, after feeding at most
+    /// [`SETTLE_BUDGET`] bytes. `false` (more waits, or another pump holds the queue) means
+    /// the screen may be behind what the session printed: guarded input must not judge it.
+    /// Bounded: never drains a flood on the caller's (UI) thread.
+    pub(crate) fn settle(&self) -> bool {
+        if self.run_budget(SETTLE_BUDGET) {
+            return false;
+        }
+        for _ in 0..2 {
+            match self.out.try_lock() {
+                Ok(g) => return g.is_empty(),
+                Err(std::sync::TryLockError::Poisoned(e)) => return e.into_inner().is_empty(),
+                // Another pump is feeding: let it finish its slice, then look again.
+                Err(std::sync::TryLockError::WouldBlock) => std::thread::yield_now(),
+            }
+        }
+        false
+    }
+
+    fn run_budget(&self, budget: usize) -> bool {
+        // Held while draining: two pumps of one session keep the bytes in order. When
+        // another pump is draining this session, it takes the output; nobody waits for it.
+        let mut out = match self.out.try_lock() {
+            Ok(g) => g,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return false,
+        };
+        let mut fed = 0;
+        while fed < budget {
+            if fed > 0 {
+                // A reader woken by the unlock gets the terminal before the next slice
+                // (std's mutex is not fair: this thread would otherwise take it again).
+                std::thread::yield_now();
+            }
+            let Some(b) = out.next(FEED_SLICE.min(budget - fed)) else {
+                return false;
+            };
+            fed += b.len();
+            lock(&self.vt).feed(&b);
+        }
+        if fed > 0 {
+            neil_core::activity::output();
+        }
+        !out.is_empty()
+    }
+
+    /// The terminal for a UI read, or `None` when the pump is feeding it right now and
+    /// `cached` can answer instead (no wait for the parser).
+    fn try_vt(&self, cached: bool) -> Option<MutexGuard<'_, Box<dyn VtEngine>>> {
+        match self.vt.try_lock() {
+            Ok(g) => Some(g),
+            Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) if cached => None,
+            Err(std::sync::TryLockError::WouldBlock) => Some(lock(&self.vt)),
+        }
+    }
+
+    /// HTML of the live screen and the scrollback length; rendered once per screen
+    /// generation. While output is being fed, the last HTML read (at most one
+    /// [`FEED_SLICE`] behind).
+    fn live_html(&self) -> (String, usize) {
+        let cached = lock(&self.shown).html.is_some();
+        let Some(vt) = self.try_vt(cached) else {
+            if let Some(h) = &lock(&self.shown).html {
+                return (h.html.clone(), h.scrollback);
+            }
+            return self.live_html();
+        };
+        let (generation, size, scrollback) = (vt.generation(), vt.size(), vt.scrollback_len());
+        if let Some(h) = lock(&self.shown)
+            .html
+            .as_mut()
+            .filter(|h| h.generation == generation && h.size == size)
+        {
+            h.scrollback = scrollback;
+            return (h.html.clone(), scrollback);
+        }
+        // Render without holding `shown`: other readers (input_modes) use its cached values.
+        let html = render_html_trimmed(&**vt, &Default::default());
+        lock(&self.shown).html = Some(ShownHtml {
+            generation,
+            size,
+            html: html.clone(),
+            scrollback,
+        });
+        (html, scrollback)
+    }
+
+    /// The terminal's input modes; while output is being fed, the last modes read.
+    pub(crate) fn input_modes(&self) -> InputModes {
+        let cached = lock(&self.shown).modes;
+        // Never wait for the screen: while another reader holds it, the last modes (or the
+        // defaults, before the first read) are used; the next call reads the real ones.
+        match self.try_vt(true) {
+            Some(vt) => {
+                let m = vt.input_modes();
+                lock(&self.shown).modes = Some(m);
+                m
+            }
+            None => cached.unwrap_or_default(),
+        }
+    }
 }
 
 impl Live {
-    fn pump(&mut self) {
-        while let Ok(b) = self.out.try_recv() {
-            self.vt.lock().unwrap_or_else(|e| e.into_inner()).feed(&b);
+    fn pump_handle(&self) -> Pump {
+        Pump {
+            out: self.out.clone(),
+            vt: self.vt.clone(),
+            shown: self.shown.clone(),
         }
     }
+}
+
+/// The line of a dead session's last screen that says why it stopped: the last line naming
+/// an error, else the last non-blank line. Clipped to 300 characters.
+fn exit_reason(screen: &str) -> Option<String> {
+    let lines: Vec<&str> = screen
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let line = lines
+        .iter()
+        .rev()
+        .find(|l| l.to_ascii_lowercase().contains("error"))
+        .or(lines.last())?;
+    Some(line.chars().take(300).collect())
 }
 
 /// Session a bridge thread belongs to + the guard captured at notify time.
@@ -201,10 +516,24 @@ fn remote_line_refused(line: &str) -> bool {
         || t.starts_with('/')
 }
 
+/// What [`Orchestrator::reload_config`] swaps, together.
+struct Settings {
+    cfg: Arc<Config>,
+    rules: Arc<Rules>,
+    gate: Gate,
+}
+
 pub struct Orchestrator {
     pub(crate) d: Deps,
-    live: Mutex<HashMap<SessionId, Live>>,
-    queue: Mutex<SpawnQueue>,
+    settings: RwLock<Arc<Settings>>,
+    pub(crate) live: Mutex<HashMap<SessionId, Live>>,
+    pub(crate) queue: Mutex<SpawnQueue>,
+    /// Asked before queued work starts (plan limits). `None` = always go.
+    queue_gate: Mutex<Option<Arc<QueueGateFn>>>,
+    /// Start time of a pid (liveness check; replaced in tests).
+    pub(crate) probe: Mutex<Arc<ProcProbe>>,
+    /// Whether a pid exists at all (used when its start time is unknown; replaced in tests).
+    pub(crate) exists: Mutex<Arc<dyn Fn(u32) -> bool + Send + Sync>>,
     notified: Mutex<HashSet<(SessionId, String, i64)>>,
     /// (bridge, thread) → session + the guard captured when the notification went out.
     threads: Mutex<HashMap<(String, String), ThreadEntry>>,
@@ -216,7 +545,166 @@ pub struct Orchestrator {
     /// `Some(reason)`: the config is invalid, so [`Orchestrator::spawn`] is refused.
     /// Existing sessions can still be viewed, answered and stopped.
     safe_mode: Mutex<Option<String>>,
+    /// Finds a repository's checkout on this machine (see [`Orchestrator::repo_checkout`]).
+    checkouts: Mutex<CheckoutFinder>,
+    /// Why a session could not be started, until [`Orchestrator::take_start_failure`] reads it.
+    start_failures: Mutex<HashMap<SessionId, String>>,
+    /// Teleported sessions whose local claude id is not known yet (`crate::cloud_follow`).
+    pub(crate) teleports: Mutex<HashMap<SessionId, crate::cloud_follow::Teleport>>,
+    /// What `auto_archive` and `pending_question` need from each session's event log,
+    /// kept up to date by reading only the events added since (blocking audit B7).
+    scans: Mutex<HashMap<SessionId, EventScan>>,
+    /// The output pump thread: parked while no terminal is live, unparked when one starts.
+    pump_thread: std::sync::OnceLock<std::thread::Thread>,
 }
+
+/// Facts folded from a session's event log, up to event id `after`.
+#[derive(Clone, Default)]
+struct EventScan {
+    after: i64,
+    /// A person brought the session back from the archive.
+    unarchived: bool,
+    /// Unix time of the last `session.exited`.
+    exited_at: Option<i64>,
+    /// The last event that decides whether a question is pending (see
+    /// [`Orchestrator::pending_question`]).
+    question: Option<neil_core::Event>,
+}
+
+impl EventScan {
+    fn fold(&mut self, evs: Vec<neil_core::Event>) {
+        for e in evs {
+            self.after = self.after.max(e.id);
+            match e.kind.as_str() {
+                "session.unarchived" => self.unarchived = true,
+                "session.exited" => {
+                    self.exited_at = Some(e.ts.unix_timestamp());
+                    self.question = Some(e);
+                }
+                "vt.decision"
+                | "vt.decision_cleared"
+                | "vt.blocked"
+                | "vt.blocked_cleared"
+                | "user.answered" => self.question = Some(e),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// `(repo, profile work_dirs, HOME)` → a local checkout of the repository, if any.
+pub type CheckoutFinder = Arc<
+    dyn Fn(&RepoSlug, &[String], Option<&std::path::Path>) -> Option<std::path::PathBuf>
+        + Send
+        + Sync,
+>;
+
+/// `e` and every `source()` under it, joined by `: ` (a source whose text the outer
+/// message already shows is skipped, as `#[error(transparent)]` / `"…: {0}"` wrappers do).
+pub fn error_chain(e: &(dyn std::error::Error + 'static)) -> String {
+    let mut out = e.to_string();
+    let mut cur = e.source();
+    while let Some(s) = cur {
+        let t = s.to_string();
+        if !out.contains(&t) {
+            out.push_str(": ");
+            out.push_str(&t);
+        }
+        cur = s.source();
+    }
+    out
+}
+
+/// The refusal for a cloud session whose repository has no checkout on this machine;
+/// `searched` are the folders the search looked in.
+pub fn no_checkout_message(slug: &RepoSlug, searched: &[std::path::PathBuf]) -> String {
+    let where_ = if searched.is_empty() {
+        String::new()
+    } else {
+        let l: Vec<String> = searched.iter().map(|d| d.display().to_string()).collect();
+        format!(" (searched {})", l.join(", "))
+    };
+    format!(
+        "no local clone of {slug} found{where_}: a cloud session starts in the repository's \
+         checkout (claude --cloud uses its GitHub remote and branch). Set `path` for {slug} \
+         under [[repos]] in neil.toml, or add its parent folder to the profile's work_dirs"
+    )
+}
+
+/// Whether `p` is inside a git work tree (a `.git` directory or file in it or an ancestor).
+fn in_git_tree(p: &std::path::Path) -> bool {
+    p.ancestors().any(|a| a.join(".git").exists())
+}
+
+/// Checks the resolved working directory of a cloud session (from `--dir`, the repository's
+/// checkout or the parent's) before anything is stored. `claude --cloud`
+/// clones the GitHub remote of its folder at the folder's current branch (or uploads the
+/// repository), so a chosen repository must start in a git checkout. A folder that does not
+/// exist is refused (the start would fail). Without a repository, a non-git folder is only
+/// logged: what `claude` does there is its own call, shown in the session's terminal.
+fn cloud_cwd_ok(cwd: Option<&std::path::Path>, repo: Option<&RepoSlug>) -> Result<(), OrchError> {
+    let Some(d) = cwd else { return Ok(()) };
+    if !d.is_dir() {
+        return Err(ConfigError::invalid(
+            "dir",
+            format!(
+                "{} does not exist; a cloud session starts in {}",
+                d.display(),
+                repo.map_or_else(|| "a folder".to_string(), |s| format!("the clone of {s}"))
+            ),
+        )
+        .into());
+    }
+    if in_git_tree(d) {
+        return Ok(());
+    }
+    match repo {
+        Some(s) => Err(ConfigError::invalid(
+            "dir",
+            format!(
+                "{} is not a git repository, so it cannot be the clone of {s} (claude --cloud \
+                 reads the GitHub remote of its folder). Pass the clone's folder, or set \
+                 `path` for {s} under [[repos]] in neil.toml",
+                d.display()
+            ),
+        )
+        .into()),
+        None => {
+            tracing::warn!(
+                cwd = %d.display(),
+                "cloud session without a repository starts outside a git repository"
+            );
+            Ok(())
+        }
+    }
+}
+
+/// The default [`CheckoutFinder`]: GitHub checkouts under the profile's work folders (or
+/// the common checkout folders under HOME), via [`neil_core::onboard::pick::RepoFinder`].
+pub fn system_checkout(
+    slug: &RepoSlug,
+    work_dirs: &[String],
+    home: Option<&std::path::Path>,
+) -> Option<std::path::PathBuf> {
+    use neil_core::onboard::{SystemProbe, pick};
+    let home = home?;
+    let dirs = pick::checkout_search_dirs(&SystemProbe, work_dirs, home);
+    let t = std::time::Instant::now();
+    let found = pick::find_checkout(&SystemProbe, slug, &dirs, Some(home));
+    tracing::debug!(
+        %slug,
+        ?dirs,
+        found = ?found,
+        ms = t.elapsed().as_millis() as u64,
+        "checkout search"
+    );
+    found
+}
+
+/// `Orchestrator::send_keys` / `input_modes` (GUI terminal focus).
+mod groups;
+mod raw_input;
+pub use groups::GroupEdit;
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -237,14 +725,100 @@ impl Orchestrator {
         Arc::new(Self {
             live: Mutex::default(),
             queue: Mutex::default(),
+            queue_gate: Mutex::new(None),
+            probe: Mutex::new(Arc::new(neil_core::local::proc_start_time)),
+            exists: Mutex::new(Arc::new(neil_core::local::pid_exists)),
             notified: Mutex::default(),
             threads: Mutex::default(),
             pats: ProbePatterns::default(),
             narro: Default::default(),
             active_profile: Mutex::new(deps.profile.clone()),
             safe_mode: Mutex::default(),
+            checkouts: Mutex::new(Arc::new(system_checkout)),
+            start_failures: Mutex::new(HashMap::new()),
+            teleports: Mutex::new(HashMap::new()),
+            scans: Mutex::default(),
+            pump_thread: std::sync::OnceLock::new(),
+            settings: RwLock::new(Arc::new(Settings {
+                cfg: deps.cfg.clone(),
+                rules: deps.rules.clone(),
+                gate: deps.gate.clone(),
+            })),
             d: deps,
         })
+    }
+
+    fn settings(&self) -> Arc<Settings> {
+        self.settings
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// The config in effect (the one at start, or the last [`Self::reload_config`]).
+    pub fn cfg(&self) -> Arc<Config> {
+        self.settings().cfg.clone()
+    }
+
+    /// The rules compiled from [`Self::cfg`].
+    pub fn rules(&self) -> Arc<Rules> {
+        self.settings().rules.clone()
+    }
+
+    /// Apply a changed, validated config in place (the caller checks with
+    /// `config::hot::classify` that only hot sections differ). Rules and gate are rebuilt as
+    /// at wiring; when that fails nothing changes. Running sessions keep their settings; the
+    /// active profile stays while it exists, else it is resolved as at startup.
+    pub fn reload_config(&self, cfg: Config, ceiling: &GuardCeiling) -> Result<(), OrchError> {
+        use neil_core::config::{PROFILE_ENV, active_profile_name, profile};
+        let rules = Arc::new(Rules::compile(&cfg)?);
+        let gate = Gate::from_config(&cfg, ceiling)?;
+        let mut active = lock(&self.active_profile);
+        let fallback = match profile(&cfg, &active) {
+            Some(_) => None,
+            None => {
+                let env = std::env::var(PROFILE_ENV).ok();
+                Some(
+                    active_profile_name(&cfg, None, env.as_deref())
+                        .or_else(|_| active_profile_name(&cfg, None, None))?,
+                )
+            }
+        };
+        let cfg = Arc::new(cfg);
+        *self.settings.write().unwrap_or_else(|e| e.into_inner()) =
+            Arc::new(Settings { cfg, rules, gate });
+        if let Some(p) = fallback {
+            tracing::info!(from = %active, to = %p, "active profile gone after a config change");
+            *active = p;
+        }
+        Ok(())
+    }
+
+    /// Replace how a repository's local checkout is found (tests; default [`system_checkout`]).
+    pub fn set_checkout_finder(&self, f: CheckoutFinder) {
+        *lock(&self.checkouts) = f;
+    }
+
+    /// The local checkout of `slug`: its `[[repos]] path` when set (`~/…` expanded), else
+    /// one found by the [`CheckoutFinder`] under `work_dirs`.
+    pub fn repo_checkout(
+        &self,
+        slug: &RepoSlug,
+        work_dirs: &[String],
+        home: Option<&std::path::Path>,
+    ) -> Option<std::path::PathBuf> {
+        if let Some(p) = self
+            .d
+            .cfg
+            .repos
+            .iter()
+            .find(|x| &x.slug == slug)
+            .and_then(|x| x.path.as_deref())
+        {
+            return Some(neil_core::config::expand_home(p, home));
+        }
+        let f = lock(&self.checkouts).clone();
+        f(slug, work_dirs, home)
     }
 
     /// Profile that new top-level sessions run under.
@@ -254,7 +828,7 @@ impl Orchestrator {
 
     /// Switch the profile for future spawns. Running sessions keep theirs.
     pub fn set_active_profile(&self, name: &str) -> Result<(), OrchError> {
-        if neil_core::config::profile(&self.d.cfg, name).is_none() {
+        if neil_core::config::profile(&self.cfg(), name).is_none() {
             return Err(ConfigError::invalid("profile", format!("unknown {name:?}")).into());
         }
         *lock(&self.active_profile) = name.to_string();
@@ -274,7 +848,35 @@ impl Orchestrator {
 
     // ---------- spawn / queue ----------
 
+    /// Store, queue and (capacity permitting) start a new session. Every refusal is logged at
+    /// `error` with its full cause chain; a start that fails after the session was stored is
+    /// logged too and kept for [`Self::take_start_failure`].
     pub async fn spawn(&self, r: SpawnRequest) -> Result<SessionId, OrchError> {
+        let repo = r.repo.as_ref().map(|s| s.to_string());
+        let location = r.location.map(|l| l.as_str());
+        let dir = r.dir.as_ref().map(|d| d.display().to_string());
+        tracing::debug!(?repo, ?location, ?dir, profile = ?r.profile, "new session requested");
+        let res = self.spawn_checked(r).await;
+        match &res {
+            Ok(id) => tracing::debug!(%id, ?repo, "new session stored"),
+            Err(e) => tracing::error!(
+                ?repo,
+                ?location,
+                ?dir,
+                "new session refused: {}",
+                error_chain(e)
+            ),
+        }
+        res
+    }
+
+    /// Why session `id` could not be started, if it failed right away (each failure is
+    /// returned once). The GUI shows this instead of a bare "failed".
+    pub fn take_start_failure(&self, id: &SessionId) -> Option<String> {
+        lock(&self.start_failures).remove(id)
+    }
+
+    async fn spawn_checked(&self, r: SpawnRequest) -> Result<SessionId, OrchError> {
         // Safe mode (invalid config): nothing new starts, whatever asks for it.
         if let Some(reason) = self.safe_mode() {
             return Err(OrchError::SafeMode(reason));
@@ -285,7 +887,7 @@ impl Orchestrator {
         if !prompt_text_ok(&r.task) || r.title.as_deref().is_some_and(|t| !prompt_text_ok(t)) {
             return Err(OrchError::Denied("control character in task or title"));
         }
-        let cfg = &self.d.cfg;
+        let cfg = &self.cfg();
         let parent_row = match &r.parent {
             Some(p) => Some(self.d.db.get_session(p)?),
             None => None,
@@ -318,7 +920,7 @@ impl Orchestrator {
             .repo
             .as_ref()
             .and_then(|s| cfg.repos.iter().find(|x| &x.slug == s))
-            .map(|x| x.environment.clone());
+            .and_then(|x| x.environment.clone());
         let env: EnvId = match (&r.env, repo_env) {
             (Some(e), _) => e.clone(),
             (None, Some(e)) => e.parse()?,
@@ -336,40 +938,84 @@ impl Orchestrator {
             .location
             .or_else(|| parent_row.as_ref().and_then(|p| p.location.parse().ok()))
             .unwrap_or_else(|| profile.default_location());
-        let work_dir = match location {
+        let agent = r
+            .agent
+            .or_else(|| parent_row.as_ref().and_then(|p| p.agent.parse().ok()))
+            .unwrap_or_else(|| profile.default_agent());
+        if location == neil_core::Location::Cloud && !agent.supports_cloud() {
+            return Err(ConfigError::invalid(
+                "agent",
+                format!("{agent} runs local sessions only (use --local)"),
+            )
+            .into());
+        }
+        let mut roots = neil_core::local::local_roots(&profile.work_dirs, home.as_deref());
+        roots.extend(r.extra_root.clone());
+        let parent_dir = parent_row
+            .as_ref()
+            .and_then(|p| p.work_dir.as_ref().map(std::path::PathBuf::from));
+        // A chosen repository runs in its checkout (`claude --cloud` infers the repository
+        // from its working directory, and has no flag to name one).
+        let repo_dir = match (&r.dir, &r.repo) {
+            (None, Some(slug)) => self.repo_checkout(slug, &profile.work_dirs, home.as_deref()),
+            _ => None,
+        };
+        let requested = match location {
             neil_core::Location::Cloud => {
-                if r.dir.is_some() {
+                if let (None, None, Some(slug)) = (&r.dir, &repo_dir, &r.repo) {
                     return Err(ConfigError::invalid(
-                        "dir",
-                        "a working directory is only for local sessions (use --local)",
+                        "repo",
+                        no_checkout_message(
+                            slug,
+                            &home.as_deref().map_or_else(Vec::new, |h| {
+                                neil_core::onboard::pick::checkout_search_dirs(
+                                    &neil_core::onboard::SystemProbe,
+                                    &profile.work_dirs,
+                                    h,
+                                )
+                            }),
+                        ),
                     )
                     .into());
                 }
-                None
+                r.dir.clone().or(repo_dir).or(parent_dir)
             }
-            neil_core::Location::Local => {
-                let req = r
-                    .dir
+            neil_core::Location::Local => Some(
+                r.dir
                     .clone()
-                    .or_else(|| {
-                        parent_row
-                            .as_ref()
-                            .and_then(|p| p.work_dir.as_ref().map(std::path::PathBuf::from))
-                    })
+                    .or(repo_dir)
+                    .or(parent_dir)
                     .or_else(|| profile.work_dir(home.as_deref()))
                     .ok_or_else(|| {
                         ConfigError::invalid(
                             "dir",
                             "a local session needs a working directory (--dir or the profile's work_dirs)",
                         )
-                    })?;
-                let roots = neil_core::local::local_roots(&profile.work_dirs, home.as_deref());
-                Some(
-                    neil_core::local::resolve_local_dir(&req, &roots, home.as_deref())
-                        .map_err(|m| ConfigError::invalid("dir", m))?,
-                )
-            }
+                    })?,
+            ),
         };
+        let work_dir = requested
+            .map(|req| neil_core::local::resolve_local_dir(&req, &roots, home.as_deref()))
+            .transpose()
+            .map_err(|m| ConfigError::invalid("dir", m))?;
+        // The checkout search only returns git checkouts; a folder named by hand (`--dir`,
+        // `[[repos]] path`) is checked here.
+        let by_hand = r.dir.is_some()
+            || r.repo
+                .as_ref()
+                .is_some_and(|s| cfg.repos.iter().any(|x| &x.slug == s && x.path.is_some()));
+        if location == neil_core::Location::Cloud && by_hand {
+            cloud_cwd_ok(work_dir.as_deref(), r.repo.as_ref())?;
+        }
+        let cwd = work_dir
+            .clone()
+            .or_else(|| profile.work_dir(home.as_deref()));
+        tracing::debug!(
+            location = location.as_str(),
+            agent = agent.as_str(),
+            cwd = ?cwd.as_ref().map(|d| d.display().to_string()),
+            "new session resolved"
+        );
         let cloud_env_id = neil_core::config::environment(cfg, env.as_str())
             .map(|e| e.cloud_env_id.clone())
             .ok_or_else(|| ConfigError::invalid("environment", format!("unknown {env}")))?;
@@ -397,7 +1043,7 @@ impl Orchestrator {
             },
             status: SessionStatus::Queued,
             state: "pending".into(),
-            light: self.d.rules.states.light_of("pending"),
+            light: self.rules().states.light_of("pending"),
             pid: None,
             cloud_session_id: None,
             prompt_sha: hex::encode(Sha256::digest(prompt.text.as_bytes())),
@@ -407,7 +1053,15 @@ impl Orchestrator {
             profile: profile_name.clone(),
             location: location.as_str().into(),
             work_dir: work_dir.as_ref().map(|d| d.to_string_lossy().into_owned()),
+            agent: agent.as_str().into(),
         })?;
+        // A local claude gets this session's id (a UUID) so `claude --resume` can find it after
+        // a restart of Neil.
+        let mut extra = neil_backend::LaunchExtras::default();
+        if location == neil_core::Location::Local && agent == neil_core::Agent::Claude {
+            extra.args = vec!["--session-id".into(), id.to_string()];
+            self.d.db.set_resume_claude_id(&id, id.as_str())?;
+        }
         lock(&self.queue).push(
             id.clone(),
             SpawnSpec {
@@ -415,15 +1069,16 @@ impl Orchestrator {
                 env,
                 cloud_env_id,
                 prompt: prompt.text,
-                cwd: work_dir.or_else(|| profile.work_dir(home.as_deref())),
+                cwd,
                 size: PtySize {
                     rows: 40,
                     cols: 120,
                 },
-                claude_bin: profile.claude_bin(cfg).to_string(),
+                agent_bin: profile.agent_bin(cfg, agent).to_string(),
+                agent,
                 profile_env: profile.launch_env(home.as_deref()),
                 profile: profile_name,
-                extra: Default::default(),
+                extra,
                 location,
                 permission_mode: profile.permission_mode(),
                 granted_env: profile.local_env.clone(),
@@ -433,17 +1088,50 @@ impl Orchestrator {
         Ok(id)
     }
 
+    /// Install the check that runs before queued work starts. A `Wait` leaves the session
+    /// queued; it is looked at again on every start pass and `tick`. Never sleeps.
+    pub fn set_queue_gate(&self, g: Arc<QueueGateFn>) {
+        *lock(&self.queue_gate) = Some(g);
+    }
+
+    /// Profiles whose queued work may not start now.
+    fn blocked_profiles(&self) -> Vec<String> {
+        let Some(g) = lock(&self.queue_gate).clone() else {
+            return vec![];
+        };
+        let (cfg, now) = (self.cfg(), self.d.clock.now());
+        let profiles = lock(&self.queue).profiles();
+        profiles
+            .into_iter()
+            .filter(|p| match g(&cfg, p, now) {
+                QueueGate::Go => false,
+                QueueGate::Wait { until, why } => {
+                    tracing::debug!(profile = %p, ?until, %why, "queued work waits");
+                    true
+                }
+            })
+            .collect()
+    }
+
     async fn start_ready(&self) {
-        let max = self.d.cfg.global.max_concurrent_sessions as usize;
+        let max = self.cfg().global.max_concurrent_sessions as usize;
+        if admit(lock(&self.live).len(), max) == 0 || lock(&self.queue).is_empty() {
+            return;
+        }
+        let blocked = self.blocked_profiles();
         loop {
             if admit(lock(&self.live).len(), max) == 0 {
                 break;
             }
-            let Some((id, spec)) = lock(&self.queue).pop() else {
+            let Some((id, spec)) = lock(&self.queue).pop_unblocked(&blocked) else {
                 break;
             };
             self.start_one(id, spec).await;
         }
+    }
+
+    pub(crate) async fn start_ready_now(&self) {
+        self.start_ready().await;
     }
 
     async fn start_one(&self, id: SessionId, spec: SpawnSpec) {
@@ -452,19 +1140,28 @@ impl Orchestrator {
             return; // terminated/archived while queued
         }
         let size = spec.size;
+        let local = spec.location == neil_core::Location::Local;
         let csid_ignore = neil_core::claude_ai::find_session_ids(&spec.prompt);
+        let agent = spec.agent;
+        let cloud = spec.location == neil_core::Location::Cloud;
         match self.d.backend.spawn(spec).await {
             Ok(sp) => {
                 let _ = self.d.db.set_pid(&id, Some(sp.pid));
+                if local {
+                    let start = (lock(&self.probe).clone())(sp.pid);
+                    let _ = self.d.db.set_resume_proc(&id, sp.pid, start);
+                }
                 let _ = self.d.db.update_status(&id, Spawning, Running);
                 lock(&self.live).insert(
                     id.clone(),
                     Live {
+                        agent,
                         vt: Arc::new(Mutex::new(neil_vt::new_engine(Size {
                             rows: size.rows,
                             cols: size.cols,
                         }))),
-                        out: sp.output,
+                        out: Arc::new(Mutex::new(Out::new(sp.output))),
+                        shown: Arc::default(),
                         exit: Some(sp.exit),
                         pid: sp.pid,
                         watch: WatchState::default(),
@@ -473,14 +1170,42 @@ impl Orchestrator {
                         terminating: false,
                         csid_known: false,
                         csid_ignore,
+                        cloud,
+                        csid_pending: None,
+                        pr_seen: self.recorded_pr_urls(&id),
+                        pr_pending: vec![],
                     },
                 );
+                if let Some(t) = self.pump_thread.get() {
+                    t.unpark();
+                }
                 self.emit(&id, "session.spawned", json!({"pid": sp.pid}))
                     .await;
+                // Warn once per run: Neil cannot set or check opencode's permissions.
+                if agent == neil_core::Agent::Opencode
+                    && !OPENCODE_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed)
+                {
+                    self.emit(
+                        &id,
+                        "session.warning",
+                        json!({"message": neil_core::local::OPENCODE_PERMISSION_WARNING}),
+                    )
+                    .await;
+                }
             }
             Err(e) => {
+                let why = error_chain(&e);
+                tracing::error!(%id, ?agent, "session could not start: {why}");
                 let _ = self.d.db.update_status(&id, Spawning, Failed);
-                self.emit(&id, "session.failed", json!({"error": e.to_string()}))
+                {
+                    let mut f = lock(&self.start_failures);
+                    // Only the GUI reads these; keep the map small for callers that never do.
+                    if f.len() >= 64 {
+                        f.clear();
+                    }
+                    f.insert(id.clone(), why.clone());
+                }
+                self.emit(&id, "session.failed", json!({"error": why}))
                     .await;
             }
         }
@@ -497,9 +1222,9 @@ impl Orchestrator {
             light: row.light,
             age_secs: self.d.clock.now().saturating_sub(row.created_at).max(0) as u64,
             unread: self.d.db.unread_count(&row.id).unwrap_or(0),
-            context_pct: lock(&self.live)
+            context: lock(&self.live)
                 .get(&row.id)
-                .and_then(|l| l.watch.context_pct),
+                .and_then(|l| l.watch.context_usage()),
         }
     }
 
@@ -520,13 +1245,14 @@ impl Orchestrator {
         let Ok(mut row) = self.d.db.get_session(id) else {
             return;
         };
-        let Ok(t) = self.d.rules.states.step(&row.state, &ev, &self.facts(&row)) else {
+        let rules = self.rules();
+        let Ok(t) = rules.states.step(&row.state, &ev, &self.facts(&row)) else {
             return;
         };
         if t.to == row.state {
             return;
         }
-        let light = self.d.rules.states.light_of(&t.to);
+        let light = rules.states.light_of(&t.to);
         if self.d.db.set_rule_state(id, &t.to, light).is_err() {
             return;
         }
@@ -563,7 +1289,8 @@ impl Orchestrator {
             detail: self.pending_question(&row.id),
             ..m.clone()
         };
-        let profile = neil_core::config::profile(&self.d.cfg, &row.profile);
+        let cfg = self.cfg();
+        let profile = neil_core::config::profile(&cfg, &row.profile);
         for b in &self.d.bridges {
             if !targets.iter().any(|t| t == b.name()) {
                 continue;
@@ -573,7 +1300,13 @@ impl Orchestrator {
             if !profile.as_ref().is_some_and(|p| p.allows_bridge(b.name())) {
                 continue;
             }
-            let sent = b.notify(if b.local() { &local } else { &m }).await;
+            // Bounded: a bridge that does not answer must not hold up the tick.
+            let sent = tokio::time::timeout(
+                BRIDGE_TIMEOUT,
+                b.notify(if b.local() { &local } else { &m }),
+            )
+            .await
+            .unwrap_or_else(|_| Err(neil_bridge::BridgeError::Transport("timed out".into())));
             // trace: bridge + rule name only, never the text
             let kind = if sent.is_ok() {
                 "notify.sent"
@@ -594,21 +1327,17 @@ impl Orchestrator {
         }
     }
 
-    /// Question of the decision the session is waiting on, as recorded by `vt.decision`:
-    /// redacted again, then cut to `NOTIFY_QUESTION_CHARS` (140).
+    /// Question of the decision the session is waiting on, as recorded by `vt.decision` (or
+    /// the summary of the blocking screen, `vt.blocked`): redacted again, then cut to `NOTIFY_QUESTION_CHARS` (140).
     fn pending_question(&self, id: &SessionId) -> Option<String> {
-        let evs = self.d.db.events_since(id, 0).ok()?;
-        let last = evs.iter().rev().find(|e| {
-            matches!(
-                e.kind.as_str(),
-                "vt.decision" | "vt.decision_cleared" | "user.answered" | "session.exited"
-            )
-        })?;
-        let q = last
-            .data
-            .get("question")
-            .and_then(Value::as_str)
-            .filter(|_| last.kind == "vt.decision")?;
+        let last = self.scan(id)?.question?;
+        // A blocking screen (trust, login, ...) has no question; its one-line summary is it.
+        let field = match last.kind.as_str() {
+            "vt.decision" => "question",
+            "vt.blocked" => "summary",
+            _ => return None,
+        };
+        let q = last.data.get(field).and_then(Value::as_str)?;
         let q = self.d.redactor.redact(q.trim());
         let max = NOTIFY_QUESTION_CHARS;
         match q.chars().count() {
@@ -638,32 +1367,36 @@ impl Orchestrator {
     /// A guard for what the session's terminal shows right now. The decision fingerprint is
     /// taken from the screen at this moment (not from the last watchdog tick) and is `None`
     /// when there is no prompt or the prompt on screen was already answered.
+    /// `None` also while received output is not yet on the screen (it would be stale).
     pub fn issue_guard(&self, id: &SessionId) -> Option<PtyGuard> {
-        self.issue_guard_with_question(id).map(|(g, _)| g)
+        self.issue_guard_with_question(id).ok().map(|(g, _)| g)
     }
 
     /// [`Self::issue_guard`] plus the question of the pending prompt, read from the same
     /// screen the guard is bound to (under the same lock), extracted and redacted exactly as
     /// the `vt.decision` event records it. `None` when there is no unanswered prompt. A
     /// caller that decided what to answer from a recorded question compares it with this one
-    /// before answering with the guard (a newer prompt may be on screen).
-    pub fn issue_guard_with_question(&self, id: &SessionId) -> Option<(PtyGuard, Option<String>)> {
-        let (pid, generation, fingerprint, question) = {
-            let mut g = lock(&self.live);
-            let l = g.get_mut(id)?;
-            l.pump();
+    /// before answering with the guard (a newer prompt may be on screen), and the
+    /// [`AskedPrompt::dialog`] it saw then with this one (same question, other command).
+    /// `Stale` while received output is not yet on the screen.
+    pub fn issue_guard_with_question(
+        &self,
+        id: &SessionId,
+    ) -> Result<(PtyGuard, Option<AskedPrompt>), OrchError> {
+        self.settled(id)?;
+        let (pid, generation, fingerprint, asked) = {
+            let g = lock(&self.live);
+            let l = g.get(id).ok_or(OrchError::NotRunning)?;
             let vt = lock(&l.vt);
-            let p = neil_vt::probe(&**vt, &self.pats);
-            let pending = p.decision.is_some_and(|d| l.ack_fp != Some(d.fp));
-            let question = pending.then(|| self.decision_question(&vt.screen_text()));
-            (
-                l.pid,
-                vt.generation(),
-                pending.then_some(p.fingerprint),
-                question,
-            )
+            let p = probe_for(l.agent, &**vt, &self.pats);
+            let d = p.decision.as_ref().filter(|d| l.ack_fp != Some(d.fp));
+            let asked = d.map(|d| AskedPrompt {
+                question: self.decision_question(&vt.screen_text()),
+                dialog: d.dialog,
+            });
+            (l.pid, vt.generation(), d.map(|_| p.fingerprint), asked)
         };
-        let state = self.d.db.get_session(id).ok()?.state;
+        let state = self.d.db.get_session(id)?.state;
         let g = PtyGuard {
             session_id: id.clone(),
             pid,
@@ -672,7 +1405,17 @@ impl Orchestrator {
             fingerprint,
             issued_at: Instant::now(),
         };
-        Some((g, question))
+        Ok((g, asked))
+    }
+
+    /// Feeds what a guarded input may (bounded) and refuses when received output is still
+    /// not on the screen: the screen would be judged stale (a flood hides a newer prompt).
+    fn settled(&self, id: &SessionId) -> Result<(), OrchError> {
+        let p = lock(&self.live).get(id).map(Live::pump_handle);
+        match p {
+            Some(p) if !p.settle() => Err(GuardError::Stale("output pending".into()).into()),
+            _ => Ok(()),
+        }
     }
 
     /// What a prompt on `screen` asks (the probe line of a menu is only its cursor row).
@@ -687,7 +1430,7 @@ impl Orchestrator {
     }
 
     fn allow(&self, via: Surface, v: Verb) -> Result<(), OrchError> {
-        if self.d.gate.allow(via, v) {
+        if self.settings().gate.allow(via, v) {
             Ok(())
         } else {
             Err(OrchError::Denied("gate"))
@@ -695,9 +1438,7 @@ impl Orchestrator {
     }
 
     fn guard(&self, g: &PtyGuard) -> Result<(), OrchError> {
-        if let Some(l) = lock(&self.live).get_mut(&g.session_id) {
-            l.pump(); // generation must reflect everything received so far
-        }
+        self.settled(&g.session_id)?; // generation must reflect everything received so far
         Ok(check_guard(g, self, GUARD_MAX_AGE)?)
     }
 
@@ -709,14 +1450,14 @@ impl Orchestrator {
             // on the screen, the screen is the one the guard was issued for, it shows a
             // prompt, and that prompt has not been answered yet. The watchdog's last tick
             // is deliberately not trusted here (it can be seconds old).
+            self.settled(&g.session_id)?;
             let mut live = lock(&self.live);
             let l = live.get_mut(&g.session_id).ok_or(OrchError::NotRunning)?;
-            l.pump();
             let vt = lock(&l.vt);
             if vt.generation() != g.generation {
                 return Err(GuardError::Stale("screen changed".into()).into());
             }
-            let p = neil_vt::probe(&**vt, &self.pats);
+            let p = probe_for(l.agent, &**vt, &self.pats);
             // "Already answered" is about the prompt's own rows: the status line below it
             // may tick (41% → 42% context) without making it a new prompt.
             let Some(prompt) = p.decision.as_ref().filter(|d| l.ack_fp != Some(d.fp)) else {
@@ -730,6 +1471,13 @@ impl Orchestrator {
             // takes a line, not a letter. Enter stays allowed for every pending prompt.
             if matches!(a, Answer::Yes | Answer::No) && prompt.kind != DecisionKind::YesNo {
                 return Err(OrchError::Denied("yes / no only answers a yes / no prompt"));
+            }
+            // Enter confirms the highlighted menu row, which the session chose and a remote
+            // person never saw: away from the local window only a yes / no line takes it.
+            if a == Answer::Enter && via != Surface::Local && prompt.kind != DecisionKind::YesNo {
+                return Err(OrchError::Denied(
+                    "Enter only answers a yes / no prompt remotely",
+                ));
             }
             if let Answer::Option(n) = a {
                 // A digit is only typed into a numbered menu that is unmistakably the
@@ -772,14 +1520,14 @@ impl Orchestrator {
         }
         self.guard(&g)?;
         {
+            self.settled(&g.session_id)?;
             let mut live = lock(&self.live);
             let l = live.get_mut(&g.session_id).ok_or(OrchError::NotRunning)?;
-            l.pump();
             let vt = lock(&l.vt);
             if vt.generation() != g.generation {
                 return Err(GuardError::Stale("screen changed".into()).into());
             }
-            let p = neil_vt::probe(&**vt, &self.pats);
+            let p = probe_for(l.agent, &**vt, &self.pats);
             match p.decision.as_ref() {
                 Some(prompt) if l.ack_fp != Some(prompt.fp) => {
                     if g.fingerprint != Some(p.fingerprint) {
@@ -810,6 +1558,17 @@ impl Orchestrator {
     pub async fn compact(&self, g: PtyGuard) -> Result<(), OrchError> {
         self.allow(Surface::Local, Verb::Compact)?;
         self.guard(&g)?;
+        {
+            // `/compact` + Enter typed into a prompt would answer it (Enter confirms a menu).
+            let live = lock(&self.live);
+            let l = live.get(&g.session_id).ok_or(OrchError::NotRunning)?;
+            if probe_for(l.agent, &**lock(&l.vt), &self.pats)
+                .decision
+                .is_some()
+            {
+                return Err(OrchError::Denied("a prompt is waiting; answer it first"));
+            }
+        }
         self.d
             .backend
             .send_input(&g.session_id, b"/compact\r")
@@ -875,8 +1634,14 @@ impl Orchestrator {
     /// ended status it had; nothing is spawned or typed. The event records the kind only.
     pub async fn unarchive_by(&self, id: &SessionId, via: Surface) -> Result<(), OrchError> {
         self.allow(via, Verb::Archive)?;
-        if self.d.db.get_session(id)?.archived_at.is_none() {
+        let row = self.d.db.get_session(id)?;
+        if row.archived_at.is_none() {
             return Err(OrchError::Denied("session is not archived"));
+        }
+        if row.location == neil_storage::SUB_HOST_LOCATION {
+            return Err(OrchError::Denied(
+                "the subscription event log is not a session",
+            ));
         }
         let restore = self.status_before_archive(id);
         self.d.db.unarchive(id, restore)?;
@@ -957,7 +1722,7 @@ impl Orchestrator {
         if via != Surface::Local {
             return Err(OrchError::Denied("overlay edits are local only"));
         }
-        if !self.d.cfg.overlay.allow.iter().any(|a| a == edit.kind()) {
+        if !self.cfg().overlay.allow.iter().any(|a| a == edit.kind()) {
             return Err(OrchError::Denied("overlay kind not allowed by config"));
         }
         self.d.db.get_session(id)?; // unknown session → error, nothing written
@@ -1007,8 +1772,10 @@ impl Orchestrator {
     }
 
     /// Context-window usage last seen on the session's screen (read-only).
-    pub fn context_pct(&self, id: &SessionId) -> Option<u8> {
-        lock(&self.live).get(id).and_then(|l| l.watch.context_pct)
+    pub fn context_usage(&self, id: &SessionId) -> Option<neil_rules::ContextUsage> {
+        lock(&self.live)
+            .get(id)
+            .and_then(|l| l.watch.context_usage())
     }
 
     pub async fn archive(&self, id: &SessionId) -> Result<(), OrchError> {
@@ -1045,21 +1812,19 @@ impl Orchestrator {
     /// bottom (clamped), plus the largest useful `back`. Read-only: the terminal is never
     /// scrolled, so probes, guards and answers keep judging the live screen.
     pub fn vt_html_at(&self, id: &SessionId, back: usize) -> Option<(String, usize)> {
-        let vt = {
-            let mut g = lock(&self.live);
-            let l = g.get_mut(id)?;
-            l.pump();
-            l.vt.clone()
-        };
-        let vt = lock(&vt);
-        let o = Default::default();
+        let p = self.live_pump(id)?;
+        if back > 0 {
+            // A scrolled view is a copy of the screen and its history, rendered fresh.
+            let vt = lock(&p.vt);
+            if let Some((view, _)) = vt.scrollback_view(back) {
+                return Some((
+                    render_html_trimmed(&*view, &Default::default()),
+                    vt.scrollback_len(),
+                ));
+            }
+        }
         // The live view (every ordinary render) must not copy the screen and its history.
-        let view = (back > 0).then(|| vt.scrollback_view(back)).flatten();
-        let html = match view {
-            Some((view, _)) => render_html_trimmed(&*view, &o),
-            None => render_html_trimmed(&**vt, &o),
-        };
-        Some((html, vt.scrollback_len()))
+        Some(p.live_html())
     }
 
     /// Lines of the session's terminal history (scrollback + live screen) that contain
@@ -1091,15 +1856,21 @@ impl Orchestrator {
     /// `pr`, for display only: allowed / blocked plus a short fixed reason. Writes are still
     /// decided by the review flow and the runner when they happen.
     pub fn policy_verdicts(&self, pr: &neil_core::PrRef) -> Vec<neil_github::PolicyVerdict> {
-        let repo = self.d.cfg.repos.iter().find(|r| r.slug == pr.repo);
-        neil_github::verdicts(repo)
+        let cfg = self.cfg();
+        neil_github::verdicts(cfg.repos.iter().find(|r| r.slug == pr.repo))
     }
 
-    fn live_vt(&self, id: &SessionId) -> Option<Arc<Mutex<Box<dyn VtEngine>>>> {
-        let mut g = lock(&self.live);
-        let l = g.get_mut(id)?;
-        l.pump();
-        Some(l.vt.clone())
+    /// The session's terminal with all output received so far fed to it. The global `live`
+    /// lock is held only to clone the handles.
+    pub(crate) fn live_vt(&self, id: &SessionId) -> Option<Arc<Mutex<Box<dyn VtEngine>>>> {
+        self.live_pump(id).map(|p| p.vt)
+    }
+
+    /// The session's pump after feeding what a UI call may ([`Pump::run_ui`]).
+    pub(crate) fn live_pump(&self, id: &SessionId) -> Option<Pump> {
+        let p = lock(&self.live).get(id)?.pump_handle();
+        p.run_ui();
+        Some(p)
     }
 
     /// Whether this process hosts the session's terminal (read-only).
@@ -1109,12 +1880,7 @@ impl Orchestrator {
 
     /// Plain text of the current screen (read-only; same content the terminal pane shows).
     pub fn screen_text(&self, id: &SessionId) -> Option<String> {
-        let vt = {
-            let mut g = lock(&self.live);
-            let l = g.get_mut(id)?;
-            l.pump();
-            l.vt.clone()
-        };
+        let vt = self.live_vt(id)?;
         Some(lock(&vt).screen_text())
     }
 
@@ -1129,7 +1895,8 @@ impl Orchestrator {
         Ok(())
     }
 
-    /// Rows left in Queued/Spawning/Running without a live PTY (previous run died) → Failed.
+    /// Rows left in Queued/Spawning/Running without a live PTY (previous run died) → Failed,
+    /// each marked resumable or not (with the reason). Nothing is ever signalled or killed.
     pub async fn recover(&self) -> Result<(), OrchError> {
         for r in self.d.db.list_sessions(SessionFilter::default())? {
             let orphan = matches!(
@@ -1142,7 +1909,14 @@ impl Orchestrator {
                     .db
                     .update_status(&r.id, r.status, SessionStatus::Failed)?;
                 let _ = self.d.db.set_pid(&r.id, None);
-                self.emit(&r.id, "session.lost", json!({})).await;
+                let (state, reason) = self.classify_lost(&r);
+                self.d.db.set_resume_state(&r.id, state, &reason)?;
+                self.emit(
+                    &r.id,
+                    "session.lost",
+                    json!({"resumable": state == ResumeState::Resumable, "reason": reason}),
+                )
+                .await;
             }
         }
         Ok(())
@@ -1150,100 +1924,259 @@ impl Orchestrator {
 
     // ---------- watchdog tick ----------
 
-    pub fn pump_all(&self) {
-        lock(&self.live).values_mut().for_each(Live::pump);
+    /// Drains every session's received output. The global `live` lock is held only to
+    /// collect the handles. `true` when some session has more output waiting.
+    pub fn pump_all(&self) -> bool {
+        let pumps: Vec<Pump> = lock(&self.live).values().map(Live::pump_handle).collect();
+        pumps.iter().fold(false, |more, p| p.run() | more)
     }
 
     pub async fn tick(&self) {
         let now = self.d.clock.now();
-        let th = &self.d.cfg.thresholds;
+        let th = &self.cfg().thresholds;
         let mut exits = vec![];
         let mut probes = vec![];
         let mut csids = vec![];
+        let mut pr_urls = vec![];
+        // 1. Under the global `live` lock: only handles, state copies and exit checks, all
+        //    cheap. Pumping and probing happen after it is released (blocking audit B8), so
+        //    the UI's terminal calls never wait for every session to be probed.
+        let mut snaps = vec![];
         {
             let mut g = lock(&self.live);
             for (id, l) in g.iter_mut() {
-                l.pump();
-                if !l.csid_known {
-                    let text = lock(&l.vt).screen_text();
-                    if let Some(c) = neil_core::claude_ai::own_session_id(&text, &l.csid_ignore) {
-                        l.csid_known = true;
-                        csids.push((id.clone(), c));
-                    }
-                }
                 let code = match l.exit.as_mut().map(|r| r.try_recv()) {
                     Some(Ok(s)) => Some(s.code),
                     Some(Err(oneshot::error::TryRecvError::Closed)) => Some(None),
                     _ => None,
                 };
-                if let Some(code) = code {
+                if code.is_some() {
                     l.exit = None;
-                    exits.push((id.clone(), code, l.terminating));
-                    continue;
                 }
-                let mut p = neil_vt::probe(&**lock(&l.vt), &self.pats);
-                match (l.ack_fp, &p.decision) {
-                    (Some(fp), Some(d)) if fp == d.fp => p.decision = None,
-                    _ => l.ack_fp = None,
+                snaps.push(ProbeSnap {
+                    ended: code.map(|c| (c, l.terminating)),
+                    id: id.clone(),
+                    pump: l.pump_handle(),
+                    agent: l.agent,
+                    cloud: l.cloud,
+                    csid_known: l.csid_known,
+                    csid_ignore: l.csid_ignore.clone(),
+                    csid_pending: l.csid_pending.take(),
+                    pr_pending: std::mem::take(&mut l.pr_pending),
+                    ack_fp: l.ack_fp,
+                    watch: l.watch.clone(),
+                    active: l.active,
+                });
+            }
+        }
+        // 2. Without it.
+        let mut results = vec![];
+        for mut sn in snaps {
+            sn.pump.run();
+            let vt = sn.pump.vt.clone();
+            let mut found_csid = None;
+            if !sn.csid_known && sn.cloud && sn.agent.screen_signals() {
+                found_csid =
+                    crate::csid::harvest(&**lock(&vt), &sn.csid_ignore, &mut sn.csid_pending);
+            }
+            // PR links the cloud session prints (its PR tracker reads them from events).
+            let urls = if sn.cloud && sn.agent.screen_signals() {
+                crate::pr_urls::harvest(&**lock(&vt), &mut sn.pr_pending)
+            } else {
+                vec![]
+            };
+            if let Some((code, terminating)) = sn.ended {
+                // Output that arrived while the exit was being noticed: the last words.
+                while sn.pump.run() {}
+                // Why it stopped, in the agent's own words (e.g. a refused argument).
+                let reason = (code != Some(0) && !terminating)
+                    .then(|| exit_reason(&lock(&vt).screen_text()))
+                    .flatten();
+                exits.push((sn.id.clone(), code, terminating, reason));
+                results.push(ProbeResult {
+                    id: sn.id,
+                    ack_before: sn.ack_fp,
+                    ack: sn.ack_fp,
+                    watch: sn.watch,
+                    active: sn.active,
+                    csid: found_csid,
+                    csid_pending: sn.csid_pending,
+                    pr_pending: sn.pr_pending,
+                    urls,
+                    events: None,
+                });
+                continue;
+            }
+            let mut p = probe_for(sn.agent, &**lock(&vt), &self.pats);
+            let mut ack = sn.ack_fp;
+            match (ack, &p.decision) {
+                (Some(fp), Some(d)) if fp == d.fp => p.decision = None,
+                _ => ack = None,
+            }
+            let prev = sn.watch;
+            // Screen probes first: a blocking screen or a finished turn suppresses stall.
+            let (mid, evs) = if sn.agent.screen_signals() {
+                assess_screen(&prev, &neil_vt::screen_state(&**lock(&vt)))
+            } else {
+                (prev.clone(), vec![])
+            };
+            let (ns, more) = assess(&mid, &p, now, th);
+            // Watch events first, then the screen's: a finished turn is the last word.
+            let evs: Vec<WatchEvent> = more.into_iter().chain(evs).collect();
+            let changed = prev.fp != ns.fp;
+            let mut active = sn.active;
+            let mut out: Vec<(&str, Value)> = vec![];
+            for e in evs {
+                out.push(match e {
+                    WatchEvent::Stall { secs } => {
+                        active = false;
+                        ("vt.stall", json!({"secs": secs}))
+                    }
+                    WatchEvent::Resumed => ("vt.resumed", json!({})),
+                    WatchEvent::Decision(d) => {
+                        active = false;
+                        let question = self.decision_question(&lock(&vt).screen_text());
+                        (
+                            "vt.decision",
+                            json!({"line": d.line, "kind": format!("{:?}", d.kind), "question": question}),
+                        )
+                    }
+                    WatchEvent::DecisionCleared => ("vt.decision_cleared", json!({})),
+                    WatchEvent::ContextHigh(p) => ("vt.context_high", json!({"pct": p})),
+                    WatchEvent::Blocked(b) => {
+                        active = false;
+                        (
+                            "vt.blocked",
+                            json!({"kind": format!("{:?}", b.kind), "summary": b.summary}),
+                        )
+                    }
+                    WatchEvent::BlockedCleared => ("vt.blocked_cleared", json!({})),
+                    WatchEvent::Working => ("vt.working", json!({})),
+                    WatchEvent::Idle { turn_done } => ("vt.idle", json!({"turn_done": turn_done})),
+                });
+            }
+            if changed && ns.decision.is_none() && ns.blocked.is_none() && !active {
+                active = true;
+                // Before the screen's events of this tick (a turn that already finished
+                // stays finished).
+                let at = out
+                    .iter()
+                    .position(|(k, _)| matches!(*k, "vt.working" | "vt.idle"))
+                    .unwrap_or(out.len());
+                out.insert(at, ("vt.activity", json!({})));
+            }
+            results.push(ProbeResult {
+                id: sn.id,
+                ack_before: sn.ack_fp,
+                ack,
+                watch: ns,
+                active,
+                csid: found_csid,
+                csid_pending: sn.csid_pending,
+                pr_pending: sn.pr_pending,
+                urls,
+                events: Some(out),
+            });
+        }
+        // 3. Under the lock again: write the new state back (a session stopped meanwhile is
+        //    skipped). An answer given meanwhile set its own `ack_fp`; it is kept.
+        {
+            let mut g = lock(&self.live);
+            for r in results {
+                let Some(l) = g.get_mut(&r.id) else { continue };
+                if l.ack_fp == r.ack_before {
+                    l.ack_fp = r.ack;
                 }
-                let prev = l.watch.clone();
-                let (ns, evs) = assess(&prev, &p, now, th);
-                let changed = prev.fp != ns.fp;
-                l.watch = ns.clone();
-                let mut out: Vec<(&str, Value)> = vec![];
-                for e in evs {
-                    out.push(match e {
-                        WatchEvent::Stall { secs } => {
-                            l.active = false;
-                            ("vt.stall", json!({"secs": secs}))
-                        }
-                        WatchEvent::Resumed => ("vt.resumed", json!({})),
-                        WatchEvent::Decision(d) => {
-                            l.active = false;
-                            let question = self.decision_question(&lock(&l.vt).screen_text());
-                            (
-                                "vt.decision",
-                                json!({"line": d.line, "kind": format!("{:?}", d.kind), "question": question}),
-                            )
-                        }
-                        WatchEvent::DecisionCleared => ("vt.decision_cleared", json!({})),
-                        WatchEvent::ContextHigh(p) => ("vt.context_high", json!({"pct": p})),
-                    });
+                l.watch = r.watch;
+                l.active = r.active;
+                l.csid_pending = r.csid_pending;
+                l.pr_pending = r.pr_pending;
+                if let Some(c) = r.csid {
+                    l.csid_known = true;
+                    csids.push((r.id.clone(), c));
                 }
-                if changed && ns.decision.is_none() && !l.active {
-                    l.active = true;
-                    out.push(("vt.activity", json!({})));
+                for url in r.urls {
+                    if l.pr_seen.len() < crate::pr_urls::MAX_PER_SESSION
+                        && l.pr_seen.insert(url.clone())
+                    {
+                        pr_urls.push((r.id.clone(), url));
+                    }
                 }
-                probes.push((id.clone(), out));
+                if let Some(out) = r.events {
+                    probes.push((r.id, out));
+                }
             }
         }
         // claude.ai jump target: first id seen wins, never overwritten (storage enforces it).
         for (id, c) in csids {
             let _ = self.d.db.set_cloud_session_id(&id, &c);
         }
-        for (id, code, terminating) in exits {
-            self.finish(&id, code, terminating).await;
+        // Log-only: a link says nothing about the session's state.
+        for (id, url) in pr_urls {
+            self.record(&id, "session.pr_url", json!({"url": url}));
+        }
+        for (id, code, terminating, reason) in exits {
+            self.finish(&id, code, terminating, reason).await;
         }
         for (id, evs) in probes {
             for (k, d) in evs {
                 self.emit(&id, k, d).await;
             }
         }
+        self.note_teleports();
         self.start_ready().await;
         self.auto_archive().await;
     }
 
-    async fn finish(&self, id: &SessionId, code: Option<i32>, terminating: bool) {
+    async fn finish(
+        &self,
+        id: &SessionId,
+        code: Option<i32>,
+        terminating: bool,
+        reason: Option<String>,
+    ) {
         use SessionStatus::*;
+        // The last screen of a cloud session's claude (create output, attach refusal).
+        let cloud_screen = {
+            let g = lock(&self.live);
+            g.get(id)
+                .filter(|l| l.cloud)
+                .map(|l| lock(&l.vt).screen_text())
+        };
+        // A stop is checked first: claude exits 0 on the hangup that ends it.
         let st = match code {
-            Some(0) => Exited,
             _ if terminating => Terminated,
+            Some(0) => Exited,
             _ => Failed,
         };
         lock(&self.live).remove(id);
         let _ = self.d.db.update_status(id, Running, st);
         let _ = self.d.db.set_pid(id, None);
-        self.emit(id, "session.exited", json!({"code": code})).await;
+        let mut data = json!({"code": code});
+        if let Some(r) = reason {
+            data["reason"] = json!(r);
+        }
+        self.emit(id, "session.exited", data).await;
+        if let Some(screen) = cloud_screen
+            && self.after_cloud_exit(id, code, terminating, &screen).await
+            && st == Failed
+        {
+            // a refused attach: the session itself is fine, it runs on in the cloud
+            let _ = self.d.db.update_status(id, Failed, Exited);
+        }
+    }
+
+    /// The session's [`EventScan`], after reading only the events added since the last
+    /// call. `None` when the log cannot be read.
+    fn scan(&self, id: &SessionId) -> Option<EventScan> {
+        let after = lock(&self.scans).get(id).map_or(0, |s| s.after);
+        let evs = self.d.db.events_since(id, after).ok()?;
+        let mut g = lock(&self.scans);
+        let s = g.entry(id.clone()).or_default();
+        // Another caller may have folded these meanwhile: only newer ones count.
+        let cut = s.after;
+        s.fold(evs.into_iter().filter(|e| e.id > cut).collect());
+        Some(s.clone())
     }
 
     async fn auto_archive(&self) {
@@ -1251,21 +2184,22 @@ impl Orchestrator {
         let Ok(rows) = self.d.db.list_sessions(SessionFilter::default()) else {
             return;
         };
+        // Forget sessions no longer listed (archived, deleted).
+        {
+            let ids: HashSet<&SessionId> = rows.iter().map(|r| &r.id).collect();
+            lock(&self.scans).retain(|k, _| ids.contains(k));
+        }
         for r in rows {
             let Some(pid) = r.parent_id.clone() else {
                 continue;
             };
             let parent = self.d.db.get_session(&pid).ok();
-            let evs = self.d.db.events_since(&r.id, 0).unwrap_or_default();
-            if evs.iter().any(|e| e.kind == "session.unarchived") {
+            let scan = self.scan(&r.id).unwrap_or_default();
+            if scan.unarchived {
                 continue; // a person brought it back; it stays until they archive it again
             }
-            let ended = evs
-                .iter()
-                .rev()
-                .find(|e| e.kind == "session.exited")
-                .map(|e| e.ts.unix_timestamp());
-            if should_archive(&r, parent.as_ref(), ended, now, &self.d.cfg.thresholds) {
+            let ended = scan.exited_at;
+            if should_archive(&r, parent.as_ref(), ended, now, &self.cfg().thresholds) {
                 let _ = self.archive(&r.id).await;
             }
         }
@@ -1282,14 +2216,40 @@ impl Orchestrator {
                 });
             }
         }
-        let poll = Duration::from_secs(self.d.cfg.thresholds.poll_secs.max(1));
-        let mut last = tokio::time::Instant::now() - poll;
+        // Output pump: its own thread, so a slow tick (a bridge, the database) never stops
+        // the drain of any session (blocking audit B2). Busy while output is waiting.
+        let (me, stop) = (Arc::downgrade(&self), shutdown.clone());
+        let pump = std::thread::Builder::new()
+            .name("neil-pump".into())
+            .spawn(move || {
+                while !stop.is_cancelled() {
+                    let Some(o) = me.upgrade() else { break };
+                    let more = o.pump_all();
+                    let idle = lock(&o.live).is_empty();
+                    drop(o);
+                    if more {
+                        std::thread::yield_now();
+                    } else if idle {
+                        // No terminal: no wakeups until a spawn unparks it (the timeout only
+                        // bounds a missed unpark and lets shutdown be noticed).
+                        std::thread::park_timeout(PUMP_PARKED);
+                    } else {
+                        std::thread::sleep(PUMP_IDLE);
+                    }
+                }
+            });
+        if let Ok(h) = &pump {
+            let _ = self.pump_thread.set(h.thread().clone());
+        }
+        let poll = || Duration::from_secs(self.cfg().thresholds.poll_secs.max(1));
+        let mut last = tokio::time::Instant::now() - poll();
         loop {
             tokio::select! {
                 _ = shutdown.cancelled() => break,
-                _ = tokio::time::sleep(Duration::from_millis(200)) => {
-                    self.pump_all();
-                    if last.elapsed() >= poll {
+                // Sleep until the next tick is due, not on a fixed 200 ms beat (no idle
+                // wakeups). Read each time: a reloaded config may change the period.
+                _ = tokio::time::sleep(poll().saturating_sub(last.elapsed()).max(Duration::from_millis(50))) => {
+                    if last.elapsed() >= poll() {
                         last = tokio::time::Instant::now();
                         self.tick().await;
                     }
@@ -1304,7 +2264,7 @@ mod tests {
     use super::*;
     use neil_backend::FakeBackend;
     use neil_board::Surface;
-    use neil_core::config::{GuardCeiling, load_str};
+    use neil_core::config::load_str;
 
     const CEIL: GuardCeiling = GuardCeiling {
         verbs: &[
@@ -1346,6 +2306,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn event_scan_reads_only_new_events_and_matches_a_full_read() {
+        let (o, _fake) = orch(vec![]);
+        let id = o.spawn(req("scan")).await.unwrap();
+        o.record(&id, "vt.decision", json!({"question": "Proceed?"}));
+        let first = o.scan(&id).unwrap();
+        assert_eq!(
+            first.question.as_ref().map(|e| e.kind.as_str()),
+            Some("vt.decision")
+        );
+        assert_eq!(o.pending_question(&id).as_deref(), Some("Proceed?"));
+        o.record(&id, "user.answered", json!({}));
+        o.record(&id, "session.exited", json!({"code": 0}));
+        o.record(&id, "session.unarchived", json!({}));
+        let second = o.scan(&id).unwrap();
+        assert!(second.after > first.after);
+        // Same as folding the whole log at once.
+        let mut full = EventScan::default();
+        full.fold(o.d.db.events_since(&id, 0).unwrap());
+        assert_eq!(second.after, full.after);
+        assert_eq!(second.unarchived, full.unarchived);
+        assert!(second.unarchived);
+        assert_eq!(second.exited_at, full.exited_at);
+        assert!(second.exited_at.is_some());
+        assert_eq!(second.question.map(|e| e.id), full.question.map(|e| e.id));
+        assert_eq!(o.pending_question(&id), None);
+    }
+
+    #[tokio::test]
     async fn safe_mode_refuses_spawn_but_answers_existing() {
         let (o, fake) = orch(vec![b"Do you want to proceed? (y/n)".to_vec()]);
         let id = o.spawn(req("before")).await.unwrap();
@@ -1370,5 +2358,41 @@ mod tests {
         // leaving safe mode allows spawning again
         o.set_safe_mode(None);
         assert!(o.spawn(req("again")).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn reload_config_swaps_settings_and_keeps_running_sessions() {
+        let (o, _fake) = orch(vec![]);
+        let id = o.spawn(req("before")).await.unwrap();
+        assert_eq!(o.active_profile(), "default");
+        // profiles appear (setup wrote them): the implicit `default` is gone, so the
+        // active profile falls back like at startup
+        let mut cfg = (*o.cfg()).clone();
+        cfg.global.max_concurrent_sessions = 7;
+        cfg.global.default_profile = "b".into();
+        for p in ["a", "b"] {
+            cfg.profiles.insert(p.into(), Default::default());
+        }
+        o.reload_config(cfg, &CEIL).unwrap();
+        assert_eq!(o.cfg().global.max_concurrent_sessions, 7);
+        assert_eq!(o.active_profile(), "b");
+        // a new profile is usable at once, and the active one stays while it exists
+        o.set_active_profile("a").unwrap();
+        let mut cfg = (*o.cfg()).clone();
+        cfg.profiles.insert("c".into(), Default::default());
+        o.reload_config(cfg, &CEIL).unwrap();
+        assert_eq!(o.active_profile(), "a");
+        // the running session keeps its settings
+        let row = o.d.db.get_session(&id).unwrap();
+        assert_eq!(row.profile, "default");
+        assert!(o.is_live(&id));
+        // a config whose rules do not compile is refused and changes nothing
+        let rules = o.rules();
+        let mut bad = (*o.cfg()).clone();
+        bad.attention[0].when = "((".into();
+        bad.global.max_concurrent_sessions = 1;
+        assert!(o.reload_config(bad, &CEIL).is_err());
+        assert_eq!(o.cfg().global.max_concurrent_sessions, 7);
+        assert!(Arc::ptr_eq(&rules, &o.rules()));
     }
 }

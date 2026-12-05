@@ -62,7 +62,7 @@ macro_rules! ctx {
 
 fn spawn_repo(st: &mut UiState, c: &neil_core::config::Config, v: &[SessionView]) -> String {
     reduce(st, OpenWizard("spawn".into()), &ctx!(c, v));
-    let p = view::prompt_view(st, c).unwrap();
+    let p = wizard::prompt(st, c).unwrap();
     assert_eq!(p.choices.len(), 2);
     assert_eq!(p.picked, Some(0), "the first repo is highlighted");
     assert_eq!(st.choice, 0);

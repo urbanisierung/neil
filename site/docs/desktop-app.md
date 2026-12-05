@@ -8,9 +8,26 @@ Start it with `neil` (a build with the `gui` feature), or try it with `neil demo
 
 The fleet is on the left: your sessions as a tree, with a traffic light each. The live terminal of the selected session is in the middle. The inspector is on the right: session facts, pull requests, and a timeline.
 
-![Fleet with a decision card](../../docs/screenshots/02-fleet.png)
+![Sessions list with a decision card](../../docs/screenshots/02-fleet.png)
 
 Red is the only loud colour. A session is always selected, so `y`, `n` and `i` work without a first keystroke.
+
+## Six views
+
+The window has six views, shown as tabs at the top. Switch with `Ctrl+1` to `Ctrl+6`, or with `Tab` and `Shift+Tab`. `Ctrl+,` opens Settings.
+
+| View | Shows |
+|---|---|
+| Sessions | The fleet, as described here |
+| PRs | Your pull requests, Neil's, and those that wait for your review |
+| Feed | Events your subscriptions recorded |
+| Ledger | What sessions cost, by day, session, model or repository |
+| Diary | Sessions by week or topic, with summaries and learnings |
+| Settings | The config file, edited in place |
+
+![The Ledger view](../../docs/screenshots/126-ledger-days.png)
+
+Each view uses the same three panes. Try them with `neil demo`: it fills every view with invented data.
 
 ## Traffic lights
 
@@ -40,9 +57,16 @@ For a session that needs you, the question and its options are shown above the t
 
 ## New sessions
 
-Press `Ctrl+K`. Pick a repo, then type the task. The wizard says what is wrong if the repo does not match or the task is empty. `Backspace` on an empty input steps back.
+Press `Ctrl+K` (or use the palette, or the empty fleet's button). A dialog opens in the middle of the window over a dimmed backdrop. It lists every field at once: **Repository**, **Where** (`local` or `cloud`), **Agent** (only when opencode is installed and the session is local), **Directory** (local sessions; optional) and **Prompt**. The open field is highlighted; the others show what they hold or the default they would take.
 
-![Spawn wizard](../../docs/screenshots/07-wizard.png)
+- `Enter` takes the field and moves on; on the prompt it starts the session. `Ctrl+Enter` starts now with the default of every field still open (it stops at the first field that needs typing, and says which).
+- `↑`/`↓`/`Tab` move through the choices. `Backspace` on an empty field goes back one field. `Esc` closes the dialog and starts nothing.
+- **Directory**: empty means the repository's checkout. With nothing typed it lists recent folders; type a path (`~/code/ap`) to browse the folders under it, and press `→` to open the highlighted folder.
+- **Prompt** takes several lines: `Shift+Enter` breaks a line.
+- With several profiles, the header says who the session runs as; `Alt+P` switches (the fields start over, because profiles allow different things).
+- The dialog says what is wrong under the open field (no match for the repo, a path that is not a folder, an empty or too long prompt); `Enter` refuses with the same words.
+
+![New session dialog](../../docs/screenshots/07-wizard.png)
 
 When a session ends, its pane shows the PR state and the next steps: `o` open the PR, `f` follow up in the same repo, `a` archive.
 

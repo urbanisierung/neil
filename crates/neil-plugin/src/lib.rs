@@ -9,12 +9,27 @@
 //! and wall-clock (epoch) budget.
 #![deny(unsafe_code)]
 
+pub mod broker;
 pub mod capability;
 #[cfg(feature = "runtime")]
 pub mod host;
+pub mod kv;
 pub mod manifest;
 pub mod registry;
+#[cfg(feature = "http")]
+pub mod transport;
 
 pub use capability::{Capability, CapabilitySet};
-pub use manifest::{CommandDecl, ManifestError, PluginManifest, RuleDecl, StepDecl};
+pub use manifest::{
+    ActionDecl, CommandDecl, EmitDecl, HttpDecl, ManifestError, PluginManifest, PollDecl, RuleDecl,
+    SecretDecl, StepDecl,
+};
 pub use registry::{InstalledPlugin, Registry, RegistryError};
+
+/// The result of one `poll`: the cursor to pass next time and the events emitted
+/// (declared kinds, redacted, valid JSON). Nothing is returned if the poll failed.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct PollOut {
+    pub cursor: Option<String>,
+    pub events: Vec<(String, String)>,
+}

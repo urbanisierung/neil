@@ -63,16 +63,16 @@ fn roundtrip() {
 #[test]
 fn step_transitions() {
     let mut s = State::default();
-    assert_eq!(s.remaining(), 9);
+    assert_eq!(s.remaining(), 8);
     s.mark_skipped(Step::Gh);
     assert_eq!(s.step(Step::Gh), StepState::Skipped);
-    assert_eq!(s.remaining(), 8);
+    assert_eq!(s.remaining(), 7);
     s.mark_done(Step::Gh);
     assert_eq!(s.step(Step::Gh), StepState::Done);
     s.mark_skipped(Step::Gh);
     assert_eq!(s.step(Step::Gh), StepState::Done);
     s.mark_done(Step::Claude);
-    assert_eq!(s.remaining(), 8, "required step is not counted");
+    assert_eq!(s.remaining(), 7, "required step is not counted");
 }
 
 #[test]

@@ -20,7 +20,10 @@ pub fn view(id: &str, light: Light, state: &str, parent: Option<&str>) -> Sessio
             light,
             age_secs: 125,
             unread: 0,
-            context_pct: Some(40),
+            context: Some(neil_rules::ContextUsage {
+                percent: 40,
+                is_estimate: false,
+            }),
         },
         parent: parent.map(|p| p.parse().unwrap()),
         title: format!("t-{id}<x>"),
@@ -36,6 +39,11 @@ pub fn view(id: &str, light: Light, state: &str, parent: Option<&str>) -> Sessio
         profile: "default".into(),
         cloud_session_id: None,
         location: Default::default(),
+        agent: Default::default(),
+        discovered: false,
+        subagents: vec![],
+        branch: None,
+        status_child: false,
         work_dir: None,
     }
 }
@@ -44,6 +52,7 @@ pub fn board(cfg: &Config, v: &[SessionView], f: BoardFilter) -> Board {
     let rank = LightRank::default_rank();
     build(&BoardInput {
         cfg,
+        user_groups: &[],
         rank: &rank,
         sessions: v,
         now: 0,

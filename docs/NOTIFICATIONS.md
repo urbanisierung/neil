@@ -3,6 +3,10 @@
 Neil shows OS notifications (with sound) when something needs you. It works on Linux
 (D-Bus), macOS and Windows (toast). Everything is configured in `[notify]`; nothing is on
 by default that you did not already get from `notify = ["os"]` in an `[[attention]]` rule.
+If your config defines no `[[attention]]` at all, built-in rules notify for a question or
+blocked session (`needs_me`, asked) and a failed session. A finished turn (`idle`) and a
+stall do not notify by default; add an `[[attention]]` rule with `notify = ["os"]` for them.
+Define any `[[attention]]` rule and the built-in ones no longer apply (see CONFIG.md).
 
 ## What a notification contains
 
@@ -42,13 +46,21 @@ needs_me = "question_waiting"
 ```
 
 Kinds: `question_waiting`, `session_done`, `session_failed`, `ci_failed`, `review_comment`,
-`workflow_done`, `slack_reply` (and `test`, used by `neil notify test`).
+`workflow_done`, `subscription`, `budget_warn` (the day's estimated cost passed
+`[ledger] daily_warn_usd`, once per day), `limit_warn`, `limit_hit`, `limit_reset` (a plan
+limit window passed its warning level, was reached, or opened again) and `test` (used by `neil notify test`).
 An attention rule's kind is its `[notify.rules]` entry, else guessed from its name
-(`ci`+`fail`, `review`, `workflow`, `slack`, `fail`, `done`, `wait`/`need`/`question`), else
+(`ci`+`fail`, `review`, `workflow`, `fail`, `done`, `wait`/`need`/`question`), else
 red light ⇒ `question_waiting`, otherwise `session_done`.
 
 Layering: any layer can turn notifications off or lower `max_per_minute`; once an earlier
-layer sets `sound_file`, a later layer (e.g. a repo-local `neil.toml`) cannot change it.
+layer sets `sound_file`, a later layer cannot change it. A repo-local `./neil.toml` may not set `[notify]` or `[[attention]]` at all: it is ignored and named by `neil doctor`; put them in your user config.
+
+## Unknown channels
+
+`notify = [...]` (in `[profiles.<p>]` or `[[attention]]`) knows `os`. Any
+other name (for example `slack`) is not an error: the config loads, the name is ignored, and the warning shows in
+`neil doctor` (`warn config`), `neil config check` (stderr) and at start-up.
 
 ## Sound
 

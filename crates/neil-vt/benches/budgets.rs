@@ -68,6 +68,39 @@ fn main() {
             median(|| e.feed(chunk), 50),
             Duration::from_millis(3),
         ),
+        // The generation (screen digest) is settled when read, once per frame.
+        (
+            "feed 4KiB warm + generation",
+            median(
+                || {
+                    e.feed(chunk);
+                    std::hint::black_box(e.generation());
+                },
+                50,
+            ),
+            Duration::from_millis(4),
+        ),
+        // Search and copy read the whole history (2000 lines); the scrolled pane one view.
+        (
+            "history_lines 50x200 + 2000 lines",
+            median(
+                || {
+                    std::hint::black_box(e.history_lines());
+                },
+                20,
+            ),
+            Duration::from_millis(10),
+        ),
+        (
+            "scrollback_view(500) + screen_text",
+            median(
+                || {
+                    std::hint::black_box(e.scrollback_view(500).map(|(v, _)| v.screen_text()));
+                },
+                50,
+            ),
+            Duration::from_millis(3),
+        ),
     ];
     let mut bad = false;
     for (name, got, budget) in checks {

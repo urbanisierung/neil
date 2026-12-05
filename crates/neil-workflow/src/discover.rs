@@ -42,11 +42,65 @@ pub fn user_dir() -> Option<PathBuf> {
         .map(|h| PathBuf::from(h).join(".neil").join("workflows"))
 }
 
+/// User workflow dirs, first wins on a name clash: `<config dir>/workflows` (the folder of
+/// the user `neil.toml`: `$XDG_CONFIG_HOME/neil`, else `~/.config/neil`, `%APPDATA%\neil`),
+/// then `~/.neil/workflows`.
+pub fn user_dirs() -> Vec<PathBuf> {
+    user_dirs_from(&|k| std::env::var_os(k))
+}
+
+/// [`user_dirs`] with an explicit environment.
+pub fn user_dirs_from(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = neil_core::config::user_config_path(env)
+        .and_then(|p| p.parent().map(|d| d.join("workflows")))
+        .into_iter()
+        .collect();
+    if let Some(h) = env("HOME")
+        .filter(|h| !h.is_empty())
+        .or_else(|| env("USERPROFILE").filter(|h| !h.is_empty()))
+    {
+        v.push(PathBuf::from(h).join(".neil").join("workflows"));
+    }
+    v.dedup();
+    v
+}
+
 /// `<repo root>/.neil/workflows` for the git repository containing `from`.
 pub fn repo_dir(from: &Path) -> Option<PathBuf> {
     from.ancestors()
         .find(|d| d.join(".git").exists())
         .map(|d| d.join(".neil").join("workflows"))
+}
+
+/// The `*.toml` files in the repository's `.neil/workflows` (sorted). Neil does not load
+/// them: workflows come from your own dirs only ([`user_dirs`]).
+pub fn ignored_repo_files(from: &Path) -> Vec<PathBuf> {
+    let Some(rd) = repo_dir(from).and_then(|d| std::fs::read_dir(d).ok()) else {
+        return vec![];
+    };
+    let mut v: Vec<PathBuf> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "toml") && p.is_file())
+        .collect();
+    v.sort();
+    v
+}
+
+/// One warning naming repository workflow files that are not loaded, and where to copy
+/// them. `None` when there are none.
+pub fn repo_files_warning(files: &[PathBuf], user_dir: Option<&Path>) -> Option<String> {
+    (!files.is_empty()).then(|| {
+        let names: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
+        let to = user_dir
+            .map(|d| d.display().to_string())
+            .unwrap_or_else(|| "your user workflows dir".into());
+        format!(
+            "ignored {}: repository workflows are no longer loaded; copy to {to} to use {}",
+            names.join(", "),
+            if files.len() == 1 { "it" } else { "them" }
+        )
+    })
 }
 
 /// Trust key of a file: its canonical path.
@@ -87,7 +141,7 @@ pub fn load_file(
 }
 
 /// Load every `*.toml` (sorted). A user workflow hides a repository one of the same name;
-/// two files with one name in the same place are both reported as errors.
+/// two files with one name in one dir are both reported as errors.
 pub fn discover(
     dirs: &[(PathBuf, Origin)],
     reg: &Registry,
@@ -108,11 +162,12 @@ pub fn discover(
             match load_file(&f, *origin, reg, pinned) {
                 Err(e) => errs.push(e),
                 Ok(l) => match out.iter().find(|o| o.wf.name == l.wf.name) {
-                    Some(o) if o.origin == l.origin => errs.push(LoadError {
-                        path: f,
-                        error: format!("duplicate workflow name {:?}", l.wf.name),
-                    }),
-                    Some(_) => {} // user wins (user dirs come first)
+                    Some(o) if o.origin == l.origin && o.path.parent() == l.path.parent() => errs
+                        .push(LoadError {
+                            path: f,
+                            error: format!("duplicate workflow name {:?}", l.wf.name),
+                        }),
+                    Some(_) => {} // earlier dir wins: user over repo, config dir over ~/.neil
                     None => out.push(l),
                 },
             }

@@ -20,6 +20,11 @@ pub fn InspectorPane(
     page: InspPage,
     /// Keys that page the inspector (up, down).
     page_keys: (Option<String>, Option<String>),
+    /// A cloud session that asks the user to run something locally (always on top).
+    local: Option<crate::view::LocalCard>,
+    /// Activity strip, context bar and tokens sparkline (first block).
+    vitals: Option<crate::vitals::VitalsView>,
+    theme: crate::chart::Theme,
     onaction: EventHandler<Action>,
 ) -> Element {
     if !selected {
@@ -36,6 +41,12 @@ pub fn InspectorPane(
                 "↑ {p.above} more"
                 if let Some(k) = page_keys.0.clone() { span { class: "kbd", "{k}" } }
             }
+        }
+        if let Some(c) = local {
+            LocalRequestCard { c, onaction }
+        }
+        if let (true, Some(v)) = (p.has(B::Vitals), vitals) {
+            VitalsCard { v, theme }
         }
         if p.has(B::Session) {
         div { class: "section-label", "Session" }
@@ -59,9 +70,9 @@ pub fn InspectorPane(
                     for c in actions {
                         span {
                             class: if c.primary { "act on" } else { "act" },
-                            key: "{c.keys}",
+                            key: "{c.label}",
                             onclick: move |_| onaction.call(c.action.clone()),
-                            span { class: "kbd", "{c.keys}" }
+                            if !c.keys.is_empty() { span { class: "kbd", "{c.keys}" } }
                             span { "{c.label}" }
                         }
                     }
@@ -212,6 +223,87 @@ pub fn InspectorPane(
             div { class: "more more-insp", onclick: move |_| onaction.call(Action::InspScroll(crate::keymap::INSP_PAGE)),
                 "↓ {p.below} more"
                 if let Some(k) = page_keys.1.clone() { span { class: "kbd", "{k}" } }
+            }
+        }
+    }
+}
+
+/// "Asks you to run locally" (roadmap-next 4.2 step 3): the question, the command as text,
+/// and what can be done. Nothing runs from here: the command goes to a terminal's prompt line.
+#[component]
+pub fn LocalRequestCard(c: crate::view::LocalCard, onaction: EventHandler<Action>) -> Element {
+    let how = if c.explicit {
+        "asked explicitly"
+    } else {
+        "looks like a request (a guess)"
+    };
+    rsx! {
+        div { class: "section-label", "Asks you to run locally" }
+        div { class: "card local-req",
+            if !c.question.is_empty() { div { class: "local-q", "{c.question}" } }
+            pre { class: "cmd", "{c.command}" }
+            div { class: "tags",
+                span { class: "tag", "{how}" }
+                if c.needs_person { span { class: "tag tag-red", "only you can type this (login / password)" } }
+                if c.open { span { class: "tag ind ind-green", span { class: "ind-dot" } "local terminal open" } }
+            }
+            div { class: "acts",
+                for a in c.actions {
+                    span {
+                        class: if a.primary { "act on" } else { "act" },
+                        key: "{a.label}",
+                        onclick: move |_| onaction.call(a.action.clone()),
+                        if !a.keys.is_empty() { span { class: "kbd", "{a.keys}" } }
+                        span { "{a.label}" }
+                    }
+                }
+            }
+            div { class: "muted local-note", "Neil never runs it: the command is put on the prompt line and you press Enter." }
+        }
+    }
+}
+
+/// Activity strip, context bar and tokens sparkline in one card. Plain flex segments with
+/// percentage widths (cheap in Blitz); the sparkline is the chart primitive without axes.
+#[component]
+fn VitalsCard(v: crate::vitals::VitalsView, theme: crate::chart::Theme) -> Element {
+    rsx! {
+        div { class: "section-label", "Vitals" }
+        div { class: "card vt-card",
+            if let Some(a) = v.activity {
+                div { class: "vt-head",
+                    span { class: "vt-cap", "{a.caption}" }
+                    span { class: "vt-sub", "{a.span}" }
+                }
+                div { class: "vt-strip",
+                    for (i, s) in a.segs.iter().enumerate() {
+                        div { class: "{s.kind.class()}", key: "{i}", style: "width: {s.pct}%;" }
+                    }
+                }
+                div { class: "vt-legend",
+                    for (k, l) in [(crate::vitals::Run::Working, "working"), (crate::vitals::Run::Waiting, "waiting for you"), (crate::vitals::Run::Idle, "idle")] {
+                        span { class: "vt-key", key: "{l}",
+                            span { class: "vt-swatch {k.class()}" }
+                            "{l}"
+                        }
+                    }
+                }
+            }
+            if let Some(c) = v.context {
+                div { class: "vt-head",
+                    span { class: "vt-cap", "Context" }
+                    span { class: "vt-sub", "{c.label}" }
+                }
+                div { class: "vt-bar",
+                    div { class: "vt-fill {c.level.class()}", style: "width: {c.percent}%;" }
+                }
+            }
+            if let Some(t) = v.tokens {
+                div { class: "vt-head",
+                    span { class: "vt-cap", "Tokens, 24 h" }
+                    span { class: "vt-sub", "{t.total} (excl. cache reads)" }
+                }
+                super::chart::Spark { chart: t.chart, w: 260.0, h: 28.0, theme }
             }
         }
     }

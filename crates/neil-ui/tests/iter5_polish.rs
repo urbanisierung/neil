@@ -58,18 +58,18 @@ fn contexts() -> Vec<UiState> {
         Mode::Filter,
         Mode::Palette,
         Mode::Note {
-            buf: String::new(),
+            buf: Default::default(),
             id: sid("a"),
         },
         Mode::Snooze {
-            buf: String::new(),
+            buf: Default::default(),
             id: sid("a"),
         },
         Mode::Notices,
         Mode::Search,
         Mode::Inbox,
         Mode::LineInput {
-            buf: String::new(),
+            buf: Default::default(),
             id: sid("a"),
         },
         Mode::Confirm(Confirm {
@@ -418,7 +418,7 @@ fn search_mode_types_keys_and_moves_only_on_chords() {
     );
     // typed text is capped
     type_text(&mut st, &"x".repeat(200));
-    assert!(st.search.chars().count() <= neil_ui::search::MAX_QUERY);
+    assert!(st.search.as_str().chars().count() <= neil_ui::search::MAX_QUERY);
     // Enter keeps the query, Esc clears it
     reduce(&mut st, Submit, &ctx);
     assert!(matches!(st.mode, Mode::Normal) && !st.search.is_empty());

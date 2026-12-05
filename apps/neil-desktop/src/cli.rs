@@ -4,7 +4,7 @@ use std::path::PathBuf;
 #[derive(Parser)]
 #[command(
     name = "neil",
-    version,
+    version = concat!(env!("CARGO_PKG_VERSION"), " (", env!("NEIL_BUILD_ID"), ")"),
     about = "Mission control for Claude Code cloud sessions"
 )]
 pub struct Cli {
@@ -15,10 +15,22 @@ pub struct Cli {
     /// global.default_profile
     #[arg(long, global = true)]
     pub profile: Option<String>,
+    /// Run as a named instance (env NEIL_INSTANCE): own data dir, lock, database, log and web
+    /// port under `<data_dir>/instances/NAME`, pinned to one profile (`--profile`, else the
+    /// profile called NAME). Instances with different names run side by side.
+    #[arg(long, global = true, value_name = "NAME")]
+    pub instance: Option<String>,
     /// Open the GUI with the inbox up (what needs you, longest waiting first)
     #[cfg(feature = "gui")]
     #[arg(long, global = true)]
     pub inbox: bool,
+    /// Keep the app attached to this terminal (logs here; closing the terminal ends it).
+    /// Same as NEIL_FOREGROUND=1. Without it, `neil` starts the GUI in the background.
+    #[arg(long, short = 'f')]
+    pub foreground: bool,
+    /// Set on the background copy started by `neil` (internal).
+    #[arg(long = "detached-child", hide = true)]
+    pub detached_child: bool,
     #[command(subcommand)]
     pub cmd: Option<Cmd>,
 }
@@ -43,9 +55,12 @@ pub enum Cmd {
         /// Run in the cloud even if the profile defaults to local
         #[arg(long)]
         cloud: bool,
-        /// Working directory of a local session (inside the profile's work_dirs)
-        #[arg(long, conflicts_with = "cloud")]
+        /// Working directory, cloud or local (inside the profile's work_dirs). Default: the --repo checkout
+        #[arg(long)]
         dir: Option<std::path::PathBuf>,
+        /// Coding agent: `claude` or `opencode` (local only). Default: the profile's default_agent
+        #[arg(long)]
+        agent: Option<neil_core::Agent>,
     },
     /// Show why a session is in its current state
     Explain {
@@ -56,6 +71,15 @@ pub enum Cmd {
     /// Open the GUI on a throwaway in-memory sample fleet (no process spawned, nothing written outside a temp dir)
     #[cfg(feature = "gui")]
     Demo,
+    /// Show a session, pull request or view in the running Neil window: a `neil://` link, a
+    /// GitHub pull request URL or a session id. Navigation only; nothing is started or changed
+    /// (starts Neil when it is not running)
+    Open {
+        link: String,
+        /// Only leave the link for a running Neil; do not start one
+        #[arg(long)]
+        no_start: bool,
+    },
     /// Write a consistent snapshot of the database (safe while Neil runs)
     Backup {
         /// Output file (default: <backup dir>/neil-<timestamp>.db)
@@ -76,19 +100,83 @@ pub enum Cmd {
     /// Workflows: defined, repeatable tasks (docs/WORKFLOWS.md)
     #[command(subcommand, name = "wf", alias = "workflow")]
     Wf(WfCmd),
-    /// Follow Slack threads where Claude is active (see docs/SLACK_THREADS.md)
-    #[command(subcommand)]
-    Slack(SlackCmd),
     /// Registered CLI tools Claude sessions may use (gh, kubectl, scripts…)
     Tools(ToolsArgs),
     /// anu.network: identities, posting (preview + confirm) and the MCP server (docs/ANU.md)
     Anu(AnuArgs),
     /// Detect your setup and write a minimal config (interactive, or --yes)
     Init(crate::init::InitArgs),
-    /// Check Claude, git, gh, the data folder and the config; every failure has a fix line
-    Doctor {
+    /// Integrations: status table, guided setup, live tests (docs/design/integrations-onboarding.md)
+    Connect(ConnectArgs),
+    /// Sessions a restart of Neil left behind: list them, resume one (claude --resume)
+    #[command(subcommand)]
+    Sessions(SessionsCmd),
+    /// Subscriptions: GitHub repositories and Claude connectors Neil watches (docs/SUBSCRIPTIONS.md)
+    #[command(subcommand)]
+    Sub(SubCmd),
+    /// Token usage and a labelled USD estimate per day, session, model, repo or profile (docs/LEDGER.md)
+    Ledger(LedgerArgs),
+    /// Plan limits: 5-hour, 7-day or spend, with the reset time; forecasts are estimates (docs/LEDGER.md)
+    Usage {
+        /// Machine-readable output
         #[arg(long)]
         json: bool,
+    },
+    /// Check Claude, git, gh, the data folder and the config; every failure has a fix line
+    Doctor {
+        #[arg(long, global = true)]
+        json: bool,
+        #[command(subcommand)]
+        what: Option<DoctorCmd>,
+    },
+    /// Everything Neil can do, with the status of each here (docs/CAPABILITIES.md)
+    Capabilities {
+        #[arg(long)]
+        json: bool,
+    },
+    #[cfg(feature = "gui")]
+    /// Name a session with a cheap model (docs/ORGANIZE.md); a manual name is never replaced
+    Name {
+        session: String,
+        /// Show the gate answer and the prompt; run nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    #[cfg(feature = "gui")]
+    /// Suggest session groups (docs/ORGANIZE.md); groups change only with --apply
+    Organize {
+        /// Print the free suggestions and what the model would be sent; run and write nothing
+        #[arg(long, conflicts_with = "apply")]
+        dry_run: bool,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+        /// Accept every suggestion shown
+        #[arg(long)]
+        apply: bool,
+    },
+    #[cfg(feature = "gui")]
+    /// Give a session a manual name (always wins over an AI name)
+    Rename { session: String, title: String },
+    /// Send feedback to the Neil project: opens a prefilled GitHub issue to review and submit (docs/FEEDBACK.md)
+    #[command(args_conflicts_with_subcommands = true)]
+    Feedback {
+        #[command(subcommand)]
+        sub: Option<FeedbackCmd>,
+        /// bug, feature or idea (default: bug)
+        kind: Option<String>,
+        /// Issue title (asked for when missing)
+        #[arg(long)]
+        title: Option<String>,
+        /// Issue text (asked for when missing; stdin when piped)
+        #[arg(long)]
+        text: Option<String>,
+        /// Leave out the environment facts (Neil version, OS, claude version)
+        #[arg(long)]
+        no_env: bool,
+        /// Print the link instead of opening the browser
+        #[arg(long)]
+        print: bool,
     },
     /// Update neil to the latest GitHub release (sha256-verified, atomic replace)
     Update {
@@ -98,19 +186,148 @@ pub enum Cmd {
     },
 }
 
+/// `neil doctor <what>`.
+#[derive(Subcommand)]
+pub enum DoctorCmd {
+    /// Live, read-only check of how Neil follows cloud sessions: gh login, token scopes, SSO,
+    /// the event feed, refs ETag, trailers, adoption, status refs (docs/CLOUD_FOLLOW.md)
+    Cloud {
+        /// Also probe this repository (`owner/name`); repeatable
+        #[arg(long = "repo", value_name = "OWNER/NAME")]
+        repos: Vec<String>,
+        /// Name every session id (default: one summary line per repository). `--json` always does
+        #[arg(long)]
+        verbose: bool,
+    },
+}
+
+/// `neil connect [<name> [entry]] [flags]`. Exit: 0 connected or done, 1 test failed,
+/// 2 bad input or invalid config, 3 needs setup and not interactive.
+#[derive(Args)]
+pub struct ConnectArgs {
+    /// Integration id or alias (gh, notifications, browser, schedules, …); none: the table
+    pub name: Option<String>,
+    /// One entry: a tool (tools), an identity (anu) or a secret name (workflows)
+    pub entry: Option<String>,
+    /// Run the live test only (exit 0 ok, 1 failed)
+    #[arg(long, conflicts_with_all = ["on", "off", "forget", "set", "token_stdin"])]
+    pub test: bool,
+    /// Turn on (keeps settings)
+    #[arg(long, conflicts_with_all = ["off", "forget"])]
+    pub on: bool,
+    /// Turn off (keeps settings and the stored secret)
+    #[arg(long, conflicts_with = "forget")]
+    pub off: bool,
+    /// Delete the stored secret from the keychain
+    #[arg(long)]
+    pub forget: bool,
+    /// key=value (repeatable); scripted, no prompts
+    #[arg(long = "set", value_name = "KEY=VALUE")]
+    pub set: Vec<String>,
+    /// Read the secret (token, API key) as one line from stdin; scripted, no prompts
+    #[arg(long)]
+    pub token_stdin: bool,
+    /// Accept defaults without asking (turns the integration on)
+    #[arg(long)]
+    pub yes: bool,
+    /// Reports (or the test result) as JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Subcommand)]
+pub enum SessionsCmd {
+    /// Sessions left from an earlier run, resumable or not (with the reason)
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Resume one (or --all, or pick interactively) with `claude --resume`; hosts it until it
+    /// ends. A leftover claude process is never stopped by Neil.
+    Resume {
+        id: Option<String>,
+        #[arg(long, conflicts_with = "id")]
+        all: bool,
+    },
+    /// Cloud sessions' live status (optional `status_ref` layer): print the bash script for a
+    /// claude.ai environment's setup script (user-level hook, nothing committed anywhere)
+    CloudHook {
+        #[arg(long, required = true)]
+        setup_script: bool,
+    },
+}
+
 #[derive(Subcommand)]
 pub enum ConfigCmd {
-    /// Validate config (exit 0 ok / 2 with every error listed)
-    Check { path: Option<PathBuf> },
-    /// What a setting does, its default, current value and which layer set it (no key: all)
+    /// Validate config (exit 0 ok / 2 with every error listed). PATH: that file alone
+    Check {
+        path: Option<PathBuf>,
+        /// Dry run: check a candidate file in place of your user config (other layers
+        /// still apply), or a workflow file; nothing is written
+        #[arg(long, conflicts_with = "path")]
+        file: Option<PathBuf>,
+        /// Machine-readable report: {ok, kind, files, errors: [{file, line, col, path,
+        /// message, hint}], warnings}
+        #[arg(long)]
+        json: bool,
+    },
+    /// What a setting does: docs, default, current value and layer, type, allowed values
+    /// and an example (`source.kind`, `subscription`, `workflow.step`; no key: all)
     Explain { key: Option<String> },
     /// The config layer paths, marking which exist and where `neil init` writes
     Path,
+    /// Every setting with its default and tier (`md`, `json`), or the full JSON Schema
+    /// (draft 2020-12) of the config and workflow files (`json-schema`, docs/neil.schema.json)
+    Schema {
+        #[arg(long, default_value = "md", value_parser = ["md", "json", "json-schema"])]
+        format: String,
+    },
+    /// A ready prompt asking Claude to edit your config (optionally for one capability)
+    Prompt {
+        /// Capability id (see `neil capabilities`)
+        #[arg(long)]
+        item: Option<String>,
+        /// File to edit (default: your user config)
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    /// Set one key in your user config (`global.max_concurrent_sessions 6`); prints the diff
+    Set {
+        /// Dotted key path
+        key: String,
+        /// A TOML value (`6`, `true`, `["a"]`), else taken as text
+        #[arg(allow_hyphen_values = true)]
+        value: String,
+    },
+    /// Remove one key from your user config
+    Unset { key: String },
+    /// Add an entry to environments, repos, subscription or profiles
+    Add {
+        section: String,
+        /// The new entry's id (repos: its owner/name)
+        #[arg(long)]
+        id: Option<String>,
+        /// Fields as key=value
+        fields: Vec<String>,
+    },
+    /// Remove an entry; refused while other keys use it unless --reassign-to names another
+    Rm {
+        section: String,
+        id: String,
+        #[arg(long)]
+        reassign_to: Option<String>,
+    },
+    /// Rename an entry and every key that refers to it
+    Rename {
+        section: String,
+        old: String,
+        new: String,
+    },
 }
 
 #[derive(Subcommand)]
 pub enum WfCmd {
-    /// Every workflow neil can see (~/.neil/workflows, <repo>/.neil/workflows) and its trust state
+    /// Every workflow neil can load (your own workflows dirs; repository files are not loaded)
     List {
         #[arg(long)]
         json: bool,
@@ -140,7 +357,7 @@ pub enum WfCmd {
         #[arg(long, short = 'f')]
         follow: bool,
     },
-    /// Pin a repository workflow by its sha256 so it may run (any edit revokes the pin)
+    /// Removed: repository workflows are no longer loaded (exits non-zero)
     Trust { path: PathBuf },
     /// Remove a trust pin
     Untrust { path: PathBuf },
@@ -179,41 +396,10 @@ pub enum SecretCmd {
 }
 
 #[derive(Subcommand)]
-pub enum SlackCmd {
-    /// List followed threads (unread first)
-    List {
-        #[arg(long)]
-        json: bool,
-        /// Every profile, not only the active one
-        #[arg(long)]
-        all: bool,
-    },
-    /// Follow a thread by its Slack link (`Copy link` on any message in it); uses the
-    /// active profile's Slack token
-    Follow { link: String },
-    /// Post a follow-up into a followed thread (`-` reads the text from stdin)
-    Reply {
-        id: i64,
-        text: String,
-        /// @-mention Claude so it picks the thread back up
-        #[arg(long)]
-        mention: bool,
-    },
-    /// Open the thread in Slack and mark it read
-    Open { id: i64 },
-    /// Mark a thread read
-    Read { id: i64 },
-    /// Stop following a thread (auto-discovery will not bring it back)
-    Unfollow { id: i64 },
-    /// Poll once now (discover + fetch new replies)
-    Poll,
-}
-
-#[derive(Subcommand)]
 pub enum NotifyCmd {
     /// Show a test notification (ignores focus, quiet hours and dedupe; uses your sound and urgency settings)
     Test {
-        /// One of: question_waiting session_done session_failed ci_failed review_comment workflow_done slack_reply
+        /// One of: question_waiting session_done session_failed ci_failed review_comment workflow_done subscription budget_warn limit_warn limit_hit limit_reset
         kind: Option<String>,
     },
 }
@@ -389,6 +575,17 @@ pub enum PluginCmd {
         #[arg(long)]
         json: bool,
     },
+    /// Show one plugin: what it asks for, what is granted, hosts, secrets (set or not), poll, events
+    Show {
+        name: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Store or remove a plugin's keychain secret (the value is read from stdin or a no-echo prompt)
+    Secret {
+        #[command(subcommand)]
+        cmd: PluginSecretCmd,
+    },
     /// Grant capabilities and enable (the grant is bound to the component's sha256)
     Enable {
         name: String,
@@ -403,4 +600,57 @@ pub enum PluginCmd {
     Disable { name: String },
     /// Delete a plugin and its grants
     Remove { name: String },
+}
+
+#[derive(Subcommand)]
+pub enum PluginSecretCmd {
+    /// Store the secret in the OS keychain (never in a file, never printed)
+    Set { plugin: String, secret: String },
+    /// Remove it from the keychain
+    Forget { plugin: String, secret: String },
+}
+
+#[derive(clap::Args)]
+pub struct LedgerArgs {
+    /// The period to show: the current day, week (Monday first), month, or everything
+    #[arg(long, value_parser = ["day", "week", "month", "all"], default_value = "week")]
+    pub period: String,
+    /// What to group by
+    #[arg(long, value_parser = ["day", "model", "session", "repo", "profile"], default_value = "day")]
+    pub by: String,
+    /// Machine-readable output (tokens, the estimate and reported cost kept apart)
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Subcommand)]
+pub enum SubCmd {
+    /// List subscriptions: on / paused / disabled, last error, events so far
+    Ls {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Pause one (kept across restarts; the cursor is kept)
+    Pause { id: String },
+    /// Resume a paused one
+    Resume { id: String },
+    /// Poll one now and print what is new (recorded like a normal tick)
+    Check { id: String },
+}
+
+#[derive(Subcommand)]
+pub enum FeedbackCmd {
+    /// For agents: leave a feedback draft in the user's needs-me queue (never opens a browser,
+    /// never submits). The user reviews, edits and opens the issue. 5 per day.
+    Draft {
+        /// bug, feature or improvement
+        #[arg(long)]
+        kind: String,
+        /// The draft: first line is the title. `-` reads stdin.
+        #[arg(long)]
+        text: String,
+        /// Who writes it, shown in the queue (default: agent)
+        #[arg(long)]
+        agent: Option<String>,
+    },
 }

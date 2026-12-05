@@ -41,34 +41,174 @@ id = "prs"
 kind = "github_pr"
 every_secs = 60
 
+# The cloud sessions of your claude.ai login, as the Claude apps list them: Neil asks your local
+# `claude` (docs/CLOUD_FOLLOW.md). No token is read by Neil. Finds sessions with no commit and on
+# any repository, with the real state. Falls back to the GitHub discovery below when it can not
+# be used (not signed in, organization policy, old claude).
+[[source]]
+id = "cloud-api"
+kind = "cloud_api"
+every_secs = 60
+# adopt_max_age_days = 3      # sessions with no event for longer are not added
+
+# Find and follow Claude Code cloud sessions you did not start from Neil (phone, web, other
+# machine): reads the `claude/*` branches and `Claude-Session` commit trailers on GitHub
+# with your local `gh` login (docs/design/cloud-discovery.md). Nothing is written to GitHub.
+[[source]]
+id = "cloud"
+kind = "cloud_discovery"
+every_secs = 60
+# repos = ["acme/api"]        # always watch these (profile repos are added automatically)
+# scan_account = true         # also find repos from your own push events
+# adopt_max_age_days = 3      # ignore sessions whose last commit is older; adopted rows that old are archived
+# Which profile owns which repositories (profile keys `cloud_scope`, `owner/*` or `owner/name`):
+# [profiles.work]
+# cloud_scope = ["acme/*", "me/tools"]
+
+# Subscriptions: watch things outside Neil and react (docs/SUBSCRIPTIONS.md).
+# GitHub: polled with `gh api` (ETag, so an unchanged repository costs nothing).
+[[subscription]]
+id = "acme-deploys"
+kind = "github"
+repos = ["acme/api"]
+events = ["label_added", "ci_failed", "review_requested"]
+labels = ["deploy"]
+ignore_authors = ["dependabot[bot]"]
+every_secs = 60
+notify = true
+
+# A Claude connector (here Slack): `claude -p --model haiku` with read tools only,
+# at most `max_runs_per_day` runs.
+[[subscription]]
+id = "deploys-channel"
+kind = "claude"
+enabled = false
+connector = "slack"
+target = "#deploys"
+tools = ["slack_read_channel"]
+model = "haiku"
+every_secs = 900
+max_runs_per_day = 32
+max_budget_usd = 0.05
+notify = true
+
+# A prompt waits for you (`vt.decision`), or a first-run / trust / login / "Press Enter"
+# screen does (`vt.blocked`).
 [[state]]
 name = "needs_me"
 light = "red"
-enter = 'event.kind == "vt.decision"'
+enter = 'event.kind == "vt.decision" || event.kind == "vt.blocked"'
 # left when Neil answered it, or when the prompt left the live screen without Neil
-# (answered directly in the terminal): `vt.decision_cleared`
-exit = 'event.kind == "user.answered" || event.kind == "vt.decision_cleared"'
+# (answered directly in the terminal): `vt.decision_cleared` / `vt.blocked_cleared`
+exit = 'event.kind == "user.answered" || event.kind == "vt.decision_cleared" || event.kind == "vt.blocked_cleared"'
 
 [[state]]
 name = "stalled"
 light = "yellow"
 enter = 'event.kind == "vt.stall"'
-exit = 'event.kind == "vt.activity"'
+exit = 'event.kind == "vt.activity" || event.kind == "vt.working"'
 
 [[state]]
 name = "working"
 light = "green"
-enter = 'event.kind == "vt.activity"'
+enter = 'event.kind == "vt.activity" || event.kind == "vt.working"'
+
+# The turn finished and claude waits for your next message (`vt.idle`; never stalls).
+[[state]]
+name = "idle"
+light = "blue"
+enter = 'event.kind == "vt.idle"'
 
 [[state]]
 name = "pending"
 light = "pending"
 enter = 'event.kind == "session.spawned"'
 
+# The agent could not start (`session.failed`) or exited with an error. Checked before
+# "done": the session's status is already `failed` when the event is seen (a stop you asked
+# for is `terminated`, whatever the exit code).
+[[state]]
+name = "failed"
+light = "red"
+enter = '(event.kind == "session.failed" || event.kind == "session.exited") && session.status == "failed"'
+
 [[state]]
 name = "done"
 light = "grey"
 enter = 'event.kind == "session.exited"'
+
+# `claude --cloud "<task>"` created the session on claude.ai and exited: it runs on there
+# (open it on claude.ai or teleport it; docs/CLOUD_FOLLOW.md).
+[[state]]
+name = "in_cloud"
+light = "green"
+enter = 'event.kind == "session.in_cloud"'
+
+# Cloud sessions Neil follows from what they push to GitHub (docs/design/cloud-discovery.md):
+# found (`session.discovered`, also for sessions started on the phone or the web), then
+# `session.cloud_activity` with the age of the last commit: under 15 min, under 24 h, older.
+# Push activity, not busy/idle of the turn.
+[[state]]
+name = "discovered"
+light = "blue"
+enter = 'event.kind == "session.discovered"'
+
+[[state]]
+name = "cloud_active"
+light = "green"
+enter = 'event.kind == "session.cloud_activity" && event.data.state == "cloud_active"'
+
+[[state]]
+name = "cloud_quiet"
+light = "grey"
+enter = 'event.kind == "session.cloud_activity" && event.data.state == "cloud_quiet"'
+
+[[state]]
+name = "cloud_stale"
+light = "grey"
+enter = 'event.kind == "session.cloud_activity" && event.data.state == "cloud_stale"'
+
+# The branch is gone from GitHub (merged and deleted, or abandoned).
+[[state]]
+name = "cloud_done"
+light = "grey"
+enter = '(event.kind == "session.cloud_activity" || event.kind == "session.cloud_status") && event.data.state == "cloud_done"'
+
+# Optional status ref (`status_ref = true` on the cloud_discovery source, hook installed with
+# `neil sessions cloud-hook --setup-script`): busy / idle / done of the turn. Wins over the
+# commit-time states above, never over `cloud_pr`.
+[[state]]
+name = "cloud_busy"
+light = "green"
+enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_busy"'
+
+[[state]]
+name = "cloud_idle"
+light = "blue"
+enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_idle"'
+
+# From the `cloud_api` source (the session list of your claude login): the session waits for
+# you (a question, a permission), its last turn failed, or the service gave no state.
+[[state]]
+name = "cloud_waiting"
+light = "red"
+enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_waiting"'
+
+[[state]]
+name = "cloud_failed"
+light = "red"
+enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_failed"'
+
+[[state]]
+name = "cloud_unknown"
+light = "unknown"
+enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_unknown"'
+
+# A pull request of a cloud session was found on GitHub: its result is back.
+[[state]]
+name = "cloud_pr"
+light = "blue"
+enter = 'event.kind == "session.cloud_pr"'
 
 [[state]]
 name = "unknown"
@@ -86,9 +226,16 @@ light = "red"
 
 [[attention]]
 name = "decision"
-when = 'session.state == "needs_me"'
+# also a cloud session that waits for you (a question or approval at claude.ai)
+when = 'session.state == "needs_me" || session.state == "cloud_waiting"'
 priority = 100
-notify = ["slack", "os"]
+notify = ["os"]
+
+[[attention]]
+name = "cloud_result"
+when = 'session.state == "cloud_pr"'
+priority = 50
+notify = ["os"]
 
 [[queue]]
 name = "needs-me"
@@ -149,12 +296,6 @@ verify = "gh_pr_last_comment_matches"
 [write.enable_auto_merge]
 shape = "gh_pr_auto_merge"
 verify = "gh_pr_auto_merge_enabled"
-
-[bridges.slack]
-enabled = false
-mode = "webhook"
-channel = "#neil"
-allowed_user_ids = []   # Slack user ids allowed to answer; empty = deny all inbound
 
 # Browser checks through the local Narro CLI (docs/NARRO.md). Off by default; a check only
 # runs when you start it on a session, and only against these hosts.

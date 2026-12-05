@@ -172,8 +172,8 @@ fn landing_keeps_anchors_install_commands_and_screenshots() {
     for id in ["main", "features", "safety", "keyboard", "install"] {
         assert!(html.contains(&format!("id=\"{id}\"")), "no #{id}");
     }
-    assert!(html.contains("raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.sh"));
-    assert!(html.contains("raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.ps1"));
+    assert!(html.contains("github.com/urbanisierung/neil/releases/latest/download/install.sh"));
+    assert!(html.contains("github.com/urbanisierung/neil/releases/latest/download/install.ps1"));
     assert!(
         !html.contains("data:image/png"),
         "screenshots must be files, not data URIs"

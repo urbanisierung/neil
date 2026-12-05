@@ -8,7 +8,27 @@
 #   fonts: fonts-inter fonts-jetbrains-mono (else DejaVu is used and the shots differ)
 #   scripts/ui-shots.sh            # all shots
 #   INSTALL_DEPS=1 scripts/ui-shots.sh   # apt-get the deps first
-#   ONLY=setup scripts/ui-shots.sh # only the onboarding shots (80-89)
+#   ONLY=setup scripts/ui-shots.sh # only the onboarding shots (79-89, 98-99)
+#   ONLY=info scripts/ui-shots.sh  # only the session info panel shots (90-91)
+#   ONLY=pick scripts/ui-shots.sh  # only the folder / repository picking shots (92-97)
+#   ONLY=integrations scripts/ui-shots.sh  # only the integrations hub shots (100-105)
+#   ONLY=feedback scripts/ui-shots.sh      # only the feedback dialog shots (230-235)
+#   ONLY=charts scripts/ui-shots.sh        # only the chart shots (173-177)
+#   ONLY=sidebar scripts/ui-shots.sh       # the Claude slash commands: picker, arguments, confirmation (191-193; 190 is the vitals shot)
+#   ONLY=search scripts/ui-shots.sh   # palette search across PRs, Feed, Diary, learnings (170-172)
+#   ONLY=rail scripts/ui-shots.sh     # user groups, rail search, Move to group, drag (180-182, 184)
+#   ONLY=nav scripts/ui-shots.sh      # the six views in a row: ctrl+1..6, tab / shift+tab, ctrl+, (120, 121)
+#   ONLY=prs scripts/ui-shots.sh      # the PRs view (122-123), fix CI to the wizard (157-158)
+#   ONLY=feed scripts/ui-shots.sh     # the Feed view (124-125)
+#   ONLY=cloud scripts/ui-shots.sh    # 02, 33, the cloud status tree (141-143) and tree folding (147-148)
+#   ONLY=cloudguide scripts/ui-shots.sh # the "Try cloud discovery" guide: top, a failing step, the hook step (144-146)
+#   ONLY=cloudapi scripts/ui-shots.sh # the session list of the claude login (`cloud_api`): tree, a real child, a phone session (150-152)
+#   ONLY=handoff scripts/ui-shots.sh  # a cloud session asks to run locally: card + usage pill, the local terminal, the result preview (154-156), the needs-me queue (159)
+#   ONLY=slack scripts/ui-shots.sh    # the "Post to Slack thread" dialog: filled form, partial failure with retry (220-221)
+#   ONLY=ledger scripts/ui-shots.sh   # the Ledger view (126-129)
+#   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
+#   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
+#   ONLY=attach scripts/ui-shots.sh   # attachments: clipboard images as chips, the image strip, the large view (210-212; needs xclip)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=docs/screenshots
@@ -37,7 +57,8 @@ start_x() { # width height
   sleep 1
 }
 launch() { # args...
-  DISPLAY=$DISP "$BIN" "$@" >"$TMP/app.log" 2>&1 &
+  # Stay attached: the script watches the process and kills it between shots.
+  NEIL_FOREGROUND=1 DISPLAY=$DISP "$BIN" "$@" >"$TMP/app.log" 2>&1 &
   APP=$!
   for _ in $(seq 50); do
     WIN=$(DISPLAY=$DISP xdotool search --onlyvisible --name . 2>/dev/null | head -1 || true)
@@ -73,6 +94,12 @@ declare -A MASKS=() BUDGETS=()
 # The "moved" tint (3 s) on a rail row and the "(Ns ago)" sentence of an ended session:
 MASKS[44-ended-next-steps]="0,236,280,278 480,400,920,440"
 MASKS[45-follow-up-wizard]="0,236,280,278 480,400,920,440"
+# Feed: the "HH:MM" of every event and its "Nh ago" move with the wall clock (events are seeded
+# relative to now): a looser budget for these two shots.
+# 79: renders 20 k px differently in a full run than alone (the repair page's focus ring after a
+# file rewrite); 07d: a late BackSpace under load moves the wizard one step.
+BUDGETS[79-setup-repair-next]=30000; BUDGETS[07d-wizard-back]=130000
+BUDGETS[124-feed]=30000; BUDGETS[125-feed-read]=30000
 MASKS[37-notices]="426,150,1020,240"      # "sent Ns ago" column of the trace
 mask() { # in out shot
   local w h; read -r w h < <(identify -format '%w %h\n' "$1")
@@ -113,7 +140,7 @@ park() { DISPLAY=$DISP xdotool mousemove 700 640; sleep 0.4; }   # move the poin
 
 ONLY=${ONLY:-}
 start_x "$W" "$H"
-if [[ "$ONLY" != setup ]]; then
+if [[ -z "$ONLY" ]]; then
 # 1. Empty state: real app, example config, fresh data dir. NEIL_NO_SETUP: no setup badge
 #    (it would depend on this machine's detection).
 sed "s|^data_dir = .*|data_dir = \"$TMP/data\"|" examples/neil.toml >"$TMP/neil.toml"
@@ -149,7 +176,7 @@ shot 70-spawn-where
 key Return; typ "Add rate limiting to /login"
 shot 07b-wizard-task
 key ctrl+a 2>/dev/null || true
-for _ in $(seq 27); do DISPLAY=$DISP xdotool key BackSpace; done; sleep 1.5   # all 27 land before the next one
+for _ in $(seq 27); do DISPLAY=$DISP xdotool key BackSpace; done; sleep 3.0   # all 27 land before the next one
 key BackSpace                    # Backspace on the empty input: one step back, old pick highlighted
 shot 07d-wizard-back
 key Escape
@@ -366,23 +393,30 @@ NEIL_DEMO_GROUP=profile launch demo; fit "$W" "$H"
 shot 67-fleet-by-profile
 stop
 fi
+if [[ -z "$ONLY" || "$ONLY" == setup ]]; then
 # --- onboarding (`NEIL_DEMO_SETUP`: fixture detection, writes only into the demo dir) -------
 NEIL_DEMO_SETUP=plan launch demo; fit "$W" "$H"; sleep 0.8
 shot 80-setup-plan               # first start without a config: the plan opens by itself
-key c; sleep 0.6                 # customize: step 1, Claude found
-key Return; sleep 0.6            # step 2: cloud or local, folders local sessions may use
-shot 82-setup-where
-key Return; sleep 0.6            # step 3: detected repositories, all preselected
+key Return; sleep 0.6            # Profiles: the built-in profile
+key 2; sleep 0.4                 # local sessions: Enter would write exactly this key
+shot 82-setup-profiles
+key Return; sleep 1.2            # saved (into the demo dir): toast with undo, on to Agents
+shot 86-setup-agents
+key Return; sleep 0.6            # Work folders: the best detected folder is prefilled
+shot 110-setup-workdirs
+key Return; sleep 1.2            # saved; Repositories: detected ones, GitHub ones loading
 shot 83-setup-repos
-key Return; sleep 0.6            # step 4: desktop notifications
+key Return; sleep 1.2            # saved; Integrations: gh / Narro state, the hub is one key away
+shot 111-setup-integrations
+key Return; sleep 0.6            # Notifications
 shot 84-setup-notify
-key Return; sleep 1.0            # review: the exact file text, nothing written yet
-shot 85-setup-review
-key Return; sleep 1.2            # write (into the demo dir): toast with undo, setup closed
-shot 86-setup-written-undo
+key Return; sleep 0.6            # Keys: bindings that shadow a built-in key
+shot 112-setup-keys
+key Return; sleep 0.8            # the summary
+shot 85-setup-summary
 stop
 NEIL_DEMO_SETUP=missing launch demo; fit "$W" "$H"; sleep 0.8
-key Return; sleep 0.8            # the plan's primary action is "Fix Claude": step 1, missing
+sleep 0.8                        # setup opens on its own at the first page that needs you: Agents, Claude missing
 shot 81-setup-claude-missing
 stop
 NEIL_DEMO_SETUP=empty launch demo; fit "$W" "$H"; sleep 0.8
@@ -395,9 +429,376 @@ stop
 NEIL_DEMO_SETUP=safe launch demo; fit "$W" "$H"; sleep 0.8
 shot 88-safe-mode                # two broken layers: every problem, quick fix where certain
 stop
+NEIL_DEMO_SETUP=partial launch demo; fit "$W" "$H"; sleep 1.5
+shot 98-setup-partial            # a valid file, nothing required open: the rail checklist, no overlay
+stop
+NEIL_DEMO_SETUP=broken launch demo; fit "$W" "$H"; sleep 1.5
+shot 99-setup-repair             # an invalid file: setup opens on the repair page
+key Return; sleep 1.5            # fix the first problem; the next one is listed
+shot 79-setup-repair-next
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == pick ]]; then
+# --- picking folders and repositories (onboarding §12; fixed demo answers) ---------------
+NEIL_DEMO_SETUP=plan launch demo; fit "$W" "$H"; sleep 0.8
+key Return; key 2; key Return; sleep 1.2; key Return; sleep 0.6   # local; Work folders
+key b; sleep 1.0                 # browse: the demo's picker answers ~/clients/acme
+shot 92-setup-workdirs-browse
+key a; typ "~/s"                 # type a path: folder completions under the box
+key Down; sleep 0.4
+shot 93-setup-workdirs-complete
+key Escape; key Return; sleep 1.5   # saved; repositories: local rows, then GitHub ones
+shot 94-setup-repos-github
+stop
+NEIL_DEMO_SETUP=nogh launch demo; fit "$W" "$H"; sleep 0.8
+key Return; sleep 0.6; key Return; sleep 0.6; key Return; sleep 0.6; key Return; sleep 1.2
+shot 97-setup-repos-no-gh        # gh not logged in: local rows and how to sign in
+stop
+launch demo; fit "$W" "$H"; sleep 0.8
+key ctrl+k; typ "api"; sleep 1.2 # configured matches at once, then the background search
+park
+shot 95-new-session-repo-search
+key Return; key Return; typ "Fix the flaky test"; key Return; sleep 1.0   # spawn: remembered
+key ctrl+k; sleep 0.8
+park
+shot 96-new-session-repo-recent  # the last pick comes first, tagged recent
+key Escape
+# The prompt is a real editor: soft wrap at the dialog width, caret and selection.
+key ctrl+k; typ "api"; key Return; key Return; sleep 0.6
+typ "Rework the login flow so that a failed password attempt never reveals whether the account exists, rate limit by address and by account, and add a regression test for each path"
+key shift+Return; typ "Second paragraph: keep the existing error copy and update the docs."
+park
+shot 144-new-session-long-prompt # wrapped lines inside the box, the caret on the second paragraph
+key shift+Home                   # select back to the start of the visual line
+park
+shot 145-new-session-selection   # highlighted selection with contrast text, caret at its end
+key Escape
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == integrations ]]; then
+open_hub() { key ctrl+6; sleep 1.2; for _ in 1 2 3 4 5 6 7; do key j; done; key Return; sleep 1.5; }   # Ctrl+, opens Settings
+# --- integrations hub (`NEIL_DEMO_INTEGRATIONS`: fixed reports, fake tests and writes) ------
+NEIL_DEMO_INTEGRATIONS=mixed launch demo; fit "$W" "$H"; sleep 1.0
+park
+open_hub   # the hub from Settings → Integrations: worst first, header counts
+shot 100-integrations-hub
+key Escape; key ctrl+p; typ "connect github"; key Return; sleep 1.0
+key t; sleep 1.2                 # connected: what was found and where, then the live test
+shot 101-integration-connected
+key Escape; key Escape
+key ctrl+p; typ "connect anu"; key Return; sleep 1.2   # focus on the missing token
+typ "two words"                  # masked; a value with spaces is refused while typing, with the reason
+shot 102-integration-token
+key Escape; key Escape
+key ctrl+p; typ "connect browser checks"; key Return; sleep 1.0
+key t; sleep 1.2                 # error: the problem, why, the fix command; the failed test
+shot 103-integration-error
+key Escape; key Escape
+key ctrl+t; sleep 0.6; key Return; sleep 1.2   # the list in the light theme (Settings still on Integrations)
+shot 104-integrations-light
+key Escape; key ctrl+t; sleep 0.6
+key ctrl+p; typ "connect"        # every integration from the palette
+shot 105-palette-connect
+key Escape
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == search ]]; then
+# --- search everything: the palette lists PRs, Feed, Diary and learnings with the commands --
+launch demo; fit "$W" "$H"; sleep 2.0
+park
+key ctrl+p; typ "snapshots"; sleep 2.0
+shot 170-palette-search-learning   # a learning, tagged `learning`; Enter shows the Diary
+key Escape
+key ctrl+p; typ "fix"; sleep 2.0
+shot 171-palette-search-mixed      # commands and sessions first, then PR / feed / diary rows
+key Return; sleep 1.5
+shot 172-palette-search-opened     # Enter navigates: the view, its list filtered to the hit
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == nav ]]; then
+# --- the six views (`neil demo` seeds every one; view switching: docs/UX.md "Views") ---------
+launch demo; fit "$W" "$H"; sleep 1.0
+park
+key ctrl+3; sleep 1.5
+key Tab; sleep 1.2              # Tab: next view (Ledger), shift+Tab goes back
+key ctrl+p; typ "feed"; sleep 0.8
+shot 120-palette-views           # the palette lists the views as "go to" commands
+key Escape
+key ctrl+1; sleep 1.0
+key ctrl+comma; sleep 1.2        # Settings
+shot 121-settings-by-chord
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == prs ]]; then
+launch demo; fit "$W" "$H"; sleep 1.0
+park
+key ctrl+2; sleep 1.8
+shot 122-prs                     # needs me / waiting / mine, not from Neil / review requested
+key j; sleep 0.8
+shot 123-prs-detail
+key f; sleep 1.5                 # fix CI on my own PR: the wizard opens on the repository's next open step
+shot 157-prs-fix-ci-wizard
+key Return; sleep 1.0            # take the default place (local or cloud is the user's choice here)
+shot 158-prs-fix-ci-task         # the task step holds the text GitHub gave: read it, edit it, Enter starts
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == feed ]]; then
+launch demo; fit "$W" "$H"; sleep 1.0
+park
+key ctrl+3; sleep 1.8
+key j; sleep 0.8
+shot 124-feed                    # one row per subscription event, unread first
+key space; sleep 0.8; key j; key space; sleep 0.8   # Space: mark read and move on
+shot 125-feed-read
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == cloud ]]; then
+# --- opt-in cloud status layer: discovered rows, subagent leaves, true vs inferred child ------
+launch demo; fit "$W" "$H"; sleep 1.0
+park
+pick() { key ctrl+p; typ "$1"; key Return; park; }
+if [[ "$ONLY" == cloud ]]; then
+  shot 02-fleet
+  pick "Rotate auth"; key 1; sleep 1.2   # answer the card first, as the full run does
+  sleep 3.5; key h; sleep 0.4; shot 33-subtree-folded; key l   # past the 3 s "moved" tint
+fi
+pick "Split the router mod"      # busy root: children (true + inferred) and two subagent leaves
+shot 141-cloud-tree              # Explore (running) and Plan (done, dimmed) leaves under the root
+pick "Port the router"           # the true child: its Branch row names the parent by status ref
+shot 142-cloud-child-inspector
+pick "Fix the import"            # same branch, no status ref: parent stays inferred
+shot 143-cloud-inferred-inspector
+pick "Retry with jitter"; key h; park
+shot 147-tree-parent-folded      # h on a parent: children fold into it (+N)
+key h; park
+shot 148-tree-group-folded       # h again (a root): the group folds, its header is the cursor
+key l; key l                     # l: the group opens, then the parent
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == cloudguide ]]; then
+# --- "Try cloud discovery" guide (`NEIL_DEMO_CLOUDGUIDE`: canned results, nothing read or written) ---
+NEIL_DEMO_CLOUDGUIDE=top launch demo; fit "$W" "$H"; sleep 1.2
+park
+shot 144-cloud-guide             # step 1 open; steps 1-3 pass
+stop
+NEIL_DEMO_CLOUDGUIDE=failing launch demo; fit "$W" "$H"; sleep 1.2
+park
+shot 145-cloud-guide-failing     # step 3 fails: no claude/* push, with what to do
+stop
+NEIL_DEMO_CLOUDGUIDE=hook launch demo; fit "$W" "$H"; sleep 1.2
+park
+shot 146-cloud-guide-hook        # the optional hook step: copy script, status_ref, no status branch yet
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == cloudapi ]]; then
+# --- `cloud_api` source (`NEIL_DEMO_CLOUDAPI`: a seeded fleet, no claude is started) -----------
+NEIL_DEMO_CLOUDAPI=1 launch demo; fit "$W" "$H"; sleep 1.0
+park
+pick() { key ctrl+p; typ "$1"; key Return; park; }
+pick "Migrate billing"           # running root with its two real children; waiting, failed, no-state and idle rows
+shot 150-cloud-api-tree
+pick "Update the webhook"        # a real child that waits for the user: state, branch and parent in the inspector
+shot 151-cloud-api-child-waiting
+pick "Triage the flaky"          # started on the phone, no commit and no branch yet
+shot 152-cloud-api-phone-session
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == handoff ]]; then
+# --- cloud to local hand-off (the demo's transcript reader; no claude is started) -------------
+# The local terminal is a real shell: a fixed one, so the shot does not depend on this machine.
+SHELL=/bin/bash NEIL_DEMO_CLOUDAPI=1 launch demo; fit "$W" "$H"; sleep 1.0
+park
+key ctrl+p; typ "Update the webhook"; key Return; park; sleep 2.0
+shot 154-cloud-asks-to-run-locally   # card in the inspector, words in the centre, usage pill on top
+key shift+i; sleep 2.5                     # the needs-me queue: prompts, then "also waiting" with the cloud request card
+shot 159-needs-me-queue
+key Escape; sleep 0.5
+key Return; sleep 3.0                # local terminal, command on the prompt line, not started
+shot 155-cloud-local-terminal
+key ctrl+u; typ "echo 'schema 4.2.0 regenerated: 38 endpoints'"; key Return; sleep 1.0
+key ctrl+Return; sleep 1.5
+shot 156-cloud-result-preview        # the exact text that would leave the machine
+key Escape
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == ledger ]]; then
+launch demo; fit "$W" "$H"; sleep 1.0
+park
+key ctrl+4; sleep 1.8
+key j; sleep 0.8
+shot 126-ledger-days             # cloud sessions have no cost data: "unknown", never a guess
+key v; sleep 1.0
+shot 127-ledger-sessions
+key v; sleep 1.0
+shot 128-ledger-models
+key v; key v; key v; sleep 1.0
+shot 129-ledger-learnings        # the learnings mode of the Ledger
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == charts ]]; then
+# --- charts: inline strips (PRs, Feed, Ledger) and the Charts overlay (docs/CHARTS.md) -------
+launch demo; fit "$W" "$H"; sleep 1.0
+park
+key ctrl+4; sleep 1.8
+shot 173-ledger-charts           # tokens per hour and cost per day above the ledger detail
+key ctrl+2; sleep 1.8
+shot 174-prs-charts              # opened / merged per day, CI pass rate, time to merge
+key ctrl+3; sleep 1.8
+DISPLAY=$DISP xdotool mousemove 900 160; sleep 0.8   # hover: the readout shows the bucket's values
+shot 175-feed-charts             # events per hour and the plugin's log levels (tsuga-metrics)
+park
+key ctrl+p; typ "charts"; key Return; sleep 1.2
+key l l l; sleep 0.6             # keyboard cursor: h/l move it, j/k pick the chart
+shot 176-charts-overlay
+key Escape; key ctrl+t; sleep 0.6   # light theme
+key ctrl+p; typ "charts"; key Return; sleep 1.2
+key j j; sleep 0.6
+shot 177-charts-overlay-light
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == sidebar ]]; then
+# --- sidebar: Claude slash commands of a live local session (docs/design/right-sidebar.md 3.4) ---
+launch demo; fit "$W" "$H"; sleep 1.0
+key ctrl+p; typ "Paginate list"; key Return; park   # "Paginate list endpoints": live (fake terminal), Claude
+sleep 1.5
+shot 190-inspector-vitals        # right-sidebar 3.1: activity strip, context bar, tokens sparkline above the session card
+key ctrl+p; typ "/"; sleep 1.2
+shot 191-slash-picker            # the commands of the session: built-in, project, user
+key Escape; key ctrl+p; typ "/review"; key Return; sleep 1.0
+shot 192-slash-args              # /review takes an argument: the prompt is filled, the hint is on the label
+key Escape; sleep 0.6
+key ctrl+p; typ "/clear"; key Return; sleep 1.0
+shot 193-slash-confirm           # /clear cannot be undone: asked first
+key Escape
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == slack ]]; then
+# --- slack: post a root message and its first thread reply (docs/SLACK_THREADS.md) ----------
+launch demo; fit "$W" "$H"; sleep 1.5
+key ctrl+p; typ "Post to Slack"; key Return; sleep 1.0
+typ "#team-dev"; key Tab; key ctrl+a; typ "@Claude CI is red on PR 12, please look"; key Tab
+key ctrl+a; typ "Details: the build job fails in crate neil-ui; last green commit was a1b2c3d."; sleep 0.8
+shot 220-slack-thread-dialog      # channel, short root, thread details; nothing is sent yet
+key Return; sleep 1.2
+shot 221-slack-thread-partial     # demo: root posted, reply failed; r retries the reply only
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == attach ]]; then
+# --- attachments (docs/ATTACHMENTS.md): a live local session names an image it wrote ---------
+convert -size 960x540 gradient:'#1e3a5f'-'#3b82c4' -fill white -font DejaVu-Sans -pointsize 54 \
+  -gravity center -annotate +0-40 'expiry tests: coverage 87%' -pointsize 28 -annotate +0+40 'auth crate, 57 new lines' \
+  "$TMP/coverage.png"
+convert -size 800x480 xc:'#f3f4f6' -fill '#ffffff' -draw 'rectangle 40,40 760,440' -fill '#dc2626' \
+  -font DejaVu-Sans -pointsize 30 -annotate +80+120 'Error: token expired' "$TMP/login-error.png"
+NEIL_DEMO_ATTACH="$TMP/coverage.png" launch demo; fit "$W" "$H"; sleep 1.0
+key ctrl+p; typ "Add token expiry"; key Return; park
+sleep 2.0
+DISPLAY=$DISP xclip -selection clipboard -t image/png -i "$TMP/login-error.png"
+key ctrl+p; typ "Attach the clipboard image"; key Return; sleep 1.5
+key ctrl+p; typ "Attach the clipboard image"; key Return; sleep 1.5; park
+shot 210-attach-chips            # two images staged above the terminal; the strip below shows what the session wrote
+key t; key Return; sleep 1.0; key Escape; park   # Enter in the terminal sends the paths first: the chips go
+shot 211-image-strip
+click 420 815; sleep 1.5
+shot 212-image-view              # a click on a preview opens the large view (made off the UI thread)
+key Escape
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == rail ]]; then
+# --- rail: user groups with state bars and sparklines, search, Move to group, drag -----------
+launch demo; fit "$W" "$H"; sleep 2.0
+park
+shot 180-rail-groups             # "Auth epic" and "Billing": state bars, 24 h token sparklines
+key slash; typ "#479"; sleep 1.0
+shot 181-rail-search             # fuzzy search over title, repo, branch, #PR, group, output
+key Return; sleep 0.6
+key Escape; sleep 0.6
+key shift+g; sleep 1.0
+shot 182-rail-move-to            # "Move to group…": the list of groups, plus "New group…"
+key Escape; sleep 0.6
+# 183-rail-drag is not scripted: xdotool pointer moves do not arm the rail's drag under
+# Xvfb (it only selects text); the drag is covered by tests/groups.rs.
+park
+key ctrl+t; sleep 1.0            # light theme
+shot 184-rail-groups-light
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == diary ]]; then
+launch demo; fit "$W" "$H"; sleep 1.0
+park
+key ctrl+5; sleep 1.8
+shot 130-diary                   # weeks, days and sessions with their topic and summary
+key j; key l; key j; sleep 0.8   # day, into the detail, second session
+key shift+t; sleep 1.0
+shot 131-diary-topic-prompt      # the prompt for an area / topic (new ones are created)
+key Escape; sleep 0.6
+key shift+l; typ "Keep handlers under 40 lines"
+shot 132-diary-learning-prompt
+key Escape; sleep 0.6
+key shift+m; sleep 1.5
+shot 133-memory-overlay          # read-only: CLAUDE.md and Claude's memory files
+key Escape; sleep 0.6
+key v; sleep 1.0
+shot 134-diary-topics            # the same sessions by area / topic
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == settings ]]; then
+launch demo; fit "$W" "$H"; sleep 1.0
+park
+key ctrl+6; sleep 1.8
+shot 136-settings                # the sections of the config; the demo edits a file in its own dir
+key j; key j; key Return; sleep 0.8
+shot 137-settings-entries
+key Return; sleep 0.8; key Return; sleep 1.0   # fields; edit the first one
+typ "xy"
+shot 138-settings-edit           # the draft is checked while you type
+key Return; sleep 1.2
+shot 139-settings-draft          # "1 change" on the tab and the section; Ctrl+S writes the file
+key ctrl+s; sleep 2.5
+key ctrl+z; sleep 2.5            # undo the last save
+shot 140-settings-undo
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == feedback ]]; then
+# --- "Send feedback to Neil" (the demo's fixed environment facts; no browser is started) ----
+launch demo; fit "$W" "$H"; sleep 1.0
+park
+key ctrl+p; typ "send feedback"
+shot 230-palette-feedback
+key Return; sleep 1.5            # the empty dialog: kind, title, details, preview with the environment
+shot 231-feedback-empty
+typ "Palette loses focus after Esc"; key Tab
+typ "Open the palette, press Esc twice. Mail me at jane@example.com, see /home/jane/work/app."
+key Tab; key Tab; sleep 0.8      # focus on the send button; the preview shows what was hidden
+shot 232-feedback-filled
+key Escape
+# AI drafting (the demo's fixed draft stands in for the model): a short note, then Ctrl+G
+key ctrl+p; typ "send feedback"; key Return; sleep 1.5
+key Tab; key Tab; typ "palette loses focus after Esc"
+key ctrl+g; sleep 2.0            # title and details written, "Drafted by AI" note, still editable
+shot 233-feedback-ai-draft
+key Escape
+# An agent's draft waits in the needs-me queue; opening it fills the dialog for review
+key shift+i; sleep 0.8
+shot 234-feedback-queue
+click 720 690; sleep 2.0         # the "Feedback draft from ..." row
+shot 235-feedback-agent-draft
+key Escape
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == info ]]; then
+# --- session info panel (`NEIL_DEMO_INFO`: "Paginate list endpoints" printed `/context`) ----
+NEIL_DEMO_INFO=1 launch demo; fit "$W" "$H"
+click 120 252; park; sleep 1.0   # live session with a PR (7 failing checks) and a /context report
+key shift+s; sleep 1.0
+shot 90-session-info             # environment, context bar + legend, connectors (—), the PR
+key shift+s; key ctrl+p; typ "session info"
+shot 91-palette-info             # the same panel from the palette
+stop
+fi
 # The loopback web surface on the same demo fleet, in a browser (Playwright, scale 2, desktop
 # 375 phone width, light and dark): docs/screenshots/web-*.png. Skipped in CHECK mode or without playwright.
-if [[ "$CHECK" != 1 && "$ONLY" != setup ]] && node -e "require('playwright')" >/dev/null 2>&1; then
+if [[ "$CHECK" != 1 && -z "$ONLY" ]] && node -e "require('playwright')" >/dev/null 2>&1; then
   NEIL_DEMO_WEB=${WEB_PORT:-7399} launch demo
   URL=""
   for _ in $(seq 50); do

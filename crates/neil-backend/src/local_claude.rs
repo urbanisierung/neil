@@ -1,5 +1,5 @@
 use crate::backend::*;
-use crate::cloud_cli::{CommandLine, prompt_bytes};
+use crate::cloud_cli::{CommandLine, is_batch_shim, prompt_arg, prompt_bytes};
 use crate::pty::PtyHost;
 use async_trait::async_trait;
 use neil_core::ids::SessionId;
@@ -14,9 +14,9 @@ pub const LOCAL_FORBIDDEN_ARGS: &[&str] = &[
 ];
 
 /// `claude` itself (no `--cloud`) in a PTY, in the session's validated working directory on
-/// this machine, so the agent's tools can run local CLIs. Same prompt path (one bracketed
-/// paste, control characters refused) and same environment isolation as the cloud backend,
-/// plus the profile's explicitly granted `local_env` names.
+/// this machine, so the agent's tools can run local CLIs. The prompt is the first argument
+/// (`claude "<prompt>" --permission-mode …`, control characters refused); same environment
+/// isolation as the cloud backend, plus the profile's explicitly granted `local_env` names.
 #[derive(Clone, Default)]
 pub struct LocalClaudeBackend {
     host: PtyHost,
@@ -29,7 +29,8 @@ impl LocalClaudeBackend {
 
     /// Pure. The full command line of a local session given Neil's environment `inherited`:
     /// allowlisted + granted variables, the profile's, then `NEIL_SESSION_ID`. The prompt and
-    /// the secret-bearing `extra.env` are deliberately absent (set on the child only).
+    /// the secret-bearing `extra.env` are deliberately absent (set on the child only; the
+    /// prompt goes first, see [`PromptArg::First`]).
     pub fn command_with_env(
         spec: &SpawnSpec,
         inherited: impl IntoIterator<Item = (String, String)>,
@@ -46,7 +47,7 @@ impl LocalClaudeBackend {
         }
         let own = [("NEIL_SESSION_ID".to_string(), spec.session_id.to_string())];
         Ok(CommandLine {
-            program: spec.claude_bin.clone(),
+            program: spec.agent_bin.clone(),
             args: ["--permission-mode", spec.permission_mode.as_arg()]
                 .into_iter()
                 .map(String::from)
@@ -62,12 +63,19 @@ impl LocalClaudeBackend {
     }
 }
 
+/// Where an agent takes its first prompt on the command line.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PromptArg {
+    /// The first argument (`claude "<prompt>" …`): before any tool argv, which may take
+    /// several values and would swallow a trailing prompt.
+    First,
+    /// After a flag (`opencode --prompt "<prompt>"`).
+    Flag(&'static str),
+}
+
 /// On Windows a `.cmd` / `.bat` shim (npm's `claude.cmd`) only runs through `cmd.exe /c`.
 fn builder_for(program: &Path, env: &[(String, String)]) -> CommandBuilder {
-    let ext = program
-        .extension()
-        .map(|e| e.to_string_lossy().to_ascii_lowercase());
-    if cfg!(windows) && matches!(ext.as_deref(), Some("cmd" | "bat")) {
+    if is_batch_shim(program) {
         let comspec = env
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case("COMSPEC"))
@@ -82,56 +90,80 @@ fn builder_for(program: &Path, env: &[(String, String)]) -> CommandBuilder {
     }
 }
 
+/// Spawns a local agent `spec` in a PTY: validated working directory, environment from
+/// `command` (given Neil's own variables), secret-bearing `extra.env` on the child only, the
+/// prompt as an argument (`at`). Through a Windows `.cmd` shim (cmd.exe would cut the prompt
+/// at a newline and expand `%` in it) the prompt is pasted instead, once the agent has
+/// switched bracketed paste on. Shared by every local agent backend.
+pub(crate) fn spawn_local(
+    host: &PtyHost,
+    spec: SpawnSpec,
+    at: PromptArg,
+    command: impl FnOnce(&SpawnSpec, Vec<(String, String)>) -> Result<CommandLine, BackendError>,
+) -> Result<SpawnedSession, BackendError> {
+    // Checked (fail closed) before anything is started.
+    let prompt = if spec.prompt.is_empty() {
+        None
+    } else {
+        Some(prompt_arg(&spec.prompt)?)
+    };
+    let cwd = spec
+        .cwd
+        .clone()
+        .filter(|d| d.is_absolute() && d.is_dir())
+        .ok_or_else(|| {
+            BackendError::Spawn("a local session needs an existing working directory".into())
+        })?;
+    if let Some((k, _)) = spec
+        .extra
+        .env
+        .iter()
+        .find(|(k, _)| neil_core::config::profile::reserved_env_key(k))
+    {
+        return Err(BackendError::Spawn(format!(
+            "extra variable {k} is reserved for the profile"
+        )));
+    }
+    let inherited: Vec<(String, String)> = std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect();
+    let path = inherited
+        .iter()
+        .find(|(k, _)| k == "PATH" || (cfg!(windows) && k.eq_ignore_ascii_case("PATH")))
+        .map(|(_, v)| std::ffi::OsString::from(v));
+    let program = neil_core::local::locate_program(&spec.agent_bin, path.as_deref())
+        .map_err(BackendError::Spawn)?;
+    let cl = command(&spec, inherited)?;
+    let shim = is_batch_shim(&program);
+    let paste = match (&prompt, shim) {
+        (Some(_), true) => Some(prompt_bytes(&spec.prompt)?),
+        _ => None,
+    };
+    let arg = prompt.filter(|_| !shim);
+    let mut cmd = builder_for(&program, &cl.env);
+    cmd.env_clear();
+    if let (Some(p), PromptArg::First) = (&arg, at) {
+        cmd.arg(p);
+    }
+    cmd.args(&cl.args);
+    if let (Some(p), PromptArg::Flag(f)) = (&arg, at) {
+        cmd.arg(f);
+        cmd.arg(p);
+    }
+    for (k, v) in &cl.env {
+        cmd.env(k, v);
+    }
+    for (k, v) in &spec.extra.env {
+        cmd.env(k, v.as_str());
+    }
+    cmd.cwd(&cwd);
+    host.spawn_command_paste(&spec.session_id, cmd, spec.size, paste)
+}
+
 #[async_trait]
 impl SessionBackend for LocalClaudeBackend {
     async fn spawn(&self, spec: SpawnSpec) -> Result<SpawnedSession, BackendError> {
-        let prompt = if spec.prompt.is_empty() {
-            None
-        } else {
-            Some(prompt_bytes(&spec.prompt)?)
-        };
-        let cwd = spec
-            .cwd
-            .clone()
-            .filter(|d| d.is_absolute() && d.is_dir())
-            .ok_or_else(|| {
-                BackendError::Spawn("a local session needs an existing working directory".into())
-            })?;
-        if let Some((k, _)) = spec
-            .extra
-            .env
-            .iter()
-            .find(|(k, _)| neil_core::config::profile::reserved_env_key(k))
-        {
-            return Err(BackendError::Spawn(format!(
-                "extra variable {k} is reserved for the profile"
-            )));
-        }
-        let inherited: Vec<(String, String)> = std::env::vars_os()
-            .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
-            .collect();
-        let path = inherited
-            .iter()
-            .find(|(k, _)| k == "PATH" || (cfg!(windows) && k.eq_ignore_ascii_case("PATH")))
-            .map(|(_, v)| std::ffi::OsString::from(v));
-        let program = neil_core::local::locate_program(&spec.claude_bin, path.as_deref())
-            .map_err(BackendError::Spawn)?;
-        let cl = Self::command_with_env(&spec, inherited)?;
-        let mut cmd = builder_for(&program, &cl.env);
-        cmd.env_clear();
-        cmd.args(&cl.args);
-        for (k, v) in &cl.env {
-            cmd.env(k, v);
-        }
-        for (k, v) in &spec.extra.env {
-            cmd.env(k, v.as_str());
-        }
-        cmd.cwd(&cwd);
-        let s = self.host.spawn_command(&spec.session_id, cmd, spec.size)?;
-        if let Some(p) = prompt {
-            self.host.write(&spec.session_id, &p)?;
-        }
-        Ok(s)
+        spawn_local(&self.host, spec, PromptArg::First, Self::command_with_env)
     }
     async fn send_input(&self, id: &SessionId, bytes: &[u8]) -> Result<(), BackendError> {
         self.host.write(id, bytes)

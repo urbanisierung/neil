@@ -34,8 +34,8 @@ jobs:
           retention-days: 7
   deploy:
     needs: build
-    # Production deploys: pushes to main, or a manual run (any branch) by a maintainer.
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    # Production deploys: only from main (a push, or a manual run on main).
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     runs-on: ubuntu-latest
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

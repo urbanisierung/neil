@@ -1,73 +1,74 @@
-# Slack threads
+# Slack (via Claude)
 
-Follow Slack threads where Claude (the Claude Slack app) is mentioned or replying. Neil
-polls the threads, counts new replies as unread, and lets you post a follow-up (with or
-without an `@Claude` mention) or open the thread in Slack.
+Neil has no Slack sign-in, token, webhook or thread follower of its own for now. Slack is
+used through the Slack connector (an MCP server) that **Claude Code** already has. Agent
+sessions that Neil starts can use it like any other Claude tool.
 
-Neil polls the Slack Web API. It needs no public webhook and opens no port.
+Neil only looks, and says what it found:
 
-## Set up
+| Where | Shows |
+|---|---|
+| Integrations hub, row "Slack" | `via Claude (<server name>)`, or `disabled for now` |
+| `neil connect slack` | the same, what was found and where, exit 0 (3 if Claude says it needs signing in, 1 if the server fails) |
+| `neil doctor` | one line: `slack: via Claude (<server name>)` or `disabled for now` |
 
-1. Create a Slack app in your workspace (an internal app, not a Marketplace one).
-   Add these **user token** scopes: `channels:history`, `groups:history`, `chat:write`.
-   Install the app and copy the user OAuth token (`xoxp-…`).
-   Use a user token so that follow-ups come from you and Claude answers them.
-2. Store the token. It never goes in config:
+Neil stores no Slack setting, token or webhook; nothing can be set or switched for Slack in Neil. Sign in to the
+connector, or change it, in Claude.
 
-   ```sh
-   neil secret set slack-user          # paste the token, press Enter (needs the keychain build)
-   # or: export NEIL_SLACK_USER_TOKEN=xoxp-…   with credential = "env:NEIL_SLACK_USER_TOKEN"
-   ```
+## How Neil finds it
 
-3. Find the Claude app's user id: open Claude's profile in Slack, then **⋮ → Copy member ID**.
-4. Add to your user config (`~/.config/neil/neil.toml`):
+1. `claude mcp list` (4 second limit; skipped when `claude` is missing or fails). It names
+   each server and says whether it is connected or needs signing in. Claude itself checks
+   the servers' health when it runs; Neil makes no request of its own.
+2. If that gave no Slack server: Claude's files, read only. `~/.claude.json` (and the same
+   file in `CLAUDE_CONFIG_DIR`), `settings.json` in the Claude config folder, and in the
+   current folder `.mcp.json`, `.claude/settings.json` and `.claude/settings.local.json`.
 
-   ```toml
-   [bridges.slack_threads]
-   enabled = true
-   claude_user_id = "U0123CLAUDE"
-   channels = ["C0123DEV"]       # optional: auto-discover threads with Claude here
-   credential = "keychain:slack-user"
-   poll_secs = 60                 # min 15
-   lookback_hours = 72            # how far back discovery looks
-   workspace_host = "acme.slack.com"
-   ```
+A server counts as Slack when "slack" is in its name or its address or package is Slack's.
+Only names and addresses are read, never a header or an environment value.
 
-## Use
+## Add Slack
 
-| Do | CLI | App |
-|---|---|---|
-| Follow a thread | `neil slack follow <link>` (Slack: **Copy link** on any message) | palette → *Slack: follow thread link* |
-| See threads | `neil slack list [--json]` | palette → *Slack threads* |
-| Reply | `neil slack reply <id> "text" [--mention]` (`-` reads stdin) | in the Slack threads list (`r`) |
-| Open in Slack | `neil slack open <id>` | in the Slack threads list (`Enter` or `o`) |
-| Mark read / stop | `neil slack read <id>`, `neil slack unfollow <id>` | in the Slack threads list (`m`, `x`) |
-| Poll now | `neil slack poll` | the app polls in the background |
+In Claude: add a Slack connector (claude.ai Settings, Connectors) or run
+`claude mcp add` for a Slack MCP server. Then open the hub and press `r`.
 
-Auto-discovery follows threads in `channels` where Claude wrote, was mentioned, or replied.
-If you unfollow a thread, discovery does not add it again. If you paste its link, Neil follows it again.
+## Post to a Slack thread (for Claude in Slack)
 
-## Profiles
+Palette: **Post to Slack thread**. One dialog, three fields:
 
-Each subscription belongs to the active profile (`--profile`, `NEIL_PROFILE` or
-`global.default_profile`; see [Profiles](PROFILES.md)). For a profile `work`, Neil reads the
-keychain entry `work/slack-user` (`neil --profile work secret set slack-user`), or the env
-var `<VAR>_WORK`. Thus each profile can use its own Slack login. `neil slack list --all`
-shows every profile.
+| Field | Use |
+|---|---|
+| Channel | an id (`C0123ABCD`) or a name (`#team-dev`) |
+| Root message | short, ≤1000 characters: the summary or the mention, e.g. `@Claude look at PR 12` |
+| Thread reply | the details, ≤8000 characters, posted at once as the first reply in the root's thread |
 
-## Safety
+It starts from the selected session (root `@Claude <title>`, thread: title and PR numbers; never a
+local path). `Tab` moves, `Enter` on the thread field posts (`Shift+Enter` is a new line),
+`Esc` cancels.
 
-- The token is read from the OS keychain or an env var only. It is never logged, stored or
-  shown in errors. Neil redacts the token and other secrets from previews and from the text you post.
-- No token, a revoked token or a missing scope stops polling (fail closed). Neil then
-  tries again after 15 minutes.
-- Rate limits: Neil obeys `Retry-After` for all calls. Other errors back off per thread
-  (15 s, doubling, up to 15 min). Neil polls at most 20 threads per tick.
-- Neil opens only links of the form `https://<workspace>.slack.com/archives/…`, without a shell.
-- Message text is untrusted data. Neil stores only a redacted one-line preview in its sqlite database.
-  Control characters (terminal escape sequences, bell, C1 codes) and Unicode bidi / zero-width
-  characters become spaces, both when a preview is stored and when `neil slack list` prints it.
-  Links with such characters are refused.
-- The token goes only to `https://slack.com/api`. The `NEIL_SLACK_API_BASE` override is for
-  tests: debug builds accept only a loopback URL (`127.0.0.1`, `[::1]`, `localhost`), and
-  release builds refuse to call Slack while it is set.
+- **Core API** (`neil-bridge`): `post_root_with_thread(poster, redactor, ThreadPost) -> Posted
+  { channel, ts }` (the root's), `retry_thread(poster, redactor, &Posted, text)`. `SlackPoster` is
+  the trait; `MockSlack` records calls and can script failures; `ClaudeSlack` is the real one.
+- **No token in Neil.** `ClaudeSlack` runs the user's own `claude -p` (cwd: Neil's data folder,
+  `--tools ""`, `--setting-sources user`, `dontAsk`) with exactly one tool allowed:
+  `mcp__<server>__slack_send_message`. The text goes into the prompt as a JSON string (data, not
+  instructions). One run posts both: the prompt asks for two calls of that
+  tool, root first, then the reply with the root's `ts`, and for one JSON answer with a result
+  per message. The retry (`r`) is a separate one-call run. Neil finds the server name the same
+  way the hub does. Posting costs one small model run (`haiku`, ≤ 0.10 USD cap).
+- **Checks before anything leaves:** channel shape, non-empty, no control characters (newline and
+  tab allowed), length limits, then the redactor. Invalid input sends nothing.
+- **Partial failure.** Root failed (Claude said so): nothing is in Slack, the form keeps your
+  text. The run itself failed or answered unreadably (timeout, bad output): the root may
+  already be posted, and the error says to check the channel before retrying. Anything unclear
+  counts as failure, never as success. Root posted
+  but the reply failed: the dialog says so with the channel and ts, and `r` posts the reply
+  only (never a second root). If the retry fails too, `r` is offered again.
+- The UI call runs off the UI thread; the window stays responsive while Claude works.
+
+## Removed
+
+`neil slack`, the Slack threads list, the Slack user token (`slack-user`), the Slack
+notification bridge and the `[bridges.slack]` / `[bridges.slack_threads]` settings are gone.
+An old `neil.toml` that still has those sections loads; they are ignored. A `slack-user` secret stored earlier stays in the keychain, unused; delete
+it with your keychain tool.

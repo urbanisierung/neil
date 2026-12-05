@@ -4,8 +4,21 @@ use rusqlite::Connection;
 pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_profiles.sql"),
+    // 0003 once held followed Slack threads; the table is no longer used, the step stays.
     include_str!("../migrations/0003_slack_threads.sql"),
     include_str!("../migrations/0004_local_sessions.sql"),
+    include_str!("../migrations/0005_agent.sql"),
+    include_str!("../migrations/0006_resume.sql"),
+    include_str!("../migrations/0007_subscriptions.sql"),
+    include_str!("../migrations/0008_usage.sql"),
+    include_str!("../migrations/0009_diary.sql"),
+    include_str!("../migrations/0010_hub.sql"),
+    include_str!("../migrations/0011_limits.sql"),
+    include_str!("../migrations/0012_usage_hour_session.sql"),
+    include_str!("../migrations/0013_session_groups.sql"),
+    include_str!("../migrations/0014_session_name.sql"),
+    include_str!("../migrations/0015_lookup_indexes.sql"),
+    include_str!("../migrations/0016_session_prompt.sql"),
 ];
 
 /// Idempotent, transactional; refuses a database newer than this binary. Returns resulting version.
@@ -20,7 +33,13 @@ pub fn migrate(conn: &mut Connection) -> crate::Result<u32> {
         });
     }
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(cur as usize) {
-        let tx = conn.transaction()?;
+        // IMMEDIATE: take the write lock first, so two processes opening together
+        // serialise instead of failing with a stale snapshot; then re-check the version.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let now: u32 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if now as usize > i {
+            continue; // another process applied this step
+        }
         tx.execute_batch(sql).map_err(|e| StorageError::Migration {
             from: i as u32,
             to: i as u32 + 1,

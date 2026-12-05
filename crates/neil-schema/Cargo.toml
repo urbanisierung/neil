@@ -1,0 +1,20 @@
+[package]
+name = "neil-schema"
+description = "Generates docs/neil.schema.json (JSON Schema of the config and workflow files) from the real types"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+neil-core = { workspace = true, features = ["schema"] }
+neil-workflow = { workspace = true, features = ["schema"] }
+schemars.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+boon = "0.6"

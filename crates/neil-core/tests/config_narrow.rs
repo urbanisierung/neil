@@ -125,66 +125,28 @@ fn claude_bin_first_setter_wins() {
 }
 
 #[test]
-fn slack_allowed_users_intersect() {
-    let a = load_str("[bridges.slack]\nallowed_user_ids = [\"U1\", \"U2\"]\n").unwrap();
-    let b = load_str("[bridges.slack]\nallowed_user_ids = [\"U2\", \"U3\"]\n").unwrap();
-    let m = merge_narrowing(a, b);
-    assert_eq!(m.bridges.slack.unwrap().allowed_user_ids, ["U2"]);
-}
-
-fn slack(src: &str) -> Config {
-    load_str(&format!("[bridges.slack]\n{src}")).unwrap()
-}
-
-#[test]
-fn slack_later_layer_cannot_enable_or_upgrade_mode() {
-    let base = slack("enabled = false\nmode = \"webhook\"\nchannel = \"#neil\"\n");
-    let over = slack("enabled = true\nmode = \"socket\"\nchannel = \"#neil\"\n");
-    let s = merge_narrowing(base, over).bridges.slack.unwrap();
-    assert!(!s.enabled);
-    assert_eq!(s.mode, "webhook");
-    // socket -> webhook is a narrowing and is allowed; enabled stays only if both enable
-    let base = slack("enabled = true\nmode = \"socket\"\n");
-    let over = slack("enabled = true\nmode = \"webhook\"\n");
-    let s = merge_narrowing(base, over).bridges.slack.unwrap();
-    assert!(s.enabled);
-    assert_eq!(s.mode, "webhook");
-    // omitting mode keeps the earlier value (never an invalid empty mode)
-    let base = slack("enabled = true\nmode = \"socket\"\n");
-    let s = merge_narrowing(base, slack("enabled = true\n"))
-        .bridges
-        .slack
-        .unwrap();
-    assert_eq!(s.mode, "socket");
-}
-
-#[test]
-fn slack_channel_fixed_by_first_setter() {
-    let base = slack("channel = \"#neil\"\n");
-    let over = slack("channel = \"#attacker\"\n");
-    assert_eq!(
-        merge_narrowing(base, over).bridges.slack.unwrap().channel,
-        "#neil"
-    );
-    let base = slack("enabled = true\n");
-    let over = slack("enabled = true\nchannel = \"#ops\"\n");
-    assert_eq!(
-        merge_narrowing(base, over).bridges.slack.unwrap().channel,
-        "#ops"
-    );
-}
-
-#[test]
-fn slack_cannot_be_introduced_by_later_layer() {
-    let base = load_str("").unwrap();
-    let over = slack("enabled = true\nmode = \"socket\"\nallowed_user_ids = [\"U1\"]\n");
-    assert!(merge_narrowing(base, over).bridges.slack.is_none());
-    // a later layer that omits the section keeps the earlier one
-    let base = slack("enabled = true\nchannel = \"#neil\"\n");
-    let s = merge_narrowing(base, load_str("").unwrap())
-        .bridges
-        .slack
-        .unwrap();
-    assert!(s.enabled);
-    assert_eq!(s.channel, "#neil");
+fn later_layer_cannot_enable_auto_merge_without_review() {
+    let on = "[[repos]]\nslug = \"acme/api\"\n[repos.review_flow]\nauto_merge = true\nauto_merge_without_review = true\n";
+    let off = "[[repos]]\nslug = \"acme/api\"\n[repos.review_flow]\nauto_merge = true\n";
+    let nr = |c: &neil_core::config::Config| {
+        c.repos[0]
+            .review_flow
+            .as_ref()
+            .unwrap()
+            .auto_merge_without_review
+    };
+    assert!(!nr(&merge_narrowing(
+        load_str(off).unwrap(),
+        load_str(on).unwrap()
+    )));
+    assert!(nr(&merge_narrowing(
+        load_str(on).unwrap(),
+        load_str(on).unwrap()
+    )));
+    assert!(!nr(&merge_narrowing(
+        load_str(on).unwrap(),
+        load_str(off).unwrap()
+    )));
+    let new = merge_narrowing(load_str("").unwrap(), load_str(on).unwrap());
+    assert!(!nr(&new));
 }

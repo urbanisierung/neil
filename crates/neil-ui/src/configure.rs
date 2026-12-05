@@ -1,0 +1,217 @@
+//! "Configure with Claude": the prompt (shared with `neil config prompt`) and the plan that
+//! starts a local Claude session in Neil's config directory (design: discoverability section 2).
+
+use neil_core::capabilities::{self, Capability};
+use neil_core::config::{Config, Origin, Origins, docs};
+use neil_core::onboard::snapshot::{Snapshot, snapshot};
+use neil_orchestrator::SpawnRequest;
+use std::path::{Path, PathBuf};
+
+/// docs/AGENTS-CONFIG.md: how an agent edits Neil's config (palette "Copy agent config guide").
+pub const AGENT_GUIDE: &str = include_str!("../../../docs/AGENTS-CONFIG.md");
+
+/// The key's name looks like it holds a secret (shown as "set", never as a value).
+fn secret_like(key: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    [
+        "token", "secret", "password", "passwd", "api_key", "api-key", "apikey",
+    ]
+    .iter()
+    .any(|w| k.contains(w))
+}
+
+fn walk<'a>(v: &'a toml::Value, key: &str) -> Option<&'a toml::Value> {
+    let mut cur = v;
+    for seg in key.split('.') {
+        cur = cur.as_table()?.get(seg)?;
+    }
+    Some(cur)
+}
+
+/// The origin of `key` (the layer whose value is effective) and its value there.
+pub fn layer_value(origins: &Origins, key: &str) -> Option<(Origin, toml::Value)> {
+    let o = origins.of(key);
+    let p = o.path.clone()?;
+    let v: toml::Value = toml::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
+    let x = walk(&v, key)?.clone();
+    Some((o, x))
+}
+
+/// Effective values of the given sections, like `neil config explain`; secret-like keys as "set".
+pub fn current_values(sections: Option<&[&str]>, origins: &Origins) -> String {
+    let mut out = String::new();
+    for d in docs::FIELDS.iter().filter(|d| {
+        sections.is_none_or(|s| s.contains(&d.path.split('.').next().unwrap_or(d.path)))
+    }) {
+        let (val, by) = match layer_value(origins, d.path) {
+            Some((o, v)) => (v.to_string(), o.describe()),
+            None => (d.default.to_string(), "default".to_string()),
+        };
+        let val = if secret_like(d.path) && by != "default" {
+            "\"set\"".to_string()
+        } else {
+            val
+        };
+        out.push_str(&format!("{} = {val}  (set by: {by})\n", d.path));
+    }
+    out
+}
+
+/// The whole prompt for `cap` (or everything) targeting `target`, passed through the redactor.
+pub fn build_prompt(
+    cap: Option<&Capability>,
+    target: &Path,
+    label: &str,
+    origins: &Origins,
+) -> String {
+    let sections = cap.map(|c| c.sections);
+    let text = capabilities::claude_prompt(
+        cap,
+        target,
+        label,
+        &docs::schema_markdown(sections),
+        &current_values(sections, origins),
+    );
+    neil_runner::Redactor::default().redact(&text)
+}
+
+/// What "Configure with Claude" starts: the session request and the file snapshot to watch.
+#[derive(Debug)]
+pub struct Plan {
+    pub req: SpawnRequest,
+    pub snapshot: Snapshot,
+}
+
+/// Plan the session: the user config file is the target, its directory the working directory
+/// (created if missing, and allowed for this one spawn only through `extra_root`).
+///
+/// # Errors
+/// An unknown capability id, no config location, or the snapshot failed.
+pub fn plan(
+    id: Option<&str>,
+    cfg: &Config,
+    profile: &str,
+    target: Option<PathBuf>,
+    origins: &Origins,
+) -> Result<Plan, String> {
+    let cap = match id {
+        None => None,
+        Some(i) => Some(capabilities::find(i).ok_or_else(|| format!("unknown capability {i}"))?),
+    };
+    let target = target.ok_or("no user config location (HOME is not set)")?;
+    let dir = target
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .ok_or("the config file has no directory")?
+        .to_path_buf();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let snapshot = snapshot(&target).map_err(|e| format!("cannot back up the config: {e}"))?;
+    let task = build_prompt(cap, &target, "user config", origins);
+    let title = cap.map_or_else(
+        || "Configure Neil".to_string(),
+        |c| format!("Configure: {}", c.title),
+    );
+    let profile = cfg
+        .profiles
+        .contains_key(profile)
+        .then(|| profile.to_string());
+    let req = SpawnRequest {
+        task,
+        title: Some(title),
+        profile,
+        location: Some(neil_core::Location::Local),
+        dir: Some(dir.clone()),
+        agent: Some(neil_core::Agent::Claude),
+        extra_root: Some(dir),
+        ..SpawnRequest::default()
+    };
+    Ok(Plan { req, snapshot })
+}
+
+/// The wording of the "config changed" bar.
+pub fn changed_text(restart_needed: bool) -> String {
+    let mut t = "Config changed by Claude.".to_string();
+    if restart_needed {
+        t.push_str(" Restart Neil to apply it.");
+    }
+    t
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_is_a_local_claude_session_in_the_config_dir() {
+        let d = tempfile::tempdir().unwrap();
+        let target = d.path().join("cfg").join("neil.toml");
+        let p = plan(
+            Some("sessions.local"),
+            &Config::default(),
+            "default",
+            Some(target.clone()),
+            &Origins::default(),
+        )
+        .unwrap();
+        assert_eq!(p.req.location, Some(neil_core::Location::Local));
+        assert_eq!(p.req.agent, Some(neil_core::Agent::Claude));
+        assert_eq!(p.req.dir.as_deref(), target.parent());
+        assert_eq!(p.req.extra_root.as_deref(), target.parent());
+        assert!(p.req.task.contains(&target.display().to_string()));
+        assert!(p.req.title.as_deref().unwrap().starts_with("Configure: "));
+        assert!(target.parent().unwrap().is_dir());
+        assert!(!p.snapshot.existed);
+    }
+
+    #[test]
+    fn plan_keeps_the_profile_permission_mode() {
+        // SpawnRequest has no permission field: the plan sets only what it names, so the
+        // session asks before edits like any other of the profile.
+        let d = tempfile::tempdir().unwrap();
+        let p = plan(
+            None,
+            &Config::default(),
+            "default",
+            Some(d.path().join("neil.toml")),
+            &Origins::default(),
+        )
+        .unwrap();
+        let r = &p.req;
+        let named = neil_orchestrator::SpawnRequest {
+            task: r.task.clone(),
+            title: r.title.clone(),
+            profile: r.profile.clone(),
+            location: r.location,
+            dir: r.dir.clone(),
+            agent: r.agent,
+            extra_root: r.extra_root.clone(),
+            ..Default::default()
+        };
+        assert_eq!(format!("{r:?}"), format!("{named:?}"));
+    }
+
+    #[test]
+    fn global_action_and_unknown_id() {
+        let d = tempfile::tempdir().unwrap();
+        let t = d.path().join("neil.toml");
+        let p = plan(
+            None,
+            &Config::default(),
+            "x",
+            Some(t.clone()),
+            &Origins::default(),
+        )
+        .unwrap();
+        assert_eq!(p.req.title.as_deref(), Some("Configure Neil"));
+        assert!(
+            plan(
+                Some("nope"),
+                &Config::default(),
+                "x",
+                Some(t),
+                &Origins::default()
+            )
+            .is_err()
+        );
+    }
+}

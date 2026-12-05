@@ -69,10 +69,11 @@ fn doctor_missing_claude_exit_1() {
     assert_eq!(o.status.code(), Some(1), "{}{}", out(&o), err(&o));
     let text = out(&o);
     let lines: Vec<&str> = text.lines().collect();
-    let mut fails = 0;
+    let mut open = 0;
     for (i, l) in lines.iter().enumerate() {
-        if l.starts_with("fail") {
-            fails += 1;
+        let t = l.trim_start();
+        if t.starts_with("missing") || t.starts_with("broken") {
+            open += 1;
             assert!(
                 lines
                     .get(i + 1)
@@ -81,7 +82,74 @@ fn doctor_missing_claude_exit_1() {
             );
         }
     }
-    assert!(fails >= 1, "{text}");
+    assert!(open >= 1, "{text}");
+    assert!(text.contains("agent.claude"), "{text}");
+}
+
+/// Item ids of the setup checklist in `doctor --json`.
+fn setup_ids(e: &Env) -> (Option<i32>, Vec<(String, String)>) {
+    let o = e.neil(&["doctor", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&out(&o)).unwrap();
+    let ids = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["kind"] == "setup")
+        .map(|c| {
+            (
+                c["id"].as_str().unwrap().to_string(),
+                c["state"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    (o.status.code(), ids)
+}
+
+fn state_of(ids: &[(String, String)], id: &str) -> String {
+    ids.iter()
+        .find(|(i, _)| i == id)
+        .unwrap_or_else(|| panic!("{id} in {ids:?}"))
+        .1
+        .clone()
+}
+
+#[test]
+fn doctor_empty_partial_complete_list_same_items() {
+    let e = Env::new(true);
+    let (code, empty) = setup_ids(&e);
+    assert_eq!(code, Some(0));
+    assert_eq!(state_of(&empty, "config.file"), "done");
+    assert_eq!(state_of(&empty, "agent.claude"), "done");
+    e.write_cfg("[notify]\nenabled = false\n");
+    let (code, partial) = setup_ids(&e);
+    assert_eq!(code, Some(0));
+    let ids = |v: &[(String, String)]| v.iter().map(|(i, _)| i.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&empty), ids(&partial));
+    e.write_cfg("# mine\n[global]\nmax_concurrent_sessions = 7\n\n[notify]\nenabled = false\n");
+    let (code, complete) = setup_ids(&e);
+    assert_eq!(code, Some(0));
+    assert_eq!(ids(&empty), ids(&complete));
+    let o = e.neil(&["doctor"]);
+    let t = out(&o);
+    for id in ids(&empty) {
+        assert!(t.contains(&id), "{id} missing from {t}");
+    }
+    assert!(t.contains("Config\n") && t.contains("Agents\n"), "{t}");
+}
+
+#[test]
+fn doctor_invalid_config_lists_repairs() {
+    let e = Env::new(true);
+    e.write_cfg("[global]\nbogus_key = 1\n\n[profiles.x]\nnotify = [\"slack\"]\n");
+    let (code, ids) = setup_ids(&e);
+    assert_eq!(code, Some(1));
+    assert_eq!(state_of(&ids, "config.parse"), "broken");
+    let o = e.neil(&["doctor"]);
+    assert_eq!(o.status.code(), Some(1));
+    let t = out(&o);
+    assert!(t.contains("broken"), "{t}");
+    assert!(t.contains("neil init fixes this"), "{t}");
+    assert!(t.contains("remove global.bogus_key"), "{t}");
 }
 
 #[test]
@@ -90,20 +158,44 @@ fn doctor_json() {
     let o = e.neil(&["doctor", "--json"]);
     assert_eq!(o.status.code(), Some(0), "{}", err(&o));
     let v: serde_json::Value = serde_json::from_str(&out(&o)).unwrap();
+    // Built-in checks first, then one line per integration that is not off.
     let ids: Vec<&str> = v
         .as_array()
         .unwrap()
         .iter()
+        .filter(|c| c["kind"] == "check")
         .map(|c| c["id"].as_str().unwrap())
         .collect();
     assert_eq!(
         ids,
         [
-            "config", "claude", "login", "git", "gh", "data_dir", "keychain", "notify"
+            "config", "files", "claude", "login", "git", "gh", "data_dir", "keychain", "notify",
+            "opencode"
         ]
     );
+    let integ: Vec<&str> = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["kind"] == "integration")
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    assert!(integ.contains(&"claude"), "{integ:?}");
+    // Other unavailable integrations are not listed; Slack always is (via Claude, or off).
+    assert!(integ.contains(&"slack"), "{integ:?}");
+    let slack = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "slack")
+        .unwrap();
+    assert_eq!(slack["detail"], "disabled for now");
+    assert_eq!(slack["status"], "ok");
     for c in v.as_array().unwrap() {
-        assert!(["ok", "fail", "skip"].contains(&c["status"].as_str().unwrap()));
+        assert!(
+            ["ok", "warn", "fail", "skip"].contains(&c["status"].as_str().unwrap_or("?")),
+            "{c}"
+        );
         assert!(c["detail"].is_string());
         assert!(c.get("fix").is_some());
     }
@@ -198,4 +290,160 @@ fn config_path() {
     let t = out(&e.neil(&["config", "path"]));
     let l = t.lines().find(|l| l.contains("write target")).unwrap();
     assert!(l.contains("exists"), "{t}");
+}
+
+/// Started like a Finder/Dock app (no terminal, PATH=/usr/bin:/bin:/usr/sbin:/sbin): Neil
+/// takes the login shell's PATH, so it finds the `claude` the user's shell finds.
+#[test]
+fn gui_launch_imports_the_login_shell_path() {
+    let e = Env::new(true);
+    let shell = e.home.path().join("loginshell");
+    std::fs::write(
+        &shell,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = -ilc ] || exit 9\necho 'rc noise'\nPATH={}:$PATH\neval \"$2\"\n",
+            e.bin.display()
+        ),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let run = |shell: &Path| {
+        Command::cargo_bin("neil")
+            .unwrap()
+            .args(["doctor", "--json"])
+            .current_dir(e.home.path())
+            .env("HOME", e.home.path())
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .env("SHELL", shell)
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("NEIL_CONFIG")
+            .env_remove("NEIL_PROFILE")
+            .env_remove("NEIL_LOGIN_PATH_IMPORTED")
+            .write_stdin("")
+            .output()
+            .unwrap()
+    };
+    let claude = |o: &std::process::Output| -> serde_json::Value {
+        let v: serde_json::Value = serde_json::from_str(&out(o)).unwrap();
+        v.as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "claude")
+            .cloned()
+            .unwrap()
+    };
+    let o = run(&shell);
+    let c = claude(&o);
+    assert_eq!(c["status"], "ok", "{c}\n{}", err(&o));
+    let want = e.bin.join("claude").display().to_string();
+    assert!(c["detail"].as_str().unwrap().contains(&want), "{c}");
+    // A shell that prints no PATH changes nothing.
+    let broken = e.home.path().join("broken");
+    fake(e.home.path(), "broken", "exit 1");
+    let c = claude(&run(&broken));
+    assert_ne!(c["status"], "ok", "{c}");
+}
+
+#[test]
+fn unknown_notify_channel_warns_but_config_loads() {
+    let e = Env::new(true);
+    e.write_cfg("[profiles.work]\nnotify = [\"pager\"]\n");
+    let o = e.neil(&["doctor"]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", out(&o), err(&o));
+    let t = out(&o);
+    assert!(t.contains("config.warnings"), "{t}");
+    assert!(t.contains("unknown notification channel"), "{t}");
+    let o = e.neil(&["config", "check"]);
+    assert_eq!(o.status.code(), Some(0), "{}{}", out(&o), err(&o));
+    assert!(
+        err(&o).contains("warning:") && err(&o).contains("pager"),
+        "{}",
+        err(&o)
+    );
+}
+
+#[test]
+fn config_schema_json_lists_notify_sound() {
+    let e = Env::new(true);
+    let o = e.neil(&["config", "schema", "--format", "json"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let v: serde_json::Value = serde_json::from_str(&out(&o)).unwrap();
+    assert!(
+        v["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["path"] == "notify.sound")
+    );
+    let md = out(&e.neil(&["config", "schema"]));
+    assert!(md.contains("`notify.sound`"));
+}
+
+#[test]
+fn config_prompt_item_is_scoped() {
+    let e = Env::new(true);
+    e.write_cfg("[notify]\nsound = false\n");
+    let o = e.neil(&["config", "prompt", "--item", "notifications"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let t = out(&o);
+    assert!(t.contains("notify.sound"), "{t}");
+    assert!(!t.contains("surface."), "{t}");
+    assert!(t.contains(&e.cfg().display().to_string()), "{t}");
+    assert!(t.contains("neil secret set"));
+}
+
+#[test]
+fn config_prompt_unknown_item_exits_2() {
+    let e = Env::new(true);
+    let o = e.neil(&["config", "prompt", "--item", "notificatons"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(err(&o).contains("notifications"), "{}", err(&o));
+}
+
+#[test]
+fn config_prompt_redacts_token_in_prompts_base() {
+    let e = Env::new(true);
+    let tok = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    e.write_cfg(&format!("[prompts]\nbase = \"use {tok} please\"\n"));
+    let o = e.neil(&["config", "prompt", "--item", "prompts"]);
+    let t = out(&o);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert!(t.contains("prompts.base"), "{t}");
+    assert!(!t.contains(tok), "{t}");
+}
+
+#[test]
+fn doctor_warns_about_ignored_repo_files() {
+    let e = Env::new(true);
+    e.write_cfg("");
+    let repo = e.home.path().join("repo");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    std::fs::create_dir_all(repo.join(".neil/workflows")).unwrap();
+    std::fs::write(repo.join(".neil/workflows/w.toml"), "name = \"w\"\n").unwrap();
+    std::fs::write(repo.join(".neil/subscriptions.toml"), "").unwrap();
+    std::fs::write(
+        repo.join("neil.toml"),
+        "[[attention]]\nname = \"a\"\nwhen = \"true\"\n[notify]\nenabled = false\n",
+    )
+    .unwrap();
+    let o = Command::cargo_bin("neil")
+        .unwrap()
+        .args(["doctor"])
+        .current_dir(&repo)
+        .env("HOME", e.home.path())
+        .env("PATH", &e.bin)
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("NEIL_CONFIG")
+        .env_remove("NEIL_PROFILE")
+        .write_stdin("")
+        .output()
+        .unwrap();
+    let t = format!("{}{}", out(&o), err(&o));
+    assert!(t.contains("local"), "{t}");
+    assert!(t.contains("ignored attention, notify"), "{t}");
+    assert!(t.contains("w.toml") && t.contains("copy to"), "{t}");
+    assert!(t.contains("may not add subscriptions"), "{t}");
 }

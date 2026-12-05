@@ -2,7 +2,7 @@
 //! Fail closed: a backup that does not verify is never restored, and nothing is
 //! ever deleted except rotated files Neil itself named.
 use crate::Db;
-use rusqlite::{Connection, OpenFlags, backup::Backup};
+use rusqlite::{Connection, OpenFlags};
 use std::{
     fs::{self, File, OpenOptions},
     io,
@@ -164,9 +164,10 @@ fn run_backup(src: &Connection, dest: &Path) -> Res<()> {
     drop(private_file(&tmp)?); // reserve with 0600 before sqlite writes into it
     let res = (|| -> Res<()> {
         {
-            let mut dst = Connection::open(&tmp)?;
-            Backup::new(src, &mut dst)?.run_to_completion(64, Duration::from_millis(5), None)?;
+            // One read transaction: no restart when another connection writes (B15).
+            src.execute("VACUUM INTO ?1", [tmp.to_string_lossy().as_ref()])?;
             // Leave a self-contained single file (no -wal/-shm beside the backup).
+            let dst = Connection::open(&tmp)?;
             dst.pragma_update(None, "journal_mode", "DELETE")?;
         }
         File::open(&tmp)?.sync_all()?;
@@ -185,7 +186,12 @@ fn run_backup(src: &Connection, dest: &Path) -> Res<()> {
 impl Db {
     /// Consistent online backup (works while the app writes; WAL-safe). Refuses to overwrite.
     pub fn backup_to(&self, dest: &Path) -> Res<()> {
-        run_backup(&self.conn(), dest)
+        // A backup never holds the writer or the UI's read connection, and `VACUUM INTO` is
+        // one read snapshot, so concurrent writes cannot restart it (B15).
+        match &self.path {
+            Some(p) => backup_file(p, dest),
+            None => run_backup(&self.conn(), dest),
+        }
     }
 }
 

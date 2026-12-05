@@ -1,3 +1,4 @@
+use crate::lineedit::LineEdit;
 use crate::wizard::WizardRun;
 use neil_board::{Board, BoardFilter, SessionView};
 use neil_core::{Light, RepoSlug, SessionId};
@@ -10,30 +11,36 @@ pub enum Mode {
     /// Typing a line for session `id`. No guard is held while typing: it is issued at
     /// Enter, and only while `id` is still the selected session.
     LineInput {
-        buf: String,
+        buf: LineEdit,
         id: SessionId,
     },
     Wizard,
+    /// Terminal focus: every key goes straight to session `id`'s terminal (encoded as an
+    /// xterm would) until the leave key (`Action::TermLeave`). Entered only while `id` is
+    /// live and selected; a selection change leaves it.
+    Terminal {
+        id: SessionId,
+    },
     /// Typing a fleet filter (`UiState::query`); the board narrows as you type.
     Filter,
     /// Command palette: `UiState::input` is the query, `UiState::choice` the highlighted hit.
     Palette,
     /// Editing the personal note of a session.
     Note {
-        buf: String,
+        buf: LineEdit,
         id: SessionId,
     },
     /// A yes / no question before something that cannot be undone from here.
     Confirm(Confirm),
     /// Typing a snooze duration (`90m`, `2h`, `3d`) for a session.
     Snooze {
-        buf: String,
+        buf: LineEdit,
         id: SessionId,
     },
     /// Typing / confirming the URL of a browser check (Narro) for session `id`. Nothing runs
     /// until Enter; the URL is never picked by Neil.
     Narro {
-        buf: String,
+        buf: LineEdit,
         id: SessionId,
         kind: neil_narro::CheckKind,
     },
@@ -44,22 +51,10 @@ pub enum Mode {
     Inbox,
     /// Typing a search over the terminal history (`UiState::search`).
     Search,
-    /// Followed Slack threads (`UiState::slack`); `UiState::choice` is the row.
-    Slack,
-    /// Typing a reply to one followed thread; `mention` puts `@Claude` in front.
-    SlackReply {
-        buf: String,
-        id: i64,
-        mention: bool,
-    },
-    /// Typing the link of a Slack thread to follow.
-    SlackFollow {
-        buf: String,
-    },
     /// Writing a post for anu.network (multi-line; `Shift+Enter` breaks the line). `Enter`
     /// only asks the app for a preview: nothing is posted from here.
     AnuCompose {
-        buf: String,
+        buf: LineEdit,
     },
     /// The app's rendered preview of `text` (redaction notes and confirm `code` included).
     /// Only `Enter` here posts, with exactly this text and code; `Esc` goes back to editing.
@@ -68,9 +63,67 @@ pub enum Mode {
         code: String,
         render: String,
     },
+    /// A `LineEdit` of the current view is in edit (its list filter, a form field): every
+    /// key goes to it (`views::edit_key`) until it commits or cancels.
+    ViewEdit,
+    /// Typing a topic path or a learning (`DiaryInput`) for session `id` (hub plan 3 §3.6).
+    /// Nothing is stored until Enter.
+    Diary {
+        kind: DiaryInput,
+        buf: LineEdit,
+        id: Option<SessionId>,
+    },
+    /// Typing the title of a user group (new, or a rename). Nothing is stored until Enter.
+    GroupName {
+        buf: LineEdit,
+        target: GroupTarget,
+    },
+    /// "Move to group…": `UiState::choice` picks among `move_dests`; applies to `ids`.
+    MoveTo {
+        ids: Vec<SessionId>,
+    },
 }
 
+/// What a [`Mode::GroupName`] prompt names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GroupTarget {
+    /// A new group; these sessions move into it.
+    New(Vec<SessionId>),
+    Rename(i64),
+}
+
+/// Where a drag would drop (the rail's own drag; see `docs/design/sidebar.md` 3.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DropTarget {
+    /// A group header (by rail key).
+    Header(String),
+    /// Before this session row.
+    Before(SessionId),
+}
+
+/// A drag in progress on the rail: armed by `mousedown`, started by moving over a target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Drag {
+    /// Sessions that move (the marked ones when the pressed row is marked, else the row).
+    pub ids: Vec<SessionId>,
+    /// Dragging a user group header (its rail key) instead of sessions.
+    pub header: Option<String>,
+    pub over: Option<DropTarget>,
+    pub started: bool,
+}
+
+/// What a [`Mode::Diary`] prompt is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiaryInput {
+    /// `area / topic`.
+    Topic,
+    /// One line; `rule: …` / `todo: …` set the kind.
+    Learning,
+    /// New text of learning `id`.
+    EditLearning(i64),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConfirmKind {
     Archive,
     Terminate,
@@ -79,6 +132,11 @@ pub enum ConfirmKind {
     /// `a` on an archived session whose children are archived too (`Confirm::ids`): bring
     /// back the whole subtree (`y`) or only this one (`t`).
     Unarchive,
+    /// Delete the user group of session `Confirm::id` (its sessions are kept).
+    DeleteGroup,
+    /// A slash command that cannot be undone: the line is sent on yes (`Confirm::id` is the
+    /// session it was chosen for).
+    Slash(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,7 +147,7 @@ pub struct Confirm {
     pub ids: Vec<SessionId>,
 }
 
-/// One notification Neil sent (OS / Slack), for the in-app trace. No free text from the
+/// One notification Neil sent (OS), for the in-app trace. No free text from the
 /// terminal: only which session, through which bridge, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
@@ -97,38 +155,6 @@ pub struct Notice {
     pub at: i64,
     pub bridge: String,
     pub reason: String,
-}
-
-/// One followed Slack thread as the list shows it. Plain data from the app: `last_text` is
-/// the stored, already redacted one-line preview; nothing else of the message is kept.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SlackThreadItem {
-    pub id: i64,
-    pub title: String,
-    pub unread: u32,
-    pub claude_active: bool,
-    pub last_author: String,
-    pub last_text: String,
-    /// The link is a Slack thread link the app will open (the app checks; this only
-    /// switches "open" off for a row that cannot be opened).
-    pub link_ok: bool,
-    pub updated_at: i64,
-}
-
-/// What the Slack threads list asks the app to do. The app runs it (network work off the
-/// UI thread) and answers with one line for a toast.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SlackAct {
-    /// Open in Slack and mark read.
-    Open(i64),
-    Read(i64),
-    Unfollow(i64),
-    Reply {
-        id: i64,
-        text: String,
-        mention: bool,
-    },
-    Follow(String),
 }
 
 /// One anu.network identity of the active profile as the window lists it.
@@ -271,6 +297,15 @@ pub struct ScheduleLine {
     pub next: String,
 }
 
+/// A `[[subscription]]` as the palette shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SubLine {
+    pub id: String,
+    pub paused: bool,
+    /// `github · acme/api · 3 events` (and the last error, if any), already formatted.
+    pub detail: String,
+}
+
 /// What the palette asks of a schedule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScheduleOp {
@@ -288,10 +323,18 @@ pub struct UiState {
     /// anu.network identities of the active profile (palette "Post to anu" / "anu: use
     /// identity …"; refreshed by the shell like `tools`).
     pub anu: Vec<AnuLine>,
+    /// Sessions left by a restart that can be resumed: (id, title) (palette "Resume session: …").
+    pub resumable: Vec<(SessionId, String)>,
+    /// Profiles whose account cannot attach to an existing cloud session (claude said so).
+    pub attach_unavailable: Vec<String>,
+    /// The start-up offer to resume was shown once.
+    pub resume_offered: bool,
     /// Runnable workflows without required inputs (palette "Run workflow: …").
     pub workflows: Vec<String>,
     /// Scheduled workflows (palette "Schedule: …" entries with the next run).
     pub schedules: Vec<ScheduleLine>,
+    /// Subscriptions (palette "Subscription: pause / resume …").
+    pub subs: Vec<SubLine>,
     /// Live workflow log (newest last) and whether its overlay is open.
     pub wf_log: Vec<String>,
     pub wf_log_open: bool,
@@ -300,24 +343,36 @@ pub struct UiState {
     /// The board before the text filter; counts in the top bar come from here.
     pub all: Board,
     /// Fleet text filter (title / repo / state), case-insensitive.
-    pub query: String,
+    pub query: LineEdit,
+    /// Prepared search text per session (built with the board read, off the UI thread).
+    pub search_idx: std::sync::Arc<crate::rail_search::Index>,
+    /// LLM usage counts per session and hour for the last 24 h, from local transcripts
+    /// (not auth tokens; Neil never reads those).
+    pub tokens: std::sync::Arc<std::collections::HashMap<SessionId, Vec<(i64, u64)>>>,
     /// Highlighted wizard choice (index into the choices matching the input).
     pub choice: usize,
     pub selected: Option<SessionId>,
     pub filter: BoardFilter,
     pub mode: Mode,
     pub wizard: Option<WizardRun>,
+    /// Recent repository picks per profile (`recents.rs`), newest first.
+    pub recent_repos: crate::recents::Recents,
+    /// Working directories of recent new sessions, newest first (this run only).
+    pub recent_dirs: Vec<String>,
     /// Text buffer while `Mode::Wizard`.
-    pub input: String,
+    pub input: LineEdit,
     pub toast: Option<Toast>,
     /// Keyboard help overlay.
     pub help: bool,
     /// Search text typed into the help overlay, and the page shown (`help.rs`).
-    pub help_query: String,
+    pub help_query: LineEdit,
     pub help_page: usize,
     /// The note a follow-up prefilled into the wizard's task input (`next_steps.rs`): the
     /// untouched note alone is not a task.
     pub follow_note: String,
+    /// The prefilled note is itself the task (the cloud guide's test prompt), not a mere
+    /// reference to edit.
+    pub follow_task: String,
     /// Collapsed fleet groups (by group key).
     pub collapsed: BTreeSet<String>,
     /// Fleet order: by name (rows never move when a light changes) instead of by urgency.
@@ -329,6 +384,14 @@ pub struct UiState {
     /// The session that was selected when the palette opened: its "session" commands were
     /// listed for that one and run for no other.
     pub palette_for: Option<SessionId>,
+    /// Slash commands found for the session `slash_for` (built-ins first); scanned by the
+    /// detail loader on a blocking thread, never by the reducer.
+    pub slash: Vec<crate::slash::SlashCmd>,
+    pub slash_for: Option<SessionId>,
+    /// Search-everything hits (PRs, Feed, Diary…) for the query `search_for`, put here by the
+    /// shell when its off-thread search finishes; listed after the commands and sessions.
+    pub search_hits: Vec<crate::palette::PaletteItem>,
+    pub search_for: String,
     /// The selection was just moved by the app, not by you (the selected session left
     /// the board): answers are held back for a moment so a key cannot land on a session
     /// you were not looking at.
@@ -345,6 +408,8 @@ pub struct UiState {
     pub folded: BTreeSet<SessionId>,
     /// Sessions marked for a bulk action (`Space`).
     pub marked: BTreeSet<SessionId>,
+    /// A rail drag in progress (armed or started).
+    pub drag: Option<Drag>,
     /// Sessions that are archived (they sit in the "Archived" drawer of the rail).
     pub archived: BTreeSet<SessionId>,
     /// Rail scrolled by the wheel: index of the first row shown. `None` = the page that
@@ -354,17 +419,13 @@ pub struct UiState {
     pub term_back: usize,
     /// Light theme instead of dark.
     pub light_theme: bool,
+    /// Feedback drafts agents left (`neil feedback draft`), oldest first; they wait in the
+    /// needs-me queue until the user opens or discards them.
+    pub feedback_drafts: Vec<neil_runner::feedback::AgentDraft>,
     /// Notification trace as listed while it is open (newest first).
     pub notices: Vec<Notice>,
     /// Timestamp of the newest notification the trace has shown (bell badge counts newer).
     pub notices_seen: i64,
-    /// Slack thread following is available (the app has it on and a token): palette entries
-    /// and the top-bar badge only exist then.
-    pub slack_on: bool,
-    /// Followed threads, unread first (set through `actions::set_slack`).
-    pub slack: Vec<SlackThreadItem>,
-    /// The thread the highlight is on: it stays on it when the list reorders.
-    pub slack_pick: Option<i64>,
     /// Auto-advance: after an answer the selection moves to the next session that needs
     /// you (always on while the inbox is open). The answer hold applies after the move.
     pub advance: bool,
@@ -378,7 +439,9 @@ pub struct UiState {
     /// (see `paging.rs`). Reset when the selection changes.
     pub insp_top: usize,
     /// Search over the selected session's terminal history (kept after `Enter`).
-    pub search: String,
+    pub search: LineEdit,
+    /// Logical window width (px at 100 % zoom): wraps the text fields (`textfield::cols`).
+    pub win_w: f32,
     /// Matches as `back` offsets, newest first; refreshed by the shell, never by keys.
     pub search_matches: Vec<usize>,
     /// Current match (index into `search_matches`).
@@ -391,6 +454,10 @@ pub struct UiState {
     pub profile: String,
     /// Fleet narrowed to sessions of the active profile.
     pub profile_only: bool,
+    /// Running as `--instance NAME`: pinned to one profile, so switching is off.
+    pub profile_pinned: bool,
+    /// The performance overlay's latest sample (`None` while it is off).
+    pub perf: Option<crate::perf::PerfStats>,
     /// Palette commands contributed by enabled plugins granted `palette`.
     pub plugin_commands: Vec<PluginCommand>,
     /// First-run setup as the shell knows it. `None` (the default) leaves the setup palette
@@ -398,6 +465,38 @@ pub struct UiState {
     pub setup: Option<SetupInfo>,
     /// The config failed to load: sessions cannot start (onboarding S06).
     pub safe_mode: Option<SafeMode>,
+    /// The integrations hub as the shell knows it. `None` (the default): no hub, no palette
+    /// entries, no top-bar pill.
+    pub integrations: Option<crate::integrations::HubInfo>,
+    /// The "What can I do" overlay while it is open.
+    pub capabilities: Option<crate::capabilities::CapUi>,
+    /// The "Try cloud discovery" guide (`cloud_guide.rs`).
+    pub cloud_guide: Option<crate::cloud_guide::CloudGuide>,
+    /// The memory overlay (read-only) while it is open.
+    pub memory: Option<crate::views::diary::memory::MemoryUi>,
+    /// The "Send feedback to Neil" dialog while it is open.
+    pub feedback: Option<crate::feedback::FeedbackUi>,
+    /// The "Organize sessions" overlay while it is open (`organize.rs`).
+    pub organize: Option<crate::organize::OrganizeUi>,
+    /// The "Post to Slack thread" dialog while it is open (`slack_thread.rs`).
+    pub slack_thread: Option<crate::slack_thread::SlackThreadUi>,
+    /// The charts overlay while it is open.
+    pub charts: Option<crate::chart::ChartsUi>,
+    /// Session info panel (`Shift+S`) instead of the inspector.
+    pub info: bool,
+    /// Newest `/context` report read off each session's screen, and when.
+    pub ctx_seen: std::collections::HashMap<SessionId, crate::info::SeenContext>,
+    /// Files staged for the next message and images found in sessions' output
+    /// (`attach.rs`).
+    pub attach: crate::attach::Tray,
+    /// The view on screen (hub plan 3 §3.1) and the one before it (`` ` `` returns).
+    pub view: crate::registry::ViewId,
+    pub prev_view: crate::registry::ViewId,
+    /// State and data of the views other than Sessions (Sessions is the fields above).
+    /// Kept for the life of the process: nothing reloads on a switch.
+    pub hub: crate::views::Hub,
+    /// Cloud to local hand-off: request card, local terminal tab, result preview.
+    pub cloud_loop: crate::view::CloudLoop,
 }
 
 /// A palette command a plugin contributed (from its manifest; listing it never calls
@@ -475,6 +574,11 @@ pub struct SessionDetail {
     pub now: i64,
     /// Why the session is in its state (rule engine explanation, newest transition last).
     pub why: Why,
+    /// Configured environment the session was started in (`None`: not recorded).
+    pub environment: Option<String>,
+    /// This session's tokens per hour over the last 24 h: `(hour start, tokens)`, oldest
+    /// first, hours without use left out. Cache reads are not counted.
+    pub usage: Vec<(i64, u64)>,
 }
 
 /// The rule engine's explanation of a session, as plain data.
@@ -502,6 +606,12 @@ pub struct PrInfo {
     pub auto_merge: Option<bool>,
     pub mergeable: Option<String>,
     pub draft: Option<bool>,
+    /// From the last PR snapshot (older snapshots lack them: `None`).
+    pub title: Option<String>,
+    pub additions: Option<u64>,
+    pub deletions: Option<u64>,
+    pub head_ref: Option<String>,
+    pub checks_failing: Option<u32>,
 }
 
 impl Default for PrInfo {
@@ -519,6 +629,11 @@ impl Default for PrInfo {
             auto_merge: None,
             mergeable: None,
             draft: None,
+            title: None,
+            additions: None,
+            deletions: None,
+            head_ref: None,
+            checks_failing: None,
         }
     }
 }
@@ -575,7 +690,7 @@ pub struct HeaderBar {
     pub light: Light,
     pub state: String,
     pub repo: Option<String>,
-    pub context_pct: Option<u8>,
+    pub context: Option<neil_rules::ContextUsage>,
     pub age: String,
     pub status: String,
     pub needs_me: bool,
@@ -625,9 +740,9 @@ pub fn header(s: &SessionView) -> HeaderBar {
         light: s.facts.light,
         state: s.facts.state.clone(),
         repo: s.facts.repo.clone(),
-        context_pct: s.facts.context_pct,
+        context: s.facts.context,
         age: fmt_age(s.facts.age_secs),
-        status: s.facts.status.clone(),
+        status: crate::view::cloud_live(s).map_or_else(|| s.facts.status.clone(), str::to_string),
         needs_me: s.facts.state == "needs_me",
     }
 }
@@ -644,32 +759,22 @@ pub struct SetupInfo {
     pub dismissed: bool,
     /// `NEIL_NO_SETUP` is set: no badge (kiosks and tests). The palette entries stay.
     pub hidden: bool,
+    /// The setup status of the config as it is now (`None` until first evaluated).
+    pub checklist: Option<neil_core::onboard::Checklist>,
 }
 
 impl SetupInfo {
-    /// Optional steps still open ("Setup: continue (n left)").
+    /// Required and feature items still missing or broken.
     pub fn left(&self) -> usize {
-        self.state.remaining()
+        self.checklist
+            .as_ref()
+            .map_or(0, neil_core::onboard::Checklist::incomplete)
     }
 
-    /// First-pass steps (of four) answered or skipped, Claude by detection.
-    pub fn first_pass_done(&self) -> usize {
-        use neil_core::onboard::StepState;
-        crate::setup::STEPS
-            .iter()
-            .filter(|s| self.state.status(**s, &self.detected) != StepState::Open)
-            .count()
-    }
-
-    /// The top-bar badge: only while optional steps are open, not dismissed, not hidden.
+    /// The top-bar badge: while something is incomplete, not dismissed, not hidden.
     pub fn badge(&self) -> Option<String> {
-        (!self.hidden && !self.dismissed && self.left() > 0).then(|| {
-            format!(
-                "Setup {} of {}",
-                self.first_pass_done(),
-                crate::setup::STEPS.len()
-            )
-        })
+        let n = self.left();
+        (!self.hidden && !self.dismissed && n > 0).then(|| format!("Setup incomplete · {n}"))
     }
 }
 

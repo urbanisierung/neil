@@ -2,16 +2,176 @@ use crate::backend::*;
 use bytes::Bytes;
 use neil_core::ids::SessionId;
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize as PP, native_pty_system};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
+
+/// A program's request to switch bracketed paste on (DECSET 2004).
+const BRACKETED_ON: &[u8] = b"\x1b[?2004h";
+
+/// Input bytes queued for one session and not yet taken by its program. Beyond this, more
+/// input is refused (the program is not reading) instead of piling up without bound.
+const MAX_QUEUED: usize = 4 << 20;
+
+/// A session's input: a queue drained by the session's own writer thread, so a program that
+/// stops reading blocks only its own writes, never the caller or another session. One
+/// thread per session keeps the bytes in order.
+#[derive(Clone)]
+struct Input {
+    tx: std::sync::mpsc::Sender<Vec<u8>>,
+    queued: Arc<AtomicUsize>,
+}
+
+impl Input {
+    fn start(mut w: Box<dyn Write + Send>) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        let queued = Arc::new(AtomicUsize::new(0));
+        let q = queued.clone();
+        std::thread::spawn(move || {
+            // Ends once every sender is gone (the session was removed) or a write fails.
+            for chunk in rx {
+                let r = w.write_all(&chunk).and_then(|_| w.flush());
+                q.fetch_sub(chunk.len(), Ordering::AcqRel);
+                if let Err(e) = r {
+                    tracing::debug!("pty input closed: {e}");
+                    break;
+                }
+            }
+        });
+        Self { tx, queued }
+    }
+
+    /// Queues `bytes`; never blocks. One write larger than the bound is taken while the
+    /// queue is empty (a big paste), anything beyond it is refused.
+    fn send(&self, bytes: &[u8]) -> Result<(), BackendError> {
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        let n = bytes.len();
+        let before = self.queued.fetch_add(n, Ordering::AcqRel);
+        if before > 0 && before + n > MAX_QUEUED {
+            self.queued.fetch_sub(n, Ordering::AcqRel);
+            return Err(BackendError::Io(format!(
+                "input not taken: {before} bytes are still waiting for the program to read them"
+            )));
+        }
+        self.tx.send(bytes.to_vec()).map_err(|_| {
+            self.queued.fetch_sub(n, Ordering::AcqRel);
+            BackendError::Closed
+        })
+    }
+}
+
+/// Output read from a program and not yet taken by the session's consumer. Beyond this the
+/// oldest bytes are dropped: the reader never waits, so the program never blocks on its
+/// own output because Neil is slow (blocking audit B1). The screen keeps the newest output.
+const MAX_PENDING: usize = 16 << 20;
+/// Largest chunk handed to the consumer at once (pending output is coalesced up to this).
+const MAX_CHUNK: usize = 256 << 10;
+/// One `read` from the terminal.
+const READ_BUF: usize = 16 << 10;
+
+#[derive(Default)]
+struct PendingState {
+    chunks: VecDeque<Bytes>,
+    bytes: usize,
+    /// The program's output has ended (the reader stopped).
+    closed: bool,
+    /// The consumer is gone: output is read and thrown away.
+    gone: bool,
+    dropped: u64,
+}
+
+/// Between a session's reader thread (never blocks) and its forwarder thread (waits for the
+/// bounded output channel).
+#[derive(Default)]
+struct Pending {
+    st: Mutex<PendingState>,
+    ready: Condvar,
+}
+
+impl Pending {
+    fn lock(&self) -> std::sync::MutexGuard<'_, PendingState> {
+        self.st.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Reader side: queue `b`; drop the oldest output beyond [`MAX_PENDING`]. Never waits
+    /// for the consumer.
+    fn push(&self, b: &[u8]) {
+        let mut g = self.lock();
+        if g.gone {
+            return;
+        }
+        g.bytes += b.len();
+        g.chunks.push_back(Bytes::copy_from_slice(b));
+        let mut first_drop = false;
+        while g.bytes > MAX_PENDING
+            && let Some(old) = g.chunks.pop_front()
+        {
+            g.bytes -= old.len();
+            first_drop |= g.dropped == 0;
+            g.dropped += old.len() as u64;
+        }
+        drop(g);
+        if first_drop {
+            tracing::warn!("session output not taken in time: oldest output dropped");
+        }
+        self.ready.notify_one();
+    }
+
+    fn close(&self) {
+        self.lock().closed = true;
+        self.ready.notify_one();
+    }
+
+    /// Forwarder side: the next coalesced chunk (at most [`MAX_CHUNK`] unless one read was
+    /// larger); `None` once the output has ended and everything was taken.
+    fn take(&self) -> Option<Bytes> {
+        let mut g = self.lock();
+        loop {
+            if let Some(first) = g.chunks.pop_front() {
+                g.bytes -= first.len();
+                if g.chunks
+                    .front()
+                    .is_none_or(|n| first.len() + n.len() > MAX_CHUNK)
+                {
+                    return Some(first);
+                }
+                let mut out = Vec::with_capacity(MAX_CHUNK.min(g.bytes + first.len()));
+                out.extend_from_slice(&first);
+                while let Some(n) = g.chunks.front()
+                    && out.len() + n.len() <= MAX_CHUNK
+                {
+                    out.extend_from_slice(n);
+                    let n = g.chunks.pop_front().map_or(0, |n| n.len());
+                    g.bytes -= n;
+                }
+                return Some(Bytes::from(out));
+            }
+            if g.closed {
+                return None;
+            }
+            g = self.ready.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    fn consumer_gone(&self) {
+        let mut g = self.lock();
+        g.gone = true;
+        g.chunks.clear();
+        g.bytes = 0;
+    }
+}
 
 struct Entry {
     pid: u32,
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    input: Input,
+    /// Current size (`rows << 16 | cols`), read by the output thread's query responder.
+    size: Arc<AtomicU32>,
     killer: Box<dyn ChildKiller + Send + Sync>,
 }
 
@@ -21,8 +181,30 @@ pub struct PtyHost {
     map: Arc<Mutex<HashMap<SessionId, Entry>>>,
 }
 
+fn pack(rows: u16, cols: u16) -> u32 {
+    u32::from(rows) << 16 | u32::from(cols)
+}
+fn unpack(v: u32) -> (u16, u16) {
+    ((v >> 16) as u16, v as u16)
+}
+
 fn io<E: std::fmt::Display>(e: E) -> BackendError {
     BackendError::Io(e.to_string())
+}
+
+/// A UTF-8 `LANG` for the child when neither `LANG` nor `LC_ALL` is set (started from
+/// Finder or a desktop launcher). `TERM` / `COLORTERM` come from
+/// [`neil_core::config::process_env`] (`SESSION_TERM_ENV`), not from here.
+fn with_utf8_locale(mut cmd: CommandBuilder) -> CommandBuilder {
+    if cmd.get_env("LANG").is_none() && cmd.get_env("LC_ALL").is_none() {
+        let lang = if cfg!(target_os = "macos") {
+            "en_US.UTF-8"
+        } else {
+            "C.UTF-8"
+        };
+        cmd.env("LANG", lang);
+    }
+    cmd
 }
 
 impl PtyHost {
@@ -36,6 +218,19 @@ impl PtyHost {
         cmd: CommandBuilder,
         size: PtySize,
     ) -> Result<SpawnedSession, BackendError> {
+        self.spawn_command_paste(id, cmd, size, None)
+    }
+
+    /// Like [`Self::spawn_command`]; `paste` (if any) is written once the program has switched
+    /// bracketed paste on (`ESC [ ? 2004 h` in its output), i.e. once its input is ready.
+    /// Never written if it does not.
+    pub fn spawn_command_paste(
+        &self,
+        id: &SessionId,
+        cmd: CommandBuilder,
+        size: PtySize,
+        paste: Option<Vec<u8>>,
+    ) -> Result<SpawnedSession, BackendError> {
         let pair = native_pty_system()
             .openpty(PP {
                 rows: size.rows,
@@ -43,48 +238,108 @@ impl PtyHost {
                 pixel_width: 0,
                 pixel_height: 0,
             })
-            .map_err(|e| BackendError::Spawn(e.to_string()))?;
+            .map_err(|e| BackendError::Spawn(format!("could not open a terminal: {e:#}")))?;
         let mut child = pair
             .slave
-            .spawn_command(cmd)
-            .map_err(|e| BackendError::Spawn(e.to_string()))?;
+            .spawn_command(with_utf8_locale(cmd))
+            // `{:#}`: the whole cause chain (e.g. "No such file or directory"), not just the top.
+            .map_err(|e| BackendError::Spawn(format!("{e:#}")))?;
         drop(pair.slave);
         let pid = child.process_id().unwrap_or(0);
         let mut reader = pair.master.try_clone_reader().map_err(io)?;
         let writer = pair.master.take_writer().map_err(io)?;
         let killer = child.clone_killer();
+        let shared_size = Arc::new(AtomicU32::new(pack(size.rows, size.cols)));
+        // Registered before the threads start: a fast exit removes it, a ready program is
+        // pasted into through it.
+        self.map.lock().map_err(|_| BackendError::Closed)?.insert(
+            id.clone(),
+            Entry {
+                pid,
+                master: pair.master,
+                input: Input::start(writer),
+                size: shared_size.clone(),
+                killer,
+            },
+        );
         let (otx, orx) = mpsc::channel(256);
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let pending = Arc::new(Pending::default());
+        // Forwarder: the only thread that waits for the consumer (the bounded channel).
+        let fwd = pending.clone();
         std::thread::spawn(move || {
-            let mut buf = [0u8; 4096];
-            while let Ok(n) = reader.read(&mut buf) {
-                if n == 0
-                    || otx
-                        .blocking_send(Bytes::copy_from_slice(&buf[..n]))
-                        .is_err()
-                {
+            let _done = done_tx; // dropped when the last output was handed over
+            while let Some(b) = fwd.take() {
+                if otx.blocking_send(b).is_err() {
+                    fwd.consumer_gone();
                     break;
                 }
             }
+        });
+        let (pmap, psid) = (self.map.clone(), id.clone());
+        std::thread::spawn(move || {
+            let input = || {
+                pmap.lock()
+                    .ok()
+                    .and_then(|m| m.get(&psid).map(|e| e.input.clone()))
+            };
+            // Answers the program's terminal queries (DA1, cursor position, colours, ...)
+            // here, in output order, so the cursor reported is where the program left it.
+            let mut responder = neil_vt::Responder::new(neil_vt::Size {
+                rows: size.rows,
+                cols: size.cols,
+            });
+            let mut known_size = pack(size.rows, size.cols);
+            let mut paste = paste;
+            let mut seen = Vec::<u8>::new();
+            let mut buf = vec![0u8; READ_BUF];
+            // Never waits for anything but the program: replies and pasted input are queued
+            // (see [`Input`]), output goes to `pending` (see [`Pending::push`]).
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                if paste.is_some() {
+                    // The tail of the previous read too: the sequence may be split.
+                    seen.extend_from_slice(&buf[..n]);
+                    if seen.windows(BRACKETED_ON.len()).any(|w| w == BRACKETED_ON) {
+                        if let (Some(p), Some(input)) = (paste.take(), input()) {
+                            let _ = input.send(&p);
+                        }
+                    } else {
+                        let keep = seen.len().saturating_sub(BRACKETED_ON.len() - 1);
+                        seen.drain(..keep);
+                    }
+                }
+                let now = shared_size.load(Ordering::Acquire);
+                if now != known_size {
+                    known_size = now;
+                    let (rows, cols) = unpack(now);
+                    responder.resize(neil_vt::Size { rows, cols });
+                }
+                let replies = responder.feed(&buf[..n]);
+                if !replies.is_empty()
+                    && let Some(input) = input()
+                {
+                    let _ = input.send(&replies);
+                }
+                pending.push(&buf[..n]);
+            }
+            pending.close();
         });
         let (etx, erx) = oneshot::channel();
         let map = self.map.clone();
         let sid = id.clone();
         std::thread::spawn(move || {
             let code = child.wait().ok().map(|s| s.exit_code() as i32);
+            // Let the last output (often the reason it stopped) reach the channel before the
+            // exit is reported. Bounded: a grandchild may keep the terminal open.
+            let _ = done_rx.recv_timeout(Duration::from_millis(500));
             if let Ok(mut m) = map.lock() {
                 m.remove(&sid);
             }
             let _ = etx.send(ExitStatus { code });
         });
-        self.map.lock().map_err(|_| BackendError::Closed)?.insert(
-            id.clone(),
-            Entry {
-                pid,
-                master: pair.master,
-                writer,
-                killer,
-            },
-        );
         Ok(SpawnedSession {
             pid,
             output: orx,
@@ -102,15 +357,15 @@ impl PtyHost {
             .ok_or_else(|| BackendError::NotFound(id.clone()))?)
     }
 
+    /// Queues `bytes` for the session's program, in order; never blocks (see [`Input`]).
+    /// An error when the session is gone or its program has stopped taking input.
     pub fn write(&self, id: &SessionId, bytes: &[u8]) -> Result<(), BackendError> {
-        self.with(id, |e| {
-            e.writer.write_all(bytes).map_err(io)?;
-            e.writer.flush().map_err(io)
-        })
+        self.with(id, |e| Ok(e.input.clone()))?.send(bytes)
     }
 
     pub fn resize(&self, id: &SessionId, rows: u16, cols: u16) -> Result<(), BackendError> {
         self.with(id, |e| {
+            e.size.store(pack(rows, cols), Ordering::Release);
             e.master
                 .resize(PP {
                     rows,
@@ -141,11 +396,12 @@ impl PtyHost {
         let Entry {
             pid,
             master,
-            writer,
+            input,
+            size: _,
             mut killer,
         } = e;
         let tree = crate::tree::descendants(pid);
-        drop(writer);
+        drop(input);
         drop(master);
         crate::tree::signal_tree(pid, &tree, false);
         std::thread::spawn(move || {

@@ -8,6 +8,51 @@ version = "0.2.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
+# Release profile: small and fast. Measured in docs/BENCHMARKS.md ("Release profile").
+# `panic` stays "unwind" on purpose: neil-rules wraps the CEL parser and evaluator in
+# `catch_unwind` (user rules must not take the app down) and `Drop` impls kill helper
+# processes and join plugin threads. See docs/BENCHMARKS.md.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+debug = 0
+
+# Hot paths stay at opt-level 3 (frame view-model, terminal feed/probe, rules, SQLite).
+[profile.release.package.neil-vt]
+opt-level = 3
+[profile.release.package.neil-rules]
+opt-level = 3
+[profile.release.package.neil-board]
+opt-level = 3
+[profile.release.package.neil-storage]
+opt-level = 3
+[profile.release.package.neil-ui]
+opt-level = 3
+[profile.release.package.cel-interpreter]
+opt-level = 3
+[profile.release.package.libsqlite3-sys]
+opt-level = 3
+[profile.release.package.vt100]
+opt-level = 3
+[profile.release.package.vte]
+opt-level = 3
+[profile.release.package.unicode-width]
+opt-level = 3
+[profile.release.package.regex]
+opt-level = 3
+[profile.release.package.regex-automata]
+opt-level = 3
+[profile.release.package.regex-syntax]
+opt-level = 3
+[profile.release.package.memchr]
+opt-level = 3
+[profile.release.package.aho-corasick]
+opt-level = 3
+[profile.release.package.neil-core]
+opt-level = 3
+
 [workspace.lints.clippy]
 all = "warn"
 
@@ -22,9 +67,11 @@ tempfile = { version = "3.27.0" }
 thiserror = { version = "2.0.21" }
 time = { version = "0.3.55", features = ["serde","formatting","parsing"] }
 tokio = { version = "1.54.1", features = ["sync"] }
+notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 toml = { version = "1.2.3" }
 uuid = { version = "1.29.3", features = ["v7","serde"] }
 vt100 = "0.18.1"
+smol_str = "0.3.7"
 portable-pty = "0.9.0"
 async-trait = "0.1.92"
 bytes = "1.12.2"
@@ -36,6 +83,8 @@ neil-rules = { path = "crates/neil-rules" }
 zeroize = "1"
 static_assertions = "1"
 neil-runner = { path = "crates/neil-runner" }
+neil-subscribe = { path = "crates/neil-subscribe" }
+schemars = { version = "1.2.3", default-features = false, features = ["derive", "std"] }
 keyring = { version = "3", features = ["apple-native","windows-native","linux-native"] }
 neil-storage = { path = "crates/neil-storage" }
 neil-backend = { path = "crates/neil-backend" }
@@ -52,3 +101,7 @@ neil-workflow = { path = "crates/neil-workflow" }
 neil-tools = { path = "crates/neil-tools" }
 jiff = { version = "1.1.0", default-features = false, features = ["std", "tzdb-bundle-always"] }
 neil-anu = { path = "crates/neil-anu" }
+
+[patch.crates-io]
+# Local perf patch (O(1) Grid::visible_row); see vendor/vt100/PATCH.md
+vt100 = { path = "vendor/vt100" }

@@ -15,6 +15,68 @@ pub enum GhError {
     Policy(#[from] PolicyError),
 }
 
+impl GhError {
+    /// `Some(reason)` when no `gh` call can work until the user acts: `gh` is not
+    /// installed / not on `PATH`, or has no login. Other errors are per call.
+    pub fn unavailable(&self) -> Option<&'static str> {
+        match self {
+            GhError::Runner(RunnerError::Io(e))
+                if e.contains("No such file") || e.contains("not found") =>
+            {
+                Some("gh not found on PATH: install the GitHub CLI")
+            }
+            GhError::Runner(RunnerError::Exit { stderr, .. })
+                if [
+                    "gh auth login",
+                    "not logged in",
+                    "authentication required",
+                    "HTTP 401",
+                ]
+                .iter()
+                .any(|m| stderr.contains(m)) =>
+            {
+                Some("gh is not authenticated: run `gh auth login`")
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Pull request links `https://github.com/<owner>/<repo>/pull/<n>` in `text`, first
+/// mention first, each PR once. Only exact links count (no issue links, other hosts or
+/// trailing garbage after the number).
+pub fn pr_refs_in(text: &str) -> Vec<PrRef> {
+    const P: &str = "https://github.com/";
+    let mut out: Vec<PrRef> = vec![];
+    for (i, _) in text.match_indices(P) {
+        let rest = &text[i + P.len()..];
+        let mut it = rest.splitn(4, '/');
+        let (Some(o), Some(r), Some("pull"), Some(tail)) =
+            (it.next(), it.next(), it.next(), it.next())
+        else {
+            continue;
+        };
+        let digits: &str = &tail[..tail
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(tail.len())];
+        let after = tail[digits.len()..].chars().next();
+        if digits.is_empty() || after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+            continue;
+        }
+        let (Ok(repo), Ok(number)) = (
+            format!("{o}/{r}").parse::<RepoSlug>(),
+            digits.parse::<u64>(),
+        ) else {
+            continue;
+        };
+        let pr = PrRef { repo, number };
+        if !out.contains(&pr) {
+            out.push(pr);
+        }
+    }
+    out
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrSnapshot {
     pub number: u64,
@@ -30,6 +92,18 @@ pub struct PrSnapshot {
     pub mergeable: Option<String>,
     pub head_sha: String,
     pub comments: u32,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub additions: Option<u64>,
+    #[serde(default)]
+    pub deletions: Option<u64>,
+    /// Head branch name (`headRefName`).
+    #[serde(default)]
+    pub head_ref: Option<String>,
+    /// Number of failing/cancelled checks; `None` until checks are parsed.
+    #[serde(default)]
+    pub checks_failing: Option<u32>,
 }
 
 fn parse(json: &str) -> Result<Value, GhError> {
@@ -68,14 +142,25 @@ pub fn parse_pr_view(json: &str) -> Result<PrSnapshot, GhError> {
         mergeable: opt_str(&v["mergeable"]),
         head_sha: v["headRefOid"].as_str().unwrap_or_default().into(),
         comments: v["comments"].as_array().map_or(0, |a| a.len() as u32),
+        title: v["title"].as_str().unwrap_or_default().into(),
+        additions: v["additions"].as_u64(),
+        deletions: v["deletions"].as_u64(),
+        head_ref: opt_str(&v["headRefName"]),
+        checks_failing: None,
     })
 }
 
 /// Aggregates `gh pr checks --json name,state,bucket`: any fail/cancel ⇒ failure,
 /// else any pending ⇒ pending, else success; empty ⇒ none.
 pub fn parse_checks(json: &str) -> Result<String, GhError> {
+    parse_checks_detail(json).map(|(s, _)| s)
+}
+
+/// Like [`parse_checks`], also returning the number of fail/cancel checks
+/// (`None` for empty input or an empty array).
+pub fn parse_checks_detail(json: &str) -> Result<(String, Option<u32>), GhError> {
     if json.trim().is_empty() {
-        return Ok("none".into());
+        return Ok(("none".into(), None));
     }
     let v = parse(json)?;
     let a = v
@@ -85,16 +170,20 @@ pub fn parse_checks(json: &str) -> Result<String, GhError> {
         .iter()
         .map(|c| c["bucket"].as_str().unwrap_or("pending"))
         .collect();
-    Ok(if buckets.is_empty() {
+    let failing = buckets
+        .iter()
+        .filter(|b| matches!(**b, "fail" | "cancel"))
+        .count() as u32;
+    let agg = if buckets.is_empty() {
         "none"
-    } else if buckets.iter().any(|b| matches!(*b, "fail" | "cancel")) {
+    } else if failing > 0 {
         "failure"
     } else if buckets.iter().any(|b| !matches!(*b, "pass" | "skipping")) {
         "pending"
     } else {
         "success"
-    }
-    .into())
+    };
+    Ok((agg.into(), (!buckets.is_empty()).then_some(failing)))
 }
 
 pub struct GhClient<E: Exec> {
@@ -127,8 +216,28 @@ impl<E: Exec> GhClient<E> {
                 stderr: c.stderr,
             }));
         }
-        s.checks = parse_checks(&c.stdout)?;
+        (s.checks, s.checks_failing) = parse_checks_detail(&c.stdout)?;
         Ok(s)
+    }
+
+    /// The lowest-numbered PR (any state) that mentions cloud session `session`.
+    pub async fn find_session_pr(
+        &self,
+        repo: &RepoSlug,
+        session: &neil_runner::CloudSessionRef,
+    ) -> Result<Option<u64>, GhError> {
+        let o = self
+            .runner
+            .run(Shape::GhPrSearch {
+                repo: repo.clone(),
+                session: session.clone(),
+            })
+            .await?;
+        let v = parse(&o.stdout)?;
+        let a = v
+            .as_array()
+            .ok_or_else(|| GhError::Parse("list not an array".into()))?;
+        Ok(a.iter().filter_map(|p| p["number"].as_u64()).min())
     }
 
     pub async fn find_pr(

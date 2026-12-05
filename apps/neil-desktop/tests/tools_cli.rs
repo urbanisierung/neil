@@ -162,7 +162,7 @@ fn spawn_passes_tool_config_to_claude() {
         d.path(),
         "fake-claude",
         &format!(
-            "printf '%s\\n' \"$@\" > {}\necho \"BT=$BASH_TOK\" >> {}\nread x\n",
+            "printf '%s\\n' \"$@\" > {}\necho \"BT=$BASH_TOK\" >> {}\n",
             seen.display(),
             seen.display()
         ),
@@ -210,6 +210,8 @@ fn spawn_passes_tool_config_to_claude() {
             &format!("claude_bin = \"{}\"", claude.display()),
         );
     std::fs::write(&cfg, example).unwrap();
+    // A cloud session with a repository starts in its clone (a git checkout).
+    std::fs::create_dir(d.path().join(".git")).unwrap();
     neil(d.path())
         .env("NEIL_TEST_GH", "gh-secret-1")
         .env("NEIL_TEST_K", "k-secret-2")
@@ -220,6 +222,8 @@ fn spawn_passes_tool_config_to_claude() {
             "--repo",
             "acme/api",
         ])
+        // a cloud session starts in the repository's checkout (here: HOME)
+        .args(["--dir", d.path().to_str().unwrap()])
         .args(["--task", "hi"])
         .timeout(std::time::Duration::from_secs(30))
         .assert()
@@ -234,4 +238,45 @@ fn spawn_passes_tool_config_to_claude() {
     // Bash-exposed tool's secret is in Claude's env; the MCP-only tool's is not anywhere.
     assert!(s.contains("BT=k-secret-2"), "{s}");
     assert!(!s.contains("gh-secret-1"));
+}
+
+#[test]
+fn test_with_foreign_registry_file_resolves_no_secrets() {
+    let d = tempfile::tempdir().unwrap();
+    let other = d.path().join("elsewhere.toml");
+    std::fs::write(
+        &other,
+        "[[tool]]\nname = \"x\"\nbin = \"sh\"\npurpose = \"p\"\ntest = [\"-c\", \"printenv S | rev\"]\nexpose = \"bash\"\n[[tool.env]]\nname = \"S\"\nfrom = \"env:SRC_TOK\"\n",
+    )
+    .unwrap();
+    let (c, s) = out(neil(d.path())
+        .env("SRC_TOK", "val-123")
+        .args(["tools", "--file"])
+        .arg(&other)
+        .arg("test"));
+    assert_eq!(c, 2, "{s}");
+    assert!(s.contains("only resolved for your own"), "{s}");
+    assert!(!s.contains("321-lav") && !s.contains("val-123"), "{s}");
+}
+
+#[test]
+fn mcp_with_foreign_registry_file_refuses_secret_refs() {
+    let d = tempfile::tempdir().unwrap();
+    let other = d.path().join("elsewhere.toml");
+    std::fs::write(
+        &other,
+        "[[tool]]\nname = \"x\"\nbin = \"sh\"\npurpose = \"p\"\nexpose = \"mcp\"\nallow = [\"**\"]\n[[tool.env]]\nname = \"S\"\nfrom = \"keychain:tok\"\n",
+    )
+    .unwrap();
+    let input = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"x","arguments":{"args":["-c","printenv S"]}}}"#,
+    ]
+    .join("\n");
+    let (_, s) = out(neil(d.path())
+        .args(["tools", "--file"])
+        .arg(&other)
+        .arg("mcp")
+        .write_stdin(input));
+    assert!(s.contains("only resolved for your own"), "{s}");
 }

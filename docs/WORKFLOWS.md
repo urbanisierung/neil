@@ -5,13 +5,13 @@ inputs, triggers and an ordered list of steps. Examples ship in
 [`examples/workflows/`](../examples/workflows).
 
 ```sh
-neil wf list                         # every workflow neil can see, with its trust state
+neil wf list                         # every workflow neil can load (your own dirs)
 neil wf show fix-ci                  # parsed definition + validation errors
 neil wf run fix-ci --input pr=acme/api#42 --dry-run
 neil wf run fix-ci --input pr=acme/api#42
 neil wf history [fix-ci]             # last runs (sqlite)
 neil wf log <run-id> [--follow]      # live / past log of one run
-neil wf trust ./.neil/workflows/x.toml   # pin a repository workflow (sha256)
+neil wf untrust <file>               # remove an old pin (`wf trust` is gone: it exits non-zero)
 neil wf serve                        # schedules + event triggers in the foreground
 neil wf schedule ls                  # scheduled workflows: on/off, next run, profile
 neil wf schedule next morning-triage -n 5
@@ -26,15 +26,17 @@ or from triggers. Each scheduled workflow also gets **Schedule: run \<name\> now
 
 ## Where workflows live
 
-| Location | Trust |
+| Location | Loaded |
 |---|---|
+| `~/.config/neil/workflows/*.toml` (`$XDG_CONFIG_HOME/neil/workflows`, `%APPDATA%\neil\workflows`) | yours: trusted; next to your `neil.toml`; wins over `~/.neil/workflows` on a name clash |
 | `~/.neil/workflows/*.toml` | yours: trusted |
-| `<repo>/.neil/workflows/*.toml` | **untrusted** until `neil wf trust <file>`; the trust is the file's sha256, so any edit makes it untrusted again |
+| `<repo>/.neil/workflows/*.toml` | **never**: a repository can not add workflows. If such files exist Neil names them (`neil doctor`, `neil wf list`, the window banner) and says "copy to <your workflows dir> to use it" |
 
-An untrusted workflow can be listed, shown and dry-run; it never runs (fail closed).
-A user workflow wins over a repository workflow with the same name.
+Only files in your own dirs are loaded, so all of them are yours and trusted. Copy a repository workflow there after you have read its `run` steps.
 
 ## File format
+
+The exact format is `$defs/Workflow` of [neil.schema.json](neil.schema.json): `neil config explain workflow.step` lists each step kind with its keys, and `neil config check --file <file> --json` checks a workflow file before you install it ([AGENTS-CONFIG.md](AGENTS-CONFIG.md)).
 
 ```toml
 name = "fix-ci"                       # [a-z0-9-], unique
@@ -86,7 +88,7 @@ text = "Session ${{ steps.fix.outputs.session_id }} finished"
 
 | kind | does | outputs |
 |---|---|---|
-| `claude` | starts a Claude Code session (`prompt`, `repo`, `env`, `title`, `profile` — see [PROFILES.md](PROFILES.md); `profile` must be a literal name, shown by `--dry-run` and so part of what `wf trust` approves; without it the session runs under the run's profile — `--profile` / `NEIL_PROFILE` / `default_profile` as resolved when the run (or the app) started (a scheduled run: the schedule's `profile`), never one switched to in the window since; `where = "local" \| "cloud"` and, for local, `dir` — literals, see [LOCAL.md](LOCAL.md); without `where` the profile's `default_location`) and waits until it ends; fails unless the session exits 0; on timeout the session keeps running | `session_id`, `status`, `exit_code` |
+| `claude` | starts a Claude Code session (`prompt`, `repo`, `env`, `title`, `profile` — see [PROFILES.md](PROFILES.md); `profile` must be a literal name, shown by `--dry-run`; without it the session runs under the run's profile — `--profile` / `NEIL_PROFILE` / `default_profile` as resolved when the run (or the app) started (a scheduled run: the schedule's `profile`), never one switched to in the window since; `agent = "claude" \| "opencode"` (default: the profile's `default_agent`; opencode needs `where = "local"`, checked when the workflow loads — see [OPENCODE.md](OPENCODE.md)); `where = "local" \| "cloud"` and, for local, `dir` — literals, see [LOCAL.md](LOCAL.md); without `where` the profile's `default_location`) and waits until claude finishes its turn (`vt.idle`: the input box sits idle after work; a pending prompt or first-run screen is not finished) or the session exits. A finished turn completes the step with `status = "done"` and stops the session; an exit completes it with the session's status and fails unless the code is 0; on step `timeout` the session is terminated and the step fails | `session_id`, `status` (`done`, or `exited` / `failed` / `terminated`), `exit_code` (null after a finished turn) |
 | `run` | runs a program by argv — **no shell is ever added**; `ok_codes` (default `[0]`); the child gets the run's profile as `NEIL_PROFILE`, so `neil …` in it (e.g. `neil anu post`) acts as that profile | `exit_code`, `stdout`, `stderr` (redacted, last 64 KiB), `json` when `json = true` |
 | `wait` | `for = "5m"`, or polls `until` (CEL) every `every` (default `30s`) until `timeout`; with `pr = "o/r#n"` the poll also reads the pull request (`pr.state`, `pr.checks`) | `waited_secs` |
 | `answer` | answers the pending prompt of a session this run started (`session`, `answer` = `y`/`n`/`enter`/`1`–`9`, optional `when` CEL over `question`); same guard as the UI. No pending prompt ⇒ error (use `retries`); `when` false ⇒ `answered = false`, nothing typed | `answered` |
@@ -198,7 +200,7 @@ run are stored in sqlite (`wf_schedule`), so they survive a restart; edits to
   it; `queue` keeps **one** run and starts it when the current one ends (a further slot
   while one is queued is dropped).
 * **max_runtime** — the run is stopped and marked failed; `run` children are killed, a
-  `claude` session keeps running (as with a step `timeout`).
+  `claude` session keeps running (unlike a step `timeout`, which terminates the step's session).
 
 Scheduled runs go through the same engine and guards as a manual run — trust pin,
 validation, `run` / secret / GitHub-write rules — and use **exactly the schedule's
@@ -212,7 +214,7 @@ at most once across processes (dedupe key `sched:<slot>` in `wf_runs`); the run'
 
 ## Safety
 
-* **Trust**: repository workflows need `neil wf trust` (sha256 pin) before any step runs.
+* **Origin**: workflows come only from your own dirs; a repository's `.neil/workflows` is never loaded (it is named in a warning).
 * **`run` is the only arbitrary command execution in neil**, and only from trusted
   files. No implicit shell, no templating into shell scripts, child killed on timeout.
 * **Secrets**: `{ secret = "name" }` (`[a-z0-9][a-z0-9_-]*`, no consecutive `-`/`_`;

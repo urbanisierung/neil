@@ -51,6 +51,7 @@ pub fn PillView(pill: Pill, chip: bool, onaction: EventHandler<Action>) -> Eleme
     rsx! {
         span {
             class: "{kind}{on}{click}",
+            title: crate::profiles::pill_tip(&pill),
             onclick: move |_| {
                 if let Some(a) = action.clone() {
                     onaction.call(a);
@@ -110,6 +111,14 @@ pub fn DecisionCard(d: DecisionView, onaction: EventHandler<Action>) -> Element 
     }
 }
 
+/// The logical window width the shell last saw (a reasonable default before the first tick).
+fn win_w() -> f32 {
+    try_use_context::<Signal<crate::model::UiState>>()
+        .map(|u| u.read().win_w)
+        .filter(|w| *w > 100.0)
+        .unwrap_or(1200.0)
+}
+
 fn cur(on: bool) -> &'static str {
     if on { " cur" } else { "" }
 }
@@ -128,20 +137,19 @@ fn strip_number(label: &str, keyed: bool) -> &str {
 
 #[component]
 pub fn Palette(p: PaletteView, onaction: EventHandler<Action>) -> Element {
+    let win_w = win_w();
     let shown = p.items.len();
     rsx! {
         div { class: "overlay overlay-top",
             div { class: "palette",
                 div { class: "palette-input",
                     span { class: "prompt-label", "›" }
-                    if p.query.is_empty() {
-                        span { class: "caret caret-first" }
-                        span { class: "palette-ph", "Type a command or a session name" }
-                    } else {
-                        span { class: "prompt-buf", "{p.query}" }
-                        span { class: "caret" }
+                    TextField {
+                        edit: p.query.clone(),
+                        placeholder: Some("Type a command or a session name".to_string()),
+                        cols: crate::textfield::cols_px((win_w * 0.92).min(620.0) - 32.0 - 170.0),
+                        click: true,
                     }
-                    span { class: "spacer" }
                     span { class: "palette-count", "{p.total} results" }
                 }
                 if p.items.is_empty() {
@@ -178,6 +186,114 @@ pub fn Palette(p: PaletteView, onaction: EventHandler<Action>) -> Element {
                 }
                 if p.total > shown {
                     div { class: "palette-more", "{p.total - shown} more — keep typing to narrow" }
+                }
+            }
+        }
+    }
+}
+
+/// The new-session dialog: a centered form over a dimmed backdrop. Every key goes to it
+/// while it is open (the reducer's wizard mode), so focus cannot leave; Esc closes it.
+#[component]
+pub fn NewSession(f: crate::wizard::FormView, onaction: EventHandler<Action>) -> Element {
+    use crate::wizard::RowState;
+    let win_w = win_w();
+    let p = f.active.clone();
+    rsx! {
+        div { class: "overlay",
+            div { class: "modal newsession", role: "dialog", aria_modal: "true", aria_label: "{f.title}",
+                div { class: "ns-head",
+                    span { class: "modal-title", "{f.title}" }
+                    if let Some(pr) = f.profile.clone() {
+                        span { class: "tag", "as {pr}" }
+                    }
+                    span { class: "spacer" }
+                    span { class: "btn", onclick: move |_| onaction.call(Action::Cancel),
+                        span { class: "kbd", "Esc" }
+                        span { class: "btn-label", "cancel" }
+                    }
+                }
+                div { class: "ns-fields",
+                    for (i, r) in f.rows.iter().cloned().enumerate() {
+                        div {
+                            class: match r.state {
+                                RowState::Active => "ns-row on",
+                                RowState::Todo => "ns-row todo",
+                                RowState::Auto => "ns-row auto",
+                                RowState::Done => "ns-row done",
+                            },
+                            key: "{i}{r.label}",
+                            span { class: "ns-label", "{r.label}" }
+                            if r.state == RowState::Active {
+                                span { class: if f.multiline { "ns-value multi" } else { "ns-value" },
+                                    TextField {
+                                        edit: p.buf.clone(),
+                                        placeholder: p.placeholder.clone(),
+                                        cols: crate::textfield::cols_for(&crate::model::Mode::Wizard, win_w),
+                                        click: true,
+                                    }
+                                }
+                            } else {
+                                span { class: "ns-value ns-static", "{r.value}" }
+                            }
+                        }
+                        if r.state == RowState::Active {
+                            if let Some(msg) = f.problem.clone() {
+                                div { class: "prompt-problem ns-problem", role: "alert", "{msg}" }
+                            }
+                            if p.list {
+                                div { class: "choice-list ns-choices",
+                                    for (j, c) in p.choices.iter().cloned().enumerate() {
+                                        div { class: "choice-item", key: "{c}",
+                                            if p.found_at == Some(j) {
+                                                div { class: "choice-divider", "Found" }
+                                            }
+                                            div {
+                                                class: if p.picked == Some(j) { "choice-row on click" } else { "choice-row click" },
+                                                onclick: {
+                                                    let c = c.clone();
+                                                    move |_| onaction.call(Action::PickChoice(c.clone()))
+                                                },
+                                                if p.tags.get(j).map(String::as_str) == Some("new") {
+                                                    span { class: "choice-label", "Use {c}" }
+                                                } else {
+                                                    span { class: "choice-label", "{c}" }
+                                                }
+                                                if let Some(t) = p.tags.get(j).filter(|t| !t.is_empty() && t.as_str() != "new") {
+                                                    span { class: "tag", "{t}" }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if let Some(n) = p.note.clone() {
+                                        div { class: "choice-note", "{n}" }
+                                    }
+                                }
+                            } else if !p.choices.is_empty() {
+                                div { class: "choices ns-choices",
+                                    for (j, c) in p.choices.iter().cloned().enumerate() {
+                                        span {
+                                            class: if p.picked == Some(j) { "chip on click" } else { "chip click" },
+                                            key: "{c}",
+                                            onclick: {
+                                                let c = c.clone();
+                                                move |_| onaction.call(Action::PickChoice(c.clone()))
+                                            },
+                                            "{c}"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                div { class: "ns-foot",
+                    for (k, l) in f.hints.iter().cloned() {
+                        span { class: "ns-hint", key: "{k}",
+                            span { class: "kbd", "{k}" }
+                            span { class: "btn-label", "{l}" }
+                        }
+                    }
                 }
             }
         }
@@ -290,58 +406,11 @@ pub fn WfLog(lines: Vec<String>, onaction: EventHandler<Action>) -> Element {
     }
 }
 
-/// Followed Slack threads: unread first. Text is redacted and clipped by the view-model.
-#[component]
-pub fn SlackThreads(v: crate::SlackView, onaction: EventHandler<Action>) -> Element {
-    let shown = v.rows.len();
-    rsx! {
-        div { class: "overlay overlay-top",
-            div { class: "palette", role: "dialog", aria_label: "Slack threads",
-                div { class: "palette-input",
-                    span { class: "modal-title", "Slack threads" }
-                    span { class: "spacer" }
-                    span { class: "palette-count", "{v.unread_total} unread · {v.total} followed" }
-                }
-                if v.rows.is_empty() {
-                    div { class: "palette-empty",
-                        "No followed threads. Use the command palette: “Slack: follow thread link”."
-                    }
-                }
-                div { class: "palette-list",
-                    for (i, r) in v.rows.into_iter().enumerate() {
-                        div {
-                            class: if i == v.picked { "pal pal-notice on" } else { "pal pal-notice" },
-                            key: "{r.id}",
-                            role: "option",
-                            aria_label: "{r.title}, {r.unread} unread, {r.author}: {r.preview}, {r.ago}",
-                            onclick: move |_| onaction.call(Action::PickHit(v.start + i)),
-                            span { class: "pal-kind",
-                                if r.unread > 0 {
-                                    span { class: "tag tag-warn", "{r.unread}" }
-                                }
-                            }
-                            span { class: "pal-label", "{r.title}" }
-                            if r.claude_active {
-                                span { class: "tag", "claude" }
-                            }
-                            span { class: "pal-detail", "{r.author}: {r.preview}" }
-                            span { class: "palette-count", "{r.ago}" }
-                        }
-                    }
-                }
-                if v.total > shown {
-                    div { class: "palette-more", "{v.total - shown} more" }
-                }
-            }
-        }
-    }
-}
-
 /// anu compose box / preview. Lines are shown verbatim (the preview already carries the
 /// redaction notes and the confirm code); keys do the rest (Enter / Esc).
 #[component]
 pub fn AnuCompose(v: crate::AnuView) -> Element {
-    let last = v.lines.len().saturating_sub(1);
+    let win_w = win_w();
     rsx! {
         div { class: "overlay overlay-top",
             div { class: "palette", role: "dialog", aria_label: "{v.title}",
@@ -351,11 +420,16 @@ pub fn AnuCompose(v: crate::AnuView) -> Element {
                     span { class: "palette-count", "{v.identity}" }
                 }
                 div { class: if v.preview { "anu-body anu-preview" } else { "anu-body" },
-                    for (i, l) in v.lines.iter().enumerate() {
-                        div { class: "anu-line", key: "{i}",
-                            span { class: "prompt-buf", "{l}" }
-                            if !v.preview && i == last {
-                                span { class: "caret" }
+                    if let Some(e) = v.edit.clone() {
+                        TextField {
+                            edit: e,
+                            cols: crate::textfield::cols_for(&crate::model::Mode::AnuCompose { buf: Default::default() }, win_w),
+                            click: true,
+                        }
+                    } else {
+                        for (i, l) in v.lines.iter().enumerate() {
+                            div { class: "anu-line", key: "{i}",
+                                span { class: "prompt-buf", "{l}" }
                             }
                         }
                     }
@@ -366,23 +440,45 @@ pub fn AnuCompose(v: crate::AnuView) -> Element {
     }
 }
 
+/// The tab strip shared by the help overlay and "What can I do" (`help::tabs`).
+#[component]
+pub fn HelpTabs(tabs: Vec<crate::help::TabView>, onaction: EventHandler<crate::Action>) -> Element {
+    rsx! {
+        div { class: "help-tabs",
+            for t in tabs.into_iter() {
+                {
+                    let a = t.action.clone();
+                    rsx! {
+                        span {
+                            class: if t.active { "chip on click" } else { "chip click" },
+                            key: "{t.label}",
+                            onclick: move |_| onaction.call(a.clone()),
+                            "{t.label}"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Help overlay: maps `help::view` (sections, page, search) one to one.
 #[component]
-pub fn HelpOverlay(v: crate::help::HelpView) -> Element {
+pub fn HelpOverlay(v: crate::help::HelpView, onaction: EventHandler<crate::Action>) -> Element {
     use crate::help::HelpLine;
     rsx! {
         div { class: "overlay",
             div { class: "modal help",
                 div { class: "help-head",
                     span { class: "modal-title", "Keyboard shortcuts" }
+                    HelpTabs { tabs: v.tabs.clone(), onaction }
                     if let Some(m) = v.marker.as_ref() {
                         span { class: "tag", "{m}" }
                     }
                 }
                 div { class: "help-search",
                     span { class: "prompt-label", "search ›" }
-                    span { class: "prompt-buf", "{v.query}" }
-                    span { class: "caret" }
+                    TextField { edit: v.edit.clone(), cols: 28, click: true }
                     if !v.query.is_empty() {
                         span { class: "help-count", "{v.matches} of {v.total}" }
                     }
@@ -418,6 +514,137 @@ pub fn HelpOverlay(v: crate::help::HelpView) -> Element {
                         span { class: "hint", key: "{hn.keys}",
                             span { class: "kbd", "{hn.keys}" }
                             span { class: "hint-label", "{hn.label}" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The one text-field component: draws a [`LineEdit`](crate::lineedit::LineEdit)'s visible rows
+/// (`.tf-line`, one div per visual line), the selection (`.tf-sel`) and the caret between
+/// characters. `mask` draws `•` for every char (secrets) with the same caret and selection;
+/// `cols` > 0 crops a one-line field to the part around the caret; `click` makes a click
+/// place the caret (the field must be the focused one of the shared state).
+#[component]
+pub fn TextField(
+    edit: crate::lineedit::LineEdit,
+    #[props(default)] placeholder: Option<String>,
+    #[props(default)] mask: bool,
+    #[props(default)] cols: usize,
+    #[props(default)] click: bool,
+) -> Element {
+    use crate::textfield::{Piece, crop_line, mask_line, pieces};
+    let ui = try_use_context::<Signal<crate::model::UiState>>();
+    let multi = edit.multiline;
+    let lines: Vec<_> = edit
+        .view()
+        .into_iter()
+        .map(|l| if mask { mask_line(&l) } else { l })
+        .map(|l| if multi { l } else { crop_line(&l, cols) })
+        .collect();
+    let (up, down) = (edit.more_above(), edit.more_below());
+    let empty = edit.is_empty();
+    rsx! {
+        div { class: if multi { "tf tf-multi" } else { "tf" },
+            if up { div { class: "tf-more tf-up", "▲ more above" } }
+            for (row, l) in lines.into_iter().enumerate() {
+                div {
+                    class: "tf-line",
+                    key: "{row}",
+                    onclick: move |ev| {
+                        if click && let Some(mut ui) = ui {
+                            let x = ev.element_coordinates().x.max(0.0);
+                            let col = (x / (13.0 * 0.6)).floor() as usize;
+                            let shift = ev.modifiers().shift();
+                            crate::textfield::click(&mut ui.write(), row, col, shift);
+                        }
+                    },
+                    for (k, p) in pieces(&l).into_iter().enumerate() {
+                        match p {
+                            Piece::Text(t) => rsx! { span { key: "{k}", class: "tf-t", "{t}" } },
+                            Piece::Sel(t) => rsx! { span { key: "{k}", class: "tf-t tf-sel", "{t}" } },
+                            Piece::Caret => rsx! { span { key: "{k}", class: "caret tf-caret" } },
+                        }
+                    }
+                    if empty && row == 0 && let Some(ph) = placeholder.clone() {
+                        span { class: "setup-ph tf-ph", "{ph}" }
+                    }
+                }
+            }
+            if down { div { class: "tf-more tf-down", "▼ more below" } }
+        }
+    }
+}
+
+/// The bottom prompt bar (line input, wizard step, topic / learning input), shared by the
+/// Sessions center pane and the hub views.
+#[component]
+pub fn PromptBar(p: crate::view::PromptView, onaction: EventHandler<crate::Action>) -> Element {
+    let win_w = win_w();
+    // What the label, step tag and answered chips of the line take (7.8 px a char, 8 px gaps).
+    let chars = p.label.chars().count()
+        + p.step.as_ref().map_or(0, |s| s.chars().count() + 2)
+        + p.done
+            .iter()
+            .map(|(k, v)| k.chars().count() + v.chars().count() + 1)
+            .sum::<usize>();
+    let reserved = chars as f32 * 7.8 + 8.0 * (2 + p.done.len()) as f32;
+    rsx! {
+        div { class: "prompt",
+            div { class: "prompt-line",
+                if let Some(s) = p.step { span { class: "tag", "{s}" } }
+                for (k, v) in p.done.iter() {
+                    span { class: "prompt-done", key: "{k}", "{k} {v}" }
+                }
+                span { class: "prompt-label", "{p.label}" }
+                TextField {
+                    edit: p.buf.clone(),
+                    placeholder: p.placeholder.clone(),
+                    cols: crate::textfield::cols_px(crate::textfield::pane_px(win_w) - 32.0 - reserved),
+                    click: true,
+                }
+            }
+            if p.list {
+                div { class: "choice-list",
+                    for (i, c) in p.choices.iter().cloned().enumerate() {
+                      div { class: "choice-item", key: "{c}",
+                        if p.found_at == Some(i) {
+                            div { class: "choice-divider", "Found" }
+                        }
+                        div {
+                            class: if p.picked == Some(i) { "choice-row on click" } else { "choice-row click" },
+                            onclick: {
+                                let c = c.clone();
+                                move |_| onaction.call(Action::PickChoice(c.clone()))
+                            },
+                            if p.tags.get(i).map(String::as_str) == Some("new") {
+                                span { class: "choice-label", "Use {c}" }
+                            } else {
+                                span { class: "choice-label", "{c}" }
+                            }
+                            if let Some(t) = p.tags.get(i).filter(|t| !t.is_empty() && t.as_str() != "new") {
+                                span { class: "tag", "{t}" }
+                            }
+                        }
+                      }
+                    }
+                    if let Some(n) = p.note.clone() {
+                        div { class: "choice-note", "{n}" }
+                    }
+                }
+            } else if !p.choices.is_empty() {
+                div { class: "choices",
+                    for (i, c) in p.choices.into_iter().enumerate() {
+                        span {
+                            class: if p.picked == Some(i) { "chip on click" } else { "chip click" },
+                            key: "{c}",
+                            onclick: {
+                                let c = c.clone();
+                                move |_| onaction.call(Action::PickChoice(c.clone()))
+                            },
+                            "{c}"
                         }
                     }
                 }

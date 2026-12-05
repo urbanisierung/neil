@@ -27,6 +27,43 @@ fn drafts_dir(file: &Path) -> PathBuf {
     file.parent().unwrap_or(Path::new(".")).join("anu-drafts")
 }
 
+/// The confirm step needs a person: stdin and stderr must be a terminal. A steered session
+/// runs `neil` with pipes, so it neither sees the code nor can repeat it (SA-05). Debug
+/// builds accept `NEIL_ANU_ASSUME_TTY` so the CLI tests can drive the flow.
+fn interactive() -> bool {
+    use std::io::IsTerminal;
+    (std::io::stdin().is_terminal() && std::io::stderr().is_terminal())
+        || (cfg!(debug_assertions) && std::env::var_os("NEIL_ANU_ASSUME_TTY").is_some())
+}
+
+const NO_TTY: &str = "posting needs a confirmation from a person: run this from a terminal, \
+                      or confirm in the Neil app";
+
+/// The user's own `anu.toml`. `NEIL_ANU_FILE` only counts in debug builds: a session can
+/// set env vars for the `neil` it runs.
+fn user_anu_path() -> PathBuf {
+    if cfg!(debug_assertions) {
+        return AnuFile::default_path();
+    }
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+    };
+    base.unwrap_or_else(|| PathBuf::from("."))
+        .join("neil")
+        .join("anu.toml")
+}
+
+fn is_same_file(file: &Path, own: &Path) -> bool {
+    match (std::fs::canonicalize(file), std::fs::canonicalize(own)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
 fn valid_code(c: &str) -> bool {
     c.len() == 12
         && c.bytes()
@@ -37,10 +74,12 @@ fn valid_code(c: &str) -> bool {
 
 #[cfg(feature = "keychain")]
 fn keychain_get(account: &str) -> Result<Zeroizing<String>, String> {
-    keyring::Entry::new("neil", account)
+    let k = keyring::Entry::new("neil", account)
         .and_then(|e| e.get_password())
         .map(Zeroizing::new)
-        .map_err(|e| format!("keychain entry {account:?}: {e}"))
+        .map_err(|e| format!("keychain entry {account:?}: {e}"))?;
+    neil_runner::register_secret(&k);
+    Ok(k)
 }
 #[cfg(not(feature = "keychain"))]
 fn keychain_get(account: &str) -> Result<Zeroizing<String>, String> {
@@ -73,13 +112,14 @@ fn keychain_delete(account: &str) {
 fn keychain_delete(_account: &str) {}
 
 /// CLI key lookup: the scoped env override first, then the keychain. Fails closed.
+/// The key joins the process-wide redaction set.
 pub fn cli_key(profile: &str, identity: &str) -> Result<Zeroizing<String>, String> {
-    if let Some(v) = key_env_var(profile, identity).and_then(|n| std::env::var(n).ok())
-        && !v.is_empty()
-    {
-        return Ok(Zeroizing::new(v));
-    }
-    keychain_get(&key_account(profile, identity))
+    let k = match key_env_var(profile, identity).and_then(|n| std::env::var(n).ok()) {
+        Some(v) if !v.is_empty() => Zeroizing::new(v),
+        _ => keychain_get(&key_account(profile, identity))?,
+    };
+    neil_runner::register_secret(&k);
+    Ok(k)
 }
 
 fn api() -> Result<HttpApi> {
@@ -407,6 +447,9 @@ async fn post(file: &Path, profile: &str, p: AnuPost) -> Result<ExitCode> {
     let f = AnuFile::load(file)?;
     let dir = drafts_dir(file);
     if let Some(code) = &p.confirm {
+        if !interactive() {
+            return Err(anyhow!(NO_TTY));
+        }
         let d = load_draft(&dir, code)?;
         if d.profile != profile {
             return Err(anyhow!(
@@ -433,6 +476,18 @@ async fn post(file: &Path, profile: &str, p: AnuPost) -> Result<ExitCode> {
     let d = draft_from(&f, profile, &p, &text)?;
     let key = cli_key(profile, &d.identity).ok();
     let pv = prepare(&d, key.as_deref().map(|k| k.as_str()))?;
+    if !p.auto && !interactive() {
+        // Preview only: without a terminal the code is never shown.
+        let r = pv.render();
+        print!(
+            "{}",
+            r.lines()
+                .filter(|l| !l.starts_with("confirm code:"))
+                .map(|l| format!("{l}\n"))
+                .collect::<String>()
+        );
+        return Err(anyhow!("not posted: {NO_TTY}"));
+    }
     print!("{}", pv.render());
     if p.auto {
         let wf = p.workflow.as_deref().unwrap_or("");
@@ -501,6 +556,13 @@ fn drafts(file: &Path, rm: Option<&str>) -> Result<ExitCode> {
 /// The stdio MCP proxy a session starts. Its environment is the session's, so the key
 /// comes from the keychain only; without one it runs anonymously (reads need no key).
 async fn mcp(file: &Path, profile: &str, identity: Option<&str>) -> Result<ExitCode> {
+    // The key comes from the keychain but the permissions from `file`: only the user's own
+    // file may combine them, or a written file could switch `mcp_write` on (SA-05).
+    if !is_same_file(file, &user_anu_path()) {
+        return Err(anyhow!(
+            "neil anu mcp only runs with your own anu.toml (the default location)"
+        ));
+    }
     let f = AnuFile::load(file)?;
     let s = f.settings(profile);
     if !s.mcp {
@@ -643,7 +705,7 @@ pub fn gui_handle(o: std::sync::Arc<neil_orchestrator::Orchestrator>) -> neil_ui
         use_identity: Arc::new(move |name: &str| use_identity(&f2, &o2.active_profile(), name)),
         preview: Arc::new(move |text: &str| compose_preview(&f3, &o3.active_profile(), text)),
         post: Arc::new(
-            move |text: String, code: String| -> neil_ui::gui::SlackFuture {
+            move |text: String, code: String| -> neil_ui::gui::ActFuture {
                 let (file, profile) = (file.clone(), o.active_profile());
                 Box::pin(async move { compose_post(&file, &profile, &text, &code).await })
             },
@@ -676,10 +738,8 @@ pub fn demo_handle(file: PathBuf, profile: &'static str) -> neil_ui::gui::AnuHan
             let p = prepare(&d, None).map_err(|e| e.to_string())?;
             Ok((p.render(), p.code))
         }),
-        post: Arc::new(
-            |_text: String, _code: String| -> neil_ui::gui::SlackFuture {
-                Box::pin(async { Ok("Demo: nothing was posted (no network in the demo)".into()) })
-            },
-        ),
+        post: Arc::new(|_text: String, _code: String| -> neil_ui::gui::ActFuture {
+            Box::pin(async { Ok("Demo: nothing was posted (no network in the demo)".into()) })
+        }),
     }
 }

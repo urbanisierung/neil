@@ -10,6 +10,7 @@ workspace = true
 [dependencies]
 neil-core.workspace = true
 vt100.workspace = true
+smol_str.workspace = true
 regex.workspace = true
 thiserror.workspace = true
 sha2.workspace = true

@@ -2,6 +2,7 @@
 //! The only commands Neil may execute (besides the session PTY), plus the CAS
 //! write verifier, PTY guard, redaction and secret handling.
 pub mod exec;
+pub mod feedback;
 pub mod guard;
 pub mod redact;
 pub mod runner;
@@ -10,12 +11,16 @@ pub mod shape;
 pub mod write;
 
 pub use exec::{Exec, MockExec, Output, ProcessExec};
-pub use guard::{Answer, GuardError, GuardSource, MenuDigit, PtyGuard, check_guard, sanitize_line};
-pub use redact::Redactor;
+pub use guard::{
+    Answer, GuardError, GuardSource, MAX_BLOCK, MenuDigit, PtyGuard, check_guard, sanitize_block,
+    sanitize_line,
+};
+pub use redact::{MIN_REGISTERED_LEN, Redactor, register_env_secrets, register_secret};
 pub use runner::{Runner, RunnerError, RunnerPolicy};
 pub use secret::Secret;
 pub use shape::{
-    ArgError, Body, BranchName, Login, Rendered, SafeDir, Shape, deny_scan, deny_scan_argv,
+    ApiPath, ArgError, Body, BranchName, ClaudeBranch, CloudSessionRef, Etag, Login, PrSearchRole,
+    Rendered, SafeDir, Shape, deny_scan, deny_scan_argv,
 };
 pub use write::{
     Precondition, Verify, WriteJournal, WriteOp, WriteOutcome, WriteState, body_sha256,

@@ -9,7 +9,7 @@ shows the sessions of every profile; new sessions run under the **active** profi
 
 ```toml
 [global]
-default_profile = "work"          # required once there is more than one profile
+default_profile = "work"          # unset with several profiles: the first by name (warning)
 
 [[environments]]
 id = "default"
@@ -27,7 +27,7 @@ work_dirs = ["~/src/acme"]        # first entry is the working directory; local 
 default_location = "cloud"        # or "local" (docs/LOCAL.md)
 permission_mode = "default"       # local sessions only: default | acceptEdits | plan | bypassPermissions
 narro_hosts = ["localhost"]          # browser checks (docs/NARRO.md): only these of integrations.narro.allowed_hosts
-notify = ["os", "slack"]          # bridges for its notifications; absent = all
+notify = ["os"]                   # bridges for its notifications; absent = all; unknown names (e.g. "slack") are ignored with a warning
 
 [profiles.personal]
 label = "Personal"
@@ -52,8 +52,8 @@ with one implicit profile named `default`.
 
 ## Choose the active profile
 
-`--profile NAME` > `NEIL_PROFILE=NAME` > `global.default_profile` > the only profile. An
-unknown name is an error, not a fallback. In the window: the profile chip in the top bar or
+`--profile NAME` > `NEIL_PROFILE=NAME` > `global.default_profile` > the first profile by
+name (with a warning when there are several). An unknown name is an error, not a fallback. In the window: the profile chip in the top bar or
 `Shift+P` (a picker in the palette: `Ctrl+P` → "Switch profile"). Switching affects only new sessions; a running session keeps
 the profile it was started with. A child or follow-up session always runs under its parent's
 profile (asking for another one is refused).
@@ -82,7 +82,7 @@ on Windows): `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LANGUAGE`, `LC
 `PROGRAMDATA`, `PROGRAMFILES`, `TEMP`, `TMP`, `PATHEXT`, `COMSPEC`, `HOMEDRIVE`, `HOMEPATH`.
 
 Everything else is dropped — in particular `NEIL_*` (incl. `NEIL_SECRET_*`), tokens such as
-`GH_TOKEN` / `GITHUB_TOKEN` or a Slack `env:` credential, other profiles' scoped overrides,
+`GH_TOKEN` / `GITHUB_TOKEN` other profiles' scoped overrides,
 `GH_*` and `SSH_AUTH_SOCK`. Sessions are `claude --cloud`: git pushes happen in the cloud
 environment with its own credentials, so the local process needs no GitHub token or SSH
 agent. To give a session a credential deliberately, register a tool with
@@ -97,8 +97,8 @@ profile: account `<profile>/<name>` (the implicit `default` profile uses the bar
 Secret names are `[a-z0-9][a-z0-9_-]*` — no `/`, so one profile's name can never reach
 another's entry. `neil secret set` refuses when the config does not load (it will not guess
 the profile). Environment-variable overrides are scoped the same way: outside `default`,
-workflow secrets read `NEIL_SECRET_<NAME>__<PROFILE>` and Slack's `env:VAR` reads
-`VAR__<PROFILE>` — two underscores; `<NAME>` / `<PROFILE>` are upper-cased with `-` → `_`
+workflow secrets read `NEIL_SECRET_<NAME>__<PROFILE>`
+(`VAR__<PROFILE>`) — two underscores; `<NAME>` / `<PROFILE>` are upper-cased with `-` → `_`
 (`neil_core::config::profile::profile_env_var`). The `__` separator never occurs inside a
 name, so the mapping is unambiguous: a variable or secret name containing `__` (or
 consecutive `-`/`_`) never resolves, profile names with consecutive `-`/`_` are rejected,
@@ -106,8 +106,8 @@ and two profiles that differ only in `-` vs `_` (`a-b`, `a_b`) cannot both be co
 `ANTHROPIC_*` (the spawn is refused).
 
 ```sh
-neil --profile work secret set slack-webhook       # reads one line from stdin
-neil --profile personal secret set slack-webhook
+neil --profile work secret set my-secret       # reads one line from stdin
+neil --profile personal secret set my-secret
 ```
 
 ## Layering: config may only narrow
@@ -134,7 +134,7 @@ Profiles follow the same rule as every guard: a later layer (`/etc` → `~/.conf
 - `global.default_profile` may change (it only picks among existing profiles); a layer
   that omits it keeps the earlier one.
 
-## Fleet
+## Sessions
 
 Sessions carry a quiet profile tag when more than one profile exists. Group by profile with
 `[group.<id>] by = "profile"`, or show only the active profile's sessions with the
@@ -152,3 +152,38 @@ so use one browser profile per Claude login if you switch often. The URL is buil
 place (`neil_core::claude_ai`), the host is fixed to `claude.ai`, the id must be
 `session_` + 8–64 letters/digits, and the browser is started with the URL as a single
 argument (no shell).
+
+## Several instances at once (`--instance`)
+
+One Neil window shows every profile. To run **several Neils side by side, one per profile**,
+give each a name:
+
+```sh
+neil --instance work      # profile "work"
+neil --instance home      # profile "home", at the same time
+NEIL_INSTANCE=work neil   # the same, from the environment
+```
+
+A named instance is a separate app with its own state. Nothing is shared that could block
+another instance:
+
+| What | Where, for instance `NAME` |
+|---|---|
+| Data dir (database, `neil.log`, prefs, plugins, backups) | `<global.data_dir>/instances/NAME` (default `~/.local/share/neil/instances/NAME`) |
+| App lock | `<data dir>/neil.lock`, one per instance. A try-lock: nothing waits for it |
+| Web page | a free port by default (`surface.web.port` unset or `0`), written to `<data dir>/web.port` |
+| Config files, keychain | shared, read-only at run time |
+
+* **Profile pin.** The instance runs one profile: `--profile P` if you give it, else the
+  profile called `NAME` when `[profiles.NAME]` exists, else the normal default. Switching
+  profile in the window (or by key) is refused with a message that names the pin.
+* **Same name twice.** The second start exits at once with
+  `Neil instance "NAME" is already running (data dir …)`. It never waits and never touches
+  the first. A different name starts normally.
+* **Names.** 1-32 characters of `a-z 0-9 - _`, starting with a letter or digit.
+* **Every command** accepts `--instance`: `neil --instance work sessions list` reads that
+  instance's database.
+* **Workflows and subscriptions.** Instances have separate databases. Two instances with the
+  same workflow files both fire them: scope a workflow to a profile, and give each instance
+  its own profile.
+* A taken web port never leaves the page dead: Neil says so on stderr and uses a free port.

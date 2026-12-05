@@ -4,7 +4,7 @@ use neil_core::ids::{EnvId, SessionId};
 use std::path::PathBuf;
 use tokio::sync::{mpsc, oneshot};
 
-/// Terminal size (own type: no neil-vt dependency).
+/// Terminal size (own type: callers need not depend on neil-vt).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PtySize {
     pub rows: u16,
@@ -19,7 +19,10 @@ pub struct SpawnSpec {
     pub prompt: String,
     pub cwd: Option<PathBuf>,
     pub size: PtySize,
-    pub claude_bin: String,
+    /// Program of `agent` (the profile's `claude_bin` or `opencode_bin`).
+    pub agent_bin: String,
+    /// Coding agent this session runs (claude or opencode).
+    pub agent: neil_core::Agent,
     /// Profile (Claude login) this process runs under.
     pub profile: String,
     /// The profile's own variables (`CLAUDE_CONFIG_DIR`, `HOME`). Only an allowlist of Neil's

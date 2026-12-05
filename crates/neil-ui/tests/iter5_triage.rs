@@ -337,7 +337,7 @@ fn follow_up_opens_the_wizard_prefilled_at_the_task_step() {
         Some("acme/api")
     );
     assert_eq!(run.answers.get("where").map(String::as_str), Some("cloud"));
-    let p = prompt_view(&st, &c).unwrap();
+    let p = wizard::prompt(&st, &c).unwrap();
     assert_eq!(p.done[0], ("repo".to_string(), "acme/api".to_string()));
     // finishing it is the ordinary spawn request, with no parent
     for ch in "tidy up".chars() {
@@ -772,6 +772,7 @@ fn search_mode_accepts_only_search_actions_from_the_ctrl_g_chord() {
             &[neil_core::config::Bind {
                 key: "ctrl+g".into(),
                 action: "answer_yes".into(),
+                view: None,
             }],
             &[],
         )

@@ -96,28 +96,61 @@ pub fn pill_px(p: &crate::view::Pill, chip: bool) -> f32 {
     pad + dot + text_px(&p.label, 12.0)
 }
 
+/// Width of one view tab (digit, label, badge).
+pub fn tab_px(t: &crate::view::Tab) -> f32 {
+    let mut s = t.view.digit().to_string();
+    for part in [Some(&t.label), t.badge.as_ref()].into_iter().flatten() {
+        if !part.is_empty() {
+            s.push(' ');
+            s.push_str(part);
+        }
+    }
+    8.0 * 2.0 + text_px(&s, 12.0)
+}
+
+/// Below this width the tabs use their short labels (`1 Ses 2 PRs`).
+pub const TABS_SHORT_BELOW: f32 = 1100.0;
+/// Below this width the tabs show digits and badges only.
+pub const TABS_DIGITS_BELOW: f32 = 760.0;
+
 /// Estimated width of the whole top bar.
 pub fn top_bar_px(bar: &crate::view::TopBar) -> f32 {
-    let items = bar.pills.len() + bar.filters.len();
+    let items = bar.pills.len() + bar.filters.len() + bar.tabs.len();
     BAR_PAD_X
         + BRAND_PX
         + BAR_GAP * (items + 1) as f32
+        + bar.tabs.iter().map(tab_px).sum::<f32>()
         + bar.pills.iter().map(|p| pill_px(p, false)).sum::<f32>()
         + bar.filters.iter().map(|p| pill_px(p, true)).sum::<f32>()
 }
 
 /// Fit the top bar into a window `width` px wide (logical, 100 % zoom): blitz clips what
-/// overflows mid-word, so whole chips go instead. Only quiet things are dropped, least
+/// overflows mid-word, so whole chips go instead. The view tabs shorten by width alone. Only quiet things are dropped, least
 /// useful first: inactive filter chips (this profile only, archived, unread only), then the
-/// plain session count, then the profile chip (Shift+P and the palette still reach it).
-/// The light pills, an active filter and the notices bell always stay.
+/// plain session count, then a quiet usage pill (no amber or red), then the profile chip
+/// (Shift+P and the palette still reach it). The light pills, an amber or red usage pill,
+/// an active filter and the notices bell always stay.
 pub fn fit_top_bar(mut bar: crate::view::TopBar, width: f32) -> crate::view::TopBar {
     use crate::keymap::Action as A;
-    let drops: [&dyn Fn(&crate::view::Pill) -> bool; 5] = [
+    // Tabs: full labels, short labels below 1100 px, digits and badges below 760 px.
+    for t in &mut bar.tabs {
+        t.label = if width < TABS_DIGITS_BELOW {
+            String::new()
+        } else if width < TABS_SHORT_BELOW {
+            t.view.short().into()
+        } else {
+            t.view.label().into()
+        };
+    }
+    let drops: [&dyn Fn(&crate::view::Pill) -> bool; 6] = [
         &|p| !p.active && p.action == Some(A::ToggleProfileFilter),
         &|p| !p.active && p.action == Some(A::ToggleArchived),
         &|p| !p.active && p.action == Some(A::ToggleUnread),
         &|p| p.light.is_none() && p.action.is_none() && p.label.ends_with("sessions"),
+        &|p| {
+            matches!(p.light, None | Some(neil_core::Light::Grey))
+                && p.action == Some(A::GoView(crate::registry::ViewId::Ledger))
+        },
         &|p| p.action == Some(A::ProfilePicker),
     ];
     for d in drops {

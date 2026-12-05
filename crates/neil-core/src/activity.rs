@@ -1,0 +1,131 @@
+//! Whether the window is in front (focused) and visible. The UI writes it on change; the
+//! background pollers read it to back off while nobody looks, and wait on [`changed`] to
+//! catch up at once when the window comes back.
+
+use std::sync::OnceLock;
+use tokio::sync::watch;
+
+/// Window state as the pollers see it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Activity {
+    /// The window has keyboard focus.
+    pub focused: bool,
+    /// The window is shown (not minimised or occluded).
+    pub visible: bool,
+}
+
+impl Default for Activity {
+    /// Until the UI says otherwise (or with no UI at all) everything counts as active, so a
+    /// headless run polls at the normal rate.
+    fn default() -> Self {
+        Self {
+            focused: true,
+            visible: true,
+        }
+    }
+}
+
+fn chan() -> &'static watch::Sender<Activity> {
+    static C: OnceLock<watch::Sender<Activity>> = OnceLock::new();
+    C.get_or_init(|| watch::channel(Activity::default()).0)
+}
+
+/// Record the window state; wakes waiters only when it changed.
+pub fn set(a: Activity) {
+    chan().send_if_modified(|cur| {
+        let changed = *cur != a;
+        *cur = a;
+        changed
+    });
+}
+
+/// The current window state.
+pub fn get() -> Activity {
+    *chan().borrow()
+}
+
+/// A receiver that wakes when the window state changes.
+pub fn changed() -> watch::Receiver<Activity> {
+    chan().subscribe()
+}
+
+/// The poll period for a background job: `base` while the window is visible and focused,
+/// `base * 4` while it is visible but unfocused, `base * 20` while hidden.
+pub fn period(base: std::time::Duration) -> std::time::Duration {
+    let a = get();
+    match (a.visible, a.focused) {
+        (true, true) => base,
+        (true, false) => base * 4,
+        (false, _) => base * 20,
+    }
+}
+
+/// Sleep for [`period`]`(base)`, but return early when the window becomes active again
+/// (a hidden window that comes back gets fresh data at once).
+pub async fn sleep(base: std::time::Duration) {
+    let mut rx = changed();
+    let start = tokio::time::Instant::now();
+    loop {
+        let left = period(base).saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return;
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(left) => return,
+            r = rx.changed() => {
+                if r.is_err() {
+                    tokio::time::sleep(left).await;
+                    return;
+                }
+                let a = *rx.borrow_and_update();
+                if a.visible && a.focused {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Terminal output arrived (any session). The PTY readers call [`output`] after each feed;
+/// the UI waits on [`output_ready`] instead of polling the terminal. Pings coalesce.
+fn out() -> &'static tokio::sync::Notify {
+    static N: tokio::sync::Notify = tokio::sync::Notify::const_new();
+    &N
+}
+
+/// Note that terminal output was fed (cheap; never blocks).
+pub fn output() {
+    out().notify_one();
+}
+
+/// Wait until terminal output was fed since the last wait returned.
+pub async fn output_ready() {
+    out().notified().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn period_backs_off() {
+        let b = Duration::from_secs(10);
+        set(Activity {
+            focused: true,
+            visible: true,
+        });
+        assert_eq!(period(b), b);
+        set(Activity {
+            focused: false,
+            visible: true,
+        });
+        assert_eq!(period(b), b * 4);
+        set(Activity {
+            focused: false,
+            visible: false,
+        });
+        assert_eq!(period(b), b * 20);
+        set(Activity::default());
+    }
+}

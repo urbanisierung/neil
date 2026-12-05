@@ -184,6 +184,36 @@ fn filler() -> impl Strategy<Value = Vec<String>> {
     prop::collection::vec("[a-z]{1,10}( [a-z]{1,10}){0,3}", 1..4)
 }
 
+/// Whether the line is a numbered menu option (`N. text`, optional cursor / quote marker).
+fn reads_as_option(l: &str) -> bool {
+    let c = l.trim_matches(|c: char| c.is_whitespace() || c == '|');
+    let c = c.strip_prefix(['❯', '>']).map_or(c, str::trim_start);
+    c.split_once(". ").is_some_and(|(n, t)| {
+        !n.is_empty() && n.len() <= 2 && n.chars().all(|d| d.is_ascii_digit()) && !t.is_empty()
+    })
+}
+
+/// Regression for the shrunk case of (h): a footer phrase with a number in front continues
+/// the numbering, so it is a real option 7 (the generator, not the parser, was wrong).
+#[test]
+fn numbered_footer_text_continues_the_menu() {
+    let s: Vec<String> = [
+        "a?",
+        "❯ 1. a",
+        "  2. A",
+        "  3. A",
+        "  4. a",
+        "  5. a",
+        "  6. A",
+        "7. Esc to cancel",
+    ]
+    .map(String::from)
+    .to_vec();
+    assert!(reads_as_option(&s[7]));
+    let d = extract(&s.join("\n")).unwrap();
+    assert!(d.has_option(7), "{d:?}");
+}
+
 proptest! {
     /// (f) A menu followed only by known footer lines is anchored: digits are accepted, with
     /// the cursor where the drawing left it or hidden and parked away.
@@ -239,6 +269,8 @@ proptest! {
     ) {
         let line = if before { format!("{extra} {foot}") } else { format!("{foot} {extra}") };
         prop_assume!(!neil_vt::decision::is_anchor_footer(&line));
+        // `7. Esc to cancel` under a six-option menu is a seventh option, not a footer.
+        prop_assume!(!reads_as_option(&line));
         let mut s = p.lines;
         s.push(line);
         let d = extract(&s.join("\n")).unwrap();

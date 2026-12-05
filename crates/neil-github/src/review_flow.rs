@@ -219,6 +219,14 @@ pub async fn advance<E: Exec>(
             if !permits_repo(repo, GhAction::EnableAutoMerge) {
                 return denied("policy");
             }
+            // Fail closed: only an approved PR with all checks green (SA-10). The per-repo
+            // `auto_merge_without_review` opt-out skips the approval test only.
+            if !flow.auto_merge_without_review && !snap.approved {
+                return denied("auto-merge needs an approving review");
+            }
+            if snap.checks != "success" {
+                return denied("auto-merge needs all checks green");
+            }
             // Bind auto-merge to the head commit this decision was made on: a push after
             // the snapshot makes GitHub refuse it. No valid head ⇒ no write.
             let Ok(head) = CommitSha::new(&snap.head_sha) else {

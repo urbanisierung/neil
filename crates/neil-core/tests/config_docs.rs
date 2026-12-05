@@ -1,8 +1,10 @@
 use neil_core::config::{
     Config,
-    docs::{self, FIELDS, Step},
+    docs::{self, FIELDS, FieldKind, OPAQUE, Step},
     load_str,
+    schema::NOTIFY_URGENCIES,
 };
+use neil_core::onboard::write::RefKind;
 use std::collections::BTreeSet;
 
 const EX: &str = include_str!("../../../examples/neil.toml");
@@ -12,6 +14,7 @@ const ARRAY_TABLES: &[&str] = &[
     "environments",
     "repos",
     "source",
+    "subscription",
     "state",
     "attention",
     "queue",
@@ -26,17 +29,30 @@ const HAND_LIST: &[&str] = &[
     "profiles.<p>.label",
     "profiles.<p>.claude_bin",
     "profiles.<p>.claude_config_dir",
+    "profiles.<p>.gh_config_dir",
+    "profiles.<p>.cloud_scope",
+    "profiles.<p>.opencode_bin",
+    "profiles.<p>.default_agent",
     "profiles.<p>.home",
     "profiles.<p>.data_dir",
     "profiles.<p>.default_environment",
     "profiles.<p>.environments",
     "profiles.<p>.repos",
+    "repos.path",
     "profiles.<p>.default_location",
     "profiles.<p>.work_dirs",
     "profiles.<p>.permission_mode",
     "profiles.<p>.local_env",
     "profiles.<p>.notify",
     "profiles.<p>.narro_hosts",
+    "profiles.<p>.summarise",
+    "bind.view",
+    "ledger.daily_warn_usd",
+    "ledger.prices.<model>.input",
+    "ledger.prices.<model>.output",
+    "ledger.prices.<model>.cache_read",
+    "ledger.prices.<model>.cache_write_5m",
+    "ledger.prices.<model>.cache_write_1h",
     "notify.quiet.utc_offset_minutes",
     "notify.kinds.<kind>.enabled",
     "notify.kinds.<kind>.sound",
@@ -45,13 +61,6 @@ const HAND_LIST: &[&str] = &[
     "notify.kinds.<kind>.urgency",
     "notify.rules.<n>",
     "surface.remote.port",
-    "bridges.slack_threads.enabled",
-    "bridges.slack_threads.claude_user_id",
-    "bridges.slack_threads.channels",
-    "bridges.slack_threads.credential",
-    "bridges.slack_threads.poll_secs",
-    "bridges.slack_threads.lookback_hours",
-    "bridges.slack_threads.workspace_host",
     "backup.dir",
     "backup.keep",
     "backup.interval_secs",
@@ -172,7 +181,6 @@ fn steps_and_table() {
         Step::Repos,
         Step::Notify,
         Step::Gh,
-        Step::Slack,
         Step::Narro,
         Step::Web,
         Step::Backup,
@@ -206,4 +214,49 @@ fn committed_table_matches_generated() {
 #[ignore]
 fn print_table() {
     println!("<<<{}>>>", docs::markdown_table());
+}
+
+#[test]
+fn opaque_list_matches_fields() {
+    for d in FIELDS.iter().filter(|d| d.kind == FieldKind::Opaque) {
+        assert!(
+            OPAQUE.iter().any(|(p, _)| *p == d.path),
+            "{} is opaque but not in OPAQUE",
+            d.path
+        );
+    }
+    for (p, why) in OPAQUE {
+        assert!(!why.trim().is_empty(), "{p}: empty reason");
+        let d = docs::get(p).unwrap_or_else(|| panic!("{p} in OPAQUE is not a field"));
+        assert_eq!(d.kind, FieldKind::Opaque, "{p} in OPAQUE is not opaque");
+    }
+}
+
+#[test]
+fn schema_json_has_kind_everywhere() {
+    let v = docs::schema_json();
+    let fields = v["fields"].as_array().unwrap();
+    assert!(!fields.is_empty());
+    for f in fields {
+        let k = f["kind"].as_str().unwrap_or("");
+        assert!(!k.is_empty(), "{} has no kind", f["path"]);
+    }
+}
+
+#[test]
+fn kind_spot_checks() {
+    let kind = |p: &str| docs::get(p).unwrap_or_else(|| panic!("no {p}")).kind;
+    assert_eq!(
+        kind("global.default_environment"),
+        FieldKind::Ref(RefKind::Environment)
+    );
+    assert_eq!(kind("environments.cloud_env_id"), FieldKind::Text);
+    match kind("notify.urgency") {
+        FieldKind::Enum(v) => assert_eq!(v, &NOTIFY_URGENCIES[..]),
+        k => panic!("notify.urgency is {k:?}"),
+    }
+    match kind("profiles.<p>.environments") {
+        FieldKind::List(inner) => assert_eq!(*inner, FieldKind::Ref(RefKind::Environment)),
+        k => panic!("environments is {k:?}"),
+    }
 }

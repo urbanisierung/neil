@@ -51,3 +51,12 @@ async fn bus_two_subscribers() {
     assert_eq!(a.recv().await.unwrap().kind, "x");
     assert_eq!(b.recv().await.unwrap().id, 1);
 }
+
+#[test]
+fn claude_install_hint_is_the_native_installer() {
+    // `npm install -g @anthropic-ai/claude-code` is deprecated: `claude doctor` warns about a
+    // leftover npm install. The native installer is the supported way.
+    let hint = neil_core::integrations::CLAUDE_INSTALL;
+    assert!(!hint.contains("npm"), "{hint}");
+    assert!(hint.contains("https://claude.ai/install."), "{hint}");
+}

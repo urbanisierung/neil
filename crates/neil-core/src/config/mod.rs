@@ -1,19 +1,31 @@
+pub mod defaults;
 pub mod docs;
+pub mod hot;
 pub mod load;
 pub mod narrow;
+pub mod origin;
 pub mod profile;
 pub mod schema;
+pub mod spec;
+pub mod subscription;
 pub mod validate;
 
+pub use defaults::{
+    default_attention, default_states, effective_attention, effective_states, with_default_rules,
+};
 pub use load::{
-    Loaded, Source, default_paths, default_paths_from, load_layered, load_outcome, load_str,
+    BUILTIN_SPAWN_WIZARD, CWD_ALLOWED, Loaded, PROJECT_MAX_BYTES, Source, builtin_spawn_wizard,
+    default_paths, default_paths_from, ensure_spawn_wizard, ignored_note, load_layered,
+    load_outcome, load_outcome_checked, load_outcome_with, load_str, restrict_cwd,
     user_config_path,
 };
 pub use narrow::{GuardCeiling, merge_narrowing};
+pub use origin::{Layer, Origin, Origins, classify_paths};
 pub use profile::{
-    DEFAULT_ENVIRONMENT, DEFAULT_PROFILE, PROFILE_ENV, active_profile_name, environment,
-    environment_names, expand_home, process_env, process_env_granted, profile, profile_names,
-    valid_profile_name,
+    DEFAULT_ENVIRONMENT, DEFAULT_PROFILE, PROFILE_ENV, ResolvedEnv, active_profile_name,
+    environment, environment_names, expand_home, process_env, process_env_granted, profile,
+    profile_names, resolve_environment, valid_profile_name,
 };
 pub use schema::*;
-pub use validate::{ValidateCtx, validate};
+pub use subscription::{Subscription, validate_subscription};
+pub use validate::{ValidateCtx, validate, warnings};

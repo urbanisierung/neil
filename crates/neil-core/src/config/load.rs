@@ -152,44 +152,228 @@ pub struct Loaded {
     pub cfg: Config,
     pub layers: Vec<PathBuf>,
     pub source: Source,
+    /// Keys of a working-directory `neil.toml` that were ignored (see [`CWD_ALLOWED`]).
+    pub ignored: Vec<String>,
+    /// Which layer set each key (see [`super::origin::Origins`]).
+    pub origins: super::origin::Origins,
+    /// A project `./neil.toml` that was skipped (unreadable, too large, not a regular file,
+    /// invalid): one line each. A broken project file never stops Neil.
+    pub warnings: Vec<String>,
 }
 
-fn restrict_cwd_layer(c: &mut Config, first: bool) {
-    // A `neil.toml` in the working directory (e.g. inside a cloned repository) may not
-    // configure programs Neil runs on a key press: browser checks come from your own
-    // config (`/etc`, `~/.config` or an explicit `--config`).
-    c.integrations.narro = None;
-    // Nor which Claude logins exist or where database copies are written.
-    c.profiles.clear();
-    c.backup = None;
-    // As the first layer it may not pick the program or the database location either.
-    if first {
-        let d = super::schema::Global::default();
-        c.global.claude_bin = d.claude_bin;
-        c.global.data_dir = d.data_dir;
+/// Largest project `./neil.toml` that is read.
+pub const PROJECT_MAX_BYTES: u64 = 256 * 1024;
+
+/// What a `neil.toml` in the working directory (e.g. inside a cloned repository) may set:
+/// display and narrowing settings only (never `notify` or `attention`, which decide what
+/// interrupts you, and never `subscription`/`source`). Everything else (programs Neil runs, the data and
+/// backup dirs, logins, prompts, bridges, network surfaces, keys, wizards, sources, writes,
+/// repositories) comes from your own config (`/etc`, `~/.config` or `--config`) and is
+/// ignored here with a warning ([`Loaded::ignored`]). `prefix.*` allows the whole table.
+pub const CWD_ALLOWED: &[&str] = &[
+    "global.max_concurrent_sessions",
+    "light.*",
+    // `thresholds.*` is not allowed: no direction is safe for every field (poll_secs = 0
+    // spins, auto_archive_after_secs = 0 rewrites states), so only your own config sets them.
+    "overlay.*",
+    "state.*",
+    "flow.*",
+    "queue.*",
+    "group.*",
+    "web.*",
+    "update.auto",
+];
+
+pub(crate) fn cwd_allowed(path: &str) -> bool {
+    CWD_ALLOWED.iter().any(|a| match a.strip_suffix(".*") {
+        Some(t) => path == t || path.starts_with(&format!("{t}.")),
+        None => path == *a,
+    })
+}
+
+/// True when some allowed path lies below `path` (its table is partly allowed).
+fn cwd_partly_allowed(path: &str) -> bool {
+    let pre = format!("{path}.");
+    CWD_ALLOWED.iter().any(|a| a.starts_with(&pre))
+}
+
+/// Copies the keys of `src` the working-directory file may set onto `dst`; records the rest.
+fn overlay_cwd(dst: &mut toml::Table, src: toml::Table, prefix: &str, out: &mut Vec<String>) {
+    for (k, v) in src {
+        let p = if prefix.is_empty() {
+            k.clone()
+        } else {
+            format!("{prefix}.{k}")
+        };
+        if cwd_allowed(&p) {
+            dst.insert(k, v);
+            continue;
+        }
+        match v {
+            toml::Value::Table(sub) if cwd_partly_allowed(&p) => {
+                let d = dst
+                    .entry(k)
+                    .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+                if let toml::Value::Table(d) = d {
+                    overlay_cwd(d, sub, &p, out);
+                }
+            }
+            _ => out.push(p),
+        }
     }
+}
+
+/// A working-directory layer (already known to load) reduced to [`CWD_ALLOWED`]: every other
+/// key keeps the value of `base` (the layers below it; defaults when there are none), so it
+/// is ignored rather than reset. Returns that config and the ignored key paths.
+pub fn restrict_cwd(
+    src: &str,
+    base: Option<&Config>,
+) -> Result<(Config, Vec<String>), ConfigError> {
+    let bad = |m: &str| ConfigError::invalid("neil.toml", m.to_string());
+    let t: toml::Table = toml::from_str(src).map_err(|e| parse_err(src, e))?;
+    let base = base.cloned().unwrap_or_default();
+    let mut out = match toml::Value::try_from(base) {
+        Ok(toml::Value::Table(t)) => t,
+        Ok(_) => toml::Table::new(),
+        Err(e) => return Err(bad(&e.to_string())),
+    };
+    let mut ignored = Vec::new();
+    overlay_cwd(&mut out, t, "", &mut ignored);
+    let c = toml::Value::Table(out)
+        .try_into()
+        .map_err(|e: toml::de::Error| bad(e.message()))?;
+    Ok((c, ignored))
+}
+
+/// One line naming what a working-directory `neil.toml` tried to set and Neil ignored.
+/// `user_config` (a path only) says where to put them instead.
+pub fn ignored_note(ignored: &[String], user_config: Option<&Path>) -> Option<String> {
+    (!ignored.is_empty()).then(|| {
+        let own = match user_config {
+            Some(p) => format!("your user config {}", p.display()),
+            None => "your user config".to_string(),
+        };
+        format!(
+            "./neil.toml: ignored {} (a project file may only change display settings; put these in {own})",
+            ignored.join(", ")
+        )
+    })
 }
 
 /// Loads every existing layer, collecting one error per broken layer. No file at all yields
 /// the built-in defaults. Later paths narrow earlier ones.
 pub fn load_outcome(paths: &[PathBuf]) -> Result<Loaded, Vec<Located>> {
+    load_outcome_with(paths, &|k| std::env::var_os(k))
+}
+
+/// [`load_outcome`] with an explicit environment (decides which layer each path is).
+pub fn load_outcome_with(paths: &[PathBuf], env: EnvFn<'_>) -> Result<Loaded, Vec<Located>> {
+    load_inner(paths, env, false)
+}
+
+/// [`load_outcome_with`] plus a check of the merged config. When the check fails only
+/// because of the project `./neil.toml`, that layer is skipped with a warning instead.
+pub fn load_outcome_checked(
+    paths: &[PathBuf],
+    env: EnvFn<'_>,
+    check: &dyn Fn(&Config) -> Result<(), Vec<ConfigError>>,
+) -> Result<Loaded, Vec<Located>> {
+    let l = load_inner(paths, env, false)?;
+    let project = l.layers.iter().any(|p| p == Path::new("neil.toml"));
+    let Err(es) = check(&l.cfg) else { return Ok(l) };
+    if !project {
+        return Ok(l);
+    }
+    let without = load_inner(paths, env, true)?;
+    if check(&without.cfg).is_err() {
+        // Not the project file's doing: report the real problems.
+        return Ok(l);
+    }
+    let mut without = without;
+    without.warnings.push(format!(
+        "./neil.toml: skipped, it makes the config invalid ({})",
+        es.first().map(|e| e.to_string()).unwrap_or_default()
+    ));
+    Ok(without)
+}
+
+/// Reads a project file only when it is a regular file (a symlink to one is fine) of at
+/// most [`PROJECT_MAX_BYTES`]. `Ok(None)` = absent. Never opens a FIFO or device.
+fn read_project(p: &Path) -> Result<Option<String>, String> {
+    use std::io::Read;
+    let md = match std::fs::metadata(p) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("unreadable ({e})")),
+    };
+    if !md.is_file() {
+        return Err("not a regular file".into());
+    }
+    if md.len() > PROJECT_MAX_BYTES {
+        return Err(format!("too large (over {} KiB)", PROJECT_MAX_BYTES / 1024));
+    }
+    let mut buf = Vec::new();
+    std::fs::File::open(p)
+        .and_then(|f| f.take(PROJECT_MAX_BYTES + 1).read_to_end(&mut buf))
+        .map_err(|e| format!("unreadable ({e})"))?;
+    if buf.len() as u64 > PROJECT_MAX_BYTES {
+        return Err(format!("too large (over {} KiB)", PROJECT_MAX_BYTES / 1024));
+    }
+    String::from_utf8(buf)
+        .map(Some)
+        .map_err(|_| "not UTF-8".into())
+}
+
+fn load_inner(
+    paths: &[PathBuf],
+    env: EnvFn<'_>,
+    skip_project: bool,
+) -> Result<Loaded, Vec<Located>> {
+    let kinds = super::origin::classify_paths(paths, env);
+    let mut origins = super::origin::Origins::default();
     let mut acc: Option<Config> = None;
     let mut layers = Vec::new();
     let mut errs = Vec::new();
-    for p in paths {
+    let mut ignored = Vec::new();
+    let mut warnings = Vec::new();
+    for (p, kind) in paths.iter().zip(kinds) {
+        let project = p.as_path() == Path::new("neil.toml");
+        if project && skip_project {
+            continue;
+        }
         let located = |line, col, err| Located {
             file: Some(p.clone()),
             line,
             col,
             err,
         };
-        let s = match std::fs::read_to_string(p) {
-            Ok(s) => s,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => {
-                let err = ConfigError::Io(format!("{}: {e}", p.display()));
-                errs.push(located(None, None, err));
-                continue;
+        // A broken project file is a warning, any other layer an error.
+        let mut fail = |loc: Located| {
+            if project {
+                warnings.push(format!("./neil.toml: skipped ({loc})"));
+            } else {
+                errs.push(loc);
+            }
+        };
+        let s = if project {
+            match read_project(p) {
+                Ok(Some(s)) => s,
+                Ok(None) => continue,
+                Err(m) => {
+                    warnings.push(format!("./neil.toml: skipped, {m}"));
+                    continue;
+                }
+            }
+        } else {
+            match std::fs::read_to_string(p) {
+                Ok(s) => s,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => {
+                    let err = ConfigError::Io(format!("{}: {e}", p.display()));
+                    fail(located(None, None, err));
+                    continue;
+                }
             }
         };
         let mut c = match load_str(&s) {
@@ -199,12 +383,24 @@ pub fn load_outcome(paths: &[PathBuf]) -> Result<Loaded, Vec<Located>> {
                     ConfigError::Parse { line, col, .. } => (Some(*line), Some(*col)),
                     _ => (None, None),
                 };
-                errs.push(located(line, col, err));
+                fail(located(line, col, err));
                 continue;
             }
         };
-        if p.as_path() == Path::new("neil.toml") {
-            restrict_cwd_layer(&mut c, acc.is_none());
+        if project {
+            match restrict_cwd(&s, acc.as_ref()) {
+                Ok((r, ig)) => {
+                    c = r;
+                    ignored.extend(ig);
+                }
+                Err(err) => {
+                    fail(located(None, None, err));
+                    continue;
+                }
+            }
+        }
+        if let Ok(t) = toml::from_str::<toml::Table>(&s) {
+            origins.push(kind, p.clone(), t);
         }
         layers.push(p.clone());
         acc = Some(match acc {
@@ -215,18 +411,62 @@ pub fn load_outcome(paths: &[PathBuf]) -> Result<Loaded, Vec<Located>> {
     if !errs.is_empty() {
         return Err(errs);
     }
-    Ok(match acc {
-        Some(cfg) => Loaded {
-            cfg,
-            layers,
-            source: Source::Files,
-        },
-        None => Loaded {
-            cfg: Config::default(),
-            layers,
-            source: Source::Defaults,
-        },
+    let (mut cfg, source) = match acc {
+        Some(cfg) => (cfg, Source::Files),
+        None => (Config::default(), Source::Defaults),
+    };
+    ensure_spawn_wizard(&mut cfg);
+    Ok(Loaded {
+        cfg,
+        layers,
+        source,
+        ignored,
+        origins,
+        warnings,
     })
+}
+
+/// Id of the wizard Neil provides when the config defines none.
+pub const BUILTIN_SPAWN_WIZARD: &str = "spawn";
+
+/// The built-in "New session" form: repo, where, agent, directory (optional), task. The repo step is a picker
+/// over the configured repositories that also searches (and takes a typed `owner/name`).
+pub fn builtin_spawn_wizard(cfg: &Config) -> super::schema::Wizard {
+    use super::schema::{Wizard, WizardStep};
+    let step = |ask: &str, kind: &str, from: Option<&str>| WizardStep {
+        ask: ask.into(),
+        kind: kind.into(),
+        from: from.map(Into::into),
+    };
+    let repo = step("repo", "choice", Some("repos"));
+    // Its key must not clash with a `[[bind]]` (duplicates are config errors).
+    let norm = |k: &str| k.to_lowercase().replace(' ', "");
+    let key = ["ctrl+k", "ctrl+o", "ctrl+shift+n"]
+        .into_iter()
+        .find(|k| !cfg.bind.iter().any(|b| norm(&b.key) == *k))
+        .unwrap_or("ctrl+alt+shift+n");
+    Wizard {
+        id: BUILTIN_SPAWN_WIZARD.into(),
+        key: key.into(),
+        steps: vec![
+            repo,
+            step("where", "choice", Some("locations")),
+            step("agent", "choice", Some("agents")),
+            // Optional: empty = the repository's checkout (local sessions only).
+            step("dir", "text", None),
+            step("task", "text", None),
+        ],
+        run: "spawn".into(),
+    }
+}
+
+/// Keys, the palette and the empty fleet open the `spawn` wizard: a config that defines no
+/// wizard (or no config at all) gets the built-in one, so "New session" always works.
+pub fn ensure_spawn_wizard(cfg: &mut Config) {
+    if cfg.wizard.is_empty() {
+        let w = builtin_spawn_wizard(cfg);
+        cfg.wizard.push(w);
+    }
 }
 
 /// Missing files skipped; no file at all gives the built-in defaults. Later paths narrow
@@ -248,7 +488,7 @@ fn non_empty(env: EnvFn<'_>, k: &str) -> Option<PathBuf> {
 }
 
 /// User-level config candidates in precedence order (weakest first).
-fn user_paths(env: EnvFn<'_>) -> Vec<PathBuf> {
+pub(crate) fn user_paths(env: EnvFn<'_>) -> Vec<PathBuf> {
     let mut v = Vec::new();
     if let Some(x) = non_empty(env, "XDG_CONFIG_HOME") {
         v.push(x.join("neil/neil.toml"));
@@ -270,10 +510,19 @@ pub fn user_config_path(env: EnvFn<'_>) -> Option<PathBuf> {
     user_paths(env).into_iter().next()
 }
 
-/// Layer paths, weakest first: `/etc`, user level, `./neil.toml`, `NEIL_CONFIG`, then the
+/// Layer paths, weakest first: `/etc` (Unix only), user level, `./neil.toml`, `NEIL_CONFIG`, then the
 /// explicit `--config` (which therefore wins).
 pub fn default_paths_from(explicit: Option<&Path>, env: EnvFn<'_>) -> Vec<PathBuf> {
-    let mut v = vec![PathBuf::from("/etc/neil/neil.toml")];
+    layer_paths(cfg!(unix), explicit, env)
+}
+
+/// [`default_paths_from`] for a given OS family. The `/etc` layer is Unix only: on Windows
+/// `\etc\neil` is a plain folder any user can create, and the first layer wins `claude_bin`.
+pub(crate) fn layer_paths(unix: bool, explicit: Option<&Path>, env: EnvFn<'_>) -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if unix {
+        v.push(PathBuf::from("/etc/neil/neil.toml"));
+    }
     v.extend(user_paths(env));
     v.push(PathBuf::from("neil.toml"));
     if let Some(c) = env("NEIL_CONFIG").filter(|v| !v.is_empty()) {
@@ -287,4 +536,19 @@ pub fn default_paths_from(explicit: Option<&Path>, env: EnvFn<'_>) -> Vec<PathBu
 
 pub fn default_paths(explicit: Option<&Path>) -> Vec<PathBuf> {
     default_paths_from(explicit, &|k| std::env::var_os(k))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_layer_is_unix_only() {
+        let env = |k: &str| (k == "HOME").then(|| OsString::from("/h"));
+        let etc = PathBuf::from("/etc/neil/neil.toml");
+        assert_eq!(layer_paths(true, None, &env).first(), Some(&etc));
+        let w = layer_paths(false, None, &env);
+        assert!(!w.contains(&etc), "{w:?}");
+        assert!(w.contains(&PathBuf::from("neil.toml")));
+    }
 }

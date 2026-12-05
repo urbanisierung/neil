@@ -26,6 +26,11 @@ tokio = { workspace = true, features = ["process", "time", "io-util", "macros", 
 toml.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
+schemars = { workspace = true, optional = true }
+
+[features]
+# JSON Schema of workflow files for `crates/neil-schema`; not in the binary.
+schema = ["dep:schemars", "neil-core/schema"]
 
 [dev-dependencies]
 tempfile.workspace = true
