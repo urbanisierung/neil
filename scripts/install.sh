@@ -102,10 +102,12 @@ main() {
   [ "$expected" = "$actual" ] || die "checksum mismatch for $asset (expected $expected, got $actual)"
   say "checksum ok"
 
+  # release-build packages neil-<version>-<target>/neil (plus README.md) in the archive.
+  entry="neil-$version-$target/neil"
   mkdir -p "$tmp/x"
-  tar -xzf "$tmp/$asset" -C "$tmp/x"
-  bin="$(find "$tmp/x" -type f -name neil | head -n 1)"
-  [ -n "$bin" ] || die "archive does not contain a neil binary"
+  tar -xzf "$tmp/$asset" -C "$tmp/x" "$entry" 2>/dev/null || die "archive does not contain $entry"
+  bin="$tmp/x/$entry"
+  [ -f "$bin" ] || die "archive does not contain $entry"
 
   mkdir -p "$INSTALL_DIR"
   # Copy then rename: atomic, and safe while an old neil is running.

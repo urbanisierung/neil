@@ -33,7 +33,7 @@
 ## Threat notes
 
 - Session output and PR text are untrusted data. Inbound text maps only to `y`/`n`/Enter or a sanitized single line (no control chars), always through `Gate(Remote)` and a fresh guard.
-- Child processes run without a shell, with a cleared environment (`PATH`, `HOME`, `GH_*` only). The prompt goes to PTY stdin, never argv/env.
+- Child processes run without a shell, with a cleared environment (`PATH`, `HOME`, `GH_*` only). The prompt is passed as a single argv entry (no shell), so it is visible to same-user processes in the process list; it is never passed through the environment. A local session started through a Windows `.cmd` shim gets it pasted into the PTY instead.
 - Web surface: fields not allowlisted are absent from JSON; verbs default to none; no bind-address setting exists.
 - Remote surface has no listening socket in this release (no inbound transport ships).
 - The `gui` build pulls pre-release dependencies; treat it as experimental.
