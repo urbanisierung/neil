@@ -306,12 +306,6 @@ pub enum Shape {
     GitStatus {
         dir: SafeDir,
     },
-    /// Delete one status branch on `origin`: the only branch Neil's own hook created, and the
-    /// only `git push` Neil runs (`deny_scan` allows exactly this argv tail).
-    GitDeleteStatus {
-        dir: SafeDir,
-        session: CloudSessionRef,
-    },
     /// Delete one status ref through the API (`gh api -X DELETE`): the only ref Neil's own
     /// hook creates; the path is fixed to the `claude/neil-status/` prefix + a valid id.
     GhApiDeleteStatus {
@@ -392,7 +386,6 @@ impl Shape {
         "gh_api_get",
         "git_rev_parse",
         "git_status",
-        "git_delete_status",
         "gh_api_delete_status",
         "gh_search_prs",
         "gh_pr_checks_links",
@@ -420,7 +413,6 @@ impl Shape {
             Shape::GhApiGet { .. } => "gh_api_get",
             Shape::GitRevParse { .. } => "git_rev_parse",
             Shape::GitStatus { .. } => "git_status",
-            Shape::GitDeleteStatus { .. } => "git_delete_status",
             Shape::GhApiDeleteStatus { .. } => "gh_api_delete_status",
             Shape::GhSearchPrs { .. } => "gh_search_prs",
             Shape::GhPrChecksLinks { .. } => "gh_pr_checks_links",
@@ -679,24 +671,6 @@ impl Shape {
                 ],
                 None,
             ),
-            Shape::GitDeleteStatus { dir, session } => {
-                let r = status_ref(session);
-                (
-                    "git",
-                    git(
-                        dir,
-                        &[
-                            "-c",
-                            "protocol.ext.allow=never",
-                            "push",
-                            "origin",
-                            "--delete",
-                            &r,
-                        ],
-                    ),
-                    None,
-                )
-            }
         };
         Rendered {
             shape: self.name(),
@@ -705,15 +679,6 @@ impl Shape {
             stdin,
         }
     }
-}
-
-/// `refs/heads/claude/neil-status/<id>` of a cloud session.
-fn status_ref(session: &CloudSessionRef) -> String {
-    let id = neil_core::cloud_discovery::ref_id(session.as_str()).unwrap_or_default();
-    format!(
-        "refs/heads/{}",
-        neil_core::cloud_discovery::status_branch(id)
-    )
 }
 
 /// `claude/neil-status/<id>` of a cloud session.
@@ -730,9 +695,9 @@ pub fn deny_scan(r: &Rendered) -> Result<(), RunnerError> {
     })
 }
 
-/// [`deny_scan_argv`] for a named shape. `git_delete_status` is the one shape with a `push`:
-/// its argv must end in exactly `push origin --delete refs/heads/claude/neil-status/<id>`
-/// (the id a plain token); everything before that is scanned as usual.
+/// [`deny_scan_argv`] for a named shape. `gh_api_delete_status` is the only shape that may
+/// delete anything. There is no `git push` shape: a push in a work dir would trust
+/// repo-local git config (`core.sshCommand`, `url.*.insteadOf`, hooks) (SA-26).
 pub fn deny_scan_for(shape: &str, program: &str, argv: &[String]) -> Result<(), String> {
     if shape == "gh_api_delete_status" {
         // exactly `gh api -X DELETE repos/<o>/<r>/git/refs/heads/claude/neil-status/<id>`
@@ -758,23 +723,7 @@ pub fn deny_scan_for(shape: &str, program: &str, argv: &[String]) -> Result<(), 
             Err("not the status-ref delete".into())
         };
     }
-    if shape != "git_delete_status" {
-        return deny_scan_argv(program, argv);
-    }
-    let n = argv.len();
-    let prefix = format!("refs/heads/{}", neil_core::cloud_discovery::BRANCH_PREFIX);
-    let ok = n >= 4
-        && argv[n - 4..n - 1] == ["push", "origin", "--delete"]
-        && argv[n - 1].strip_prefix(&prefix).is_some_and(|id| {
-            !id.is_empty()
-                && id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-        });
-    if !ok {
-        return Err("not the status-branch delete".into());
-    }
-    deny_scan_argv(program, &argv[..n - 4])
+    deny_scan_argv(program, argv)
 }
 
 /// Pure scan of a program + argv. `Err(reason)` ⇒ deny.

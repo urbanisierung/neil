@@ -67,10 +67,6 @@ fn all(d: &SafeDir) -> Vec<Shape> {
         },
         Shape::GitRevParse { dir: d.clone() },
         Shape::GitStatus { dir: d.clone() },
-        Shape::GitDeleteStatus {
-            dir: d.clone(),
-            session: shape::CloudSessionRef::new("session_01AbCdEfGhIj").unwrap(),
-        },
         Shape::GhApiDeleteStatus {
             repo: repo(),
             session: shape::CloudSessionRef::new("session_01AbCdEfGhIj").unwrap(),
@@ -108,7 +104,6 @@ fn _exhaustive(x: &Shape) {
         | Shape::GhApiGet { .. }
         | Shape::GitRevParse { .. }
         | Shape::GitStatus { .. }
-        | Shape::GitDeleteStatus { .. }
         | Shape::GhApiDeleteStatus { .. }
         | Shape::GhSearchPrs { .. }
         | Shape::GhPrChecksLinks { .. }
@@ -123,7 +118,7 @@ fn names_cover_all_variants() {
     let got: BTreeSet<_> = all(&d).iter().map(Shape::name).collect();
     let want: BTreeSet<_> = Shape::NAMES.iter().copied().collect();
     assert_eq!(got, want);
-    assert_eq!(Shape::NAMES.len(), 18);
+    assert_eq!(Shape::NAMES.len(), 17);
     for w in Shape::WRITE_NAMES {
         assert!(Shape::NAMES.contains(w));
     }
@@ -256,18 +251,6 @@ fn golden_argv() {
         ),
         ("git", git(&["rev-parse", "HEAD"]), false),
         ("git", git(&["status", "--porcelain=v1"]), false),
-        (
-            "git",
-            git(&[
-                "-c",
-                "protocol.ext.allow=never",
-                "push",
-                "origin",
-                "--delete",
-                "refs/heads/claude/neil-status/01AbCdEfGhIj",
-            ]),
-            false,
-        ),
     ];
     for (sh, (prog, argv, w)) in all(&d).iter().zip(want) {
         let r = sh.render();
@@ -714,60 +697,37 @@ fn api_get_paths_etag_and_scan() {
 }
 
 #[test]
-fn only_the_status_delete_may_push() {
+fn no_shape_pushes_and_raw_git_delete_is_rejected() {
     let (_t, d) = dir();
-    let ok = Shape::GitDeleteStatus {
-        dir: d.clone(),
-        session: shape::CloudSessionRef::new("cse_01AbCdEfGhIj").unwrap(),
-    }
-    .render();
-    assert!(deny_scan(&ok).is_ok());
     for sh in all(&d) {
-        if sh.name() != "git_delete_status" {
-            assert!(
-                sh.render().argv().iter().all(|a| a != "push"),
-                "{}",
-                sh.name()
-            );
-        }
-    }
-    // the generic scan still refuses it; so does a delete of any other ref or with extras
-    assert!(deny_scan_argv("git", ok.argv()).is_err());
-    for tail in [
-        &["push", "origin", "--delete", "refs/heads/main"][..],
-        &[
-            "push",
-            "origin",
-            "--delete",
-            "refs/heads/claude/neil-status/",
-        ],
-        &[
-            "push",
-            "origin",
-            "--delete",
-            "refs/heads/claude/neil-status/a b",
-        ],
-        &[
-            "push",
-            "origin",
-            "--delete",
-            "refs/heads/claude/neil-status/a",
-            "--force",
-        ],
-        &[
-            "push",
-            "--force",
-            "origin",
-            "--delete",
-            "refs/heads/claude/neil-status/a",
-        ],
-    ] {
-        let mut v = ok.argv()[..ok.argv().len() - 4].to_vec();
-        v.extend(s(tail));
         assert!(
-            shape::deny_scan_for("git_delete_status", "git", &v).is_err(),
-            "{tail:?}"
+            sh.render().argv().iter().all(|a| a != "push"),
+            "{}",
+            sh.name()
         );
+    }
+    assert!(!Shape::NAMES.contains(&"git_delete_status"));
+    assert!(RunnerPolicy::with_writes(&["git_delete_status"]).is_err());
+    // the old raw form, with and without hardening, is denied by every scan
+    for v in [
+        s(&[
+            "push",
+            "origin",
+            "--delete",
+            "refs/heads/claude/neil-status/a",
+        ]),
+        s(&[
+            "-c",
+            "protocol.ext.allow=never",
+            "push",
+            "origin",
+            "--delete",
+            "refs/heads/claude/neil-status/a",
+        ]),
+    ] {
+        assert!(deny_scan_argv("git", &v).is_err());
+        assert!(shape::deny_scan_for("git_delete_status", "git", &v).is_err());
+        assert!(shape::deny_scan_for("gh_api_delete_status", "git", &v).is_err());
     }
 }
 

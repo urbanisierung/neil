@@ -543,11 +543,16 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
             let Ok(session) = CloudSessionRef::new(&format!("session_{id}")) else {
                 continue;
             };
-            let Some(dir) = self.checkout_of(lc) else {
+            // Only repositories Neil already has a session checkout for.
+            if self.checkout_of(lc).is_none() {
+                continue;
+            }
+            let Ok(repo) = lc.parse::<RepoSlug>() else {
                 continue;
             };
             self.st().cleaned.insert(key);
-            let run = self.runner.run(Shape::GitDeleteStatus { dir, session });
+            // API delete: no git subprocess, so no repo-local git config is trusted (SA-26).
+            let run = self.runner.run(Shape::GhApiDeleteStatus { repo, session });
             let _ = tokio::time::timeout(self.call_timeout, run).await;
         }
     }
@@ -2122,20 +2127,23 @@ mod tests {
         let (f, db, clock) = setup();
         known(&db, None, "done", Some(t.path()));
         f.on(REFS, &refs(&[("claude/neil-status/01AbCdEfGhIj", "s")]))
-            .on("git_delete_status", "");
+            .on("gh_api_delete_status", "");
         let mut s = src(&f, &db, &clock);
         s.repos = vec!["acme/api".into()];
         s.scan_account = false;
         s.poll().await.unwrap();
         s.poll().await.unwrap();
-        assert_eq!(f.count("git_delete_status"), 1);
+        assert_eq!(f.count("gh_api_delete_status"), 1);
         assert!(f.keys().iter().all(|k| !k.contains("/commits?")));
         assert_eq!(rows(&db).len(), 1);
         let calls = f.calls.lock().unwrap();
-        let del = calls.iter().find(|c| c.0 == "git_delete_status").unwrap();
+        let del = calls
+            .iter()
+            .find(|c| c.0 == "gh_api_delete_status")
+            .unwrap();
         assert_eq!(
             del.1.last().unwrap(),
-            "refs/heads/claude/neil-status/01AbCdEfGhIj"
+            "repos/acme/api/git/refs/heads/claude/neil-status/01AbCdEfGhIj"
         );
     }
 
@@ -2147,7 +2155,7 @@ mod tests {
         s.repos = vec!["acme/api".into()];
         s.scan_account = false;
         s.poll().await.unwrap();
-        assert_eq!(f.count("git_delete_status"), 0);
+        assert_eq!(f.count("gh_api_delete_status"), 0);
         assert!(rows(&db).is_empty());
     }
 
@@ -2312,7 +2320,7 @@ mod tests {
         assert_eq!(f.count(&sfile(IU)), 0);
         assert!(rows(&db).is_empty());
         // a legacy leftover is not deleted by the old path either while the layer is on
-        assert_eq!(f.count("git_delete_status"), 0);
+        assert_eq!(f.count("gh_api_delete_status"), 0);
     }
 
     #[tokio::test]
