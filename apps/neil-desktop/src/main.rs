@@ -717,8 +717,11 @@ fn spawn_config_watch(
     let watcher = start_config_watcher(&paths, ev_tx);
     tokio::spawn(async move {
         let _watcher = watcher; // dropped with the task
+        // The first pass polls at once: an edit made before the watcher started has no event.
+        let mut first = true;
         loop {
             tokio::select! {
+                () = std::future::ready(()), if std::mem::take(&mut first) => {}
                 _ = stop.cancelled() => return,
                 e = ev_rx.recv(), if _watcher.is_some() => {
                     if e.is_none() {

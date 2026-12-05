@@ -469,6 +469,9 @@ pub struct ConfigWatch {
     seen: Vec<Option<Vec<u8>>>,
     effective: Startup,
     reported: bool,
+    /// The first poll always re-reads: an edit between the read that produced `effective`
+    /// and the snapshot in `new` would otherwise never be seen.
+    fresh: bool,
 }
 
 fn layer_bytes(paths: &[PathBuf]) -> Vec<Option<Vec<u8>>> {
@@ -482,6 +485,7 @@ impl ConfigWatch {
             seen: layer_bytes(paths),
             effective: current,
             reported: false,
+            fresh: true,
         }
     }
 
@@ -490,7 +494,8 @@ impl ConfigWatch {
     /// it compares against the config in effect, which only `Applied` moves.
     pub fn poll(&mut self) -> Option<Change> {
         let now = layer_bytes(&self.paths);
-        if now == self.seen {
+        let first = std::mem::take(&mut self.fresh);
+        if now == self.seen && !first {
             return None;
         }
         self.seen = now;
@@ -1375,6 +1380,23 @@ mod startup_tests {
             col: None,
             err: ConfigError::Io(m.into()),
         }])
+    }
+
+    /// The file is fixed after the start read it broken but before the watch exists: the
+    /// first poll must still leave safe mode.
+    #[test]
+    fn edit_before_the_watch_starts_is_seen_by_the_first_poll() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("neil.toml");
+        std::fs::write(&p, "[global]\nmax_concurrent_sessions = 3\n").unwrap();
+        let mut w = ConfigWatch::new(std::slice::from_ref(&p), bad("was broken"));
+        assert!(matches!(w.poll(), Some(Change::LeaveSafe(..))));
+        assert!(w.poll().is_none());
+        // nothing happened before a watch on a good config: the first poll reports nothing
+        let ready = startup(std::slice::from_ref(&p));
+        assert!(matches!(ready, Startup::Ready(..)));
+        let mut w = ConfigWatch::new(std::slice::from_ref(&p), ready);
+        assert!(w.poll().is_none());
     }
 
     #[test]
