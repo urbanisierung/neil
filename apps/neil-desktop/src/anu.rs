@@ -45,13 +45,7 @@ fn user_anu_path() -> PathBuf {
     if cfg!(debug_assertions) {
         return AnuFile::default_path();
     }
-    let base = if cfg!(windows) {
-        std::env::var_os("APPDATA").map(PathBuf::from)
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-    };
+    let base = crate::tools::user_config_base();
     base.unwrap_or_else(|| PathBuf::from("."))
         .join("neil")
         .join("anu.toml")

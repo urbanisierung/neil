@@ -84,16 +84,71 @@ fn user_registry_path() -> PathBuf {
     if cfg!(debug_assertions) {
         return Registry::default_path();
     }
-    let base = if cfg!(windows) {
+    let base = user_config_base();
+    base.unwrap_or_else(|| PathBuf::from("."))
+        .join("neil")
+        .join("tools.toml")
+}
+
+/// Home directory of `uid` from passwd-format `text` (`name:x:uid:gid:gecos:home:shell`).
+/// Absolute homes only.
+fn passwd_home(text: &str, uid: u32) -> Option<PathBuf> {
+    text.lines().find_map(|l| {
+        let f: Vec<&str> = l.split(':').collect();
+        let home = std::path::Path::new(f.get(5)?);
+        (f.len() >= 7 && f[2].parse::<u32>().ok()? == uid && home.is_absolute())
+            .then(|| home.to_path_buf())
+    })
+}
+
+#[cfg(unix)]
+fn passwd_home_of_user() -> Option<PathBuf> {
+    let t = std::fs::read_to_string("/etc/passwd").ok()?;
+    passwd_home(&t, rustix::process::getuid().as_raw())
+}
+
+/// `HOME` / `USERPROFILE` as an absolute path; unset, empty or relative gives `None`, never
+/// a path that depends on the working directory (SA-33).
+pub(crate) fn abs_env_home(
+    home: Option<std::ffi::OsString>,
+    userprofile: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    home.into_iter()
+        .chain(userprofile)
+        .map(PathBuf::from)
+        .find(|p| p.is_absolute())
+}
+
+/// The user's home: the environment when absolute, else the user database (unix).
+pub(crate) fn user_home() -> Option<PathBuf> {
+    abs_env_home(std::env::var_os("HOME"), std::env::var_os("USERPROFILE")).or_else(|| {
+        #[cfg(unix)]
+        {
+            passwd_home_of_user()
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    })
+}
+
+/// The user's config base for the "own file" check (SA-05). On unix the home comes from the
+/// user database (`/etc/passwd`, by uid), not from `HOME` / `XDG_CONFIG_HOME`, which a
+/// session can set for the `neil` it runs. Without a passwd entry (macOS directory service,
+/// LDAP) the environment is used as before.
+pub(crate) fn user_config_base() -> Option<PathBuf> {
+    #[cfg(unix)]
+    if let Some(h) = passwd_home_of_user() {
+        return Some(h.join(".config"));
+    }
+    if cfg!(windows) {
         std::env::var_os("APPDATA").map(PathBuf::from)
     } else {
         std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-    };
-    base.unwrap_or_else(|| PathBuf::from("."))
-        .join("neil")
-        .join("tools.toml")
+    }
 }
 
 /// True when `file` is `own` (same file after resolving links; a missing file is not).
@@ -444,4 +499,29 @@ pub async fn mcp(file: &std::path::Path, profile: &str) -> Result<ExitCode> {
         )
         .await?;
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod home_tests {
+    use super::{abs_env_home, passwd_home};
+
+    #[test]
+    fn unset_or_relative_home_is_refused() {
+        let o = |s: &str| Some(std::ffi::OsString::from(s));
+        assert_eq!(abs_env_home(None, None), None);
+        assert_eq!(abs_env_home(o(""), None), None);
+        assert_eq!(abs_env_home(o("rel/dir"), None), None);
+        assert_eq!(abs_env_home(o("rel"), o("/u")), Some("/u".into()));
+        assert_eq!(abs_env_home(o("/h"), o("/u")), Some("/h".into()));
+    }
+
+    #[test]
+    fn home_comes_from_the_passwd_line_of_the_uid() {
+        let t = "root:x:0:0:r:/root:/bin/sh\nme:x:1000:1000:Me,,,:/home/me:/bin/bash\nbad:x:7:7:b:rel/home:/bin/sh\n";
+        assert_eq!(passwd_home(t, 1000), Some("/home/me".into()));
+        assert_eq!(passwd_home(t, 0), Some("/root".into()));
+        assert_eq!(passwd_home(t, 7), None, "relative home refused");
+        assert_eq!(passwd_home(t, 42), None);
+        assert_eq!(passwd_home("junk\n::\n", 0), None);
+    }
 }
