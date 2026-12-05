@@ -725,6 +725,7 @@ the fleet by profile.
 | `120-palette-views` / `121-settings-by-chord` | the palette lists "Go to …" for every view; `Ctrl+,` opens Settings |
 | `122-prs` / `123-prs-detail` | PRs: needs me / waiting / mine / review requested; a PR with a failing check |
 | `124-feed` / `125-feed-read` | Feed: subscription events; `Space` marks read |
+| `260-updates-closed` / `261-updates-open` / `262-updates-session-result` | Updates: `updates N` chip; the drawer (`Shift+U`) with workflow results and subscription events; a run's result under "Workflow results" in the inspector |
 | `126-ledger-days` … `128-ledger-models` | Ledger by day, session and model; cloud sessions "no cost data" |
 | `129-ledger-learnings` | Ledger learnings mode: proposed (`?`) and accepted rows |
 | `130-diary` … `134-diary-topics` | Diary timeline, topic and learning prompts, memory overlay (CLAUDE.md and memory files), area / topic mode |

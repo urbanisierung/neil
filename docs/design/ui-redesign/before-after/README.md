@@ -13,3 +13,4 @@ Left: base commit 0ffa8c6. Right: HEAD. Same demo data, from `scripts/before-aft
 | `06-table.png` | 63-session fleet after one k: the NEEDS YOU head selected shows the waiting table (newer build); the base only moves the selection | [06-table.png](06-table.png) |
 | `07-narrow.png` | Narrow 1024 px window, discovered cloud session | [07-narrow.png](07-narrow.png) |
 | `08-light.png` | Light theme, discovered cloud session | [08-light.png](08-light.png) |
+| `09-updates.png` | Updates drawer (Shift+U): before, a workflow result was only a start toast (base 3ead231); after, results and subscription events in one drawer (composed by hand, see docs/design/updates-panel.md) | [09-updates.png](09-updates.png) |
