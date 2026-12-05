@@ -232,6 +232,9 @@ cfg!(
         pub reviewers: Vec<String>,
         #[serde(default)]
         pub auto_merge: bool,
+        /// Skip the "approved" precondition of auto-merge (checks must still be green).
+        #[serde(default)]
+        pub auto_merge_without_review: bool,
     }
 );
 

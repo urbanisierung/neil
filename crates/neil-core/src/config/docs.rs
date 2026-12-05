@@ -173,6 +173,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("repos.review_flow.steps", "Review steps a pull request must pass.", "none", A, None, FieldKind::Opaque),
     f("repos.review_flow.reviewers", "Who reviews a pull request in this repository.", "none", A, None, FieldKind::List(&FieldKind::Text)),
     f("repos.review_flow.auto_merge", "Whether a pull request merges by itself once it passes.", "`false`", A, None, FieldKind::Bool),
+    f("repos.review_flow.auto_merge_without_review", "Allow auto-merge without an approving review (checks must still be green).", "`false`", A, None, FieldKind::Bool),
     f("environments.id", "Short name of a place sessions run in.", "implicit `default`", A, None, FieldKind::Text),
     f("environments.cloud_env_id", "The Claude cloud environment behind that name.", "Claude's own default", L, None, FieldKind::Text),
     f("environments.prompt", "Extra instructions for sessions in this environment.", "empty", A, None, FieldKind::MultiText),

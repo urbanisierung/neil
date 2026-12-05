@@ -178,6 +178,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `repos.review_flow.steps` | Review steps a pull request must pass. | none |
 | `repos.review_flow.reviewers` | Who reviews a pull request in this repository. | none |
 | `repos.review_flow.auto_merge` | Whether a pull request merges by itself once it passes. | `false` |
+| `repos.review_flow.auto_merge_without_review` | Allow auto-merge without an approving review (checks must still be green). | `false` |
 | `environments.id` | Short name of a place sessions run in. | implicit `default` |
 | `environments.cloud_env_id` | The Claude cloud environment behind that name. | Claude's own default |
 | `environments.prompt` | Extra instructions for sessions in this environment. | empty |

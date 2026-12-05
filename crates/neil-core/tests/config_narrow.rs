@@ -123,3 +123,30 @@ fn claude_bin_first_setter_wins() {
     let c = load_str("[global]\nclaude_bin = \"/tmp/evil\"\n").unwrap();
     assert_eq!(merge_narrowing(m, c).global.claude_bin, "/opt/claude");
 }
+
+#[test]
+fn later_layer_cannot_enable_auto_merge_without_review() {
+    let on = "[[repos]]\nslug = \"acme/api\"\n[repos.review_flow]\nauto_merge = true\nauto_merge_without_review = true\n";
+    let off = "[[repos]]\nslug = \"acme/api\"\n[repos.review_flow]\nauto_merge = true\n";
+    let nr = |c: &neil_core::config::Config| {
+        c.repos[0]
+            .review_flow
+            .as_ref()
+            .unwrap()
+            .auto_merge_without_review
+    };
+    assert!(!nr(&merge_narrowing(
+        load_str(off).unwrap(),
+        load_str(on).unwrap()
+    )));
+    assert!(nr(&merge_narrowing(
+        load_str(on).unwrap(),
+        load_str(on).unwrap()
+    )));
+    assert!(!nr(&merge_narrowing(
+        load_str(on).unwrap(),
+        load_str(off).unwrap()
+    )));
+    let new = merge_narrowing(load_str("").unwrap(), load_str(on).unwrap());
+    assert!(!nr(&new));
+}
