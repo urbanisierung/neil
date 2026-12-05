@@ -21,6 +21,7 @@
 #   ONLY=nav scripts/ui-shots.sh      # the six views in a row: ctrl+1..6, tab / shift+tab, ctrl+, (120, 121)
 #   ONLY=prs scripts/ui-shots.sh      # the PRs view (122-123), fix CI to the wizard (157-158)
 #   ONLY=feed scripts/ui-shots.sh     # the Feed view (124-125)
+#   ONLY=updates scripts/ui-shots.sh  # the Updates drawer: chip closed, open with mixed results, a run's result in the inspector (260-262)
 #   ONLY=cloud scripts/ui-shots.sh    # 02, 33, the cloud status tree (141-143) and tree folding (147-148)
 #   ONLY=cloudguide scripts/ui-shots.sh # the "Try cloud discovery" guide: top, a failing step, the hook step (144-146)
 #   ONLY=cloudapi scripts/ui-shots.sh # the session list of the claude login (`cloud_api`): tree, a real child, a phone session (150-152)
@@ -101,6 +102,7 @@ MASKS[45-follow-up-wizard]="0,236,280,278 480,400,920,440"
 # 79: renders 20 k px differently in a full run than alone (the repair page's focus ring after a
 # file rewrite); 07d: a late BackSpace under load moves the wizard one step.
 BUDGETS[79-setup-repair-next]=30000; BUDGETS[07d-wizard-back]=130000
+BUDGETS[260-updates-closed]=30000; BUDGETS[261-updates-open]=30000; BUDGETS[262-updates-session-result]=30000
 BUDGETS[124-feed]=30000; BUDGETS[125-feed-read]=30000
 MASKS[37-notices]="426,150,1020,240"      # "sent Ns ago" column of the trace
 mask() { # in out shot
@@ -552,6 +554,16 @@ key j; sleep 0.8
 shot 124-feed                    # one row per subscription event, unread first
 key space; sleep 0.8; key j; key space; sleep 0.8   # Space: mark read and move on
 shot 125-feed-read
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == updates ]]; then
+launch demo; fit "$W" "$H"; sleep 2.5
+park
+shot 260-updates-closed          # top-bar chip "updates N": workflow results and subscription events not read
+key shift+u; sleep 1.0
+shot 261-updates-open            # the drawer: failed / ok / running runs and subscription events, newest first
+key Escape; sleep 0.6
+shot 262-updates-session-result  # the selected session was started by a run: its result under "Workflow results"
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == cloud ]]; then
