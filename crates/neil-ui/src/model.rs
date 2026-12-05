@@ -349,6 +349,14 @@ pub enum ScheduleOp {
     Disable,
 }
 
+impl UiState {
+    /// The selected rail line that is not a session; only while no session is selected
+    /// (any code that selects a session ends it).
+    pub fn rail_stop_active(&self) -> Option<&crate::rail::Stop> {
+        self.rail_stop.as_ref().filter(|_| self.selected.is_none())
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct UiState {
     /// The answer option selected on the QUESTION card and not sent yet (D1). Cleared when
@@ -455,6 +463,21 @@ pub struct UiState {
     /// Rail scrolled by the wheel: index of the first row shown. `None` = the page that
     /// holds the selection. Any selection change returns to `None`.
     pub fleet_top: Option<usize>,
+    /// Round-3 rail facts of the last board read ([`crate::rail::facts`]); empty = tree rail.
+    pub rail: std::sync::Arc<crate::rail::Facts>,
+    /// Time of the last board read (unix s): the rail's ages are computed against it, so
+    /// the rail changes at most with a board read (round 3 §5.1).
+    pub rail_now: i64,
+    /// Selected rail line that is not a session (the center shows its table, WP7).
+    pub rail_stop: Option<crate::rail::Stop>,
+    /// Groups whose quiet fold `l` opened for this run.
+    pub rail_open: BTreeSet<String>,
+    /// Rail height in logical px (set by the shell; 0 = unknown).
+    pub rail_px: f32,
+    /// "Seen" times kept in memory (D18); written with the next board sync.
+    pub seen_mem: std::collections::BTreeMap<SessionId, i64>,
+    /// Seen times not yet written (drained by the board sync).
+    pub seen_flush: Vec<(SessionId, i64)>,
     /// Terminal scrolled back by this many lines (0 = live tail).
     pub term_back: usize,
     /// Light theme instead of dark.

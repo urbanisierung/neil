@@ -39,6 +39,57 @@ impl Db {
             .collect())
     }
 
+    /// Time of the newest event of every session with events (UI "last change", round 3 D5).
+    /// One grouped read over the `(session_id, id)` index: the newest row per session.
+    pub fn last_change_all(&self) -> Result<HashMap<SessionId, i64>> {
+        let c = self.rconn();
+        let mut st = c.prepare_cached(
+            "SELECT e.session_id,e.ts FROM session_events e \
+             JOIN (SELECT MAX(id) m FROM session_events GROUP BY session_id) x ON e.id=x.m",
+        )?;
+        let rows = st
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(s, t)| Some((s.parse().ok()?, t)))
+            .collect())
+    }
+
+    /// When the user last looked at each session (sessions never seen are absent).
+    pub fn last_seen_all(&self) -> Result<HashMap<SessionId, i64>> {
+        let c = self.rconn();
+        let mut st =
+            c.prepare_cached("SELECT id,last_seen FROM sessions WHERE last_seen IS NOT NULL")?;
+        let rows = st
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(s, t)| Some((s.parse().ok()?, t)))
+            .collect())
+    }
+
+    /// Store "seen" times in one transaction (the GUI flushes them with the board sync).
+    /// A time never moves back.
+    pub fn set_last_seen(&self, seen: &[(SessionId, i64)]) -> Result<()> {
+        if seen.is_empty() {
+            return Ok(());
+        }
+        let mut c = self.conn();
+        let tx = c.transaction()?;
+        {
+            let mut st = tx.prepare_cached(
+                "UPDATE sessions SET last_seen=MAX(COALESCE(last_seen,0),?1) WHERE id=?2",
+            )?;
+            for (id, t) in seen {
+                st.execute(rusqlite::params![t, id.as_str()])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Unread message count of every session with threads.
     pub fn unread_counts(&self) -> Result<HashMap<SessionId, u32>> {
         let c = self.rconn();

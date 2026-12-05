@@ -1376,6 +1376,17 @@ const CORE: &[ActionSpec] = &[
         NOL,
         NO
     ),
+    sp!(
+        Action::RailStop(crate::rail::Stop::Ready),
+        "",
+        "select a rail line",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        PTR
+    ),
     // --- Not commands
     sp!(
         Action::Submit,
@@ -1991,6 +2002,7 @@ kinds! {
     Action::Submit => "Submit",
     Action::ToggleHelp => "ToggleHelp",
     Action::Select(_) => "Select",
+    Action::RailStop(_) => "RailStop",
     Action::JumpLight(_) => "JumpLight",
     Action::Filter => "Filter",
     Action::ClearFilter => "ClearFilter",

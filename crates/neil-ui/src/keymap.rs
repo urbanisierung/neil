@@ -177,6 +177,9 @@ pub enum Action {
     ToggleHelp,
     /// Pointer selection of a fleet row (not bindable).
     Select(SessionId),
+    /// Pointer selection of a rail line that is not a session: section head, more line,
+    /// ready line, quiet fold, group head (round 3; not bindable).
+    RailStop(crate::rail::Stop),
     /// Cycle through sessions showing this light (top-bar pill click; not bindable).
     JumpLight(neil_core::Light),
     /// Start typing a fleet filter.

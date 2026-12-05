@@ -78,6 +78,51 @@ fn main() {
             ms(2),
         ),
     ];
+    // Round-3 rail (docs/design/ui-redesign/round-3.md §5.2): facts in the board read, the
+    // shaped rail per frame; 2000 sessions and the "200 sessions, 20 waiting" fleet.
+    let mut checks = checks;
+    for (n, label) in [(2000, "@2000"), (200, "@200 (20 waiting)")] {
+        let mut views = fleet(n);
+        if n == 200 {
+            // every fifth session waits in `fleet`; keep half of them: 20 waiting
+            for (i, v) in views.iter_mut().enumerate() {
+                if v.facts.state == "needs_me" && i % 10 != 1 {
+                    v.facts.light = neil_core::Light::Green;
+                    v.facts.state = "working".into();
+                    v.attention.clear();
+                }
+            }
+        }
+        let mut st = state_for(&views, &cfg);
+        st.rail_px = 800.0;
+        let rail = |st: &mut neil_ui::UiState| {
+            st.rail = std::sync::Arc::new(neil_ui::rail::facts(
+                &views,
+                &Default::default(),
+                &Default::default(),
+                1_000_000,
+            ));
+        };
+        checks.push((
+            Box::leak(format!("rail facts (board read) {label}").into_boxed_str()),
+            median(|| rail(&mut st), 30),
+            ms(2),
+        ));
+        rail(&mut st);
+        checks.push((
+            Box::leak(format!("frame view-model, round-3 rail {label}").into_boxed_str()),
+            median(
+                || {
+                    let w = fleet_window_at(fleet_rows_for(&st), 800.0, st.fleet_top);
+                    let mut rows = w.rows;
+                    annotate_rows(&mut rows, &views, 0, &st.moved);
+                    std::hint::black_box((rows, top_bar_for(&st)));
+                },
+                50,
+            ),
+            ms(2),
+        ));
+    }
     let mut bad = false;
     for (name, got, budget) in checks {
         let ok = got <= budget;

@@ -146,4 +146,12 @@ impl Orchestrator {
     ) -> std::collections::HashMap<SessionId, Vec<(i64, u64)>> {
         self.d.db.session_tokens_since(from).unwrap_or_default()
     }
+
+    /// Store the GUI's "seen" times (round 3, D18), flushed with the board sync. Blocks on
+    /// the DB: only on a blocking thread, never from a key handler.
+    pub fn set_last_seen(&self, seen: &[(SessionId, i64)]) {
+        if let Err(e) = self.d.db.set_last_seen(seen) {
+            tracing::warn!("last_seen not stored: {e}");
+        }
+    }
 }

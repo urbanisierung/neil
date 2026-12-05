@@ -299,6 +299,9 @@ struct BoardRead {
     search_idx: crate::rail_search::Index,
     /// LLM usage counts (local transcripts; not auth tokens) per session and hour, 24 h.
     tokens: std::collections::HashMap<SessionId, Vec<(i64, u64)>>,
+    /// Round-3 rail facts and the time they were read at.
+    rail: crate::rail::Facts,
+    now: i64,
 }
 
 /// The board read; `narrow` carries the profile fields of the UI state, `filter` the board
@@ -308,6 +311,11 @@ fn read_board(
     narrow: &UiState,
     filter: neil_board::BoardFilter,
 ) -> BoardRead {
+    // Seen times of the last interval go to the database with this sync (D18), before the
+    // views are read, so the rail sees them.
+    if !narrow.seen_flush.is_empty() {
+        h.orch.set_last_seen(&narrow.seen_flush);
+    }
     let v = (h.views)();
     let archived: std::collections::BTreeSet<SessionId> = v
         .iter()
@@ -346,7 +354,13 @@ fn read_board(
         .filter(|e| e.resumable)
         .map(|e| (e.id, e.title))
         .collect();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let rail = crate::rail::facts(&v, &waits, &narrow.seen_mem, now);
     BoardRead {
+        rail,
+        now,
         archived,
         board,
         waits,
@@ -524,6 +538,8 @@ fn Main() -> Element {
             let mut events = h.bus.subscribe();
             let (mut kicked, mut shown_why) = (0u32, false);
             let (mut moved_seen, mut moved_left) = (Vec::<SessionId>::new(), 0u32);
+            let (mut seen_clock, seen_t0) =
+                (crate::rail::SeenClock::default(), std::time::Instant::now());
             let mut jumped_left = 0u32;
             let mut jump_seen = 0u64;
             let mut prefs_saved = crate::prefs::Prefs::of(&ui.peek());
@@ -752,6 +768,24 @@ fn Main() -> Element {
                         toast_seen = None;
                     }
                 }
+                // D18: selected 1.5 s with the window focused = seen; kept in memory, written
+                // with the next board sync (never from a key handler).
+                let seen_left = {
+                    let sel = ui.peek().selected.clone();
+                    let ms = u64::try_from(seen_t0.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    if let Some(id) =
+                        seen_clock.tick(sel.as_ref(), neil_core::notify_rt::focused(), ms)
+                    {
+                        let t = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| d.as_secs() as i64);
+                        let mut w = ui.write();
+                        w.seen_mem.insert(id.clone(), t);
+                        w.seen_flush.push((id, t));
+                        dirty = true;
+                    }
+                    seen_clock.left_ms(ms)
+                };
                 // The board read (B4): off the UI thread; signals change only on real diffs.
                 if dirty || slow_due {
                     board_job.ask();
@@ -763,10 +797,15 @@ fn Main() -> Element {
                             profiles: st.profiles.clone(),
                             profile: st.profile.clone(),
                             profile_only: st.profile_only,
+                            seen_mem: st.seen_mem.clone(),
                             ..UiState::default()
                         };
                         (n, st.filter)
                     };
+                    let mut narrow = narrow;
+                    if !ui.peek().seen_flush.is_empty() {
+                        narrow.seen_flush = std::mem::take(&mut ui.write().seen_flush);
+                    }
                     board_job.run(h.rt.spawn_blocking(move || read_board(h, &narrow, filter)));
                 }
                 if let Some(r) = board_job.take().await {
@@ -787,7 +826,15 @@ fn Main() -> Element {
                         waits,
                         search_idx,
                         tokens,
+                        rail,
+                        now: rail_now,
                     } = r;
+                    // The rail changes with its facts, and its ages once a minute (§5.1).
+                    if *ui.peek().rail != rail || ui.peek().rail_now / 60 != rail_now / 60 {
+                        let mut w = ui.write();
+                        w.rail = std::sync::Arc::new(rail);
+                        w.rail_now = rail_now;
+                    }
                     let mut reindex = false;
                     if *ui.peek().search_idx != search_idx {
                         ui.write().search_idx = std::sync::Arc::new(search_idx);
@@ -888,6 +935,9 @@ fn Main() -> Element {
                 }
                 if *fleet_px.peek() != view::fleet_px(win_h) {
                     fleet_px.set(view::fleet_px(win_h));
+                }
+                if ui.peek().rail_px != view::fleet_px(win_h) {
+                    ui.write().rail_px = view::fleet_px(win_h);
                 }
                 let sel = ui.peek().selected.clone();
                 // Search over the terminal history (B11): off the UI thread, once the query
@@ -1261,7 +1311,7 @@ fn Main() -> Element {
                     } else {
                         cap
                     },
-                    &[toast_left, moved_left, jump_left],
+                    &[toast_left, moved_left, jump_left, seen_left],
                     &[typed_due, query_due],
                 );
                 let term_shown = sel.is_some();
@@ -2310,6 +2360,8 @@ fn Main() -> Element {
     };
     let live = view.is_some() && det.live;
     let hdr = view.as_ref().map(header);
+    // Round 3: a selected rail line that is not a session shows its table (WP7).
+    let table_now = crate::table::for_state(&st);
     // Fitted to the window: whole quiet chips go before anything is clipped.
     let bar = crate::hints::fit_top_bar(view::top_bar_for(&st), foot_w());
     // Only the rows of the visible window are annotated and rendered.
@@ -2701,6 +2753,9 @@ fn Main() -> Element {
                             }
                         }
                     },
+                    if let Some(t) = table_now.clone() {
+                        super::table::TableView { t, onaction: move |a| dispatch.call(a) }
+                    } else {
                     if let Some(hd) = hdr.filter(|_| brief_v.is_none()) {
                         div { class: "header",
                             Dot { light: hd.light }
@@ -2772,6 +2827,7 @@ fn Main() -> Element {
                     }
                     if let Some(p) = prompt {
                         super::widgets::PromptBar { p, onaction: move |a| dispatch.call(a) }
+                    }
                     }
                 }
                 if fit.inspector && st.info {

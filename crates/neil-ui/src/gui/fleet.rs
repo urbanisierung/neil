@@ -55,7 +55,9 @@ pub fn Fleet(
                 }
             }
             for (i, r) in win.rows.into_iter().enumerate() {
-                if let Some(leaf) = r.leaf.clone() {
+                if r.shaped && r.leaf.is_none() {
+                    super::rail::RailLine { key: "{rail_key(&r)}", row: r.clone(), compact, onaction }
+                } else if let Some(leaf) = r.leaf.clone() {
                     div {
                         class: "{leaf_cls(leaf.running)}{drag_cls(r.dragging, r.drop)}",
                         key: "leaf-{i}-{leaf.id}",
@@ -215,6 +217,15 @@ pub fn Fleet(
                 }
             }
         }
+    }
+}
+
+/// Stable key of a round-3 rail line.
+fn rail_key(r: &crate::view::FleetRow) -> String {
+    match (&r.id, &r.stop) {
+        (Some(id), _) => id.to_string(),
+        (None, Some(s)) => format!("{s:?}"),
+        _ => format!("{:?}", r.kind),
     }
 }
 

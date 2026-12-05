@@ -73,6 +73,89 @@ pub struct FleetRow {
     pub tokens: u64,
     /// 24 hourly buckets, zeros filled; `None` without usage.
     pub spark: Option<Spark>,
+    /// Round-3 rail ([`crate::rail`]): what the line is.
+    pub kind: RowKind,
+    /// A selectable line that is not a session (section head, more, ready, fold, group).
+    pub stop: Option<crate::rail::Stop>,
+    pub mark: crate::rail::Mark,
+    /// Age column (D5): "now", "4m", "2h".
+    pub age: String,
+    /// Unread dot (D6).
+    pub dot: bool,
+    pub check: Option<crate::rail::Check>,
+    /// Attention row (40 px, sub-line).
+    pub att: bool,
+    /// Built by [`crate::rail::shape`] (round-3 rail).
+    pub shaped: bool,
+    /// Age anchor of an attention row (sort key).
+    pub since: i64,
+}
+
+/// Kind of a rail line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RowKind {
+    #[default]
+    Session,
+    Group,
+    Leaf,
+    /// NEEDS YOU / STUCK head.
+    Head,
+    /// "+N more" line.
+    More,
+    /// "45 ready for review" line.
+    Ready,
+    /// Quiet fold of a group.
+    Fold,
+    /// "63 sessions as 15 rows · 47 folded".
+    Last,
+}
+
+impl FleetRow {
+    /// An empty line (every field at its neutral value).
+    pub fn blank() -> Self {
+        FleetRow {
+            id: None,
+            depth: 0,
+            title: String::new(),
+            light: Light::Unknown,
+            state: String::new(),
+            unread: 0,
+            count: 0,
+            selected: false,
+            pinned: false,
+            sub: String::new(),
+            key: String::new(),
+            collapsed: false,
+            needs: 0,
+            moved: false,
+            marks: vec![],
+            kids: 0,
+            folded: false,
+            marked: false,
+            archived: false,
+            location: None,
+            agent: None,
+            discovered: false,
+            inferred: false,
+            linked: false,
+            leaf: None,
+            group: None,
+            stats: neil_board::GroupStats::default(),
+            dragging: false,
+            drop: "",
+            tokens: 0,
+            spark: None,
+            kind: RowKind::Session,
+            stop: None,
+            mark: crate::rail::Mark::Rest,
+            age: String::new(),
+            dot: false,
+            check: None,
+            att: false,
+            shaped: false,
+            since: 0,
+        }
+    }
 }
 
 /// Hourly usage points (x = hour index, y = tokens). Never NaN, so equality is total.
@@ -192,6 +275,7 @@ fn leaf_row(a: &neil_board::SubagentView, owner: &SessionId, depth: u8) -> Fleet
         discovered: false,
         inferred: false,
         linked: false,
+        kind: RowKind::Leaf,
         leaf: Some(Leaf {
             id: a.id.clone(),
             owner: owner.clone(),
@@ -203,6 +287,7 @@ fn leaf_row(a: &neil_board::SubagentView, owner: &SessionId, depth: u8) -> Fleet
         drop: "",
         tokens: 0,
         spark: None,
+        ..FleetRow::blank()
     }
 }
 
@@ -229,7 +314,32 @@ pub fn fleet_rows_for(st: &UiState) -> Vec<FleetRow> {
         }
     }
     crate::groups::mark_rows(st, &mut rows);
-    rows
+    crate::rail::shape(rows, &rail_cx(st))
+}
+
+/// Inputs of the round-3 rail from the UI state.
+pub fn rail_cx(st: &UiState) -> crate::rail::Cx<'_> {
+    crate::rail::Cx {
+        facts: &st.rail,
+        now: st.rail_now,
+        selected: st.selected.as_ref(),
+        stop: st.rail_stop_active(),
+        open: &st.rail_open,
+        marked: &st.marked,
+        avail: st.rail_px,
+    }
+}
+
+/// `j` / `k` stops of the rail in display order (sessions and, on the round-3 rail, the
+/// selectable lines).
+pub fn rail_entries(st: &UiState) -> Vec<crate::rail::Entry> {
+    if st.rail.is_empty() {
+        return visible_ids(st)
+            .into_iter()
+            .map(crate::rail::Entry::Session)
+            .collect();
+    }
+    crate::rail::entries(&fleet_rows_for(st))
 }
 
 /// Fleet rows with folded groups reduced to their header and folded sessions to their
@@ -284,6 +394,7 @@ pub fn fleet_rows_with(
             drop: "",
             tokens: 0,
             spark: None,
+            ..FleetRow::blank()
         });
         if !is_folded {
             for a in &n.subagents {
@@ -335,6 +446,7 @@ pub fn fleet_rows_with(
             drop: "",
             tokens: 0,
             spark: None,
+            ..FleetRow::blank()
         });
         if !collapsed.contains(&g.key) {
             g.roots.iter().for_each(|r| go(r, 0, &cx, &mut out));
@@ -480,6 +592,13 @@ pub fn fleet_window(rows: Vec<FleetRow>, avail: f32) -> FleetWindow {
 }
 
 fn row_px(r: &FleetRow) -> f32 {
+    if r.shaped {
+        return match r.kind {
+            RowKind::Last => crate::rail::LAST_PX,
+            _ if r.att => crate::rail::ATT_PX,
+            _ => crate::rail::ROW_PX,
+        };
+    }
     if r.id.is_some() { ROW_PX } else { GROUP_PX }
 }
 
@@ -598,7 +717,10 @@ pub fn annotate_rows(rows: &mut [FleetRow], views: &[SessionView], now: i64, mov
                 .filter(|m| **m != "pinned")
                 .map(|m| m.to_string()),
         );
-        r.sub = parts.join(" · ");
+        // The round-3 rail writes its own sub-lines (attention rows only).
+        if !r.shaped {
+            r.sub = parts.join(" · ");
+        }
     }
 }
 
@@ -656,6 +778,10 @@ pub fn flat_ids(b: &Board) -> Vec<SessionId> {
 /// Keep the selection valid: a vanished selection (or none) falls to the first
 /// session needing attention, else the first row. Returns true if it changed.
 pub fn ensure_selection(st: &mut UiState) -> bool {
+    // A selected rail line (round 3) is a selection too.
+    if st.rail_stop_active().is_some() {
+        return false;
+    }
     if st
         .selected
         .as_ref()

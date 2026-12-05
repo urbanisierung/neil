@@ -39,6 +39,10 @@ pub struct SessionView {
     pub subagents: Vec<SubagentView>,
     /// The parent's status names this session as a child (a true link, not inferred).
     pub status_child: bool,
+    /// Unix time of the newest change (event, output or push); 0 = unknown.
+    pub last_change: i64,
+    /// Unix time the user last looked at it (round 3, D18); `None` = never.
+    pub last_seen: Option<i64>,
 }
 
 /// A subagent a cloud session reported through its status ref.

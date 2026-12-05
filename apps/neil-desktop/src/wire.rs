@@ -779,6 +779,9 @@ impl Wire {
         let mut all_prs = self.db.prs_all().unwrap_or_default();
         // Manual or AI names (docs/ORGANIZE.md); the stored title is the fallback.
         let names = self.db.session_names().unwrap_or_default();
+        // Round 3 rail: newest change and "seen" time per session (one read each).
+        let changed = self.db.last_change_all().unwrap_or_default();
+        let seen = self.db.last_seen_all().unwrap_or_default();
         rows.iter()
             .map(|r| {
                 let facts = self.facts_with(r, now, unread.get(&r.id).copied().unwrap_or(0));
@@ -844,6 +847,8 @@ impl Wire {
                     branch,
                     subagents,
                     status_child,
+                    last_change: changed.get(&r.id).copied().unwrap_or(r.updated_at),
+                    last_seen: seen.get(&r.id).copied(),
                 }
             })
             .collect()

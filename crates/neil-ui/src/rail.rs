@@ -1,0 +1,790 @@
+//! The round-3 rail (docs/design/ui-redesign/round-3.md §3.2, D3-D7, D14, D15, D18): one
+//! line per session, NEEDS YOU and STUCK sections on top, a ready line, groups with a quiet
+//! fold, a last line. Pure: [`facts`] runs in the board read (blocking thread), [`shape`]
+//! turns the tree rows of [`crate::view::fleet_rows_with`] into the rail. Without facts
+//! (tests, first frame) the tree rows pass through unchanged.
+use crate::view::FleetRow;
+use neil_board::SessionView;
+use neil_core::{Light, Location, SessionId};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// A session counts as moving while its last change is younger than this (D4; the spec's
+/// `max(15 min, 3 × poll interval)` with the poll interval inside 5 min).
+pub const MOVING_SECS: i64 = 15 * 60;
+/// "Seen": selected this long with the window focused (D18).
+pub const SEEN_MS: u64 = 1500;
+/// Rail row heights (logical px).
+pub const ROW_PX: f32 = 24.0;
+pub const ATT_PX: f32 = 40.0;
+pub const LAST_PX: f32 = 22.0;
+/// Share of the rail the attention sections may take (D14).
+pub const ATTENTION_SHARE: f32 = 0.6;
+
+/// Where a session is listed (once).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Bucket {
+    Needs,
+    Stuck,
+    Ready,
+    Moving,
+    #[default]
+    Quiet,
+}
+
+/// The row mark (D4): change, not capability.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Mark {
+    /// Red square: waits for you.
+    Blocked,
+    /// Yellow square: stuck.
+    Stuck,
+    /// Blue dot: ready for review.
+    Ready,
+    /// Green dot: changed within [`MOVING_SECS`].
+    Flowing,
+    /// Ring: no change for longer.
+    #[default]
+    Rest,
+}
+
+impl Mark {
+    pub fn class(self) -> &'static str {
+        match self {
+            Mark::Blocked => "m-blocked",
+            Mark::Stuck => "m-stuck",
+            Mark::Ready => "m-ready",
+            Mark::Flowing => "m-flow",
+            Mark::Rest => "m-rest",
+        }
+    }
+}
+
+/// Check square at the right of a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Check {
+    Ok,
+    Failed,
+    Running,
+}
+
+impl Check {
+    pub fn class(self) -> &'static str {
+        match self {
+            Check::Ok => "ck-ok",
+            Check::Failed => "ck-failed",
+            Check::Running => "ck-running",
+        }
+    }
+}
+
+/// Section of the attention part of the rail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Section {
+    Needs,
+    Stuck,
+}
+
+/// A rail stop that is not a session (§4: `j` / `k` stop on these too). Selecting one
+/// shows the table (WP7).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Stop {
+    Head(Section),
+    More(Section),
+    Ready,
+    /// Quiet fold of a group (group key).
+    Fold(String),
+    /// Group head (group key).
+    Group(String),
+}
+
+/// What the rail knows of one session, computed in the board read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fact {
+    pub bucket: Bucket,
+    pub mark: Mark,
+    /// Newest change (unix s; 0 = unknown).
+    pub last_change: i64,
+    /// Last seen (stored or in memory).
+    pub seen: Option<i64>,
+    /// Age anchor (D5): since it asked for a waiting row, else the last change.
+    pub since: i64,
+    /// Short repo ("api" of "acme/api").
+    pub repo: String,
+    /// What a section row's sub-line says after the repo (D7).
+    pub cause: String,
+    pub check: Option<Check>,
+    pub pinned: bool,
+    pub discovered: bool,
+    pub local: bool,
+    /// First PR number.
+    pub pr: Option<u64>,
+    pub branch: Option<String>,
+    pub title: String,
+    pub archived: bool,
+}
+
+pub type Facts = HashMap<SessionId, Fact>;
+
+/// Age text (D5): "now" under a minute, then minutes, hours, days. No seconds in the rail.
+pub fn age(now: i64, since: i64) -> String {
+    if since <= 0 {
+        return String::new();
+    }
+    let s = now.saturating_sub(since).max(0) as u64;
+    if s < 60 {
+        "now".into()
+    } else {
+        crate::model::fmt_age(s)
+    }
+}
+
+/// Last part of `owner/repo`.
+pub fn short_repo(repo: &str) -> &str {
+    repo.rsplit('/').next().unwrap_or(repo)
+}
+
+/// Clean a rail title (round 1 §4.2 item 3): strip a branch prefix (`claude/…`), turn a bare
+/// branch slug into words, strip a conventional-commit prefix (`feat(cloud): `).
+pub fn clean_title(t: &str) -> String {
+    let mut s = t.trim();
+    // "claude/fix-retry" or "feature/x": a branch, not a sentence.
+    if !s.contains(' ')
+        && let Some((head, rest)) = s.split_once('/')
+        && !head.is_empty()
+        && !rest.is_empty()
+        && head
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        s = rest;
+    }
+    // Conventional-commit prefix: `type(scope)!: `.
+    if let Some((head, rest)) = s.split_once(": ") {
+        let kind = head.split('(').next().unwrap_or(head).trim_end_matches('!');
+        let scope_ok = head
+            .find('(')
+            .is_none_or(|i| head[i..].trim_end_matches('!').ends_with(')'));
+        if !kind.is_empty()
+            && kind.len() <= 10
+            && kind.bytes().all(|b| b.is_ascii_lowercase())
+            && scope_ok
+            && !rest.trim().is_empty()
+        {
+            s = rest.trim();
+        }
+    }
+    if !s.contains(' ') && s.contains(['-', '_']) && !s.contains('.') {
+        let words = s.replace(['-', '_'], " ");
+        let mut c = words.chars();
+        return match c.next() {
+            Some(f) => f.to_uppercase().chain(c).collect(),
+            None => String::new(),
+        };
+    }
+    s.to_string()
+}
+
+fn failing_pr(v: &SessionView) -> Option<u64> {
+    v.prs
+        .iter()
+        .find(|p| p.light == Light::Red)
+        .map(|p| p.number)
+}
+
+/// Bucket of a session (where the rail lists it).
+pub fn bucket(v: &SessionView, now: i64) -> Bucket {
+    let st = v.facts.state.as_str();
+    if v.facts.light == Light::Yellow
+        || st == "cloud_failed"
+        || (v.facts.status == "failed")
+        || failing_pr(v).is_some()
+    {
+        return Bucket::Stuck;
+    }
+    if v.facts.light == Light::Red {
+        return Bucket::Needs;
+    }
+    if st == "cloud_pr" || v.prs.iter().any(|p| p.light == Light::Blue) {
+        return Bucket::Ready;
+    }
+    if matches!(v.facts.light, Light::Green | Light::Pending)
+        || (v.last_change > 0 && now - v.last_change < MOVING_SECS)
+    {
+        return Bucket::Moving;
+    }
+    Bucket::Quiet
+}
+
+/// Facts for every session: one pass, no I/O. `waits`: since when a waiting session waits;
+/// `seen`: "seen" times kept in memory (newer than the stored ones until the next sync).
+pub fn facts(
+    views: &[SessionView],
+    waits: &BTreeMap<SessionId, i64>,
+    seen: &BTreeMap<SessionId, i64>,
+    now: i64,
+) -> Facts {
+    views
+        .iter()
+        .map(|v| {
+            let b = bucket(v, now);
+            let mark = match b {
+                Bucket::Needs => Mark::Blocked,
+                Bucket::Stuck => Mark::Stuck,
+                Bucket::Ready => Mark::Ready,
+                Bucket::Moving => Mark::Flowing,
+                Bucket::Quiet => Mark::Rest,
+            };
+            let local = v.location == Location::Local;
+            let since = match b {
+                Bucket::Needs => waits.get(&v.facts.id).copied().unwrap_or(v.last_change),
+                _ => v.last_change,
+            };
+            let cause = match b {
+                Bucket::Needs => match v.facts.state.as_str() {
+                    "needs_me" => "waits for an answer".to_string(),
+                    "cloud_waiting" => "waits for you".to_string(),
+                    s => crate::view::state_label(s),
+                },
+                Bucket::Stuck => match failing_pr(v) {
+                    Some(n) => format!("CI failed · #{n}"),
+                    None if v.facts.state == "cloud_failed" || v.facts.status == "failed" => {
+                        "failed".into()
+                    }
+                    None => format!("no output for {}", age(now, v.last_change)),
+                },
+                _ => String::new(),
+            };
+            let check = v.prs.first().and_then(|p| match p.light {
+                Light::Green | Light::Blue => Some(Check::Ok),
+                Light::Red => Some(Check::Failed),
+                Light::Pending | Light::Yellow => Some(Check::Running),
+                _ => None,
+            });
+            let stored = v.last_seen;
+            let mem = seen.get(&v.facts.id).copied();
+            let f = Fact {
+                bucket: b,
+                mark,
+                last_change: v.last_change,
+                seen: stored.max(mem),
+                since,
+                repo: v.facts.repo.as_deref().map(short_repo).unwrap_or("").into(),
+                cause,
+                check,
+                pinned: v.overlay.pinned,
+                discovered: v.discovered,
+                local,
+                pr: v.prs.first().map(|p| p.number),
+                branch: v.branch.clone(),
+                title: clean_title(&v.title),
+                archived: v.archived,
+            };
+            (v.facts.id.clone(), f)
+        })
+        .collect()
+}
+
+/// Fold rule (WP4): quiet, not pinned, and unchanged since seen. A session quiet when it was
+/// discovered and never seen starts folded.
+pub fn folds(f: &Fact) -> bool {
+    f.bucket == Bucket::Quiet
+        && !f.pinned
+        && match f.seen {
+            Some(s) => f.last_change <= s,
+            None => f.discovered,
+        }
+}
+
+/// Unread dot (D6): changed since you looked.
+pub fn unread(f: &Fact) -> bool {
+    f.seen.is_some_and(|s| f.last_change > s)
+}
+
+/// D18: a session counts as seen once it stayed selected [`SEEN_MS`] with the window
+/// focused. Fed by the shell; returns the session once when it becomes seen.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SeenClock {
+    cur: Option<(SessionId, u64)>,
+    done: bool,
+}
+
+impl SeenClock {
+    pub fn tick(
+        &mut self,
+        sel: Option<&SessionId>,
+        focused: bool,
+        now_ms: u64,
+    ) -> Option<SessionId> {
+        let Some(sel) = sel.filter(|_| focused) else {
+            self.cur = None;
+            return None;
+        };
+        match &self.cur {
+            Some((id, _)) if id == sel => {}
+            _ => {
+                self.cur = Some((sel.clone(), now_ms));
+                self.done = false;
+            }
+        }
+        let (id, t0) = self.cur.as_ref()?;
+        if !self.done && now_ms.saturating_sub(*t0) >= SEEN_MS {
+            self.done = true;
+            return Some(id.clone());
+        }
+        None
+    }
+
+    /// Milliseconds until the running selection counts as seen (0: nothing pending), for
+    /// the shell's next wake-up.
+    pub fn left_ms(&self, now_ms: u64) -> u32 {
+        match &self.cur {
+            Some((_, t0)) if !self.done => {
+                SEEN_MS.saturating_sub(now_ms.saturating_sub(*t0)).max(1) as u32
+            }
+            _ => 0,
+        }
+    }
+}
+
+/// Inputs of [`shape`] besides the tree rows.
+pub struct Cx<'a> {
+    pub facts: &'a Facts,
+    pub now: i64,
+    pub selected: Option<&'a SessionId>,
+    pub stop: Option<&'a Stop>,
+    /// Groups whose quiet fold `l` opened for this run.
+    pub open: &'a BTreeSet<String>,
+    pub marked: &'a BTreeSet<SessionId>,
+    /// Rail height (logical px); 0 = unknown (no budget, nothing closes).
+    pub avail: f32,
+}
+
+/// What the attention budget gives each section (D14): rows shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Budget {
+    pub needs: usize,
+    pub stuck: usize,
+}
+
+fn section_px(shown: usize, total: usize) -> f32 {
+    if total == 0 {
+        return 0.0;
+    }
+    ROW_PX + shown as f32 * ATT_PX + if shown < total { ROW_PX } else { 0.0 }
+}
+
+fn fit_rows(px: f32, total: usize) -> usize {
+    if total == 0 || section_px(total, total) <= px {
+        return total;
+    }
+    (((px - 2.0 * ROW_PX) / ATT_PX).floor().max(1.0) as usize).min(total)
+}
+
+/// D14: NEEDS YOU and STUCK together get at most 60 % of the rail; NEEDS YOU up to two
+/// thirds of that while something is stuck; what one section leaves goes to the other.
+pub fn budget(avail: f32, needs: usize, stuck: usize) -> Budget {
+    if avail <= 0.0 {
+        return Budget { needs, stuck };
+    }
+    let att = avail * ATTENTION_SHARE;
+    let ncap = if stuck > 0 { att * 2.0 / 3.0 } else { att };
+    let mut n = fit_rows(ncap, needs);
+    let s = fit_rows(att - section_px(n, needs), stuck);
+    if n < needs {
+        n = fit_rows(att - section_px(s, stuck), needs);
+    }
+    Budget { needs: n, stuck: s }
+}
+
+fn line(kind: crate::view::RowKind, title: String, stop: Option<Stop>, sel: bool) -> FleetRow {
+    FleetRow {
+        kind,
+        title,
+        selected: sel,
+        stop,
+        shaped: true,
+        ..FleetRow::blank()
+    }
+}
+
+/// Counts for the last line and the tables.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Shape {
+    pub rows: Vec<FleetRow>,
+    pub sessions: usize,
+    pub folded: usize,
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// The rail: sections, ready line, groups with folds, last line. Without facts the tree rows
+/// come back unchanged.
+pub fn shape(tree: Vec<FleetRow>, cx: &Cx) -> Vec<FleetRow> {
+    shape_full(tree, cx).rows
+}
+
+/// [`shape`] with its counts.
+pub fn shape_full(tree: Vec<FleetRow>, cx: &Cx) -> Shape {
+    use crate::view::RowKind as K;
+    if cx.facts.is_empty() {
+        return Shape {
+            rows: tree,
+            ..Shape::default()
+        };
+    }
+    struct G {
+        head: FleetRow,
+        rows: Vec<FleetRow>,
+        folded: usize,
+        newest: i64,
+        moving: usize,
+        quiet: usize,
+    }
+    let mut groups: Vec<G> = vec![];
+    let (mut needs, mut stuck, mut ready): (Vec<FleetRow>, Vec<FleetRow>, Vec<i64>) =
+        (vec![], vec![], vec![]);
+    let mut sessions = 0usize;
+    let mut skip_below: Option<u8> = None;
+    for mut r in tree {
+        if r.id.is_none() && r.leaf.is_none() {
+            groups.push(G {
+                head: r,
+                rows: vec![],
+                folded: 0,
+                newest: 0,
+                moving: 0,
+                quiet: 0,
+            });
+            skip_below = None;
+            continue;
+        }
+        let Some(g) = groups.last_mut() else { continue };
+        if let Some(d) = skip_below {
+            if r.depth > d {
+                continue;
+            }
+            skip_below = None;
+        }
+        let Some(id) = r.id.clone() else {
+            // subagent leaf: stays under its session
+            r.shaped = true;
+            g.rows.push(r);
+            continue;
+        };
+        sessions += 1;
+        let Some(f) = cx.facts.get(&id) else {
+            r.shaped = true;
+            g.rows.push(r);
+            continue;
+        };
+        r.shaped = true;
+        r.kind = K::Session;
+        r.selected = cx.selected == Some(&id);
+        r.title = f.title.clone();
+        r.mark = f.mark;
+        r.age = age(cx.now, f.since);
+        r.dot = unread(f);
+        r.check = f.check;
+        let keep = cx.selected == Some(&id) || cx.marked.contains(&id);
+        match f.bucket {
+            Bucket::Needs | Bucket::Stuck if !f.archived => {
+                r.att = true;
+                r.depth = 0;
+                let mut sub = vec![];
+                if !f.repo.is_empty() {
+                    sub.push(f.repo.clone());
+                }
+                if f.local {
+                    sub.push("local".into());
+                }
+                if !f.cause.is_empty() {
+                    sub.push(f.cause.clone());
+                }
+                r.sub = sub.join(" · ");
+                r.check = None;
+                r.since = f.since;
+                if f.bucket == Bucket::Needs {
+                    needs.push(r);
+                } else {
+                    stuck.push(r);
+                }
+            }
+            Bucket::Ready if !f.archived && !keep => ready.push(f.since),
+            b => {
+                r.sub.clear();
+                if !keep && !cx.open.contains(&g.head.key) && folds(f) && !g.head.archived {
+                    g.folded += 1;
+                    g.newest = g.newest.max(f.last_change);
+                    // a folded parent takes its subtree into the fold
+                    if r.kids > 0 {
+                        skip_below = Some(r.depth);
+                        g.folded += r.kids;
+                        sessions += r.kids;
+                    }
+                    continue;
+                }
+                if b == Bucket::Moving {
+                    g.moving += 1;
+                } else {
+                    g.quiet += 1;
+                }
+                g.rows.push(r);
+            }
+        }
+    }
+    let by_wait = |a: &FleetRow, b: &FleetRow| a.since.cmp(&b.since).then_with(|| a.id.cmp(&b.id));
+    needs.sort_by(by_wait);
+    stuck.sort_by(by_wait);
+    let bud = budget(cx.avail, needs.len(), stuck.len());
+    let mut out: Vec<FleetRow> = vec![];
+    let sel_stop = |s: &Stop| cx.stop == Some(s);
+    for (sec, list, shown, word) in [
+        (Section::Needs, &mut needs, bud.needs, "NEEDS YOU"),
+        (Section::Stuck, &mut stuck, bud.stuck, "STUCK"),
+    ] {
+        if list.is_empty() {
+            continue;
+        }
+        let oldest = list.first().map(|r| r.since).unwrap_or(0);
+        let mut head = line(
+            K::Head,
+            word.into(),
+            Some(Stop::Head(sec)),
+            sel_stop(&Stop::Head(sec)),
+        );
+        head.count = list.len();
+        head.sub = match (sec, age(cx.now, oldest)) {
+            (Section::Needs, a) if !a.is_empty() => format!("oldest {a}"),
+            _ => String::new(),
+        };
+        out.push(head);
+        // The selected row stays on screen: it takes the last shown place.
+        if let Some(i) = list.iter().position(|r| r.selected)
+            && i >= shown
+            && shown > 0
+        {
+            list.swap(shown - 1, i);
+        }
+        let more = list.len().saturating_sub(shown);
+        out.extend(list.drain(..shown.min(list.len())));
+        if more > 0 {
+            let what = if sec == Section::Needs {
+                "wait for you"
+            } else {
+                "are stuck"
+            };
+            out.push(line(
+                K::More,
+                format!("+{more} more {what}"),
+                Some(Stop::More(sec)),
+                sel_stop(&Stop::More(sec)),
+            ));
+        }
+    }
+    if !ready.is_empty() {
+        let oldest = ready.iter().copied().filter(|t| *t > 0).min().unwrap_or(0);
+        let a = age(cx.now, oldest);
+        let mut t = format!("{} ready for review", ready.len());
+        if !a.is_empty() {
+            t.push_str(&format!(" · oldest {a}"));
+        }
+        out.push(line(K::Ready, t, Some(Stop::Ready), sel_stop(&Stop::Ready)));
+    }
+    // Groups: drop the ones left empty (a user group stays: it is a drop target).
+    groups.retain(|g| !g.rows.is_empty() || g.folded > 0 || g.head.group.is_some());
+    let px = |g: &G, open: bool| {
+        if !open || g.head.collapsed {
+            ROW_PX
+        } else {
+            ROW_PX * (1 + g.rows.len() + usize::from(g.folded > 0)) as f32
+        }
+    };
+    let used: f32 = out
+        .iter()
+        .map(|r| if r.att { ATT_PX } else { ROW_PX })
+        .sum::<f32>()
+        + LAST_PX;
+    let mut open: Vec<bool> = groups.iter().map(|g| !g.head.collapsed).collect();
+    if cx.avail > 0.0 {
+        let holds_sel = |g: &G| {
+            g.rows.iter().any(|r| r.selected)
+                || cx.stop.is_some_and(
+                    |s| matches!(s, Stop::Fold(k) | Stop::Group(k) if *k == g.head.key),
+                )
+        };
+        let mut total = used
+            + groups
+                .iter()
+                .zip(&open)
+                .map(|(g, o)| px(g, *o))
+                .sum::<f32>();
+        for i in (0..groups.len()).rev() {
+            if total <= cx.avail {
+                break;
+            }
+            if open[i] && !holds_sel(&groups[i]) {
+                total -= px(&groups[i], true) - ROW_PX;
+                open[i] = false;
+            }
+        }
+    }
+    let mut folded_total = 0;
+    for (g, is_open) in groups.into_iter().zip(open) {
+        folded_total += g.folded;
+        let mut head = g.head;
+        head.shaped = true;
+        head.kind = K::Group;
+        head.stop = Some(Stop::Group(head.key.clone()));
+        head.selected =
+            cx.stop == head.stop.as_ref() || (!is_open && g.rows.iter().any(|r| r.selected));
+        head.collapsed = !is_open;
+        let mut parts = vec![];
+        if is_open {
+            if g.moving > 0 {
+                parts.push(format!("{} moving", g.moving));
+            }
+            if g.quiet > 0 {
+                parts.push(format!("{} quiet", g.quiet));
+            }
+            if g.folded > 0 {
+                parts.push(format!("{} folded", g.folded));
+            }
+        } else {
+            let n = g.rows.iter().filter(|r| r.id.is_some()).count() + g.folded;
+            parts.push(format!("{n} folded"));
+        }
+        head.sub = parts.join(" · ");
+        let key = head.key.clone();
+        out.push(head);
+        if !is_open {
+            continue;
+        }
+        out.extend(g.rows);
+        if g.folded > 0 {
+            let a = age(cx.now, g.newest);
+            let mut t = format!("{} quiet", g.folded);
+            if !a.is_empty() {
+                t.push_str(&format!(" · newest {a}"));
+            }
+            let stop = Stop::Fold(key);
+            let sel = sel_stop(&stop);
+            out.push(line(K::Fold, t, Some(stop), sel));
+        }
+    }
+    let rows_n = out.len();
+    let mut last = line(
+        K::Last,
+        format!(
+            "{} as {} · {folded_total} folded",
+            plural(sessions, "session", "sessions"),
+            plural(rows_n, "row", "rows")
+        ),
+        None,
+        false,
+    );
+    last.count = sessions;
+    out.push(last);
+    Shape {
+        rows: out,
+        sessions,
+        folded: folded_total,
+    }
+}
+
+/// One `j` / `k` stop of the rail, in display order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Entry {
+    Session(SessionId),
+    Stop(Stop),
+}
+
+/// The stops of shaped rows (sessions and the selectable lines).
+pub fn entries(rows: &[FleetRow]) -> Vec<Entry> {
+    rows.iter()
+        .filter_map(|r| match (&r.id, &r.stop) {
+            (Some(id), _) if r.leaf.is_none() => Some(Entry::Session(id.clone())),
+            (None, Some(s)) => Some(Entry::Stop(s.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Sessions behind a stop, in rail order: what its table lists (WP7).
+pub fn members(tree: &[FleetRow], cx: &Cx, stop: &Stop) -> Vec<SessionId> {
+    let mut out = vec![];
+    let mut key = String::new();
+    for r in tree {
+        if r.id.is_none() && r.leaf.is_none() {
+            key = r.key.clone();
+            continue;
+        }
+        let Some(id) = &r.id else { continue };
+        let Some(f) = cx.facts.get(id) else { continue };
+        let take = match stop {
+            Stop::Head(Section::Needs) | Stop::More(Section::Needs) => {
+                f.bucket == Bucket::Needs && !f.archived
+            }
+            Stop::Head(Section::Stuck) | Stop::More(Section::Stuck) => {
+                f.bucket == Bucket::Stuck && !f.archived
+            }
+            Stop::Ready => f.bucket == Bucket::Ready && !f.archived,
+            Stop::Fold(k) => *k == key && folds(f),
+            Stop::Group(k) => {
+                *k == key && !(matches!(f.bucket, Bucket::Needs | Bucket::Stuck) && !f.archived)
+            }
+        };
+        if take {
+            out.push(id.clone());
+        }
+    }
+    // Attention and ready tables: oldest first.
+    if matches!(stop, Stop::Head(_) | Stop::More(_) | Stop::Ready) {
+        out.sort_by(|a, b| {
+            let s = |i: &SessionId| cx.facts.get(i).map_or(0, |f| f.since);
+            s(a).cmp(&s(b)).then_with(|| a.cmp(b))
+        });
+    }
+    out
+}
+
+/// `g` (§4): next that needs you, then stuck; cycles.
+pub fn next_attention(
+    needs_me: &[SessionId],
+    facts: &Facts,
+    after: Option<&SessionId>,
+) -> Option<SessionId> {
+    let mut stuck: Vec<(&SessionId, i64)> = facts
+        .iter()
+        .filter(|(id, f)| f.bucket == Bucket::Stuck && !f.archived && !needs_me.contains(id))
+        .map(|(id, f)| (id, f.since))
+        .collect();
+    stuck.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)));
+    let all: Vec<&SessionId> = needs_me
+        .iter()
+        .chain(stuck.into_iter().map(|s| s.0))
+        .collect();
+    if all.is_empty() {
+        return None;
+    }
+    let i = after.and_then(|a| all.iter().position(|x| *x == a));
+    Some(match i {
+        Some(i) => all[(i + 1) % all.len()].clone(),
+        None => all[0].clone(),
+    })
+}
+
+/// Light of a mark, for code that still speaks in lights (a11y, tests).
+pub fn mark_light(m: Mark) -> Light {
+    match m {
+        Mark::Blocked => Light::Red,
+        Mark::Stuck => Light::Yellow,
+        Mark::Ready => Light::Blue,
+        Mark::Flowing => Light::Green,
+        Mark::Rest => Light::Grey,
+    }
+}
+
+#[cfg(test)]
+mod tests;

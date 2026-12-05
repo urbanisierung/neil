@@ -38,6 +38,8 @@ fn sv(i: &str, parent: Option<&str>, repo: &str, light: Light) -> SessionView {
         subagents: vec![],
         branch: None,
         status_child: false,
+        last_change: 0,
+        last_seen: None,
         work_dir: None,
     }
 }

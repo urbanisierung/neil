@@ -739,3 +739,58 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .mark-sq { flex: none; width: 8px; height: 8px; }
 .mark-sq.red { background: var(--cv-light-red); }
 .mark-sq.green { background: var(--cv-light-green); }
+/* --- Round-3 rail (docs/design/ui-redesign/round-3.md §3.2): one line per session, CSS marks,
+   sections, folds. Colours are tokens only. ------------------------------------------------ */
+.r3row { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); height: 24px; flex: none; padding: 0 var(--cv-s3) 0 10px; cursor: pointer; }
+.r3row.att { height: 40px; }
+.r3row:hover { background: var(--cv-bg-hover); }
+.r3row.sel { background: var(--cv-sel); box-shadow: inset 2px 0 0 var(--cv-accent); }
+.r3guide { flex: none; width: 2px; height: 24px; margin: 0 4px 0 3px; background: var(--cv-border-strong); }
+.r3text { flex: 1; min-width: 0; overflow: hidden; display: flex; flex-direction: column; gap: 1px; }
+.r3title { min-width: 0; overflow: hidden; white-space: nowrap; color: var(--cv-fg-dim); }
+.r3row.att .r3title, .r3row.sel .r3title { color: var(--cv-fg); font-weight: 600; }
+.r3row.rest .r3title { color: var(--cv-fg-faint); }
+.r3row.rest.sel .r3title, .r3row.marked .r3title { color: var(--cv-fg); }
+.r3sub { color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); overflow: hidden; white-space: nowrap; }
+.r3age { flex: none; width: 30px; text-align: right; color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); }
+.mk { flex: none; width: 8px; height: 8px; }
+.mk.m-blocked { background: var(--cv-light-red); border-radius: 1px; }
+.mk.m-stuck { background: var(--cv-light-yellow); border-radius: 1px; }
+.mk.m-ready { background: var(--cv-light-blue); border-radius: 4px; }
+.mk.m-flow { background: var(--cv-light-green); border-radius: 4px; }
+.mk.m-rest { width: 6px; height: 6px; margin: 0 1px; border: 1px solid var(--cv-light-grey); border-radius: 4px; }
+.udot { flex: none; width: 6px; height: 6px; border-radius: 3px; background: var(--cv-light-blue); }
+.ck { flex: none; width: 8px; height: 8px; border-radius: 1px; }
+.ck.ck-ok { background: var(--cv-light-green); }
+.ck.ck-failed { background: var(--cv-light-red); }
+.ck.ck-running { width: 6px; height: 6px; border: 1px solid var(--cv-light-yellow); }
+.r3head { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); height: 24px; flex: none; padding: 0 var(--cv-s3); background: var(--cv-bg-raised); color: var(--cv-fg-dim); font-size: var(--cv-fs-xs); font-weight: 600; letter-spacing: 0.06em; cursor: pointer; }
+.r3hcount { color: var(--cv-fg); }
+.r3hsub { color: var(--cv-fg-faint); font-weight: 400; letter-spacing: 0; }
+.r3line { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); height: 24px; flex: none; padding: 0 var(--cv-s3) 0 10px; color: var(--cv-fg-faint); font-size: var(--cv-fs-sm); cursor: pointer; }
+.r3group { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); height: 24px; flex: none; padding: 0 var(--cv-s3) 0 10px; cursor: pointer; }
+.r3gtitle { flex: none; color: var(--cv-fg); font-size: var(--cv-fs-sm); font-weight: 600; white-space: nowrap; }
+.r3gsub { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); }
+.r3caret { display: flex; flex-direction: row; align-items: center; flex: none; width: 10px; height: 24px; }
+.r3head:hover, .r3line:hover, .r3group:hover { background: var(--cv-bg-hover); }
+.r3head.sel, .r3line.sel, .r3group.sel { background: var(--cv-sel); color: var(--cv-fg); box-shadow: inset 2px 0 0 var(--cv-accent); }
+.r3spacer { flex: 1; }
+.r3last { flex: none; height: 22px; display: flex; flex-direction: row; align-items: center; padding: 0 var(--cv-s3); color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); border-top: 1px solid var(--cv-border); }
+/* --- Round-3 table center kind (WP7) ---------------------------------------------------------- */
+.tbl { display: flex; flex-direction: column; gap: var(--cv-s3); padding: var(--cv-s4) var(--cv-s4); }
+.tbl-verdict { font-size: 18px; font-weight: 600; color: var(--cv-fg); }
+.tbl-actions { display: flex; flex-direction: row; gap: var(--cv-s2); }
+.tbl-list { display: flex; flex-direction: column; border: 1px solid var(--cv-border); border-radius: var(--cv-r); background: var(--cv-bg-panel); }
+.tbl-row { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s3); height: 32px; flex: none; padding: 0 var(--cv-s3); border-bottom: 1px solid var(--cv-border); color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); }
+.tbl-head { height: 28px; color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); font-weight: 600; letter-spacing: 0.06em; }
+.tc { min-width: 0; overflow: hidden; white-space: nowrap; display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); }
+.tc0 { flex: none; width: 14px; }
+.tc1 { flex: 3; color: var(--cv-fg); }
+.tc2 { flex: 2; }
+.tc3 { flex: 1; }
+.tc4 { flex: none; width: 64px; justify-content: flex-end; color: var(--cv-fg-faint); }
+.box { flex: none; width: 10px; height: 10px; border: 1px solid var(--cv-border-strong); border-radius: 2px; }
+.box.on { background: var(--cv-accent); border-color: var(--cv-accent); }
+.tag3 { flex: none; padding: 0 6px; border-radius: var(--cv-r-sm); background: var(--cv-warn-bg); color: var(--cv-warn-fg); font-size: var(--cv-fs-xs); }
+.tbl-more { height: 28px; display: flex; flex-direction: row; align-items: center; padding: 0 var(--cv-s3); color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); }
+.tbl-help { color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); }

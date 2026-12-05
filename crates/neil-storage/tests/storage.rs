@@ -39,8 +39,8 @@ fn wal_on_file_db() {
 #[test]
 fn migrate_idempotent_and_newer_refused() {
     let mut c = rusqlite::Connection::open_in_memory().unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 16);
-    assert_eq!(migrate(&mut c).unwrap(), 16);
+    assert_eq!(migrate(&mut c).unwrap(), 17);
+    assert_eq!(migrate(&mut c).unwrap(), 17);
     c.pragma_update(None, "user_version", 99).unwrap();
     assert!(matches!(
         migrate(&mut c),
@@ -307,7 +307,7 @@ fn v1_database_migrates_to_default_profile() {
         [],
     )
     .unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 16);
+    assert_eq!(migrate(&mut c).unwrap(), 17);
     let p: String = c
         .query_row("SELECT profile FROM sessions WHERE id='s1'", [], |r| {
             r.get(0)
@@ -414,4 +414,29 @@ fn find_by_discovery_key_matches_the_prompt_sha_column() {
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn last_change_and_last_seen() {
+    let db = Db::open_in_memory().unwrap();
+    let (a, b) = (sess(None), sess(None));
+    db.insert_session(&a).unwrap();
+    db.insert_session(&b).unwrap();
+    let ev = |id: &SessionId| NewEvent {
+        session_id: id.clone(),
+        kind: "x".into(),
+        data: json!({}),
+    };
+    db.append_event(&ev(&a.id), 10).unwrap();
+    db.append_event(&ev(&a.id), 30).unwrap();
+    let lc = db.last_change_all().unwrap();
+    assert_eq!(lc.get(&a.id), Some(&30));
+    assert!(!lc.contains_key(&b.id));
+    assert!(db.last_seen_all().unwrap().is_empty());
+    db.set_last_seen(&[(a.id.clone(), 50), (b.id.clone(), 7)])
+        .unwrap();
+    // never moves back
+    db.set_last_seen(&[(a.id.clone(), 40)]).unwrap();
+    let ls = db.last_seen_all().unwrap();
+    assert_eq!((ls.get(&a.id), ls.get(&b.id)), (Some(&50), Some(&7)));
 }

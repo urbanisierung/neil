@@ -1,0 +1,147 @@
+//! Round-3 rail in the reducer (docs/design/ui-redesign/round-3.md WP3, WP4, WP7): `j` / `k`
+//! stop on section heads, folds and group heads; a selected line shows its table and leaves no
+//! session selected behind it; `Enter` on a fold table archives through the confirm; `l`
+//! opens a fold for the run; `g` goes to stuck when nothing waits.
+mod common;
+use common::*;
+use neil_board::{BoardFilter, SessionView};
+use neil_core::{Light, SessionId};
+use neil_runner::PtyGuard;
+use neil_ui::rail::{Entry, Section, Stop};
+use neil_ui::{Action::*, *};
+
+const NOW: i64 = 1_000_000;
+
+fn guard(_: &SessionId) -> Option<PtyGuard> {
+    None
+}
+
+macro_rules! ctx {
+    ($c:expr, $v:expr) => {
+        ReduceCtx {
+            cfg: &$c,
+            guard: &guard,
+            has_decision: &|_| false,
+            view: &|id| $v.iter().find(|v| &v.facts.id == id).cloned(),
+            screen: &|_| None,
+            now: NOW,
+        }
+    };
+}
+
+fn quiet(id: &str) -> SessionView {
+    let mut v = view(id, Light::Grey, "cloud_quiet", None);
+    v.facts.status = "exited".into();
+    v.prs.clear();
+    v.last_change = NOW - 7200;
+    v.last_seen = Some(NOW - 60);
+    v
+}
+
+/// n (waiting), s (stuck), m (moving), q1..q3 (quiet, seen: folded)
+fn views() -> Vec<SessionView> {
+    let mut n = view("n", Light::Red, "needs_me", None);
+    n.prs.clear();
+    let mut s = view("s", Light::Yellow, "stalled", None);
+    s.prs.clear();
+    let mut m = view("m", Light::Green, "working", None);
+    m.prs.clear();
+    vec![n, s, m, quiet("q1"), quiet("q2"), quiet("q3")]
+}
+
+fn state(v: &[SessionView]) -> UiState {
+    let c = cfg();
+    let mut st = UiState::default();
+    set_board(&mut st, board(&c, v, BoardFilter::default()));
+    st.rail = std::sync::Arc::new(rail::facts(
+        v,
+        &Default::default(),
+        &Default::default(),
+        NOW,
+    ));
+    st.rail_now = NOW;
+    st
+}
+
+fn id(s: &str) -> SessionId {
+    s.parse().unwrap()
+}
+
+#[test]
+fn j_and_k_stop_on_heads_folds_and_group_heads() {
+    let (c, v) = (cfg(), views());
+    let mut st = state(&v);
+    let e = view::rail_entries(&st);
+    assert_eq!(e[0], Entry::Stop(Stop::Head(Section::Needs)));
+    assert_eq!(e[1], Entry::Session(id("n")));
+    assert_eq!(e[2], Entry::Stop(Stop::Head(Section::Stuck)));
+    assert!(e.contains(&Entry::Stop(Stop::Fold("acme/api".into()))));
+    st.selected = Some(id("n"));
+    reduce(&mut st, SelectUp, &ctx!(c, v));
+    assert_eq!(st.rail_stop_active(), Some(&Stop::Head(Section::Needs)));
+    assert_eq!(
+        st.selected, None,
+        "no session stays selected behind the table"
+    );
+    let t = table::for_state(&st).expect("table");
+    assert_eq!(t.verdict, "1 session waits for you.");
+    // digits and answer keys have nothing to act on
+    assert!(reduce(&mut st, AnswerYes, &ctx!(c, v)).is_empty());
+    reduce(&mut st, SelectDown, &ctx!(c, v));
+    assert_eq!(st.selected, Some(id("n")));
+    assert!(table::for_state(&st).is_none());
+}
+
+#[test]
+fn enter_on_the_fold_table_archives_through_the_confirm() {
+    let (c, v) = (cfg(), views());
+    let mut st = state(&v);
+    reduce(
+        &mut st,
+        RailStop(Stop::Fold("acme/api".into())),
+        &ctx!(c, v),
+    );
+    let t = table::for_state(&st).unwrap();
+    assert_eq!(t.verdict, "3 sessions, 3 safe to archive.");
+    let cmds = reduce(&mut st, AnswerEnter, &ctx!(c, v));
+    assert!(cmds.is_empty(), "nothing runs before the confirm");
+    assert!(matches!(st.mode, Mode::Confirm(_)), "{:?}", st.mode);
+    assert_eq!(st.marked.len(), 3);
+}
+
+#[test]
+fn l_opens_the_fold_for_the_run() {
+    let (c, v) = (cfg(), views());
+    let mut st = state(&v);
+    let listed = |st: &UiState| {
+        view::rail_entries(st)
+            .into_iter()
+            .filter(|e| matches!(e, Entry::Session(_)))
+            .count()
+    };
+    assert_eq!(listed(&st), 3);
+    reduce(
+        &mut st,
+        RailStop(Stop::Fold("acme/api".into())),
+        &ctx!(c, v),
+    );
+    reduce(&mut st, UnfoldTree, &ctx!(c, v));
+    assert_eq!(listed(&st), 6);
+}
+
+#[test]
+fn g_goes_to_stuck_when_nothing_waits() {
+    let (c, mut v) = (cfg(), views());
+    v.remove(0);
+    let mut st = state(&v);
+    reduce(&mut st, NextNeedsMe, &ctx!(c, v));
+    assert_eq!(st.selected, Some(id("s")));
+}
+
+#[test]
+fn without_rail_facts_the_tree_rail_is_unchanged() {
+    let v = views();
+    let mut st = state(&v);
+    st.rail = Default::default();
+    assert!(view::fleet_rows_for(&st).iter().all(|r| !r.shaped));
+}

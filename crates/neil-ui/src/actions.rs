@@ -279,7 +279,57 @@ fn hidden_at(st: &UiState) -> Option<usize> {
 
 fn select(st: &mut UiState, id: SessionId) {
     reveal(st, &id);
+    st.rail_stop = None;
     st.selected = Some(id);
+}
+
+/// `Enter` on a table (WP7).
+fn table_enter(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
+    use crate::table::Primary;
+    match crate::table::for_state(st).and_then(|t| t.primary) {
+        Some(Primary::Archive(ids)) => {
+            // The table follows the marks; without marks it marks what it takes.
+            if st.marked.is_empty() {
+                st.marked = ids.into_iter().collect();
+            }
+            reduce_inner(st, Action::Archive, ctx)
+        }
+        Some(Primary::Open(id)) => {
+            select(st, id);
+            vec![]
+        }
+        Some(Primary::Prs) => reduce_inner(st, Action::GoView(crate::registry::ViewId::Prs), ctx),
+        None => vec![],
+    }
+}
+
+/// `j` / `k` on the round-3 rail: sessions and the selectable lines (§4).
+fn rail_move(st: &mut UiState, by: i64) {
+    use crate::rail::Entry;
+    let v = crate::view::rail_entries(st);
+    if v.is_empty() {
+        return;
+    }
+    let cur = match (st.rail_stop_active(), &st.selected) {
+        (Some(s), _) => v.iter().position(|e| *e == Entry::Stop(s.clone())),
+        (None, Some(id)) => v.iter().position(|e| *e == Entry::Session(id.clone())),
+        _ => None,
+    };
+    let n = match cur {
+        Some(i) => (i as i64 + by).clamp(0, v.len() as i64 - 1) as usize,
+        None => 0,
+    };
+    match v[n].clone() {
+        Entry::Session(id) => {
+            st.rail_stop = None;
+            st.selected = Some(id);
+        }
+        // No session stays selected behind a table: session keys have nothing to act on.
+        Entry::Stop(s) => {
+            st.rail_stop = Some(s);
+            st.selected = None;
+        }
+    }
 }
 
 /// Select a session from another view (a row that belongs to it): its group and parents
@@ -594,6 +644,15 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
     {
         return out;
     }
+    // Round 3: a selected rail line shows its table. `Enter` runs the table's first action
+    // (an archive goes through the existing confirm); answers have no session to go to.
+    if st.rail_stop_active().is_some() {
+        match a {
+            Action::AnswerEnter => return table_enter(st, ctx),
+            Action::AnswerYes | Action::AnswerNo | Action::AnswerOption(_) => return vec![],
+            _ => {}
+        }
+    }
     // The app just moved the selection: an answer now could hit a session nobody looked at.
     if st.jumped
         && matches!(
@@ -747,7 +806,13 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             if st.board.needs_me.is_empty() && !st.all.needs_me.is_empty() {
                 set_query(st, String::new());
             }
-            if let Some(id) = st.board.next_needs_me(st.selected.as_ref()).cloned() {
+            let next = if st.rail.is_empty() {
+                st.board.next_needs_me(st.selected.as_ref()).cloned()
+            } else {
+                // round 3: what needs you, then what is stuck
+                crate::rail::next_attention(&st.board.needs_me, &st.rail, st.selected.as_ref())
+            };
+            if let Some(id) = next {
                 select(st, id);
             } else {
                 st.toast = Some(Toast::ok("Nothing needs you — all clear"));
@@ -825,6 +890,16 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         Action::ToggleArchived => {
             st.filter.show_archived = !st.filter.show_archived;
             vec![Cmd::Refresh]
+        }
+        Action::SelectUp | Action::SelectDown | Action::SelectBy(_) if !st.rail.is_empty() => {
+            let by = match a {
+                Action::SelectDown => 1,
+                Action::SelectUp => -1,
+                Action::SelectBy(n) => i64::from(n),
+                _ => 0,
+            };
+            rail_move(st, by);
+            vec![]
         }
         Action::SelectUp | Action::SelectDown | Action::SelectBy(_) => {
             let v = flat(st);
@@ -977,6 +1052,25 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 buf: LineEdit::default(),
                 id,
             };
+            vec![]
+        }
+        Action::FoldTree | Action::UnfoldTree if st.rail_stop_active().is_some() => {
+            use crate::rail::Stop;
+            let unfold = matches!(a, Action::UnfoldTree);
+            match st.rail_stop_active().cloned() {
+                // `l` opens the quiet fold for this run; `h` closes it again.
+                Some(Stop::Fold(k)) if unfold => {
+                    st.rail_open.insert(k);
+                }
+                Some(Stop::Group(k)) if unfold => {
+                    st.collapsed.remove(&k);
+                    st.rail_open.insert(k);
+                }
+                Some(Stop::Group(k)) if !st.rail_open.remove(&k) => {
+                    st.collapsed.insert(k);
+                }
+                _ => {}
+            }
             vec![]
         }
         Action::FoldTree | Action::UnfoldTree => {
@@ -1908,6 +2002,11 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             vec![]
         }
         Action::Select(id) if st.jumped && st.advanced_from.as_ref() == Some(&id) => vec![],
+        Action::RailStop(stop) => {
+            st.rail_stop = Some(stop);
+            st.selected = None;
+            vec![]
+        }
         Action::Select(id) => {
             // A session hidden by the text filter (palette jump) drops the filter.
             if st.board.find(&id).is_none() && st.all.find(&id).is_some() {
