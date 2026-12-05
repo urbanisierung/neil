@@ -550,9 +550,21 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
         );
         tokio::spawn(async move {
             loop {
-                match src.poll().await {
+                let res = src.poll().await;
+                let at = time::OffsetDateTime::now_utc().unix_timestamp();
+                // The footer's source ages (round 3 WP8): last good read, or why it failed.
+                match &res {
+                    Ok(_) => neil_core::sync_status::ok(src.id(), at),
+                    Err(SourceError::NotSupported(_)) => {}
+                    Err(e) => neil_core::sync_status::failed(
+                        src.id(),
+                        at,
+                        &neil_runner::Redactor::default().redact(&e.to_string()),
+                    ),
+                }
+                match res {
                     Ok(evs) => {
-                        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+                        let now = at;
                         for e in evs {
                             let e = redacted(e);
                             if let Ok(ev) = w.db.append_event(&e, now) {
