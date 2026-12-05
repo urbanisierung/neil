@@ -43,7 +43,8 @@ repository = "https://github.com/doy/vt100-rust"
 
 [features]
 default = ["std"]
-std = ["vte/std"]
+# vte/std is left off on purpose: with it vte buffers an OSC string in an unbounded Vec.
+std = []
 
 [lib]
 name = "vt100"

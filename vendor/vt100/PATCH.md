@@ -11,3 +11,10 @@ from the live rows, and rows at or past the screen height yield `None` (the old 
 
 No public API change. Suitable to send upstream as-is. Drop this vendor copy and the
 `[patch.crates-io]` entry in the root Cargo.toml once released.
+
+## Second change: `vte/std` off
+
+`Cargo.toml` feature `std` no longer enables `vte/std`. With it vte keeps an OSC string in an
+unbounded `Vec` (a hostile program could grow it without limit); without it the buffer is a
+fixed 1024 bytes and longer strings are truncated. The `std` feature of vt100 itself (the
+`io::Write` impl) is unchanged.

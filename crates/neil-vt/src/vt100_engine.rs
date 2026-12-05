@@ -9,7 +9,8 @@ struct Cb {
 }
 impl vt100::Callbacks for Cb {
     fn set_window_title(&mut self, _: &mut vt100::Screen, t: &[u8]) {
-        self.title = Some(String::from_utf8_lossy(t).into_owned());
+        // Bounded: the title is shown in the UI and sent on.
+        self.title = Some(String::from_utf8_lossy(t).chars().take(256).collect());
     }
 }
 
