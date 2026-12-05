@@ -210,13 +210,7 @@ pub enum HostError {
     NotV2(String),
 }
 
-/// The result of one `poll`: the cursor to pass next time and the events emitted
-/// (declared kinds, redacted, valid JSON). Nothing is returned if the poll failed.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
-pub struct PollOut {
-    pub cursor: Option<String>,
-    pub events: Vec<(String, String)>,
-}
+pub use crate::PollOut;
 
 type StepReply = oneshot::Sender<Result<String, String>>;
 

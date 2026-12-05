@@ -132,7 +132,7 @@ fn plugin_out(
     sub: &Subscription,
     cur: PluginCursor,
     raw: &str,
-    r: Result<Option<neil_plugin::host::PollOut>, String>,
+    r: Result<Option<neil_plugin::PollOut>, String>,
 ) -> PollOut {
     let keep = |errors: Vec<String>| PollOut {
         events: vec![],
@@ -749,8 +749,8 @@ mod tests {
         assert_eq!(db.sub("s").unwrap().runs_today, 1);
     }
 
-    fn pout(cursor: Option<&str>, evs: &[(&str, &str)]) -> neil_plugin::host::PollOut {
-        neil_plugin::host::PollOut {
+    fn pout(cursor: Option<&str>, evs: &[(&str, &str)]) -> neil_plugin::PollOut {
+        neil_plugin::PollOut {
             cursor: cursor.map(Into::into),
             events: evs
                 .iter()

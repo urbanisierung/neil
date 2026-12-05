@@ -476,7 +476,7 @@ mod runtime {
     pub async fn poll_wait(
         plugin: &str,
         cursor: Option<String>,
-    ) -> Result<Option<neil_plugin::host::PollOut>, String> {
+    ) -> Result<Option<neil_plugin::PollOut>, String> {
         use neil_plugin::host::HostError;
         let Some(h) = host_within(Duration::from_secs(5)).await else {
             return Err(format!(
