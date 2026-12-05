@@ -192,7 +192,6 @@ The fleet. Session keys (`a`, `y`, `x`, …) work only here. Rail on the left, t
 | `shift+o` | open session on claude.ai |
 | `shift+p` | switch profile for new sessions |
 | `shift+s` | session info panel |
-| `shift+u` | updates: workflow results and subscription events |
 | `shift+t` | assign a topic (area / topic) |
 | `shift+z` | snooze for… (45m, 2h, 3d) |
 | `t` | type straight into the terminal |

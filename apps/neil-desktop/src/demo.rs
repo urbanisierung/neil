@@ -1606,25 +1606,24 @@ fn day(now: i64, days: i64) -> String {
     format!("{}-{:02}-{:02}", d.year(), u8::from(d.month()), d.day())
 }
 
-/// Rows for the hub views: ledger usage (cloud sessions have none: their cost is "unknown"),
-/// external PRs to review and your own, feed events, topics, summaries and learnings. All ids,
-/// names and numbers are invented.
 /// Finished, failed and running workflow runs (`wf_runs` / `wf_steps`), demo names only. One
 /// run's `claude` step started the "page" session: its result shows in that inspector.
 fn seed_runs(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> Result<()> {
     use neil_workflow::history::{NewRun, StepRow};
     let h = neil_workflow::History::new(db.clone()).map_err(|e| anyhow::anyhow!("{e}"))?;
     let page = ids.get("page").map(|i| i.as_str().to_string());
-    let runs: [(
-        &str,
-        &str,
-        &str,
+    // id, workflow, trigger, started (secs ago), ended (secs ago), status, outputs, error
+    type Run<'a> = (
+        &'a str,
+        &'a str,
+        &'a str,
         i64,
         Option<i64>,
-        &str,
+        &'a str,
         Value,
-        Option<&str>,
-    ); 5] = [
+        Option<&'a str>,
+    );
+    let runs: [Run; 5] = [
         (
             "demo-run-1",
             "nightly-docs",
@@ -1713,6 +1712,9 @@ fn seed_runs(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) ->
     Ok(())
 }
 
+/// Rows for the hub views: ledger usage (cloud sessions have none: their cost is "unknown"),
+/// external PRs to review and your own, feed events, topics, summaries and learnings. All ids,
+/// names and numbers are invented.
 fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> Result<()> {
     use neil_storage::{ExtPrRow, SessionSummaryRow, SubRow, UsageDayRow};
     let sid = |k: &str| ids.get(k).map(|i| i.as_str().to_string());
