@@ -187,11 +187,29 @@ pub fn plain(s: &str) -> String {
             },
             '\r' if it.peek() == Some(&'\n') => {}
             '\n' | '\t' => out.push(c),
-            c if c.is_control() => {}
+            c if c.is_control() || is_format_char(c) => {}
             c => out.push(c),
         }
     }
     out
+}
+
+/// Invisible format characters that can reorder or hide text (bidi marks and overrides,
+/// zero-width, soft hyphen, BOM, tags); same set as the runner's guard.
+fn is_format_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{E0000}'..='\u{E007F}'
+    )
 }
 
 /// Step 5. `screen` is the terminal output since the command started (plain text from the
@@ -351,6 +369,14 @@ pub fn record(
 mod tests {
     use super::*;
     use neil_core::cloud_api::TranscriptEntry;
+
+    #[test]
+    fn plain_drops_bidi_and_zero_width_characters() {
+        assert_eq!(
+            plain("a\u{202E}b\u{200B}c\u{FEFF}d\u{2066}e\u{E0041}"),
+            "abcde"
+        );
+    }
 
     fn page(text: &str) -> TranscriptPage {
         TranscriptPage {

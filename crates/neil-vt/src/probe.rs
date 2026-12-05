@@ -19,6 +19,10 @@ pub struct DecisionPrompt {
     /// it, so it identifies "this prompt" across status-line redraws. The whole-screen
     /// [`Probe::fingerprint`] is what guards are bound to.
     pub fp: [u8; 32],
+    /// Hash of the whole dialog: the prompt's rows and the rows above them up to the dialog's
+    /// edge (its box top or rule, else the screen top), e.g. the command a permission menu
+    /// asks about. An answer decided on one dialog is bound to it with this.
+    pub dialog: [u8; 32],
 }
 
 #[derive(Clone, Debug)]
@@ -87,6 +91,7 @@ pub fn probe(vt: &dyn VtEngine, pats: &ProbePatterns) -> Probe {
             },
             line: f.line,
             fp: Sha256::digest(f.rows.join("\n").as_bytes()).into(),
+            dialog: Sha256::digest(f.dialog.join("\n").as_bytes()).into(),
         });
     Probe {
         decision,

@@ -451,6 +451,7 @@ async fn a_new_prompt_is_recorded_and_bound_to_the_guard() {
     let id = h.o.spawn(req("x")).await.unwrap();
     h.o.tick().await;
     let (_, q1) = h.o.issue_guard_with_question(&id).unwrap();
+    let q1 = q1.map(|p| p.question);
     assert!(
         q1.as_deref().is_some_and(|q| q.contains("proceed")),
         "{q1:?}"
@@ -459,6 +460,7 @@ async fn a_new_prompt_is_recorded_and_bound_to_the_guard() {
         .push_output(&id, b"\r\x1b[2KDelete the production database? (y/n)")
         .unwrap();
     let (g, q2) = h.o.issue_guard_with_question(&id).unwrap();
+    let q2 = q2.map(|p| p.question);
     assert!(
         q2.as_deref().is_some_and(|q| q.contains("Delete")),
         "{q2:?}"

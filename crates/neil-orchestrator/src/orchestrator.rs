@@ -270,6 +270,9 @@ const PUMP_BUDGET: usize = 1 << 20;
 /// one slice, and only when no more than that is waiting (an echo, a prompt). A flood is
 /// left to the pump thread, so a screen read never parses one on the caller's thread.
 const UI_PUMP_BUDGET: usize = FEED_SLICE;
+/// Most output bytes a guard or an answer feeds before judging the screen ([`Pump::settle`]):
+/// a little trailing output is fed on the spot; more than this refuses the input instead.
+const SETTLE_BUDGET: usize = 4 * FEED_SLICE;
 /// Most bytes fed to a terminal per hold of its lock. The backend hands output over in
 /// chunks of up to 256 KB; parsing one under the lock kept every screen read waiting for
 /// it (a flood stalled the UI's reads for up to a second on a slow, debug-built runner).
@@ -327,6 +330,16 @@ struct ShownHtml {
     scrollback: usize,
 }
 
+/// The pending prompt a guard was issued on ([`Orchestrator::issue_guard_with_question`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AskedPrompt {
+    /// Extracted and redacted as the `vt.decision` event records it.
+    pub question: String,
+    /// [`neil_vt::DecisionPrompt::dialog`]: the whole dialog, e.g. the command box above the
+    /// question (in memory only, never recorded).
+    pub dialog: [u8; 32],
+}
+
 /// What draining one session's output needs, taken under the global `live` lock and run
 /// after it is released (blocking audit B8).
 #[derive(Clone)]
@@ -356,6 +369,25 @@ impl Pump {
             return true;
         }
         self.run_budget(UI_PUMP_BUDGET)
+    }
+
+    /// `true` when all output received so far is on the terminal, after feeding at most
+    /// [`SETTLE_BUDGET`] bytes. `false` (more waits, or another pump holds the queue) means
+    /// the screen may be behind what the session printed: guarded input must not judge it.
+    /// Bounded: never drains a flood on the caller's (UI) thread.
+    pub(crate) fn settle(&self) -> bool {
+        if self.run_budget(SETTLE_BUDGET) {
+            return false;
+        }
+        for _ in 0..2 {
+            match self.out.try_lock() {
+                Ok(g) => return g.is_empty(),
+                Err(std::sync::TryLockError::Poisoned(e)) => return e.into_inner().is_empty(),
+                // Another pump is feeding: let it finish its slice, then look again.
+                Err(std::sync::TryLockError::WouldBlock) => std::thread::yield_now(),
+            }
+        }
+        false
     }
 
     fn run_budget(&self, budget: usize) -> bool {
@@ -1335,32 +1367,36 @@ impl Orchestrator {
     /// A guard for what the session's terminal shows right now. The decision fingerprint is
     /// taken from the screen at this moment (not from the last watchdog tick) and is `None`
     /// when there is no prompt or the prompt on screen was already answered.
+    /// `None` also while received output is not yet on the screen (it would be stale).
     pub fn issue_guard(&self, id: &SessionId) -> Option<PtyGuard> {
-        self.issue_guard_with_question(id).map(|(g, _)| g)
+        self.issue_guard_with_question(id).ok().map(|(g, _)| g)
     }
 
     /// [`Self::issue_guard`] plus the question of the pending prompt, read from the same
     /// screen the guard is bound to (under the same lock), extracted and redacted exactly as
     /// the `vt.decision` event records it. `None` when there is no unanswered prompt. A
     /// caller that decided what to answer from a recorded question compares it with this one
-    /// before answering with the guard (a newer prompt may be on screen).
-    pub fn issue_guard_with_question(&self, id: &SessionId) -> Option<(PtyGuard, Option<String>)> {
-        self.pump_one(id);
-        let (pid, generation, fingerprint, question) = {
+    /// before answering with the guard (a newer prompt may be on screen), and the
+    /// [`AskedPrompt::dialog`] it saw then with this one (same question, other command).
+    /// `Stale` while received output is not yet on the screen.
+    pub fn issue_guard_with_question(
+        &self,
+        id: &SessionId,
+    ) -> Result<(PtyGuard, Option<AskedPrompt>), OrchError> {
+        self.settled(id)?;
+        let (pid, generation, fingerprint, asked) = {
             let g = lock(&self.live);
-            let l = g.get(id)?;
+            let l = g.get(id).ok_or(OrchError::NotRunning)?;
             let vt = lock(&l.vt);
             let p = probe_for(l.agent, &**vt, &self.pats);
-            let pending = p.decision.is_some_and(|d| l.ack_fp != Some(d.fp));
-            let question = pending.then(|| self.decision_question(&vt.screen_text()));
-            (
-                l.pid,
-                vt.generation(),
-                pending.then_some(p.fingerprint),
-                question,
-            )
+            let d = p.decision.as_ref().filter(|d| l.ack_fp != Some(d.fp));
+            let asked = d.map(|d| AskedPrompt {
+                question: self.decision_question(&vt.screen_text()),
+                dialog: d.dialog,
+            });
+            (l.pid, vt.generation(), d.map(|_| p.fingerprint), asked)
         };
-        let state = self.d.db.get_session(id).ok()?.state;
+        let state = self.d.db.get_session(id)?.state;
         let g = PtyGuard {
             session_id: id.clone(),
             pid,
@@ -1369,7 +1405,17 @@ impl Orchestrator {
             fingerprint,
             issued_at: Instant::now(),
         };
-        Some((g, question))
+        Ok((g, asked))
+    }
+
+    /// Feeds what a guarded input may (bounded) and refuses when received output is still
+    /// not on the screen: the screen would be judged stale (a flood hides a newer prompt).
+    fn settled(&self, id: &SessionId) -> Result<(), OrchError> {
+        let p = lock(&self.live).get(id).map(Live::pump_handle);
+        match p {
+            Some(p) if !p.settle() => Err(GuardError::Stale("output pending".into()).into()),
+            _ => Ok(()),
+        }
     }
 
     /// What a prompt on `screen` asks (the probe line of a menu is only its cursor row).
@@ -1392,7 +1438,7 @@ impl Orchestrator {
     }
 
     fn guard(&self, g: &PtyGuard) -> Result<(), OrchError> {
-        self.pump_one(&g.session_id); // generation must reflect everything received so far
+        self.settled(&g.session_id)?; // generation must reflect everything received so far
         Ok(check_guard(g, self, GUARD_MAX_AGE)?)
     }
 
@@ -1404,7 +1450,7 @@ impl Orchestrator {
             // on the screen, the screen is the one the guard was issued for, it shows a
             // prompt, and that prompt has not been answered yet. The watchdog's last tick
             // is deliberately not trusted here (it can be seconds old).
-            self.pump_one(&g.session_id);
+            self.settled(&g.session_id)?;
             let mut live = lock(&self.live);
             let l = live.get_mut(&g.session_id).ok_or(OrchError::NotRunning)?;
             let vt = lock(&l.vt);
@@ -1425,6 +1471,13 @@ impl Orchestrator {
             // takes a line, not a letter. Enter stays allowed for every pending prompt.
             if matches!(a, Answer::Yes | Answer::No) && prompt.kind != DecisionKind::YesNo {
                 return Err(OrchError::Denied("yes / no only answers a yes / no prompt"));
+            }
+            // Enter confirms the highlighted menu row, which the session chose and a remote
+            // person never saw: away from the local window only a yes / no line takes it.
+            if a == Answer::Enter && via != Surface::Local && prompt.kind != DecisionKind::YesNo {
+                return Err(OrchError::Denied(
+                    "Enter only answers a yes / no prompt remotely",
+                ));
             }
             if let Answer::Option(n) = a {
                 // A digit is only typed into a numbered menu that is unmistakably the
@@ -1467,7 +1520,7 @@ impl Orchestrator {
         }
         self.guard(&g)?;
         {
-            self.pump_one(&g.session_id);
+            self.settled(&g.session_id)?;
             let mut live = lock(&self.live);
             let l = live.get_mut(&g.session_id).ok_or(OrchError::NotRunning)?;
             let vt = lock(&l.vt);
@@ -1505,6 +1558,17 @@ impl Orchestrator {
     pub async fn compact(&self, g: PtyGuard) -> Result<(), OrchError> {
         self.allow(Surface::Local, Verb::Compact)?;
         self.guard(&g)?;
+        {
+            // `/compact` + Enter typed into a prompt would answer it (Enter confirms a menu).
+            let live = lock(&self.live);
+            let l = live.get(&g.session_id).ok_or(OrchError::NotRunning)?;
+            if probe_for(l.agent, &**lock(&l.vt), &self.pats)
+                .decision
+                .is_some()
+            {
+                return Err(OrchError::Denied("a prompt is waiting; answer it first"));
+            }
+        }
         self.d
             .backend
             .send_input(&g.session_id, b"/compact\r")
@@ -1809,14 +1873,6 @@ impl Orchestrator {
         Some(p)
     }
 
-    /// Drains one session's received output outside the global `live` lock.
-    pub(crate) fn pump_one(&self, id: &SessionId) {
-        let p = lock(&self.live).get(id).map(Live::pump_handle);
-        if let Some(p) = p {
-            p.run_ui();
-        }
-    }
-
     /// Whether this process hosts the session's terminal (read-only).
     pub fn is_live(&self, id: &SessionId) -> bool {
         lock(&self.live).contains_key(id)
@@ -2040,7 +2096,9 @@ impl Orchestrator {
                     csids.push((r.id.clone(), c));
                 }
                 for url in r.urls {
-                    if l.pr_seen.insert(url.clone()) {
+                    if l.pr_seen.len() < crate::pr_urls::MAX_PER_SESSION
+                        && l.pr_seen.insert(url.clone())
+                    {
                         pr_urls.push((r.id.clone(), url));
                     }
                 }

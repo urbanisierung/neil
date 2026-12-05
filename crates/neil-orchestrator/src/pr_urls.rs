@@ -7,6 +7,9 @@ use neil_vt::VtEngine;
 
 const PREFIX: &str = "https://github.com/";
 
+/// Most distinct PR links tracked per session (screen text can name any number).
+pub(crate) const MAX_PER_SESSION: usize = 8;
+
 /// Canonical PR links on `vt` known to be whole, first mention first, each once. `pending`
 /// holds links seen at the end of a line on the previous read and is updated for the next.
 pub(crate) fn harvest(vt: &dyn VtEngine, pending: &mut Vec<String>) -> Vec<String> {
@@ -39,7 +42,7 @@ pub(crate) fn harvest(vt: &dyn VtEngine, pending: &mut Vec<String>) -> Vec<Strin
                     continue;
                 }
             };
-            if whole && !found.contains(&url) {
+            if whole && found.len() < MAX_PER_SESSION && !found.contains(&url) {
                 found.push(url);
             }
         }
@@ -57,6 +60,22 @@ mod tests {
         let mut v = Vt100Engine::new(Size { rows: 6, cols });
         v.feed(bytes);
         v
+    }
+
+    #[test]
+    fn at_most_eight_links_are_taken_from_a_screen() {
+        let mut b = String::new();
+        // 6 rows on screen: five links a line, four lines
+        for n in 1..=20 {
+            b.push_str(&format!("https://github.com/acme/api/pull/{n} "));
+            if n % 5 == 0 {
+                b.push_str("x\r\n");
+            }
+        }
+        let v = vt(250, b.as_bytes());
+        let got = harvest(&v, &mut vec![]);
+        assert_eq!(got.len(), MAX_PER_SESSION);
+        assert_eq!(got[0], "https://github.com/acme/api/pull/1");
     }
 
     #[test]

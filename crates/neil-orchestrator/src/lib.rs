@@ -14,8 +14,8 @@ pub mod watchdog;
 
 pub use cloud_follow::{ATTACH_UNAVAILABLE, CloudFollow};
 pub use orchestrator::{
-    Clock, Deps, GroupEdit, OrchError, Orchestrator, OverlayEdit, ProcProbe, SpawnRequest,
-    SystemClock, TestClock, error_chain, no_checkout_message,
+    AskedPrompt, Clock, Deps, GroupEdit, OrchError, Orchestrator, OverlayEdit, ProcProbe,
+    SpawnRequest, SystemClock, TestClock, error_chain, no_checkout_message,
 };
 pub use resume::ResumeEntry;
 

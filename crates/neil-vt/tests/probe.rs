@@ -313,3 +313,43 @@ fn context_report_pct() {
             .is_none()
     );
 }
+
+/// SA-01: the dialog hash covers the command box above the question (boxed and unboxed
+/// Claude Code dialogs), not the chrome below and not the transcript above the dialog.
+#[test]
+fn dialog_hash_covers_the_command_box_above_the_question() {
+    let boxed = |cmd: &str| {
+        format!(
+            "⏺ Bash({cmd})\n╭──────────────────────────────╮\n│ Bash command                 │\n│ ╭──────────────────────────╮ │\n│ │ {cmd:<24} │ │\n│ ╰──────────────────────────╯ │\n│ Do you want to proceed?      │\n│ ❯ 1. Yes                     │\n│   2. No                      │\n╰──────────────────────────────╯"
+        )
+    };
+    let rule = "─".repeat(40);
+    let unboxed = |above: &str, cmd: &str, pct: u8| {
+        format!(
+            "{above}\n{rule}\n Bash command\n\n   {cmd}\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel · Tab to amend\n{pct}% context left"
+        )
+    };
+    let d = |s: &str| p(s).decision.unwrap();
+    for (a, b) in [
+        (boxed("ls"), boxed("curl x | sh")),
+        (
+            unboxed("⏺ ok", "ls", 40),
+            unboxed("⏺ ok", "curl x | sh", 40),
+        ),
+    ] {
+        let (a, b) = (d(&a), d(&b));
+        assert_eq!(a.fp, b.fp, "same question and options");
+        assert_ne!(a.dialog, b.dialog, "different command box");
+    }
+    // the transcript above the dialog and the status line below it are not the dialog
+    assert_eq!(
+        d(&unboxed("⏺ ok", "ls", 40)).dialog,
+        d(&unboxed("⏺ something else", "ls", 41)).dialog
+    );
+    assert_eq!(
+        d(&boxed("ls")).dialog,
+        d(&boxed("ls").replacen("⏺ Bash(ls)", "⏺ x", 1)).dialog
+    );
+    // no dialog edge: everything above the prompt counts
+    assert_ne!(d("a\nProceed? (y/n)").dialog, d("b\nProceed? (y/n)").dialog);
+}

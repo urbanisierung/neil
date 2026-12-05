@@ -122,6 +122,9 @@ pub(crate) struct Found {
     /// The prompt's own rows, borders stripped: question through last option, or the one
     /// yes / no / free-text line. Nothing below it (hints, status line) is part of it.
     pub rows: Vec<String>,
+    /// [`rows`](Self::rows) plus the dialog rows above them (see [`dialog_start`]): what the
+    /// prompt asks about (a command box) is often only there.
+    pub dialog: Vec<String>,
 }
 
 const MAX_LINE: usize = 160;
@@ -416,6 +419,7 @@ pub(crate) fn locate(
         form,
         line: lines[i].trim().to_string(),
         rows: vec![clean(lines[i]).to_string()],
+        dialog: cleaned(&lines[dialog_start(&lines, i)..=i]),
     };
     for i in (0..lines.len()).rev() {
         if is_yes_no(lines[i]) {
@@ -522,13 +526,38 @@ pub(crate) fn locate(
             },
             form: Form::Menu,
             line: line.trim().to_string(),
-            rows: lines[asked.unwrap_or(start)..=end]
-                .iter()
-                .map(|l| clean(l).to_string())
-                .collect(),
+            rows: cleaned(&lines[asked.unwrap_or(start)..=end]),
+            dialog: cleaned(&lines[dialog_start(&lines, asked.unwrap_or(start))..=end]),
         });
     }
     None
+}
+
+fn cleaned(rows: &[&str]) -> Vec<String> {
+    rows.iter().map(|l| clean(l).to_string()).collect()
+}
+
+/// First row of the dialog around a prompt whose first row is `top`: the top edge of the box
+/// holding it (boxes nested above it, e.g. a command box, are inside), else the nearest solid
+/// rule above it (Claude Code's unboxed dialogs), else the top of the screen (fail closed:
+/// more is bound, never less).
+fn dialog_start(lines: &[&str], top: usize) -> usize {
+    let mut depth = 0usize;
+    for k in (0..top).rev() {
+        let t = lines[k].trim();
+        if t.starts_with(['╰', '└']) {
+            depth += 1;
+        } else if t.starts_with(['╭', '┌']) {
+            if depth == 0 {
+                return k;
+            }
+            depth -= 1;
+        } else if depth == 0 && t.chars().count() >= 3 && t.chars().all(|c| matches!(c, '─' | '━'))
+        {
+            return k;
+        }
+    }
+    0
 }
 
 /// Rows one option label may wrap onto.
