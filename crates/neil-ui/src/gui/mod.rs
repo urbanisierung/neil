@@ -6,7 +6,6 @@ mod chart;
 mod cloud_guide;
 mod configure;
 mod feedback;
-mod feedback;
 mod fleet;
 mod info;
 mod inspector;

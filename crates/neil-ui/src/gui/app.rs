@@ -1995,9 +1995,6 @@ fn Main() -> Element {
             if super::feedback::key(&mut ui, &c, typed) {
                 return;
             }
-            if super::feedback::key(&mut ui, &c, typed) {
-                return;
-            }
             if super::memory::key(&mut ui, &c, &dispatch) {
                 return;
             }
