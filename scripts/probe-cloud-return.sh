@@ -19,7 +19,7 @@
 # --profile-dir D Use this CLAUDE_CONFIG_DIR (another account).
 # --timeout N     Seconds to let each start/attach run before it is killed (default 12).
 #
-# Needs: bash, claude, timeout. Optional: jq, script (for the R2 PTY). See docs/VERIFY-CLOUD.md.
+# Needs: bash, claude, timeout. Optional: jq, script or python3 (for the R2 PTY). See docs/VERIFY-CLOUD.md.
 
 set -u
 set -o pipefail
@@ -167,15 +167,25 @@ else
 fi
 record PASS "r2-line-limit" "design limit: one line, 4096 bytes, no CR/LF; Neil enforces it (not tested here)"
 
-# Run an interactive attach under a PTY. Needs `script`. Input is fed from a subshell.
+# A PTY for claude: util-linux `script`, else python3's pty module (macOS, minimal distros).
+have_pty() { command -v script >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; }
+pty_run() { # argv...: run it under a PTY, stdin copied in
+  if command -v script >/dev/null 2>&1; then
+    script -qec "$(printf '%q ' "$@")" /dev/null
+  else
+    python3 -I -c 'import os,pty,sys; s=pty.spawn(sys.argv[1:]); sys.exit(os.waitstatus_to_exitcode(s))' "$@"
+  fi
+}
+
+# Run an interactive attach under a PTY. Input is fed from a subshell.
 run_attach() { # $1 = out file, $2 = optional line to send
   local outf="$1" line="${2:-}"
-  command -v script >/dev/null 2>&1 || return 90
+  have_pty || return 90
   (
     sleep $((TMO / 2))
     [ -n "$line" ] && { printf '%s\r' "$line"; sleep 3; }
     sleep 1
-  ) | timeout -k 3 "$TMO" script -qec "claude --cloud $SESSION" /dev/null >"$outf" 2>&1
+  ) | timeout -k 3 "$TMO" bash -c "$(declare -f pty_run); pty_run claude --cloud \"\$1\"" _ "$SESSION" >"$outf" 2>&1
   return "${PIPESTATUS[1]}"
 }
 
@@ -183,8 +193,8 @@ if [ "$R2_FLAG" -eq 0 ]; then
   record SKIP "r2-attach" "no --cloud flag"
 elif [ -z "$SESSION" ]; then
   record SKIP "r2-attach" "no --session given (optional)"
-elif ! command -v script >/dev/null 2>&1; then
-  record UNKNOWN "r2-attach" "no 'script' tool to give claude a PTY"
+elif ! have_pty; then
+  record UNKNOWN "r2-attach" "no 'script' or python3 to give claude a PTY"
 else
   run_attach "$WORK/at.raw"; rc=$?
   redact <"$WORK/at.raw" >"$WORK/at.txt"
@@ -200,7 +210,7 @@ else
 fi
 
 if [ "$SEND" -eq 1 ]; then
-  if [ "$R2_FLAG" -eq 0 ] || ! command -v script >/dev/null 2>&1; then
+  if [ "$R2_FLAG" -eq 0 ] || ! have_pty; then
     record SKIP "r2-send" "attach not possible here"
   else
     FIXED="neil probe: connectivity test, please ignore this line and do nothing."
