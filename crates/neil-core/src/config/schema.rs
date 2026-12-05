@@ -280,6 +280,10 @@ cfg!(
         /// a hook in the cloud session writes (busy / idle / done, children, subagents).
         #[serde(default)]
         pub status_ref: bool,
+        /// `false` turns the source off. With a `cloud_api` source of `enabled = false` the
+        /// implicit one (signed-in `claude`, every 60 s) is off too.
+        #[serde(default = "d_true")]
+        pub enabled: bool,
     }
 );
 fn d_60() -> u64 {

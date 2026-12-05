@@ -134,13 +134,19 @@ pub async fn cloud_checks_all(
 /// `cloud_api` source does. Read-only; Neil reads no token. `Skip` without that source.
 /// Also the profiles the list was read for: the ones `cloud_api` serves.
 async fn api_checks(cfg: &Config, now: i64) -> (Vec<Check>, HashSet<String>) {
-    let Some(src) = cfg.source.iter().find(|s| s.kind == "cloud_api") else {
+    let implicit = crate::source::implicit_cloud_api(cfg);
+    let Some(src) = cfg
+        .source
+        .iter()
+        .chain(implicit.as_ref())
+        .find(|s| s.kind == "cloud_api" && s.enabled)
+    else {
         return (
             vec![check(
                 "cloud.api",
                 Status::Skip,
-                "no `cloud_api` source: the session list of your claude login is not read",
-                Some("add `[[source]]` with `kind = \"cloud_api\"` (docs/CLOUD_FOLLOW.md)"),
+                "`cloud_api` is off: the session list of your claude login is not read",
+                Some("remove `enabled = false` from the `cloud_api` source (docs/CLOUD_FOLLOW.md)"),
             )],
             HashSet::new(),
         );

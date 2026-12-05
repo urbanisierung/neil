@@ -61,6 +61,9 @@ pub struct CloudApiSource {
     /// `profile` itself, a repository that matches none is not adopted.
     pub scopes: Vec<(String, Vec<String>)>,
     pub served: ApiServed,
+    /// Implicit source: a login that cannot be followed (not signed in, policy, old `claude`)
+    /// is retried later without a word; discovery covers meanwhile.
+    pub quiet: bool,
     state: Mutex<St>,
 }
 
@@ -104,6 +107,7 @@ impl CloudApiSource {
             serves: vec![],
             scopes: vec![],
             served,
+            quiet: false,
             state: Mutex::default(),
         }
     }
@@ -144,6 +148,9 @@ impl CloudApiSource {
                 .map_or(FIRST_WAIT, |(_, w)| (w * 2).clamp(FIRST_WAIT, MAX_WAIT))
         };
         st.backoff = Some((now + wait, wait));
+        if self.quiet && user {
+            return Ok(vec![]);
+        }
         if st.reported.as_deref() == Some(why.as_str()) {
             return Ok(vec![]);
         }
@@ -912,6 +919,21 @@ mod tests {
         clock.fetch_add(USER_WAIT + 1, Ordering::SeqCst);
         assert_eq!(s.poll().await.unwrap().len(), 2);
         assert!(served(&served_set, "work"));
+    }
+
+    #[tokio::test]
+    async fn implicit_source_is_silent_when_not_signed_in_and_waits() {
+        let (db, clock) = setup();
+        let (mut s, answers, served_set) = src(&db, &clock);
+        s.quiet = true;
+        answers
+            .lock()
+            .unwrap()
+            .push(Err(CloudHostError::Unavailable(Unavailable::NotSignedIn)));
+        assert!(s.poll().await.unwrap().is_empty());
+        assert!(!served(&served_set, "work"));
+        // inside the wait no second check runs
+        assert!(s.poll().await.unwrap().is_empty());
     }
 
     #[tokio::test]

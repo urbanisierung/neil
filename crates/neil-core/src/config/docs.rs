@@ -209,6 +209,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("source.scan_account", "`cloud_discovery`: also find repositories from your own push events.", "`true`", L, None, FieldKind::Bool),
     f("source.all_branches", "`cloud_discovery`: not implemented yet.", "`false`", L, None, FieldKind::Bool),
     f("source.adopt_max_age_days", "Cloud sources: older sessions are not added; finished adopted ones are archived.", "`3`", L, None, FieldKind::Int { min: 1, max: 3650 }),
+    f("source.enabled", "`false` turns the source off; for `cloud_api`, also the implicit one.", "`true`", L, None, FieldKind::Bool),
     f("source.status_ref", "`cloud_discovery`: also read the optional status branch a cloud-session hook writes.", "`false`", L, None, FieldKind::Bool),
     f("subscription.id", "Short name of something outside Neil you watch.", "none", L, None, FieldKind::Text),
     f("subscription.kind", "What to watch: `github` repositories or a `claude` connector.", "none", L, None, FieldKind::Enum(&SUBSCRIPTION_KINDS)),

@@ -3,6 +3,58 @@
 Neil runs a cloud session as a local `claude --cloud "<task>"` process. This page says what
 claude 2.1.x does with that, what Neil does after, and what is still unverified.
 
+## Main route: the session list of your claude login (`cloud_api`)
+
+**On by default.** With no `cloud_api` source in the config, Neil runs one for you
+(`every_secs = 60`, the same back-off while the window is idle) as soon as your local `claude`
+is signed in with a claude.ai account. It checks this with its first list request, off the UI
+thread. If `claude` is not signed in, Neil stays quiet and asks again every few minutes. To
+turn it off, or to change it, write the source yourself (an explicit source always wins):
+
+```toml
+[[source]]
+id = "cloud-api"
+kind = "cloud_api"
+every_secs = 60
+# enabled = false   # no cloud_api at all, not even the implicit one
+```
+
+A session that waits for you (`cloud_waiting`) is red, counts in "need you" (`needs_me`) and
+sends the usual notification.
+
+Neil asks your local `claude` for your cloud sessions, the same list the
+Claude apps show. Neil starts `claude` in headless mode for each poll, sends it one list request
+and stops it. Neil reads no token and sends no message to any session. It needs a `claude` that
+is signed in with a claude.ai account (checked with 2.1.336).
+
+* It finds sessions that have no commit yet, and sessions on repositories your `gh` login can
+  not read.
+* The state is the real one: `cloud_busy`, `cloud_idle`, `cloud_waiting` (a question or a
+  permission waits for you), `cloud_failed`, `cloud_done`.
+* A session that another session started is shown under its parent.
+* A session you archive at claude.ai is archived in Neil. Sessions older than
+  `adopt_max_age_days` (default 3) are not added.
+* One login is one organization. For a second organization, add a profile with its own
+  `claude_config_dir`.
+* Profiles that share a login are asked once. `profiles.<p>.cloud_scope` then says which
+  profile gets a session, by its repository. When the first profile of the login has a scope,
+  a session of a repository in no scope is not added, and an added row whose repository left
+  every scope is archived. A session with no repository goes to the first profile.
+* `neil doctor cloud` has the check `cloud.api`: it asks `claude` for the list and says how
+  many sessions it would follow, or why the list is not available.
+
+The requests Neil uses are internal to `claude` and not documented. If a `claude` update removes
+them, or you are not signed in, or your organization turned cloud sessions off, Neil writes the
+reason once to the log and the GitHub discovery below does the work as before. GitHub discovery stays as the fallback
+for profiles where this does not work. Check your machine with `bash scripts/probe-cloud-api.sh`.
+
+![The sessions of the claude login](screenshots/150-cloud-api-tree.png)
+
+![The cloud.api check](screenshots/153-doctor-cloud-api.png)
+
+Not done yet: the title of a row does not follow a rename at claude.ai. Outside
+`neil doctor cloud`, a refusal is in the log only (no Setup status row).
+
 ## What claude does (real captures, 2026-12-03, logged-in account)
 
 ```text
@@ -123,48 +175,6 @@ result goes back by copy (R3).
 * Whether the refusal text is the same on every platform and version (the check uses the
   substring `not enabled for your account`).
 * Attach on an account where it is enabled.
-
-## The session list of your claude login (`cloud_api`)
-
-```toml
-[[source]]
-id = "cloud-api"
-kind = "cloud_api"
-every_secs = 60
-```
-
-With this source Neil asks your local `claude` for your cloud sessions, the same list the
-Claude apps show. Neil starts `claude` in headless mode for each poll, sends it one list request
-and stops it. Neil reads no token and sends no message to any session. It needs a `claude` that
-is signed in with a claude.ai account (checked with 2.1.336).
-
-* It finds sessions that have no commit yet, and sessions on repositories your `gh` login can
-  not read.
-* The state is the real one: `cloud_busy`, `cloud_idle`, `cloud_waiting` (a question or a
-  permission waits for you), `cloud_failed`, `cloud_done`.
-* A session that another session started is shown under its parent.
-* A session you archive at claude.ai is archived in Neil. Sessions older than
-  `adopt_max_age_days` (default 3) are not added.
-* One login is one organization. For a second organization, add a profile with its own
-  `claude_config_dir`.
-* Profiles that share a login are asked once. `profiles.<p>.cloud_scope` then says which
-  profile gets a session, by its repository. When the first profile of the login has a scope,
-  a session of a repository in no scope is not added, and an added row whose repository left
-  every scope is archived. A session with no repository goes to the first profile.
-* `neil doctor cloud` has the check `cloud.api`: it asks `claude` for the list and says how
-  many sessions it would follow, or why the list is not available.
-
-The requests Neil uses are internal to `claude` and not documented. If a `claude` update removes
-them, or you are not signed in, or your organization turned cloud sessions off, Neil writes the
-reason once to the log and the GitHub discovery below does the work as before. Keep both
-sources in the config. Check your machine with `bash scripts/probe-cloud-api.sh`.
-
-![The sessions of the claude login](screenshots/150-cloud-api-tree.png)
-
-![The cloud.api check](screenshots/153-doctor-cloud-api.png)
-
-Not done yet: the title of a row does not follow a rename at claude.ai. Outside
-`neil doctor cloud`, a refusal is in the log only (no Setup status row).
 
 ## Discovery: sessions Neil did not start
 
@@ -300,7 +310,7 @@ repositories and 10 commit reads per tick. On 403, 429 or a missing `gh`, Neil b
    yet must not show up. A second session on the same branch shows as an indented child.
    A repository found only through the event feed can take hours (see `docs/VERIFY-CLOUD.md`).
 
-## Optional status ref (`status_ref = true`)
+## Advanced (optional): status ref (`status_ref = true`)
 
 `neil sessions cloud-hook --setup-script` prints a bash script for the environment's setup
 script. It installs a user-level hook (plain `sh` + git plumbing, silent, always exit 0, no
@@ -317,7 +327,7 @@ sessions it has a row for, in that row's repository, when the session is done, a
 the ref did not change for 7 days (counted from when Neil first saw it). Off: the refs are
 ignored. A profile may set `gh_config_dir` to scan with another `gh` login.
 
-**Enable it (opt-in, off by default).**
+**Enable it (opt-in, off by default; `cloud_api` above does not need it).**
 
 1. In the config, on the `cloud_discovery` source: `status_ref = true`.
 2. Run `neil sessions cloud-hook --setup-script` and paste the output into the claude.ai

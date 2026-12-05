@@ -422,9 +422,14 @@ impl Source for GenericSource {
 pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
     let mut all: Vec<(Box<dyn Source>, u64)> = vec![];
     let api_served = crate::cloud_api_source::ApiServed::default();
-    for s in &w.cfg.source {
+    let implicit = implicit_cloud_api(&w.cfg);
+    for s in w.cfg.source.iter().chain(implicit.as_ref()) {
+        if !s.enabled {
+            continue;
+        }
         if s.kind == "cloud_api" {
-            for src in cloud_api_sources(w, s, &api_served) {
+            for mut src in cloud_api_sources(w, s, &api_served) {
+                src.quiet = implicit.as_ref().is_some_and(|i| std::ptr::eq(i, s));
                 all.push((Box::new(src), s.every_secs));
             }
             continue;
@@ -609,6 +614,18 @@ pub fn cloud_api_logins(cfg: &neil_core::config::Config) -> Vec<ApiLogin> {
         });
     }
     out
+}
+
+/// The `cloud_api` source Neil runs when the config has none (not even a disabled one): the
+/// local `claude` login is asked every 60 s; when it is not signed in with a claude.ai account
+/// the source stays quiet and asks again every few minutes (one cached, off-thread check).
+pub fn implicit_cloud_api(
+    cfg: &neil_core::config::Config,
+) -> Option<neil_core::config::schema::Source> {
+    if cfg.source.iter().any(|s| s.kind == "cloud_api") {
+        return None;
+    }
+    serde_json::from_value(serde_json::json!({"id": "cloud_api", "kind": "cloud_api"})).ok()
 }
 
 /// One `cloud_api` source per claude login of the config.
@@ -1006,5 +1023,31 @@ mod tests {
         let failed = evs.iter().find(|e| e.kind == "pr.poll_failed").unwrap();
         assert_eq!(failed.data["pr"], 1);
         assert_eq!(failed.data["error"], "timeout");
+    }
+}
+
+#[cfg(test)]
+mod implicit_cloud_api_tests {
+    use super::implicit_cloud_api;
+    use neil_core::config::Config;
+
+    fn cfg(toml: &str) -> Config {
+        toml::from_str(toml).unwrap()
+    }
+
+    #[test]
+    fn implicit_unless_configured_or_disabled() {
+        let i = implicit_cloud_api(&Config::default()).unwrap();
+        assert_eq!(
+            (i.kind.as_str(), i.every_secs, i.enabled),
+            ("cloud_api", 60, true)
+        );
+        let c = cfg("[[source]]\nid = \"a\"\nkind = \"cloud_api\"\nevery_secs = 30\n");
+        assert!(implicit_cloud_api(&c).is_none());
+        let c = cfg("[[source]]\nid = \"a\"\nkind = \"cloud_api\"\nenabled = false\n");
+        assert!(implicit_cloud_api(&c).is_none());
+        assert!(!c.source[0].enabled);
+        let c = cfg("[[source]]\nid = \"g\"\nkind = \"github_pr\"\n");
+        assert!(implicit_cloud_api(&c).is_some());
     }
 }
