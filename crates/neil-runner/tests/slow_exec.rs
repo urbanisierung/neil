@@ -81,3 +81,25 @@ async fn a_hung_git_is_killed_at_its_timeout_and_others_run_beside_it() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
+
+#[tokio::test]
+async fn output_over_the_cap_fails_closed_and_the_child_is_not_blocked() {
+    let t = tempfile::tempdir().unwrap();
+    // 9 MiB on stdout (cap 8 MiB): must drain it all, then report an error, not truncated JSON.
+    fake(
+        t.path(),
+        "gh",
+        "#!/bin/sh\nhead -c 9437184 /dev/zero | tr '\\0' x\n",
+    );
+    let exec = exec_with(t.path());
+    let r = Shape::GhApiGet {
+        path: ApiPath::RepoEvents("acme/api".parse().unwrap()),
+        etag: None,
+    }
+    .render();
+    let e = exec.run(&r, Duration::from_secs(30)).await.unwrap_err();
+    assert!(
+        matches!(&e, RunnerError::Io(m) if m.contains("exceeds")),
+        "{e:?}"
+    );
+}

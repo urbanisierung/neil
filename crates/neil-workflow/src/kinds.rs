@@ -453,6 +453,33 @@ fn templating_refused(argv: &[String]) -> Option<String> {
 fn looks_like_option(s: &str) -> bool {
     s.starts_with('-') || (cfg!(windows) && s.starts_with('/'))
 }
+/// Git remote-helper syntax (`ext::sh -c …`, `fd::3`): `<transport>::<address>` makes git
+/// run a helper program, so a templated value of this shape is code execution.
+fn looks_like_transport(s: &str) -> bool {
+    s.split_once("::").is_some_and(|(t, _)| {
+        !t.is_empty()
+            && t.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+    })
+}
+/// A templated `cwd` must render to an existing directory without `..` components.
+fn check_cwd(raw: Option<&str>, rendered: &str) -> Result<(), String> {
+    if !raw.is_some_and(template::has_template) || rendered.is_empty() {
+        return Ok(());
+    }
+    let p = std::path::Path::new(rendered);
+    if p.components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("templated cwd must not contain `..`".into());
+    }
+    if !p.is_dir() {
+        return Err(format!(
+            "templated cwd {rendered:?} is not an existing directory"
+        ));
+    }
+    Ok(())
+}
 /// Run-time check of the rendered argv against its source: a templated element must not
 /// turn into an option unless it follows a literal `--`.
 fn check_rendered(raw: &[String], rendered: &[String]) -> Result<(), String> {
@@ -461,6 +488,12 @@ fn check_rendered(raw: &[String], rendered: &[String]) -> Result<(), String> {
     }
     let mut after_dd = false;
     for (i, (r, v)) in raw.iter().zip(rendered).enumerate().skip(1) {
+        if template::has_template(r) && looks_like_transport(v) {
+            return Err(format!(
+                "argv[{i}] {r:?} renders to a git transport ({:?}); refused",
+                v.chars().take(40).collect::<String>()
+            ));
+        }
         if r == "--" {
             after_dd = true;
             continue;
@@ -566,6 +599,9 @@ impl StepKind for Run {
             return Err(why);
         }
         check_rendered(raw_argv, &argv)?;
+        if let Some(d) = &r.cwd {
+            check_cwd(raw.cwd.as_deref(), d)?;
+        }
         if let Some(k) = r.inherit_env.iter().find(|k| reserved_inherit(k)) {
             return Err(format!("inherit_env {k:?} is reserved"));
         }
@@ -1010,6 +1046,30 @@ env = { "BAD-NAME" = "1" }"#))
 bogus = 1"#))
                 .is_err()
         );
+    }
+    #[test]
+    fn run_rendered_transport_values_refused() {
+        let v = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let raw = v(&["git", "fetch", "--", "${{ inputs.r }}"]);
+        let e = check_rendered(&raw, &v(&["git", "fetch", "--", "ext::sh -c id"])).unwrap_err();
+        assert!(e.contains("transport"), "{e}");
+        assert!(check_rendered(&raw, &v(&["git", "fetch", "--", "fd::3"])).is_err());
+        assert!(check_rendered(&raw, &v(&["git", "fetch", "--", "https://h/r.git"])).is_ok());
+        assert!(check_rendered(&raw, &v(&["git", "fetch", "--", "a:b"])).is_ok());
+        // A literal transport is the author's choice.
+        let lit = v(&["git", "fetch", "ext::x"]);
+        assert!(check_rendered(&lit, &lit).is_ok());
+    }
+    #[test]
+    fn templated_cwd_must_be_existing_dir_without_dotdot() {
+        let t = Some("${{ inputs.dir }}");
+        let d = std::env::temp_dir();
+        assert!(check_cwd(t, d.to_str().unwrap()).is_ok());
+        assert!(check_cwd(t, "/nonexistent-neil-dir").is_err());
+        let up = format!("{}/..", d.display());
+        assert!(check_cwd(t, &up).unwrap_err().contains(".."));
+        // A literal cwd is the author's own.
+        assert!(check_cwd(Some("/nonexistent-neil-dir"), "/nonexistent-neil-dir").is_ok());
     }
     #[test]
     fn run_rendered_options_and_reserved_names() {

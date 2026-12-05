@@ -191,11 +191,39 @@ pub fn envelope_cost(env: &Value) -> RunCost {
     }
 }
 
-fn str_field(v: &Value, k: &str) -> String {
-    v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
+/// Longest `id`, `ts` or `author` taken from a reply.
+const FIELD_CAP: usize = 128;
+/// Longest message text kept from a reply (events then excerpt it further).
+const TEXT_CAP: usize = 2000;
+/// Largest `claude -p` output read; a bigger one fails the poll.
+const MAX_OUTPUT: usize = 4 * 1024 * 1024;
+
+/// A reply string without control, invisible direction/zero-width and format characters
+/// (newlines kept when `multiline`), cut at `max` characters.
+fn clean(s: &str, max: usize, multiline: bool) -> String {
+    s.chars()
+        .filter(|&c| {
+            (multiline && matches!(c, '\n' | '\t'))
+                || !(c.is_control()
+                    || matches!(c,
+                        '\u{AD}' | '\u{61C}' | '\u{180E}' | '\u{200B}'..='\u{200F}'
+                        | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}'
+                        | '\u{FFF9}'..='\u{FFFB}' | '\u{E0000}'..='\u{E007F}'))
+        })
+        .take(max)
+        .collect()
+}
+
+fn str_field(v: &Value, k: &str, max: usize) -> String {
+    clean(v.get(k).and_then(Value::as_str).unwrap_or(""), max, false)
 }
 
 /// Parse claude's `--output-format json` envelope and the model's JSON in `result`.
+///
+/// Every message field is text a model produced from Slack content: `author` and
+/// `mentions_me` are model-reported, not authenticated (anyone can put a display name or
+/// an @-mention in their text). Fields are stripped of control and format characters and
+/// capped.
 pub fn parse_reply(stdout: &str) -> Result<Reply, String> {
     let env: Value =
         serde_json::from_str(stdout.trim()).map_err(|_| "claude: output is not JSON")?;
@@ -221,18 +249,22 @@ pub fn parse_reply(stdout: &str) -> Result<Reply, String> {
     let messages = arr
         .iter()
         .filter_map(|m| {
-            let id = str_field(m, "id");
+            let id = str_field(m, "id", FIELD_CAP);
             if id.is_empty() {
                 return None;
             }
-            let ts = Some(str_field(m, "ts"))
+            let ts = Some(str_field(m, "ts", FIELD_CAP))
                 .filter(|t| !t.is_empty())
                 .unwrap_or_else(|| id.clone());
             Some(Msg {
                 id,
                 ts,
-                author: str_field(m, "author"),
-                text: str_field(m, "text"),
+                author: str_field(m, "author", FIELD_CAP),
+                text: clean(
+                    m.get("text").and_then(Value::as_str).unwrap_or(""),
+                    TEXT_CAP,
+                    true,
+                ),
                 mentions_me: m
                     .get("mentions_me")
                     .and_then(Value::as_bool)
@@ -325,12 +357,20 @@ impl ClaudeRun for ProcessClaude {
         argv: &[String],
         timeout: Duration,
     ) -> Result<String, String> {
+        // Fail closed: running in Neil's own cwd would apply whatever project files are there.
+        if let Some(d) = &self.cwd
+            && !d.is_dir()
+        {
+            return Err(format!("claude: working folder {} is missing", d.display()));
+        }
         let mut cmd = tokio::process::Command::new(program);
         if let Some(d) = &self.cwd {
             cmd.current_dir(d);
         }
-        let child = cmd
+        // The helper reads hostile text: only `self.env` (the allowlisted set) reaches it.
+        let mut child = cmd
             .args(argv)
+            .env_clear()
             .envs(self.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -338,19 +378,28 @@ impl ClaudeRun for ProcessClaude {
             .kill_on_drop(true)
             .spawn()
             .map_err(|e| format!("cannot start {program}: {e}"))?;
-        let out = tokio::time::timeout(timeout, child.wait_with_output())
-            .await
-            .map_err(|_| "timeout".to_string())?
-            .map_err(|e| format!("claude: {e}"))?;
-        if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
+        let (o, e) = (child.stdout.take(), child.stderr.take());
+        let ((out, o_over), (err, e_over), st) = tokio::time::timeout(timeout, async {
+            tokio::join!(
+                neil_runner::exec::read_capped(o, MAX_OUTPUT),
+                neil_runner::exec::read_capped(e, MAX_OUTPUT),
+                child.wait()
+            )
+        })
+        .await
+        .map_err(|_| "timeout".to_string())?;
+        let st = st.map_err(|e| format!("claude: {e}"))?;
+        if o_over || e_over {
+            return Err("claude: output too large".into());
+        }
+        if !st.success() {
+            let err = String::from_utf8_lossy(&err);
             return Err(format!(
-                "claude exited {}: {}",
-                out.status,
+                "claude exited {st}: {}",
                 err.chars().take(200).collect::<String>()
             ));
         }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        Ok(String::from_utf8_lossy(&out).into_owned())
     }
 }
 
@@ -617,5 +666,63 @@ mod tests {
         assert_eq!(utc_day(1_796_342_399), "2026-12-03");
         assert_eq!(utc_day(1_796_342_400), "2026-12-04");
         assert_eq!(utc_day(-1), "1969-12-31");
+    }
+
+    #[test]
+    fn reply_fields_are_cleaned_and_capped() {
+        let long = "x".repeat(500);
+        let r = json!({"messages":[{
+            "id": format!("a\u{202E}b\u{0}{long}"), "ts": "1.5\u{200B}",
+            "author": format!("Bo\nb\u{7}{long}"), "text": format!("hi\u{202E}\nthere\u{1b}[31m{}", "y".repeat(5000)),
+            "mentions_me": false}]});
+        let rep = parse_reply(&envelope(&r.to_string())).unwrap();
+        let m = &rep.messages[0];
+        assert_eq!(m.id.chars().count(), 128);
+        assert!(m.id.starts_with("abxxx"));
+        assert_eq!(m.ts, "1.5");
+        assert_eq!(m.author.chars().count(), 128);
+        assert!(m.author.starts_with("Bobxxx"));
+        assert!(m.text.starts_with("hi\nthere[31m"));
+        assert_eq!(m.text.chars().count(), 2000);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn process_claude_hides_parent_env_and_fails_without_cwd() {
+        // SAFETY: only this test touches this variable.
+        unsafe { std::env::set_var("NEIL_SECRET_SA07", "leak") };
+        let pc = ProcessClaude {
+            env: vec![("ALLOWED".into(), "yes".into())],
+            cwd: Some(std::env::temp_dir()),
+        };
+        let argv = vec!["-c".to_string(), "env".to_string()];
+        let out = pc.run("sh", &argv, Duration::from_secs(10)).await.unwrap();
+        assert!(out.contains("ALLOWED=yes"), "{out}");
+        assert!(!out.contains("NEIL_SECRET_SA07"), "{out}");
+        let missing = ProcessClaude {
+            env: vec![],
+            cwd: Some("/nonexistent-neil-cwd".into()),
+        };
+        assert!(
+            missing
+                .run("sh", &argv, Duration::from_secs(10))
+                .await
+                .is_err()
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn process_claude_fails_closed_on_oversized_output() {
+        let pc = ProcessClaude::default();
+        let argv = vec![
+            "-c".to_string(),
+            "head -c 5000000 /dev/zero | tr '\\0' x".to_string(),
+        ];
+        let e = pc
+            .run("sh", &argv, Duration::from_secs(20))
+            .await
+            .unwrap_err();
+        assert!(e.contains("too large"), "{e}");
     }
 }
