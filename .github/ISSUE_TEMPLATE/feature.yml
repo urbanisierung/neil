@@ -1,0 +1,24 @@
+name: Feature request
+description: Ask for something Neil cannot do yet
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping Neil. "Send feedback to Neil" in the app (or `neil feedback`) fills this form for you.
+        Do not paste tokens, private repository names or session text.
+  - type: textarea
+    id: description
+    attributes:
+      label: What do you need?
+      description: What do you want to do, and why can you not do it today?
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Neil version, build features, OS and architecture, claude version, GUI on or off. The app fills this in; you can delete it.
+      render: text
+    validations:
+      required: false

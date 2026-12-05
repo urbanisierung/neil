@@ -56,7 +56,11 @@ fn environment_is_exactly_the_allowlist() {
 
 #[test]
 fn claude_output_keeps_only_the_version() {
-    let e = EnvFacts::new(&[], false, Some("/home/alice/bin/claude 2.0.9 (Claude Code) alice@x.io"));
+    let e = EnvFacts::new(
+        &[],
+        false,
+        Some("/home/alice/bin/claude 2.0.9 (Claude Code) alice@x.io"),
+    );
     let t = e.text();
     assert!(t.contains("claude CLI: 2.0.9"));
     assert!(!t.contains("alice"));
@@ -96,12 +100,22 @@ fn user_text_is_scrubbed() {
         assert!(!all.contains(leak), "{leak} leaked: {all}");
     }
     let s = b.scrubbed.summary();
-    assert!(s.contains("secrets") && s.contains("emails") && s.contains("home paths") && s.contains("url credentials"), "{s}");
+    assert!(
+        s.contains("secrets")
+            && s.contains("emails")
+            && s.contains("home paths")
+            && s.contains("url credentials"),
+        "{s}"
+    );
 }
 
 #[test]
 fn real_home_dir_is_scrubbed() {
-    let b = build(&draft("see /srv/weird/h0me/notes.txt"), &env(), Some("/srv/weird/h0me"));
+    let b = build(
+        &draft("see /srv/weird/h0me/notes.txt"),
+        &env(),
+        Some("/srv/weird/h0me"),
+    );
     assert!(decode(&b.url).contains("see [path hidden]"));
 }
 
@@ -122,7 +136,10 @@ fn only_allowlisted_facts_and_own_text_reach_the_url() {
     // Exactly: title, description, environment fields.
     let q = b.url.split_once('?').unwrap().1;
     let keys: Vec<_> = q.split('&').map(|p| p.split_once('=').unwrap().0).collect();
-    assert_eq!(keys, ["template", "labels", "title", "description", "environment"]);
+    assert_eq!(
+        keys,
+        ["template", "labels", "title", "description", "environment"]
+    );
 }
 
 #[test]
@@ -131,7 +148,13 @@ fn long_text_is_cut_to_fit_with_a_note() {
     let b = build(&draft(&big), &env(), None);
     assert!(b.url.len() <= MAX_URL, "{}", b.url.len());
     assert!(b.truncated);
-    assert!(b.description.ends_with(TRUNCATED_NOTE.trim_start_matches('\n').trim_start_matches('\n')));
+    assert!(
+        b.description.ends_with(
+            TRUNCATED_NOTE
+                .trim_start_matches('\n')
+                .trim_start_matches('\n')
+        )
+    );
     assert!(b.preview().contains("cut by Neil"));
 }
 

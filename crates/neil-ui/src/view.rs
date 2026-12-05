@@ -2888,6 +2888,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         | Cmd::OpenIntegrations(_)
         | Cmd::OpenAddTool
         | Cmd::OpenCapabilities
+        | Cmd::OpenFeedback
         | Cmd::OpenCharts
         | Cmd::OpenOrganize
         | Cmd::OpenSlackThread(_)

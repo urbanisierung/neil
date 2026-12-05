@@ -471,6 +471,8 @@ pub struct UiState {
     pub cloud_guide: Option<crate::cloud_guide::CloudGuide>,
     /// The memory overlay (read-only) while it is open.
     pub memory: Option<crate::views::diary::memory::MemoryUi>,
+    /// The "Send feedback to Neil" dialog while it is open.
+    pub feedback: Option<crate::feedback::FeedbackUi>,
     /// The "Organize sessions" overlay while it is open (`organize.rs`).
     pub organize: Option<crate::organize::OrganizeUi>,
     /// The "Post to Slack thread" dialog while it is open (`slack_thread.rs`).

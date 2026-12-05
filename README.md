@@ -60,6 +60,8 @@ Cargo features: `gui`, `ghostty` (needs Zig), `web` (default), `plugins` (defaul
 
 `cargo run -p neil-desktop --features gui` — three panes: fleet, terminal, inspector.
 Design, interaction model and safety invariants: [docs/UX.md](docs/UX.md).
+
+Feedback (a bug, a feature, an idea): palette **Send feedback to Neil…** or `neil feedback`. It opens a prefilled GitHub issue for you to review; nothing is sent by Neil. See [docs/FEEDBACK.md](docs/FEEDBACK.md).
 Integrations (GitHub, Slack through Claude's connector, Narro, tools, workflows, …) are set up and tested in one
 place: the hub (`Ctrl+,`) or `neil connect`, see [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 

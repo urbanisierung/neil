@@ -350,6 +350,7 @@ fn commands(
     }
     add("Keyboard shortcuts", "view", Action::ToggleHelp);
     add("What can I do", "overview", Action::OpenCapabilities);
+    add("Send feedback to Neil…", "overview", Action::SendFeedback);
     add("Try cloud discovery", "onboarding", Action::OpenCloudGuide);
     v
 }

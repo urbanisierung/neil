@@ -158,6 +158,23 @@ pub enum Cmd {
     #[cfg(feature = "gui")]
     /// Give a session a manual name (always wins over an AI name)
     Rename { session: String, title: String },
+    /// Send feedback to the Neil project: opens a prefilled GitHub issue to review and submit (docs/FEEDBACK.md)
+    Feedback {
+        /// bug, feature or idea (default: bug)
+        kind: Option<String>,
+        /// Issue title (asked for when missing)
+        #[arg(long)]
+        title: Option<String>,
+        /// Issue text (asked for when missing; stdin when piped)
+        #[arg(long)]
+        text: Option<String>,
+        /// Leave out the environment facts (Neil version, OS, claude version)
+        #[arg(long)]
+        no_env: bool,
+        /// Print the link instead of opening the browser
+        #[arg(long)]
+        print: bool,
+    },
     /// Update neil to the latest GitHub release (sha256-verified, atomic replace)
     Update {
         /// Only report whether a newer release exists

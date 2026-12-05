@@ -50,6 +50,7 @@ new config section or command without an entry there fails CI.
 | Setup and doctor | Write a first config, and check Claude, git, gh, folders and config with a fix for each. | - | `init`, `doctor` | [ONBOARDING.md](ONBOARDING.md) |
 | Secrets | Store a token in the OS keychain from stdin; Neil never shows it back. | - | `secret` | [SECURITY.md](SECURITY.md) |
 | Demo | Try the app on a sample fleet; nothing real starts and nothing is written. | - | `demo` | [INSTALL.md](INSTALL.md) |
+| Send feedback | Report a bug or an idea: a prefilled GitHub issue you review; nothing is sent by Neil. | - | `feedback` | [FEEDBACK.md](FEEDBACK.md) |
 | What can I do | This list: every capability, its status and where its settings live. | - | `capabilities` | [CAPABILITIES.md](CAPABILITIES.md) |
 | Deep links | Open a session, pull request or view from a link, in the right instance. | - | `open` | [DEEPLINKS.md](DEEPLINKS.md) |
 | Backup and restore | Save the session database safely, by hand or on a timer, and restore it. | `backup` | `backup`, `restore` | [BACKUP.md](BACKUP.md) |

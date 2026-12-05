@@ -12,6 +12,7 @@
 #   ONLY=info scripts/ui-shots.sh  # only the session info panel shots (90-91)
 #   ONLY=pick scripts/ui-shots.sh  # only the folder / repository picking shots (92-97)
 #   ONLY=integrations scripts/ui-shots.sh  # only the integrations hub shots (100-105)
+#   ONLY=feedback scripts/ui-shots.sh      # only the feedback dialog shots (230-232)
 #   ONLY=charts scripts/ui-shots.sh        # only the chart shots (173-177)
 #   ONLY=sidebar scripts/ui-shots.sh       # the Claude slash commands: picker, arguments, confirmation (191-193; 190 is the vitals shot)
 #   ONLY=search scripts/ui-shots.sh   # palette search across PRs, Feed, Diary, learnings (170-172)
@@ -756,6 +757,21 @@ shot 139-settings-draft          # "1 change" on the tab and the section; Ctrl+S
 key ctrl+s; sleep 2.5
 key ctrl+z; sleep 2.5            # undo the last save
 shot 140-settings-undo
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == feedback ]]; then
+# --- "Send feedback to Neil" (the demo's fixed environment facts; no browser is started) ----
+launch demo; fit "$W" "$H"; sleep 1.0
+park
+key ctrl+p; typ "send feedback"
+shot 230-palette-feedback
+key Return; sleep 1.5            # the empty dialog: kind, title, details, preview with the environment
+shot 231-feedback-empty
+typ "Palette loses focus after Esc"; key Tab
+typ "Open the palette, press Esc twice. Mail me at jane@example.com, see /home/jane/work/app."
+key Tab; key Tab; sleep 0.8      # focus on the send button; the preview shows what was hidden
+shot 232-feedback-filled
+key Escape
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == info ]]; then

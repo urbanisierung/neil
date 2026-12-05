@@ -12,6 +12,7 @@ pub mod configure;
 pub mod contrast;
 pub mod decision;
 pub mod duration;
+pub mod feedback;
 pub mod groups;
 #[cfg(feature = "gui")]
 pub mod gui;

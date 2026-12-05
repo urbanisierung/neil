@@ -619,6 +619,22 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .cap-light { font-family: var(--cv-mono); }
 .cap-meta { padding-left: 202px; }
 
+/* Feedback dialog */
+.fb-card { width: 1040px; }
+.fb-body { display: flex; flex-direction: row; gap: var(--cv-s5); min-height: 0; }
+.fb-form { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--cv-s2); }
+.fb-preview { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--cv-s2); }
+.fb-kinds { display: flex; flex-direction: row; gap: var(--cv-s2); padding: 2px; border: 1px solid transparent; border-radius: var(--cv-r-sm); }
+.fb-kinds.fb-on, .fb-check.fb-on { border-color: var(--cv-accent); }
+.fb-field { min-width: 0; }
+.fb-text { height: 150px; align-items: flex-start; padding: var(--cv-s2); overflow: hidden; }
+.fb-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fb-check { display: flex; flex-direction: row; gap: var(--cv-s2); padding: 4px; border: 1px solid transparent; border-radius: var(--cv-r-sm); font-size: var(--cv-fs-sm); }
+.fb-box { font-family: var(--cv-mono); color: var(--cv-accent); }
+.fb-send { align-self: flex-start; padding: 4px 12px; }
+.fb-pre { border: 1px solid var(--cv-border); border-radius: var(--cv-r-sm); background: var(--cv-bg); padding: var(--cv-s2); font-family: var(--cv-mono); font-size: var(--cv-fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 330px; overflow: hidden; }
+.fb-hidden { color: var(--cv-warn-fg); }
+
 /* View shell (plan 3 §3.1): tabs in the top bar, list filter and error line of a view. */
 .tab { display: flex; flex-direction: row; align-items: center; gap: 4px; padding: 2px 8px; border-bottom: 2px solid transparent; color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); }
 .tab.on { color: var(--cv-fg); border-bottom-color: var(--cv-accent); font-weight: 600; }

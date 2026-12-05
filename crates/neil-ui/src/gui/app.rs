@@ -115,6 +115,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::OpenIntegrations(_)
         | Cmd::OpenAddTool
         | Cmd::OpenCapabilities
+        | Cmd::OpenFeedback
         | Cmd::OpenCharts
         | Cmd::OpenOrganize
         | Cmd::OpenSlackThread(_)
@@ -1377,6 +1378,10 @@ fn Main() -> Element {
                     super::slack_thread::open(ui, p);
                     continue;
                 }
+                Cmd::OpenFeedback => {
+                    super::feedback::open(ui);
+                    continue;
+                }
                 Cmd::OpenCapabilities => {
                     super::capabilities::open(&mut ui.write());
                     continue;
@@ -1987,6 +1992,12 @@ fn Main() -> Element {
                 return;
             }
             // So is "What can I do" (its chord closes nothing: Esc does).
+            if super::feedback::key(&mut ui, &c, typed) {
+                return;
+            }
+            if super::feedback::key(&mut ui, &c, typed) {
+                return;
+            }
             if super::memory::key(&mut ui, &c, &dispatch) {
                 return;
             }
@@ -2432,6 +2443,7 @@ fn Main() -> Element {
     let cap_view = super::capabilities::screen_view(&st);
     let guide_view = super::cloud_guide::screen_view(&st);
     let mem_view = super::memory::screen_view(&st);
+    let fb_view = super::feedback::screen_view(&st);
     let org_view = super::organize::screen_view(&st);
     let slack_view = super::slack_thread::screen_view(&st);
     // Over a modal the toast must stay readable: drawn after it.
@@ -2441,7 +2453,8 @@ fn Main() -> Element {
         || hub_view.is_some()
         || cap_view.is_some()
         || guide_view.is_some()
-        || mem_view.is_some();
+        || mem_view.is_some()
+        || fb_view.is_some();
     let fleet_empty =
         view::fleet_rows(&st.all, None).is_empty() && st.query.as_str().trim().is_empty();
     let checklist = st
@@ -2725,6 +2738,9 @@ fn Main() -> Element {
             }
             if let Some(v) = mem_view {
                 super::memory::MemoryOverlay { v }
+            }
+            if let Some(v) = fb_view {
+                super::feedback::FeedbackOverlay { v }
             }
             if let Some(v) = guide_view {
                 super::cloud_guide::GuideOverlay {

@@ -858,7 +858,7 @@ pub fn reports(ctx: &Ctx) -> Vec<Report> {
 // ---------- processes ----------
 
 /// Run `bin args` with stdout and stderr captured (16 KiB each), killed after `timeout`.
-fn run_capture(bin: &Path, args: &[&str], timeout: Duration) -> Option<(i32, String)> {
+pub(crate) fn run_capture(bin: &Path, args: &[&str], timeout: Duration) -> Option<(i32, String)> {
     run_capture_env(bin, args, None, None, timeout)
 }
 
@@ -1724,7 +1724,6 @@ pub fn card_fixture(id: Id) -> neil_ui::integrations::CardData {
 
 /// Hand an integration's page (a token page, an install page) to the system browser. Only
 /// `https://` addresses without spaces; one argv entry to a fixed program, no shell.
-#[cfg(feature = "gui")]
 pub fn open_url(u: &str) -> Result<(), String> {
     if !u.starts_with("https://") || u.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err("refusing to open an address that is not https://".into());

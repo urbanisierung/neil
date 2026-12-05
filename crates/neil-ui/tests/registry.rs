@@ -231,6 +231,7 @@ fn the_config_names_are_the_ones_users_already_have() {
         "open_integrations",
         "add_tool",
         "open_capabilities",
+        "send_feedback",
         "open_cloud_guide",
         // the spawn wizard, by its parameterised name
         "open_wizard:spawn",

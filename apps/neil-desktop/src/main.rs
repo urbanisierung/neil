@@ -13,6 +13,7 @@ mod connect;
 mod demo;
 mod detach;
 mod doctor;
+mod feedback_cmd;
 #[cfg(feature = "gui")]
 mod hub;
 mod init;
@@ -257,6 +258,22 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
         }) => Ok(cloud_doctor::run_cloud(json, verbose, repos, &paths)),
         Some(Cmd::Doctor { json, what: None }) => Ok(doctor::run(json, &paths)),
         Some(Cmd::Capabilities { json }) => Ok(capabilities::run(json, &paths)),
+        Some(Cmd::Feedback {
+            kind,
+            title,
+            text,
+            no_env,
+            print,
+        }) => Ok(feedback_cmd::run(
+            feedback_cmd::Args {
+                kind,
+                title,
+                text,
+                no_env,
+                print,
+            },
+            &paths,
+        )),
         Some(Cmd::Connect(a)) => {
             Ok(connect::cli(a, cli.config.as_deref(), cli.profile.as_deref()).await)
         }
@@ -1185,6 +1202,13 @@ fn gui_handle(
         plugins,
         setup: Some(setup_hooks(w, status, paths)),
         integrations: Some(integration_hooks(profile, paths)),
+        feedback: Some(neil_ui::gui::FeedbackHooks {
+            env: {
+                let bin = cfg.global.claude_bin.clone();
+                Arc::new(move || feedback_cmd::env_facts(&bin, true))
+            },
+            open: Arc::new(connect::open_url),
+        }),
         cloud_guide: Some(cloud_guide::live_hooks(
             w.runner.clone(),
             cfg.clone(),

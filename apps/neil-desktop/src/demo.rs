@@ -1216,6 +1216,23 @@ pub async fn run() -> Result<ExitCode> {
             .map(|k| demo_setup(k, &dir))
             .transpose()?,
         integrations: demo_integrations(),
+        // Fixed facts and no browser: the demo's shots are the same everywhere.
+        feedback: Some(neil_ui::gui::FeedbackHooks {
+            env: Arc::new(|| {
+                neil_runner::feedback::EnvFacts::new(
+                    &["web", "os-notify", "gui"],
+                    true,
+                    Some("2.1.4"),
+                )
+            }),
+            open: Arc::new(|u: &str| {
+                if u.starts_with("https://github.com/") {
+                    Ok(())
+                } else {
+                    Err("refused".into())
+                }
+            }),
+        }),
         cloud_guide: Some(crate::cloud_guide::demo_hooks(
             crate::cloud_guide::demo_start().flatten(),
         )),

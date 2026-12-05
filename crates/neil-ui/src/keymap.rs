@@ -372,6 +372,8 @@ pub enum Action {
     AddTool,
     /// "What can I do": every capability with its status and one action (`open_capabilities`).
     OpenCapabilities,
+    /// "Send feedback to Neil…": the dialog that prepares a GitHub issue (palette, no chord).
+    SendFeedback,
     /// The "Try cloud discovery" guide (`open_cloud_guide`).
     OpenCloudGuide,
     /// The new-session wizard with this text waiting in its task step (the guide's test prompt).

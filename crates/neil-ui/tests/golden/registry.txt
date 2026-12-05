@@ -150,6 +150,7 @@ z => Snooze
 "Order fleet by name (rows stay put)" | view | Some("s") | ToggleStable
 "Keyboard shortcuts" | view | Some("?") | ToggleHelp
 "What can I do" | overview | Some("Ctrl+Shift+H") | OpenCapabilities
+"Send feedback to Neil…" | overview | None | SendFeedback
 "Try cloud discovery" | onboarding | None | OpenCloudGuide
 "Go to Sessions" | view | Some("Ctrl+1") | GoView(Sessions)
 "Go to PRs" | view | Some("Ctrl+2") | GoView(Prs)
@@ -236,6 +237,7 @@ z => Snooze
 "Attach the clipboard image" | session | None | AttachClipboard
 "Keyboard shortcuts" | view | Some("?") | ToggleHelp
 "What can I do" | overview | Some("Ctrl+Shift+H") | OpenCapabilities
+"Send feedback to Neil…" | overview | None | SendFeedback
 "Try cloud discovery" | onboarding | None | OpenCloudGuide
 "Go to Sessions" | view | Some("Ctrl+1") | GoView(Sessions)
 "Go to PRs" | view | Some("Ctrl+2") | GoView(Prs)

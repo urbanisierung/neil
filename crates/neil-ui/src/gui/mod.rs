@@ -5,6 +5,8 @@ mod capabilities;
 mod chart;
 mod cloud_guide;
 mod configure;
+mod feedback;
+mod feedback;
 mod fleet;
 mod info;
 mod inspector;
@@ -265,6 +267,16 @@ pub struct SlackHooks {
     pub retry: Arc<dyn Fn(String, String, String) -> SlackResult + Send + Sync>,
 }
 
+/// Environment facts for the feedback dialog (`claude --version` runs here). Blocking.
+pub type FeedbackEnvFn = dyn Fn() -> neil_runner::feedback::EnvFacts + Send + Sync;
+
+/// "Send feedback to Neil": the facts that may go into the issue and the browser opener.
+/// `None` on `GuiHandle` leaves the dialog out.
+pub struct FeedbackHooks {
+    pub env: Arc<FeedbackEnvFn>,
+    pub open: Arc<OpenUrlFn>,
+}
+
 /// Everything the GUI needs; built by `neil-desktop::wire`.
 pub struct GuiHandle {
     pub cfg: Arc<Config>,
@@ -313,6 +325,8 @@ pub struct GuiHandle {
     pub setup: Option<SetupHooks>,
     /// The integrations hub (`None`: off).
     pub integrations: Option<IntegrationsHooks>,
+    /// "Send feedback to Neil" (`None`: off).
+    pub feedback: Option<FeedbackHooks>,
     /// The "Try cloud discovery" guide (`None`: the entry says it is not available).
     pub cloud_guide: Option<CloudGuideHooks>,
     /// "Organize sessions" (`None`: the entry says it is not available).

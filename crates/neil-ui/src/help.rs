@@ -229,6 +229,11 @@ fn view_of(km: &Keymap, all: Vec<HelpSection>, query: &str, page: usize, height:
             label: "what can I do".into(),
         });
     }
+    // Feedback has no chord of its own: the palette finds it.
+    hints.push(Hint {
+        keys: km.key_for(&Action::Palette).unwrap_or_else(|| ":".into()),
+        label: "send feedback to Neil".into(),
+    });
     hints.push(Hint {
         keys: "Esc".into(),
         label: if query.is_empty() {

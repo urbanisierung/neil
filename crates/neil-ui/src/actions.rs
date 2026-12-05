@@ -133,6 +133,8 @@ pub enum Cmd {
     OpenAddTool,
     /// Open "What can I do" (the shell builds it from the registry).
     OpenCapabilities,
+    /// Open the feedback dialog (the shell gathers the environment facts off the UI thread).
+    OpenFeedback,
     /// Open the charts overlay (the shell fills it).
     OpenCharts,
     /// Open the "Organize sessions" overlay (the shell fills it).
@@ -689,6 +691,10 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.choice = 0;
             st.mode = Mode::Wizard;
             vec![]
+        }
+        Action::SendFeedback => {
+            st.help = false;
+            vec![Cmd::OpenFeedback]
         }
         Action::OpenHelp => {
             st.capabilities = None;

@@ -1046,6 +1046,28 @@ const CORE: &[ActionSpec] = &[
         NO
     ),
     sp!(
+        Action::SendFeedback,
+        "send_feedback",
+        "send feedback to Neil (a bug, a feature, an idea)",
+        &[],
+        G,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::SendFeedback,
+        "send_feedback",
+        "send feedback to Neil (a bug, a feature, an idea)",
+        &[],
+        G,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
         Action::OpenHelp,
         "",
         "keys tab of the help overlay",
@@ -2044,6 +2066,7 @@ kinds! {
     Action::OpenIntegrations(_) => "OpenIntegrations",
     Action::AddTool => "AddTool",
     Action::OpenCapabilities => "OpenCapabilities",
+    Action::SendFeedback => "SendFeedback",
     Action::OpenCloudGuide => "OpenCloudGuide",
     Action::SpawnWithPrompt(_) => "SpawnWithPrompt",
     Action::OpenHelp => "OpenHelp",
