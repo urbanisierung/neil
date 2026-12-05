@@ -250,7 +250,10 @@ pub fn facts(
                     None if v.facts.state == "cloud_failed" || v.facts.status == "failed" => {
                         "failed".into()
                     }
-                    None => format!("no output for {}", age(now, v.last_change)),
+                    None => match age(now, v.last_change).as_str() {
+                        "" | "now" => crate::view::state_label(&v.facts.state),
+                        a => format!("no output for {a}"),
+                    },
                 },
                 _ => String::new(),
             };

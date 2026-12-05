@@ -788,7 +788,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .tc1 { flex: 3; color: var(--cv-fg); }
 .tc2 { flex: 2; }
 .tc3 { flex: 1; }
-.tc4 { flex: none; width: 64px; justify-content: flex-end; color: var(--cv-fg-faint); }
+.tc4 { flex: none; width: 84px; justify-content: flex-end; color: var(--cv-fg-faint); }
 .box { flex: none; width: 10px; height: 10px; border: 1px solid var(--cv-border-strong); border-radius: 2px; }
 .box.on { background: var(--cv-accent); border-color: var(--cv-accent); }
 .tag3 { flex: none; padding: 0 6px; border-radius: var(--cv-r-sm); background: var(--cv-warn-bg); color: var(--cv-warn-fg); font-size: var(--cv-fs-xs); }

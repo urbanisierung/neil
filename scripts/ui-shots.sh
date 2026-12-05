@@ -13,6 +13,7 @@
 #   ONLY=pick scripts/ui-shots.sh  # only the folder / repository picking shots (92-97)
 #   ONLY=integrations scripts/ui-shots.sh  # only the integrations hub shots (100-105)
 #   ONLY=feedback scripts/ui-shots.sh      # only the feedback dialog shots (230-235)
+#   ONLY=redesign scripts/ui-shots.sh      # the round-3 rail on a synthetic fleet (NEIL_DEMO_FLEET): rows, sections, 200 budget, folds, table views (240-251)
 #   ONLY=charts scripts/ui-shots.sh        # only the chart shots (173-177)
 #   ONLY=sidebar scripts/ui-shots.sh       # the Claude slash commands: picker, arguments, confirmation (191-193; 190 is the vitals shot)
 #   ONLY=search scripts/ui-shots.sh   # palette search across PRs, Feed, Diary, learnings (170-172)
@@ -784,6 +785,37 @@ shot 234-feedback-queue
 click 720 690; sleep 2.0         # the "Feedback draft from ..." row
 shot 235-feedback-agent-draft
 key Escape
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == redesign ]]; then
+# --- round-3 rail on `NEIL_DEMO_FLEET=<n>` (n extra synthetic sessions, see demo.rs) --------
+NEIL_DEMO_FLEET=63 launch demo; fit 1280 800; sleep 2.0
+park
+shot 240-rail-rows               # sections, ready line, group heads, fold lines, last line
+key g; sleep 0.6
+shot 242-rail-sections           # `g`: first waiting row selected
+stop
+NEIL_DEMO_FLEET=200 launch demo; fit 1280 800; sleep 3.0
+park
+shot 243-rail-200-budget         # 200 extra sessions: the rail stays within its row budget
+stop
+# Table views: `j`/`k` walk every rail line (section heads, ready line, group heads, folds).
+# ASSUMPTION (63 fleet: 5 needs rows, 4 stuck rows, groups Auth/Billing, folds acme/api first,
+# acme/docs second): stops are the NEEDS YOU head, 5 needs rows, the STUCK head, 4 stuck rows,
+# the ready line (11 steps), 2 group heads + rows, then the fold lines (16 = acme/api group head, whose table lists its quiet sessions). Counts come from the demo data (seeds + 63-fleet mix); if the
+# demo mix changes, adjust the TABLE_* step counts.
+TABLE_READY=${TABLE_READY:-11}   # steps from the NEEDS YOU head to the ready line
+TABLE_FOLD=${TABLE_FOLD:-16}     # steps from the NEEDS YOU head to a quiet fold line
+NEIL_DEMO_FLEET=63 launch demo; fit 1280 800; sleep 2.0
+park
+key k; key k; sleep 0.6          # the default selection is the 2nd needs row: two steps up is the NEEDS YOU head
+shot 250-table-waiting
+for _ in $(seq "$TABLE_READY"); do key j; done
+shot 251-table-ready
+for _ in $(seq $((TABLE_FOLD - TABLE_READY))); do key j; done
+shot 249-table-fold
+key l; sleep 0.6                 # `l` opens the group and its quiet fold for this run
+shot 244-rail-folds
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == info ]]; then

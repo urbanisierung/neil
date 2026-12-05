@@ -1014,6 +1014,128 @@ pub async fn run() -> Result<ExitCode> {
         }
         ids.insert(s.key, id);
     }
+    // `NEIL_DEMO_FLEET=<n>`: n extra synthetic sessions on top of the seeds (round-3 rail
+    // shots: sections, folds, budget). Deterministic, no randomness. Proportions follow the
+    // n=63 mix: 3 needs you (red, 3 + (n-63)/8 above 63), n*2/63 stuck (yellow "stalled"),
+    // n*5/63 ready (blue "cloud_pr"), n*8/63 moving (green, newest event minutes old), the
+    // rest quiet (grey, events hours/days old). Of the quiet ones 1 in 4 stays unseen (shows
+    // as a row), 1 in 4 is unseen but adopted by discovery, the rest were seen after their
+    // newest event: the last two kinds fold.
+    if let Some(n) = std::env::var("NEIL_DEMO_FLEET")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        let needs = if n <= 63 { 3 } else { 3 + (n - 63) / 8 };
+        let (stuck, ready, moving) = (n * 2 / 63, n * 5 / 63, n * 8 / 63);
+        const TITLES: [&str; 12] = [
+            "Split the router module",
+            "Retry with jitter",
+            "Cache the schema lookups",
+            "Rename the config keys",
+            "Trim the startup log",
+            "Batch the index writes",
+            "Fix the pagination cursor",
+            "Add a health endpoint",
+            "Drop the legacy flag",
+            "Tighten the CI matrix",
+            "Document the retry policy",
+            "Move fixtures to a folder",
+        ];
+        const REPOS: [&str; 5] = ["acme/api", "acme/web", "acme/infra", "acme/docs", "scratch"];
+        let mut seen = Vec::new();
+        for i in 0..n {
+            // (state, light, status, newest event age in s, event kind)
+            let (state, light, status, ago, kind) = if i < needs {
+                (
+                    "needs_me",
+                    Light::Red,
+                    SessionStatus::Running,
+                    300 + 240 * i as i64,
+                    "vt.decision",
+                )
+            } else if i < needs + stuck {
+                (
+                    "stalled",
+                    Light::Yellow,
+                    SessionStatus::Running,
+                    1_800 + 600 * i as i64,
+                    "vt.stall",
+                )
+            } else if i < needs + stuck + ready {
+                (
+                    "cloud_pr",
+                    Light::Blue,
+                    SessionStatus::Running,
+                    3_600 + 900 * i as i64,
+                    "vt.activity",
+                )
+            } else if i < needs + stuck + ready + moving {
+                (
+                    "cloud_active",
+                    Light::Green,
+                    SessionStatus::Running,
+                    60 + 90 * (i % 9) as i64,
+                    "vt.activity",
+                )
+            } else {
+                let q = i - (needs + stuck + ready + moving);
+                let state = ["cloud_quiet", "cloud_stale", "cloud_done"][q % 3];
+                let status = if q % 3 == 2 {
+                    SessionStatus::Exited
+                } else {
+                    SessionStatus::Running
+                };
+                (
+                    state,
+                    Light::Grey,
+                    status,
+                    7_200 + 5_300 * q as i64,
+                    "vt.activity",
+                )
+            };
+            let quiet = state.starts_with("cloud_") && light == Light::Grey;
+            let id = SessionId::new();
+            // Two quiet sessions in four carry the discovery marker or a "seen" time.
+            let adopted = quiet && i % 4 == 1;
+            let repo = REPOS[i % REPOS.len()];
+            w.db.insert_session(&SessionRow {
+                id: id.clone(),
+                parent_id: None,
+                env_id: "default".into(),
+                repo: Some(repo.into()),
+                title: format!("{} {}", TITLES[i % TITLES.len()], i / TITLES.len() + 1),
+                status,
+                state: state.into(),
+                light,
+                pid: None,
+                cloud_session_id: (repo != "scratch").then(|| format!("session_fleet{i:04}")),
+                prompt_sha: if adopted {
+                    neil_core::cloud_discovery::ADOPTED_MARK.into()
+                } else {
+                    String::new()
+                },
+                created_at: now - ago - 3_600,
+                updated_at: now - ago,
+                archived_at: None,
+                profile: "work".into(),
+                location: if repo == "scratch" { "local" } else { "cloud" }.into(),
+                work_dir: (repo == "scratch").then(|| dir.display().to_string()),
+                agent: "claude".into(),
+            })?;
+            w.db.append_event(
+                &NewEvent {
+                    session_id: id.clone(),
+                    kind: kind.into(),
+                    data: json!({"line": "Which of the two options should I take?"}),
+                },
+                now - ago,
+            )?;
+            if quiet && i % 4 >= 2 {
+                seen.push((id, now - ago + 60));
+            }
+        }
+        w.db.set_last_seen(&seen)?;
+    }
     // Two user groups (through the real verb) and a day of usage per session, so the rail
     // shows state bars and sparklines. Usage counts are LLM tokens from transcripts.
     for (title, keys) in [
