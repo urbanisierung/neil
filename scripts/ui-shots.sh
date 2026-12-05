@@ -59,7 +59,8 @@ start_x() { # width height
 }
 launch() { # args...
   # Stay attached: the script watches the process and kills it between shots.
-  NEIL_FOREGROUND=1 DISPLAY=$DISP "$BIN" "$@" >"$TMP/app.log" 2>&1 &
+  # WSIZE=WxH: the first window size (`fit` alone cannot always resize without a WM).
+  NEIL_WINDOW_SIZE=${WSIZE:-} NEIL_FOREGROUND=1 DISPLAY=$DISP "$BIN" "$@" >"$TMP/app.log" 2>&1 &
   APP=$!
   for _ in $(seq 50); do
     WIN=$(DISPLAY=$DISP xdotool search --onlyvisible --name . 2>/dev/null | head -1 || true)
@@ -789,13 +790,13 @@ stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == redesign ]]; then
 # --- round-3 rail on `NEIL_DEMO_FLEET=<n>` (n extra synthetic sessions, see demo.rs) --------
-NEIL_DEMO_FLEET=63 launch demo; fit 1280 800; sleep 2.0
+WSIZE=1280x800 NEIL_DEMO_FLEET=63 launch demo; fit 1280 800; sleep 2.0
 park
 shot 240-rail-rows               # sections, ready line, group heads, fold lines, last line
 key g; sleep 0.6
 shot 242-rail-sections           # `g`: first waiting row selected
 stop
-NEIL_DEMO_FLEET=200 launch demo; fit 1280 800; sleep 3.0
+WSIZE=1280x800 NEIL_DEMO_FLEET=200 launch demo; fit 1280 800; sleep 3.0
 park
 shot 243-rail-200-budget         # 200 extra sessions: the rail stays within its row budget
 stop
@@ -806,9 +807,9 @@ stop
 # demo mix changes, adjust the TABLE_* step counts.
 TABLE_READY=${TABLE_READY:-11}   # steps from the NEEDS YOU head to the ready line
 TABLE_FOLD=${TABLE_FOLD:-16}     # steps from the NEEDS YOU head to a quiet fold line
-NEIL_DEMO_FLEET=63 launch demo; fit 1280 800; sleep 2.0
+WSIZE=1280x800 NEIL_DEMO_FLEET=63 launch demo; fit 1280 800; sleep 2.0
 park
-key k; key k; sleep 0.6          # the default selection is the 2nd needs row: two steps up is the NEEDS YOU head
+key k; sleep 0.6                 # the start selection is the oldest waiting row (WP10): one step up is the NEEDS YOU head
 shot 250-table-waiting
 for _ in $(seq "$TABLE_READY"); do key j; done
 shot 251-table-ready
@@ -833,7 +834,7 @@ if [[ -z "$ONLY" || "$ONLY" == redesign ]]; then
 # WP2/WP9/WP12 brief shots run on `NEIL_DEMO_BRIEF` (Paginate: cloud row with failed CI; the
 # local "Fix flaky upload test" has ended). Other packages add their shots (240-259) here.
 start_x 1280 800
-NEIL_DEMO_BRIEF=1 launch demo; fit 1280 800; sleep 1.0
+WSIZE=1280x800 NEIL_DEMO_BRIEF=1 launch demo; fit 1280 800; sleep 1.0
 park
 pick() { key ctrl+p; typ "$1"; key Return; park; }
 pick "Fix the import"            # owner's case: cloud, watch-only, quiet, 12 commits, no PR
@@ -848,18 +849,47 @@ shot 253-brief-ci-failed
 pick "Fix flaky upload"          # ended local session: result, next steps, scrollback
 shot 259-brief-exited-local
 stop
-NEIL_DEMO_CLOUDAPI=1 launch demo; fit 1280 800; sleep 1.0
+WSIZE=1280x800 NEIL_DEMO_CLOUDAPI=1 launch demo; fit 1280 800; sleep 1.0
 park
 pick() { key ctrl+p; typ "$1"; key Return; park; }
 pick "Triage the flaky"          # a cloud session asks: Neil cannot send the answer here
 shot 245-brief-question
 stop
-launch demo; fit 1280 800; sleep 1.0
+WSIZE=1280x800 launch demo; fit 1280 800; sleep 1.0
 park
 pick() { key ctrl+p; typ "$1"; key Return; park; }
 pick "Rotate auth"; sleep 1.0
 key 1; sleep 0.8                 # D1: the digit selects; nothing is sent until Enter
 shot 246-brief-question-selected
+stop
+# WP8/WP10: the start view of the 63 fleet: oldest waiting row selected, "since you left",
+# the other profile's waiting count in the top bar, source ages in the footer.
+WSIZE=1280x800 NEIL_DEMO_FLEET=63 launch demo; fit 1280 800; sleep 2.0
+park
+shot 254-start-since-you-left
+shot 252-topbar-two-profiles
+key slash; typ "no such session"
+shot 255-zero                    # filter without a match
+stop
+# WP11: width classes and the light theme on the owner's case.
+start_x 1920 1080
+WSIZE=1920x1080 NEIL_DEMO_BRIEF=1 launch demo; fit 1920 1080; sleep 1.0
+park
+pick() { key ctrl+p; typ "$1"; key Return; park; }
+pick "Fix the import"; sleep 1.0
+shot 256-brief-1920              # rail 360, inspector 340, commits and files side by side
+stop
+start_x 1024 800
+WSIZE=1024x800 NEIL_DEMO_BRIEF=1 launch demo; fit 1024 800; sleep 1.0
+park
+pick "Fix the import"; sleep 1.0
+shot 257-brief-narrow            # rail 260, no inspector: one context line under the header
+stop
+start_x 1280 800
+WSIZE=1280x800 NEIL_DEMO_BRIEF=1 launch demo; fit 1280 800; sleep 1.0
+park
+pick "Fix the import"; key ctrl+t; sleep 1.0
+shot 258-brief-light
 stop
 start_x "$W" "$H"
 fi
