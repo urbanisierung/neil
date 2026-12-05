@@ -102,6 +102,9 @@ impl SlackThreadUi {
         root.max_chars = Some(ROOT_MAX);
         let mut thread = LineEdit::with_text(&p.thread, true);
         thread.max_chars = Some(THREAD_MAX);
+        channel.set_layout(100, 1);
+        root.set_layout(100, 1);
+        thread.set_layout(100, 5);
         let focus = if p.channel.trim().is_empty() {
             Field::Channel
         } else {
@@ -335,7 +338,7 @@ pub fn view(u: &SlackThreadUi) -> SlackView {
         fields: vec![
             f("Channel", &u.channel, Field::Channel, 80),
             f(
-                "Root message (short: summary or @Claude …)",
+                "Root (short, e.g. @Claude …)",
                 &u.root,
                 Field::Root,
                 ROOT_MAX,

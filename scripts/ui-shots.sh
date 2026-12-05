@@ -674,8 +674,8 @@ if [[ -z "$ONLY" || "$ONLY" == slack ]]; then
 # --- slack: post a root message and its first thread reply (docs/SLACK_THREADS.md) ----------
 launch demo; fit "$W" "$H"; sleep 1.5
 key ctrl+p; typ "Post to Slack"; key Return; sleep 1.0
-typ "#team-dev"; key Tab; typ "@Claude CI is red on PR 12, please look"; key Tab
-typ "Details: the build job fails in crate neil-ui; last green commit was a1b2c3d."; sleep 0.8
+typ "#team-dev"; key Tab; key ctrl+a; typ "@Claude CI is red on PR 12, please look"; key Tab
+key ctrl+a; typ "Details: the build job fails in crate neil-ui; last green commit was a1b2c3d."; sleep 0.8
 shot 220-slack-thread-dialog      # channel, short root, thread details; nothing is sent yet
 key Return; sleep 1.2
 shot 221-slack-thread-partial     # demo: root posted, reply failed; r retries the reply only
