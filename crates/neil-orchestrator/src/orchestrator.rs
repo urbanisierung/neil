@@ -436,12 +436,21 @@ impl Pump {
     /// generation. While output is being fed, the last HTML read (at most one
     /// [`FEED_SLICE`] behind).
     fn live_html(&self) -> (String, usize) {
-        let cached = lock(&self.shown).html.is_some();
-        let Some(vt) = self.try_vt(cached) else {
+        // Never wait long for the screen: while output is being fed, the last HTML read; before
+        // the first read, a short bounded retry (a feeder that keeps re-taking the lock could
+        // starve a blocking wait), then nothing — the next read renders it.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(25);
+        let vt = loop {
+            if let Some(vt) = self.try_vt(true) {
+                break vt;
+            }
             if let Some(h) = &lock(&self.shown).html {
                 return (h.html.clone(), h.scrollback);
             }
-            return self.live_html();
+            if std::time::Instant::now() >= deadline {
+                return (String::new(), 0);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
         };
         let (generation, size, scrollback) = (vt.generation(), vt.size(), vt.scrollback_len());
         if let Some(h) = lock(&self.shown)
