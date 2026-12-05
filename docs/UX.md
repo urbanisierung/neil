@@ -123,9 +123,10 @@ incomplete, or an integration needs you. Below 1100px the labels shorten (`1 Ses
 - `Ctrl+,` opened the integrations hub before. Now it opens Settings; the "Integrations"
   entry there (`Enter`) opens the hub. The palette still lists it.
 
-Inbox, Notices and Feed are different things. Inbox (`Shift+I`) lists the sessions that wait
-for you. Notices (`Shift+N`) lists the desktop notifications Neil sent. Feed (view 3) lists
-the events of your subscriptions.
+Inbox, Notices, Updates and Feed are different things. Inbox (`Shift+I`) lists the sessions
+that wait for you. Notices (`Shift+N`) lists the desktop notifications Neil sent. Updates
+(`Shift+U`) is a drawer with the newest workflow results and subscription events. Feed
+(view 3) is the full history of your subscriptions and where you pause them.
 
 Key delivery was checked on Linux (X11, Xvfb + xdotool, 2026-12-03): `Ctrl+1` … `Ctrl+6`,
 `Alt+1`, `Ctrl+,`, `` ` ``, `Tab` and `Shift+Tab` all arrive as key events with their
@@ -191,6 +192,7 @@ The fleet. Session keys (`a`, `y`, `x`, …) work only here. Rail on the left, t
 | `shift+o` | open session on claude.ai |
 | `shift+p` | switch profile for new sessions |
 | `shift+s` | session info panel |
+| `shift+u` | updates: workflow results and subscription events |
 | `shift+t` | assign a topic (area / topic) |
 | `shift+z` | snooze for… (45m, 2h, 3d) |
 | `t` | type straight into the terminal |
@@ -436,6 +438,14 @@ The config file, section by section. `Enter` goes in (sections → entries → f
   values are parsed out of `neil.css` for both themes; text on every surface ≥ 7 (fg),
   4.5 (fg-dim, fg-faint on the main surfaces, accent, red / warn text on their tints,
   ANSI colours), lights ≥ 3.
+- **Updates drawer** ([design](design/updates-panel.md)): `Shift+U` or the `updates N`
+  chip opens a drawer on the right edge with the newest workflow results and subscription
+  events (at most 100), unread ones bold. `j`/`k` move, `Enter` goes to the session a run
+  started (or to the Feed), `f` filters all / workflows / subscriptions / unread, `r` marks
+  all read, `Esc` closes. Read marks stay in the local database (`ui_kv`), shared with the
+  Feed. A new failed run or failed subscription also shows a toast. A run that started the
+  selected session shows its result in the inspector under "Workflow results". Text is
+  redacted and shown as plain text.
 - **Notification trace**: `Shift+N` or the `notices` chip (counts what was sent since you
   last looked). Rows say session, rule and channel — never terminal text.
 - **Performance overlay**: `Ctrl+Shift+D` toggles one line with frame time, RSS, wakeups per second and the slowest tick (`global.perf_overlay` starts it on; screenshot 157). Off, it reads one atomic per frame and wakeup.

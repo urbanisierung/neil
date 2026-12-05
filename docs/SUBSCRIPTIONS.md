@@ -280,3 +280,10 @@ were written, and the view adds no other way to read them. Nothing is stored for
   mode.
 - **Empty.** Without subscriptions: "No subscriptions. `a` adds one." With subscriptions and no
   events: "No events yet. Last check 14:02."
+
+
+## Updates drawer
+
+The newest events are also in the Updates drawer (`Shift+U`) next to workflow results, so
+you see them without leaving the session you watch. Reading there marks them read in the
+Feed too (one watermark). A `sub.failed` event shows a toast.

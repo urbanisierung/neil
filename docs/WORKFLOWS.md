@@ -251,3 +251,10 @@ Step kinds implement `neil_workflow::StepKind` and are registered in a
 `neil_workflow::Registry`; a plugin granted `workflow-steps` adds kinds without touching the engine (built-ins win
 on a name clash). Plugin kinds exist only in the app; `neil wf` on the command line sees the
 built-ins and rejects a plugin kind as unknown. See [PLUGINS.md](PLUGINS.md).
+
+
+## Results in the window
+
+Each run's result (status, error, the last step's plain outputs) is listed in the Updates
+drawer (`Shift+U`, see [UX.md](UX.md)). A failed run shows a toast. A run whose `claude` step
+started a session also shows under "Workflow results" in that session's inspector.
