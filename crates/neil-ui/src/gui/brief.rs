@@ -33,11 +33,30 @@ pub fn BriefPane(b: BriefView, onaction: EventHandler<Action>) -> Element {
                     }
                 }
             }
-            for (i, blk) in b.blocks.clone().into_iter().enumerate() {
-                BlockView { key: "{i}", blk }
+            for (i, group) in pair_lists(b.blocks.clone()).into_iter().enumerate() {
+                if group.len() > 1 || matches!(group[0], Block::ListsLoading { .. }) {
+                    div { class: "brief-pair", key: "{i}",
+                        for (j, blk) in group.into_iter().enumerate() { BlockView { key: "{j}", blk } }
+                    }
+                } else {
+                    for blk in group.into_iter() { BlockView { key: "{i}", blk } }
+                }
             }
         }
     }
+}
+
+/// COMMITS and FILES next to each other form one pair: side by side in the wide class (D9).
+fn pair_lists(blocks: Vec<Block>) -> Vec<Vec<Block>> {
+    let list = |b: &Block| matches!(b, Block::Commits { .. } | Block::Files { .. });
+    let mut out: Vec<Vec<Block>> = vec![];
+    for b in blocks {
+        match out.last_mut() {
+            Some(g) if g.len() == 1 && list(&g[0]) && list(&b) => g.push(b),
+            _ => out.push(vec![b]),
+        }
+    }
+    out
 }
 
 #[component]
@@ -183,6 +202,30 @@ fn BlockView(blk: Block) -> Element {
             }
         }
         Block::Checks(c) => rsx! { ChecksView { c } },
+        Block::ListsLoading { commits, files } => rsx! {
+            if commits > 0 {
+                div { class: "brief-card",
+                    div { class: "brief-kicker", "Commits" }
+                    for i in 0..commits { div { class: "brief-row", key: "{i}", span { class: "skel" } } }
+                }
+            }
+            if files > 0 {
+                div { class: "brief-card",
+                    div { class: "brief-kicker", "Files" }
+                    for i in 0..files { div { class: "brief-row", key: "{i}", span { class: "skel" } } }
+                }
+            }
+        },
+        Block::ListsFailed(cause) => rsx! {
+            div { class: "brief-card brief-warn",
+                div { class: "brief-kicker", "Commits and files" }
+                div { class: "brief-row",
+                    span { class: "mark-sq yellow" }
+                    span { class: "brief-text", "Could not load: {cause}" }
+                }
+                div { class: "brief-row muted", "Neil tries again in 30 s, or when the branch moves." }
+            }
+        },
         Block::FixCiSends(t) => rsx! {
             div { class: "brief-card",
                 div { class: "brief-kicker", "Fix CI sends" }

@@ -739,6 +739,12 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .mark-sq { flex: none; width: 8px; height: 8px; }
 .mark-sq.red { background: var(--cv-light-red); }
 .mark-sq.green { background: var(--cv-light-green); }
+.mark-sq.yellow { background: var(--cv-light-yellow); }
+/* WP6: static skeleton row (no animation, §5.6) and the wide pair of lists (D9). */
+.skel { flex: 1; height: 10px; margin: 3px 0; background: var(--cv-border); border-radius: 2px; }
+.brief-pair { flex: none; display: flex; flex-direction: column; gap: var(--cv-s3); min-width: 0; }
+.brief-pair > .brief-card { flex: 1; }
+.app.w-wide .brief-pair { flex-direction: row; align-items: flex-start; }
 /* --- Round-3 rail (docs/design/ui-redesign/round-3.md §3.2): one line per session, CSS marks,
    sections, folds. Colours are tokens only. ------------------------------------------------ */
 .r3row { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); height: 24px; flex: none; padding: 0 var(--cv-s3) 0 10px; cursor: pointer; }

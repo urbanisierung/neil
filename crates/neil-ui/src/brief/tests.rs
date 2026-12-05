@@ -610,3 +610,100 @@ fn lists_from_the_detail_loader() {
         (Some(2), Some(9), Some(1))
     );
 }
+
+#[test]
+fn recap_is_the_newest_cloud_status_recap_in_sentences() {
+    let d = det(
+        vec![
+            ev(
+                "session.cloud_status",
+                NOW - 300,
+                json!({"recap": "Old recap."}),
+            ),
+            ev(
+                "session.cloud_status",
+                NOW - 60,
+                json!({"recap": "Split the router into two modules. Fixed the import paths after it."}),
+            ),
+            ev("session.cloud_status", NOW - 10, json!({"recap": ""})),
+        ],
+        vec![],
+    );
+    assert_eq!(
+        recap_of(&d.events),
+        vec![
+            "Split the router into two modules.".to_string(),
+            "Fixed the import paths after it.".to_string()
+        ]
+    );
+    assert!(recap_of(&[]).is_empty());
+}
+
+#[test]
+fn detail_target_cloud_branch_or_ended_local_dir() {
+    let d = det(vec![], vec![]);
+    assert_eq!(
+        detail_target(&sv("cloud_quiet", "exited"), &d),
+        Some(DetailTarget::Cloud {
+            profile: "default".into(),
+            repo: "acme/api".into(),
+            branch: "claude/split-router".into()
+        })
+    );
+    let mut no_branch = sv("cloud_quiet", "exited");
+    no_branch.branch = None;
+    assert_eq!(detail_target(&no_branch, &d), None);
+    let mut local = sv("done", "exited");
+    local.location = Location::Local;
+    local.discovered = false;
+    local.work_dir = Some("/w/api".into());
+    assert_eq!(
+        detail_target(&local, &d),
+        Some(DetailTarget::Local {
+            dir: "/w/api".into()
+        })
+    );
+    local.facts.status = "running".into();
+    assert_eq!(
+        detail_target(&local, &d),
+        None,
+        "a running local session has its terminal"
+    );
+}
+
+#[test]
+fn loading_and_failed_lists_hold_one_block() {
+    let km = Keymap::defaults();
+    let c = cfg();
+    let mk = |load: Load| Lists {
+        load,
+        ..Default::default()
+    };
+    let run = |l: &Lists| {
+        brief(
+            &sv("cloud_quiet", "exited"),
+            &quiet_with_commits(12),
+            &Ctx {
+                km: &km,
+                cfg: &c,
+                lists: l,
+                screen: None,
+                live: false,
+                pick: None,
+            },
+        )
+        .blocks
+    };
+    assert_eq!(
+        run(&mk(Load::Loading)),
+        vec![Block::ListsLoading {
+            commits: LIST_ROWS,
+            files: LIST_ROWS
+        }]
+    );
+    assert_eq!(
+        run(&mk(Load::Failed("GitHub answered 403".into()))),
+        vec![Block::ListsFailed("GitHub answered 403".into())]
+    );
+    assert!(run(&mk(Load::Idle)).is_empty());
+}

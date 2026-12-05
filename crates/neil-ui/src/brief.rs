@@ -68,7 +68,63 @@ pub struct Lists {
     pub files_total: Option<u32>,
     /// The session's own summary lines (claude.ai recap).
     pub recap: Vec<String>,
+    /// Lines added and removed over all changed files (`None`: sum the rows shown).
+    pub add_del: Option<(u64, u64)>,
+    /// Where the detail load stands (the lists stay empty until it is `Idle` with data).
+    pub load: Load,
 }
+
+/// State of the detail load for the selected session (WP6).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Load {
+    /// Nothing to load, or loaded: the lists say what there is.
+    #[default]
+    Idle,
+    /// Under way: static skeleton rows keep the height (§5.6).
+    Loading,
+    /// Failed: one yellow block names the cause; the other blocks stay.
+    Failed(String),
+}
+
+/// The newest claude.ai recap of a cloud session (from its `session.cloud_status`
+/// events), split into sentences; empty when it has none.
+pub fn recap_of(events: &[Event]) -> Vec<String> {
+    let Some(text) = events
+        .iter()
+        .rev()
+        .filter(|e| e.kind == "session.cloud_status")
+        .find_map(|e| {
+            e.data["recap"]
+                .as_str()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_string)
+        })
+    else {
+        return vec![];
+    };
+    let mut out = vec![];
+    let mut cur = String::new();
+    for w in text.split_whitespace() {
+        if !cur.is_empty() {
+            cur.push(' ');
+        }
+        cur.push_str(w);
+        if w.ends_with(['.', '!', '?']) && cur.len() > 24 {
+            out.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out.into_iter()
+        .take(RECAP_LINES)
+        .map(|l| clip(&l, 200))
+        .collect()
+}
+
+/// Most recap lines the brief shows.
+pub const RECAP_LINES: usize = 4;
 
 impl Lists {
     /// The detail loader's lists (WP6), newest commit first, largest file change first.
@@ -104,9 +160,17 @@ impl Lists {
                 .collect(),
             files_total: Some(cap(l.total_files)),
             recap: vec![],
+            add_del: Some((l.additions, l.deletions)),
+            load: Load::Idle,
         }
     }
 }
+
+/// Rows per list (COMMITS, FILES) the brief draws: 5 under 1600 px (D9). The wide layout
+/// shows [`LIST_ROWS_WIDE`].
+pub const LIST_ROWS: usize = neil_core::detail::SKELETON_COMMITS;
+/// Rows per list side by side at 1600 px and up (D9).
+pub const LIST_ROWS_WIDE: usize = 9;
 
 /// One block of the brief, in screen order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,6 +193,13 @@ pub enum Block {
     BeforeItAsked(Vec<TimelineItem>),
     /// The last lines of an ended local session's terminal.
     Scrollback(Vec<String>),
+    /// COMMITS and FILES while they load: static rows, same height (WP6).
+    ListsLoading {
+        commits: usize,
+        files: usize,
+    },
+    /// The commits-and-files load failed: the cause, in yellow (WP6).
+    ListsFailed(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -564,6 +635,37 @@ pub fn branch(v: &SessionView, d: &SessionDetail) -> Option<String> {
         .or_else(|| newest_pr(d).and_then(|p| p.head_ref.clone()))
 }
 
+/// What the detail loader reads for one session (WP6). Read-only either way.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum DetailTarget {
+    /// A cloud session's branch, compared with its repository's default branch on GitHub.
+    Cloud {
+        profile: String,
+        repo: String,
+        branch: String,
+    },
+    /// An ended local session's working tree (`git status`). The directory never leaves
+    /// this machine.
+    Local { dir: String },
+}
+
+/// The detail target of a briefed session: a cloud (or discovered) session with a repo and a
+/// branch, or an ended local session with a working directory. `None`: nothing to load.
+pub fn detail_target(v: &SessionView, d: &SessionDetail) -> Option<DetailTarget> {
+    let cloud = v.location == Location::Cloud || v.discovered;
+    if cloud {
+        let repo = v.facts.repo.clone().filter(|r| r.contains('/'))?;
+        let branch = branch(v, d).filter(|b| !b.is_empty())?;
+        return Some(DetailTarget::Cloud {
+            profile: v.profile.clone(),
+            repo,
+            branch,
+        });
+    }
+    let dir = v.work_dir.clone().filter(|w| !w.is_empty())?;
+    crate::next_steps::ended(&v.facts.status).then_some(DetailTarget::Local { dir })
+}
+
 /// The primary of a brief with its button label, by state (§3.3 table).
 pub fn primary_of(
     s: State,
@@ -746,12 +848,25 @@ pub fn brief(v: &SessionView, d: &SessionDetail, c: &Ctx) -> BriefView {
         rows: l.commits.clone(),
         total: l.ahead.unwrap_or(l.commits.len() as u32),
     });
+    let (add, del) = l.add_del.unwrap_or_else(|| {
+        (
+            l.files.iter().map(|f| f.1).sum(),
+            l.files.iter().map(|f| f.2).sum(),
+        )
+    });
     let files = (!l.files.is_empty()).then(|| Block::Files {
         rows: l.files.clone(),
         total: l.files_total.unwrap_or(l.files.len() as u32),
-        add: l.files.iter().map(|f| f.1).sum(),
-        del: l.files.iter().map(|f| f.2).sum(),
+        add,
+        del,
     });
+    // While loading or after a failure there are no lists: one block holds their place.
+    let pending = |commits: usize, files: usize| match &l.load {
+        Load::Idle => None,
+        Load::Loading => Some(Block::ListsLoading { commits, files }),
+        Load::Failed(c) => Some(Block::ListsFailed(c.clone())),
+    };
+    let both = LIST_ROWS;
     match s {
         State::CiFailed => {
             if let Some(ch) = checks(d) {
@@ -765,14 +880,22 @@ pub fn brief(v: &SessionView, d: &SessionDetail, c: &Ctx) -> BriefView {
                     rows: rows.into_iter().take(3).collect(),
                     total,
                 });
+            } else {
+                blocks.extend(pending(3, 0));
             }
         }
         State::Ready => {
             blocks.extend(checks(d).map(Block::Checks));
+            if files.is_none() && commits.is_none() {
+                blocks.extend(pending(both, both));
+            }
             blocks.extend(files);
             blocks.extend(commits);
         }
         State::Exited => {
+            if files.is_none() {
+                blocks.extend(pending(0, both));
+            }
             blocks.extend(files);
             let lines: Vec<String> = c
                 .screen
@@ -789,6 +912,9 @@ pub fn brief(v: &SessionView, d: &SessionDetail, c: &Ctx) -> BriefView {
         State::Asks { .. } => {}
         _ => {
             blocks.extend(recap);
+            if files.is_none() && commits.is_none() {
+                blocks.extend(pending(both, both));
+            }
             blocks.extend(commits);
             blocks.extend(files);
         }

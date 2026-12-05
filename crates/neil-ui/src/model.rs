@@ -748,6 +748,9 @@ impl Layout {
     pub const HIDE_RIGHT_BELOW_PX: u32 = 1100;
     /// Below this width only the fleet rail and terminal stack remain.
     pub const NARROW_BELOW_PX: u32 = 760;
+    /// From this width the wide class applies (round 3 §3.1): rail 360, inspector 340,
+    /// brief lists side by side.
+    pub const WIDE_FROM_PX: u32 = 1600;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

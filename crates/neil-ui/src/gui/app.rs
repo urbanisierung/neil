@@ -306,6 +306,84 @@ struct BoardRead {
 
 /// The board read; `narrow` carries the profile fields of the UI state, `filter` the board
 /// filter. Blocks on the database: only on a blocking thread.
+/// One loop pass of the WP6 detail loader: stores finished loads, follows the selection,
+/// starts at most one load (on the blocking thread), prefetches the next `g` target once the
+/// selection is loaded, and publishes the selection's block when it changed. Returns the ms
+/// clock (of `det_t0`) of the next rest deadline. Never blocks.
+#[allow(clippy::too_many_arguments)]
+fn detail_pass(
+    loader: &mut neil_core::detail::Loader,
+    now_ms: u64,
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<(
+        neil_core::detail::Request,
+        neil_core::detail::Outcome,
+    )>,
+    tx: &tokio::sync::mpsc::UnboundedSender<(
+        neil_core::detail::Request,
+        neil_core::detail::Outcome,
+    )>,
+    hook: Option<Arc<super::ListsFn>>,
+    h: &'static super::GuiHandle,
+    sel: Option<&SessionId>,
+    views: &[SessionView],
+    detail: &(Option<SessionId>, SessionDetail),
+    st: &UiState,
+    mut out: Signal<(Option<SessionId>, neil_core::detail::Block)>,
+) -> Option<u64> {
+    use neil_core::detail::Block;
+    while let Ok((req, o)) = rx.try_recv() {
+        loader.finish(&req, o, now_ms);
+    }
+    let hook = hook?;
+    let target_of = |id: &SessionId, d: &SessionDetail| {
+        let v = views.iter().find(|v| &v.facts.id == id)?;
+        crate::brief::applies(v, d.live, false)
+            .then(|| crate::brief::detail_target(v, d))
+            .flatten()
+            .map(|t| (v.last_change, t))
+    };
+    let start = |req: neil_core::detail::Request, t: crate::brief::DetailTarget| {
+        let (f, tx) = (hook.clone(), tx.clone());
+        h.rt.spawn_blocking(move || {
+            let o = f(&t, req.etag.as_deref());
+            let _ = tx.send((req, o));
+            LOOP_WAKE.notify_one();
+        });
+    };
+    // The selection's target needs its detail (branch from events) for this very session.
+    let cur = sel
+        .filter(|id| detail.0.as_ref() == Some(*id))
+        .and_then(|id| target_of(id, &detail.1).map(|t| (id, t)));
+    let Some((id, (last_change, target))) = cur else {
+        loader.clear();
+        if out.peek().0.is_some() {
+            out.set((None, Block::Loading));
+        }
+        return None;
+    };
+    loader.select(id.as_str(), last_change, now_ms);
+    if let Some(req) = loader.due(now_ms) {
+        start(req, target);
+    }
+    // Prefetch the next `g` target once the selection itself is not loading.
+    if !loader.loading(id.as_str())
+        && let Some(next) = crate::rail::next_attention(&st.board.needs_me, &st.rail, Some(id))
+        && &next != id
+        && let Some((lc, t)) = target_of(&next, &SessionDetail::default())
+        && let Some(req) = loader.prefetch(next.as_str(), lc, now_ms)
+    {
+        start(req, t);
+    }
+    let block = loader.view(id.as_str());
+    let cur = out.peek();
+    if cur.0.as_ref() != Some(id) || cur.1 != block {
+        drop(cur);
+        loader.touch(id.as_str());
+        out.set((Some(id.clone()), block));
+    }
+    loader.due_at()
+}
+
 fn read_board(
     h: &super::GuiHandle,
     narrow: &UiState,
@@ -493,6 +571,8 @@ fn Main() -> Element {
     // The detail with the session it was read for: a read still under way after a selection
     // change must not show the previous session's events or answer for it.
     let mut detail = use_signal(|| (None::<SessionId>, SessionDetail::default()));
+    // WP6: commits and files of the briefed selection, with the session they belong to.
+    let lists_sig = use_signal(|| (None::<SessionId>, neil_core::detail::Block::Loading));
     let mut fit = use_signal(|| view::fit(crate::Layout::WINDOW.0 as f32));
     let mut fleet_px = use_signal(|| view::fleet_px(crate::Layout::WINDOW.1 as f32));
     // Inspector height and footer width, both in logical px at 100 % zoom (`zoom::logical`).
@@ -580,6 +660,14 @@ fn Main() -> Element {
             // Bumped when the terminal snapshot changes: history search re-reads only then
             // (or when the query changes).
             let (mut out_gen, mut searched) = (0u64, (u64::MAX, String::new()));
+            // WP6 detail loader: selection-driven, one load per rest, LRU cache; the fetch runs
+            // on the blocking thread and reports through `det_tx` (then wakes the loop).
+            let mut loader = neil_core::detail::Loader::new();
+            let det_t0 = std::time::Instant::now();
+            let (det_tx, mut det_rx) = tokio::sync::mpsc::unbounded_channel::<(
+                neil_core::detail::Request,
+                neil_core::detail::Outcome,
+            )>();
             // The waiting cloud row whose local request was last asked for, and its state key.
             let mut asked_local: Option<(SessionId, Option<i64>)> = None;
             let mut perf_win = crate::perf::Window::new(std::time::Instant::now());
@@ -1240,6 +1328,21 @@ fn Main() -> Element {
                         });
                     }
                 }
+                // WP6: commits and files of the briefed selection (never on this thread).
+                let det_hook = super::hub().and_then(|x| x.detail.clone());
+                let det_due = detail_pass(
+                    &mut loader,
+                    det_t0.elapsed().as_millis() as u64,
+                    &mut det_rx,
+                    &det_tx,
+                    det_hook,
+                    h,
+                    sel.as_ref(),
+                    &views.peek(),
+                    &detail.peek(),
+                    &ui.peek(),
+                    lists_sig,
+                );
                 // The inbox lists waiting cloud rows that ask to run something locally: each is
                 // read once per opening (off the UI thread, at most a few), never polled.
                 if matches!(ui.peek().mode, Mode::Inbox) {
@@ -1312,7 +1415,11 @@ fn Main() -> Element {
                         cap
                     },
                     &[toast_left, moved_left, jump_left, seen_left],
-                    &[typed_due, query_due],
+                    &[
+                        typed_due,
+                        query_due,
+                        det_due.map(|ms| det_t0 + Duration::from_millis(ms)),
+                    ],
                 );
                 let term_shown = sel.is_some();
                 // `unconstrained`: the winit loop runs inside one never-yielding `block_on` poll, so
@@ -2591,6 +2698,50 @@ fn Main() -> Element {
         }
         d
     });
+    // WP6: the loader's lists for this selection (a skeleton until they land: same height).
+    let brief_lists = view
+        .as_ref()
+        .filter(|_| briefed)
+        .map(|v| {
+            use crate::brief::{Lists, Load};
+            use neil_core::detail::Block;
+            let n = if foot_w() >= crate::model::Layout::WIDE_FROM_PX as f32 {
+                crate::brief::LIST_ROWS_WIDE
+            } else {
+                crate::brief::LIST_ROWS
+            };
+            let got = lists_sig.read();
+            let mut l = match (got.0.as_ref() == sel.as_ref(), &got.1) {
+                (true, Block::Ready(x)) => {
+                    let mut l = Lists::from_detail(x, det.now);
+                    l.commits.truncate(n);
+                    l.files.truncate(n);
+                    l
+                }
+                (true, Block::Failed { cause }) => Lists {
+                    load: Load::Failed(cause.clone()),
+                    ..Lists::default()
+                },
+                (true, Block::Loading) => Lists {
+                    load: Load::Loading,
+                    ..Lists::default()
+                },
+                // Not published yet for this selection: loading if there is anything to load.
+                (false, _) => Lists {
+                    load: if super::hub().is_some_and(|x| x.detail.is_some())
+                        && crate::brief::detail_target(v, &det).is_some()
+                    {
+                        Load::Loading
+                    } else {
+                        Load::Idle
+                    },
+                    ..Lists::default()
+                },
+            };
+            l.recap = crate::brief::recap_of(&det.events);
+            l
+        })
+        .unwrap_or_default();
     let brief_v = view.as_ref().filter(|_| briefed).map(|v| {
         crate::brief::brief(
             v,
@@ -2598,7 +2749,7 @@ fn Main() -> Element {
             &crate::brief::Ctx {
                 km: &keymap,
                 cfg: &h.cfg,
-                lists: &crate::brief::Lists::default(),
+                lists: &brief_lists,
                 screen: snap.as_ref().map(|t| t.text.as_str()),
                 live,
                 pick,

@@ -400,7 +400,14 @@ pub struct HubHooks {
     pub search: Option<Arc<SearchFn>>,
     /// Writes one audit event (`local_request.*`). Blocking: called off the UI thread.
     pub record: Option<Arc<RecordFn>>,
+    /// Commits and files of a briefed session (round 3 WP6). Blocking and read-only: called
+    /// off the UI thread at most once per selection rest. `None`: the lists stay empty.
+    pub detail: Option<Arc<ListsFn>>,
 }
+
+/// See [`HubHooks::detail`]: the target and the ETag of the cached reply.
+pub type ListsFn =
+    dyn Fn(&crate::brief::DetailTarget, Option<&str>) -> neil_core::detail::Outcome + Send + Sync;
 
 /// See [`HubHooks::search`].
 pub type SearchFn =
