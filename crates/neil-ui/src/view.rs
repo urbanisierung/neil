@@ -2895,6 +2895,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         | Cmd::OpenSlackThread(_)
         | Cmd::OpenCloudGuide
         | Cmd::ConfigureWithClaude(_)
+        | Cmd::ConfigureWithAgent
         | Cmd::ApplyQuickFix(_) => {
             return None;
         }

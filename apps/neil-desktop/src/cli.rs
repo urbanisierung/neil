@@ -291,6 +291,13 @@ pub enum ConfigCmd {
         #[arg(long)]
         file: Option<PathBuf>,
     },
+    /// Start a local Claude session in your config dir with the config guide loaded, so you
+    /// can say what to change ("only include acme/api in the work profile"). The session
+    /// runs under the active profile (`--profile`) and its permission mode; open it in Neil
+    Agent {
+        /// What to change; without it the agent asks
+        request: Vec<String>,
+    },
     /// Set one key in your user config (`global.max_concurrent_sessions 6`); prints the diff
     Set {
         /// Dotted key path

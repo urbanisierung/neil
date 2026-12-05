@@ -388,6 +388,9 @@ pub enum Action {
     /// "Configure with Claude" for one capability (its id) or globally (`None`). Palette /
     /// overlay only; not bindable.
     ConfigureWithClaude(Option<&'static str>),
+    /// "Configure with agent": a local session in the config dir with the agent guide loaded
+    /// (palette only; not bindable).
+    ConfigureWithAgent,
     /// Show where a capability is documented (a path from the repository root; overlay only).
     OpenDocs(&'static str),
     /// Safe mode: ask about quick fix `n` (1-9; the row's number key, not bindable).

@@ -148,6 +148,8 @@ pub enum Cmd {
     /// "Configure with Claude" for one capability or (`None`) everything. Slice 5 starts the
     /// session; until then the shell shows the command line to run.
     ConfigureWithClaude(Option<&'static str>),
+    /// "Configure with agent": the config guide loaded in a local session in the config dir.
+    ConfigureWithAgent,
     /// Load view `ViewId`'s data again (`r`; the shell calls the view's loader).
     ReloadView(crate::registry::ViewId),
     /// Remember one view setting in `ui_kv` (key, value); the shell stores it off the UI
@@ -715,6 +717,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             vec![]
         }
         Action::ConfigureWithClaude(id) => vec![Cmd::ConfigureWithClaude(id)],
+        Action::ConfigureWithAgent => vec![Cmd::ConfigureWithAgent],
         Action::OpenDocs(p) => toast(st, &format!("Documented in {p}")),
         Action::AddTool if st.integrations.is_some() => vec![Cmd::OpenAddTool],
         Action::AddTool => toast(st, "Integrations are not available here"),

@@ -250,6 +250,40 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
             file.as_deref(),
             cli.config.as_deref(),
         )),
+        Some(Cmd::Config(ConfigCmd::Agent { request })) => {
+            let env = |k: &str| std::env::var_os(k);
+            let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
+            let profile = w.orchestrator.active_profile();
+            let req = request.join(" ");
+            let plan = neil_ui::configure::plan_agent(
+                Some(&req),
+                &w.cfg,
+                &profile,
+                neil_core::config::user_config_path(&env),
+                std::env::current_exe().ok().as_deref(),
+            )
+            .map_err(|e| anyhow::anyhow!(e))?;
+            let id = w.orchestrator.spawn(plan.req).await?;
+            println!("{id}");
+            eprintln!("Open it in Neil: neil open neil://session/{id}");
+            let ctrl_c = tokio::signal::ctrl_c();
+            tokio::pin!(ctrl_c);
+            loop {
+                tokio::select! {
+                    _ = &mut ctrl_c => break,
+                    _ = tokio::time::sleep(Duration::from_millis(200)) => {}
+                }
+                w.orchestrator.tick().await;
+                let st = w.db.get_session(&id)?.status;
+                if !matches!(
+                    st,
+                    SessionStatus::Queued | SessionStatus::Spawning | SessionStatus::Running
+                ) {
+                    break;
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         Some(Cmd::Config(ConfigCmd::Path)) => Ok(doctor::config_path(cli.config.as_deref())),
         Some(Cmd::Config(
             c @ (ConfigCmd::Set { .. }

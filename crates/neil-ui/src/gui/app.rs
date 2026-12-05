@@ -122,6 +122,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::OpenSlackThread(_)
         | Cmd::OpenCloudGuide
         | Cmd::ConfigureWithClaude(_)
+        | Cmd::ConfigureWithAgent
         | Cmd::ApplyQuickFix(_)
         | Cmd::Local(_) => Ok(()),
     };
@@ -1405,7 +1406,7 @@ fn Main() -> Element {
                     super::cloud_guide::open(ui);
                     continue;
                 }
-                Cmd::ConfigureWithClaude(id) => {
+                c @ (Cmd::ConfigureWithClaude(_) | Cmd::ConfigureWithAgent) => {
                     let env = |k: &str| std::env::var_os(k);
                     let target = h
                         .setup
@@ -1418,7 +1419,19 @@ fn Main() -> Element {
                     .map(|l| l.origins)
                     .unwrap_or_default();
                     let profile = ui.peek().profile.clone();
-                    match crate::configure::plan(id, &h.cfg, &profile, target, &origins) {
+                    let planned = match c {
+                        Cmd::ConfigureWithClaude(id) => {
+                            crate::configure::plan(id, &h.cfg, &profile, target, &origins)
+                        }
+                        _ => crate::configure::plan_agent(
+                            None,
+                            &h.cfg,
+                            &profile,
+                            target,
+                            std::env::current_exe().ok().as_deref(),
+                        ),
+                    };
+                    match planned {
                         Err(e) => {
                             ui.write().toast = Some(crate::Toast::warn(format!(
                                 "Configure with Claude not started: {e}"

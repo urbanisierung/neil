@@ -1729,6 +1729,17 @@ const CORE: &[ActionSpec] = &[
         KEYONLY
     ),
     sp!(
+        Action::ConfigureWithAgent,
+        "configure_with_agent",
+        "configure with agent",
+        &[],
+        G,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
         Action::ConfigureWithClaude(None),
         "",
         "",
@@ -2084,6 +2095,7 @@ kinds! {
     Action::CopyAgentGuide => "CopyAgentGuide",
     Action::OpenHelp => "OpenHelp",
     Action::ConfigureWithClaude(_) => "ConfigureWithClaude",
+    Action::ConfigureWithAgent => "ConfigureWithAgent",
     Action::OpenDocs(_) => "OpenDocs",
     Action::QuickFix(_) => "QuickFix",
     Action::ConfirmFix => "ConfirmFix",

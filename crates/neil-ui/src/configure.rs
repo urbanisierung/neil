@@ -82,6 +82,36 @@ pub struct Plan {
     pub snapshot: Snapshot,
 }
 
+/// Config dir of `target` (created if missing) and the snapshot to watch.
+fn prepare(target: Option<PathBuf>) -> Result<(PathBuf, PathBuf, Snapshot), String> {
+    let target = target.ok_or("no user config location (HOME is not set)")?;
+    let dir = target
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .ok_or("the config file has no directory")?
+        .to_path_buf();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let snap = snapshot(&target).map_err(|e| format!("cannot back up the config: {e}"))?;
+    Ok((target, dir, snap))
+}
+
+/// A local Claude session of `profile` (when it exists) in `dir`, which only this spawn may use.
+fn request(task: String, title: String, cfg: &Config, profile: &str, dir: PathBuf) -> SpawnRequest {
+    SpawnRequest {
+        task,
+        title: Some(title),
+        profile: cfg
+            .profiles
+            .contains_key(profile)
+            .then(|| profile.to_string()),
+        location: Some(neil_core::Location::Local),
+        dir: Some(dir.clone()),
+        agent: Some(neil_core::Agent::Claude),
+        extra_root: Some(dir),
+        ..SpawnRequest::default()
+    }
+}
+
 /// Plan the session: the user config file is the target, its directory the working directory
 /// (created if missing, and allowed for this one spawn only through `extra_root`).
 ///
@@ -98,34 +128,60 @@ pub fn plan(
         None => None,
         Some(i) => Some(capabilities::find(i).ok_or_else(|| format!("unknown capability {i}"))?),
     };
-    let target = target.ok_or("no user config location (HOME is not set)")?;
-    let dir = target
-        .parent()
-        .filter(|d| !d.as_os_str().is_empty())
-        .ok_or("the config file has no directory")?
-        .to_path_buf();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let snapshot = snapshot(&target).map_err(|e| format!("cannot back up the config: {e}"))?;
+    let (target, dir, snapshot) = prepare(target)?;
     let task = build_prompt(cap, &target, "user config", origins);
     let title = cap.map_or_else(
         || "Configure Neil".to_string(),
         |c| format!("Configure: {}", c.title),
     );
-    let profile = cfg
-        .profiles
-        .contains_key(profile)
-        .then(|| profile.to_string());
-    let req = SpawnRequest {
-        task,
-        title: Some(title),
-        profile,
-        location: Some(neil_core::Location::Local),
-        dir: Some(dir.clone()),
-        agent: Some(neil_core::Agent::Claude),
-        extra_root: Some(dir),
-        ..SpawnRequest::default()
-    };
-    Ok(Plan { req, snapshot })
+    Ok(Plan {
+        req: request(task, title, cfg, profile, dir),
+        snapshot,
+    })
+}
+
+/// The prompt of "Configure with agent": the agent guide, where to run `neil`, and the
+/// person's request (when given). Passed through the redactor; no config values inside.
+pub fn agent_prompt(target: &Path, exe: Option<&Path>, user_request: Option<&str>) -> String {
+    let mut p = String::from(AGENT_GUIDE.trim_end());
+    p.push_str("\n\n---\n");
+    p.push_str(&format!(
+        "You are in Neil's config directory. User config file: {}. Edit nothing else (never a repository's ./neil.toml).\n",
+        target.display()
+    ));
+    match exe {
+        Some(e) => p.push_str(&format!(
+            "Run neil as `{}` (use this path; `neil` may not be on PATH). Use `config explain`, `config schema`, `config check`, `config set`, `config add`; no secrets in commands (use `secret set`).\n",
+            e.display()
+        )),
+        None => p.push_str("Run `neil config explain|schema|check|set|add`; no secrets in commands.\n"),
+    }
+    match user_request.map(str::trim).filter(|r| !r.is_empty()) {
+        Some(r) => p.push_str(&format!("\nRequest:\n{r}\n")),
+        None => p.push_str("\nAsk the person what they want to change, then do it.\n"),
+    }
+    neil_runner::Redactor::default().redact(&p)
+}
+
+/// "Configure with agent": a local session of `profile` in the config dir that has the agent
+/// guide and the person's request (if any) as its first message. Same safety net as
+/// [`plan`]; the profile's permission mode applies.
+///
+/// # Errors
+/// No config location, or the snapshot failed.
+pub fn plan_agent(
+    user_request: Option<&str>,
+    cfg: &Config,
+    profile: &str,
+    target: Option<PathBuf>,
+    exe: Option<&Path>,
+) -> Result<Plan, String> {
+    let (target, dir, snapshot) = prepare(target)?;
+    let task = agent_prompt(&target, exe, user_request);
+    Ok(Plan {
+        req: request(task, "Configure Neil (agent)".into(), cfg, profile, dir),
+        snapshot,
+    })
 }
 
 /// The wording of the "config changed" bar.
@@ -161,6 +217,29 @@ mod tests {
         assert!(p.req.title.as_deref().unwrap().starts_with("Configure: "));
         assert!(target.parent().unwrap().is_dir());
         assert!(!p.snapshot.existed);
+    }
+
+    #[test]
+    fn agent_plan_has_guide_exe_and_request() {
+        let d = tempfile::tempdir().unwrap();
+        let t = d.path().join("neil.toml");
+        let exe = Path::new("/opt/neil/bin/neil");
+        let p = plan_agent(
+            Some("only acme/api"),
+            &Config::default(),
+            "x",
+            Some(t.clone()),
+            Some(exe),
+        )
+        .unwrap();
+        assert!(p.req.task.contains("only acme/api"));
+        assert!(p.req.task.contains("/opt/neil/bin/neil"));
+        assert!(p.req.task.contains(&t.display().to_string()));
+        assert!(p.req.task.starts_with(AGENT_GUIDE.lines().next().unwrap()));
+        assert_eq!(p.req.location, Some(neil_core::Location::Local));
+        assert_eq!(p.req.extra_root.as_deref(), t.parent());
+        let none = plan_agent(None, &Config::default(), "x", Some(t), None).unwrap();
+        assert!(none.req.task.contains("Ask the person"));
     }
 
     #[test]

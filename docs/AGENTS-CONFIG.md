@@ -207,3 +207,7 @@ Put this in a `CLAUDE.md` (yours, not one in a shared repository) or use the ski
   `"ok": true`, then replace the user config. Workflows: `<config dir>/workflows/`.
 - Never write a secret into a file. The user stores it with `neil secret set <name>`.
 ```
+
+## Started by Neil
+
+`neil config agent [REQUEST…]` and the palette item "Configure with agent" start a local session in the user config directory with this guide as the first message. The prompt names the absolute path of the `neil` binary: use it when `neil` is not on `PATH`. The permission mode is the profile's, so the person approves edits and commands as usual.

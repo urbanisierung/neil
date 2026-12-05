@@ -353,6 +353,7 @@ fn commands(
     add("Send feedback to Neil…", "overview", Action::SendFeedback);
     add("Try cloud discovery", "onboarding", Action::OpenCloudGuide);
     add("Copy agent config guide", "config", Action::CopyAgentGuide);
+    add("Configure with agent", "config", Action::ConfigureWithAgent);
     v
 }
 

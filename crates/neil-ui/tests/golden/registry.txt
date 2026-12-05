@@ -153,6 +153,7 @@ z => Snooze
 "Send feedback to Neil…" | overview | None | SendFeedback
 "Try cloud discovery" | onboarding | None | OpenCloudGuide
 "Copy agent config guide" | config | None | CopyAgentGuide
+"Configure with agent" | config | None | ConfigureWithAgent
 "Go to Sessions" | view | Some("Ctrl+1") | GoView(Sessions)
 "Go to PRs" | view | Some("Ctrl+2") | GoView(Prs)
 "Go to Feed" | view | Some("Ctrl+3") | GoView(Feed)
@@ -241,6 +242,7 @@ z => Snooze
 "Send feedback to Neil…" | overview | None | SendFeedback
 "Try cloud discovery" | onboarding | None | OpenCloudGuide
 "Copy agent config guide" | config | None | CopyAgentGuide
+"Configure with agent" | config | None | ConfigureWithAgent
 "Go to Sessions" | view | Some("Ctrl+1") | GoView(Sessions)
 "Go to PRs" | view | Some("Ctrl+2") | GoView(Prs)
 "Go to Feed" | view | Some("Ctrl+3") | GoView(Feed)
