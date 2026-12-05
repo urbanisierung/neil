@@ -55,6 +55,7 @@ impl ReqwestTransport {
         self.client
             .get_or_init(|| {
                 let mut b = reqwest::blocking::Client::builder()
+                    .tls_backend_preconfigured(neil_tls::client_config())
                     .https_only(true)
                     .redirect(reqwest::redirect::Policy::none())
                     .dns_resolver(Arc::new(PublicOnly))

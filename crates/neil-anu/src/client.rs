@@ -154,6 +154,7 @@ pub struct HttpApi {
 impl HttpApi {
     pub fn new(base: Base) -> Result<Self, ApiError> {
         let http = reqwest::Client::builder()
+            .tls_backend_preconfigured(neil_tls::client_config())
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(20))
             .user_agent(concat!("neil/", env!("CARGO_PKG_VERSION")))
@@ -300,10 +301,17 @@ mod capped_tests {
 
     #[tokio::test]
     async fn read_capped_rejects_oversized_and_passes_normal() {
-        let r = reqwest::get(serve(vec![b'a'; 5000]).await).await.unwrap();
+        let http = HttpApi::new(Base::prod()).unwrap().http;
+        let r = http
+            .get(serve(vec![b'a'; 5000]).await)
+            .send()
+            .await
+            .unwrap();
         let e = read_capped(r, 1000).await.unwrap_err();
         assert!(e.contains("larger than") && !e.contains("127.0.0.1"), "{e}");
-        let r = reqwest::get(serve(b"{\"ok\":true}".to_vec()).await)
+        let r = http
+            .get(serve(b"{\"ok\":true}".to_vec()).await)
+            .send()
             .await
             .unwrap();
         assert_eq!(read_capped(r, 1000).await.unwrap(), "{\"ok\":true}");

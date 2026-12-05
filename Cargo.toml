@@ -101,6 +101,11 @@ neil-workflow = { path = "crates/neil-workflow" }
 neil-tools = { path = "crates/neil-tools" }
 jiff = { version = "1.1.0", default-features = false, features = ["std", "tzdb-bundle-always"] }
 neil-anu = { path = "crates/neil-anu" }
+neil-tls = { path = "crates/neil-tls" }
+# HTTPS: reqwest takes neil-tls's rustls config (ring, webpki roots); no aws-lc-rs.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1.0.12"
 
 [patch.crates-io]
 # Local perf patch (O(1) Grid::visible_row); see vendor/vt100/PATCH.md

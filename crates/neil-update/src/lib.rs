@@ -377,6 +377,7 @@ pub fn client() -> Result<reqwest::Client> {
         }
     });
     Ok(reqwest::Client::builder()
+        .tls_backend_preconfigured(neil_tls::client_config())
         .https_only(true)
         .redirect(policy)
         .user_agent(concat!("neil-updater/", env!("CARGO_PKG_VERSION")))
