@@ -22,6 +22,7 @@
 #   ONLY=prs scripts/ui-shots.sh      # the PRs view (122-123), fix CI to the wizard (157-158)
 #   ONLY=feed scripts/ui-shots.sh     # the Feed view (124-125)
 #   ONLY=updates scripts/ui-shots.sh  # the Updates drawer: chip closed, open with mixed results, a run's result in the inspector, the routines filter (260-263)
+#   ONLY=artifacts scripts/ui-shots.sh # the Artifacts drawer: inspector block, drawer open, quick look (270-272)
 #   ONLY=cloud scripts/ui-shots.sh    # 02, 33, the cloud status tree (141-143) and tree folding (147-148)
 #   ONLY=cloudguide scripts/ui-shots.sh # the "Try cloud discovery" guide: top, a failing step, the hook step (144-146)
 #   ONLY=cloudapi scripts/ui-shots.sh # the session list of the claude login (`cloud_api`): tree, a real child, a phone session (150-152)
@@ -103,6 +104,7 @@ MASKS[45-follow-up-wizard]="0,236,280,278 480,400,920,440"
 # file rewrite); 07d: a late BackSpace under load moves the wizard one step.
 BUDGETS[79-setup-repair-next]=30000; BUDGETS[07d-wizard-back]=130000
 BUDGETS[260-updates-closed]=30000; BUDGETS[261-updates-open]=30000; BUDGETS[262-updates-session-result]=30000; BUDGETS[263-updates-routines]=30000
+BUDGETS[270-artifacts-closed]=30000; BUDGETS[271-artifacts-open]=30000; BUDGETS[272-artifacts-quicklook]=30000
 BUDGETS[124-feed]=30000; BUDGETS[125-feed-read]=30000
 MASKS[37-notices]="426,150,1020,240"      # "sent Ns ago" column of the trace
 mask() { # in out shot
@@ -569,6 +571,18 @@ shot 262-updates-session-result  # the selected session was started by a run: it
 key shift+u; sleep 0.8
 key f f f; sleep 0.8             # filter: all → workflows → subscriptions → routines
 shot 263-updates-routines        # one row per cloud routine (demo data): last run, run count, freshness line
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == artifacts ]]; then
+launch demo; fit "$W" "$H"; sleep 2.5
+park
+key ctrl+p; typ "Rotate auth"; key Return; park; sleep 1.2
+key bracketright; sleep 0.8      # page the inspector down past Vitals and Session
+shot 270-artifacts-closed        # inspector block "Artifacts" after Pull request: the session's published / linked pages
+key shift+w; sleep 1.0
+shot 271-artifacts-open          # the drawer: newest first, published / linked, local / cloud, session, age; note and "as of"
+key space; sleep 1.2             # the newest row is a published local markdown file: quick look as plain text
+shot 272-artifacts-quicklook
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == cloud ]]; then
