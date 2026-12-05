@@ -36,7 +36,7 @@ pub fn home() -> Option<PathBuf> {
 }
 
 /// The Claude config dir of a profile: its `CLAUDE_CONFIG_DIR`, else `<its HOME>/.claude`.
-fn config_dir_of(
+pub(crate) fn config_dir_of(
     cfg: &Config,
     profile: &str,
     real_home: Option<&std::path::Path>,

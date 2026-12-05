@@ -5,6 +5,7 @@
 //!
 //! A background task says "the data of view X changed" with [`HubCtx::changed`]; the window
 //! then calls that view's `load` again, off the UI thread.
+pub(crate) mod artifacts;
 mod charts;
 mod diary;
 pub(crate) use diary::ensure_topic;
@@ -94,6 +95,7 @@ fn start_with(
         prs::spawn(&ctx);
         feed::spawn(&ctx);
         ledger::spawn(&ctx);
+        artifacts::spawn(&ctx);
         diary::spawn(&ctx);
         settings::spawn(&ctx);
         crate::naming::spawn(&ctx);
@@ -116,6 +118,13 @@ impl Hub {
             ViewId::Diary => ViewData::Diary(diary::load(c)),
             ViewId::Settings => ViewData::Settings(settings::load(c)),
         })
+    }
+
+    /// The profile's artifacts and the last scan time (blocking: call off the UI thread). Changes
+    /// are announced as `ViewId::Feed` on the change channel (see `hub/artifacts.rs`).
+    #[allow(dead_code)] // the window wires it in the UI step
+    pub fn load_artifacts(&self, profile: &str) -> artifacts::ArtifactsLoad {
+        artifacts::load(&self.ctx, profile)
     }
 
     /// The view shown when the window last closed (`ui_kv` `ui.last_view`).
