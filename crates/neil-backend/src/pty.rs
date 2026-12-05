@@ -274,6 +274,7 @@ impl PtyHost {
                     fwd.consumer_gone();
                     break;
                 }
+                neil_core::activity::output_pending();
             }
         });
         let (pmap, psid) = (self.map.clone(), id.clone());

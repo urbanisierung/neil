@@ -98,6 +98,45 @@ pub fn output() {
     out().notify_one();
 }
 
+/// Threads that drain terminal output (the orchestrator's pump). The backends' readers
+/// call [`output_pending`] when they hand over a chunk, so a pump parks until output
+/// arrives instead of polling the queues.
+fn pumps() -> &'static std::sync::RwLock<Vec<std::thread::Thread>> {
+    static P: std::sync::RwLock<Vec<std::thread::Thread>> = std::sync::RwLock::new(Vec::new());
+    &P
+}
+
+/// Register the calling thread as a pump (woken by [`output_pending`]).
+pub fn register_pump() {
+    let me = std::thread::current();
+    let mut p = pumps()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !p.iter().any(|t| t.id() == me.id()) {
+        p.push(me);
+    }
+}
+
+/// Undo [`register_pump`] for the calling thread.
+pub fn unregister_pump() {
+    let id = std::thread::current().id();
+    pumps()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .retain(|t| t.id() != id);
+}
+
+/// A backend queued terminal output for a pump (cheap; never blocks on the pump).
+pub fn output_pending() {
+    for t in pumps()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+    {
+        t.unpark();
+    }
+}
+
 /// Wait until terminal output was fed since the last wait returned.
 pub async fn output_ready() {
     out().notified().await;

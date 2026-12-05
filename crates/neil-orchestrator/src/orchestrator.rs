@@ -260,9 +260,10 @@ struct ProbeResult {
     events: Option<Vec<(&'static str, Value)>>,
 }
 
-/// How long the pump thread sleeps when no session has output waiting.
-const PUMP_IDLE: Duration = Duration::from_millis(200);
-/// Longest the pump sleeps while no terminal is live.
+/// Longest the pump thread parks when no session has output waiting. Backends unpark it
+/// when they queue output (`activity::output_pending`) and a spawn unparks it, so the
+/// timeout only bounds a missed wake and lets shutdown be noticed: no idle polling (it
+/// slept 200 ms steps, 5 wakeups/s, while any terminal was live).
 const PUMP_PARKED: Duration = Duration::from_secs(5);
 /// Longest wait for one bridge to take one notification (the tick waits for it).
 pub const BRIDGE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -2239,21 +2240,21 @@ impl Orchestrator {
         let pump = std::thread::Builder::new()
             .name("neil-pump".into())
             .spawn(move || {
+                neil_core::activity::register_pump();
                 while !stop.is_cancelled() {
                     let Some(o) = me.upgrade() else { break };
                     let more = o.pump_all();
-                    let idle = lock(&o.live).is_empty();
                     drop(o);
                     if more {
                         std::thread::yield_now();
-                    } else if idle {
-                        // No terminal: no wakeups until a spawn unparks it (the timeout only
-                        // bounds a missed unpark and lets shutdown be noticed).
-                        std::thread::park_timeout(PUMP_PARKED);
                     } else {
-                        std::thread::sleep(PUMP_IDLE);
+                        // Nothing waiting: park until a backend queues output or a spawn
+                        // unparks it. An unpark that came while pumping is kept, so output
+                        // queued after `pump_all` looked is never left behind.
+                        std::thread::park_timeout(PUMP_PARKED);
                     }
                 }
+                neil_core::activity::unregister_pump();
             });
         if let Ok(h) = &pump {
             let _ = self.pump_thread.set(h.thread().clone());

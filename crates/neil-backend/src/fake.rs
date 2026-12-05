@@ -66,7 +66,9 @@ impl FakeBackend {
             .out
             .clone();
         tx.try_send(Bytes::copy_from_slice(b))
-            .map_err(|_| BackendError::Closed)
+            .map_err(|_| BackendError::Closed)?;
+        neil_core::activity::output_pending();
+        Ok(())
     }
     /// End a session with the given exit code.
     pub fn exit(&self, id: &SessionId, code: i32) -> Result<(), BackendError> {
