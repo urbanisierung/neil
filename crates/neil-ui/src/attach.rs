@@ -537,7 +537,10 @@ mod tests {
         assert!(confine(&work.path().join("v.svg"), &roots).is_none());
         assert!(confine(&work.path().join("link/secret.png"), &roots).is_none());
         assert!(confine(&out.path().join("secret.png"), &roots).is_none());
-        let up = work.path().join("../").join(out.path().file_name().unwrap());
+        let up = work
+            .path()
+            .join("../")
+            .join(out.path().file_name().unwrap());
         assert!(confine(&up.join("secret.png"), &roots).is_none());
         assert!(confine(&work.path().join("missing.png"), &roots).is_none());
     }
