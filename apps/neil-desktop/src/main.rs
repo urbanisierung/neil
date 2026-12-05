@@ -1259,7 +1259,7 @@ fn gui_handle(
         find_repos: Some(repo_finder(&cfg, &w.orchestrator.active_profile())),
         plugins,
         setup: Some(setup_hooks(w, status, paths)),
-        integrations: Some(integration_hooks(profile, paths)),
+        integrations: Some(integration_hooks(profile, paths, w.orchestrator.clone())),
         feedback: Some(feedback_ai::gui_hooks(w)),
         cloud_guide: Some(cloud_guide::live_hooks(
             w.runner.clone(),
@@ -1277,6 +1277,7 @@ fn gui_handle(
 fn integration_hooks(
     profile: Option<&str>,
     paths: &[std::path::PathBuf],
+    o: Arc<neil_orchestrator::Orchestrator>,
 ) -> neil_ui::gui::IntegrationsHooks {
     let ctx = connect::Ctx {
         paths: paths.to_vec(),
@@ -1289,7 +1290,7 @@ fn integration_hooks(
     connect::gui_hooks(
         connect::Hooks::live(ctx),
         Arc::new(move |id| connect::card(&c, id)),
-        Arc::new(connect::open_url),
+        Arc::new(move |u: &str| connect::open_url_profile(&o, u)),
         Arc::new(neil_ui::gui::open_file_os),
         None,
     )

@@ -1658,6 +1658,26 @@ fn Main() -> Element {
                 });
                 continue;
             }
+            // PR link: the same off-thread spawn as claude.ai (never on the UI thread).
+            if let Cmd::OpenPr(l) = cmd {
+                let (open, link) = (h.open.clone(), l.clone());
+                let task =
+                    h.rt.spawn_blocking(move || open(&crate::BrowserLink::Pr(link), None));
+                spawn(async move {
+                    let res = match tokio::task::unconstrained(task).await {
+                        Ok(r) => r,
+                        Err(e) => Err(e.to_string()),
+                    };
+                    ui.write().toast = Some(match res {
+                        Ok(()) => crate::Toast::ok(format!("Opened {} in the browser", l.label())),
+                        Err(e) => crate::Toast::error(format!(
+                            "Not opened — {}",
+                            crate::view::clip(&neil_runner::Redactor::default().redact(&e), 120)
+                        )),
+                    });
+                });
+                continue;
+            }
             if let Cmd::RunWorkflow(n) = &cmd {
                 ui.write().toast = Some(match (h.run_workflow)(n) {
                     Ok(()) => crate::Toast::ok(format!("Workflow {n} started")),

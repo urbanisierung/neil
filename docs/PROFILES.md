@@ -170,8 +170,9 @@ A profile's `browser` wins over `global.browser`; with neither, the OS default o
 link. The value is a command as a list: the program, then its arguments. There is no shell.
 `{url}` in any argument becomes the link; without it, the link is added as the last
 argument. A claude.ai link of a session uses the browser of **that session's profile**;
-a pull request and the claude.ai home page use the **active** profile. Integration pages
-(token and install pages) and the feedback issue use the OS default.
+a pull request, the claude.ai home page, integration pages (token and install pages) and
+the feedback issue in the window use the **active** profile. `neil feedback` on the command
+line uses the OS default.
 
 Safety: only `http(s)://` links start a browser, checked before the start; the link is one
 argument (never parsed by a shell); the browser is started in the background (a slow or

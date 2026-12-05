@@ -142,7 +142,10 @@ pub fn gui_hooks(w: &std::sync::Arc<crate::wire::Wire>) -> neil_ui::gui::Feedbac
     let bin = w.orchestrator.cfg().global.claude_bin.clone();
     neil_ui::gui::FeedbackHooks {
         env: std::sync::Arc::new(move || crate::feedback_cmd::env_facts(&bin, true)),
-        open: std::sync::Arc::new(crate::connect::open_url),
+        open: {
+            let o = w.orchestrator.clone();
+            std::sync::Arc::new(move |u: &str| crate::connect::open_url_profile(&o, u))
+        },
         draft: std::sync::Arc::new(move |kind, note, env| {
             let cfg = a.orchestrator.cfg();
             let (offset, now) = (

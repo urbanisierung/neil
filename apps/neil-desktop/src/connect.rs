@@ -1744,6 +1744,18 @@ pub fn open_url(u: &str) -> Result<(), String> {
     neil_core::browser::open(u, None)
 }
 
+#[cfg(feature = "gui")]
+/// [`open_url`] in the browser of the orchestrator's active profile
+/// (`profiles.<p>.browser`, else `global.browser`, else the OS default).
+pub fn open_url_profile(o: &neil_orchestrator::Orchestrator, u: &str) -> Result<(), String> {
+    if !u.starts_with("https://") {
+        return Err("refusing to open an address that is not https://".into());
+    }
+    let cfg = o.cfg();
+    let browser = neil_core::browser::browser_for(&cfg, cfg.profiles.get(&o.active_profile()));
+    neil_core::browser::open(u, browser)
+}
+
 /// The hub's hooks from [`Hooks`] plus the card data, the opener and the editor.
 #[cfg(feature = "gui")]
 pub fn gui_hooks(
