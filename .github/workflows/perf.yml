@@ -24,7 +24,7 @@ env:
 jobs:
   desktop-probe:
     # The real window under Xvfb (software Vulkan): start to first frame, idle CPU, context
-    # switches, RSS and binary size. Budgets sit ~3-5x above the measured baseline
+    # switches, RSS and binary size. Budgets sit well above the measured baseline
     # (docs/PERFORMANCE.md) so runner noise does not flake; an order-of-magnitude
     # regression (a busy loop, a leak, a blocking start) fails the job.
     name: desktop probe
