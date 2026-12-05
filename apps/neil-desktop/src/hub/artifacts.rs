@@ -37,7 +37,6 @@ pub const PASS_KEY: &str = "pass:last";
 
 /// What the window shows: the profile's rows and when the last pass finished.
 #[derive(Clone, Debug, Default, PartialEq)]
-#[allow(dead_code)] // read by the window (UI step)
 pub struct ArtifactsLoad {
     pub rows: Vec<ArtifactRow>,
     /// Unix seconds of the last pass (`None` before the first).
@@ -46,7 +45,6 @@ pub struct ArtifactsLoad {
 
 /// Rows of `profile`, newest first (at most 1000), and the last pass time. Blocking: call off
 /// the UI thread.
-#[allow(dead_code)] // called by the window (UI step)
 pub fn load(ctx: &HubCtx, profile: &str) -> ArtifactsLoad {
     ArtifactsLoad {
         rows: ctx.db.artifacts(profile, 1000).unwrap_or_default(),
@@ -56,6 +54,32 @@ pub fn load(ctx: &HubCtx, profile: &str) -> ArtifactsLoad {
             .ok()
             .flatten()
             .and_then(|m| m.parse().ok()),
+    }
+}
+
+/// The window's rows: published / linked, local / cloud as flags; anything else is dropped
+/// (a row the window could not label). Titles were redacted when stored; the window redacts
+/// again when it draws.
+pub fn to_ui(profile: &str, l: ArtifactsLoad) -> neil_ui::artifacts::Loaded {
+    neil_ui::artifacts::Loaded {
+        profile: profile.to_string(),
+        rows: l
+            .rows
+            .into_iter()
+            .filter(|r| matches!(r.rel.as_str(), "published" | "linked"))
+            .filter(|r| matches!(r.source.as_str(), "local" | "cloud"))
+            .map(|r| neil_ui::artifacts::Artifact {
+                published: r.rel == "published",
+                cloud: r.source == "cloud",
+                id: r.id,
+                url: r.url,
+                title: r.title,
+                session_id: r.session_id,
+                local_file: r.local_file,
+                updated_at: r.updated_at,
+            })
+            .collect(),
+        scanned_at: l.scanned_at,
     }
 }
 
@@ -344,6 +368,38 @@ mod tests {
         assert_eq!(read_new(&p, n2).unwrap().0.len(), 1);
         assert!(read_new(&d.join("none"), 0).is_none());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn window_rows_keep_known_kinds_only() {
+        let row = |id: &str, rel: &str, source: &str| ArtifactRow {
+            profile: "work".into(),
+            id: id.into(),
+            url: format!("https://claude.ai/artifact/{id}"),
+            title: None,
+            rel: rel.into(),
+            session_id: Some("s1".into()),
+            source: source.into(),
+            local_file: None,
+            first_seen: 1,
+            updated_at: 2,
+            seen_at: 3,
+        };
+        let l = to_ui(
+            "work",
+            ArtifactsLoad {
+                rows: vec![
+                    row("aaaaaaaa01", "published", "local"),
+                    row("bbbbbbbb02", "linked", "cloud"),
+                    row("cccccccc03", "owned", "local"),
+                ],
+                scanned_at: Some(9),
+            },
+        );
+        assert_eq!(l.profile, "work");
+        assert_eq!(l.scanned_at, Some(9));
+        let flags: Vec<_> = l.rows.iter().map(|r| (r.published, r.cloud)).collect();
+        assert_eq!(flags, [(true, false), (false, true)]);
     }
 
     #[test]

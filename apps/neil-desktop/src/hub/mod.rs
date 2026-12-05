@@ -122,7 +122,6 @@ impl Hub {
 
     /// The profile's artifacts and the last scan time (blocking: call off the UI thread). Changes
     /// are announced as `ViewId::Feed` on the change channel (see `hub/artifacts.rs`).
-    #[allow(dead_code)] // the window wires it in the UI step
     pub fn load_artifacts(&self, profile: &str) -> artifacts::ArtifactsLoad {
         artifacts::load(&self.ctx, profile)
     }
@@ -208,7 +207,8 @@ impl Hub {
         detail: Option<Arc<neil_ui::gui::ListsFn>>,
     ) -> neil_ui::gui::HubHooks {
         let hub = Arc::new(self);
-        let (l, s, k, d, p, rec) = (
+        let (l, s, k, d, p, rec, art) = (
+            hub.clone(),
             hub.clone(),
             hub.clone(),
             hub.clone(),
@@ -233,6 +233,9 @@ impl Hub {
                 let _ = rec.ctx.db.append_event(&e, crate::ledger_cmd::now_unix());
             })),
             detail,
+            artifacts: Some(Arc::new(move |profile| {
+                artifacts::to_ui(profile, art.load_artifacts(profile))
+            })),
         }
     }
 }
