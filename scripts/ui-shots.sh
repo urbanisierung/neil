@@ -29,6 +29,7 @@
 #   ONLY=ledger scripts/ui-shots.sh   # the Ledger view (126-129)
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
+#   ONLY=redesign scripts/ui-shots.sh # UI redesign round 3 at 1280 (240-259): brief, question card, CI checks, ended local
 #   ONLY=attach scripts/ui-shots.sh   # attachments: clipboard images as chips, the image strip, the large view (210-212; needs xclip)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -827,6 +828,36 @@ shot 90-session-info             # environment, context bar + legend, connectors
 key shift+s; key ctrl+p; typ "session info"
 shot 91-palette-info             # the same panel from the palette
 stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == redesign ]]; then
+# --- UI redesign round 3 (docs/design/ui-redesign/round-3.md §7), 1280 x 800, demo data -----
+# WP2/WP9/WP12 brief shots run on `NEIL_DEMO_BRIEF` (Paginate: cloud row with failed CI; the
+# local "Fix flaky upload test" has ended). Other packages add their shots (240-259) here.
+start_x 1280 800
+NEIL_DEMO_BRIEF=1 launch demo; fit 1280 800; sleep 1.0
+park
+pick() { key ctrl+p; typ "$1"; key Return; park; }
+pick "Fix the import"            # owner's case: cloud, watch-only, quiet, 12 commits, no PR
+shot 241-brief-cloud-quiet
+pick "Paginate list"             # CI failed on #479: checks first, what fix CI sends
+shot 253-brief-ci-failed
+pick "Fix flaky upload"          # ended local session: result, next steps, scrollback
+shot 259-brief-exited-local
+stop
+NEIL_DEMO_CLOUDAPI=1 launch demo; fit 1280 800; sleep 1.0
+park
+pick() { key ctrl+p; typ "$1"; key Return; park; }
+pick "Triage the flaky"          # a cloud session asks: Neil cannot send the answer here
+shot 245-brief-question
+stop
+launch demo; fit 1280 800; sleep 1.0
+park
+pick() { key ctrl+p; typ "$1"; key Return; park; }
+pick "Rotate auth"; sleep 1.0
+key 1; sleep 0.8                 # D1: the digit selects; nothing is sent until Enter
+shot 246-brief-question-selected
+stop
+start_x "$W" "$H"
 fi
 # The loopback web surface on the same demo fleet, in a browser (Playwright, scale 2, desktop
 # 375 phone width, light and dark): docs/screenshots/web-*.png. Skipped in CHECK mode or without playwright.

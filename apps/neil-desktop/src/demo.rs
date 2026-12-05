@@ -174,7 +174,9 @@ const SEEDS: &[Seed] = &[
         pr: Some(Pr(479, "open", &["checks_failed"], || {
             json!({"review_requested": false, "approved": false, "checks": "failure", "auto_merge": false, "mergeable": "CONFLICTING",
                 "title": "Paginate list endpoints with opaque cursors", "additions": 214, "deletions": 38,
-                "head_ref": "feat/list-pagination", "checks_failing": 7})
+                "head_ref": "feat/list-pagination", "checks_failing": 7,
+                "check_runs": [{"name": "test (ubuntu)", "bucket": "fail"}, {"name": "test (macos)", "bucket": "pass"},
+                    {"name": "lint", "bucket": "pass"}, {"name": "build", "bucket": "pass"}, {"name": "docs", "bucket": "pass"}]})
         })),
         kind: Kind::Live(WORKING),
     },
@@ -469,12 +471,49 @@ const SEEDS: &[Seed] = &[
                 (
                     190,
                     "session.cloud_activity",
-                    || json!({"branch": "claude/split-router", "last_commit_at": 0, "commits": 1, "state": "cloud_quiet"}),
+                    || json!({"branch": "claude/split-router", "last_commit_at": 0, "commits": 12, "state": "cloud_quiet"}),
                 ),
             ],
         },
     },
 ];
+
+/// `NEIL_DEMO_BRIEF=1` (round-3 brief shots): "Paginate list endpoints" is a cloud row whose
+/// CI failed, not a live terminal here; "Fix flaky upload test" (local) has ended.
+const BRIEF_PAGE: Kind = Kind::Row {
+    state: "cloud_idle",
+    light: Light::Yellow,
+    status: SessionStatus::Exited,
+    age: 420,
+    events: &[
+        (
+            7200,
+            "session.discovered",
+            || json!({"repo": "acme/api", "branch": "feat/list-pagination", "url": "https://claude.ai/code/session_01DemoPaginate4Wx"}),
+        ),
+        (
+            3600,
+            "session.cloud_activity",
+            || json!({"branch": "feat/list-pagination", "last_commit_at": 0, "commits": 5, "state": "cloud_quiet"}),
+        ),
+        (
+            420,
+            "pr.checks_failed",
+            || json!({"number": 479, "check": "test (ubuntu)", "lines": ["FAIL tests/list.spec.ts > cursor > returns next page", "expected 50 items, received 49 (off by one at page edge)"]}),
+        ),
+    ],
+};
+const BRIEF_FLAKY: Kind = Kind::Row {
+    state: "done",
+    light: Light::Grey,
+    status: SessionStatus::Exited,
+    age: 600,
+    events: &[
+        (3060, "session.spawned", none),
+        (3000, "vt.activity", none),
+        (600, "session.exited", || json!({"code": 0})),
+    ],
+};
 
 /// The demo's transcript reader: the waiting docs session asks to run a command locally.
 /// Never starts claude.
@@ -899,9 +938,15 @@ pub async fn run() -> Result<ExitCode> {
     } else {
         SEEDS
     };
+    let brief = std::env::var_os("NEIL_DEMO_BRIEF").is_some();
     for s in seeds {
         let parent = s.parent.and_then(|p| ids.get(p).cloned());
-        let id = match &s.kind {
+        let kind = match s.key {
+            "page" if brief => &BRIEF_PAGE,
+            "flaky" if brief => &BRIEF_FLAKY,
+            _ => &s.kind,
+        };
+        let id = match kind {
             Kind::Live(screen) => {
                 // `NEIL_DEMO_ATTACH=<image>` (attachment screenshots): "Add token expiry
                 // tests" runs locally in the demo dir and its output names that image.

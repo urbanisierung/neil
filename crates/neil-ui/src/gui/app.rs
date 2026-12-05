@@ -2500,6 +2500,8 @@ fn Main() -> Element {
                 .collect()
         })
         .unwrap_or_default();
+    // The brief's chip already says why it waits (D17: one place per fact).
+    let attention = if briefed { vec![] } else { attention };
     let mut prs = view::pr_cards(&det.prs, &h.cfg, det.now);
     for c in &mut prs {
         // Read-only: what the repo's policy would allow; the write path decides again.
@@ -2522,6 +2524,10 @@ fn Main() -> Element {
         &tl.iter().map(|t| !t.detail.is_empty()).collect::<Vec<_>>(),
     );
     crate::narro::insert_blocks(&mut blocks, crate::narro::blocks(&checks));
+    if briefed {
+        // D17: no row without a fact ("No pull request tracked").
+        blocks.retain(|(b, _)| !matches!(b, view::InspBlock::PrNone));
+    }
     if let Some(v) = &vitals {
         blocks.insert(
             0,
