@@ -825,7 +825,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .upd { display: flex; flex-direction: column; padding: var(--cv-s2) var(--cv-s4) var(--cv-s2) 14px; border-left: 2px solid transparent; border-bottom: 1px solid var(--cv-border); }
 .upd.on { background: var(--cv-sel); border-left-color: var(--cv-accent); }
 .upd-line { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); }
-.upd-title { flex: 1; color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.upd-title { flex: 1; color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); overflow: hidden; white-space: nowrap; }
 .upd-title.unread { color: var(--cv-fg); font-weight: 600; }
 .upd-unread { width: 6px; height: 6px; border-radius: 3px; background: var(--cv-accent); flex: none; }
 .upd-origin { color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); margin-top: 2px; padding-left: 16px; }

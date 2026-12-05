@@ -211,6 +211,7 @@ fn the_config_names_are_the_ones_users_already_have() {
         "snooze_custom",
         "slash_picker",
         "notifications",
+        "updates",
         "toggle_theme",
         "inbox",
         "toggle_advance",

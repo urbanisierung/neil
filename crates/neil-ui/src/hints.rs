@@ -131,7 +131,8 @@ pub fn top_bar_px(bar: &crate::view::TopBar) -> f32 {
 /// overflows mid-word, so whole chips go instead. The view tabs shorten by width alone. Only quiet things are dropped, least
 /// useful first: inactive filter chips (this profile only, archived, unread only), then the
 /// plain session count, then a quiet usage pill (no amber or red), then the profile chip
-/// (Shift+P and the palette still reach it). The light pills, an amber or red usage pill,
+/// (Shift+P and the palette still reach it). A quiet updates chip goes with the filters. The
+/// light pills, an amber or red usage pill,
 /// an active filter and the notices bell always stay.
 pub fn fit_top_bar(mut bar: crate::view::TopBar, width: f32) -> crate::view::TopBar {
     use crate::keymap::Action as A;
@@ -145,10 +146,12 @@ pub fn fit_top_bar(mut bar: crate::view::TopBar, width: f32) -> crate::view::Top
             t.view.label().into()
         };
     }
-    let drops: [&dyn Fn(&crate::view::Pill) -> bool; 6] = [
+    let drops: [&dyn Fn(&crate::view::Pill) -> bool; 7] = [
         &|p| !p.active && p.action == Some(A::ToggleProfileFilter),
         &|p| !p.active && p.action == Some(A::ToggleArchived),
         &|p| !p.active && p.action == Some(A::ToggleUnread),
+        // A quiet updates chip (nothing unread): Shift+U still opens the drawer.
+        &|p| !p.active && p.action == Some(A::ToggleUpdates),
         &|p| p.light.is_none() && p.action.is_none() && p.label.ends_with("sessions"),
         &|p| {
             matches!(p.light, None | Some(neil_core::Light::Grey))
