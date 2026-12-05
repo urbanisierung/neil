@@ -35,6 +35,11 @@ points to the installer), the repository copy of the installers refuses, and the
 
 Do these steps locally. The secret key never goes into the repository, a chat or a log.
 
+**Shortcut:** `scripts/setup-release-signing.sh` (repository root, `gh` logged in) does steps
+1-4: random password, key pair, password and public key saved mode 600 in `~/.minisign/`
+(store them in your password manager), environment, secrets and `release-key.pub`. It
+prints nothing secret. Then commit, push and do step 5.
+
 1. Install minisign (`brew install minisign`, `apt install minisign`, …) and make a key
    pair. Use a strong password:
 
