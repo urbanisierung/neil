@@ -25,11 +25,11 @@ use std::{
     hash::{Hash, Hasher},
     path::Path,
     sync::{
-        Arc, Mutex, RwLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex, OnceLock, RwLock,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, SyncSender, TrySendError},
     },
-    thread::JoinHandle,
+    thread::{JoinHandle, Thread},
     time::{Duration, Instant},
 };
 use tokio::sync::{mpsc as tmpsc, oneshot};
@@ -275,6 +275,43 @@ pub struct PluginHost {
     /// grace period.
     shutdown: Arc<AtomicBool>,
     ticker: Option<JoinHandle<()>>,
+    gate: Arc<EpochGate>,
+}
+
+/// Counts calls into plugins that are running now. The epoch ticker advances the epoch
+/// only while one runs and parks otherwise, so a loaded but idle plugin costs no wakeups
+/// (it ticked every [`TICK`], 1000 wakeups/s, before). A deadline is set at the start of
+/// each call, relative to the epoch then, so a stopped epoch between calls changes no
+/// budget.
+#[derive(Default)]
+struct EpochGate {
+    busy: AtomicUsize,
+    ticker: OnceLock<Thread>,
+}
+
+impl EpochGate {
+    fn enter(self: &Arc<Self>) -> GateGuard {
+        if self.busy.fetch_add(1, Ordering::SeqCst) == 0 {
+            self.wake();
+        }
+        GateGuard(self.clone())
+    }
+    fn idle(&self) -> bool {
+        self.busy.load(Ordering::SeqCst) == 0
+    }
+    fn wake(&self) {
+        if let Some(t) = self.ticker.get() {
+            t.unpark();
+        }
+    }
+}
+
+/// Leaves the gate on drop (also on a panic in the call).
+struct GateGuard(Arc<EpochGate>);
+impl Drop for GateGuard {
+    fn drop(&mut self) {
+        self.0.busy.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// How long `Drop` waits for one plugin thread before it lets go of it.
@@ -888,6 +925,7 @@ struct Worker {
     broker: Option<Arc<Broker>>,
     kv: Arc<Mutex<KvStore>>,
     live: Option<(Store<State>, Guest)>,
+    gate: Arc<EpochGate>,
 }
 
 impl Worker {
@@ -940,6 +978,8 @@ impl Worker {
 
     /// Runs one job; returns false once the plugin is suspended.
     fn run(&mut self, job: Job) -> bool {
+        // The epoch advances only while a call runs (see `EpochGate`).
+        let _busy = self.gate.enter();
         if self.live.is_none() {
             match self.instantiate() {
                 Ok(l) => self.live = Some(l),
@@ -1125,23 +1165,34 @@ fn answer(
     res
 }
 
-/// Spawns the epoch ticker: `(engine, stop, shutdown)`.
-type SpawnTicker = fn(Engine, Arc<AtomicBool>, Arc<AtomicBool>) -> std::io::Result<JoinHandle<()>>;
+/// Spawns the epoch ticker: `(engine, stop, shutdown, gate)`.
+type SpawnTicker =
+    fn(Engine, Arc<AtomicBool>, Arc<AtomicBool>, Arc<EpochGate>) -> std::io::Result<JoinHandle<()>>;
 
-/// The thread that advances the engine's epoch every [`TICK`] (the wall-clock deadline
-/// of every call into a plugin).
+/// The thread that advances the engine's epoch every [`TICK`] while a call into a plugin
+/// runs (the wall-clock deadline of every call). It parks while none runs.
 fn epoch_ticker(
     engine: Engine,
     stop: Arc<AtomicBool>,
     shutdown: Arc<AtomicBool>,
+    gate: Arc<EpochGate>,
 ) -> std::io::Result<JoinHandle<()>> {
     std::thread::Builder::new()
         .name("plugin-epoch".into())
         .spawn(move || {
+            // Publish the handle before the first `idle` check: a call that starts
+            // earlier is seen as busy, one that starts later unparks this thread.
+            let _ = gate.ticker.set(std::thread::current());
             // After shutdown starts, keep ticking for a grace period so a plugin
             // thread that `Drop` let go of still hits its deadline.
             let mut end = None;
             while !stop.load(Ordering::Relaxed) {
+                if gate.idle() {
+                    // Every entry into wasm holds the gate, so nothing can run past its
+                    // deadline while this thread sleeps. `unpark` before `park` is kept.
+                    std::thread::park();
+                    continue;
+                }
                 if shutdown.load(Ordering::Relaxed) {
                     let e = *end.get_or_insert_with(|| Instant::now() + Duration::from_secs(40));
                     if Instant::now() > e {
@@ -1198,6 +1249,7 @@ impl PluginHost {
         let fleet: Fleet = Arc::default();
         let stop = Arc::new(AtomicBool::new(false));
         let shutdown = Arc::new(AtomicBool::new(false));
+        let gate = Arc::new(EpochGate::default());
         let mut errs = vec![];
         let mut handles = vec![];
         let engine = match engine() {
@@ -1215,6 +1267,7 @@ impl PluginHost {
                         stop,
                         shutdown,
                         ticker: None,
+                        gate,
                     },
                     erx,
                     errs,
@@ -1226,7 +1279,7 @@ impl PluginHost {
         // deadline. Without it nothing loads (fail closed). It is stopped again below if
         // no plugin loads.
         let (mut ticker, ticker_err) = match (!plugins.is_empty())
-            .then(|| spawn_ticker(engine.clone(), stop.clone(), shutdown.clone()))
+            .then(|| spawn_ticker(engine.clone(), stop.clone(), shutdown.clone(), gate.clone()))
         {
             Some(Ok(t)) => (Some(t), None),
             Some(Err(e)) => (None, Some(format!("cannot start the epoch ticker: {e}"))),
@@ -1298,6 +1351,7 @@ impl PluginHost {
                     fleet: fleet.clone(),
                     stats: stats.clone(),
                     live: None,
+                    gate: gate.clone(),
                 };
                 let thread = std::thread::Builder::new()
                     .name(format!("plugin-{name}"))
@@ -1305,9 +1359,11 @@ impl PluginHost {
                         // Instantiate up front so the first event does not pay for it;
                         // on the plugin's own thread (under fuel and the epoch
                         // deadline), never on the caller's.
+                        let busy = w.gate.enter();
                         if let Ok(l) = w.instantiate() {
                             w.live = Some(l);
                         }
+                        drop(busy);
                         while let Ok(job) = rx.recv() {
                             if !w.run(job) {
                                 break;
@@ -1329,6 +1385,7 @@ impl PluginHost {
         }
         if handles.is_empty() {
             stop.store(true, Ordering::Relaxed);
+            gate.wake();
             if let Some(t) = ticker.take() {
                 let _ = t.join();
             }
@@ -1341,6 +1398,7 @@ impl PluginHost {
                 stop,
                 shutdown,
                 ticker,
+                gate,
             },
             erx,
             errs,
@@ -1614,6 +1672,7 @@ impl Drop for PluginHost {
         }
         if !abandoned {
             self.stop.store(true, Ordering::Relaxed);
+            self.gate.wake();
             if let Some(t) = self.ticker.take() {
                 let _ = t.join();
             }
@@ -1630,6 +1689,7 @@ mod tests {
         _: Engine,
         _: Arc<AtomicBool>,
         _: Arc<AtomicBool>,
+        _: Arc<EpochGate>,
     ) -> std::io::Result<JoinHandle<()>> {
         Err(std::io::Error::other("no threads"))
     }
