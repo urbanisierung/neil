@@ -1379,6 +1379,7 @@ pub async fn run() -> Result<ExitCode> {
     }
 
     seed_hub(&w.db, &ids, now)?;
+    seed_artifacts(&w.db, &ids, now, &dir)?;
     // The hub views read the seeded rows only: no background task, and Settings uses a config
     // under the demo dir (written below), never the real one.
     let config_home = dir.join("xdg");
@@ -1715,6 +1716,101 @@ fn seed_runs(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) ->
 /// Rows for the hub views: ledger usage (cloud sessions have none: their cost is "unknown"),
 /// external PRs to review and your own, feed events, topics, summaries and learnings. All ids,
 /// names and numbers are invented.
+/// Demo artifacts: neutral titles, fake ids; one published local one points to a markdown file
+/// written under the demo dir.
+fn seed_artifacts(
+    db: &neil_storage::Db,
+    ids: &HashMap<&str, SessionId>,
+    now: i64,
+    dir: &std::path::Path,
+) -> Result<()> {
+    use neil_storage::ArtifactRow;
+    let file = dir.join("demo-release-checklist.md");
+    std::fs::write(
+        &file,
+        "# Release checklist\n\n- [x] Changelog updated\n- [x] Tests green\n- [ ] Tag the release\n",
+    )?;
+    let file = file.display().to_string();
+    let sid = |k: &str| ids.get(k).map(|i| i.as_str().to_string());
+    let rows = [
+        (
+            "demoArt0001aa",
+            "Release checklist",
+            "published",
+            "docs",
+            "local",
+            Some(file),
+            600,
+        ),
+        (
+            "demoArt0002bb",
+            "Latency report",
+            "published",
+            "auth",
+            "cloud",
+            None,
+            3_000,
+        ),
+        (
+            "demoArt0003cc",
+            "Migration plan",
+            "published",
+            "page",
+            "local",
+            None,
+            7_200,
+        ),
+        (
+            "demoArt0004dd",
+            "Roadmap sketch",
+            "linked",
+            "docs",
+            "local",
+            None,
+            9_000,
+        ),
+        (
+            "demoArt0005ee",
+            "Test matrix",
+            "linked",
+            "auth",
+            "cloud",
+            None,
+            26_000,
+        ),
+        (
+            "demoArt0006ff",
+            "Onboarding notes",
+            "linked",
+            "flaky",
+            "local",
+            None,
+            90_000,
+        ),
+    ];
+    let out: Vec<ArtifactRow> = rows
+        .into_iter()
+        .map(
+            |(id, title, rel, sess, source, local_file, ago)| ArtifactRow {
+                profile: "work".into(),
+                id: id.into(),
+                url: format!("https://claude.ai/code/artifact/{id}"),
+                title: Some(title.into()),
+                rel: rel.into(),
+                session_id: sid(sess),
+                source: source.into(),
+                local_file,
+                first_seen: now - ago,
+                updated_at: now - ago,
+                seen_at: now,
+            },
+        )
+        .collect();
+    db.upsert_artifacts(&out)?;
+    db.set_scan_mark(crate::hub::artifacts::PASS_KEY, &(now - 60).to_string())?;
+    Ok(())
+}
+
 fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> Result<()> {
     use neil_storage::{ExtPrRow, SessionSummaryRow, SubRow, UsageDayRow};
     let sid = |k: &str| ids.get(k).map(|i| i.as_str().to_string());
