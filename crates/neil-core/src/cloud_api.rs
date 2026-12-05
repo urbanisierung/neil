@@ -158,6 +158,10 @@ pub struct CloudSession {
     pub recap: String,
     /// `pending_action` (a string or `{description|title|message|text}`), cleaned likewise.
     pub pending_action: String,
+    /// The scheduled task (routine) that started the session, when it is a safe word.
+    pub trigger_id: Option<String>,
+    /// When the session finished (`completed_at`).
+    pub completed_at: Option<i64>,
 }
 
 /// One page of the list.
@@ -202,7 +206,7 @@ pub fn parse_list(line: &str, request_id: &str) -> Option<ListAnswer> {
     })
 }
 
-fn list_from(body: &Value) -> ListAnswer {
+pub(crate) fn list_from(body: &Value) -> ListAnswer {
     match body.get("status").and_then(Value::as_str) {
         Some("ok") => {}
         Some("unavailable") => {
@@ -306,6 +310,8 @@ fn session_from(row: &Value) -> Option<CloudSession> {
             row.get("pending_action").or_else(|| s("pending_action")),
             &["description", "title", "message", "text", "summary"],
         ),
+        trigger_id: Some(word(row, "trigger_id")).filter(|t| !t.is_empty()),
+        completed_at: row.get("completed_at").and_then(time_of),
     })
 }
 

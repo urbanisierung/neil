@@ -8,6 +8,7 @@
 use crate::CommandLine;
 use neil_core::{
     cloud_api::{self, CloudSession, ListAnswer, TranscriptPage, Unavailable},
+    cloud_routines::{self, RunsAnswer},
     limits::{self, LiveStatus},
 };
 use std::{
@@ -32,6 +33,8 @@ pub const MAX_LINE: u64 = 16 * 1024 * 1024;
 /// Longest wait for the `get_usage` answer after a list: an old CLI may never answer it, and the
 /// list must not wait a whole timeout for that.
 pub const USAGE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Longest wait for the runs answer (one page) after the list.
+pub const RUNS_TIMEOUT: Duration = Duration::from_secs(15);
 /// Most `rate_limit_event` lines kept per helper run.
 const MAX_LIVE: usize = 16;
 
@@ -71,6 +74,9 @@ pub struct CloudList {
     pub usage: Option<serde_json::Value>,
     /// `rate_limit_event` lines the helper printed meanwhile (rare: no turn runs).
     pub live: Vec<LiveStatus>,
+    /// The runs of the login's scheduled tasks (docs/design/cloud-routines.md): `None` when
+    /// the CLI did not answer the runs request (never fails the list).
+    pub runs: Option<RunsAnswer>,
 }
 
 /// Pure. The child gets exactly this environment (`env_clear` first): the allowlisted part of
@@ -238,6 +244,14 @@ pub fn list_sessions(
         )
         .ok()
         .and_then(Result::ok);
+    // And the runs of the login's scheduled tasks: one page, same helper.
+    out.runs = host
+        .ask_within(
+            spec.timeout.min(RUNS_TIMEOUT),
+            cloud_routines::runs_request,
+            cloud_routines::parse_runs,
+        )
+        .ok();
     out.live = std::mem::take(&mut host.live);
     Ok(out)
 }

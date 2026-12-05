@@ -104,8 +104,20 @@ fn lists_one_page_and_sends_no_user_message() {
     assert_eq!(l.sessions[0].repo.as_deref(), Some("acme/app"));
     assert_eq!(l.sessions[1].parent.as_deref(), Some(A));
     let requests = std::fs::read_to_string(d.path().join("requests")).unwrap();
-    // the list, then the usage of the login
-    assert_eq!(requests.lines().count(), 2);
+    // the list, then the usage of the login, then the runs of its scheduled tasks
+    assert_eq!(requests.lines().count(), 3);
+    assert!(
+        requests
+            .lines()
+            .nth(2)
+            .unwrap()
+            .contains(r#""only_runs":true"#)
+    );
+    // the stub answers the plain list to the runs request: not taken for runs
+    assert_eq!(
+        l.runs,
+        Some(neil_core::cloud_routines::RunsAnswer::Unsupported)
+    );
     assert!(requests.contains(r#""subtype":"list_cloud_sessions""#));
     assert!(
         requests
@@ -139,7 +151,7 @@ fn follows_the_cursor_and_stops_at_an_old_page() {
     let requests = std::fs::read_to_string(d.path().join("requests")).unwrap();
     let second = requests.lines().nth(1).unwrap();
     assert!(second.contains(r#""cursor":"c1""#));
-    assert_eq!(requests.lines().count(), 3);
+    assert_eq!(requests.lines().count(), 4); // two pages, usage, runs
 }
 
 #[test]
@@ -248,6 +260,33 @@ fn a_cli_without_get_usage_still_lists() {
     let t = std::time::Instant::now();
     let l = list_cloud_sessions(&spec, NOW, 3 * DAY).unwrap();
     assert!(l.usage.is_none() && t.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn runs_of_scheduled_tasks_ride_along() {
+    let _serial = serial();
+    let d = tempfile::tempdir().unwrap();
+    let list = format!(
+        r#"{{"status":"ok","sessions":[{{"id":"{A}","lifecycle_status":"active","last_event_at":"2026-12-04T10:59:00Z"}}]}}"#
+    );
+    let runs = format!(
+        r#"{{"status":"ok","only_runs":true,"sessions":[{{"id":"{B}","title":"Nightly","trigger_id":"trig_01ABCDEFGH","worker_status":"idle","created_at":"2026-12-04T02:00:00Z","summary":{{"status_category":"failed"}}}}]}}"#
+    );
+    let reply = format!(
+        "case $n in 1) {};; 2) {};; *) {};; esac",
+        ok(&list),
+        ok("{}"),
+        ok(&runs)
+    );
+    let spec = stub(d.path(), &reply);
+    let l = list_cloud_sessions(&spec, NOW, 3 * DAY).unwrap();
+    let Some(neil_core::cloud_routines::RunsAnswer::Ok(r)) = l.runs else {
+        panic!("{:?}", l.runs)
+    };
+    assert_eq!(r.len(), 1);
+    assert_eq!(neil_core::cloud_routines::verdict(&r[0]), "failed");
+    // the list itself is not mixed with the runs
+    assert_eq!(l.sessions.len(), 1);
 }
 
 #[test]

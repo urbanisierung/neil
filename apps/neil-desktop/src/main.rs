@@ -30,6 +30,7 @@ mod open_cmd;
 #[cfg(feature = "gui")]
 mod organize;
 mod plugin;
+mod routines;
 #[cfg(feature = "gui")]
 mod search_corpus;
 mod sessions;

@@ -13,6 +13,7 @@ mod names;
 mod overlay;
 mod prs;
 mod resume;
+mod routines;
 mod sessions;
 mod subs;
 mod threads;
