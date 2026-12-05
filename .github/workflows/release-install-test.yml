@@ -129,3 +129,6 @@ jobs:
             Expect-Fail { & $inst } 'checksum mismatch'
             if (-not (Test-Path "$w/bin/neil.exe")) { throw 'binary removed on mismatch' }
           } finally { Stop-Process -Id $srv.Id -Force }
+          # The runner exits with $LASTEXITCODE: the last native command was minisign
+          # rejecting the corrupted signature on purpose. Every check above passed.
+          $global:LASTEXITCODE = 0
