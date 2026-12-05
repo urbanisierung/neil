@@ -52,6 +52,7 @@ fn data(read_upto: i64) -> Data {
         now: NOW,
         utc_offset: 0,
         charts: vec![],
+        ..Default::default()
     }
 }
 
