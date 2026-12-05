@@ -43,16 +43,48 @@ impl Db {
     /// One grouped read over the `(session_id, id)` index: the newest row per session.
     pub fn last_change_all(&self) -> Result<HashMap<SessionId, i64>> {
         let c = self.rconn();
+        // One `session_events_sid` seek per session (3 ms at 2000 sessions / 300k events),
+        // not a grouped scan of the whole event index (15 ms, O(events)); read every second.
         let mut st = c.prepare_cached(
-            "SELECT e.session_id,e.ts FROM session_events e \
-             JOIN (SELECT MAX(id) m FROM session_events GROUP BY session_id) x ON e.id=x.m",
+            "SELECT s.id,(SELECT ts FROM session_events WHERE session_id=s.id \
+             ORDER BY id DESC LIMIT 1) FROM sessions s",
         )?;
         let rows = st
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+            .query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?))
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows
             .into_iter()
-            .filter_map(|(s, t)| Some((s.parse().ok()?, t)))
+            .filter_map(|(s, t)| Some((s.parse().ok()?, t?)))
+            .collect())
+    }
+
+    /// The data of the newest event of `kind` of every session that has one: one read over
+    /// `session_events_kind_id` instead of one [`Db::latest_event`] per session (that one
+    /// walks every event of the kind, so N calls were O(N x events of the kind)).
+    pub fn latest_event_data_all(
+        &self,
+        kind: &str,
+    ) -> Result<HashMap<SessionId, serde_json::Value>> {
+        let c = self.rconn();
+        let mut st = c.prepare_cached(
+            "SELECT session_id,data FROM session_events WHERE id IN \
+             (SELECT MAX(id) FROM session_events WHERE kind=?1 GROUP BY session_id)",
+        )?;
+        let rows = st
+            .query_map([kind], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(s, d)| {
+                Some((
+                    s.parse().ok()?,
+                    serde_json::from_str(&d).unwrap_or(serde_json::Value::Null),
+                ))
+            })
             .collect())
     }
 
