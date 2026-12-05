@@ -563,6 +563,8 @@ shot 260-updates-closed          # top-bar chip "updates N": workflow results an
 key shift+u; sleep 1.0
 shot 261-updates-open            # the drawer: failed / ok / running runs and subscription events, newest first
 key Escape; sleep 0.6
+key j j j; sleep 1.5             # to "Paginate list endpoints" (STUCK): a run's claude step started it
+key bracketright bracketright; sleep 0.8   # page the inspector down to the result
 shot 262-updates-session-result  # the selected session was started by a run: its result under "Workflow results"
 stop
 fi

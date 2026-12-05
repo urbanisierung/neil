@@ -26,7 +26,7 @@ pub const DETAIL_CHARS: usize = 400;
 /// Workflow result cards per session in the inspector.
 pub const SESSION_CARDS: usize = 3;
 /// Rows the drawer shows at once (it pages around the cursor).
-pub const ROWS: usize = 9;
+pub const ROWS: usize = 7;
 
 /// One finished or running workflow run, as the app's loader read it from `wf_runs`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
