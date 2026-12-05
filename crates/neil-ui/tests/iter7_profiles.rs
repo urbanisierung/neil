@@ -132,7 +132,7 @@ fn shift_o_opens_the_selected_sessions_page_or_says_why_not() {
     let mut st = state(&c, &v);
     st.selected = Some(sid("a"));
     match &reduce(&mut st, OpenClaude, &ctx!(c, v))[..] {
-        [Cmd::OpenClaude { link, profile }] => {
+        [Cmd::OpenClaude { link, profile, .. }] => {
             assert_eq!(link.url(), format!("https://claude.ai/code/{CSID}"));
             assert_eq!(profile, "Work", "the session's own profile");
         }
@@ -157,7 +157,7 @@ fn claude_home_names_the_active_profile() {
     let mut st = state(&c, &v);
     st.profile = "personal".into();
     match &reduce(&mut st, OpenClaudeHome, &ctx!(c, v))[..] {
-        [Cmd::OpenClaude { link, profile }] => {
+        [Cmd::OpenClaude { link, profile, .. }] => {
             assert_eq!(link, &ClaudeLink::home());
             assert_eq!(profile, "Personal");
             let t = profiles::opened(link, profile, Ok(()));

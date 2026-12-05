@@ -175,6 +175,33 @@ fn local_checks(paths: &[PathBuf]) -> Vec<Check> {
         .collect()
 }
 
+/// One warning per configured browser whose program cannot be found.
+fn browser_checks(cfg: &Config) -> Vec<Check> {
+    let named = cfg
+        .global
+        .browser
+        .iter()
+        .map(|b| ("global.browser".to_string(), b))
+        .chain(cfg.profiles.iter().filter_map(|(n, p)| {
+            p.browser
+                .as_ref()
+                .map(|b| (format!("profiles.{n}.browser"), b))
+        }));
+    named
+        .filter_map(|(key, b)| {
+            let prog = b.first()?;
+            (!neil_core::browser::program_found(prog)).then(|| {
+                check(
+                    "browser",
+                    Status::Warn,
+                    format!("{key}: {prog} not found; links will not open"),
+                    Some("Install it, or fix the path in your config (neil config path)"),
+                )
+            })
+        })
+        .collect()
+}
+
 /// Everything the setup checklist is built from: the user's config file (the layer setup
 /// writes), what parsed of it, every problem, and the merged config detection looks at.
 pub struct Snapshot {
@@ -321,6 +348,7 @@ pub fn report(paths: &[PathBuf]) -> Report {
     );
     let mut v = vec![config, files];
     v.extend(local_checks(paths));
+    v.extend(browser_checks(&snap.merged));
     v.extend(detected_checks(&det, &data));
     v.extend(
         crate::connect::doctor_lines(paths)

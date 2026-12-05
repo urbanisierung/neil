@@ -1177,7 +1177,7 @@ pub async fn run() -> Result<ExitCode> {
         detail: Arc::new(move |id| d.detail(id)),
         why: Arc::new(move |id| y.why(id)),
         // The demo starts no process: "open in browser" only checks the link and reports.
-        open: Arc::new(|l| {
+        open: Arc::new(|l, _| {
             l.checked_url()
                 .map(|_| ())
                 .ok_or_else(|| "refused: not a GitHub pull request or claude.ai address".into())

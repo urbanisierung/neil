@@ -45,7 +45,8 @@ pub type ScheduleFn = dyn Fn(&str, crate::ScheduleOp) -> Result<String, String> 
 pub type WfLogFn = dyn Fn() -> Vec<String> + Send + Sync;
 pub type DetailFn = dyn Fn(&SessionId) -> SessionDetail + Send + Sync;
 pub type WhyFn = dyn Fn(&SessionId) -> Why + Send + Sync;
-pub type OpenFn = dyn Fn(&BrowserLink) -> Result<(), String> + Send + Sync;
+/// Hand a link to the browser of the named profile (`None`: the active one).
+pub type OpenFn = dyn Fn(&BrowserLink, Option<&str>) -> Result<(), String> + Send + Sync;
 pub type SwitchProfileFn = dyn Fn(&str) -> Result<(), String> + Send + Sync;
 /// Queues a plugin command (plugin, command, selected session); never blocks.
 pub type PluginRunFn = dyn Fn(&str, &str, Option<SessionId>) -> Result<(), String> + Send + Sync;

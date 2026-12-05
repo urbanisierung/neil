@@ -74,6 +74,11 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
     let envs: HashSet<&str> = env_names.iter().map(String::as_str).collect();
     let queues: HashSet<&str> = cfg.queue.iter().map(|x| x.name.as_str()).collect();
     let unknown_env = |path: String, id: &str| super::profile::unknown_env(path, id, &env_names);
+    if let Some(b) = &cfg.global.browser
+        && let Err(m) = crate::browser::validate_argv(b)
+    {
+        e.push(ConfigError::invalid("global.browser", m));
+    }
     if let Some(d) = cfg.global.default_environment.as_deref()
         && !envs.contains(d)
     {
@@ -366,6 +371,11 @@ fn validate_profiles(cfg: &Config, env_names: &[String], e: &mut Vec<ConfigError
             && b.trim().is_empty()
         {
             e.push(ConfigError::invalid(at("claude_bin"), "must not be empty"));
+        }
+        if let Some(b) = &p.browser
+            && let Err(m) = crate::browser::validate_argv(b)
+        {
+            e.push(ConfigError::invalid(at("browser"), m));
         }
         if let Some(b) = &p.opencode_bin
             && b.trim().is_empty()

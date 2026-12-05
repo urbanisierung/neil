@@ -123,6 +123,11 @@ cfg!(
         /// toggles it at any time.
         #[serde(default)]
         pub perf_overlay: bool,
+        /// Browser for the links Neil opens (argv list; `{url}` is replaced, else the URL
+        /// is appended). Unset: the OS default. A profile's own `browser` wins. User
+        /// config only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub browser: Option<Vec<String>>,
     }
 );
 impl Default for Global {
@@ -135,6 +140,7 @@ impl Default for Global {
             default_environment: None,
             default_profile: String::new(),
             perf_overlay: false,
+            browser: None,
         }
     }
 }
@@ -692,6 +698,11 @@ cfg!(
         /// money). Absent ⇒ off.
         #[serde(default)]
         pub summarise: Option<bool>,
+        /// Browser (argv list, no shell) for the links of this login: claude.ai pages and
+        /// pull requests. `{url}` is replaced, else the URL is appended. Unset: the
+        /// global one, else the OS default. Fixed by the introducing layer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub browser: Option<Vec<String>>,
     }
 );
 

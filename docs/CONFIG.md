@@ -140,6 +140,8 @@ gives a warning and the first profile by name.
 
 No file is needed: with no config Neil runs on these defaults. `neil config explain [KEY]` prints the same text with the current value and the layer that set it; `neil init` writes only the keys you change. This table is generated from the code (`neil_core::config::docs`) and a test keeps it current. `neil config schema [--format md|json|json-schema]` prints the whole schema for tools (`json-schema`: JSON Schema draft 2020-12 generated from the code, with workflow files under `$defs/Workflow`; `neil config explain <key>` also prints its type, allowed values and an example), and `neil config prompt [--item ID] [--file PATH]` prints a ready prompt for asking Claude to edit your config (secret-like values shown as "set", output redacted). `neil config agent [--profile P] [REQUEST…]` (palette: "Configure with agent") starts a local Claude session of that profile in your config directory with [AGENTS-CONFIG.md](AGENTS-CONFIG.md) as its first message, the path of the running `neil` binary and your request (without one the agent asks what to change); say e.g. "only include acme/api and acme/web in the work profile". The session uses the profile's permission mode (default: asks before edits), writes only your user config, never a repository's `./neil.toml`, and the "config changed" bar and diff apply as for "Configure with Claude".
 
+`global.browser` and `profiles.<p>.browser` choose the browser for links Neil opens: a command list (`{url}` placeholder, else the link is added last), no shell, user config only. Recipes: [PROFILES.md](PROFILES.md#browser-per-profile).
+
 <!-- config-docs:begin -->
 | Key | Explanation | Default |
 |---|---|---|
@@ -150,9 +152,11 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `global.default_environment` | The environment a new session uses when you name none. | `default` |
 | `global.perf_overlay` | Start with the performance overlay on; the key ctrl+shift+d toggles it. | `false` |
 | `global.default_profile` | The Claude login used when you name none; needed with several profiles. | the only profile |
+| `global.browser` | Browser command for links Neil opens; `{url}` marks where the link goes. | the system default browser |
 | `profiles.<p>.label` | Name shown for this login in the window. | the profile name |
 | `profiles.<p>.claude_bin` | A different Claude program for this login. | `global.claude_bin` |
 | `profiles.<p>.claude_config_dir` | Folder holding this login's Claude settings and credentials. | `~/.claude` |
+| `profiles.<p>.browser` | Browser command for this login's links, such as one Chrome profile. | `global.browser`, else the system default |
 | `profiles.<p>.gh_config_dir` | Folder of another GitHub login (`gh`) used to find this login's cloud sessions. | the default `gh` login |
 | `profiles.<p>.cloud_scope` | Organizations / repositories whose cloud sessions this profile shows (empty: all). | none |
 | `profiles.<p>.opencode_bin` | A different opencode program for this login. | `global.opencode_bin` |

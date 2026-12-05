@@ -3371,7 +3371,9 @@ pub fn reduce_local(st: &mut UiState, a: Action, ctx: &crate::ReduceCtx) -> Vec<
                 Some(link) => out.push(Cmd::OpenClaude {
                     link,
                     profile: v
+                        .as_ref()
                         .map_or_else(String::new, |v| crate::profiles::label_of(st, &v.profile)),
+                    by: v.map_or_else(|| st.profile.clone(), |v| v.profile),
                 }),
                 None => st.toast = Some(Toast::warn(crate::profiles::NO_LINK)),
             }

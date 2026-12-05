@@ -100,7 +100,7 @@ fn inter_opt<T: Clone + PartialEq>(b: Option<Vec<T>>, o: Option<Vec<T>>) -> Opti
 }
 
 /// Profiles merge per name. A later layer cannot introduce a profile (put profiles in your
-/// user config), cannot change its identity (`claude_bin`, `claude_config_dir`, `gh_config_dir`, `cloud_scope`, `home`,
+/// user config), cannot change its identity (`claude_bin`, `claude_config_dir`, `gh_config_dir`, `browser`, `cloud_scope`, `home`,
 /// `data_dir`: fixed by the introducing layer), and can only narrow its allowlists
 /// (`environments`, `repos`, `notify`, `work_dirs`, `local_env`; `permission_mode` only gets
 /// stricter; `default_location` is fixed). `label` and `default_environment` may
@@ -136,6 +136,7 @@ fn merge_profiles(
                 claude_bin: b.claude_bin,
                 claude_config_dir: b.claude_config_dir,
                 gh_config_dir: b.gh_config_dir,
+                browser: b.browser,
                 cloud_scope: b.cloud_scope,
                 opencode_bin: b.opencode_bin,
                 default_agent: b.default_agent,
@@ -231,6 +232,10 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     }
     if base.global.opencode_bin != Global::default().opencode_bin {
         c.global.opencode_bin = base.global.opencode_bin.clone();
+    }
+    // The browser is a program Neil starts: fixed by the first layer that sets it.
+    if base.global.browser.is_some() {
+        c.global.browser = base.global.browser.clone();
     }
     // The database (and the default backup dir, app lock) location: fixed like claude_bin.
     if base.global.data_dir != Global::default().data_dir {

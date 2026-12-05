@@ -71,8 +71,10 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         Cmd::Terminate(id) => o.terminate(&id).await,
         Cmd::Overlay { id, edit } => o.set_overlay(&id, edit, Surface::Local).await,
         Cmd::Group(e) => o.edit_group(e, Surface::Local).map(|_| ()),
-        Cmd::OpenPr(l) => return open(&crate::BrowserLink::Pr(l)),
-        Cmd::OpenClaude { link, .. } => return open(&crate::BrowserLink::Claude(link)),
+        Cmd::OpenPr(l) => return open(&crate::BrowserLink::Pr(l), None),
+        Cmd::OpenClaude { link, by, .. } => {
+            return open(&crate::BrowserLink::Claude(link), Some(&by));
+        }
         // The verdict is shown on the result card; only a check that could not complete
         // (or was refused) becomes an error toast.
         Cmd::Narro { id, kind, url } => {
@@ -1642,9 +1644,18 @@ fn Main() -> Element {
                 continue;
             }
             // claude.ai: the opener takes only a validated link; the toast names the profile.
-            if let Cmd::OpenClaude { link, profile } = cmd {
-                let res = (h.open)(&crate::BrowserLink::Claude(link.clone()));
-                ui.write().toast = Some(crate::profiles::opened(&link, &profile, res));
+            if let Cmd::OpenClaude { link, profile, by } = cmd {
+                // Starting the browser is a process spawn: off the UI thread.
+                let (open, l) = (h.open.clone(), link.clone());
+                let task =
+                    h.rt.spawn_blocking(move || open(&crate::BrowserLink::Claude(l), Some(&by)));
+                spawn(async move {
+                    let res = match tokio::task::unconstrained(task).await {
+                        Ok(r) => r,
+                        Err(e) => Err(e.to_string()),
+                    };
+                    ui.write().toast = Some(crate::profiles::opened(&link, &profile, res));
+                });
                 continue;
             }
             if let Cmd::RunWorkflow(n) = &cmd {

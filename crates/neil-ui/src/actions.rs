@@ -56,6 +56,8 @@ pub enum Cmd {
     OpenClaude {
         link: ClaudeLink,
         profile: String,
+        /// The profile's configured name: it picks the browser (`profiles.<p>.browser`).
+        by: String,
     },
     /// New sessions run under this (configured) profile; an in-memory orchestrator
     /// setting, validated again there. Running sessions keep theirs.
@@ -803,6 +805,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 Some(link) => vec![Cmd::OpenClaude {
                     link,
                     profile: crate::profiles::label_of(st, &v.profile),
+                    by: v.profile.clone(),
                 }],
                 None => toast(st, crate::profiles::NO_LINK),
             }
@@ -810,6 +813,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         Action::OpenClaudeHome => vec![Cmd::OpenClaude {
             link: ClaudeLink::home(),
             profile: crate::profiles::active_label(st),
+            by: st.profile.clone(),
         }],
         Action::ToggleUnread => {
             st.filter.unread_only = !st.filter.unread_only;

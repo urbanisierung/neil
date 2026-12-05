@@ -1235,7 +1235,12 @@ fn gui_handle(
         },
         detail: Arc::new(move |id| d.detail(id)),
         why: Arc::new(move |id| y.why(id)),
-        open: Arc::new(wire::open_in_browser),
+        open: {
+            let o = w.orchestrator.clone();
+            Arc::new(move |l: &neil_ui::BrowserLink, p: Option<&str>| {
+                wire::open_in_browser(&o, l, p)
+            })
+        },
         switch_profile: match neil_core::config::instance() {
             // D6: a named instance pins one profile; switching is refused with a reason.
             Some(n) => {

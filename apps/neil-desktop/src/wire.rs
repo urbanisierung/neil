@@ -1052,41 +1052,25 @@ pub fn profile_switcher(o: Arc<Orchestrator>) -> Arc<neil_ui::gui::SwitchProfile
     Arc::new(move |name: &str| o.set_active_profile(name).map_err(|e| e.to_string()))
 }
 
-/// Hand a URL to the system browser. The argument is a `BrowserLink`: a `PrLink`
-/// (`https://github.com/<owner>/<name>/pull/<n>`) or a `ClaudeLink` built by
-/// `neil_core::claude_ai`. The URL is checked once more here (fail closed) and passed as
-/// one argv entry to a fixed program (no shell).
+/// Hand a link to the browser of `profile` (`None`: the active profile): its
+/// `profiles.<p>.browser`, else `global.browser`, else the OS default. The argument is a
+/// `BrowserLink`: a `PrLink` or a `ClaudeLink`, checked once more here (fail closed); then
+/// `neil_core::browser::open` validates http(s) and starts the argv directly (no shell).
 #[cfg(feature = "gui")]
-pub fn open_in_browser(l: &neil_ui::BrowserLink) -> Result<(), String> {
+pub fn open_in_browser(
+    o: &Orchestrator,
+    l: &neil_ui::BrowserLink,
+    profile: Option<&str>,
+) -> Result<(), String> {
     let url = l.checked_url();
     debug_assert!(url.is_some(), "browser link failed its own check");
     let Some(url) = url else {
         return Err("refused: not a GitHub pull request or claude.ai address".into());
     };
-    #[cfg(target_os = "macos")]
-    const PROG: &str = "open";
-    #[cfg(all(unix, not(target_os = "macos")))]
-    const PROG: &str = "xdg-open";
-    #[cfg(unix)]
-    {
-        use std::process::{Command, Stdio};
-        let mut child = Command::new(PROG)
-            .arg(url)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("could not start {PROG}: {e}"))?;
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = url;
-        Err("opening a browser is not supported on this platform".into())
-    }
+    let cfg = o.cfg();
+    let name = profile.map_or_else(|| o.active_profile(), str::to_string);
+    let browser = neil_core::browser::browser_for(&cfg, cfg.profiles.get(&name));
+    neil_core::browser::open(&url, browser)
 }
 
 /// Log writer that scrubs secrets before bytes reach stderr.

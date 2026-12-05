@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 pub mod activity;
+pub mod browser;
 pub mod bus;
 pub mod capabilities;
 pub mod claude_ai;

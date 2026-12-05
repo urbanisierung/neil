@@ -1738,27 +1738,10 @@ pub fn card_fixture(id: Id) -> neil_ui::integrations::CardData {
 /// Hand an integration's page (a token page, an install page) to the system browser. Only
 /// `https://` addresses without spaces; one argv entry to a fixed program, no shell.
 pub fn open_url(u: &str) -> Result<(), String> {
-    if !u.starts_with("https://") || u.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    if !u.starts_with("https://") {
         return Err("refusing to open an address that is not https://".into());
     }
-    #[cfg(target_os = "macos")]
-    let (prog, args): (&str, Vec<&str>) = ("open", vec![u]);
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let (prog, args): (&str, Vec<&str>) = ("xdg-open", vec![u]);
-    #[cfg(windows)]
-    let (prog, args): (&str, Vec<&str>) = ("rundll32", vec!["url.dll,FileProtocolHandler", u]);
-    use std::process::{Command, Stdio};
-    let mut child = Command::new(prog)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("could not start {prog}: {e}"))?;
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Ok(())
+    neil_core::browser::open(u, None)
 }
 
 /// The hub's hooks from [`Hooks`] plus the card data, the opener and the editor.

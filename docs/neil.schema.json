@@ -255,6 +255,18 @@
     "Global": {
       "additionalProperties": false,
       "properties": {
+        "browser": {
+          "description": "Browser command for links Neil opens; `{url}` marks where the link goes.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "x-neil-default": "the system default browser",
+          "x-neil-tier": "later"
+        },
         "claude_bin": {
           "default": "claude",
           "description": "The Claude Code program Neil runs for every session.",
@@ -926,6 +938,18 @@
       "additionalProperties": false,
       "description": "One Claude login. Everything a spawned `claude` process of this profile sees that\ndiffers from another profile lives here. Identity fields (`claude_bin`,\n`claude_config_dir`, `home`, `data_dir`) are fixed by the layer that introduces the\nprofile; allowlists only narrow in later layers (see `narrow.rs`).",
       "properties": {
+        "browser": {
+          "description": "Browser command for this login's links, such as one Chrome profile.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "x-neil-default": "`global.browser`, else the system default",
+          "x-neil-tier": "later"
+        },
         "claude_bin": {
           "default": null,
           "description": "A different Claude program for this login.",

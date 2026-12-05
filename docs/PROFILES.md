@@ -148,10 +148,52 @@ Every session started with `claude --cloud` prints its claude.ai link; Neil read
 `https://claude.ai/code/session_…` on the session's screen and keeps it (never overwritten).
 `Shift+O` (or the inspector button, or the palette) opens it in your browser. The browser
 uses whichever claude.ai account it is signed in to — Neil cannot switch browser accounts,
-so use one browser profile per Claude login if you switch often. The URL is built in one
+so give each login its own browser (see [Browser per profile](#browser-per-profile)). The URL is built in one
 place (`neil_core::claude_ai`), the host is fixed to `claude.ai`, the id must be
 `session_` + 8–64 letters/digits, and the browser is started with the URL as a single
 argument (no shell).
+
+## Browser per profile
+
+Links Neil opens (claude.ai session pages, pull requests) go to the system default browser.
+If you use two Claude logins in two browser profiles, set a browser per profile:
+
+```toml
+[global]
+browser = ["firefox", "--new-tab", "{url}"]    # optional fallback for every profile
+
+[profiles.work]
+browser = ["google-chrome", "--profile-directory=Profile 2"]
+```
+
+A profile's `browser` wins over `global.browser`; with neither, the OS default opens the
+link. The value is a command as a list: the program, then its arguments. There is no shell.
+`{url}` in any argument becomes the link; without it, the link is added as the last
+argument. A claude.ai link of a session uses the browser of **that session's profile**;
+a pull request and the claude.ai home page use the **active** profile. Integration pages
+(token and install pages) and the feedback issue use the OS default.
+
+Safety: only `http(s)://` links start a browser, checked before the start; the link is one
+argument (never parsed by a shell); the browser is started in the background (a slow or
+missing browser never freezes the window); errors name the program, not the link.
+`browser` is user-config only: a project file cannot change it. `neil doctor` warns when
+the program is not found.
+
+Recipes (put the list in `browser = [...]`):
+
+| Browser | Command list |
+|---|---|
+| Chrome / Chromium / Brave / Edge (Linux) | `["google-chrome", "--profile-directory=Profile 2"]` (`chromium`, `brave-browser`, `microsoft-edge`); the folder name is under `chrome://version` → "Profile Path" |
+| Firefox (named profile) | `["firefox", "-P", "work", "--new-tab"]` |
+| Firefox (profile folder) | `["firefox", "--profile", "/home/me/.mozilla/firefox/work", "--new-tab"]` |
+| macOS, Chrome | `["open", "-na", "Google Chrome", "--args", "--profile-directory=Profile 2"]` (the link is added last; `open` hands it to the browser) |
+| macOS, Firefox | `["open", "-na", "Firefox", "--args", "-P", "work", "--new-tab"]` |
+| Windows, Chrome | `["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "--profile-directory=Profile 2"]` |
+| Windows, Edge | `["C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", "--profile-directory=Profile 2"]` |
+
+Firefox with `-P` starts a new instance if that profile is not running; if Firefox runs
+with another profile, use `--no-remote` or close it first. This was checked by unit tests of
+the command building; real browsers were not started in CI.
 
 ## Several instances at once (`--instance`)
 
