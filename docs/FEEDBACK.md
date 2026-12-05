@@ -25,6 +25,8 @@ again. A draft counts as one run against the shared daily limit
 (`organize.max_per_day`). Without `claude`, or when the limit is used up, Neil fills a plain
 template from your own words instead, and says so. Nothing is sent until you open the issue.
 
+![AI draft](screenshots/233-feedback-ai-draft.png)
+
 ### Agents can leave a draft
 
 An agent (or a script) can write feedback for you:
@@ -40,6 +42,8 @@ stores at most **5 drafts per day**, and puts a row "Feedback draft from NAME" i
 needs-me queue. You open it, edit it (or press `Ctrl+D` to discard it), and open the
 prefilled issue with `Ctrl+Enter`. The command never opens a browser and never submits. The
 text is data: Neil never gives it to a model or runs anything from it.
+
+![Draft in the queue](screenshots/234-feedback-queue.png)
 
 Paste this into your `CLAUDE.md` so agents know the command:
 

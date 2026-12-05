@@ -781,7 +781,7 @@ key Escape
 # An agent's draft waits in the needs-me queue; opening it fills the dialog for review
 key shift+i; sleep 0.8
 shot 234-feedback-queue
-click 720 330; sleep 2.0         # the "Feedback draft from ..." row
+click 720 690; sleep 2.0         # the "Feedback draft from ..." row
 shot 235-feedback-agent-draft
 key Escape
 stop
