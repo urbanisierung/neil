@@ -144,6 +144,7 @@ z => Snooze
 "Notification trace" | view | Some("Shift+N") | ToggleNotices
 "Charts" | view | None | OpenCharts
 "Organize sessions" | view | None | OpenOrganize
+"Post to Slack thread" | view | None | OpenSlackThread
 "Workflow log" | view | None | ToggleWfLog
 "Switch to light theme" | view | Some("Ctrl+T") | ToggleTheme
 "Order fleet by name (rows stay put)" | view | Some("s") | ToggleStable
@@ -222,6 +223,7 @@ z => Snooze
 "Notification trace" | view | Some("Shift+N") | ToggleNotices
 "Charts" | view | None | OpenCharts
 "Organize sessions" | view | None | OpenOrganize
+"Post to Slack thread" | view | None | OpenSlackThread
 "Workflow log" | view | None | ToggleWfLog
 "Switch to light theme" | view | Some("Ctrl+T") | ToggleTheme
 "Order fleet by name (rows stay put)" | view | Some("s") | ToggleStable
