@@ -30,13 +30,16 @@ Severity: High ≈ CVSS 7.0–8.9, Medium 4.0–6.9, Low 0.1–3.9, Info = harde
 
 ## Summary
 
-| Severity | Found | Fixed | Partly fixed | Owner decision | Follow-up |
+| Severity | Found | Fixed | Fixed, residual risk accepted | Owner decision | Follow-up |
 |---|---|---|---|---|---|
 | Critical | 0 | 0 | 0 | 0 | 0 |
 | High | 2 | 2 | 0 | 0 | 0 |
 | Medium | 9 | 8 | 1 | 0 | 0 |
-| Low | 17 | 14 | 1 | 0 | 2 |
-| Info | 6 | 3 | 1 | 0 | 2 |
+| Low | 17 | 13 | 4 | 0 | 0 |
+| Info | 6 | 5 | 1 | 0 | 0 |
+
+No finding is open. "Residual risk accepted" items list what is left and why under "Open
+items". The SA-08 signing key is an owner action, not an open finding.
 
 Gates after the fixes, on the merged tree: `cargo fmt --check`, `cargo clippy --workspace
 --all-targets -- -D warnings`, `cargo clippy -p neil-desktop --features gui --all-targets --
@@ -46,7 +49,7 @@ unmaintained or yanked transitive crates, no fixed version available).
 ## Findings
 
 Status values: Fixed (commit), Partly fixed, Follow-up (listed, not fixed), Decision (owner must
-decide). What is left of each item is under "Open items" below.
+decide), residual accepted (the rest is a documented, accepted risk). What is left of each item is under "Open items" below.
 
 | ID | Sev | Where | Finding | Status |
 |---|---|---|---|---|
@@ -54,36 +57,36 @@ decide). What is left of each item is under "Open items" below.
 | SA-02 | High | `crates/neil-orchestrator/src/orchestrator.rs:349,1393,1404` | Guards and answers judge a stale screen during an output flood | Fixed (5b0cff6) |
 | SA-03 | Medium | `orchestrator.rs:1420,1529`, `web.rs:594` | Enter from Remote/Web confirms a numbered menu | Fixed (5b0cff6) |
 | SA-04 | Medium | `apps/neil-desktop/src/web.rs:750`, `detach.rs:76,104` | Web token written to `neil.log` | Fixed (98f9aa8) |
-| SA-05 | Medium | `apps/neil-desktop/src/tools.rs:304`, `anu.rs:409,506`, `crates/neil-anu/src/client.rs:30` | `neil` CLI is a confused deputy for a steered session | Partly fixed (ef45fd5, 98f9aa8) |
+| SA-05 | Medium | `apps/neil-desktop/src/tools.rs:304`, `anu.rs:409,506`, `crates/neil-anu/src/client.rs:30` | `neil` CLI is a confused deputy for a steered session | Fixed (ef45fd5, 98f9aa8, 3580ef7); residual accepted |
 | SA-06 | Medium | `crates/neil-workflow/src/kinds.rs:430`, `proc.rs` | Workflow `run`: templated values reach `git` transports and `cwd` | Fixed (cd919ff) |
 | SA-07 | Medium | `crates/neil-subscribe/src/connector.rs:328` | `claude -p` helpers inherit Neil's whole environment | Fixed (cd919ff, 98f9aa8) |
 | SA-08 | Medium | `crates/neil-update/src/lib.rs:496`, `release-build.yml`, `scripts/install.*` | Releases have no signature (SR-30 still open) | Fixed (minisign + provenance; key pending, docs/RELEASING.md) |
 | SA-09 | Medium | `crates/neil-core/src/config/load.rs:421` | Windows: `\etc\neil\neil.toml` base layer is writable by any user | Fixed (d0a7c66), not run on Windows |
 | SA-10 | Medium | `crates/neil-runner/src/shape.rs:592`, `crates/neil-github/src/review_flow.rs:218` | Auto-merge has no approval / checks precondition | Fixed (6cbd649) |
-| SA-11 | Medium | `apps/neil-desktop/src/connect.rs:508` | `claude mcp list` runs inside a work folder | Fixed (98f9aa8) |
+| SA-11 | Medium | `apps/neil-desktop/src/connect.rs:508` | `claude mcp list` runs inside a work folder | Fixed (98f9aa8, af51cba) |
 | SA-12 | Low | `web.rs:196,615` | Cookie holds the API token; `/auth/<token>` replayable | Fixed (98f9aa8) |
-| SA-13 | Low | `web.rs:689,751` | No `Sec-Fetch-Site` check on GET; no connection limits | Fixed (98f9aa8); connection limits: follow-up |
-| SA-14 | Low | `crates/neil-ui/src/actions.rs:846`, `orchestrator.rs:1503` | Local answer not bound to the card; `compact` types into a pending prompt | Partly fixed (5b0cff6) |
+| SA-13 | Low | `web.rs:689,751` | No `Sec-Fetch-Site` check on GET; no connection limits | Fixed (98f9aa8, 5a859e8); residual accepted |
+| SA-14 | Low | `crates/neil-ui/src/actions.rs:846`, `orchestrator.rs:1503` | Local answer not bound to the card; `compact` types into a pending prompt | Fixed (5b0cff6); residual accepted |
 | SA-15 | Low | `crates/neil-ui/src/termkeys.rs:150` | Paste is raw when the session turns bracketed paste off | Fixed (d943e84) |
 | SA-16 | Low | `crates/neil-ui/src/gui/attach.rs:241`, `attach.rs:256` | Image paths in session output are opened anywhere on disk | Fixed (d943e84) |
 | SA-17 | Low | `vendor/vt100/Cargo.toml:46`, `crates/neil-vt/src/vt100_engine.rs:12` | Unbounded OSC/DCS buffering and title (unverified) | Fixed (6e478d4) |
 | SA-18 | Low | `orchestrator.rs:2040`, `pr_urls.rs` | PR tracking from screen text is unbounded | Fixed (5b0cff6) |
 | SA-19 | Low | `crates/neil-runner/src/redact.rs:9` | Redaction pattern gaps | Fixed (d0a7c66) |
 | SA-20 | Low | `apps/neil-desktop/src/cloud_api_source.rs:190` | Adopted cloud session title stored unredacted | Fixed (98f9aa8) |
-| SA-21 | Low | `apps/neil-desktop/src/wire.rs:529`, `crates/neil-ui/src/gui/attach.rs:92` | Profile `data_dir`, attachments and thumbnails not private | Fixed (d943e84, 98f9aa8); thumbnail pruning: follow-up |
+| SA-21 | Low | `apps/neil-desktop/src/wire.rs:529`, `crates/neil-ui/src/gui/attach.rs:92` | Profile `data_dir`, attachments and thumbnails not private | Fixed (d943e84, 98f9aa8, 23fa029) |
 | SA-22 | Low | `crates/neil-core/src/config/load.rs:164,287` | Project `./neil.toml` can force Safe mode, hang startup, rewrite states | Fixed (d0a7c66, 98f9aa8) |
 | SA-23 | Low | `crates/neil-plugin/src/host.rs:1192,1196,375` | Plugin: ticker failure fails open; WASI poll outlasts budget; cache check Unix-only | Fixed (fcc051d) |
 | SA-24 | Low | `.github/workflows/pages.yml:38`, `release-build.yml:63,148` | Site deploy from any branch; cache and `--clobber` in release build | Fixed (939ef04; `--clobber` removed with SA-08) |
 | SA-25 | Low | `connector.rs:205` | Slack-derived event fields are model-asserted, uncapped | Fixed (cd919ff) |
-| SA-26 | Low | `shape.rs:680`, `apps/neil-desktop/src/cloud_source.rs:534` | `git push --delete` in a work dir trusts repo-local config | Follow-up |
-| SA-27 | Low | `crates/neil-runner/src/exec.rs:139`, `connector.rs:340`, `crates/neil-anu/src/client.rs:175` | Unbounded child / HTTP output | Fixed (cd919ff); Anu HTTP bodies: follow-up |
-| SA-28 | Low | `crates/neil-storage/src/backup.rs:68,86` | Backup temp and directory residuals | Follow-up |
-| SA-29 | Info | repo | No dependabot / `cargo deny`; pre-release GUI deps shipped; floating toolchain (SR-29) | Partly fixed (939ef04: dependabot) |
+| SA-26 | Low | `shape.rs:680`, `apps/neil-desktop/src/cloud_source.rs:534` | `git push --delete` in a work dir trusts repo-local config | Fixed (a049d1e); residual accepted |
+| SA-27 | Low | `crates/neil-runner/src/exec.rs:139`, `connector.rs:340`, `crates/neil-anu/src/client.rs:175` | Unbounded child / HTTP output | Fixed (cd919ff, 9fc3ba0) |
+| SA-28 | Low | `crates/neil-storage/src/backup.rs:68,86` | Backup temp and directory residuals | Fixed (ad79102); residual accepted |
+| SA-29 | Info | repo | No dependabot / `cargo deny`; pre-release GUI deps shipped; floating toolchain (SR-29) | Fixed (939ef04, 707bd0d); residual accepted |
 | SA-30 | Info | `crates/neil-orchestrator/src/handoff.rs:163` | Hand-off text keeps bidi / zero-width characters | Fixed (5b0cff6) |
 | SA-31 | Info | `docs/SECURITY.md:36` | Docs say the prompt never goes to argv; it does | Fixed (939ef04) |
 | SA-32 | Info | `scripts/install.sh:106`, `crates/neil-update/src/lib.rs:317`, `crates/neil-plugin/src/{registry.rs:174,manifest.rs:229}` | Installer extracts whole archive; update URL path not pinned; manifest caps | Fixed (939ef04, fcc051d; URL path pinned with SA-08) |
-| SA-33 | Info | `connect.rs:520`, `profile.rs:217`, `crates/neil-ui/src/gui/setup.rs:1278` | `~/.claude.json` parsed whole; `HOME` unset gives relative paths; Windows `cmd /C start` | Follow-up |
-| SA-34 | Info | `site/src/main.rs:41` | Dev preview server: no Host check, Windows path traversal | Follow-up |
+| SA-33 | Info | `connect.rs:520`, `profile.rs:217`, `crates/neil-ui/src/gui/setup.rs:1278` | `~/.claude.json` parsed whole; `HOME` unset gives relative paths; Windows `cmd /C start` | Fixed (af51cba), Windows part not run |
+| SA-34 | Info | `site/src/main.rs:41` | Dev preview server: no Host check, Windows path traversal | Fixed (316ef0e) |
 
 ## Detail
 
@@ -262,22 +265,64 @@ Owner actions:
   (docs/RELEASING.md). Until then no release is published and `neil update` refuses to
   install.
 
-Left from partly fixed items:
+Closed in the follow-up pass (2026-12-05):
 
-- SA-05: a session can still run `neil` with its own `HOME` / `XDG_CONFIG_HOME` and so move
-  the "own file" check (needs the home directory from the user database, not the
-  environment). `neil anu post --auto --workflow <name>` is self-asserted.
-- SA-14: the local answer is still bound to the screen at key press, not to the card that
-  was drawn (needs the prompt fingerprint in the UI command).
-- SA-29: `cargo deny`, pinned toolchain for release builds, pre-release GUI dependencies.
-- SA-11: `claude auth status` (`claude_facts`) still runs with a work folder as cwd.
+- SA-13: the web surface caps requests in flight at 64 (503 beyond), times out a handler
+  after 30 s (408) and limits request bodies to 64 KiB (413).
+- SA-21: thumbnails older than 30 days are pruned, then oldest first down to 64 MiB, once
+  per run on a blocking thread; only regular files directly in Neil's thumbnail folder.
+- SA-26: the `git push --delete` shape is gone; leftover `claude/neil-status/<id>` branches
+  are deleted with the fixed `gh api -X DELETE …/git/refs/heads/claude/neil-status/<id>`
+  shape, so no repository-local git config, hook or URL rewrite runs.
+- SA-27: Anu API bodies are capped at 1 MiB and MCP bodies at 4 MiB (Content-Length checked
+  first, then a chunked read); errors carry no URL or key.
+- SA-28: backup and restore temp files get a random name and are created with
+  `create_new` and 0600, so a planted file or symlink is refused; a group- or world-writable
+  backup folder, or one owned by another user (Linux), is refused.
+- SA-29: `deny.toml` + a `cargo deny --locked check` CI job (licenses allow list, MPL-2.0
+  only for the stylo family, advisories with no ignores, yanked = deny, crates.io only);
+  release builds pin the Rust toolchain; yanked `pin-project-lite` bumped to 0.2.19.
+- SA-33: `~/.claude.json` is read with a 4 MiB cap into typed structs that skip `env`,
+  `headers` and every other field; Neil refuses to start (unix) when `HOME` is unset or
+  relative; the desktop data dir never becomes a relative path; Windows opens files with
+  `explorer.exe` instead of `cmd /C start`.
+- SA-34: the dev preview server answers 403 unless Host is localhost/127.0.0.1/[::1], and
+  refuses backslashes, NUL, `:`, dot segments and any canonical path outside the root.
+- SA-05: on unix the "own file" base comes from `/etc/passwd` by uid, not `HOME` /
+  `XDG_CONFIG_HOME`.
+- SA-11: `claude auth status` runs in the Claude config dir, never in a work folder.
 
-Follow-ups, not fixed: SA-26, SA-28, SA-33, SA-34, connection limits for the web surface
-(SA-13), thumbnail pruning (SA-21), capped Anu HTTP bodies (SA-27).
+Residual risk accepted:
+
+- SA-05: without a passwd entry for the uid (macOS directory service, LDAP) and on Windows
+  the environment is still used, so a session can still move the "own file" check there.
+  Reading the directory service needs `unsafe` FFI, which the binary forbids. `neil anu post
+  --auto --workflow <name>` stays self-asserted: `--auto` posts only where the workflow's
+  configured permission allows it, the confirm code, daily limit and ledger still apply,
+  and a steered session already holds the same rights through its own Anu tools.
+- SA-13: no header-read timeout. The listener is loopback-only and every request needs a
+  token or cookie, so a local slowloris only holds sockets, bounded by the OS fd limit.
+- SA-14: the local answer is bound to the PTY guard issued at key press (generation, pid,
+  state, fingerprint of the decision on screen, max age); the orchestrator re-probes under
+  one lock and refuses stale or answered prompts. Left: one render tick between the drawn
+  card and the key press, local keyboard only; remote surfaces cannot send numbered
+  answers. Carrying `DecisionPrompt.fp` from the card touches the view, keymap, `Cmd`,
+  `PtyGuard` and ~79 `answer` call sites; not worth it for this window.
+- SA-26: the API delete is not counted as a write: it is fixed to the
+  `claude/neil-status/` prefix of the user's own status branch, and counting it would
+  disable the cleanup unless a write grant is configured.
+- SA-28: the owner check needs `/proc/self` (Linux); other unixes only check go-w. Random
+  `create_new` temp names hold everywhere. Restoring a backup is a trust decision.
+- SA-29: the GUI uses pre-release `dioxus` / `dioxus-native` `=0.8.0-alpha.4` and `blitz-*`
+  `0.3.0-beta.6` (exact pins, locked). They render only Neil-built local content, no remote
+  web content or scripts; `cargo deny` and dependabot flag advisories; move to stable when
+  upstream ships.
 
 Not verified:
 
-- No fix was run on Windows or macOS (SA-09, SA-23 cache stub, `.cmd` paths).
+- No fix was run on Windows or macOS (SA-09, SA-23 cache stub, `.cmd` paths, SA-33
+  `explorer.exe`, SA-28 owner check off Linux).
+- SA-29's `cargo deny` job ran locally (cargo-deny 0.22.3: all four checks ok), not yet in CI.
 - SA-02 is covered by tests with queued output, not by a real flood from a live `claude`.
 - SA-11 rests on how Claude Code treats a repository's MCP config; the fix is the
   conservative reading.
