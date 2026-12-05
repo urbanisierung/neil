@@ -881,6 +881,11 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 None => toast(st, crate::profiles::NO_LINK),
             }
         }
+        Action::OpenLink(link) => vec![Cmd::OpenClaude {
+            link,
+            profile: crate::profiles::active_label(st),
+            by: st.profile.clone(),
+        }],
         Action::OpenClaudeHome => vec![Cmd::OpenClaude {
             link: ClaudeLink::home(),
             profile: crate::profiles::active_label(st),

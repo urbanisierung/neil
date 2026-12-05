@@ -216,6 +216,10 @@ impl ClaudeLink {
     pub fn session(cloud_session_id: &str) -> Option<Self> {
         neil_core::claude_ai::session_url(cloud_session_id).map(|url| Self { url })
     }
+    /// The page of one cloud routine (`None` for anything that is not a valid trigger id).
+    pub fn routine(trigger_id: &str) -> Option<Self> {
+        neil_core::claude_ai::routine_url(trigger_id).map(|url| Self { url })
+    }
     /// The session list of whoever is signed in to the browser.
     pub fn home() -> Self {
         Self {

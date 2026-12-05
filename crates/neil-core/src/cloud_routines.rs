@@ -80,7 +80,7 @@ pub fn valid_trigger_id(t: &str) -> bool {
 
 /// `https://claude.ai/code/routines/<trigger id>`, `None` for an id that is not valid.
 pub fn routine_url(trigger_id: &str) -> Option<String> {
-    valid_trigger_id(trigger_id).then(|| format!("https://claude.ai/code/routines/{trigger_id}"))
+    crate::claude_ai::routine_url(trigger_id)
 }
 
 /// One run as the cache stores it.

@@ -40,6 +40,7 @@ pub mod rail_search;
 pub mod recents;
 pub mod registry;
 pub mod render;
+pub mod routines;
 pub mod search;
 pub mod search_all;
 pub mod setup;

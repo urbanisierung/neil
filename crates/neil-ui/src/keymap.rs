@@ -348,6 +348,8 @@ pub enum Action {
     OpenClaude,
     /// Open claude.ai (the session list of the browser's signed-in account).
     OpenClaudeHome,
+    /// Open this claude.ai page (a routine, or a session Neil has no row for).
+    OpenLink(crate::ClaudeLink),
     /// Browser check (Narro) of the selected session: type / confirm the URL, Enter runs it.
     NarroTest,
     NarroShot,

@@ -59,9 +59,12 @@ pub(crate) fn UpdatesDrawer(v: DrawerView, onaction: EventHandler<Action>) -> El
                 span { class: "updates-close click", title: "close (Esc)",
                     onclick: move |_| onaction.call(Action::ToggleUpdates), "×" }
             }
+            if !v.note.is_empty() {
+                div { class: "upd-origin updates-note", "{v.note}" }
+            }
             if v.rows.is_empty() {
                 div { class: "palette-empty",
-                    "Nothing here yet. Workflow results and what your subscriptions see are listed here, newest first."
+                    "Nothing here yet. Workflow results, what your subscriptions see and the runs of your cloud routines are listed here, newest first."
                 }
             }
             div { class: "updates-list",
@@ -77,7 +80,7 @@ pub(crate) fn UpdatesDrawer(v: DrawerView, onaction: EventHandler<Action>) -> El
                             span { class: "palette-count", "{r.ago}" }
                         }
                         div { class: "upd-origin",
-                            if r.source == Source::Workflow { "{r.origin}" } else { "subscription · {r.origin}" }
+                            if r.source == Source::Subscription { "subscription · {r.origin}" } else { "{r.origin}" }
                         }
                         if !r.detail.is_empty() {
                             div { class: "upd-detail", "{r.detail}" }
@@ -92,6 +95,7 @@ pub(crate) fn UpdatesDrawer(v: DrawerView, onaction: EventHandler<Action>) -> El
                 span { class: "kbd", "j/k" } " move "
                 span { class: "kbd", "Enter" } " open "
                 span { class: "kbd", "f" } " filter "
+                span { class: "kbd", "o" } " claude.ai "
                 span { class: "kbd", "r" } " mark all read "
                 span { class: "kbd", "Esc" } " close"
             }

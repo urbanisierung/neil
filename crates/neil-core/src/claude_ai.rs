@@ -32,9 +32,19 @@ pub fn home_url() -> String {
     format!("https://{HOST}/code")
 }
 
-/// True only for URLs this module builds (exact scheme + host, `/code` or `/code/<id>`).
+/// `https://claude.ai/code/routines/<trigger id>`, `None` for an id that is not valid
+/// ([`crate::cloud_routines::valid_trigger_id`]).
+pub fn routine_url(trigger_id: &str) -> Option<String> {
+    crate::cloud_routines::valid_trigger_id(trigger_id)
+        .then(|| format!("https://{HOST}/code/routines/{trigger_id}"))
+}
+
+/// True only for URLs this module builds (exact scheme + host, `/code`, `/code/<id>` or
+/// `/code/routines/<trigger id>`).
 pub fn is_claude_ai_url(u: &str) -> bool {
     u == home_url()
+        || u.strip_prefix(&format!("https://{HOST}/code/routines/"))
+            .is_some_and(crate::cloud_routines::valid_trigger_id)
         || u.strip_prefix(&format!("https://{HOST}/code/"))
             .is_some_and(valid_session_id)
 }

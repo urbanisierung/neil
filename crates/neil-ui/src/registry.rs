@@ -1220,6 +1220,17 @@ const CORE: &[ActionSpec] = &[
         NO
     ),
     sp!(
+        Action::OpenLink(crate::ClaudeLink::home()),
+        "",
+        "open on claude.ai",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        Some("opened from the Updates drawer (a routine or a run)")
+    ),
+    sp!(
         Action::SwitchProfile(String::new()),
         "",
         "switch profile",
@@ -2112,6 +2123,7 @@ kinds! {
     Action::ToggleProfileFilter => "ToggleProfileFilter",
     Action::OpenClaude => "OpenClaude",
     Action::OpenClaudeHome => "OpenClaudeHome",
+    Action::OpenLink(_) => "OpenLink",
     Action::NarroTest => "NarroTest",
     Action::NarroShot => "NarroShot",
     Action::ToolInfo(_) => "ToolInfo",
