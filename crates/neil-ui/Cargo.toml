@@ -19,8 +19,10 @@ neil-narro.workspace = true
 # The secret typed into the integrations hub is wiped from memory when it is dropped.
 zeroize.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "sync", "time"], optional = true }
-dioxus = { version = "=0.8.0-alpha.4", optional = true }
-dioxus-native = { version = "=0.8.0-alpha.4", optional = true }
+# Default features off: devtools/hot-reload, logger, asset, document and the file-input dialog
+# are unused in neil (size: docs/design/size-2026-12.md).
+dioxus = { version = "=0.8.0-alpha.4", default-features = false, features = ["macro", "html", "signals", "hooks"], optional = true }
+dioxus-native = { version = "=0.8.0-alpha.4", default-features = false, features = ["accessibility", "net", "html", "svg", "system-fonts", "vello-gpu", "apple-font-embolden"], optional = true }
 # The local terminal of the cloud hand-off (a PTY for the user's shell).
 neil-backend = { workspace = true, optional = true }
 # Native folder picker (XDG desktop portal on Linux, no GTK).
