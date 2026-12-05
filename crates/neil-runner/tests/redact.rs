@@ -196,3 +196,85 @@ fn non_secret_flags_are_not_masked() {
         assert_eq!(r.redact(input), input);
     }
 }
+
+#[test]
+fn more_credential_formats_redacted() {
+    let r = Redactor::default();
+    let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r";
+    let npm = format!("npm_{}", "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hJ6");
+    let glpat = format!("glpat{}", "-abcdefghij0123456789_-xy");
+    let aiza = format!("AIza{}", "SyA1234567890abcdefghijklmnopqrstuv");
+    let stripe = format!("sk_{}", "live_51HabcdefGHIJKLmnop0123");
+    let rk = format!("rk_{}", "live_51HabcdefGHIJKLmnop0123");
+    let b64 = "dXNlcjpzdXBlcnNlY3JldA==";
+    for (input, leak) in [
+        (format!("token was {jwt} ok"), jwt.to_string()),
+        (
+            format!("xapp{}", "-1-A0123456789-1234567890-abcdef"),
+            "A0123456789".into(),
+        ),
+        (
+            format!("xoxe{}", "-1-abcdefghijklmnop"),
+            "abcdefghijklmnop".into(),
+        ),
+        (
+            format!("xoxe.xoxp{}", "-1-abcdefghijklmnop"),
+            "abcdefghijklmnop".into(),
+        ),
+        (format!("NPM {npm}"), npm.clone()),
+        (format!("gitlab {glpat}"), glpat.to_string()),
+        (format!("key={aiza}"), aiza.clone()),
+        (format!("stripe {stripe}"), stripe.to_string()),
+        (format!("stripe {rk}"), rk.to_string()),
+        (
+            format!("curl -H 'Authorization: Basic {b64}'"),
+            b64.to_string(),
+        ),
+        (format!("authorization=basic {b64}"), b64.to_string()),
+        (
+            "git clone https://bob:hunter2@git.host/x.git".into(),
+            "hunter2".into(),
+        ),
+        (
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\nAAAABG5vbmU".into(),
+            "b3BlbnNzaC1rZXk".into(),
+        ),
+        ("password = \"two words\"".into(), "words".into()),
+        ("secret: 'my long phrase'".into(), "phrase".into()),
+    ] {
+        let out = r.redact(&input);
+        assert!(!out.contains(&leak), "{input:?} -> {out:?}");
+        assert!(out.contains("[REDACTED]"), "{input:?} -> {out:?}");
+    }
+    // A truncated key block masks to the end of the input, not beyond what came before.
+    let out = r.redact("before -----BEGIN RSA PRIVATE KEY-----\nMIIEow\nmore");
+    assert_eq!(out, "before [REDACTED]");
+    // Quoted JSON stays well-formed.
+    assert_eq!(
+        r.redact(r#"{"client_secret":"s3cr3t","x":"y"}"#),
+        r#"{"client_secret":"[REDACTED]","x":"y"}"#
+    );
+    assert_eq!(
+        r.redact("password = \"two words\" ok"),
+        "password = \"[REDACTED]\" ok"
+    );
+}
+
+#[test]
+fn ordinary_text_survives_the_new_patterns() {
+    let r = Redactor::default();
+    for s in [
+        "a basic understanding of the Authorization header",
+        "Basic authentication is used",
+        "commit 3f786850e387550fdab836ed7e6dc881de23001b fixed it",
+        "see https://example.com/a/b?x=1 and http://localhost:3000/path",
+        "mail alice@example.com or ssh://git@github.com/x/y.git",
+        "the eyJ prefix is base64 of {\"",
+        "npm_config_cache is set; glpat- alone; AIza short; sk_live_ x",
+        "-----BEGIN is how a PEM block starts",
+        "the password is required and the token expires",
+        "user:pass is a form; host:8080 is a port; a@b:c",
+    ] {
+        assert_eq!(r.redact(s), s);
+    }
+}

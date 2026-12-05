@@ -410,7 +410,7 @@ impl Tier {
 }
 
 /// Layer order, weakest first (what `neil config schema` states).
-pub const LAYER_ORDER: &str = "default < /etc/neil/neil.toml (system) < user config < ./neil.toml (project, restricted to CWD_ALLOWED) < $NEIL_CONFIG < --config";
+pub const LAYER_ORDER: &str = "default < /etc/neil/neil.toml (system, Unix only) < user config < ./neil.toml (project, restricted to CWD_ALLOWED) < $NEIL_CONFIG < --config";
 
 /// The rule that keeps credentials out of files.
 pub const SECRET_RULE: &str = "Never write tokens, passwords or API keys into any config file; store them with `neil secret set`.";

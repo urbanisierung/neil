@@ -156,7 +156,13 @@ pub struct Loaded {
     pub ignored: Vec<String>,
     /// Which layer set each key (see [`super::origin::Origins`]).
     pub origins: super::origin::Origins,
+    /// A project `./neil.toml` that was skipped (unreadable, too large, not a regular file,
+    /// invalid): one line each. A broken project file never stops Neil.
+    pub warnings: Vec<String>,
 }
+
+/// Largest project `./neil.toml` that is read.
+pub const PROJECT_MAX_BYTES: u64 = 256 * 1024;
 
 /// What a `neil.toml` in the working directory (e.g. inside a cloned repository) may set:
 /// display and narrowing settings only (never `notify` or `attention`, which decide what
@@ -167,7 +173,8 @@ pub struct Loaded {
 pub const CWD_ALLOWED: &[&str] = &[
     "global.max_concurrent_sessions",
     "light.*",
-    "thresholds.*",
+    // `thresholds.*` is not allowed: no direction is safe for every field (poll_secs = 0
+    // spins, auto_archive_after_secs = 0 rewrites states), so only your own config sets them.
     "overlay.*",
     "state.*",
     "flow.*",
@@ -262,26 +269,111 @@ pub fn load_outcome(paths: &[PathBuf]) -> Result<Loaded, Vec<Located>> {
 
 /// [`load_outcome`] with an explicit environment (decides which layer each path is).
 pub fn load_outcome_with(paths: &[PathBuf], env: EnvFn<'_>) -> Result<Loaded, Vec<Located>> {
+    load_inner(paths, env, false)
+}
+
+/// [`load_outcome_with`] plus a check of the merged config. When the check fails only
+/// because of the project `./neil.toml`, that layer is skipped with a warning instead.
+pub fn load_outcome_checked(
+    paths: &[PathBuf],
+    env: EnvFn<'_>,
+    check: &dyn Fn(&Config) -> Result<(), Vec<ConfigError>>,
+) -> Result<Loaded, Vec<Located>> {
+    let l = load_inner(paths, env, false)?;
+    let project = l.layers.iter().any(|p| p == Path::new("neil.toml"));
+    let Err(es) = check(&l.cfg) else { return Ok(l) };
+    if !project {
+        return Ok(l);
+    }
+    let without = load_inner(paths, env, true)?;
+    if check(&without.cfg).is_err() {
+        // Not the project file's doing: report the real problems.
+        return Ok(l);
+    }
+    let mut without = without;
+    without.warnings.push(format!(
+        "./neil.toml: skipped, it makes the config invalid ({})",
+        es.first().map(|e| e.to_string()).unwrap_or_default()
+    ));
+    Ok(without)
+}
+
+/// Reads a project file only when it is a regular file (a symlink to one is fine) of at
+/// most [`PROJECT_MAX_BYTES`]. `Ok(None)` = absent. Never opens a FIFO or device.
+fn read_project(p: &Path) -> Result<Option<String>, String> {
+    use std::io::Read;
+    let md = match std::fs::metadata(p) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("unreadable ({e})")),
+    };
+    if !md.is_file() {
+        return Err("not a regular file".into());
+    }
+    if md.len() > PROJECT_MAX_BYTES {
+        return Err(format!("too large (over {} KiB)", PROJECT_MAX_BYTES / 1024));
+    }
+    let mut buf = Vec::new();
+    std::fs::File::open(p)
+        .and_then(|f| f.take(PROJECT_MAX_BYTES + 1).read_to_end(&mut buf))
+        .map_err(|e| format!("unreadable ({e})"))?;
+    if buf.len() as u64 > PROJECT_MAX_BYTES {
+        return Err(format!("too large (over {} KiB)", PROJECT_MAX_BYTES / 1024));
+    }
+    String::from_utf8(buf)
+        .map(Some)
+        .map_err(|_| "not UTF-8".into())
+}
+
+fn load_inner(
+    paths: &[PathBuf],
+    env: EnvFn<'_>,
+    skip_project: bool,
+) -> Result<Loaded, Vec<Located>> {
     let kinds = super::origin::classify_paths(paths, env);
     let mut origins = super::origin::Origins::default();
     let mut acc: Option<Config> = None;
     let mut layers = Vec::new();
     let mut errs = Vec::new();
     let mut ignored = Vec::new();
+    let mut warnings = Vec::new();
     for (p, kind) in paths.iter().zip(kinds) {
+        let project = p.as_path() == Path::new("neil.toml");
+        if project && skip_project {
+            continue;
+        }
         let located = |line, col, err| Located {
             file: Some(p.clone()),
             line,
             col,
             err,
         };
-        let s = match std::fs::read_to_string(p) {
-            Ok(s) => s,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => {
-                let err = ConfigError::Io(format!("{}: {e}", p.display()));
-                errs.push(located(None, None, err));
-                continue;
+        // A broken project file is a warning, any other layer an error.
+        let mut fail = |loc: Located| {
+            if project {
+                warnings.push(format!("./neil.toml: skipped ({loc})"));
+            } else {
+                errs.push(loc);
+            }
+        };
+        let s = if project {
+            match read_project(p) {
+                Ok(Some(s)) => s,
+                Ok(None) => continue,
+                Err(m) => {
+                    warnings.push(format!("./neil.toml: skipped, {m}"));
+                    continue;
+                }
+            }
+        } else {
+            match std::fs::read_to_string(p) {
+                Ok(s) => s,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => {
+                    let err = ConfigError::Io(format!("{}: {e}", p.display()));
+                    fail(located(None, None, err));
+                    continue;
+                }
             }
         };
         let mut c = match load_str(&s) {
@@ -291,18 +383,18 @@ pub fn load_outcome_with(paths: &[PathBuf], env: EnvFn<'_>) -> Result<Loaded, Ve
                     ConfigError::Parse { line, col, .. } => (Some(*line), Some(*col)),
                     _ => (None, None),
                 };
-                errs.push(located(line, col, err));
+                fail(located(line, col, err));
                 continue;
             }
         };
-        if p.as_path() == Path::new("neil.toml") {
+        if project {
             match restrict_cwd(&s, acc.as_ref()) {
                 Ok((r, ig)) => {
                     c = r;
                     ignored.extend(ig);
                 }
                 Err(err) => {
-                    errs.push(located(None, None, err));
+                    fail(located(None, None, err));
                     continue;
                 }
             }
@@ -330,6 +422,7 @@ pub fn load_outcome_with(paths: &[PathBuf], env: EnvFn<'_>) -> Result<Loaded, Ve
         source,
         ignored,
         origins,
+        warnings,
     })
 }
 
@@ -417,10 +510,19 @@ pub fn user_config_path(env: EnvFn<'_>) -> Option<PathBuf> {
     user_paths(env).into_iter().next()
 }
 
-/// Layer paths, weakest first: `/etc`, user level, `./neil.toml`, `NEIL_CONFIG`, then the
+/// Layer paths, weakest first: `/etc` (Unix only), user level, `./neil.toml`, `NEIL_CONFIG`, then the
 /// explicit `--config` (which therefore wins).
 pub fn default_paths_from(explicit: Option<&Path>, env: EnvFn<'_>) -> Vec<PathBuf> {
-    let mut v = vec![PathBuf::from("/etc/neil/neil.toml")];
+    layer_paths(cfg!(unix), explicit, env)
+}
+
+/// [`default_paths_from`] for a given OS family. The `/etc` layer is Unix only: on Windows
+/// `\etc\neil` is a plain folder any user can create, and the first layer wins `claude_bin`.
+pub(crate) fn layer_paths(unix: bool, explicit: Option<&Path>, env: EnvFn<'_>) -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if unix {
+        v.push(PathBuf::from("/etc/neil/neil.toml"));
+    }
     v.extend(user_paths(env));
     v.push(PathBuf::from("neil.toml"));
     if let Some(c) = env("NEIL_CONFIG").filter(|v| !v.is_empty()) {
@@ -434,4 +536,19 @@ pub fn default_paths_from(explicit: Option<&Path>, env: EnvFn<'_>) -> Vec<PathBu
 
 pub fn default_paths(explicit: Option<&Path>) -> Vec<PathBuf> {
     default_paths_from(explicit, &|k| std::env::var_os(k))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_layer_is_unix_only() {
+        let env = |k: &str| (k == "HOME").then(|| OsString::from("/h"));
+        let etc = PathBuf::from("/etc/neil/neil.toml");
+        assert_eq!(layer_paths(true, None, &env).first(), Some(&etc));
+        let w = layer_paths(false, None, &env);
+        assert!(!w.contains(&etc), "{w:?}");
+        assert!(w.contains(&PathBuf::from("neil.toml")));
+    }
 }

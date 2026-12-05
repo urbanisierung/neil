@@ -9,13 +9,23 @@ const MASK: &str = "[REDACTED]";
 static PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
     let p = |re: &str, rep: &'static str| (Regex::new(re).expect("static regex"), rep);
     vec![
+        // A block cut by a clip has no END line: mask to the end of the input then.
         p(
-            r"-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----",
+            r"-----BEGIN [A-Z0-9 ]+-----[\s\S]*?(?:-----END [A-Z0-9 ]+-----|\z)",
             MASK,
         ),
         p(r"github_pat_[A-Za-z0-9_]{10,}", MASK),
         p(r"\bgh[pousr]_[A-Za-z0-9]{10,}", MASK),
-        p(r"\bxox[baprs]-[A-Za-z0-9-]{6,}", MASK),
+        p(r"\b(?:xox[baprse]|xapp)-[A-Za-z0-9-]{6,}", MASK),
+        p(r"\bnpm_[A-Za-z0-9]{36}\b", MASK),
+        p(r"\bglpat-[A-Za-z0-9_-]{20,}", MASK),
+        p(r"\bAIza[0-9A-Za-z_-]{35}", MASK),
+        p(r"\b[sr]k_live_[A-Za-z0-9]{10,}", MASK),
+        // JWT: three base64url parts, the first two start like `{"`.
+        p(
+            r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+            MASK,
+        ),
         p(r"\bsk-ant-[A-Za-z0-9_-]{6,}", MASK),
         p(r"\bsk-[A-Za-z0-9_-]{12,}", MASK),
         p(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", MASK),
@@ -23,9 +33,25 @@ static PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
         // Neil's web surface launch token (`/auth/<64 hex>`).
         p(r"(/auth/)[0-9a-fA-F]{64}\b", "${1}[REDACTED]"),
         p(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]+", "${1} [REDACTED]"),
+        // Only after `authorization`: "basic" alone is an ordinary word.
         p(
-            r#"(?i)([A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key)[A-Za-z0-9_-]*"?\s*[=:]\s*"?)[^\s"'&,;}\]]+"#,
+            r#"(?i)(authorization["']?\s*[=:]\s*["']?basic\s+)[A-Za-z0-9+/_=-]+"#,
             "${1}[REDACTED]",
+        ),
+        // `scheme://user:pass@host`; a bare `user@host` (ssh://git@...) is not a secret.
+        p(
+            r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/@:]+:[^\s/@]+@",
+            "${1}[REDACTED]@",
+        ),
+        p(
+            r#"(?i)([A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key)[A-Za-z0-9_-]*"?\s*[=:]\s*["']?)[^\s"'&,;}\]]+"#,
+            "${1}[REDACTED]",
+        ),
+        // A quoted value with spaces: the rule above masked its first word, so take the rest
+        // up to the closing quote (keeps the quotes, JSON stays well-formed).
+        p(
+            r#"(?i)([A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key)[A-Za-z0-9_-]*"?\s*[=:]\s*["'])\[REDACTED\][^"'\n]+(["'])"#,
+            "${1}[REDACTED]${2}",
         ),
         // A secret-like flag with its value after a space: `--token abc`, `--api-key "a b"`.
         // A value that starts with `-` is the next flag, so `--token-stdin --json` is left alone.

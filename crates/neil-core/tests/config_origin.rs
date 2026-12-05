@@ -75,14 +75,14 @@ fn run_all() {
     assert_eq!(l.origins.of("repos:x/y").layer, Layer::Default);
     std::fs::remove_file(r.root.join("proj/neil.toml")).unwrap();
 
-    // Scalar keys; the project value wins when allowed, and is skipped when not.
+    // Scalar keys; a project value is skipped unless allowed (thresholds and data_dir are not).
     r.write(
         &r.user(),
         "[thresholds]\npoll_secs = 7\n[global]\ndata_dir = \"/x\"\n",
     );
     r.project("[thresholds]\npoll_secs = 3\n[global]\ndata_dir = \"/evil\"\n");
     let l = r.load(None, None);
-    assert_eq!(l.origins.of("thresholds.poll_secs").layer, Layer::Project);
+    assert_eq!(l.origins.of("thresholds.poll_secs").layer, Layer::User);
     assert_eq!(l.origins.of("global.data_dir").layer, Layer::User);
     std::fs::remove_file(r.root.join("proj/neil.toml")).unwrap();
 

@@ -131,11 +131,18 @@ fn cwd_neil_toml_allowed_keys_apply_and_notes_name_the_rest() {
             .unwrap();
     assert_eq!(
         l.1,
-        vec!["global.claude_bin".to_string(), "notify".to_string()]
+        vec![
+            "global.claude_bin".to_string(),
+            "notify".to_string(),
+            "thresholds".to_string()
+        ]
     );
     assert_eq!(l.0.global.claude_bin, "/usr/bin/claude");
     assert_eq!(l.0.global.max_concurrent_sessions, 2);
-    assert_eq!(l.0.thresholds.poll_secs, 3);
+    assert_eq!(
+        l.0.thresholds.poll_secs, 7,
+        "project thresholds are ignored"
+    );
     assert!(l.0.notify.enabled, "project notify.* is ignored");
     assert_eq!(l.0.prompts.base, "be careful");
     let n = ignored_note(&l.1, Some(Path::new("/h/.config/neil/neil.toml"))).unwrap();
