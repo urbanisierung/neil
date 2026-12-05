@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod artifacts;
 mod backup;
 mod bulk;
 mod db;
@@ -19,6 +20,7 @@ mod subs;
 mod threads;
 mod usage;
 
+pub use artifacts::ArtifactRow;
 pub use backup::{
     AppLock, BackupError, Busy, backup_file, backup_name, restore, rotate, schema_version, verify,
 };

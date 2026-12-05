@@ -21,6 +21,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0016_session_prompt.sql"),
     include_str!("../migrations/0017_last_seen.sql"),
     include_str!("../migrations/0018_cloud_routines.sql"),
+    include_str!("../migrations/0019_artifacts.sql"),
 ];
 
 /// Idempotent, transactional; refuses a database newer than this binary. Returns resulting version.
