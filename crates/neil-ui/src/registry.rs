@@ -1057,17 +1057,6 @@ const CORE: &[ActionSpec] = &[
         NO
     ),
     sp!(
-        Action::SendFeedback,
-        "send_feedback",
-        "send feedback to Neil (a bug, a feature, an idea)",
-        &[],
-        G,
-        true,
-        NO,
-        NOL,
-        NO
-    ),
-    sp!(
         Action::OpenHelp,
         "",
         "keys tab of the help overlay",
