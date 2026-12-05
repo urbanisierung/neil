@@ -461,3 +461,40 @@ fn members_of_stops() {
     assert_eq!(members(&t, &cx, &Stop::Group("acme/api".into())).len(), 4);
     assert_eq!(members(&t, &cx, &Stop::Head(Section::Needs)), vec![id("n")]);
 }
+
+#[test]
+fn since_left_counts_seen_sessions_that_changed_after() {
+    let f = |bucket: Bucket, last_change: i64, seen: Option<i64>| Fact {
+        bucket,
+        last_change,
+        seen,
+        ..Default::default()
+    };
+    let mut facts = Facts::new();
+    facts.insert("a".parse().unwrap(), f(Bucket::Needs, 200, Some(100)));
+    facts.insert("b".parse().unwrap(), f(Bucket::Moving, 300, Some(100)));
+    facts.insert("c".parse().unwrap(), f(Bucket::Moving, 300, Some(100)));
+    facts.insert("d".parse().unwrap(), f(Bucket::Quiet, 50, Some(100)));
+    facts.insert("e".parse().unwrap(), f(Bucket::Stuck, 300, None));
+    assert_eq!(
+        since_left(&facts).as_deref(),
+        Some("Since you left: 1 asks you · 2 changed")
+    );
+    facts.clear();
+    facts.insert("d".parse().unwrap(), f(Bucket::Quiet, 50, Some(100)));
+    assert_eq!(since_left(&facts), None);
+}
+
+#[test]
+fn waiting_by_profile_counts_asking_sessions() {
+    let mut a = sv("a", Light::Red, "needs_me");
+    a.profile = "work".into();
+    let mut b = sv("b", Light::Red, "cloud_waiting");
+    b.profile = "personal".into();
+    let mut c = sv("c", Light::Green, "working");
+    c.profile = "personal".into();
+    assert_eq!(
+        crate::profiles::waiting_by_profile(&[a, b, c]),
+        vec![("personal".to_string(), 1), ("work".to_string(), 1)]
+    );
+}

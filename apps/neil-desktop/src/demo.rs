@@ -1281,6 +1281,9 @@ pub async fn run() -> Result<ExitCode> {
             )?;
             if quiet && i % 4 >= 2 {
                 seen.push((id, now - ago + 60));
+            } else if !quiet && i % 5 == 0 {
+                // seen before its newest change: counted in "since you left" (WP10)
+                seen.push((id, now - ago - 600));
             }
         }
         w.db.set_last_seen(&seen)?;
@@ -1394,6 +1397,13 @@ pub async fn run() -> Result<ExitCode> {
 
     let stop = CancellationToken::new();
     tokio::spawn(w.orchestrator.clone().run(stop.clone()));
+    // The footer's source ages (WP8): the demo's cloud source reads fine every 20 s.
+    tokio::spawn(async {
+        loop {
+            neil_core::sync_status::ok("cloud", time::OffsetDateTime::now_utc().unix_timestamp());
+            tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+        }
+    });
     #[cfg(feature = "web")]
     if web_port.is_some() {
         tokio::spawn(crate::web::serve(w.clone(), stop.clone()));

@@ -9,7 +9,12 @@ use crate::{
 use dioxus::prelude::*;
 
 #[component]
-pub fn BriefPane(b: BriefView, onaction: EventHandler<Action>) -> Element {
+pub fn BriefPane(
+    b: BriefView,
+    /// Under 1100 px: the inspector's facts in one line (D20).
+    context: Option<String>,
+    onaction: EventHandler<Action>,
+) -> Element {
     let h = b.header.clone();
     rsx! {
         div { class: "header brief-head",
@@ -18,6 +23,9 @@ pub fn BriefPane(b: BriefView, onaction: EventHandler<Action>) -> Element {
             span { class: "tag {h.chip_tone}", "{h.chip}" }
             span { class: "spacer" }
             span { class: "meta brief-meta", "{h.meta}" }
+        }
+        if let Some(c) = context {
+            div { class: "brief-context", "{c}" }
         }
         div { class: "brief",
             if let Some(v) = b.verdict.clone() {

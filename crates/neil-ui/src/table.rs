@@ -161,10 +161,22 @@ pub fn table(
         }
         Stop::Head(sec) | Stop::More(sec) => {
             let verdict = match sec {
-                Section::Needs => format!(
-                    "{} for you.",
-                    plural(ids.len(), "session waits", "sessions wait")
-                ),
+                Section::Needs => {
+                    let perms = ids.iter().filter(|id| get(id).permission).count();
+                    let asks = ids.len() - perms;
+                    let mut v = format!(
+                        "{} for you.",
+                        plural(ids.len(), "session waits", "sessions wait")
+                    );
+                    if perms > 0 {
+                        v.push_str(&format!(
+                            " {}, {}.",
+                            plural(asks, "asks a question", "ask a question"),
+                            plural(perms, "needs a permission", "need a permission")
+                        ));
+                    }
+                    v
+                }
                 Section::Stuck => format!(
                     "{}.",
                     plural(ids.len(), "session is stuck", "sessions are stuck")
@@ -381,5 +393,64 @@ mod tests {
         );
         assert_eq!(t.verdict, "1 ready for review. Oldest 3d.");
         assert_eq!(t.primary, Some(Primary::Prs));
+    }
+
+    #[test]
+    fn waiting_table_splits_questions_and_permissions() {
+        let mut f = Facts::new();
+        let mut ids = vec![];
+        for (i, perm) in [false, false, true].into_iter().enumerate() {
+            let k = id(&format!("w{i}"));
+            f.insert(
+                k.clone(),
+                Fact {
+                    bucket: Bucket::Needs,
+                    permission: perm,
+                    since: 100 + i as i64,
+                    ..Fact::default()
+                },
+            );
+            ids.push(k);
+        }
+        let t = table(
+            &Stop::Head(Section::Needs),
+            &ids,
+            &f,
+            &BTreeSet::new(),
+            1000,
+            10,
+        );
+        assert_eq!(
+            t.verdict,
+            "3 sessions wait for you. 2 ask a question, 1 needs a permission."
+        );
+    }
+
+    #[test]
+    fn permission_prompts() {
+        use neil_core::Event;
+        let ev = |kind: &str, data: serde_json::Value| Event {
+            id: 1,
+            session_id: id("s"),
+            ts: time::OffsetDateTime::from_unix_timestamp(1).unwrap(),
+            kind: kind.into(),
+            data,
+        };
+        let q = ev(
+            "vt.decision",
+            serde_json::json!({"question": "Which palette for the charts?"}),
+        );
+        let p = ev(
+            "vt.decision",
+            serde_json::json!({"question": "Do you want to run cargo test?"}),
+        );
+        let c = ev(
+            "session.cloud_status",
+            serde_json::json!({"pending_action": "Bash: npm ci"}),
+        );
+        assert!(!crate::needs::is_permission(&[q]));
+        assert!(crate::needs::is_permission(&[p]));
+        assert!(crate::needs::is_permission(&[c]));
+        assert!(!crate::needs::is_permission(&[]));
     }
 }

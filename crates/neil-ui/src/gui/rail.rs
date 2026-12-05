@@ -13,7 +13,7 @@ fn title_px(r: &FleetRow, compact: bool) -> f32 {
     let rail = if compact {
         200.0
     } else {
-        crate::Layout::LEFT_PX as f32
+        crate::Layout::rail() as f32
     };
     rail - 24.0
         - 16.0

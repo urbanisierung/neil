@@ -121,6 +121,19 @@ pub struct Fact {
     pub branch: Option<String>,
     pub title: String,
     pub archived: bool,
+    /// A waiting session that needs a permission, not an answer (§3.3 bucket table).
+    pub permission: bool,
+}
+
+/// Marks the waiting sessions whose prompt is a permission (see `needs::is_permission`):
+/// their sub-line says so and the bucket table counts them apart.
+pub fn mark_permissions(facts: &mut Facts, perms: &std::collections::BTreeSet<SessionId>) {
+    for (id, f) in facts.iter_mut() {
+        f.permission = f.bucket == Bucket::Needs && perms.contains(id);
+        if f.permission {
+            f.cause = "needs a permission".into();
+        }
+    }
 }
 
 pub type Facts = HashMap<SessionId, Fact>;
@@ -281,6 +294,7 @@ pub fn facts(
                 branch: v.branch.clone(),
                 title: clean_title(&v.title),
                 archived: v.archived,
+                permission: false,
             };
             (v.facts.id.clone(), f)
         })
@@ -750,6 +764,35 @@ pub fn members(tree: &[FleetRow], cx: &Cx, stop: &Stop) -> Vec<SessionId> {
         });
     }
     out
+}
+
+/// Round 3 WP10: what changed since you last looked, once per start: sessions you have seen
+/// whose newest change is later, by bucket. `None` when nothing changed.
+pub fn since_left(facts: &Facts) -> Option<String> {
+    let mut n = [0usize; 4];
+    for f in facts.values().filter(|f| !f.archived) {
+        let Some(seen) = f.seen else { continue };
+        if f.last_change <= seen {
+            continue;
+        }
+        n[match f.bucket {
+            Bucket::Needs => 0,
+            Bucket::Stuck => 1,
+            Bucket::Ready => 2,
+            Bucket::Moving | Bucket::Quiet => 3,
+        }] += 1;
+    }
+    let parts: Vec<String> = [
+        (n[0], "asks you", "ask you"),
+        (n[1], "is stuck", "are stuck"),
+        (n[2], "is ready for review", "are ready for review"),
+        (n[3], "changed", "changed"),
+    ]
+    .into_iter()
+    .filter(|(c, ..)| *c > 0)
+    .map(|(c, one, many)| format!("{c} {}", if c == 1 { one } else { many }))
+    .collect();
+    (!parts.is_empty()).then(|| format!("Since you left: {}", parts.join(" · ")))
 }
 
 /// `g` (§4): next that needs you, then stuck; cycles.

@@ -404,11 +404,17 @@ fn read_board(
     // at the end of the rail. "This profile only" narrows what the board is built from.
     let shown = crate::profiles::narrow(&v, narrow);
     let board = view::archive_drawer((h.build)(&shown, filter), &archived);
+    // Since when each waits, and which wait for a permission (round 3 §3.3 bucket table).
+    let mut perms = std::collections::BTreeSet::new();
     let waits = board
         .needs_me
         .iter()
         .filter_map(|id| {
-            let t = crate::inbox::waiting_since(&(h.detail)(id).events)?;
+            let events = (h.detail)(id).events;
+            if crate::needs::is_permission(&events) {
+                perms.insert(id.clone());
+            }
+            let t = crate::inbox::waiting_since(&events)?;
             Some((id.clone(), t))
         })
         .collect();
@@ -435,7 +441,8 @@ fn read_board(
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
-    let rail = crate::rail::facts(&v, &waits, &narrow.seen_mem, now);
+    let mut rail = crate::rail::facts(&v, &waits, &narrow.seen_mem, now);
+    crate::rail::mark_permissions(&mut rail, &perms);
     BoardRead {
         rail,
         now,
@@ -989,6 +996,11 @@ fn Main() -> Element {
                     }
                     // Views carry ages, overlay flags and PRs: refresh when a read differs
                     // (an unconditional set would re-render the whole app on every read).
+                    // WP8: waiting sessions per profile, for the profile control.
+                    let waiting = crate::profiles::waiting_by_profile(&v);
+                    if ui.peek().waiting_by_profile != waiting {
+                        ui.write().waiting_by_profile = waiting;
+                    }
                     if !crate::model::same_views(&views.peek(), &v) {
                         views.set(v);
                     }
@@ -1078,6 +1090,15 @@ fn Main() -> Element {
                     }
                 }
                 if slow_due {
+                    // WP8: source ages for the footer (in memory; changes once a minute).
+                    let t = now();
+                    let ages: Vec<_> = neil_core::sync_status::snapshot()
+                        .iter()
+                        .map(|s| neil_core::sync_status::label(s, t))
+                        .collect();
+                    if ui.peek().source_ages != ages {
+                        ui.write().source_ages = ages;
+                    }
                     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
                     let dir =
                         neil_core::config::expand_home(&h.cfg.global.data_dir, home.as_deref());
@@ -2040,14 +2061,10 @@ fn Main() -> Element {
             let z = ui.peek().zoom;
             let (x, y) = *pointer.lock().unwrap_or_else(|e| e.into_inner());
             let (x, y) = (crate::zoom::unzoom(x, z), crate::zoom::unzoom(y, z));
-            let rail = if fit.peek().compact {
-                200.0
-            } else {
-                crate::Layout::LEFT_PX as f32
-            };
+            let rail = fit.peek().left as f32;
             let sz = wheel_win.surface_size();
             let w = crate::zoom::unzoom(sz.width as f32 / wheel_win.scale_factor() as f32, z);
-            let inspector = fit.peek().inspector && x > w - crate::Layout::RIGHT_PX as f32;
+            let inspector = fit.peek().inspector && x > w - fit.peek().right as f32;
             if x < rail {
                 let px = *fleet_px.peek();
                 view::scroll_fleet(&mut ui.write(), px, if up { -steps } else { steps });
@@ -2517,13 +2534,23 @@ fn Main() -> Element {
     let fit = fit();
     // A view other than Sessions draws from its screen; its footer is its own.
     let screen = (st.view != ViewId::Sessions).then(|| crate::views::screen(&st, st.view, &keymap));
+    // WP8: one age per source at the right; at most 6 hints in the room left.
+    let ages = st.source_ages.clone();
+    let ages_px: f32 = ages
+        .iter()
+        .map(|(t, _)| t.chars().count() as f32 * 6.6 + 16.0)
+        .sum();
     let foot = crate::hints::fit_hints(
-        match &screen {
-            Some(s) if !matches!(st.mode, Mode::ViewEdit) => s.footer.clone(),
-            _ => view::footer_hints(&st, &keymap, &h.cfg, view.as_ref(), live),
+        {
+            let mut hs = match &screen {
+                Some(s) if !matches!(st.mode, Mode::ViewEdit) => s.footer.clone(),
+                _ => view::footer_hints(&st, &keymap, &h.cfg, view.as_ref(), live),
+            };
+            hs.truncate(crate::hints::MAX_FOOTER_HINTS);
+            hs
         },
         view::mode_label(&st),
-        foot_w(),
+        (foot_w() - ages_px).max(200.0),
         true,
     );
     // Cloud hand-off: the request card and the local terminal of the selected session.
@@ -2595,6 +2622,22 @@ fn Main() -> Element {
         }
         None => details,
     };
+    // D20: under 1100 px the inspector is one context line under the brief header.
+    let brief_context = (briefed && !fit.inspector).then(|| {
+        let mut parts: Vec<String> = details
+            .iter()
+            .filter(|(k, _)| k != "Parent")
+            .map(|(k, v)| match k.as_str() {
+                "Started" => format!("started {v}"),
+                "Asked" => format!("asked {v}"),
+                _ => v.clone(),
+            })
+            .collect();
+        if let Some(v) = view.as_ref().filter(|v| !v.profile.is_empty()) {
+            parts.push(crate::profiles::label_of(&st, &v.profile));
+        }
+        parts.join(" · ")
+    });
     if briefed {
         acts.retain(|c| matches!(c.action, Action::TogglePin | Action::Snooze));
     }
@@ -2769,6 +2812,10 @@ fn Main() -> Element {
         });
     }
     let toast = st.toast.clone();
+    let since_left = st
+        .since_left
+        .clone()
+        .filter(|_| st.view == ViewId::Sessions);
     let setup_view = setup_sig
         .read()
         .as_ref()
@@ -2811,7 +2858,7 @@ fn Main() -> Element {
     rsx! {
         style { {CSS} }
         div {
-            class: if fit.compact { "app compact{theme}" } else { "app{theme}" },
+            class: format!("app {}{}{theme}", fit.class, if fit.compact { " compact" } else { "" }),
             div { class: "topbar",
                 span { class: "brand", "Neil" }
                 for t in bar.tabs {
@@ -2861,7 +2908,7 @@ fn Main() -> Element {
             }
             if let Some(scr) = screen {
                 {{
-                    let cw = (st.win_w - crate::Layout::LEFT_PX as f32 - if fit.inspector { crate::Layout::RIGHT_PX as f32 + 24.0 } else { 0.0 } - 32.0).max(160.0);
+                    let cw = (st.win_w - fit.left as f32 - if fit.inspector { fit.right as f32 + 24.0 } else { 0.0 } - 32.0).max(160.0);
                     super::views::body(scr, fit.inspector, cw, super::chart::theme(&st), EventHandler::new(move |a| dispatch.call(a)))
                 }}
             } else {
@@ -2913,6 +2960,9 @@ fn Main() -> Element {
                     if let Some(t) = table_now.clone() {
                         super::table::TableView { t, onaction: move |a| dispatch.call(a) }
                     } else {
+                    if let Some(t) = since_left {
+                        div { class: "since-left", "{t}" }
+                    }
                     if let Some(hd) = hdr.filter(|_| brief_v.is_none()) {
                         div { class: "header",
                             Dot { light: hd.light }
@@ -2954,7 +3004,7 @@ fn Main() -> Element {
                         super::attach::AttachBar { id, items: staged.clone() }
                     }
                     if let Some(b) = brief_v {
-                        super::brief::BriefPane { b, onaction: move |a| dispatch.call(a) }
+                        super::brief::BriefPane { b, context: brief_context.clone(), onaction: move |a| dispatch.call(a) }
                     } else if let Some(t) = snap {
                         Terminal {
                             html: view::mark_match(t.html, st.search.as_str(), &st.search_matches, st.search_hit, t.back),
@@ -3024,6 +3074,18 @@ fn Main() -> Element {
             div { class: "footer",
                 span { class: "mode", "{view::mode_label(&st)}" }
                 Hints { hints: foot.hints, show: foot.show }
+                span { class: "spacer" }
+                for (i, (t, tone)) in ages.into_iter().enumerate() {
+                    span {
+                        key: "{i}",
+                        class: match tone {
+                            neil_core::sync_status::Tone::Quiet => "src-age",
+                            neil_core::sync_status::Tone::Stale => "src-age stale",
+                            neil_core::sync_status::Tone::Failed => "src-age failed",
+                        },
+                        "{t}"
+                    }
+                }
             }
             if let (Some(t), false) = (toast.clone(), toast_top) {
                 div {

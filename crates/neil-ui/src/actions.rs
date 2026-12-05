@@ -375,7 +375,10 @@ fn reduce_from(st: &mut UiState, a: Action, ctx: &ReduceCtx, palette: bool) -> V
         None => reduce_inner(st, a, ctx),
     };
     drop_stale_line(st);
+    // WP10: the first move by an action ends the start view ("since you left", start pick).
     if st.selected != was {
+        st.start_settled = true;
+        st.since_left = None;
         on_selection_changed(st);
     }
     crate::textfield::sync(st, ctx.cfg);
@@ -2494,6 +2497,10 @@ pub fn set_board(st: &mut UiState, all: Board) {
     st.collapsed
         .extend(now_folded.difference(&was_folded).cloned());
     st.all = all;
+    if !st.since_left_done && !st.rail.is_empty() {
+        st.since_left_done = true;
+        st.since_left = crate::rail::since_left(&st.rail);
+    }
     rederive(st);
     if was.is_some() && st.selected != was {
         st.mark_jumped();

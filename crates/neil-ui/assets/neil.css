@@ -80,9 +80,9 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 
 /* panes */
 .body { display: flex; flex-direction: row; flex: 1; min-height: 0; }
-.left { width: 280px; flex: none; display: flex; flex-direction: column; background: var(--cv-bg-panel); border-right: 1px solid var(--cv-border); overflow: hidden; }
+.left { width: 300px; flex: none; display: flex; flex-direction: column; background: var(--cv-bg-panel); border-right: 1px solid var(--cv-border); overflow: hidden; }
 .center { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--cv-bg); }
-.right { width: 300px; flex: none; background: var(--cv-bg-panel); border-left: 1px solid var(--cv-border); overflow: hidden; padding: 0 var(--cv-s3) var(--cv-s3); }
+.right { width: 280px; flex: none; background: var(--cv-bg-panel); border-left: 1px solid var(--cv-border); overflow: hidden; padding: 0 var(--cv-s3) var(--cv-s3); }
 .section-label { flex: none; padding: var(--cv-s3) var(--cv-s3) var(--cv-s2); color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
 .right .section-label { padding-left: 0; }
 .muted { color: var(--cv-fg-faint); font-size: var(--cv-fs-sm); }
@@ -347,6 +347,9 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 
 /* responsive: decided in `view::fit` and rendered conditionally (no display:none subtrees,
    see the note there); `.compact` only restyles what stays in the DOM */
+.app.w-narrow .left { width: 260px; }
+.app.w-wide .left { width: 360px; }
+.app.w-wide .right { width: 340px; }
 .app.compact .left { width: 200px; }
 
 /* neil-vt::html */
@@ -740,6 +743,14 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .mark-sq.red { background: var(--cv-light-red); }
 .mark-sq.green { background: var(--cv-light-green); }
 .mark-sq.yellow { background: var(--cv-light-yellow); }
+/* WP11 (D20): under 1100 px the inspector facts in one line under the brief header. */
+.brief-context { flex: none; height: 26px; display: flex; flex-direction: row; align-items: center; padding: 0 var(--cv-s4); border-bottom: 1px solid var(--cv-border); color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); overflow: hidden; white-space: nowrap; }
+/* WP8: footer source ages (right). */
+.src-age { flex: none; margin-left: var(--cv-s3); color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); white-space: nowrap; }
+.src-age.stale { color: var(--cv-warn-fg); }
+.src-age.failed { color: var(--cv-red-fg); }
+/* WP10: once per start, above the first selection's center. */
+.since-left { flex: none; height: 26px; display: flex; flex-direction: row; align-items: center; padding: 0 var(--cv-s4); background: var(--cv-sel); color: var(--cv-fg); font-size: var(--cv-fs-sm); border-bottom: 1px solid var(--cv-border); }
 /* WP6: static skeleton row (no animation, §5.6) and the wide pair of lists (D9). */
 .skel { flex: 1; height: 10px; margin: 3px 0; background: var(--cv-border); border-radius: 2px; }
 .brief-pair { flex: none; display: flex; flex-direction: column; gap: var(--cv-s3); min-width: 0; }

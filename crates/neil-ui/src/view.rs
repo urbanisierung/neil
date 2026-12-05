@@ -782,19 +782,51 @@ pub fn ensure_selection(st: &mut UiState) -> bool {
     if st.rail_stop_active().is_some() {
         return false;
     }
-    if st
-        .selected
-        .as_ref()
-        .is_some_and(|s| st.board.find(s).is_some())
+    // Until the user acts, an app pick of a session that does not wait gives way to the
+    // oldest waiting one when it arrives (WP10: sessions load after the first board read).
+    // Round 3 WP10: waiting = the rail's NEEDS YOU bucket (the attention queue before the
+    // rail facts exist).
+    let fact = |id: &SessionId| st.rail.get(id);
+    let ids = flat_ids(&st.board);
+    let waiting: Vec<&SessionId> = if st.rail.is_empty() {
+        st.board.needs_me.iter().collect()
+    } else {
+        ids.iter()
+            .filter(|id| {
+                fact(id).is_some_and(|f| f.bucket == crate::rail::Bucket::Needs && !f.archived)
+            })
+            .collect()
+    };
+    // Until the user moves, an app pick of a session that does not wait gives way to the
+    // oldest waiting one when it arrives (sessions load after the first board read).
+    let waiting_arrived = !st.start_settled
+        && !waiting.is_empty()
+        && st.selected.as_ref().is_some_and(|s| !waiting.contains(&s));
+    if !waiting_arrived
+        && st
+            .selected
+            .as_ref()
+            .is_some_and(|s| st.board.find(s).is_some())
     {
         return false;
     }
-    let next = st
-        .board
-        .needs_me
-        .first()
-        .cloned()
-        .or_else(|| flat_ids(&st.board).into_iter().next());
+    // The oldest waiting session, else the newest change (rail order on ties).
+    let next = waiting
+        .iter()
+        .enumerate()
+        .min_by_key(|(i, id)| {
+            let since = fact(id).map_or(0, |f| f.since);
+            (if since > 0 { since } else { i64::MAX }, *i)
+        })
+        .map(|(_, id)| (*id).clone())
+        .or_else(|| {
+            ids.iter()
+                .enumerate()
+                .max_by_key(|(i, id)| {
+                    (fact(id).map_or(0, |f| f.last_change), std::cmp::Reverse(*i))
+                })
+                .map(|(_, id)| id.clone())
+        });
     let changed = next != st.selected;
     st.selected = next;
     changed
@@ -928,8 +960,14 @@ pub fn top_bar_for(st: &UiState) -> TopBar {
             .map_or(bar.filters.len(), |i| i + 1);
         bar.filters.insert(at, only);
     }
+    // Round 3 WP8 (D3, D11): the counts live in the rail heads and the tab badges; the
+    // profile control is the active profile, its meters and each other profile that waits.
+    bar.pills.clear();
     if let Some(who) = who {
         bar.filters.insert(0, who);
+    }
+    for (i, p) in crate::profiles::others_waiting(st).into_iter().enumerate() {
+        bar.filters.insert(1 + i, p);
     }
     bar.pills.push(usage_pill(st));
     // The bell: quiet until Neil has notified you about something you have not looked at.
@@ -2201,7 +2239,7 @@ pub fn title_px(r: &FleetRow, compact: bool) -> f32 {
     let rail = if compact {
         200.0
     } else {
-        crate::model::Layout::LEFT_PX as f32
+        crate::model::Layout::rail() as f32
     };
     // border 2 + padding 10 / 12 + dot 8 + gap 8
     let mut px = rail - 2.0 - 10.0 - 12.0 - 8.0 - 8.0;
@@ -2878,13 +2916,36 @@ pub struct Fit {
     pub inspector: bool,
     /// Narrow rail, no header meta, footer hints as keys only.
     pub compact: bool,
+    /// Rail and inspector widths in logical px (round 3 §3.1; the inspector is 0 when hidden).
+    pub left: u32,
+    pub right: u32,
+    /// The width class on `.app` (WP11): `w-narrow`, `w-mid` or `w-wide`.
+    pub class: &'static str,
 }
 
 pub fn fit(w: f32) -> Fit {
     use crate::model::Layout as L;
+    let inspector = w > L::HIDE_RIGHT_BELOW_PX as f32;
+    let compact = w <= L::NARROW_BELOW_PX as f32;
+    let wide = w >= L::WIDE_FROM_PX as f32;
+    let (left, class) = match () {
+        _ if compact => (200, "w-narrow"),
+        _ if !inspector => (L::NARROW_LEFT_PX, "w-narrow"),
+        _ if wide => (L::WIDE_LEFT_PX, "w-wide"),
+        _ => (L::LEFT_PX, "w-mid"),
+    };
+    let right = match () {
+        _ if !inspector => 0,
+        _ if wide => L::WIDE_RIGHT_PX,
+        _ => L::RIGHT_PX,
+    };
+    crate::model::Layout::set_rail(left);
     Fit {
-        inspector: w > L::HIDE_RIGHT_BELOW_PX as f32,
-        compact: w <= L::NARROW_BELOW_PX as f32,
+        inspector,
+        compact,
+        left,
+        right,
+        class,
     }
 }
 
@@ -2895,13 +2956,8 @@ const CELL_H: f32 = 17.55; // 13px * 1.35 line-height
 /// window, clamped to [`term_grid`]. Approximate (the pane is laid out by the same
 /// constants); used to place wheel reports for an application that asked for the mouse.
 pub fn term_cell(w: f32, h: f32, x: f32, y: f32) -> (u16, u16) {
-    use crate::model::Layout as L;
     let (rows, cols) = term_grid(w, h);
-    let left = if fit(w).compact {
-        200.0
-    } else {
-        L::LEFT_PX as f32
-    };
+    let left = fit(w).left as f32;
     let col = ((x - left - 1.0 - 16.0) / CELL_W).floor().max(0.0) as u16;
     let row = ((y - 40.0 - 1.0 - 12.0) / CELL_H).floor().max(0.0) as u16;
     (col.min(cols - 1), row.min(rows - 1))
@@ -2910,10 +2966,8 @@ pub fn term_cell(w: f32, h: f32, x: f32, y: f32) -> (u16, u16) {
 /// Terminal grid (rows, cols) that fills the center pane of a `w`×`h` logical-px window.
 /// Mirrors the layout constants in `neil.css` (bars, rail widths, padding, mono cell size).
 pub fn term_grid(w: f32, h: f32) -> (u16, u16) {
-    use crate::model::Layout as L;
     let f = fit(w);
-    let left = if f.compact { 200.0 } else { L::LEFT_PX as f32 };
-    let right = if f.inspector { L::RIGHT_PX as f32 } else { 0.0 };
+    let (left, right) = (f.left as f32, f.right as f32);
     let pane_w = w - left - right - 2.0 - 2.0 * 16.0;
     let pane_h = h - 40.0 - 40.0 - 28.0 - 2.0 * 12.0;
     (

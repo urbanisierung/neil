@@ -101,11 +101,8 @@ pub fn cols_px(px: f32) -> usize {
 
 /// Width of the center pane (prompt bar, notes) of a `win_w` px wide window.
 pub fn pane_px(win_w: f32) -> f32 {
-    use crate::model::Layout as L;
     let f = crate::view::fit(win_w);
-    let left = if f.compact { 200.0 } else { L::LEFT_PX as f32 };
-    let right = if f.inspector { L::RIGHT_PX as f32 } else { 0.0 };
-    win_w - left - right - 2.0
+    win_w - f.left as f32 - f.right as f32 - 2.0
 }
 
 /// Columns of the focused field now.

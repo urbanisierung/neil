@@ -533,9 +533,20 @@ pub(crate) fn cfg_applied() -> u64 {
     CFG_APPLIED.load(std::sync::atomic::Ordering::SeqCst)
 }
 
+/// The first window size: `WxH` from `NEIL_WINDOW_SIZE` when it parses (480x320 at least),
+/// else [`Layout::WINDOW`].
+pub fn window_size(v: Option<&str>) -> (u32, u32) {
+    v.and_then(|v| v.split_once('x'))
+        .and_then(|(a, b)| Some((a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?)))
+        .filter(|(a, b)| *a >= 480 && *b >= 320 && *a <= 8192 && *b <= 8192)
+        .unwrap_or(Layout::WINDOW)
+}
+
 pub fn launch(h: GuiHandle) {
     HANDLE.set(h);
-    let (w, hgt) = Layout::WINDOW;
+    // `NEIL_WINDOW_SIZE=WxH` (logical px): the first window size, for screenshot scripts
+    // (no window manager under Xvfb resizes reliably).
+    let (w, hgt) = window_size(std::env::var("NEIL_WINDOW_SIZE").ok().as_deref());
     let attrs = dioxus_native::WindowAttributes::default()
         .with_title("Neil")
         .with_surface_size(dioxus_native::LogicalSize::new(w, hgt))

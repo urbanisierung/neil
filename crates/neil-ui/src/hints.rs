@@ -33,6 +33,9 @@ pub fn hint_px(h: &Hint, labels: bool) -> f32 {
 }
 
 /// Estimated width of the whole footer row; `show[i]` says whether hint `i` keeps its label.
+/// Round 3 WP8: the footer shows at most this many hints for the center kind.
+pub const MAX_FOOTER_HINTS: usize = 6;
+
 pub fn footer_px(mode: &str, hints: &[Hint], show: &[bool]) -> f32 {
     PAD_X
         + badge_px(mode)

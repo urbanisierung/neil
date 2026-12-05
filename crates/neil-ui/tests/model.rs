@@ -15,5 +15,5 @@ fn header_and_inspector() {
         (h.repo.as_deref(), h.context.map(|c| c.percent)),
         (Some("acme/api"), Some(40))
     );
-    assert_eq!((Layout::LEFT_PX, Layout::RIGHT_PX), (280, 300));
+    assert_eq!((Layout::LEFT_PX, Layout::RIGHT_PX), (300, 280));
 }

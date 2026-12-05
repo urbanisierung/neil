@@ -359,6 +359,17 @@ impl UiState {
 
 #[derive(Debug, Default)]
 pub struct UiState {
+    /// Footer source ages (WP8), from `neil_core::sync_status`, refreshed at 1 Hz.
+    pub source_ages: Vec<(String, neil_core::sync_status::Tone)>,
+    /// Waiting sessions per profile name (WP8, D11), from the board read.
+    pub waiting_by_profile: Vec<(String, usize)>,
+    /// Round 3 WP10: "since you left", shown once per start above the first selection's
+    /// center; `None` once the selection moved (or nothing changed).
+    pub since_left: Option<String>,
+    /// The first board of this start was read (`since_left` is computed from it once).
+    pub since_left_done: bool,
+    /// The user acted since the start: the start pick (WP10) no longer moves by itself.
+    pub start_settled: bool,
     /// The answer option selected on the QUESTION card and not sent yet (D1). Cleared when
     /// the selection moves, by `Esc`, and when it is sent.
     pub pick: Option<(SessionId, crate::brief::Pick)>,
@@ -739,9 +750,27 @@ pub fn same_views(a: &[SessionView], b: &[SessionView]) -> bool {
 }
 
 pub struct Layout;
+/// The rail width of the last [`crate::view::fit`] (one window per process): row title
+/// fitting reads it without the window width in reach.
+static RAIL_PX: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(Layout::LEFT_PX);
 impl Layout {
-    pub const LEFT_PX: u32 = 280;
-    pub const RIGHT_PX: u32 = 300;
+    /// Rail and inspector between 1100 and 1599 px (round 3 §3.1).
+    pub const LEFT_PX: u32 = 300;
+    pub const RIGHT_PX: u32 = 280;
+    /// From 1600 px.
+    pub const WIDE_LEFT_PX: u32 = 360;
+    pub const WIDE_RIGHT_PX: u32 = 340;
+    /// Under 1100 px (no inspector; the context line replaces it).
+    pub const NARROW_LEFT_PX: u32 = 260;
+
+    /// The rail width now (see `RAIL_PX`).
+    pub fn rail() -> u32 {
+        RAIL_PX.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_rail(px: u32) {
+        RAIL_PX.store(px, std::sync::atomic::Ordering::Relaxed);
+    }
     /// Default logical window size.
     pub const WINDOW: (u32, u32) = (1400, 900);
     /// Below this width the inspector is hidden (see `neil.css` media queries).
