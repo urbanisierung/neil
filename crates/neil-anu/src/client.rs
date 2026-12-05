@@ -25,12 +25,23 @@ impl Base {
             .then(|| Self(s.trim_end_matches('/').into()))
     }
 
-    /// Production unless `NEIL_ANU_API` names a loopback server; any other value is an
-    /// error (fail closed rather than silently talk to production or elsewhere).
+    /// Production unless `NEIL_ANU_API` names a loopback server (debug builds only). In a
+    /// release build a set variable is an error: a steered session could otherwise point
+    /// the Bearer key at a listener it opened. Any other value is also an error (fail closed).
     pub fn from_env() -> Result<Self, String> {
-        match std::env::var("NEIL_ANU_API") {
-            Err(_) => Ok(Self::prod()),
-            Ok(v) => Self::loopback(&v).ok_or_else(|| {
+        Self::resolve(
+            std::env::var("NEIL_ANU_API").ok().as_deref(),
+            cfg!(debug_assertions),
+        )
+    }
+
+    fn resolve(var: Option<&str>, debug: bool) -> Result<Self, String> {
+        match var {
+            None => Ok(Self::prod()),
+            Some(_) if !debug => {
+                Err("NEIL_ANU_API is only honoured in debug builds; unset it".into())
+            }
+            Some(v) => Self::loopback(v).ok_or_else(|| {
                 format!("NEIL_ANU_API={v:?}: only http://127.0.0.1:<port> is allowed")
             }),
         }
@@ -215,5 +226,27 @@ impl AnuApi for HttpApi {
             .map(String::from);
         let link = id.as_deref().and_then(|i| self.base.record_link(i));
         Ok(Posted { id, link })
+    }
+}
+
+#[cfg(test)]
+mod base_tests {
+    use super::Base;
+
+    #[test]
+    fn release_build_refuses_loopback_override() {
+        let e = Base::resolve(Some("http://127.0.0.1:9"), false).unwrap_err();
+        assert!(e.contains("debug builds"), "{e}");
+        assert!(Base::resolve(None, false).unwrap().is_prod());
+    }
+
+    #[test]
+    fn debug_build_accepts_only_loopback_override() {
+        assert!(
+            !Base::resolve(Some("http://127.0.0.1:9"), true)
+                .unwrap()
+                .is_prod()
+        );
+        assert!(Base::resolve(Some("https://evil.example"), true).is_err());
     }
 }
