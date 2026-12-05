@@ -210,4 +210,4 @@ Put this in a `CLAUDE.md` (yours, not one in a shared repository) or use the ski
 
 ## Started by Neil
 
-`neil config agent [REQUEST…]` and the palette item "Configure with agent" start a local session in the user config directory with this guide as the first message. The prompt names the absolute path of the `neil` binary: use it when `neil` is not on `PATH`. The permission mode is the profile's, so the person approves edits and commands as usual.
+`neil config agent [REQUEST…]` and the palette item "Configure with agent" start a local session in the user config directory with this guide as the first message. The prompt names the absolute path of the `neil` binary: use it when `neil` is not on `PATH`. The permission mode is the profile's, so the person approves edits and other commands as usual. Only `<neil binary> config …` is pre-allowed for this one session (`--allowedTools "Bash(<neil binary> config:*)"`), so call neil by exactly that path and no other way.

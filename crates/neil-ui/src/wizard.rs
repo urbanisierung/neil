@@ -142,7 +142,7 @@ pub struct StepView {
 #[derive(Debug)]
 pub enum WizardProgress {
     Next,
-    Done(SpawnRequest),
+    Done(Box<SpawnRequest>),
 }
 
 fn choices_of(cfg: &Config, from: &str, profile: Option<&str>) -> Vec<String> {
@@ -433,7 +433,7 @@ impl WizardRun {
         let agent = a("agent")
             .map(|x| x.parse::<neil_core::Agent>())
             .transpose()?;
-        Ok(WizardProgress::Done(SpawnRequest {
+        Ok(WizardProgress::Done(Box::new(SpawnRequest {
             agent,
             repo,
             env,
@@ -444,7 +444,8 @@ impl WizardRun {
             parent: None,
             profile: self.profile.clone(),
             extra_root: None,
-        }))
+            allowed_tools: Vec::new(),
+        })))
     }
 }
 

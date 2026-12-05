@@ -2090,7 +2090,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                             let p = r.profile.clone().unwrap_or_else(|| st.profile.clone());
                             crate::recents::note(&mut st.recent_repos, &p, repo.as_str());
                         }
-                        vec![Cmd::Spawn(r)]
+                        vec![Cmd::Spawn(*r)]
                     }
                     Err(e) => {
                         st.wizard = Some(run);

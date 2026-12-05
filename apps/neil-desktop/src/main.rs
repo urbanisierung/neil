@@ -423,6 +423,7 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
                 dir,
                 agent,
                 extra_root: None,
+                allowed_tools: Vec::new(),
             };
             let id = w.orchestrator.spawn(req).await?;
             println!("{id}");

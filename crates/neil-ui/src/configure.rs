@@ -112,6 +112,26 @@ fn request(task: String, title: String, cfg: &Config, profile: &str, dir: PathBu
     }
 }
 
+/// The one tool rule a "Configure with agent" session gets without asking:
+/// `Bash(<exe> config:*)`, i.e. only the `config` subcommand of the exact running binary.
+/// `\`, `(` and `)` are escaped for Claude's rule syntax. `None` (the session then asks as
+/// usual) for a relative path or one with a comma / control character, which `--allowedTools`
+/// would split or misread.
+pub fn config_allow_rule(exe: &Path) -> Option<String> {
+    let s = exe.to_str()?;
+    if !exe.is_absolute() || s.contains(',') || s.chars().any(char::is_control) {
+        return None;
+    }
+    let mut e = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(c, '\\' | '(' | ')') {
+            e.push('\\');
+        }
+        e.push(c);
+    }
+    Some(format!("Bash({e} config:*)"))
+}
+
 /// Plan the session: the user config file is the target, its directory the working directory
 /// (created if missing, and allowed for this one spawn only through `extra_root`).
 ///
@@ -165,7 +185,8 @@ pub fn agent_prompt(target: &Path, exe: Option<&Path>, user_request: Option<&str
 
 /// "Configure with agent": a local session of `profile` in the config dir that has the agent
 /// guide and the person's request (if any) as its first message. Same safety net as
-/// [`plan`]; the profile's permission mode applies.
+/// [`plan`]; the profile's permission mode applies, plus a per-spawn allow rule for
+/// `<exe> config` only ([`config_allow_rule`]).
 ///
 /// # Errors
 /// No config location, or the snapshot failed.
@@ -178,10 +199,9 @@ pub fn plan_agent(
 ) -> Result<Plan, String> {
     let (target, dir, snapshot) = prepare(target)?;
     let task = agent_prompt(&target, exe, user_request);
-    Ok(Plan {
-        req: request(task, "Configure Neil (agent)".into(), cfg, profile, dir),
-        snapshot,
-    })
+    let mut req = request(task, "Configure Neil (agent)".into(), cfg, profile, dir);
+    req.allowed_tools = exe.and_then(config_allow_rule).into_iter().collect();
+    Ok(Plan { req, snapshot })
 }
 
 /// The wording of the "config changed" bar.
@@ -267,6 +287,28 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(format!("{r:?}"), format!("{named:?}"));
+    }
+
+    #[test]
+    fn agent_spawn_gets_only_the_config_rule() {
+        let d = tempfile::tempdir().unwrap();
+        let t = d.path().join("neil.toml");
+        let exe = Path::new("/opt/my neil/bin/neil");
+        let p = plan_agent(None, &Config::default(), "x", Some(t.clone()), Some(exe)).unwrap();
+        assert_eq!(
+            p.req.allowed_tools,
+            ["Bash(/opt/my neil/bin/neil config:*)"]
+        );
+        let n = plan_agent(None, &Config::default(), "x", Some(t.clone()), None).unwrap();
+        assert!(n.req.allowed_tools.is_empty());
+        let g = plan(None, &Config::default(), "x", Some(t), &Origins::default()).unwrap();
+        assert!(g.req.allowed_tools.is_empty());
+        assert_eq!(
+            config_allow_rule(Path::new("/a(b)\\c/neil")).unwrap(),
+            "Bash(/a\\(b\\)\\\\c/neil config:*)"
+        );
+        assert!(config_allow_rule(Path::new("neil")).is_none());
+        assert!(config_allow_rule(Path::new("/a,b/neil")).is_none());
     }
 
     #[test]

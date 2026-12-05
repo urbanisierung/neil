@@ -176,6 +176,10 @@ pub struct SpawnRequest {
     /// canonicalized and checked). Only "Configure with Claude" sets it (Neil's own config
     /// dir); it never widens the profile.
     pub extra_root: Option<std::path::PathBuf>,
+    /// Claude `--allowedTools` rules for this one spawn only (local claude; ignored
+    /// otherwise). Never changes the profile's permission mode or other sessions. Only
+    /// "Configure with agent" sets it (`Bash(<neil exe> config:*)`).
+    pub allowed_tools: Vec<String>,
 }
 
 /// [`neil_vt::probe`] for a session of `agent`. The decision and context parsers read
@@ -1061,6 +1065,10 @@ impl Orchestrator {
         if location == neil_core::Location::Local && agent == neil_core::Agent::Claude {
             extra.args = vec!["--session-id".into(), id.to_string()];
             self.d.db.set_resume_claude_id(&id, id.as_str())?;
+            if !r.allowed_tools.is_empty() {
+                extra.args.push("--allowedTools".into());
+                extra.args.extend(r.allowed_tools.iter().cloned());
+            }
         }
         lock(&self.queue).push(
             id.clone(),

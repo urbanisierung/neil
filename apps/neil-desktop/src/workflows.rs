@@ -138,6 +138,7 @@ impl Host for WfHost {
                 // The step's agent, else the profile's default_agent.
                 agent: r.agent,
                 extra_root: None,
+                allowed_tools: Vec::new(),
             })
             .await
             .map(|id| id.to_string())
