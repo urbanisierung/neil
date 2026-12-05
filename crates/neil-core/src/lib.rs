@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 pub mod activity;
+pub mod artifacts;
 pub mod browser;
 pub mod bus;
 pub mod capabilities;
