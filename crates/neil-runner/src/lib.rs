@@ -2,6 +2,7 @@
 //! The only commands Neil may execute (besides the session PTY), plus the CAS
 //! write verifier, PTY guard, redaction and secret handling.
 pub mod exec;
+pub mod feedback;
 pub mod guard;
 pub mod redact;
 pub mod runner;
