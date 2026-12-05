@@ -73,7 +73,9 @@ app ◀── effects (redacted, cut, rate limited): notice · inbox item · wri
 ## Capabilities
 
 A plugin asks; the user grants. The grant is bound to the component's sha256: a changed
-binary (re-install, or tampering) is not loaded until it is enabled again.
+binary (re-install, or tampering) is not loaded until it is enabled again. The grant also
+covers the manifest's `events`, `[[step]]` kinds and `[[rule]]`s: a re-install that changes
+them is disabled until enabled again.
 
 | Capability | Allows |
 |---|---|
@@ -171,7 +173,7 @@ title = "Start a session on this issue"
 * **Deny by default, user approves.** `neil plugin enable` shows the hosts, `POST` and every
   secret (`PluginManifest::network_summary`). The grant is bound to the component sha256
   *and* to the network surface (hosts, `post`, secrets). A new host, secret, header or
-  keychain item resets the grant on install; a hand-edited installed manifest does not load
+  keychain item, or a changed event, step or rule declaration, resets the grant on install; a hand-edited installed manifest does not load
   (`RegistryError::SurfaceChanged`).
 * **The plugin never sees a secret.** There is no `get-secret`. The plugin names a declared
   secret in `http-req.secret`; the broker reads the keychain item (always `neil-plugin/<plugin id>/<item>`: a plugin can reach only its own entries, never another plugin's or Neil's; ids and items with `/`, `..` or empty are refused), adds `header: prefix+value`

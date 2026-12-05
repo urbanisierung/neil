@@ -255,3 +255,65 @@ fn tsuga_metrics_example_manifest_is_valid() {
     assert_eq!(m.emits[0].kind, "tsuga-metrics.metric");
     assert_eq!(m.poll.unwrap().every_secs, 300);
 }
+
+/// SA-32: `[[emits]]` / `[[action]]` counts are capped before each entry is checked
+/// against the earlier ones (quadratic), like the other declaration lists.
+#[test]
+fn emits_and_actions_are_capped_before_per_entry_checks() {
+    let declared = |section: &str, n: usize| {
+        let mut s = V2.to_string();
+        for _ in 0..n {
+            s.push_str(section);
+        }
+        PluginManifest::from_toml(&s)
+    };
+    let emit = "\n[[emits]]\nkind = \"linear.issue_assigned\"\nlabel = \"x\"\n";
+    let action = "\n[[action]]\nid = \"start-session\"\ntitle = \"x\"\n";
+    for section in [emit, action] {
+        match declared(section, 200) {
+            Err(ManifestError::Invalid { field, .. }) => assert_eq!(field, "declarations"),
+            r => panic!("{r:?}"),
+        }
+    }
+}
+
+/// SA-32: a manifest larger than the cap is refused before it is parsed.
+#[test]
+fn oversized_manifest_is_refused() {
+    let s = format!(
+        "{V2}\n#{}\n",
+        "x".repeat(neil_plugin::manifest::MAX_TOML_BYTES)
+    );
+    assert!(PluginManifest::from_toml(&s).is_err());
+}
+
+/// The declarations a grant is bound to besides the network surface: events, steps
+/// and rules. Order does not matter.
+#[test]
+fn declarations_digest_follows_events_steps_and_rules() {
+    let m = PluginManifest::from_toml(OK).unwrap();
+    let d = m.decls_digest();
+    assert_eq!(d.len(), 64);
+    let with = |f: fn(&mut PluginManifest)| {
+        let mut m2 = m.clone();
+        f(&mut m2);
+        m2.decls_digest()
+    };
+    assert_ne!(with(|m| m.events.push("extra".into())), d);
+    assert_ne!(
+        with(|m| m.steps.push(neil_plugin::manifest::StepDecl {
+            kind: "extra".into(),
+            description: String::new(),
+        })),
+        d
+    );
+    assert_ne!(
+        with(|m| m.rules.push(neil_plugin::manifest::RuleDecl {
+            name: "extra".into(),
+            when: "true".into(),
+        })),
+        d
+    );
+    assert_eq!(with(|m| m.events.reverse()), d);
+    assert_eq!(with(|m| m.version = "9.9.9".into()), d);
+}

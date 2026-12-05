@@ -371,23 +371,20 @@ mod cache_fs {
     }
 }
 
+/// Without Unix owner/mode checks no cache file can be shown to be the user's own, so
+/// the cache is never read or written: the component is compiled from the verified wasm.
 #[cfg(not(unix))]
 mod cache_fs {
-    use std::{fs, path::Path};
-    pub fn dir_ok(dir: &Path) -> bool {
-        fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir())
+    use std::path::Path;
+    pub fn dir_ok(_dir: &Path) -> bool {
+        false
     }
-    pub fn read(p: &Path) -> Option<Vec<u8>> {
-        let m = fs::symlink_metadata(p).ok()?;
-        if !m.is_file() {
-            return None;
-        }
-        fs::read(p).ok()
+    pub fn read(_p: &Path) -> Option<Vec<u8>> {
+        None
     }
     #[cfg(feature = "compile")]
-    pub fn write(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
-        let _ = fs::remove_file(p);
-        fs::write(p, bytes)
+    pub fn write(_p: &Path, _bytes: &[u8]) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
     }
 }
 
@@ -1128,6 +1125,55 @@ fn answer(
     res
 }
 
+/// Spawns the epoch ticker: `(engine, stop, shutdown)`.
+type SpawnTicker = fn(Engine, Arc<AtomicBool>, Arc<AtomicBool>) -> std::io::Result<JoinHandle<()>>;
+
+/// The thread that advances the engine's epoch every [`TICK`] (the wall-clock deadline
+/// of every call into a plugin).
+fn epoch_ticker(
+    engine: Engine,
+    stop: Arc<AtomicBool>,
+    shutdown: Arc<AtomicBool>,
+) -> std::io::Result<JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("plugin-epoch".into())
+        .spawn(move || {
+            // After shutdown starts, keep ticking for a grace period so a plugin
+            // thread that `Drop` let go of still hits its deadline.
+            let mut end = None;
+            while !stop.load(Ordering::Relaxed) {
+                if shutdown.load(Ordering::Relaxed) {
+                    let e = *end.get_or_insert_with(|| Instant::now() + Duration::from_secs(40));
+                    if Instant::now() > e {
+                        break;
+                    }
+                }
+                std::thread::sleep(TICK);
+                engine.increment_epoch();
+            }
+        })
+}
+
+/// The `wasi:io/poll` version `add_to_linker_sync` defines (wasmtime-wasi 51); imports of
+/// any 0.2.x resolve to it.
+const WASI_IO_POLL: &str = "wasi:io/poll@0.2.12";
+
+/// Replaces the WASI functions that wait inside the host (`poll`, `pollable.block`) with
+/// traps. A wait there (for example on a `monotonic-clock` subscription) runs no wasm,
+/// so neither fuel nor the epoch deadline could end it. `pollable.ready` stays: it never
+/// waits.
+fn trap_blocking_wasi(linker: &mut Linker<State>) -> wasmtime::Result<()> {
+    linker.allow_shadowing(true);
+    let mut poll = linker.instance(WASI_IO_POLL)?;
+    for f in ["poll", "[method]pollable.block"] {
+        poll.func_new(f, move |_, _, _, _| {
+            Err(wasmtime::format_err!("plugins may not block in {f}"))
+        })?;
+    }
+    linker.allow_shadowing(false);
+    Ok(())
+}
+
 fn ticks(d: Duration) -> u64 {
     (d.as_millis() as u64 / TICK.as_millis() as u64).max(1)
 }
@@ -1138,6 +1184,15 @@ impl PluginHost {
     pub fn start(
         plugins: Vec<InstalledPlugin>,
         cfg: HostConfig,
+    ) -> (Self, tmpsc::Receiver<Effect>, Vec<HostError>) {
+        Self::start_with(plugins, cfg, epoch_ticker)
+    }
+
+    /// [`Self::start`] with the epoch ticker's spawn injectable (tests).
+    fn start_with(
+        plugins: Vec<InstalledPlugin>,
+        cfg: HostConfig,
+        spawn_ticker: SpawnTicker,
     ) -> (Self, tmpsc::Receiver<Effect>, Vec<HostError>) {
         let (etx, erx) = tmpsc::channel(1024);
         let fleet: Fleet = Arc::default();
@@ -1168,43 +1223,30 @@ impl PluginHost {
         };
         // The epoch ticker runs before any plugin code does (instantiation can run a
         // component's start function), so every call into a plugin has a wall-clock
-        // deadline. It is stopped again below if no plugin loads.
-        let ticker = (!plugins.is_empty()).then(|| {
-            let (engine, stop, shutdown) = (engine.clone(), stop.clone(), shutdown.clone());
-            std::thread::Builder::new()
-                .name("plugin-epoch".into())
-                .spawn(move || {
-                    // After shutdown starts, keep ticking for a grace period so a plugin
-                    // thread that `Drop` let go of still hits its deadline.
-                    let mut end = None;
-                    while !stop.load(Ordering::Relaxed) {
-                        if shutdown.load(Ordering::Relaxed) {
-                            let e = *end
-                                .get_or_insert_with(|| Instant::now() + Duration::from_secs(40));
-                            if Instant::now() > e {
-                                break;
-                            }
-                        }
-                        std::thread::sleep(TICK);
-                        engine.increment_epoch();
-                    }
-                })
-                .ok()
-        });
-        let mut ticker = ticker.flatten();
+        // deadline. Without it nothing loads (fail closed). It is stopped again below if
+        // no plugin loads.
+        let (mut ticker, ticker_err) = match (!plugins.is_empty())
+            .then(|| spawn_ticker(engine.clone(), stop.clone(), shutdown.clone()))
+        {
+            Some(Ok(t)) => (Some(t), None),
+            Some(Err(e)) => (None, Some(format!("cannot start the epoch ticker: {e}"))),
+            None => (None, None),
+        };
         let mut linker = Linker::<State>::new(&engine);
         let linked = wasmtime_wasi::p2::add_to_linker_sync(&mut linker)
+            .and_then(|_| trap_blocking_wasi(&mut linker))
             .and_then(|_| Plugin::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s))
-            .and_then(|_| PluginV2::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s));
+            .and_then(|_| PluginV2::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s))
+            .map_err(|e| e.to_string());
         let transport: Arc<dyn Transport> = cfg
             .transport
             .clone()
             .unwrap_or_else(|| crate::transport::ReqwestTransport::new(cfg.use_system_proxy));
-        if let Err(e) = linked {
+        if let Some(e) = ticker_err.or(linked.err()) {
             errs.extend(
                 plugins
                     .iter()
-                    .map(|p| HostError::Load(p.manifest.name.clone(), e.to_string())),
+                    .map(|p| HostError::Load(p.manifest.name.clone(), e.clone())),
             );
         } else {
             for p in plugins {
@@ -1576,5 +1618,56 @@ impl Drop for PluginHost {
                 let _ = t.join();
             }
         }
+    }
+}
+
+/// Loads the test fixture, which needs the compiler.
+#[cfg(all(test, feature = "compile"))]
+mod tests {
+    use super::*;
+
+    fn no_ticker(
+        _: Engine,
+        _: Arc<AtomicBool>,
+        _: Arc<AtomicBool>,
+    ) -> std::io::Result<JoinHandle<()>> {
+        Err(std::io::Error::other("no threads"))
+    }
+
+    /// SA-23: without the epoch ticker a plugin would run with no wall-clock deadline,
+    /// so nothing loads.
+    #[test]
+    fn no_epoch_ticker_means_no_plugin_loads() {
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(
+            src.join("plugin.toml"),
+            "name = \"fx\"\nversion = \"0.1.0\"\napi = 1\ncapabilities = [\"palette\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            src.join("plugin.wasm"),
+            include_bytes!("../tests/fixtures/test-plugin.wasm"),
+        )
+        .unwrap();
+        let r = crate::Registry::open(t.path().join("plugins"));
+        r.install(&src).unwrap();
+        r.enable("fx", &crate::capability::parse_list("palette").unwrap())
+            .unwrap();
+        let cfg = || HostConfig {
+            cache: false,
+            ..HostConfig::default()
+        };
+        // The same plugin loads with a ticker.
+        let (h, _rx, errs) = PluginHost::start(r.loadable().0, cfg());
+        assert!(errs.is_empty() && h.plugins.len() == 1, "{errs:?}");
+        drop(h);
+        let (h, _rx, errs) = PluginHost::start_with(r.loadable().0, cfg(), no_ticker);
+        assert!(h.plugins.is_empty() && h.ticker.is_none());
+        assert!(
+            matches!(&errs[..], [HostError::Load(n, e)] if n == "fx" && e.contains("epoch ticker")),
+            "{errs:?}"
+        );
     }
 }

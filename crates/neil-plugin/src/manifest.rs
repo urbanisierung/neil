@@ -11,6 +11,8 @@ pub const MIN_POLL_SECS: u64 = 60;
 const MAX_DECLS: usize = 64;
 const MAX_HOSTS: usize = 16;
 const MAX_SECRETS: usize = 8;
+/// Largest `plugin.toml` / `state.toml` read or parsed.
+pub const MAX_TOML_BYTES: usize = 64 << 10;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -180,6 +182,11 @@ fn safe_relative(p: &str) -> bool {
 
 impl PluginManifest {
     pub fn from_toml(s: &str) -> Result<Self, ManifestError> {
+        if s.len() > MAX_TOML_BYTES {
+            return Err(ManifestError::Parse(format!(
+                "larger than {MAX_TOML_BYTES} bytes"
+            )));
+        }
         let m: Self = toml::from_str(s).map_err(|e| ManifestError::Parse(e.to_string()))?;
         m.validate()?;
         Ok(m)
@@ -231,6 +238,8 @@ impl PluginManifest {
             self.commands.len(),
             self.steps.len(),
             self.rules.len(),
+            self.emits.len(),
+            self.actions.len(),
         ];
         if counts.iter().any(|n| *n > MAX_DECLS) {
             return Err(invalid(
@@ -399,12 +408,6 @@ impl PluginManifest {
                 return Err(invalid("action", format!("{:?}", a.id)));
             }
         }
-        if self.emits.len().max(self.actions.len()) > MAX_DECLS {
-            return Err(invalid(
-                "declarations",
-                format!("at most {MAX_DECLS} of each"),
-            ));
-        }
         Ok(())
     }
 
@@ -482,6 +485,25 @@ impl PluginManifest {
             c.push_str(";secret=");
             c.push_str(&s);
         }
+        hex::encode(Sha256::digest(c.as_bytes()))
+    }
+
+    /// Digest of what the plugin declares besides its network surface: `events`,
+    /// `[[step]]` kinds and `[[rule]]`s (order-insensitive). A grant is bound to it, so a
+    /// reinstall that changes them resets the grant.
+    pub fn decls_digest(&self) -> String {
+        let mut events: Vec<_> = self.events.iter().map(String::as_str).collect();
+        let mut steps: Vec<_> = self.steps.iter().map(|s| s.kind.as_str()).collect();
+        let mut rules: Vec<_> = self
+            .rules
+            .iter()
+            .map(|r| (r.name.as_str(), r.when.as_str()))
+            .collect();
+        events.sort_unstable();
+        steps.sort_unstable();
+        rules.sort_unstable();
+        // JSON keeps the encoding unambiguous whatever the strings contain.
+        let c = serde_json::json!([events, steps, rules]).to_string();
         hex::encode(Sha256::digest(c.as_bytes()))
     }
 }

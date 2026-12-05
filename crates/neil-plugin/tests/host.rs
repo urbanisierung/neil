@@ -42,6 +42,9 @@ title = "Trap"
 [[command]]
 id = "grow"
 title = "Grow"
+[[command]]
+id = "sleep"
+title = "Sleep"
 
 [[step]]
 kind = "echo"
@@ -119,7 +122,7 @@ fn events_reach_plugin_and_output_is_redacted() {
     }
     h.run_command("fx", "count", None).unwrap();
     assert!(matches!(next(&mut rx), Effect::Notify { body, .. } if body == "2"));
-    assert_eq!(h.commands().len(), 8);
+    assert_eq!(h.commands().len(), 9);
 }
 
 #[test]
@@ -221,6 +224,24 @@ fn runaway_plugin_hits_budget_then_suspends() {
     assert!(matches!(next(&mut rx), Effect::Suspended { .. }));
     std::thread::sleep(Duration::from_millis(50));
     assert!(h.run_command("fx", "count", None).is_err(), "suspended");
+}
+
+/// SA-23: a wait inside a WASI host call (`pollable.block` on a long clock) cannot be
+/// preempted by fuel or the epoch, so the host traps the blocking poll functions.
+#[test]
+fn blocking_wasi_poll_traps_instead_of_outlasting_budget() {
+    let t = tempfile::tempdir().unwrap();
+    let cfg = HostConfig {
+        call_budget: Duration::from_millis(200),
+        ..HostConfig::default()
+    };
+    let (h, mut rx) = setup(t.path(), "palette,notify", cfg);
+    let start = std::time::Instant::now();
+    h.run_command("fx", "sleep", None).unwrap();
+    assert!(matches!(next(&mut rx), Effect::Failed { call, .. } if call == "on-command"));
+    assert!(start.elapsed() < Duration::from_secs(5));
+    h.run_command("fx", "count", None).unwrap();
+    assert!(matches!(next(&mut rx), Effect::Notify { .. }));
 }
 
 #[test]
