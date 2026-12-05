@@ -64,8 +64,14 @@ jobs:
           Set-Content "$w/latest.json" "{`"tag_name`": `"v$ver`"}"
           & $ms -G -W -p "$env:RUNNER_TEMP/test.pub" -s "$env:RUNNER_TEMP/test.key"
           if ($LASTEXITCODE -ne 0) { throw 'keygen failed' }
-          & $ms -S -s "$env:RUNNER_TEMP/test.key" -m "$w/rel/v$ver/$name.zip"
-          if ($LASTEXITCODE -ne 0) { throw 'sign failed' }
+          # Sign by bare file name from its folder (as the release `sign` job does), so the
+          # trusted comment says `file:<name>.zip`, not a path.
+          Push-Location "$w/rel/v$ver"
+          & $ms -S -s "$env:RUNNER_TEMP/test.key" -m "$name.zip"
+          $rc = $LASTEXITCODE
+          Pop-Location
+          if ($rc -ne 0) { throw 'sign failed' }
+          if (-not (Select-String -Quiet -SimpleMatch "file:$name.zip" "$w/rel/v$ver/$name.zip.minisig")) { throw 'trusted comment does not name the zip' }
           Remove-Item "$env:RUNNER_TEMP/test.key"
       - name: Stamp the throwaway public key into the installers
         shell: bash
