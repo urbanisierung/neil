@@ -209,6 +209,26 @@ impl Loader {
         self.asked = false;
     }
 
+    /// Nothing to load is selected (a table, a live terminal, a session without a branch):
+    /// a rest timer still running is dropped, and so is a late result for the old selection.
+    pub fn clear(&mut self) {
+        if self.selected.take().is_some() {
+            self.generation += 1;
+        }
+        self.asked = true;
+    }
+
+    /// When [`Loader::due`] can next return a request (ms clock of `select`); `None` when
+    /// nothing waits for the rest.
+    pub fn due_at(&self) -> Option<u64> {
+        (!self.asked && self.selected.is_some()).then_some(self.since_ms + REST_MS)
+    }
+
+    /// A load for `id` is under way.
+    pub fn loading(&self, id: &str) -> bool {
+        self.in_flight.iter().any(|i| i == id)
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation
     }
@@ -339,6 +359,20 @@ mod tests {
             lists: Lists::default(),
             etag: Some("\"e1\"".into()),
         }
+    }
+
+    #[test]
+    fn clear_drops_the_rest_timer_and_late_results() {
+        let mut l = Loader::new();
+        l.select("a", 1, 0);
+        assert_eq!(l.due_at(), Some(REST_MS));
+        let r = l.due(REST_MS).unwrap();
+        l.select("b", 1, 200);
+        l.clear();
+        assert_eq!(l.due_at(), None);
+        assert!(l.due(10_000).is_none());
+        assert!(!l.finish(&r, fresh(), 300));
+        assert!(!l.loading("a"));
     }
 
     #[test]

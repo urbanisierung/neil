@@ -80,6 +80,27 @@ pub async fn fetch_cloud<E: Exec>(
     }
 }
 
+/// The default branch of `repo` (one read-only `gh api` GET), the base of [`fetch_cloud`].
+pub async fn default_branch<E: Exec>(
+    runner: &Runner<E>,
+    repo: &RepoSlug,
+) -> Result<BranchName, String> {
+    let o = runner
+        .run(Shape::GhApiGet {
+            path: ApiPath::Repo(repo.clone()),
+            etag: None,
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    match status_of(&o.stdout) {
+        Some(200..=299) => neil_core::cloud_discovery::parse_default_branch(body_of(&o.stdout))
+            .and_then(|b| BranchName::new(&b).ok())
+            .ok_or_else(|| "GitHub reply has no default branch".into()),
+        Some(c) => Err(cause_of(c)),
+        None => Err(format!("no HTTP reply: {}", o.stderr.trim())),
+    }
+}
+
 /// Changed files of a local session's working tree (no commits list).
 pub async fn fetch_local<E: Exec>(runner: &Runner<E>, dir: SafeDir) -> Outcome {
     match runner.run(Shape::GitStatus { dir }).await {
