@@ -97,8 +97,8 @@ pub fn run_entries(st: &UiState, now: i64) -> Vec<Entry> {
                 verdict: clip(&r.verdict, 12),
                 tone: tone(&r.verdict),
                 detail: match r.verdict.as_str() {
-                    "failed" => "Enter opens the run's session · o the routine on claude.ai".into(),
-                    "waiting" => "the run waits for you · Enter opens its session".into(),
+                    "failed" => "Enter: open the run · o: routine on claude.ai".into(),
+                    "waiting" => "the run waits for you · Enter: open it".into(),
                     _ => String::new(),
                 },
                 unread: run_unread(st, r),
@@ -138,9 +138,7 @@ pub fn routine_entries(st: &UiState, now: i64) -> Vec<Entry> {
                 title: clip(&plain(&red, &g.name).replace('\n', " "), 60),
                 verdict: clip(&g.last_verdict, 12),
                 tone: tone(&g.last_verdict),
-                detail:
-                    "Schedule, next run and on/off: on claude.ai (o) · Enter opens the last run"
-                        .into(),
+                detail: "schedule and on/off: o (claude.ai) · Enter: last run".into(),
                 unread: last.is_some_and(|r| run_unread(st, &r.run)),
                 session: last.and_then(|r| r.local.clone()),
                 cloud: Some(g.last_session),

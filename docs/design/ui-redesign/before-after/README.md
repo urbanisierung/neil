@@ -14,3 +14,4 @@ Left: base commit 0ffa8c6. Right: HEAD. Same demo data, from `scripts/before-aft
 | `07-narrow.png` | Narrow 1024 px window, discovered cloud session | [07-narrow.png](07-narrow.png) |
 | `08-light.png` | Light theme, discovered cloud session | [08-light.png](08-light.png) |
 | `09-updates.png` | Updates drawer (Shift+U): before, a workflow result was only a start toast (base 3ead231); after, results and subscription events in one drawer (composed by hand, see docs/design/updates-panel.md) | [09-updates.png](09-updates.png) |
+| `10-routines.png` | Cloud routines: before, scheduled-task runs were not in Neil (drawer at 4971f70); after, Updates drawer filter `routines`, one row per routine with last run, run count and freshness (demo data, composed by hand, see docs/design/cloud-routines.md) | [10-routines.png](10-routines.png) |
