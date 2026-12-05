@@ -180,9 +180,34 @@ fn transport(e: reqwest::Error) -> ApiError {
     ApiError::Transport(clean(&e.without_url().to_string(), 200))
 }
 
+/// Cap for Anu API JSON bodies.
+pub(crate) const API_BODY_MAX: usize = 1 << 20;
+
+/// Read a response body, at most `max` bytes (SA-27). Rejects early on a larger
+/// `Content-Length`; errors never carry the URL or any header.
+pub(crate) async fn read_capped(mut r: reqwest::Response, max: usize) -> Result<String, String> {
+    if r.content_length().is_some_and(|n| n > max as u64) {
+        return Err(format!("response body larger than {max} bytes"));
+    }
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(c) = r
+        .chunk()
+        .await
+        .map_err(|e| clean(&e.without_url().to_string(), 200))?
+    {
+        if buf.len() + c.len() > max {
+            return Err(format!("response body larger than {max} bytes"));
+        }
+        buf.extend_from_slice(&c);
+    }
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
 async fn json_or_error(r: reqwest::Response) -> Result<Value, ApiError> {
     let status = r.status().as_u16();
-    let text = r.text().await.map_err(transport)?;
+    let text = read_capped(r, API_BODY_MAX)
+        .await
+        .map_err(|e| ApiError::Transport(clean(&e, 200)))?;
     let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     if (200..300).contains(&status) {
         return Ok(v);
@@ -248,5 +273,39 @@ mod base_tests {
                 .is_prod()
         );
         assert!(Base::resolve(Some("https://evil.example"), true).is_err());
+    }
+}
+
+#[cfg(test)]
+mod capped_tests {
+    use super::*;
+
+    async fn serve(body: Vec<u8>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut c, _) = l.accept().await.unwrap();
+            let mut b = [0u8; 1024];
+            let _ = c.read(&mut b).await;
+            let h = format!(
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            );
+            let _ = c.write_all(h.as_bytes()).await;
+            let _ = c.write_all(&body).await;
+        });
+        format!("http://{addr}/")
+    }
+
+    #[tokio::test]
+    async fn read_capped_rejects_oversized_and_passes_normal() {
+        let r = reqwest::get(serve(vec![b'a'; 5000]).await).await.unwrap();
+        let e = read_capped(r, 1000).await.unwrap_err();
+        assert!(e.contains("larger than") && !e.contains("127.0.0.1"), "{e}");
+        let r = reqwest::get(serve(b"{\"ok\":true}".to_vec()).await)
+            .await
+            .unwrap();
+        assert_eq!(read_capped(r, 1000).await.unwrap(), "{\"ok\":true}");
     }
 }
