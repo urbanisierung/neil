@@ -660,7 +660,12 @@ impl Shape {
                 ("gh", v, None)
             }
             Shape::GitRevParse { dir } => ("git", git(dir, &["rev-parse", "HEAD"]), None),
-            Shape::GitStatus { dir } => ("git", git(dir, &["status", "--porcelain=v1"]), None),
+            Shape::GitStatus { dir } => (
+                "git",
+                // read-only: no index refresh write (another tool may hold the lock)
+                git(dir, &["--no-optional-locks", "status", "--porcelain=v1"]),
+                None,
+            ),
             Shape::GhApiDeleteStatus { repo, session } => (
                 "gh",
                 vec![

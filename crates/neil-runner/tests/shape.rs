@@ -250,7 +250,11 @@ fn golden_argv() {
             false,
         ),
         ("git", git(&["rev-parse", "HEAD"]), false),
-        ("git", git(&["status", "--porcelain=v1"]), false),
+        (
+            "git",
+            git(&["--no-optional-locks", "status", "--porcelain=v1"]),
+            false,
+        ),
     ];
     for (sh, (prog, argv, w)) in all(&d).iter().zip(want) {
         let r = sh.render();
