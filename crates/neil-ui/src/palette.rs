@@ -337,6 +337,16 @@ fn commands(
     if sel.is_some() {
         add("Search terminal history…", "view", Action::SearchOpen);
         add("Copy the visible terminal page", "view", Action::CopyTerm);
+        add(
+            "Attach files to the next message…",
+            "session",
+            Action::AttachFiles,
+        );
+        add(
+            "Attach the clipboard image",
+            "session",
+            Action::AttachClipboard,
+        );
     }
     add("Keyboard shortcuts", "view", Action::ToggleHelp);
     add("What can I do", "overview", Action::OpenCapabilities);

@@ -232,6 +232,8 @@ z => Snooze
 "Unfold child sessions" | view | Some("l") | UnfoldTree
 "Search terminal history…" | view | Some("Ctrl+F") | SearchOpen
 "Copy the visible terminal page" | view | Some("Ctrl+Y") | CopyTerm
+"Attach files to the next message…" | session | None | AttachFiles
+"Attach the clipboard image" | session | None | AttachClipboard
 "Keyboard shortcuts" | view | Some("?") | ToggleHelp
 "What can I do" | overview | Some("Ctrl+Shift+H") | OpenCapabilities
 "Try cloud discovery" | onboarding | None | OpenCloudGuide

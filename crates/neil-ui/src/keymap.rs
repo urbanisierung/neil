@@ -316,6 +316,10 @@ pub enum Action {
     SearchPrev,
     /// Copy the visible terminal page to the system clipboard as plain text.
     CopyTerm,
+    /// Pick files to attach to the selected session's next message (`attach.rs`).
+    AttachFiles,
+    /// Attach the image on the clipboard to the selected session's next message.
+    AttachClipboard,
     /// Inbox: move the highlight to the next waiting session without answering (wraps).
     /// Only resolved while the inbox is open (the stable-order key there); not bindable.
     InboxSkip,

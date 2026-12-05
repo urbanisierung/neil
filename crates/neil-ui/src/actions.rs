@@ -109,6 +109,9 @@ pub enum Cmd {
     OpenPath(String),
     /// Open the memory overlay of this session's repo (the shell reads the folders).
     OpenMemory(SessionId),
+    /// Stage files for this session's next message: from the OS file picker (`false`) or
+    /// the clipboard's image (`true`). The shell copies them off the UI thread.
+    Attach(SessionId, bool),
     /// Open setup at this step (`None`: where it left off). The shell builds the `SetupUi`.
     OpenSetup(Option<neil_core::onboard::Step>),
     /// Open setup on this page (the safe-mode panel's "Fix in setup", the rail checklist).
@@ -1809,6 +1812,10 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.term_back = st.search_matches[st.search_hit];
             vec![]
         }
+        Action::AttachFiles | Action::AttachClipboard => match st.selected.clone() {
+            Some(id) => vec![Cmd::Attach(id, matches!(a, Action::AttachClipboard))],
+            None => toast(st, "No session selected"),
+        },
         Action::CopyTerm => match st.selected.clone() {
             Some(id) => vec![Cmd::CopyTerm {
                 id,

@@ -4505,6 +4505,7 @@ dependencies = [
  "criterion",
  "dioxus",
  "dioxus-native",
+ "image",
  "neil-backend",
  "neil-board",
  "neil-core",

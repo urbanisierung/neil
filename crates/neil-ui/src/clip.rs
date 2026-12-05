@@ -186,6 +186,41 @@ pub fn paste_max(max: u64) -> Result<zeroize::Zeroizing<String>, String> {
     text_of(&buf)
 }
 
+/// `(program, args)` that print the clipboard's image as PNG, best first.
+pub fn image_candidates(wayland: bool) -> Vec<(&'static str, &'static [&'static str])> {
+    let wl: (&str, &[&str]) = ("wl-paste", &["--no-newline", "--type", "image/png"]);
+    let x: (&str, &[&str]) = (
+        "xclip",
+        &["-selection", "clipboard", "-t", "image/png", "-out"],
+    );
+    let mut v = if wayland { vec![wl, x] } else { vec![x, wl] };
+    v.push(("pngpaste", &["-"]));
+    v
+}
+
+/// The clipboard's image as PNG bytes (at most `max`), `Ok(None)` when it holds no image
+/// (or no image helper is installed: the caller then pastes text). Blocking: call it on a
+/// blocking thread.
+pub fn paste_image(max: u64) -> Result<Option<Vec<u8>>, String> {
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let Some((prog, args)) = image_candidates(wayland)
+        .into_iter()
+        .find(|(p, _)| on_path(p))
+    else {
+        return Ok(None);
+    };
+    let exe = resolve(prog, &path).ok_or_else(|| format!("could not start {prog}"))?;
+    let buf = paste_with(prog, &exe, args, max + 1, HELPER_TIMEOUT)?;
+    if !crate::attach::is_png(&buf) {
+        return Ok(None);
+    }
+    if buf.len() as u64 > max {
+        return Err("the image on the clipboard is too large to attach".into());
+    }
+    Ok(Some(buf.to_vec()))
+}
+
 /// Run `exe args` and read at most `max` bytes of its output, for at most `timeout`; a
 /// helper that does not finish in time is killed (no stuck caller, no leaked thread past
 /// the helper's end). The buffer is wiped when dropped.

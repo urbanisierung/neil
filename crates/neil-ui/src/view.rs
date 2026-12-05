@@ -2877,6 +2877,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         | Cmd::CopyText(_)
         | Cmd::OpenPath(_)
         | Cmd::OpenMemory(_)
+        | Cmd::Attach(..)
         | Cmd::OpenSetup(_)
         | Cmd::OpenSetupPage(_)
         | Cmd::OpenConfigFile(_)

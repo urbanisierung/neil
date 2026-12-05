@@ -27,6 +27,7 @@
 #   ONLY=ledger scripts/ui-shots.sh   # the Ledger view (126-129)
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
+#   ONLY=attach scripts/ui-shots.sh   # attachments: clipboard images as chips, the image strip, the large view (210-212; needs xclip)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=docs/screenshots
@@ -679,6 +680,27 @@ key ctrl+a; typ "Details: the build job fails in crate neil-ui; last green commi
 shot 220-slack-thread-dialog      # channel, short root, thread details; nothing is sent yet
 key Return; sleep 1.2
 shot 221-slack-thread-partial     # demo: root posted, reply failed; r retries the reply only
+stop
+fi
+if [[ -z "$ONLY" || "$ONLY" == attach ]]; then
+# --- attachments (docs/ATTACHMENTS.md): a live local session names an image it wrote ---------
+convert -size 960x540 gradient:'#1e3a5f'-'#3b82c4' -fill white -font DejaVu-Sans -pointsize 54 \
+  -gravity center -annotate +0-40 'expiry tests: coverage 87%' -pointsize 28 -annotate +0+40 'auth crate, 57 new lines' \
+  "$TMP/coverage.png"
+convert -size 800x480 xc:'#f3f4f6' -fill '#ffffff' -draw 'rectangle 40,40 760,440' -fill '#dc2626' \
+  -font DejaVu-Sans -pointsize 30 -annotate +80+120 'Error: token expired' "$TMP/login-error.png"
+NEIL_DEMO_ATTACH="$TMP/coverage.png" launch demo; fit "$W" "$H"; sleep 1.0
+key ctrl+p; typ "Add token expiry"; key Return; park
+sleep 2.0
+DISPLAY=$DISP xclip -selection clipboard -t image/png -i "$TMP/login-error.png"
+key ctrl+p; typ "Attach the clipboard image"; key Return; sleep 1.5
+key ctrl+p; typ "Attach the clipboard image"; key Return; sleep 1.5; park
+shot 210-attach-chips            # two images staged above the terminal; the strip below shows what the session wrote
+key t; key Return; sleep 1.0; key Escape; park   # Enter in the terminal sends the paths first: the chips go
+shot 211-image-strip
+click 420 815; sleep 1.5
+shot 212-image-view              # a click on a preview opens the large view (made off the UI thread)
+key Escape
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == rail ]]; then

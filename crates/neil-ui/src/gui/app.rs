@@ -104,6 +104,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::CopyText(_)
         | Cmd::OpenPath(_)
         | Cmd::OpenMemory(_)
+        | Cmd::Attach(..)
         | Cmd::OpenSetup(_)
         | Cmd::OpenSetupPage(_)
         | Cmd::OpenConfigFile(_)
@@ -560,6 +561,8 @@ fn Main() -> Element {
             let mut woke = false;
             // Terminal reads (see below): due on output; last asked for this session/scroll.
             let (mut term_due, mut term_for, mut term_back_for) = (true, None::<SessionId>, 0usize);
+            // The last image references looked up (an unchanged screen costs nothing).
+            let mut img_seen: Option<(SessionId, Vec<String>)> = None;
             loop {
                 let tick_at = std::time::Instant::now();
                 let (slow_due, fast_due) = (slow.due(tick_at), fast.due(tick_at));
@@ -1055,6 +1058,15 @@ fn Main() -> Element {
                         && ui.peek().ctx_seen.get(id).map(|s| &s.0) != Some(&c)
                     {
                         ui.write().ctx_seen.insert(id.clone(), (c, now()));
+                    }
+                    // Image paths on the screen: previews below the terminal (off thread).
+                    if let Some((id, snap)) = t.as_ref() {
+                        let cwd = views
+                            .peek()
+                            .iter()
+                            .find(|v| &v.facts.id == id)
+                            .and_then(|v| v.work_dir.clone());
+                        super::attach::scan(ui, h, id, &snap.text, cwd, &mut img_seen);
                     }
                     out_gen = out_gen.wrapping_add(1);
                     term.set(t);
@@ -1695,6 +1707,10 @@ fn Main() -> Element {
                 });
                 continue;
             }
+            if let Cmd::Attach(id, clipboard) = &cmd {
+                super::attach::exec(ui, h, id.clone(), *clipboard);
+                continue;
+            }
             if let Cmd::OpenMemory(id) = &cmd {
                 super::memory::open(&mut ui.write(), id);
                 continue;
@@ -1921,6 +1937,13 @@ fn Main() -> Element {
                 return;
             }
             let typed = event.text.as_deref();
+            // The large image preview is modal: Esc, Enter or Space closes it.
+            if ui.peek().attach.viewing.is_some() {
+                if matches!(c.key.as_str(), "esc" | "enter" | "space") {
+                    ui.write().attach.viewing = None;
+                }
+                return;
+            }
             // The result preview is modal: Enter sends (copy + claude.ai), Esc sends nothing.
             if ui.peek().cloud_loop.preview.is_some() {
                 match c.key.as_str() {
@@ -2128,17 +2151,29 @@ fn Main() -> Element {
                 let chord = ctrl && shift && !alt;
                 if (chord || is_meta) && c.key == "v" {
                     let (o, tx) = (h.orch.clone(), keys_tx.clone());
+                    let img_id = id.clone();
                     let task = h.rt.spawn_blocking(move || {
+                        // An image on the clipboard is attached (like the CLI's own image
+                        // paste); otherwise the text is pasted.
+                        if let Ok(Some(png)) =
+                            crate::clip::paste_image(crate::attach::MAX_FILE_BYTES)
+                        {
+                            return Ok(Some(png));
+                        }
                         let t = crate::clip::paste_max(crate::clip::TERM_PASTE_MAX)
                             .map_err(|e| format!("Nothing pasted — {e}"))?;
                         // The modes as they are when the text arrives.
                         let modes = o.input_modes(&id).unwrap_or(modes);
                         let _ = tx.send((id, crate::termkeys::encode_paste(&t, modes)));
-                        Ok::<(), String>(())
+                        Ok::<Option<Vec<u8>>, String>(None)
                     });
                     spawn(async move {
-                        if let Ok(Err(e)) = tokio::task::unconstrained(task).await {
-                            ui.write().toast = Some(crate::Toast::warn(e));
+                        match tokio::task::unconstrained(task).await {
+                            Ok(Err(e)) => ui.write().toast = Some(crate::Toast::warn(e)),
+                            Ok(Ok(Some(png))) => {
+                                super::attach::stage(ui, h, img_id, super::attach::Source::Png(png))
+                            }
+                            _ => {}
                         }
                     });
                     return;
@@ -2153,6 +2188,17 @@ fn Main() -> Element {
                     // Typing goes to the live screen: leave any history view.
                     if ui.peek().term_back > 0 {
                         dispatch.call(Action::TermLive);
+                    }
+                    // Enter sends the staged attachments with the message: their paths go
+                    // on the prompt line first (one bracketed paste), then the Enter.
+                    if c.key == "enter"
+                        && !ctrl
+                        && !alt
+                        && !shift
+                        && !ui.peek().attach.staged_for(&id).is_empty()
+                        && let Some(p) = super::attach::take_for_send(&mut ui.write(), &id, modes)
+                    {
+                        let _ = keys_tx.send((id.clone(), p));
                     }
                     let _ = keys_tx.send((id, b));
                 }
@@ -2261,6 +2307,21 @@ fn Main() -> Element {
         .as_ref()
         .and_then(|id| st.cloud_loop.shell.clone().filter(|t| &t.for_id == id));
     let local_on = local_tab.is_some();
+    // Attachments: a local session whose terminal runs here (not the hand-off shell).
+    let attach_to = view
+        .as_ref()
+        .filter(|v| live && !local_on && v.location == neil_core::local::Location::Local)
+        .map(|v| v.facts.id.clone());
+    let staged = attach_to
+        .as_ref()
+        .map(|id| st.attach.staged_for(id).to_vec())
+        .unwrap_or_default();
+    let shown_imgs = sel
+        .as_ref()
+        .and_then(|id| st.attach.shown.get(id).cloned())
+        .unwrap_or_default();
+    let viewing = st.attach.viewing.clone();
+    let drop_hover = st.attach.hover && attach_to.is_some();
     let preview = st.cloud_loop.preview.clone();
     // Vitals (3.1) shows the context as a bar: the text row is not repeated in the card.
     let vitals = view
@@ -2462,7 +2523,37 @@ fn Main() -> Element {
                         super::setup::SetupChecklist { items, onaction: move |a| dispatch.call(a) }
                     }
                 }
-                div { class: "center",
+                div {
+                    class: if drop_hover { "center drop-on" } else { "center" },
+                    ondragover: {
+                        let on = attach_to.is_some();
+                        move |_| if on && !ui.peek().attach.hover { ui.write().attach.hover = true; }
+                    },
+                    ondragleave: move |_| if ui.peek().attach.hover { ui.write().attach.hover = false; },
+                    ondrop: {
+                        let to = attach_to.clone();
+                        move |e: DragEvent| {
+                            use dioxus::html::HasFileData;
+                            if ui.peek().attach.hover {
+                                ui.write().attach.hover = false;
+                            }
+                            let paths: Vec<_> = e.data().files().iter().map(|f| f.path()).collect();
+                            match to.clone() {
+                                Some(id) if !paths.is_empty() => super::attach::stage(
+                                    ui,
+                                    h,
+                                    id,
+                                    super::attach::Source::Paths(paths),
+                                ),
+                                Some(_) => {}
+                                None => {
+                                    ui.write().toast = Some(crate::Toast::warn(
+                                        "Files can be attached to a local session running here",
+                                    ))
+                                }
+                            }
+                        }
+                    },
                     if let Some(hd) = hdr {
                         div { class: "header",
                             Dot { light: hd.light }
@@ -2500,6 +2591,9 @@ fn Main() -> Element {
                             onaction: move |a| dispatch.call(a),
                         }
                     }
+                    if let Some(id) = attach_to.clone().filter(|_| !staged.is_empty()) {
+                        super::attach::AttachBar { id, items: staged.clone() }
+                    }
                     if let Some(t) = snap {
                         Terminal {
                             html: view::mark_match(t.html, st.search.as_str(), &st.search_matches, st.search_hit, t.back),
@@ -2523,6 +2617,9 @@ fn Main() -> Element {
                         Empty { state: view::empty_terminal(v, &det, &keymap, &h.cfg) }
                     } else {
                         Empty { state: view::empty_center(&st, &keymap, &h.cfg) }
+                    }
+                    if !shown_imgs.is_empty() {
+                        super::attach::ImageStrip { items: shown_imgs.clone() }
                     }
                     if let Some(p) = prompt {
                         super::widgets::PromptBar { p, onaction: move |a| dispatch.call(a) }
@@ -2585,6 +2682,9 @@ fn Main() -> Element {
             }
             if let Some(p) = preview {
                 super::terminal::ResultPreviewCard { p, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some((path, name)) = viewing {
+                super::attach::ImageViewer { path, name }
             }
             if let Some(iv) = inbox {
                 InboxOverlay { v: iv, onaction: move |a| dispatch.call(a) }

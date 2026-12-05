@@ -903,6 +903,11 @@ pub async fn run() -> Result<ExitCode> {
         let parent = s.parent.and_then(|p| ids.get(p).cloned());
         let id = match &s.kind {
             Kind::Live(screen) => {
+                // `NEIL_DEMO_ATTACH=<image>` (attachment screenshots): "Add token expiry
+                // tests" runs locally in the demo dir and its output names that image.
+                let attach = std::env::var_os("NEIL_DEMO_ATTACH")
+                    .filter(|_| s.key == "auth-tests")
+                    .map(std::path::PathBuf::from);
                 let id = w
                     .orchestrator
                     .spawn(SpawnRequest {
@@ -910,11 +915,20 @@ pub async fn run() -> Result<ExitCode> {
                         env: None,
                         task: s.title.into(),
                         title: Some(s.title.into()),
-                        parent,
+                        parent: parent.filter(|_| attach.is_none()),
                         profile: Some(s.profile.into()),
+                        location: attach.as_ref().map(|_| neil_core::Location::Local),
+                        dir: attach.as_ref().map(|_| dir.clone()),
                         ..Default::default()
                     })
                     .await?;
+                if let Some(img) = &attach {
+                    let line = format!(
+                        "\x1b[1m● Write\x1b[0m {0}\r\n  Saved the coverage chart to {0}\r\n\r\n",
+                        img.display()
+                    );
+                    let _ = fake.push_output(&id, line.as_bytes());
+                }
                 if let Some(c) = s.cloud {
                     w.db.set_cloud_session_id(&id, c)?;
                 }

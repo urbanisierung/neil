@@ -15,6 +15,7 @@ new config section or command without an entry there fails CI.
 | Local sessions | Run Claude on this machine, in folders you allow, so it can use your local tools. | - | - | [LOCAL.md](LOCAL.md) |
 | opencode sessions | Use opencode instead of Claude for local sessions, per profile or per session. | - | - | [OPENCODE.md](OPENCODE.md) |
 | Resume after a restart | Pick up sessions a restart of Neil left behind with claude --resume. | - | `sessions` | [LOCAL.md](LOCAL.md) |
+| Attachments and images | Drop, paste or pick files for a local session; images in its output show as previews. | - | - | [ATTACHMENTS.md](ATTACHMENTS.md) |
 | New-session wizard | The questions Neil asks when you start a new session; add or reorder your own. | `wizard` | - | [CONFIG.md](CONFIG.md) |
 | Cloud environments | Name your Claude cloud environments and give each a starting prompt. | `environments` | - | [CONFIG.md](CONFIG.md) |
 | Repositories | Tell Neil which repos you work on, their environment and per-repo prompt. | `repos` | - | [CONFIG.md](CONFIG.md) |

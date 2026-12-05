@@ -812,6 +812,28 @@ const CORE: &[ActionSpec] = &[
         Some(("View", "copy the visible terminal page")),
         NO
     ),
+    sp!(
+        Action::AttachFiles,
+        "",
+        "attach files to the next message",
+        &[],
+        SESSIONS,
+        true,
+        Some("Terminal"),
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::AttachClipboard,
+        "",
+        "attach the clipboard image",
+        &[],
+        SESSIONS,
+        true,
+        Some("Terminal"),
+        NOL,
+        NO
+    ),
     // --- Profiles
     sp!(
         Action::ProfilePicker,
@@ -1995,6 +2017,8 @@ kinds! {
     Action::SearchNext => "SearchNext",
     Action::SearchPrev => "SearchPrev",
     Action::CopyTerm => "CopyTerm",
+    Action::AttachFiles => "AttachFiles",
+    Action::AttachClipboard => "AttachClipboard",
     Action::InboxSkip => "InboxSkip",
     Action::InboxSnooze => "InboxSnooze",
     Action::CopyQuestion => "CopyQuestion",

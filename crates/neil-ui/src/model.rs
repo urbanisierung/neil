@@ -481,6 +481,9 @@ pub struct UiState {
     pub info: bool,
     /// Newest `/context` report read off each session's screen, and when.
     pub ctx_seen: std::collections::HashMap<SessionId, crate::info::SeenContext>,
+    /// Files staged for the next message and images found in sessions' output
+    /// (`attach.rs`).
+    pub attach: crate::attach::Tray,
     /// The view on screen (hub plan 3 §3.1) and the one before it (`` ` `` returns).
     pub view: crate::registry::ViewId,
     pub prev_view: crate::registry::ViewId,
