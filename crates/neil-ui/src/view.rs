@@ -2063,7 +2063,8 @@ pub fn session_details(s: &SessionView, live: bool) -> Vec<(String, String)> {
     if s.location == Location::Local
         && let Some(d) = &s.work_dir
     {
-        v.push(("Directory".into(), d.clone()));
+        // A long path keeps its end (the folder name) and fits the inspector column.
+        v.push(("Directory".into(), clip_left(d, DIR_CHARS)));
     }
     v.push(("Age".into(), fmt_age(s.facts.age_secs)));
     v.push((
@@ -2220,6 +2221,19 @@ pub fn ellipsize(s: &str, px: f32, font_px: f32, bold: bool) -> String {
         out.push(c);
     }
     format!("{}…", out.trim_end())
+}
+
+/// Most characters of a path in an inspector value (the 280 px column at 13 px).
+pub const DIR_CHARS: usize = 28;
+
+/// `s` cut from the left to `max` characters with a leading "…" (paths keep their end).
+pub fn clip_left(s: &str, max: usize) -> String {
+    let n = s.chars().count();
+    if n <= max {
+        return s.to_string();
+    }
+    let tail: String = s.chars().skip(n - max.saturating_sub(1)).collect();
+    format!("…{tail}")
 }
 
 /// A row's secondary line cut to `px` at 11 px: whole ` · ` parts go from the end first

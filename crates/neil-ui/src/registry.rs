@@ -590,6 +590,17 @@ const CORE: &[ActionSpec] = &[
         Some(("View", "archived drawer")),
         NO
     ),
+    sp!(
+        Action::CycleWhere,
+        "cycle_where",
+        "show all / local / cloud sessions",
+        &[],
+        SESSIONS,
+        true,
+        Some("Sessions"),
+        Some(("View", "all / local / cloud")),
+        NO
+    ),
     // --- View
     sp!(
         Action::Palette,
@@ -1996,6 +2007,7 @@ kinds! {
     Action::SlashPicker => "SlashPicker",
     Action::RefreshContext => "RefreshContext",
     Action::ToggleArchived => "ToggleArchived",
+    Action::CycleWhere => "CycleWhere",
     Action::SelectUp => "SelectUp",
     Action::SelectDown => "SelectDown",
     Action::Cancel => "Cancel",

@@ -894,6 +894,10 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.filter.show_archived = !st.filter.show_archived;
             vec![Cmd::Refresh]
         }
+        Action::CycleWhere => {
+            st.where_filter = st.where_filter.next();
+            vec![Cmd::Refresh]
+        }
         Action::SelectUp | Action::SelectDown | Action::SelectBy(_) if !st.rail.is_empty() => {
             let by = match a {
                 Action::SelectDown => 1,

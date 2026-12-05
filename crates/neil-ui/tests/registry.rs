@@ -184,6 +184,7 @@ fn the_config_names_are_the_ones_users_already_have() {
         "compact",
         "refresh_context",
         "toggle_archived",
+        "cycle_where",
         "select_up",
         "select_down",
         "cancel",

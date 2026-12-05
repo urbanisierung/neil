@@ -357,8 +357,51 @@ impl UiState {
     }
 }
 
+/// Which sessions the rail lists (round 3 §3.2 rail head; click cycles).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Where {
+    #[default]
+    All,
+    Local,
+    Cloud,
+}
+
+impl Where {
+    pub fn next(self) -> Self {
+        match self {
+            Self::All => Self::Local,
+            Self::Local => Self::Cloud,
+            Self::Cloud => Self::All,
+        }
+    }
+
+    /// The session is shown under this filter.
+    pub fn keeps(self, v: &neil_board::SessionView) -> bool {
+        let cloud = v.location == neil_core::Location::Cloud || v.discovered;
+        match self {
+            Self::All => true,
+            Self::Local => !cloud,
+            Self::Cloud => cloud,
+        }
+    }
+}
+
+/// The rail head count (round 3 §3.2): "63 · local 9 · cloud 54", the shown part in front.
+pub fn where_label(w: Where, counts: (usize, usize)) -> String {
+    let (local, cloud) = counts;
+    match w {
+        Where::All if local == 0 || cloud == 0 => format!("{}", local + cloud),
+        Where::All => format!("{} · local {local} · cloud {cloud}", local + cloud),
+        Where::Local => format!("local {local} of {}", local + cloud),
+        Where::Cloud => format!("cloud {cloud} of {}", local + cloud),
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct UiState {
+    /// Rail head filter and the (local, cloud) counts it is computed from (§3.2).
+    pub where_filter: Where,
+    pub where_counts: (usize, usize),
     /// Footer source ages (WP8), from `neil_core::sync_status`, refreshed at 1 Hz.
     pub source_ages: Vec<(String, neil_core::sync_status::Tone)>,
     /// Waiting sessions per profile name (WP8, D11), from the board read.

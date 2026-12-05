@@ -169,6 +169,8 @@ pub enum Action {
     /// Send `/context` so the info panel breakdown fills in.
     RefreshContext,
     ToggleArchived,
+    /// Rail head (round 3 §3.2): show all sessions, local only, cloud only (cycles).
+    CycleWhere,
     SelectUp,
     SelectDown,
     Cancel,

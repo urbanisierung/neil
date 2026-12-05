@@ -141,6 +141,7 @@ z => Snooze
 "Filter sessions…" | view | Some("/") | Filter
 "Toggle unread only" | view | Some("u") | ToggleUnread
 "Open the Archived drawer" | view | Some("Ctrl+Shift+A") | ToggleArchived
+"Rail: show all / local / cloud sessions" | view | None | CycleWhere
 "Notification trace" | view | Some("Shift+N") | ToggleNotices
 "Charts" | view | None | OpenCharts
 "Organize sessions" | view | None | OpenOrganize
@@ -223,6 +224,7 @@ z => Snooze
 "Filter sessions…" | view | Some("/") | Filter
 "Toggle unread only" | view | Some("u") | ToggleUnread
 "Open the Archived drawer" | view | Some("Ctrl+Shift+A") | ToggleArchived
+"Rail: show all / local / cloud sessions" | view | None | CycleWhere
 "Notification trace" | view | Some("Shift+N") | ToggleNotices
 "Charts" | view | None | OpenCharts
 "Organize sessions" | view | None | OpenOrganize

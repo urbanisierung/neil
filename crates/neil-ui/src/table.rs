@@ -45,6 +45,70 @@ pub struct Table {
     pub more: usize,
     pub help: &'static str,
     pub primary: Option<Primary>,
+    /// Inspector of a table (§3.4): the selection's counts, then one note.
+    pub selection: Vec<(String, String)>,
+    pub note: String,
+}
+
+/// The inspector of a table (§3.4): counts of the selection and one note (why folded, where
+/// to review, or which other profile also waits).
+pub fn inspector(
+    stop: &Stop,
+    ids: &[SessionId],
+    facts: &Facts,
+    marked: &BTreeSet<SessionId>,
+    other_waiting: Option<(String, usize)>,
+) -> (Vec<(String, String)>, String) {
+    let get = |id: &SessionId| facts.get(id).cloned().unwrap_or_default();
+    let mut rows = vec![("Sessions".to_string(), ids.len().to_string())];
+    let count = |p: &dyn Fn(&Fact) -> bool| ids.iter().filter(|id| p(&get(id))).count();
+    let mut push = |k: &str, n: usize| {
+        if n > 0 {
+            rows.push((k.to_string(), n.to_string()));
+        }
+    };
+    let note = match stop {
+        Stop::Fold(_) | Stop::Group(_) => {
+            let take = ids
+                .iter()
+                .filter(|id| kept(&get(id), id, marked).is_none())
+                .count();
+            push("Archive", take);
+            push("Kept", ids.len() - take);
+            push(
+                "Marked",
+                ids.iter().filter(|id| marked.contains(*id)).count(),
+            );
+            if matches!(stop, Stop::Fold(_)) {
+                "Folded: you have seen them and nothing changed since. l unfolds them for this run."
+                    .to_string()
+            } else {
+                "A row with an open PR, a question or recent work is kept.".to_string()
+            }
+        }
+        Stop::Head(Section::Needs) | Stop::More(Section::Needs) => {
+            let perms = count(&|f| f.permission);
+            push("Questions", ids.len() - perms);
+            push("Permissions", perms);
+            match other_waiting {
+                Some((p, n)) => format!("{p} has {n} waiting too: switch with the profile picker."),
+                None => "Oldest first: g walks the queue.".to_string(),
+            }
+        }
+        Stop::Head(Section::Stuck) | Stop::More(Section::Stuck) => {
+            push(
+                "CI failed",
+                count(&|f| f.check == Some(rail::Check::Failed)),
+            );
+            push("Local", count(&|f| f.local));
+            "Stuck: failed, or no output for a long time while not waiting for you.".to_string()
+        }
+        Stop::Ready => {
+            push("With PR", count(&|f| f.pr.is_some()));
+            "Review happens in the PRs view: Enter opens it on the oldest.".to_string()
+        }
+    };
+    (rows, note)
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {
@@ -157,6 +221,8 @@ pub fn table(
                 more,
                 help: "Read-only. l unfolds, x marks rows in the rail; the table follows the marks.",
                 primary: (!taken.is_empty()).then_some(Primary::Archive(taken)),
+                selection: vec![],
+                note: String::new(),
             }
         }
         Stop::Head(sec) | Stop::More(sec) => {
@@ -217,6 +283,8 @@ pub fn table(
                 more,
                 help: "Oldest first. g walks the queue.",
                 primary,
+                selection: vec![],
+                note: String::new(),
             }
         }
         Stop::Ready => {
@@ -255,6 +323,8 @@ pub fn table(
                 more,
                 help: "Oldest first. Review happens in the PRs view.",
                 primary: Some(Primary::Prs),
+                selection: vec![],
+                note: String::new(),
             }
         }
     }
@@ -267,14 +337,21 @@ pub fn for_state(st: &crate::model::UiState) -> Option<Table> {
     let tree = crate::view::fleet_rows_with(&st.board, None, &empty, &BTreeSet::new());
     let cx = crate::view::rail_cx(st);
     let ids = rail::members(&tree, &cx, stop);
-    Some(table(
+    let mut t = table(
         stop,
         &ids,
         &st.rail,
         &st.marked,
         st.rail_now,
         rows_fit(st.rail_px),
-    ))
+    );
+    let other = st
+        .waiting_by_profile
+        .iter()
+        .find(|(p, n)| *p != st.profile && *n > 0 && crate::profiles::multi(st))
+        .map(|(p, n)| (crate::profiles::label_of(st, p), *n));
+    (t.selection, t.note) = inspector(stop, &ids, &st.rail, &st.marked, other);
+    Some(t)
 }
 
 #[cfg(test)]

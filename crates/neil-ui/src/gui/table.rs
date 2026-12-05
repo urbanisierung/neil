@@ -69,3 +69,22 @@ pub fn TableView(t: Table, onaction: EventHandler<Action>) -> Element {
         }
     }
 }
+
+/// The inspector of a table (§3.4): the selection's counts, then one note.
+#[component]
+pub fn TableInspector(rows: Vec<(String, String)>, note: String) -> Element {
+    rsx! {
+        div { class: "section-label", "Selection" }
+        div { class: "card",
+            for (k, v) in rows.into_iter() {
+                div { class: "kv", key: "{k}",
+                    span { class: "kv-k", "{k}" }
+                    span { class: "kv-v", "{v}" }
+                }
+            }
+        }
+        if !note.is_empty() {
+            div { class: "tbl-note", "{note}" }
+        }
+    }
+}

@@ -919,3 +919,12 @@ fn timeline_collapses_repeats_before_cutting() {
     assert_eq!(t.len(), 3);
     assert_eq!(t[2].label, "Working ×6");
 }
+
+#[test]
+fn long_directory_keeps_its_end() {
+    let p = "/home/someone/projects/acme/very-long-folder-name/api";
+    let c = neil_ui::view::clip_left(p, neil_ui::view::DIR_CHARS);
+    assert_eq!(c.chars().count(), neil_ui::view::DIR_CHARS);
+    assert!(c.starts_with('…') && c.ends_with("folder-name/api"));
+    assert_eq!(neil_ui::view::clip_left("/work/api", 28), "/work/api");
+}

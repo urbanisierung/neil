@@ -402,7 +402,10 @@ fn read_board(
         .collect();
     // Archived sessions (only listed while the drawer is open) get a group of their own
     // at the end of the rail. "This profile only" narrows what the board is built from.
-    let shown = crate::profiles::narrow(&v, narrow);
+    let mut shown = crate::profiles::narrow(&v, narrow);
+    // Rail head (§3.2): all, local only or cloud only.
+    let wf = narrow.where_filter;
+    shown.retain(|s| wf.keeps(s));
     let board = view::archive_drawer((h.build)(&shown, filter), &archived);
     // Since when each waits, and which wait for a permission (round 3 §3.3 bucket table).
     let mut perms = std::collections::BTreeSet::new();
@@ -996,6 +999,17 @@ fn Main() -> Element {
                     }
                     // Views carry ages, overlay flags and PRs: refresh when a read differs
                     // (an unconditional set would re-render the whole app on every read).
+                    // §3.2 rail head counts: (local, cloud), unarchived.
+                    let counts = v.iter().filter(|s| !s.archived).fold((0, 0), |(l, c), s| {
+                        if crate::model::Where::Cloud.keeps(s) {
+                            (l, c + 1)
+                        } else {
+                            (l + 1, c)
+                        }
+                    });
+                    if ui.peek().where_counts != counts {
+                        ui.write().where_counts = counts;
+                    }
                     // WP8: waiting sessions per profile, for the profile control.
                     let waiting = crate::profiles::waiting_by_profile(&v);
                     if ui.peek().waiting_by_profile != waiting {
@@ -2914,7 +2928,15 @@ fn Main() -> Element {
             } else {
             div { class: "body",
                 div { class: "left",
-                    div { class: "section-label", "Sessions" }
+                    div { class: "section-label rail-head",
+                        span { "Sessions" }
+                        span {
+                            class: "rail-count click",
+                            title: "click: all / local / cloud",
+                            onclick: move |_| dispatch.call(Action::CycleWhere),
+                            "{crate::model::where_label(st.where_filter, st.where_counts)}"
+                        }
+                    }
                     Fleet {
                         win: rows,
                         compact: fit.compact,
@@ -3044,6 +3066,10 @@ fn Main() -> Element {
                         close_key: keymap.key_for(&Action::ToggleInfo),
                         onaction: move |a| dispatch.call(a),
                     }
+                  }
+                } else if let (true, None, Some(t)) = (fit.inspector, view.as_ref(), table_now.as_ref()) {
+                  div { class: "right",
+                    super::table::TableInspector { rows: t.selection.clone(), note: t.note.clone() }
                   }
                 } else if fit.inspector {
                   div { class: "right",

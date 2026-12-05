@@ -199,7 +199,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .card { border: 1px solid var(--cv-border); border-radius: var(--cv-r); background: var(--cv-bg-raised); padding: var(--cv-s2) var(--cv-s3); margin-bottom: var(--cv-s2); }
 .kv { display: flex; flex-direction: row; gap: var(--cv-s2); padding: 3px 0; font-size: var(--cv-fs-sm); }
 .kv-k { width: 76px; min-width: 76px; flex: none; overflow: hidden; white-space: nowrap; color: var(--cv-fg-faint); }
-.kv-v { flex: 1; min-width: 0; }
+.kv-v { flex: 1; min-width: 0; overflow: hidden; }
 .pr-head { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); }
 .pr-num { font-weight: 600; flex: 1; }
 .pr-age { color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); flex: none; }
@@ -745,6 +745,12 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .mark-sq.yellow { background: var(--cv-light-yellow); }
 /* WP11 (D20): under 1100 px the inspector facts in one line under the brief header. */
 .brief-context { flex: none; height: 26px; display: flex; flex-direction: row; align-items: center; padding: 0 var(--cv-s4); border-bottom: 1px solid var(--cv-border); color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); overflow: hidden; white-space: nowrap; }
+/* §3.2 rail head: the count cycles all / local / cloud on click. */
+.rail-head { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); }
+.rail-count { color: var(--cv-fg-faint); font-weight: 400; letter-spacing: 0; text-transform: none; cursor: pointer; }
+.rail-count:hover { color: var(--cv-fg); }
+/* §3.4 table inspector: one note under the selection counts. */
+.tbl-note { margin-top: var(--cv-s2); color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); }
 /* WP8: footer source ages (right). */
 .src-age { flex: none; margin-left: var(--cv-s3); color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); white-space: nowrap; }
 .src-age.stale { color: var(--cv-warn-fg); }
@@ -805,7 +811,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .tc1 { flex: 3; color: var(--cv-fg); }
 .tc2 { flex: 2; }
 .tc3 { flex: 1; }
-.tc4 { flex: none; width: 84px; justify-content: flex-end; color: var(--cv-fg-faint); }
+.tc4 { flex: none; width: 96px; justify-content: flex-end; color: var(--cv-fg-faint); }
 .box { flex: none; width: 10px; height: 10px; border: 1px solid var(--cv-border-strong); border-radius: 2px; }
 .box.on { background: var(--cv-accent); border-color: var(--cv-accent); }
 .tag3 { flex: none; padding: 0 6px; border-radius: var(--cv-r-sm); background: var(--cv-warn-bg); color: var(--cv-warn-fg); font-size: var(--cv-fs-xs); }
