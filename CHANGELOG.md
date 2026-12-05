@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Cloud routines
+
+- Runs of the claude login's scheduled tasks (`list_cloud_sessions {only_runs}`, same helper process as the `cloud_api` poll, no token) are cached locally (migration 0018, 30 days / 20 per routine / 500 per profile, per profile by `cloud_scope`) and shown in the Updates drawer: failed runs are unread and toast, filter `routines` lists one row per routine, `Enter` opens the last run, `o` the routine on claude.ai. Schedule, next run and enable/disable are not available without a token (docs/design/cloud-routines.md).
+
 ### Agents
 
 - Config spec for agents: `neil config schema --format json-schema` prints the JSON Schema (draft 2020-12) of `neil.toml` and of workflow files, generated from the real types by the new `neil-schema` crate (schemars derives behind a `schema` feature, not linked into the binary) and committed as `docs/neil.schema.json`; a test fails when it is stale and checks the example configs, workflows and guide snippets against it.

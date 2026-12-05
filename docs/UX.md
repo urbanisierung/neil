@@ -125,7 +125,8 @@ incomplete, or an integration needs you. Below 1100px the labels shorten (`1 Ses
 
 Inbox, Notices, Updates and Feed are different things. Inbox (`Shift+I`) lists the sessions
 that wait for you. Notices (`Shift+N`) lists the desktop notifications Neil sent. Updates
-(`Shift+U`) is a drawer with the newest workflow results and subscription events. Feed
+(`Shift+U`) is a drawer with the newest workflow results, subscription events and runs of
+your cloud routines (scheduled tasks). Feed
 (view 3) is the full history of your subscriptions and where you pause them.
 
 Key delivery was checked on Linux (X11, Xvfb + xdotool, 2026-12-03): `Ctrl+1` … `Ctrl+6`,
@@ -445,6 +446,13 @@ The config file, section by section. `Enter` goes in (sections → entries → f
   Feed. A new failed run or failed subscription also shows a toast. A run that started the
   selected session shows its result in the inspector under "Workflow results". Text is
   redacted and shown as plain text.
+- **Cloud routines in the drawer** ([design](design/cloud-routines.md)): runs of the claude
+  login's scheduled tasks are entries too (`routine · <profile>`); a failed run is unread and
+  toasts once. `f` → `routines` lists one row per routine: last run verdict and age, run count,
+  trigger id. `Enter` opens the last run (its Neil row, else its claude.ai page), `o` opens
+  the routine on claude.ai. Schedule, next run and on/off are not shown: the CLI gives them
+  only with a token Neil does not read; they are one `o` away. The line under the title says
+  `routines · updated 4m ago`, `stale (…)` after 15 min, or why routines are not available.
 - **Notification trace**: `Shift+N` or the `notices` chip (counts what was sent since you
   last looked). Rows say session, rule and channel — never terminal text.
 - **Performance overlay**: `Ctrl+Shift+D` toggles one line with frame time, RSS, wakeups per second and the slowest tick (`global.perf_overlay` starts it on; screenshot 157). Off, it reads one atomic per frame and wakeup.
@@ -726,6 +734,7 @@ the fleet by profile.
 | `122-prs` / `123-prs-detail` | PRs: needs me / waiting / mine / review requested; a PR with a failing check |
 | `124-feed` / `125-feed-read` | Feed: subscription events; `Space` marks read |
 | `260-updates-closed` / `261-updates-open` / `262-updates-session-result` | Updates: `updates N` chip; the drawer (`Shift+U`) with workflow results and subscription events; a run's result under "Workflow results" in the inspector |
+| `263-updates-routines` | Updates drawer, filter `routines`: one row per cloud routine (demo data), freshness line |
 | `126-ledger-days` … `128-ledger-models` | Ledger by day, session and model; cloud sessions "no cost data" |
 | `129-ledger-learnings` | Ledger learnings mode: proposed (`?`) and accepted rows |
 | `130-diary` … `134-diary-topics` | Diary timeline, topic and learning prompts, memory overlay (CLAUDE.md and memory files), area / topic mode |

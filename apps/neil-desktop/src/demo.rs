@@ -1713,6 +1713,54 @@ fn seed_runs(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) ->
     Ok(())
 }
 
+/// Runs of cloud routines (docs/design/cloud-routines.md), as the `cloud_api` poll would cache
+/// them. Invented names and ids; the newest failure is unread.
+fn seed_routines(db: &neil_storage::Db, now: i64) -> Result<()> {
+    use neil_core::cloud_routines::Run;
+    let routines = [
+        (
+            "trig_01DemoNightlyDeps",
+            "Nightly dependency bump",
+            &[(360, "ok"), (86_760, "ok"), (173_160, "failed")][..],
+        ),
+        (
+            "trig_01DemoFlakyTriage",
+            "Flaky test triage",
+            &[(2_400, "failed"), (88_800, "ok")][..],
+        ),
+        (
+            "trig_01DemoLinkCheck",
+            "Docs link check",
+            &[(180, "running")][..],
+        ),
+        (
+            "trig_01DemoWeeklyNotes",
+            "Weekly changelog draft",
+            &[(190_000, "ok")][..],
+        ),
+    ];
+    let mut runs = vec![];
+    let mut n = 0;
+    for (trigger, title, list) in routines {
+        for (ago, verdict) in list {
+            n += 1;
+            runs.push(Run {
+                profile: "default".into(),
+                session_id: format!("session_01DemoRoutineRun{n:04}"),
+                trigger_id: trigger.into(),
+                title: title.into(),
+                verdict: (*verdict).into(),
+                started: now - ago - 300,
+                ended: (*verdict != "running").then_some(now - ago),
+            });
+        }
+    }
+    db.put_routine_runs("default", &runs, now - 240)?;
+    // The failure 40 minutes ago is new; the older ones were read.
+    db.ui_kv_set(neil_ui::routines::READ_KEY, &(now - 3_000).to_string())?;
+    Ok(())
+}
+
 /// Rows for the hub views: ledger usage (cloud sessions have none: their cost is "unknown"),
 /// external PRs to review and your own, feed events, topics, summaries and learnings. All ids,
 /// names and numbers are invented.
@@ -2143,6 +2191,7 @@ fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> 
     )?;
     // --- workflow runs: results for the Updates drawer and the inspector ---------------------
     seed_runs(db, ids, now)?;
+    seed_routines(db, now)?;
     // --- diary: areas, topics, summaries, learnings ------------------------------------------
     let auth = db.create_topic(None, "Auth and tokens", now - 5 * 86_400)?;
     let rot = db.create_topic(Some(auth), "Token rotation", now - 5 * 86_400)?;

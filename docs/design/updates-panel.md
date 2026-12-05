@@ -25,6 +25,9 @@ Status: implemented 2026-12-05. Scope: desktop GUI. All names in shots are demo 
 * **Why not only the right panel**: the inspector is per session and paged; most results
   (scheduled runs, subscriptions) belong to no session.
 
+Cloud routine runs are a third source (docs/design/cloud-routines.md): filter `routines`,
+watermark `updates.rt_read_upto`, only failed runs are unread.
+
 ## Unread model
 
 * Subscriptions: the existing watermark `feed.read_upto` (event id). Reading in the drawer or
