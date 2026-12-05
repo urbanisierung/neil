@@ -23,6 +23,7 @@ fn parse_view_golden() {
             deletions: None,
             head_ref: None,
             checks_failing: None,
+            check_runs: vec![],
         }
     );
     let s = parse_pr_view(include_str!("fixtures/pr_view_approved_am.json")).unwrap();

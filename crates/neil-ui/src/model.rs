@@ -612,6 +612,8 @@ pub struct PrInfo {
     pub deletions: Option<u64>,
     pub head_ref: Option<String>,
     pub checks_failing: Option<u32>,
+    /// (name, bucket) per CI check from the last snapshot.
+    pub check_runs: Vec<(String, String)>,
 }
 
 impl Default for PrInfo {
@@ -634,6 +636,7 @@ impl Default for PrInfo {
             deletions: None,
             head_ref: None,
             checks_failing: None,
+            check_runs: vec![],
         }
     }
 }

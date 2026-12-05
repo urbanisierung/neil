@@ -10,12 +10,14 @@ pub mod routing;
 pub mod tracker;
 
 pub use gh::{
-    GhClient, GhError, PrSnapshot, parse_checks, parse_checks_detail, parse_pr_view, pr_refs_in,
+    CheckRun, GhClient, GhError, PrSnapshot, parse_check_runs, parse_checks, parse_checks_detail,
+    parse_pr_view, pr_refs_in,
 };
 pub use policy::{
     ActionArgs, GhAction, PolicyError, PolicyKind, PolicyVerdict, permits, permits_repo, shape_for,
     verdict, verdicts,
 };
+pub use pr_task::{error_lines, first_failure};
 pub use review_flow::{Advance, ReviewStep, advance, complete_step, next_step, step_key};
 pub use routing::{glob_match, route_repo};
 pub use tracker::to_tracker_event;

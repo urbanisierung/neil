@@ -77,6 +77,41 @@ pub fn pr_refs_in(text: &str) -> Vec<PrRef> {
     out
 }
 
+/// One CI check: display name and `gh` bucket (pass|fail|pending|skipping|cancel).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckRun {
+    pub name: String,
+    pub bucket: String,
+}
+
+const MAX_CHECK_RUNS: usize = 50;
+const MAX_CHECK_NAME: usize = 80;
+
+/// Per-check names and buckets from `gh pr checks --json name,state,bucket`.
+/// Control chars stripped, names clipped to 80 chars, at most 50 entries.
+/// Bad or empty input gives an empty list.
+pub fn parse_check_runs(json: &str) -> Vec<CheckRun> {
+    let Ok(v) = serde_json::from_str::<Value>(json) else {
+        return vec![];
+    };
+    let Some(a) = v.as_array() else {
+        return vec![];
+    };
+    a.iter()
+        .take(MAX_CHECK_RUNS)
+        .map(|c| CheckRun {
+            name: c["name"]
+                .as_str()
+                .unwrap_or_default()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(MAX_CHECK_NAME)
+                .collect(),
+            bucket: c["bucket"].as_str().unwrap_or("pending").to_string(),
+        })
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrSnapshot {
     pub number: u64,
@@ -104,6 +139,9 @@ pub struct PrSnapshot {
     /// Number of failing/cancelled checks; `None` until checks are parsed.
     #[serde(default)]
     pub checks_failing: Option<u32>,
+    /// Per-check name and bucket; empty until checks are parsed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub check_runs: Vec<CheckRun>,
 }
 
 fn parse(json: &str) -> Result<Value, GhError> {
@@ -147,6 +185,7 @@ pub fn parse_pr_view(json: &str) -> Result<PrSnapshot, GhError> {
         deletions: v["deletions"].as_u64(),
         head_ref: opt_str(&v["headRefName"]),
         checks_failing: None,
+        check_runs: vec![],
     })
 }
 
@@ -217,6 +256,7 @@ impl<E: Exec> GhClient<E> {
             }));
         }
         (s.checks, s.checks_failing) = parse_checks_detail(&c.stdout)?;
+        s.check_runs = parse_check_runs(&c.stdout);
         Ok(s)
     }
 
@@ -257,5 +297,48 @@ impl<E: Exec> GhClient<E> {
             .as_array()
             .ok_or_else(|| GhError::Parse("list not an array".into()))?;
         Ok(a.first().and_then(|p| p["number"].as_u64()))
+    }
+}
+
+#[cfg(test)]
+mod check_run_tests {
+    use super::*;
+
+    #[test]
+    fn names_buckets_clean_and_capped() {
+        let long = "x".repeat(100);
+        let j = format!(
+            r#"[{{"name":"build\u001b[0m","bucket":"pass","state":"SUCCESS"}},{{"name":"{long}","bucket":"fail"}},{{"name":"p"}}]"#
+        );
+        let r = parse_check_runs(&j);
+        assert_eq!(r.len(), 3);
+        assert_eq!(r[0].name, "build[0m");
+        assert_eq!(r[1].name.chars().count(), 80);
+        assert_eq!(r[1].bucket, "fail");
+        assert_eq!(r[2].bucket, "pending");
+        let many = format!(
+            "[{}]",
+            vec![r#"{"name":"a","bucket":"pass"}"#; 60].join(",")
+        );
+        assert_eq!(parse_check_runs(&many).len(), 50);
+        assert!(parse_check_runs("").is_empty());
+        assert!(parse_check_runs("nope").is_empty());
+    }
+
+    #[test]
+    fn empty_runs_not_serialized() {
+        let mut s =
+            parse_pr_view(r#"{"number":1,"state":"OPEN","autoMergeRequest":null}"#).unwrap();
+        assert!(
+            serde_json::to_value(&s)
+                .unwrap()
+                .get("check_runs")
+                .is_none()
+        );
+        s.check_runs = parse_check_runs(r#"[{"name":"a","bucket":"fail"}]"#);
+        assert_eq!(
+            serde_json::to_value(&s).unwrap()["check_runs"][0]["name"],
+            "a"
+        );
     }
 }

@@ -928,6 +928,21 @@ impl Wire {
                     .get("checks_failing")
                     .and_then(|x| x.as_u64())
                     .map(|n| n.min(u32::MAX as u64) as u32),
+                check_runs: p
+                    .snapshot
+                    .get("check_runs")
+                    .and_then(|x| x.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|c| {
+                                Some((
+                                    c.get("name")?.as_str()?.to_string(),
+                                    c.get("bucket")?.as_str()?.to_string(),
+                                ))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
                 light: rules
                     .flows
                     .evaluate("pr", &p.snapshot)

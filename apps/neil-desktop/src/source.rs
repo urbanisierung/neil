@@ -2,7 +2,7 @@
 use crate::wire::Wire;
 use async_trait::async_trait;
 use neil_core::{NewEvent, PrRef, RepoSlug, SessionId};
-use neil_github::{GhClient, GhError, PrSnapshot, pr_refs_in, to_tracker_event};
+use neil_github::{GhClient, GhError, PrSnapshot, first_failure, pr_refs_in, to_tracker_event};
 use neil_rules::Rules;
 use neil_runner::{BranchName, CloudSessionRef, Exec, Runner, RunnerError, RunnerPolicy};
 use neil_storage::{Db, PrTrackerRow, SessionFilter, SessionRow};
@@ -369,7 +369,21 @@ impl<E: Exec + 'static> Source for GithubPrSource<E> {
                 }
             }
             let prev: Option<PrSnapshot> = serde_json::from_value(row.snapshot.clone()).ok();
-            for (kind, data) in to_tracker_event(prev.as_ref(), &cur) {
+            for (kind, mut data) in to_tracker_event(prev.as_ref(), &cur) {
+                if kind == "pr.checks_failed" {
+                    // One call per transition (the event fires once), never per poll.
+                    let f = match row.repo.parse() {
+                        Ok(repo) => tokio::time::timeout(
+                            self.call_timeout,
+                            first_failure(&runner, &repo, row.number),
+                        )
+                        .await
+                        .ok()
+                        .flatten(),
+                        Err(_) => None,
+                    };
+                    enrich_failed(&mut data, f);
+                }
                 out.push(NewEvent {
                     session_id: row.session_id.clone(),
                     kind,
@@ -401,6 +415,14 @@ impl<E: Exec + 'static> Source for GithubPrSource<E> {
                 .map_err(|e| fail(&e))?;
         }
         Ok(out)
+    }
+}
+
+/// Adds the first failed check and its error lines to a `pr.checks_failed` event.
+fn enrich_failed(data: &mut serde_json::Value, f: Option<(String, Vec<String>)>) {
+    if let (Some((name, lines)), Some(m)) = (f, data.as_object_mut()) {
+        m.insert("check".into(), name.into());
+        m.insert("lines".into(), lines.into());
     }
 }
 
@@ -719,6 +741,17 @@ pub(crate) fn redacted(mut e: NewEvent) -> NewEvent {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn enrich_failed_merges_only_when_some() {
+        let mut d = serde_json::json!({ "pr": 1 });
+        enrich_failed(&mut d, None);
+        assert_eq!(d, serde_json::json!({ "pr": 1 }));
+        enrich_failed(&mut d, Some(("build".into(), vec!["FAIL x".into()])));
+        assert_eq!(d["check"], "build");
+        assert_eq!(d["lines"][0], "FAIL x");
+        assert_eq!(d["pr"], 1);
+    }
+
     #[test]
     fn source_events_are_redacted_before_storage() {
         let e = redacted(NewEvent {

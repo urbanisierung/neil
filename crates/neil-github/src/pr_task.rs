@@ -314,3 +314,122 @@ async fn review_body<E: Exec>(
     s.push_str(&foot);
     Ok(s)
 }
+
+const ERR_MARKS: [&str; 7] = [
+    "FAIL", "error", "Error", "ERROR", "panicked", "assert", "failed",
+];
+
+/// Message part of one `gh run view --log-failed` line: `<job>\t<step>\t<timestamp> <text>`.
+fn log_text(line: &str) -> &str {
+    let mut p = line.splitn(3, '\t');
+    let (_job, _step, rest) = (p.next(), p.next(), p.next());
+    let Some(rest) = rest else { return line };
+    match rest.split_once(' ') {
+        Some((ts, text))
+            if ts.len() >= 10 && ts.as_bytes()[0].is_ascii_digit() && ts.contains('T') =>
+        {
+            text
+        }
+        _ => rest,
+    }
+}
+
+/// The first error line of a failed-step log plus the next non-empty line (at most 2),
+/// trimmed and clipped to 120 chars. Empty when nothing looks like an error.
+pub fn error_lines(log: &str) -> Vec<String> {
+    let log = clean(log);
+    let mut lines = log
+        .lines()
+        .map(|l| log_text(l).trim())
+        .filter(|l| !l.is_empty());
+    let Some(first) = lines.find(|l| ERR_MARKS.iter().any(|m| l.contains(m))) else {
+        return vec![];
+    };
+    let mut out = vec![clip(first, 120)];
+    if let Some(next) = lines.next() {
+        out.push(clip(next, 120));
+    }
+    out
+}
+
+/// First failed check of a PR with the head of its error text. Any error gives `None`.
+pub async fn first_failure<E: Exec>(
+    runner: &Runner<E>,
+    repo: &RepoSlug,
+    number: u64,
+) -> Option<(String, Vec<String>)> {
+    let o = runner
+        .run(Shape::GhPrChecksLinks {
+            repo: repo.clone(),
+            number,
+        })
+        .await
+        .ok()?;
+    let failed = failed_checks(&o.stdout, repo).ok()?;
+    let first = failed.first()?;
+    let lines = match failed.iter().find_map(|f| f.run) {
+        Some(run) => runner
+            .run(Shape::GhRunLogFailed {
+                repo: repo.clone(),
+                run,
+            })
+            .await
+            .map(|o| error_lines(&o.stdout))
+            .unwrap_or_default(),
+        None => vec![],
+    };
+    Some((first.name.clone(), lines))
+}
+
+#[cfg(test)]
+mod error_lines_tests {
+    use super::error_lines;
+
+    const TS: &str = "2024-05-01T10:00:00.1234567Z";
+    fn l(job: &str, step: &str, t: &str) -> String {
+        format!("{job}\t{step}\t{TS} {t}\n")
+    }
+
+    #[test]
+    fn jest_fail_line_and_next() {
+        let log = l("test", "Run tests", "PASS src/a.test.ts")
+            + &l("test", "Run tests", "FAIL src/b.test.ts")
+            + &l("test", "Run tests", "")
+            + &l("test", "Run tests", "  expected 1 received 2");
+        assert_eq!(
+            error_lines(&log),
+            ["FAIL src/b.test.ts", "expected 1 received 2"]
+        );
+    }
+
+    #[test]
+    fn rust_panic() {
+        let log = l("t", "cargo test", "thread 'x' panicked at src/lib.rs:3:5:")
+            + &l("t", "cargo test", "assertion `left == right` failed")
+            + &l("t", "cargo test", "  left: 1");
+        let r = error_lines(&log);
+        assert_eq!(r.len(), 2);
+        assert!(r[0].starts_with("thread 'x' panicked"));
+        assert!(r[1].starts_with("assertion"));
+    }
+
+    #[test]
+    fn nothing_matches() {
+        assert!(error_lines(&l("a", "b", "all good")).is_empty());
+        assert!(error_lines("").is_empty());
+    }
+
+    #[test]
+    fn ansi_and_clip_and_unprefixed() {
+        let log = format!("\u{1b}[31mERROR\u{1b}[0m boom {}\nnext", "z".repeat(200));
+        let r = error_lines(&log);
+        assert!(r[0].starts_with("ERROR boom"));
+        assert_eq!(r[0].chars().count(), 120);
+        assert_eq!(r[1], "next");
+    }
+
+    #[test]
+    fn match_on_last_line_gives_one() {
+        assert_eq!(error_lines(&l("a", "b", "Error: x")), ["Error: x"]);
+    }
+}
