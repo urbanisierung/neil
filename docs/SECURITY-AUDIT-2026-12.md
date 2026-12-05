@@ -57,15 +57,15 @@ decide), residual accepted (the rest is a documented, accepted risk). What is le
 | SA-02 | High | `crates/neil-orchestrator/src/orchestrator.rs:349,1393,1404` | Guards and answers judge a stale screen during an output flood | Fixed (5b0cff6) |
 | SA-03 | Medium | `orchestrator.rs:1420,1529`, `web.rs:594` | Enter from Remote/Web confirms a numbered menu | Fixed (5b0cff6) |
 | SA-04 | Medium | `apps/neil-desktop/src/web.rs:750`, `detach.rs:76,104` | Web token written to `neil.log` | Fixed (98f9aa8) |
-| SA-05 | Medium | `apps/neil-desktop/src/tools.rs:304`, `anu.rs:409,506`, `crates/neil-anu/src/client.rs:30` | `neil` CLI is a confused deputy for a steered session | Fixed (ef45fd5, 98f9aa8, 3580ef7); residual accepted |
+| SA-05 | Medium | `apps/neil-desktop/src/tools.rs:304`, `anu.rs:409,506`, `crates/neil-anu/src/client.rs:30` | `neil` CLI is a confused deputy for a steered session | Fixed (ef45fd5, 98f9aa8, 1f0eddc); residual accepted |
 | SA-06 | Medium | `crates/neil-workflow/src/kinds.rs:430`, `proc.rs` | Workflow `run`: templated values reach `git` transports and `cwd` | Fixed (cd919ff) |
 | SA-07 | Medium | `crates/neil-subscribe/src/connector.rs:328` | `claude -p` helpers inherit Neil's whole environment | Fixed (cd919ff, 98f9aa8) |
 | SA-08 | Medium | `crates/neil-update/src/lib.rs:496`, `release-build.yml`, `scripts/install.*` | Releases have no signature (SR-30 still open) | Fixed (minisign + provenance; key pending, docs/RELEASING.md) |
 | SA-09 | Medium | `crates/neil-core/src/config/load.rs:421` | Windows: `\etc\neil\neil.toml` base layer is writable by any user | Fixed (d0a7c66), not run on Windows |
 | SA-10 | Medium | `crates/neil-runner/src/shape.rs:592`, `crates/neil-github/src/review_flow.rs:218` | Auto-merge has no approval / checks precondition | Fixed (6cbd649) |
-| SA-11 | Medium | `apps/neil-desktop/src/connect.rs:508` | `claude mcp list` runs inside a work folder | Fixed (98f9aa8, af51cba) |
+| SA-11 | Medium | `apps/neil-desktop/src/connect.rs:508` | `claude mcp list` runs inside a work folder | Fixed (98f9aa8, f9b2345) |
 | SA-12 | Low | `web.rs:196,615` | Cookie holds the API token; `/auth/<token>` replayable | Fixed (98f9aa8) |
-| SA-13 | Low | `web.rs:689,751` | No `Sec-Fetch-Site` check on GET; no connection limits | Fixed (98f9aa8, 5a859e8); residual accepted |
+| SA-13 | Low | `web.rs:689,751` | No `Sec-Fetch-Site` check on GET; no connection limits | Fixed (98f9aa8, 87abbe9); residual accepted |
 | SA-14 | Low | `crates/neil-ui/src/actions.rs:846`, `orchestrator.rs:1503` | Local answer not bound to the card; `compact` types into a pending prompt | Fixed (5b0cff6); residual accepted |
 | SA-15 | Low | `crates/neil-ui/src/termkeys.rs:150` | Paste is raw when the session turns bracketed paste off | Fixed (d943e84) |
 | SA-16 | Low | `crates/neil-ui/src/gui/attach.rs:241`, `attach.rs:256` | Image paths in session output are opened anywhere on disk | Fixed (d943e84) |
@@ -73,20 +73,20 @@ decide), residual accepted (the rest is a documented, accepted risk). What is le
 | SA-18 | Low | `orchestrator.rs:2040`, `pr_urls.rs` | PR tracking from screen text is unbounded | Fixed (5b0cff6) |
 | SA-19 | Low | `crates/neil-runner/src/redact.rs:9` | Redaction pattern gaps | Fixed (d0a7c66) |
 | SA-20 | Low | `apps/neil-desktop/src/cloud_api_source.rs:190` | Adopted cloud session title stored unredacted | Fixed (98f9aa8) |
-| SA-21 | Low | `apps/neil-desktop/src/wire.rs:529`, `crates/neil-ui/src/gui/attach.rs:92` | Profile `data_dir`, attachments and thumbnails not private | Fixed (d943e84, 98f9aa8, 23fa029) |
+| SA-21 | Low | `apps/neil-desktop/src/wire.rs:529`, `crates/neil-ui/src/gui/attach.rs:92` | Profile `data_dir`, attachments and thumbnails not private | Fixed (d943e84, 98f9aa8, a2fe02e) |
 | SA-22 | Low | `crates/neil-core/src/config/load.rs:164,287` | Project `./neil.toml` can force Safe mode, hang startup, rewrite states | Fixed (d0a7c66, 98f9aa8) |
 | SA-23 | Low | `crates/neil-plugin/src/host.rs:1192,1196,375` | Plugin: ticker failure fails open; WASI poll outlasts budget; cache check Unix-only | Fixed (fcc051d) |
 | SA-24 | Low | `.github/workflows/pages.yml:38`, `release-build.yml:63,148` | Site deploy from any branch; cache and `--clobber` in release build | Fixed (939ef04; `--clobber` removed with SA-08) |
 | SA-25 | Low | `connector.rs:205` | Slack-derived event fields are model-asserted, uncapped | Fixed (cd919ff) |
-| SA-26 | Low | `shape.rs:680`, `apps/neil-desktop/src/cloud_source.rs:534` | `git push --delete` in a work dir trusts repo-local config | Fixed (a049d1e); residual accepted |
-| SA-27 | Low | `crates/neil-runner/src/exec.rs:139`, `connector.rs:340`, `crates/neil-anu/src/client.rs:175` | Unbounded child / HTTP output | Fixed (cd919ff, 9fc3ba0) |
-| SA-28 | Low | `crates/neil-storage/src/backup.rs:68,86` | Backup temp and directory residuals | Fixed (ad79102); residual accepted |
-| SA-29 | Info | repo | No dependabot / `cargo deny`; pre-release GUI deps shipped; floating toolchain (SR-29) | Fixed (939ef04, 707bd0d); residual accepted |
+| SA-26 | Low | `shape.rs:680`, `apps/neil-desktop/src/cloud_source.rs:534` | `git push --delete` in a work dir trusts repo-local config | Fixed (74ee0b7); residual accepted |
+| SA-27 | Low | `crates/neil-runner/src/exec.rs:139`, `connector.rs:340`, `crates/neil-anu/src/client.rs:175` | Unbounded child / HTTP output | Fixed (cd919ff, 6e46cc0) |
+| SA-28 | Low | `crates/neil-storage/src/backup.rs:68,86` | Backup temp and directory residuals | Fixed (b8adb13); residual accepted |
+| SA-29 | Info | repo | No dependabot / `cargo deny`; pre-release GUI deps shipped; floating toolchain (SR-29) | Fixed (939ef04, 352cacb); residual accepted |
 | SA-30 | Info | `crates/neil-orchestrator/src/handoff.rs:163` | Hand-off text keeps bidi / zero-width characters | Fixed (5b0cff6) |
 | SA-31 | Info | `docs/SECURITY.md:36` | Docs say the prompt never goes to argv; it does | Fixed (939ef04) |
 | SA-32 | Info | `scripts/install.sh:106`, `crates/neil-update/src/lib.rs:317`, `crates/neil-plugin/src/{registry.rs:174,manifest.rs:229}` | Installer extracts whole archive; update URL path not pinned; manifest caps | Fixed (939ef04, fcc051d; URL path pinned with SA-08) |
-| SA-33 | Info | `connect.rs:520`, `profile.rs:217`, `crates/neil-ui/src/gui/setup.rs:1278` | `~/.claude.json` parsed whole; `HOME` unset gives relative paths; Windows `cmd /C start` | Fixed (af51cba), Windows part not run |
-| SA-34 | Info | `site/src/main.rs:41` | Dev preview server: no Host check, Windows path traversal | Fixed (316ef0e) |
+| SA-33 | Info | `connect.rs:520`, `profile.rs:217`, `crates/neil-ui/src/gui/setup.rs:1278` | `~/.claude.json` parsed whole; `HOME` unset gives relative paths; Windows `cmd /C start` | Fixed (f9b2345), Windows part not run |
+| SA-34 | Info | `site/src/main.rs:41` | Dev preview server: no Host check, Windows path traversal | Fixed (2d021c7) |
 
 ## Detail
 
