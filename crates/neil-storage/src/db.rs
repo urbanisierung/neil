@@ -187,10 +187,25 @@ impl Db {
     fn init(mut c: Connection, _file: bool) -> crate::Result<Self> {
         harden(&c)?;
         c.busy_timeout(WRITE_BUSY)?;
-        c.pragma_update(None, "journal_mode", "WAL")?;
+        // Several processes opening a fresh file at once: SQLite returns BUSY at once (no
+        // busy handler) when a shared lock would have to upgrade past another writer while
+        // the file is still in rollback mode. Retry the switch to WAL and the migration
+        // within the same write budget instead of failing the open.
+        let deadline = std::time::Instant::now() + WRITE_BUSY;
+        loop {
+            let r = c
+                .pragma_update(None, "journal_mode", "WAL")
+                .map_err(StorageError::from)
+                .and_then(|_| crate::migrate(&mut c).map(|_| ()));
+            match r {
+                Err(e) if is_busy(&e) && std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                r => break r?,
+            }
+        }
         c.pragma_update(None, "synchronous", "NORMAL")?;
         c.pragma_update(None, "foreign_keys", "ON")?;
-        crate::migrate(&mut c)?;
         Ok(Self {
             w: Arc::new(Mutex::new(c)),
             r: None,
@@ -219,6 +234,17 @@ impl Db {
 /// Every connection Neil opens: schema SQL (views, triggers, defaults) may not call
 /// application-defined or side-effecting functions, and defensive mode blocks writes that
 /// could corrupt the file (writable_schema, raw shadow-table writes).
+/// SQLite said the file is locked (plain or migration-wrapped BUSY).
+fn is_busy(e: &StorageError) -> bool {
+    match e {
+        StorageError::Sqlite(rusqlite::Error::SqliteFailure(f, _)) => {
+            f.code == rusqlite::ErrorCode::DatabaseBusy
+        }
+        StorageError::Migration { msg, .. } => msg.contains("database is locked"),
+        _ => false,
+    }
+}
+
 pub(crate) fn harden(c: &Connection) -> rusqlite::Result<()> {
     c.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
     c.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
