@@ -96,7 +96,7 @@ fn footer_hints_follow_context() {
     st = state(&fleet());
     let v = fleet();
     let l = keys(&st, Some(&v[2]));
-    assert_eq!(&l[..3], ["yes", "no", "confirm"]);
+    assert_eq!(&l[..4], ["select option", "select", "yes", "no"]);
     assert!(l.contains(&"next needs-me".to_string()));
     assert!(!keys(&st, Some(&v[0])).contains(&"yes".to_string()));
     // not attached here: nothing that would write to the terminal is offered

@@ -2392,8 +2392,14 @@ fn Main() -> Element {
     let drop_hover = st.attach.hover && attach_to.is_some();
     let preview = st.cloud_loop.preview.clone();
     // Vitals (3.1) shows the context as a bar: the text row is not repeated in the card.
+    // Round 3 §3.3: a session without a live terminal here gets the brief.
+    let briefed = st.view == ViewId::Sessions
+        && view
+            .as_ref()
+            .is_some_and(|v| local_card.is_none() && crate::brief::applies(v, live, local_on));
     let vitals = view
         .as_ref()
+        .filter(|_| !briefed)
         .and_then(|v| crate::vitals::vitals(&det, v.facts.context));
     let details = view
         .as_ref()
@@ -2414,6 +2420,25 @@ fn Main() -> Element {
             d
         })
         .unwrap_or_default();
+    // Brief inspector (§3.4, D17): facts with a value only; pin, snooze and `.` stay.
+    let details = match view.as_ref().filter(|_| briefed) {
+        Some(v) => {
+            let parent = v.parent.as_ref().and_then(|p| {
+                views
+                    .read()
+                    .iter()
+                    .find(|x| &x.facts.id == p)
+                    .map(|x| x.title.clone())
+            });
+            let asked = matches!(v.facts.state.as_str(), "needs_me" | "cloud_waiting")
+                .then(|| format!("{} ago", crate::model::fmt_age(v.facts.age_secs)));
+            crate::brief::facts(v, &det, parent.as_deref(), asked)
+        }
+        None => details,
+    };
+    if briefed {
+        acts.retain(|c| matches!(c.action, Action::TogglePin | Action::Snooze));
+    }
     let attention: Vec<String> = view
         .as_ref()
         .map(|v| {
@@ -2482,6 +2507,58 @@ fn Main() -> Element {
     let decision = view.as_ref().and_then(|v| {
         view::decision_view(v, snap.as_ref().map(|t| t.text.as_str()), live, &keymap)
     });
+    // D1: the selected answer option, shown on the card; `Enter` sends it.
+    let pick = crate::brief::pick_for(&st.pick, sel.as_ref());
+    let decision = decision.map(|mut d| {
+        use crate::brief::Pick;
+        for c in d
+            .choices
+            .iter_mut()
+            .filter(|c| c.action == Action::AnswerEnter)
+        {
+            c.label = match pick {
+                Some(Pick::Option(n)) => format!("send “{n}”"),
+                Some(Pick::Default) => "send the default".into(),
+                None => "select (Enter again sends)".into(),
+            };
+        }
+        if let Some(Pick::Option(n)) = pick {
+            for o in &mut d.options {
+                o.current = o
+                    .label
+                    .split_once(". ")
+                    .and_then(|(k, _)| k.trim().parse::<u8>().ok())
+                    == Some(n);
+            }
+        }
+        d
+    });
+    let brief_v = view.as_ref().filter(|_| briefed).map(|v| {
+        crate::brief::brief(
+            v,
+            &det,
+            &crate::brief::Ctx {
+                km: &keymap,
+                cfg: &h.cfg,
+                lists: &crate::brief::Lists::default(),
+                screen: snap.as_ref().map(|t| t.text.as_str()),
+                live,
+                pick,
+            },
+        )
+    });
+    // What `Enter` does on this brief, for the reducer (written back like a scroll clamp).
+    let primary = view.as_ref().filter(|_| briefed).and_then(|v| {
+        let s = crate::brief::state(v, &det, live);
+        crate::brief::primary_of(s, v, &det, &h.cfg).map(|(p, _)| (v.facts.id.clone(), p))
+    });
+    if primary != st.brief_primary {
+        spawn(async move {
+            if ui.peek().brief_primary != primary {
+                ui.write().brief_primary = primary;
+            }
+        });
+    }
     let toast = st.toast.clone();
     let setup_view = setup_sig
         .read()
@@ -2624,7 +2701,7 @@ fn Main() -> Element {
                             }
                         }
                     },
-                    if let Some(hd) = hdr {
+                    if let Some(hd) = hdr.filter(|_| brief_v.is_none()) {
                         div { class: "header",
                             Dot { light: hd.light }
                             span { class: "header-title", "{hd.title}" }
@@ -2651,7 +2728,7 @@ fn Main() -> Element {
                             }
                         }
                     }
-                    if let Some(d) = decision {
+                    if let Some(d) = decision.filter(|_| brief_v.is_none()) {
                         DecisionCard { d, onaction: move |a| dispatch.call(a) }
                     }
                     if let Some(tab) = local_tab {
@@ -2664,7 +2741,9 @@ fn Main() -> Element {
                     if let Some(id) = attach_to.clone().filter(|_| !staged.is_empty()) {
                         super::attach::AttachBar { id, items: staged.clone() }
                     }
-                    if let Some(t) = snap {
+                    if let Some(b) = brief_v {
+                        super::brief::BriefPane { b, onaction: move |a| dispatch.call(a) }
+                    } else if let Some(t) = snap {
                         Terminal {
                             html: view::mark_match(t.html, st.search.as_str(), &st.search_matches, st.search_hit, t.back),
                             focused: matches!(st.mode, Mode::Terminal { .. }),

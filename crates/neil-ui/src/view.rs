@@ -1161,9 +1161,18 @@ pub fn footer_hints(
         Mode::Normal => {
             let mut v = vec![];
             if live && sel.is_some_and(|s| s.facts.state == "needs_me") {
+                v.push(fixed("1-9", "select option"));
+                v.push(hint(
+                    km,
+                    &Action::AnswerEnter,
+                    if st.pick.is_some() {
+                        "send selected"
+                    } else {
+                        "select"
+                    },
+                ));
                 v.push(hint(km, &Action::AnswerYes, "yes"));
                 v.push(hint(km, &Action::AnswerNo, "no"));
-                v.push(hint(km, &Action::AnswerEnter, "confirm"));
             }
             if sel.is_some() {
                 v.push(nav_hint(km));
