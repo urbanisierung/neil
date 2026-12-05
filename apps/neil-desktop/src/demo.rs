@@ -1609,6 +1609,110 @@ fn day(now: i64, days: i64) -> String {
 /// Rows for the hub views: ledger usage (cloud sessions have none: their cost is "unknown"),
 /// external PRs to review and your own, feed events, topics, summaries and learnings. All ids,
 /// names and numbers are invented.
+/// Finished, failed and running workflow runs (`wf_runs` / `wf_steps`), demo names only. One
+/// run's `claude` step started the "page" session: its result shows in that inspector.
+fn seed_runs(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> Result<()> {
+    use neil_workflow::history::{NewRun, StepRow};
+    let h = neil_workflow::History::new(db.clone()).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let page = ids.get("page").map(|i| i.as_str().to_string());
+    let runs: [(
+        &str,
+        &str,
+        &str,
+        i64,
+        Option<i64>,
+        &str,
+        Value,
+        Option<&str>,
+    ); 5] = [
+        (
+            "demo-run-1",
+            "nightly-docs",
+            "schedule",
+            7200,
+            Some(7080),
+            "ok",
+            json!({"pages": 12, "links_checked": 184, "broken": 0}),
+            None,
+        ),
+        (
+            "demo-run-2",
+            "review-pagination",
+            "palette",
+            2700,
+            Some(1500),
+            "ok",
+            json!({"session_id": page, "status": "done", "summary": "Cursor pagination on 4 endpoints; 38 tests pass"}),
+            None,
+        ),
+        (
+            "demo-run-3",
+            "release-notes",
+            "event",
+            900,
+            Some(420),
+            "failed",
+            json!({}),
+            Some("step publish: gh release edit exited 1 (permission denied)"),
+        ),
+        (
+            "demo-run-4",
+            "weekly-metrics",
+            "schedule",
+            300,
+            Some(240),
+            "ok",
+            json!({"sessions": 41, "merged_prs": 17, "report": "metrics/week-49.md"}),
+            None,
+        ),
+        (
+            "demo-run-5",
+            "dependency-audit",
+            "palette",
+            60,
+            None,
+            "running",
+            json!({}),
+            None,
+        ),
+    ];
+    for (id, wf, trigger, ago, ended_ago, status, out, err) in runs {
+        h.start(&NewRun {
+            id,
+            workflow: wf,
+            sha256: "demo",
+            trigger,
+            dedupe: None,
+            inputs: &json!({}),
+            dry_run: false,
+            now: now - ago,
+        })
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+        h.step(
+            id,
+            &StepRow {
+                step_id: "main".into(),
+                attempt: 1,
+                status: if err.is_some() { "failed" } else { "ok" }.into(),
+                started: now - ago,
+                ended: ended_ago.map(|a| now - a),
+                outputs: Some(out),
+                error: err.map(String::from),
+            },
+        )
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+        if let Some(a) = ended_ago {
+            h.finish(id, status, err, now - a)
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+        } else {
+            h.heartbeat(id, now).map_err(|e| anyhow::anyhow!("{e}"))?;
+        }
+    }
+    // The oldest result was read already.
+    db.ui_kv_set(neil_ui::updates::WF_READ_KEY, &(now - 7080).to_string())?;
+    Ok(())
+}
+
 fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> Result<()> {
     use neil_storage::{ExtPrRow, SessionSummaryRow, SubRow, UsageDayRow};
     let sid = |k: &str| ids.get(k).map(|i| i.as_str().to_string());
@@ -1939,6 +2043,8 @@ fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> 
             .map_or(0, |e| e.id)
             .to_string(),
     )?;
+    // --- workflow runs: results for the Updates drawer and the inspector ---------------------
+    seed_runs(db, ids, now)?;
     // --- diary: areas, topics, summaries, learnings ------------------------------------------
     let auth = db.create_topic(None, "Auth and tokens", now - 5 * 86_400)?;
     let rot = db.create_topic(Some(auth), "Token rotation", now - 5 * 86_400)?;

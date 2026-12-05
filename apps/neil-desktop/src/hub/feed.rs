@@ -6,6 +6,7 @@ use super::HubCtx;
 use neil_core::Event as Stored;
 use neil_ui::chart::ChartSource;
 use neil_ui::registry::ViewId;
+use neil_ui::updates::RunResult;
 use neil_ui::views::feed::{Data, Event, READ_KEY, SubInfo};
 use serde_json::Value;
 use std::sync::{Arc, Weak};
@@ -92,7 +93,14 @@ fn signature(ctx: &HubCtx) -> String {
         })
         .collect::<Vec<_>>()
         .join(";");
-    format!("{max};{};{subs}", super::charts::metric_max_id(ctx))
+    let runs = neil_workflow::History::new(ctx.db.clone())
+        .and_then(|h| h.runs(None, 5))
+        .unwrap_or_default()
+        .iter()
+        .map(|r| format!("{}|{}", r.id, r.status))
+        .collect::<Vec<_>>()
+        .join(";");
+    format!("{max};{};{subs};{runs}", super::charts::metric_max_id(ctx))
 }
 
 /// Looks for new events every [`POLL`] and tells the window; ends with the hub.
@@ -281,20 +289,93 @@ pub fn load(ctx: &HubCtx) -> Data {
             }
         })
         .collect();
-    let read_upto = ctx
-        .db
-        .ui_kv_get(READ_KEY)
-        .ok()
-        .flatten()
-        .and_then(|v| v.trim().parse().ok())
-        .unwrap_or(0);
+    let kv = |k: &str| {
+        ctx.db
+            .ui_kv_get(k)
+            .ok()
+            .flatten()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0)
+    };
     Data {
         events,
         subs,
-        read_upto,
+        read_upto: kv(READ_KEY),
         now: at,
         utc_offset: utc_offset(),
         charts,
+        runs: runs(ctx),
+        wf_read_upto: kv(neil_ui::updates::WF_READ_KEY),
+    }
+}
+
+/// The newest workflow runs with their result (Updates drawer, inspector): at most
+/// [`neil_ui::updates::MAX_RUNS`], one `wf_steps` read each. Everything is redacted here.
+fn runs(ctx: &HubCtx) -> Vec<RunResult> {
+    let Ok(h) = neil_workflow::History::new(ctx.db.clone()) else {
+        return vec![];
+    };
+    h.runs(None, neil_ui::updates::MAX_RUNS)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| {
+            let steps = h.steps(&r.id).unwrap_or_default();
+            run_result(&ctx.redactor, r, &steps)
+        })
+        .collect()
+}
+
+/// One run row and its steps as the window shows it.
+pub(crate) fn run_result(
+    red: &neil_runner::Redactor,
+    r: neil_workflow::history::RunRow,
+    steps: &[neil_workflow::history::StepRow],
+) -> RunResult {
+    let mut sessions: Vec<String> = steps
+        .iter()
+        .filter_map(|s| s.outputs.as_ref()?.get("session_id")?.as_str())
+        .map(str::to_string)
+        .collect();
+    sessions.dedup();
+    let error = r
+        .error
+        .clone()
+        .or_else(|| steps.iter().rev().find_map(|s| s.error.clone()))
+        .filter(|e| !e.is_empty())
+        .map(|e| red.redact(&e));
+    let summary = steps
+        .iter()
+        .rev()
+        .find_map(|s| s.outputs.as_ref().and_then(Value::as_object))
+        .map(|o| {
+            o.iter()
+                .filter(|(k, _)| !matches!(k.as_str(), "session_id" | "exit_code"))
+                .filter_map(|(k, v)| match v {
+                    Value::String(x) => Some(format!("{k}: {x}")),
+                    Value::Number(n) => Some(format!("{k}: {n}")),
+                    Value::Bool(b) => Some(format!("{k}: {b}")),
+                    _ => None,
+                })
+                .take(neil_ui::updates::DETAIL_LINES)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .map(|x| red.redact(&x))
+        .unwrap_or_default();
+    RunResult {
+        id: r.id,
+        workflow: r.workflow,
+        trigger: r.trigger,
+        status: if r.dry_run && r.status == "ok" {
+            "dry-run".into()
+        } else {
+            r.status
+        },
+        started: r.started,
+        ended: r.ended,
+        error,
+        summary,
+        sessions,
     }
 }
 
@@ -312,6 +393,50 @@ mod tests {
             kind: kind.into(),
             data,
         }
+    }
+
+    #[test]
+    fn a_run_result_names_its_sessions_and_hides_secrets() {
+        use neil_workflow::history::{RunRow, StepRow};
+        let step = |id: &str, out: Value, err: Option<&str>| StepRow {
+            step_id: id.into(),
+            attempt: 1,
+            status: "ok".into(),
+            started: 1,
+            ended: Some(2),
+            outputs: Some(out),
+            error: err.map(String::from),
+        };
+        let r = run_result(
+            &neil_runner::Redactor::default(),
+            RunRow {
+                id: "run-1".into(),
+                workflow: "nightly-docs".into(),
+                trigger: "schedule".into(),
+                status: "failed".into(),
+                dry_run: false,
+                started: 10,
+                ended: Some(20),
+                error: None,
+            },
+            &[
+                step(
+                    "write",
+                    json!({"session_id": "s-9", "status": "done"}),
+                    None,
+                ),
+                step(
+                    "publish",
+                    json!({"pages": 3, "note": "key ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}),
+                    Some("token ghp_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb rejected"),
+                ),
+            ],
+        );
+        assert_eq!(r.sessions, ["s-9"]);
+        assert!(r.summary.contains("pages: 3"), "{}", r.summary);
+        assert!(!r.summary.contains("ghp_aaaa"), "{}", r.summary);
+        let e = r.error.unwrap();
+        assert!(e.contains("rejected") && !e.contains("ghp_bbbb"), "{e}");
     }
 
     #[test]
