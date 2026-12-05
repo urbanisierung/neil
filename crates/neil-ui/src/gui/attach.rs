@@ -49,9 +49,13 @@ pub fn preview(data: &Path, src: &Path, max: u32) -> Option<PathBuf> {
     } else {
         img.thumbnail(w, h)
     };
-    std::fs::create_dir_all(&dir).ok()?;
+    crate::recents::private_dirs(&dir).ok()?;
     let tmp = out.with_extension("tmp");
-    small.save_with_format(&tmp, image::ImageFormat::Png).ok()?;
+    // Owner-only like the attachment it comes from.
+    let mut f = std::io::BufWriter::new(crate::recents::create_private(&tmp).ok()?);
+    small.write_to(&mut f, image::ImageFormat::Png).ok()?;
+    std::io::Write::flush(&mut f).ok()?;
+    drop(f);
     std::fs::rename(&tmp, &out).ok()?;
     Some(out)
 }
@@ -93,7 +97,7 @@ fn copy_in(data: &Path, id: &SessionId, first: usize, src: Source) -> (Vec<Stage
     prune(data);
     let dir = at::session_dir(data, id);
     let (mut ok, mut skipped) = (vec![], vec![]);
-    if std::fs::create_dir_all(&dir).is_err() {
+    if crate::recents::private_dirs(&dir).is_err() {
         return (
             ok,
             vec!["the attachment folder could not be created".into()],
@@ -134,8 +138,8 @@ fn copy_in(data: &Path, id: &SessionId, first: usize, src: Source) -> (Vec<Stage
         let dest = dir.join(at::safe_name(&name, n + 1));
         let wrote = match job {
             Err(e) => Err(e),
-            Ok(Ok(p)) => std::fs::copy(&p, &dest).map_err(|e| e.to_string()),
-            Ok(Err(b)) => std::fs::write(&dest, &b)
+            Ok(Ok(p)) => crate::recents::copy_private(&p, &dest).map_err(|e| e.to_string()),
+            Ok(Err(b)) => crate::recents::write_private(&dest, &b)
                 .map(|()| b.len() as u64)
                 .map_err(|e| e.to_string()),
         };
@@ -255,8 +259,12 @@ pub fn scan(
     let task = h.rt.spawn_blocking(move || {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let cwd = cwd.map(PathBuf::from);
+        // Output text is untrusted: only files inside the work dir (or Neil's own data dir).
+        let roots: Vec<PathBuf> = cwd.iter().cloned().chain([data.clone()]).collect();
         refs.iter()
+            .take(at::MAX_REFS)
             .filter_map(|r| at::resolve(r, cwd.as_deref(), home.as_deref()))
+            .filter_map(|p| at::confine(&p, &roots))
             .filter_map(|p| {
                 let thumb = preview(&data, &p, at::THUMB_PX)?;
                 let name = p.file_name()?.to_string_lossy().into_owned();
@@ -375,5 +383,37 @@ pub fn ImageViewer(path: PathBuf, name: String) -> Element {
                 div { class: "muted", "{name} — click or Esc to close" }
             }
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod private_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn mode(p: &Path) -> u32 {
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn staged_files_thumbnails_and_their_dirs_are_owner_only() {
+        let t = tempfile::tempdir().unwrap();
+        let data = t.path().join("data");
+        let src = t.path().join("pic.png");
+        image::RgbImage::new(8, 8).save(&src).unwrap();
+        std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let id = SessionId::new();
+        let (ok, skipped) = copy_in(&data, &id, 0, Source::Paths(vec![src]));
+        assert!(skipped.is_empty(), "{skipped:?}");
+        let s = &ok[0];
+        assert_eq!(mode(&s.path), 0o600);
+        assert_eq!(mode(s.path.parent().unwrap()), 0o700);
+        assert_eq!(mode(&data.join("attachments")), 0o700);
+        let thumb = s.thumb.as_ref().expect("thumbnail");
+        assert_eq!(mode(thumb), 0o600);
+        assert_eq!(mode(thumb.parent().unwrap()), 0o700);
+        // Clipboard bytes too.
+        let (ok, _) = copy_in(&data, &id, 1, Source::Png(vec![1, 2, 3]));
+        assert_eq!(mode(&ok[0].path), 0o600);
     }
 }

@@ -277,6 +277,27 @@ pub fn resolve(r: &str, cwd: Option<&Path>, home: Option<&Path>) -> Option<PathB
     Some(out)
 }
 
+/// Most image references of one screen that are opened (the rest are ignored).
+pub const MAX_REFS: usize = 8;
+
+/// A path named in session OUTPUT, made safe to open: symlinks and `..` resolved, then it must
+/// lie inside the session's work dir or Neil's data dir, and must not be an SVG (the renderer
+/// would follow its links). Files the user attaches themselves do not come through here.
+pub fn confine(p: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
+    let real = std::fs::canonicalize(p).ok()?;
+    if real
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+    {
+        return None;
+    }
+    roots
+        .iter()
+        .filter_map(|r| std::fs::canonicalize(r).ok())
+        .any(|r| real.starts_with(r))
+        .then_some(real)
+}
+
 /// `(w, h)` scaled to fit in `max` × `max`, never enlarged, at least 1 × 1.
 pub fn fit(w: u32, h: u32, max: u32) -> (u32, u32) {
     if w <= max && h <= max {
@@ -500,5 +521,24 @@ mod tests {
         assert_eq!(d, PathBuf::from("/data/attachments/ab-..-c"));
         let d = session_dir(Path::new("/data"), &"..".parse::<SessionId>().unwrap());
         assert_eq!(d, PathBuf::from("/data/attachments/_"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn confine_keeps_output_paths_inside_the_work_dir() {
+        let work = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        std::fs::write(work.path().join("a.png"), b"x").unwrap();
+        std::fs::write(work.path().join("v.svg"), b"x").unwrap();
+        std::fs::write(out.path().join("secret.png"), b"x").unwrap();
+        std::os::unix::fs::symlink(out.path(), work.path().join("link")).unwrap();
+        let roots = [work.path().to_path_buf()];
+        assert!(confine(&work.path().join("a.png"), &roots).is_some());
+        assert!(confine(&work.path().join("v.svg"), &roots).is_none());
+        assert!(confine(&work.path().join("link/secret.png"), &roots).is_none());
+        assert!(confine(&out.path().join("secret.png"), &roots).is_none());
+        let up = work.path().join("../").join(out.path().file_name().unwrap());
+        assert!(confine(&up.join("secret.png"), &roots).is_none());
+        assert!(confine(&work.path().join("missing.png"), &roots).is_none());
     }
 }

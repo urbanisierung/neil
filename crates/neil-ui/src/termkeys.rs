@@ -144,16 +144,28 @@ pub fn encode_key(
     }
 }
 
-/// A paste. Line ends become `\r` (as a terminal sends Enter). When the application asked
-/// for bracketed paste it is wrapped in `ESC [200~` … `ESC [201~`, and every `ESC` in the
-/// text is dropped so the paste can not end itself early and run as keys.
+/// A paste. C0 controls (except tab and line ends), DEL, ESC and C1 controls are always
+/// dropped, so pasted text can not drive the application as keys. When the application asked
+/// for bracketed paste it is wrapped in `ESC [200~` … `ESC [201~` and line ends become `\r`
+/// (the dropped ESC also keeps an embedded end marker from ending the paste early). Without
+/// it a line end becomes a space: a paste never presses Enter.
 pub fn encode_paste(text: &str, modes: InputModes) -> Vec<u8> {
-    let t = text.replace("\r\n", "\r").replace('\n', "\r");
+    let t = text.replace("\r\n", "\n").replace('\r', "\n");
+    let eol = if modes.bracketed_paste { '\r' } else { ' ' };
+    let clean: String = t
+        .chars()
+        .filter_map(|c| match c {
+            '\n' => Some(eol),
+            '\t' => Some(c),
+            c if c.is_control() => None, // C0, DEL, ESC, C1
+            c => Some(c),
+        })
+        .collect();
     if !modes.bracketed_paste {
-        return t.into_bytes();
+        return clean.into_bytes();
     }
     let mut v = b"\x1b[200~".to_vec();
-    v.extend(t.bytes().filter(|&b| b != ESC));
+    v.extend_from_slice(clean.as_bytes());
     v.extend_from_slice(b"\x1b[201~");
     v
 }
@@ -305,7 +317,9 @@ mod tests {
     #[test]
     fn paste_is_bracketed_only_when_asked_and_cannot_break_out() {
         let plain = InputModes::default();
-        assert_eq!(encode_paste("a\nb\r\nc", plain), b"a\rb\rc");
+        // Without bracketed paste a newline would submit each line: it becomes a space.
+        assert_eq!(encode_paste("a\nb\r\nc", plain), b"a b c");
+        assert_eq!(encode_paste("x\x1b[A\x03\x7f\u{85}y\tz", plain), b"x[Ay\tz");
         let br = InputModes {
             bracketed_paste: true,
             ..Default::default()
@@ -316,6 +330,16 @@ mod tests {
         let out = encode_paste(evil, br);
         assert_eq!(out, b"\x1b[200~x[201~rm -rf ~\r\x1b[201~");
         assert_eq!(out.iter().filter(|&&b| b == ESC).count(), 2);
+    }
+
+    #[test]
+    fn paste_drops_controls_in_both_modes() {
+        let br = InputModes {
+            bracketed_paste: true,
+            ..Default::default()
+        };
+        let out = encode_paste("a\x00\x03\x07\x7f\u{9b}\u{80}b\tc", br);
+        assert_eq!(out, b"\x1b[200~ab\tc\x1b[201~");
     }
 
     #[test]

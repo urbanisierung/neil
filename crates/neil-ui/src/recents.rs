@@ -70,8 +70,94 @@ pub fn load(dir: &Path) -> Recents {
 }
 
 pub fn save(dir: &Path, list: &Recents) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
+    private_dirs(dir)?;
     let tmp = dir.join(format!("{FILE}.tmp"));
-    std::fs::write(&tmp, to_text(list))?;
+    write_private(&tmp, to_text(list).as_bytes())?;
     std::fs::rename(tmp, dir.join(FILE))
+}
+
+/// Create `dir` (and parents) owner-only: 0700 on unix, a looser existing `dir` is tightened.
+/// What Neil keeps in its data dir (recents, attachments, thumbnails) is not for other users.
+pub(crate) fn private_dirs(dir: &Path) -> std::io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if std::fs::metadata(dir)?.permissions().mode() & 0o077 != 0 {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    Ok(())
+}
+
+/// Create (or truncate) `path` owner-only: 0600 on unix, even when it already existed.
+pub(crate) fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let f = o.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(f)
+}
+
+/// `fs::write` with [`create_private`].
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    create_private(path)?.write_all(bytes)
+}
+
+/// `fs::copy` that does not keep the source's mode: the copy is owner-only.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub(crate) fn copy_private(src: &Path, dst: &Path) -> std::io::Result<u64> {
+    let mut from = std::fs::File::open(src)?;
+    std::io::copy(&mut from, &mut create_private(dst)?)
+}
+
+#[cfg(all(test, unix))]
+mod private_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn mode(p: &Path) -> u32 {
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn saved_recents_and_their_dirs_are_owner_only() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path().join("a/b");
+        save(&d, &vec![("p".into(), "o/n".into())]).unwrap();
+        assert_eq!(mode(&d), 0o700);
+        assert_eq!(mode(&t.path().join("a")), 0o700);
+        assert_eq!(mode(&d.join(FILE)), 0o600);
+    }
+
+    #[test]
+    fn copy_private_drops_group_and_world_bits_and_tightens_existing() {
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("src.txt");
+        std::fs::write(&src, b"hello").unwrap();
+        std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let dst = t.path().join("dst.txt");
+        assert_eq!(copy_private(&src, &dst).unwrap(), 5);
+        assert_eq!(std::fs::read(&dst).unwrap(), b"hello");
+        assert_eq!(mode(&dst), 0o600);
+        std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o666)).unwrap();
+        write_private(&dst, b"x").unwrap();
+        assert_eq!(mode(&dst), 0o600);
+        let loose = t.path().join("loose");
+        std::fs::create_dir(&loose).unwrap();
+        std::fs::set_permissions(&loose, std::fs::Permissions::from_mode(0o755)).unwrap();
+        private_dirs(&loose).unwrap();
+        assert_eq!(mode(&loose), 0o700);
+    }
 }
