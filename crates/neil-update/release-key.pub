@@ -5,7 +5,4 @@
 # Lines starting with `#` or `untrusted comment:` are ignored, so the contents of
 # `minisign.pub` can be pasted as they are.
 #
-# TODO(owner): replace the placeholder line below with your public key; the one-time
-# steps are in docs/RELEASING.md. While the placeholder is here, `neil update` refuses
-# to install and the installers refuse unless `--insecure-skip-signature` is given.
-PLACEHOLDER-REPLACE-WITH-MINISIGN-PUBLIC-KEY
+RWRpsTJTEKC46HM8MV35IJwbv6t2svIOn2tgvRXmWA7psQ1xe97XxQbT
