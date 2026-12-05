@@ -286,9 +286,24 @@ impl Shell {
     /// One event into the setup reducer, then its commands.
     pub fn feed(&mut self, ev: SetupEvent) {
         let announce = matches!(ev, SetupEvent::Written | SetupEvent::Undone);
-        let (cmds, toast) = {
+        // The 1 Hz tick only moves the clock: it is reduced on a copy and written only when
+        // something shown changed (each signal write repaints the whole window). Other events
+        // stamp the clock first, so a skipped tick never leaves it stale.
+        let tick = matches!(ev, SetupEvent::Tick { .. });
+        let (cmds, toast) = if tick {
+            let mut next = self.setup.peek().clone();
+            let Some(s) = next.as_mut() else { return };
+            let before = s.tick_key();
+            let cmds = setup::reduce(s, ev);
+            if s.tick_key() != before || !cmds.is_empty() {
+                self.setup.set(next);
+            }
+            (cmds, None)
+        } else {
+            let now = self.now_ms();
             let mut w = self.setup.write();
             let Some(s) = w.as_mut() else { return };
+            s.now_ms = s.now_ms.max(now);
             let cmds = setup::reduce(s, ev);
             (cmds, s.toast.clone().filter(|_| announce))
         };

@@ -18,7 +18,10 @@ impl Default for Activity {
     /// Until the UI says otherwise (or with no UI at all) everything counts as active, so a
     /// headless run polls at the normal rate.
     fn default() -> Self {
-        Self { focused: true, visible: true }
+        Self {
+            focused: true,
+            visible: true,
+        }
     }
 }
 
@@ -83,6 +86,23 @@ pub async fn sleep(base: std::time::Duration) {
     }
 }
 
+/// Terminal output arrived (any session). The PTY readers call [`output`] after each feed;
+/// the UI waits on [`output_ready`] instead of polling the terminal. Pings coalesce.
+fn out() -> &'static tokio::sync::Notify {
+    static N: tokio::sync::Notify = tokio::sync::Notify::const_new();
+    &N
+}
+
+/// Note that terminal output was fed (cheap; never blocks).
+pub fn output() {
+    out().notify_one();
+}
+
+/// Wait until terminal output was fed since the last wait returned.
+pub async fn output_ready() {
+    out().notified().await;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,11 +111,20 @@ mod tests {
     #[test]
     fn period_backs_off() {
         let b = Duration::from_secs(10);
-        set(Activity { focused: true, visible: true });
+        set(Activity {
+            focused: true,
+            visible: true,
+        });
         assert_eq!(period(b), b);
-        set(Activity { focused: false, visible: true });
+        set(Activity {
+            focused: false,
+            visible: true,
+        });
         assert_eq!(period(b), b * 4);
-        set(Activity { focused: false, visible: false });
+        set(Activity {
+            focused: false,
+            visible: false,
+        });
         assert_eq!(period(b), b * 20);
         set(Activity::default());
     }

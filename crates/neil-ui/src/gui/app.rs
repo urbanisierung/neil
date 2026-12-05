@@ -148,6 +148,8 @@ fn load_view(v: ViewId, mut ui: Signal<UiState>) {
 /// after it, so a burst of bus events never queues a pile of blocking jobs.
 struct Bg<T> {
     job: Option<tokio::task::JoinHandle<T>>,
+    /// A finished read caught by [`Self::poll_done`], kept for [`Self::take`].
+    done: Option<Option<T>>,
     again: bool,
 }
 
@@ -155,6 +157,7 @@ impl<T: Send + 'static> Bg<T> {
     fn new() -> Self {
         Self {
             job: None,
+            done: None,
             again: false,
         }
     }
@@ -164,7 +167,22 @@ impl<T: Send + 'static> Bg<T> {
     }
     /// A read is wanted and none runs: the caller may start one with [`Self::run`].
     fn ready(&self) -> bool {
-        self.again && self.job.is_none()
+        self.again && self.job.is_none() && self.done.is_none()
+    }
+    /// Ready when the running read finished (its result is kept for [`Self::take`]);
+    /// pending forever when none runs. Lets the UI loop wait for a result instead of polling.
+    fn poll_done(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<()> {
+        let Some(j) = self.job.as_mut() else {
+            return std::task::Poll::Pending;
+        };
+        match std::pin::Pin::new(j).poll(cx) {
+            std::task::Poll::Ready(r) => {
+                self.job = None;
+                self.done = Some(r.ok());
+                std::task::Poll::Ready(())
+            }
+            std::task::Poll::Pending => std::task::Poll::Pending,
+        }
     }
     fn run(&mut self, j: tokio::task::JoinHandle<T>) {
         self.again = false;
@@ -172,6 +190,9 @@ impl<T: Send + 'static> Bg<T> {
     }
     /// The result of a finished read (never waits; a panicked read gives `None`).
     async fn take(&mut self) -> Option<T> {
+        if let Some(d) = self.done.take() {
+            return d;
+        }
         if !self.job.as_ref().is_some_and(|j| j.is_finished()) {
             return None;
         }
@@ -202,15 +223,51 @@ impl Every {
     }
 }
 
-/// How long the UI loop sleeps: a frame while anything may move on screen; up to a second
-/// when no session is live, the window is not focused and nothing counts down (P5; a bus
-/// event wakes it sooner).
-fn loop_sleep(live: bool, focused: bool, busy: bool) -> Duration {
-    if live || focused || busy {
-        Duration::from_millis(40)
+/// Wakes the UI loop: the UI state changed, a window event arrived (focus, size). Pings
+/// coalesce, so a burst costs one pass.
+static LOOP_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// The UI loop's longest sleep: the 1 Hz fallback for changes that come without an event
+/// (PR trackers, ages, deep links, the setup clock); 4 Hz while a live session is shown.
+fn loop_cap(live_shown: bool) -> Duration {
+    if live_shown {
+        Duration::from_millis(250)
     } else {
         Duration::from_secs(1)
     }
+}
+
+/// The earliest of the loop's pending deadlines (countdowns in ms, debounce instants).
+fn next_deadline(cap: Duration, left_ms: &[u32], at: &[Option<std::time::Instant>]) -> Duration {
+    let now = std::time::Instant::now();
+    let mut d = cap;
+    for &l in left_ms.iter().filter(|l| **l > 0) {
+        d = d.min(Duration::from_millis(u64::from(l)));
+    }
+    // An instant already past was acted on in this pass: it is no deadline any more.
+    for t in at.iter().flatten().filter(|t| **t > now) {
+        d = d.min(t.saturating_duration_since(now));
+    }
+    d
+}
+
+/// Passes a background channel through, waking the UI loop on each message (it drains
+/// the returned receiver as before; the wake replaces polling it).
+fn forward<M: 'static>(
+    rx: Option<tokio::sync::mpsc::UnboundedReceiver<M>>,
+) -> Option<tokio::sync::mpsc::UnboundedReceiver<M>> {
+    let mut rx = rx?;
+    let (tx, out) = tokio::sync::mpsc::unbounded_channel();
+    // `unconstrained`: see the UI loop (tokio's coop budget is never refilled here).
+    spawn(tokio::task::unconstrained(async move {
+        while let Some(m) = rx.recv().await {
+            if tx.send(m).is_err() {
+                break;
+            }
+            LOOP_WAKE.notify_one();
+        }
+    }));
+    Some(out)
 }
 
 /// Everything the board refresh reads (DB, registries), gathered on a blocking thread.
@@ -428,8 +485,8 @@ fn Main() -> Element {
         let win = win.clone();
         let mut sh = loop_shell.clone();
         let mut hsh = loop_hub.clone();
-        let mut setup_rx = setup_rx.borrow_mut().take();
-        let mut hub_rx = hub_rx.borrow_mut().take();
+        let mut setup_rx = forward(setup_rx.borrow_mut().take());
+        let mut hub_rx = forward(hub_rx.borrow_mut().take());
         async move {
             if h.setup.is_some() {
                 // Never waits: detection and the status run on blocking threads and report
@@ -500,6 +557,8 @@ fn Main() -> Element {
             let mut asked_inbox: std::collections::BTreeSet<SessionId> = Default::default();
             let mut sleep_for;
             let mut woke = false;
+            // Terminal reads (see below): due on output; last asked for this session/scroll.
+            let (mut term_due, mut term_for, mut term_back_for) = (true, None::<SessionId>, 0usize);
             loop {
                 let tick_at = std::time::Instant::now();
                 let (slow_due, fast_due) = (slow.due(tick_at), fast.due(tick_at));
@@ -639,12 +698,14 @@ fn Main() -> Element {
                     kicked = *kick.peek();
                     dirty = true;
                 }
+                // Real elapsed time since the last pass: the loop sleeps until the next event
+                // or deadline, so countdowns must not assume a fixed period.
+                let real = u32::try_from(last_tick.elapsed().as_millis()).unwrap_or(u32::MAX);
+                let dt = crate::model::tick_dt(u128::from(real));
+                last_tick = std::time::Instant::now();
                 // After the app moved the selection, answers are held back for 0.8 s.
                 {
                     let (j, seq) = (ui.peek().jumped, ui.peek().jump_seq);
-                    // Real elapsed time: a slow tick must not stretch the hold.
-                    let dt = crate::model::tick_dt(last_tick.elapsed().as_millis());
-                    last_tick = std::time::Instant::now();
                     if crate::model::hold_step(j, seq, &mut jump_seen, &mut jumped_left, dt) {
                         let mut w = ui.write();
                         w.jumped = false;
@@ -657,7 +718,7 @@ fn Main() -> Element {
                     moved_left = if mv.is_empty() { 0 } else { 3000 };
                     moved_seen = mv;
                 } else if moved_left > 0 {
-                    moved_left = moved_left.saturating_sub(40);
+                    moved_left = moved_left.saturating_sub(real);
                     if moved_left == 0 {
                         ui.write().moved.clear();
                         moved_seen.clear();
@@ -669,7 +730,7 @@ fn Main() -> Element {
                     toast_left = cur.as_ref().map_or(0, |t| t.ttl_ms);
                     toast_seen = cur;
                 } else if toast_seen.is_some() {
-                    toast_left = toast_left.saturating_sub(40);
+                    toast_left = toast_left.saturating_sub(real);
                     if toast_left == 0 {
                         ui.write().toast = None;
                         toast_seen = None;
@@ -946,8 +1007,16 @@ fn Main() -> Element {
                         .clone()
                         .filter(|(i, _)| sel.as_ref() == Some(i)),
                 };
-                if sel.is_some() {
+                // Read the terminal only when it may have changed: output arrived, another
+                // session or scroll position, or the 1 Hz fallback (the read is cached by the
+                // engine's generation, so a needless one is cheap but still a wakeup).
+                if sel.is_some()
+                    && (term_due || sel != term_for || back != term_back_for || slow_due)
+                {
                     term_job.ask();
+                    term_due = false;
+                    term_for.clone_from(&sel);
+                    term_back_for = back;
                 }
                 if let Some(s) = &local {
                     let grid = view::term_grid(win_w, win_h);
@@ -1130,24 +1199,16 @@ fn Main() -> Element {
                     asked_inbox.clear();
                 }
                 tick = tick.wrapping_add(1);
-                // P5: idle (no live session, window not focused, nothing counting down or
-                // being read) sleeps up to a second; a bus event wakes it at once.
-                let busy = toast_seen.is_some()
-                    || moved_left > 0
-                    || ui.peek().jumped
-                    || !query.is_empty()
-                    || board_job.job.is_some()
-                    || detail_job.job.is_some()
-                    || search_job.job.is_some()
-                    || palette_job.job.is_some()
-                    || status_job.job.is_some()
-                    || edit_job.job.is_some();
+                // P5: no fixed period. The loop sleeps until something happens (a bus event,
+                // terminal output for the pane, a UI change, a finished read, a window event)
+                // or the next real deadline (a countdown, a debounce, the 1 Hz fallback).
                 let live = views
                     .peek()
                     .iter()
                     .any(|v| matches!(v.facts.status.as_str(), "queued" | "spawning" | "running"));
                 // Overlay: one relaxed load per pass while it is off.
-                if crate::perf::enabled() {
+                let perf_on = crate::perf::enabled();
+                if perf_on {
                     perf_win.tick(tick_at.elapsed());
                     let now = std::time::Instant::now();
                     if let Some(s) =
@@ -1156,21 +1217,70 @@ fn Main() -> Element {
                         ui.write().perf = Some(s);
                     }
                 }
-                sleep_for = loop_sleep(live, win.has_focus(), busy);
+                let typed_due = (!typed_seen.is_empty())
+                    .then(|| typed_at + Duration::from_millis(crate::wizard::SEARCH_DEBOUNCE_MS));
+                let query_due = (!query.is_empty()).then(|| query_at + Duration::from_millis(120));
+                let jump_left = if ui.peek().jumped {
+                    jumped_left.clamp(1, 250)
+                } else {
+                    0
+                };
+                let cap = loop_cap(live && sel.is_some());
+                sleep_for = next_deadline(
+                    if perf_on {
+                        cap.min(Duration::from_secs(1))
+                    } else {
+                        cap
+                    },
+                    &[toast_left, moved_left, jump_left],
+                    &[typed_due, query_due],
+                );
+                let term_shown = sel.is_some();
                 // `unconstrained`: the winit loop runs inside one never-yielding `block_on` poll, so
                 // tokio's coop budget is never refilled; a budgeted timer would self-wake forever
                 // (UI thread spins, input dies) after ~128 ticks.
-                if sleep_for > Duration::from_millis(40) {
-                    tokio::task::unconstrained(async {
-                        tokio::select! {
-                            _ = tokio::time::sleep(sleep_for) => {}
-                            r = events.recv() => woke = r.is_ok()
-                                || matches!(r, Err(tokio::sync::broadcast::error::RecvError::Lagged(_))),
+                let view_msg = tokio::task::unconstrained(async {
+                    tokio::select! {
+                        _ = tokio::time::sleep(sleep_for) => None,
+                        r = events.recv() => {
+                            woke = r.is_ok()
+                                || matches!(r, Err(tokio::sync::broadcast::error::RecvError::Lagged(_)));
+                            None
                         }
-                    })
-                    .await;
-                } else {
-                    tokio::task::unconstrained(tokio::time::sleep(sleep_for)).await;
+                        _ = LOOP_WAKE.notified() => None,
+                        _ = neil_core::activity::output_ready(), if term_shown => {
+                            term_due = true;
+                            None
+                        }
+                        _ = std::future::poll_fn(|cx| {
+                            let mut any = false;
+                            any |= board_job.poll_done(cx).is_ready();
+                            any |= detail_job.poll_done(cx).is_ready();
+                            any |= search_job.poll_done(cx).is_ready();
+                            any |= term_job.poll_done(cx).is_ready();
+                            any |= status_job.poll_done(cx).is_ready();
+                            any |= palette_job.poll_done(cx).is_ready();
+                            any |= edit_job.poll_done(cx).is_ready();
+                            if any { std::task::Poll::Ready(()) } else { std::task::Poll::Pending }
+                        }) => None,
+                        r = async {
+                            match views_rx.as_mut() {
+                                Some(rx) => rx.recv().await.ok(),
+                                None => std::future::pending().await,
+                            }
+                        } => r,
+                    }
+                })
+                .await;
+                if let Some(v) = view_msg {
+                    load_view(v, ui);
+                }
+                // At most one pass per frame (25 fps): a flood of output or UI writes never
+                // turns the loop into a busy one.
+                let gap = tick_at.elapsed();
+                if gap < Duration::from_millis(40) {
+                    tokio::task::unconstrained(tokio::time::sleep(Duration::from_millis(40) - gap))
+                        .await;
                 }
             }
         }
@@ -1615,6 +1725,15 @@ fn Main() -> Element {
         }
     });
 
+    // The UI loop sleeps until something happens: any change of the state it reads wakes it
+    // (the effect subscribes only itself, so this adds no render).
+    use_effect(move || {
+        let _ = ui.read();
+        let _ = kick.read();
+        let _ = cfg_edit.read();
+        LOOP_WAKE.notify_one();
+    });
+
     // `--inbox`: once the first board is in, open the inbox through the ordinary action
     // (top row selected, answers held like after any move the app makes).
     use_effect(move || {
@@ -1708,11 +1827,31 @@ fn Main() -> Element {
                 dispatch.call(Action::ScrollTerm(if up { steps } else { -steps }));
             }
         }
-        WindowEvent::Focused(f) => neil_core::notify_rt::set_focused(*f),
+        WindowEvent::Focused(f) => {
+            neil_core::notify_rt::set_focused(*f);
+            let a = neil_core::activity::get();
+            neil_core::activity::set(neil_core::activity::Activity { focused: *f, ..a });
+            LOOP_WAKE.notify_one();
+        }
+        WindowEvent::Occluded(o) => {
+            let a = neil_core::activity::get();
+            neil_core::activity::set(neil_core::activity::Activity { visible: !*o, ..a });
+            LOOP_WAKE.notify_one();
+        }
+        // The loop sizes the panes and the PTY from the window: a new size wakes it.
+        WindowEvent::SurfaceResized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+            LOOP_WAKE.notify_one();
+        }
         WindowEvent::ModifiersChanged(m) => {
+            // Written only on change: each signal write repaints the whole window.
             let s = m.state();
-            mods.set((s.control_key(), s.shift_key(), s.alt_key()));
-            meta.set(s.meta_key());
+            let now = (s.control_key(), s.shift_key(), s.alt_key());
+            if *mods.peek() != now {
+                mods.set(now);
+            }
+            if *meta.peek() != s.meta_key() {
+                meta.set(s.meta_key());
+            }
         }
         WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
             let name = match &event.logical_key {
@@ -2592,11 +2731,26 @@ mod bg_tests {
     }
 
     #[test]
-    fn idle_sleeps_long_only_when_nothing_moves() {
-        let frame = Duration::from_millis(40);
-        assert_eq!(loop_sleep(false, false, false), Duration::from_secs(1));
-        assert_eq!(loop_sleep(true, false, false), frame);
-        assert_eq!(loop_sleep(false, true, false), frame);
-        assert_eq!(loop_sleep(false, false, true), frame);
+    fn idle_waits_for_the_next_real_deadline() {
+        let cap = Duration::from_secs(1);
+        assert_eq!(
+            next_deadline(cap, &[0, 0], &[None]),
+            cap,
+            "nothing pending: the cap"
+        );
+        assert_eq!(
+            next_deadline(cap, &[300, 0], &[]),
+            Duration::from_millis(300)
+        );
+        let past = std::time::Instant::now() - Duration::from_secs(1);
+        assert_eq!(
+            next_deadline(cap, &[], &[Some(past)]),
+            cap,
+            "a past instant is no deadline"
+        );
+        let soon = std::time::Instant::now() + Duration::from_millis(100);
+        assert!(next_deadline(cap, &[], &[Some(soon)]) <= Duration::from_millis(100));
+        assert_eq!(loop_cap(true), Duration::from_millis(250));
+        assert_eq!(loop_cap(false), cap);
     }
 }

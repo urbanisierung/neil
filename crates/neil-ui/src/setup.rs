@@ -631,6 +631,16 @@ impl SetupUi {
             .is_some_and(|t| t.undo && self.now_ms < t.until_ms)
     }
 
+    /// What a clock tick can change on screen: the toast, the undo window and a re-check.
+    /// The UI repaints on a tick only when this differs (the clock itself is not shown).
+    pub fn tick_key(&self) -> (Option<u64>, bool, u64) {
+        (
+            self.toast.as_ref().map(|t| t.until_ms),
+            self.undo_live(),
+            self.last_detect_ms,
+        )
+    }
+
     pub fn claude_found(&self) -> bool {
         matches!(self.detected.claude, Claude::Found { .. })
     }

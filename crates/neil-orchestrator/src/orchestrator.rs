@@ -379,6 +379,9 @@ impl Pump {
             fed += b.len();
             lock(&self.vt).feed(&b);
         }
+        if fed > 0 {
+            neil_core::activity::output();
+        }
         !out.is_empty()
     }
 

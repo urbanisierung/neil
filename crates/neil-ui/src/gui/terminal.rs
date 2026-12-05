@@ -187,6 +187,7 @@ impl LocalShell {
         rt.spawn(async move {
             while let Some(b) = out.recv().await {
                 v.lock().unwrap_or_else(|p| p.into_inner()).feed(&b);
+                neil_core::activity::output();
             }
             e.store(true, Ordering::Release);
         });
