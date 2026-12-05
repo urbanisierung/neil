@@ -36,7 +36,7 @@ thread; the window only calls `load` off-thread (never_block holds).
 
 ## Cache (why persist)
 
-Persist metadata only, in the local SQLite (`0018_artifacts.sql`): the cloud read costs one CLI
+Persist metadata only, in the local SQLite (`0019_artifacts.sql`): the cloud read costs one CLI
 process per session, so re-reading at each start is too dear, and a session's transcript can be
 gone (cleaned up, archived) while its links stay useful. Table `artifacts` keyed
 `(profile, id)`: url, title (redacted, ≤ 200 chars), rel, session id, source, local file,
