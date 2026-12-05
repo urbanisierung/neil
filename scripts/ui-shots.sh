@@ -13,7 +13,7 @@
 #   ONLY=pick scripts/ui-shots.sh  # only the folder / repository picking shots (92-97)
 #   ONLY=integrations scripts/ui-shots.sh  # only the integrations hub shots (100-105)
 #   ONLY=feedback scripts/ui-shots.sh      # only the feedback dialog shots (230-235)
-#   ONLY=redesign scripts/ui-shots.sh      # the round-3 rail on a synthetic fleet (NEIL_DEMO_FLEET): rows, sections, 200 budget, folds, table views (240-251)
+#   ONLY=redesign scripts/ui-shots.sh      # round 3 (240-259): rail on a synthetic fleet (NEIL_DEMO_FLEET), tables; brief, question card, CI checks, ended local (NEIL_DEMO_BRIEF)
 #   ONLY=charts scripts/ui-shots.sh        # only the chart shots (173-177)
 #   ONLY=sidebar scripts/ui-shots.sh       # the Claude slash commands: picker, arguments, confirmation (191-193; 190 is the vitals shot)
 #   ONLY=search scripts/ui-shots.sh   # palette search across PRs, Feed, Diary, learnings (170-172)
@@ -29,7 +29,6 @@
 #   ONLY=ledger scripts/ui-shots.sh   # the Ledger view (126-129)
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
-#   ONLY=redesign scripts/ui-shots.sh # UI redesign round 3 at 1280 (240-259): brief, question card, CI checks, ended local
 #   ONLY=attach scripts/ui-shots.sh   # attachments: clipboard images as chips, the image strip, the large view (210-212; needs xclip)
 set -euo pipefail
 cd "$(dirname "$0")/.."
