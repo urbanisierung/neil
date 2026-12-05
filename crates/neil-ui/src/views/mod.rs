@@ -505,7 +505,16 @@ pub fn screen(ui: &UiState, v: ViewId, km: &Keymap) -> Screen {
 pub fn badge(ui: &UiState, v: ViewId) -> Option<String> {
     match v {
         ViewId::Sessions => {
-            let n = ui.all.needs_me.len();
+            // The NEEDS YOU count of the rail (round 3 §3.1), so tab and section head agree;
+            // the attention queue before the rail facts exist.
+            let n = if ui.rail.is_empty() {
+                ui.all.needs_me.len()
+            } else {
+                ui.rail
+                    .values()
+                    .filter(|f| f.bucket == crate::rail::Bucket::Needs && !f.archived)
+                    .count()
+            };
             (n > 0).then(|| n.to_string())
         }
         ViewId::Prs => prs::badge(ui),
