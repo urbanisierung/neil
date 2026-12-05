@@ -478,6 +478,109 @@ const SEEDS: &[Seed] = &[
     },
 ];
 
+/// `NEIL_DEMO_BRIEF=1`: "Fix the import paths" also carries the claude.ai recap (RECAP block).
+const BRIEF_SAME: Kind = Kind::Row {
+    state: "cloud_quiet",
+    light: Light::Blue,
+    status: SessionStatus::Exited,
+    age: 900,
+    events: &[
+        (
+            200,
+            "session.discovered",
+            || json!({"repo": "acme/api", "branch": "claude/split-router", "url": "https://claude.ai/code/session_01DemoStatusSame7Ef"}),
+        ),
+        (
+            190,
+            "session.cloud_activity",
+            || json!({"branch": "claude/split-router", "last_commit_at": 0, "commits": 12, "state": "cloud_quiet"}),
+        ),
+        (
+            180,
+            "session.cloud_status",
+            || json!({"state": "cloud_quiet", "source": "cloud_api", "recap": "Split the router into read and write modules. Fixed the import paths the split broke in 14 files. All router tests pass locally; no pull request yet."}),
+        ),
+    ],
+};
+
+/// The demo's detail reader (WP6): made-up commits and files, no GitHub, no git. The branch
+/// `claude/split-router-tests` answers like a rate-limited GitHub (403) for the failed block.
+fn demo_detail(
+    t: &neil_ui::brief::DetailTarget,
+    _etag: Option<&str>,
+) -> neil_core::detail::Outcome {
+    use neil_core::detail::{CommitRow, FileRow, Lists, Outcome};
+    use neil_ui::brief::DetailTarget;
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let branch = match t {
+        DetailTarget::Cloud { branch, .. } => branch.as_str(),
+        DetailTarget::Local { .. } => "local",
+    };
+    if branch == "claude/split-router-tests" {
+        return Outcome::Failed {
+            cause: neil_github::detail::cause_of(403),
+        };
+    }
+    const SUBJECTS: &[&str] = &[
+        "Fix the import paths after the split",
+        "Move write handlers to router/write.rs",
+        "Move read handlers to router/read.rs",
+        "Add a shared error type for both halves",
+        "Keep the old module as a re-export",
+        "Update the router tests for the new paths",
+        "Drop the unused dispatch helper",
+        "Rename RouteTable to Routes",
+        "Document the module layout",
+        "Split the router module",
+        "Add a failing test for nested routes",
+        "Start the router split",
+    ];
+    const FILES: &[(&str, char, u32, u32)] = &[
+        ("src/router/write.rs", 'A', 140, 0),
+        ("src/router/read.rs", 'A', 96, 0),
+        ("src/router/mod.rs", 'M', 18, 131),
+        ("src/router/error.rs", 'A', 42, 0),
+        ("tests/router.rs", 'M', 31, 12),
+        ("src/server.rs", 'M', 6, 6),
+        ("src/handlers/users.rs", 'M', 4, 4),
+        ("src/handlers/teams.rs", 'M', 4, 4),
+        ("docs/ARCHITECTURE.md", 'M', 12, 3),
+    ];
+    let (n_commits, n_files) = match t {
+        DetailTarget::Local { .. } => (0, 3),
+        _ if branch == "claude/split-router" => (12, 9),
+        _ => (2 + branch.len() % 5, 2 + branch.len() % 4),
+    };
+    let lists = Lists {
+        commits: (0..n_commits)
+            .map(|i| CommitRow {
+                sha7: format!("{:07x}", 0xa41c9e2_u32.wrapping_add(i as u32 * 0x1f3d)),
+                subject: SUBJECTS[i % SUBJECTS.len()].into(),
+                at: now - 1080 - i as i64 * 1500,
+            })
+            .rev()
+            .collect(),
+        files: FILES
+            .iter()
+            .take(n_files)
+            .map(|&(p, st, a, d)| FileRow {
+                path: p.into(),
+                status: st,
+                additions: a,
+                deletions: d,
+            })
+            .collect(),
+        total_commits: n_commits as u64,
+        total_files: n_files as u64,
+        additions: FILES.iter().take(n_files).map(|f| u64::from(f.2)).sum(),
+        deletions: FILES.iter().take(n_files).map(|f| u64::from(f.3)).sum(),
+    };
+    Outcome::Fresh {
+        lists,
+        etag: Some("\"demo\"".into()),
+    }
+}
+
 /// `NEIL_DEMO_BRIEF=1` (round-3 brief shots): "Paginate list endpoints" is a cloud row whose
 /// CI failed, not a live terminal here; "Fix flaky upload test" (local) has ended.
 const BRIEF_PAGE: Kind = Kind::Row {
@@ -944,6 +1047,7 @@ pub async fn run() -> Result<ExitCode> {
         let kind = match s.key {
             "page" if brief => &BRIEF_PAGE,
             "flaky" if brief => &BRIEF_FLAKY,
+            "status-same" if brief => &BRIEF_SAME,
             _ => &s.kind,
         };
         let id = match kind {
@@ -1282,7 +1386,10 @@ pub async fn run() -> Result<ExitCode> {
             w.runner.clone(),
             config_home,
         )
-        .hooks_with(Some(Arc::new(demo_local_request))),
+        .hooks_with(
+            Some(Arc::new(demo_local_request)),
+            Some(Arc::new(demo_detail)),
+        ),
     );
 
     let stop = CancellationToken::new();

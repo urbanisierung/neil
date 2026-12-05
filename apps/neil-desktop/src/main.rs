@@ -13,6 +13,8 @@ mod connect;
 #[cfg(feature = "gui")]
 mod demo;
 mod detach;
+#[cfg(feature = "gui")]
+mod detail_hook;
 mod doctor;
 #[cfg(feature = "gui")]
 mod feedback_ai;

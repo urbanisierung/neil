@@ -13,7 +13,7 @@
 #   ONLY=pick scripts/ui-shots.sh  # only the folder / repository picking shots (92-97)
 #   ONLY=integrations scripts/ui-shots.sh  # only the integrations hub shots (100-105)
 #   ONLY=feedback scripts/ui-shots.sh      # only the feedback dialog shots (230-235)
-#   ONLY=redesign scripts/ui-shots.sh      # round 3 (240-259): rail on a synthetic fleet (NEIL_DEMO_FLEET), tables; brief, question card, CI checks, ended local (NEIL_DEMO_BRIEF)
+#   ONLY=redesign scripts/ui-shots.sh      # round 3 (240-259): rail on a synthetic fleet (NEIL_DEMO_FLEET), tables; brief, commits/files, question card, CI checks, ended local (NEIL_DEMO_BRIEF)
 #   ONLY=charts scripts/ui-shots.sh        # only the chart shots (173-177)
 #   ONLY=sidebar scripts/ui-shots.sh       # the Claude slash commands: picker, arguments, confirmation (191-193; 190 is the vitals shot)
 #   ONLY=search scripts/ui-shots.sh   # palette search across PRs, Feed, Diary, learnings (170-172)
@@ -838,6 +838,11 @@ park
 pick() { key ctrl+p; typ "$1"; key Return; park; }
 pick "Fix the import"            # owner's case: cloud, watch-only, quiet, 12 commits, no PR
 shot 241-brief-cloud-quiet
+sleep 1.0                        # WP6: the detail loader fills RECAP, COMMITS, FILES (demo lists)
+shot 247-brief-commits-files
+pick "Port the router"           # WP6: the compare call answered 403: one yellow block names it
+sleep 1.0
+shot 248-brief-block-failed
 pick "Paginate list"             # CI failed on #479: checks first, what fix CI sends
 shot 253-brief-ci-failed
 pick "Fix flaky upload"          # ended local session: result, next steps, scrollback

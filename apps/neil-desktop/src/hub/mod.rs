@@ -187,13 +187,16 @@ impl Hub {
     /// The window's hooks onto this hub. Cloud transcripts are read with each login's CLI.
     pub fn hooks(self) -> neil_ui::gui::HubHooks {
         let lr = crate::cloud_api_source::local_request_hook(&self.ctx.cfg);
-        self.hooks_with(Some(lr))
+        let detail = crate::detail_hook::hook(&self.ctx.cfg);
+        self.hooks_with(Some(lr), Some(detail))
     }
 
-    /// [`Self::hooks`] with another transcript reader (the demo's starts no claude).
+    /// [`Self::hooks`] with another transcript reader and detail reader (the demo's start no
+    /// claude and call no GitHub).
     pub fn hooks_with(
         self,
         local_request: Option<Arc<neil_ui::gui::LocalRequestFn>>,
+        detail: Option<Arc<neil_ui::gui::ListsFn>>,
     ) -> neil_ui::gui::HubHooks {
         let hub = Arc::new(self);
         let (l, s, k, d, p, rec) = (
@@ -220,6 +223,7 @@ impl Hub {
             record: Some(Arc::new(move |e| {
                 let _ = rec.ctx.db.append_event(&e, crate::ledger_cmd::now_unix());
             })),
+            detail,
         }
     }
 }
