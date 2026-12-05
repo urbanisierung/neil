@@ -1275,8 +1275,9 @@ pub fn open_file_os(path: &Path, line: Option<usize>) -> Result<(), String> {
             };
             #[cfg(windows)]
             let c = {
-                let mut c = Command::new("cmd");
-                c.args(["/C", "start", ""]).arg(&file);
+                // `explorer.exe <file>` opens the default app; no shell parses the path.
+                let mut c = Command::new("explorer.exe");
+                c.arg(&file);
                 c
             };
             #[cfg(all(unix, not(target_os = "macos")))]

@@ -59,8 +59,23 @@ pub struct Wire {
 }
 
 pub fn data_dir(cfg: &Config) -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    neil_core::config::expand_home(&cfg.global.data_dir, home.as_deref())
+    // A relative `~/…` result would land in the working directory (SA-33).
+    let home = crate::tools::user_home();
+    let d = neil_core::config::expand_home(&cfg.global.data_dir, home.as_deref());
+    if d.is_absolute() {
+        d
+    } else {
+        std::env::temp_dir().join(format!("neil-no-home-{}", rustix_uid()))
+    }
+}
+
+#[cfg(unix)]
+fn rustix_uid() -> u32 {
+    rustix::process::getuid().as_raw()
+}
+#[cfg(not(unix))]
+fn rustix_uid() -> u32 {
+    0
 }
 
 // ---------- startup outcome (D1, D3, D4) ----------

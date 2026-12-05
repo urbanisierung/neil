@@ -68,6 +68,11 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
 fn main() -> ExitCode {
     // A Finder/Dock launch has a minimal PATH: re-exec with the login shell's (unix only).
     neil_core::local::import_login_shell_path();
+    // SA-33: without an absolute HOME every `~/…` path would resolve against the cwd.
+    if cfg!(unix) && !home_is_absolute(std::env::var_os("HOME")) {
+        eprintln!("error: HOME is unset or not an absolute path; set it and start Neil again");
+        return ExitCode::from(1);
+    }
     wire::init_tracing();
     let rt = match runtime() {
         Ok(rt) => rt,
@@ -83,6 +88,10 @@ fn main() -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+fn home_is_absolute(h: Option<std::ffi::OsString>) -> bool {
+    h.is_some_and(|h| std::path::Path::new(&h).is_absolute())
 }
 
 fn parse<T: std::str::FromStr>(s: &str) -> Result<T>
@@ -1467,5 +1476,20 @@ fn setup_hooks(
             let dirs = pick::checkout_search_dirs(&SystemProbe, &ccfg_dirs, &home);
             pick::find_checkout(&SystemProbe, &slug, &dirs, Some(&home))
         }),
+    }
+}
+
+#[cfg(test)]
+mod home_tests {
+    use super::home_is_absolute;
+
+    #[test]
+    fn unset_or_relative_home_refuses_start() {
+        assert!(!home_is_absolute(None));
+        assert!(!home_is_absolute(Some("".into())));
+        assert!(!home_is_absolute(Some("rel/home".into())));
+        assert!(home_is_absolute(Some(
+            if cfg!(windows) { r"C:\h" } else { "/h" }.into()
+        )));
     }
 }

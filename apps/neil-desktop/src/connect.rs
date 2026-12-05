@@ -99,10 +99,8 @@ impl Ctx {
 }
 
 fn home() -> PathBuf {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/"))
+    // Never relative (SA-33); with no home at all `/` (nothing is created there).
+    crate::tools::user_home().unwrap_or_else(|| PathBuf::from("/"))
 }
 
 // ---------- secrets: presence, store, forget ----------
@@ -417,8 +415,16 @@ fn claude_facts(p: &dyn Probe, run: &ClaudeRun, home: &Path) -> ClaudeFacts {
     let c = detect_claude(p, &run.bin, home, &Limits::default());
     let login = match &c {
         Claude::Found { path, .. } => {
-            let cwd = run.work_dirs.first().map(PathBuf::as_path);
-            claude_login(p, path, Some(&run.env), cwd, &run.config_dir, AUTH_TIMEOUT)
+            // Never a work folder (SA-11): same private folder as `claude mcp list`.
+            let cwd = mcp_list_cwd(run);
+            claude_login(
+                p,
+                path,
+                Some(&run.env),
+                cwd.as_deref(),
+                &run.config_dir,
+                AUTH_TIMEOUT,
+            )
         }
         _ => Login::Unknown,
     };
@@ -506,6 +512,59 @@ fn mcp_list_cwd(run: &ClaudeRun) -> Option<PathBuf> {
         .cloned()
 }
 
+/// Largest Claude JSON file read (`.claude.json` grows with history, but 4 MiB is plenty).
+const MAX_CLAUDE_JSON: u64 = 4 << 20;
+
+/// A value of the expected type, else nothing (a wrong type never fails the whole file).
+fn lenient<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let v = <serde_json::Value as serde::Deserialize>::deserialize(d)?;
+    Ok(serde_json::from_value(v).ok())
+}
+
+#[derive(serde::Deserialize, serde::Serialize, Default)]
+#[serde(default)]
+struct SlimServer {
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    command: Option<String>,
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    args: Option<Vec<String>>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct SlimScope {
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    mcp_servers: Option<std::collections::BTreeMap<String, SlimServer>>,
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    disabled_mcp_servers: Option<Vec<String>>,
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    disabled_mcpjson_servers: Option<Vec<String>>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize, Default)]
+#[serde(default)]
+struct SlimFile {
+    #[serde(flatten)]
+    top: SlimScope,
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    projects: Option<std::collections::BTreeMap<String, SlimScope>>,
+}
+
+/// Only what Slack detection needs from a Claude JSON file (server name, url / command /
+/// args, the disabled lists, `projects.<dir>`), as JSON for `parse_mcp_json`. `env`,
+/// `headers` and everything else are skipped while parsing and never held. `None` when it
+/// is not JSON.
+fn slim_mcp_json(r: impl std::io::Read) -> Option<String> {
+    let f: SlimFile = serde_json::from_reader(r).ok()?;
+    serde_json::to_string(&f).ok()
+}
+
 /// How long `claude mcp list` may take (it waits on each server's health check).
 const MCP_LIST_TIMEOUT: Duration = Duration::from_secs(35);
 
@@ -531,11 +590,17 @@ impl SlackSource for SystemSlackSource {
         }
     }
     fn read(&self, path: &Path) -> Option<String> {
-        // A settings file is small; refuse anything odd.
+        // Refuse anything odd; read through the typed filter, so `env` / `headers` (tokens)
+        // never sit in memory as values (SA-33).
         let m = std::fs::metadata(path).ok()?;
-        (m.is_file() && m.len() <= 4 << 20)
-            .then(|| std::fs::read_to_string(path).ok())
-            .flatten()
+        if !(m.is_file() && m.len() <= MAX_CLAUDE_JSON) {
+            return None;
+        }
+        let f = std::fs::File::open(path).ok()?;
+        slim_mcp_json(std::io::Read::take(
+            std::io::BufReader::new(f),
+            MAX_CLAUDE_JSON,
+        ))
     }
     fn cwd(&self) -> Option<PathBuf> {
         std::env::current_dir().ok()
@@ -2588,6 +2653,26 @@ nested = [{ W = { secret = "other" } }]"#,
         assert_eq!(mcp_list_cwd(&run), Some(t.path().to_path_buf()));
         run.home = t.path().join("nohome");
         assert_eq!(mcp_list_cwd(&run), None);
+        // `claude auth status` uses the same folder, never `work_dirs[0]` (SA-11).
+        let src = include_str!("connect.rs");
+        assert!(!src.contains(concat!("run.work_dirs.first()", ".map(PathBuf::as_path)")));
+    }
+
+    #[test]
+    fn slim_parse_drops_env_and_headers() {
+        let raw = r#"{"numStartups":3,"mcpServers":{"slack":{"type":"http","url":"https://mcp.slack.com/mcp","headers":{"Authorization":"Bearer SECRET1"}},
+            "x":{"command":"npx","args":["-y","pkg"],"env":{"TOKEN":"SECRET2"}}},
+            "projects":{"/w":{"mcpServers":{"p":{"url":"u","env":{"A":"SECRET3"}}},"disabledMcpServers":["x"],"history":[1,2]}}}"#;
+        let out = slim_mcp_json(raw.as_bytes()).unwrap();
+        assert!(!out.contains("SECRET"), "{out}");
+        let w = Path::new("/w");
+        let v = ig::parse_mcp_json(&out, &[w]);
+        let names: Vec<_> = v.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["slack", "x", "p"]);
+        assert_eq!(v[0].target, "https://mcp.slack.com/mcp");
+        assert!(slim_mcp_json("nope".as_bytes()).is_none());
+        // wrong types do not fail the file
+        assert!(slim_mcp_json(r#"{"mcpServers":5,"projects":[]}"#.as_bytes()).is_some());
     }
 
     fn run_of(cfg: &Config, profile: &str) -> ClaudeRun {
