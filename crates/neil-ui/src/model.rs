@@ -237,6 +237,39 @@ impl ClaudeLink {
 pub enum BrowserLink {
     Pr(PrLink),
     Claude(ClaudeLink),
+    Compare(CompareLink),
+}
+
+/// GitHub's "open a pull request" form for a branch (`/compare/<branch>?expand=1`): the
+/// person fills and submits it there; Neil writes nothing. Built from a valid slug and a
+/// branch of plain git ref characters only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompareLink {
+    repo: RepoSlug,
+    branch: String,
+}
+
+impl CompareLink {
+    pub fn new(repo: &str, branch: &str) -> Option<Self> {
+        let ok = !branch.is_empty()
+            && branch.len() <= 200
+            && !branch.contains("..")
+            && !branch.starts_with(['/', '-', '.'])
+            && !branch.ends_with(['/', '.'])
+            && branch
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'));
+        Some(Self {
+            repo: repo.parse().ok()?,
+            branch: ok.then(|| branch.to_string())?,
+        })
+    }
+    pub fn url(&self) -> String {
+        format!(
+            "https://github.com/{}/compare/{}?expand=1",
+            self.repo, self.branch
+        )
+    }
 }
 
 impl BrowserLink {
@@ -244,6 +277,7 @@ impl BrowserLink {
         match self {
             Self::Pr(l) => l.url(),
             Self::Claude(l) => l.url(),
+            Self::Compare(l) => l.url(),
         }
     }
     /// The last check before a URL leaves the app: a github pull URL of a valid slug and
@@ -253,6 +287,7 @@ impl BrowserLink {
         let ok = match self {
             Self::Pr(_) => is_github_pull_url(&u),
             Self::Claude(_) => neil_core::claude_ai::is_claude_ai_url(&u),
+            Self::Compare(l) => CompareLink::new(&l.repo.to_string(), &l.branch).is_some(),
         };
         ok.then_some(u)
     }
@@ -316,6 +351,11 @@ pub enum ScheduleOp {
 
 #[derive(Debug, Default)]
 pub struct UiState {
+    /// The answer option selected on the QUESTION card and not sent yet (D1). Cleared when
+    /// the selection moves, by `Esc`, and when it is sent.
+    pub pick: Option<(SessionId, crate::brief::Pick)>,
+    /// What `Enter` does on the selected session's brief, set when its detail loads.
+    pub brief_primary: Option<(SessionId, crate::brief::Primary)>,
     /// Last URL checked per session (prefills the next browser check; this window only).
     pub narro_url: std::collections::HashMap<SessionId, String>,
     /// Registered CLI tools (palette "Tool: …" entries).

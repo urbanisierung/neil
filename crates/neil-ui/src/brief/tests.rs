@@ -564,3 +564,47 @@ fn checks_block_without_names_uses_the_count() {
 fn example_cfg() -> Config {
     neil_core::config::load_str(include_str!("../../../../examples/neil.toml")).unwrap()
 }
+
+#[test]
+fn lists_from_the_detail_loader() {
+    use neil_core::detail::{CommitRow, FileRow, Lists as D};
+    let d = D {
+        commits: vec![
+            CommitRow {
+                sha7: "c19e4aa".into(),
+                subject: "Split".into(),
+                at: NOW - 3 * 3600,
+            },
+            CommitRow {
+                sha7: "a41c9e2".into(),
+                subject: "Fix".into(),
+                at: NOW - 18 * 60,
+            },
+        ],
+        files: vec![
+            FileRow {
+                path: "a.rs".into(),
+                status: 'M',
+                additions: 1,
+                deletions: 1,
+            },
+            FileRow {
+                path: "b.rs".into(),
+                status: 'M',
+                additions: 140,
+                deletions: 12,
+            },
+        ],
+        total_commits: 2,
+        total_files: 9,
+        additions: 310,
+        deletions: 120,
+    };
+    let l = Lists::from_detail(&d, NOW);
+    assert_eq!(l.commits[0], ("18m".into(), "Fix".into(), "a41c9e2".into()));
+    assert_eq!(l.files[0].0, "b.rs");
+    assert_eq!(
+        (l.ahead, l.files_total, l.last_hour),
+        (Some(2), Some(9), Some(1))
+    );
+}

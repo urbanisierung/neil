@@ -14,6 +14,8 @@ use std::collections::BTreeSet;
 
 #[derive(Debug)]
 pub enum Cmd {
+    /// GitHub's own pull request form for a branch (brief "create PR…"): nothing is written.
+    OpenCompare(crate::model::CompareLink),
     /// `claude --resume` for a session left by a restart.
     Resume(SessionId),
     /// Follow an ended cloud session again: attach live or teleport it here.
@@ -334,6 +336,7 @@ fn reduce_from(st: &mut UiState, a: Action, ctx: &ReduceCtx, palette: bool) -> V
 /// starts at the live tail, the rail follows it, and a search — which belongs to the
 /// session it was typed for — is gone.
 fn on_selection_changed(st: &mut UiState) {
+    st.pick = None;
     st.term_back = 0;
     st.fleet_top = None;
     st.insp_top = 0;
@@ -867,13 +870,12 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             let Some(digit) = MenuDigit::new(n).filter(|_| offered) else {
                 return toast(st, &format!("This prompt has no option {n}"));
             };
+            // D1: a digit selects; `Enter` sends what is selected.
+            let _ = digit;
             match (ctx.guard)(&id) {
-                Some(guard) => {
-                    advance_after(st, &id);
-                    vec![Cmd::Answer {
-                        guard,
-                        a: Answer::Option(digit),
-                    }]
+                Some(_) => {
+                    st.pick = Some((id, crate::brief::Pick::Option(n)));
+                    vec![]
                 }
                 None => toast(st, NOT_LIVE),
             }
@@ -1643,11 +1645,55 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             {
                 return crate::view::reduce_local(st, Action::LocalRun, ctx);
             }
+            if !(ctx.has_decision)(&id) && matches!(ans, Answer::Enter) {
+                return brief_enter(st, &id, ctx);
+            }
             if !(ctx.has_decision)(&id) {
                 return toast(st, "No pending prompt on this session");
             }
             if !inbox_row_is_selected(st) {
                 return toast(st, "Pick a session in the list first");
+            }
+            // D1: the first `Enter` selects (the option under the prompt's cursor, else the
+            // default); the second sends what is selected.
+            if matches!(ans, Answer::Enter) {
+                use crate::brief::Pick;
+                let Some(guard) = (ctx.guard)(&id) else {
+                    return toast(st, NOT_LIVE);
+                };
+                return match crate::brief::pick_for(&st.pick, Some(&id)) {
+                    None => {
+                        let d = (ctx.screen)(&id).and_then(|s| crate::decision::extract(&s));
+                        let n = d.as_ref().and_then(|d| {
+                            d.options
+                                .iter()
+                                .find(|o| o.current)
+                                .or(d.options.first())
+                                .map(|o| o.number)
+                                .filter(|n| (1..=9).contains(n))
+                        });
+                        st.pick = Some((id, n.map_or(Pick::Default, Pick::Option)));
+                        vec![]
+                    }
+                    Some(p) => {
+                        st.pick = None;
+                        let a = match p {
+                            Pick::Option(n) => match MenuDigit::new(n).filter(|_| {
+                                (ctx.screen)(&id)
+                                    .and_then(|s| crate::decision::extract(&s))
+                                    .is_some_and(|d| d.has_option(n))
+                            }) {
+                                Some(d) => Answer::Option(d),
+                                None => {
+                                    return toast(st, &format!("This prompt has no option {n}"));
+                                }
+                            },
+                            Pick::Default => Answer::Enter,
+                        };
+                        advance_after(st, &id);
+                        vec![Cmd::Answer { guard, a }]
+                    }
+                };
             }
             // A numbered menu is answered by its numbers (the card offers no yes / no
             // there, and the orchestrator would refuse): say so, send and move nothing.
@@ -1892,6 +1938,10 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             // A list highlight never outlives the list it belonged to.
             st.choice = 0;
             let plain = !st.help && matches!(st.mode, Mode::Normal);
+            // D1: a selected answer option is the first layer.
+            if (plain || matches!(st.mode, Mode::Inbox)) && st.pick.take().is_some() {
+                return vec![];
+            }
             if matches!(st.mode, Mode::Search) {
                 st.search = LineEdit::default();
                 st.search_matches.clear();
@@ -2414,4 +2464,36 @@ pub fn backspace(st: &mut UiState) {
         return;
     }
     crate::textfield::backspace(st);
+}
+
+/// `Enter` on a brief without a question (§3.3): the primary of the selected session, through
+/// an existing path (a wizard, a confirm, a browser page). Nothing is sent to a session.
+fn brief_enter(st: &mut UiState, id: &SessionId, ctx: &ReduceCtx) -> Vec<Cmd> {
+    use crate::brief::Primary;
+    let p = st
+        .brief_primary
+        .as_ref()
+        .filter(|(s, _)| s == id)
+        .map(|(_, p)| p.clone());
+    match p {
+        Some(Primary::CreatePr { repo, branch }) => {
+            match crate::model::CompareLink::new(&repo, &branch) {
+                Some(l) => vec![Cmd::OpenCompare(l)],
+                None => toast(st, "This branch name cannot be opened on GitHub"),
+            }
+        }
+        Some(Primary::FixCi { repo, number }) => {
+            if crate::next_steps::prefilled_wizard(ctx.cfg, &repo, None).is_none() {
+                return toast(st, "This repository is not in the config");
+            }
+            st.toast = Some(Toast::ok("Reading the failing check…"));
+            vec![Cmd::PrTask {
+                kind: crate::views::prs::TaskKind::FixCi,
+                repo,
+                number,
+            }]
+        }
+        Some(Primary::Act(a)) => reduce_inner(st, a, ctx),
+        None => toast(st, "No pending prompt on this session"),
+    }
 }

@@ -264,7 +264,11 @@ fn number_keys_answer_only_options_on_screen() {
     let ctx = ctx!(c, v);
     let mut st = state(&v);
     st.selected = Some(sid("a"));
-    let cmds = reduce(&mut st, AnswerOption(2), &ctx);
+    // D1: a digit selects and never sends; Enter sends what is selected.
+    assert!(reduce(&mut st, AnswerOption(2), &ctx).is_empty());
+    assert!(st.pick.is_some());
+    let cmds = reduce(&mut st, AnswerEnter, &ctx);
+    assert!(st.pick.is_none());
     match &cmds[..] {
         [Cmd::Answer { a, .. }] => assert_eq!(a.bytes(), b"2"),
         other => panic!("{other:?}"),
@@ -677,7 +681,8 @@ fn answers_wait_after_the_app_moved_the_selection() {
         assert!(st.toast.is_some());
     }
     st.jumped = false; // the shell clears it after a moment
-    assert_eq!(reduce(&mut st, AnswerOption(1), &ctx!(c, v)).len(), 1);
+    assert!(reduce(&mut st, AnswerOption(1), &ctx!(c, v)).is_empty());
+    assert_eq!(reduce(&mut st, AnswerEnter, &ctx!(c, v)).len(), 1);
     // a selection the user made is never held back
     v.push(b);
     set_board(&mut st, board(&c, &v, BoardFilter::default()));
@@ -698,4 +703,43 @@ fn a_menu_that_is_not_anchored_shows_but_cannot_be_clicked() {
     );
     let d = decision_view(&v[0], Some(MENU), true, &km).unwrap();
     assert!(d.options.iter().all(|o| o.action.is_some()));
+}
+
+/// D1/D2 (round 3 WP5): digits only select an answer option; `Enter` sends only a selected
+/// option; `Esc` and leaving the session clear the selection.
+#[test]
+fn digits_select_and_enter_sends_only_the_selection() {
+    let (c, v) = (cfg(), views());
+    let ctx = ctx!(c, v);
+    let mut st = state(&v);
+    st.selected = Some(sid("a"));
+    // First Enter selects the option under the prompt's cursor; nothing is sent.
+    assert!(reduce(&mut st, AnswerEnter, &ctx).is_empty());
+    assert!(st.pick.is_some());
+    // Esc clears it.
+    assert!(reduce(&mut st, Cancel, &ctx).is_empty());
+    assert!(st.pick.is_none());
+    // A digit selects; leaving the session clears it.
+    assert!(reduce(&mut st, AnswerOption(2), &ctx).is_empty());
+    assert!(st.pick.is_some());
+    reduce(&mut st, Select(sid("b")), &ctx);
+    assert!(st.pick.is_none());
+    // b has no prompt: a digit does nothing (no command, nothing selected).
+    assert!(reduce(&mut st, AnswerOption(1), &ctx).is_empty());
+    assert!(st.pick.is_none());
+}
+
+/// A digit chord is an answer key and nothing else: no other action is bound to a digit in
+/// Normal mode, so outside a question a digit cannot do anything.
+#[test]
+fn no_digit_chord_outside_a_question() {
+    let km = Keymap::defaults();
+    for n in 0..=9u8 {
+        let a = km.resolve(&KeyChord::plain(&n.to_string()), &Mode::Normal);
+        match a {
+            None => assert_eq!(n, 0),
+            Some(AnswerOption(m)) => assert_eq!(m, n),
+            Some(other) => panic!("digit {n} is bound to {other:?}"),
+        }
+    }
 }

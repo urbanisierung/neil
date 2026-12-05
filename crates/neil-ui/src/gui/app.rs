@@ -72,6 +72,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         Cmd::Overlay { id, edit } => o.set_overlay(&id, edit, Surface::Local).await,
         Cmd::Group(e) => o.edit_group(e, Surface::Local).map(|_| ()),
         Cmd::OpenPr(l) => return open(&crate::BrowserLink::Pr(l), None),
+        Cmd::OpenCompare(l) => return open(&crate::BrowserLink::Compare(l), None),
         Cmd::OpenClaude { link, by, .. } => {
             return open(&crate::BrowserLink::Claude(link), Some(&by));
         }

@@ -211,12 +211,15 @@ const CORE: &[ActionSpec] = &[
     sp!(
         Action::AnswerEnter,
         "answer_enter",
-        "confirm the default",
+        "primary action; on a question: select, then send",
         &["enter"],
         G,
         false,
         Some("Triage"),
-        Some(("Answer (guarded)", "confirm the default")),
+        Some((
+            "Answer (guarded)",
+            "select the default, a second Enter sends"
+        )),
         Some("answers are given on the card, where the question is in view")
     ),
     sp!(
@@ -1432,7 +1435,7 @@ const CORE: &[ActionSpec] = &[
     sp!(
         Action::AnswerOption(1),
         "",
-        "pick option of a numbered prompt",
+        "select an option of a numbered prompt (Enter sends)",
         &[],
         SESSIONS,
         false,

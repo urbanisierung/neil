@@ -309,7 +309,7 @@ Shift+I | inbox: all that needs you
 Shift+A | after an answer, go to the next
 y | answer yes (guarded)
 n | answer no
-Enter | confirm the default
+Enter | primary action; on a question: select, then send
 1–9 | pick option of a numbered prompt
 i | type a line to send
 t | type straight into the terminal
@@ -461,7 +461,7 @@ k | previous session
 Ctrl+/ | Claude slash commands
 Ctrl+Shift+M | send /compact
 Ctrl+Shift+T | leave the terminal (while typing in it)
-Enter | confirm the default
+Enter | select the default, a second Enter sends
 i | type a line to send
 n | answer no
 t | type straight into the terminal

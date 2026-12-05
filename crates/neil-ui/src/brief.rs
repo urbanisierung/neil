@@ -70,6 +70,43 @@ pub struct Lists {
     pub recap: Vec<String>,
 }
 
+impl Lists {
+    /// The detail loader's lists (WP6), newest commit first, largest file change first.
+    pub fn from_detail(l: &neil_core::detail::Lists, now: i64) -> Self {
+        let mut commits = l.commits.clone();
+        commits.sort_by_key(|c| std::cmp::Reverse(c.at));
+        let mut files = l.files.clone();
+        files.sort_by_key(|f| std::cmp::Reverse(f.additions as u64 + f.deletions as u64));
+        let cap = |n: u64| n.min(u32::MAX as u64) as u32;
+        Self {
+            last_hour: Some(cap(l
+                .commits
+                .iter()
+                .filter(|c| c.at > 0 && now - c.at <= 3600)
+                .count() as u64))
+            .filter(|_| l.commits.len() as u64 >= l.total_commits.min(50)),
+            commits: commits
+                .into_iter()
+                .map(|c| {
+                    let age = if c.at > 0 {
+                        fmt_age((now - c.at).max(0) as u64)
+                    } else {
+                        String::new()
+                    };
+                    (age, c.subject, c.sha7)
+                })
+                .collect(),
+            ahead: Some(cap(l.total_commits)),
+            files: files
+                .into_iter()
+                .map(|f| (f.path, f.additions as u64, f.deletions as u64))
+                .collect(),
+            files_total: Some(cap(l.total_files)),
+            recap: vec![],
+        }
+    }
+}
+
 /// One block of the brief, in screen order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Block {
