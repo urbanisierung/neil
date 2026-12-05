@@ -72,6 +72,8 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          # Pinned: a release is built with a known compiler, bumped on purpose.
+          toolchain: 1.97.0
           targets: ${{ matrix.target }}
       - name: Linux system deps
         if: runner.os == 'Linux'
