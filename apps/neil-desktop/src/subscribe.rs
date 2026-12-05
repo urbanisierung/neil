@@ -419,20 +419,23 @@ pub fn live(w: &Wire) -> Live<neil_runner::ProcessExec> {
     let name = crate::wire::resolve_profile(&cfg, None).unwrap_or_default();
     let prof = neil_core::config::profile(&cfg, &name);
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let (bin, env) = match &prof {
+    let (bin, launch) = match &prof {
         Some(p) => (
             p.claude_bin(&cfg).to_string(),
             p.launch_env(home.as_deref()),
         ),
         None => (cfg.global.claude_bin.clone(), vec![]),
     };
+    // Allowlist only: the helper reads hostile Slack text and must not see tokens.
+    let env = neil_core::config::process_env(std::env::vars(), &launch, &[]);
     Live {
         runner: w.runner.clone(),
         claude_bin: bin,
         claude: Arc::new(connector::ProcessClaude {
             env,
             // Never a repository: its .claude/settings.json, hooks and .mcp.json stay out.
-            cwd: Some(crate::wire::data_dir(&cfg)).filter(|d| d.is_dir()),
+            // A missing folder makes the run fail, not fall back to Neil's own cwd.
+            cwd: Some(crate::wire::data_dir(&cfg)),
         }),
     }
 }

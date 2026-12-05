@@ -495,6 +495,17 @@ trait SlackSource {
 
 struct SystemSlackSource;
 
+/// Where `claude mcp list` runs: Claude's own config folder (private to the user, no project
+/// files), else the profile's home; none of them exists: no check. Never a work folder.
+/// Local-scope servers kept per work folder are read from `.claude.json` instead ("not
+/// checked").
+fn mcp_list_cwd(run: &ClaudeRun) -> Option<PathBuf> {
+    [&run.config_dir, &run.home]
+        .into_iter()
+        .find(|d| d.is_dir())
+        .cloned()
+}
+
 /// How long `claude mcp list` may take (it waits on each server's health check).
 const MCP_LIST_TIMEOUT: Duration = Duration::from_secs(35);
 
@@ -504,8 +515,10 @@ impl SlackSource for SystemSlackSource {
         // `claude mcp list` checks each server's health itself; Neil adds no request. One
         // hung stdio server makes it wait about 30 s, so allow 35 s: every caller runs off
         // the UI thread (hub hooks on a blocking thread, `neil connect` / `neil doctor`).
-        // In the profile's first work folder: local-scope servers are kept per folder.
-        let cwd = run.work_dirs.first().map(PathBuf::as_path);
+        // Never in a work folder: a shared repository's `.mcp.json` could get its stdio
+        // server started by the health check.
+        let cwd = mcp_list_cwd(run)?;
+        let cwd = Some(cwd.as_path());
         match run_capture_env(
             &bin,
             &["mcp", "list"],
@@ -2561,6 +2574,25 @@ nested = [{ W = { secret = "other" } }]"#,
         fn cwd(&self) -> Option<PathBuf> {
             Some("/w".into())
         }
+    }
+
+    #[test]
+    fn mcp_list_never_runs_in_a_work_dir() {
+        let t = tempfile::tempdir().unwrap();
+        let (cfgd, work) = (t.path().join("cfg"), t.path().join("work"));
+        std::fs::create_dir_all(&cfgd).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        let mut run = ClaudeRun {
+            config_dir: cfgd.clone(),
+            home: t.path().to_path_buf(),
+            work_dirs: vec![work],
+            ..ClaudeRun::default()
+        };
+        assert_eq!(mcp_list_cwd(&run), Some(cfgd));
+        run.config_dir = t.path().join("missing");
+        assert_eq!(mcp_list_cwd(&run), Some(t.path().to_path_buf()));
+        run.home = t.path().join("nohome");
+        assert_eq!(mcp_list_cwd(&run), None);
     }
 
     fn run_of(cfg: &Config, profile: &str) -> ClaudeRun {

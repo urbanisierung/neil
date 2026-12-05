@@ -353,16 +353,19 @@ pub type Queue = tokio::sync::mpsc::UnboundedSender<SessionId>;
 
 pub(crate) fn claude_for(cfg: &Config, profile_name: &str) -> (String, ProcessClaude) {
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let (bin, env) = match profile(cfg, profile_name) {
+    let (bin, launch) = match profile(cfg, profile_name) {
         Some(p) => (p.claude_bin(cfg).to_string(), p.launch_env(home.as_deref())),
         None => (cfg.global.claude_bin.clone(), vec![]),
     };
+    // Allowlist only: the helper reads hostile text and must not see tokens or NEIL_SECRET_*.
+    let env = neil_core::config::process_env(std::env::vars(), &launch, &[]);
     (
         bin,
         ProcessClaude {
             env,
             // Never a repository: its settings, hooks and .mcp.json stay out.
-            cwd: Some(crate::wire::data_dir(cfg)).filter(|d| d.is_dir()),
+            // A missing folder makes the run fail, not fall back to Neil's own cwd.
+            cwd: Some(crate::wire::data_dir(cfg)),
         },
     )
 }

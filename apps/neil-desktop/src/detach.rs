@@ -73,15 +73,24 @@ fn open_log(dir: &Path) -> Option<(PathBuf, std::fs::File)> {
     if std::fs::metadata(&p).is_ok_and(|m| m.len() > LOG_MAX) {
         let _ = std::fs::rename(&p, dir.join("neil.log.1"));
     }
-    let f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&p)
-        .ok()?;
+    // A planted symlink would send the log (and anything it holds) elsewhere. No libc here
+    // for O_NOFOLLOW; the data dir is private, so a check before open is enough.
+    if std::fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink()) {
+        return None;
+    }
+    let mut o = std::fs::OpenOptions::new();
+    o.create(true).append(true);
     #[cfg(unix)]
     {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let f = o.open(&p).ok()?;
+    #[cfg(unix)]
+    {
+        // A log created by an older version may be looser; fchmod on the open handle.
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600));
+        let _ = f.set_permissions(std::fs::Permissions::from_mode(0o600));
     }
     Some((p, f))
 }
@@ -189,5 +198,23 @@ mod tests {
         let (p2, _) = open_log(&dir).unwrap();
         assert_eq!(std::fs::metadata(&p2).unwrap().len(), 0);
         assert!(dir.join("neil.log.1").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn log_is_private_and_not_a_symlink() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("data");
+        let (p, _) = open_log(&dir).unwrap();
+        assert_eq!(
+            std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        std::fs::remove_file(&p).unwrap();
+        let target = d.path().join("elsewhere");
+        std::fs::write(&target, "").unwrap();
+        std::os::unix::fs::symlink(&target, &p).unwrap();
+        assert!(open_log(&dir).is_none());
     }
 }

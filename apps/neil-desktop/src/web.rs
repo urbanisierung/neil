@@ -1,8 +1,9 @@
 //! Loopback-only web surface. Everything leaves through `Gate`.
 //!
 //! Every request needs the per-launch token (fail closed): the launch URL
-//! `/auth/<token>` sets it as an `HttpOnly; SameSite=Strict` cookie and redirects to `/`;
-//! scripts send it as `X-Neil-Token`. Guards for answers are kept server-side and
+//! `/auth/<code>` carries a single-use exchange code (not the token) and sets a separate
+//! random session value as an `HttpOnly; SameSite=Strict` cookie, then redirects to `/`;
+//! scripts send the token as `X-Neil-Token`. Guards for answers are kept server-side and
 //! handed out as single-use nonces.
 use crate::wire::Wire;
 use axum::{
@@ -28,6 +29,7 @@ use neil_ui::render::{esc, light_class};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
+    io::IsTerminal,
     net::{Ipv4Addr, SocketAddr},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -50,6 +52,8 @@ impl LoopbackAddr {
 const GUARD_TTL: Duration = Duration::from_secs(30);
 /// Outstanding guard nonces kept at most; the oldest is dropped beyond this.
 const MAX_GUARDS: usize = 64;
+/// Unspent exchange codes kept at most (one per `launch_url()` call).
+const MAX_CODES: usize = 8;
 const TOKEN_HEADER: &str = "x-neil-token";
 
 /// `n` bytes from the OS RNG as lowercase hex.
@@ -104,6 +108,12 @@ impl Guards {
 pub struct Web {
     w: Arc<Wire>,
     token: String,
+    /// Cookie value: never the API token, so a cookie leaked to another loopback port
+    /// cannot be replayed as `X-Neil-Token`.
+    session: String,
+    /// Outstanding single-use exchange codes (`/auth/<code>`). No time limit: the URL is
+    /// shown once at start and the user may open it much later.
+    codes: Mutex<Vec<String>>,
     guards: Guards,
     /// Where the config came from; derived from the config when the app does not say.
     source: Source,
@@ -140,9 +150,13 @@ impl Web {
         let token = random_hex(32)?;
         // The token never belongs in a log or reply; the launch URL is printed directly.
         neil_runner::register_secret(&token);
+        let session = random_hex(32)?;
+        neil_runner::register_secret(&session);
         Ok(Arc::new(Self {
             w,
             token,
+            session,
+            codes: Mutex::new(Vec::new()),
             guards: Guards::default(),
             source,
             claude_probe: probe_claude,
@@ -197,9 +211,30 @@ impl Web {
         // Per port: cookies are not isolated by port, two instances must not clash.
         format!("neil_token_{}", self.port())
     }
-    /// The one URL that carries the token; shown to the user once, never logged.
+    /// A URL carrying a fresh single-use exchange code; shown on a terminal only, never
+    /// logged. Falls back to the bare address if there is no random source.
     pub fn launch_url(&self) -> String {
-        format!("http://127.0.0.1:{}/auth/{}", self.port(), self.token)
+        let Ok(code) = random_hex(32) else {
+            return format!("http://127.0.0.1:{}", self.port());
+        };
+        neil_runner::register_secret(&code);
+        let mut c = self.codes.lock().unwrap_or_else(|p| p.into_inner());
+        if c.len() >= MAX_CODES {
+            c.remove(0);
+        }
+        c.push(code.clone());
+        format!("http://127.0.0.1:{}/auth/{code}", self.port())
+    }
+    /// Spends `code` (constant-time compare); false when unknown or already used.
+    fn take_code(&self, code: &str) -> bool {
+        let mut c = self.codes.lock().unwrap_or_else(|p| p.into_inner());
+        match c.iter().position(|k| ct_eq(k.as_bytes(), code.as_bytes())) {
+            Some(i) => {
+                c.remove(i);
+                true
+            }
+            None => false,
+        }
     }
     fn authorized(&self, h: &HeaderMap) -> bool {
         let t = self.token.as_bytes();
@@ -215,7 +250,7 @@ impl Web {
             .filter_map(|v| v.to_str().ok())
             .flat_map(|v| v.split(';'))
             .filter_map(|c| c.trim().split_once('='))
-            .any(|(k, v)| k == name && ct_eq(v.as_bytes(), t))
+            .any(|(k, v)| k == name && ct_eq(v.as_bytes(), self.session.as_bytes()))
     }
 }
 
@@ -611,15 +646,16 @@ async fn api_answer(State(s): State<S>, Json(r): Json<AnswerReq>) -> StatusCode 
     }
 }
 
-/// `GET /auth/<token>`: sets the token cookie and redirects to the clean URL.
+/// `GET /auth/<code>`: spends the exchange code, sets the session cookie and redirects to
+/// the clean URL.
 async fn auth(State(s): State<S>, Path(t): Path<String>) -> Response {
-    if !ct_eq(t.as_bytes(), s.token.as_bytes()) {
+    if !s.take_code(&t) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let cookie = format!(
         "{}={}; HttpOnly; SameSite=Strict; Path=/",
         s.cookie_name(),
-        s.token
+        s.session
     );
     let mut r = StatusCode::SEE_OTHER.into_response();
     let h = r.headers_mut();
@@ -686,6 +722,13 @@ async fn gatekeeper(State(s): State<S>, req: Request, next: Next) -> Response {
     if !host.is_some_and(ok_host) {
         return harden(StatusCode::FORBIDDEN.into_response());
     }
+    // Browsers always send Sec-Fetch-Site; a request from another site is never ours.
+    // `none` is a typed or app-opened link (the launch URL).
+    if let Some(v) = req.headers().get("sec-fetch-site")
+        && !matches!(v.as_bytes(), b"same-origin" | b"none")
+    {
+        return harden(StatusCode::FORBIDDEN.into_response());
+    }
     if req.method() == Method::POST
         && let Some(o) = req.headers().get(header::ORIGIN)
     {
@@ -720,8 +763,20 @@ pub fn router(s: Arc<Web>) -> Router {
         .with_state(s)
 }
 
+/// The start line. The URL with its secret goes to a terminal only: any other stderr is
+/// usually `neil.log`, which a session can read.
+fn open_hint(tty: bool, port: u16, secret_url: impl FnOnce() -> String) -> String {
+    if tty {
+        format!("neil: open the web surface at {}", secret_url())
+    } else {
+        format!(
+            "neil: web surface on http://127.0.0.1:{port} (run `neil --foreground` in a terminal for the sign-in link)"
+        )
+    }
+}
+
 /// Starts only when `[surface.web].enabled`. The launch URL (with the token) is printed
-/// once to the terminal, not through the log.
+/// once, on a terminal only, not through the log.
 pub async fn serve(
     w: Arc<Wire>,
     shutdown: tokio_util::sync::CancellationToken,
@@ -747,7 +802,10 @@ pub async fn serve(
         tracing::warn!("web.port not written ({}): {e}", file.display());
     }
     tracing::info!("web surface on http://127.0.0.1:{got}");
-    eprintln!("neil: open the web surface at {}", s.launch_url());
+    eprintln!(
+        "{}",
+        open_hint(std::io::stderr().is_terminal(), got, || s.launch_url())
+    );
     let r = axum::serve(l, router(s))
         .with_graceful_shutdown(async move { shutdown.cancelled().await })
         .await;
@@ -907,13 +965,17 @@ mod tests {
             v
         };
         let cookie = |t: &str| ("cookie", format!("a=b; neil_token_7341={t}"));
+        // the API token is not a cookie value, and the cookie value is no header token
+        let tok_cookie = Some(cookie(&w.token));
         for tok in [
             None,
             Some((TOKEN_HEADER, wrong.clone())),
             Some((TOKEN_HEADER, w.token[..w.token.len() - 1].to_string())),
             Some(cookie(&wrong)),
+            tok_cookie,
+            Some((TOKEN_HEADER, w.session.clone())),
             // a cookie for another port's instance is not ours
-            Some(("cookie", format!("neil_token_7342={}", w.token))),
+            Some(("cookie", format!("neil_token_7342={}", w.session))),
         ] {
             for r in reqs(tok.clone()) {
                 let path = r.uri().to_string();
@@ -925,7 +987,7 @@ mod tests {
         }
         for tok in [
             Some((TOKEN_HEADER, w.token.clone())),
-            Some(cookie(&w.token)),
+            Some(cookie(&w.session)),
         ] {
             for r in reqs(tok.clone()) {
                 let path = r.uri().to_string();
@@ -941,7 +1003,8 @@ mod tests {
                         .unwrap()
                         .contains("default-src 'none'")
                 );
-                assert!(!body(resp).await.contains(&w.token), "{path}");
+                let b = body(resp).await;
+                assert!(!b.contains(&w.token) && !b.contains(&w.session), "{path}");
             }
         }
         let _ = std::fs::remove_dir_all(d);
@@ -950,8 +1013,12 @@ mod tests {
     #[tokio::test]
     async fn launch_url_sets_cookie_and_redirects_to_clean_url() {
         let (w, d) = wire(r#"["view"]"#);
-        assert!(w.launch_url().ends_with(&format!("/auth/{}", w.token)));
-        assert_eq!(w.token.len(), 64);
+        let url = w.launch_url();
+        let code = url.rsplit('/').next().unwrap().to_string();
+        assert_eq!(code.len(), 64);
+        assert_ne!(code, w.token);
+        assert_ne!(code, w.session);
+        assert_ne!(w.token, w.session);
         let r = |t: &str| {
             Request::get(format!("/auth/{t}"))
                 .header("host", "127.0.0.1:7341")
@@ -961,18 +1028,27 @@ mod tests {
         let resp = send(&w, r(&"f".repeat(64))).await;
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
         assert!(resp.headers().get("set-cookie").is_none());
-        let resp = send(&w, r(&w.token)).await;
+        // the API token is not an exchange code
+        assert_eq!(
+            send(&w, r(&w.token)).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let resp = send(&w, r(&code)).await;
         assert_eq!(resp.status(), StatusCode::SEE_OTHER);
         assert_eq!(resp.headers()["location"], "/");
         let c = resp.headers()["set-cookie"].to_str().unwrap().to_string();
         assert!(
-            c.starts_with(&format!("neil_token_7341={};", w.token)),
+            c.starts_with(&format!("neil_token_7341={};", w.session)),
             "{c}"
         );
+        assert!(!c.contains(&w.token));
         for a in ["HttpOnly", "SameSite=Strict", "Path=/"] {
             assert!(c.contains(a), "{c}");
         }
-        assert!(!body(resp).await.contains(&w.token));
+        let b = body(resp).await;
+        assert!(!b.contains(&w.token) && !b.contains(&w.session));
+        // single use: the same URL again is refused
+        assert_eq!(send(&w, r(&code)).await.status(), StatusCode::UNAUTHORIZED);
         // the cookie then opens the index
         let resp = send(
             &w,
@@ -984,7 +1060,44 @@ mod tests {
         )
         .await;
         assert_eq!(resp.status(), StatusCode::OK);
-        assert!(!body(resp).await.contains(&w.token));
+        let b = body(resp).await;
+        assert!(!b.contains(&w.token) && !b.contains(&w.session));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn start_line_hides_the_secret_unless_on_a_terminal() {
+        let url = || "http://127.0.0.1:7341/auth/SECRETCODE".to_string();
+        let off = open_hint(false, 7341, url);
+        assert!(
+            !off.contains("SECRETCODE") && !off.contains("/auth/"),
+            "{off}"
+        );
+        assert!(off.contains("http://127.0.0.1:7341"));
+        // the URL is not even minted off a terminal
+        open_hint(false, 7341, || panic!("minted a code for a log"));
+        assert!(open_hint(true, 7341, url).contains("SECRETCODE"));
+    }
+
+    #[tokio::test]
+    async fn cross_site_fetch_metadata_is_rejected_for_every_method() {
+        let (w, d) = wire(r#"["view"]"#);
+        for site in ["cross-site", "same-site", "bogus"] {
+            let mut r = get_req(&w, "/api/board");
+            r.headers_mut()
+                .insert("sec-fetch-site", site.parse().unwrap());
+            assert_eq!(call(&w, r).await, StatusCode::FORBIDDEN, "{site}");
+            let mut r = post_answer(&w, "{}".into());
+            r.headers_mut()
+                .insert("sec-fetch-site", site.parse().unwrap());
+            assert_eq!(call(&w, r).await, StatusCode::FORBIDDEN, "{site}");
+        }
+        for site in ["same-origin", "none"] {
+            let mut r = get_req(&w, "/api/board");
+            r.headers_mut()
+                .insert("sec-fetch-site", site.parse().unwrap());
+            assert_eq!(call(&w, r).await, StatusCode::OK, "{site}");
+        }
         let _ = std::fs::remove_dir_all(d);
     }
 

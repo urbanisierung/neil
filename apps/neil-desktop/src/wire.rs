@@ -10,7 +10,7 @@ use neil_core::{
     config::{
         Config, GuardCeiling, Source, ValidateCtx, default_paths,
         hot::{self, Reload},
-        load_outcome, validate,
+        load_outcome_checked, validate,
     },
 };
 use neil_github::GhClient;
@@ -84,7 +84,9 @@ fn validate_ctx() -> ValidateCtx<'static> {
 
 /// Load every layer and validate it. A broken config is [`Startup::Safe`], never an error.
 pub fn startup(paths: &[PathBuf]) -> Startup {
-    let l = match load_outcome(paths) {
+    // A project `./neil.toml` that breaks the config is skipped (a warning), not Safe mode.
+    let env = |k: &str| std::env::var_os(k);
+    let l = match load_outcome_checked(paths, &env, &|c| validate(c, &validate_ctx())) {
         Ok(l) => l,
         Err(es) => return Startup::Safe(es),
     };
@@ -102,8 +104,10 @@ pub fn local_notes(paths: &[PathBuf]) -> Vec<String> {
     let user = neil_core::config::user_config_path(&env);
     let cwd = std::env::current_dir().ok();
     let mut v = Vec::new();
-    if let Ok(l) = load_outcome(paths) {
+    let env = |k: &str| std::env::var_os(k);
+    if let Ok(l) = load_outcome_checked(paths, &env, &|c| validate(c, &validate_ctx())) {
         v.extend(neil_core::config::ignored_note(&l.ignored, user.as_deref()));
+        v.extend(l.warnings);
     }
     v.extend(crate::workflows::repo_warning());
     v.extend(crate::subscribe::repo_file_warning(
@@ -531,6 +535,10 @@ pub fn prefs_dir(cfg: &Config, profile: &str) -> PathBuf {
     neil_core::config::profile(cfg, profile)
         .and_then(|p| p.data_dir.clone())
         .map(|d| neil_core::config::expand_home(&d, home.as_deref()))
+        .inspect(|d| {
+            // Same owner-only rule as `global.data_dir` (0700 on unix, tightened if looser).
+            let _ = neil_storage::private_data_dir(d);
+        })
         .unwrap_or_else(|| data_dir(cfg))
 }
 
@@ -1500,6 +1508,29 @@ mod startup_tests {
         r.apply(&Change::RestartNeeded(vec!["bind"]));
         r.apply(&Change::Applied(Config::default()));
         assert!(!r.restart_needed && r.problems.is_empty());
+    }
+
+    #[cfg(all(unix, feature = "gui"))]
+    #[test]
+    fn profile_data_dir_for_prefs_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path().join("p/data");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cfg =
+            neil_core::config::load_str(&format!("[profiles.p]\ndata_dir = \"{}\"\n", d.display()))
+                .unwrap();
+        assert_eq!(prefs_dir(&cfg, "p"), d);
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&d), 0o700);
+        // A missing one is created 0700 as well.
+        let n = t.path().join("q/new");
+        let cfg =
+            neil_core::config::load_str(&format!("[profiles.q]\ndata_dir = \"{}\"\n", n.display()))
+                .unwrap();
+        prefs_dir(&cfg, "q");
+        assert_eq!(mode(&n), 0o700);
     }
 }
 

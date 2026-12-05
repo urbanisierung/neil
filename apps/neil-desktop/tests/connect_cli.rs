@@ -547,8 +547,9 @@ fn claude_test_checks_the_login() {
 }
 
 /// A server added with `claude mcp add` in a project lives under
-/// `projects["<dir>"].mcpServers` of `.claude.json`; Neil runs `claude mcp list` in the
-/// profile's first work folder and reads every project inside its work folders.
+/// `projects["<dir>"].mcpServers` of `.claude.json`; Neil reads every project inside its
+/// work folders from that file. It never runs `claude mcp list` inside a work folder
+/// (SA-11: a shared repository's own MCP config must not be started by a health check).
 #[test]
 fn slack_added_in_a_project_of_the_work_folders() {
     let e = Env::new();
@@ -559,7 +560,7 @@ fn slack_added_in_a_project_of_the_work_folders() {
         "[profiles.work]\nwork_dirs = [\"{}\"]\n",
         src.display()
     ));
-    // `claude mcp list` sees the local-scope server only when run in that folder.
+    // A `claude mcp list` that answers only inside the work folder is never asked there.
     fake(
         &e.bin,
         "claude",
@@ -570,8 +571,8 @@ fn slack_added_in_a_project_of_the_work_folders() {
         ),
     );
     let v = json(&e.run(&["slack", "--json"]));
-    assert_eq!(v["status"], "connected", "{v}");
-    // Claude too slow / absent: the project entry in ~/.claude.json still tells.
+    assert_ne!(v["status"], "connected", "{v}");
+    // The project entry in ~/.claude.json still tells.
     fake(&e.bin, "claude", "echo '2.0.0 (Claude Code)'");
     std::fs::write(
         e.home.path().join(".claude.json"),

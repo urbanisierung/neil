@@ -187,13 +187,14 @@ impl CloudApiSource {
         now: i64,
     ) -> Option<SessionId> {
         let id = SessionId::new();
-        let title = if !s.title.is_empty() {
+        // Service-supplied text: it can carry a pasted secret (the orchestrator redacts too).
+        let title = neil_runner::Redactor::default().redact(&if !s.title.is_empty() {
             s.title.clone()
         } else if let Some(b) = &s.branch {
             b.replace("claude/", "")
         } else {
             "cloud session".to_string()
-        };
+        });
         let row = SessionRow {
             id: id.clone(),
             parent_id: None,
@@ -1120,5 +1121,18 @@ mod tests {
         clock.fetch_add(120, Ordering::SeqCst);
         let ev = src.poll().await.unwrap();
         assert!(!ev.iter().any(|e| e.kind == "session.cloud_status"));
+    }
+
+    #[tokio::test]
+    async fn adopted_title_is_redacted_before_it_is_stored() {
+        let (db, clock) = setup();
+        let mut s = sess(A, "running", 60);
+        s.title = "fix with token ghp_0123456789abcdefghijABCDEFGHIJ012345".into();
+        let (src, answers, _) = src(&db, &clock);
+        answers.lock().unwrap().push(list(vec![s]));
+        src.poll().await.unwrap();
+        let r = &rows(&db)[0];
+        assert!(r.title.starts_with("fix with token"), "{}", r.title);
+        assert!(!r.title.contains("ghp_0123456789"), "{}", r.title);
     }
 }

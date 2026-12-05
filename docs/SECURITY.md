@@ -15,7 +15,7 @@
 | Plugins never write; capabilities granted per sha256 | `neil-plugin` (closed `Capability` enum, grant bound to component sha256, `request-write` only queues an effect) | `neil-plugin/tests/{registry,host}.rs` |
 | Plugins never block the app | `PluginHost::dispatch` = `try_send` to a bounded queue; fuel + epoch budget per call; suspend after repeated failures | `neil-plugin/tests/host.rs`, `benches/budgets.rs` |
 | Browser checks (Narro): local window only, explicit URL, host allowlist, closed CLI shapes, screenshots only as checked files under the data dir | `neil-narro`, `Orchestrator::narro_check` | `neil-narro/tests/narro.rs`, `neil-orchestrator/tests/narro.rs`, [NARRO.md](NARRO.md) |
-| Local web needs the per-launch token on every route; guards are server-side, single use, ≤30 s | `neil-desktop::web` (`/auth/<token>` → cookie, or `X-Neil-Token`) | `web.rs` tests |
+| Local web needs the per-launch token on every route; guards are server-side, single use, ≤30 s | `neil-desktop::web` (`/auth/<single-use code>` → session cookie; link printed to a terminal only) | `web.rs` tests |
 | Session prompt: no control characters, passed as one argument (paste only via a Windows `.cmd` shim) | `Orchestrator::spawn`, `neil-backend::cloud_cli::prompt_arg` | `neil-backend/tests/cloud_cli.rs`, `e2e_fake.rs` |
 | Session environment: allowlist of inherited variables + the profile's own | `neil-core::config::process_env` | `neil-core/tests/profiles.rs` |
 | Data directory 0700, database and lock files 0600, no symlinked database (Unix) | `neil-storage::db` | `neil-storage/tests/db_perms.rs` |
