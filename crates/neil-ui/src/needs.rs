@@ -220,6 +220,31 @@ pub fn total(sessions: usize, extras: usize) -> usize {
     sessions + extras
 }
 
+/// The newest prompt of a waiting session asks for a permission (run a tool, allow an edit),
+/// not a question: a cloud session's pending action, or a local prompt worded as a yes/no
+/// approval. Round 3 §3.3: "14 ask a question, 6 need a permission".
+pub fn is_permission(events: &[neil_core::Event]) -> bool {
+    let Some(e) = events
+        .iter()
+        .rev()
+        .find(|e| matches!(e.kind.as_str(), "vt.decision" | "session.cloud_status"))
+    else {
+        return false;
+    };
+    if e.kind == "session.cloud_status" {
+        return e.data["pending_action"]
+            .as_str()
+            .is_some_and(|a| !a.trim().is_empty());
+    }
+    let text = |k: &str| e.data[k].as_str().unwrap_or("").to_lowercase();
+    let q = format!("{} {}", text("question"), text("line"));
+    q.contains("(y/n)")
+        || q.contains("[y/n]")
+        || q.contains("permission")
+        || q.contains("allow ")
+        || q.trim_start().starts_with("do you want to")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -369,29 +394,4 @@ mod tests {
         assert_eq!(v[0].wait.as_deref(), Some("10m"));
         assert!(matches!(v[0].action, Some(Action::OpenFeedbackDraft(_))));
     }
-}
-
-/// The newest prompt of a waiting session asks for a permission (run a tool, allow an edit),
-/// not a question: a cloud session's pending action, or a local prompt worded as a yes/no
-/// approval. Round 3 §3.3: "14 ask a question, 6 need a permission".
-pub fn is_permission(events: &[neil_core::Event]) -> bool {
-    let Some(e) = events
-        .iter()
-        .rev()
-        .find(|e| matches!(e.kind.as_str(), "vt.decision" | "session.cloud_status"))
-    else {
-        return false;
-    };
-    if e.kind == "session.cloud_status" {
-        return e.data["pending_action"]
-            .as_str()
-            .is_some_and(|a| !a.trim().is_empty());
-    }
-    let text = |k: &str| e.data[k].as_str().unwrap_or("").to_lowercase();
-    let q = format!("{} {}", text("question"), text("line"));
-    q.contains("(y/n)")
-        || q.contains("[y/n]")
-        || q.contains("permission")
-        || q.contains("allow ")
-        || q.trim_start().starts_with("do you want to")
 }
