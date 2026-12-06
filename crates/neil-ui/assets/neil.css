@@ -847,7 +847,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .art-row { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); height: 26px; }
 .art-row-title { flex: 1; color: var(--cv-fg); font-size: var(--cv-fs-sm); overflow: hidden; white-space: nowrap; }
 /* Session shell history (History tab of the terminal pane) */
-.history { flex: 1; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; margin: 0 var(--cv-s4) var(--cv-s2); padding: var(--cv-s2) var(--cv-s3); border: 1px solid var(--cv-border); border-top: none; background: var(--cv-bg-panel); }
+.history { flex: 1; display: flex; flex-direction: column; gap: 2px; overflow: hidden; margin: 0 var(--cv-s4) var(--cv-s2); padding: var(--cv-s2) var(--cv-s3); border: 1px solid var(--cv-border); border-top: none; background: var(--cv-bg-panel); }
 .history-head { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); padding-bottom: var(--cv-s2); border-bottom: 1px solid var(--cv-border); }
 .history-row { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); padding: 2px 0; font-size: var(--cv-fs-sm); }
 .history-cmd { flex: 1; font-family: var(--cv-mono); white-space: pre-wrap; overflow: hidden; color: var(--cv-fg); }

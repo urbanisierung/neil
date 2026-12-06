@@ -117,10 +117,13 @@ pub fn HistoryPane(
                 span { class: "act", onclick: move |_| onact.call(HistoryAct::Export(ExportKind::Shell)), "export .sh" }
                 span { class: "act", onclick: move |_| onact.call(HistoryAct::Clear), "{clear}" }
             }
+            if n > crate::shells::HISTORY_SHOWN {
+                div { class: "muted", "Newest {crate::shells::HISTORY_SHOWN} shown — search (Ctrl+F) to find older ones; export has them all." }
+            }
             if list.rows.is_empty() {
                 div { class: "muted", "Nothing recorded yet. Commands typed in this session's shells (bash, zsh, fish) show here; a leading space skips one." }
             }
-            for r in list.rows.iter() {
+            for r in list.rows.iter().take(crate::shells::HISTORY_SHOWN) {
                 div { key: "{r.id}", class: "history-row",
                     span { class: "meta", "{crate::shells::ago(now, r.ts_start)}" }
                     span { class: "meta", "sh {r.term}" }

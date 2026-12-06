@@ -107,8 +107,10 @@ pub enum ShellDb {
     },
 }
 
-/// Rows one history read shows.
+/// Rows one history read loads (export and search work on these).
 pub const HISTORY_LIMIT: usize = 500;
+/// Rows the History tab draws (no scroll containers: the search narrows the rest).
+pub const HISTORY_SHOWN: usize = 40;
 
 /// What a click in the history view asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
