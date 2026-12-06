@@ -410,7 +410,14 @@ pub fn fleet_rows_with(
         folded,
         badge: crate::render::mixed_fleet(b),
     };
-    let mut out = vec![];
+    // Sized up front: a row is a large struct, and growing the vector moved every row
+    // already built (several times over at 2000 sessions).
+    let mut out = Vec::with_capacity(
+        b.groups
+            .iter()
+            .map(|g| 1 + g.roots.iter().map(count).sum::<usize>())
+            .sum(),
+    );
     for g in &b.groups {
         out.push(FleetRow {
             id: None,
@@ -651,10 +658,15 @@ pub fn fleet_window_at(rows: Vec<FleetRow>, avail: f32, top: Option<usize>) -> F
         }
     };
     let count = |v: &[FleetRow]| v.iter().filter(|r| r.id.is_some()).count();
+    let (above, below) = (count(&rows[..a]), count(&rows[b..]));
+    // The rows are ours: keep the window in place instead of cloning it out.
+    let mut rows = rows;
+    rows.truncate(b);
+    rows.drain(..a);
     FleetWindow {
-        above: count(&rows[..a]),
-        below: count(&rows[b..]),
-        rows: rows[a..b].to_vec(),
+        above,
+        below,
+        rows,
         first: a,
     }
 }
