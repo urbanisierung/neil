@@ -484,27 +484,47 @@ pub fn shape_full(tree: Vec<FleetRow>, cx: &Cx) -> Shape {
             }
             skip_below = None;
         }
-        let Some(id) = r.id.clone() else {
+        let Some(id) = r.id.as_ref() else {
             // subagent leaf: stays under its session
             r.shaped = true;
             g.rows.push(r);
             continue;
         };
         sessions += 1;
-        let Some(f) = cx.facts.get(&id) else {
+        let Some(f) = cx.facts.get(id) else {
             r.shaped = true;
             g.rows.push(r);
             continue;
         };
+        let selected = cx.selected == Some(id);
+        let keep = selected || cx.marked.contains(id);
+        // Rows that end as a count (ready for review, folded) are settled before the row is
+        // filled: most of a large fleet folds, and filling costs a title copy and an age
+        // string per row (every frame).
+        let attention = matches!(f.bucket, Bucket::Needs | Bucket::Stuck) && !f.archived;
+        if f.bucket == Bucket::Ready && !f.archived && !keep {
+            ready.push(f.since);
+            continue;
+        }
+        if !attention && !keep && !cx.open.contains(&g.head.key) && folds(f) && !g.head.archived {
+            g.folded += 1;
+            g.newest = g.newest.max(f.last_change);
+            // a folded parent takes its subtree into the fold
+            if r.kids > 0 {
+                skip_below = Some(r.depth);
+                g.folded += r.kids;
+                sessions += r.kids;
+            }
+            continue;
+        }
         r.shaped = true;
         r.kind = K::Session;
-        r.selected = cx.selected == Some(&id);
-        r.title = f.title.clone();
+        r.selected = selected;
+        r.title.clone_from(&f.title);
         r.mark = f.mark;
         r.age = age(cx.now, f.since);
         r.dot = unread(f);
         r.check = f.check;
-        let keep = cx.selected == Some(&id) || cx.marked.contains(&id);
         match f.bucket {
             Bucket::Needs | Bucket::Stuck if !f.archived => {
                 r.att = true;
@@ -528,20 +548,8 @@ pub fn shape_full(tree: Vec<FleetRow>, cx: &Cx) -> Shape {
                     stuck.push(r);
                 }
             }
-            Bucket::Ready if !f.archived && !keep => ready.push(f.since),
             b => {
                 r.sub.clear();
-                if !keep && !cx.open.contains(&g.head.key) && folds(f) && !g.head.archived {
-                    g.folded += 1;
-                    g.newest = g.newest.max(f.last_change);
-                    // a folded parent takes its subtree into the fold
-                    if r.kids > 0 {
-                        skip_below = Some(r.depth);
-                        g.folded += r.kids;
-                        sessions += r.kids;
-                    }
-                    continue;
-                }
                 if b == Bucket::Moving {
                     g.moving += 1;
                 } else {
