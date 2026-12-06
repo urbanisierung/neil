@@ -16,6 +16,7 @@ mod prs;
 mod resume;
 mod routines;
 mod sessions;
+mod shell;
 mod subs;
 mod threads;
 mod usage;
@@ -36,6 +37,10 @@ pub use overlay::OverlayRow;
 pub use prs::PrTrackerRow;
 pub use resume::{ResumeRow, ResumeState};
 pub use sessions::{SessionFilter, SessionRow, SessionStatus};
+pub use shell::{
+    MAX_PER_SESSION as SHELL_MAX_PER_SESSION, MAX_TOTAL as SHELL_MAX_TOTAL, NewShellCommand,
+    ShellCommandRow,
+};
 pub use subs::{SUB_HOST_LOCATION, SubRow};
 pub use threads::ThreadRow;
 pub use usage::{UsageAgg, UsageDayRow, UsageFileRow, UsageGroup};
