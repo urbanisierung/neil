@@ -4050,7 +4050,6 @@ dependencies = [
  "neil-core",
  "neil-rules",
  "proptest",
- "serde",
  "serde_json",
 ]
 
@@ -4061,7 +4060,6 @@ dependencies = [
  "async-trait",
  "neil-core",
  "neil-runner",
- "neil-storage",
  "notify-rust",
  "serde_json",
  "thiserror 2.0.21",
@@ -4074,7 +4072,6 @@ name = "neil-core"
 version = "0.2.0"
 dependencies = [
  "hex",
- "regex",
  "schemars",
  "serde",
  "serde_json",
@@ -4263,7 +4260,6 @@ dependencies = [
  "criterion",
  "neil-core",
  "rusqlite",
- "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
@@ -4355,7 +4351,6 @@ version = "0.2.0"
 dependencies = [
  "criterion",
  "libghostty-vt",
- "neil-core",
  "proptest",
  "regex",
  "sha2 0.11.3",
@@ -4382,7 +4377,6 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tempfile",
- "thiserror 2.0.21",
  "time",
  "tokio",
  "toml",

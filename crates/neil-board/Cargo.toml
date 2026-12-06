@@ -10,7 +10,6 @@ workspace = true
 [dependencies]
 neil-core.workspace = true
 neil-rules.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
