@@ -762,7 +762,7 @@ masks the clock-driven regions (header age, timeline "ago" column, plus per-shot
 in `MASKS[shot]`; `BUDGETS[shot]` overrides the budget for one shot) and fails when a shot
 differs from the committed one by more than `CHECK_BUDGET` px (default 9000). `BIN=…` skips
 the build, `KEEP=dir` keeps the failing renders. **Not in CI**, on purpose: measured over
-repeated runs of one unchanged binary, clock text ("1m", "44s ago", the 3 s "moved" tint)
+repeated runs of one unchanged binary, clock text ("1m", "<1m ago", the 3 s "moved" tint)
 moves 0.1–3 k px in most shots, and under CPU load a late key step flips a whole shot
 (> 100 k px). It also depends on the exact font packages. Run it locally before a UI push
 and rerun a failure once before believing it.
