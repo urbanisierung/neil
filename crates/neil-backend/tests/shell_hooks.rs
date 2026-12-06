@@ -221,3 +221,134 @@ async fn bash_records_commands_default_histcontrol() {
 async fn bash_records_commands_ignoreboth() {
     run("ignoreboth").await;
 }
+
+/// Starts `program` with the hooks in a fresh home prepared by `setup`; returns the
+/// terminal and the nonce. `None` when the shell is not installed.
+async fn start(
+    program: &str,
+    setup: impl FnOnce(&Path),
+) -> Option<(Term, String, tempfile::TempDir)> {
+    if !Path::new(program).exists() {
+        eprintln!("no {program}: skipped");
+        return None;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    setup(&home);
+    let nonce = new_nonce();
+    let inherited = vec![
+        ("HOME".to_string(), home.to_str().unwrap().to_string()),
+        (
+            "PATH".to_string(),
+            std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into()),
+        ),
+    ];
+    let data = tmp.path().join("data");
+    let m = manual_shell(Some(program), inherited, Some(&data), "s", &nonce, true).unwrap();
+    assert!(m.history, "{program}");
+    let host = PtyHost::new();
+    let id = SessionId::new();
+    let s = host
+        .spawn_command(
+            &id,
+            shell_builder(&m.line, &home),
+            PtySize {
+                rows: 24,
+                cols: 200,
+            },
+        )
+        .unwrap();
+    let mut t = Term {
+        host,
+        id,
+        s,
+        out: String::new(),
+    };
+    t.prompts(1).await;
+    Some((t, nonce, tmp))
+}
+
+fn commands(out: &str) -> Vec<String> {
+    records(out)
+        .into_iter()
+        .filter(|(k, _, _)| *k == 'E')
+        .map(|(_, p, _)| p)
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bash_xtrace_never_prints_the_nonce() {
+    let Some((mut t, nonce, _tmp)) = start("/bin/bash", |h| user_home(h, "")).await else {
+        return;
+    };
+    t.line("set -x").await;
+    t.line("echo traced").await;
+    t.line("set +x").await;
+    let _ = t.host.terminate(&t.id);
+    assert_eq!(
+        commands(&t.out),
+        ["set -x", "echo traced", "set +x"],
+        "{:?}",
+        t.out
+    );
+    assert!(!strip_marks(&t.out).contains(&nonce), "{:?}", t.out);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn zsh_keeps_history_ignore_lines_out() {
+    let Some((mut t, nonce, _tmp)) = start("/usr/bin/zsh", |h| {
+        std::fs::write(
+            h.join(".zshrc"),
+            format!("PS1='{PROMPT}'\nHISTSIZE=100\nHISTORY_IGNORE='(*tok*|ls)'\n"),
+        )
+        .unwrap();
+    })
+    .await
+    else {
+        return;
+    };
+    t.line("echo kept").await;
+    t.line("echo tok=1").await;
+    t.line("ls").await;
+    t.line("setopt xtrace").await;
+    t.line("echo traced").await;
+    t.line("unsetopt xtrace").await;
+    let _ = t.host.terminate(&t.id);
+    assert_eq!(
+        commands(&t.out),
+        [
+            "echo kept",
+            "setopt xtrace",
+            "echo traced",
+            "unsetopt xtrace"
+        ],
+        "{:?}",
+        t.out
+    );
+    assert!(!strip_marks(&t.out).contains(&nonce), "{:?}", t.out);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn fish_honours_should_add_to_history() {
+    let Some((mut t, _nonce, _tmp)) = start("/usr/bin/fish", |h| {
+        let c = h.join(".config/fish");
+        std::fs::create_dir_all(&c).unwrap();
+        std::fs::write(
+            c.join("config.fish"),
+            format!(
+                "function fish_prompt; printf '{PROMPT}'; end\n\
+                 function fish_should_add_to_history; not string match -q -- '*tok*' $argv; end\n"
+            ),
+        )
+        .unwrap();
+    })
+    .await
+    else {
+        return;
+    };
+    t.line("echo kept").await;
+    t.line("echo tok=1").await;
+    let _ = t.host.terminate(&t.id);
+    assert_eq!(commands(&t.out), ["echo kept"], "{:?}", t.out);
+}

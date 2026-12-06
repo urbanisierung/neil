@@ -83,8 +83,26 @@ edits `~/.bashrc`, `~/.zshrc`, your fish config or any file in a repository.
 The hooks send the command line, folder and exit code as terminal escape sequences
 (`OSC 633`). Each shell has a random nonce; Neil drops records without it, so a program
 that prints fake sequences (`cat evil.txt`) cannot add rows. bash and zsh remove the nonce
-from the environment before your files run. fish removes it after your config, so a
-program your fish config starts could still read it.
+from the shell's variables before your files run. fish removes it after your config, so a
+program your fish config starts gets it. The nonce stops output that is only printed; it
+does not stop a program you run: such a program can read it from the shell's start
+environment (`/proc/<pid>/environ` on Linux) and add fake rows. A fake row is never run:
+re-run only pastes it. `set -x` (bash, zsh) does not print the nonce. A replayed recording
+of the terminal (`script`, `cat` of a log) in the same shell adds its rows again.
+
+Lines kept out of your shell history are kept out of Neil's too: a leading space, bash
+`HISTCONTROL`/`HISTIGNORE`, zsh `HISTORY_IGNORE`, fish `fish_should_add_to_history`. zsh
+`zshaddhistory` hooks are not consulted (Neil cannot run them a second time safely). A
+command started or finished while recording is paused is not stored.
+
+Re-run pastes only while the shell is at its prompt (bracketed paste on). Inside another
+program Neil shows a message instead, because each pasted line would run there.
+
+Stored command lines and folders are cut at 4 KiB; a mark longer than 8 KiB is dropped.
+Redaction masks known token forms, `NAME=value` and `--flag value` with a secret-like
+name, `user:pass` in URLs and `-u`, auth and cookie headers, and `-p` of login commands.
+It cannot see secrets in a heredoc body, piped on stdin, or as a plain positional
+argument; start such a line with a space or pause recording.
 
 Known limits: with bash `HISTCONTROL=ignoredups`, a repeated command is recorded once. If
 a tool replaces `PROMPT_COMMAND` completely, bash stops recording (the shell still works).

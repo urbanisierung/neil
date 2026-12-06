@@ -9,7 +9,9 @@
 //!
 //! `<cwd>` and `<cmd>` are escaped: `\` → `\\`, `;` → `\x3b`, every byte below `0x20` and
 //! `0x7f` → `\xHH`. The nonce reaches the shell in `NEIL_SHELL_NONCE`; the hook copies it
-//! into a shell variable and removes it from the environment, so commands never see it.
+//! into a shell variable and unsets it, so commands do not inherit it (a same-user program
+//! can still read the shell's start environment; docs/SHELLS.md). Mark lines are never
+//! traced (`set -x`).
 //! A line that starts with a space is not reported, and nothing is when the shell keeps no
 //! history (bash `set +o history`, zsh with no history, fish private mode).
 //!
@@ -192,7 +194,7 @@ __neil_precmd() {
   __neil_armed=
   if [[ -n ${__neil_ran-} ]]; then
     __neil_ran=
-    builtin printf '\033]633;D;%s;%s\007' "$ret" "$__neil_nonce"
+    { builtin printf '\033]633;D;%s;%s\007' "$ret" "$__neil_nonce"; } 2>/dev/null
   fi
   if [[ -z ${__neil_seen+x} ]]; then
     __neil_seen=$(HISTTIMEFORMAT= builtin history 1 2>/dev/null)
@@ -223,7 +225,8 @@ __neil_debug() {
   __neil_esc "$PWD"
   cwd=$__neil_r
   __neil_esc "$line"
-  builtin printf '\033]633;P;Cwd=%s;%s\007\033]633;E;%s;%s\007' "$cwd" "$__neil_nonce" "$__neil_r" "$__neil_nonce"
+  # In braces with stderr closed: `set -x` would print the nonce.
+  { builtin printf '\033]633;P;Cwd=%s;%s\007\033]633;E;%s;%s\007' "$cwd" "$__neil_nonce" "$__neil_r" "$__neil_nonce"; } 2>/dev/null
   __neil_ran=1
   return 0
 }
@@ -280,6 +283,7 @@ if [[ -n $__neil_nonce && -z ${__neil_loaded-} ]]; then
   __neil_loaded=1
   __neil_esc() {
     emulate -L zsh
+    setopt noxtrace
     local s=$1 bs='\' h c
     s=${s//$bs/$bs$bs}
     s=${s//;/${bs}x3b}
@@ -293,8 +297,12 @@ if [[ -n $__neil_nonce && -z ${__neil_loaded-} ]]; then
   }
   # $1 is the line as typed, empty when zsh keeps no history.
   __neil_preexec() {
+    # `emulate` keeps xtrace on, and a trace would print the nonce.
     emulate -L zsh
+    setopt noxtrace
     [[ -n $1 && $1 != [[:space:]]* ]] || return 0
+    # Lines the user keeps out of the history file stay out of Neil's too.
+    [[ -n ${HISTORY_IGNORE-} && $1 == ${~HISTORY_IGNORE} ]] && return 0
     local cwd REPLY
     __neil_esc "$PWD"; cwd=$REPLY
     __neil_esc "$1"
@@ -303,6 +311,7 @@ if [[ -n $__neil_nonce && -z ${__neil_loaded-} ]]; then
   }
   __neil_precmd() {
     local ret=$?
+    setopt localoptions noxtrace
     if [[ -n ${__neil_ran-} ]]; then
       __neil_ran=
       builtin printf '\033]633;D;%s;%s\007' "$ret" "$__neil_nonce"
@@ -349,6 +358,10 @@ if set -q NEIL_SHELL_NONCE; and not set -q __neil_loaded
         end
         set -l line (string collect -- $argv)
         if test -z "$line"; or string match -q -- ' *' $line
+            return
+        end
+        # The user's own filter for lines kept out of the history.
+        if functions -q fish_should_add_to_history; and not fish_should_add_to_history $line
             return
         end
         set -l cwd (__neil_esc $PWD)
