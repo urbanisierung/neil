@@ -12,6 +12,7 @@ mod local_claude;
 mod local_opencode;
 mod pty;
 mod shell;
+mod shell_hooks;
 mod tree;
 
 pub use backend::*;
@@ -31,3 +32,4 @@ pub use local_claude::{LOCAL_FORBIDDEN_ARGS, LocalClaudeBackend};
 pub use local_opencode::LocalOpencodeBackend;
 pub use pty::PtyHost;
 pub use shell::{remote_control_command, remote_control_name, shell_builder, shell_command};
+pub use shell_hooks::{ManualShell, manual_shell, new_nonce};

@@ -17,6 +17,7 @@ portable-pty.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
 zeroize.workspace = true
+getrandom = "0.4.3"
 tokio = { workspace = true, features = ["rt","sync","time","macros","rt-multi-thread"] }
 
 [target.'cfg(unix)'.dependencies]

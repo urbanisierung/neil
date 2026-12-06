@@ -4030,6 +4030,7 @@ version = "0.2.0"
 dependencies = [
  "async-trait",
  "bytes",
+ "getrandom 0.4.3",
  "neil-core",
  "neil-vt",
  "nix 0.28.0",

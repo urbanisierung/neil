@@ -39,7 +39,7 @@ const SHELLS: &[&str] = &[
     "sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "nu",
 ];
 
-fn shell_program(shell: Option<&str>) -> (String, Vec<String>) {
+pub(crate) fn shell_program(shell: Option<&str>) -> (String, Vec<String>) {
     if cfg!(windows) {
         return ("cmd.exe".into(), vec![]);
     }
