@@ -248,18 +248,21 @@ contributor, with tests.
 | Users expect a full terminal (tmux reattach, splits) | Low | Doc that it is "lite"; do not add splits |
 | Windows gap | Low | No history on `cmd.exe`; pwsh in phase 3 |
 
-## Open decisions for the owner
+## Decisions (owner, 2026-12-06)
 
-- **D1.** History on by default for supported shells, or opt-in? (Recommend:
-  on, with a visible recording dot and a leading-space skip.)
-- **D2.** Commands only for good, or add the phase 3 "Save snapshot" of
-  scrollback? (Recommend: commands only; snapshot later if users ask.)
-- **D3.** Keep the shells open when the agent exits? (Recommend: yes; kill
-  on terminate/archive/quit.)
-- **D4.** Env for manual shells: the allowlist only, or also the profile
-  `local_env` / tool secrets? (Recommend: allowlist only.)
-- **D5.** Retention caps: 2000 rows/session and 50 000 total? Delete on purge only?
-- **D6.** Scrollback for manual shells: 2000 lines (same as agent) or 500?
-- **D7.** Cloud sessions: attach a local shell + history to the cloud
-  session id (as the hand-off does now), or local sessions only?
-- **D8.** Limits: 4 per session, 16 total?
+- **D1.** History on by default for supported shells, with a visible
+  recording dot and a leading-space skip.
+- **D2.** Commands only. No scrollback snapshot.
+- **D3.** Shells stay open when the agent exits. Kill them on
+  terminate, archive, or quit.
+- **D4.** Manual shells get the allowlisted env only. No `local_env`, no
+  tool secrets.
+- **D5.** Retention caps: 2000 rows per session, 50 000 in total.
+  Delete rows on purge only.
+- **D6.** Scrollback: 2000 lines, the same as the agent. Lower it only
+  if the perf probe shows a measurable cost. (Default, not asked.)
+- **D7.** Cloud sessions: attach the local shell and its history to the
+  cloud session id, as the hand-off does now. (Default, not asked.)
+- **D8.** Limits: 4 shells per session, 16 in total.
+
+Scope: phase 1 + phase 2. Phase 3 is not planned.
