@@ -47,7 +47,21 @@ jobs:
           IDLE_SECS: "20"
           RUNS: "3"
           BUDGET_START_MS: "3000"
-          BUDGET_IDLE_CPU_PCT: "3"
+          # Measured (container, llvmpipe): 0.15 % CPU, 14 switches/s, ~200 MB (perf-2026-12.md).
+          BUDGET_IDLE_CPU_PCT: "1.5"
           BUDGET_RSS_MB: "400"
-          BUDGET_CTX_PER_S: "60"
+          BUDGET_CTX_PER_S: "40"
         run: bash scripts/perf-probe.sh target/release/neil | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Demo fleet of 2000 sessions, idle
+        # A big fleet with a live session shown: catches a board read or a repaint that runs
+        # every second for nothing (measured 8-9 % CPU, ~110 switches/s, 250 MB under
+        # llvmpipe, which paints in software; it was 16 % / 207 before perf-2026-12).
+        env:
+          IDLE_SECS: "20"
+          RUNS: "3"
+          NEIL_DEMO_FLEET: "2000"
+          BUDGET_START_MS: "4000"
+          BUDGET_IDLE_CPU_PCT: "25"
+          BUDGET_RSS_MB: "500"
+          BUDGET_CTX_PER_S: "300"
+        run: bash scripts/perf-probe.sh target/release/neil demo | tee -a "$GITHUB_STEP_SUMMARY"

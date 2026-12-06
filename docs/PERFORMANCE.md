@@ -9,8 +9,10 @@ Per-operation criterion benches and their budgets are in [BENCHMARKS.md](BENCHMA
 | What | Budget | Gate |
 |---|---|---|
 | Start to first frame (Xvfb, software Vulkan) | 3 s on CI, target < 300 ms on a desktop GPU | `perf.yml` desktop probe |
-| Idle CPU, window open, nothing happening | 3 % on CI (llvmpipe), target < 0.5 % | desktop probe |
-| Context switches per second, idle | 60 | desktop probe |
+| Idle CPU, window open, nothing happening | 1.5 % on CI (llvmpipe), target < 0.5 % | desktop probe |
+| Context switches per second, idle | 40 | desktop probe |
+| Idle, demo fleet of 2000 sessions (CPU / switches/s / RSS) | 25 % / 300 / 500 MB | desktop probe (demo step) |
+| Board read change test at 2000 sessions (1 Hz) | 500 µs | `neil-ui` budgets bench |
 | RSS, idle | 400 MB | desktop probe |
 | Release binary | 60 MiB | desktop probe |
 | Frame view-model at 2000 sessions | 2 ms | `neil-ui` budgets bench |
@@ -149,11 +151,14 @@ twice for wide characters.
 
 ## Open items, ranked by impact / effort
 
+The December 2026 round (idle work with a big fleet, plugin ticker, output pump, board
+read) and its open items: [design/perf-2026-12.md](design/perf-2026-12.md).
+
+
 1. **Upstream the vt100 patch** (`vendor/vt100/PATCH.md`) and drop the vendored copy.
 2. **The 1 Hz fallback pass** (board read for PR trackers and ages, deep links, setup clock)
    could become event-driven too; it costs ~2 wakeups/s and no repaint.
-3. **Live-session pump:** with a running session the output pump thread still sleeps in
-   short steps; a wake from the PTY reader would remove that.
+3. ~~Live-session pump~~: done (perf-2026-12: backends unpark the pump).
 4. **Throughput under an output flood:** feed is ~45 MB/s (1 MiB in 22 ms), bound by the
    vt100 parser. Coalesce redraws to one per frame (already: the generation digest is read
    once per frame) and honour synchronized output (mode 2026).
