@@ -256,6 +256,14 @@ static LOOP_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 /// (dioxus-native reports a polled task as a change).
 const LOOP_CAP: Duration = Duration::from_secs(1);
 
+/// Which sessions' ages (`SessionView::facts.age_secs`) are on screen. The round-3 rail
+/// prints its own ages (rail facts, clocked per minute), so there only the selected session
+/// shows one (header, inspector); the older rail prints every row's.
+fn age_shown_ids(st: &UiState) -> impl Fn(&SessionView) -> bool + use<> {
+    let (all, sel) = (st.rail.is_empty(), st.selected.clone());
+    move |v| all || sel.as_ref() == Some(&v.facts.id)
+}
+
 /// The earliest of the loop's pending deadlines (countdowns in ms, debounce instants).
 fn next_deadline(cap: Duration, left_ms: &[u32], at: &[Option<std::time::Instant>]) -> Duration {
     let now = std::time::Instant::now();
@@ -698,6 +706,13 @@ fn Main() -> Element {
             let mut asked_inbox: std::collections::BTreeSet<SessionId> = Default::default();
             let mut sleep_for;
             let mut woke = false;
+            // P5: the board is read when its data changed (bus, file watcher, output), not every
+            // second. `data_due`: the watcher (or an in-process source) said so. Output marks
+            // `out_pending` and is read at most once a second. Ages advance in memory between
+            // reads (`views_at`: the unix time the shown views were read at).
+            let (mut data_due, mut out_pending) = (true, false);
+            let mut board_at = std::time::Instant::now();
+            let (mut views_at, mut hour_seen) = (now(), now() / 3600);
             // Terminal reads (see below): due on output; last asked for this session/scroll.
             let (mut term_due, mut term_for, mut term_back_for) = (true, None::<SessionId>, 0usize);
             // The last image references looked up (an unchanged screen costs nothing).
@@ -805,8 +820,14 @@ fn Main() -> Element {
                 {
                     cfg_edit_changed.set(c);
                 }
-                if slow_due && h.setup.is_some() {
+                // Without the file watcher (or with a rule on session age) the board and the
+                // config status are read every second, as before P5.
+                let poll = !neil_core::activity::data_watch() || h.orch.rules().uses_age;
+                // In memory and cheap; repaints only when a countdown or re-check moved.
+                if sh.ticking() {
                     sh.tick();
+                }
+                if h.setup.is_some() && (data_due || (slow_due && poll)) {
                     status_job.ask();
                 }
                 if status_job.ready()
@@ -902,8 +923,16 @@ fn Main() -> Element {
                     seen_clock.left_ms(ms)
                 };
                 // The board read (B4): off the UI thread; signals change only on real diffs.
-                if dirty || slow_due {
+                // The 24 h token window moves on the hour.
+                if now() / 3600 != hour_seen {
+                    hour_seen = now() / 3600;
+                    dirty = true;
+                }
+                let out_due = out_pending && board_at.elapsed() >= Duration::from_secs(1);
+                if dirty || data_due || out_due || (slow_due && poll) {
                     board_job.ask();
+                    board_at = std::time::Instant::now();
+                    out_pending &= !out_due;
                 }
                 if board_job.ready() {
                     let (narrow, filter) = {
@@ -944,6 +973,7 @@ fn Main() -> Element {
                         rail,
                         now: rail_now,
                     } = r;
+                    views_at = rail_now;
                     // The rail changes with its facts, and its ages once a minute (§5.1).
                     if *ui.peek().rail != rail || ui.peek().rail_now / 60 != rail_now / 60 {
                         let mut w = ui.write();
@@ -1131,6 +1161,13 @@ fn Main() -> Element {
                         st.search_matches = m;
                     }
                 }
+                if data_due || (slow_due && poll) {
+                    // Deep links are files in the data folder: the watcher sees them arrive.
+                    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                    let dir =
+                        neil_core::config::expand_home(&h.cfg.global.data_dir, home.as_deref());
+                    links.extend(neil_core::deeplink::take(&dir, now().max(0) as u64));
+                }
                 if slow_due {
                     // WP8: source ages for the footer (in memory; changes once a minute).
                     let t = now();
@@ -1141,10 +1178,32 @@ fn Main() -> Element {
                     if ui.peek().source_ages != ages {
                         ui.write().source_ages = ages;
                     }
-                    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-                    let dir =
-                        neil_core::config::expand_home(&h.cfg.global.data_dir, home.as_deref());
-                    links.extend(neil_core::deeplink::take(&dir, now().max(0) as u64));
+                    // Ages between board reads: advanced in memory, written only when what
+                    // they print changes (no read, no thread hop).
+                    let t = now();
+                    if t > views_at {
+                        let dt = (t - views_at) as u64;
+                        let shown = age_shown_ids(&ui.peek());
+                        let moved = views.peek().iter().filter(|v| shown(v)).any(|v| {
+                            crate::model::age_shown(v.facts.age_secs)
+                                != crate::model::age_shown(v.facts.age_secs + dt)
+                        });
+                        if moved {
+                            let mut v = views.peek().clone();
+                            for x in &mut v {
+                                x.facts.age_secs += dt;
+                            }
+                            views.set(v);
+                            views_at = t;
+                        }
+                    }
+                    if ui.peek().rail_now / 60 != t / 60 {
+                        ui.write().rail_now = t;
+                    }
+                    // The inspector's ages and windows count from the detail's clock.
+                    if sel.is_some() && detail.peek().1.now != t {
+                        detail.write().1.now = t;
+                    }
                 }
                 if !links.is_empty() && crate::open_link::ready(&ui.peek()) {
                     let link = links.remove(0);
@@ -1292,7 +1351,7 @@ fn Main() -> Element {
                 // event, else 1 Hz (its ages count in seconds); read off the UI thread (B4). A
                 // read for an older selection is dropped.
                 let why = ui.peek().why;
-                if sel != shown || why != shown_why || dirty || slow_due {
+                if sel != shown || why != shown_why || dirty || data_due {
                     detail_job.ask();
                     shown = sel.clone();
                     shown_why = why;
@@ -1467,7 +1526,26 @@ fn Main() -> Element {
                 } else {
                     0
                 };
-                let cap = LOOP_CAP;
+                data_due = false;
+                // Idle, nothing open and the watcher running: no 1 Hz pass. The next pass is
+                // the next minute (footer and rail ages), the next change of a shown session
+                // age, or an event. A selection, setup, a config edit, pending output, no
+                // watcher or a rule on age keep the 1 s pace.
+                let cap = if poll || sel.is_some() || cfg_edit.peek().is_some() || out_pending {
+                    LOOP_CAP
+                } else if let Some(d) = sh.tick_in() {
+                    // Setup's countdowns (toast, undo) and its 5 s re-check.
+                    d.clamp(Duration::from_millis(40), LOOP_CAP)
+                } else {
+                    let t = now();
+                    let dt = u64::try_from(t - views_at).unwrap_or(0);
+                    let mut s = 60 - u64::try_from(t.rem_euclid(60)).unwrap_or(0);
+                    let shown = age_shown_ids(&ui.peek());
+                    for v in views.peek().iter().filter(|v| shown(v)) {
+                        s = s.min(crate::model::age_flip_in(v.facts.age_secs + dt));
+                    }
+                    Duration::from_secs(s.max(1))
+                };
                 sleep_for = next_deadline(
                     if perf_on {
                         cap.min(Duration::from_secs(1))
@@ -1494,8 +1572,16 @@ fn Main() -> Element {
                             None
                         }
                         _ = LOOP_WAKE.notified() => None,
-                        _ = neil_core::activity::output_ready(), if term_shown => {
-                            term_due = true;
+                        _ = neil_core::activity::data_changed_ready() => {
+                            data_due = true;
+                            None
+                        }
+                        // Output for the shown pane: read it now. Output anywhere: the board
+                        // (search text, context use) is read within a second; until then
+                        // output does not wake the loop again.
+                        _ = neil_core::activity::output_ready(), if term_shown || !out_pending => {
+                            term_due |= term_shown;
+                            out_pending = true;
                             None
                         }
                         _ = std::future::poll_fn(|cx| {

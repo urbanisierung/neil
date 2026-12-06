@@ -766,6 +766,86 @@ fn start_config_watcher(
     any.then_some(w)
 }
 
+/// Watch what the board is read from outside the bus (P5): the data directory (the database
+/// and its WAL, written by this or another `neil` process, and deep links), the tool
+/// registry and the workflow folders. A change pings `activity::data_changed` once the
+/// writes settle (50 ms), and the window re-reads its board then instead of every second.
+/// Only file metadata events are seen; nothing is read here. When no watch starts the
+/// window keeps its 1 Hz read (`activity::data_watch` stays false); logged once.
+#[cfg(feature = "gui")]
+fn spawn_data_watch(w: &Arc<wire::Wire>, data: std::path::PathBuf, stop: CancellationToken) {
+    let mut dirs = vec![
+        data.clone(),
+        neil_core::deeplink::inbox_dir(&data),
+        wire::prefs_dir(&w.cfg, &w.orchestrator.active_profile()),
+    ];
+    dirs.extend(
+        neil_tools::Registry::default_path()
+            .parent()
+            .map(std::path::Path::to_path_buf),
+    );
+    dirs.extend(neil_workflow::user_dirs());
+    if !start_data_watch(dirs, &data, stop) {
+        eprintln!("neil: data folder not watched; the window re-reads its board every second");
+    }
+}
+
+/// [`spawn_data_watch`] for given folders; `false` when `data` could not be watched.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+fn start_data_watch(
+    mut dirs: Vec<std::path::PathBuf>,
+    data: &std::path::Path,
+    stop: CancellationToken,
+) -> bool {
+    use notify::{EventKind, RecursiveMode, Watcher};
+    dirs.sort();
+    dirs.dedup();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let watcher = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
+        // Writes only: SQLite reads (and opens) must not wake the board read that does them.
+        if let Ok(e) = ev
+            && matches!(
+                e.kind,
+                EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
+            )
+        {
+            let _ = tx.send(());
+        }
+    });
+    let Ok(mut watcher) = watcher else {
+        return false;
+    };
+    let mut data_ok = false;
+    for d in &dirs {
+        let ok = watcher.watch(d, RecursiveMode::NonRecursive).is_ok();
+        data_ok |= ok && d == data;
+    }
+    // The data directory is the one that matters (the database); without it, poll.
+    if !data_ok {
+        return false;
+    }
+    neil_core::activity::set_data_watch(true);
+    tokio::spawn(async move {
+        let _watcher = watcher; // dropped with the task
+        loop {
+            tokio::select! {
+                _ = stop.cancelled() => break,
+                e = rx.recv() => {
+                    if e.is_none() {
+                        break;
+                    }
+                    // Debounce: one commit is several writes (WAL, index, checkpoint).
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    while rx.try_recv().is_ok() {}
+                    neil_core::activity::data_changed();
+                }
+            }
+        }
+        neil_core::activity::set_data_watch(false);
+    });
+    true
+}
+
 /// Watch the config layers (D12): file events, with a slow poll as fallback; each change
 /// updates `status` and is handed to the caller.
 fn spawn_config_watch(
@@ -810,6 +890,8 @@ fn spawn_config_watch(
                 s.apply(&c);
                 s.local_note = note;
             });
+            // The window re-reads its config status and board on it (no 1 Hz poll).
+            neil_core::activity::data_changed();
             if tx.send(c).is_err() {
                 return;
             }
@@ -1109,6 +1191,8 @@ async fn start_ready(
         stop.clone(),
     );
     spawn_auto_backup(&w, stop.clone());
+    #[cfg(feature = "gui")]
+    spawn_data_watch(&w, wire::data_dir(&w.cfg), stop.clone());
     #[cfg(feature = "web")]
     {
         let (w, stop) = (w.clone(), stop.clone());
@@ -1538,5 +1622,48 @@ mod home_tests {
         assert!(home_is_absolute(Some(
             if cfg!(windows) { r"C:\h" } else { "/h" }.into()
         )));
+    }
+
+    /// P5: the window re-reads its board when the database changes instead of every
+    /// second. A write by another connection (as another `neil` process makes) must reach
+    /// the window's change signal within 200 ms (50 ms of it is the debounce).
+    #[test]
+    fn a_database_write_by_another_writer_wakes_the_window_within_200ms() {
+        use super::{CancellationToken, start_data_watch};
+        use std::time::Duration;
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let t = tempfile::tempdir().unwrap();
+            let path = t.path().join("neil.db");
+            let _mine = neil_storage::Db::open(&path).unwrap();
+            let stop = CancellationToken::new();
+            assert!(start_data_watch(
+                vec![t.path().to_path_buf()],
+                t.path(),
+                stop.clone()
+            ));
+            assert!(neil_core::activity::data_watch());
+            // Let the events of opening (migrations) pass, and use up their ping.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let _ = tokio::time::timeout(
+                Duration::from_millis(100),
+                neil_core::activity::data_changed_ready(),
+            )
+            .await;
+            let other = neil_storage::Db::open(&path).unwrap();
+            let t0 = std::time::Instant::now();
+            other.set_scan_mark("perf-test", "1").unwrap();
+            tokio::time::timeout(
+                Duration::from_millis(200),
+                neil_core::activity::data_changed_ready(),
+            )
+            .await
+            .expect("no change signal within 200 ms of a write by another writer");
+            assert!(t0.elapsed() < Duration::from_millis(200));
+            stop.cancel();
+        });
     }
 }

@@ -1407,6 +1407,8 @@ pub async fn run() -> Result<ExitCode> {
 
     let stop = CancellationToken::new();
     tokio::spawn(w.orchestrator.clone().run(stop.clone()));
+    // Like a real start: the window re-reads its board when the demo's database changes.
+    crate::spawn_data_watch(&w, dir.clone(), stop.clone());
     // The footer's source ages (WP8): the demo's cloud source reads fine every 20 s.
     tokio::spawn(async {
         loop {

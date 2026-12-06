@@ -44,3 +44,21 @@ fn ticking_ages_inside_their_text_are_no_shown_change() {
     assert!(!same_shown_views(&c, &g));
     assert!(!same_shown_views(&c, &c[1..]), "length");
 }
+
+#[test]
+fn age_flip_in_is_the_next_change_of_the_printed_age() {
+    use neil_ui::model::age_flip_in;
+    for s in (0..100_000u64)
+        .chain(86_390..86_410)
+        .chain([200_000, 400_000])
+    {
+        let d = age_flip_in(s);
+        assert!(d >= 1);
+        assert_eq!(
+            fmt_age(s),
+            fmt_age(s + d - 1),
+            "{s}: same text until the flip"
+        );
+        assert_ne!(fmt_age(s), fmt_age(s + d), "{s}: flips after {d} s");
+    }
+}

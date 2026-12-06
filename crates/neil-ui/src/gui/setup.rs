@@ -476,6 +476,17 @@ impl Shell {
     }
 
     /// The clock for the undo window and the automatic re-check (1 Hz is enough for both).
+    /// Setup (or its undo) is on screen: [`Self::tick`] keeps its clock.
+    pub fn ticking(&self) -> bool {
+        self.setup.peek().is_some()
+    }
+
+    /// When setup next needs a [`Self::tick`] (`None`: no countdown or re-check is running).
+    pub fn tick_in(&self) -> Option<std::time::Duration> {
+        let ms = self.setup.peek().as_ref()?.next_tick_in_ms()?;
+        Some(std::time::Duration::from_millis(ms))
+    }
+
     pub fn tick(&mut self) {
         let Some((closed, live)) = self
             .setup

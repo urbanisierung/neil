@@ -641,6 +641,23 @@ impl SetupUi {
         )
     }
 
+    /// How long until a clock tick can change something (the toast or undo running out, a
+    /// pending GitHub list, the Agents page re-check); `None`: no tick is needed.
+    pub fn next_tick_in_ms(&self) -> Option<u64> {
+        let mut d: Option<u64> = None;
+        let mut at = |ms: u64| d = Some(d.map_or(ms, |x| x.min(ms)));
+        if self.page() == Some(Page::Repos) && self.gh == GhList::Idle {
+            at(0);
+        }
+        if let Some(t) = &self.toast {
+            at(t.until_ms.saturating_sub(self.now_ms));
+        }
+        if self.page() == Some(Page::Agents) && !self.claude_found() {
+            at(RECHECK_MS.saturating_sub(self.now_ms.saturating_sub(self.last_detect_ms)));
+        }
+        d
+    }
+
     pub fn claude_found(&self) -> bool {
         matches!(self.detected.claude, Claude::Found { .. })
     }

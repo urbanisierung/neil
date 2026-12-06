@@ -137,6 +137,37 @@ pub fn output_pending() {
     }
 }
 
+/// Data the board shows changed outside the bus: a write to the database (this process or
+/// another one), a registry or config file, a deep link, a workflow log line. The GUI
+/// re-reads the board on it instead of every second. Pings coalesce.
+fn data() -> &'static tokio::sync::Notify {
+    static N: tokio::sync::Notify = tokio::sync::Notify::const_new();
+    &N
+}
+
+/// Note a change of board data (cheap; never blocks).
+pub fn data_changed() {
+    data().notify_one();
+}
+
+/// Wait until board data changed since the last wait returned.
+pub async fn data_changed_ready() {
+    data().notified().await;
+}
+
+static DATA_WATCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The file watcher behind [`data_changed`] is running. Until it is (or when it failed),
+/// the GUI keeps reading the board every second.
+pub fn set_data_watch(ok: bool) {
+    DATA_WATCH.store(ok, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// See [`set_data_watch`].
+pub fn data_watch() -> bool {
+    DATA_WATCH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Wait until terminal output was fed since the last wait returned.
 pub async fn output_ready() {
     out().notified().await;

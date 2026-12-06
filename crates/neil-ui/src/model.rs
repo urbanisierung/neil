@@ -872,6 +872,16 @@ fn same_but_age(x: &SessionView, y: &SessionView) -> bool {
         && *last_seen == y.last_seen
 }
 
+/// Seconds until [`fmt_age`] of an age `secs` old prints something else.
+pub fn age_flip_in(secs: u64) -> u64 {
+    match secs {
+        0..60 => 1,
+        60..3600 => 60 - secs % 60,
+        3600..86400 => 3600 - secs % 3600,
+        _ => 86400 - secs % 86400,
+    }
+}
+
 /// The bucket [`fmt_age`] shows for an age (equal buckets print the same text).
 pub fn age_shown(secs: u64) -> (u8, u64) {
     match secs {
