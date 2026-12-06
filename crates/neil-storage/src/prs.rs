@@ -12,6 +12,9 @@ pub struct PrTrackerRow {
     pub updated_at: i64,
 }
 
+/// `(repo, number, stage, session title, updated_at)` for search.
+pub type PrSearchRow = (String, u64, String, String, i64);
+
 impl Db {
     pub fn upsert_pr(&self, p: &PrTrackerRow) -> Result<()> {
         self.conn().execute(
@@ -23,9 +26,30 @@ impl Db {
         )?;
         Ok(())
     }
+    /// Every tracked PR as `(repo, number, stage, session title, updated_at)`, newest first
+    /// (search; read connection, capped).
+    pub fn pr_search_rows(&self, limit: usize) -> Result<Vec<PrSearchRow>> {
+        let c = self.rconn();
+        let mut st = c.prepare_cached(
+            "SELECT p.repo,p.number,p.stage,COALESCE(s.title,''),p.updated_at FROM pr_trackers p
+             LEFT JOIN sessions s ON s.id=p.session_id ORDER BY p.updated_at DESC LIMIT ?1",
+        )?;
+        let rows = st
+            .query_map([i64::try_from(limit).unwrap_or(i64::MAX)], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get::<_, i64>(1)? as u64,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
     pub fn prs_for(&self, id: &SessionId) -> Result<Vec<PrTrackerRow>> {
-        let c = self.conn();
-        let mut st = c.prepare("SELECT session_id,repo,number,stage,problems,snapshot,updated_at FROM pr_trackers WHERE session_id=?1 ORDER BY id")?;
+        let c = self.rconn();
+        let mut st = c.prepare_cached("SELECT session_id,repo,number,stage,problems,snapshot,updated_at FROM pr_trackers WHERE session_id=?1 ORDER BY id")?;
         let rows = st
             .query_map([id.as_str()], |r| {
                 Ok((

@@ -1,6 +1,8 @@
 use neil_core::ConfigError;
-use neil_core::config::{Config, docs, load_str};
-use neil_core::onboard::write::{Edits, HEADER, Mode, WriteError, render, write};
+use neil_core::config::{Config, GuardCeiling, ValidateCtx, docs, load_str, validate};
+use neil_core::onboard::write::{
+    Edits, HEADER, Mode, WriteError, key_path_at, render, render_repair, write,
+};
 use std::collections::BTreeSet;
 
 fn ok(_: &Config) -> Result<(), Vec<ConfigError>> {
@@ -189,7 +191,134 @@ fn header_is_first_line() {
         sets: vec![("notify.enabled".into(), toml::Value::Boolean(false))],
         add_repos: vec!["o/r".into()],
         remove_repos: vec![],
+        repo_paths: vec![],
+        remove: vec![],
+        ops: vec![],
     };
     let t = render(None, &e, Mode::New, &|_| Ok(())).unwrap();
     assert!(t.starts_with(HEADER), "{t}");
+}
+
+const CEIL: GuardCeiling = GuardCeiling {
+    verbs: &["answer", "approve", "pin"],
+    shapes: &["gh_pr_comment", "gh_pr_auto_merge"],
+    fields: &["title", "light", "state", "repo", "pr"],
+    overlay: &["pin", "mute", "note", "snooze"],
+};
+fn full(c: &Config) -> Result<(), Vec<ConfigError>> {
+    validate(
+        c,
+        &ValidateCtx {
+            ceiling: &CEIL,
+            compile_expr: &|_| Ok(()),
+        },
+    )
+}
+
+const BROKEN: &str = "# top\n[global]\nmax_concurrent_sessions = 3 # keep\nbogus = 1\n\n\
+# work profile\n[profiles.work]\nnotify = [\"os\", \"slack\"] # mine\ndefault_location = \"local\"\n\n\
+[[repos]]\nslug = \"a/b\"\n\n[[repos]]\nslug = \"c/d\"\nwhat = \"x\"\n";
+
+#[test]
+fn key_path_at_nested_and_arrays() {
+    assert_eq!(key_path_at(BROKEN, 4, 1).as_deref(), Some("global.bogus"));
+    assert_eq!(key_path_at(BROKEN, 16, 1).as_deref(), Some("repos[1].what"));
+    assert_eq!(
+        key_path_at(BROKEN, 8, 1).as_deref(),
+        Some("profiles.work.notify")
+    );
+    assert_eq!(key_path_at(BROKEN, 1, 1), None);
+    let dotted = "a.b.c = 1\n[x]\ny = { z = 2 }\n";
+    assert_eq!(key_path_at(dotted, 1, 5).as_deref(), Some("a.b.c"));
+    assert_eq!(key_path_at(dotted, 3, 7).as_deref(), Some("x.y.z"));
+}
+
+#[test]
+fn remove_keeps_everything_else() {
+    let e = Edits {
+        remove: vec!["global.bogus".into(), "repos[1].what".into()],
+        ..Edits::default()
+    };
+    let t = render_repair(BROKEN, &e, &full).unwrap();
+    let want = BROKEN
+        .replace("bogus = 1\n", "")
+        .replace("what = \"x\"\n", "");
+    assert_eq!(t, want);
+}
+
+#[test]
+fn set_by_array_index() {
+    let e = Edits {
+        sets: vec![("repos[0].path".into(), s("~/src/b"))],
+        ..Edits::default()
+    };
+    let old = "# r\n[[repos]]\nslug = \"a/b\" # one\n\n[[repos]]\nslug = \"c/d\"\n";
+    let t = render(Some(old), &e, Mode::Edit, &full).unwrap();
+    let c = load_str(&t).unwrap();
+    assert_eq!(c.repos[0].path.as_deref(), Some("~/src/b"));
+    assert_eq!(c.repos[1].path, None);
+    assert!(
+        t.starts_with("# r\n[[repos]]\nslug = \"a/b\" # one\n"),
+        "{t}"
+    );
+}
+
+#[test]
+fn repair_may_stay_invalid_but_never_worse() {
+    // Removing one unknown key leaves the others (and the slack bridge): still broken, but
+    // nothing new, so the repair is accepted.
+    let e = Edits {
+        remove: vec!["global.bogus".into()],
+        ..Edits::default()
+    };
+    let t = render_repair(BROKEN, &e, &full).unwrap();
+    assert!(load_str(&t).is_err());
+    // A repair that adds a problem is refused.
+    let e = Edits {
+        sets: vec![("global.default_environment".into(), s("nope"))],
+        ..Edits::default()
+    };
+    assert!(matches!(
+        render_repair(BROKEN, &e, &full),
+        Err(WriteError::Invalid(_))
+    ));
+    // Removing a missing path is a conflict, not a silent no-op.
+    let e = Edits {
+        remove: vec!["global.nothing".into()],
+        ..Edits::default()
+    };
+    assert!(matches!(
+        render_repair(BROKEN, &e, &full),
+        Err(WriteError::Conflict(..))
+    ));
+}
+
+#[test]
+fn repairs_in_sequence_reach_valid() {
+    let mut t = BROKEN.to_string();
+    for e in [
+        Edits {
+            remove: vec!["global.bogus".into()],
+            ..Edits::default()
+        },
+        Edits {
+            remove: vec!["repos[1].what".into()],
+            ..Edits::default()
+        },
+        Edits {
+            sets: vec![(
+                "profiles.work.notify".into(),
+                toml::Value::Array(vec![s("os")]),
+            )],
+            ..Edits::default()
+        },
+    ] {
+        t = render_repair(&t, &e, &full).unwrap();
+    }
+    full(&load_str(&t).unwrap()).unwrap();
+    assert!(t.contains("max_concurrent_sessions = 3 # keep\n"));
+    assert!(
+        t.contains("# work profile\n[profiles.work]\nnotify = [\"os\"] # mine\n"),
+        "{t}"
+    );
 }

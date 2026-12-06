@@ -369,9 +369,26 @@ impl Engine {
                             redact,
                             sessions: &sessions,
                         };
+                        let before = sessions.lock().expect("lock").len();
                         let r = match tokio::time::timeout(timeout, kind.run(&cx)).await {
                             Ok(r) => r,
-                            Err(_) => Err(format!("timed out after {}s", timeout.as_secs())),
+                            Err(_) => {
+                                // Stop the sessions this attempt started, not just fail the step.
+                                let mine: Vec<String> =
+                                    sessions.lock().expect("lock")[before..].to_vec();
+                                for id in mine {
+                                    match self.host.terminate(&id).await {
+                                        Ok(()) => {
+                                            log.line(sid, &format!("session {id} terminated"))
+                                        }
+                                        Err(e) => log.line(
+                                            sid,
+                                            &format!("session {id} not terminated: {e}"),
+                                        ),
+                                    }
+                                }
+                                Err(format!("timed out after {}s", timeout.as_secs()))
+                            }
                         };
                         match r {
                             Ok(mut out) => {

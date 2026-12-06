@@ -165,6 +165,8 @@ pub struct InboxRow {
     pub selected: bool,
     /// Answer keys and buttons, only on the highlighted row: the card of that session.
     pub card: Option<DecisionView>,
+    /// Highlighted cloud row that asks to run something locally: its card.
+    pub local: Option<crate::view::LocalCard>,
     pub label: String,
 }
 
@@ -176,6 +178,21 @@ pub struct InboxView {
     pub below: usize,
     /// Where the next answer goes after this one (title), when auto-advance is on.
     pub next: Option<String>,
+    /// "Also waiting": what needs you besides a session prompt (see [`crate::needs`]), oldest
+    /// first. Counted in `total`.
+    pub also: Vec<AlsoRow>,
+}
+
+/// A row of the "also waiting" section.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AlsoRow {
+    pub extra: crate::needs::Extra,
+    pub wait_tone: WaitTone,
+    /// The highlighted row of a cloud session that asks to run something locally: its card
+    /// (question, command, buttons). Nothing runs from the card.
+    pub card: Option<crate::view::LocalCard>,
+    pub selected: bool,
+    pub label: String,
 }
 
 /// The overlay's content. `screen` is the live terminal text of a session hosted here,
@@ -208,23 +225,35 @@ pub fn inbox_view(
             let v = find(id)?;
             let sel = i == at;
             let text = screen(id);
-            let mut card = decision_view(&v, text.as_deref(), live(id), km)?;
-            // Terminal text on display goes through the redactor first.
-            card.question = red.redact(&card.question);
-            for o in card.options.iter_mut() {
-                o.label = red.redact(&o.label);
+            // A session that waits without a prompt on a terminal here (a cloud session) is
+            // a plain row: it is counted, so it must be listed.
+            let mut card = decision_view(&v, text.as_deref(), live(id), km);
+            if let Some(card) = card.as_mut() {
+                // Terminal text on display goes through the redactor first.
+                card.question = red.redact(&card.question);
+                for o in card.options.iter_mut() {
+                    o.label = red.redact(&o.label);
+                }
+                // "confirm “label”" quotes the current option.
+                for c in card.choices.iter_mut() {
+                    c.label = red.redact(&c.label);
+                }
             }
-            // "confirm “label”" quotes the current option.
-            for c in card.choices.iter_mut() {
-                c.label = red.redact(&c.label);
-            }
+            let question = card.as_ref().map_or_else(
+                || "Waiting for you in the cloud — open it to answer".to_string(),
+                |c| c.question.clone(),
+            );
+            let options: Vec<String> = card
+                .as_ref()
+                .map(|c| c.options.iter().map(|o| o.label.clone()).collect())
+                .unwrap_or_default();
             let waited = st
                 .inbox_waits
                 .get(id)
                 .map(|t| now.saturating_sub(*t).max(0) as u64);
             let wait = waited.map(fmt_age);
             let context = match (sel, text.as_deref()) {
-                (true, Some(t)) => context_lines(t, &card.question),
+                (true, Some(t)) => context_lines(t, &question),
                 _ => vec![],
             };
             let label = format!(
@@ -242,11 +271,12 @@ pub fn inbox_view(
                 wait,
                 wait_tone: waited.map_or(WaitTone::Normal, wait_tone),
                 context,
-                question: card.question.clone(),
-                options: card.options.iter().map(|o| o.label.clone()).collect(),
+                question,
+                options,
                 selected: sel,
                 // Keys and buttons exist only for the row whose question is expanded.
-                card: sel.then_some(card),
+                local: sel.then(|| crate::view::local_card(st, &v, km)).flatten(),
+                card: card.filter(|_| sel),
                 label,
             })
         })
@@ -254,8 +284,35 @@ pub fn inbox_view(
     let next = next_after(&ids, ids.get(at).unwrap_or(&SessionId::new()))
         .and_then(|n| find(&n))
         .map(|v| v.title);
+    let extras = crate::needs::extras(st, &|id| find(id), now);
+    let also: Vec<AlsoRow> = extras
+        .into_iter()
+        .map(|x| {
+            let selected = x.session.is_some()
+                && x.session == st.selected
+                && matches!(x.kind, crate::needs::Kind::Local);
+            let card = selected
+                .then(|| x.session.as_ref().and_then(find))
+                .flatten()
+                .and_then(|v| crate::view::local_card(st, &v, km));
+            let secs = x.since.map(|t| now.saturating_sub(t).max(0) as u64);
+            AlsoRow {
+                wait_tone: secs.map_or(WaitTone::Normal, wait_tone),
+                label: format!(
+                    "{}: {}, waiting {}",
+                    x.kind.tag(),
+                    x.title,
+                    x.wait.clone().unwrap_or_else(|| "unknown".into())
+                ),
+                card,
+                selected,
+                extra: x,
+            }
+        })
+        .collect();
     InboxView {
-        total: ids.len(),
+        total: crate::needs::total(ids.len(), also.len()),
+        also,
         above: start,
         below: ids.len().saturating_sub(start + rows.len()),
         rows,

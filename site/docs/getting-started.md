@@ -12,7 +12,7 @@ This page takes you from nothing to a first supervised Claude Code cloud session
 Run one command. The full steps for every platform are in [Install and update](install.md).
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.sh | sh
+curl -fsSL https://github.com/urbanisierung/neil/releases/latest/download/install.sh | sh
 ```
 
 ## Try the demo
@@ -40,7 +40,7 @@ The command exits 0 when the file is fine. It exits 2 and lists every error othe
 
 ## Your first session
 
-Open the new-session wizard with `Ctrl+K`, pick a repo, then type the task. Or use the CLI:
+Open the new-session dialog with `Ctrl+K`, pick a repo, then type the prompt (`Enter` moves on, `Ctrl+Enter` starts with the defaults, `Esc` closes). Or use the CLI:
 
 ```sh
 neil spawn --repo owner/repo --task "Fix the flaky login test"
@@ -52,7 +52,7 @@ If more sessions run than `max_concurrent_sessions` allows, the rest wait in a F
 
 Neil has three panes: the fleet, a live terminal, and an inspector.
 
-![Fleet with a decision card](../../docs/screenshots/02-fleet.png)
+![Sessions list with a decision card](../../docs/screenshots/02-fleet.png)
 
 1. Red means a session needs you. Nothing else is loud.
 2. Press `g` to jump to the next session that needs you.

@@ -8,11 +8,12 @@ use super::{
     answers::Answers,
     detect::{Claude, Detected},
     probe::Probe,
+    status::Page,
 };
 use crate::config::Source;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io::Write,
     path::{Path, PathBuf},
 };
@@ -24,13 +25,12 @@ pub const FILE: &str = "onboarding.toml";
 pub const MAX_BYTES: u64 = 64 * 1024;
 
 /// Every step in the order setup shows them.
-pub const ALL_STEPS: [Step; 10] = [
+pub const ALL_STEPS: [Step; 9] = [
     Step::Claude,
     Step::Location,
     Step::Repos,
     Step::Notify,
     Step::Gh,
-    Step::Slack,
     Step::Narro,
     Step::Web,
     Step::Backup,
@@ -45,7 +45,6 @@ pub fn step_name(s: Step) -> &'static str {
         Step::Repos => "repos",
         Step::Notify => "notify",
         Step::Gh => "gh",
-        Step::Slack => "slack",
         Step::Narro => "narro",
         Step::Web => "web",
         Step::Backup => "backup",
@@ -76,6 +75,9 @@ pub struct State {
     pub seen_plan: bool,
     /// Answers given so far, restored when setup is reopened.
     pub draft: Option<Answers>,
+    /// Setup pages the user skipped (`Page::name`); unknown names are dropped on load.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    skipped_pages: BTreeSet<String>,
 }
 
 impl State {
@@ -107,6 +109,19 @@ impl State {
         }
     }
 
+    /// Skip a setup page; its optional items show as skipped.
+    pub fn skip_page(&mut self, p: Page) {
+        self.skipped_pages.insert(p.name().into());
+    }
+
+    pub fn unskip_page(&mut self, p: Page) {
+        self.skipped_pages.remove(p.name());
+    }
+
+    pub fn page_skipped(&self, p: Page) -> bool {
+        self.skipped_pages.contains(p.name())
+    }
+
     /// Optional steps still open.
     pub fn remaining(&self) -> usize {
         ALL_STEPS
@@ -130,6 +145,8 @@ impl State {
         let mut st: State = toml::from_str(&text).unwrap_or_default();
         st.steps
             .retain(|k, _| ALL_STEPS.iter().any(|s| step_name(*s) == k));
+        st.skipped_pages
+            .retain(|k| Page::ALL.iter().any(|p| p.name() == k));
         st
     }
 

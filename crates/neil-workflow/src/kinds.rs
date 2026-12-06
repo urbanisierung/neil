@@ -109,13 +109,19 @@ pub fn vars(ctx: &Value) -> Vars {
 
 // ---- claude ---------------------------------------------------------------
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ClaudeP {
+    /// The task for Claude; `${{ ... }}` templates allowed.
     prompt: String,
+    /// Repository the session works in, as `owner/name`.
     repo: Option<String>,
+    /// Environment id (`[[environments]]`) the session runs in.
     env: Option<String>,
+    /// Session title shown in the fleet list.
     title: Option<String>,
+    /// Profile name (literal); absent ⇒ the run's profile.
     profile: Option<String>,
     /// `local` | `cloud` (a literal: anything else fails to parse). Absent ⇒ the profile's
     /// `default_location`.
@@ -123,6 +129,8 @@ struct ClaudeP {
     location: Option<neil_core::Location>,
     /// Working directory of a local session; literal, never templated.
     dir: Option<String>,
+    /// `claude` | `opencode`; absent ⇒ the profile's `default_agent`. Literal.
+    agent: Option<neil_core::Agent>,
 }
 fn opt(s: Option<String>) -> Option<String> {
     s.filter(|s| !s.trim().is_empty())
@@ -145,6 +153,13 @@ impl StepKind for Claude {
             return Err("profile must be a literal name (templating refused)".into());
         }
         // Where the agent runs (and on which directory of this machine) is reviewed too.
+        // opencode runs local sessions only: say `where = "local"`, so a profile whose
+        // default location is the cloud cannot turn the step into a run-time failure.
+        if c.agent == Some(neil_core::Agent::Opencode)
+            && c.location != Some(neil_core::Location::Local)
+        {
+            return Err("agent = \"opencode\" needs where = \"local\" (no cloud mode)".into());
+        }
         if let Some(d) = &c.dir {
             if d.contains("${{") {
                 return Err("dir must be a literal path (templating refused)".into());
@@ -166,8 +181,10 @@ impl StepKind for Claude {
             (Some(neil_core::Location::Cloud), _) => "in the cloud".into(),
             (None, _) => "where the profile defaults to".into(),
         };
+        let who = c.agent.map_or("Claude".to_string(), |a| a.to_string());
         format!(
-            "start a Claude session {at} in {} under {} and wait: {:?}",
+            "start a {} session {at} in {} under {} and wait: {:?}",
+            who,
             c.repo.as_deref().unwrap_or("(no repo)"),
             opt(c.profile)
                 .map(|p| format!("profile {p:?}"))
@@ -187,6 +204,7 @@ impl StepKind for Claude {
                 profile: opt(c.profile),
                 location: c.location,
                 dir: opt(c.dir),
+                agent: c.agent,
             })
             .await?;
         cx.sessions.lock().expect("lock").push(id.clone());
@@ -196,6 +214,19 @@ impl StepKind for Claude {
             let st = cx.host.session_state(&id).await?;
             if st.ended {
                 break st;
+            }
+            // Interactive claude never exits after its turn: a finished turn is the end of
+            // the step, and the step ends its session (a prompt or blocking screen is not).
+            if st.turn_done {
+                (cx.log)(&format!("session {id} finished its turn"));
+                if let Err(e) = cx.host.terminate(&id).await {
+                    (cx.log)(&format!("session {id} not stopped: {e}"));
+                }
+                let mut o = Outputs::new();
+                o.insert("session_id".into(), json!(id));
+                o.insert("status".into(), json!("done"));
+                o.insert("exit_code".into(), Value::Null);
+                return Ok(o);
             }
             tokio::time::sleep(cx.host.poll()).await;
         };
@@ -213,32 +244,47 @@ impl StepKind for Claude {
 
 // ---- run ------------------------------------------------------------------
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(untagged)]
+/// An environment variable value: text, or `{ secret = "name" }` from `neil secret set`.
 enum EnvSpec {
     Plain(String),
     Secret(SecretRef),
 }
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SecretRef {
+    /// Name of a secret stored with `neil secret set` (the value never appears in a file).
     secret: String,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RunP {
+    /// Program and arguments on every OS; no shell is added.
     argv: Option<Vec<String>>,
+    /// argv on Linux only (wins over `argv_unix` and `argv`).
     argv_linux: Option<Vec<String>>,
+    /// argv on macOS only (wins over `argv_unix` and `argv`).
     argv_macos: Option<Vec<String>>,
+    /// argv on Linux and macOS (wins over `argv`).
     argv_unix: Option<Vec<String>>,
+    /// argv on Windows only (wins over `argv`).
     argv_windows: Option<Vec<String>>,
+    /// Working directory of the program.
     cwd: Option<String>,
+    /// Extra environment variables; secrets only as `{ secret = "name" }`.
     #[serde(default)]
     env: BTreeMap<String, EnvSpec>,
+    /// Parse stdout as JSON into the `json` output.
     #[serde(default)]
     json: bool,
+    /// Exit codes that count as success (default `[0]`).
     ok_codes: Option<Vec<i32>>,
+    /// Names of variables of Neil's own environment to pass through.
     #[serde(default)]
     inherit_env: Vec<String>,
 }
@@ -428,6 +474,33 @@ fn templating_refused(argv: &[String]) -> Option<String> {
 fn looks_like_option(s: &str) -> bool {
     s.starts_with('-') || (cfg!(windows) && s.starts_with('/'))
 }
+/// Git remote-helper syntax (`ext::sh -c …`, `fd::3`): `<transport>::<address>` makes git
+/// run a helper program, so a templated value of this shape is code execution.
+fn looks_like_transport(s: &str) -> bool {
+    s.split_once("::").is_some_and(|(t, _)| {
+        !t.is_empty()
+            && t.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+    })
+}
+/// A templated `cwd` must render to an existing directory without `..` components.
+fn check_cwd(raw: Option<&str>, rendered: &str) -> Result<(), String> {
+    if !raw.is_some_and(template::has_template) || rendered.is_empty() {
+        return Ok(());
+    }
+    let p = std::path::Path::new(rendered);
+    if p.components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("templated cwd must not contain `..`".into());
+    }
+    if !p.is_dir() {
+        return Err(format!(
+            "templated cwd {rendered:?} is not an existing directory"
+        ));
+    }
+    Ok(())
+}
 /// Run-time check of the rendered argv against its source: a templated element must not
 /// turn into an option unless it follows a literal `--`.
 fn check_rendered(raw: &[String], rendered: &[String]) -> Result<(), String> {
@@ -436,6 +509,12 @@ fn check_rendered(raw: &[String], rendered: &[String]) -> Result<(), String> {
     }
     let mut after_dd = false;
     for (i, (r, v)) in raw.iter().zip(rendered).enumerate().skip(1) {
+        if template::has_template(r) && looks_like_transport(v) {
+            return Err(format!(
+                "argv[{i}] {r:?} renders to a git transport ({:?}); refused",
+                v.chars().take(40).collect::<String>()
+            ));
+        }
         if r == "--" {
             after_dd = true;
             continue;
@@ -541,6 +620,9 @@ impl StepKind for Run {
             return Err(why);
         }
         check_rendered(raw_argv, &argv)?;
+        if let Some(d) = &r.cwd {
+            check_cwd(raw.cwd.as_deref(), d)?;
+        }
         if let Some(k) = r.inherit_env.iter().find(|k| reserved_inherit(k)) {
             return Err(format!("inherit_env {k:?} is reserved"));
         }
@@ -589,13 +671,18 @@ impl StepKind for Run {
 
 // ---- wait -----------------------------------------------------------------
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WaitP {
+    /// Fixed wait, for example `5m`.
     #[serde(rename = "for")]
     dur: Option<String>,
+    /// CEL condition polled until true (or the step `timeout`).
     until: Option<String>,
+    /// Poll interval for `until` (default `30s`).
     every: Option<String>,
+    /// Pull request `owner/name#number` read on each poll (`pr.state`, `pr.checks`).
     pr: Option<String>,
 }
 
@@ -668,11 +755,15 @@ impl StepKind for Wait {
 
 // ---- answer ---------------------------------------------------------------
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AnswerP {
+    /// Id of a session this run started, e.g. `${{ steps.fix.outputs.session_id }}`.
     session: String,
+    /// What to type: `y`, `n`, `enter` or `1`-`9`.
     answer: String,
+    /// CEL over `question`; false ⇒ nothing is typed.
     when: Option<String>,
 }
 const ANSWERS: &[&str] = &[
@@ -733,10 +824,13 @@ impl StepKind for Answer {
 
 // ---- notify ---------------------------------------------------------------
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NotifyP {
+    /// Notification title.
     title: String,
+    /// Notification body.
     #[serde(default)]
     text: String,
 }
@@ -767,11 +861,15 @@ impl StepKind for Notify {
 
 // ---- gh -------------------------------------------------------------------
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GhP {
+    /// `view` or `checks` (read), `comment` or `auto_merge` (write).
     action: String,
+    /// Pull request as `owner/name#number`.
     pr: String,
+    /// Comment text (`comment` only).
     body: Option<String>,
 }
 
@@ -987,6 +1085,30 @@ bogus = 1"#))
         );
     }
     #[test]
+    fn run_rendered_transport_values_refused() {
+        let v = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let raw = v(&["git", "fetch", "--", "${{ inputs.r }}"]);
+        let e = check_rendered(&raw, &v(&["git", "fetch", "--", "ext::sh -c id"])).unwrap_err();
+        assert!(e.contains("transport"), "{e}");
+        assert!(check_rendered(&raw, &v(&["git", "fetch", "--", "fd::3"])).is_err());
+        assert!(check_rendered(&raw, &v(&["git", "fetch", "--", "https://h/r.git"])).is_ok());
+        assert!(check_rendered(&raw, &v(&["git", "fetch", "--", "a:b"])).is_ok());
+        // A literal transport is the author's choice.
+        let lit = v(&["git", "fetch", "ext::x"]);
+        assert!(check_rendered(&lit, &lit).is_ok());
+    }
+    #[test]
+    fn templated_cwd_must_be_existing_dir_without_dotdot() {
+        let t = Some("${{ inputs.dir }}");
+        let d = std::env::temp_dir();
+        assert!(check_cwd(t, d.to_str().unwrap()).is_ok());
+        assert!(check_cwd(t, "/nonexistent-neil-dir").is_err());
+        let up = format!("{}/..", d.display());
+        assert!(check_cwd(t, &up).unwrap_err().contains(".."));
+        // A literal cwd is the author's own.
+        assert!(check_cwd(Some("/nonexistent-neil-dir"), "/nonexistent-neil-dir").is_ok());
+    }
+    #[test]
     fn run_rendered_options_and_reserved_names() {
         let v = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         let raw = v(&["git", "fetch", "${{ inputs.r }}"]);
@@ -1074,5 +1196,133 @@ answer = "y"
 when = "question.contains('tests')""#))
                 .is_ok()
         );
+    }
+}
+
+/// JSON Schema of one `[[step]]`: the common fields plus the params of each built-in kind
+/// (`crates/neil-schema` writes it into docs/neil.schema.json).
+#[cfg(feature = "schema")]
+pub mod schema {
+    use super::*;
+    use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+    use serde_json::{Map, Value as J};
+
+    fn params<T: JsonSchema>(g: &mut SchemaGenerator) -> Schema {
+        T::json_schema(g)
+    }
+
+    /// The built-in kinds with their params schema, in registry order.
+    pub fn kinds(g: &mut SchemaGenerator) -> Vec<(&'static str, &'static str, Schema)> {
+        vec![
+            (
+                "claude",
+                "Start a Claude Code session and wait until its turn ends.",
+                params::<ClaudeP>(g),
+            ),
+            (
+                "run",
+                "Run a program by argv (no shell is added).",
+                params::<RunP>(g),
+            ),
+            (
+                "wait",
+                "Wait a fixed time (`for`) or until a CEL condition (`until`) holds.",
+                params::<WaitP>(g),
+            ),
+            (
+                "answer",
+                "Answer the pending prompt of a session this run started.",
+                params::<AnswerP>(g),
+            ),
+            (
+                "notify",
+                "Show a desktop notification.",
+                params::<NotifyP>(g),
+            ),
+            (
+                "gh",
+                "Read or write a GitHub pull request through the checked writer.",
+                params::<GhP>(g),
+            ),
+        ]
+    }
+
+    fn common() -> Map<String, J> {
+        let s = |d: &str| serde_json::json!({ "type": "string", "description": d });
+        let mut m = Map::new();
+        m.insert(
+            "id".into(),
+            s("Unique step id; outputs are `steps.<id>.outputs`."),
+        );
+        m.insert(
+            "if".into(),
+            s("CEL condition; the step is skipped when false."),
+        );
+        m.insert(
+            "timeout".into(),
+            s("Step time limit (`90s`, `10m`, `2h`); default `[defaults] timeout`."),
+        );
+        m.insert("retries".into(), serde_json::json!({ "type": "integer", "minimum": 0, "default": 0, "description": "Extra attempts after a failure." }));
+        m.insert("backoff".into(), serde_json::json!({ "type": "string", "default": "10s", "description": "Wait between attempts." }));
+        m.insert("continue_on_error".into(), serde_json::json!({ "type": "boolean", "default": false, "description": "Run the next steps even when this one fails." }));
+        m
+    }
+
+    impl JsonSchema for crate::def::Step {
+        fn schema_name() -> std::borrow::Cow<'static, str> {
+            "Step".into()
+        }
+        fn json_schema(g: &mut SchemaGenerator) -> Schema {
+            let names: Vec<&str> = kinds(g).iter().map(|k| k.0).collect();
+            let mut branches: Vec<J> = kinds(g)
+                .into_iter()
+                .map(|(kind, about, p)| {
+                    let mut p = p.to_value();
+                    let o = p.as_object_mut().expect("params are an object");
+                    let props = o
+                        .entry("properties")
+                        .or_insert_with(|| J::Object(Map::new()))
+                        .as_object_mut()
+                        .expect("properties");
+                    for (k, v) in common() {
+                        props.entry(k).or_insert(v);
+                    }
+                    props.insert(
+                        "kind".into(),
+                        serde_json::json!({
+                            "const": kind,
+                            "description": format!("Step kind (`{}`, or one a plugin adds). `{kind}`: {about}", names.join("`, `")),
+                        }),
+                    );
+                    let req = o
+                        .entry("required")
+                        .or_insert_with(|| J::Array(vec![]))
+                        .as_array_mut()
+                        .expect("required");
+                    req.insert(0, J::from("kind"));
+                    req.insert(0, J::from("id"));
+                    o.insert("title".into(), J::from(format!("kind = \"{kind}\"")));
+                    o.insert("description".into(), J::from(about));
+                    o.insert("additionalProperties".into(), J::Bool(false));
+                    p
+                })
+                .collect();
+            let mut props = common();
+            props.insert(
+                "kind".into(),
+                serde_json::json!({ "type": "string", "not": { "enum": names }, "description": "A step kind added by a plugin; its params are checked by the plugin." }),
+            );
+            branches.push(serde_json::json!({
+                "title": "plugin step kind",
+                "type": "object",
+                "required": ["id", "kind"],
+                "properties": props,
+            }));
+            json_schema!({
+                "type": "object",
+                "description": "One `[[step]]`: `id`, `kind` and that kind's params. Steps run in order.",
+                "oneOf": branches,
+            })
+        }
     }
 }

@@ -1,0 +1,26 @@
+[package]
+name = "buildkite"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+# cdylib: the wasm component. `cargo test` still runs the unit tests natively.
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# The WIT is read from the neil source tree; copy `wit-v2/` next to this crate to build
+# it elsewhere.
+wit-bindgen = "0.63"
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1
+panic = "abort"
+
+# Its own workspace: this crate is built for wasm32-wasip2, not with neil.
+[workspace]

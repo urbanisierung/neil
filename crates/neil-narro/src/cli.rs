@@ -298,6 +298,8 @@ mod tests {
 
     #[tokio::test]
     async fn missing_binary_is_a_spawn_error() {
+        #[cfg(unix)]
+        let _serial = FORKS.lock().await;
         let d = tempfile::tempdir().unwrap();
         let c = CliNarro::new("/nonexistent/narro", Duration::from_secs(5));
         let job = Job {
@@ -309,6 +311,13 @@ mod tests {
         };
         assert!(matches!(c.run(&job).await, Err(NarroError::Spawn(_))));
     }
+
+    /// Tests that write an executable stub or fork run one at a time. Linux refuses to exec a
+    /// file while any process holds it open for writing, and a child forked by a concurrent
+    /// test in the window between our `write` and its `exec` inherits that descriptor: the
+    /// spawn then fails with ETXTBSY ("Text file busy") and the stub never runs.
+    #[cfg(unix)]
+    static FORKS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     #[cfg(unix)]
     fn stub(dir: &Path, body: &str) -> PathBuf {
@@ -340,6 +349,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn chatty_child_does_not_block() {
+        let _serial = FORKS.lock().await;
         let bin_dir = tempfile::tempdir().unwrap();
         let work = tempfile::tempdir().unwrap();
         let b = stub(
@@ -359,6 +369,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn background_child_holding_stdout_is_not_waited_for() {
+        let _serial = FORKS.lock().await;
         let bin_dir = tempfile::tempdir().unwrap();
         let work = tempfile::tempdir().unwrap();
         // `start` leaves a process behind that keeps stdout open (like the explore daemon).
@@ -376,6 +387,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn failed_or_timed_out_start_is_followed_by_a_stop() {
+        let _serial = FORKS.lock().await;
         for body in [
             r#"case "$2" in start) sleep 10 ;; esac; exit 0"#,
             r#"case "$2" in start) echo nope; exit 1 ;; esac; exit 0"#,
@@ -393,6 +405,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn findings_fifo_is_refused_without_blocking() {
+        let _serial = FORKS.lock().await;
         let d = tempfile::tempdir().unwrap();
         let id = ExploreId::new("abc").unwrap();
         let dir = d.path().join(".narro/explore/abc");

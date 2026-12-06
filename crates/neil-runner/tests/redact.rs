@@ -68,3 +68,213 @@ fn json_deep() {
     assert_eq!(v["nested"]["ok"], "fine");
     assert_eq!(v["nested"]["github_token"], "[REDACTED]");
 }
+
+#[test]
+fn web_launch_token_redacted() {
+    let r = Redactor::default();
+    let tok = "0123456789abcdef".repeat(4);
+    let out = r.redact(&format!("open http://127.0.0.1:7341/auth/{tok} now"));
+    assert!(!out.contains(&tok), "{out}");
+    assert!(out.contains("/auth/[REDACTED]"), "{out}");
+    let cookie = r.redact(&format!("Cookie: neil_token_7341={tok}"));
+    assert!(!cookie.contains(&tok), "{cookie}");
+}
+
+#[test]
+fn registered_secret_masked_by_every_redactor() {
+    // Built before the secret is known: still masks it (one shared set).
+    let early = Redactor::default();
+    let v = "q9Zt7unprefixedValueKx2";
+    register_secret(v);
+    let late = Redactor::default();
+    for r in [&early, &late] {
+        let out = r.redact(&format!("auth failed for {v}!"));
+        assert!(!out.contains(v), "{out}");
+        assert!(out.contains("[REDACTED]"), "{out}");
+    }
+    let mut j = serde_json::json!({ "error": format!("x {v} y"), "n": [v] });
+    early.redact_json(&mut j);
+    assert!(!j.to_string().contains(v), "{j}");
+}
+
+#[test]
+fn resolving_a_secret_registers_it() {
+    let v = "Hq3resolvedFromStdinZ8";
+    let _s = Secret::from_reader_line(&mut format!("{v}\n").as_bytes()).unwrap();
+    let out = Redactor::default().redact(&format!("echo {v}"));
+    assert!(!out.contains(v), "{out}");
+}
+
+#[test]
+fn short_values_are_not_registered() {
+    // Too short to mask safely: masking would eat ordinary words.
+    register_secret("abc12");
+    assert_eq!(Redactor::default().redact("abc12 stays"), "abc12 stays");
+}
+
+#[test]
+fn secret_named_env_vars_are_registered() {
+    let (tok, plain) = ("envTokValue0p9o8i7u", "notASecretPathValue1");
+    register_env_secrets([
+        ("GH_TOKEN".to_string(), tok.to_string()),
+        ("HOME".to_string(), plain.to_string()),
+    ]);
+    let out = Redactor::default().redact(&format!("{tok} {plain}"));
+    assert!(!out.contains(tok), "{out}");
+    assert!(out.contains(plain), "{out}");
+}
+
+#[test]
+fn http_json_bodies_stay_valid_json() {
+    let r = neil_runner::Redactor::default();
+    let body = r#"{"default_branch":"main","security":{"secret_scanning":{"status":"on"}},"commits":[{"commit":{"message":"fix: token: \"abc\" ghp_abcdefghijklmnop0123"}}]}"#;
+    let raw = format!("HTTP/2.0 200 OK\r\nEtag: W/\"x\"\r\n\r\n{body}");
+    // as text the body breaks
+    assert!(serde_json::from_str::<serde_json::Value>(&r.redact(body)).is_err());
+    let out = r.redact_http(&raw);
+    let json = out.split("\r\n\r\n").nth(1).unwrap();
+    let v: serde_json::Value = serde_json::from_str(json).unwrap();
+    assert_eq!(v["default_branch"], "main");
+    assert!(!out.contains("ghp_abcdefghijklmnop0123"), "{out}");
+    assert!(out.starts_with("HTTP/2.0 200 OK\r\nEtag"));
+    // not HTTP, or not JSON: plain text redaction
+    assert_eq!(
+        r.redact_http("ghp_abcdefghijklmnop0123"),
+        r.redact("ghp_abcdefghijklmnop0123")
+    );
+    assert!(
+        !r.redact_http("HTTP/2.0 200 OK\n\nplain ghp_abcdefghijklmnop0123")
+            .contains("ghp_abc")
+    );
+}
+
+#[test]
+fn space_separated_secret_flag_values_are_masked() {
+    let r = Redactor::default();
+    for (input, leak) in [
+        ("neil run --token abc123", "abc123"),
+        ("tool --api-key abc123 --json", "abc123"),
+        ("tool --api_key abc123", "abc123"),
+        ("tool --password hunter2x", "hunter2x"),
+        ("tool --password \"two words\"", "two words"),
+        ("tool --client-secret 's3 cret'", "s3 cret"),
+        ("tool -token abc123", "abc123"),
+        ("--token abc123", "abc123"),
+        ("a --token one --password two", "two"),
+    ] {
+        let out = r.redact(input);
+        assert!(!out.contains(leak), "{input} -> {out}");
+        assert!(out.contains("[REDACTED]"), "{input} -> {out}");
+    }
+    // Flag name stays readable, later flags survive.
+    assert_eq!(
+        r.redact("tool --api-key abc123 --json"),
+        "tool --api-key [REDACTED] --json"
+    );
+}
+
+#[test]
+fn equals_form_still_masked() {
+    let r = Redactor::default();
+    let out = r.redact("tool --token=abc123 --password=zzz999");
+    assert!(!out.contains("abc123") && !out.contains("zzz999"), "{out}");
+}
+
+#[test]
+fn non_secret_flags_are_not_masked() {
+    let r = Redactor::default();
+    for input in [
+        "tool --port 8080 --profile work",
+        "tool -p 8080",
+        "tool -p work --name demo",
+        "tool --output out.json --verbose",
+        "tool --token-stdin --json",
+        "tool --token",
+        "tool --token --json",
+        "tool --count 5",
+    ] {
+        assert_eq!(r.redact(input), input);
+    }
+}
+
+#[test]
+fn more_credential_formats_redacted() {
+    let r = Redactor::default();
+    let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r";
+    let npm = format!("npm_{}", "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hJ6");
+    let glpat = format!("glpat{}", "-abcdefghij0123456789_-xy");
+    let aiza = format!("AIza{}", "SyA1234567890abcdefghijklmnopqrstuv");
+    let stripe = format!("sk_{}", "live_51HabcdefGHIJKLmnop0123");
+    let rk = format!("rk_{}", "live_51HabcdefGHIJKLmnop0123");
+    let b64 = "dXNlcjpzdXBlcnNlY3JldA==";
+    for (input, leak) in [
+        (format!("token was {jwt} ok"), jwt.to_string()),
+        (
+            format!("xapp{}", "-1-A0123456789-1234567890-abcdef"),
+            "A0123456789".into(),
+        ),
+        (
+            format!("xoxe{}", "-1-abcdefghijklmnop"),
+            "abcdefghijklmnop".into(),
+        ),
+        (
+            format!("xoxe.xoxp{}", "-1-abcdefghijklmnop"),
+            "abcdefghijklmnop".into(),
+        ),
+        (format!("NPM {npm}"), npm.clone()),
+        (format!("gitlab {glpat}"), glpat.to_string()),
+        (format!("key={aiza}"), aiza.clone()),
+        (format!("stripe {stripe}"), stripe.to_string()),
+        (format!("stripe {rk}"), rk.to_string()),
+        (
+            format!("curl -H 'Authorization: Basic {b64}'"),
+            b64.to_string(),
+        ),
+        (format!("authorization=basic {b64}"), b64.to_string()),
+        (
+            "git clone https://bob:hunter2@git.host/x.git".into(),
+            "hunter2".into(),
+        ),
+        (
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\nAAAABG5vbmU".into(),
+            "b3BlbnNzaC1rZXk".into(),
+        ),
+        ("password = \"two words\"".into(), "words".into()),
+        ("secret: 'my long phrase'".into(), "phrase".into()),
+    ] {
+        let out = r.redact(&input);
+        assert!(!out.contains(&leak), "{input:?} -> {out:?}");
+        assert!(out.contains("[REDACTED]"), "{input:?} -> {out:?}");
+    }
+    // A truncated key block masks to the end of the input, not beyond what came before.
+    let out = r.redact("before -----BEGIN RSA PRIVATE KEY-----\nMIIEow\nmore");
+    assert_eq!(out, "before [REDACTED]");
+    // Quoted JSON stays well-formed.
+    assert_eq!(
+        r.redact(r#"{"client_secret":"s3cr3t","x":"y"}"#),
+        r#"{"client_secret":"[REDACTED]","x":"y"}"#
+    );
+    assert_eq!(
+        r.redact("password = \"two words\" ok"),
+        "password = \"[REDACTED]\" ok"
+    );
+}
+
+#[test]
+fn ordinary_text_survives_the_new_patterns() {
+    let r = Redactor::default();
+    for s in [
+        "a basic understanding of the Authorization header",
+        "Basic authentication is used",
+        "commit 3f786850e387550fdab836ed7e6dc881de23001b fixed it",
+        "see https://example.com/a/b?x=1 and http://localhost:3000/path",
+        "mail alice@example.com or ssh://git@github.com/x/y.git",
+        "the eyJ prefix is base64 of {\"",
+        "npm_config_cache is set; glpat- alone; AIza short; sk_live_ x",
+        "-----BEGIN is how a PEM block starts",
+        "the password is required and the token expires",
+        "user:pass is a form; host:8080 is a port; a@b:c",
+    ] {
+        assert_eq!(r.redact(s), s);
+    }
+}

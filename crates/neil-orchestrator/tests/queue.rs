@@ -51,3 +51,35 @@ async fn terminate_queued_never_starts() {
     assert_eq!(h.db.get_session(&b).unwrap().status, Terminated);
     assert_eq!(h.fake.spawned().len(), 1);
 }
+
+#[tokio::test]
+async fn gate_wait_keeps_work_queued_and_a_later_tick_starts_it() {
+    use neil_orchestrator::queue::QueueGate;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    let h = harness(cfg(), vec![]);
+    let open = Arc::new(AtomicBool::new(false));
+    let o2 = open.clone();
+    h.o.set_queue_gate(Arc::new(move |_cfg, _profile, _now| {
+        if o2.load(SeqCst) {
+            QueueGate::Go
+        } else {
+            QueueGate::Wait {
+                until: Some(i64::MAX),
+                why: "5h limit reached".into(),
+            }
+        }
+    }));
+    let a = h.o.spawn(req("a")).await.unwrap(); // returns at once: Wait never blocks
+    assert_eq!(h.db.get_session(&a).unwrap().status, Queued);
+    assert!(h.fake.spawned().is_empty());
+    h.o.tick().await; // still waiting: re-checked, not started
+    assert_eq!(h.db.get_session(&a).unwrap().status, Queued);
+    // A queued session can still be ended while it waits.
+    let b = h.o.spawn(req("b")).await.unwrap();
+    h.o.terminate(&b).await.unwrap();
+    assert_eq!(h.db.get_session(&b).unwrap().status, Terminated);
+    open.store(true, SeqCst);
+    h.o.tick().await;
+    assert_eq!(h.db.get_session(&a).unwrap().status, Running);
+}

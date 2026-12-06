@@ -160,7 +160,8 @@ fn answer_goes_to_the_highlighted_session_then_advances_and_holds() {
     st.selected = Some(sid("w"));
     reduce(&mut st, ToggleInbox, &ctx!(c, v));
     st.jumped = false; // the 0.8 s hold of the opening has run out
-    let cmds = reduce(&mut st, AnswerOption(1), &ctx!(c, v));
+    reduce(&mut st, AnswerOption(1), &ctx!(c, v)); // D1: select
+    let cmds = reduce(&mut st, AnswerEnter, &ctx!(c, v));
     assert_eq!(
         answered(&cmds),
         ["b"],
@@ -188,7 +189,8 @@ fn answer_goes_to_the_highlighted_session_then_advances_and_holds() {
     assert_eq!(km.resolve_in(&y, &st, true), None);
     // once the hold is over, the next answer goes to a
     st.jumped = false;
-    let cmds = reduce(&mut st, AnswerOption(2), &ctx!(c, v));
+    reduce(&mut st, AnswerOption(2), &ctx!(c, v)); // D1: select
+    let cmds = reduce(&mut st, AnswerEnter, &ctx!(c, v));
     assert_eq!(answered(&cmds), ["a"]);
     assert_eq!(st.selected, Some(sid("c")));
 }
@@ -199,12 +201,14 @@ fn advance_setting_works_outside_the_inbox_too_and_is_off_by_default() {
     let mut st = state(&v);
     wait(&mut st, 100, 900);
     st.selected = Some(sid("a"));
-    let cmds = reduce(&mut st, AnswerOption(1), &ctx!(c, v));
+    reduce(&mut st, AnswerOption(1), &ctx!(c, v)); // D1: select
+    let cmds = reduce(&mut st, AnswerEnter, &ctx!(c, v));
     assert_eq!(answered(&cmds), ["a"]);
     assert_eq!(st.selected, Some(sid("a")), "stays without the setting");
     reduce(&mut st, ToggleAdvance, &ctx!(c, v));
     assert!(st.advance);
-    let cmds = reduce(&mut st, AnswerOption(1), &ctx!(c, v));
+    reduce(&mut st, AnswerOption(1), &ctx!(c, v)); // D1: select
+    let cmds = reduce(&mut st, AnswerEnter, &ctx!(c, v));
     assert_eq!(answered(&cmds), ["a"]);
     assert_ne!(st.selected, Some(sid("a")));
     assert!(st.jumped);
@@ -221,7 +225,8 @@ fn the_last_waiting_session_has_nowhere_to_advance_to() {
     let mut st = state(&v);
     reduce(&mut st, ToggleInbox, &ctx!(c, v));
     st.jumped = false;
-    let cmds = reduce(&mut st, AnswerOption(1), &ctx!(c, v));
+    reduce(&mut st, AnswerOption(1), &ctx!(c, v)); // D1: select
+    let cmds = reduce(&mut st, AnswerEnter, &ctx!(c, v));
     assert_eq!(answered(&cmds), ["a"]);
     assert_eq!(st.selected, Some(sid("a")));
     assert!(!st.jumped);
@@ -258,6 +263,7 @@ fn moving_in_the_inbox_is_a_user_move_and_answers_follow_the_highlight() {
     assert_eq!(st.selected, Some(sid("a")));
     reduce(&mut st, InboxMove(5), &ctx!(c, v));
     assert_eq!(st.selected, Some(sid("c")), "clamped, no wrap");
+    reduce(&mut st, AnswerEnter, &ctx!(c, v)); // D1: select
     let cmds = reduce(&mut st, AnswerEnter, &ctx!(c, v));
     assert_eq!(answered(&cmds), ["c"]);
 }
@@ -269,6 +275,7 @@ fn answer_is_refused_when_the_selection_is_not_a_listed_row() {
     reduce(&mut st, ToggleInbox, &ctx!(c, v));
     st.jumped = false;
     st.selected = Some(sid("w"));
+    reduce(&mut st, AnswerEnter, &ctx!(c, v)); // D1: select
     let cmds = reduce(&mut st, AnswerEnter, &ctx!(c, v));
     assert!(cmds.is_empty());
 }
@@ -337,7 +344,7 @@ fn follow_up_opens_the_wizard_prefilled_at_the_task_step() {
         Some("acme/api")
     );
     assert_eq!(run.answers.get("where").map(String::as_str), Some("cloud"));
-    let p = prompt_view(&st, &c).unwrap();
+    let p = wizard::prompt(&st, &c).unwrap();
     assert_eq!(p.done[0], ("repo".to_string(), "acme/api".to_string()));
     // finishing it is the ordinary spawn request, with no parent
     for ch in "tidy up".chars() {
@@ -772,6 +779,7 @@ fn search_mode_accepts_only_search_actions_from_the_ctrl_g_chord() {
             &[neil_core::config::Bind {
                 key: "ctrl+g".into(),
                 action: "answer_yes".into(),
+                view: None,
             }],
             &[],
         )
@@ -806,6 +814,7 @@ fn a_filter_that_moves_the_selection_holds_answers() {
     neil_ui::actions::set_query(&mut st, "needs".into());
     assert_ne!(st.selected, Some(sid("w")), "fixture: the selection moved");
     assert!(st.jumped, "the app moved the selection: answers are held");
-    let cmds = reduce(&mut st, AnswerOption(1), &ctx!(c, v));
+    reduce(&mut st, AnswerOption(1), &ctx!(c, v)); // D1: select
+    let cmds = reduce(&mut st, AnswerEnter, &ctx!(c, v));
     assert!(answered(&cmds).is_empty());
 }

@@ -1,28 +1,82 @@
 //! Process-tree cleanup for stopped sessions. Only fixed programs, argv only.
 use std::process::{Command, Stdio};
 
-/// Every live descendant of `root` (not `root` itself), from one `ps` snapshot.
+/// How long the `ps` fallback (Unix without `/proc`, e.g. macOS) may run before it is killed.
+#[cfg(unix)]
+const PS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Every live descendant of `root` (not `root` itself), from one process-table snapshot:
+/// `/proc` on Linux (no sub-process), else `ps`, bounded by [`PS_TIMEOUT`] and killed after it.
 #[cfg(unix)]
 pub(crate) fn descendants(root: u32) -> Vec<u32> {
     if root == 0 {
         return vec![];
     }
-    let Ok(out) = Command::new("ps")
+    let pairs = proc_pairs().unwrap_or_else(ps_pairs);
+    children_of(root, &pairs)
+}
+
+/// (pid, ppid) of every process from `/proc/<pid>/stat`; `None` when `/proc` is not there.
+#[cfg(unix)]
+fn proc_pairs() -> Option<Vec<(u32, u32)>> {
+    let dir = std::fs::read_dir("/proc").ok()?;
+    let mut out = vec![];
+    for e in dir.flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
+            continue;
+        };
+        // Gone in the meantime: skipped.
+        let Ok(stat) = std::fs::read_to_string(e.path().join("stat")) else {
+            continue;
+        };
+        if let Some(ppid) = stat_ppid(&stat) {
+            out.push((pid, ppid));
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// The parent pid from a `/proc/<pid>/stat` line: the 2nd field after the command name,
+/// which is in parentheses and may itself contain spaces or `)`.
+#[cfg(any(unix, test))]
+pub(crate) fn stat_ppid(stat: &str) -> Option<u32> {
+    let rest = &stat[stat.rfind(')')? + 1..];
+    let mut it = rest.split_whitespace();
+    it.next()?; // state
+    it.next()?.parse().ok()
+}
+
+/// (pid, ppid) pairs from `ps`, bounded by [`PS_TIMEOUT`]; empty on any failure.
+#[cfg(unix)]
+fn ps_pairs() -> Vec<(u32, u32)> {
+    use std::io::Read;
+    let Ok(mut child) = Command::new("ps")
         .args(["-A", "-o", "pid=", "-o", "ppid="])
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .output()
+        .spawn()
     else {
         return vec![];
     };
-    let pairs: Vec<(u32, u32)> = String::from_utf8_lossy(&out.stdout)
-        .lines()
+    let Some(mut stdout) = child.stdout.take() else {
+        return vec![];
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = stdout.read_to_string(&mut s);
+        let _ = tx.send(s);
+    });
+    let text = rx.recv_timeout(PS_TIMEOUT).unwrap_or_default();
+    let _ = child.kill();
+    let _ = child.wait();
+    text.lines()
         .filter_map(|l| {
             let mut it = l.split_whitespace();
             Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
         })
-        .collect();
-    children_of(root, &pairs)
+        .collect()
 }
 
 #[cfg(not(unix))]
@@ -95,5 +149,20 @@ mod tests {
         let mut d = super::children_of(10, &pairs);
         d.sort();
         assert_eq!(d, vec![11, 12, 14]);
+    }
+
+    #[test]
+    fn ppid_from_stat_with_odd_command_names() {
+        assert_eq!(super::stat_ppid("42 (sh) S 7 42 42 0"), Some(7));
+        assert_eq!(super::stat_ppid("42 (a) b) (c) R 9 1"), Some(9));
+        assert_eq!(super::stat_ppid("garbage"), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn proc_snapshot_finds_this_process_parent() {
+        let pairs = super::proc_pairs().expect("/proc");
+        let me = std::process::id();
+        assert!(pairs.iter().any(|&(p, _)| p == me));
     }
 }

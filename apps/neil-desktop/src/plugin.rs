@@ -4,7 +4,10 @@
 //! non-blocking `try_send`, the fleet snapshot is refreshed off the hot path, and
 //! plugin output comes back as effects that this module applies through local-only
 //! paths (desktop notice, log). Write requests are never applied here.
-use crate::{cli::PluginCmd, wire};
+use crate::{
+    cli::{PluginCmd, PluginSecretCmd},
+    wire,
+};
 use anyhow::{Result, anyhow};
 use neil_plugin::{Capability, CapabilitySet, Registry};
 use std::{path::PathBuf, process::ExitCode};
@@ -81,6 +84,8 @@ pub fn cli(paths: &[PathBuf], c: PluginCmd) -> Result<ExitCode> {
                 }
             }
         }
+        PluginCmd::Show { name, json } => show(&r.get(&name)?, json)?,
+        PluginCmd::Secret { cmd } => return secret_cmd(&r, cmd),
         PluginCmd::Enable {
             name,
             grant,
@@ -121,8 +126,199 @@ pub fn cli(paths: &[PathBuf], c: PluginCmd) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// Keychain account of a plugin secret (`[[secret]] keychain = "<item>"`), service `neil`:
+/// `neil-plugin/<plugin>/<item>`, from the broker's single scoping function. Never a
+/// profile secret or another plugin's; a hostile name maps to an account that holds nothing.
+pub fn secret_account(plugin: &str, item: &str) -> String {
+    neil_plugin::broker::scoped_secret_account(plugin, item)
+        .unwrap_or_else(|| "neil-plugin/invalid".to_string())
+}
+
+/// Whether the keychain holds the plugin's secret item (for the Integrations card).
+pub fn secret_is_set(plugin: &str, item: &str) -> bool {
+    keychain::get(&secret_account(plugin, item)).is_some()
+}
+
+#[cfg(feature = "keychain")]
+mod keychain {
+    use zeroize::Zeroizing;
+    pub fn get(account: &str) -> Option<Zeroizing<String>> {
+        keyring::Entry::new("neil", account)
+            .and_then(|e| e.get_password())
+            .ok()
+            .map(Zeroizing::new)
+    }
+    pub fn set(account: &str, v: &str) -> Result<(), String> {
+        keyring::Entry::new("neil", account)
+            .and_then(|e| e.set_password(v))
+            .map_err(|e| format!("keychain entry {account:?}: {e}"))
+    }
+    pub fn delete(account: &str) -> Result<bool, String> {
+        match keyring::Entry::new("neil", account).and_then(|e| e.delete_credential()) {
+            Ok(()) => Ok(true),
+            Err(keyring::Error::NoEntry) => Ok(false),
+            Err(e) => Err(format!("keychain entry {account:?}: {e}")),
+        }
+    }
+}
+#[cfg(not(feature = "keychain"))]
+mod keychain {
+    pub fn get(_: &str) -> Option<zeroize::Zeroizing<String>> {
+        None
+    }
+    pub fn set(_: &str, _: &str) -> Result<(), String> {
+        Err("this build has no keychain support (rebuild with --features keychain)".into())
+    }
+    pub fn delete(_: &str) -> Result<bool, String> {
+        Err("this build has no keychain support (rebuild with --features keychain)".into())
+    }
+}
+
+/// Where plugin `[[secret]]` values come from: the OS keychain. A value that is read is
+/// registered with the redactor, so it is masked in every log, event and error. It is
+/// handed to the host's HTTP broker and nowhere else.
 #[cfg(feature = "plugins")]
-pub use runtime::{register_steps, start};
+pub struct KeychainSecrets;
+
+#[cfg(feature = "plugins")]
+impl neil_plugin::broker::SecretStore for KeychainSecrets {
+    fn get(&self, account: &str) -> Option<String> {
+        // Only the plugin namespace; the broker already scoped the name.
+        if !account.starts_with(neil_plugin::broker::SECRET_NAMESPACE) || account.contains("..") {
+            return None;
+        }
+        let v = keychain::get(account)?;
+        neil_runner::register_secret(&v);
+        Some(v.to_string())
+    }
+}
+
+fn show(p: &neil_plugin::InstalledPlugin, json: bool) -> Result<()> {
+    let m = &p.manifest;
+    let set = |s: &neil_plugin::SecretDecl| {
+        keychain::get(&secret_account(&m.name, &s.keychain)).is_some()
+    };
+    if json {
+        let v = serde_json::json!({
+            "name": m.name, "version": m.version, "api": m.api, "description": m.description,
+            "sha256": p.sha256, "enabled": p.enabled,
+            "requested": m.capabilities, "granted": p.granted,
+            "http": m.http, "poll": m.poll, "emits": m.emits, "actions": m.actions,
+            // Presence only, never the value.
+            "secrets": m.secrets.iter().map(|s| serde_json::json!({
+                "name": s.name, "keychain": s.keychain, "header": s.header,
+                "hosts": m.secret_hosts(s), "set": set(s),
+            })).collect::<Vec<_>>(),
+        });
+        println!("{}", serde_json::to_string_pretty(&v)?);
+        return Ok(());
+    }
+    println!(
+        "{} {} (api {}) {}",
+        m.name,
+        m.version,
+        m.api,
+        if p.enabled { "enabled" } else { "disabled" }
+    );
+    if !m.description.is_empty() {
+        println!("  {}", m.description);
+    }
+    println!(
+        "  component  sha256 {}",
+        &p.sha256[..12.min(p.sha256.len())]
+    );
+    println!("  granted    {}", caps(&p.granted));
+    let missing: Vec<&str> = m
+        .capabilities
+        .iter()
+        .filter(|c| !p.granted.contains(c))
+        .map(|c| c.as_str())
+        .collect();
+    if !missing.is_empty() {
+        println!("  not granted {}", missing.join(","));
+    }
+    for l in m.network_summary() {
+        println!("  {l}");
+    }
+    for s in &m.secrets {
+        println!(
+            "  secret `{}`: {}",
+            s.name,
+            if set(s) {
+                "set in the keychain".to_string()
+            } else {
+                format!(
+                    "NOT SET: {}",
+                    neil_plugin::broker::secret_missing_hint(&m.name, &s.name)
+                )
+            }
+        );
+    }
+    if let Some(po) = &m.poll {
+        println!(
+            "  polls every {}s (minimum 60); subscribe with:\n    [[subscription]]\n    id = \"{n}\"\n    kind = \"plugin\"\n    plugin = \"{n}\"",
+            po.every_secs,
+            n = m.name
+        );
+    }
+    for e in &m.emits {
+        println!("  emits      {} ({})", e.kind, e.label);
+    }
+    for a in &m.actions {
+        println!("  action     {} ({})", a.id, a.title);
+    }
+    Ok(())
+}
+
+fn secret_cmd(r: &Registry, c: PluginSecretCmd) -> Result<ExitCode> {
+    let (plugin, name, set) = match &c {
+        PluginSecretCmd::Set { plugin, secret } => (plugin, secret, true),
+        PluginSecretCmd::Forget { plugin, secret } => (plugin, secret, false),
+    };
+    let p = r.get(plugin)?;
+    let Some(decl) = p.manifest.secrets.iter().find(|s| &s.name == name) else {
+        let names: Vec<&str> = p.manifest.secrets.iter().map(|s| s.name.as_str()).collect();
+        return Err(anyhow!(
+            "{plugin} declares no secret {name:?} (it has: {})",
+            if names.is_empty() {
+                "none".into()
+            } else {
+                names.join(", ")
+            }
+        ));
+    };
+    let account = secret_account(&p.manifest.name, &decl.keychain);
+    if set {
+        let v = read_secret(&format!("{plugin} secret {name}: "))?;
+        keychain::set(&account, v.trim()).map_err(|e| anyhow!(e))?;
+        println!("{plugin} secret {name} stored in the keychain");
+    } else if keychain::delete(&account).map_err(|e| anyhow!(e))? {
+        println!("{plugin} secret {name} removed from the keychain");
+    } else {
+        println!("{plugin} secret {name} was not in the keychain");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// A value from a pipe, or a no-echo prompt on a terminal. Never an argument (shell
+/// history) and never echoed.
+fn read_secret(prompt: &str) -> Result<zeroize::Zeroizing<String>> {
+    use std::io::{IsTerminal, Read};
+    let v = if std::io::stdin().is_terminal() {
+        rpassword::prompt_password(prompt)?
+    } else {
+        let mut s = String::new();
+        std::io::stdin().take(64 * 1024).read_to_string(&mut s)?;
+        s
+    };
+    if v.trim().is_empty() {
+        return Err(anyhow!("empty value"));
+    }
+    Ok(zeroize::Zeroizing::new(v))
+}
+
+#[cfg(feature = "plugins")]
+pub use runtime::{host, poll_wait, register_steps, start, start_for_check};
 
 /// Adds the `[[rule]]`s of enabled, untampered plugins granted `rules` as attention
 /// rules named `plugin.<plugin>.<rule>`. They notify no bridge (they only raise
@@ -248,6 +444,68 @@ mod runtime {
         }
     }
 
+    static HOST: std::sync::OnceLock<Arc<PluginHost>> = std::sync::OnceLock::new();
+    #[cfg(all(test, feature = "plugin-compile"))]
+    #[cfg(test)]
+    pub fn set_host_for_test(h: Arc<PluginHost>) {
+        let _ = HOST.set(h);
+    }
+
+    /// The running plugin host, once [`start`] has made one. Subscriptions of
+    /// `kind = "plugin"` poll through it.
+    pub fn host() -> Option<Arc<PluginHost>> {
+        HOST.get().cloned()
+    }
+
+    /// The host, waiting (without blocking a thread) up to `wait` for [`start`]: the
+    /// subscription loops begin a moment before the plugin host is up.
+    pub async fn host_within(wait: Duration) -> Option<Arc<PluginHost>> {
+        let t = std::time::Instant::now();
+        loop {
+            if let Some(h) = host() {
+                return Some(h);
+            }
+            if t.elapsed() >= wait {
+                return None;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// One poll of `plugin`. `Ok(None)`: the host's floor between two polls said "too
+    /// soon" (not an error). Never blocks: the work runs on the plugin's own thread and
+    /// this only awaits the reply, bounded.
+    pub async fn poll_wait(
+        plugin: &str,
+        cursor: Option<String>,
+    ) -> Result<Option<neil_plugin::PollOut>, String> {
+        use neil_plugin::host::HostError;
+        let Some(h) = host_within(Duration::from_secs(5)).await else {
+            return Err(format!(
+                "plugin {plugin} is not running (installed, enabled, granted `poll`? see `neil plugin show {plugin}`)"
+            ));
+        };
+        let rx = match h.poll(plugin, cursor) {
+            Ok(rx) => rx,
+            Err(HostError::TooSoon(_)) => return Ok(None),
+            Err(e) => return Err(e.to_string()),
+        };
+        match tokio::time::timeout(Duration::from_secs(60), rx).await {
+            Err(_) => Err(format!("plugin {plugin} poll timed out")),
+            Ok(Err(_)) => Err(format!("plugin {plugin} stopped")),
+            Ok(Ok(r)) => r.map(Some),
+        }
+    }
+
+    /// A host for `neil sub check`: no event forwarding, just polls. A no-op if the app
+    /// already made one (it never does in a CLI process).
+    pub fn start_for_check(w: &Arc<Wire>) {
+        if host().is_none() {
+            // The token is never cancelled: the process exits when the check is done.
+            let _ = start(w, CancellationToken::new());
+        }
+    }
+
     /// Loads the enabled, granted, untampered plugins and wires them to the bus.
     /// `None` when there is nothing to run.
     pub fn start(w: &Arc<Wire>, stop: CancellationToken) -> Option<Arc<PluginHost>> {
@@ -264,6 +522,7 @@ mod runtime {
         let cfg = HostConfig {
             redact: Arc::new(move |s: &str| r.redact(s)),
             cache: true,
+            secrets: Some(Arc::new(super::KeychainSecrets)),
             ..HostConfig::default()
         };
         let (host, effects, errs) = PluginHost::start(ok, cfg);
@@ -274,6 +533,7 @@ mod runtime {
             return None;
         }
         let host = Arc::new(host);
+        let _ = HOST.set(host.clone());
         tokio::spawn(forward_events(
             host.clone(),
             w.bus.subscribe(),
@@ -408,6 +668,9 @@ mod runtime {
     }
 }
 
+#[cfg(all(test, feature = "plugin-compile"))]
+pub use runtime::set_host_for_test;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -440,7 +703,8 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "plugins"))]
+// Installs a raw `.wasm`, which only a build with the Cranelift compiler can load (decision D4).
+#[cfg(all(test, feature = "plugin-compile"))]
 mod runtime_tests {
     use super::*;
     use neil_plugin::host::{HostConfig, PluginHost};
@@ -466,7 +730,7 @@ mod runtime_tests {
         reg.enable("fx", &[Capability::WorkflowSteps].into())
             .unwrap();
         let (host, _rx, errs) = PluginHost::start(reg.loadable().0, HostConfig::default());
-        assert!(errs.is_empty());
+        assert!(errs.is_empty(), "{errs:?}");
         let host = Arc::new(host);
         let mut wf = neil_workflow::Registry::builtin();
         register_steps(&host, &mut wf);
@@ -474,6 +738,72 @@ mod runtime_tests {
         assert!(wf.get("echo").is_some());
         let run = wf.get("run").unwrap().describe(&toml::Table::new());
         assert!(!run.starts_with("plugin"), "{run}");
+        let rx = host.run_step("echo", "{}").unwrap();
+        assert_eq!(rx.await.unwrap().unwrap(), "{\"kind\":\"echo\",\"len\":2}");
+    }
+}
+
+// The shipped build has the runtime but no compiler (decision D4): a plugin runs only from a
+// `plugin.cwasm` written by `neil-plugin-compile`. This test builds that helper with cargo
+// (the compiler lives in the helper's build, never in this one), precompiles the fixture and
+// loads it through the plugin host. Same workspace lockfile, so the wasmtime version matches.
+#[cfg(all(test, feature = "plugins", not(feature = "plugin-compile")))]
+mod cwasm_tests {
+    use super::*;
+    use neil_plugin::host::{HostConfig, PluginHost};
+    use std::{fs, process::Command};
+
+    const FIXTURE: &[u8] =
+        include_bytes!("../../../crates/neil-plugin/tests/fixtures/test-plugin.wasm");
+
+    #[tokio::test]
+    async fn runtime_only_build_loads_a_precompiled_cwasm() {
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(
+            src.join("plugin.toml"),
+            "name = \"fx\"\nversion = \"1\"\napi = 1\ncapabilities = [\"workflow-steps\"]\n\
+             [[step]]\nkind = \"echo\"\n",
+        )
+        .unwrap();
+        fs::write(src.join("plugin.wasm"), FIXTURE).unwrap();
+        let root = t.path().join("plugins");
+        let reg = Registry::open(&root);
+        reg.install(&src).unwrap();
+        reg.enable("fx", &[Capability::WorkflowSteps].into())
+            .unwrap();
+        // Without a `.cwasm` this build cannot load the component.
+        let (_, _, errs) = PluginHost::start(reg.loadable().0, HostConfig::default());
+        if errs.is_empty() {
+            eprintln!("skipped: another crate in this build enabled neil-plugin/compile");
+            return;
+        }
+        let out = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args([
+                "run",
+                "--quiet",
+                "-p",
+                "neil-plugin",
+                "--features",
+                "compile",
+                "--bin",
+                "neil-plugin-compile",
+                "--",
+            ])
+            .arg(&root)
+            .arg("fx")
+            .output()
+            .expect("run cargo");
+        assert!(
+            out.status.success(),
+            "neil-plugin-compile: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(root.join("fx").join("plugin.cwasm").exists());
+        let (host, _rx, errs) = PluginHost::start(reg.loadable().0, HostConfig::default());
+        assert!(errs.is_empty(), "{errs:?}");
         let rx = host.run_step("echo", "{}").unwrap();
         assert_eq!(rx.await.unwrap().unwrap(), "{\"kind\":\"echo\",\"len\":2}");
     }

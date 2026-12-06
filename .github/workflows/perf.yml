@@ -1,0 +1,70 @@
+name: perf
+# The desktop probe takes ~15 min, so it does not run on every PR: it runs on pushes to
+# main, nightly, on demand, and on PRs labelled `perf` (adding the label starts it).
+# It builds and runs PR code, so it holds a read-only token and no persisted credentials.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  desktop-probe:
+    # The real window under Xvfb (software Vulkan): start to first frame, idle CPU, context
+    # switches, RSS and binary size. Budgets sit well above the measured baseline
+    # (docs/PERFORMANCE.md) so runner noise does not flake; an order-of-magnitude
+    # regression (a busy loop, a leak, a blocking start) fails the job.
+    name: desktop probe
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'perf')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libx11-dev libgtk-3-dev libxkbcommon-x11-0 mesa-vulkan-drivers xvfb
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo build --release -p neil-desktop --features gui
+      # default + gui features; 43,974,152 B measured (docs/design/size-2026-12.md), +5%.
+      - name: Binary size (budget 44 MiB)
+        run: |
+          s=$(stat -c %s target/release/neil)
+          echo "neil binary: $s bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$s" -le $((44 * 1024 * 1024)) ]
+      - name: Start, idle and memory
+        env:
+          IDLE_SECS: "20"
+          RUNS: "3"
+          BUDGET_START_MS: "3000"
+          # Measured (container, llvmpipe): 0.17 % CPU, ~2.5 switches/s, ~200 MB
+          # (perf-2026-12.md; the first-run screen re-checks for Claude every 5 s).
+          BUDGET_IDLE_CPU_PCT: "1"
+          BUDGET_RSS_MB: "400"
+          BUDGET_CTX_PER_S: "15"
+        run: bash scripts/perf-probe.sh target/release/neil | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Demo fleet of 2000 sessions, idle
+        # A big fleet with a live session shown: catches a board read or a repaint that runs
+        # every second for nothing (measured 3.9 % CPU, ~80-90 switches/s, 230-250 MB under
+        # llvmpipe, which paints in software; it was 16 % / 207 before perf-2026-12; the
+        # selected session is seconds old, so one repaint a second is its age counter).
+        env:
+          IDLE_SECS: "20"
+          RUNS: "3"
+          NEIL_DEMO_FLEET: "2000"
+          BUDGET_START_MS: "4000"
+          BUDGET_IDLE_CPU_PCT: "12"
+          BUDGET_RSS_MB: "500"
+          BUDGET_CTX_PER_S: "250"
+        run: bash scripts/perf-probe.sh target/release/neil demo | tee -a "$GITHUB_STEP_SUMMARY"

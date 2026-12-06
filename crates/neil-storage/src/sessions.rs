@@ -50,6 +50,8 @@ pub struct SessionRow {
     pub location: String,
     /// Canonical working directory of a local session.
     pub work_dir: Option<String>,
+    /// `claude` | `opencode` (`neil_core::Agent`); fixed at spawn.
+    pub agent: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -82,6 +84,7 @@ fn row(r: &Row) -> rusqlite::Result<SessionRow> {
         profile: r.get(14)?,
         location: r.get(15)?,
         work_dir: r.get(16)?,
+        agent: r.get(17)?,
     })
 }
 
@@ -99,22 +102,22 @@ fn conflict_or_missing(c: &rusqlite::Connection, id: &SessionId) -> Result<Stora
     })
 }
 
-const COLS: &str = "id,parent_id,env_id,repo,title,status,state,light,pid,cloud_session_id,prompt_sha,created_at,updated_at,archived_at,profile,location,work_dir";
+const COLS: &str = "id,parent_id,env_id,repo,title,status,state,light,pid,cloud_session_id,prompt_sha,created_at,updated_at,archived_at,profile,location,work_dir,agent";
 
 impl Db {
     pub fn insert_session(&self, s: &SessionRow) -> Result<()> {
         self.conn().execute(
-            &format!("INSERT INTO sessions({COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)"),
+            &format!("INSERT INTO sessions({COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)"),
             params![
                 s.id.as_str(), s.parent_id.as_ref().map(|p| p.as_str()), s.env_id, s.repo, s.title,
                 s.status.as_str(), s.state, s.light.as_str(), s.pid, s.cloud_session_id, s.prompt_sha,
-                s.created_at, s.updated_at, s.archived_at, s.profile, s.location, s.work_dir
+                s.created_at, s.updated_at, s.archived_at, s.profile, s.location, s.work_dir, s.agent
             ],
         )?;
         Ok(())
     }
     pub fn get_session(&self, id: &SessionId) -> Result<SessionRow> {
-        self.conn()
+        self.rconn()
             .query_row(
                 &format!("SELECT {COLS} FROM sessions WHERE id=?1"),
                 [id.as_str()],
@@ -123,10 +126,49 @@ impl Db {
             .optional()?
             .ok_or(StorageError::NotFound)
     }
+    /// The session (archived ones too) of a claude.ai cloud session id, under either
+    /// spelling (`session_X` / `cse_X` name the same session).
+    pub fn find_by_cloud_session_id(&self, csid: &str) -> Result<Option<SessionRow>> {
+        let alt = if let Some(x) = csid.strip_prefix("session_") {
+            format!("cse_{x}")
+        } else if let Some(x) = csid.strip_prefix("cse_") {
+            format!("session_{x}")
+        } else {
+            csid.to_string()
+        };
+        Ok(self
+            .conn()
+            .query_row(
+                &format!(
+                    "SELECT {COLS} FROM sessions WHERE cloud_session_id IN (?1, ?2) ORDER BY created_at, id LIMIT 1"
+                ),
+                params![csid, alt],
+                row,
+            )
+            .optional()?)
+    }
+    /// The session (archived ones too) Neil adopted for a branch without a session trailer:
+    /// its key (`branch:<repo>#<branch>`) is kept in `prompt_sha`, which a discovered
+    /// session has no other use for.
+    pub fn find_by_discovery_key(&self, key: &str) -> Result<Option<SessionRow>> {
+        Ok(self
+            .conn()
+            .query_row(
+                &format!(
+                    "SELECT {COLS} FROM sessions WHERE prompt_sha=?1 AND prompt_sha LIKE 'branch:%' ORDER BY created_at, id LIMIT 1"
+                ),
+                params![key],
+                row,
+            )
+            .optional()?)
+    }
+    /// Every listing (fleet, archive drawer, subtree, CLI) leaves out the hidden session
+    /// that holds subscription events ([`crate::subs::SUB_HOST_LOCATION`]).
     pub fn list_sessions(&self, f: SessionFilter) -> Result<Vec<SessionRow>> {
-        let c = self.conn();
-        let mut st = c.prepare(&format!(
-            "SELECT {COLS} FROM sessions WHERE (?1 OR archived_at IS NULL) AND (?2 IS NULL OR parent_id=?2) ORDER BY created_at, id"
+        let c = self.rconn();
+        let mut st = c.prepare_cached(&format!(
+            "SELECT {COLS} FROM sessions WHERE (?1 OR archived_at IS NULL) AND (?2 IS NULL OR parent_id=?2) AND location <> '{}' ORDER BY created_at, id",
+            crate::subs::SUB_HOST_LOCATION
         ))?;
         let v = st
             .query_map(
@@ -164,6 +206,26 @@ impl Db {
             params![csid, id.as_str()],
         )?;
         Ok(n == 1)
+    }
+    /// Set (or clear) the parent of a session. The caller keeps the tree free of cycles.
+    pub fn set_parent(&self, id: &SessionId, parent: Option<&SessionId>) -> Result<()> {
+        let p = parent.map(SessionId::as_str);
+        self.touch(id, "parent_id=?1", &[&p])
+    }
+    /// Where the session now runs (a cloud session teleported here becomes `local`).
+    pub fn set_location(&self, id: &SessionId, location: &str) -> Result<()> {
+        self.touch(id, "location=?1", &[&location])
+    }
+    /// Move a session to another profile (discovery re-routing). `updated_at` stays.
+    pub fn set_profile(&self, id: &SessionId, profile: &str) -> Result<()> {
+        let n = self.conn().execute(
+            "UPDATE sessions SET profile=?1 WHERE id=?2",
+            rusqlite::params![profile, id.as_str()],
+        )?;
+        if n == 0 {
+            return Err(StorageError::NotFound);
+        }
+        Ok(())
     }
     pub fn set_pid(&self, id: &SessionId, pid: Option<u32>) -> Result<()> {
         self.touch(id, "pid=?1", &[&pid])

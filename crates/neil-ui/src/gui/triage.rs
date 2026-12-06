@@ -17,7 +17,7 @@ pub fn InboxOverlay(v: InboxView, onaction: EventHandler<Action>) -> Element {
                     span { class: "spacer" }
                     span { class: "palette-count", "{total} waiting" }
                 }
-                if v.rows.is_empty() {
+                if v.rows.is_empty() && v.also.is_empty() {
                     div { class: "palette-empty", "Nothing needs you — all clear." }
                 }
                 if above > 0 { div { class: "palette-more", "↑ {above} more" } }
@@ -51,6 +51,8 @@ pub fn InboxOverlay(v: InboxView, onaction: EventHandler<Action>) -> Element {
                                     }
                                 }
                             }
+                        } else if let Some(c) = r.local.clone() {
+                            super::inspector::LocalRequestCard { c, onaction: move |a| onaction.call(a) }
                         } else {
                             div { class: "inbox-q", "{r.question}" }
                             if !r.options.is_empty() {
@@ -64,6 +66,39 @@ pub fn InboxOverlay(v: InboxView, onaction: EventHandler<Action>) -> Element {
                     }
                 }
                 if below > 0 { div { class: "palette-more", "↓ {below} more" } }
+                if !v.also.is_empty() {
+                    div { class: "inbox-also", "also waiting for you" }
+                }
+                for r in v.also.into_iter() {
+                    div {
+                        class: if r.selected { "inbox-row on" } else { "inbox-row click" },
+                        key: "{r.extra.key}",
+                        role: "option",
+                        aria_label: "{r.label}",
+                        onclick: {
+                            let (x, sel) = (r.extra.clone(), r.selected);
+                            move |_| match (&x.session, &x.action) {
+                                (Some(id), None) if !sel => onaction.call(Action::Select(id.clone())),
+                                (_, Some(a)) => onaction.call(a.clone()),
+                                _ => {}
+                            }
+                        },
+                        div { class: "inbox-head",
+                            span { class: "tag inbox-kind", "{r.extra.kind.tag()}" }
+                            span { class: "inbox-title", "{r.extra.title}" }
+                            if let Some(repo) = r.extra.repo.clone() { span { class: "tag", "{repo}" } }
+                            span { class: "spacer" }
+                            span { class: r.wait_tone.class(),
+                                if let Some(w) = r.extra.wait.clone() { "waiting {w}" } else { "waiting" }
+                            }
+                        }
+                        if let Some(c) = r.card.clone() {
+                            super::inspector::LocalRequestCard { c, onaction: move |a| onaction.call(a) }
+                        } else {
+                            div { class: "inbox-q muted", "{r.extra.verb}" }
+                        }
+                    }
+                }
                 if let Some(n) = v.next {
                     div { class: "inbox-foot",
                         span { class: "muted", "after your answer, on to  " }

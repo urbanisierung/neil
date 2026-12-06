@@ -288,14 +288,14 @@ fn filter_mode_narrows_live_and_never_hides_needs_you() {
     };
     reduce(&mut s, Filter, &ctx);
     assert!(matches!(s.mode, Mode::Filter));
-    type_text(&mut s, "t-a");
+    type_text(&mut s, "t-a<x"); // fuzzy: "t-a" alone would also match b's repo
     assert_eq!(neil_ui::view::flat_ids(&s.board), [sid("a")]);
     assert_eq!(s.selected, Some(sid("a"))); // selection follows what is visible
     backspace(&mut s);
-    assert_eq!(s.query, "t-");
-    type_text(&mut s, "a");
+    assert_eq!(s.query, "t-a<");
+    type_text(&mut s, "x");
     reduce(&mut s, Submit, &ctx); // Enter keeps the filter
-    assert!(matches!(s.mode, Mode::Normal) && s.query == "t-a");
+    assert!(matches!(s.mode, Mode::Normal) && s.query == "t-a<x");
     // g: the hidden session needs you -> filter dropped, jump there
     reduce(&mut s, NextNeedsMe, &ctx);
     assert_eq!((s.query.as_str(), s.selected.clone()), ("", Some(sid("b"))));

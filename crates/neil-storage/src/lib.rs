@@ -1,23 +1,48 @@
 #![forbid(unsafe_code)]
+mod artifacts;
 mod backup;
+mod bulk;
 mod db;
+mod diary;
 mod events;
+mod groups;
+mod hub;
+mod ingest;
+mod limits;
 mod migrate;
+mod names;
 mod overlay;
 mod prs;
+mod resume;
+mod routines;
 mod sessions;
-mod slack_threads;
+mod shell;
+mod subs;
 mod threads;
+mod usage;
 
+pub use artifacts::ArtifactRow;
 pub use backup::{
     AppLock, BackupError, Busy, backup_file, backup_name, restore, rotate, schema_version, verify,
 };
 pub use db::{Db, StorageError, private_data_dir, use_lock_path};
+pub use diary::{LearningRow, SessionSummaryRow, TopicRow};
+pub use groups::{GroupId, GroupRow, GroupSource};
+pub use hub::ExtPrRow;
+pub use ingest::Ingest;
+pub use limits::{LimitRow, LimitSnapshot, UsageHourRow};
 pub use migrate::migrate;
+pub use names::SessionNameRow;
 pub use overlay::OverlayRow;
 pub use prs::PrTrackerRow;
+pub use resume::{ResumeRow, ResumeState};
 pub use sessions::{SessionFilter, SessionRow, SessionStatus};
-pub use slack_threads::{SlackThreadRow, SlackThreadUpdate};
+pub use shell::{
+    MAX_PER_SESSION as SHELL_MAX_PER_SESSION, MAX_TOTAL as SHELL_MAX_TOTAL, NewShellCommand,
+    ShellCommandRow,
+};
+pub use subs::{SUB_HOST_LOCATION, SubRow};
 pub use threads::ThreadRow;
+pub use usage::{UsageAgg, UsageDayRow, UsageFileRow, UsageGroup};
 
 pub type Result<T> = std::result::Result<T, StorageError>;

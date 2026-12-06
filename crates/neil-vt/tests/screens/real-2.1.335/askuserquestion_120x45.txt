@@ -1,0 +1,45 @@
+  45
+  46
+  47
+  48
+  49
+  50
+  51
+  52
+  53
+  54
+  55
+  56
+  57
+  58
+  59
+  60
+  61
+  62
+  63
+  64
+  65
+  66
+  67
+  68
+  69
+  70
+
+✻ Cooked for 1s · done 11:59 AM
+
+❯ Use the AskUserQuestion tool to ask me whether I prefer red or blue (two options, each with a short description).
+  Nothing else.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Color
+
+Do you prefer red or blue?
+
+❯ 1. Red
+     A warm, bold, energetic color.
+  2. Blue
+     A cool, calm, steady color.
+  3. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

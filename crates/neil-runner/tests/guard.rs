@@ -126,3 +126,22 @@ fn answer_bytes() {
     assert_eq!(Answer::No.bytes(), b"n\r");
     assert_eq!(Answer::Enter.bytes(), b"\r");
 }
+
+#[test]
+fn sanitize_block_rules() {
+    let b = sanitize_block("line one\r\n\tline two\n\n").unwrap();
+    assert_eq!(b, b"\x1b[200~line one\n\tline two\x1b[201~\r");
+    for bad in [
+        "",
+        " \n ",
+        "a\x1b[201~rm -rf /",
+        "a\rb",
+        "a\u{7}",
+        "a\u{202E}b",
+        "a\u{2028}b",
+    ] {
+        assert!(sanitize_block(bad).is_err(), "{bad:?}");
+    }
+    assert!(sanitize_block(&"x".repeat(MAX_BLOCK + 1)).is_err());
+    assert!(sanitize_block(&"x".repeat(MAX_BLOCK)).is_ok());
+}

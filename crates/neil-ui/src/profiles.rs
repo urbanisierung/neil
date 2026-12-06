@@ -38,6 +38,35 @@ pub fn label_of(st: &UiState, name: &str) -> String {
         .map_or_else(|| name.to_string(), |p| p.label.clone())
 }
 
+/// Waiting sessions (asking, or a permission) per profile name, sorted by name (WP8).
+pub fn waiting_by_profile(views: &[SessionView]) -> Vec<(String, usize)> {
+    let mut m = std::collections::BTreeMap::<String, usize>::new();
+    for v in views.iter().filter(|v| !v.archived) {
+        if matches!(v.facts.state.as_str(), "needs_me" | "cloud_waiting") {
+            *m.entry(v.profile.clone()).or_default() += 1;
+        }
+    }
+    m.into_iter().collect()
+}
+
+/// The other profiles with something waiting, as top-bar chips "Personal 2" (D11): red,
+/// a click opens the profile picker. Only with more than one profile.
+pub fn others_waiting(st: &UiState) -> Vec<Pill> {
+    if !multi(st) {
+        return vec![];
+    }
+    st.waiting_by_profile
+        .iter()
+        .filter(|(p, n)| *p != st.profile && *n > 0)
+        .map(|(p, n)| Pill {
+            light: Some(neil_core::Light::Red),
+            label: format!("{} {n}", label_of(st, p)),
+            active: true,
+            action: Some(Action::ProfilePicker),
+        })
+        .collect()
+}
+
 /// Label of the active profile.
 pub fn active_label(st: &UiState) -> String {
     label_of(st, &st.profile)
@@ -104,9 +133,13 @@ pub fn chips(st: &UiState) -> (Option<Pill>, Option<Pill>) {
     }
     let who = Pill {
         light: None,
-        label: format!("profile: {}", active_label(st)),
+        label: if st.profile_pinned {
+            format!("profile: {} (pinned)", active_label(st))
+        } else {
+            format!("profile: {}", active_label(st))
+        },
         active: false,
-        action: Some(Action::ProfilePicker),
+        action: (!st.profile_pinned).then_some(Action::ProfilePicker),
     };
     let only = Pill {
         light: None,
@@ -115,6 +148,14 @@ pub fn chips(st: &UiState) -> (Option<Pill>, Option<Pill>) {
         action: Some(Action::ToggleProfileFilter),
     };
     (Some(who), Some(only))
+}
+
+/// Why switching is off under `--instance NAME` (tooltip of the profile chip, toast text).
+pub const PINNED_TIP: &str = "This instance is pinned to one profile (--instance). Start another instance to use a different profile.";
+
+/// Tooltip of a top-bar pill: only the pinned profile chip has one.
+pub fn pill_tip(p: &Pill) -> Option<&'static str> {
+    (p.action.is_none() && p.label.starts_with("profile: ")).then_some(PINNED_TIP)
 }
 
 /// What the picker types into the palette: it narrows the palette to the profile entries.

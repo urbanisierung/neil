@@ -1,11 +1,17 @@
 //! Composition root: config → validated → everything wired.
 use anyhow::{Context, Result, anyhow};
-use neil_backend::{CloudCliBackend, FleetBackend, LocalClaudeBackend, SessionBackend};
+use neil_backend::{
+    CloudCliBackend, FleetBackend, LocalClaudeBackend, LocalOpencodeBackend, SessionBackend,
+};
 use neil_board::{Board, BoardFilter, BoardInput, Gate, Overlay, PrView, SessionView, build};
 use neil_bridge::{CommBridge, OsNotifyBridge};
 use neil_core::{
     ConfigError, EventBus, Light, LightRank, Located,
-    config::{Config, GuardCeiling, Source, ValidateCtx, default_paths, load_outcome, validate},
+    config::{
+        Config, GuardCeiling, Source, ValidateCtx, default_paths,
+        hot::{self, Reload},
+        load_outcome_checked, validate,
+    },
 };
 use neil_github::GhClient;
 use neil_orchestrator::{Deps, Orchestrator, SystemClock};
@@ -37,20 +43,39 @@ pub const GUARD_CEILING: GuardCeiling = GuardCeiling {
 };
 
 pub struct Wire {
+    /// Config, rules and gate as wired. Hot sections (`config::hot`) may have changed since:
+    /// read those from `orchestrator.cfg()` / `orchestrator.rules()`.
     pub cfg: Arc<Config>,
     pub db: Db,
     pub bus: EventBus,
     pub orchestrator: Arc<Orchestrator>,
     pub rules: Arc<Rules>,
     pub gate: Gate,
+    /// The desktop notifier (`None` in safe mode), swapped on [`Wire::apply`].
+    pub notifier: Option<Arc<neil_bridge::Notifier>>,
     pub runner: Arc<Runner<ProcessExec>>,
     #[allow(dead_code)]
     pub gh: GhClient<ProcessExec>,
 }
 
 pub fn data_dir(cfg: &Config) -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    neil_core::config::expand_home(&cfg.global.data_dir, home.as_deref())
+    // A relative `~/…` result would land in the working directory (SA-33).
+    let home = crate::tools::user_home();
+    let d = neil_core::config::expand_home(&cfg.global.data_dir, home.as_deref());
+    if d.is_absolute() {
+        d
+    } else {
+        std::env::temp_dir().join(format!("neil-no-home-{}", rustix_uid()))
+    }
+}
+
+#[cfg(unix)]
+fn rustix_uid() -> u32 {
+    rustix::process::getuid().as_raw()
+}
+#[cfg(not(unix))]
+fn rustix_uid() -> u32 {
+    0
 }
 
 // ---------- startup outcome (D1, D3, D4) ----------
@@ -74,7 +99,9 @@ fn validate_ctx() -> ValidateCtx<'static> {
 
 /// Load every layer and validate it. A broken config is [`Startup::Safe`], never an error.
 pub fn startup(paths: &[PathBuf]) -> Startup {
-    let l = match load_outcome(paths) {
+    // A project `./neil.toml` that breaks the config is skipped (a warning), not Safe mode.
+    let env = |k: &str| std::env::var_os(k);
+    let l = match load_outcome_checked(paths, &env, &|c| validate(c, &validate_ctx())) {
         Ok(l) => l,
         Err(es) => return Startup::Safe(es),
     };
@@ -82,6 +109,33 @@ pub fn startup(paths: &[PathBuf]) -> Startup {
         Ok(()) => Startup::Ready(l.cfg, l.source),
         Err(es) => Startup::Safe(locate_validation_errors(es, &l.layers)),
     }
+}
+
+/// Everything in the working directory that Neil ignores, one line each: keys of
+/// `./neil.toml` that only your own config may set, repository workflow files, and a
+/// repository subscriptions file.
+pub fn local_notes(paths: &[PathBuf]) -> Vec<String> {
+    let env = |k: &str| std::env::var_os(k);
+    let user = neil_core::config::user_config_path(&env);
+    let cwd = std::env::current_dir().ok();
+    let mut v = Vec::new();
+    let env = |k: &str| std::env::var_os(k);
+    if let Ok(l) = load_outcome_checked(paths, &env, &|c| validate(c, &validate_ctx())) {
+        v.extend(neil_core::config::ignored_note(&l.ignored, user.as_deref()));
+        v.extend(l.warnings);
+    }
+    v.extend(crate::workflows::repo_warning());
+    v.extend(crate::subscribe::repo_file_warning(
+        cwd.as_deref(),
+        user.as_deref(),
+    ));
+    v
+}
+
+/// [`local_notes`] as one banner text (lines joined), if anything was ignored.
+pub fn local_note(paths: &[PathBuf]) -> Option<String> {
+    let v = local_notes(paths);
+    (!v.is_empty()).then(|| v.join("\n"))
 }
 
 /// Load layered config and run full validation; returns every error, located when known.
@@ -95,6 +149,9 @@ pub fn load_validated(paths: &[PathBuf]) -> Result<Config, Vec<Located>> {
 
 /// The one stderr hint when no config file exists (§9).
 pub const NO_CONFIG_HINT: &str = "neil: no config file, using defaults. Set up: neil init";
+
+/// Events shown in the session detail (center pane, inspector): the newest this many.
+const DETAIL_EVENTS: usize = 40;
 
 /// Config for a CLI subcommand that acts (D4). No file: built-in defaults plus one stderr
 /// hint. Invalid: every problem on stderr, a fix line, and exit code 2 for the caller.
@@ -337,6 +394,8 @@ pub struct StartupStatus {
     pub restart_needed: bool,
     /// Safe mode could not use the broken file's `data_dir` (see [`safe_data_dir`]).
     pub data_dir_note: Option<String>,
+    /// What `./neil.toml` set that was ignored (see [`local_note`]).
+    pub local_note: Option<String>,
 }
 
 impl StartupStatus {
@@ -347,6 +406,7 @@ impl StartupStatus {
             problems: vec![],
             restart_needed: false,
             data_dir_note: None,
+            local_note: None,
         }
     }
 
@@ -357,6 +417,7 @@ impl StartupStatus {
             problems,
             restart_needed: false,
             data_dir_note,
+            local_note: None,
         }
     }
 
@@ -370,11 +431,11 @@ impl StartupStatus {
                 self.restart_needed = true;
             }
             Change::SafeChanged(p) | Change::BecameInvalid(p) => self.problems = p.clone(),
-            Change::RestartNeeded => {
+            Change::RestartNeeded(_) => {
                 self.problems.clear();
                 self.restart_needed = true;
             }
-            Change::InEffect => {
+            Change::Applied(_) | Change::InEffect => {
                 self.problems.clear();
                 self.restart_needed = false;
             }
@@ -391,8 +452,11 @@ pub enum Change {
     LeaveSafe(Config, Source),
     /// Still invalid, with a different problem list.
     SafeChanged(Vec<Located>),
-    /// A running app's valid config changed: say a restart is needed (no live reload).
-    RestartNeeded,
+    /// A running app's valid config changed only where it can swap in place
+    /// (`config::hot`): apply this config ([`Wire::apply`]); it is what runs from now on.
+    Applied(Config),
+    /// A running app's valid config changed in these sections, which only a restart applies.
+    RestartNeeded(Vec<&'static str>),
     /// A running app's config became invalid: banner only, nothing changes in effect.
     BecameInvalid(Vec<Located>),
     /// The file matches the config in effect again (clears an earlier report).
@@ -404,7 +468,11 @@ pub fn change(prev: &Startup, now: &Startup) -> Option<Change> {
     match (prev, now) {
         (Startup::Safe(a), Startup::Safe(b)) => (a != b).then(|| Change::SafeChanged(b.clone())),
         (Startup::Safe(_), Startup::Ready(c, s)) => Some(Change::LeaveSafe(c.clone(), *s)),
-        (Startup::Ready(a, _), Startup::Ready(b, _)) => (a != b).then_some(Change::RestartNeeded),
+        (Startup::Ready(a, _), Startup::Ready(b, _)) => match hot::classify(a, b) {
+            Reload::Same => None,
+            Reload::Hot => Some(Change::Applied(b.clone())),
+            Reload::Restart(s) => Some(Change::RestartNeeded(s)),
+        },
         (Startup::Ready(..), Startup::Safe(p)) => Some(Change::BecameInvalid(p.clone())),
     }
 }
@@ -416,6 +484,9 @@ pub struct ConfigWatch {
     seen: Vec<Option<Vec<u8>>>,
     effective: Startup,
     reported: bool,
+    /// The first poll always re-reads: an edit between the read that produced `effective`
+    /// and the snapshot in `new` would otherwise never be seen.
+    fresh: bool,
 }
 
 fn layer_bytes(paths: &[PathBuf]) -> Vec<Option<Vec<u8>>> {
@@ -429,22 +500,28 @@ impl ConfigWatch {
             seen: layer_bytes(paths),
             effective: current,
             reported: false,
+            fresh: true,
         }
     }
 
     /// One poll: `Some` when a file changed in a way that matters. While safe, the watch
     /// follows the file (after `LeaveSafe` the caller wires the new config). While ready,
-    /// it keeps comparing against the config in effect, which a running app never swaps.
+    /// it compares against the config in effect, which only `Applied` moves.
     pub fn poll(&mut self) -> Option<Change> {
         let now = layer_bytes(&self.paths);
-        if now == self.seen {
+        let first = std::mem::take(&mut self.fresh);
+        if now == self.seen && !first {
             return None;
         }
         self.seen = now;
         let next = startup(&self.paths);
         let c = change(&self.effective, &next);
-        if matches!(self.effective, Startup::Safe(_)) {
+        if matches!(
+            (&self.effective, &c),
+            (Startup::Safe(_), _) | (_, Some(Change::Applied(_)))
+        ) {
             self.effective = next;
+            self.reported = false;
             return c;
         }
         // Back to what is in effect after an edit that was reported: clear that report.
@@ -452,7 +529,7 @@ impl ConfigWatch {
             None if self.reported => Some(Change::InEffect),
             c => c,
         };
-        self.reported = matches!(c, Some(Change::RestartNeeded | Change::BecameInvalid(_)));
+        self.reported = matches!(c, Some(Change::RestartNeeded(_) | Change::BecameInvalid(_)));
         c
     }
 }
@@ -478,6 +555,10 @@ pub fn prefs_dir(cfg: &Config, profile: &str) -> PathBuf {
     neil_core::config::profile(cfg, profile)
         .and_then(|p| p.data_dir.clone())
         .map(|d| neil_core::config::expand_home(&d, home.as_deref()))
+        .inspect(|d| {
+            // Same owner-only rule as `global.data_dir` (0700 on unix, tightened if looser).
+            let _ = neil_storage::private_data_dir(d);
+        })
         .unwrap_or_else(|| data_dir(cfg))
 }
 
@@ -503,11 +584,14 @@ pub fn build_wire(paths: &[PathBuf], profile: Option<&str>) -> Result<Wire> {
 
 fn fleet_backend() -> Arc<dyn SessionBackend> {
     Arc::new(crate::tools::ToolingBackend {
-        // Mixed fleet: `claude --cloud` sessions and local `claude` sessions side by side.
-        inner: Arc::new(FleetBackend::new(
-            Arc::new(CloudCliBackend::new()),
-            Arc::new(LocalClaudeBackend::new()),
-        )),
+        // Mixed fleet: `claude --cloud`, local `claude` and local `opencode` side by side.
+        inner: Arc::new(
+            FleetBackend::new(
+                Arc::new(CloudCliBackend::new()),
+                Arc::new(LocalClaudeBackend::new()),
+            )
+            .with_opencode(Arc::new(LocalOpencodeBackend::new())),
+        ),
         file: neil_tools::Registry::default_path(),
         anu_file: neil_anu::AnuFile::default_path(),
     })
@@ -549,6 +633,19 @@ fn install_narro(w: &Wire, dir: &Path) {
     }
 }
 
+/// Start the hub views of one wiring (plan 3 D16): the one place the app starts each
+/// view's background task and builds its loader (`hub::<view>::{spawn, load}`).
+#[cfg(feature = "gui")]
+pub fn start_hub(w: &Wire) -> crate::hub::Hub {
+    crate::hub::start(
+        w.db.clone(),
+        w.bus.clone(),
+        w.orchestrator.cfg(),
+        Arc::new(Redactor::default()),
+        w.runner.clone(),
+    )
+}
+
 /// Validate + wire an already-loaded config against an explicit data dir.
 #[cfg(feature = "gui")]
 pub fn build_wire_in(cfg: Config, dir: &Path, backend: Arc<dyn SessionBackend>) -> Result<Wire> {
@@ -579,10 +676,12 @@ fn wire_from(
     ));
     // Safe mode runs without bridges (D3).
     let mut bridges: Vec<Arc<dyn CommBridge>> = vec![];
+    let mut notifier = None;
     if with_bridges {
         let os_bridge = OsNotifyBridge::with_config(cfg.notify.clone(), Redactor::default());
         // Other features send through `neil_bridge::send_notification`.
         neil_bridge::install_notifier(os_bridge.notifier());
+        notifier = Some(os_bridge.notifier());
         bridges.push(Arc::new(os_bridge));
     }
     let orchestrator = Orchestrator::new(Deps {
@@ -597,6 +696,18 @@ fn wire_from(
         redactor: Arc::new(Redactor::default()),
         profile,
     });
+    {
+        // Queued work waits (stays queued) while the profile's plan limit is reached.
+        let gdb = db.clone();
+        orchestrator.set_queue_gate(Arc::new(move |cfg, profile, now| {
+            match crate::limits_cmd::queue_gate(&gdb, cfg, profile, now) {
+                crate::limits_cmd::Gate::Go => neil_orchestrator::queue::QueueGate::Go,
+                crate::limits_cmd::Gate::Wait { until, why } => {
+                    neil_orchestrator::queue::QueueGate::Wait { until, why }
+                }
+            }
+        }));
+    }
     Ok(Wire {
         gh: GhClient::new(runner.clone()),
         cfg,
@@ -606,11 +717,30 @@ fn wire_from(
         rules,
         gate,
         runner,
+        notifier,
     })
 }
 
 impl Wire {
+    /// Apply a hot change ([`Change::Applied`]) in place: plugin rules merged as in
+    /// [`build_wire_cfg`], then the orchestrator (config, rules, gate) and the notifier swap.
+    pub fn apply(&self, mut cfg: Config) -> Result<()> {
+        let plugins = data_dir(&cfg).join("plugins");
+        crate::plugin::merge_rules(&mut cfg, &plugins);
+        let notify = cfg.notify.clone();
+        self.orchestrator.reload_config(cfg, &GUARD_CEILING)?;
+        if let Some(n) = &self.notifier {
+            n.set_cfg(notify);
+        }
+        Ok(())
+    }
+
     pub fn facts(&self, r: &SessionRow, now: i64) -> SessionFacts {
+        self.facts_with(r, now, self.db.unread_count(&r.id).unwrap_or(0))
+    }
+
+    /// [`Self::facts`] with the unread count already read (the board reads them all at once).
+    fn facts_with(&self, r: &SessionRow, now: i64, unread: u32) -> SessionFacts {
         SessionFacts {
             id: r.id.clone(),
             repo: r.repo.clone(),
@@ -618,9 +748,9 @@ impl Wire {
             state: r.state.clone(),
             light: r.light,
             age_secs: now.saturating_sub(r.created_at).max(0) as u64,
-            unread: self.db.unread_count(&r.id).unwrap_or(0),
+            unread,
             // read-only: what the watchdog last saw on a terminal hosted here
-            context_pct: self.orchestrator.context_pct(&r.id),
+            context: self.orchestrator.context_usage(&r.id),
         }
     }
 
@@ -633,27 +763,63 @@ impl Wire {
                 parent: None,
             })
             .unwrap_or_default();
+        let rules = self.orchestrator.rules();
+        // Status layer (opt-in): newest `session.cloud_status` of each adopted session.
+        // One read per kind for all sessions, not one per adopted session (that was
+        // O(adopted x events of the kind), ~50 ms a second with 500 adopted rows).
+        let adopted: std::collections::HashSet<&neil_core::SessionId> = rows
+            .iter()
+            .filter(|r| neil_core::cloud_discovery::is_adopted(&r.prompt_sha))
+            .map(|r| &r.id)
+            .collect();
+        let (mut status, mut found) = if adopted.is_empty() {
+            Default::default()
+        } else {
+            (
+                self.db
+                    .latest_event_data_all("session.cloud_status")
+                    .unwrap_or_default(),
+                self.db
+                    .latest_event_data_all("session.discovered")
+                    .unwrap_or_default(),
+            )
+        };
+        status.retain(|id, _| adopted.contains(id));
+        found.retain(|id, _| adopted.contains(id));
+        // Cloud id of every row, by session id (parent lookups without a scan per row).
+        let csid_of: std::collections::HashMap<&neil_core::SessionId, Option<&str>> = rows
+            .iter()
+            .map(|r| (&r.id, r.cloud_session_id.as_deref()))
+            .collect();
+        // One query per table, not per session (B4: `views()` was N+1).
+        let unread = self.db.unread_counts().unwrap_or_default();
+        let mut overlays = self.db.overlays_all().unwrap_or_default();
+        let mut all_prs = self.db.prs_all().unwrap_or_default();
+        // Manual or AI names (docs/ORGANIZE.md); the stored title is the fallback.
+        let names = self.db.session_names().unwrap_or_default();
+        // Round 3 rail: newest change and "seen" time per session (one read each).
+        let changed = self.db.last_change_all().unwrap_or_default();
+        let seen = self.db.last_seen_all().unwrap_or_default();
         rows.iter()
             .map(|r| {
-                let facts = self.facts(r, now);
-                let o = self
-                    .db
-                    .get_overlay(&r.id)
-                    .unwrap_or_else(|_| neil_storage::OverlayRow {
+                let facts = self.facts_with(r, now, unread.get(&r.id).copied().unwrap_or(0));
+                let (branch, subagents, status_child, from_api) =
+                    self.status_bits(r, &csid_of, &status, &found);
+                let o = overlays
+                    .remove(&r.id)
+                    .unwrap_or_else(|| neil_storage::OverlayRow {
                         session_id: r.id.clone(),
                         pinned: false,
                         muted: false,
                         note: None,
                         snooze_until: None,
                     });
-                let prs = self
-                    .db
-                    .prs_for(&r.id)
+                let prs = all_prs
+                    .remove(&r.id)
                     .unwrap_or_default()
                     .into_iter()
                     .map(|p| PrView {
-                        light: self
-                            .rules
+                        light: rules
                             .flows
                             .evaluate("pr", &p.snapshot)
                             .map(|f| f.light)
@@ -664,10 +830,16 @@ impl Wire {
                     })
                     .collect();
                 SessionView {
-                    attention: self.rules.attention(&facts).unwrap_or_default(),
+                    attention: rules.attention(&facts).unwrap_or_default(),
                     facts,
                     parent: r.parent_id.clone(),
-                    title: r.title.clone(),
+                    title: if let Some(n) = names.get(r.id.as_str()) {
+                        n.clone()
+                    } else if branch.is_some() || r.state.starts_with("cloud_") {
+                        r.title.replace("claude/", "")
+                    } else {
+                        r.title.clone()
+                    },
                     overlay: Overlay {
                         pinned: o.pinned,
                         muted: o.muted,
@@ -685,17 +857,75 @@ impl Wire {
                     // An unreadable column reads as the default (cloud), like a legacy row.
                     location: r.location.parse().unwrap_or_default(),
                     work_dir: r.work_dir.clone(),
+                    // Unreadable reads as claude (every row before the column existed).
+                    agent: r.agent.parse().unwrap_or_default(),
+                    // DISCOVERED means "guessed from GitHub"; a row the claude login listed is a
+                    // plain cloud row (CLOUD badge).
+                    discovered: neil_core::cloud_discovery::is_adopted(&r.prompt_sha) && !from_api,
+                    branch,
+                    subagents,
+                    status_child,
+                    last_change: changed.get(&r.id).copied().unwrap_or(r.updated_at),
+                    last_seen: seen.get(&r.id).copied(),
                 }
             })
             .collect()
     }
 
-    /// Read-only detail for the GUI's center pane and inspector.
+    /// Branch (discovery event), subagents (own newest status) and whether the parent's
+    /// status names this session a child (true link) for one adopted row.
+    fn status_bits(
+        &self,
+        r: &neil_storage::SessionRow,
+        csid_of: &std::collections::HashMap<&neil_core::SessionId, Option<&str>>,
+        status: &std::collections::HashMap<neil_core::SessionId, serde_json::Value>,
+        found: &std::collections::HashMap<neil_core::SessionId, serde_json::Value>,
+    ) -> (Option<String>, Vec<neil_board::SubagentView>, bool, bool) {
+        if !neil_core::cloud_discovery::is_adopted(&r.prompt_sha) {
+            return (None, vec![], false, false);
+        }
+        let found = found.get(&r.id);
+        let branch = found.and_then(|d| d.get("branch")?.as_str().map(str::to_string));
+        let subagents = status.get(&r.id).map(subagents_of).unwrap_or_default();
+        let from_api = found_by_api(found);
+        // `cloud_api`: the service named the parent when the session was found
+        let api_child = r.parent_id.as_ref().is_some_and(|p| {
+            let named = found
+                .filter(|d| d.get("source").and_then(|s| s.as_str()) == Some("cloud_api"))
+                .and_then(|d| d.get("parent")?.as_str());
+            named.is_some() && csid_of.get(p).is_some_and(|c| *c == named)
+        });
+        let status_child = api_child
+            || r.parent_id.as_ref().is_some_and(|p| {
+                let (Some(cid), Some(d)) = (r.cloud_session_id.as_deref(), status.get(p)) else {
+                    return false;
+                };
+                // ids in `children` are bare ids; the row holds `session_<id>`.
+                d.get("children")
+                    .and_then(|c| c.as_array())
+                    .is_some_and(|c| {
+                        c.iter().filter_map(|x| x.as_str()).any(|x| {
+                            cid == x
+                                || cid.strip_prefix("session_")
+                                    == Some(x.trim_start_matches("session_"))
+                        })
+                    })
+                    && csid_of.contains_key(p)
+            });
+        (branch, subagents, status_child, from_api)
+    }
+
+    /// Read-only detail for the GUI's center pane and inspector (and the web info route).
+    /// The events part of [`Self::detail`] alone (newest [`DETAIL_EVENTS`], oldest first).
     #[cfg(feature = "gui")]
+    pub fn events(&self, id: &neil_core::SessionId) -> Vec<neil_core::Event> {
+        self.db.last_events(id, DETAIL_EVENTS).unwrap_or_default()
+    }
+
     pub fn detail(&self, id: &neil_core::SessionId) -> neil_ui::SessionDetail {
-        let mut events = self.db.events_since(id, 0).unwrap_or_default();
-        let skip = events.len().saturating_sub(40);
-        events.drain(..skip);
+        // Only the newest 40, read as such (B5: the whole log was read, then cut).
+        let events = self.db.last_events(id, DETAIL_EVENTS).unwrap_or_default();
+        let rules = self.orchestrator.rules();
         let prs = self
             .db
             .prs_for(id)
@@ -708,8 +938,31 @@ impl Wire {
                 auto_merge: snap_bool(&p.snapshot, "auto_merge"),
                 mergeable: snap_str(&p.snapshot, "mergeable"),
                 draft: snap_bool(&p.snapshot, "is_draft"),
-                light: self
-                    .rules
+                title: snap_str(&p.snapshot, "title").filter(|t| !t.is_empty()),
+                additions: p.snapshot.get("additions").and_then(|x| x.as_u64()),
+                deletions: p.snapshot.get("deletions").and_then(|x| x.as_u64()),
+                head_ref: snap_str(&p.snapshot, "head_ref"),
+                checks_failing: p
+                    .snapshot
+                    .get("checks_failing")
+                    .and_then(|x| x.as_u64())
+                    .map(|n| n.min(u32::MAX as u64) as u32),
+                check_runs: p
+                    .snapshot
+                    .get("check_runs")
+                    .and_then(|x| x.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|c| {
+                                Some((
+                                    c.get("name")?.as_str()?.to_string(),
+                                    c.get("bucket")?.as_str()?.to_string(),
+                                ))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                light: rules
                     .flows
                     .evaluate("pr", &p.snapshot)
                     .map(|f| f.light)
@@ -729,12 +982,23 @@ impl Wire {
                 updated_at: p.updated_at,
             })
             .collect();
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let usage = self
+            .db
+            .session_token_hours(
+                id.as_str(),
+                (now / 3600 - 23) * 3600,
+                (now / 3600 + 1) * 3600,
+            )
+            .unwrap_or_default();
         neil_ui::SessionDetail {
             live: self.orchestrator.is_live(id),
             events,
             prs,
-            now: time::OffsetDateTime::now_utc().unix_timestamp(),
+            now,
+            usage,
             why: Default::default(),
+            environment: self.db.get_session(id).ok().map(|r| r.env_id),
         }
     }
 
@@ -746,7 +1010,7 @@ impl Wire {
         };
         let events = self.db.events_since(id, 0).unwrap_or_default();
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
-        let x = neil_rules::explain(&self.rules, &events, &self.facts(&row, now));
+        let x = neil_rules::explain(&self.orchestrator.rules(), &events, &self.facts(&row, now));
         neil_ui::Why {
             trace: x
                 .trace
@@ -793,24 +1057,40 @@ impl Wire {
     }
 
     pub fn board(&self, views: &[SessionView], filter: BoardFilter) -> Board {
-        let rank = LightRank::from_config(&self.cfg.light.rank)
-            .unwrap_or_else(|_| LightRank::default_rank());
+        let cfg = self.orchestrator.cfg();
+        let rank =
+            LightRank::from_config(&cfg.light.rank).unwrap_or_else(|_| LightRank::default_rank());
+        let groups = user_groups(&self.db);
         build(&BoardInput {
-            cfg: &self.cfg,
+            cfg: &cfg,
             rank: &rank,
             sessions: views,
             now: time::OffsetDateTime::now_utc().unix_timestamp(),
             filter,
+            user_groups: &groups,
         })
     }
 }
 
-#[cfg(feature = "gui")]
+/// The stored user groups as the board's I/O-free mirror (one query per table).
+pub fn user_groups(db: &Db) -> Vec<neil_board::UserGroup> {
+    db.groups_all()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|g| neil_board::UserGroup {
+            id: g.id,
+            title: g.title,
+            collapsed: g.collapsed,
+            auto: g.source == neil_storage::GroupSource::Auto,
+            members: g.members,
+        })
+        .collect()
+}
+
 fn snap_str(v: &serde_json::Value, k: &str) -> Option<String> {
     v.get(k).and_then(|x| x.as_str()).map(str::to_string)
 }
 
-#[cfg(feature = "gui")]
 fn snap_bool(v: &serde_json::Value, k: &str) -> Option<bool> {
     v.get(k).and_then(|x| x.as_bool())
 }
@@ -821,41 +1101,25 @@ pub fn profile_switcher(o: Arc<Orchestrator>) -> Arc<neil_ui::gui::SwitchProfile
     Arc::new(move |name: &str| o.set_active_profile(name).map_err(|e| e.to_string()))
 }
 
-/// Hand a URL to the system browser. The argument is a `BrowserLink`: a `PrLink`
-/// (`https://github.com/<owner>/<name>/pull/<n>`) or a `ClaudeLink` built by
-/// `neil_core::claude_ai`. The URL is checked once more here (fail closed) and passed as
-/// one argv entry to a fixed program (no shell).
+/// Hand a link to the browser of `profile` (`None`: the active profile): its
+/// `profiles.<p>.browser`, else `global.browser`, else the OS default. The argument is a
+/// `BrowserLink`: a `PrLink` or a `ClaudeLink`, checked once more here (fail closed); then
+/// `neil_core::browser::open` validates http(s) and starts the argv directly (no shell).
 #[cfg(feature = "gui")]
-pub fn open_in_browser(l: &neil_ui::BrowserLink) -> Result<(), String> {
+pub fn open_in_browser(
+    o: &Orchestrator,
+    l: &neil_ui::BrowserLink,
+    profile: Option<&str>,
+) -> Result<(), String> {
     let url = l.checked_url();
     debug_assert!(url.is_some(), "browser link failed its own check");
     let Some(url) = url else {
         return Err("refused: not a GitHub pull request or claude.ai address".into());
     };
-    #[cfg(target_os = "macos")]
-    const PROG: &str = "open";
-    #[cfg(all(unix, not(target_os = "macos")))]
-    const PROG: &str = "xdg-open";
-    #[cfg(unix)]
-    {
-        use std::process::{Command, Stdio};
-        let mut child = Command::new(PROG)
-            .arg(url)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("could not start {PROG}: {e}"))?;
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = url;
-        Err("opening a browser is not supported on this platform".into())
-    }
+    let cfg = o.cfg();
+    let name = profile.map_or_else(|| o.active_profile(), str::to_string);
+    let browser = neil_core::browser::browser_for(&cfg, cfg.profiles.get(&name));
+    neil_core::browser::open(&url, browser)
 }
 
 /// Log writer that scrubs secrets before bytes reach stderr.
@@ -871,11 +1135,107 @@ impl Write for RedactWriter {
     }
 }
 
+/// Neil's own crates at `info`; libraries (winit, wgpu, vello, …) only at `error`, so their
+/// routine warnings do not reach the user.
+///
+/// `NEIL_LOG` overrides it:
+/// - a bare level (`NEIL_LOG=debug`) raises Neil's own crates (`neil`, `neil_*`) to that level
+///   and keeps libraries at `warn`, so a debug run is not buried under renderer noise;
+/// - `all` or `<level>-all` (`NEIL_LOG=trace-all`) sets every crate to that level (`all` = `debug`);
+/// - anything else is a full `target=level` directive list (`NEIL_LOG=info,wgpu=warn`).
+///
+/// `RUST_LOG` (read when `NEIL_LOG` is unset) is always a raw directive list, as elsewhere.
+pub const DEFAULT_LOG: &str = "error,neil=info";
+
+const LEVELS: [&str; 6] = ["trace", "debug", "info", "warn", "error", "off"];
+
+/// The directive string `NEIL_LOG`'s value stands for (see [`DEFAULT_LOG`]).
+pub fn neil_log_directives(v: &str) -> String {
+    let v = v.trim().to_ascii_lowercase();
+    if v == "all" {
+        return "debug".into();
+    }
+    if let Some(l) = v.strip_suffix("-all").filter(|l| LEVELS.contains(l)) {
+        return l.into();
+    }
+    if LEVELS.contains(&v.as_str()) {
+        return format!("warn,neil={v}");
+    }
+    v
+}
+
+pub fn log_filter(env: impl Fn(&str) -> Option<String>) -> tracing_subscriber::filter::Targets {
+    let neil = env("NEIL_LOG")
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| neil_log_directives(&v));
+    neil.or_else(|| env("RUST_LOG").filter(|v| !v.trim().is_empty()))
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| DEFAULT_LOG.parse().expect("static filter"))
+}
+
 pub fn init_tracing() {
+    use std::io::IsTerminal;
+    // Secret-named env values (GH_TOKEN, ANTHROPIC_API_KEY, ...) are masked from the start.
+    neil_runner::register_env_secrets(std::env::vars());
+    use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
     let r = Arc::new(Redactor::default());
-    let _ = tracing_subscriber::fmt()
-        .with_writer(move || RedactWriter(r.clone()))
+    let fmt = tracing_subscriber::fmt::layer()
+        .with_ansi(std::io::stderr().is_terminal())
+        .with_writer(move || RedactWriter(r.clone()));
+    let _ = tracing_subscriber::registry()
+        .with(fmt)
+        .with(log_filter(|k| std::env::var(k).ok()))
         .try_init();
+}
+
+#[cfg(test)]
+mod log_tests {
+    use tracing::Level;
+
+    #[test]
+    fn default_filter_quiets_libraries() {
+        let f = super::log_filter(|_| None);
+        assert!(f.would_enable("neil_ui::gui", &Level::INFO));
+        assert!(f.would_enable("neil", &Level::WARN));
+        assert!(!f.would_enable("wgpu_core::device", &Level::WARN));
+        assert!(!f.would_enable("winit::platform", &Level::WARN));
+        assert!(!f.would_enable("vello", &Level::WARN));
+        assert!(f.would_enable("wgpu_core::device", &Level::ERROR));
+    }
+
+    #[test]
+    fn neil_log_level_raises_neil_only() {
+        let f = super::log_filter(|k| (k == "NEIL_LOG").then(|| "debug".to_string()));
+        assert!(f.would_enable("neil", &Level::DEBUG));
+        assert!(f.would_enable("neil_orchestrator::orchestrator", &Level::DEBUG));
+        assert!(f.would_enable("neil_backend::cloud_cli", &Level::DEBUG));
+        assert!(!f.would_enable("wgpu_core::device", &Level::INFO));
+        assert!(!f.would_enable("naga::front", &Level::DEBUG));
+        assert!(f.would_enable("wgpu_core::device", &Level::WARN));
+    }
+
+    #[test]
+    fn neil_log_all_enables_everything() {
+        let f = super::log_filter(|k| (k == "NEIL_LOG").then(|| "trace-all".to_string()));
+        assert!(f.would_enable("wgpu", &Level::TRACE));
+        assert!(f.would_enable("neil_ui", &Level::TRACE));
+        let f = super::log_filter(|k| (k == "NEIL_LOG").then(|| "all".to_string()));
+        assert!(f.would_enable("vello", &Level::DEBUG));
+    }
+
+    #[test]
+    fn neil_log_directive_list_is_raw() {
+        let f = super::log_filter(|k| (k == "NEIL_LOG").then(|| "info,wgpu=warn".to_string()));
+        assert!(f.would_enable("winit", &Level::INFO));
+        assert!(!f.would_enable("wgpu", &Level::INFO));
+    }
+
+    #[test]
+    fn rust_log_is_raw() {
+        let f = super::log_filter(|k| (k == "RUST_LOG").then(|| "warn".to_string()));
+        assert!(f.would_enable("wgpu", &Level::WARN));
+        assert!(!f.would_enable("neil", &Level::INFO));
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -884,6 +1244,14 @@ mod tests {
 
     fn mode(p: &std::path::Path) -> u32 {
         std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn api_rows_are_not_discovered() {
+        use serde_json::json;
+        assert!(super::found_by_api(Some(&json!({"source": "cloud_api"}))));
+        assert!(!super::found_by_api(Some(&json!({"branch": "claude/x"}))));
+        assert!(!super::found_by_api(None));
     }
 
     #[test]
@@ -926,7 +1294,11 @@ mod startup_tests {
     fn no_file_is_ready_on_defaults() {
         let t = tempfile::tempdir().unwrap();
         match startup(&[t.path().join("missing.toml")]) {
-            Startup::Ready(cfg, Source::Defaults) => assert_eq!(cfg, Config::default()),
+            Startup::Ready(cfg, Source::Defaults) => {
+                let mut want = Config::default();
+                neil_core::config::ensure_spawn_wizard(&mut want);
+                assert_eq!(cfg, want);
+            }
             other => panic!("{other:?}"),
         }
     }
@@ -1008,7 +1380,6 @@ mod startup_tests {
     fn safe_config_runs_nothing_on_its_own() {
         let c = safe_config();
         assert!(!c.surface.web.enabled && !c.surface.remote.enabled);
-        assert!(c.bridges.slack.is_none() && c.bridges.slack_threads.is_none());
         assert!(c.integrations.narro.is_none());
         assert!(c.source.is_empty() && c.backup.is_none() && !c.update.auto);
         assert!(validate(&c, &validate_ctx()).is_ok());
@@ -1044,12 +1415,29 @@ mod startup_tests {
         }])
     }
 
+    /// The file is fixed after the start read it broken but before the watch exists: the
+    /// first poll must still leave safe mode.
+    #[test]
+    fn edit_before_the_watch_starts_is_seen_by_the_first_poll() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("neil.toml");
+        std::fs::write(&p, "[global]\nmax_concurrent_sessions = 3\n").unwrap();
+        let mut w = ConfigWatch::new(std::slice::from_ref(&p), bad("was broken"));
+        assert!(matches!(w.poll(), Some(Change::LeaveSafe(..))));
+        assert!(w.poll().is_none());
+        // nothing happened before a watch on a good config: the first poll reports nothing
+        let ready = startup(std::slice::from_ref(&p));
+        assert!(matches!(ready, Startup::Ready(..)));
+        let mut w = ConfigWatch::new(std::slice::from_ref(&p), ready);
+        assert!(w.poll().is_none());
+    }
+
     #[test]
     fn changes_between_outcomes() {
         let ready = Startup::Ready(Config::default(), Source::Defaults);
         let mut other = Config::default();
         other.global.max_concurrent_sessions = 1;
-        let ready2 = Startup::Ready(other, Source::Files);
+        let ready2 = Startup::Ready(other.clone(), Source::Files);
         assert!(matches!(
             change(&bad("a"), &ready),
             Some(Change::LeaveSafe(..))
@@ -1059,7 +1447,13 @@ mod startup_tests {
             Some(Change::SafeChanged(_))
         ));
         assert_eq!(change(&bad("a"), &bad("a")), None);
-        assert_eq!(change(&ready, &ready2), Some(Change::RestartNeeded));
+        assert_eq!(change(&ready, &ready2), Some(Change::Applied(other)));
+        let mut moved = Config::default();
+        moved.global.data_dir = "/elsewhere".into();
+        assert_eq!(
+            change(&ready, &Startup::Ready(moved, Source::Files)),
+            Some(Change::RestartNeeded(vec!["global.data_dir"]))
+        );
         assert_eq!(change(&ready, &ready), None);
         assert!(matches!(
             change(&ready, &bad("a")),
@@ -1083,25 +1477,76 @@ mod startup_tests {
             w.poll(),
             Some(Change::LeaveSafe(_, Source::Files))
         ));
-        // running on that config now: an edit needs a restart, a revert clears it
+        // running on that config now: a hot edit applies and becomes what runs
         write(
             t.path(),
             "neil.toml",
             "[global]\nmax_concurrent_sessions = 2\n",
         );
-        assert_eq!(w.poll(), Some(Change::RestartNeeded));
+        assert!(
+            matches!(w.poll(), Some(Change::Applied(c)) if c.global.max_concurrent_sessions == 2)
+        );
+        assert_eq!(w.poll(), None, "applied: nothing pending");
+        // a data_dir edit needs a restart, a revert clears it
+        let moved = "[global]\nmax_concurrent_sessions = 2\ndata_dir = \"/x\"\n";
+        write(t.path(), "neil.toml", moved);
+        assert_eq!(
+            w.poll(),
+            Some(Change::RestartNeeded(vec!["global.data_dir"]))
+        );
         write(
             t.path(),
             "neil.toml",
-            "[global]\nmax_concurrent_sessions = 3\n",
+            "[global]\nmax_concurrent_sessions = 2\n",
         );
         assert_eq!(w.poll(), Some(Change::InEffect));
-        // breaking it on a running app is a banner only
+        // breaking it on a running app is a banner only; fixing it with a hot edit applies
         write(t.path(), "neil.toml", "oops");
         assert!(matches!(w.poll(), Some(Change::BecameInvalid(_))));
-        // the file disappearing means defaults, which differ from what runs
+        write(
+            t.path(),
+            "neil.toml",
+            "[global]\nmax_concurrent_sessions = 5\n",
+        );
+        assert!(matches!(w.poll(), Some(Change::Applied(_))));
+        // the file disappearing means defaults: hot too (same data_dir)
         std::fs::remove_file(&p).unwrap();
-        assert_eq!(w.poll(), Some(Change::RestartNeeded));
+        // (built-in defaults, which carry the built-in spawn wizard `Config::default()` lacks)
+        assert!(
+            matches!(w.poll(), Some(Change::Applied(c)) if c.global == Config::default().global)
+        );
+    }
+
+    /// AC5: a safe-mode host whose file gets fixed is re-wired in full on the same data dir
+    /// (what the open window swaps to), with spawning allowed again.
+    #[test]
+    fn fixed_file_leaves_safe_mode_and_wires_in_full() {
+        let t = tempfile::tempdir().unwrap();
+        let data = t.path().join("data");
+        let good = format!("[global]\ndata_dir = {:?}\n", data.to_str().unwrap());
+        let p = write(t.path(), "neil.toml", &good.replace("data_dir", "data_dri"));
+        let paths = vec![p];
+        let Startup::Safe(problems) = startup(&paths) else {
+            panic!("broken file must be safe mode")
+        };
+        let safe = build_safe_wire(&data, safe_reason(&problems)).unwrap();
+        assert!(safe.orchestrator.safe_mode().is_some());
+        let mut watch = ConfigWatch::new(&paths, Startup::Safe(problems));
+        let mut status = StartupStatus::safe(vec![], None);
+        write(t.path(), "neil.toml", &good);
+        let c = watch.poll().expect("fix is seen");
+        status.apply(&c);
+        assert!(status.problems.is_empty());
+        let Change::LeaveSafe(cfg, source) = c else {
+            panic!("expected LeaveSafe, got {c:?}")
+        };
+        assert_eq!(source, Source::Files);
+        drop(safe);
+        let full = build_wire_cfg(cfg, None).unwrap();
+        assert_eq!(full.orchestrator.safe_mode(), None);
+        assert_eq!(data_dir(&full.cfg), data);
+        // the full app watches from the valid config: no further change until an edit
+        assert_eq!(watch.poll(), None);
     }
 
     #[test]
@@ -1110,9 +1555,62 @@ mod startup_tests {
         s.apply(&Change::LeaveSafe(Config::default(), Source::Defaults));
         assert!(s.restart_needed && s.defaults && s.problems.is_empty());
         let mut r = StartupStatus::ready(Source::Files);
-        r.apply(&Change::RestartNeeded);
+        r.apply(&Change::RestartNeeded(vec!["bind"]));
         assert!(r.restart_needed);
         r.apply(&Change::InEffect);
         assert!(!r.restart_needed && !r.safe);
+        // an applied change clears an earlier restart note
+        r.apply(&Change::RestartNeeded(vec!["bind"]));
+        r.apply(&Change::Applied(Config::default()));
+        assert!(!r.restart_needed && r.problems.is_empty());
     }
+
+    #[cfg(all(unix, feature = "gui"))]
+    #[test]
+    fn profile_data_dir_for_prefs_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path().join("p/data");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cfg =
+            neil_core::config::load_str(&format!("[profiles.p]\ndata_dir = \"{}\"\n", d.display()))
+                .unwrap();
+        assert_eq!(prefs_dir(&cfg, "p"), d);
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&d), 0o700);
+        // A missing one is created 0700 as well.
+        let n = t.path().join("q/new");
+        let cfg =
+            neil_core::config::load_str(&format!("[profiles.q]\ndata_dir = \"{}\"\n", n.display()))
+                .unwrap();
+        prefs_dir(&cfg, "q");
+        assert_eq!(mode(&n), 0o700);
+    }
+}
+
+/// True when the `session.discovered` event came from the `cloud_api` source (the session list
+/// of the claude login), not from GitHub discovery.
+pub(crate) fn found_by_api(found: Option<&serde_json::Value>) -> bool {
+    found.and_then(|d| d.get("source")?.as_str()) == Some("cloud_api")
+}
+
+/// `subagents` of a `session.cloud_status` event: `[{id,type,state running|done}]`.
+pub fn subagents_of(d: &serde_json::Value) -> Vec<neil_board::SubagentView> {
+    d.get("subagents")
+        .and_then(|a| a.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| {
+                    let id = x.get("id")?.as_str()?.to_string();
+                    let kind = x.get("type").and_then(|t| t.as_str()).unwrap_or("subagent");
+                    Some(neil_board::SubagentView {
+                        id,
+                        kind: kind.chars().take(32).collect(),
+                        running: x.get("state").and_then(|s| s.as_str()) == Some("running"),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }

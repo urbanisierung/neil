@@ -21,6 +21,7 @@ fn sess(parent: Option<&SessionId>) -> SessionRow {
         profile: "default".into(),
         location: "cloud".into(),
         work_dir: None,
+        agent: "claude".into(),
     }
 }
 
@@ -38,8 +39,8 @@ fn wal_on_file_db() {
 #[test]
 fn migrate_idempotent_and_newer_refused() {
     let mut c = rusqlite::Connection::open_in_memory().unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 4);
-    assert_eq!(migrate(&mut c).unwrap(), 4);
+    assert_eq!(migrate(&mut c).unwrap(), 20);
+    assert_eq!(migrate(&mut c).unwrap(), 20);
     c.pragma_update(None, "user_version", 99).unwrap();
     assert!(matches!(
         migrate(&mut c),
@@ -285,6 +286,17 @@ fn profile_column_and_cloud_session_id_set_once() {
 }
 
 #[test]
+fn set_profile_moves_a_row_and_keeps_updated_at() {
+    let db = Db::open_in_memory().unwrap();
+    let s = sess(None);
+    db.insert_session(&s).unwrap();
+    db.set_profile(&s.id, "work").unwrap();
+    let r = db.get_session(&s.id).unwrap();
+    assert_eq!((r.profile.as_str(), r.updated_at), ("work", s.updated_at));
+    assert!(db.set_profile(&SessionId::new(), "x").is_err());
+}
+
+#[test]
 fn v1_database_migrates_to_default_profile() {
     let mut c = rusqlite::Connection::open_in_memory().unwrap();
     c.execute_batch(include_str!("../migrations/0001_init.sql"))
@@ -295,7 +307,7 @@ fn v1_database_migrates_to_default_profile() {
         [],
     )
     .unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 4);
+    assert_eq!(migrate(&mut c).unwrap(), 20);
     let p: String = c
         .query_row("SELECT profile FROM sessions WHERE id='s1'", [], |r| {
             r.get(0)
@@ -321,4 +333,141 @@ fn v3_database_migrates_to_cloud_location() {
         )
         .unwrap();
     assert_eq!((l.as_str(), d), ("cloud", None));
+}
+
+#[test]
+fn resume_info_roundtrip() {
+    let db = Db::open_in_memory().unwrap();
+    let s = sess(None);
+    db.insert_session(&s).unwrap();
+    assert!(db.resume_info(&s.id).unwrap().is_none());
+    db.set_resume_claude_id(&s.id, "abc").unwrap();
+    db.set_resume_proc(&s.id, 12, Some(77)).unwrap();
+    let r = db.resume_info(&s.id).unwrap().unwrap();
+    assert_eq!(
+        (r.claude_session_id.as_str(), r.pid, r.pid_start, r.state),
+        ("abc", Some(12), Some(77), ResumeState::None)
+    );
+    db.set_resume_state(&s.id, ResumeState::Resumable, "")
+        .unwrap();
+    db.set_resume_state(&s.id, ResumeState::NotResumable, "still running")
+        .unwrap();
+    let r = db.resume_info(&s.id).unwrap().unwrap();
+    assert_eq!(
+        (r.state, r.reason.as_str()),
+        (ResumeState::NotResumable, "still running")
+    );
+    // a session without a claude id still gets a state row
+    let t = sess(None);
+    db.insert_session(&t).unwrap();
+    db.set_resume_state(&t.id, ResumeState::NotResumable, "cloud")
+        .unwrap();
+    assert!(
+        db.resume_info(&t.id)
+            .unwrap()
+            .unwrap()
+            .claude_session_id
+            .is_empty()
+    );
+    assert_eq!(db.list_resume(ResumeState::NotResumable).unwrap().len(), 2);
+}
+
+#[test]
+fn find_by_cloud_session_id_covers_archived_and_both_prefixes() {
+    let db = Db::open_in_memory().unwrap();
+    let mut a = sess(None);
+    a.cloud_session_id = Some("session_01AbCdEfGhIj".into());
+    db.insert_session(&a).unwrap();
+    let mut b = sess(None);
+    b.cloud_session_id = Some("cse_01ZzYyXxWwVv".into());
+    db.insert_session(&b).unwrap();
+    db.archive(&b.id, 5).unwrap();
+    db.insert_session(&sess(None)).unwrap();
+    let got = db.find_by_cloud_session_id("session_01AbCdEfGhIj").unwrap();
+    assert_eq!(got.unwrap().id, a.id);
+    // the same session under its other spelling
+    let got = db.find_by_cloud_session_id("cse_01AbCdEfGhIj").unwrap();
+    assert_eq!(got.unwrap().id, a.id);
+    let got = db.find_by_cloud_session_id("session_01ZzYyXxWwVv").unwrap();
+    let got = got.unwrap();
+    assert_eq!((got.id, got.archived_at), (b.id, Some(5)));
+    assert!(
+        db.find_by_cloud_session_id("session_nothing12")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn find_by_discovery_key_matches_the_prompt_sha_column() {
+    let db = Db::open_in_memory().unwrap();
+    let mut a = sess(None);
+    a.prompt_sha = "branch:acme/api#claude/x".into();
+    db.insert_session(&a).unwrap();
+    db.insert_session(&sess(None)).unwrap();
+    let got = db
+        .find_by_discovery_key("branch:acme/api#claude/x")
+        .unwrap();
+    assert_eq!(got.unwrap().id, a.id);
+    assert!(
+        db.find_by_discovery_key("branch:acme/api#claude/y")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn last_change_and_last_seen() {
+    let db = Db::open_in_memory().unwrap();
+    let (a, b) = (sess(None), sess(None));
+    db.insert_session(&a).unwrap();
+    db.insert_session(&b).unwrap();
+    let ev = |id: &SessionId| NewEvent {
+        session_id: id.clone(),
+        kind: "x".into(),
+        data: json!({}),
+    };
+    db.append_event(&ev(&a.id), 10).unwrap();
+    db.append_event(&ev(&a.id), 30).unwrap();
+    let lc = db.last_change_all().unwrap();
+    assert_eq!(lc.get(&a.id), Some(&30));
+    assert!(!lc.contains_key(&b.id));
+    assert!(db.last_seen_all().unwrap().is_empty());
+    db.set_last_seen(&[(a.id.clone(), 50), (b.id.clone(), 7)])
+        .unwrap();
+    // never moves back
+    db.set_last_seen(&[(a.id.clone(), 40)]).unwrap();
+    let ls = db.last_seen_all().unwrap();
+    assert_eq!((ls.get(&a.id), ls.get(&b.id)), (Some(&50), Some(&7)));
+}
+
+#[test]
+fn latest_event_data_all_matches_latest_event() {
+    let db = Db::open_in_memory().unwrap();
+    let (a, b, c) = (sess(None), sess(None), sess(None));
+    for s in [&a, &b, &c] {
+        db.insert_session(s).unwrap();
+    }
+    let ev = |id: &SessionId, kind: &str, n: i64| NewEvent {
+        session_id: id.clone(),
+        kind: kind.into(),
+        data: json!({ "n": n }),
+    };
+    db.append_event(&ev(&a.id, "k", 1), 1).unwrap();
+    db.append_event(&ev(&b.id, "k", 2), 2).unwrap();
+    db.append_event(&ev(&a.id, "other", 3), 3).unwrap();
+    db.append_event(&ev(&a.id, "k", 4), 4).unwrap();
+    db.append_event(&ev(&c.id, "other", 5), 5).unwrap();
+    let all = db.latest_event_data_all("k").unwrap();
+    assert_eq!(all.len(), 2);
+    for s in [&a, &b, &c] {
+        assert_eq!(
+            all.get(&s.id),
+            db.latest_event(&s.id, "k")
+                .unwrap()
+                .map(|e| e.data)
+                .as_ref()
+        );
+    }
+    assert_eq!(all.get(&a.id), Some(&json!({ "n": 4 })));
 }

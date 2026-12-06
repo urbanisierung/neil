@@ -24,7 +24,46 @@ fn main() {
     let st = state_for(&views, &cfg);
     let items = palette_items(&views);
     let ms = Duration::from_millis;
+    let chart = neil_ui::chart::Chart::new(
+        "b",
+        "bench",
+        neil_ui::chart::Kind::Line,
+        neil_ui::chart::Axis::Time,
+        "",
+    )
+    .series(
+        "s",
+        (0..10_000)
+            .map(|i| (f64::from(i) * 60.0, f64::from((i * 7919) % 1000)))
+            .collect(),
+    );
+    // The 1 Hz board read's change test on an idle fleet (ages one second older, printed
+    // the same): the whole fleet is compared. It formatted two Debug strings (2.9 ms).
+    let aged = |d: u64| -> Vec<_> {
+        views
+            .iter()
+            .cloned()
+            .map(|mut v| {
+                v.facts.age_secs = 3600 + v.facts.age_secs % 60 + d;
+                v
+            })
+            .collect()
+    };
+    let (read, older) = (aged(0), aged(1));
     let checks = vec![
+        (
+            "board read change test @2000 (1 Hz)",
+            median(
+                || {
+                    std::hint::black_box(
+                        neil_ui::model::same_views(&read, &older)
+                            || neil_ui::model::same_shown_views(&read, &older),
+                    );
+                },
+                50,
+            ),
+            Duration::from_micros(500),
+        ),
         // The frame budget (60 fps = 16 ms) minus the GUI toolkit: view-model gets 2 ms.
         (
             "frame view-model (rows+window+annotate+top bar) @2000",
@@ -49,7 +88,67 @@ fn main() {
             ),
             ms(15),
         ),
+        (
+            "chart layout 10k points @900px",
+            median(
+                || {
+                    std::hint::black_box(neil_ui::chart::layout(
+                        &chart,
+                        900.0,
+                        160.0,
+                        neil_ui::chart::Theme::Dark,
+                    ));
+                },
+                30,
+            ),
+            ms(2),
+        ),
     ];
+    // Round-3 rail (docs/design/ui-redesign/round-3.md §5.2): facts in the board read, the
+    // shaped rail per frame; 2000 sessions and the "200 sessions, 20 waiting" fleet.
+    let mut checks = checks;
+    for (n, label) in [(2000, "@2000"), (200, "@200 (20 waiting)")] {
+        let mut views = fleet(n);
+        if n == 200 {
+            // every fifth session waits in `fleet`; keep half of them: 20 waiting
+            for (i, v) in views.iter_mut().enumerate() {
+                if v.facts.state == "needs_me" && i % 10 != 1 {
+                    v.facts.light = neil_core::Light::Green;
+                    v.facts.state = "working".into();
+                    v.attention.clear();
+                }
+            }
+        }
+        let mut st = state_for(&views, &cfg);
+        st.rail_px = 800.0;
+        let rail = |st: &mut neil_ui::UiState| {
+            st.rail = std::sync::Arc::new(neil_ui::rail::facts(
+                &views,
+                &Default::default(),
+                &Default::default(),
+                1_000_000,
+            ));
+        };
+        checks.push((
+            Box::leak(format!("rail facts (board read) {label}").into_boxed_str()),
+            median(|| rail(&mut st), 30),
+            ms(2),
+        ));
+        rail(&mut st);
+        checks.push((
+            Box::leak(format!("frame view-model, round-3 rail {label}").into_boxed_str()),
+            median(
+                || {
+                    let w = fleet_window_at(fleet_rows_for(&st), 800.0, st.fleet_top);
+                    let mut rows = w.rows;
+                    annotate_rows(&mut rows, &views, 0, &st.moved);
+                    std::hint::black_box((rows, top_bar_for(&st)));
+                },
+                50,
+            ),
+            ms(2),
+        ));
+    }
     let mut bad = false;
     for (name, got, budget) in checks {
         let ok = got <= budget;

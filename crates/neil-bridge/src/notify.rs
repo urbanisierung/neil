@@ -3,7 +3,7 @@
 //! Everything a notification may show goes through [`Notifier::send`]: redacted, control
 //! characters stripped, clipped. Policy (enabled, per kind, mute, focus, quiet hours,
 //! dedupe, rate limit) is decided in [`Notifier::decide`] from plain data so it is testable
-//! without a desktop. Features (workflows, slack, plugins) call [`send_notification`].
+//! without a desktop. Features (workflows, plugins) call [`send_notification`].
 use crate::bridge::*;
 use async_trait::async_trait;
 use neil_core::{
@@ -15,13 +15,26 @@ use neil_runner::Redactor;
 use std::{
     collections::{HashMap, VecDeque},
     path::PathBuf,
-    sync::{Arc, Mutex, OnceLock},
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{
+        Arc, Mutex, OnceLock, RwLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel},
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::mpsc;
 
 const MAX_TITLE: usize = 80;
 const MAX_BODY: usize = 160;
+
+/// How long [`Notifier::send`] waits for the OS to show one notification. The OS call (a
+/// D-Bus round trip on Linux) has no timeout of its own; a hung notification daemon must
+/// cost a caller at most this, never more.
+pub const SHOW_TIMEOUT: Duration = Duration::from_secs(5);
+/// Notifications waiting for the show thread. Beyond this they are dropped, not queued.
+const SHOW_QUEUE: usize = 16;
+/// Notifications waiting for [`OsNotifyBridge`]'s sender thread. Beyond this they are dropped.
+const BRIDGE_QUEUE: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -31,19 +44,32 @@ pub enum Kind {
     CiFailed,
     ReviewComment,
     WorkflowDone,
-    SlackReply,
+    /// A `[[subscription]]` with `notify = true` saw something new.
+    Subscription,
+    /// The day's estimated cost passed `[ledger] daily_warn_usd`.
+    BudgetWarn,
+    /// A plan limit window crossed its warning level.
+    LimitWarn,
+    /// A plan limit window is reached.
+    LimitHit,
+    /// A reached plan limit window is open again.
+    LimitReset,
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 8] = [
+    pub const ALL: [Kind; 12] = [
         Kind::QuestionWaiting,
         Kind::SessionDone,
         Kind::SessionFailed,
         Kind::CiFailed,
         Kind::ReviewComment,
         Kind::WorkflowDone,
-        Kind::SlackReply,
+        Kind::Subscription,
+        Kind::BudgetWarn,
+        Kind::LimitWarn,
+        Kind::LimitHit,
+        Kind::LimitReset,
         Kind::Test,
     ];
     pub fn as_str(self) -> &'static str {
@@ -54,7 +80,11 @@ impl Kind {
             Kind::CiFailed => "ci_failed",
             Kind::ReviewComment => "review_comment",
             Kind::WorkflowDone => "workflow_done",
-            Kind::SlackReply => "slack_reply",
+            Kind::Subscription => "subscription",
+            Kind::BudgetWarn => "budget_warn",
+            Kind::LimitWarn => "limit_warn",
+            Kind::LimitHit => "limit_hit",
+            Kind::LimitReset => "limit_reset",
             Kind::Test => "test",
         }
     }
@@ -75,8 +105,6 @@ impl Kind {
             Kind::ReviewComment
         } else if has(&["workflow"]) {
             Kind::WorkflowDone
-        } else if has(&["slack"]) {
-            Kind::SlackReply
         } else if has(&["fail", "error", "crash"]) {
             Kind::SessionFailed
         } else if has(&["done", "finish", "complete", "exit", "idle"]) {
@@ -279,26 +307,184 @@ fn markup_escape(s: &str) -> String {
     o
 }
 
+/// Threads that wait for a click on a shown freedesktop notification. A wait ends only
+/// when the notification is closed, which some servers never report, so the number of
+/// waiting threads is capped; past the cap a toast is still shown, without a click action.
+#[cfg(any(test, all(feature = "os-notify", unix, not(target_os = "macos"))))]
+pub(crate) struct WaiterSlots {
+    used: std::sync::atomic::AtomicUsize,
+    max: usize,
+}
+
+#[cfg(any(test, all(feature = "os-notify", unix, not(target_os = "macos"))))]
+pub(crate) struct WaiterSlot(&'static WaiterSlots);
+
+#[cfg(any(test, all(feature = "os-notify", unix, not(target_os = "macos"))))]
+impl WaiterSlots {
+    pub(crate) const fn new(max: usize) -> Self {
+        Self {
+            used: std::sync::atomic::AtomicUsize::new(0),
+            max,
+        }
+    }
+    /// A slot, released when dropped; `None` when all are taken.
+    pub(crate) fn take(&'static self) -> Option<WaiterSlot> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let mut n = self.used.load(SeqCst);
+        while n < self.max {
+            match self.used.compare_exchange(n, n + 1, SeqCst, SeqCst) {
+                Ok(_) => return Some(WaiterSlot(self)),
+                Err(now) => n = now,
+            }
+        }
+        None
+    }
+}
+
+#[cfg(any(test, all(feature = "os-notify", unix, not(target_os = "macos"))))]
+impl Drop for WaiterSlot {
+    fn drop(&mut self) {
+        self.0
+            .used
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Arguments for the `notify-send` fallback. Text is markup-escaped like the D-Bus path
+/// and comes after `--`, so a title starting with `-` is never read as an option.
+#[cfg(any(test, all(feature = "os-notify", unix, not(target_os = "macos"))))]
+fn notify_send_argv(t: &Toast) -> Vec<String> {
+    let mut a = vec![
+        "--app-name=neil".to_string(),
+        format!(
+            "--urgency={}",
+            match t.urgency {
+                Urgency::Low => "low",
+                Urgency::Normal => "normal",
+                Urgency::Critical => "critical",
+            }
+        ),
+    ];
+    match &t.sound {
+        Sound::Silent | Sound::File(_) => a.push("--hint=boolean:suppress-sound:true".into()),
+        Sound::Default => a.push("--hint=string:sound-name:message-new-instant".into()),
+        Sound::Name(n) => a.push(format!("--hint=string:sound-name:{n}")),
+    }
+    a.push("--".into());
+    a.push(markup_escape(&t.title));
+    a.push(markup_escape(&t.body));
+    a
+}
+
 #[derive(Default)]
 struct History {
     seen: HashMap<(Kind, String), i64>,
     recent: VecDeque<i64>,
 }
 
+/// One notification for the show thread; the result goes back on `done`.
+struct ShowJob {
+    toast: Toast,
+    on_click: Box<dyn FnOnce() + Send>,
+    done: SyncSender<Result<(), BridgeError>>,
+}
+
+/// The one thread that talks to the OS. Callers wait for it at most [`Notifier::timeout`];
+/// while it is stuck in a call that does not return, new notifications fail at once.
+struct Shower {
+    tx: SyncSender<ShowJob>,
+    /// Set when a caller gave up waiting; cleared when the thread finishes that call.
+    stuck: Arc<AtomicBool>,
+}
+
+impl Shower {
+    fn start(backend: Arc<dyn ToastBackend>) -> Self {
+        let (tx, rx) = sync_channel::<ShowJob>(SHOW_QUEUE);
+        let stuck = Arc::new(AtomicBool::new(false));
+        let s = stuck.clone();
+        let _ = std::thread::Builder::new()
+            .name("neil-notify-show".into())
+            .spawn(move || {
+                // Ends when the notifier is dropped (every sender gone).
+                for job in rx {
+                    let r = backend.show(&job.toast, job.on_click);
+                    s.store(false, Ordering::Release);
+                    let _ = job.done.try_send(r);
+                }
+            });
+        Self { tx, stuck }
+    }
+}
+
 pub struct Notifier {
-    cfg: NotifyCfg,
+    /// Swapped by [`Notifier::set_cfg`] when the config changes in a running app.
+    cfg: RwLock<Arc<NotifyCfg>>,
     redactor: Redactor,
     backend: Arc<dyn ToastBackend>,
     hist: Mutex<History>,
+    shower: OnceLock<Shower>,
+    timeout: Duration,
 }
 
 impl Notifier {
     pub fn new(cfg: NotifyCfg, redactor: Redactor, backend: Arc<dyn ToastBackend>) -> Self {
         Self {
-            cfg,
+            cfg: RwLock::new(Arc::new(cfg)),
             redactor,
             backend,
             hist: Mutex::default(),
+            shower: OnceLock::new(),
+            timeout: SHOW_TIMEOUT,
+        }
+    }
+
+    /// The longest a caller waits for one notification to be shown (default
+    /// [`SHOW_TIMEOUT`]).
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// Shows `toast` on the show thread; waits at most `self.timeout`, never blocks on a
+    /// full queue or a stuck OS call.
+    fn show(&self, toast: Toast, on_click: Box<dyn FnOnce() + Send>) -> Result<(), BridgeError> {
+        let shower = self
+            .shower
+            .get_or_init(|| Shower::start(self.backend.clone()));
+        if shower.stuck.load(Ordering::Acquire) {
+            return Err(BridgeError::Transport(
+                "the notification service is not answering".into(),
+            ));
+        }
+        let (done, rx): (_, Receiver<_>) = sync_channel(1);
+        let job = ShowJob {
+            toast,
+            on_click,
+            done,
+        };
+        match shower.tx.try_send(job) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => {
+                return Err(BridgeError::Transport(
+                    "too many notifications waiting; dropped".into(),
+                ));
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                return Err(BridgeError::Transport("notification thread stopped".into()));
+            }
+        }
+        match rx.recv_timeout(self.timeout) {
+            Ok(r) => r,
+            Err(RecvTimeoutError::Timeout) => {
+                shower.stuck.store(true, Ordering::Release);
+                Err(BridgeError::Transport(format!(
+                    "the notification service did not answer in {} ms",
+                    self.timeout.as_millis()
+                )))
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                Err(BridgeError::Transport("notification thread stopped".into()))
+            }
         }
     }
 
@@ -311,17 +497,23 @@ impl Notifier {
         Self::new(cfg, redactor, b)
     }
 
-    pub fn cfg(&self) -> &NotifyCfg {
-        &self.cfg
+    /// The settings in effect.
+    pub fn cfg(&self) -> Arc<NotifyCfg> {
+        self.cfg.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    fn kind_cfg(&self, k: Kind) -> Option<&NotifyKind> {
-        self.cfg.kinds.get(k.as_str())
+    /// New settings for the next notification (dedupe and rate history are kept).
+    pub fn set_cfg(&self, cfg: NotifyCfg) {
+        *self.cfg.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(cfg);
     }
 
-    fn sound(&self, k: Kind) -> Sound {
-        let kc = self.kind_cfg(k);
-        if !kc.and_then(|c| c.sound).unwrap_or(self.cfg.sound) {
+    fn kind_cfg(cfg: &NotifyCfg, k: Kind) -> Option<&NotifyKind> {
+        cfg.kinds.get(k.as_str())
+    }
+
+    fn sound(cfg: &NotifyCfg, k: Kind) -> Sound {
+        let kc = Self::kind_cfg(cfg, k);
+        if !kc.and_then(|c| c.sound).unwrap_or(cfg.sound) {
             return Sound::Silent;
         }
         let pick = |kind: Option<&String>, global: &String| {
@@ -338,26 +530,37 @@ impl Notifier {
         if let Some(n) = pick(kind_name, &String::new()) {
             return Sound::Name(n);
         }
-        if !self.cfg.sound_file.is_empty() {
-            return Sound::File(self.cfg.sound_file.clone().into());
+        if !cfg.sound_file.is_empty() {
+            return Sound::File(cfg.sound_file.clone().into());
         }
-        if !self.cfg.sound_name.is_empty() {
-            return Sound::Name(self.cfg.sound_name.clone());
+        if !cfg.sound_name.is_empty() {
+            return Sound::Name(cfg.sound_name.clone());
         }
         Sound::Default
     }
 
-    /// Policy only: what would happen, without showing anything. Records the notification
-    /// in the dedupe / rate history when it passes.
+    fn hist_key(r: &NotifyRequest) -> (Kind, String) {
+        (
+            r.kind,
+            r.session
+                .as_ref()
+                .map_or_else(|| clean(&r.title, MAX_TITLE), |s| s.to_string()),
+        )
+    }
+
+    /// Policy only: what would happen, without showing anything or recording it. The
+    /// dedupe / rate history only counts notifications that were actually shown
+    /// ([`Notifier::send_with`]), so a failed send does not suppress the next ones.
     pub fn decide(&self, r: &NotifyRequest, ctx: Ctx) -> Result<Toast, Skip> {
-        let kc = self.kind_cfg(r.kind);
+        let cfg = self.cfg();
+        let kc = Self::kind_cfg(&cfg, r.kind);
         let urgency = Urgency::parse(
             kc.and_then(|c| c.urgency.as_deref())
-                .unwrap_or(&self.cfg.urgency),
+                .unwrap_or(&cfg.urgency),
         );
         let test = r.kind == Kind::Test;
         if !test {
-            if !self.cfg.enabled {
+            if !cfg.enabled {
                 return Err(Skip::Disabled);
             }
             if !kc.and_then(|c| c.enabled).unwrap_or(true) {
@@ -366,47 +569,44 @@ impl Notifier {
             if ctx.muted {
                 return Err(Skip::Muted);
             }
-            if self.cfg.only_when_unfocused && ctx.focused {
+            if cfg.only_when_unfocused && ctx.focused {
                 return Err(Skip::Focused);
             }
-            let q = &self.cfg.quiet;
+            let q = &cfg.quiet;
             if in_quiet(&q.start, &q.end, ctx.minute_of_day)
                 && !(q.allow_critical && urgency == Urgency::Critical)
             {
                 return Err(Skip::QuietHours);
             }
-            let mut h = self.hist.lock().unwrap_or_else(|e| e.into_inner());
-            let key = (
-                r.kind,
-                r.session
-                    .as_ref()
-                    .map_or_else(|| clean(&r.title, MAX_TITLE), |s| s.to_string()),
-            );
-            let win = i64::try_from(self.cfg.dedupe_secs).unwrap_or(i64::MAX);
-            if win > 0 && h.seen.get(&key).is_some_and(|t| ctx.now - t < win) {
+            let h = self.hist.lock().unwrap_or_else(|e| e.into_inner());
+            let win = i64::try_from(cfg.dedupe_secs).unwrap_or(i64::MAX);
+            if win > 0
+                && h.seen
+                    .get(&Self::hist_key(r))
+                    .is_some_and(|t| ctx.now - t < win)
+            {
                 return Err(Skip::Duplicate);
             }
-            while h.recent.front().is_some_and(|t| ctx.now - t >= 60) {
-                h.recent.pop_front();
-            }
-            if self.cfg.max_per_minute > 0 && h.recent.len() >= self.cfg.max_per_minute as usize {
+            let in_last_minute = h.recent.iter().filter(|t| ctx.now - **t < 60).count();
+            if cfg.max_per_minute > 0 && in_last_minute >= cfg.max_per_minute as usize {
                 return Err(Skip::RateLimited);
             }
-            h.recent.push_back(ctx.now);
-            h.seen.retain(|_, t| ctx.now - *t < win.max(60));
-            h.seen.insert(key, ctx.now);
         }
         Ok(Toast {
             title: clean(&self.redactor.redact(&r.title), MAX_TITLE),
             body: clean(&self.redactor.redact(&r.body), MAX_BODY),
             urgency,
-            sound: self.sound(r.kind),
+            sound: Self::sound(&cfg, r.kind),
         })
     }
 
     /// Show a notification if the policy allows. A click asks the GUI to open the inbox.
     pub fn send(&self, r: &NotifyRequest) -> Result<Outcome, BridgeError> {
-        self.send_with(r, Ctx::live(&self.cfg), Box::new(notify_rt::request_inbox))
+        self.send_with(
+            r,
+            Ctx::live(&self.cfg()),
+            Box::new(notify_rt::request_inbox),
+        )
     }
 
     pub fn send_with(
@@ -418,10 +618,25 @@ impl Notifier {
         match self.decide(r, ctx) {
             Err(s) => Ok(Outcome::Skipped(s)),
             Ok(t) => {
-                self.backend.show(&t, on_click)?;
+                self.show(t, on_click)?;
+                if r.kind != Kind::Test {
+                    self.record(r, ctx);
+                }
                 Ok(Outcome::Shown)
             }
         }
+    }
+
+    /// Count a shown notification for dedupe and the per-minute rate limit.
+    fn record(&self, r: &NotifyRequest, ctx: Ctx) {
+        let win = i64::try_from(self.cfg().dedupe_secs).unwrap_or(i64::MAX);
+        let mut h = self.hist.lock().unwrap_or_else(|e| e.into_inner());
+        while h.recent.front().is_some_and(|t| ctx.now - t >= 60) {
+            h.recent.pop_front();
+        }
+        h.recent.push_back(ctx.now);
+        h.seen.retain(|_, t| ctx.now - *t < win.max(60));
+        h.seen.insert(Self::hist_key(r), ctx.now);
     }
 }
 
@@ -432,7 +647,7 @@ pub fn install(n: Arc<Notifier>) {
     let _ = GLOBAL.set(n);
 }
 
-/// The send API for other features (workflows, slack, plugins). Fails with `NotSupported`
+/// The send API for other features (workflows, plugins). Fails with `NotSupported`
 /// when no notifier is installed (headless tools, tests).
 pub fn send_notification(r: &NotifyRequest) -> Result<Outcome, BridgeError> {
     GLOBAL
@@ -442,8 +657,12 @@ pub fn send_notification(r: &NotifyRequest) -> Result<Outcome, BridgeError> {
 }
 
 /// Desktop notification bridge for attention rules (`notify = ["os"]`).
+///
+/// [`CommBridge::notify`] never waits for the OS: it queues the notification for the
+/// bridge's own sender thread and returns. A full queue drops the notification.
 pub struct OsNotifyBridge {
     notifier: Arc<Notifier>,
+    queue: OnceLock<SyncSender<NotifyRequest>>,
 }
 
 impl Default for OsNotifyBridge {
@@ -460,7 +679,26 @@ impl OsNotifyBridge {
         Self::with_notifier(Arc::new(Notifier::os(cfg, redactor)))
     }
     pub fn with_notifier(notifier: Arc<Notifier>) -> Self {
-        Self { notifier }
+        Self {
+            notifier,
+            queue: OnceLock::new(),
+        }
+    }
+
+    fn queue(&self) -> &SyncSender<NotifyRequest> {
+        self.queue.get_or_init(|| {
+            let (tx, rx) = sync_channel::<NotifyRequest>(BRIDGE_QUEUE);
+            let n = self.notifier.clone();
+            let _ = std::thread::Builder::new()
+                .name("neil-notify-bridge".into())
+                .spawn(move || {
+                    for r in rx {
+                        // Bounded by the notifier's timeout. Nobody waits for the result.
+                        let _ = n.send(&r);
+                    }
+                });
+            tx
+        })
     }
     pub fn notifier(&self) -> Arc<Notifier> {
         self.notifier.clone()
@@ -478,7 +716,7 @@ impl CommBridge for OsNotifyBridge {
     async fn notify(&self, m: &Outbound) -> Result<Option<String>, BridgeError> {
         // The orchestrator words `text` as "<rule>: <state>".
         let rule = m.text.split(':').next().unwrap_or_default();
-        let kind = Kind::for_rule(self.notifier.cfg(), rule, m.light);
+        let kind = Kind::for_rule(&self.notifier.cfg(), rule, m.light);
         let body = match &m.detail {
             Some(d) => format!("{}\n{d}", m.text),
             None => m.text.clone(),
@@ -489,12 +727,17 @@ impl CommBridge for OsNotifyBridge {
             body,
             session: Some(m.session_id.clone()),
         };
-        let n = self.notifier.clone();
-        // The OS call can block (D-Bus round trip): keep it off the async worker.
-        tokio::task::spawn_blocking(move || n.send(&r))
-            .await
-            .map_err(|e| BridgeError::Transport(e.to_string()))??;
-        Ok(None)
+        // The OS call can block (D-Bus round trip, no timeout of its own): never wait for it.
+        // The caller (the orchestrator's tick) goes on at once.
+        match self.queue().try_send(r) {
+            Ok(()) => Ok(None),
+            Err(TrySendError::Full(_)) => Err(BridgeError::Transport(
+                "too many desktop notifications waiting; dropped".into(),
+            )),
+            Err(TrySendError::Disconnected(_)) => Err(BridgeError::Transport(
+                "desktop notification thread stopped".into(),
+            )),
+        }
     }
     async fn inbound(&self) -> Option<mpsc::Receiver<Inbound>> {
         None
@@ -539,6 +782,44 @@ mod os {
     use super::*;
 
     pub struct OsBackend;
+
+    /// Most click waiters alive at once (see [`WaiterSlots`]).
+    #[cfg(all(unix, not(target_os = "macos")))]
+    const MAX_CLICK_WAITERS: usize = 8;
+    /// How long the `notify-send` fallback may take before it is killed.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    const NOTIFY_SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+    /// `notify-send` from `PATH`, run without a shell; bounded by [`NOTIFY_SEND_TIMEOUT`].
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn notify_send(t: &Toast) -> Result<(), String> {
+        use std::process::{Command, Stdio};
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let prog = std::env::split_paths(&path)
+            .map(|d| d.join("notify-send"))
+            .find(|p| p.is_file())
+            .ok_or("not found on PATH")?;
+        let mut child = Command::new(prog)
+            .args(notify_send_argv(t))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let deadline = std::time::Instant::now() + NOTIFY_SEND_TIMEOUT;
+        loop {
+            match child.try_wait().map_err(|e| e.to_string())? {
+                Some(st) if st.success() => return Ok(()),
+                Some(st) => return Err(format!("exited with {st}")),
+                None if std::time::Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("timed out".into());
+                }
+                None => std::thread::sleep(std::time::Duration::from_millis(20)),
+            }
+        }
+    }
 
     fn default_sound() -> &'static str {
         if cfg!(target_os = "macos") {
@@ -589,20 +870,34 @@ mod os {
                 if let Sound::File(_) = &t.sound {
                     n.hint(notify_rust::Hint::SuppressSound(true));
                 }
-                let h = n
-                    .show()
-                    .map_err(|e| BridgeError::Transport(e.to_string()))?;
+                let h = match n.show() {
+                    Ok(h) => h,
+                    // No usable D-Bus session for notify-rust: try `notify-send`.
+                    Err(e) => {
+                        notify_send(t).map_err(|f| {
+                            BridgeError::Transport(format!("{e}; notify-send: {f}"))
+                        })?;
+                        if let Sound::File(p) = &t.sound {
+                            play_file(p);
+                        }
+                        return Ok(());
+                    }
+                };
                 if let Sound::File(p) = &t.sound {
                     play_file(p);
                 }
-                // Blocks until the notification is closed: own thread, one per toast.
-                std::thread::spawn(move || {
-                    h.wait_for_action(|a| {
-                        if a == "default" {
-                            on_click();
-                        }
+                // Blocks until the notification is closed: own thread per toast, capped.
+                static WAITERS: WaiterSlots = WaiterSlots::new(MAX_CLICK_WAITERS);
+                if let Some(slot) = WAITERS.take() {
+                    std::thread::spawn(move || {
+                        let _slot = slot;
+                        h.wait_for_action(|a| {
+                            if a == "default" {
+                                on_click();
+                            }
+                        });
                     });
-                });
+                }
                 Ok(())
             }
             #[cfg(not(all(unix, not(target_os = "macos"))))]
@@ -622,7 +917,35 @@ mod os {
 
 #[cfg(test)]
 mod tests {
-    use super::markup_escape;
+    use super::{Sound, Toast, Urgency, WaiterSlots, markup_escape, notify_send_argv};
+
+    #[test]
+    fn notify_send_fallback_argv_ends_options_before_text() {
+        let t = Toast {
+            title: "--help <b>".into(),
+            body: "-u critical & more".into(),
+            urgency: Urgency::Critical,
+            sound: Sound::Silent,
+        };
+        let a = notify_send_argv(&t);
+        let dd = a.iter().position(|x| x == "--").expect("-- present");
+        assert_eq!(&a[dd + 1..], ["--help &lt;b&gt;", "-u critical &amp; more"]);
+        assert!(a[..dd].contains(&"--app-name=neil".to_string()));
+        assert!(a[..dd].contains(&"--urgency=critical".to_string()));
+        assert!(a[..dd].iter().any(|x| x.contains("suppress-sound")));
+    }
+
+    #[test]
+    fn click_waiters_are_capped_and_freed() {
+        static SLOTS: WaiterSlots = WaiterSlots::new(2);
+        let a = SLOTS.take().expect("first");
+        let b = SLOTS.take().expect("second");
+        assert!(SLOTS.take().is_none(), "cap reached");
+        drop(a);
+        let c = SLOTS.take().expect("freed slot reused");
+        drop((b, c));
+        assert!(SLOTS.take().is_some());
+    }
 
     #[test]
     fn markup_is_escaped_for_freedesktop() {

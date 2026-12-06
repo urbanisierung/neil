@@ -557,6 +557,7 @@ fn copy_match_copies_the_matched_line_only_when_a_search_has_a_match() {
     let b = |key: &str, action: &str| neil_core::config::Bind {
         key: key.into(),
         action: action.into(),
+        view: None,
     };
     let custom = Keymap::defaults()
         .with_config(
@@ -637,6 +638,8 @@ fn the_inbox_still_resolves_only_its_own_small_set_of_actions() {
                         | Cancel
                         | InboxSkip
                         | InboxSnooze
+                        // Go to a view works in every mode (plan 3 §3.1).
+                        | GoView(_)
                         | CopyQuestion
                 ),
                 "{ch:?} -> {a:?}"
@@ -651,6 +654,7 @@ fn the_inbox_still_resolves_only_its_own_small_set_of_actions() {
     let b = |key: &str, action: &str| neil_core::config::Bind {
         key: key.into(),
         action: action.into(),
+        view: None,
     };
     let custom = Keymap::defaults()
         .with_config(&[b("s", "archive"), b("z", "terminate")], &[])

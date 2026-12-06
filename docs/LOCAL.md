@@ -6,8 +6,8 @@ on this machine and can run the CLIs installed here: `make`, `cargo`, `docker`, 
 
 ## How sessions were spawned (analysis)
 
-1. Every session, cloud included, is a local `claude` process in a PTY (`neil-backend::PtyHost`, portable-pty; ConPTY on Windows), started by `CloudCliBackend` with `--cloud` and `CLAUDE_CODE_REMOTE_ENVIRONMENT_ID`.
-2. The orchestrator (`Orchestrator::spawn`) builds one `SpawnSpec` per request: profile login env, allowlisted inherited env, cwd = the profile's first `work_dirs` entry, and the prompt typed as one bracketed paste after spawn.
+1. Every session, cloud included, is a local `claude` process in a PTY (`neil-backend::PtyHost`, portable-pty; ConPTY on Windows), started by `CloudCliBackend` with `--cloud` and the `remote.defaultEnvironmentId` setting (`--settings`).
+2. The orchestrator (`Orchestrator::spawn`) builds one `SpawnSpec` per request: profile login env, allowlisted inherited env, cwd = the profile's first `work_dirs` entry, and the prompt as the first argument of `claude` (`claude "<prompt>" --permission-mode …`; nothing is typed into the terminal, so start-up dialogs cannot eat it). Through a Windows `.cmd` shim the prompt is pasted instead, only after Claude Code enables bracketed paste.
 3. The watchdog, guards, answer path, fleet rows and notifications read only the PTY screen, so they never depended on *where* the agent works.
 4. There was no path that ran `claude` without `--cloud`: the agent's tools always ran remotely, so local CLIs were unreachable, and the cwd was a fixed profile value, never chosen or checked.
 5. Stopping a session dropped the PTY and killed only the leader process; anything it had started could outlive it.
@@ -30,8 +30,11 @@ neil spawn --local --dir ~/src/acme/api --task "run the test suite and fix what 
 neil spawn --cloud --task "…"   # force cloud when the profile defaults to local
 ```
 
-In the app: the spawn wizard asks **where** (`local` / `cloud`, the profile's default
-first); the palette has **Spawn local session** which also asks for the directory.
+In the app: the new-session dialog (`Ctrl+K`) has a **Where** field (`local` / `cloud`, the
+profile's default first) and, for local sessions, an optional **Directory** field: recent
+folders when empty, a folder browser as you type a path (`→` opens the highlighted folder).
+Empty means the repository's checkout. The palette's **Spawn local session** asks for the
+directory too.
 
 Workflows: a `claude` step takes `where` and, for local, `dir` — both literal (templating
 is refused, so a trust review sees exactly where the agent runs):
@@ -68,8 +71,16 @@ claude_bin = "/opt/claude/bin/claude"  # optional; else global.claude_bin looked
   `CLAUDE_*`, `ANTHROPIC_*`) cannot be granted. Secrets for registered CLI tools still come
   only from `tools.toml` (`env:` / `keychain:` refs, see TOOLS.md) and go to the child only.
 * **Finding `claude`.** A bare name is looked up on `PATH` (absolute entries only; `PATHEXT`
-  on Windows, where npm's `claude.cmd` shim is run through `cmd.exe /c`). A missing binary
-  fails the spawn with a message naming `claude_bin`.
+  on Windows, where npm's `claude.cmd` shim is run through `cmd.exe /c`), then in the same
+  install folders setup searches (`~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin`,
+  `/usr/local/bin`, `~/.volta/bin`, `~/.bun/bin`, `~/.npm-global/bin`,
+  `~/.nvm/versions/node/*/bin`). `~/` in `claude_bin` is your home. A missing binary fails
+  the spawn with a message naming `claude_bin`.
+* **`PATH` of an app started from Finder or the Dock.** Such an app gets only
+  `/usr/bin:/bin:/usr/sbin:/sbin`. When Neil starts without a terminal and `PATH` holds only
+  those folders (or is unset), it asks your login shell for its `PATH` (`$SHELL -ilc`, 3 s
+  at most), puts those entries first and restarts itself once with the result, so sessions
+  find `node`, `gh`, `git` and `opencode` as your terminal does. Unix only.
 
 ## Permission mode and its risk
 
@@ -98,3 +109,7 @@ Linux and macOS use a Unix PTY; Windows uses ConPTY through portable-pty. Proces
 uses `ps` + signals on Unix and `taskkill /T /F` on Windows. Tested here on Linux with a fake
 `claude` script (`crates/neil-backend/tests/local_claude.rs`); macOS and Windows are built
 by CI but the local backend has not been exercised against a real `claude` there.
+
+## After a restart
+
+Local Claude Code sessions run with `--session-id <neil id>` so they can be resumed (`neil sessions resume`, or the palette) after Neil restarted; see [UX.md](UX.md#sessions-left-after-a-restart). Nothing is configured for this; there is no setting.

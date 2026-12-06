@@ -24,10 +24,43 @@ impl SpawnQueue {
         self.0.retain(|(i, _)| i != id);
         n != self.0.len()
     }
+    /// Distinct profiles of the queued sessions.
+    pub fn profiles(&self) -> Vec<String> {
+        let mut v: Vec<String> = vec![];
+        for (_, s) in &self.0 {
+            if !v.contains(&s.profile) {
+                v.push(s.profile.clone());
+            }
+        }
+        v
+    }
+    /// First session (FIFO) whose profile is not in `blocked`; the others keep their place.
+    pub fn pop_unblocked(&mut self, blocked: &[String]) -> Option<(SessionId, SpawnSpec)> {
+        let i = self
+            .0
+            .iter()
+            .position(|(_, s)| !blocked.contains(&s.profile))?;
+        self.0.remove(i)
+    }
     pub fn contains(&self, id: &SessionId) -> bool {
         self.0.iter().any(|(i, _)| i == id)
     }
 }
+
+/// Answer of the queue gate: may a queued session of this profile start now?
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QueueGate {
+    Go,
+    /// Not now (for example a plan limit is reached). The session stays queued and is looked
+    /// at again on the next pass; nothing waits for `until` (epoch s, informational).
+    Wait {
+        until: Option<i64>,
+        why: String,
+    },
+}
+
+/// `(config, profile, now)`. Must return at once (a read, never a sleep).
+pub type QueueGateFn = dyn Fn(&neil_core::config::Config, &str, i64) -> QueueGate + Send + Sync;
 
 /// How many queued sessions may start now.
 pub fn admit(running: usize, max: usize) -> usize {

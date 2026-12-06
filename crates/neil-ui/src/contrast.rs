@@ -149,6 +149,22 @@ fn pairs() -> Vec<(String, String, f64)> {
     }
     add("warn-fg", "bg-raised", 4.5);
     add("accent", "sel", 4.5);
+    // round 3 (docs/design/ui-redesign/round-3.md §5.7): text on the yellow and red brief
+    // cards (failed list block, CI card, question card), the footer's stale / failed source
+    // ages, the unread dot and marks on a selected row
+    for b in ["warn-bg", "red-bg-soft"] {
+        add("fg", b, 4.5);
+        add("fg-dim", b, 4.5);
+        add("fg-faint", b, 3.0);
+    }
+    add("accent", "red-bg-soft", 3.0);
+    for s in ["bg", "bg-panel"] {
+        add("warn-fg", s, 4.5);
+        add("red-fg", s, 4.5);
+    }
+    for l in ["light-red", "light-blue", "light-yellow", "light-green"] {
+        add(l, "sel", 3.0);
+    }
     // terminal
     add("term-fg", "bg", 7.0);
     for n in (1..=7).chain(9..=15) {

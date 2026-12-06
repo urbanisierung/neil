@@ -191,7 +191,7 @@ fn help_is_grouped_and_lists_everything_the_old_reference_listed() {
     let titles: Vec<_> = secs.iter().map(|s| s.title.as_str()).collect();
     assert_eq!(
         &titles[..5],
-        ["Triage", "Session", "Fleet", "View", "Terminal"]
+        ["Triage", "Session", "Sessions", "View", "Terminal"]
     );
     let all: Vec<_> = secs.iter().flat_map(|s| &s.hints).collect();
     for old in view::help_sections(&km, &c).iter().flat_map(|s| &s.hints) {
@@ -299,6 +299,10 @@ fn behind_help_only_close_and_page_resolve_and_text_is_the_query() {
                     None => {}
                     Some(Cancel | ToggleHelp) if !repeat => {}
                     Some(InspScroll(_) | ScrollTerm(_)) => {}
+                    // Tab: the overlay's other tab.
+                    Some(OpenCapabilities) if k == "Tab" && !ctrl && !shift && !repeat => {}
+                    // Go to a view: everywhere, overlays included (plan 3 §3.1).
+                    Some(GoView(_)) if ctrl && !repeat => {}
                     o => panic!("{k:?} ctrl={ctrl} shift={shift} repeat={repeat} → {o:?}"),
                 }
             }
@@ -321,7 +325,14 @@ fn behind_help_only_close_and_page_resolve_and_text_is_the_query() {
     assert_eq!(st.selected, sel);
     assert!(matches!(st.mode, Mode::Normal) && st.help);
     type_text(&mut st, &"z".repeat(100));
-    assert_eq!(st.help_query, "ynax1", "over the limit: refused whole");
+    assert_eq!(
+        st.help_query.chars().count(),
+        neil_ui::help::MAX_QUERY,
+        "over the limit: cut at the limit"
+    );
+    backspace(&mut st);
+    assert_eq!(st.help_query.chars().count(), neil_ui::help::MAX_QUERY - 1);
+    st.help_query = "ynax1".into();
     backspace(&mut st);
     assert_eq!(st.help_query, "ynax");
 
@@ -404,7 +415,7 @@ fn wizard_says_inline_what_is_wrong_and_enter_refuses_in_words() {
     );
     assert!(reduce(&mut st, Submit, &ctx!(c, v)).is_empty());
     assert!(matches!(st.mode, Mode::Wizard));
-    st.input = "x".repeat(wizard::MAX_TEXT + 1);
+    st.input = "x".repeat(wizard::MAX_TEXT + 1).into();
     assert!(matches!(
         wizard::check_state(&st, &c),
         InputCheck::TooLong { .. }
@@ -439,7 +450,7 @@ fn follow_up_prefills_a_visible_editable_note_on_the_same_spawn_path() {
     assert!(!note.chars().any(char::is_control));
     assert!(note.chars().count() <= next_steps::NOTE_CHARS + 2);
     // what is shown is what is sent
-    let shown = view::prompt_view(&st, &c).unwrap().buf;
+    let shown = wizard::prompt(&st, &c).unwrap().buf;
     assert_eq!(shown, note);
     type_text(&mut st, "tidy up");
     match &reduce(&mut st, Submit, &ctx!(c, v))[..] {
@@ -545,7 +556,7 @@ fn the_untouched_follow_up_note_is_not_a_task() {
     assert!(!note.is_empty());
     assert_eq!(wizard::inline_problem(&st, &c), None, "quiet until Enter");
     for extra in ["", "  "] {
-        st.input = format!("{note}{extra}");
+        st.input = format!("{note}{extra}").into();
         assert!(reduce(&mut st, Submit, &ctx!(c, v)).is_empty(), "no spawn");
         assert_eq!(
             st.toast.as_ref().unwrap().text,
@@ -568,7 +579,7 @@ fn the_untouched_follow_up_note_is_not_a_task() {
     open_wizard(&mut st, &c, &v);
     reduce(&mut st, Submit, &ctx!(c, v));
     reduce(&mut st, Submit, &ctx!(c, v));
-    st.input = note.trim().to_string();
+    st.input = note.trim().into();
     assert!(matches!(
         &reduce(&mut st, Submit, &ctx!(c, v))[..],
         [Cmd::Spawn(_)]

@@ -4,6 +4,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -25,10 +26,22 @@ pub enum StorageError {
 }
 
 #[derive(Clone)]
-pub struct Db(
-    Arc<Mutex<Connection>>,
-    #[allow(dead_code)] Option<Arc<File>>,
-);
+pub struct Db {
+    /// The only writer. Never held across IO other than the statement itself.
+    w: Arc<Mutex<Connection>>,
+    /// Read-only connection (WAL): reads never queue behind a write. `None` for in-memory
+    /// databases and read-only handles, which then read through `w`.
+    r: Option<Arc<Mutex<Connection>>>,
+    /// Database file (`None` in memory), for connections that live only for one job.
+    pub(crate) path: Option<PathBuf>,
+    #[allow(dead_code)]
+    lock: Option<Arc<File>>,
+}
+
+/// A writer waits this long for another process's write lock. Writes are short.
+const WRITE_BUSY: Duration = Duration::from_millis(3000);
+/// A reader only waits in rare cases (WAL recovery, checkpoint restart).
+const READ_BUSY: Duration = Duration::from_millis(1000);
 
 /// The lock file guarding `db_path` against a concurrent restore: every opener holds it
 /// shared for the life of its [`Db`]; [`crate::restore`] takes it exclusively.
@@ -139,24 +152,78 @@ impl Db {
             path,
             OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
-        let mut db = Self::init(c)?;
-        db.1 = Some(Arc::new(lock));
+        let mut db = Self::init(c, true)?;
+        let r = Connection::open_with_flags(
+            path,
+            OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        harden(&r)?;
+        r.busy_timeout(READ_BUSY)?;
+        r.pragma_update(None, "query_only", "ON")?;
+        db.r = Some(Arc::new(Mutex::new(r)));
+        db.lock = Some(Arc::new(lock));
+        db.path = Some(path.to_path_buf());
         Ok(db)
     }
-    pub fn open_in_memory() -> crate::Result<Self> {
-        Self::init(Connection::open_in_memory()?)
-    }
-    fn init(mut c: Connection) -> crate::Result<Self> {
+    /// Open an existing database for reading only (diagnostics): never creates, migrates or
+    /// writes anything, takes no lock. Queries fail when the schema is older than this build.
+    pub fn open_read_only(path: &Path) -> crate::Result<Self> {
+        let c = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
         harden(&c)?;
-        c.busy_timeout(std::time::Duration::from_millis(5000))?;
-        c.pragma_update(None, "journal_mode", "WAL")?;
+        c.busy_timeout(READ_BUSY)?;
+        Ok(Self {
+            w: Arc::new(Mutex::new(c)),
+            r: None,
+            path: None,
+            lock: None,
+        })
+    }
+    pub fn open_in_memory() -> crate::Result<Self> {
+        Self::init(Connection::open_in_memory()?, false)
+    }
+    fn init(mut c: Connection, _file: bool) -> crate::Result<Self> {
+        harden(&c)?;
+        c.busy_timeout(WRITE_BUSY)?;
+        // Several processes opening a fresh file at once: SQLite returns BUSY at once (no
+        // busy handler) when a shared lock would have to upgrade past another writer while
+        // the file is still in rollback mode. Retry the switch to WAL and the migration
+        // within the same write budget instead of failing the open.
+        let deadline = std::time::Instant::now() + WRITE_BUSY;
+        loop {
+            let r = c
+                .pragma_update(None, "journal_mode", "WAL")
+                .map_err(StorageError::from)
+                .and_then(|_| crate::migrate(&mut c).map(|_| ()));
+            match r {
+                Err(e) if is_busy(&e) && std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                r => break r?,
+            }
+        }
         c.pragma_update(None, "synchronous", "NORMAL")?;
         c.pragma_update(None, "foreign_keys", "ON")?;
-        crate::migrate(&mut c)?;
-        Ok(Self(Arc::new(Mutex::new(c)), None))
+        Ok(Self {
+            w: Arc::new(Mutex::new(c)),
+            r: None,
+            path: None,
+            lock: None,
+        })
     }
+    /// The writer connection (use for anything that writes).
     pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
-        self.0.lock().unwrap_or_else(|p| p.into_inner())
+        self.w.lock().unwrap_or_else(|p| p.into_inner())
+    }
+    /// The read connection; the writer when there is none. Use for pure reads only.
+    pub(crate) fn rconn(&self) -> MutexGuard<'_, Connection> {
+        self.r
+            .as_ref()
+            .unwrap_or(&self.w)
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
     }
     /// Run raw access (tests/diagnostics).
     pub fn with_conn<T>(&self, f: impl FnOnce(&Connection) -> T) -> T {
@@ -167,6 +234,17 @@ impl Db {
 /// Every connection Neil opens: schema SQL (views, triggers, defaults) may not call
 /// application-defined or side-effecting functions, and defensive mode blocks writes that
 /// could corrupt the file (writable_schema, raw shadow-table writes).
+/// SQLite said the file is locked (plain or migration-wrapped BUSY).
+fn is_busy(e: &StorageError) -> bool {
+    match e {
+        StorageError::Sqlite(rusqlite::Error::SqliteFailure(f, _)) => {
+            f.code == rusqlite::ErrorCode::DatabaseBusy
+        }
+        StorageError::Migration { msg, .. } => msg.contains("database is locked"),
+        _ => false,
+    }
+}
+
 pub(crate) fn harden(c: &Connection) -> rusqlite::Result<()> {
     c.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
     c.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;

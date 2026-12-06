@@ -1,8 +1,9 @@
 //! Loopback-only web surface. Everything leaves through `Gate`.
 //!
 //! Every request needs the per-launch token (fail closed): the launch URL
-//! `/auth/<token>` sets it as an `HttpOnly; SameSite=Strict` cookie and redirects to `/`;
-//! scripts send it as `X-Neil-Token`. Guards for answers are kept server-side and
+//! `/auth/<code>` carries a single-use exchange code (not the token) and sets a separate
+//! random session value as an `HttpOnly; SameSite=Strict` cookie, then redirects to `/`;
+//! scripts send the token as `X-Neil-Token`. Guards for answers are kept server-side and
 //! handed out as single-use nonces.
 use crate::wire::Wire;
 use axum::{
@@ -28,6 +29,7 @@ use neil_ui::render::{esc, light_class};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
+    io::IsTerminal,
     net::{Ipv4Addr, SocketAddr},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -50,6 +52,8 @@ impl LoopbackAddr {
 const GUARD_TTL: Duration = Duration::from_secs(30);
 /// Outstanding guard nonces kept at most; the oldest is dropped beyond this.
 const MAX_GUARDS: usize = 64;
+/// Unspent exchange codes kept at most (one per `launch_url()` call).
+const MAX_CODES: usize = 8;
 const TOKEN_HEADER: &str = "x-neil-token";
 
 /// `n` bytes from the OS RNG as lowercase hex.
@@ -104,6 +108,12 @@ impl Guards {
 pub struct Web {
     w: Arc<Wire>,
     token: String,
+    /// Cookie value: never the API token, so a cookie leaked to another loopback port
+    /// cannot be replayed as `X-Neil-Token`.
+    session: String,
+    /// Outstanding single-use exchange codes (`/auth/<code>`). No time limit: the URL is
+    /// shown once at start and the user may open it much later.
+    codes: Mutex<Vec<String>>,
     guards: Guards,
     /// Where the config came from; derived from the config when the app does not say.
     source: Source,
@@ -111,7 +121,21 @@ pub struct Web {
     claude_probe: fn(&str) -> bool,
     /// Last Claude lookup, reused for a few seconds.
     claude_cache: Mutex<Option<(Instant, bool)>>,
+    /// The port actually bound (0 until `serve` has bound): with `port = 0` or a fallback it
+    /// differs from the configured one.
+    bound: std::sync::atomic::AtomicU16,
+    /// In-flight request permits (SA-13): beyond this a request gets 503, not a queue.
+    permits: Arc<tokio::sync::Semaphore>,
+    /// Longest a request may run before it is answered 408.
+    timeout: Duration,
 }
+
+/// Concurrent requests served at once (loopback, one user: generous but bounded).
+const MAX_INFLIGHT: usize = 64;
+/// Longest a handler may take.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Largest request body (the only body is a small JSON answer).
+const MAX_BODY: usize = 64 * 1024;
 
 /// How long a Claude lookup is reused (the setup status is polled, probing is a subprocess).
 const CLAUDE_TTL: Duration = Duration::from_secs(5);
@@ -134,13 +158,23 @@ impl Web {
         } else {
             Source::Files
         };
+        let token = random_hex(32)?;
+        // The token never belongs in a log or reply; the launch URL is printed directly.
+        neil_runner::register_secret(&token);
+        let session = random_hex(32)?;
+        neil_runner::register_secret(&session);
         Ok(Arc::new(Self {
             w,
-            token: random_hex(32)?,
+            token,
+            session,
+            codes: Mutex::new(Vec::new()),
             guards: Guards::default(),
             source,
             claude_probe: probe_claude,
             claude_cache: Mutex::new(None),
+            bound: std::sync::atomic::AtomicU16::new(0),
+            permits: Arc::new(tokio::sync::Semaphore::new(MAX_INFLIGHT)),
+            timeout: REQUEST_TIMEOUT,
         }))
     }
     /// Claude found on this machine (cached, probed off the async threads).
@@ -181,15 +215,39 @@ impl Web {
         (steps, found)
     }
     fn port(&self) -> u16 {
-        port(&self.w)
+        match self.bound.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => port(&self.w),
+            p => p,
+        }
     }
     fn cookie_name(&self) -> String {
         // Per port: cookies are not isolated by port, two instances must not clash.
         format!("neil_token_{}", self.port())
     }
-    /// The one URL that carries the token; shown to the user once, never logged.
+    /// A URL carrying a fresh single-use exchange code; shown on a terminal only, never
+    /// logged. Falls back to the bare address if there is no random source.
     pub fn launch_url(&self) -> String {
-        format!("http://127.0.0.1:{}/auth/{}", self.port(), self.token)
+        let Ok(code) = random_hex(32) else {
+            return format!("http://127.0.0.1:{}", self.port());
+        };
+        neil_runner::register_secret(&code);
+        let mut c = self.codes.lock().unwrap_or_else(|p| p.into_inner());
+        if c.len() >= MAX_CODES {
+            c.remove(0);
+        }
+        c.push(code.clone());
+        format!("http://127.0.0.1:{}/auth/{code}", self.port())
+    }
+    /// Spends `code` (constant-time compare); false when unknown or already used.
+    fn take_code(&self, code: &str) -> bool {
+        let mut c = self.codes.lock().unwrap_or_else(|p| p.into_inner());
+        match c.iter().position(|k| ct_eq(k.as_bytes(), code.as_bytes())) {
+            Some(i) => {
+                c.remove(i);
+                true
+            }
+            None => false,
+        }
     }
     fn authorized(&self, h: &HeaderMap) -> bool {
         let t = self.token.as_bytes();
@@ -205,16 +263,37 @@ impl Web {
             .filter_map(|v| v.to_str().ok())
             .flat_map(|v| v.split(';'))
             .filter_map(|c| c.trim().split_once('='))
-            .any(|(k, v)| k == name && ct_eq(v.as_bytes(), t))
+            .any(|(k, v)| k == name && ct_eq(v.as_bytes(), self.session.as_bytes()))
     }
 }
 
 type S = Arc<Web>;
 
+/// Pattern redactor for everything the web surface sends: titles and PR text can carry a
+/// pasted token. Keys are left alone (`tokens` is a context count, not a secret).
+static REDACT: std::sync::LazyLock<neil_runner::Redactor> =
+    std::sync::LazyLock::new(neil_runner::Redactor::default);
+
+/// Masks secret-shaped text in every string of `v` (values only, keys kept).
+fn scrub(mut v: Value) -> Value {
+    fn walk(v: &mut Value) {
+        match v {
+            Value::String(s) => *s = REDACT.redact(s),
+            Value::Array(a) => a.iter_mut().for_each(walk),
+            Value::Object(m) => m.values_mut().for_each(walk),
+            _ => {}
+        }
+    }
+    walk(&mut v);
+    v
+}
+
 fn board_json(w: &Wire) -> Value {
     let v = w.views();
-    w.gate
-        .redact(Surface::Web, &w.board(&v, BoardFilter::default()))
+    scrub(
+        w.gate
+            .redact(Surface::Web, &w.board(&v, BoardFilter::default())),
+    )
 }
 
 async fn api_board(State(s): State<S>) -> impl IntoResponse {
@@ -343,7 +422,7 @@ async fn index(State(s): State<S>) -> impl IntoResponse {
             "<li><a class=\"card\" href=\"/view/{}\"><span class=\"card-title\">{}</span>\
              <span class=\"chev\" aria-hidden=\"true\"></span></a></li>",
             esc(&v.id),
-            esc(&v.title)
+            esc(&REDACT.redact(&v.title))
         ));
     }
     h.push_str("</ul>");
@@ -368,7 +447,8 @@ async fn view(State(s): State<S>, Path(id): Path<String>) -> impl IntoResponse {
             .map(|r| w.facts(r, now))
             .collect();
     let ids: Vec<String> = w
-        .rules
+        .orchestrator
+        .rules()
         .queue(&v.queue, &facts)
         .unwrap_or_default()
         .iter()
@@ -435,18 +515,84 @@ async fn view(State(s): State<S>, Path(id): Path<String>) -> impl IntoResponse {
     let n = shown.len();
     let mut h = format!(
         "<h1>{} <span class=\"count\">{n}</span></h1>",
-        esc(&v.title)
+        esc(&REDACT.redact(&v.title))
     );
     if n == 0 {
         h.push_str("<p class=\"empty\">Nothing here right now.</p>");
     } else {
         h.push_str(&format!("<ul class=\"fleet\">{rows}</ul>"));
     }
-    (StatusCode::OK, Html(page(&v.title, true, &h)))
+    (
+        StatusCode::OK,
+        Html(page(&REDACT.redact(&v.title), true, &h)),
+    )
 }
 
 /// Guard for the decision currently on screen, as a single-use nonce valid for
 /// [`GUARD_TTL`]; 404 unless the session is live and waiting on a decision.
+/// `GET /api/session/{id}/info`: the GUI's session info panel (`Shift+S`) as JSON.
+/// Read-only. Unknown fields are `null` with a `why`. Title, repository, branch and pull
+/// request only when `[surface.web].fields` lists `title` / `repo`; never a local path.
+async fn api_session_info(State(s): State<S>, Path(id): Path<String>) -> impl IntoResponse {
+    if !s.w.gate.allow(Surface::Web, Verb::View) {
+        return (StatusCode::FORBIDDEN, Json(Value::Null));
+    }
+    let Ok(id) = id.parse::<SessionId>() else {
+        return (StatusCode::BAD_REQUEST, Json(Value::Null));
+    };
+    let Some(v) = s.w.views().into_iter().find(|v| v.facts.id == id) else {
+        return (StatusCode::NOT_FOUND, Json(Value::Null));
+    };
+    let d = s.w.detail(&id);
+    // A `/context` report on the live screen right now.
+    let seen =
+        s.w.orchestrator
+            .screen_text(&id)
+            .and_then(|t| neil_vt::context::parse_context_usage(&t))
+            .map(|c| (c, d.now));
+    let fields = &s.w.cfg.surface.web.fields;
+    let allow = |f: &str| fields.iter().any(|x| x == f);
+    (
+        StatusCode::OK,
+        Json(scrub(info_json(
+            &neil_ui::info::session_info(&v, &d, seen.as_ref()),
+            allow("title"),
+            allow("repo"),
+        ))),
+    )
+}
+
+fn info_json(i: &neil_ui::info::SessionInfo, title: bool, repo: bool) -> Value {
+    let field = |f: &neil_ui::info::InfoField| {
+        let hidden = !repo && matches!(f.label, "Repository" | "Branch");
+        json!({
+            "label": f.label,
+            "value": if hidden { None } else { f.value.clone() },
+            "why": if hidden { "not shared with this surface" } else { f.why },
+        })
+    };
+    let c = &i.context;
+    json!({
+        "title": title.then(|| i.title.clone()),
+        "environment": i.environment.iter().map(field).collect::<Vec<_>>(),
+        "context": {
+            "pct_used": c.pct_used,
+            "is_estimate": c.is_estimate,
+            "totals": c.totals,
+            "model": c.model,
+            "source": c.source,
+            "rows": c.rows.iter().map(|r| json!({"label": r.label, "tokens": r.tokens, "pct": r.pct})).collect::<Vec<_>>(),
+            "mcp_tools": c.mcp_tools,
+            "memory_files": c.memory_files.len(),
+        },
+        "connectors": field(&i.connectors),
+        "pr": i.pr.as_ref().filter(|_| repo).map(|p| json!({
+            "repo": p.repo, "number": p.number, "title": p.title,
+            "additions": p.additions, "deletions": p.deletions, "ci": p.ci, "more": p.more,
+        })),
+    })
+}
+
 async fn api_guard(State(s): State<S>, Path(id): Path<String>) -> impl IntoResponse {
     if !s.w.gate.allow(Surface::Web, Verb::Answer) {
         return (StatusCode::FORBIDDEN, Json(Value::Null));
@@ -513,15 +659,16 @@ async fn api_answer(State(s): State<S>, Json(r): Json<AnswerReq>) -> StatusCode 
     }
 }
 
-/// `GET /auth/<token>`: sets the token cookie and redirects to the clean URL.
+/// `GET /auth/<code>`: spends the exchange code, sets the session cookie and redirects to
+/// the clean URL.
 async fn auth(State(s): State<S>, Path(t): Path<String>) -> Response {
-    if !ct_eq(t.as_bytes(), s.token.as_bytes()) {
+    if !s.take_code(&t) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let cookie = format!(
         "{}={}; HttpOnly; SameSite=Strict; Path=/",
         s.cookie_name(),
-        s.token
+        s.session
     );
     let mut r = StatusCode::SEE_OTHER.into_response();
     let h = r.headers_mut();
@@ -533,7 +680,29 @@ async fn auth(State(s): State<S>, Path(t): Path<String>) -> Response {
 }
 
 fn port(w: &Wire) -> u16 {
-    w.cfg.surface.web.port.unwrap_or(7341)
+    w.cfg
+        .surface
+        .web
+        .port
+        .unwrap_or_else(neil_core::config::default_web_port)
+}
+
+/// `<data_dir>/web.port`: the port in use, so scripts and a second `neil` can find it.
+pub fn port_file(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("web.port")
+}
+
+/// Bind the configured port; when that fails (B14) say why on stderr and take a free one,
+/// so the page is never silently dead and another process is never in the way.
+async fn bind(port: u16) -> anyhow::Result<tokio::net::TcpListener> {
+    match tokio::net::TcpListener::bind(LoopbackAddr::new(port).get()).await {
+        Ok(l) => Ok(l),
+        Err(e) if port != 0 => {
+            eprintln!("neil: web surface: port {port} is not available ({e}); using a free port");
+            Ok(tokio::net::TcpListener::bind(LoopbackAddr::new(0).get()).await?)
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 fn harden(mut r: Response) -> Response {
@@ -566,6 +735,13 @@ async fn gatekeeper(State(s): State<S>, req: Request, next: Next) -> Response {
     if !host.is_some_and(ok_host) {
         return harden(StatusCode::FORBIDDEN.into_response());
     }
+    // Browsers always send Sec-Fetch-Site; a request from another site is never ours.
+    // `none` is a typed or app-opened link (the launch URL).
+    if let Some(v) = req.headers().get("sec-fetch-site")
+        && !matches!(v.as_bytes(), b"same-origin" | b"none")
+    {
+        return harden(StatusCode::FORBIDDEN.into_response());
+    }
     if req.method() == Method::POST
         && let Some(o) = req.headers().get(header::ORIGIN)
     {
@@ -585,6 +761,17 @@ async fn gatekeeper(State(s): State<S>, req: Request, next: Next) -> Response {
     harden(next.run(req).await)
 }
 
+/// SA-13: bounded concurrency (503 when full) and a per-request time limit (408).
+async fn limits(State(s): State<S>, req: Request, next: Next) -> Response {
+    let Ok(_permit) = s.permits.clone().try_acquire_owned() else {
+        return harden(StatusCode::SERVICE_UNAVAILABLE.into_response());
+    };
+    match tokio::time::timeout(s.timeout, next.run(req)).await {
+        Ok(r) => r,
+        Err(_) => harden(StatusCode::REQUEST_TIMEOUT.into_response()),
+    }
+}
+
 pub fn router(s: Arc<Web>) -> Router {
     Router::new()
         .route("/", get(index))
@@ -594,13 +781,28 @@ pub fn router(s: Arc<Web>) -> Router {
         .route("/api/setup", get(api_setup))
         .route("/view/{id}", get(view))
         .route("/api/guard/{id}", get(api_guard))
+        .route("/api/session/{id}/info", get(api_session_info))
         .route("/api/answer", post(api_answer))
         .layer(middleware::from_fn_with_state(s.clone(), gatekeeper))
+        .layer(middleware::from_fn_with_state(s.clone(), limits))
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY))
         .with_state(s)
 }
 
+/// The start line. The URL with its secret goes to a terminal only: any other stderr is
+/// usually `neil.log`, which a session can read.
+fn open_hint(tty: bool, port: u16, secret_url: impl FnOnce() -> String) -> String {
+    if tty {
+        format!("neil: open the web surface at {}", secret_url())
+    } else {
+        format!(
+            "neil: web surface on http://127.0.0.1:{port} (run `neil --foreground` in a terminal for the sign-in link)"
+        )
+    }
+}
+
 /// Starts only when `[surface.web].enabled`. The launch URL (with the token) is printed
-/// once to the terminal, not through the log.
+/// once, on a terminal only, not through the log.
 pub async fn serve(
     w: Arc<Wire>,
     shutdown: tokio_util::sync::CancellationToken,
@@ -608,14 +810,33 @@ pub async fn serve(
     if !w.cfg.surface.web.enabled {
         return Ok(());
     }
-    let addr = LoopbackAddr::new(port(&w));
+    let dir = crate::wire::data_dir(&w.cfg);
+    let want = port(&w);
     let s = Web::new(w)?;
-    let l = tokio::net::TcpListener::bind(addr.get()).await?;
-    tracing::info!("web surface on http://{}", addr.get());
-    eprintln!("neil: open the web surface at {}", s.launch_url());
-    axum::serve(l, router(s))
+    let l = match bind(want).await {
+        Ok(l) => l,
+        Err(e) => {
+            // B14: reported, not lost in a dropped task.
+            eprintln!("neil: web surface is off: cannot listen on 127.0.0.1: {e}");
+            return Err(e);
+        }
+    };
+    let got = l.local_addr()?.port();
+    s.bound.store(got, std::sync::atomic::Ordering::Relaxed);
+    let file = port_file(&dir);
+    if let Err(e) = std::fs::write(&file, format!("{got}\n")) {
+        tracing::warn!("web.port not written ({}): {e}", file.display());
+    }
+    tracing::info!("web surface on http://127.0.0.1:{got}");
+    eprintln!(
+        "{}",
+        open_hint(std::io::stderr().is_terminal(), got, || s.launch_url())
+    );
+    let r = axum::serve(l, router(s))
         .with_graceful_shutdown(async move { shutdown.cancelled().await })
-        .await?;
+        .await;
+    let _ = std::fs::remove_file(&file);
+    r?;
     Ok(())
 }
 
@@ -656,6 +877,46 @@ mod tests {
 
     async fn call(s: &Arc<Web>, r: Request<Body>) -> StatusCode {
         send(s, r).await.status()
+    }
+
+    #[tokio::test]
+    async fn over_limit_is_rejected_and_slow_times_out() {
+        let (mut s, d) = wire("[]");
+        Arc::get_mut(&mut s).unwrap().timeout = Duration::from_millis(50);
+        // All permits taken: the next request is refused, not queued.
+        let held = s
+            .permits
+            .clone()
+            .try_acquire_many_owned(MAX_INFLIGHT as u32)
+            .unwrap();
+        let r = Request::get("/")
+            .header("host", format!("127.0.0.1:{}", s.port()))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(call(&s, r).await, StatusCode::SERVICE_UNAVAILABLE);
+        drop(held);
+        // A handler slower than the limit is answered 408 (virtual time).
+        let app = Router::new()
+            .route(
+                "/slow",
+                get(|| async { tokio::time::sleep(Duration::from_secs(30)).await }),
+            )
+            .layer(middleware::from_fn_with_state(s.clone(), limits))
+            .with_state(s.clone());
+        let r = Request::get("/slow").body(Body::empty()).unwrap();
+        assert_eq!(
+            app.oneshot(r).await.unwrap().status(),
+            StatusCode::REQUEST_TIMEOUT
+        );
+        // Oversized body: 413.
+        let r = Request::post("/api/answer")
+            .header("host", format!("127.0.0.1:{}", s.port()))
+            .header("x-neil-token", &s.token)
+            .header("content-type", "application/json")
+            .body(Body::from(vec![b'a'; MAX_BODY + 1]))
+            .unwrap();
+        assert_eq!(call(&s, r).await, StatusCode::PAYLOAD_TOO_LARGE);
+        std::fs::remove_dir_all(d).ok();
     }
 
     async fn body(r: Response) -> String {
@@ -770,13 +1031,17 @@ mod tests {
             v
         };
         let cookie = |t: &str| ("cookie", format!("a=b; neil_token_7341={t}"));
+        // the API token is not a cookie value, and the cookie value is no header token
+        let tok_cookie = Some(cookie(&w.token));
         for tok in [
             None,
             Some((TOKEN_HEADER, wrong.clone())),
             Some((TOKEN_HEADER, w.token[..w.token.len() - 1].to_string())),
             Some(cookie(&wrong)),
+            tok_cookie,
+            Some((TOKEN_HEADER, w.session.clone())),
             // a cookie for another port's instance is not ours
-            Some(("cookie", format!("neil_token_7342={}", w.token))),
+            Some(("cookie", format!("neil_token_7342={}", w.session))),
         ] {
             for r in reqs(tok.clone()) {
                 let path = r.uri().to_string();
@@ -788,7 +1053,7 @@ mod tests {
         }
         for tok in [
             Some((TOKEN_HEADER, w.token.clone())),
-            Some(cookie(&w.token)),
+            Some(cookie(&w.session)),
         ] {
             for r in reqs(tok.clone()) {
                 let path = r.uri().to_string();
@@ -804,7 +1069,8 @@ mod tests {
                         .unwrap()
                         .contains("default-src 'none'")
                 );
-                assert!(!body(resp).await.contains(&w.token), "{path}");
+                let b = body(resp).await;
+                assert!(!b.contains(&w.token) && !b.contains(&w.session), "{path}");
             }
         }
         let _ = std::fs::remove_dir_all(d);
@@ -813,8 +1079,12 @@ mod tests {
     #[tokio::test]
     async fn launch_url_sets_cookie_and_redirects_to_clean_url() {
         let (w, d) = wire(r#"["view"]"#);
-        assert!(w.launch_url().ends_with(&format!("/auth/{}", w.token)));
-        assert_eq!(w.token.len(), 64);
+        let url = w.launch_url();
+        let code = url.rsplit('/').next().unwrap().to_string();
+        assert_eq!(code.len(), 64);
+        assert_ne!(code, w.token);
+        assert_ne!(code, w.session);
+        assert_ne!(w.token, w.session);
         let r = |t: &str| {
             Request::get(format!("/auth/{t}"))
                 .header("host", "127.0.0.1:7341")
@@ -824,18 +1094,27 @@ mod tests {
         let resp = send(&w, r(&"f".repeat(64))).await;
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
         assert!(resp.headers().get("set-cookie").is_none());
-        let resp = send(&w, r(&w.token)).await;
+        // the API token is not an exchange code
+        assert_eq!(
+            send(&w, r(&w.token)).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let resp = send(&w, r(&code)).await;
         assert_eq!(resp.status(), StatusCode::SEE_OTHER);
         assert_eq!(resp.headers()["location"], "/");
         let c = resp.headers()["set-cookie"].to_str().unwrap().to_string();
         assert!(
-            c.starts_with(&format!("neil_token_7341={};", w.token)),
+            c.starts_with(&format!("neil_token_7341={};", w.session)),
             "{c}"
         );
+        assert!(!c.contains(&w.token));
         for a in ["HttpOnly", "SameSite=Strict", "Path=/"] {
             assert!(c.contains(a), "{c}");
         }
-        assert!(!body(resp).await.contains(&w.token));
+        let b = body(resp).await;
+        assert!(!b.contains(&w.token) && !b.contains(&w.session));
+        // single use: the same URL again is refused
+        assert_eq!(send(&w, r(&code)).await.status(), StatusCode::UNAUTHORIZED);
         // the cookie then opens the index
         let resp = send(
             &w,
@@ -847,7 +1126,44 @@ mod tests {
         )
         .await;
         assert_eq!(resp.status(), StatusCode::OK);
-        assert!(!body(resp).await.contains(&w.token));
+        let b = body(resp).await;
+        assert!(!b.contains(&w.token) && !b.contains(&w.session));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn start_line_hides_the_secret_unless_on_a_terminal() {
+        let url = || "http://127.0.0.1:7341/auth/SECRETCODE".to_string();
+        let off = open_hint(false, 7341, url);
+        assert!(
+            !off.contains("SECRETCODE") && !off.contains("/auth/"),
+            "{off}"
+        );
+        assert!(off.contains("http://127.0.0.1:7341"));
+        // the URL is not even minted off a terminal
+        open_hint(false, 7341, || panic!("minted a code for a log"));
+        assert!(open_hint(true, 7341, url).contains("SECRETCODE"));
+    }
+
+    #[tokio::test]
+    async fn cross_site_fetch_metadata_is_rejected_for_every_method() {
+        let (w, d) = wire(r#"["view"]"#);
+        for site in ["cross-site", "same-site", "bogus"] {
+            let mut r = get_req(&w, "/api/board");
+            r.headers_mut()
+                .insert("sec-fetch-site", site.parse().unwrap());
+            assert_eq!(call(&w, r).await, StatusCode::FORBIDDEN, "{site}");
+            let mut r = post_answer(&w, "{}".into());
+            r.headers_mut()
+                .insert("sec-fetch-site", site.parse().unwrap());
+            assert_eq!(call(&w, r).await, StatusCode::FORBIDDEN, "{site}");
+        }
+        for site in ["same-origin", "none"] {
+            let mut r = get_req(&w, "/api/board");
+            r.headers_mut()
+                .insert("sec-fetch-site", site.parse().unwrap());
+            assert_eq!(call(&w, r).await, StatusCode::OK, "{site}");
+        }
         let _ = std::fs::remove_dir_all(d);
     }
 
@@ -961,6 +1277,7 @@ mod tests {
                 profile: "default".into(),
                 location: "cloud".into(),
                 work_dir: None,
+                agent: "claude".into(),
             })
             .unwrap();
         let r = send(&w, get_req(&w, "/api/board")).await;
@@ -1168,11 +1485,150 @@ mod tests {
                 profile: "default".into(),
                 location: "cloud".into(),
                 work_dir: None,
+                agent: "claude".into(),
             })
             .unwrap();
         assert!(!w.w.views().is_empty());
         let t = body(send(&w, get_req(&w, "/")).await).await;
         assert!(!t.contains("neil init"), "{t}");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// Secrets that reach a session title (a pasted prompt, a screen-derived title) are
+    /// masked at the web boundary on every route that shows the title.
+    #[tokio::test]
+    async fn web_masks_secrets_in_titles_on_every_route() {
+        let (w, d) = wire(r#"["view"]"#);
+        let id = SessionId::new();
+        let leak = "ghp_abcdefghijklmnop0123 sk-ant-api03-zzzzzzzzzz token=hunter2hunter2";
+        w.w.db
+            .insert_session(&SessionRow {
+                id: id.clone(),
+                parent_id: None,
+                env_id: "default".into(),
+                repo: None,
+                title: format!("fix {leak}"),
+                status: SessionStatus::Running,
+                state: "unknown".into(),
+                light: Light::Green,
+                pid: None,
+                cloud_session_id: None,
+                prompt_sha: "x".into(),
+                created_at: 1,
+                updated_at: 1,
+                archived_at: None,
+                profile: "default".into(),
+                location: "cloud".into(),
+                work_dir: None,
+                agent: "claude".into(),
+            })
+            .unwrap();
+        let mut pages = vec!["/api/board".to_string(), format!("/api/session/{id}/info")];
+        pages.extend(w.w.cfg.web.view.iter().map(|v| format!("/view/{}", v.id)));
+        for p in pages {
+            let r = send(&w, get_req(&w, &p)).await;
+            assert_eq!(r.status(), StatusCode::OK, "{p}");
+            let t = body(r).await;
+            for s in ["ghp_abcdefghijklmnop0123", "sk-ant-api03", "hunter2"] {
+                assert!(!t.contains(s), "{s} leaked on {p}: {t}");
+            }
+            if p.starts_with("/api/") {
+                assert!(t.contains("[REDACTED]"), "{p}: {t}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// A resolved secret with no known prefix (keychain value, tool env) is masked on the
+    /// web too: every redactor shares the process-wide registered set.
+    #[tokio::test]
+    async fn web_masks_registered_secrets() {
+        let (w, d) = wire(r#"["view"]"#);
+        let v = "Zz81registeredOpaqueValue";
+        neil_runner::register_secret(v);
+        w.w.db
+            .insert_session(&SessionRow {
+                id: SessionId::new(),
+                parent_id: None,
+                env_id: "default".into(),
+                repo: None,
+                title: format!("use {v}"),
+                status: SessionStatus::Running,
+                state: "unknown".into(),
+                light: Light::Green,
+                pid: None,
+                cloud_session_id: None,
+                prompt_sha: "x".into(),
+                created_at: 1,
+                updated_at: 1,
+                archived_at: None,
+                profile: "default".into(),
+                location: "cloud".into(),
+                work_dir: None,
+                agent: "claude".into(),
+            })
+            .unwrap();
+        let t = body(send(&w, get_req(&w, "/api/board")).await).await;
+        assert!(!t.contains(v), "{t}");
+        assert!(t.contains("use [REDACTED]"), "{t}");
+        // The launch token is registered too.
+        assert!(!REDACT.redact(&w.launch_url()).contains(&w.token));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[tokio::test]
+    async fn session_info_is_read_only_json_with_dashes_and_redaction() {
+        let (w, d) = wire(r#"["view"]"#);
+        let id = SessionId::new();
+        w.w.db
+            .insert_session(&SessionRow {
+                id: id.clone(),
+                parent_id: None,
+                env_id: "default".into(),
+                repo: Some("acme/api".into()),
+                title: "t".into(),
+                status: SessionStatus::Running,
+                state: "unknown".into(),
+                light: Light::Green,
+                pid: None,
+                cloud_session_id: None,
+                prompt_sha: "x".into(),
+                created_at: 1,
+                updated_at: 1,
+                archived_at: None,
+                profile: "default".into(),
+                location: "local".into(),
+                work_dir: Some("/home/me/secret".into()),
+                agent: "claude".into(),
+            })
+            .unwrap();
+        let path = format!("/api/session/{id}/info");
+        let r = send(&w, get_req(&w, &path)).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        let t = body(r).await;
+        let v: Value = serde_json::from_str(&t).unwrap();
+        assert_eq!(v["title"], "t");
+        assert_eq!(v["environment"][0]["value"], "default");
+        // `repo` is not in this surface's fields: repository withheld, with the reason.
+        assert!(v["environment"][1]["value"].is_null());
+        assert_eq!(v["environment"][1]["why"], "not shared with this surface");
+        assert!(v["connectors"]["value"].is_null());
+        assert!(v["pr"].is_null());
+        assert!(!t.contains("/home/me/secret"), "{t}");
+        // Read-only, token required, unknown ids are 404.
+        let post = Request::post(path.as_str())
+            .header("host", "127.0.0.1:7341")
+            .header(TOKEN_HEADER, &w.token)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(call(&w, post).await, StatusCode::METHOD_NOT_ALLOWED);
+        let no_tok = Request::get(path.as_str())
+            .header("host", "127.0.0.1:7341")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(call(&w, no_tok).await, StatusCode::UNAUTHORIZED);
+        let other = format!("/api/session/{}/info", SessionId::new());
+        assert_eq!(call(&w, get_req(&w, &other)).await, StatusCode::NOT_FOUND);
         let _ = std::fs::remove_dir_all(d);
     }
 

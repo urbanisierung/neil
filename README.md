@@ -7,12 +7,12 @@ Website and docs: built from [`site/`](site/README.md), deployed to Cloudflare P
 ## Quick start
 
 ```sh
-neil                 # opens on built-in defaults; the setup plan appears on first start
-neil init --yes      # or: detect your setup and write a minimal config, no questions
-neil doctor          # check Claude, git, gh, the data folder and the config
+neil                 # opens on built-in defaults; setup opens on first start
+neil init            # or set up in the terminal (--yes: no questions)
+neil doctor          # the same setup checklist, with a fix per item
 ```
 
-No config file is needed. Without one, `neil` prints `neil: no config file, using defaults. Set up: neil init` and runs. A broken config never stops it: Neil starts in safe mode ([docs/SECURITY.md](docs/SECURITY.md)).
+No config file is needed. Without one, `neil` prints `neil: no config file, using defaults. Set up: neil init` and runs. A broken config never stops it: Neil starts in safe mode ([docs/SECURITY.md](docs/SECURITY.md)) and setup offers a fix for each problem. You never have to edit `neil.toml` by hand: see [docs/ONBOARDING.md](docs/ONBOARDING.md).
 
 ## Build & run
 
@@ -25,6 +25,25 @@ cargo run -p neil-desktop --features gui   # dioxus-native GUI (heavy, pre-relea
 
 Binary: `neil`.
 
+### Build locally (release binary with the GUI)
+
+Fedora:
+
+```sh
+sudo dnf install -y gcc pkgconf-pkg-config wayland-devel libxkbcommon-devel \
+  libxkbcommon-x11 libX11-devel gtk3-devel
+cargo build --release --locked -p neil-desktop --no-default-features \
+  --features "gui,web,keychain,plugins,os-notify"
+./target/release/neil              # starts the GUI in the background, logs: <data dir>/neil.log
+./target/release/neil --foreground # stay attached to the terminal (also: NEIL_FOREGROUND=1)
+```
+
+Debian/Ubuntu: `sudo apt-get install -y libwayland-dev libxkbcommon-dev libx11-dev libgtk-3-dev`.
+These are the features the release builds use. Log level: `NEIL_LOG=debug` raises Neil's own
+crates to `debug` and keeps libraries at `warn` (default: Neil at `info`, libraries only on
+errors). `NEIL_LOG=trace-all` (or `debug-all`, `all`) sets every crate to that level; any
+other value is a full `target=level` list, e.g. `NEIL_LOG=info,wgpu=warn`.
+
 ## Features
 
 - Spawn sessions via `claude --cloud` in a PTY; FIFO queue past `max_concurrent_sessions`.
@@ -32,7 +51,7 @@ Binary: `neil`.
 - Rule-driven state/light/attention/queues (CEL), PR flow tracking, `neil explain <session>`.
 - Guarded input: answers/lines need a fresh PTY guard; writes only via compiled `gh` shapes, CAS-verified.
 - Optional browser checks through [Narro](https://getnarro.com) (screenshot, smoke UI test) on a URL you confirm, results in the inspector ([docs/NARRO.md](docs/NARRO.md)); off by default.
-- Slack/OS notifications, optional loopback-only web surface (per-launch token; open the `/auth/<token>` URL Neil prints at start), per-surface field/verb allowlists.
+- OS notifications, optional loopback-only web surface (per-launch token; open the `/auth/<token>` URL Neil prints at start), per-surface field/verb allowlists.
 - WebAssembly plugins (any language → component): sandboxed, capability-granted, off the hot path. See [docs/PLUGINS.md](docs/PLUGINS.md).
 
 Cargo features: `gui`, `ghostty` (needs Zig), `web` (default), `plugins` (default), `keychain`, `full`.
@@ -42,7 +61,11 @@ Cargo features: `gui`, `ghostty` (needs Zig), `web` (default), `plugins` (defaul
 `cargo run -p neil-desktop --features gui` — three panes: fleet, terminal, inspector.
 Design, interaction model and safety invariants: [docs/UX.md](docs/UX.md).
 
-![Fleet with a decision card](docs/screenshots/02-fleet.png)
+Feedback (a bug, a feature, an idea): palette **Send feedback to Neil…** or `neil feedback`. It opens a prefilled GitHub issue for you to review; nothing is sent by Neil. See [docs/FEEDBACK.md](docs/FEEDBACK.md).
+Integrations (GitHub, Slack through Claude's connector, Narro, tools, workflows, …) are set up and tested in one
+place: the hub (`Ctrl+,`) or `neil connect`, see [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
+
+![Sessions list with a decision card](docs/screenshots/02-fleet.png)
 
 - **Triage**: red means "needs you" and nothing else is loud. `g` jumps to the next one;
   the inbox (`Shift+I`) lists them longest waiting first with the question, its terminal
@@ -68,6 +91,7 @@ Design, interaction model and safety invariants: [docs/UX.md](docs/UX.md).
 |---|---|---|---|
 | `j` / `k` | move | `g` | next session that needs you |
 | `y` `n` `Enter` `1`–`9` | answer the prompt | `i` | send a line |
+| `t` or click the terminal | type straight into the session (every key, paste, wheel) | `Ctrl+Shift+T` | leave the terminal |
 | `Shift+I` | inbox (`s` skip, `z` snooze, `Ctrl+Y` copy question) | `Shift+A` | answer-and-next everywhere |
 | `Ctrl+K` | new session | `f` | follow-up on an ended session |
 | `Ctrl+P` | command palette | `/` · `u` | filter · unread only |
@@ -85,6 +109,16 @@ through the real orchestrator in a fresh, randomly named, owner-only temp direct
 inbox. `scripts/ui-shots.sh` (`INSTALL_DEPS=1` the first time) drives that demo under Xvfb
 and writes `docs/screenshots/`; `CHECK=1` compares against the committed shots.
 
+### Six views
+
+One window, six views: Sessions, PRs, Feed, Ledger, Diary and Settings (`Ctrl+1` … `Ctrl+6`, or `Tab` /
+`Shift+Tab`). PRs lists yours, Neil's and those waiting for your review; Feed shows what your subscriptions
+saw; Ledger what the sessions cost; Diary what they did, by week or by topic, with learnings; Settings edits
+the config file in place (`Ctrl+S` saves, `Ctrl+Z` undoes). Keys per view: [docs/UX.md](docs/UX.md#keys-per-view).
+`neil demo` shows every view with invented data.
+
+![Ledger](docs/screenshots/126-ledger-days.png)
+
 ## CLI
 
 ```
@@ -92,14 +126,15 @@ neil [--config PATH] [--inbox]       # GUI (or headless host without `gui`); --i
 neil demo [--inbox]                  # GUI on scripted in-memory sessions (feature `gui`)
 neil spawn --repo o/r --task "..." [--env ID] [--parent SID] [--title T]
 neil explain <SESSION_ID> [--json]
-neil init [--yes] [--print] [--merge|--force]   # detect, show, write a minimal config (exit 3: file exists and --yes)
-neil doctor [--json]                 # every failure has a fix line
+neil init [--step PAGE|--all] [--yes] [--print] [--merge|--force]   # ask only what is missing or broken; saves per page
+neil doctor [--json]                 # setup checklist; exit 1 when something needs attention
 neil config check [PATH]             # exit 0 ok / 2 with all errors
 neil config explain [KEY]            # what a setting does, its default, current value, which layer set it
 neil config path                     # the config layers, which exist, where `neil init` writes
 neil backup [--out PATH]             # consistent db snapshot (safe while running)
 neil restore PATH                    # replace the db from a backup (Neil must be quit)
-neil secret set slack-webhook        # stdin -> keychain (feature `keychain`)
+neil secret set <name>               # stdin -> keychain (feature `keychain`)
+neil connect [NAME] [--test|--on|--off|--forget|--set k=v --token-stdin] [--json]   # integrations: see, set up, test
 neil plugin install DIR | list [--json] | enable NAME --grant a,b|--grant-all | disable NAME | remove NAME
 ```
 

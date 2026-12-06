@@ -8,20 +8,21 @@ use super::{ConfigStatus, SetupHooks, handle, widgets::Hints};
 use crate::{
     Action, Hint, KeyChord, Toast, UiState,
     model::{SafeMode, SetupInfo},
-    setup::{self, Screen, SetupCmd, SetupEvent, SetupUi},
+    setup::{self, Screen, SetupCmd, SetupEvent, SetupUi, Snapshot},
     view::SafeModeView,
 };
 use dioxus::prelude::*;
-use neil_core::onboard::{Detected, State, Step, StepState, write::Undo};
+use neil_core::onboard::{Detected, Page, State, write::Undo};
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Instant,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
-/// Lines of the file text the review shows; `y` copies all of it.
-const REVIEW_LINES: usize = 22;
 /// Rows of the "explain a setting" list.
 const EXPLAIN_ROWS: usize = 10;
 /// Marks the badge and checklist as hidden (next to `onboarding.toml`).
@@ -32,6 +33,7 @@ pub(crate) enum Msg {
     Ev(SetupEvent),
     Detected(Box<Detected>),
     Written(Undo),
+    Snapshot(Box<Snapshot>),
     Toast(Toast),
 }
 
@@ -43,6 +45,15 @@ pub(crate) struct Shell {
     tx: UnboundedSender<Msg>,
     undo: Arc<Mutex<Option<Undo>>>,
     t0: Instant,
+    hub: super::integrations::Shell,
+    /// The last status evaluated (setup opens on it at once).
+    last: Arc<Mutex<Option<Snapshot>>>,
+    /// Detection has answered once: the status means something.
+    detected: Arc<AtomicBool>,
+    /// The first status decides whether setup opens by itself (once).
+    boot: Arc<AtomicBool>,
+    /// This is a first run: the plan opens by itself.
+    first_run: Arc<AtomicBool>,
 }
 
 fn hooks() -> Option<&'static SetupHooks> {
@@ -108,6 +119,7 @@ pub(crate) fn initial(st: &mut UiState) {
         detected: Detected::default(),
         dismissed: dismissed(h.state_dir.as_deref()),
         hidden: h.no_setup,
+        checklist: None,
     });
     st.safe_mode = safe_mode_for(&status, None);
 }
@@ -126,6 +138,7 @@ impl Shell {
     pub fn new(
         setup: Signal<Option<SetupUi>>,
         ui: Signal<UiState>,
+        hub: super::integrations::Shell,
     ) -> (Self, UnboundedReceiver<Msg>) {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let s = Self {
@@ -134,6 +147,11 @@ impl Shell {
             tx,
             undo: Arc::new(Mutex::new(None)),
             t0: Instant::now(),
+            hub,
+            last: Arc::new(Mutex::new(None)),
+            detected: Arc::new(AtomicBool::new(false)),
+            boot: Arc::new(AtomicBool::new(true)),
+            first_run: Arc::new(AtomicBool::new(false)),
         };
         (s, rx)
     }
@@ -156,16 +174,60 @@ impl Shell {
         self.ui.write().toast = Some(t);
     }
 
+    /// The window starts: detection, then the status; setup opens by itself on a first run
+    /// or when something needs attention (once).
+    pub fn boot(&self, first_run: bool) {
+        self.first_run.store(first_run, Ordering::Relaxed);
+        self.detect();
+    }
+
     /// Detection in the background; the result updates the badge, the empty states and an
-    /// open setup screen.
+    /// open setup screen, then the status is evaluated again.
     pub fn detect(&self) {
         let Some(h) = hooks() else { return };
         let f = h.detect.clone();
         self.bg(move || Some(Msg::Detected(Box::new(f()))));
     }
 
-    /// Open setup (`Cmd::OpenSetup`): where it left off, or at `step`.
-    pub fn open(&mut self, step: Option<Step>) {
+    /// Read the file and evaluate the checklist in the background (`Msg::Snapshot`). Waits
+    /// for the first detection: before it every program looks missing.
+    pub fn refresh(&self) {
+        let Some(h) = hooks() else { return };
+        if !self.detected.load(Ordering::Relaxed) {
+            return;
+        }
+        let (state, det) = self
+            .ui
+            .peek()
+            .setup
+            .as_ref()
+            .map(|i| (i.state.clone(), i.detected.clone()))
+            .unwrap_or_default();
+        let (read, probe, v, home, status) = (
+            h.read_config.clone(),
+            h.probe.clone(),
+            h.validator.clone(),
+            h.home.clone(),
+            h.status.clone(),
+        );
+        self.bg(move || {
+            let file = read();
+            let extra = status().problems;
+            let snap = setup::snapshot(
+                file.as_ref().map(|(p, t)| (p.as_path(), t.as_str())),
+                &extra,
+                &v,
+                &det,
+                &state,
+                &*probe,
+                home.as_deref(),
+            );
+            Some(Msg::Snapshot(Box::new(snap)))
+        });
+    }
+
+    /// Open setup (`Cmd::OpenSetup`): where something is open, or at `page`.
+    pub fn open(&mut self, page: Option<Page>) {
         let Some(h) = hooks() else {
             self.toast(Toast::warn("Setup is not available here"));
             return;
@@ -177,27 +239,71 @@ impl Shell {
             .as_ref()
             .map(|i| (i.state.clone(), i.detected.clone()))
             .unwrap_or_default();
-        let mut s = SetupUi::new(det, &handle().cfg, state).with_validator(h.validator.clone());
+        let snap = self.last.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let loaded = snap.is_some();
+        let mut s = SetupUi::new(det, state, snap.unwrap_or_default(), loaded)
+            .with_validator(h.validator.clone());
         if let Some(t) = &h.target {
             s = s.with_target(tilde(t));
-            // A small local file; it is what the review shows the edit of.
-            if let Ok(text) = std::fs::read_to_string(t) {
-                s = s.with_existing(text);
-            }
         }
-        if let Some(step) = step {
-            s.open(Screen::Step(step));
+        if let Some(p) = page {
+            s.open(p);
         }
         s.now_ms = self.now_ms();
         self.setup.set(Some(s));
+        self.refresh();
+    }
+
+    /// The first status after start: open setup when it should open by itself.
+    fn on_boot_status(&mut self, snap: &Snapshot) {
+        if !self.boot.swap(false, Ordering::Relaxed) || self.setup.peek().is_some() {
+            return;
+        }
+        if let Some(t) = setup::config_warnings_toast(&snap.checklist) {
+            self.toast(Toast::warn(t));
+        }
+        let Some(h) = hooks() else { return };
+        if h.no_setup {
+            return;
+        }
+        let (dismissed, seen) = self
+            .ui
+            .peek()
+            .setup
+            .as_ref()
+            .map_or((false, false), |i| (i.dismissed, i.state.seen_plan));
+        let safe = self.ui.peek().safe_mode.is_some();
+        let first = self.first_run.load(Ordering::Relaxed) && !seen;
+        if setup::should_open(first, &snap.checklist, dismissed, safe) {
+            self.open(if safe {
+                Some(Page::Config)
+            } else {
+                snap.checklist.first_attention()
+            });
+        }
     }
 
     /// One event into the setup reducer, then its commands.
     pub fn feed(&mut self, ev: SetupEvent) {
         let announce = matches!(ev, SetupEvent::Written | SetupEvent::Undone);
-        let (cmds, toast) = {
+        // The 1 Hz tick only moves the clock: it is reduced on a copy and written only when
+        // something shown changed (each signal write repaints the whole window). Other events
+        // stamp the clock first, so a skipped tick never leaves it stale.
+        let tick = matches!(ev, SetupEvent::Tick { .. });
+        let (cmds, toast) = if tick {
+            let mut next = self.setup.peek().clone();
+            let Some(s) = next.as_mut() else { return };
+            let before = s.tick_key();
+            let cmds = setup::reduce(s, ev);
+            if s.tick_key() != before || !cmds.is_empty() {
+                self.setup.set(next);
+            }
+            (cmds, None)
+        } else {
+            let now = self.now_ms();
             let mut w = self.setup.write();
             let Some(s) = w.as_mut() else { return };
+            s.now_ms = s.now_ms.max(now);
             let cmds = setup::reduce(s, ev);
             (cmds, s.toast.clone().filter(|_| announce))
         };
@@ -218,7 +324,7 @@ impl Shell {
             SetupCmd::Close => {}
             SetupCmd::SaveState(st) => {
                 if let Some(i) = self.ui.write().setup.as_mut() {
-                    i.state = st.clone();
+                    i.state = (*st).clone();
                 }
                 if let Some(dir) = h.state_dir.clone() {
                     self.bg(move || {
@@ -260,6 +366,31 @@ impl Shell {
                 });
             }
             SetupCmd::Detect => self.detect(),
+            SetupCmd::Refresh => self.refresh(),
+            SetupCmd::FindCheckout { slug } => {
+                let f = h.find_checkout.clone();
+                self.bg(move || {
+                    let path = f(&slug).map(|p| tilde(&p));
+                    Some(Msg::Ev(SetupEvent::Checkout { slug, path }))
+                });
+            }
+            SetupCmd::OpenFile { path, line } => {
+                let Some(path) = path.or_else(|| h.target.clone()) else {
+                    self.toast(Toast::warn("No config file is known here"));
+                    return;
+                };
+                let open = h.open_file.clone();
+                let shown = tilde(&path);
+                self.bg(move || {
+                    Some(Msg::Toast(match open(&path, line) {
+                        Ok(()) => Toast::ok(format!("Opened {shown}")),
+                        Err(e) => Toast::warn(format!("Not opened — {e}")),
+                    }))
+                });
+            }
+            SetupCmd::OpenHub => self.hub.open(None),
+            SetupCmd::OpenCapabilities => super::capabilities::open(&mut self.ui.write()),
+            SetupCmd::OpenCloudGuide => super::cloud_guide::open(self.ui),
             SetupCmd::Check { field, text } => {
                 let f = h.check.clone();
                 self.bg(move || {
@@ -273,6 +404,35 @@ impl Shell {
                     Err(e) => Toast::warn(format!("Not copied — {e}")),
                 }))
             }),
+            SetupCmd::Notice(text) => self.toast(Toast::ok(text)),
+            SetupCmd::Complete { text } => {
+                let f = h.complete.clone();
+                self.bg(move || {
+                    let items = f(&text);
+                    Some(Msg::Ev(SetupEvent::Completed { text, items }))
+                });
+            }
+            SetupCmd::LoadGhRepos => {
+                let f = h.gh_repos.clone();
+                self.bg(move || Some(Msg::Ev(SetupEvent::GhRepos(f()))));
+            }
+            SetupCmd::PickFolder => {
+                let f = h.pick_folder.clone();
+                self.bg(move || match f() {
+                    Ok(None) => None,
+                    Ok(Some(p)) => {
+                        let home = std::env::var_os("HOME").map(PathBuf::from);
+                        if home.as_deref() == Some(p.as_path()) {
+                            Some(Msg::Toast(Toast::warn(
+                                "Pick a folder inside your home folder, not home itself.",
+                            )))
+                        } else {
+                            Some(Msg::Ev(SetupEvent::Picked(Some(tilde(&p)))))
+                        }
+                    }
+                    Err(_) => Some(Msg::Ev(SetupEvent::NoPicker)),
+                });
+            }
             SetupCmd::TestNotify => {
                 let f = h.test_notify.clone();
                 self.bg(move || {
@@ -294,7 +454,17 @@ impl Shell {
                     if let Some(i) = self.ui.write().setup.as_mut() {
                         i.detected = (*d).clone();
                     }
+                    self.detected.store(true, Ordering::Relaxed);
                     self.feed(SetupEvent::Detected(d));
+                    self.refresh();
+                }
+                Msg::Snapshot(snap) => {
+                    if let Some(i) = self.ui.write().setup.as_mut() {
+                        i.checklist = Some(snap.checklist.clone());
+                    }
+                    *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some((*snap).clone());
+                    self.on_boot_status(&snap);
+                    self.feed(SetupEvent::Status(snap));
                 }
                 Msg::Written(u) => {
                     *self.undo.lock().unwrap_or_else(|e| e.into_inner()) = Some(u);
@@ -306,6 +476,17 @@ impl Shell {
     }
 
     /// The clock for the undo window and the automatic re-check (1 Hz is enough for both).
+    /// Setup (or its undo) is on screen: [`Self::tick`] keeps its clock.
+    pub fn ticking(&self) -> bool {
+        self.setup.peek().is_some()
+    }
+
+    /// When setup next needs a [`Self::tick`] (`None`: no countdown or re-check is running).
+    pub fn tick_in(&self) -> Option<std::time::Duration> {
+        let ms = self.setup.peek().as_ref()?.next_tick_in_ms()?;
+        Some(std::time::Duration::from_millis(ms))
+    }
+
     pub fn tick(&mut self) {
         let Some((closed, live)) = self
             .setup
@@ -325,9 +506,10 @@ impl Shell {
     /// A key while setup is open, or `u` while its undo is live. `text` is what the key
     /// types. Returns whether the key was setup's.
     ///
-    /// Text boxes (the Claude path, an added folder, the repository filter) take what is
-    /// typed. While a box is empty the letters its step acts on (`r` and `y` on Claude, `s`
-    /// on repositories) act instead, so the hints always work before typing starts.
+    /// Text boxes (the Claude path, a folder, a profile name or label, the repository filter)
+    /// take what is typed. While a box is empty the letters its page acts on (`r` and `y` on
+    /// Agents, `s`, `b` and `r` on Repositories) act instead, so the hints always work before
+    /// typing starts.
     pub fn key(&mut self, c: &KeyChord, text: Option<&str>) -> bool {
         let (screen, boxed, undo) = match self.setup.peek().as_ref() {
             None => return false,
@@ -336,7 +518,7 @@ impl Shell {
                 s.field
                     .as_ref()
                     .map(|f| f.text.clone())
-                    .or_else(|| (s.screen == Screen::Step(Step::Repos)).then(|| s.filter.clone())),
+                    .or_else(|| (s.screen == Screen::Page(Page::Repos)).then(|| s.filter.clone())),
                 s.undo_live(),
             ),
         };
@@ -360,10 +542,9 @@ impl Shell {
             let typed = text.filter(|t| !t.is_empty() && !t.chars().any(char::is_control));
             if let Some(t) = typed {
                 let step_key = match (screen, t) {
-                    (Screen::Step(Step::Repos), " ") => true,
-                    (Screen::Step(Step::Claude), "r" | "y") | (Screen::Step(Step::Repos), "s") => {
-                        cur.is_empty()
-                    }
+                    (Screen::Page(Page::Repos), " ") => true,
+                    (Screen::Page(Page::Agents), "r" | "y" | "u")
+                    | (Screen::Page(Page::Repos), "s" | "b" | "r" | "u") => cur.is_empty(),
                     _ => false,
                 };
                 if !step_key {
@@ -429,15 +610,29 @@ impl Shell {
     }
 
     /// `r` in safe mode / `Settings: check config`.
+    /// Config file and log file paths (`SetupHooks::paths`), as one toast.
+    pub fn show_paths(&mut self) {
+        let Some(h) = hooks() else { return };
+        let text = h
+            .paths
+            .iter()
+            .map(|(k, v)| format!("{k}: {v}"))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        self.toast(Toast::ok(if text.is_empty() {
+            "No paths known".to_string()
+        } else {
+            text
+        }));
+    }
+
     pub fn check_config(&self) {
         let Some(h) = hooks() else { return };
         let f = h.check_config.clone();
         let safe = self.ui.peek().safe_mode.is_some();
         self.bg(move || {
             Some(Msg::Toast(match f() {
-                Ok(()) if safe => {
-                    Toast::ok("The config is valid now. Restart Neil to leave safe mode")
-                }
+                Ok(()) if safe => Toast::ok("The config is valid now. Leaving safe mode"),
                 Ok(()) => Toast::ok("The config is valid"),
                 Err(ps) => {
                     let first = ps.first().map(ToString::to_string).unwrap_or_default();
@@ -510,7 +705,7 @@ impl Shell {
 pub(crate) fn banner(st: &ConfigStatus, safe: Option<&SafeMode>) -> Option<(String, bool)> {
     if st.safe && st.restart_needed {
         return Some((
-            "The config is valid again. Restart Neil to leave safe mode.".into(),
+            "The config is valid again. Leaving safe mode (restart Neil if this stays).".into(),
             false,
         ));
     }
@@ -533,12 +728,14 @@ pub(crate) fn banner(st: &ConfigStatus, safe: Option<&SafeMode>) -> Option<(Stri
             true,
         ));
     }
-    st.restart_needed.then(|| {
-        (
-            "The config file changed. Restart Neil to apply it.".to_string(),
-            false,
-        )
-    })
+    st.restart_needed
+        .then(|| {
+            (
+                "The config file changed. Restart Neil to apply it.".to_string(),
+                false,
+            )
+        })
+        .or_else(|| st.local_note.clone().map(|n| (n, false)))
 }
 
 // ---------------------------------------------------------------------------------------
@@ -550,15 +747,13 @@ pub(crate) fn banner(st: &ConfigStatus, safe: Option<&SafeMode>) -> Option<(Stri
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum SetupScreen {
     Plan(setup::PlanView),
-    Step(setup::StepView),
-    Review(setup::ReviewView),
+    Page(setup::PageView),
 }
 
 pub(crate) fn screen_view(s: &SetupUi) -> Option<SetupScreen> {
     match s.screen {
         Screen::Plan => Some(SetupScreen::Plan(setup::plan_view(s))),
-        Screen::Step(_) => setup::step_view(s).map(SetupScreen::Step),
-        Screen::Review => setup::review(s).map(SetupScreen::Review),
+        Screen::Page(_) => setup::page_view(s).map(SetupScreen::Page),
         Screen::Closed => None,
     }
 }
@@ -566,20 +761,27 @@ pub(crate) fn screen_view(s: &SetupUi) -> Option<SetupScreen> {
 /// The setup checklist under an empty fleet (dismissible; `None` once nothing is open).
 pub(crate) fn checklist(info: &SetupInfo) -> Option<Vec<setup::RailItem>> {
     info.badge()?;
+    let c = info.checklist.as_ref()?;
     Some(
-        setup::STEPS
-            .iter()
-            .map(|s| {
-                let (status, tone) = match info.state.status(*s, &info.detected) {
-                    StepState::Done => ("done", crate::Tone::Good),
-                    StepState::Skipped => ("skipped", crate::Tone::Neutral),
-                    StepState::Open if *s == Step::Claude => ("required", crate::Tone::Attention),
-                    StepState::Open => ("open", crate::Tone::Neutral),
-                };
+        Page::ALL
+            .into_iter()
+            .filter(|p| *p != Page::Review)
+            .filter(|p| {
+                *p != Page::Config
+                    || matches!(
+                        c.page_state(*p),
+                        neil_core::onboard::ItemState::Broken
+                            | neil_core::onboard::ItemState::Missing
+                    )
+                    || setup::config_warnings(c).is_some()
+            })
+            .map(|p| {
+                let t = setup::state_tag(c.page_state(p));
                 setup::RailItem {
-                    title: step_title(*s).into(),
-                    status: status.into(),
-                    tone,
+                    page: p,
+                    title: setup::page_title(p).into(),
+                    status: t.text,
+                    tone: t.tone,
                     current: false,
                 }
             })
@@ -587,27 +789,15 @@ pub(crate) fn checklist(info: &SetupInfo) -> Option<Vec<setup::RailItem>> {
     )
 }
 
-fn step_title(s: Step) -> &'static str {
-    match s {
-        Step::Claude => "Claude",
-        Step::Location => "Where sessions run",
-        Step::Repos => "Repositories",
-        Step::Notify => "Notifications",
-        _ => "Setup",
-    }
-}
-
-fn hints_all(h: Vec<Hint>) -> (Vec<Hint>, Vec<bool>) {
-    let show = vec![true; h.len()];
-    (h, show)
-}
-
 #[component]
-fn Rail(items: Vec<setup::RailItem>) -> Element {
+fn Rail(items: Vec<setup::RailItem>, onevent: EventHandler<SetupEvent>) -> Element {
     rsx! {
         div { class: "setup-steps",
             for (i, r) in items.into_iter().enumerate() {
-                div { class: if r.current { "setup-step cur" } else { "setup-step" }, key: "{i}",
+                div {
+                    class: if r.current { "setup-step click cur" } else { "setup-step click" },
+                    key: "{i}",
+                    onclick: move |_| onevent.call(SetupEvent::GoTo(r.page)),
                     span { class: "setup-num", "{i + 1}" }
                     span { class: "setup-step-title", "{r.title}" }
                     if !r.status.is_empty() {
@@ -619,41 +809,97 @@ fn Rail(items: Vec<setup::RailItem>) -> Element {
     }
 }
 
+/// Footer hints; each one is also a button for its first key.
 #[component]
-fn Foot(hints: Vec<Hint>) -> Element {
-    let (hints, show) = hints_all(hints);
+fn Foot(hints: Vec<setup::SetupHint>, onevent: EventHandler<SetupEvent>) -> Element {
     rsx! {
         div { class: "setup-foot",
-            Hints { hints, show }
+            for h in hints.into_iter() {
+                {
+                    let shown = h.hint();
+                    let k = h.keys.first().cloned();
+                    rsx! {
+                        span {
+                            class: "hint click",
+                            key: "{shown.keys}{shown.label}",
+                            onclick: move |_| if let Some(k) = k.clone() { onevent.call(SetupEvent::Key(k)) },
+                            span { class: "kbd", "{shown.keys}" }
+                            span { class: "hint-label", "{shown.label}" }
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
+/// Back, Skip and the primary action, as buttons.
 #[component]
-fn CheckRow(c: setup::CheckLine, radio: bool) -> Element {
-    let cls = match (c.cursor, radio) {
-        (true, _) => "setup-check cur",
-        _ => "setup-check",
-    };
-    let mark = match (radio, c.on) {
-        (true, true) => "setup-box radio on",
-        (true, false) => "setup-box radio",
-        (false, true) => "setup-box on",
-        (false, false) => "setup-box",
-    };
+fn Buttons(buttons: Vec<setup::SetupHint>, onevent: EventHandler<SetupEvent>) -> Element {
     rsx! {
-        div { class: cls,
-            if let Some(k) = c.key.clone() { span { class: "kbd", "{k}" } }
-            span { class: mark }
-            span { class: "setup-check-label", "{c.label}" }
-            if !c.detail.is_empty() { span { class: "setup-check-detail", "{c.detail}" } }
+        div { class: "setup-buttons",
+            for b in buttons.into_iter() {
+                {
+                    let shown = b.hint();
+                    let k = b.keys.first().cloned();
+                    rsx! {
+                        span {
+                            class: if b.primary { "btn primary" } else { "btn" },
+                            key: "{shown.label}",
+                            onclick: move |_| if let Some(k) = k.clone() { onevent.call(SetupEvent::Key(k)) },
+                            span { class: "kbd", "{shown.keys}" }
+                            span { class: "btn-label", "{shown.label}" }
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
-/// S01–S04 over the window.
+/// One row of a page: a checkbox row, or a status line with its command and button.
 #[component]
-pub(crate) fn SetupOverlay(v: SetupScreen) -> Element {
+fn RowView(r: setup::Row, i: usize, onevent: EventHandler<SetupEvent>) -> Element {
+    if let Some(on) = r.check {
+        let mark = if on { "setup-box on" } else { "setup-box" };
+        return rsx! {
+            div {
+                class: if r.cursor { "setup-check click cur" } else { "setup-check click" },
+                onclick: move |_| onevent.call(SetupEvent::Click(i)),
+                span { class: mark }
+                span { class: "setup-check-label", "{r.label}" }
+                if !r.detail.is_empty() { span { class: "setup-check-detail", "{r.detail}" } }
+                if let Some(t) = r.tag.clone() {
+                    span { class: "tag setup-tag setup-{t.tone.class()}", "{t.text}" }
+                }
+            }
+        };
+    }
+    let details: Vec<String> = r.detail.lines().map(String::from).collect();
+    rsx! {
+        div { class: if r.cursor { "setup-line setup-row cur" } else { "setup-line setup-row" },
+            div { class: "setup-line-text click", onclick: move |_| onevent.call(SetupEvent::Click(i)),
+                div { class: "setup-row-title", "{r.label}" }
+                for (n, d) in details.into_iter().enumerate() {
+                    div { class: "setup-line-help", key: "{n}", "{d}" }
+                }
+                if let Some(c) = r.command.clone() { div { class: "setup-cmd", "{c}" } }
+            }
+            if let Some(t) = r.tag.clone() {
+                span { class: "tag setup-tag setup-{t.tone.class()}", "{t.text}" }
+            }
+            if let Some(a) = r.action.clone() {
+                span { class: "btn", onclick: move |_| onevent.call(SetupEvent::RowAction(i)),
+                    span { class: "btn-label", "{a}" }
+                }
+            }
+        }
+    }
+}
+
+/// The plan and the setup pages over the window.
+#[component]
+pub(crate) fn SetupOverlay(v: SetupScreen, onevent: EventHandler<SetupEvent>) -> Element {
     match v {
         SetupScreen::Plan(p) => rsx! {
             div { class: "overlay",
@@ -679,36 +925,54 @@ pub(crate) fn SetupOverlay(v: SetupScreen) -> Element {
                     }
                     div { class: "setup-actions",
                         span { class: "btn primary",
+                            onclick: move |_| onevent.call(SetupEvent::Key(KeyChord::plain("enter"))),
                             span { class: "kbd", "{p.primary.keys}" }
                             span { class: "btn-label", "{p.primary.label}" }
                         }
                         span { class: "setup-note", "{p.note}" }
                     }
-                    Foot { hints: p.hints }
+                    Foot { hints: p.hints, onevent }
                 }
             }
         },
-        SetupScreen::Step(s) => rsx! {
+        SetupScreen::Page(s) => {
+            let rows = s.rows.clone();
+            rsx! {
             div { class: "overlay",
                 div { class: "setup-card setup-wide",
                     div { class: "setup-head",
                         div { class: "setup-head-line",
-                            span { class: "setup-kicker", "{s.badge}" }
-                            span { class: if s.required { "tag setup-tag setup-attention" } else { "tag setup-tag" },
-                                if s.required { "required" } else { "optional" }
-                            }
+                            span { class: "setup-kicker", "{s.kicker}" }
+                            span { class: "tag setup-tag setup-{s.tag.tone.class()}", "{s.tag.text}" }
+                            span { class: "setup-profile", "{s.profile}" }
                         }
                         div { class: "setup-title", "{s.title}" }
                         div { class: "setup-sub", "{s.intro}" }
                     }
                     div { class: "setup-body",
-                        Rail { items: s.rail }
+                        Rail { items: s.rail, onevent }
                         div { class: "setup-main",
+                            if let Some(e) = s.error.clone() { div { class: "banner-warn", span { class: "banner-text", "{e}" } } }
                             if let Some(c) = s.claude { ClaudeBlock { c } }
-                            if !s.choices.is_empty() {
-                                div { class: "setup-group",
-                                    for c in s.choices.into_iter() {
-                                        CheckRow { key: "{c.label}", c, radio: s.step == Step::Location }
+                            for (head, choices) in s.choices.into_iter() {
+                                div { class: "setup-group", key: "{head}",
+                                    div { class: "setup-subhead", "{head}" }
+                                    div { class: "setup-choices",
+                                        for c in choices.into_iter() {
+                                            {
+                                                let k = KeyChord::plain(&c.key);
+                                                rsx! {
+                                                    div {
+                                                        class: if c.enabled { "setup-check click" } else { "setup-check setup-off" },
+                                                        key: "{c.key}",
+                                                        onclick: move |_| onevent.call(SetupEvent::Key(k.clone())),
+                                                        span { class: "kbd", "{c.key}" }
+                                                        span { class: if c.on { "setup-box radio on" } else { "setup-box radio" } }
+                                                        span { class: "setup-check-label", "{c.label}" }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -722,21 +986,36 @@ pub(crate) fn SetupOverlay(v: SetupScreen) -> Element {
                                     }
                                 }
                             }
-                            if !s.checklist_title.is_empty() {
-                                div { class: "setup-label", "{s.checklist_title}" }
+                            if let Some(i) = s.input.clone() { InputBlock { i } }
+                            if !s.rows_title.is_empty() && !rows.is_empty() {
+                                div { class: "setup-label", "{s.rows_title}" }
                             }
-                            if !s.checklist.is_empty() {
+                            if !rows.is_empty() {
                                 div { class: "setup-group",
-                                    for c in s.checklist.into_iter() {
-                                        CheckRow { key: "{c.label}", c, radio: false }
+                                    for (i, r) in rows.iter().cloned().enumerate() {
+                                        div { class: "setup-item", key: "{i}{r.label}",
+                                            if !r.group.is_empty() && (i == 0 || rows[i - 1].group != r.group) {
+                                                div { class: "setup-subhead", "{r.group}" }
+                                            }
+                                            RowView { r, i: i + s.rows_offset, onevent }
+                                        }
                                     }
                                 }
                             }
                             if let Some(e) = s.empty { div { class: "setup-empty", "{e}" } }
-                            if let Some(i) = s.input { InputBlock { i } }
+                            for n in s.notes.iter() { div { class: "setup-note", key: "{n}", "{n}" } }
+                            if s.writing { div { class: "setup-note", "Saving…" } }
+                            if !s.pending.is_empty() {
+                                div { class: "setup-label", "Enter saves" }
+                                div { class: "setup-code",
+                                    for (i, l) in s.pending.iter().enumerate() {
+                                        div { class: "setup-code-line", key: "{i}", "{l}" }
+                                    }
+                                }
+                            }
                             if !s.keys.is_empty() {
                                 div { class: "setup-keys",
-                                    div { class: "setup-label", "Settings this step writes" }
+                                    div { class: "setup-label", "Settings this page writes" }
                                     for k in s.keys.into_iter() {
                                         div { class: "setup-key", key: "{k.key}",
                                             span { class: "setup-key-name", "{k.key}" }
@@ -748,51 +1027,10 @@ pub(crate) fn SetupOverlay(v: SetupScreen) -> Element {
                             }
                         }
                     }
-                    Foot { hints: s.hints }
+                    Buttons { buttons: s.buttons, onevent }
+                    Foot { hints: s.hints, onevent }
                 }
             }
-        },
-        SetupScreen::Review(r) => {
-            let text = r.text.clone().unwrap_or_default();
-            let lines: Vec<String> = text.lines().map(String::from).collect();
-            let more = lines.len().saturating_sub(REVIEW_LINES);
-            let shown: Vec<String> = lines.into_iter().take(REVIEW_LINES).collect();
-            let what = if r.new_file {
-                "new file"
-            } else {
-                "changes the existing file (the old one is kept as .bak)"
-            };
-            rsx! {
-                div { class: "overlay",
-                    div { class: "setup-card setup-wide",
-                        div { class: "setup-head",
-                            span { class: "setup-kicker", "Review" }
-                            div { class: "setup-title", "This is exactly what Neil writes" }
-                            div { class: "setup-sub",
-                                span { class: "setup-path", "{r.path}" }
-                                " · {what} · {r.defaults_left} settings stay at their defaults and are not written"
-                            }
-                        }
-                        div { class: "setup-body",
-                            Rail { items: r.rail }
-                            div { class: "setup-main",
-                                if let Some(e) = r.error { div { class: "banner-warn", "{e}" } }
-                                if r.writing { div { class: "setup-note", "Writing…" } }
-                                if !shown.is_empty() {
-                                    div { class: "setup-code",
-                                        for (i, l) in shown.into_iter().enumerate() {
-                                            div { class: if l.trim_start().starts_with('#') { "setup-code-line setup-comment" } else { "setup-code-line" }, key: "{i}", "{l}" }
-                                        }
-                                        if more > 0 {
-                                            div { class: "setup-code-line setup-comment", "… {more} more lines (y copies the whole file)" }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Foot { hints: r.hints }
-                    }
-                }
             }
         }
     }
@@ -801,22 +1039,6 @@ pub(crate) fn SetupOverlay(v: SetupScreen) -> Element {
 #[component]
 fn ClaudeBlock(c: setup::ClaudeView) -> Element {
     match c {
-        setup::ClaudeView::Found {
-            path,
-            version,
-            logged_in,
-        } => {
-            let version = version.unwrap_or_else(|| "did not answer".into());
-            rsx! {
-            div { class: "setup-group",
-                div { class: "kv", span { class: "kv-k", "Program" } span { class: "kv-v setup-mono", "{path}" } }
-                div { class: "kv", span { class: "kv-k", "Version" } span { class: "kv-v", "{version}" } }
-                div { class: "kv", span { class: "kv-k", "Login" }
-                    span { class: "kv-v", if logged_in { "logged in" } else { "checked when the first session starts" } }
-                }
-            }
-            }
-        }
         setup::ClaudeView::Missing { install, searched } => rsx! {
             div { class: "setup-label", "Install it" }
             div { class: "setup-code", div { class: "setup-code-line", "{install}" } }
@@ -826,7 +1048,7 @@ fn ClaudeBlock(c: setup::ClaudeView) -> Element {
                     div { class: "setup-mono setup-dim", key: "{p}", "{p}" }
                 }
             }
-            div { class: "setup-note", "Neil looks again every 5 seconds while this step is open." }
+            div { class: "setup-note", "Neil looks again every 5 seconds while this page is open." }
         },
         setup::ClaudeView::Checking => rsx! {
             div { class: "setup-note", "Looking for the claude program…" }
@@ -852,7 +1074,17 @@ fn InputBlock(i: setup::InputView) -> Element {
                 if i.text.is_empty() { span { class: "setup-ph", "{i.placeholder}" } }
                 if i.ok { span { class: "setup-ok", "found" } }
             }
+            if !i.completions.is_empty() {
+                div { class: "setup-group setup-completions",
+                    for (n, c) in i.completions.iter().enumerate() {
+                        div { class: if n == i.completion { "setup-check cur" } else { "setup-check" }, key: "{c}",
+                            span { class: "setup-check-label", "{c}" }
+                        }
+                    }
+                }
+            }
             if let Some(p) = i.problem { div { class: "prompt-problem", "{p}" } }
+            else if i.ok && !i.ok_note.is_empty() { div { class: "setup-note", "{i.ok_note}" } }
             if let Some(s) = i.suggestion { div { class: "setup-note", "Did you mean {s}? Tab takes it." } }
         }
     }
@@ -874,7 +1106,7 @@ pub(crate) fn ConfigBanner(text: String, warn: bool, onopen: EventHandler<()>) -
 
 /// S06: every problem, its place and a plain explanation; quick fixes ask first.
 #[component]
-pub(crate) fn SafePanel(v: SafeModeView, note: Option<String>) -> Element {
+pub(crate) fn SafePanel(v: SafeModeView, note: Option<String>, onfix: EventHandler<()>) -> Element {
     rsx! {
         div { class: "overlay",
             div { class: "setup-card setup-wide",
@@ -900,7 +1132,15 @@ pub(crate) fn SafePanel(v: SafeModeView, note: Option<String>) -> Element {
                     }
                 }
                 if let Some(q) = v.confirm { div { class: "banner-warn", span { class: "banner-text", "{q}" } } }
-                Foot { hints: v.hints }
+                div { class: "setup-buttons",
+                    span { class: "btn primary", onclick: move |_| onfix.call(()),
+                        span { class: "kbd", "f" }
+                        span { class: "btn-label", "Fix in setup" }
+                    }
+                }
+                div { class: "setup-foot",
+                    Hints { show: vec![true; v.hints.len()], hints: v.hints }
+                }
             }
         }
     }
@@ -966,7 +1206,6 @@ pub(crate) fn SetupChecklist(
     items: Vec<setup::RailItem>,
     onaction: EventHandler<Action>,
 ) -> Element {
-    let steps = setup::STEPS;
     rsx! {
         div { class: "setup-rail-card",
             div { class: "setup-label", "Setup" }
@@ -975,7 +1214,7 @@ pub(crate) fn SetupChecklist(
                     div {
                         class: "setup-step click",
                         key: "{i}",
-                        onclick: move |_| onaction.call(Action::OpenSetup(steps.get(i).copied())),
+                        onclick: move |_| onaction.call(Action::OpenSetupPage(r.page)),
                         span { class: "setup-num", "{i + 1}" }
                         span { class: "setup-step-title", "{r.title}" }
                         span { class: "setup-status setup-{r.tone.class()}", "{r.status}" }
@@ -1047,8 +1286,9 @@ pub fn open_file_os(path: &Path, line: Option<usize>) -> Result<(), String> {
             };
             #[cfg(windows)]
             let c = {
-                let mut c = Command::new("cmd");
-                c.args(["/C", "start", ""]).arg(&file);
+                // `explorer.exe <file>` opens the default app; no shell parses the path.
+                let mut c = Command::new("explorer.exe");
+                c.arg(&file);
                 c
             };
             #[cfg(all(unix, not(target_os = "macos")))]
@@ -1070,4 +1310,24 @@ pub fn open_file_os(path: &Path, line: Option<usize>) -> Result<(), String> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod banner_tests {
+    use super::{ConfigStatus, banner};
+
+    #[test]
+    fn ignored_local_keys_show_after_other_notices() {
+        let note = "./neil.toml: ignored global.claude_bin".to_string();
+        let st = ConfigStatus {
+            local_note: Some(note.clone()),
+            ..Default::default()
+        };
+        assert_eq!(banner(&st, None), Some((note, false)));
+        let st = ConfigStatus {
+            restart_needed: true,
+            ..st
+        };
+        assert!(banner(&st, None).unwrap().0.contains("Restart"));
+    }
 }

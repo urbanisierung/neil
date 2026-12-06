@@ -39,6 +39,31 @@ fn views() -> Vec<SessionView> {
     v
 }
 
+#[test]
+fn refresh_context_sends_guarded_slash_context() {
+    let v = views();
+    let c = cfg();
+    let mut st = state(&v, BoardFilter::default());
+    st.selected = Some(sid("b"));
+    let ctx = ReduceCtx {
+        cfg: &c,
+        guard: &guard,
+        has_decision: &|_| false,
+        view: &|_| None,
+        screen: &|_| None,
+        now: 0,
+    };
+    let cmds = reduce(&mut st, RefreshContext, &ctx);
+    assert!(
+        matches!(&cmds[..], [Cmd::SendLine { line, guard }] if line == "/context" && guard.session_id == sid("b"))
+    );
+    let none = ReduceCtx {
+        guard: &|_| None,
+        ..ctx
+    };
+    assert!(reduce(&mut st, RefreshContext, &none).is_empty());
+}
+
 fn state(v: &[SessionView], f: BoardFilter) -> UiState {
     let c = cfg();
     let mut st = UiState {
@@ -451,7 +476,7 @@ fn notification_trace_counts_unseen_and_jumps_to_the_session() {
         notice(
             "gone",
             900,
-            "slack",
+            "pager",
             "stalled token=ghp_abcdefghijklmnopqrstuvwxyz0123456789",
         ),
     ];
@@ -468,7 +493,7 @@ fn notification_trace_counts_unseen_and_jumps_to_the_session() {
     assert_eq!(nv.rows[0].title, "t-b<x>");
     assert_eq!(nv.rows[0].bridge, "desktop notification");
     assert_eq!(nv.rows[0].reason, "needs you");
-    assert_eq!(nv.rows[0].ago, "10s ago");
+    assert_eq!(nv.rows[0].ago, "<1m ago");
     assert_eq!(nv.rows[1].title, "session no longer on the board");
     assert!(
         !nv.rows[1].reason.contains("ghp_"),

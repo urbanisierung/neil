@@ -1,0 +1,29 @@
+name = "linear"
+version = "0.1.0"
+description = "Linear connector: issues assigned to you and their state changes, as Feed events."
+api = 2
+component = "plugin.wasm"
+capabilities = ["http", "poll", "emit-events", "kv"]
+
+[http]
+hosts = ["api.linear.app"]
+post = true # GraphQL
+
+[[secret]]
+name = "linear"
+header = "Authorization"
+keychain = "linear-api-key"
+prefix = "" # Linear personal API keys take no "Bearer " prefix
+
+[poll]
+every_secs = 120
+
+[[emits]]
+kind = "linear.issue_assigned"
+label = "Issue assigned"
+url_field = "url"
+
+[[emits]]
+kind = "linear.issue_state_changed"
+label = "Issue state changed"
+url_field = "url"

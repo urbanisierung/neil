@@ -6,13 +6,72 @@ macro_rules! cfg {
     ($(#[$m:meta])* pub struct $n:ident { $($body:tt)* }) => {
         $(#[$m])*
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         #[serde(deny_unknown_fields)]
         pub struct $n { $($body)* }
     };
 }
 
+/// Environment variable that names the instance (`neil --instance NAME`).
+pub const INSTANCE_ENV: &str = "NEIL_INSTANCE";
+
+static INSTANCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// A valid instance name: 1-32 chars of `a-z 0-9 - _`, starting with a letter or digit.
+/// It becomes a directory name, so nothing else is allowed.
+pub fn valid_instance_name(n: &str) -> bool {
+    let b = n.as_bytes();
+    (1..=32).contains(&b.len())
+        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'_'))
+}
+
+/// Name this process as an instance. Call once, before the first config load; later calls
+/// (and a second name) are ignored. Returns the name in effect.
+pub fn set_instance(name: &str) -> Option<&'static str> {
+    if valid_instance_name(name) {
+        let _ = INSTANCE.set(name.to_string());
+    }
+    instance()
+}
+
+/// The instance this process runs as, if any.
+pub fn instance() -> Option<&'static str> {
+    INSTANCE.get().map(String::as_str)
+}
+
+/// `<base>/instances/<name>`; unchanged when `base` already ends that way (idempotent, so a
+/// config written back and read again keeps one suffix).
+pub fn instance_dir(base: &str, name: &str) -> String {
+    let tail = format!("instances/{name}");
+    let b = base.trim_end_matches('/');
+    if b.ends_with(&tail) {
+        b.to_string()
+    } else {
+        format!("{b}/{tail}")
+    }
+}
+
+fn scoped_dir(base: &str) -> String {
+    instance().map_or_else(|| base.to_string(), |n| instance_dir(base, n))
+}
+
+/// Web port when `surface.web.port` is unset: 7341, or 0 (the OS picks a free one, written
+/// to `<data_dir>/web.port`) for a named instance, so two instances never clash.
+pub fn default_web_port() -> u16 {
+    if instance().is_some() { 0 } else { 7341 }
+}
+
 fn d_data_dir() -> String {
-    "~/.local/share/neil".into()
+    scoped_dir("~/.local/share/neil")
+}
+
+/// `global.data_dir` as written, moved under `instances/<name>` for a named instance. The
+/// data dir holds the lock, the database, the log, prefs and plugins, so nothing is shared
+/// between instances.
+fn de_data_dir<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    String::deserialize(d).map(|s| scoped_dir(&s))
 }
 fn d_max() -> u32 {
     4
@@ -20,8 +79,8 @@ fn d_max() -> u32 {
 fn d_claude() -> String {
     "claude".into()
 }
-fn d_env() -> String {
-    "default".into()
+fn d_opencode() -> String {
+    "opencode".into()
 }
 fn d_rank() -> Vec<Light> {
     Light::ALL.to_vec()
@@ -43,18 +102,32 @@ fn d_order() -> String {
 
 cfg!(
     pub struct Global {
-        #[serde(default = "d_data_dir")]
+        #[serde(default = "d_data_dir", deserialize_with = "de_data_dir")]
         pub data_dir: String,
         #[serde(default = "d_max")]
         pub max_concurrent_sessions: u32,
         #[serde(default = "d_claude")]
         pub claude_bin: String,
-        #[serde(default = "d_env")]
-        pub default_environment: String,
-        /// Profile used when neither `--profile` nor `NEIL_PROFILE` names one. Required as
-        /// soon as more than one `[profiles.*]` exists.
+        /// The opencode program (sessions with `agent = opencode`). User config only.
+        #[serde(default = "d_opencode")]
+        pub opencode_bin: String,
+        /// Environment of a new session when neither its repository nor its profile names
+        /// one. Unset: see [`super::profile::resolve_environment`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub default_environment: Option<String>,
+        /// Profile used when neither `--profile` nor `NEIL_PROFILE` names one. Unset with
+        /// several `[profiles.*]`: the first by name, with a warning.
         #[serde(default)]
         pub default_profile: String,
+        /// Start with the performance overlay on (frame time, memory, wakeups). A key
+        /// toggles it at any time.
+        #[serde(default)]
+        pub perf_overlay: bool,
+        /// Browser for the links Neil opens (argv list; `{url}` is replaced, else the URL
+        /// is appended). Unset: the OS default. A profile's own `browser` wins. User
+        /// config only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub browser: Option<Vec<String>>,
     }
 );
 impl Default for Global {
@@ -63,8 +136,11 @@ impl Default for Global {
             data_dir: d_data_dir(),
             max_concurrent_sessions: d_max(),
             claude_bin: d_claude(),
-            default_environment: d_env(),
+            opencode_bin: d_opencode(),
+            default_environment: None,
             default_profile: String::new(),
+            perf_overlay: false,
+            browser: None,
         }
     }
 }
@@ -163,22 +239,32 @@ cfg!(
         pub reviewers: Vec<String>,
         #[serde(default)]
         pub auto_merge: bool,
+        /// Skip the "approved" precondition of auto-merge (checks must still be green).
+        #[serde(default)]
+        pub auto_merge_without_review: bool,
     }
 );
 
 cfg!(
     pub struct Repo {
         pub slug: RepoSlug,
-        #[serde(default = "d_env")]
-        pub environment: String,
+        /// Environment of this repository's sessions. Unset: the profile's, then the global
+        /// default (see [`super::profile::resolve_environment`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub environment: Option<String>,
         #[serde(default, rename = "match")]
         pub match_globs: Vec<String>,
         #[serde(default)]
         pub prompt: String,
         #[serde(default = "d_policy")]
         pub policy: String,
+        /// How pull requests of this repository are reviewed.
         #[serde(default)]
         pub review_flow: Option<ReviewFlow>,
+        /// Local checkout of this repository on this machine (absolute or `~/…`). Sessions
+        /// on it, cloud and local, start there.
+        #[serde(default)]
+        pub path: Option<String>,
     }
 );
 
@@ -188,10 +274,34 @@ cfg!(
         pub kind: String,
         #[serde(default = "d_60")]
         pub every_secs: u64,
+        /// `cloud_discovery`: repositories (`owner/name`) always watched for cloud sessions.
+        #[serde(default)]
+        pub repos: Vec<String>,
+        /// `cloud_discovery`: also find repositories from the user's own push events.
+        #[serde(default = "d_true")]
+        pub scan_account: bool,
+        /// `cloud_discovery`: not implemented yet (accepted, ignored): non-`claude/` branches.
+        #[serde(default)]
+        pub all_branches: bool,
+        /// `cloud_discovery`: sessions whose last commit is older are not adopted (and
+        /// adopted rows that old and finished are archived).
+        #[serde(default = "d_3")]
+        pub adopt_max_age_days: u64,
+        /// `cloud_discovery`: also read the optional status ref `claude/neil-status/<id>`
+        /// a hook in the cloud session writes (busy / idle / done, children, subagents).
+        #[serde(default)]
+        pub status_ref: bool,
+        /// `false` turns the source off. With a `cloud_api` source of `enabled = false` the
+        /// implicit one (signed-in `claude`, every 60 s) is off too.
+        #[serde(default = "d_true")]
+        pub enabled: bool,
     }
 );
 fn d_60() -> u64 {
     60
+}
+fn d_3() -> u64 {
+    3
 }
 
 cfg!(
@@ -272,8 +382,10 @@ cfg!(
 cfg!(
     #[derive(Default)]
     pub struct Surfaces {
+        /// A read-only page of your fleet on 127.0.0.1.
         #[serde(default)]
         pub web: Surface,
+        /// Remote control through bridges.
         #[serde(default)]
         pub remote: Surface,
     }
@@ -305,6 +417,7 @@ impl Default for UpdateCfg {
 cfg!(
     #[derive(Default)]
     pub struct WebCfg {
+        /// Tabs of the web page.
         #[serde(default)]
         pub view: Vec<WebView>,
     }
@@ -314,8 +427,136 @@ cfg!(
     pub struct Bind {
         pub key: String,
         pub action: String,
+        /// Only in this hub view (one of [`VIEWS`]); absent = everywhere the action applies.
+        #[serde(default)]
+        pub view: Option<String>,
     }
 );
+
+/// The hub views a `[[bind]]` may be limited to.
+pub const VIEWS: [&str; 6] = ["sessions", "prs", "feed", "ledger", "diary", "settings"];
+
+cfg!(
+    /// `[ledger.prices.<model>]`: US dollars per million tokens, for the cost estimate.
+    #[derive(Default)]
+    pub struct Price {
+        #[serde(default)]
+        pub input: f64,
+        #[serde(default)]
+        pub output: f64,
+        #[serde(default)]
+        pub cache_read: f64,
+        #[serde(default)]
+        pub cache_write_5m: f64,
+        #[serde(default)]
+        pub cache_write_1h: f64,
+    }
+);
+
+cfg!(
+    /// `[ledger]`: token and cost view. User layer only; applied without restart.
+    pub struct LedgerCfg {
+        /// Show the US dollar estimate next to tokens.
+        #[serde(default = "d_true")]
+        pub show_usd: bool,
+        /// One notification per day once the day's estimate passes this. Unset = off.
+        #[serde(default)]
+        pub daily_warn_usd: Option<f64>,
+        /// Model name → price, on top of the built-in table.
+        #[serde(default)]
+        pub prices: BTreeMap<String, Price>,
+    }
+);
+impl Default for LedgerCfg {
+    fn default() -> Self {
+        Self {
+            show_usd: true,
+            daily_warn_usd: None,
+            prices: BTreeMap::new(),
+        }
+    }
+}
+
+fn d_haiku() -> String {
+    "haiku".into()
+}
+fn d_summary_budget() -> f64 {
+    0.02
+}
+fn d_50() -> u32 {
+    50
+}
+cfg!(
+    /// `[diary]`: the opt-in session summariser. User layer only; applied without restart.
+    pub struct DiaryCfg {
+        #[serde(default = "d_haiku")]
+        pub summary_model: String,
+        /// Most US dollars one summary may spend.
+        #[serde(default = "d_summary_budget")]
+        pub summary_budget_usd: f64,
+        #[serde(default = "d_50")]
+        pub summary_max_per_day: u32,
+    }
+);
+impl Default for DiaryCfg {
+    fn default() -> Self {
+        Self {
+            summary_model: d_haiku(),
+            summary_budget_usd: d_summary_budget(),
+            summary_max_per_day: d_50(),
+        }
+    }
+}
+fn d_name_budget() -> f64 {
+    0.01
+}
+fn d_100() -> u32 {
+    100
+}
+cfg!(
+    /// `[organize]`: AI names for sessions. User layer only; applied without restart.
+    pub struct OrganizeCfg {
+        /// Name sessions with a cheap model (costs money).
+        #[serde(default)]
+        pub naming: bool,
+        /// Let the model suggest session groups (costs money; `neil organize`).
+        #[serde(default)]
+        pub suggest: bool,
+        #[serde(default = "d_haiku")]
+        pub model: String,
+        /// Most US dollars one naming run may spend.
+        #[serde(default = "d_name_budget")]
+        pub budget_usd: f64,
+        /// One shared cap: most cheap-model runs per day, naming and grouping together.
+        #[serde(default = "d_100")]
+        pub max_per_day: u32,
+    }
+);
+impl Default for OrganizeCfg {
+    fn default() -> Self {
+        Self {
+            naming: false,
+            suggest: false,
+            model: d_haiku(),
+            budget_usd: d_name_budget(),
+            max_per_day: d_100(),
+        }
+    }
+}
+cfg!(
+    /// `[shell]`: manual shell terminals of a session. User layer only; applied without restart.
+    pub struct ShellCfg {
+        /// Record the commands typed in a session's shell terminals (commands only, redacted,
+        /// local database).
+        #[serde(default = "d_true")]
+        pub history: bool,
+    }
+);
+impl Default for ShellCfg {
+    fn default() -> Self {
+        Self { history: true }
+    }
+}
 cfg!(
     pub struct WizardStep {
         pub ask: String,
@@ -328,6 +569,7 @@ cfg!(
     pub struct Wizard {
         pub id: String,
         pub key: String,
+        /// The questions of the form, in order.
         #[serde(default)]
         pub steps: Vec<WizardStep>,
         pub run: String,
@@ -341,77 +583,17 @@ cfg!(
 );
 
 cfg!(
-    pub struct Slack {
-        #[serde(default)]
-        pub enabled: bool,
-        #[serde(default)]
-        pub mode: String,
-        #[serde(default)]
-        pub channel: String,
-        /// Slack user ids whose inbound replies are accepted. Empty ⇒ all inbound denied.
-        #[serde(default)]
-        pub allowed_user_ids: Vec<String>,
-    }
-);
-fn d_slack_credential() -> String {
-    "keychain:slack-user".into()
-}
-fn d_slack_poll() -> u32 {
-    60
-}
-fn d_slack_lookback() -> u32 {
-    72
-}
-
-cfg!(
-    /// Follow Slack threads where Claude (the Claude Slack app) is mentioned or replying.
-    /// Polls the Slack Web API; no public webhook. The token lives in the OS keychain or
-    /// an environment variable named by `credential`, never in config.
-    pub struct SlackThreads {
-        #[serde(default)]
-        pub enabled: bool,
-        /// Slack user id of the Claude app's bot user (`U…`). Needed for auto-discovery
-        /// and for @-mentioning Claude in follow-ups.
-        #[serde(default)]
-        pub claude_user_id: String,
-        /// Channel ids (`C…`/`G…`) scanned for threads Claude replied in. Empty ⇒ links only.
-        #[serde(default)]
-        pub channels: Vec<String>,
-        /// `keychain:<name>` or `env:<VAR>`; a non-default profile appends `.<profile>`
-        /// (keychain) or `_<PROFILE>` (env).
-        #[serde(default = "d_slack_credential")]
-        pub credential: String,
-        #[serde(default = "d_slack_poll")]
-        pub poll_secs: u32,
-        /// How far back auto-discovery looks for thread roots.
-        #[serde(default = "d_slack_lookback")]
-        pub lookback_hours: u32,
-        /// Workspace host for "open in Slack" links, e.g. `acme.slack.com`.
-        #[serde(default)]
-        pub workspace_host: String,
-    }
-);
-impl Default for SlackThreads {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            claude_user_id: String::new(),
-            channels: vec![],
-            credential: d_slack_credential(),
-            poll_secs: d_slack_poll(),
-            lookback_hours: d_slack_lookback(),
-            workspace_host: String::new(),
-        }
-    }
-}
-
-cfg!(
     #[derive(Default)]
     pub struct Bridges {
-        #[serde(default)]
-        pub slack: Option<Slack>,
-        #[serde(default)]
-        pub slack_threads: Option<SlackThreads>,
+        /// Removed: Slack now comes through Claude's own Slack connector. A leftover section
+        /// is accepted and ignored so an older `neil.toml` still loads.
+        #[serde(default, skip_serializing)]
+        #[cfg_attr(feature = "schema", schemars(with = "Option<serde_json::Value>"))]
+        pub slack: Option<toml::Value>,
+        /// Removed with Slack threads; accepted and ignored, like `slack`.
+        #[serde(default, skip_serializing)]
+        #[cfg_attr(feature = "schema", schemars(with = "Option<serde_json::Value>"))]
+        pub slack_threads: Option<toml::Value>,
     }
 );
 
@@ -470,6 +652,21 @@ cfg!(
         /// `CLAUDE_CONFIG_DIR` for this profile's processes (absolute or `~/…`).
         #[serde(default)]
         pub claude_config_dir: Option<String>,
+        /// `GH_CONFIG_DIR` for the `gh` calls of this profile's cloud discovery (absolute or
+        /// `~/…`): another GitHub login. Unset: the one login `gh` has by default.
+        #[serde(default)]
+        pub gh_config_dir: Option<String>,
+        /// `cloud_discovery`: repositories (`owner/*` or `owner/name`) whose cloud sessions
+        /// belong to this profile. Unset: no scope.
+        #[serde(default)]
+        pub cloud_scope: Option<Vec<String>>,
+        /// opencode program for this profile (default: `global.opencode_bin`).
+        #[serde(default)]
+        pub opencode_bin: Option<String>,
+        /// Agent of a new session unless the spawn says otherwise (`claude` | `opencode`;
+        /// default `claude`). Fixed by the introducing layer.
+        #[serde(default)]
+        pub default_agent: Option<crate::local::Agent>,
         /// `HOME` override for this profile's processes (absolute or `~/…`).
         #[serde(default)]
         pub home: Option<String>,
@@ -511,6 +708,15 @@ cfg!(
         /// Never login-bearing or reserved names. Later layers only narrow it.
         #[serde(default)]
         pub local_env: Vec<String>,
+        /// Summarise this profile's finished sessions into the diary (`[diary]`; costs
+        /// money). Absent ⇒ off.
+        #[serde(default)]
+        pub summarise: Option<bool>,
+        /// Browser (argv list, no shell) for the links of this login: claude.ai pages and
+        /// pull requests. `{url}` is replaced, else the URL is appended. Unset: the
+        /// global one, else the OS default. Fixed by the introducing layer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub browser: Option<Vec<String>>,
     }
 );
 
@@ -543,43 +749,75 @@ impl Default for BackupCfg {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
+    /// Programs, data folder and session limits (`[global]`).
     pub global: Global,
+    /// Status colours (`[light]`).
     pub light: LightCfg,
+    /// Timers and limits for watching sessions (`[thresholds]`).
     pub thresholds: Thresholds,
+    /// Personal marks on sessions (`[overlay]`).
     pub overlay: OverlayCfg,
+    /// Instructions added to sessions (`[prompts]`).
     pub prompts: Prompts,
+    /// Places sessions run in (`[[environments]]`).
     pub environments: Vec<Environment>,
+    /// Repositories offered for new sessions (`[[repos]]`).
     pub repos: Vec<Repo>,
+    /// Outside feeds Neil reads, such as pull requests (`[[source]]`, docs/CONFIG.md).
     pub source: Vec<Source>,
+    /// Things outside Neil to watch: GitHub repositories or a Claude connector (`[[subscription]]`, docs/SUBSCRIPTIONS.md).
+    pub subscription: Vec<super::subscription::Subscription>,
+    /// Session state rules (`[[state]]`); replaces the built-in set.
     pub state: Vec<StateRule>,
+    /// Pull request flows by name (`[flow.<n>]`).
     pub flow: BTreeMap<String, Flow>,
+    /// Rules for when a session needs you (`[[attention]]`).
     pub attention: Vec<Attention>,
+    /// Saved lists of sessions (`[[queue]]`).
     pub queue: Vec<Queue>,
+    /// Groupings of the fleet list by name (`[group.<id>]`).
     pub group: BTreeMap<String, Group>,
+    /// Read-only web page and remote control (`[surface.web]`, `[surface.remote]`).
     pub surface: Surfaces,
+    /// Tabs of the web page (`[[web.view]]`).
     pub web: WebCfg,
+    /// Your own keys for actions (`[[bind]]`).
     pub bind: Vec<Bind>,
+    /// Your own "new session" forms (`[[wizard]]`).
     pub wizard: Vec<Wizard>,
+    /// Kinds of text Neil may type into a session (`[write.<n>]`).
     pub write: BTreeMap<String, WriteCfg>,
+    /// Removed bridges; accepted and ignored so older files still load.
     pub bridges: Bridges,
+    /// Optional integrations (`[integrations.narro]`).
     pub integrations: Integrations,
+    /// Claude logins by name (`[profiles.<p>]`, docs/PROFILES.md).
     pub profiles: BTreeMap<String, Profile>,
     pub backup: Option<BackupCfg>,
     pub update: UpdateCfg,
     pub notify: NotifyCfg,
+    pub ledger: LedgerCfg,
+    pub diary: DiaryCfg,
+    pub organize: OrganizeCfg,
+    pub shell: ShellCfg,
 }
 
 /// Event kinds a native notification can announce (`[notify.kinds.<kind>]`).
-pub const NOTIFY_KINDS: [&str; 8] = [
+pub const NOTIFY_KINDS: [&str; 12] = [
     "question_waiting",
     "session_done",
     "session_failed",
     "ci_failed",
     "review_comment",
     "workflow_done",
-    "slack_reply",
+    "subscription",
+    "budget_warn",
+    "limit_warn",
+    "limit_hit",
+    "limit_reset",
     "test",
 ];
 pub const NOTIFY_URGENCIES: [&str; 3] = ["low", "normal", "critical"];
@@ -652,6 +890,7 @@ cfg!(
         pub sound_file: String,
         #[serde(default)]
         pub quiet: NotifyQuiet,
+        /// Per-kind overrides, keyed by event kind (`question_waiting`, `ci_failed`, ...).
         #[serde(default)]
         pub kinds: BTreeMap<String, NotifyKind>,
         /// Attention-rule name → kind, for rules the built-in name matching gets wrong.
@@ -674,5 +913,37 @@ impl Default for NotifyCfg {
             kinds: BTreeMap::new(),
             rules: BTreeMap::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod instance_tests {
+    use super::*;
+
+    #[test]
+    fn names_are_directory_safe() {
+        for ok in ["a", "work", "w-1_x", "0a"] {
+            assert!(valid_instance_name(ok), "{ok}");
+        }
+        for bad in ["", "-a", "_a", "A", "a/b", "..", "a b", &"x".repeat(33)] {
+            assert!(!valid_instance_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn instance_dir_is_idempotent_and_distinct() {
+        let a = instance_dir("~/.local/share/neil", "a");
+        assert_eq!(a, "~/.local/share/neil/instances/a");
+        assert_eq!(instance_dir(&a, "a"), a);
+        assert_ne!(a, instance_dir("~/.local/share/neil", "b"));
+        assert_eq!(instance_dir("/d/", "a"), "/d/instances/a");
+    }
+
+    #[test]
+    fn no_instance_changes_nothing() {
+        // unit tests never name an instance
+        assert_eq!(instance(), None);
+        assert_eq!(d_data_dir(), "~/.local/share/neil");
+        assert_eq!(default_web_port(), 7341);
     }
 }

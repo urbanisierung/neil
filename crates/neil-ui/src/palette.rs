@@ -37,7 +37,7 @@ fn word_start(text: &[char], i: usize) -> bool {
     i == 0 || !text[i - 1].is_alphanumeric()
 }
 
-fn substring(w: &[char], text: &[char]) -> Option<i32> {
+pub(crate) fn substring(w: &[char], text: &[char]) -> Option<i32> {
     let hits = (0..text.len().saturating_sub(w.len() - 1)).filter(|i| text[*i..].starts_with(w));
     hits.map(|i| {
         let start = if word_start(text, i) { 40 } else { 0 };
@@ -46,7 +46,7 @@ fn substring(w: &[char], text: &[char]) -> Option<i32> {
     .max()
 }
 
-fn subsequence(w: &[char], text: &[char]) -> Option<i32> {
+pub(crate) fn subsequence(w: &[char], text: &[char]) -> Option<i32> {
     let (mut score, mut at, mut last) = (0, 0, None::<usize>);
     for c in w {
         let i = (at..text.len()).find(|i| text[*i] == *c)?;
@@ -77,7 +77,11 @@ fn commands(
     now: i64,
 ) -> Vec<(String, &'static str, Action)> {
     let mut v: Vec<(String, &'static str, Action)> = vec![];
-    let mut add = |label: &str, group: &'static str, a: Action| v.push((label.into(), group, a));
+    let mut add = |label: &str, group: &'static str, a: Action| {
+        if crate::registry::palette_allows(&a) {
+            v.push((label.into(), group, a));
+        }
+    };
     if let Some(s) = sel {
         let running = matches!(s.facts.status.as_str(), "queued" | "spawning" | "running");
         // Answers are not offered here: a prompt is answered on its card, where the
@@ -85,7 +89,23 @@ fn commands(
         if s.facts.status == "running" {
             add("Send a line…", "session", Action::LineInput);
             add("Send /compact", "session", Action::Compact);
+            if s.agent == neil_core::local::Agent::Claude {
+                add("Claude commands", "session", Action::SlashPicker);
+            }
+            add(
+                "Session info: refresh /context",
+                "session",
+                Action::RefreshContext,
+            );
         }
+        // Manual shells (docs/design/session-terminals-eval.md): any session, any state.
+        if st.shells.full(&s.facts.id).is_none() {
+            add("New shell for this session", "session", Action::ShellNew);
+        }
+        if st.shells.active(&s.facts.id).is_some() {
+            add("Close this shell tab", "session", Action::ShellClose);
+        }
+        add("Shell command history", "session", Action::ShellHistory);
         if !s.prs.is_empty() {
             add("Open pull request in browser", "session", Action::OpenPr);
         }
@@ -130,6 +150,22 @@ fn commands(
         if allowed(cfg, "note") {
             add("Edit note…", "session", Action::EditNote);
         }
+        add("New group from selection…", "session", Action::GroupNew);
+        add("Move to group…", "session", Action::GroupMoveTo);
+        add("Move up in its group", "session", Action::MoveUp);
+        add("Move down in its group", "session", Action::MoveDown);
+        if st
+            .all
+            .groups
+            .iter()
+            .any(|g| g.user.is_some() && g.roots.iter().any(|r| crate::view::holds(r, &s.facts.id)))
+        {
+            add("Rename group…", "session", Action::GroupRename);
+            add("Delete group…", "session", Action::GroupDelete);
+        }
+        add("Assign a topic…", "session", Action::AssignTopic);
+        add("Add a learning…", "session", Action::AddLearning);
+        add("Memory files of this repo", "session", Action::OpenMemory);
         if cfg.integrations.narro.as_ref().is_some_and(|n| n.enabled) {
             add(
                 "Run UI test in a browser (Narro)…",
@@ -139,7 +175,31 @@ fn commands(
             add("Capture screenshot (Narro)…", "session", Action::NarroShot);
         }
         add("Explain state (rule trace)", "session", Action::ToggleWhy);
+        add(
+            "Session info (environment, context, pull request)",
+            "session",
+            Action::ToggleInfo,
+        );
         add("Open session on claude.ai", "session", Action::OpenClaude);
+        if !running
+            && !s.archived
+            && s.location == neil_core::Location::Cloud
+            && s.cloud_session_id.is_some()
+        {
+            // Account-gated in claude; hidden once claude refused it for this profile.
+            if !st.attach_unavailable.contains(&s.profile) {
+                add(
+                    "Attach to cloud session (follow live)",
+                    "session",
+                    Action::CloudAttach,
+                );
+            }
+            add(
+                "Teleport cloud session to this machine",
+                "session",
+                Action::CloudTeleport,
+            );
+        }
         if !running && !s.archived && s.facts.repo.is_some() {
             add(
                 "Follow-up in the same repository…",
@@ -208,7 +268,7 @@ fn commands(
     );
     // Profiles: only with more than one. Entries are names from config, never free text.
     if st.profiles.len() > 1 {
-        for p in &st.profiles {
+        for p in st.profiles.iter().filter(|_| !st.profile_pinned) {
             let mut label = crate::profiles::switch_label(p);
             if p.name == st.profile {
                 label.push_str(" (current)");
@@ -226,7 +286,11 @@ fn commands(
         ));
     }
     v.push(("Open claude.ai".into(), "fleet", Action::OpenClaudeHome));
-    let mut add = |label: &str, group: &'static str, a: Action| v.push((label.into(), group, a));
+    let mut add = |label: &str, group: &'static str, a: Action| {
+        if crate::registry::palette_allows(&a) {
+            v.push((label.into(), group, a));
+        }
+    };
     add(
         if neil_core::notify_rt::muted() {
             "Desktop notifications: unmute"
@@ -235,6 +299,15 @@ fn commands(
         },
         "settings",
         Action::ToggleNotifyMute,
+    );
+    add(
+        if crate::perf::enabled() {
+            "Performance overlay: hide"
+        } else {
+            "Performance overlay: show"
+        },
+        "view",
+        Action::TogglePerf,
     );
     add("Filter sessions…", "view", Action::Filter);
     if !st.query.is_empty() {
@@ -247,16 +320,26 @@ fn commands(
         "Open the Archived drawer"
     };
     add(drawer, "view", Action::ToggleArchived);
+    add(
+        "Rail: show all / local / cloud sessions",
+        "view",
+        Action::CycleWhere,
+    );
     add("Notification trace", "view", Action::ToggleNotices);
+    add(
+        "Updates: workflow results and subscriptions",
+        "view",
+        Action::ToggleUpdates,
+    );
+    add(
+        "Artifacts: claude.ai pages your sessions made",
+        "view",
+        Action::ToggleArtifacts,
+    );
+    add("Charts", "view", Action::OpenCharts);
+    add("Organize sessions", "view", Action::OpenOrganize);
+    add("Post to Slack thread", "view", Action::OpenSlackThread);
     add("Workflow log", "view", Action::ToggleWfLog);
-    if st.slack_on {
-        add("Slack threads", "slack", Action::ToggleSlack);
-        add(
-            "Slack: follow thread link",
-            "slack",
-            Action::SlackFollowOpen,
-        );
-    }
     let theme = if st.light_theme {
         "Switch to dark theme"
     } else {
@@ -277,8 +360,23 @@ fn commands(
     if sel.is_some() {
         add("Search terminal history…", "view", Action::SearchOpen);
         add("Copy the visible terminal page", "view", Action::CopyTerm);
+        add(
+            "Attach files to the next message…",
+            "session",
+            Action::AttachFiles,
+        );
+        add(
+            "Attach the clipboard image",
+            "session",
+            Action::AttachClipboard,
+        );
     }
     add("Keyboard shortcuts", "view", Action::ToggleHelp);
+    add("What can I do", "overview", Action::OpenCapabilities);
+    add("Send feedback to Neil…", "overview", Action::SendFeedback);
+    add("Try cloud discovery", "onboarding", Action::OpenCloudGuide);
+    add("Copy agent config guide", "config", Action::CopyAgentGuide);
+    add("Configure with agent", "config", Action::ConfigureWithAgent);
     v
 }
 
@@ -306,7 +404,7 @@ fn sessions(st: &UiState) -> Vec<PaletteItem> {
 /// The `Setup:` / `Settings:` group (onboarding §5 "Reopening later"). Always listed once the
 /// shell supplies setup info; done and skipped steps stay, with their state as the detail.
 fn setup_items(info: &crate::model::SetupInfo, km: Option<&Keymap>) -> Vec<PaletteItem> {
-    use neil_core::onboard::{Step, StepState};
+    use neil_core::onboard::Page;
     let item = |label: String, detail: String, action: Action| PaletteItem {
         keys: km.and_then(|k| k.key_for(&action)),
         label,
@@ -314,33 +412,39 @@ fn setup_items(info: &crate::model::SetupInfo, km: Option<&Keymap>) -> Vec<Palet
         action,
         light: None,
     };
+    let left = info.left();
     let mut out = vec![item(
-        format!("Setup: continue ({} left)", info.left()),
-        "setup".into(),
+        "Setup".into(),
+        if left == 0 {
+            "setup · complete".into()
+        } else {
+            format!("setup · {left} open")
+        },
         Action::OpenSetup(None),
     )];
-    let steps = [
-        (Step::Claude, "Claude"),
-        (Step::Location, "Where sessions run"),
-        (Step::Repos, "Repositories"),
-        (Step::Notify, "Notifications"),
-        (Step::Gh, "Pull requests (gh)"),
-        (Step::Slack, "Slack"),
-        (Step::Narro, "Browser checks (Narro)"),
-        (Step::Web, "Web page"),
-        (Step::Backup, "Backups"),
-        (Step::Profile, "add a profile"),
-    ];
-    for (step, name) in steps {
-        let state = match info.state.status(step, &info.detected) {
-            StepState::Open => "open",
-            StepState::Done => "done",
-            StepState::Skipped => "skipped",
+    for p in Page::ALL {
+        if p == Page::Review {
+            continue;
+        }
+        let state = info.checklist.as_ref().map(|c| c.page_state(p));
+        if p == Page::Config
+            && !matches!(
+                state,
+                Some(
+                    neil_core::onboard::ItemState::Broken | neil_core::onboard::ItemState::Missing
+                )
+            )
+        {
+            continue;
+        }
+        let detail = match state {
+            Some(s) => format!("setup · {}", crate::setup::state_tag(s).text),
+            None => "setup".into(),
         };
         out.push(item(
-            format!("Setup: {name}"),
-            format!("setup · {state}"),
-            Action::OpenSetup(Some(step)),
+            format!("Setup: {}", crate::setup::page_title(p)),
+            detail,
+            Action::OpenSetupPage(p),
         ));
     }
     out.push(item(
@@ -352,8 +456,47 @@ fn setup_items(info: &crate::model::SetupInfo, km: Option<&Keymap>) -> Vec<Palet
         ("Settings: open config file", Action::OpenConfigFile),
         ("Settings: explain a setting…", Action::ExplainSetting),
         ("Settings: check config", Action::CheckConfig),
+        ("Settings: show config and log paths", Action::ShowPaths),
     ] {
         out.push(item(label.into(), "settings".into(), a));
+    }
+    out
+}
+
+/// "Integrations" and one "Connect: <name>" per integration (design §5), with the status
+/// as the detail once the first re-check is in.
+fn integration_items(info: &crate::integrations::HubInfo, km: Option<&Keymap>) -> Vec<PaletteItem> {
+    use neil_core::integrations::{Id, spec};
+    let item = |label: String, detail: String, action: Action| PaletteItem {
+        keys: km.and_then(|k| k.key_for(&action)),
+        label,
+        detail,
+        action,
+        light: None,
+    };
+    let mut out = vec![item(
+        "Integrations".into(),
+        match info.need_you {
+            0 => "connect".into(),
+            n => format!("connect · {n} need you"),
+        },
+        Action::OpenIntegrations(None),
+    )];
+    out.push(item(
+        "Tools: add a tool".into(),
+        "connect · neil tools add".into(),
+        Action::AddTool,
+    ));
+    for id in Id::ALL {
+        let detail = match info.status(id) {
+            Some(s) => format!("connect · {}", s.label()),
+            None => "connect".into(),
+        };
+        out.push(item(
+            format!("Connect: {}", spec(id).name),
+            detail,
+            Action::OpenIntegrations(Some(id)),
+        ));
     }
     out
 }
@@ -390,9 +533,30 @@ pub fn snapshot(
             light: None,
         })
         .collect();
+    all.extend(
+        crate::views::palette(st)
+            .into_iter()
+            .map(|(label, action)| PaletteItem {
+                keys: km.and_then(|k| k.key_for(&action)),
+                label,
+                detail: "view".into(),
+                action,
+                light: None,
+            }),
+    );
     if let Some(info) = &st.setup {
         all.extend(setup_items(info, km));
     }
+    if let Some(info) = &st.integrations {
+        all.extend(integration_items(info, km));
+    }
+    all.extend(st.resumable.iter().map(|(id, title)| PaletteItem {
+        label: format!("Resume session: {title}"),
+        detail: "left after restart".into(),
+        keys: None,
+        action: Action::ResumeSession(id.clone()),
+        light: None,
+    }));
     all.extend(st.workflows.iter().map(|w| PaletteItem {
         label: format!("Run workflow: {w}"),
         detail: "workflow".into(),
@@ -416,6 +580,17 @@ pub fn snapshot(
             item(format!("Schedule: enable {}", s.name), Enable)
         });
     }
+    all.extend(st.subs.iter().map(|s| PaletteItem {
+        label: format!(
+            "Subscription: {} {}",
+            if s.paused { "resume" } else { "pause" },
+            s.id
+        ),
+        detail: format!("subscription · {}", s.detail),
+        keys: None,
+        action: Action::SubPause(s.id.clone(), !s.paused),
+        light: None,
+    }));
     all.extend(st.tools.iter().map(|t| PaletteItem {
         label: format!("Tool: {}", t.name),
         detail: format!("tool · {}", t.detail),
@@ -446,8 +621,34 @@ pub fn snapshot(
         action: Action::AnuUse(a.name.clone()),
         light: None,
     }));
+    all.extend(slash_items(st, sel));
     all.extend(sessions(st));
     all
+}
+
+/// The Claude commands of the selected session: only while it runs and its agent is Claude
+/// (the reducer asks for the guard again when one is picked).
+fn slash_items(st: &UiState, sel: Option<&SessionView>) -> Vec<PaletteItem> {
+    let Some(s) = sel else { return vec![] };
+    if s.agent != neil_core::local::Agent::Claude || s.facts.status != "running" {
+        return vec![];
+    }
+    let builtin;
+    let list: &[crate::slash::SlashCmd] = if st.slash_for.as_ref() == Some(&s.facts.id) {
+        &st.slash
+    } else {
+        builtin = crate::slash::builtins();
+        &builtin
+    };
+    list.iter()
+        .map(|c| PaletteItem {
+            label: format!("/{}", c.name),
+            detail: c.detail(),
+            keys: None,
+            action: Action::Slash(c.name.clone()),
+            light: None,
+        })
+        .collect()
 }
 
 /// Entries of a snapshot matching `query`, best first (ties keep the listing order). An
@@ -466,4 +667,43 @@ pub fn search(all: &[PaletteItem], query: &str) -> Vec<PaletteItem> {
         .collect();
     hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     hits.into_iter().map(|h| h.2).collect()
+}
+
+/// What the open palette shows for the typed query: commands and sessions (scored here, in
+/// memory), then the search-everything hits the shell found off-thread. Hits for an older
+/// query stay until the new ones arrive (no flicker); a hit is only ever navigation.
+pub fn hits(st: &UiState) -> Vec<PaletteItem> {
+    let q = st.input.as_str();
+    // A query that starts with `/` lists the Claude commands only, and a free entry that
+    // sends the line as typed (plugin commands and arguments).
+    if q.starts_with('/')
+        && st
+            .palette
+            .iter()
+            .any(|i| matches!(i.action, Action::Slash(_)))
+    {
+        let cmds: Vec<PaletteItem> = st
+            .palette
+            .iter()
+            .filter(|i| matches!(i.action, Action::Slash(_)))
+            .cloned()
+            .collect();
+        let mut v = search(&cmds, q);
+        let line = q.trim_end();
+        if line.len() > 1 && !v.iter().any(|i| i.label == line) {
+            v.push(PaletteItem {
+                label: format!("Send `{line}` as typed"),
+                detail: "claude · sent as a line to the session".into(),
+                keys: None,
+                action: Action::SlashLine(line.into()),
+                light: None,
+            });
+        }
+        return v;
+    }
+    let mut v = search(&st.palette, st.input.as_str());
+    if !st.input.as_str().trim().is_empty() {
+        v.extend(st.search_hits.iter().cloned());
+    }
+    v
 }

@@ -34,6 +34,10 @@ fn all(d: &SafeDir) -> Vec<Shape> {
             repo: r.clone(),
             head: BranchName::new("feat/x").unwrap(),
         },
+        Shape::GhPrSearch {
+            repo: r.clone(),
+            session: neil_runner::CloudSessionRef::new("session_013rdtRmtj82hdAobEo7kNqu").unwrap(),
+        },
         Shape::GhPrComment {
             repo: r.clone(),
             number: 7,
@@ -53,9 +57,35 @@ fn all(d: &SafeDir) -> Vec<Shape> {
             number: 7,
             head: sha(),
         },
-        Shape::GhPrLastComment { repo: r, number: 7 },
+        Shape::GhPrLastComment {
+            repo: r.clone(),
+            number: 7,
+        },
+        Shape::GhApiGet {
+            path: ApiPath::RepoEvents(r.clone()),
+            etag: Some(Etag::new("W/\"abc123\"").unwrap()),
+        },
         Shape::GitRevParse { dir: d.clone() },
         Shape::GitStatus { dir: d.clone() },
+        Shape::GhApiDeleteStatus {
+            repo: repo(),
+            session: shape::CloudSessionRef::new("session_01AbCdEfGhIj").unwrap(),
+        },
+        Shape::GhSearchPrs {
+            role: PrSearchRole::Author,
+        },
+        Shape::GhPrChecksLinks {
+            repo: r.clone(),
+            number: 7,
+        },
+        Shape::GhRunLogFailed {
+            repo: r.clone(),
+            run: 4242,
+        },
+        Shape::GhPrThreads {
+            repo: r.clone(),
+            number: 7,
+        },
     ]
 }
 
@@ -65,13 +95,20 @@ fn _exhaustive(x: &Shape) {
         Shape::GhPrView { .. }
         | Shape::GhPrChecks { .. }
         | Shape::GhPrList { .. }
+        | Shape::GhPrSearch { .. }
         | Shape::GhPrComment { .. }
         | Shape::GhPrReviewRequest { .. }
         | Shape::GhPrReady { .. }
         | Shape::GhPrAutoMerge { .. }
         | Shape::GhPrLastComment { .. }
+        | Shape::GhApiGet { .. }
         | Shape::GitRevParse { .. }
-        | Shape::GitStatus { .. } => {}
+        | Shape::GitStatus { .. }
+        | Shape::GhApiDeleteStatus { .. }
+        | Shape::GhSearchPrs { .. }
+        | Shape::GhPrChecksLinks { .. }
+        | Shape::GhRunLogFailed { .. }
+        | Shape::GhPrThreads { .. } => {}
     }
 }
 
@@ -81,7 +118,7 @@ fn names_cover_all_variants() {
     let got: BTreeSet<_> = all(&d).iter().map(Shape::name).collect();
     let want: BTreeSet<_> = Shape::NAMES.iter().copied().collect();
     assert_eq!(got, want);
-    assert_eq!(Shape::NAMES.len(), 10);
+    assert_eq!(Shape::NAMES.len(), 17);
     for w in Shape::WRITE_NAMES {
         assert!(Shape::NAMES.contains(w));
     }
@@ -146,6 +183,24 @@ fn golden_argv() {
         ),
         (
             "gh",
+            s(&[
+                "pr",
+                "list",
+                "-R",
+                "acme/api",
+                "--state",
+                "all",
+                "--search",
+                "session_013rdtRmtj82hdAobEo7kNqu",
+                "--limit",
+                "5",
+                "--json",
+                "number,url,state",
+            ]),
+            false,
+        ),
+        (
+            "gh",
             s(&["pr", "comment", "7", "-R", "acme/api", "--body-file", "-"]),
             true,
         ),
@@ -183,8 +238,23 @@ fn golden_argv() {
             s(&["pr", "view", "7", "-R", "acme/api", "--json", "comments"]),
             false,
         ),
+        (
+            "gh",
+            s(&[
+                "api",
+                "-i",
+                "-H",
+                "If-None-Match: W/\"abc123\"",
+                "repos/acme/api/events?per_page=100",
+            ]),
+            false,
+        ),
         ("git", git(&["rev-parse", "HEAD"]), false),
-        ("git", git(&["status", "--porcelain=v1"]), false),
+        (
+            "git",
+            git(&["--no-optional-locks", "status", "--porcelain=v1"]),
+            false,
+        ),
     ];
     for (sh, (prog, argv, w)) in all(&d).iter().zip(want) {
         let r = sh.render();
@@ -488,6 +558,70 @@ fn process_env_is_allowlisted() {
     assert!(!n.contains(&"GITHUB_TOKEN"));
 }
 
+/// gh reads its stored login from the OS keyring (D-Bus on Linux) or its config dir, and
+/// needs proxy / CA settings to reach the API; without them it reports "not logged in".
+#[test]
+fn process_env_keeps_what_gh_needs_for_auth_and_network() {
+    let keep = [
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_RUNTIME_DIR",
+        "XDG_CACHE_HOME",
+        "XDG_STATE_HOME",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "NO_PROXY",
+        "ALL_PROXY",
+        "https_proxy",
+        "http_proxy",
+        "no_proxy",
+        "all_proxy",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "USER",
+        "LOGNAME",
+        "LANG",
+    ];
+    let drop = [
+        "GITHUB_TOKEN",
+        "GITHUB_ENTERPRISE_TOKEN",
+        "NEIL_SECRET_X",
+        "ANTHROPIC_API_KEY",
+        "SSH_AUTH_SOCK",
+        "LD_PRELOAD",
+    ];
+    let p = ProcessExec::from_env(
+        keep.iter()
+            .chain(drop.iter())
+            .map(|k| (k.to_string(), "v".to_string())),
+    );
+    let n = p.env_names();
+    for k in keep {
+        assert!(n.contains(&k), "{k} kept");
+    }
+    for k in drop {
+        assert!(!n.contains(&k), "{k} dropped");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn process_env_keeps_windows_profile_vars() {
+    let keep = [
+        "APPDATA",
+        "LOCALAPPDATA",
+        "USERPROFILE",
+        "SystemRoot",
+        "TEMP",
+    ];
+    let p = ProcessExec::from_env(keep.map(|k| (k.to_string(), "v".to_string())));
+    let n = p.env_names();
+    for k in keep {
+        assert!(n.contains(&k), "{k} kept");
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn process_exec_clears_env_no_shell() {
@@ -522,4 +656,310 @@ async fn process_exec_clears_env_no_shell() {
     assert!(!o.stdout.contains("LEAKME"));
     assert!(o.stdout.contains("GH_PROMPT_DISABLED=1"));
     assert!(o.stdout.ends_with("$(id) `id`"), "{}", o.stdout);
+}
+
+#[test]
+fn api_get_paths_etag_and_scan() {
+    let slug = |x: &str| x.parse::<RepoSlug>().unwrap();
+    let runs = Shape::GhApiGet {
+        path: ApiPath::FailedRuns(slug("acme/push-tool")),
+        etag: None,
+    };
+    let r = runs.render();
+    assert_eq!(
+        r.argv(),
+        s(&[
+            "api",
+            "-i",
+            "repos/acme/push-tool/actions/runs?status=failure&per_page=20"
+        ])
+        .as_slice()
+    );
+    // whole-word matching: `push-tool`, `release-bot` and `tag` inside a path are fine
+    deny_scan(&r).unwrap();
+    let ev = Shape::GhApiGet {
+        path: ApiPath::RepoEvents(slug("release-bot/tag-it")),
+        etag: Some(Etag::new("\"a1:b/c=\"").unwrap()),
+    };
+    deny_scan(&ev.render()).unwrap();
+    assert_eq!(ev.ok_codes(), &[0, 1]);
+    assert!(!ev.is_write());
+    assert!(RunnerPolicy::default().allows("gh_api_get"));
+    for bad in ["", "abc", "\"a b\"", "\"a\"\n", "W/abc", "\"a\" -f", "'a'"] {
+        assert!(Etag::new(bad).is_err(), "{bad:?}");
+    }
+    for bad in ["-x/y", ".x/y", "x/-y", "x/.y"] {
+        // RepoSlug already rejects '-' prefixes; '.' prefixes reach validate().
+        if let Ok(rs) = bad.parse::<RepoSlug>() {
+            let sh = Shape::GhApiGet {
+                path: ApiPath::RepoEvents(rs),
+                etag: None,
+            };
+            assert!(sh.validate().is_err(), "{bad}");
+        }
+    }
+}
+
+#[test]
+fn no_shape_pushes_and_raw_git_delete_is_rejected() {
+    let (_t, d) = dir();
+    for sh in all(&d) {
+        assert!(
+            sh.render().argv().iter().all(|a| a != "push"),
+            "{}",
+            sh.name()
+        );
+    }
+    assert!(!Shape::NAMES.contains(&"git_delete_status"));
+    assert!(RunnerPolicy::with_writes(&["git_delete_status"]).is_err());
+    // the old raw form, with and without hardening, is denied by every scan
+    for v in [
+        s(&[
+            "push",
+            "origin",
+            "--delete",
+            "refs/heads/claude/neil-status/a",
+        ]),
+        s(&[
+            "-c",
+            "protocol.ext.allow=never",
+            "push",
+            "origin",
+            "--delete",
+            "refs/heads/claude/neil-status/a",
+        ]),
+    ] {
+        assert!(deny_scan_argv("git", &v).is_err());
+        assert!(shape::deny_scan_for("git_delete_status", "git", &v).is_err());
+        assert!(shape::deny_scan_for("gh_api_delete_status", "git", &v).is_err());
+    }
+}
+
+#[test]
+fn gh_search_prs_argv() {
+    for (role, flag) in [
+        (PrSearchRole::Author, "--author=@me"),
+        (PrSearchRole::ReviewRequested, "--review-requested=@me"),
+    ] {
+        let sh = Shape::GhSearchPrs { role };
+        let r = sh.render();
+        assert_eq!(r.program(), "gh");
+        assert_eq!(
+            r.argv(),
+            s(&[
+                "search",
+                "prs",
+                flag,
+                "--state=open",
+                "--json",
+                neil_runner::shape::SEARCH_PRS_FIELDS,
+                "--limit",
+                "100",
+            ])
+        );
+        assert_eq!(sh.name(), "gh_search_prs");
+        assert!(!sh.is_write());
+        assert!(sh.validate().is_ok());
+    }
+    assert!(!Shape::WRITE_NAMES.contains(&"gh_search_prs"));
+}
+
+#[test]
+fn cloud_discovery_api_paths() {
+    let r = repo();
+    let get = |path: ApiPath| Shape::GhApiGet { path, etag: None };
+    let path = |p: ApiPath| get(p).render().argv().last().cloned().unwrap();
+    assert_eq!(path(ApiPath::User), "user");
+    assert_eq!(path(ApiPath::Repo(r.clone())), "repos/acme/api");
+    assert_eq!(
+        path(ApiPath::UserEvents(Login::new("octo-cat").unwrap())),
+        "users/octo-cat/events?per_page=100"
+    );
+    assert_eq!(
+        path(ApiPath::ClaudeRefs(r.clone())),
+        "repos/acme/api/git/matching-refs/heads/claude"
+    );
+    let octo = || Login::new("octo").unwrap();
+    assert_eq!(
+        path(ApiPath::RepoActivity(r.clone(), octo())),
+        "repos/acme/api/activity?actor=octo&time_period=month&per_page=100"
+    );
+    assert_eq!(
+        path(ApiPath::OrgRepos(octo())),
+        "orgs/octo/repos?sort=pushed&direction=desc&per_page=100"
+    );
+    assert_eq!(
+        path(ApiPath::OwnerRepos(octo())),
+        "users/octo/repos?sort=pushed&direction=desc&per_page=100"
+    );
+    assert_eq!(
+        path(ApiPath::UserRepos),
+        "user/repos?sort=pushed&direction=desc&per_page=100&affiliation=owner"
+    );
+    let b = ClaudeBranch::new("claude/adoring-franklin-auyz4s").unwrap();
+    assert_eq!(
+        path(ApiPath::BranchCommits(r.clone(), b.clone())),
+        "repos/acme/api/commits?sha=claude/adoring-franklin-auyz4s&per_page=50"
+    );
+    let base = shape::BranchName::new("main").unwrap();
+    assert_eq!(
+        path(ApiPath::Compare(r.clone(), base.clone(), b.clone(), 1)),
+        "repos/acme/api/compare/main...claude/adoring-franklin-auyz4s?per_page=50"
+    );
+    assert_eq!(
+        path(ApiPath::Compare(r.clone(), base.clone(), b.clone(), 3)),
+        "repos/acme/api/compare/main...claude/adoring-franklin-auyz4s?per_page=50&page=3"
+    );
+    assert!(shape::BranchName::new("a..b").is_err() && shape::BranchName::new("a b").is_err());
+    let sess = shape::CloudSessionRef::new("session_01AbCdEfGhIj").unwrap();
+    assert_eq!(
+        path(ApiPath::StatusFile(r.clone(), sess.clone())),
+        "repos/acme/api/contents/status.json?ref=claude/neil-status/01AbCdEfGhIj"
+    );
+    for p in [
+        ApiPath::StatusFile(r.clone(), sess),
+        ApiPath::User,
+        ApiPath::Repo(r.clone()),
+        ApiPath::UserEvents(Login::new("octo").unwrap()),
+        ApiPath::ClaudeRefs(r.clone()),
+        ApiPath::RepoActivity(r.clone(), octo()),
+        ApiPath::OrgRepos(octo()),
+        ApiPath::OwnerRepos(octo()),
+        ApiPath::UserRepos,
+        ApiPath::Compare(r.clone(), base, b.clone(), 1),
+        ApiPath::BranchCommits(r, b),
+    ] {
+        let sh = get(p);
+        sh.validate().unwrap();
+        deny_scan(&sh.render()).unwrap();
+    }
+    for bad in [
+        "main",
+        "claude",
+        "claude/",
+        "claude/a..b",
+        "claude/a b",
+        "claude/a?x=1",
+        "claude/a&b",
+        "claude/a\n",
+        "-claude/x",
+        "claude/é",
+    ] {
+        assert!(ClaudeBranch::new(bad).is_err(), "{bad:?}");
+    }
+    assert!(Login::new("-x").is_err() && Login::new("a/b").is_err());
+}
+
+#[test]
+fn api_status_delete_is_fixed_to_the_status_prefix() {
+    let sh = Shape::GhApiDeleteStatus {
+        repo: repo(),
+        session: shape::CloudSessionRef::new("cse_01AbCdEfGhIj").unwrap(),
+    };
+    sh.validate().unwrap();
+    let r = sh.render();
+    assert_eq!(
+        r.argv(),
+        s(&[
+            "api",
+            "-X",
+            "DELETE",
+            "repos/acme/api/git/refs/heads/claude/neil-status/01AbCdEfGhIj"
+        ])
+    );
+    assert!(deny_scan(&r).is_ok());
+    // the generic scan has no business with it, and nothing else may carry a DELETE
+    assert!(!Shape::WRITE_NAMES.contains(&"gh_api_delete_status"));
+    for bad in [
+        "repos/acme/api/git/refs/heads/main",
+        "repos/acme/api/git/refs/heads/claude/other",
+        "repos/acme/api/git/refs/heads/claude/neil-status/",
+        "repos/acme/api/git/refs/heads/claude/neil-status/a/b",
+        "repos/acme/api/git/refs/heads/claude/neil-status/a b",
+        "repos/acme/api/issues/1",
+    ] {
+        let v = s(&["api", "-X", "DELETE", bad]);
+        assert!(
+            shape::deny_scan_for("gh_api_delete_status", "gh", &v).is_err(),
+            "{bad}"
+        );
+    }
+    let v = s(&[
+        "api",
+        "-X",
+        "PUT",
+        "repos/a/b/git/refs/heads/claude/neil-status/x",
+    ]);
+    assert!(shape::deny_scan_for("gh_api_delete_status", "gh", &v).is_err());
+    for sh in all(&dir().1) {
+        if sh.name() != "gh_api_delete_status" {
+            assert!(
+                !sh.render()
+                    .argv()
+                    .iter()
+                    .any(|a| a == "DELETE" || a == "-X"),
+                "{}",
+                sh.name()
+            );
+        }
+    }
+}
+
+#[test]
+fn pr_task_shapes_are_read_only_and_pass_the_deny_scan() {
+    let r = repo();
+    let links = Shape::GhPrChecksLinks {
+        repo: r.clone(),
+        number: 7,
+    };
+    let log = Shape::GhRunLogFailed {
+        repo: r.clone(),
+        run: 4242,
+    };
+    let th = Shape::GhPrThreads {
+        repo: r.clone(),
+        number: 7,
+    };
+    for sh in [&links, &log, &th] {
+        assert!(!sh.is_write(), "{}", sh.name());
+        assert!(!Shape::WRITE_NAMES.contains(&sh.name()));
+        sh.validate().unwrap();
+        deny_scan(&sh.render()).unwrap();
+    }
+    assert_eq!(
+        links.render().argv(),
+        s(&[
+            "pr",
+            "checks",
+            "7",
+            "-R",
+            "acme/api",
+            "--json",
+            "name,bucket,link"
+        ])
+    );
+    assert_eq!(links.ok_codes(), &[0, 1, 8]);
+    assert_eq!(
+        log.render().argv(),
+        s(&["run", "view", "4242", "-R", "acme/api", "--log-failed"])
+    );
+    let q = th.render();
+    assert_eq!(&q.argv()[..3], &s(&["api", "graphql", "--raw-field"])[..]);
+    assert!(q.argv()[3].starts_with("query=query{repository(owner:\"acme\",name:\"api\")"));
+    assert!(q.argv()[3].contains("pullRequest(number:7)"));
+    // no mutation can be expressed
+    assert!(!q.argv()[3].contains("mutation"));
+    assert!(
+        Shape::GhRunLogFailed {
+            repo: r.clone(),
+            run: 0
+        }
+        .validate()
+        .is_err()
+    );
+    assert!(
+        Shape::GhPrThreads { repo: r, number: 0 }
+            .validate()
+            .is_err()
+    );
 }

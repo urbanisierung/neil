@@ -2,17 +2,19 @@ use super::{
     CSS,
     fleet::Fleet,
     handle,
+    info::InfoPane,
     inspector::InspectorPane,
     terminal::Terminal,
     triage::{EndedPane, InboxOverlay},
     widgets::{
         AnuCompose, ConfirmDialog, DecisionCard, Dot, Empty, Hints, Notices, Palette, PillView,
-        SlackThreads, WfLog,
+        WfLog,
     },
 };
+use crate::registry::ViewId;
 use crate::{
-    Action, Cmd, KeyChord, Keymap, Mode, ReduceCtx, SessionDetail, TermSnap, UiState, backspace,
-    header, reduce, set_board, type_text, view,
+    Action, Cmd, KeyChord, Keymap, Mode, ReduceCtx, SessionDetail, TermSnap, UiState, header,
+    reduce, set_board, view,
 };
 use dioxus::prelude::*;
 use dioxus_native::winit::{
@@ -36,13 +38,47 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         Cmd::Answer { guard, a } => o.answer(guard, a, Surface::Local).await,
         Cmd::SendLine { guard, line } => o.send_line(guard, &line, Surface::Local).await,
         Cmd::Compact { guard } => o.compact(guard).await,
-        Cmd::Spawn(r) => o.spawn(r).await.map(|_| ()),
+        // A session that is stored but fails to start reports why, not just "queued".
+        Cmd::Spawn(r) => match o.spawn(r).await {
+            Ok(id) => {
+                return match o.take_start_failure(&id) {
+                    Some(why) => Err(format!("session could not start: {why}")),
+                    None => Ok(()),
+                };
+            }
+            Err(e) => Err(e),
+        },
+        Cmd::Resume(id) => match o.resume(&id).await {
+            Ok(()) => {
+                return match o.take_start_failure(&id) {
+                    Some(why) => Err(format!("session could not start: {why}")),
+                    None => Ok(()),
+                };
+            }
+            Err(e) => Err(e),
+        },
+        Cmd::FollowCloud(id, how) => match o.follow_cloud(&id, how).await {
+            Ok(()) => {
+                return match o.take_start_failure(&id) {
+                    Some(why) => Err(format!("session could not start: {why}")),
+                    None => Ok(()),
+                };
+            }
+            Err(e) => Err(e),
+        },
         Cmd::Archive(id) => o.archive_by(&id, Surface::Local).await,
         Cmd::Unarchive(id) => o.unarchive_by(&id, Surface::Local).await,
         Cmd::Terminate(id) => o.terminate(&id).await,
         Cmd::Overlay { id, edit } => o.set_overlay(&id, edit, Surface::Local).await,
-        Cmd::OpenPr(l) => return open(&crate::BrowserLink::Pr(l)),
-        Cmd::OpenClaude { link, .. } => return open(&crate::BrowserLink::Claude(link)),
+        Cmd::Group(e) => o.edit_group(e, Surface::Local).map(|_| ()),
+        Cmd::OpenPr(l) => return open(&crate::BrowserLink::Pr(l), None),
+        Cmd::OpenCompare(l) => return open(&crate::BrowserLink::Compare(l), None),
+        Cmd::OpenArtifact { link, profile } => {
+            return open(&crate::BrowserLink::Artifact(link), Some(&profile));
+        }
+        Cmd::OpenClaude { link, by, .. } => {
+            return open(&crate::BrowserLink::Claude(link), Some(&by));
+        }
         // The verdict is shown on the result card; only a check that could not complete
         // (or was refused) becomes an error toast.
         Cmd::Narro { id, kind, url } => {
@@ -56,7 +92,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         }
         // Batches run through `bulk::run` (see `dispatch`).
         Cmd::Batch(_)
-        | Cmd::Slack(_)
+        | Cmd::PrTask { .. }
         | Cmd::Anu(_)
         | Cmd::CopyTerm { .. }
         | Cmd::CopyQuestion(_)
@@ -64,20 +100,435 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::SwitchProfile(_)
         | Cmd::Plugin { .. }
         | Cmd::Refresh
+        | Cmd::ReloadView(_)
+        | Cmd::HubKv(..)
+        | Cmd::Record(_)
         | Cmd::RunWorkflow(_)
         | Cmd::Schedule(..)
+        | Cmd::SubPause(..)
+        | Cmd::Diary(_)
+        | Cmd::CopyText(_)
+        | Cmd::OpenPath(_)
+        | Cmd::OpenMemory(_)
+        | Cmd::Attach(..)
         | Cmd::OpenSetup(_)
+        | Cmd::OpenSetupPage(_)
         | Cmd::OpenConfigFile(_)
         | Cmd::ExplainSetting
         | Cmd::CheckConfig
+        | Cmd::ShowPaths
         | Cmd::DismissSetup
-        | Cmd::ApplyQuickFix(_) => Ok(()),
+        | Cmd::OpenIntegrations(_)
+        | Cmd::OpenAddTool
+        | Cmd::OpenCapabilities
+        | Cmd::OpenFeedback
+        | Cmd::OpenFeedbackDraft(_)
+        | Cmd::OpenCharts
+        | Cmd::OpenOrganize
+        | Cmd::OpenSlackThread(_)
+        | Cmd::OpenCloudGuide
+        | Cmd::ConfigureWithClaude(_)
+        | Cmd::ConfigureWithAgent
+        | Cmd::ApplyQuickFix(_)
+        | Cmd::Local(_) => Ok(()),
     };
-    r.map_err(|e| e.to_string())
+    r.map_err(|e| neil_orchestrator::error_chain(&e))
+}
+
+/// Load view `v`'s data off the UI thread (the app's `hub::<v>::load`) and hand it to the
+/// view; its selection and filter stay. Without hub hooks (the demo) nothing happens.
+/// Write one audit event through the hub, off the UI thread (fire and forget).
+fn record_event(h: &'static super::GuiHandle, e: neil_core::NewEvent) {
+    if let Some(f) = super::hub().and_then(|x| x.record.clone()) {
+        h.rt.spawn_blocking(move || f(e));
+    }
+}
+
+fn load_view(v: ViewId, mut ui: Signal<UiState>) {
+    let Some(x) = super::hub() else { return };
+    let load = x.load.clone();
+    let task = handle().rt.spawn_blocking(move || load(v));
+    spawn(async move {
+        if let Ok(Some(d)) = tokio::task::unconstrained(task).await {
+            let mut w = ui.write();
+            let feed = matches!(d, crate::views::ViewData::Feed(_));
+            if let crate::views::ViewData::Feed(f) = &d {
+                crate::updates::on_feed_load(&mut w, f);
+            }
+            w.hub.set(d);
+            drop(w);
+            // Artifacts announce their changes as a Feed change (`hub/artifacts.rs`).
+            if feed {
+                super::artifacts::load(ui);
+            }
+        }
+    });
+}
+
+/// One background read at a time (B4): asks made while it runs fold into one more read
+/// after it, so a burst of bus events never queues a pile of blocking jobs.
+struct Bg<T> {
+    job: Option<tokio::task::JoinHandle<T>>,
+    /// A finished read caught by [`Self::poll_done`], kept for [`Self::take`].
+    done: Option<Option<T>>,
+    again: bool,
+}
+
+impl<T: Send + 'static> Bg<T> {
+    fn new() -> Self {
+        Self {
+            job: None,
+            done: None,
+            again: false,
+        }
+    }
+    /// A (new) read is wanted.
+    fn ask(&mut self) {
+        self.again = true;
+    }
+    /// A read is wanted and none runs: the caller may start one with [`Self::run`].
+    fn ready(&self) -> bool {
+        self.again && self.job.is_none() && self.done.is_none()
+    }
+    /// Ready when the running read finished (its result is kept for [`Self::take`]);
+    /// pending forever when none runs. Lets the UI loop wait for a result instead of polling.
+    fn poll_done(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<()> {
+        let Some(j) = self.job.as_mut() else {
+            return std::task::Poll::Pending;
+        };
+        match std::pin::Pin::new(j).poll(cx) {
+            std::task::Poll::Ready(r) => {
+                self.job = None;
+                self.done = Some(r.ok());
+                std::task::Poll::Ready(())
+            }
+            std::task::Poll::Pending => std::task::Poll::Pending,
+        }
+    }
+    fn run(&mut self, j: tokio::task::JoinHandle<T>) {
+        self.again = false;
+        self.job = Some(j);
+    }
+    /// The result of a finished read (never waits; a panicked read gives `None`).
+    async fn take(&mut self) -> Option<T> {
+        if let Some(d) = self.done.take() {
+            return d;
+        }
+        if !self.job.as_ref().is_some_and(|j| j.is_finished()) {
+            return None;
+        }
+        let j = self.job.take()?;
+        tokio::task::unconstrained(j).await.ok()
+    }
+}
+
+/// A period measured in real time, so the UI loop may sleep longer when idle (P5).
+struct Every {
+    last: Option<std::time::Instant>,
+    period: Duration,
+}
+
+impl Every {
+    fn new(period: Duration) -> Self {
+        Self { last: None, period }
+    }
+    /// Due now (the first call always is); restarts the period.
+    fn due(&mut self, now: std::time::Instant) -> bool {
+        let due = self
+            .last
+            .is_none_or(|l| now.duration_since(l) >= self.period);
+        if due {
+            self.last = Some(now);
+        }
+        due
+    }
+}
+
+/// Wakes the UI loop: the UI state changed, a window event arrived (focus, size). Pings
+/// coalesce, so a burst costs one pass.
+static LOOP_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// The UI loop's longest sleep: the 1 Hz fallback for changes that come without an event
+/// (PR trackers, ages, deep links, the setup clock). A shown live session needs no faster
+/// pace: its output wakes the loop (`activity::output_ready`, sent by the output pump as
+/// soon as a backend queues output), and its state changes come on the bus. It woke the
+/// loop at 4 Hz before, and in this window every wake of a vdom task costs a full repaint
+/// (dioxus-native reports a polled task as a change).
+const LOOP_CAP: Duration = Duration::from_secs(1);
+
+/// Which sessions' ages (`SessionView::facts.age_secs`) are on screen. The round-3 rail
+/// prints its own ages (rail facts, clocked per minute), so there only the selected session
+/// shows one (header, inspector); the older rail prints every row's.
+fn age_shown_ids(st: &UiState) -> impl Fn(&SessionView) -> bool + use<> {
+    let (all, sel) = (st.rail.is_empty(), st.selected.clone());
+    move |v| all || sel.as_ref() == Some(&v.facts.id)
+}
+
+/// The earliest of the loop's pending deadlines (countdowns in ms, debounce instants).
+fn next_deadline(cap: Duration, left_ms: &[u32], at: &[Option<std::time::Instant>]) -> Duration {
+    let now = std::time::Instant::now();
+    let mut d = cap;
+    for &l in left_ms.iter().filter(|l| **l > 0) {
+        d = d.min(Duration::from_millis(u64::from(l)));
+    }
+    // An instant already past was acted on in this pass: it is no deadline any more.
+    for t in at.iter().flatten().filter(|t| **t > now) {
+        d = d.min(t.saturating_duration_since(now));
+    }
+    d
+}
+
+/// Passes a background channel through, waking the UI loop on each message (it drains
+/// the returned receiver as before; the wake replaces polling it).
+fn forward<M: 'static>(
+    rx: Option<tokio::sync::mpsc::UnboundedReceiver<M>>,
+) -> Option<tokio::sync::mpsc::UnboundedReceiver<M>> {
+    let mut rx = rx?;
+    let (tx, out) = tokio::sync::mpsc::unbounded_channel();
+    // `unconstrained`: see the UI loop (tokio's coop budget is never refilled here).
+    spawn(tokio::task::unconstrained(async move {
+        while let Some(m) = rx.recv().await {
+            if tx.send(m).is_err() {
+                break;
+            }
+            LOOP_WAKE.notify_one();
+        }
+    }));
+    Some(out)
+}
+
+/// Everything the board refresh reads (DB, registries), gathered on a blocking thread.
+struct BoardRead {
+    views: Vec<SessionView>,
+    board: neil_board::Board,
+    archived: std::collections::BTreeSet<SessionId>,
+    tools: Vec<crate::ToolLine>,
+    resumable: Vec<(SessionId, String)>,
+    attach_unavailable: Vec<String>,
+    workflows: Vec<String>,
+    subs: Vec<crate::SubLine>,
+    schedules: Vec<crate::ScheduleLine>,
+    wf_log: Vec<String>,
+    anu: Option<Vec<crate::AnuLine>>,
+    notices: Vec<crate::Notice>,
+    feedback_drafts: Vec<neil_runner::feedback::AgentDraft>,
+    /// Since when each needs-you session waits (inbox order, auto-advance).
+    waits: std::collections::BTreeMap<SessionId, i64>,
+    /// Prepared rail search text.
+    search_idx: crate::rail_search::Index,
+    /// LLM usage counts (local transcripts; not auth tokens) per session and hour, 24 h.
+    tokens: std::collections::HashMap<SessionId, Vec<(i64, u64)>>,
+    /// Round-3 rail facts and the time they were read at.
+    rail: crate::rail::Facts,
+    now: i64,
+}
+
+/// The board read; `narrow` carries the profile fields of the UI state, `filter` the board
+/// filter. Blocks on the database: only on a blocking thread.
+/// One loop pass of the WP6 detail loader: stores finished loads, follows the selection,
+/// starts at most one load (on the blocking thread), prefetches the next `g` target once the
+/// selection is loaded, and publishes the selection's block when it changed. Returns the ms
+/// clock (of `det_t0`) of the next rest deadline. Never blocks.
+#[allow(clippy::too_many_arguments)]
+fn detail_pass(
+    loader: &mut neil_core::detail::Loader,
+    now_ms: u64,
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<(
+        neil_core::detail::Request,
+        neil_core::detail::Outcome,
+    )>,
+    tx: &tokio::sync::mpsc::UnboundedSender<(
+        neil_core::detail::Request,
+        neil_core::detail::Outcome,
+    )>,
+    hook: Option<Arc<super::ListsFn>>,
+    h: &'static super::GuiHandle,
+    sel: Option<&SessionId>,
+    views: &[SessionView],
+    detail: &(Option<SessionId>, SessionDetail),
+    st: &UiState,
+    mut out: Signal<(Option<SessionId>, neil_core::detail::Block)>,
+) -> Option<u64> {
+    use neil_core::detail::Block;
+    while let Ok((req, o)) = rx.try_recv() {
+        loader.finish(&req, o, now_ms);
+    }
+    let hook = hook?;
+    let target_of = |id: &SessionId, d: &SessionDetail| {
+        let v = views.iter().find(|v| &v.facts.id == id)?;
+        crate::brief::applies(v, d.live, false)
+            .then(|| crate::brief::detail_target(v, d))
+            .flatten()
+            .map(|t| (v.last_change, t))
+    };
+    let start = |req: neil_core::detail::Request, t: crate::brief::DetailTarget| {
+        let (f, tx) = (hook.clone(), tx.clone());
+        h.rt.spawn_blocking(move || {
+            let o = f(&t, req.etag.as_deref());
+            let _ = tx.send((req, o));
+            LOOP_WAKE.notify_one();
+        });
+    };
+    // The selection's target needs its detail (branch from events) for this very session.
+    let cur = sel
+        .filter(|id| detail.0.as_ref() == Some(*id))
+        .and_then(|id| target_of(id, &detail.1).map(|t| (id, t)));
+    let Some((id, (last_change, target))) = cur else {
+        loader.clear();
+        if out.peek().0.is_some() {
+            out.set((None, Block::Loading));
+        }
+        return None;
+    };
+    loader.select(id.as_str(), last_change, now_ms);
+    if let Some(req) = loader.due(now_ms) {
+        start(req, target);
+    }
+    // Prefetch the next `g` target once the selection itself is not loading.
+    if !loader.loading(id.as_str())
+        && let Some(next) = crate::rail::next_attention(&st.board.needs_me, &st.rail, Some(id))
+        && &next != id
+        && let Some((lc, t)) = target_of(&next, &SessionDetail::default())
+        && let Some(req) = loader.prefetch(next.as_str(), lc, now_ms)
+    {
+        start(req, t);
+    }
+    let block = loader.view(id.as_str());
+    let cur = out.peek();
+    if cur.0.as_ref() != Some(id) || cur.1 != block {
+        drop(cur);
+        loader.touch(id.as_str());
+        out.set((Some(id.clone()), block));
+    }
+    loader.due_at()
+}
+
+fn read_board(
+    h: &super::GuiHandle,
+    narrow: &UiState,
+    filter: neil_board::BoardFilter,
+) -> BoardRead {
+    // Seen times of the last interval go to the database with this sync (D18), before the
+    // views are read, so the rail sees them.
+    if !narrow.seen_flush.is_empty() {
+        h.orch.set_last_seen(&narrow.seen_flush);
+    }
+    let v = (h.views)();
+    let archived: std::collections::BTreeSet<SessionId> = v
+        .iter()
+        .filter(|s| s.archived)
+        .map(|s| s.facts.id.clone())
+        .collect();
+    // Archived sessions (only listed while the drawer is open) get a group of their own
+    // at the end of the rail. "This profile only" narrows what the board is built from.
+    let mut shown = crate::profiles::narrow(&v, narrow);
+    // Rail head (§3.2): all, local only or cloud only.
+    let wf = narrow.where_filter;
+    shown.retain(|s| wf.keeps(s));
+    let board = view::archive_drawer((h.build)(&shown, filter), &archived);
+    // Since when each waits, and which wait for a permission (round 3 §3.3 bucket table).
+    let mut perms = std::collections::BTreeSet::new();
+    let waits = board
+        .needs_me
+        .iter()
+        .filter_map(|id| {
+            let events = (h.events)(id);
+            if crate::needs::is_permission(&events) {
+                perms.insert(id.clone());
+            }
+            let t = crate::inbox::waiting_since(&events)?;
+            Some((id.clone(), t))
+        })
+        .collect();
+    // Search text (last screen line of live sessions) and the 24 h usage counts.
+    let search_idx = crate::rail_search::index(&v, &board, |id| {
+        h.orch
+            .screen_text(id)
+            .and_then(|t| crate::rail_search::last_line(&t))
+    });
+    let from = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+        - 24 * 3600;
+    let tokens = h.orch.session_tokens_since(from);
+    // Sessions a restart left behind: offered in the palette, and announced once.
+    let resumable = h
+        .orch
+        .resume_entries()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|e| e.resumable)
+        .map(|e| (e.id, e.title))
+        .collect();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let mut rail = crate::rail::facts(&v, &waits, &narrow.seen_mem, now);
+    crate::rail::mark_permissions(&mut rail, &perms);
+    BoardRead {
+        rail,
+        now,
+        archived,
+        board,
+        waits,
+        search_idx,
+        tokens,
+        resumable,
+        tools: (h.tools)(),
+        attach_unavailable: h.orch.attach_unavailable_profiles(),
+        workflows: (h.workflows)(),
+        subs: (h.subs)(),
+        schedules: (h.schedules)(),
+        wf_log: (h.wf_log)(),
+        anu: h.anu.as_ref().map(|an| (an.list)()),
+        notices: (h.notices)(),
+        feedback_drafts: h
+            .feedback
+            .as_ref()
+            .map(|f| (f.drafts)())
+            .unwrap_or_default(),
+        views: v,
+    }
+}
+
+/// The window root. When safe mode ends the shell swaps in the fully wired handle
+/// ([`super::reload`]); the main view is then rebuilt from it (new key), without a restart.
+#[component]
+pub fn App() -> Element {
+    let mut generation = use_signal(super::generation);
+    use_future(move || async move {
+        loop {
+            // Woken by a swap, not polled (P5); the permit covers a swap made before this
+            // future first waits.
+            tokio::task::unconstrained(super::swapped()).await;
+            let g = super::generation();
+            if *generation.peek() != g {
+                generation.set(g);
+            }
+        }
+    });
+    // NEIL_PERF=1: report once when the first render has been committed (NEIL_PERF_EXIT=1: then exit).
+    use_effect(|| {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        if std::env::var_os("NEIL_PERF").is_some() {
+            ONCE.call_once(|| {
+                let ms = perf_start().elapsed().as_secs_f64() * 1000.0;
+                eprintln!("neil-perf first-frame {ms:.0}");
+                if std::env::var_os("NEIL_PERF_EXIT").is_some() {
+                    std::process::exit(0);
+                }
+            });
+        }
+    });
+    let g = generation();
+    rsx! {
+        Main { key: "{g}" }
+    }
 }
 
 #[component]
-pub fn App() -> Element {
+fn Main() -> Element {
+    let frame = crate::perf::frame_start();
     let h = handle();
     let keymap = use_hook(|| {
         Arc::new(
@@ -89,29 +540,54 @@ pub fn App() -> Element {
     // View preferences (theme, order, auto-advance) come back from the data dir; a missing
     // or broken file means defaults (`prefs.rs`).
     let mut ui = use_signal(|| {
+        if h.cfg.global.perf_overlay {
+            crate::perf::set_enabled(true);
+        }
         let mut st = UiState {
             profiles: crate::profiles::tags(&h.cfg),
             profile: h.orch.active_profile(),
+            profile_pinned: neil_core::config::instance().is_some(),
             plugin_commands: h.plugins.commands.clone(),
             ..UiState::default()
         };
         if let Some(dir) = h.prefs_dir.as_deref() {
             crate::prefs::load(dir).apply(&mut st);
+            st.recent_repos = crate::recents::load(dir);
         }
-        st.slack_on = h.slack.is_some();
         // Setup info and safe mode (onboarding), when the shell supplies them.
         super::setup::initial(&mut st);
+        super::integrations::initial(&mut st);
+        super::cloud_guide::initial(&mut st);
+        // The view shown last; first run and safe mode open Settings.
+        st.view = crate::views::start_view(
+            super::hub().and_then(|x| x.last_view.as_deref()),
+            super::setup::status_now().defaults,
+            st.safe_mode.is_some(),
+        );
         st
     });
+    // The text fields find the state through the context (click to place the caret).
+    use_context_provider(move || ui);
     // Config status (safe mode, restart needed), polled from the watch at 1 Hz.
     let mut cfg_status = use_signal(super::setup::status_now);
+    // "Configure with Claude": the file as it was before Claude's session, whether it differs
+    // now, and the diff overlay (masked text).
+    let mut cfg_edit = use_signal(|| None::<neil_core::onboard::snapshot::Snapshot>);
+    let mut cfg_edit_changed = use_signal(|| false);
+    let mut cfg_diff = use_signal(|| None::<String>);
     // First start on defaults: the plan opens by itself (once the loop runs; detection
     // fills it in from the background).
     let plan_boot = use_hook(|| super::setup::show_plan(&ui.peek(), &cfg_status.peek()));
     // Setup (S01–S04) and its background results; the safe-mode panel; "explain a setting".
+    // The integrations hub and its background results (setup opens it too).
+    let hub_sig = use_signal(|| None::<crate::integrations::HubUi>);
+    let (hub_shell, hub_rx) = use_hook(|| {
+        let (sh, rx) = super::integrations::Shell::new(hub_sig, ui);
+        (sh, std::rc::Rc::new(std::cell::RefCell::new(Some(rx))))
+    });
     let setup_sig = use_signal(|| None::<crate::setup::SetupUi>);
     let (shell, setup_rx) = use_hook(|| {
-        let (sh, rx) = super::setup::Shell::new(setup_sig, ui);
+        let (sh, rx) = super::setup::Shell::new(setup_sig, ui, hub_shell.clone());
         (sh, std::rc::Rc::new(std::cell::RefCell::new(Some(rx))))
     });
     let mut safe_open = use_signal(|| ui.peek().safe_mode.is_some());
@@ -121,7 +597,11 @@ pub fn App() -> Element {
     let mut views = use_signal(Vec::<SessionView>::new);
     // The snapshot with the session it was taken for (`model::snap_for`).
     let mut term = use_signal(|| None::<(SessionId, TermSnap)>);
-    let mut detail = use_signal(SessionDetail::default);
+    // The detail with the session it was read for: a read still under way after a selection
+    // change must not show the previous session's events or answer for it.
+    let mut detail = use_signal(|| (None::<SessionId>, SessionDetail::default()));
+    // WP6: commits and files of the briefed selection, with the session they belong to.
+    let lists_sig = use_signal(|| (None::<SessionId>, neil_core::detail::Block::Loading));
     let mut fit = use_signal(|| view::fit(crate::Layout::WINDOW.0 as f32));
     let mut fleet_px = use_signal(|| view::fleet_px(crate::Layout::WINDOW.1 as f32));
     // Inspector height and footer width, both in logical px at 100 % zoom (`zoom::logical`).
@@ -137,30 +617,173 @@ pub fn App() -> Element {
     // UI asks), with a 1 Hz fallback for changes that come without an event (PR trackers,
     // ages); signals only change on real diffs.
     let loop_shell = shell.clone();
+    let loop_hub = hub_shell.clone();
     use_future(move || {
         let win = win.clone();
         let mut sh = loop_shell.clone();
-        let mut setup_rx = setup_rx.borrow_mut().take();
+        let mut hsh = loop_hub.clone();
+        let mut setup_rx = forward(setup_rx.borrow_mut().take());
+        let mut hub_rx = forward(hub_rx.borrow_mut().take());
         async move {
             if h.setup.is_some() {
-                // Never waits: detection runs on a blocking thread and reports back.
-                sh.detect();
-                if plan_boot {
-                    sh.open(None);
+                // Never waits: detection and the status run on blocking threads and report
+                // back; setup opens by itself on a first run or when something needs you.
+                sh.boot(plan_boot);
+            }
+            // Integrations: one re-check for the top-bar pill (in the background).
+            if let Some(hk) = h.integrations.as_ref() {
+                match hk.start {
+                    Some(at) => hsh.open(at),
+                    None => hsh.recheck(),
                 }
             }
             let mut tick = 0u32;
             let mut shown: Option<SessionId> = None;
+            // The session whose slash commands were last scanned (they are read again only
+            // when the selection changes).
+            let mut slash_done: Option<SessionId> = None;
             let (mut toast_seen, mut toast_left) = (None::<crate::Toast>, 0u32);
-            let mut sized = HashMap::<SessionId, (u16, u16)>::new();
+            let mut sized = HashMap::<(SessionId, u8), (u16, u16)>::new();
+            // The history list read last: its record generation (a new command was stored).
+            let mut hist_gen = 0u64;
             let mut events = h.bus.subscribe();
             let (mut kicked, mut shown_why) = (0u32, false);
             let (mut moved_seen, mut moved_left) = (Vec::<SessionId>::new(), 0u32);
+            let (mut seen_clock, seen_t0) =
+                (crate::rail::SeenClock::default(), std::time::Instant::now());
             let mut jumped_left = 0u32;
             let mut jump_seen = 0u64;
             let mut prefs_saved = crate::prefs::Prefs::of(&ui.peek());
+            let mut recents_saved = ui.peek().recent_repos.clone();
+            let (mut typed_seen, mut typed_at) = (String::new(), std::time::Instant::now());
             let mut last_tick = std::time::Instant::now();
+            let mut applied_seen = super::cfg_applied();
+            // Hub views: load each once, then reload one when the app says its data changed;
+            // remember the view on screen.
+            let mut views_rx = super::hub().map(|x| x.changed.subscribe());
+            for v in ViewId::ALL.into_iter().filter(|v| *v != ViewId::Sessions) {
+                load_view(v, ui);
+            }
+            let mut view_saved = ui.peek().view;
+            // Artifacts are per profile: a switch loads the new profile's rows.
+            let mut art_profile = ui.peek().profile.clone();
+            // B4/B11/P5: database and scrollback reads run on blocking threads, one at a
+            // time each; the pace is real time, so the idle loop may sleep longer.
+            let mut board_job = Bg::<BoardRead>::new();
+            let mut detail_job = Bg::new();
+            let mut search_job = Bg::new();
+            let mut term_job = Bg::new();
+            let mut status_job = Bg::new();
+            // Search everything (palette): one job at a time; the newest query wins and a
+            // stale running one is told to stop (`pal_gen`).
+            // Deep links left by `neil open` for this instance (its data dir), shown when no
+            // prompt is open. Navigation only (`open_link`).
+            let mut links: Vec<neil_core::deeplink::Link> = vec![];
+            let mut palette_job = Bg::<(String, Vec<crate::palette::PaletteItem>)>::new();
+            let (mut pal_seen, pal_gen) = (
+                String::new(),
+                Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            );
+            let mut edit_job = Bg::new();
+            let (mut slow, mut fast) = (
+                Every::new(Duration::from_secs(1)),
+                Every::new(Duration::from_millis(250)),
+            );
+            let (mut query_seen, mut query_at) = (String::new(), std::time::Instant::now());
+            // Bumped when the terminal snapshot changes: history search re-reads only then
+            // (or when the query changes).
+            let (mut out_gen, mut searched) = (0u64, (u64::MAX, String::new()));
+            // WP6 detail loader: selection-driven, one load per rest, LRU cache; the fetch runs
+            // on the blocking thread and reports through `det_tx` (then wakes the loop).
+            let mut loader = neil_core::detail::Loader::new();
+            let det_t0 = std::time::Instant::now();
+            let (det_tx, mut det_rx) = tokio::sync::mpsc::unbounded_channel::<(
+                neil_core::detail::Request,
+                neil_core::detail::Outcome,
+            )>();
+            // The waiting cloud row whose local request was last asked for, and its state key.
+            let mut asked_local: Option<(SessionId, Option<i64>)> = None;
+            let mut perf_win = crate::perf::Window::new(std::time::Instant::now());
+            // Inbox: cloud rows already asked while the inbox is open (cleared when it closes).
+            let mut asked_inbox: std::collections::BTreeSet<SessionId> = Default::default();
+            let mut sleep_for;
+            let mut woke = false;
+            // P5: the board is read when its data changed (bus, file watcher, output), not every
+            // second. `data_due`: the watcher (or an in-process source) said so. Output marks
+            // `out_pending` and is read at most once a second. Ages advance in memory between
+            // reads (`views_at`: the unix time the shown views were read at).
+            let (mut data_due, mut out_pending) = (true, false);
+            let mut board_at = std::time::Instant::now();
+            let (mut views_at, mut hour_seen) = (now(), now() / 3600);
+            // Terminal reads (see below): due on output; last asked for this session/scroll.
+            let (mut term_due, mut term_for, mut term_back_for) = (true, None::<SessionId>, 0usize);
+            // The last image references looked up (an unchanged screen costs nothing).
+            let mut img_seen: Option<(SessionId, Vec<String>)> = None;
             loop {
+                let tick_at = std::time::Instant::now();
+                let (slow_due, fast_due) = (slow.due(tick_at), fast.due(tick_at));
+                if let Some(rx) = views_rx.as_mut() {
+                    while let Ok(v) = rx.try_recv() {
+                        load_view(v, ui);
+                    }
+                }
+                if ui.peek().profile != art_profile {
+                    art_profile = ui.peek().profile.clone();
+                    super::artifacts::load(ui);
+                }
+                if ui.peek().view != view_saved {
+                    view_saved = ui.peek().view;
+                    if let Some(x) = super::hub() {
+                        let save = x.save_view.clone();
+                        h.rt.spawn_blocking(move || save(view_saved));
+                    }
+                }
+                // The handle may have been replaced by an applied config (`apply_config`).
+                let h = handle();
+                if super::cfg_applied() != applied_seen {
+                    applied_seen = super::cfg_applied();
+                    let mut st = ui.write();
+                    st.profiles = crate::profiles::tags(&h.cfg);
+                    st.profile = h.orch.active_profile();
+                    if st.toast.is_none() {
+                        st.toast = Some(crate::Toast::ok("Settings applied"));
+                    }
+                }
+                // Recent repository picks: written when they change, off the UI thread.
+                if let Some(dir) = h.prefs_dir.as_deref()
+                    && ui.peek().recent_repos != recents_saved
+                {
+                    recents_saved = ui.peek().recent_repos.clone();
+                    let (dir, list) = (dir.to_path_buf(), recents_saved.clone());
+                    h.rt.spawn_blocking(move || {
+                        if let Err(e) = crate::recents::save(&dir, &list) {
+                            eprintln!("neil: recent repositories not saved ({:?})", e.kind());
+                        }
+                    });
+                }
+                // New-session picker: once the typed text has been still for a moment,
+                // search in the background; results come back without blocking typing.
+                if ui.peek().input.as_str() != typed_seen {
+                    typed_seen = ui.peek().input.as_str().to_string();
+                    typed_at = std::time::Instant::now();
+                } else if typed_at.elapsed()
+                    >= Duration::from_millis(crate::wizard::SEARCH_DEBOUNCE_MS)
+                    && let Some(find) = h.find_repos.clone()
+                {
+                    // The read borrow ends before the write below.
+                    let want = crate::wizard::wants_search(&ui.peek(), &h.cfg);
+                    if let Some(q) = want {
+                        crate::wizard::search_started(&mut ui.write(), &q);
+                        let task = h.rt.spawn_blocking({
+                            let q = q.clone();
+                            move || find(&q)
+                        });
+                        spawn(async move {
+                            let hits = tokio::task::unconstrained(task).await.unwrap_or_default();
+                            crate::wizard::search_done(&mut ui.write(), &q, hits);
+                        });
+                    }
+                }
                 // A changed preference is written once (three fixed words, nothing else);
                 // a failure is reported without content and not retried until the next change.
                 if let Some(dir) = h.prefs_dir.as_deref() {
@@ -179,19 +802,53 @@ pub fn App() -> Element {
                 if let Some(rx) = setup_rx.as_mut() {
                     sh.drain(rx);
                 }
-                if tick.is_multiple_of(25)
+                if let Some(rx) = hub_rx.as_mut() {
+                    hsh.drain(rx);
+                }
+                // Both reads touch the config file: off the UI thread (B18).
+                if slow_due && cfg_edit.peek().is_some() {
+                    edit_job.ask();
+                }
+                if edit_job.ready()
+                    && let Some(snap) = cfg_edit.peek().clone()
+                {
+                    edit_job.run(
+                        h.rt.spawn_blocking(move || neil_core::onboard::snapshot::changed(&snap)),
+                    );
+                }
+                if let Some(c) = edit_job.take().await
+                    && cfg_edit.peek().is_some()
+                    && c != *cfg_edit_changed.peek()
+                {
+                    cfg_edit_changed.set(c);
+                }
+                // Without the file watcher (or with a rule on session age) the board and the
+                // config status are read every second, as before P5.
+                let poll = !neil_core::activity::data_watch() || h.orch.rules().uses_age;
+                // In memory and cheap; repaints only when a countdown or re-check moved.
+                if sh.ticking() {
+                    sh.tick();
+                }
+                if h.setup.is_some() && (data_due || (slow_due && poll)) {
+                    status_job.ask();
+                }
+                if status_job.ready()
                     && let Some(hk) = h.setup.as_ref()
                 {
-                    sh.tick();
-                    let now = (hk.status)();
-                    if *cfg_status.peek() != now {
-                        let sm = super::setup::safe_mode_for(&now, ui.peek().safe_mode.as_ref());
-                        if sm.is_none() && *safe_open.peek() {
-                            safe_open.set(false);
-                        }
-                        ui.write().safe_mode = sm;
-                        cfg_status.set(now);
+                    let st = hk.status.clone();
+                    status_job.run(h.rt.spawn_blocking(move || st()));
+                }
+                if let Some(now) = status_job.take().await
+                    && *cfg_status.peek() != now
+                {
+                    let sm = super::setup::safe_mode_for(&now, ui.peek().safe_mode.as_ref());
+                    if sm.is_none() && *safe_open.peek() {
+                        safe_open.set(false);
                     }
+                    ui.write().safe_mode = sm;
+                    cfg_status.set(now);
+                    // The file changed: the setup status follows.
+                    sh.refresh();
                 }
                 // A clicked notification: bring the window up with the inbox open.
                 if neil_core::notify_rt::take_inbox_request() {
@@ -199,7 +856,7 @@ pub fn App() -> Element {
                     boot_inbox.set(true);
                 }
                 // Anything on the bus (or a lagged receiver) means the board may have changed.
-                let mut dirty = tick == 0;
+                let mut dirty = tick == 0 || std::mem::take(&mut woke);
                 loop {
                     use tokio::sync::broadcast::error::TryRecvError::*;
                     match events.try_recv() {
@@ -211,12 +868,14 @@ pub fn App() -> Element {
                     kicked = *kick.peek();
                     dirty = true;
                 }
+                // Real elapsed time since the last pass: the loop sleeps until the next event
+                // or deadline, so countdowns must not assume a fixed period.
+                let real = u32::try_from(last_tick.elapsed().as_millis()).unwrap_or(u32::MAX);
+                let dt = crate::model::tick_dt(u128::from(real));
+                last_tick = std::time::Instant::now();
                 // After the app moved the selection, answers are held back for 0.8 s.
                 {
                     let (j, seq) = (ui.peek().jumped, ui.peek().jump_seq);
-                    // Real elapsed time: a slow tick must not stretch the hold.
-                    let dt = crate::model::tick_dt(last_tick.elapsed().as_millis());
-                    last_tick = std::time::Instant::now();
                     if crate::model::hold_step(j, seq, &mut jump_seen, &mut jumped_left, dt) {
                         let mut w = ui.write();
                         w.jumped = false;
@@ -229,7 +888,7 @@ pub fn App() -> Element {
                     moved_left = if mv.is_empty() { 0 } else { 3000 };
                     moved_seen = mv;
                 } else if moved_left > 0 {
-                    moved_left = moved_left.saturating_sub(40);
+                    moved_left = moved_left.saturating_sub(real);
                     if moved_left == 0 {
                         ui.write().moved.clear();
                         moved_seen.clear();
@@ -241,56 +900,136 @@ pub fn App() -> Element {
                     toast_left = cur.as_ref().map_or(0, |t| t.ttl_ms);
                     toast_seen = cur;
                 } else if toast_seen.is_some() {
-                    toast_left = toast_left.saturating_sub(40);
+                    toast_left = toast_left.saturating_sub(real);
                     if toast_left == 0 {
                         ui.write().toast = None;
                         toast_seen = None;
                     }
                 }
-                if dirty || tick.is_multiple_of(25) {
-                    let v = (h.views)();
-                    let archived: std::collections::BTreeSet<SessionId> = v
-                        .iter()
-                        .filter(|s| s.archived)
-                        .map(|s| s.facts.id.clone())
-                        .collect();
-                    // Archived sessions (only listed while the drawer is open) get a
-                    // group of their own at the end of the rail.
-                    // "This profile only" narrows what the board is built from.
-                    let shown = crate::profiles::narrow(&v, &ui.peek());
-                    let b = view::archive_drawer((h.build)(&shown, ui.peek().filter), &archived);
+                // D18: selected 1.5 s with the window focused = seen; kept in memory, written
+                // with the next board sync (never from a key handler).
+                let seen_left = {
+                    let sel = ui.peek().selected.clone();
+                    let ms = u64::try_from(seen_t0.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    if let Some(id) =
+                        seen_clock.tick(sel.as_ref(), neil_core::notify_rt::focused(), ms)
+                    {
+                        let t = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| d.as_secs() as i64);
+                        let mut w = ui.write();
+                        w.seen_mem.insert(id.clone(), t);
+                        w.seen_flush.push((id, t));
+                        dirty = true;
+                    }
+                    seen_clock.left_ms(ms)
+                };
+                // The board read (B4): off the UI thread; signals change only on real diffs.
+                // The 24 h token window moves on the hour.
+                if now() / 3600 != hour_seen {
+                    hour_seen = now() / 3600;
+                    dirty = true;
+                }
+                let out_due = out_pending && board_at.elapsed() >= Duration::from_secs(1);
+                if dirty || data_due || out_due || (slow_due && poll) {
+                    board_job.ask();
+                    board_at = std::time::Instant::now();
+                    out_pending &= !out_due;
+                }
+                if board_job.ready() {
+                    let (narrow, filter) = {
+                        let st = ui.peek();
+                        let n = UiState {
+                            profiles: st.profiles.clone(),
+                            profile: st.profile.clone(),
+                            profile_only: st.profile_only,
+                            seen_mem: st.seen_mem.clone(),
+                            ..UiState::default()
+                        };
+                        (n, st.filter)
+                    };
+                    let mut narrow = narrow;
+                    if !ui.peek().seen_flush.is_empty() {
+                        narrow.seen_flush = std::mem::take(&mut ui.write().seen_flush);
+                    }
+                    board_job.run(h.rt.spawn_blocking(move || read_board(h, &narrow, filter)));
+                }
+                if let Some(r) = board_job.take().await {
+                    let BoardRead {
+                        views: v,
+                        board: b,
+                        archived,
+                        tools: tl,
+                        resumable: rs,
+                        attach_unavailable: au,
+                        workflows: wf,
+                        subs: sb,
+                        schedules: sc,
+                        wf_log: wl,
+                        anu: al,
+                        notices: n,
+                        feedback_drafts: fd,
+                        waits,
+                        search_idx,
+                        tokens,
+                        rail,
+                        now: rail_now,
+                    } = r;
+                    views_at = rail_now;
+                    // The rail changes with its facts, and its ages once a minute (§5.1).
+                    if *ui.peek().rail != rail || ui.peek().rail_now / 60 != rail_now / 60 {
+                        let mut w = ui.write();
+                        w.rail = std::sync::Arc::new(rail);
+                        w.rail_now = rail_now;
+                    }
+                    let mut reindex = false;
+                    if *ui.peek().search_idx != search_idx {
+                        ui.write().search_idx = std::sync::Arc::new(search_idx);
+                        reindex = true;
+                    }
+                    if *ui.peek().tokens != tokens {
+                        ui.write().tokens = std::sync::Arc::new(tokens);
+                    }
                     if ui.peek().archived != archived {
                         ui.write().archived = archived;
                     }
-                    let tl = (h.tools)();
                     if ui.peek().tools != tl {
                         ui.write().tools = tl;
                     }
-                    let wf = (h.workflows)();
+                    if ui.peek().resumable != rs {
+                        let mut w = ui.write();
+                        if !rs.is_empty() && !w.resume_offered {
+                            w.resume_offered = true;
+                            w.toast = Some(crate::Toast::ok(format!(
+                                "{} session(s) left after the last run can be resumed (palette: Resume session)",
+                                rs.len()
+                            )));
+                        }
+                        w.resumable = rs;
+                    }
+                    if ui.peek().attach_unavailable != au {
+                        ui.write().attach_unavailable = au;
+                    }
                     if ui.peek().workflows != wf {
                         ui.write().workflows = wf;
                     }
-                    let sc = (h.schedules)();
+                    if ui.peek().subs != sb {
+                        ui.write().subs = sb;
+                    }
                     if ui.peek().schedules != sc {
                         ui.write().schedules = sc;
                     }
-                    let wl = (h.wf_log)();
                     if ui.peek().wf_log != wl {
                         ui.write().wf_log = wl;
                     }
-                    if let Some(an) = h.anu.as_ref() {
-                        let al = (an.list)();
-                        if ui.peek().anu != al {
-                            ui.write().anu = al;
-                        }
+                    if let Some(al) = al
+                        && ui.peek().anu != al
+                    {
+                        ui.write().anu = al;
                     }
-                    if let Some(sl) = h.slack.as_ref() {
-                        let items = crate::slack_sorted((sl.list)());
-                        if ui.peek().slack != items {
-                            crate::set_slack(&mut ui.write(), items);
-                        }
+                    if ui.peek().feedback_drafts != fd {
+                        ui.write().feedback_drafts = fd;
                     }
-                    let n = (h.notices)();
                     if ui.peek().notices != n && !matches!(ui.peek().mode, Mode::Notices) {
                         ui.write().notices = n;
                     }
@@ -301,29 +1040,47 @@ pub fn App() -> Element {
                     };
                     if changed {
                         set_board(&mut ui.write(), b);
+                    } else if reindex && !ui.peek().query.is_empty() {
+                        crate::actions::rerank(&mut ui.write());
+                    }
+                    if ui.peek().inbox_waits != waits {
+                        ui.write().inbox_waits = waits;
                     }
                     // Views carry ages, overlay flags and PRs: refresh when a read differs
                     // (an unconditional set would re-render the whole app on every read).
+                    // §3.2 rail head counts: (local, cloud), unarchived.
+                    let counts = v.iter().filter(|s| !s.archived).fold((0, 0), |(l, c), s| {
+                        if crate::model::Where::Cloud.keeps(s) {
+                            (l, c + 1)
+                        } else {
+                            (l + 1, c)
+                        }
+                    });
+                    if ui.peek().where_counts != counts {
+                        ui.write().where_counts = counts;
+                    }
+                    // WP8: waiting sessions per profile, for the profile control.
+                    let waiting = crate::profiles::waiting_by_profile(&v);
+                    if ui.peek().waiting_by_profile != waiting {
+                        ui.write().waiting_by_profile = waiting;
+                    }
                     if !crate::model::same_views(&views.peek(), &v) {
-                        views.set(v);
+                        if crate::model::same_shown_views(&views.peek(), &v) {
+                            // Only ages moved, inside what they print as: keep the exact
+                            // values without a re-render (each one repaints the window).
+                            // Deprecated as a pattern, but exactly this: data that readers
+                            // `peek` stays current, nothing shown changes.
+                            #[allow(deprecated)]
+                            {
+                                *views.write_silent() = v;
+                            }
+                        } else {
+                            views.set(v);
+                        }
                     }
                     // The start flag is used up by the first board read, empty or not.
                     if super::take_start_inbox() {
                         boot_inbox.set(true);
-                    }
-                }
-                // Since when each needs-you session waits (inbox order, auto-advance): 1 Hz.
-                if tick.is_multiple_of(25) {
-                    let ids = ui.peek().all.needs_me.clone();
-                    let waits: std::collections::BTreeMap<SessionId, i64> = ids
-                        .iter()
-                        .filter_map(|id| {
-                            let t = crate::inbox::waiting_since(&(h.detail)(id).events)?;
-                            Some((id.clone(), t))
-                        })
-                        .collect();
-                    if ui.peek().inbox_waits != waits {
-                        ui.write().inbox_waits = waits;
                     }
                 }
                 let (sz, sf) = (win.surface_size(), win.scale_factor() as f32);
@@ -333,6 +1090,11 @@ pub fn App() -> Element {
                     sz.height as f32 / sf,
                     ui.peek().zoom,
                 );
+                if (ui.peek().win_w - win_w).abs() > 0.5 {
+                    let mut st = ui.write();
+                    st.win_w = win_w;
+                    crate::textfield::sync(&mut st, &h.cfg);
+                }
                 if *win_h_px.peek() != win_h.round() {
                     win_h_px.set(win_h.round());
                 }
@@ -348,17 +1110,45 @@ pub fn App() -> Element {
                 if *fleet_px.peek() != view::fleet_px(win_h) {
                     fleet_px.set(view::fleet_px(win_h));
                 }
+                if ui.peek().rail_px != view::fleet_px(win_h) {
+                    ui.write().rail_px = view::fleet_px(win_h);
+                }
                 let sel = ui.peek().selected.clone();
-                // Search over the terminal history: matches are re-read at 4 Hz and when the
-                // query changes (output moves the offsets); the first match is jumped to once.
+                // Search over the terminal history (B11): off the UI thread, once the query
+                // has been still for a moment, and again only when the output changed; the
+                // first match is jumped to once.
                 let (query, jump) = {
                     let st = ui.peek();
-                    (st.search.clone(), st.search_jump)
+                    (st.search.as_str().to_string(), st.search_jump)
                 };
-                if let (false, Some(id)) = (query.is_empty(), sel.as_ref())
-                    && (jump || tick.is_multiple_of(6))
+                if query != query_seen {
+                    query_seen.clone_from(&query);
+                    query_at = tick_at;
+                }
+                let still = tick_at.duration_since(query_at) >= Duration::from_millis(120);
+                if !query.is_empty()
+                    && sel.is_some()
+                    && still
+                    && (jump || (fast_due && searched != (out_gen, query.clone())))
                 {
-                    let m = h.orch.vt_search(id, &query);
+                    search_job.ask();
+                }
+                if search_job.ready()
+                    && !query.is_empty()
+                    && let Some(id) = sel.clone()
+                {
+                    let (o, q, g) = (h.orch.clone(), query.clone(), out_gen);
+                    search_job.run(h.rt.spawn_blocking(move || {
+                        let m = o.vt_search(&id, &q);
+                        (id, q, g, m)
+                    }));
+                }
+                if let Some((id, q, g, m)) = search_job.take().await
+                    && sel.as_ref() == Some(&id)
+                    && q == query
+                {
+                    searched = (g, q);
+                    let jump = ui.peek().search_jump;
                     let changed = ui.peek().search_matches != m;
                     if changed || jump {
                         let mut st = ui.write();
@@ -373,54 +1163,518 @@ pub fn App() -> Element {
                         st.search_matches = m;
                     }
                 }
+                if data_due || (slow_due && poll) {
+                    // Deep links are files in the data folder: the watcher sees them arrive.
+                    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                    let dir =
+                        neil_core::config::expand_home(&h.cfg.global.data_dir, home.as_deref());
+                    links.extend(neil_core::deeplink::take(&dir, now().max(0) as u64));
+                }
+                if slow_due {
+                    // WP8: source ages for the footer (in memory; changes once a minute).
+                    let t = now();
+                    let ages: Vec<_> = neil_core::sync_status::snapshot()
+                        .iter()
+                        .map(|s| neil_core::sync_status::label(s, t))
+                        .collect();
+                    if ui.peek().source_ages != ages {
+                        ui.write().source_ages = ages;
+                    }
+                    // Ages between board reads: advanced in memory, written only when what
+                    // they print changes (no read, no thread hop).
+                    let t = now();
+                    if t > views_at {
+                        let dt = (t - views_at) as u64;
+                        let shown = age_shown_ids(&ui.peek());
+                        let moved = views.peek().iter().filter(|v| shown(v)).any(|v| {
+                            crate::model::age_shown(v.facts.age_secs)
+                                != crate::model::age_shown(v.facts.age_secs + dt)
+                        });
+                        if moved {
+                            let mut v = views.peek().clone();
+                            for x in &mut v {
+                                x.facts.age_secs += dt;
+                            }
+                            views.set(v);
+                            views_at = t;
+                        }
+                    }
+                    if ui.peek().rail_now / 60 != t / 60 {
+                        ui.write().rail_now = t;
+                    }
+                    // The inspector's ages and windows count from the detail's clock. Ages
+                    // show minutes at best (`fmt_age`), so the clock moves once a minute: no
+                    // per-second write, no per-second repaint.
+                    if sel.is_some() && detail.peek().1.now / 60 != t / 60 {
+                        detail.write().1.now = t;
+                    }
+                }
+                if !links.is_empty() && crate::open_link::ready(&ui.peek()) {
+                    let link = links.remove(0);
+                    let mut st = ui.write();
+                    let ctx = ReduceCtx {
+                        cfg: &h.cfg,
+                        guard: &|id| h.orch.issue_guard(id),
+                        has_decision: &|_| false,
+                        view: &|id| views.peek().iter().find(|v| &v.facts.id == id).cloned(),
+                        screen: &|_| None,
+                        now: now(),
+                    };
+                    let own = neil_core::config::instance();
+                    crate::open_link::open_or_toast(&mut st, &link, own, &ctx);
+                }
+                {
+                    use std::sync::atomic::Ordering::Relaxed;
+                    let (pq, open) = {
+                        let st = ui.peek();
+                        (
+                            st.input.as_str().to_string(),
+                            matches!(st.mode, Mode::Palette),
+                        )
+                    };
+                    let hook = super::hub().and_then(|x| x.search.clone());
+                    if !open {
+                        pal_seen.clear();
+                    } else if pq != pal_seen && hook.is_some() {
+                        pal_seen.clone_from(&pq);
+                        pal_gen.fetch_add(1, Relaxed);
+                        palette_job.ask();
+                    }
+                    if palette_job.ready()
+                        && open
+                        && let Some(f) = hook
+                    {
+                        let (g, mine) = (pal_gen.clone(), pal_gen.load(Relaxed));
+                        let q = pal_seen.clone();
+                        palette_job.run(h.rt.spawn_blocking(move || {
+                            let hits = f(&q, &|| g.load(Relaxed) != mine);
+                            (q, hits)
+                        }));
+                    }
+                    if let Some((q, hits)) = palette_job.take().await
+                        && ui.peek().input.as_str() == q
+                        && matches!(ui.peek().mode, Mode::Palette)
+                    {
+                        let mut st = ui.write();
+                        st.search_hits = hits;
+                        st.search_for = q;
+                    }
+                }
                 let back = ui.peek().term_back;
-                let t = sel
+                // A shell tab shows that shell; a cloud session (no agent terminal here)
+                // shows its first shell.
+                let local = sel
                     .as_ref()
-                    .and_then(|id| (h.term)(id, back).map(|t| (id.clone(), t)));
+                    .and_then(|id| super::terminal::shown(&ui.peek(), id, h.orch.is_live(id)));
+                // B8: the snapshot (it takes the session's terminal lock and renders HTML) is
+                // read on a blocking thread, one read at a time; the pane keeps the last
+                // snapshot meanwhile. A read for another selection or scroll is dropped.
+                if let Some(id) = sel.clone()
+                    && term_job.ready()
+                {
+                    let (th, l) = (h.term.clone(), local.clone());
+                    term_job.run(h.rt.spawn_blocking(move || {
+                        let t = match &l {
+                            Some(s) => Some(s.snap(back)),
+                            None => th(&id, back),
+                        };
+                        (id, back, t)
+                    }));
+                }
+                let mut fresh = false;
+                let t = match term_job.take().await {
+                    Some((id, b, t)) if sel.as_ref() == Some(&id) && b == back => {
+                        fresh = true;
+                        t.map(|t| (id, t))
+                    }
+                    Some(_) => {
+                        term_job.ask();
+                        (*term.peek())
+                            .clone()
+                            .filter(|(i, _)| sel.as_ref() == Some(i))
+                    }
+                    None => (*term.peek())
+                        .clone()
+                        .filter(|(i, _)| sel.as_ref() == Some(i)),
+                };
+                // Read the terminal only when it may have changed: output arrived, another
+                // session or scroll position, or the 1 Hz fallback (the read is cached by the
+                // engine's generation, so a needless one is cheap but still a wakeup).
+                if sel.is_some()
+                    && (term_due || sel != term_for || back != term_back_for || slow_due)
+                {
+                    term_job.ask();
+                    term_due = false;
+                    term_for.clone_from(&sel);
+                    term_back_for = back;
+                }
+                // A shown history list reads itself again when a command was stored or the
+                // search changed (both wake this loop; no polling).
+                if let Some(id) = &sel {
+                    let (on, q) = {
+                        let st = ui.peek();
+                        let on = st.shells.selected(id) == crate::shells::TermTab::History
+                            && st.shells.history.for_id.as_ref() == Some(id);
+                        (
+                            on,
+                            (st.search.as_str().trim() != st.shells.history.query)
+                                .then(|| st.search.as_str().trim().to_string()),
+                        )
+                    };
+                    let g = super::terminal::HISTORY_GEN.load(std::sync::atomic::Ordering::Acquire);
+                    if on && (g != hist_gen || q.is_some()) {
+                        hist_gen = g;
+                        let q = q.unwrap_or_else(|| ui.peek().shells.history.query.clone());
+                        ui.write().shells.history.query.clone_from(&q);
+                        super::terminal::load_history(ui, h, id.clone(), q);
+                    }
+                }
+                // Every shell of the selected session follows the pane size; ended shells
+                // are marked on their tab (focus on an ended shell ends).
+                if let Some(id) = &sel {
+                    let grid = view::term_grid(win_w, win_h);
+                    for s in super::terminal::shells_of(id) {
+                        let key = (s.for_id.clone(), s.n);
+                        if sized.get(&key) != Some(&grid) {
+                            sized.insert(key, grid);
+                            s.resize(grid.0, grid.1);
+                        }
+                        let ended = s.ended();
+                        if ui
+                            .peek()
+                            .shells
+                            .get(id, s.n)
+                            .is_some_and(|t| t.ended != ended)
+                        {
+                            let mut st = ui.write();
+                            if let Some(t) = st.shells.get_mut(id, s.n) {
+                                t.ended = ended;
+                            }
+                            if ended
+                                && matches!(st.mode, Mode::Terminal { .. })
+                                && st.shells.active(id) == Some(s.n)
+                            {
+                                st.mode = Mode::Normal;
+                            }
+                        }
+                    }
+                }
                 // The terminal says how far back it really went: keep the state honest.
                 let real = t.as_ref().map_or(0, |t| t.1.back);
-                if real != back {
+                if fresh && real != back {
                     ui.write().term_back = real;
                 }
                 if *term.peek() != t {
+                    // A `/context` report on the live screen feeds the info panel (kept
+                    // after it scrolls away; stamped when first seen).
+                    if let Some((id, snap)) = t.as_ref()
+                        && let Some(c) = neil_vt::context::parse_context_usage(&snap.text)
+                        && ui.peek().ctx_seen.get(id).map(|s| &s.0) != Some(&c)
+                    {
+                        ui.write().ctx_seen.insert(id.clone(), (c, now()));
+                    }
+                    // Image paths on the screen: previews below the terminal (off thread).
+                    if let Some((id, snap)) = t.as_ref() {
+                        let cwd = views
+                            .peek()
+                            .iter()
+                            .find(|v| &v.facts.id == id)
+                            .and_then(|v| v.work_dir.clone());
+                        super::attach::scan(ui, h, id, &snap.text, cwd, &mut img_seen);
+                    }
+                    out_gen = out_gen.wrapping_add(1);
                     term.set(t);
                 }
-                // Detail (events, PRs, live flag): at once on selection change, else 4 Hz.
+                // Detail (events, PRs, live flag): asked at once on a selection change or a bus
+                // event, else 1 Hz (its ages count in seconds); read off the UI thread (B4). A
+                // read for an older selection is dropped.
                 let why = ui.peek().why;
-                if sel != shown || why != shown_why || dirty || tick.is_multiple_of(6) {
-                    let mut d = sel.as_ref().map(|id| (h.detail)(id)).unwrap_or_default();
-                    // The rule trace replays the whole event log: only while it is shown.
-                    if let (Some(id), true) = (sel.as_ref(), why) {
-                        d.why = (h.why)(id);
-                    }
+                if sel != shown || why != shown_why || dirty || data_due {
+                    detail_job.ask();
+                    shown = sel.clone();
                     shown_why = why;
-                    // Keep the PTY grid equal to the pane so the snapshot is never clipped sideways.
-                    if let (Some(id), true) = (sel.as_ref(), d.live) {
-                        let grid = view::term_grid(win_w, win_h);
-                        if sized.get(id) != Some(&grid) {
-                            sized.insert(id.clone(), grid);
-                            let (o, id) = (h.orch.clone(), id.clone());
-                            h.rt.spawn(async move {
-                                let _ = o.resize(&id, grid.0, grid.1).await;
-                            });
+                }
+                if detail_job.ready() {
+                    let id = sel.clone();
+                    // Claude commands on disk: scanned on the blocking thread, once per
+                    // selection, for a Claude session only.
+                    let scan = (id != slash_done)
+                        .then(|| {
+                            let vs = views.peek();
+                            let v = vs.iter().find(|v| Some(&v.facts.id) == id.as_ref())?;
+                            (v.agent == neil_core::local::Agent::Claude)
+                                .then(|| v.work_dir.clone().unwrap_or_default())
+                        })
+                        .flatten();
+                    detail_job.run(h.rt.spawn_blocking(move || {
+                        let slash = scan.map(|wd| {
+                            let home = crate::slash::home_dir();
+                            let dir = crate::slash::expand_home(&wd, home.as_deref())
+                                .filter(|_| !wd.is_empty());
+                            crate::slash::discover(dir.as_deref(), home.as_deref())
+                        });
+                        let mut d = id.as_ref().map(|i| (h.detail)(i)).unwrap_or_default();
+                        // The rule trace replays the whole event log: only while it is shown.
+                        if let (Some(i), true) = (id.as_ref(), why) {
+                            d.why = (h.why)(i);
+                        }
+                        (id, why, d, slash)
+                    }));
+                }
+                if let Some((id, w, d, slash)) = detail_job.take().await {
+                    if id != sel || w != why {
+                        detail_job.ask();
+                    } else {
+                        slash_done = id.clone();
+                        if let Some(list) = slash {
+                            let mut u = ui.write();
+                            u.slash = list;
+                            u.slash_for = id.clone();
+                        }
+                        // Keep the PTY grid equal to the pane so the snapshot is never clipped
+                        // sideways.
+                        if let (Some(id), true) = (sel.as_ref(), d.live) {
+                            let grid = view::term_grid(win_w, win_h);
+                            if sized.get(&(id.clone(), 0)) != Some(&grid) {
+                                sized.insert((id.clone(), 0), grid);
+                                let (o, id) = (h.orch.clone(), id.clone());
+                                h.rt.spawn(async move {
+                                    let _ = o.resize(&id, grid.0, grid.1).await;
+                                });
+                            }
+                        }
+                        let cur = detail.peek();
+                        if cur.0 != id || cur.1 != d {
+                            drop(cur);
+                            detail.set((id, d));
                         }
                     }
-                    if *detail.peek() != d {
-                        detail.set(d);
+                }
+                // Hand-off steps 1-2: a waiting cloud row, once opened, is read for a request to
+                // run something locally: once per state, off the UI thread, never polled.
+                let want = sel.as_ref().and_then(|id| {
+                    let d = detail.peek();
+                    if d.0.as_ref() != Some(id) {
+                        return None;
                     }
-                    shown = sel;
+                    let vs = views.peek();
+                    let v = vs.iter().find(|v| &v.facts.id == id)?;
+                    let csid = v.cloud_session_id.clone()?;
+                    (v.facts.state == "cloud_waiting").then(|| {
+                        let at = d.1.events.last().map(|e| e.ts.unix_timestamp());
+                        (id.clone(), v.profile.clone(), csid, at)
+                    })
+                });
+                let key = want.as_ref().map(|w| (w.0.clone(), w.3));
+                if key.is_some() && key != asked_local {
+                    asked_local = key;
+                    let hook = super::hub().and_then(|x| x.local_request.clone());
+                    if let (Some((id, profile, csid, at)), Some(f)) = (want, hook) {
+                        let task = h.rt.spawn_blocking(move || f(&profile, &csid, at));
+                        spawn(async move {
+                            if let Ok(r) = tokio::task::unconstrained(task).await {
+                                let mut st = ui.write();
+                                if let Some(r) = r.clone() {
+                                    st.cloud_loop.found.insert(id.clone(), r);
+                                }
+                                if st.selected.as_ref() == Some(&id) {
+                                    st.cloud_loop.req = r.map(|r| (id.clone(), r));
+                                }
+                                let shown = crate::view::note_shown(&mut st, &id);
+                                drop(st);
+                                if let Some(e) = shown {
+                                    record_event(h, e);
+                                }
+                            }
+                        });
+                    }
+                }
+                // WP6: commits and files of the briefed selection (never on this thread).
+                let det_hook = super::hub().and_then(|x| x.detail.clone());
+                let det_due = detail_pass(
+                    &mut loader,
+                    det_t0.elapsed().as_millis() as u64,
+                    &mut det_rx,
+                    &det_tx,
+                    det_hook,
+                    h,
+                    sel.as_ref(),
+                    &views.peek(),
+                    &detail.peek(),
+                    &ui.peek(),
+                    lists_sig,
+                );
+                // The inbox lists waiting cloud rows that ask to run something locally: each is
+                // read once per opening (off the UI thread, at most a few), never polled.
+                if matches!(ui.peek().mode, Mode::Inbox) {
+                    let todo: Vec<_> = views
+                        .peek()
+                        .iter()
+                        .filter(|v| v.facts.state == "cloud_waiting")
+                        .filter_map(|v| {
+                            Some((
+                                v.facts.id.clone(),
+                                v.profile.clone(),
+                                v.cloud_session_id.clone()?,
+                            ))
+                        })
+                        .filter(|(id, ..)| !asked_inbox.contains(id))
+                        .take(crate::needs::MAX_PREFETCH)
+                        .collect();
+                    let hook = super::hub().and_then(|x| x.local_request.clone());
+                    for (id, profile, csid) in todo {
+                        asked_inbox.insert(id.clone());
+                        let Some(f) = hook.clone() else { continue };
+                        let task = h.rt.spawn_blocking(move || f(&profile, &csid, None));
+                        spawn(async move {
+                            if let Ok(Some(r)) = tokio::task::unconstrained(task).await {
+                                let mut st = ui.write();
+                                st.cloud_loop.found.insert(id.clone(), r);
+                                let shown = crate::view::note_shown(&mut st, &id);
+                                drop(st);
+                                if let Some(e) = shown {
+                                    record_event(h, e);
+                                }
+                            }
+                        });
+                    }
+                } else if !asked_inbox.is_empty() {
+                    asked_inbox.clear();
                 }
                 tick = tick.wrapping_add(1);
+                // P5: no fixed period. The loop sleeps until something happens (a bus event,
+                // terminal output for the pane, a UI change, a finished read, a window event)
+                // or the next real deadline (a countdown, a debounce, the 1 Hz fallback).
+                // Overlay: one relaxed load per pass while it is off.
+                let perf_on = crate::perf::enabled();
+                if perf_on {
+                    perf_win.tick(tick_at.elapsed());
+                    let now = std::time::Instant::now();
+                    if let Some(s) =
+                        perf_win.sample(now, Duration::from_secs(1), crate::perf::rss_mb())
+                    {
+                        ui.write().perf = Some(s);
+                    }
+                }
+                let typed_due = (!typed_seen.is_empty())
+                    .then(|| typed_at + Duration::from_millis(crate::wizard::SEARCH_DEBOUNCE_MS));
+                let query_due = (!query.is_empty()).then(|| query_at + Duration::from_millis(120));
+                let jump_left = if ui.peek().jumped {
+                    jumped_left.clamp(1, 250)
+                } else {
+                    0
+                };
+                data_due = false;
+                // Idle, nothing open and the watcher running: no 1 Hz pass. The next pass is
+                // the next minute (footer and rail ages), the next change of a shown session
+                // age, or an event. A selection, setup, a config edit, pending output, no
+                // watcher or a rule on age keep the 1 s pace.
+                let cap = if poll || sel.is_some() || cfg_edit.peek().is_some() || out_pending {
+                    LOOP_CAP
+                } else if let Some(d) = sh.tick_in() {
+                    // Setup's countdowns (toast, undo) and its 5 s re-check.
+                    d.clamp(Duration::from_millis(40), LOOP_CAP)
+                } else {
+                    let t = now();
+                    let dt = u64::try_from(t - views_at).unwrap_or(0);
+                    let mut s = 60 - u64::try_from(t.rem_euclid(60)).unwrap_or(0);
+                    let shown = age_shown_ids(&ui.peek());
+                    for v in views.peek().iter().filter(|v| shown(v)) {
+                        s = s.min(crate::model::age_flip_in(v.facts.age_secs + dt));
+                    }
+                    Duration::from_secs(s.max(1))
+                };
+                sleep_for = next_deadline(
+                    if perf_on {
+                        cap.min(Duration::from_secs(1))
+                    } else {
+                        cap
+                    },
+                    &[toast_left, moved_left, jump_left, seen_left],
+                    &[
+                        typed_due,
+                        query_due,
+                        det_due.map(|ms| det_t0 + Duration::from_millis(ms)),
+                    ],
+                );
+                let term_shown = sel.is_some();
                 // `unconstrained`: the winit loop runs inside one never-yielding `block_on` poll, so
                 // tokio's coop budget is never refilled; a budgeted timer would self-wake forever
                 // (UI thread spins, input dies) after ~128 ticks.
-                tokio::task::unconstrained(tokio::time::sleep(Duration::from_millis(40))).await;
+                let view_msg = tokio::task::unconstrained(async {
+                    tokio::select! {
+                        _ = tokio::time::sleep(sleep_for) => None,
+                        r = events.recv() => {
+                            woke = r.is_ok()
+                                || matches!(r, Err(tokio::sync::broadcast::error::RecvError::Lagged(_)));
+                            None
+                        }
+                        _ = LOOP_WAKE.notified() => None,
+                        _ = neil_core::activity::data_changed_ready() => {
+                            data_due = true;
+                            None
+                        }
+                        // Output for the shown pane: read it now. Output anywhere: the board
+                        // (search text, context use) is read within a second; until then
+                        // output does not wake the loop again.
+                        _ = neil_core::activity::output_ready(), if term_shown || !out_pending => {
+                            term_due |= term_shown;
+                            out_pending = true;
+                            None
+                        }
+                        _ = std::future::poll_fn(|cx| {
+                            let mut any = false;
+                            any |= board_job.poll_done(cx).is_ready();
+                            any |= detail_job.poll_done(cx).is_ready();
+                            any |= search_job.poll_done(cx).is_ready();
+                            any |= term_job.poll_done(cx).is_ready();
+                            any |= status_job.poll_done(cx).is_ready();
+                            any |= palette_job.poll_done(cx).is_ready();
+                            any |= edit_job.poll_done(cx).is_ready();
+                            if any { std::task::Poll::Ready(()) } else { std::task::Poll::Pending }
+                        }) => None,
+                        r = async {
+                            match views_rx.as_mut() {
+                                Some(rx) => rx.recv().await.ok(),
+                                None => std::future::pending().await,
+                            }
+                        } => r,
+                    }
+                })
+                .await;
+                if let Some(v) = view_msg {
+                    load_view(v, ui);
+                }
+                // At most one pass per frame (25 fps): a flood of output or UI writes never
+                // turns the loop into a busy one.
+                let gap = tick_at.elapsed();
+                if gap < Duration::from_millis(40) {
+                    tokio::task::unconstrained(tokio::time::sleep(Duration::from_millis(40) - gap))
+                        .await;
+                }
             }
         }
     });
 
+    let undo_shell = shell.clone();
+    let undo_cfg_edit = use_callback(move |()| {
+        let Some(snap) = cfg_edit.peek().clone() else {
+            return;
+        };
+        ui.write().toast = Some(match neil_core::onboard::snapshot::undo(&snap) {
+            Ok(()) => {
+                cfg_edit.set(None);
+                cfg_edit_changed.set(false);
+                cfg_diff.set(None);
+                undo_shell.refresh();
+                crate::Toast::ok("Config restored to how it was")
+            }
+            Err(e) => crate::Toast::error(format!("Config not restored — {e}")),
+        });
+    });
     let undo_km = keymap.clone();
     let cmd_shell = shell.clone();
+    let cmd_hub = hub_shell.clone();
     let dispatch = use_callback(move |a: Action| {
         let cmds = {
             let mut st = ui.write();
@@ -440,15 +1694,119 @@ pub fn App() -> Element {
             reduce(&mut st, a, &ctx)
         };
         let mut sh = cmd_shell.clone();
+        let mut hsh = cmd_hub.clone();
         for cmd in cmds {
             if matches!(cmd, Cmd::Refresh) {
                 kick += 1;
                 continue;
             }
+            if let Cmd::ReloadView(v) = cmd {
+                load_view(v, ui);
+                continue;
+            }
             // Setup and config commands: carried out by the setup shell, off the UI thread.
             match cmd {
                 Cmd::OpenSetup(step) => {
-                    sh.open(step);
+                    sh.open(step.map(crate::setup::page_of));
+                    continue;
+                }
+                Cmd::OpenSetupPage(p) => {
+                    sh.open(Some(p));
+                    continue;
+                }
+                Cmd::OpenIntegrations(id) => {
+                    hsh.open(id);
+                    continue;
+                }
+                Cmd::OpenAddTool => {
+                    hsh.open_add_tool();
+                    continue;
+                }
+                Cmd::OpenCharts => {
+                    super::chart::open(&mut ui.write());
+                    continue;
+                }
+                Cmd::OpenOrganize => {
+                    super::organize::open(ui);
+                    continue;
+                }
+                Cmd::OpenSlackThread(p) => {
+                    super::slack_thread::open(ui, p);
+                    continue;
+                }
+                Cmd::OpenFeedback => {
+                    super::feedback::open(ui);
+                    continue;
+                }
+                Cmd::OpenFeedbackDraft(id) => {
+                    super::feedback::open_draft(ui, id);
+                    continue;
+                }
+                Cmd::OpenCapabilities => {
+                    super::capabilities::open(&mut ui.write());
+                    continue;
+                }
+                Cmd::OpenCloudGuide => {
+                    super::cloud_guide::open(ui);
+                    continue;
+                }
+                c @ (Cmd::ConfigureWithClaude(_) | Cmd::ConfigureWithAgent) => {
+                    let env = |k: &str| std::env::var_os(k);
+                    let target = h
+                        .setup
+                        .as_ref()
+                        .and_then(|s| s.target.clone())
+                        .or_else(|| neil_core::config::user_config_path(&env));
+                    let origins = neil_core::config::load_outcome(
+                        &neil_core::config::default_paths_from(None, &env),
+                    )
+                    .map(|l| l.origins)
+                    .unwrap_or_default();
+                    let profile = ui.peek().profile.clone();
+                    let planned = match c {
+                        Cmd::ConfigureWithClaude(id) => {
+                            crate::configure::plan(id, &h.cfg, &profile, target, &origins)
+                        }
+                        _ => crate::configure::plan_agent(
+                            None,
+                            &h.cfg,
+                            &profile,
+                            target,
+                            std::env::current_exe().ok().as_deref(),
+                        ),
+                    };
+                    match planned {
+                        Err(e) => {
+                            ui.write().toast = Some(crate::Toast::warn(format!(
+                                "Configure with Claude not started: {e}"
+                            )));
+                        }
+                        Ok(p) => {
+                            let snap = p.snapshot;
+                            let task =
+                                h.rt.spawn(exec(h.orch.clone(), h.open.clone(), Cmd::Spawn(p.req)));
+                            ui.write().toast = Some(crate::Toast::ok("Starting Claude…"));
+                            spawn(async move {
+                                let res = match tokio::task::unconstrained(task).await {
+                                    Ok(r) => r,
+                                    Err(e) => Err(e.to_string()),
+                                };
+                                ui.write().toast = Some(match res {
+                                    Ok(()) => {
+                                        cfg_edit_changed.set(false);
+                                        cfg_edit.set(Some(snap));
+                                        crate::Toast::ok(
+                                            "Claude is configuring Neil in a new session",
+                                        )
+                                    }
+                                    Err(e) => crate::Toast::error(format!(
+                                        "Configure with Claude not started — {e}"
+                                    )),
+                                });
+                                kick += 1;
+                            });
+                        }
+                    }
                     continue;
                 }
                 Cmd::OpenConfigFile(line) => {
@@ -461,6 +1819,10 @@ pub fn App() -> Element {
                 }
                 Cmd::CheckConfig => {
                     sh.check_config();
+                    continue;
+                }
+                Cmd::ShowPaths => {
+                    sh.show_paths();
                     continue;
                 }
                 Cmd::DismissSetup => {
@@ -489,24 +1851,6 @@ pub fn App() -> Element {
                     Err(e) => crate::Toast::warn(format!("Plugin {plugin}: {e}")),
                 });
                 kick += 1;
-                continue;
-            }
-            // A Slack act may hit the network: it runs on the runtime, and its outcome (the
-            // app's own words, never message text or a token) comes back as a toast.
-            if let Cmd::Slack(act) = cmd {
-                let Some(sl) = h.slack.as_ref() else {
-                    continue;
-                };
-                let task = h.rt.spawn((sl.act)(act));
-                spawn(async move {
-                    let t = match tokio::task::unconstrained(task).await {
-                        Ok(Ok(m)) => crate::Toast::ok(m),
-                        Ok(Err(e)) => crate::Toast::error(view::slack_error(&e)),
-                        Err(e) => crate::Toast::error(format!("Slack: not done — {e}")),
-                    };
-                    ui.write().toast = Some(t);
-                    kick += 1;
-                });
                 continue;
             }
             // anu: switching identity and the preview are local and quick; only the post
@@ -573,7 +1917,7 @@ pub fn App() -> Element {
                     None => Err("Terminal not attached here — nothing to copy".to_string()),
                     Some(t) => {
                         let n = crate::search::line_count(&t);
-                        crate::clip::copy(&t)
+                        crate::clip::copy_wait(&t)
                             .map(|()| n)
                             .map_err(|e| format!("Not copied — {e}"))
                     }
@@ -613,7 +1957,7 @@ pub fn App() -> Element {
                     };
                     match text {
                         None => Err(none.to_string()),
-                        Some(t) => crate::clip::copy(&t)
+                        Some(t) => crate::clip::copy_wait(&t)
                             .map(|()| done)
                             .map_err(|e| format!("Not copied — {e}")),
                     }
@@ -642,15 +1986,167 @@ pub fn App() -> Element {
                 continue;
             }
             // claude.ai: the opener takes only a validated link; the toast names the profile.
-            if let Cmd::OpenClaude { link, profile } = cmd {
-                let res = (h.open)(&crate::BrowserLink::Claude(link.clone()));
-                ui.write().toast = Some(crate::profiles::opened(&link, &profile, res));
+            if let Cmd::OpenClaude { link, profile, by } = cmd {
+                // Starting the browser is a process spawn: off the UI thread.
+                let (open, l) = (h.open.clone(), link.clone());
+                let task =
+                    h.rt.spawn_blocking(move || open(&crate::BrowserLink::Claude(l), Some(&by)));
+                spawn(async move {
+                    let res = match tokio::task::unconstrained(task).await {
+                        Ok(r) => r,
+                        Err(e) => Err(e.to_string()),
+                    };
+                    ui.write().toast = Some(crate::profiles::opened(&link, &profile, res));
+                });
+                continue;
+            }
+            // Artifact page: the profile's browser, off the UI thread; Neil never renders it.
+            if let Cmd::OpenArtifact { link, profile } = cmd {
+                let (open, l, p) = (h.open.clone(), link.clone(), profile.clone());
+                let task =
+                    h.rt.spawn_blocking(move || open(&crate::BrowserLink::Artifact(l), Some(&p)));
+                spawn(async move {
+                    let res = match tokio::task::unconstrained(task).await {
+                        Ok(r) => r,
+                        Err(e) => Err(e.to_string()),
+                    };
+                    ui.write().toast = Some(match res {
+                        Ok(()) => crate::Toast::ok(format!(
+                            "Opened the artifact in the {profile} browser"
+                        )),
+                        Err(e) => crate::Toast::error(format!(
+                            "Not opened — {}",
+                            crate::view::clip(&neil_runner::Redactor::default().redact(&e), 120)
+                        )),
+                    });
+                });
+                continue;
+            }
+            // PR link: the same off-thread spawn as claude.ai (never on the UI thread).
+            if let Cmd::OpenPr(l) = cmd {
+                let (open, link) = (h.open.clone(), l.clone());
+                let task =
+                    h.rt.spawn_blocking(move || open(&crate::BrowserLink::Pr(link), None));
+                spawn(async move {
+                    let res = match tokio::task::unconstrained(task).await {
+                        Ok(r) => r,
+                        Err(e) => Err(e.to_string()),
+                    };
+                    ui.write().toast = Some(match res {
+                        Ok(()) => crate::Toast::ok(format!("Opened {} in the browser", l.label())),
+                        Err(e) => crate::Toast::error(format!(
+                            "Not opened — {}",
+                            crate::view::clip(&neil_runner::Redactor::default().redact(&e), 120)
+                        )),
+                    });
+                });
                 continue;
             }
             if let Cmd::RunWorkflow(n) = &cmd {
                 ui.write().toast = Some(match (h.run_workflow)(n) {
                     Ok(()) => crate::Toast::ok(format!("Workflow {n} started")),
                     Err(e) => crate::Toast::error(format!("Workflow {n} not started — {e}")),
+                });
+                continue;
+            }
+            if let Cmd::Record(e) = &cmd {
+                record_event(h, e.clone());
+                continue;
+            }
+            if let Cmd::HubKv(k, v) = &cmd {
+                if let Some(x) = super::hub() {
+                    let (set, k, v) = (x.set_kv.clone(), k.clone(), v.clone());
+                    h.rt.spawn_blocking(move || set(&k, &v));
+                }
+                continue;
+            }
+            // PR actions: GitHub is read on the runtime (read-only `gh` shapes); the wizard
+            // opens with the text once it is here. A failure is a toast, nothing starts.
+            if let Cmd::PrTask { kind, repo, number } = &cmd {
+                if let Some(x) = super::hub() {
+                    let fut = (x.pr_task)(*kind, repo.clone(), *number);
+                    let (task, repo, cfg) = (h.rt.spawn(fut), repo.clone(), h.cfg.clone());
+                    spawn(async move {
+                        match tokio::task::unconstrained(task).await {
+                            Ok(Ok(text)) => {
+                                crate::pr_task_ready(&mut ui.write(), &cfg, &repo, text)
+                            }
+                            Ok(Err(e)) => ui.write().toast = Some(crate::Toast::warn(e)),
+                            Err(_) => {
+                                ui.write().toast =
+                                    Some(crate::Toast::error("Could not read the pull request"));
+                            }
+                        }
+                    });
+                }
+                continue;
+            }
+            if let Cmd::Diary(c) = &cmd {
+                if let Some(x) = super::hub() {
+                    let (run, c) = (x.diary.clone(), c.clone());
+                    let task = h.rt.spawn_blocking(move || run(c));
+                    spawn(async move {
+                        let t = match tokio::task::unconstrained(task).await {
+                            Ok(Ok(m)) => crate::Toast::ok(m),
+                            Ok(Err(e)) => crate::Toast::error(e),
+                            Err(_) => crate::Toast::error("Diary write failed"),
+                        };
+                        ui.write().toast = Some(t);
+                        load_view(ViewId::Diary, ui);
+                    });
+                }
+                continue;
+            }
+            // The local terminal of the cloud hand-off lives here, not in the orchestrator.
+            if let Cmd::Local(c) = cmd {
+                let grid = view::term_grid(foot_w(), *win_h_px.peek());
+                let v = match &c {
+                    crate::view::LocalCmd::Capture { for_id: id, .. } => {
+                        views.peek().iter().find(|v| &v.facts.id == id).cloned()
+                    }
+                    _ => None,
+                };
+                super::terminal::exec(ui, handle(), c, grid, v);
+                continue;
+            }
+            // The helper runs off the UI thread (B9); the verdict comes back as a toast.
+            if let Cmd::CopyText(t) = cmd {
+                let task = h.rt.spawn_blocking(move || crate::clip::copy_wait(&t));
+                spawn(async move {
+                    ui.write().toast = Some(match tokio::task::unconstrained(task).await {
+                        Ok(Ok(())) => crate::Toast::ok("Copied"),
+                        Ok(Err(e)) => crate::Toast::warn(format!("Not copied — {e}")),
+                        Err(e) => crate::Toast::error(format!("Not copied — {e}")),
+                    });
+                });
+                continue;
+            }
+            // Starting the opener is a process spawn: off the UI thread.
+            if let Cmd::OpenPath(p) = cmd {
+                let task = h.rt.spawn_blocking(move || {
+                    super::setup::open_file_os(std::path::Path::new(&p), None)
+                });
+                spawn(async move {
+                    ui.write().toast = Some(match tokio::task::unconstrained(task).await {
+                        Ok(Ok(())) => crate::Toast::ok("Opened"),
+                        Ok(Err(e)) => crate::Toast::warn(format!("Not opened — {e}")),
+                        Err(e) => crate::Toast::error(format!("Not opened — {e}")),
+                    });
+                });
+                continue;
+            }
+            if let Cmd::Attach(id, clipboard) = &cmd {
+                super::attach::exec(ui, h, id.clone(), *clipboard);
+                continue;
+            }
+            if let Cmd::OpenMemory(id) = &cmd {
+                super::memory::open(&mut ui.write(), id);
+                continue;
+            }
+            if let Cmd::SubPause(id, p) = &cmd {
+                ui.write().toast = Some(match (h.sub_pause)(id, *p) {
+                    Ok(m) => crate::Toast::ok(m),
+                    Err(e) => crate::Toast::error(format!("Subscription {id}: {e}")),
                 });
                 continue;
             }
@@ -678,6 +2174,15 @@ pub fn App() -> Element {
         }
     });
 
+    // The UI loop sleeps until something happens: any change of the state it reads wakes it
+    // (the effect subscribes only itself, so this adds no render).
+    use_effect(move || {
+        let _ = ui.read();
+        let _ = kick.read();
+        let _ = cfg_edit.read();
+        LOOP_WAKE.notify_one();
+    });
+
     // `--inbox`: once the first board is in, open the inbox through the ordinary action
     // (top row selected, answers held like after any move the app makes).
     use_effect(move || {
@@ -689,10 +2194,25 @@ pub fn App() -> Element {
         }
     });
 
+    // Terminal focus: keys, pastes and wheel reports to the PTY, in order (one writer task;
+    // a task per key could reorder fast typing).
+    let keys_tx = use_hook(|| {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(SessionId, Vec<u8>)>();
+        let o = h.orch.clone();
+        h.rt.spawn(async move {
+            while let Some((id, b)) = rx.recv().await {
+                let _ = o.send_keys(&id, &b, Surface::Local).await;
+            }
+        });
+        tx
+    });
+    let wheel_tx = keys_tx.clone();
+
     // Keys come from the window, not the DOM: blitz only delivers `keydown` to the focused
     // node and loses that focus after pointer clicks, which would leave the keyboard dead.
     let km = keymap.clone();
     let key_shell = shell.clone();
+    let key_hub = hub_shell.clone();
     let mut mods = use_signal(|| (false, false, false));
     let mut meta = use_signal(|| false);
     // Pointer position in logical px, to know which pane the wheel is over.
@@ -711,36 +2231,72 @@ pub fn App() -> Element {
                 MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
                 _ => 0.0,
             };
-            if notches == 0.0 || !matches!(ui.peek().mode, Mode::Normal) || ui.peek().help {
+            let focus = match &ui.peek().mode {
+                Mode::Terminal { id } => Some(id.clone()),
+                _ => None,
+            };
+            if notches == 0.0
+                || !(matches!(ui.peek().mode, Mode::Normal) || focus.is_some())
+                || ui.peek().help
+            {
                 return;
             }
             let up = notches > 0.0;
             let steps = (notches.abs().ceil() as i32).clamp(1, 10) * view::WHEEL_ROWS;
             let z = ui.peek().zoom;
-            let (x, _) = *pointer.lock().unwrap_or_else(|e| e.into_inner());
-            let x = crate::zoom::unzoom(x, z);
-            let rail = if fit.peek().compact {
-                200.0
-            } else {
-                crate::Layout::LEFT_PX as f32
-            };
+            let (x, y) = *pointer.lock().unwrap_or_else(|e| e.into_inner());
+            let (x, y) = (crate::zoom::unzoom(x, z), crate::zoom::unzoom(y, z));
+            let rail = fit.peek().left as f32;
             let sz = wheel_win.surface_size();
             let w = crate::zoom::unzoom(sz.width as f32 / wheel_win.scale_factor() as f32, z);
-            let inspector = fit.peek().inspector && x > w - crate::Layout::RIGHT_PX as f32;
+            let inspector = fit.peek().inspector && x > w - fit.peek().right as f32;
             if x < rail {
                 let px = *fleet_px.peek();
                 view::scroll_fleet(&mut ui.write(), px, if up { -steps } else { steps });
             } else if inspector {
                 dispatch.call(Action::InspScroll(if up { -steps } else { steps }));
             } else {
+                // Terminal focus and the application asked for the mouse (a full-screen
+                // UI scrolling itself): the wheel is reported to it. Else Neil's scrollback.
+                if let Some(id) = focus {
+                    let h_px = sz.height as f32 / wheel_win.scale_factor() as f32;
+                    let h_px = crate::zoom::unzoom(h_px, z);
+                    let (col, row) = view::term_cell(w, h_px, x, y);
+                    let modes = h.orch.input_modes(&id).unwrap_or_default();
+                    if let Some(b) = crate::termkeys::encode_wheel(up, col, row, modes) {
+                        let n = (notches.abs().ceil() as usize).clamp(1, 5);
+                        let _ = wheel_tx.send((id, b.repeat(n)));
+                        return;
+                    }
+                }
                 dispatch.call(Action::ScrollTerm(if up { steps } else { -steps }));
             }
         }
-        WindowEvent::Focused(f) => neil_core::notify_rt::set_focused(*f),
+        WindowEvent::Focused(f) => {
+            neil_core::notify_rt::set_focused(*f);
+            let a = neil_core::activity::get();
+            neil_core::activity::set(neil_core::activity::Activity { focused: *f, ..a });
+            LOOP_WAKE.notify_one();
+        }
+        WindowEvent::Occluded(o) => {
+            let a = neil_core::activity::get();
+            neil_core::activity::set(neil_core::activity::Activity { visible: !*o, ..a });
+            LOOP_WAKE.notify_one();
+        }
+        // The loop sizes the panes and the PTY from the window: a new size wakes it.
+        WindowEvent::SurfaceResized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+            LOOP_WAKE.notify_one();
+        }
         WindowEvent::ModifiersChanged(m) => {
+            // Written only on change: each signal write repaints the whole window.
             let s = m.state();
-            mods.set((s.control_key(), s.shift_key(), s.alt_key()));
-            meta.set(s.meta_key());
+            let now = (s.control_key(), s.shift_key(), s.alt_key());
+            if *mods.peek() != now {
+                mods.set(now);
+            }
+            if *meta.peek() != s.meta_key() {
+                meta.set(s.meta_key());
+            }
         }
         WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
             let name = match &event.logical_key {
@@ -763,12 +2319,64 @@ pub fn App() -> Element {
                     return;
                 }
             }
-            // Super / Cmd chords are the system's (zoom aside, handled above): never keys here.
-            if *meta.peek() {
+            let mut c = KeyChord::from_key_name(&name, ctrl, shift, alt);
+            // Cmd chords (macOS) are the system's, except in a text field, where the usual
+            // editing ones (a c x v z, arrows, backspace) are its own: mapped to ctrl / home / end.
+            let mut is_meta = *meta.peek();
+            let text_open = {
+                let st = ui.peek();
+                crate::textfield::is_active(&st) || matches!(st.mode, Mode::ViewEdit)
+            };
+            if is_meta && text_open {
+                match crate::textfield::cmd_chord(&c.key, c.shift, c.alt) {
+                    Some(m) => {
+                        c = m;
+                        is_meta = false;
+                    }
+                    None => return,
+                }
+            }
+            let (ctrl, shift, alt) = (c.ctrl, c.shift, c.alt);
+            // Go to a view: before every overlay and terminal focus (plan 3 §3.1). The
+            // overlays stay open over the new view; terminal focus ends.
+            // (The view is copied out first: no borrow of the state may live across the
+            // dispatch, which writes it.)
+            let on_view = ui.peek().view;
+            if (ctrl || alt)
+                && !is_meta
+                && !(text_open && crate::textfield::is_edit_chord(&c))
+                && !event.repeat
+                && let Some(a @ Action::GoView(_)) = km.resolve_for(&c, &Mode::Normal, on_view)
+            {
+                dispatch.call(a);
                 return;
             }
-            let c = KeyChord::from_key_name(&name, ctrl, shift, alt);
+            let focus = match &ui.peek().mode {
+                Mode::Terminal { id } => Some(id.clone()),
+                _ => None,
+            };
+            // Super / Cmd chords are the system's (zoom aside, handled above): never keys here,
+            // except Cmd+V, a paste into the focused terminal.
+            if is_meta && !(focus.is_some() && c.key == "v") {
+                return;
+            }
             let typed = event.text.as_deref();
+            // The large image preview is modal: Esc, Enter or Space closes it.
+            if ui.peek().attach.viewing.is_some() {
+                if matches!(c.key.as_str(), "esc" | "enter" | "space") {
+                    ui.write().attach.viewing = None;
+                }
+                return;
+            }
+            // The result preview is modal: Enter sends (copy + claude.ai), Esc sends nothing.
+            if ui.peek().cloud_loop.preview.is_some() {
+                match c.key.as_str() {
+                    "enter" if !ctrl && !alt => dispatch.call(Action::LocalReturn),
+                    "esc" => dispatch.call(Action::LocalPreviewClose),
+                    _ => {}
+                }
+                return;
+            }
             // "Explain a setting": typing filters, Esc closes.
             let q = explain.peek().clone();
             if let Some(mut q) = q {
@@ -794,6 +2402,39 @@ pub fn App() -> Element {
             if sh.key(&c, typed) {
                 return;
             }
+            // The integrations hub is modal too.
+            if key_hub.clone().key(&c, typed) {
+                return;
+            }
+            // So is the cloud guide.
+            if super::cloud_guide::key(ui, &c, &dispatch) {
+                return;
+            }
+            // So is "What can I do" (its chord closes nothing: Esc does).
+            if super::feedback::key(&mut ui, &c, typed) {
+                return;
+            }
+            if super::memory::key(&mut ui, &c, &dispatch) {
+                return;
+            }
+            if super::updates::key(&mut ui, &c, &dispatch) {
+                return;
+            }
+            if super::artifacts::key(&mut ui, &c, &dispatch) {
+                return;
+            }
+            if super::chart::key(&mut ui, &c) {
+                return;
+            }
+            if super::organize::key(ui, &c) {
+                return;
+            }
+            if super::slack_thread::key(ui, &c, typed) {
+                return;
+            }
+            if super::capabilities::key(&mut ui, &c, typed, &dispatch, &h.rt) {
+                return;
+            }
             // The safe-mode panel (S06): its own keys, modal while open.
             if *safe_open.peek() && ui.peek().safe_mode.is_some() {
                 let (pending, backup) = ui
@@ -803,6 +2444,7 @@ pub fn App() -> Element {
                     .map_or((false, false), |s| (s.pending.is_some(), s.has_backup));
                 match c.key.as_str() {
                     _ if ctrl || alt => {}
+                    "f" => dispatch.call(Action::OpenSetupPage(neil_core::onboard::Page::Config)),
                     "e" => dispatch.call(Action::OpenConfigFile),
                     "r" => sh.check_config(),
                     "b" if backup => sh.restore_backup(),
@@ -814,6 +2456,185 @@ pub fn App() -> Element {
                             dispatch.call(Action::QuickFix(n));
                         }
                     }
+                }
+                return;
+            }
+            // Every text field (new session, palette, prompts, filter, search, help search) is a
+            // `LineEdit`: its editing keys win over the keymap, so no editing chord can reach a
+            // global shortcut. What the field does not use (up / down / tab for the choice list,
+            // `→` at the end of the wizard's text) falls through to the keymap below.
+            if text_open {
+                let help = {
+                    let st = ui.peek();
+                    st.help && matches!(st.mode, Mode::Normal)
+                };
+                // Behind the help overlay its own close / page keys come first.
+                let own = help
+                    && km
+                        .resolve_meta(&c, &ui.peek(), event.repeat, false)
+                        .is_some();
+                if !own {
+                    use crate::textfield::EditResult as R;
+                    let r = crate::textfield::edit_key(&mut ui.write(), &c, typed);
+                    match r {
+                        R::Handled => return,
+                        R::Do(a) => {
+                            // A held key only repeats movement, never an answer.
+                            if !event.repeat || matches!(a, Action::ChoiceNext | Action::ChoicePrev)
+                            {
+                                dispatch.call(a);
+                            }
+                            return;
+                        }
+                        R::Paste => {
+                            let task = h.rt.spawn_blocking(|| {
+                                crate::clip::paste_max(16 * 1024).map(|t| t.to_string())
+                            });
+                            spawn(async move {
+                                match tokio::task::unconstrained(task).await {
+                                    Ok(Ok(t)) => crate::textfield::paste(&mut ui.write(), &t),
+                                    Ok(Err(e)) => {
+                                        ui.write().toast = Some(crate::Toast::warn(format!(
+                                            "Nothing pasted — {e}"
+                                        )))
+                                    }
+                                    Err(_) => {}
+                                }
+                            });
+                            return;
+                        }
+                        R::Pass => {}
+                    }
+                }
+            }
+            // A view's field in edit (its filter, a form field) takes every key; Ctrl+V and
+            // Ctrl+Shift+V paste into it.
+            if matches!(ui.peek().mode, Mode::ViewEdit) {
+                if (ctrl && !alt && c.key == "v") || (shift && !ctrl && c.key == "insert") {
+                    let task =
+                        h.rt.spawn_blocking(|| crate::clip::paste_max(4096).map(|t| t.to_string()));
+                    spawn(async move {
+                        match tokio::task::unconstrained(task).await {
+                            Ok(Ok(t)) => crate::views::edit_paste(&mut ui.write(), &t),
+                            Ok(Err(e)) => {
+                                ui.write().toast =
+                                    Some(crate::Toast::warn(format!("Nothing pasted — {e}")))
+                            }
+                            Err(_) => {}
+                        }
+                    });
+                } else {
+                    let mut w = ui.write();
+                    crate::views::edit_key(&mut w, &c, typed);
+                    if let Some(y) = crate::views::edit_yank(&mut w) {
+                        // Never waits: the helper runs on its own thread.
+                        let _ = crate::clip::copy(&y);
+                    }
+                }
+                return;
+            }
+            // Terminal focus: every key is the session's but the leave key; Ctrl+Shift+V /
+            // Cmd+V paste and Ctrl+Shift+C copies the page (terminal-emulator chords: the
+            // application gets the same byte for Ctrl+Shift+<key> as for Ctrl+<key>).
+            if let Some(id) = focus {
+                if km.resolve_meta(&c, &ui.peek(), event.repeat, false) == Some(Action::TermLeave) {
+                    dispatch.call(Action::TermLeave);
+                    return;
+                }
+                // A shell tab (or a cloud session's shell): keys go to the user's shell.
+                let agent = h.orch.is_live(&id);
+                if let Some(sh) = super::terminal::shown(&ui.peek(), &id, agent) {
+                    if c.key == "enter" && ctrl && !alt {
+                        dispatch.call(Action::LocalResult);
+                        return;
+                    }
+                    let modes = sh.modes();
+                    if (ctrl && shift && !alt || is_meta) && c.key == "v" {
+                        let task = h.rt.spawn_blocking(move || {
+                            let t = crate::clip::paste_max(crate::clip::TERM_PASTE_MAX)
+                                .map_err(|e| format!("Nothing pasted — {e}"))?;
+                            sh.write(&crate::termkeys::encode_paste(&t, sh.modes()));
+                            Ok::<(), String>(())
+                        });
+                        spawn(async move {
+                            if let Ok(Err(e)) = tokio::task::unconstrained(task).await {
+                                ui.write().toast = Some(crate::Toast::warn(e));
+                            }
+                        });
+                        return;
+                    }
+                    let m = crate::termkeys::Mods { ctrl, shift, alt };
+                    let alt_is_meta = !cfg!(target_os = "macos");
+                    if let Some(b) =
+                        crate::termkeys::encode_key(&name, typed, m, modes, alt_is_meta)
+                    {
+                        if ui.peek().term_back > 0 {
+                            dispatch.call(Action::TermLive);
+                        }
+                        sh.write(&b);
+                    }
+                    return;
+                }
+                let Some(modes) = h.orch.input_modes(&id) else {
+                    dispatch.call(Action::TermLeave);
+                    ui.write().toast = Some(crate::Toast::warn(
+                        "The session is not running here any more — left the terminal",
+                    ));
+                    return;
+                };
+                let chord = ctrl && shift && !alt;
+                if (chord || is_meta) && c.key == "v" {
+                    let (o, tx) = (h.orch.clone(), keys_tx.clone());
+                    let img_id = id.clone();
+                    let task = h.rt.spawn_blocking(move || {
+                        // An image on the clipboard is attached (like the CLI's own image
+                        // paste); otherwise the text is pasted.
+                        if let Ok(Some(png)) =
+                            crate::clip::paste_image(crate::attach::MAX_FILE_BYTES)
+                        {
+                            return Ok(Some(png));
+                        }
+                        let t = crate::clip::paste_max(crate::clip::TERM_PASTE_MAX)
+                            .map_err(|e| format!("Nothing pasted — {e}"))?;
+                        // The modes as they are when the text arrives.
+                        let modes = o.input_modes(&id).unwrap_or(modes);
+                        let _ = tx.send((id, crate::termkeys::encode_paste(&t, modes)));
+                        Ok::<Option<Vec<u8>>, String>(None)
+                    });
+                    spawn(async move {
+                        match tokio::task::unconstrained(task).await {
+                            Ok(Err(e)) => ui.write().toast = Some(crate::Toast::warn(e)),
+                            Ok(Ok(Some(png))) => {
+                                super::attach::stage(ui, h, img_id, super::attach::Source::Png(png))
+                            }
+                            _ => {}
+                        }
+                    });
+                    return;
+                }
+                if chord && c.key == "c" {
+                    dispatch.call(Action::CopyTerm);
+                    return;
+                }
+                let m = crate::termkeys::Mods { ctrl, shift, alt };
+                let alt_is_meta = !cfg!(target_os = "macos");
+                if let Some(b) = crate::termkeys::encode_key(&name, typed, m, modes, alt_is_meta) {
+                    // Typing goes to the live screen: leave any history view.
+                    if ui.peek().term_back > 0 {
+                        dispatch.call(Action::TermLive);
+                    }
+                    // Enter sends the staged attachments with the message: their paths go
+                    // on the prompt line first (one bracketed paste), then the Enter.
+                    if c.key == "enter"
+                        && !ctrl
+                        && !alt
+                        && !shift
+                        && !ui.peek().attach.staged_for(&id).is_empty()
+                        && let Some(p) = super::attach::take_for_send(&mut ui.write(), &id, modes)
+                    {
+                        let _ = keys_tx.send((id.clone(), p));
+                    }
+                    let _ = keys_tx.send((id, b));
                 }
                 return;
             }
@@ -830,30 +2651,8 @@ pub fn App() -> Element {
                 return;
             }
             let action = km.resolve_meta(&c, &ui.peek(), event.repeat, false);
-            match action {
-                Some(a) => dispatch.call(a),
-                // Backspace on an empty wizard input steps back.
-                None if c.key == "backspace"
-                    && !event.repeat
-                    && matches!(ui.peek().mode, Mode::Wizard)
-                    && ui.peek().input.is_empty() =>
-                {
-                    dispatch.call(Action::WizardBack)
-                }
-                None if c.key == "backspace" => backspace(&mut ui.write()),
-                // Behind the help overlay a key that is not close / page is search text
-                // (never on auto-repeat: a held `?` must not write into the search).
-                None if !ctrl
-                    && !alt
-                    && (!matches!(ui.peek().mode, Mode::Normal)
-                        || (ui.peek().help && !event.repeat)) =>
-                {
-                    let text = event.text.as_deref().unwrap_or_default();
-                    if !text.is_empty() && !text.chars().any(char::is_control) {
-                        type_text(&mut ui.write(), text);
-                    }
-                }
-                None => {}
+            if let Some(a) = action {
+                dispatch.call(a);
             }
         }
         _ => {}
@@ -864,14 +2663,27 @@ pub fn App() -> Element {
     let view = sel
         .as_ref()
         .and_then(|id| views.read().iter().find(|v| &v.facts.id == id).cloned());
-    let det = detail.read().clone();
+    let det = {
+        let d = detail.read();
+        if d.0 == sel {
+            d.1.clone()
+        } else {
+            SessionDetail {
+                now: d.1.now,
+                ..SessionDetail::default()
+            }
+        }
+    };
     let live = view.is_some() && det.live;
     let hdr = view.as_ref().map(header);
+    // Round 3: a selected rail line that is not a session shows its table (WP7).
+    let table_now = crate::table::for_state(&st);
     // Fitted to the window: whole quiet chips go before anything is clipped.
     let bar = crate::hints::fit_top_bar(view::top_bar_for(&st), foot_w());
     // Only the rows of the visible window are annotated and rendered.
     let mut rows = view::fleet_window_at(view::fleet_rows_for(&st), fleet_px(), st.fleet_top);
     view::annotate_rows(&mut rows.rows, &views.read(), det.now, &st.moved);
+    view::annotate_tokens(&mut rows.rows, &st.board, &st.tokens, det.now);
     crate::profiles::tag_rows(&mut rows.rows, &views.read(), &st);
     let inbox = matches!(st.mode, Mode::Inbox).then(|| {
         let vs = views.read();
@@ -880,14 +2692,15 @@ pub fn App() -> Element {
         crate::inbox::inbox_view(&st, &vs, &screen, &live, &keymap, now())
     });
     let notices = view::notices_view(&st, det.now.max(now()));
-    let slack = view::slack_threads_view(&st, det.now.max(now()));
+    let updates_view = super::updates::screen_view(&st);
+    let artifacts_view = super::artifacts::screen_view(&st);
     let anu = view::anu_view(&st);
     let theme = if st.light_theme { " theme-light" } else { "" };
     let palette = view::palette_view(&st, &keymap);
     let wf_log = st.wf_log_open.then(|| st.wf_log.clone());
     let confirm = view::confirm_view(&st);
     let why = (st.why && view.is_some()).then(|| view::why_view(&det.why, 6));
-    let acts = view
+    let mut acts = view
         .as_ref()
         .map(|v| view::session_actions(v, &h.cfg, &keymap, det.now, st.why))
         .unwrap_or_default()
@@ -899,21 +2712,142 @@ pub fn App() -> Element {
             c
         })
         .collect::<Vec<_>>();
+    // A live Claude session: its slash commands (the palette, with `/` typed).
+    if live
+        && view
+            .as_ref()
+            .is_some_and(|v| v.agent == neil_core::local::Agent::Claude)
+    {
+        acts.push(view::Choice {
+            keys: keymap.key_for(&Action::SlashPicker).unwrap_or_default(),
+            label: "/ Commands".into(),
+            action: Action::SlashPicker,
+            primary: false,
+        });
+    }
     let fit = fit();
+    // A view other than Sessions draws from its screen; its footer is its own.
+    let screen = (st.view != ViewId::Sessions).then(|| crate::views::screen(&st, st.view, &keymap));
+    // WP8: one age per source at the right; at most 6 hints in the room left.
+    let ages = st.source_ages.clone();
+    let ages_px: f32 = ages
+        .iter()
+        .map(|(t, _)| t.chars().count() as f32 * 6.6 + 16.0)
+        .sum();
     let foot = crate::hints::fit_hints(
-        view::footer_hints(&st, &keymap, &h.cfg, view.as_ref(), live),
+        {
+            let mut hs = match &screen {
+                Some(s) if !matches!(st.mode, Mode::ViewEdit) => s.footer.clone(),
+                _ => view::footer_hints(&st, &keymap, &h.cfg, view.as_ref(), live),
+            };
+            hs.truncate(crate::hints::MAX_FOOTER_HINTS);
+            hs
+        },
         view::mode_label(&st),
-        foot_w(),
+        (foot_w() - ages_px).max(200.0),
         true,
     );
+    // Cloud hand-off: the request card and the local terminal of the selected session.
+    let local_card = view
+        .as_ref()
+        .and_then(|v| view::local_card(&st, v, &keymap));
+    let shell_tabs = sel
+        .as_ref()
+        .filter(|id| st.shells.has(id) || st.shells.selected(id) == crate::shells::TermTab::History)
+        .map(|id| {
+            (
+                st.shells.tabs(id).to_vec(),
+                st.shells.selected(id),
+                st.shells.full(id).is_none(),
+            )
+        });
+    let local_on = shell_tabs.is_some();
+    // The History tab replaces the terminal with the list (the selected session's).
+    let history_v = sel
+        .as_ref()
+        .filter(|id| st.shells.selected(id) == crate::shells::TermTab::History)
+        .filter(|id| st.shells.history.for_id.as_ref() == Some(*id))
+        .map(|id| (st.shells.history.clone(), st.shells.tabs(id).to_vec()));
+    // Attachments: a local session whose terminal runs here (not the hand-off shell).
+    let attach_to = view
+        .as_ref()
+        .filter(|v| live && !local_on && v.location == neil_core::local::Location::Local)
+        .map(|v| v.facts.id.clone());
+    let staged = attach_to
+        .as_ref()
+        .map(|id| st.attach.staged_for(id).to_vec())
+        .unwrap_or_default();
+    let shown_imgs = sel
+        .as_ref()
+        .and_then(|id| st.attach.shown.get(id).cloned())
+        .unwrap_or_default();
+    let viewing = st.attach.viewing.clone();
+    let drop_hover = st.attach.hover && attach_to.is_some();
+    let preview = st.cloud_loop.preview.clone();
+    // Vitals (3.1) shows the context as a bar: the text row is not repeated in the card.
+    // Round 3 §3.3: a session without a live terminal here gets the brief.
+    let briefed = st.view == ViewId::Sessions
+        && view
+            .as_ref()
+            .is_some_and(|v| local_card.is_none() && crate::brief::applies(v, live, local_on));
+    let vitals = view
+        .as_ref()
+        .filter(|_| !briefed)
+        .and_then(|v| crate::vitals::vitals(&det, v.facts.context));
     let details = view
         .as_ref()
         .map(|v| {
             let mut d = view::session_details(v, live);
+            if vitals.as_ref().is_some_and(|x| x.context.is_some()) {
+                d.retain(|(k, _)| k != "Context");
+            }
             crate::profiles::detail_rows(&mut d, v, &st);
+            let extra = crate::views::diary::sessions::rows(
+                &st,
+                v.facts.id.as_str(),
+                v.location == neil_core::Location::Cloud,
+                &det.events,
+                det.now,
+            );
+            crate::views::diary::sessions::insert(&mut d, extra);
             d
         })
         .unwrap_or_default();
+    // Brief inspector (§3.4, D17): facts with a value only; pin, snooze and `.` stay.
+    let details = match view.as_ref().filter(|_| briefed) {
+        Some(v) => {
+            let parent = v.parent.as_ref().and_then(|p| {
+                views
+                    .read()
+                    .iter()
+                    .find(|x| &x.facts.id == p)
+                    .map(|x| x.title.clone())
+            });
+            let asked = matches!(v.facts.state.as_str(), "needs_me" | "cloud_waiting")
+                .then(|| format!("{} ago", crate::model::fmt_age(v.facts.age_secs)));
+            crate::brief::facts(v, &det, parent.as_deref(), asked)
+        }
+        None => details,
+    };
+    // D20: under 1100 px the inspector is one context line under the brief header.
+    let brief_context = (briefed && !fit.inspector).then(|| {
+        let mut parts: Vec<String> = details
+            .iter()
+            .filter(|(k, _)| k != "Parent")
+            .map(|(k, v)| match k.as_str() {
+                "Started" => format!("started {v}"),
+                "Asked" => format!("asked {v}"),
+                _ => v.clone(),
+            })
+            .collect();
+        if let Some(v) = view.as_ref().filter(|v| !v.profile.is_empty()) {
+            parts.push(crate::profiles::label_of(&st, &v.profile));
+        }
+        parts.join(" · ")
+    });
+    if briefed {
+        acts.retain(|c| matches!(c.action, Action::TogglePin | Action::Snooze));
+    }
     let attention: Vec<String> = view
         .as_ref()
         .map(|v| {
@@ -923,6 +2857,8 @@ pub fn App() -> Element {
                 .collect()
         })
         .unwrap_or_default();
+    // The brief's chip already says why it waits (D17: one place per fact).
+    let attention = if briefed { vec![] } else { attention };
     let mut prs = view::pr_cards(&det.prs, &h.cfg, det.now);
     for c in &mut prs {
         // Read-only: what the repo's policy would allow; the write path decides again.
@@ -945,6 +2881,26 @@ pub fn App() -> Element {
         &tl.iter().map(|t| !t.detail.is_empty()).collect::<Vec<_>>(),
     );
     crate::narro::insert_blocks(&mut blocks, crate::narro::blocks(&checks));
+    let results = sel
+        .as_ref()
+        .map(|id| crate::updates::session_cards(&st, id.as_str(), det.now.max(now())))
+        .unwrap_or_default();
+    crate::narro::insert_blocks(&mut blocks, crate::updates::blocks(&results));
+    let artifacts = sel
+        .as_ref()
+        .map(|id| crate::artifacts::session_rows(&st, id.as_str(), now()))
+        .unwrap_or_default();
+    crate::artifacts::insert_blocks(&mut blocks, crate::artifacts::blocks(&artifacts));
+    if briefed {
+        // D17: no row without a fact ("No pull request tracked").
+        blocks.retain(|(b, _)| !matches!(b, view::InspBlock::PrNone));
+    }
+    if let Some(v) = &vitals {
+        blocks.insert(
+            0,
+            (view::InspBlock::Vitals, crate::vitals::height(v) * 1.04),
+        );
+    }
     let (page, top) = view::inspector_page(&blocks, st.insp_top, insp_px());
     if top != st.insp_top {
         // A scroll position is view state: write the clamped value back.
@@ -955,9 +2911,14 @@ pub fn App() -> Element {
         });
     }
     let prompt = view::prompt_view(&st, &h.cfg);
-    let wizard_problem = crate::wizard::inline_problem(&st, &h.cfg);
+    // A hub view draws the open prompt (topic, learning, note…) in its own center pane.
+    let screen = screen.map(|mut s| {
+        s.prompt = prompt.clone();
+        s
+    });
+    let new_session = crate::wizard::form_view(&st, &h.cfg);
     let help = (st.help && matches!(st.mode, Mode::Normal))
-        .then(|| crate::help::view(&keymap, &h.cfg, &st.help_query, st.help_page, win_h_px()));
+        .then(|| crate::help::view_in(&keymap, &h.cfg, &st, st.help_page, win_h_px()));
     if let Some(page) = help.as_ref().map(|v| v.page).filter(|p| *p != st.help_page) {
         // The page is clamped against the real content and written back.
         spawn(async move {
@@ -971,7 +2932,107 @@ pub fn App() -> Element {
     let decision = view.as_ref().and_then(|v| {
         view::decision_view(v, snap.as_ref().map(|t| t.text.as_str()), live, &keymap)
     });
+    // D1: the selected answer option, shown on the card; `Enter` sends it.
+    let pick = crate::brief::pick_for(&st.pick, sel.as_ref());
+    let decision = decision.map(|mut d| {
+        use crate::brief::Pick;
+        for c in d
+            .choices
+            .iter_mut()
+            .filter(|c| c.action == Action::AnswerEnter)
+        {
+            c.label = match pick {
+                Some(Pick::Option(n)) => format!("send “{n}”"),
+                Some(Pick::Default) => "send the default".into(),
+                None => "select (Enter again sends)".into(),
+            };
+        }
+        if let Some(Pick::Option(n)) = pick {
+            for o in &mut d.options {
+                o.current = o
+                    .label
+                    .split_once(". ")
+                    .and_then(|(k, _)| k.trim().parse::<u8>().ok())
+                    == Some(n);
+            }
+        }
+        d
+    });
+    // WP6: the loader's lists for this selection (a skeleton until they land: same height).
+    let brief_lists = view
+        .as_ref()
+        .filter(|_| briefed)
+        .map(|v| {
+            use crate::brief::{Lists, Load};
+            use neil_core::detail::Block;
+            let n = if foot_w() >= crate::model::Layout::WIDE_FROM_PX as f32 {
+                crate::brief::LIST_ROWS_WIDE
+            } else {
+                crate::brief::LIST_ROWS
+            };
+            let got = lists_sig.read();
+            let mut l = match (got.0.as_ref() == sel.as_ref(), &got.1) {
+                (true, Block::Ready(x)) => {
+                    let mut l = Lists::from_detail(x, det.now);
+                    l.commits.truncate(n);
+                    l.files.truncate(n);
+                    l
+                }
+                (true, Block::Failed { cause }) => Lists {
+                    load: Load::Failed(cause.clone()),
+                    ..Lists::default()
+                },
+                (true, Block::Loading) => Lists {
+                    load: Load::Loading,
+                    ..Lists::default()
+                },
+                // Not published yet for this selection: loading if there is anything to load.
+                (false, _) => Lists {
+                    load: if super::hub().is_some_and(|x| x.detail.is_some())
+                        && crate::brief::detail_target(v, &det).is_some()
+                    {
+                        Load::Loading
+                    } else {
+                        Load::Idle
+                    },
+                    ..Lists::default()
+                },
+            };
+            l.recap = crate::brief::recap_of(&det.events);
+            l
+        })
+        .unwrap_or_default();
+    let brief_v = view.as_ref().filter(|_| briefed).map(|v| {
+        crate::brief::brief(
+            v,
+            &det,
+            &crate::brief::Ctx {
+                km: &keymap,
+                cfg: &h.cfg,
+                lists: &brief_lists,
+                screen: snap.as_ref().map(|t| t.text.as_str()),
+                live,
+                pick,
+            },
+        )
+    });
+    // What `Enter` does on this brief, for the reducer (written back like a scroll clamp).
+    let primary = view.as_ref().filter(|_| briefed).and_then(|v| {
+        let s = crate::brief::state(v, &det, live);
+        crate::brief::primary_of(s, v, &det, &h.cfg).map(|(p, _)| (v.facts.id.clone(), p))
+    });
+    if primary != st.brief_primary {
+        spawn(async move {
+            if ui.peek().brief_primary != primary {
+                ui.write().brief_primary = primary;
+            }
+        });
+    }
     let toast = st.toast.clone();
+    let since_left = st
+        .since_left
+        .clone()
+        .filter(|_| st.view == ViewId::Sessions);
     let setup_view = setup_sig
         .read()
         .as_ref()
@@ -982,22 +3043,56 @@ pub fn App() -> Element {
     let banner = super::setup::banner(&cfg_status.read(), st.safe_mode.as_ref());
     let data_note = cfg_status.read().data_dir_note.clone();
     let explain_q = explain.read().clone();
+    let hub_view = hub_sig
+        .read()
+        .as_ref()
+        .and_then(super::integrations::screen_view);
+    let cap_view = super::capabilities::screen_view(&st);
+    let guide_view = super::cloud_guide::screen_view(&st);
+    let mem_view = super::memory::screen_view(&st);
+    let fb_view = super::feedback::screen_view(&st);
+    let org_view = super::organize::screen_view(&st);
+    let slack_view = super::slack_thread::screen_view(&st);
     // Over a modal the toast must stay readable: drawn after it.
-    let toast_top = setup_view.is_some() || safe_view.is_some() || explain_q.is_some();
-    let fleet_empty = view::fleet_rows(&st.all, None).is_empty() && st.query.trim().is_empty();
+    let toast_top = setup_view.is_some()
+        || safe_view.is_some()
+        || explain_q.is_some()
+        || hub_view.is_some()
+        || cap_view.is_some()
+        || guide_view.is_some()
+        || mem_view.is_some()
+        || fb_view.is_some();
+    let fleet_empty =
+        view::fleet_rows(&st.all, None).is_empty() && st.query.as_str().trim().is_empty();
     let checklist = st
         .setup
         .as_ref()
         .filter(|_| fleet_empty)
         .and_then(super::setup::checklist);
     let fleet_empty_state = view::empty_fleet_setup(&st, &keymap, &h.cfg)
-        .unwrap_or_else(|| view::empty_fleet(&st.filter, &st.query, &keymap, &h.cfg));
+        .unwrap_or_else(|| view::empty_fleet(&st.filter, st.query.as_str(), &keymap, &h.cfg));
+    crate::perf::frame_end(frame);
     rsx! {
         style { {CSS} }
         div {
-            class: if fit.compact { "app compact{theme}" } else { "app{theme}" },
+            class: format!("app {}{}{theme}", fit.class, if fit.compact { " compact" } else { "" }),
             div { class: "topbar",
                 span { class: "brand", "Neil" }
+                for t in bar.tabs {
+                    span {
+                        class: if t.active { "tab on click" } else { "tab click" },
+                        key: "{t.view.name()}",
+                        onclick: {
+                            let v = t.view;
+                            move |_| dispatch.call(Action::GoView(v))
+                        },
+                        span { class: "tab-digit", "{t.view.digit()}" }
+                        if !t.label.is_empty() { span { "{t.label}" } }
+                        if let Some(b) = t.badge.clone() {
+                            span { class: if b == "!" { "tab-badge warn" } else { "tab-badge" }, "{b}" }
+                        }
+                    }
+                }
                 for p in bar.pills {
                     PillView { key: "{p.label}", pill: p, chip: false, onaction: move |a| dispatch.call(a) }
                 }
@@ -1009,12 +3104,46 @@ pub fn App() -> Element {
             if let Some((text, warn)) = banner {
                 super::setup::ConfigBanner { text, warn, onopen: move |_| safe_open.set(true) }
             }
+            if let (true, Some(_)) = (cfg_edit_changed(), cfg_edit.read().as_ref()) {
+                super::configure::ConfigEditBar {
+                    text: crate::configure::changed_text(cfg_status.read().restart_needed),
+                    ondiff: move |_| {
+                        let d = cfg_edit
+                            .peek()
+                            .as_ref()
+                            .map(neil_core::onboard::snapshot::diff)
+                            .unwrap_or_default();
+                        cfg_diff.set(Some(d));
+                    },
+                    onundo: move |_| undo_cfg_edit.call(()),
+                    onkeep: move |_| {
+                        cfg_edit.set(None);
+                        cfg_edit_changed.set(false);
+                        cfg_diff.set(None);
+                    },
+                }
+            }
+            if let Some(scr) = screen {
+                {{
+                    let cw = (st.win_w - fit.left as f32 - if fit.inspector { fit.right as f32 + 24.0 } else { 0.0 } - 32.0).max(160.0);
+                    super::views::body(scr, fit.inspector, cw, super::chart::theme(&st), EventHandler::new(move |a| dispatch.call(a)))
+                }}
+            } else {
             div { class: "body",
                 div { class: "left",
-                    div { class: "section-label", "Fleet" }
+                    div { class: "section-label rail-head",
+                        span { "Sessions" }
+                        span {
+                            class: "rail-count click",
+                            title: "click: all / local / cloud",
+                            onclick: move |_| dispatch.call(Action::CycleWhere),
+                            "{crate::model::where_label(st.where_filter, st.where_counts)}"
+                        }
+                    }
                     Fleet {
                         win: rows,
                         compact: fit.compact,
+                        theme: super::chart::theme(&st),
                         empty: fleet_empty_state,
                         onaction: move |a| dispatch.call(a),
                     }
@@ -1022,8 +3151,44 @@ pub fn App() -> Element {
                         super::setup::SetupChecklist { items, onaction: move |a| dispatch.call(a) }
                     }
                 }
-                div { class: "center",
-                    if let Some(hd) = hdr {
+                div {
+                    class: if drop_hover { "center drop-on" } else { "center" },
+                    ondragover: {
+                        let on = attach_to.is_some();
+                        move |_| if on && !ui.peek().attach.hover { ui.write().attach.hover = true; }
+                    },
+                    ondragleave: move |_| if ui.peek().attach.hover { ui.write().attach.hover = false; },
+                    ondrop: {
+                        let to = attach_to.clone();
+                        move |e: DragEvent| {
+                            use dioxus::html::HasFileData;
+                            if ui.peek().attach.hover {
+                                ui.write().attach.hover = false;
+                            }
+                            let paths: Vec<_> = e.data().files().iter().map(|f| f.path()).collect();
+                            match to.clone() {
+                                Some(id) if !paths.is_empty() => super::attach::stage(
+                                    ui,
+                                    h,
+                                    id,
+                                    super::attach::Source::Paths(paths),
+                                ),
+                                Some(_) => {}
+                                None => {
+                                    ui.write().toast = Some(crate::Toast::warn(
+                                        "Files can be attached to a local session running here",
+                                    ))
+                                }
+                            }
+                        }
+                    },
+                    if let Some(t) = table_now.clone() {
+                        super::table::TableView { t, onaction: move |a| dispatch.call(a) }
+                    } else {
+                    if let Some(t) = since_left {
+                        div { class: "since-left", "{t}" }
+                    }
+                    if let Some(hd) = hdr.filter(|_| brief_v.is_none()) {
                         div { class: "header",
                             Dot { light: hd.light }
                             span { class: "header-title", "{hd.title}" }
@@ -1036,69 +3201,85 @@ pub fn App() -> Element {
                                     "{l}"
                                 }
                             }
-                            if let Some(l) = crate::search::label(&st.search, st.search_hit, st.search_matches.len(), None) {
+                            if let Some(l) = crate::search::label(st.search.as_str(), st.search_hit, st.search_matches.len(), None) {
                                 span { class: "tag tag-scroll", "{l}" }
                             }
                             span { class: "spacer" }
                             if !fit.compact {
                                 if let Some(r) = hd.repo { span { class: "meta", "{r}" } }
-                                if let Some(p) = hd.context_pct {
-                                    span { class: view::context_class(p, &h.cfg), "context {p}%" }
+                                if let Some(u) = hd.context {
+                                    span { class: view::context_class(u.percent, &h.cfg), "context {u.label()}" }
                                 }
                                 span { class: "meta", "{hd.status}" }
                                 span { class: "meta", "{hd.age}" }
                             }
                         }
                     }
-                    if let Some(d) = decision {
+                    if let Some(d) = decision.filter(|_| brief_v.is_none()) {
                         DecisionCard { d, onaction: move |a| dispatch.call(a) }
                     }
-                    if let Some(t) = snap {
-                        Terminal { html: view::mark_match(t.html, &st.search, &st.search_matches, st.search_hit, t.back) }
-                    } else if let Some(v) = view.as_ref().filter(|v| crate::next_steps::ended(&v.facts.status)) {
+                    if let Some((tabs, tsel, can_add)) = shell_tabs {
+                        super::terminal::ShellTabBar {
+                            tabs,
+                            sel: tsel,
+                            agent: live,
+                            can_add,
+                            result_key: keymap.key_for(&Action::LocalResult),
+                            onaction: move |a| dispatch.call(a),
+                        }
+                    }
+                    if let Some(id) = attach_to.clone().filter(|_| !staged.is_empty()) {
+                        super::attach::AttachBar { id, items: staged.clone() }
+                    }
+                    if let Some((list, tabs)) = history_v {
+                        super::terminal::HistoryPane { list, tabs, onact: move |a| dispatch.call(Action::ShellHistoryAct(a)) }
+                    } else if let Some(b) = brief_v {
+                        super::brief::BriefPane { b, context: brief_context.clone(), onaction: move |a| dispatch.call(a) }
+                    } else if let Some(t) = snap {
+                        Terminal {
+                            html: view::mark_match(t.html, st.search.as_str(), &st.search_matches, st.search_hit, t.back),
+                            focused: matches!(st.mode, Mode::Terminal { .. }),
+                            // A click on a live terminal types into it (as `t` does).
+                            onfocus: move |_| {
+                                if (live || local_on) && matches!(ui.peek().mode, Mode::Normal) && !ui.peek().help {
+                                    dispatch.call(Action::TermFocus);
+                                }
+                            },
+                        }
+                    } else if let Some(v) = view.as_ref().filter(|v| crate::next_steps::ended(&v.facts.status) && view::cloud_live(v).is_none()) {
                         EndedPane {
                             state: view::empty_terminal(v, &det, &keymap, &h.cfg),
                             steps: crate::next_steps::next_steps(v, &det.prs, &keymap, &h.cfg),
                             onaction: move |a| dispatch.call(a),
                         }
+                    } else if let Some(c) = local_card.as_ref() {
+                        Empty { state: view::local_empty(c, &keymap) }
                     } else if let Some(v) = view.as_ref() {
                         Empty { state: view::empty_terminal(v, &det, &keymap, &h.cfg) }
                     } else {
                         Empty { state: view::empty_center(&st, &keymap, &h.cfg) }
                     }
+                    if !shown_imgs.is_empty() {
+                        super::attach::ImageStrip { items: shown_imgs.clone() }
+                    }
                     if let Some(p) = prompt {
-                        div { class: "prompt",
-                            div { class: "prompt-line",
-                                if let Some(s) = p.step { span { class: "tag", "{s}" } }
-                                for (k, v) in p.done.iter() {
-                                    span { class: "prompt-done", key: "{k}", "{k} {v}" }
-                                }
-                                span { class: "prompt-label", "{p.label}" }
-                                span { class: "prompt-buf", "{p.buf}" }
-                                span { class: "caret" }
-                            }
-                            if let Some(msg) = wizard_problem {
-                                div { class: "prompt-problem", "{msg}" }
-                            }
-                            if !p.choices.is_empty() {
-                                div { class: "choices",
-                                    for (i, c) in p.choices.into_iter().enumerate() {
-                                        span {
-                                            class: if p.picked == Some(i) { "chip on click" } else { "chip click" },
-                                            key: "{c}",
-                                            onclick: {
-                                                let c = c.clone();
-                                                move |_| dispatch.call(Action::PickChoice(c.clone()))
-                                            },
-                                            "{c}"
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        super::widgets::PromptBar { p, onaction: move |a| dispatch.call(a) }
+                    }
                     }
                 }
-                if fit.inspector {
+                if fit.inspector && st.info {
+                  div { class: "right info",
+                    InfoPane {
+                        info: view.as_ref().map(|v| crate::info::session_info(v, &det, sel.as_ref().and_then(|id| st.ctx_seen.get(id)))),
+                        close_key: keymap.key_for(&Action::ToggleInfo),
+                        onaction: move |a| dispatch.call(a),
+                    }
+                  }
+                } else if let (true, None, Some(t)) = (fit.inspector, view.as_ref(), table_now.as_ref()) {
+                  div { class: "right",
+                    super::table::TableInspector { rows: t.selection.clone(), note: t.note.clone() }
+                  }
+                } else if fit.inspector {
                   div { class: "right",
                     InspectorPane {
                         selected: view.is_some(),
@@ -1108,18 +3289,39 @@ pub fn App() -> Element {
                         why,
                         prs,
                         checks,
+                        results,
+                        artifacts,
                         page,
                         page_keys: (keymap.key_for(&Action::InspScroll(-crate::keymap::INSP_PAGE)), keymap.key_for(&Action::InspScroll(crate::keymap::INSP_PAGE))),
                         open_key: keymap.key_for(&Action::OpenPr),
                         timeline: tl,
+                        local: local_card,
+                        vitals,
+                        theme: super::chart::theme(&st),
                         onaction: move |a| dispatch.call(a),
                     }
                   }
                 }
             }
+            }
+            if let Some(p) = st.perf.as_ref() {
+                div { class: "perf", "{crate::perf::line(p)}" }
+            }
             div { class: "footer",
                 span { class: "mode", "{view::mode_label(&st)}" }
                 Hints { hints: foot.hints, show: foot.show }
+                span { class: "spacer" }
+                for (i, (t, tone)) in ages.into_iter().enumerate() {
+                    span {
+                        key: "{i}",
+                        class: match tone {
+                            neil_core::sync_status::Tone::Quiet => "src-age",
+                            neil_core::sync_status::Tone::Stale => "src-age stale",
+                            neil_core::sync_status::Tone::Failed => "src-age failed",
+                        },
+                        "{t}"
+                    }
+                }
             }
             if let (Some(t), false) = (toast.clone(), toast_top) {
                 div {
@@ -1132,8 +3334,17 @@ pub fn App() -> Element {
                     span { "{t.text}" }
                 }
             }
+            if let Some(f) = new_session {
+                super::widgets::NewSession { f, onaction: move |a| dispatch.call(a) }
+            }
             if let Some(p) = palette {
                 Palette { p, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some(p) = preview {
+                super::terminal::ResultPreviewCard { p, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some((path, name)) = viewing {
+                super::attach::ImageViewer { path, name }
             }
             if let Some(iv) = inbox {
                 InboxOverlay { v: iv, onaction: move |a| dispatch.call(a) }
@@ -1141,11 +3352,14 @@ pub fn App() -> Element {
             if let Some(n) = notices {
                 Notices { n, onaction: move |a| dispatch.call(a) }
             }
+            if let Some(v) = updates_view {
+                super::updates::UpdatesDrawer { v, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some(v) = artifacts_view {
+                super::artifacts::ArtifactsDrawer { v, onaction: move |a| dispatch.call(a) }
+            }
             if let Some(lines) = wf_log {
                 WfLog { lines, onaction: move |a| dispatch.call(a) }
-            }
-            if let Some(sv) = slack {
-                SlackThreads { v: sv, onaction: move |a| dispatch.call(a) }
             }
             if let Some(av) = anu {
                 AnuCompose { v: av }
@@ -1154,13 +3368,59 @@ pub fn App() -> Element {
                 ConfirmDialog { c, onaction: move |a| dispatch.call(a) }
             }
             if let Some(hv) = help {
-                super::widgets::HelpOverlay { v: hv }
+                super::widgets::HelpOverlay { v: hv, onaction: move |a| dispatch.call(a) }
             }
             if let Some(v) = safe_view {
-                super::setup::SafePanel { v, note: data_note }
+                super::setup::SafePanel {
+                    v,
+                    note: data_note,
+                    onfix: move |_| dispatch.call(Action::OpenSetupPage(neil_core::onboard::Page::Config)),
+                }
+            }
+            if let Some(v) = hub_view {
+                super::integrations::HubOverlay { v }
+            }
+            if st.charts.is_some() {
+                super::chart::ChartsOverlay { ui: st.charts.clone().unwrap_or_default(), charts: super::chart::all(&st), w: st.win_w, theme: super::chart::theme(&st) }
+            }
+            if let Some(v) = org_view {
+                super::organize::OrganizeOverlay { v }
+            }
+            if let Some(v) = slack_view {
+                super::slack_thread::SlackThreadOverlay { v }
+            }
+            if let Some(v) = mem_view {
+                super::memory::MemoryOverlay { v }
+            }
+            if let Some(v) = fb_view {
+                super::feedback::FeedbackOverlay { v }
+            }
+            if let Some(v) = guide_view {
+                super::cloud_guide::GuideOverlay {
+                    v,
+                    onkey: move |k: &'static str| {
+                        super::cloud_guide::key(ui, &KeyChord::plain(k), &dispatch);
+                    },
+                }
+            }
+            if let Some(v) = cap_view {
+                super::capabilities::CapabilitiesOverlay { v, onaction: move |a| dispatch.call(a) }
             }
             if let Some(v) = setup_view {
-                super::setup::SetupOverlay { v }
+                super::setup::SetupOverlay {
+                    v,
+                    onevent: {
+                        let ev_shell = shell.clone();
+                        move |e| ev_shell.clone().feed(e)
+                    },
+                }
+            }
+            if let Some(d) = cfg_diff() {
+                super::configure::DiffOverlay {
+                    diff: d,
+                    onundo: move |_| undo_cfg_edit.call(()),
+                    onclose: move |_| cfg_diff.set(None),
+                }
             }
             if let Some(query) = explain_q {
                 super::setup::ExplainOverlay { query }
@@ -1172,5 +3432,105 @@ pub fn App() -> Element {
                 }
             }
         }
+    }
+}
+
+/// Process start time for `NEIL_PERF` (Linux: from /proc, else first call).
+fn perf_start() -> std::time::Instant {
+    let up = std::fs::read_to_string("/proc/self/stat")
+        .ok()
+        .and_then(|t| {
+            let f: Vec<&str> = t.rsplit_once(')')?.1.split_whitespace().collect();
+            let ticks: f64 = f.get(19)?.parse().ok()?;
+            let boot: f64 = std::fs::read_to_string("/proc/uptime")
+                .ok()?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()?;
+            Some((boot - ticks / 100.0).max(0.0))
+        });
+    let now = std::time::Instant::now();
+    now.checked_sub(std::time::Duration::from_secs_f64(up.unwrap_or(0.0)))
+        .unwrap_or(now)
+}
+
+#[cfg(test)]
+mod bg_tests {
+    use super::*;
+
+    #[test]
+    fn asks_during_a_read_fold_into_one_more_read() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let n = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let mut bg = Bg::<u32>::new();
+        assert!(!bg.ready(), "nothing asked yet");
+        bg.ask();
+        assert!(bg.ready());
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let c = n.clone();
+        bg.run(rt.spawn_blocking(move || {
+            rx.recv().unwrap();
+            c.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+        }));
+        // Three asks while the read runs: no second job now, one later.
+        bg.ask();
+        bg.ask();
+        bg.ask();
+        assert!(!bg.ready());
+        assert_eq!(
+            rt.block_on(bg.take()),
+            None,
+            "never waits on a running read"
+        );
+        tx.send(()).unwrap();
+        let got = rt.block_on(async {
+            loop {
+                if let Some(v) = bg.take().await {
+                    break v;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        assert_eq!(got, 1);
+        assert!(bg.ready(), "the folded asks give exactly one more read");
+        bg.run(rt.spawn_blocking(|| 2));
+        assert!(!bg.ready());
+    }
+
+    #[test]
+    fn every_is_due_once_per_period() {
+        let t0 = std::time::Instant::now();
+        let mut e = Every::new(Duration::from_millis(250));
+        assert!(e.due(t0));
+        assert!(!e.due(t0 + Duration::from_millis(100)));
+        assert!(e.due(t0 + Duration::from_millis(260)));
+        assert!(!e.due(t0 + Duration::from_millis(300)));
+    }
+
+    #[test]
+    fn idle_waits_for_the_next_real_deadline() {
+        let cap = Duration::from_secs(1);
+        assert_eq!(
+            next_deadline(cap, &[0, 0], &[None]),
+            cap,
+            "nothing pending: the cap"
+        );
+        assert_eq!(
+            next_deadline(cap, &[300, 0], &[]),
+            Duration::from_millis(300)
+        );
+        let past = std::time::Instant::now() - Duration::from_secs(1);
+        assert_eq!(
+            next_deadline(cap, &[], &[Some(past)]),
+            cap,
+            "a past instant is no deadline"
+        );
+        let soon = std::time::Instant::now() + Duration::from_millis(100);
+        assert!(next_deadline(cap, &[], &[Some(soon)]) <= Duration::from_millis(100));
+        assert_eq!(LOOP_CAP, cap);
     }
 }

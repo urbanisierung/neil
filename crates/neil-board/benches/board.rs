@@ -25,7 +25,10 @@ pub fn fleet(n: usize) -> Vec<SessionView> {
                     light: lights[k],
                     age_secs: (i as u64 * 37) % 4000,
                     unread: (i % 3) as u32,
-                    context_pct: Some((i % 100) as u8),
+                    context: Some(neil_rules::ContextUsage {
+                        percent: (i % 100) as u8,
+                        is_estimate: false,
+                    }),
                 },
                 // every 10th session is a parent of the next nine
                 parent: (i % 10 != 0).then(|| format!("s{:05}", i - i % 10).parse().unwrap()),
@@ -36,6 +39,13 @@ pub fn fleet(n: usize) -> Vec<SessionView> {
                 profile: "default".into(),
                 cloud_session_id: None,
                 location: Default::default(),
+                agent: Default::default(),
+                discovered: false,
+                subagents: vec![],
+                branch: None,
+                status_child: false,
+                last_change: 0,
+                last_seen: None,
                 work_dir: None,
                 attention: if k == 1 {
                     vec![AttentionHit {
@@ -61,6 +71,7 @@ fn board(c: &mut Criterion) {
             b.iter(|| {
                 black_box(build(&BoardInput {
                     cfg: &cfg,
+                    user_groups: &[],
                     rank: &rank,
                     sessions: s,
                     now: 0,

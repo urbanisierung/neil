@@ -103,11 +103,11 @@ Tests (`onboard_detect.rs`) use `FakeProbe { files, dirs, path_bins, cmds: HashM
 9. `gh_states`: missing / present-not-logged-in (exit 1) / ready (exit 0).
 10. `budget`: a probe sleeping past the per-probe timeout yields `Unknown` for that item and `detect` returns within the total budget (use injected clock/timeouts of a few ms).
 11. `read_only`: `FakeProbe` panics on any write call; `Probe` has no write method at all (compile-level guarantee, asserted by the trait surface).
-12. `env_cloud_id`: `CLAUDE_CODE_REMOTE_ENVIRONMENT_ID=abc` ⇒ `cloud_env_id == Some("abc")`.
+12. `no_cloud_environment_from_the_environment`: no cloud environment id is detected (claude reads no environment variable for it; it is the `remote.defaultEnvironmentId` setting, which `[[environments]] cloud_env_id` feeds).
 
 Code:
 * `probe.rs`: `pub trait Probe: Send + Sync { fn env(&self,k)->Option<String>; fn is_file(&self,&Path)->bool; fn is_dir(..); fn read_dir_names(&self,&Path,max)->Vec<String>; fn which(&self,&str)->Option<PathBuf>; fn run(&self, bin:&Path, args:&[&str], timeout)->Option<(i32,String)>; }` and `SystemProbe` (std only; `run` kills on timeout; stdout capped at 4 KiB).
-* `detect.rs`: `pub struct Detected { claude, login, extra_logins, cloud_env_id, work_dirs: Vec<DirHit>, repos: Vec<RepoSlug>, git, gh, keychain, notify, narro, display, tty, existing_layers }`, `pub fn detect(p:&dyn Probe, cfg:&Config, home:&Path, cwd:&Path, limits:Limits) -> Detected`, plus `pub fn detect_claude(..)` alone for the 5 s re-check.
+* `detect.rs`: `pub struct Detected { claude, login, extra_logins, work_dirs: Vec<DirHit>, repos: Vec<RepoSlug>, git, gh, keychain, notify, narro, display, tty, existing_layers }`, `pub fn detect(p:&dyn Probe, cfg:&Config, home:&Path, cwd:&Path, limits:Limits) -> Detected`, plus `pub fn detect_claude(..)` alone for the 5 s re-check.
 * Sync API; callers run it on a blocking thread. Internally `std::thread::scope` for parallel probes.
 
 Check: `cargo test -p neil-core --test onboard_detect`.

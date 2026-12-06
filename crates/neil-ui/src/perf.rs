@@ -1,0 +1,193 @@
+//! Performance overlay (roadmap idea 13): frame time, resident memory, loop wakeups per
+//! second and the slowest tick. Off by default; toggled by `TogglePerf` or started by
+//! `global.perf_overlay`. Off costs one relaxed atomic load per frame and per wakeup: no
+//! clock reads, no `/proc` reads, no allocation, no state in the UI.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::time::{Duration, Instant};
+
+static ON: AtomicBool = AtomicBool::new(false);
+static FRAMES: AtomicU64 = AtomicU64::new(0);
+static FRAME_LAST_US: AtomicU64 = AtomicU64::new(0);
+static FRAME_MAX_US: AtomicU64 = AtomicU64::new(0);
+
+pub fn enabled() -> bool {
+    ON.load(Relaxed)
+}
+
+pub fn set_enabled(on: bool) {
+    ON.store(on, Relaxed);
+}
+
+/// Start of a render: `None` (and no clock read) while the overlay is off.
+pub fn frame_start() -> Option<Instant> {
+    enabled().then(Instant::now)
+}
+
+/// End of a render started with [`frame_start`].
+pub fn frame_end(start: Option<Instant>) {
+    if let Some(t) = start {
+        let us = t.elapsed().as_micros() as u64;
+        FRAMES.fetch_add(1, Relaxed);
+        FRAME_LAST_US.store(us, Relaxed);
+        FRAME_MAX_US.fetch_max(us, Relaxed);
+    }
+}
+
+/// One sample of the numbers, taken about once per second.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PerfStats {
+    /// Duration of the last render, and the slowest one in the window (ms).
+    pub frame_ms: f32,
+    pub frame_max_ms: f32,
+    pub frames_per_s: f32,
+    pub rss_mb: Option<f32>,
+    pub wakes_per_s: f32,
+    /// The slowest pass of the UI loop in the window (ms).
+    pub tick_max_ms: f32,
+}
+
+/// The loop's side: counts wakeups and tick times, and cuts a sample per window.
+#[derive(Debug)]
+pub struct Window {
+    since: Instant,
+    wakes: u32,
+    tick_max: Duration,
+    frames_seen: u64,
+}
+
+impl Window {
+    pub fn new(now: Instant) -> Self {
+        Self {
+            since: now,
+            wakes: 0,
+            tick_max: Duration::ZERO,
+            frames_seen: FRAMES.load(Relaxed),
+        }
+    }
+
+    /// One pass of the loop took `work`. Does nothing while the overlay is off.
+    pub fn tick(&mut self, work: Duration) {
+        if enabled() {
+            self.wakes += 1;
+            self.tick_max = self.tick_max.max(work);
+        }
+    }
+
+    /// A sample once at least `period` has passed since the last one; resets the window.
+    pub fn sample(
+        &mut self,
+        now: Instant,
+        period: Duration,
+        rss_mb: Option<f32>,
+    ) -> Option<PerfStats> {
+        let dt = now.duration_since(self.since);
+        if dt < period {
+            return None;
+        }
+        let secs = dt.as_secs_f32();
+        let frames = FRAMES.load(Relaxed);
+        let s = PerfStats {
+            frame_ms: FRAME_LAST_US.load(Relaxed) as f32 / 1000.0,
+            frame_max_ms: FRAME_MAX_US.swap(0, Relaxed) as f32 / 1000.0,
+            frames_per_s: (frames - self.frames_seen) as f32 / secs,
+            rss_mb,
+            wakes_per_s: self.wakes as f32 / secs,
+            tick_max_ms: self.tick_max.as_secs_f32() * 1000.0,
+        };
+        *self = Self {
+            since: now,
+            wakes: 0,
+            tick_max: Duration::ZERO,
+            frames_seen: frames,
+        };
+        Some(s)
+    }
+}
+
+/// Resident set size of this process in MB (`/proc/self/status`); `None` off Linux.
+pub fn rss_mb() -> Option<f32> {
+    let s = std::fs::read_to_string("/proc/self/status").ok()?;
+    let kb: f32 = s
+        .lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()?;
+    Some(kb / 1024.0)
+}
+
+/// The overlay's one line.
+pub fn line(s: &PerfStats) -> String {
+    let rss = s.rss_mb.map_or("n/a".to_string(), |m| format!("{m:.0} MB"));
+    format!(
+        "frame {:.1} ms (max {:.1}) · {:.0} fps · RSS {rss} · {:.0} wakeups/s · slowest tick {:.1} ms",
+        s.frame_ms, s.frame_max_ms, s.frames_per_s, s.wakes_per_s, s.tick_max_ms
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    // The counters are process-wide: the tests take turns.
+    static LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn off_records_nothing() {
+        let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        set_enabled(false);
+        let before = FRAMES.load(Relaxed);
+        assert!(frame_start().is_none());
+        frame_end(None);
+        let t0 = Instant::now();
+        let mut w = Window::new(t0);
+        w.tick(Duration::from_millis(5));
+        assert_eq!((w.wakes, w.tick_max), (0, Duration::ZERO));
+        assert_eq!(FRAMES.load(Relaxed), before);
+    }
+
+    #[test]
+    fn on_counts_a_window() {
+        let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        set_enabled(true);
+        let t0 = Instant::now();
+        let mut w = Window::new(t0);
+        for ms in [2u64, 9, 4, 1] {
+            w.tick(Duration::from_millis(ms));
+        }
+        frame_end(Some(Instant::now()));
+        assert!(
+            w.sample(
+                t0 + Duration::from_millis(500),
+                Duration::from_secs(1),
+                None
+            )
+            .is_none()
+        );
+        let s = w
+            .sample(
+                t0 + Duration::from_secs(2),
+                Duration::from_secs(1),
+                Some(80.0),
+            )
+            .unwrap();
+        set_enabled(false);
+        assert_eq!(s.wakes_per_s, 2.0);
+        assert_eq!(s.tick_max_ms, 9.0);
+        assert_eq!(s.frames_per_s, 0.5);
+        assert_eq!(w.wakes, 0, "the window starts over");
+        let l = line(&s);
+        assert!(l.contains("RSS 80 MB") && l.contains("2 wakeups/s"), "{l}");
+        assert!(line(&PerfStats::default()).contains("RSS n/a"));
+    }
+
+    #[test]
+    fn rss_is_read_on_linux() {
+        if cfg!(target_os = "linux") {
+            assert!(rss_mb().unwrap() > 0.0);
+        }
+    }
+}

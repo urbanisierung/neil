@@ -49,6 +49,188 @@ pub struct FleetRow {
     /// `local` / `cloud` badge: session rows only, and only while the fleet has a local
     /// session ([`crate::render::mixed_fleet`]). Never the working directory.
     pub location: Option<Location>,
+    /// Agent badge: only for a session that does not run claude (claude-only fleets look as
+    /// before).
+    pub agent: Option<neil_core::Agent>,
+    /// Adopted by cloud discovery (quiet `discovered` marker).
+    pub discovered: bool,
+    /// Discovered child: its parent is inferred (same branch), not real.
+    pub inferred: bool,
+    /// Discovered child linked by its parent's status ref (a true child).
+    pub linked: bool,
+    /// A subagent leaf row (no session: not selectable, no actions).
+    pub leaf: Option<Leaf>,
+    /// User group id (headers of user groups only).
+    pub group: Option<i64>,
+    /// State counts of the group (headers only; zero elsewhere).
+    pub stats: neil_board::GroupStats,
+    /// Part of the drag in progress (class `dragging`).
+    pub dragging: bool,
+    /// Drop indicator of the drag in progress: `""`, `drop-into` or `drop-before`.
+    pub drop: &'static str,
+    /// LLM usage counts of the last 24 h (local transcripts; not auth tokens). Filled by
+    /// [`annotate_tokens`] for the visible window only.
+    pub tokens: u64,
+    /// 24 hourly buckets, zeros filled; `None` without usage.
+    pub spark: Option<Spark>,
+    /// Round-3 rail ([`crate::rail`]): what the line is.
+    pub kind: RowKind,
+    /// A selectable line that is not a session (section head, more, ready, fold, group).
+    pub stop: Option<crate::rail::Stop>,
+    pub mark: crate::rail::Mark,
+    /// Age column (D5): "now", "4m", "2h".
+    pub age: String,
+    /// Unread dot (D6).
+    pub dot: bool,
+    pub check: Option<crate::rail::Check>,
+    /// Attention row (40 px, sub-line).
+    pub att: bool,
+    /// Built by [`crate::rail::shape`] (round-3 rail).
+    pub shaped: bool,
+    /// Age anchor of an attention row (sort key).
+    pub since: i64,
+}
+
+/// Kind of a rail line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RowKind {
+    #[default]
+    Session,
+    Group,
+    Leaf,
+    /// NEEDS YOU / STUCK head.
+    Head,
+    /// "+N more" line.
+    More,
+    /// "45 ready for review" line.
+    Ready,
+    /// Quiet fold of a group.
+    Fold,
+    /// "63 sessions as 15 rows · 47 folded".
+    Last,
+}
+
+impl FleetRow {
+    /// An empty line (every field at its neutral value).
+    pub fn blank() -> Self {
+        FleetRow {
+            id: None,
+            depth: 0,
+            title: String::new(),
+            light: Light::Unknown,
+            state: String::new(),
+            unread: 0,
+            count: 0,
+            selected: false,
+            pinned: false,
+            sub: String::new(),
+            key: String::new(),
+            collapsed: false,
+            needs: 0,
+            moved: false,
+            marks: vec![],
+            kids: 0,
+            folded: false,
+            marked: false,
+            archived: false,
+            location: None,
+            agent: None,
+            discovered: false,
+            inferred: false,
+            linked: false,
+            leaf: None,
+            group: None,
+            stats: neil_board::GroupStats::default(),
+            dragging: false,
+            drop: "",
+            tokens: 0,
+            spark: None,
+            kind: RowKind::Session,
+            stop: None,
+            mark: crate::rail::Mark::Rest,
+            age: String::new(),
+            dot: false,
+            check: None,
+            att: false,
+            shaped: false,
+            since: 0,
+        }
+    }
+}
+
+/// Hourly usage points (x = hour index, y = tokens). Never NaN, so equality is total.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spark(pub std::sync::Arc<[(f64, f64)]>);
+impl Eq for Spark {}
+
+/// Hourly usage per session as 24 buckets ending at the hour of `now`.
+fn buckets(h: &[(i64, u64)], now: i64, into: &mut [u64; 24]) {
+    let last = now.div_euclid(3600);
+    for &(hour, t) in h {
+        let back = last - hour.div_euclid(3600);
+        if (0..24).contains(&back) {
+            into[(23 - back) as usize] += t;
+        }
+    }
+}
+
+/// Fill the token sum and sparkline of the visible rows: a session's own, a group
+/// header's over all its sessions (subtrees included). Cost follows the window, not the
+/// fleet.
+pub fn annotate_tokens(
+    rows: &mut [FleetRow],
+    board: &Board,
+    tokens: &std::collections::HashMap<SessionId, Vec<(i64, u64)>>,
+    now: i64,
+) {
+    if tokens.is_empty() {
+        return;
+    }
+    fn walk(
+        n: &TreeNode,
+        t: &std::collections::HashMap<SessionId, Vec<(i64, u64)>>,
+        now: i64,
+        into: &mut [u64; 24],
+    ) {
+        if let Some(h) = t.get(&n.id) {
+            buckets(h, now, into);
+        }
+        n.children.iter().for_each(|c| walk(c, t, now, into));
+    }
+    for r in rows.iter_mut() {
+        let mut b = [0u64; 24];
+        if let Some(id) = &r.id {
+            if let Some(h) = tokens.get(id) {
+                buckets(h, now, &mut b);
+            }
+        } else if r.leaf.is_none()
+            && let Some(g) = board.groups.iter().find(|g| g.key == r.key)
+        {
+            g.roots.iter().for_each(|n| walk(n, tokens, now, &mut b));
+        }
+        r.tokens = b.iter().sum();
+        r.spark = (r.tokens > 0).then(|| {
+            Spark(
+                b.iter()
+                    .enumerate()
+                    .map(|(i, v)| (i as f64, *v as f64))
+                    .collect(),
+            )
+        });
+    }
+}
+
+/// What a subagent leaf row shows: type as the label, `running` or done.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Leaf {
+    pub id: String,
+    /// The session it runs under: a drag that starts on the leaf moves this session.
+    pub owner: SessionId,
+    pub running: bool,
+}
+
+pub(crate) fn holds(n: &TreeNode, id: &SessionId) -> bool {
+    &n.id == id || n.children.iter().any(|c| holds(c, id))
 }
 
 fn count(n: &TreeNode) -> usize {
@@ -57,6 +239,56 @@ fn count(n: &TreeNode) -> usize {
 
 fn needs(n: &TreeNode) -> usize {
     (n.state == "needs_me") as usize + n.children.iter().map(needs).sum::<usize>()
+}
+
+/// Whether a session row has room for its sparkline: the title keeps at least 110 px.
+pub fn spark_fits(r: &FleetRow, compact: bool) -> bool {
+    let mut c = r.clone();
+    c.spark = None;
+    !compact && title_px(&c, false) - 38.0 >= 110.0
+}
+
+/// A subagent under its session: light (green running, grey done), its type as label.
+fn leaf_row(a: &neil_board::SubagentView, owner: &SessionId, depth: u8) -> FleetRow {
+    FleetRow {
+        id: None,
+        depth,
+        title: a.kind.clone(),
+        light: if a.running { Light::Green } else { Light::Grey },
+        state: if a.running { "running" } else { "done" }.into(),
+        unread: 0,
+        count: 0,
+        selected: false,
+        pinned: false,
+        sub: String::new(),
+        key: String::new(),
+        collapsed: false,
+        needs: 0,
+        moved: false,
+        marks: vec![],
+        kids: 0,
+        folded: false,
+        marked: false,
+        archived: false,
+        location: None,
+        agent: None,
+        discovered: false,
+        inferred: false,
+        linked: false,
+        kind: RowKind::Leaf,
+        leaf: Some(Leaf {
+            id: a.id.clone(),
+            owner: owner.clone(),
+            running: a.running,
+        }),
+        group: None,
+        stats: neil_board::GroupStats::default(),
+        dragging: false,
+        drop: "",
+        tokens: 0,
+        spark: None,
+        ..FleetRow::blank()
+    }
 }
 
 pub fn fleet_rows(b: &Board, selected: Option<&SessionId>) -> Vec<FleetRow> {
@@ -81,7 +313,33 @@ pub fn fleet_rows_for(st: &UiState) -> Vec<FleetRow> {
             r.archived = st.archived.contains(id);
         }
     }
-    rows
+    crate::groups::mark_rows(st, &mut rows);
+    crate::rail::shape(rows, &rail_cx(st))
+}
+
+/// Inputs of the round-3 rail from the UI state.
+pub fn rail_cx(st: &UiState) -> crate::rail::Cx<'_> {
+    crate::rail::Cx {
+        facts: &st.rail,
+        now: st.rail_now,
+        selected: st.selected.as_ref(),
+        stop: st.rail_stop_active(),
+        open: &st.rail_open,
+        marked: &st.marked,
+        avail: st.rail_px,
+    }
+}
+
+/// `j` / `k` stops of the rail in display order (sessions and, on the round-3 rail, the
+/// selectable lines).
+pub fn rail_entries(st: &UiState) -> Vec<crate::rail::Entry> {
+    if st.rail.is_empty() {
+        return visible_ids(st)
+            .into_iter()
+            .map(crate::rail::Entry::Session)
+            .collect();
+    }
+    crate::rail::entries(&fleet_rows_for(st))
 }
 
 /// Fleet rows with folded groups reduced to their header and folded sessions to their
@@ -125,8 +383,23 @@ pub fn fleet_rows_with(
             marked: false,
             archived: false,
             location: cx.badge.then_some(n.location),
+            agent: (n.agent != neil_core::Agent::Claude).then_some(n.agent),
+            discovered: n.discovered,
+            inferred: n.discovered && depth > 0 && !n.status_child,
+            linked: n.status_child,
+            leaf: None,
+            group: None,
+            stats: neil_board::GroupStats::default(),
+            dragging: false,
+            drop: "",
+            tokens: 0,
+            spark: None,
+            ..FleetRow::blank()
         });
         if !is_folded {
+            for a in &n.subagents {
+                out.push(leaf_row(a, &n.id, depth.saturating_add(1)));
+            }
             n.children
                 .iter()
                 .for_each(|c| go(c, depth.saturating_add(1), cx, out));
@@ -137,7 +410,14 @@ pub fn fleet_rows_with(
         folded,
         badge: crate::render::mixed_fleet(b),
     };
-    let mut out = vec![];
+    // Sized up front: a row is a large struct, and growing the vector moved every row
+    // already built (several times over at 2000 sessions).
+    let mut out = Vec::with_capacity(
+        b.groups
+            .iter()
+            .map(|g| 1 + g.roots.iter().map(count).sum::<usize>())
+            .sum(),
+    );
     for g in &b.groups {
         out.push(FleetRow {
             id: None,
@@ -147,7 +427,9 @@ pub fn fleet_rows_with(
             state: String::new(),
             unread: 0,
             count: g.roots.iter().map(count).sum(),
-            selected: false,
+            // A selection hidden in a folded group shows on the header.
+            selected: collapsed.contains(&g.key)
+                && selected.is_some_and(|id| g.roots.iter().any(|r| holds(r, id))),
             pinned: false,
             sub: String::new(),
             key: g.key.clone(),
@@ -160,6 +442,18 @@ pub fn fleet_rows_with(
             marked: false,
             archived: g.key == ARCHIVED_KEY,
             location: None,
+            agent: None,
+            discovered: false,
+            inferred: false,
+            linked: false,
+            leaf: None,
+            group: g.user,
+            stats: g.stats,
+            dragging: false,
+            drop: "",
+            tokens: 0,
+            spark: None,
+            ..FleetRow::blank()
         });
         if !collapsed.contains(&g.key) {
             g.roots.iter().for_each(|r| go(r, 0, &cx, &mut out));
@@ -197,8 +491,10 @@ pub fn archive_drawer(mut b: Board, archived: &BTreeSet<SessionId>) -> Board {
     let mut drawer = vec![];
     for g in b.groups.iter_mut() {
         g.roots = split(std::mem::take(&mut g.roots), archived, &mut drawer);
+        g.stats = neil_board::GroupStats::of(&g.roots);
     }
-    b.groups.retain(|g| !g.roots.is_empty());
+    // An empty user group stays: it is a drop target.
+    b.groups.retain(|g| g.user.is_some() || !g.roots.is_empty());
     if drawer.is_empty() {
         return b;
     }
@@ -214,6 +510,9 @@ pub fn archive_drawer(mut b: Board, archived: &BTreeSet<SessionId>) -> Board {
             key: ARCHIVED_KEY.into(),
             title: "Archived".into(),
             light: Light::Grey,
+            stats: neil_board::GroupStats::of(&drawer),
+            user: None,
+            collapsed: false,
             roots: drawer,
         }],
         needs_me: vec![],
@@ -239,12 +538,9 @@ pub fn parent_of(b: &Board, id: &SessionId) -> Option<SessionId> {
 
 /// Key of the group a session is listed under.
 pub fn group_of(b: &Board, id: &SessionId) -> Option<String> {
-    fn has(n: &TreeNode, id: &SessionId) -> bool {
-        &n.id == id || n.children.iter().any(|c| has(c, id))
-    }
     b.groups
         .iter()
-        .find(|g| g.roots.iter().any(|r| has(r, id)))
+        .find(|g| g.roots.iter().any(|r| holds(r, id)))
         .map(|g| g.key.clone())
 }
 
@@ -259,7 +555,11 @@ pub fn sort_stable(b: &mut Board) {
         });
         v.iter_mut().for_each(|n| go(&mut n.children));
     }
-    b.groups.iter_mut().for_each(|g| go(&mut g.roots));
+    // User groups keep the order the user gave them.
+    b.groups
+        .iter_mut()
+        .filter(|g| g.user.is_none())
+        .for_each(|g| go(&mut g.roots));
 }
 
 /// Session ids the rail lists right now (folded groups excluded), in display order.
@@ -299,6 +599,13 @@ pub fn fleet_window(rows: Vec<FleetRow>, avail: f32) -> FleetWindow {
 }
 
 fn row_px(r: &FleetRow) -> f32 {
+    if r.shaped {
+        return match r.kind {
+            RowKind::Last => crate::rail::LAST_PX,
+            _ if r.att => crate::rail::ATT_PX,
+            _ => crate::rail::ROW_PX,
+        };
+    }
     if r.id.is_some() { ROW_PX } else { GROUP_PX }
 }
 
@@ -351,10 +658,15 @@ pub fn fleet_window_at(rows: Vec<FleetRow>, avail: f32, top: Option<usize>) -> F
         }
     };
     let count = |v: &[FleetRow]| v.iter().filter(|r| r.id.is_some()).count();
+    let (above, below) = (count(&rows[..a]), count(&rows[b..]));
+    // The rows are ours: keep the window in place instead of cloning it out.
+    let mut rows = rows;
+    rows.truncate(b);
+    rows.drain(..a);
     FleetWindow {
-        above: count(&rows[..a]),
-        below: count(&rows[b..]),
-        rows: rows[a..b].to_vec(),
+        above,
+        below,
+        rows,
         first: a,
     }
 }
@@ -384,8 +696,13 @@ pub fn annotate_rows(rows: &mut [FleetRow], views: &[SessionView], now: i64, mov
             continue;
         };
         let mut parts = vec![];
-        // A session that is not running says so (queued, failed, ...) instead of its rule state.
-        if v.facts.status != "running" {
+        // A cloud session Neil never attached is not "exited": it shows its cloud signal.
+        if let Some(sig) = cloud_live(v) {
+            parts.push(sig.to_string());
+        } else if v.facts.state == "cloud_failed" && v.facts.status == "exited" {
+            // the last turn of the cloud session failed; its launcher did not "exit"
+            parts.push("failed".into());
+        } else if v.facts.status != "running" {
             parts.push(v.facts.status.clone());
         } else if v.facts.state != "needs_me" {
             parts.push(state_label(&v.facts.state));
@@ -412,7 +729,10 @@ pub fn annotate_rows(rows: &mut [FleetRow], views: &[SessionView], now: i64, mov
                 .filter(|m| **m != "pinned")
                 .map(|m| m.to_string()),
         );
-        r.sub = parts.join(" · ");
+        // The round-3 rail writes its own sub-lines (attention rows only).
+        if !r.shaped {
+            r.sub = parts.join(" · ");
+        }
     }
 }
 
@@ -470,19 +790,55 @@ pub fn flat_ids(b: &Board) -> Vec<SessionId> {
 /// Keep the selection valid: a vanished selection (or none) falls to the first
 /// session needing attention, else the first row. Returns true if it changed.
 pub fn ensure_selection(st: &mut UiState) -> bool {
-    if st
-        .selected
-        .as_ref()
-        .is_some_and(|s| st.board.find(s).is_some())
+    // A selected rail line (round 3) is a selection too.
+    if st.rail_stop_active().is_some() {
+        return false;
+    }
+    // Until the user acts, an app pick of a session that does not wait gives way to the
+    // oldest waiting one when it arrives (WP10: sessions load after the first board read).
+    // Round 3 WP10: waiting = the rail's NEEDS YOU bucket (the attention queue before the
+    // rail facts exist).
+    let fact = |id: &SessionId| st.rail.get(id);
+    let ids = flat_ids(&st.board);
+    let waiting: Vec<&SessionId> = if st.rail.is_empty() {
+        st.board.needs_me.iter().collect()
+    } else {
+        ids.iter()
+            .filter(|id| {
+                fact(id).is_some_and(|f| f.bucket == crate::rail::Bucket::Needs && !f.archived)
+            })
+            .collect()
+    };
+    // Until the user moves, an app pick of a session that does not wait gives way to the
+    // oldest waiting one when it arrives (sessions load after the first board read).
+    let waiting_arrived = !st.start_settled
+        && !waiting.is_empty()
+        && st.selected.as_ref().is_some_and(|s| !waiting.contains(&s));
+    if !waiting_arrived
+        && st
+            .selected
+            .as_ref()
+            .is_some_and(|s| st.board.find(s).is_some())
     {
         return false;
     }
-    let next = st
-        .board
-        .needs_me
-        .first()
-        .cloned()
-        .or_else(|| flat_ids(&st.board).into_iter().next());
+    // The oldest waiting session, else the newest change (rail order on ties).
+    let next = waiting
+        .iter()
+        .enumerate()
+        .min_by_key(|(i, id)| {
+            let since = fact(id).map_or(0, |f| f.since);
+            (if since > 0 { since } else { i64::MAX }, *i)
+        })
+        .map(|(_, id)| (*id).clone())
+        .or_else(|| {
+            ids.iter()
+                .enumerate()
+                .max_by_key(|(i, id)| {
+                    (fact(id).map_or(0, |f| f.last_change), std::cmp::Reverse(*i))
+                })
+                .map(|(_, id)| id.clone())
+        });
     let changed = next != st.selected;
     st.selected = next;
     changed
@@ -500,8 +856,19 @@ pub struct Pill {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TopBar {
+    /// The view tabs (plan 3 §3.1), in order.
+    pub tabs: Vec<Tab>,
     pub pills: Vec<Pill>,
     pub filters: Vec<Pill>,
+}
+
+/// One view tab: `1 Sessions 3`. `label` is empty when the bar only has room for digits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tab {
+    pub view: crate::registry::ViewId,
+    pub label: String,
+    pub badge: Option<String>,
+    pub active: bool,
 }
 
 pub fn top_bar(b: &Board, f: &BoardFilter, query: &str) -> TopBar {
@@ -554,12 +921,25 @@ pub fn top_bar(b: &Board, f: &BoardFilter, query: &str) -> TopBar {
     }
     filters.push(chip("unread only", f.unread_only, Action::ToggleUnread));
     filters.push(chip("archived", f.show_archived, Action::ToggleArchived));
-    TopBar { pills, filters }
+    TopBar {
+        tabs: vec![],
+        pills,
+        filters,
+    }
 }
 
 /// Top bar for the whole UI state: the order chip appears while rows are kept by name.
 pub fn top_bar_for(st: &UiState) -> TopBar {
-    let mut bar = top_bar(&st.all, &st.filter, &st.query);
+    let mut bar = top_bar(&st.all, &st.filter, st.query.as_str());
+    bar.tabs = crate::registry::ViewId::ALL
+        .iter()
+        .map(|v| Tab {
+            view: *v,
+            label: v.label().into(),
+            badge: crate::views::badge(st, *v),
+            active: st.view == *v,
+        })
+        .collect();
     if st.stable {
         bar.filters.insert(
             0,
@@ -592,26 +972,16 @@ pub fn top_bar_for(st: &UiState) -> TopBar {
             .map_or(bar.filters.len(), |i| i + 1);
         bar.filters.insert(at, only);
     }
+    // Round 3 WP8 (D3, D11): the counts live in the rail heads and the tab badges; the
+    // profile control is the active profile, its meters and each other profile that waits.
+    bar.pills.clear();
     if let Some(who) = who {
         bar.filters.insert(0, who);
     }
-    if st.slack_on && slack_unread_total(st) > 0 {
-        bar.filters.push(Pill {
-            light: None,
-            label: format!("slack {}", slack_unread_total(st)),
-            active: true,
-            action: Some(Action::ToggleSlack),
-        });
+    for (i, p) in crate::profiles::others_waiting(st).into_iter().enumerate() {
+        bar.filters.insert(1 + i, p);
     }
-    // Setup: only while optional steps are open (never with NEIL_NO_SETUP or once dismissed).
-    if let Some(label) = st.setup.as_ref().and_then(crate::model::SetupInfo::badge) {
-        bar.filters.push(Pill {
-            light: None,
-            label,
-            active: true,
-            action: Some(Action::OpenSetup(None)),
-        });
-    }
+    bar.pills.push(usage_pill(st));
     // The bell: quiet until Neil has notified you about something you have not looked at.
     let unseen = unseen_notices(st);
     bar.filters.push(Pill {
@@ -623,7 +993,60 @@ pub fn top_bar_for(st: &UiState) -> TopBar {
         active: unseen > 0 || matches!(st.mode, Mode::Notices),
         action: Some(Action::ToggleNotices),
     });
+    // Updates drawer: workflow results and subscription events not read yet.
+    let updates = crate::updates::unread(st);
+    bar.filters.push(Pill {
+        light: None,
+        label: crate::updates::pill_label(st),
+        active: updates > 0 || st.updates.open,
+        action: Some(Action::ToggleUpdates),
+    });
     bar
+}
+
+/// Top-bar plan-limit pill (roadmap-next 5.3): the active profile's tightest windows
+/// (`5h 62% · 14:20  7d 31% · Thu`), every profile when the active one has no data, and
+/// `usage: unknown` without data (never zero). Quiet below 75 %, amber from 75 %, red from
+/// 90 % or `rejected`, grey when stale. A click opens the Ledger. Read from the Ledger's
+/// data, which the hub loads off the UI thread.
+pub fn usage_pill(st: &UiState) -> Pill {
+    use crate::views::ledger::limits::{Level, LimitsView};
+    let all = &st.hub.data.ledger.limits;
+    let mine: Vec<_> = all
+        .lines
+        .iter()
+        .filter(|l| l.profile == st.profile)
+        .cloned()
+        .collect();
+    let v = if mine.iter().any(|l| l.pct.is_some()) {
+        LimitsView {
+            lines: mine,
+            ..all.clone()
+        }
+    } else {
+        all.clone()
+    };
+    let worst = v.lines.iter().map(|l| l.level).max_by_key(|l| match l {
+        Level::Hot => 3,
+        Level::Warn => 2,
+        Level::Quiet => 1,
+        Level::Grey => 0,
+    });
+    let light = match worst {
+        _ if v.is_unknown() => None,
+        _ if v.stale => Some(Light::Grey),
+        Some(Level::Hot) => Some(Light::Red),
+        Some(Level::Warn) => Some(Light::Yellow),
+        Some(Level::Grey) => Some(Light::Grey),
+        _ => None,
+    };
+    Pill {
+        active: light == Some(Light::Red),
+        light,
+        // `pill()` joins windows with two spaces, which HTML collapses: a visible separator.
+        label: v.pill().replace("  ", " | "),
+        action: Some(Action::GoView(crate::registry::ViewId::Ledger)),
+    }
 }
 
 /// Notifications sent since the trace was last opened.
@@ -638,7 +1061,7 @@ pub struct NoticeRow {
     /// Session title (or "session gone").
     pub title: String,
     pub light: Option<Light>,
-    /// `OS notification` / `Slack`.
+    /// `desktop notification`.
     pub bridge: String,
     pub reason: String,
 }
@@ -679,7 +1102,6 @@ pub fn notices_view(st: &UiState, now: i64) -> Option<NoticesView> {
                 light: node.map(|t| t.own_light),
                 bridge: match n.bridge.as_str() {
                     "os" => "desktop notification".into(),
-                    "slack" => "Slack".into(),
                     b => clip(&red.redact(b), 24),
                 },
                 reason: clip(&red.redact(&state_label(&n.reason)), 40),
@@ -694,52 +1116,6 @@ pub fn notices_view(st: &UiState, now: i64) -> Option<NoticesView> {
     })
 }
 
-/// One line of the Slack threads list. Every text is from Slack, so untrusted: redacted
-/// again, flattened to one line and clipped here, whatever the app stored.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SlackRow {
-    pub id: i64,
-    pub ago: String,
-    pub title: String,
-    pub unread: u32,
-    pub claude_active: bool,
-    pub author: String,
-    pub preview: String,
-    pub link_ok: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SlackView {
-    pub rows: Vec<SlackRow>,
-    pub picked: usize,
-    pub start: usize,
-    pub total: usize,
-    pub unread_total: u32,
-}
-
-pub const SLACK_ROWS: usize = 8;
-
-/// Unread replies over all followed threads (the top-bar badge).
-pub fn slack_unread_total(st: &UiState) -> u32 {
-    st.slack.iter().map(|t| t.unread).sum()
-}
-
-/// One redacted, one-line, clipped piece of Slack text (control characters become spaces).
-fn slack_text(r: &Redactor, s: &str, max: usize) -> String {
-    let flat: String = s
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    clip(
-        r.redact(&flat)
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .as_str(),
-        max,
-    )
-}
-
 /// The anu compose / preview overlay. `lines` is the compose text or the app's rendered
 /// preview, one entry per line, shown verbatim.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -750,6 +1126,8 @@ pub struct AnuView {
     /// What the box takes (compose) or what happens next (preview).
     pub hint: String,
     pub lines: Vec<String>,
+    /// The compose box's field (caret, selection, wrap); `None` in the preview.
+    pub edit: Option<crate::lineedit::LineEdit>,
     /// The preview (Enter posts) rather than the editable compose box.
     pub preview: bool,
 }
@@ -772,7 +1150,8 @@ pub fn anu_view(st: &UiState) -> Option<AnuView> {
             title: "Post to anu".into(),
             identity,
             hint: ANU_COMPOSE_HINT.into(),
-            lines: split(buf),
+            lines: split(buf.as_str()),
+            edit: Some(buf.clone()),
             preview: false,
         }),
         Mode::AnuPreview { render, .. } => Some(AnuView {
@@ -780,61 +1159,26 @@ pub fn anu_view(st: &UiState) -> Option<AnuView> {
             identity,
             hint: "Enter: post · Esc: edit".into(),
             lines: split(render),
+            edit: None,
             preview: true,
         }),
         _ => None,
     }
 }
 
-/// An error line from the app for a toast: redacted, one line, clipped.
-pub fn slack_error(e: &str) -> String {
-    format!(
-        "Slack: not done — {}",
-        slack_text(&Redactor::default(), e, 140)
-    )
-}
-
-/// The open Slack threads list (also behind the reply prompt): unread first (the order
-/// `set_slack` keeps), the age of the last activity, the stored preview. Paged like the
-/// notification trace.
-pub fn slack_threads_view(st: &UiState, now: i64) -> Option<SlackView> {
-    if !matches!(st.mode, Mode::Slack | Mode::SlackReply { .. }) {
-        return None;
-    }
-    let red = Redactor::default();
-    let total = st.slack.len();
-    let at = st.choice.min(total.saturating_sub(1));
-    let start = at.saturating_sub(SLACK_ROWS - 1);
-    let rows = st
-        .slack
-        .iter()
-        .skip(start)
-        .take(SLACK_ROWS)
-        .map(|t| SlackRow {
-            id: t.id,
-            ago: format!("{} ago", fmt_age((now - t.updated_at).max(0) as u64)),
-            title: slack_text(&red, &t.title, 48),
-            unread: t.unread,
-            claude_active: t.claude_active,
-            author: slack_text(&red, &t.last_author, 24),
-            preview: slack_text(&red, &t.last_text, 90),
-            link_ok: t.link_ok,
-        })
-        .collect();
-    Some(SlackView {
-        rows,
-        picked: at - start,
-        start,
-        total,
-        unread_total: slack_unread_total(st),
-    })
-}
-
 /// Accessible name of a fleet row: everything the row shows, as one sentence.
 pub fn row_a11y(r: &FleetRow) -> String {
+    if let Some(l) = &r.leaf {
+        return format!(
+            "Subagent {}, {}",
+            r.title,
+            if l.running { "running" } else { "done" }
+        );
+    }
     if r.id.is_none() {
         let fold = if r.collapsed { ", folded" } else { "" };
-        return format!("Group {}, {} sessions{fold}", r.title, r.count);
+        let sel = if r.selected { ", selected" } else { "" };
+        return format!("Group {}, {} sessions{fold}{sel}", r.title, r.count);
     }
     let mut v = vec![r.title.clone()];
     if !r.sub.is_empty() {
@@ -924,9 +1268,17 @@ pub fn footer_hints(
     live: bool,
 ) -> Vec<Hint> {
     let h = match &st.mode {
+        Mode::ViewEdit => vec![fixed("Enter", "apply"), fixed("Esc", "clear")],
         Mode::LineInput { .. } => vec![fixed("Enter", "send line"), fixed("Esc", "cancel")],
+        // Every other key is the terminal's (Esc included): only the way out and paste.
+        Mode::Terminal { .. } => vec![
+            hint(km, &Action::TermLeave, "leave terminal"),
+            fixed("Ctrl+Shift+V", "paste"),
+            fixed("Ctrl+Shift+C", "copy page"),
+        ],
         Mode::Wizard => {
             let mut v = vec![fixed("↑/↓", "choose"), fixed("Enter", "next")];
+            v.push(fixed("Ctrl+Enter", "start"));
             if st.wizard.as_ref().is_some_and(|w| w.step > 0) {
                 v.push(fixed("Backspace", "back"));
             }
@@ -940,6 +1292,13 @@ pub fn footer_hints(
             fixed("Esc", "close"),
         ],
         Mode::Note { .. } => vec![fixed("Enter", "save note"), fixed("Esc", "cancel")],
+        Mode::GroupName { .. } => vec![fixed("Enter", "save group"), fixed("Esc", "cancel")],
+        Mode::MoveTo { .. } => vec![
+            fixed("↑/↓", "choose"),
+            fixed("Enter", "move"),
+            fixed("Esc", "cancel"),
+        ],
+        Mode::Diary { .. } => vec![fixed("Enter", "save"), fixed("Esc", "cancel")],
         Mode::Narro { .. } => vec![fixed("Enter", "run check"), fixed("Esc", "cancel")],
         Mode::Search => vec![
             hint(km, &Action::SearchNext, "older match"),
@@ -962,20 +1321,6 @@ pub fn footer_hints(
             fixed("Enter", "go to session"),
             fixed("Esc", "close"),
         ],
-        Mode::Slack => vec![
-            fixed("↑/↓", "choose"),
-            fixed("Enter/o", "open in Slack"),
-            fixed("r", "reply"),
-            fixed("m", "mark read"),
-            fixed("x", "unfollow"),
-            fixed("Esc", "close"),
-        ],
-        Mode::SlackReply { .. } => vec![
-            fixed("Enter", "send reply"),
-            fixed("Tab", "@Claude on / off"),
-            fixed("Esc", "cancel"),
-        ],
-        Mode::SlackFollow { .. } => vec![fixed("Enter", "follow"), fixed("Esc", "cancel")],
         Mode::AnuCompose { .. } => vec![
             fixed("Enter", "preview"),
             fixed("Shift+Enter", "new line"),
@@ -990,6 +1335,8 @@ pub fn footer_hints(
                     ConfirmKind::ArchiveMany => "archive all",
                     ConfirmKind::Unarchive => "with its children",
                     ConfirmKind::Terminate => "terminate",
+                    ConfirmKind::DeleteGroup => "delete group",
+                    ConfirmKind::Slash(_) => "send it",
                 },
             ),
             fixed("n", "keep it"),
@@ -998,14 +1345,24 @@ pub fn footer_hints(
         Mode::Normal => {
             let mut v = vec![];
             if live && sel.is_some_and(|s| s.facts.state == "needs_me") {
+                v.push(fixed("1-9", "select option"));
+                v.push(hint(
+                    km,
+                    &Action::AnswerEnter,
+                    if st.pick.is_some() {
+                        "send selected"
+                    } else {
+                        "select"
+                    },
+                ));
                 v.push(hint(km, &Action::AnswerYes, "yes"));
                 v.push(hint(km, &Action::AnswerNo, "no"));
-                v.push(hint(km, &Action::AnswerEnter, "confirm"));
             }
             if sel.is_some() {
                 v.push(nav_hint(km));
             }
             if sel.is_some() && live {
+                v.push(hint(km, &Action::TermFocus, "type in terminal"));
                 v.push(hint(km, &Action::LineInput, "send line"));
             }
             // The claude.ai page, once the session printed its link.
@@ -1040,18 +1397,25 @@ pub fn footer_hints(
 
 pub fn mode_label(st: &UiState) -> &'static str {
     match st.mode {
+        Mode::Normal if !st.help && st.view != crate::registry::ViewId::Sessions => {
+            crate::views::mode_label(st.view)
+        }
+        Mode::ViewEdit => "EDIT",
         Mode::Normal if st.help => "HELP",
         Mode::Normal => "NORMAL",
         Mode::LineInput { .. } => "INPUT",
+        Mode::Terminal { .. } => "TERMINAL",
         Mode::Wizard => "WIZARD",
         Mode::Filter => "FILTER",
         Mode::Palette => "COMMAND",
         Mode::Note { .. } => "NOTE",
+        Mode::GroupName { .. } => "GROUP",
+        Mode::MoveTo { .. } => "MOVE",
+        Mode::Diary { .. } => "DIARY",
         Mode::Narro { .. } => "CHECK",
         Mode::Search => "SEARCH",
         Mode::Snooze { .. } => "SNOOZE",
         Mode::Notices => "NOTICES",
-        Mode::Slack | Mode::SlackReply { .. } | Mode::SlackFollow { .. } => "SLACK",
         Mode::AnuCompose { .. } | Mode::AnuPreview { .. } => "ANU",
         Mode::Inbox => "INBOX",
         Mode::Confirm(_) => "CONFIRM",
@@ -1066,154 +1430,7 @@ pub struct HelpSection {
 
 /// Full keyboard reference, generated from the live keymap (config overrides included).
 pub fn help_sections(km: &Keymap, cfg: &Config) -> Vec<HelpSection> {
-    let sec = |title: &str, items: Vec<Option<Hint>>| HelpSection {
-        title: title.into(),
-        hints: items.into_iter().flatten().collect(),
-    };
-    let mut spawn: Vec<Option<Hint>> = cfg
-        .wizard
-        .iter()
-        .map(|w| {
-            hint(
-                km,
-                &Action::OpenWizard(w.id.clone()),
-                &format!("wizard: {}", w.id),
-            )
-        })
-        .collect();
-    if spawn.is_empty() {
-        spawn.push(hint(km, &spawn_action(cfg), "new session"));
-    }
-    vec![
-        sec(
-            "Navigate",
-            vec![
-                hint(km, &Action::SelectDown, "next session"),
-                hint(km, &Action::SelectUp, "previous session"),
-                hint(
-                    km,
-                    &Action::NextNeedsMe,
-                    "jump to next session that needs you",
-                ),
-                hint(
-                    km,
-                    &Action::ToggleInbox,
-                    "inbox: everything that needs you, longest waiting first",
-                ),
-                hint(
-                    km,
-                    &Action::ToggleAdvance,
-                    "after an answer, go on to the next one",
-                ),
-                fixed("Click", "select a session"),
-            ],
-        ),
-        sec(
-            "Answer (guarded)",
-            vec![
-                hint(km, &Action::AnswerYes, "answer yes to the pending prompt"),
-                hint(km, &Action::AnswerNo, "answer no"),
-                hint(km, &Action::AnswerEnter, "confirm the default"),
-                fixed("1–9", "pick that option of a numbered prompt"),
-                hint(km, &Action::LineInput, "type a line to send"),
-                hint(km, &Action::Compact, "send /compact"),
-            ],
-        ),
-        sec("Sessions", {
-            spawn.extend([
-                hint(km, &Action::TogglePin, "pin / unpin (marked: all of them)"),
-                hint(km, &Action::ToggleMute, "mute / unmute (marked: all)"),
-                hint(km, &Action::Snooze, "snooze 1 h / wake (marked: all)"),
-                hint(km, &Action::SnoozeCustom, "snooze for… (45m, 2h, 3d)"),
-                hint(km, &Action::ToggleMark, "mark for a bulk action"),
-                hint(km, &Action::MarkDown, "mark and extend down (range)"),
-                hint(km, &Action::MarkUp, "mark and extend up (range)"),
-                hint(
-                    km,
-                    &Action::Undo,
-                    "undo the last archive (while its toast shows)",
-                ),
-                hint(
-                    km,
-                    &Action::FollowUp,
-                    "ended session: follow-up in same repo",
-                ),
-                hint(km, &Action::EditNote, "edit note"),
-                hint(km, &Action::OpenPr, "open pull request in browser"),
-                hint(km, &Action::OpenClaude, "open session on claude.ai"),
-                hint(
-                    km,
-                    &Action::ProfilePicker,
-                    "switch profile for new sessions",
-                ),
-                hint(
-                    km,
-                    &Action::Archive,
-                    "archive / unarchive (marked: all of them)",
-                ),
-                hint(km, &Action::Terminate, "terminate (asks first)"),
-            ]);
-            spawn
-        }),
-        sec(
-            "View",
-            vec![
-                hint(
-                    km,
-                    &Action::Palette,
-                    "command palette: any action or session",
-                ),
-                hint(km, &Action::Filter, "filter sessions by text"),
-                hint(km, &Action::ToggleCollapse, "fold / unfold group"),
-                hint(km, &Action::FoldTree, "fold child sessions / go to parent"),
-                hint(km, &Action::UnfoldTree, "unfold / go to first child"),
-                hint(
-                    km,
-                    &Action::ScrollTerm(crate::keymap::TERM_PAGE),
-                    "terminal: scroll back",
-                ),
-                hint(km, &Action::TermLive, "terminal: back to live"),
-                hint(
-                    km,
-                    &Action::SearchOpen,
-                    &format!(
-                        "search history (older / newer match: {} / {})",
-                        km.key_for(&Action::SearchNext).unwrap_or_default(),
-                        km.key_for(&Action::SearchPrev).unwrap_or_default()
-                    ),
-                ),
-                hint(km, &Action::CopyTerm, "copy the visible terminal page"),
-                hint(km, &Action::CopyMatch, "copy the matched line of a search"),
-                hint(
-                    km,
-                    &Action::ZoomIn,
-                    &format!(
-                        "zoom in ({} out, {} reset)",
-                        km.key_for(&Action::ZoomOut).unwrap_or_default(),
-                        km.key_for(&Action::ZoomReset).unwrap_or_default()
-                    ),
-                ),
-                hint(
-                    km,
-                    &Action::InspScroll(crate::keymap::INSP_PAGE),
-                    &format!(
-                        "inspector: page down ({} up)",
-                        km.key_for(&Action::InspScroll(-crate::keymap::INSP_PAGE))
-                            .unwrap_or_default()
-                    ),
-                ),
-                hint(km, &Action::ToggleNotices, "notification trace"),
-                hint(km, &Action::ToggleTheme, "light / dark theme"),
-                hint(km, &Action::ToggleStable, "order by name / by urgency"),
-                hint(km, &Action::ToggleWhy, "why is it in this state?"),
-                hint(km, &Action::ToggleUnread, "unread only"),
-                hint(km, &Action::ToggleArchived, "archived drawer"),
-                hint(km, &Action::ToggleProfileFilter, "this profile only"),
-                hint(km, &Action::ToggleHelp, "this help"),
-                hint(km, &Action::Cancel, "close / cancel"),
-            ],
-        ),
-    ]
+    crate::registry::help_sections(km, cfg, true)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1255,7 +1472,7 @@ pub fn empty_fleet(f: &BoardFilter, query: &str, km: &Keymap, cfg: &Config) -> E
 pub fn empty_fleet_setup(st: &UiState, km: &Keymap, cfg: &Config) -> Option<EmptyState> {
     use neil_core::onboard::detect::Claude;
     let info = st.setup.as_ref()?;
-    if !st.query.trim().is_empty() || st.filter.unread_only {
+    if !st.query.as_str().trim().is_empty() || st.filter.unread_only {
         return None;
     }
     matches!(info.detected.claude, Claude::Missing { .. })
@@ -1431,10 +1648,16 @@ pub fn safe_mode_view(sm: &crate::model::SafeMode) -> SafeModeView {
         .enumerate()
         .map(|(i, p)| problem_row(i + 1, sm, p))
         .collect();
-    let mut hints = vec![Hint {
-        keys: "e".into(),
-        label: "open the file".into(),
-    }];
+    let mut hints = vec![
+        Hint {
+            keys: "f".into(),
+            label: "fix in setup".into(),
+        },
+        Hint {
+            keys: "e".into(),
+            label: "open the file".into(),
+        },
+    ];
     if rows.iter().any(|r| r.fix.is_some()) {
         hints.push(Hint {
             keys: "1-9".into(),
@@ -1502,9 +1725,79 @@ pub fn empty_center(st: &UiState, km: &Keymap, cfg: &Config) -> EmptyState {
     }
 }
 
+/// A cloud session whose local launcher ended (found on GitHub, or started by Neil): it is
+/// not "exited", its life is the cloud signal (busy / idle / active / quiet / stale). Done
+/// and PR sessions, and archived ones, count as ended.
+pub fn cloud_live(s: &SessionView) -> Option<&'static str> {
+    if (!s.discovered && s.location != Location::Cloud) || s.archived || s.facts.status != "exited"
+    {
+        return None;
+    }
+    Some(match s.facts.state.as_str() {
+        "cloud_busy" => "busy",
+        "cloud_idle" => "idle",
+        "cloud_waiting" => "waiting for you",
+        "cloud_unknown" => "in the cloud",
+        "cloud_active" => "active",
+        "cloud_quiet" => "quiet",
+        "cloud_stale" => "stale",
+        "discovered" | "in_cloud" => "in the cloud",
+        _ => return None,
+    })
+}
+
 /// Center pane when the selected session has no terminal frame to show. Says why in words
 /// (never "connecting" for a terminal that is not hosted here) and what still works.
 pub fn empty_terminal(s: &SessionView, d: &SessionDetail, km: &Keymap, cfg: &Config) -> EmptyState {
+    if let Some(sig) = cloud_live(s) {
+        let mut body = if s.discovered {
+            format!(
+                "This session runs in the cloud ({sig}); Neil did not start it, so there is no terminal here."
+            )
+        } else {
+            format!("This session runs in the cloud ({sig}); its terminal is not attached here.")
+        };
+        if let Some(b) = &s.branch {
+            body.push_str(&format!(" Branch {b}."));
+        }
+        // Only a row found from its commits is titled by one; a session listed by the claude
+        // login has its own title (already in the header).
+        if matches!(
+            s.facts.state.as_str(),
+            "cloud_active" | "cloud_quiet" | "cloud_stale" | "discovered"
+        ) {
+            body.push_str(&format!(" Last commit: {}.", s.title));
+        }
+        // A session Neil can follow gets the attach action (`claude --cloud <id>` in a Neil
+        // terminal); when it waits for you, attach is the primary one.
+        let waiting = s.facts.state == "cloud_waiting";
+        let attach = s
+            .cloud_session_id
+            .as_ref()
+            .and_then(|_| hint(km, &Action::CloudAttach, "attach here (claude --cloud)"));
+        let open = fixed("Shift+O", "open on claude.ai");
+        let next = hint(km, &Action::NextNeedsMe, "next session that needs you");
+        let (title, hints) = if waiting {
+            (
+                "Waiting for you in the cloud",
+                [
+                    attach.map(|h| Hint {
+                        label: "answer it here: attach (claude --cloud)".into(),
+                        ..h
+                    }),
+                    open,
+                    next,
+                ],
+            )
+        } else {
+            ("Running in the cloud", [attach, open, next])
+        };
+        return EmptyState {
+            title: title.into(),
+            body,
+            hints: hints.into_iter().flatten().collect(),
+        };
+    }
     let (title, body) = match (s.facts.status.as_str(), d.live) {
         ("queued", _) => (
             "Queued",
@@ -1531,7 +1824,13 @@ pub fn empty_terminal(s: &SessionView, d: &SessionDetail, km: &Keymap, cfg: &Con
     };
     let mut body = body.to_string();
     if let Some(last) = timeline(&d.events, d.now, 1).first() {
-        body.push_str(&format!(" Last event: {} ({} ago).", last.label, last.ago));
+        match last.detail.as_str() {
+            "" => body.push_str(&format!(" Last event: {} ({} ago).", last.label, last.ago)),
+            why => body.push_str(&format!(
+                " Last event: {} ({} ago): {why}",
+                last.label, last.ago
+            )),
+        }
     }
     EmptyState {
         title: title.into(),
@@ -1547,55 +1846,55 @@ pub fn empty_terminal(s: &SessionView, d: &SessionDetail, km: &Keymap, cfg: &Con
 }
 
 /// Bottom prompt bar (line input or wizard step).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PromptView {
     pub label: String,
     pub step: Option<String>,
-    pub buf: String,
+    pub buf: crate::lineedit::LineEdit,
     pub choices: Vec<String>,
     /// Index of the highlighted choice (`Enter` takes it).
     pub picked: Option<usize>,
     /// Steps already answered, in order.
     pub done: Vec<(String, String)>,
+    /// A tag per choice ("recent", "local", "GitHub", "new"; "" = none). Empty when the
+    /// choices have no tags.
+    pub tags: Vec<String>,
+    /// Index of the first background search result (the "Found" divider goes above it).
+    pub found_at: Option<usize>,
+    /// A quiet line under the choices ("Searching…").
+    pub note: Option<String>,
+    /// Shown in an empty input.
+    pub placeholder: Option<String>,
+    /// The choices are a list (one per row) rather than chips.
+    pub list: bool,
 }
 
-pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
+/// The argument hint of the slash command being typed (`/review 12` -> `[pr]`), if known.
+fn slash_hint(st: &UiState, id: &neil_core::SessionId, typed: &str) -> Option<String> {
+    let name = typed.strip_prefix('/')?.split_whitespace().next()?;
+    let found = if st.slash_for.as_ref() == Some(id) {
+        crate::slash::find(&st.slash, name).and_then(|c| c.arg_hint.clone())
+    } else {
+        None
+    };
+    found.or_else(|| {
+        crate::slash::find(&crate::slash::builtins(), name)?
+            .arg_hint
+            .clone()
+    })
+}
+
+pub fn prompt_view(st: &UiState, _cfg: &Config) -> Option<PromptView> {
     match &st.mode {
         Mode::Normal
+        | Mode::Terminal { .. }
         | Mode::Palette
         | Mode::Confirm(_)
         | Mode::Notices
         | Mode::Inbox
-        | Mode::Slack
         | Mode::AnuCompose { .. }
-        | Mode::AnuPreview { .. } => None,
-        Mode::SlackReply { buf, id, mention } => Some(PromptView {
-            label: format!(
-                "reply to “{}” ({}) ›",
-                st.slack.iter().find(|t| t.id == *id).map_or_else(
-                    || "thread".to_string(),
-                    |t| slack_text(&Redactor::default(), &t.title, 32)
-                ),
-                if *mention {
-                    "@Claude on"
-                } else {
-                    "@Claude off"
-                }
-            ),
-            step: None,
-            buf: buf.clone(),
-            choices: vec![],
-            picked: None,
-            done: vec![],
-        }),
-        Mode::SlackFollow { buf } => Some(PromptView {
-            label: "follow Slack thread link ›".into(),
-            step: None,
-            buf: buf.clone(),
-            choices: vec![],
-            picked: None,
-            done: vec![],
-        }),
+        | Mode::AnuPreview { .. }
+        | Mode::ViewEdit => None,
         Mode::Snooze { buf, id } => Some(PromptView {
             label: match st.all.find(id) {
                 _ if st.bulk_snooze.len() > 1 => {
@@ -1612,10 +1911,12 @@ pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
                 .collect(),
             // A preset is only taken while nothing is typed.
             picked: buf
+                .as_str()
                 .trim()
                 .is_empty()
                 .then(|| st.choice.min(crate::duration::SNOOZE_PRESETS.len() - 1)),
             done: vec![],
+            ..Default::default()
         }),
         Mode::Search => Some(PromptView {
             label: "search history ›".into(),
@@ -1624,6 +1925,7 @@ pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
             choices: vec![],
             picked: None,
             done: vec![],
+            ..Default::default()
         }),
         Mode::Narro { buf, id, kind } => Some(PromptView {
             label: match st.all.find(id) {
@@ -1635,6 +1937,77 @@ pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
             choices: vec![],
             picked: None,
             done: vec![],
+            ..Default::default()
+        }),
+        Mode::Diary { kind, buf, id } => {
+            let title = id
+                .as_ref()
+                .and_then(|i| st.all.find(i))
+                .map(|n| clip(&n.title, 32))
+                .unwrap_or_default();
+            let (label, ph) = match kind {
+                crate::model::DiaryInput::Topic => (
+                    format!("topic for “{title}” ›"),
+                    "area / topic (typing a new one creates it)",
+                ),
+                crate::model::DiaryInput::Learning => (
+                    format!("learning from “{title}” ›"),
+                    "one line; rule: … for a rule, todo: … for a todo",
+                ),
+                crate::model::DiaryInput::EditLearning(_) => {
+                    ("edit learning ›".to_string(), "the learning")
+                }
+            };
+            let choices = if matches!(kind, crate::model::DiaryInput::Topic) {
+                crate::views::diary::topic_choices(st, buf.as_str())
+            } else {
+                vec![]
+            };
+            Some(PromptView {
+                label,
+                step: None,
+                buf: buf.clone(),
+                choices,
+                picked: None,
+                done: vec![],
+                placeholder: Some(ph.into()),
+                ..Default::default()
+            })
+        }
+        Mode::GroupName { buf, target } => Some(PromptView {
+            label: match target {
+                crate::model::GroupTarget::New(ids) if ids.len() > 1 => {
+                    format!("new group for {} sessions ›", ids.len())
+                }
+                crate::model::GroupTarget::New(_) => "new group ›".into(),
+                crate::model::GroupTarget::Rename(_) => "rename group ›".into(),
+            },
+            step: None,
+            buf: buf.clone(),
+            choices: vec![],
+            picked: None,
+            done: vec![],
+            placeholder: Some("name of the group".into()),
+            ..Default::default()
+        }),
+        Mode::MoveTo { ids } => Some(PromptView {
+            label: match ids.as_slice() {
+                [one] => match st.all.find(one) {
+                    Some(n) => format!("move “{}” to ›", clip(&n.title, 40)),
+                    None => "move to ›".into(),
+                },
+                many => format!("move {} sessions to ›", many.len()),
+            },
+            step: None,
+            buf: crate::lineedit::LineEdit::default(),
+            choices: crate::groups::move_dests(st)
+                .into_iter()
+                .map(|(l, _)| l)
+                .collect(),
+            picked: Some(st.choice),
+            done: vec![],
+            list: true,
+            ..Default::default()
         }),
         Mode::Note { buf, id } => Some(PromptView {
             label: match st.all.find(id) {
@@ -1646,17 +2019,24 @@ pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
             choices: vec![],
             picked: None,
             done: vec![],
+            ..Default::default()
         }),
         Mode::LineInput { buf, id } => Some(PromptView {
-            label: match st.all.find(id) {
-                Some(n) => format!("send line to “{}” ›", clip(&n.title, 40)),
-                None => "send line ›".into(),
+            label: {
+                let hint = slash_hint(st, id, buf.as_str())
+                    .map(|h| format!(" · args: {h}"))
+                    .unwrap_or_default();
+                match st.all.find(id) {
+                    Some(n) => format!("send line to “{}”{hint} ›", clip(&n.title, 40)),
+                    None => format!("send line{hint} ›"),
+                }
             },
             step: None,
             buf: buf.clone(),
             choices: vec![],
             picked: None,
             done: vec![],
+            ..Default::default()
         }),
         Mode::Filter => Some(PromptView {
             label: "filter ›".into(),
@@ -1665,33 +2045,11 @@ pub fn prompt_view(st: &UiState, cfg: &Config) -> Option<PromptView> {
             choices: vec![],
             picked: None,
             done: vec![],
+            placeholder: Some("Search title, repo, branch, #PR, group, output".into()),
+            ..Default::default()
         }),
-        Mode::Wizard => {
-            let run = st.wizard.as_ref()?;
-            let w = cfg.wizard.iter().find(|w| w.id == run.id)?;
-            let v = run.current(w, cfg)?;
-            let choices = run.matches(w, cfg, &st.input);
-            Some(PromptView {
-                label: v.prompt,
-                // With several profiles the step tag says which one the session runs as.
-                step: Some(match run.profile.as_deref() {
-                    Some(p) if crate::profiles::multi(st) => format!(
-                        "{}/{} · as {}",
-                        run.step + 1,
-                        w.steps.len(),
-                        crate::profiles::label_of(st, p)
-                    ),
-                    _ => format!("{}/{}", run.step + 1, w.steps.len()),
-                }),
-                buf: st.input.clone(),
-                picked: (!choices.is_empty()).then(|| st.choice.min(choices.len() - 1)),
-                choices,
-                done: w.steps[..run.step.min(w.steps.len())]
-                    .iter()
-                    .filter_map(|s| Some((s.ask.clone(), run.answers.get(&s.ask)?.clone())))
-                    .collect(),
-            })
-        }
+        // The new-session form is a dialog of its own (`wizard::form_view`).
+        Mode::Wizard => None,
     }
 }
 
@@ -1707,25 +2065,34 @@ pub fn state_label(state: &str) -> String {
 pub fn session_details(s: &SessionView, live: bool) -> Vec<(String, String)> {
     let mut v = vec![
         ("State".to_string(), state_label(&s.facts.state)),
-        ("Status".into(), s.facts.status.clone()),
+        (
+            "Status".into(),
+            cloud_live(s).map_or_else(|| s.facts.status.clone(), |c| c.to_string()),
+        ),
     ];
     if let Some(r) = &s.facts.repo {
         v.push(("Repo".into(), r.clone()));
     }
     v.push(("Where".into(), s.location.to_string()));
+    // Short key, so the value is never cut (no text-overflow in Blitz).
+    if let Some(b) = &s.branch {
+        v.push(("Branch".into(), b.clone()));
+    }
+    v.push(("Agent".into(), s.agent.to_string()));
     // This machine's own path, shown on this machine only (boards and bridges never get it).
     if s.location == Location::Local
         && let Some(d) = &s.work_dir
     {
-        v.push(("Directory".into(), d.clone()));
+        // A long path keeps its end (the folder name) and fits the inspector column.
+        v.push(("Directory".into(), clip_left(d, DIR_CHARS)));
     }
     v.push(("Age".into(), fmt_age(s.facts.age_secs)));
     v.push((
         "Terminal".into(),
         if live { "live" } else { "not attached" }.into(),
     ));
-    if let Some(p) = s.facts.context_pct {
-        v.push(("Context".into(), format!("{p}%")));
+    if let Some(u) = s.facts.context {
+        v.push(("Context".into(), u.label()));
     }
     if s.facts.unread > 0 {
         v.push(("Unread".into(), s.facts.unread.to_string()));
@@ -1876,6 +2243,19 @@ pub fn ellipsize(s: &str, px: f32, font_px: f32, bold: bool) -> String {
     format!("{}…", out.trim_end())
 }
 
+/// Most characters of a path in an inspector value (the 280 px column at 13 px).
+pub const DIR_CHARS: usize = 28;
+
+/// `s` cut from the left to `max` characters with a leading "…" (paths keep their end).
+pub fn clip_left(s: &str, max: usize) -> String {
+    let n = s.chars().count();
+    if n <= max {
+        return s.to_string();
+    }
+    let tail: String = s.chars().skip(n - max.saturating_sub(1)).collect();
+    format!("…{tail}")
+}
+
 /// A row's secondary line cut to `px` at 11 px: whole ` · ` parts go from the end first
 /// (the profile tag, then overlay words), and only the first part is ever cut mid-text.
 pub fn fit_sub(sub: &str, px: f32) -> String {
@@ -1893,7 +2273,7 @@ pub fn title_px(r: &FleetRow, compact: bool) -> f32 {
     let rail = if compact {
         200.0
     } else {
-        crate::model::Layout::LEFT_PX as f32
+        crate::model::Layout::rail() as f32
     };
     // border 2 + padding 10 / 12 + dot 8 + gap 8
     let mut px = rail - 2.0 - 10.0 - 12.0 - 8.0 - 8.0;
@@ -1908,18 +2288,31 @@ pub fn title_px(r: &FleetRow, compact: bool) -> f32 {
     take(r.folded, 24.0);
     take(r.moved, 36.0);
     take(r.pinned && !compact, 30.0);
-    take(r.location.is_some(), 38.0);
+    // A discovered row shows its `discovered` mark instead of the `cloud` badge.
+    take(r.discovered, 82.0);
+    take(r.location.is_some() && !r.discovered, 38.0);
     take(r.state == "needs_me" && !compact, 64.0);
     take(r.folded && r.needs > 0 && !compact, 52.0);
     take(r.unread > 0, 12.0 + 7.0 * r.unread.to_string().len() as f32);
+    take(
+        r.spark.is_some() && r.id.is_some() && !compact,
+        40.0 - 8.0 + 6.0,
+    );
     px.max(40.0)
+}
+
+/// A `cloud_*` state in words (`cloud_waiting` → "waiting for you").
+fn cloud_state_word(state: &str) -> &str {
+    match state {
+        "cloud_waiting" => "waiting for you",
+        s => s.strip_prefix("cloud_").unwrap_or(s),
+    }
 }
 
 /// Channel of a `notify.*` event in words (the event carries no other text).
 fn bridge_label(e: &Event) -> String {
     match e.data.get("bridge").and_then(|v| v.as_str()) {
         Some("os") => "desktop notification".into(),
-        Some("slack") => "Slack".into(),
         Some(b) => clip(&Redactor::default().redact(b), 24),
         None => String::new(),
     }
@@ -1936,101 +2329,142 @@ pub fn timeline(events: &[Event], now: i64, max: usize) -> Vec<TimelineItem> {
             .unwrap_or_default()
     };
     let num = |e: &Event, k: &str| e.data.get(k).and_then(|v| v.as_i64());
-    events
-        .iter()
-        .rev()
-        .take(max)
-        .map(|e| {
-            let (label, detail, tone) = match e.kind.as_str() {
-                k if k.starts_with("narro.") => crate::narro::timeline_label(e).unwrap_or((
-                    k.replace(['.', '_'], " "),
-                    String::new(),
-                    Tone::Neutral,
-                )),
-                "session.spawned" => ("Started".to_string(), String::new(), Tone::Good),
-                "session.failed" => ("Failed to start".into(), text(e, "error"), Tone::Attention),
-                "session.exited" => (
-                    match num(e, "code") {
-                        Some(0) => "Finished".into(),
-                        Some(c) => format!("Exited with code {c}"),
-                        None => "Exited".into(),
-                    },
-                    String::new(),
-                    if num(e, "code") == Some(0) {
-                        Tone::Neutral
-                    } else {
-                        Tone::Attention
-                    },
-                ),
-                "session.archived" => ("Archived".into(), String::new(), Tone::Neutral),
-                "session.unarchived" => ("Back in the fleet".into(), String::new(), Tone::Neutral),
-                "notify.sent" => ("Notified you".into(), bridge_label(e), Tone::Neutral),
-                "notify.failed" => ("Notification failed".into(), bridge_label(e), Tone::Warn),
-                "session.terminated" => ("Terminated".into(), String::new(), Tone::Neutral),
-                "user.overlay" => {
-                    let on = e.data.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
-                    let what = match (text(e, "kind").as_str(), on) {
-                        ("pin", true) => "pinned it",
-                        ("pin", false) => "unpinned it",
-                        ("mute", true) => "muted it",
-                        ("mute", false) => "unmuted it",
-                        ("snooze", true) => "snoozed it",
-                        ("snooze", false) => "woke it",
-                        ("note", true) => "saved a note",
-                        ("note", false) => "cleared the note",
-                        _ => "changed a flag",
-                    };
-                    (format!("You {what}"), String::new(), Tone::You)
-                }
-                "session.lost" => ("Lost contact".into(), String::new(), Tone::Warn),
-                // The question when it was recorded; else the probe line (not a bare menu row).
-                "vt.decision" => (
-                    "Asked you".into(),
-                    match text(e, "question") {
-                        q if q.is_empty() => decision::tidy(&text(e, "line")),
-                        q => q,
-                    },
-                    Tone::Attention,
-                ),
-                "vt.decision_cleared" => ("Prompt cleared".into(), String::new(), Tone::Neutral),
-                "vt.stall" => (
-                    "Stalled".into(),
-                    num(e, "secs")
-                        .map(|s| format!("no output for {}", fmt_age(s.max(0) as u64)))
-                        .unwrap_or_default(),
-                    Tone::Warn,
-                ),
-                "vt.resumed" => ("Resumed".into(), String::new(), Tone::Good),
-                "vt.activity" => ("Working".into(), String::new(), Tone::Good),
-                "vt.context_high" => (
-                    "Context high".into(),
-                    num(e, "pct").map(|p| format!("{p}%")).unwrap_or_default(),
-                    Tone::Warn,
-                ),
-                "user.answered" => (
-                    format!("You answered {}", text(e, "answer").to_lowercase()),
-                    match text(e, "via").as_str() {
-                        "" | "Local" => String::new(),
-                        v => format!("via {}", v.to_lowercase()),
-                    },
-                    Tone::You,
-                ),
-                "user.line" => (
-                    "You sent a line".into(),
-                    num(e, "len")
-                        .map(|n| format!("{n} chars"))
-                        .unwrap_or_default(),
-                    Tone::You,
-                ),
-                "user.compact" => ("You sent /compact".into(), String::new(), Tone::You),
-                k => (k.replace(['.', '_'], " "), String::new(), Tone::Neutral),
-            };
-            TimelineItem {
-                ago: fmt_age(now.saturating_sub(e.ts.unix_timestamp()).max(0) as u64),
-                label,
-                detail,
-                tone,
+    let items = events.iter().enumerate().rev().map(|(i, e)| {
+        let (label, detail, tone) = match e.kind.as_str() {
+            // What changed, from the previous status event still in the window.
+            "session.cloud_status" => {
+                let word = |e: &Event| {
+                    e.data
+                        .get("state")
+                        .and_then(|v| v.as_str())
+                        .map(|s| cloud_state_word(s).to_string())
+                };
+                let to = word(e).unwrap_or_else(|| "unknown".into());
+                let from = events[..i]
+                    .iter()
+                    .rev()
+                    .find(|p| p.kind == "session.cloud_status")
+                    .and_then(word);
+                let label = match from {
+                    Some(f) if f != to => format!("{f} → {to}"),
+                    Some(_) => format!("Still {to}"),
+                    None => format!("Now {to}"),
+                };
+                let tone = match to.as_str() {
+                    "waiting for you" | "failed" => Tone::Attention,
+                    "busy" => Tone::Good,
+                    _ => Tone::Neutral,
+                };
+                (label, String::new(), tone)
             }
+            k if k.starts_with("narro.") => crate::narro::timeline_label(e).unwrap_or((
+                k.replace(['.', '_'], " "),
+                String::new(),
+                Tone::Neutral,
+            )),
+            "session.spawned" => ("Started".to_string(), String::new(), Tone::Good),
+            "session.failed" => ("Failed to start".into(), text(e, "error"), Tone::Attention),
+            "session.exited" => (
+                match num(e, "code") {
+                    Some(0) => "Finished".into(),
+                    Some(c) => format!("Exited with code {c}"),
+                    None => "Exited".into(),
+                },
+                text(e, "reason"),
+                if num(e, "code") == Some(0) {
+                    Tone::Neutral
+                } else {
+                    Tone::Attention
+                },
+            ),
+            "session.archived" => ("Archived".into(), String::new(), Tone::Neutral),
+            "session.unarchived" => ("Back in the fleet".into(), String::new(), Tone::Neutral),
+            "notify.sent" => ("Notified you".into(), bridge_label(e), Tone::Neutral),
+            "notify.failed" => ("Notification failed".into(), bridge_label(e), Tone::Warn),
+            "session.terminated" => ("Terminated".into(), String::new(), Tone::Neutral),
+            "user.overlay" => {
+                let on = e.data.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
+                let what = match (text(e, "kind").as_str(), on) {
+                    ("pin", true) => "pinned it",
+                    ("pin", false) => "unpinned it",
+                    ("mute", true) => "muted it",
+                    ("mute", false) => "unmuted it",
+                    ("snooze", true) => "snoozed it",
+                    ("snooze", false) => "woke it",
+                    ("note", true) => "saved a note",
+                    ("note", false) => "cleared the note",
+                    _ => "changed a flag",
+                };
+                (format!("You {what}"), String::new(), Tone::You)
+            }
+            "session.lost" => ("Lost contact".into(), String::new(), Tone::Warn),
+            // The question when it was recorded; else the probe line (not a bare menu row).
+            "vt.decision" => (
+                "Asked you".into(),
+                match text(e, "question") {
+                    q if q.is_empty() => decision::tidy(&text(e, "line")),
+                    q => q,
+                },
+                Tone::Attention,
+            ),
+            "vt.decision_cleared" => ("Prompt cleared".into(), String::new(), Tone::Neutral),
+            "vt.stall" => (
+                "Stalled".into(),
+                num(e, "secs")
+                    .map(|s| format!("no output for {}", fmt_age(s.max(0) as u64)))
+                    .unwrap_or_default(),
+                Tone::Warn,
+            ),
+            "vt.resumed" => ("Resumed".into(), String::new(), Tone::Good),
+            "vt.activity" => ("Working".into(), String::new(), Tone::Good),
+            "vt.context_high" => (
+                "Context high".into(),
+                num(e, "pct").map(|p| format!("{p}%")).unwrap_or_default(),
+                Tone::Warn,
+            ),
+            "user.answered" => (
+                format!("You answered {}", text(e, "answer").to_lowercase()),
+                match text(e, "via").as_str() {
+                    "" | "Local" => String::new(),
+                    v => format!("via {}", v.to_lowercase()),
+                },
+                Tone::You,
+            ),
+            "user.line" => (
+                "You sent a line".into(),
+                num(e, "len")
+                    .map(|n| format!("{n} chars"))
+                    .unwrap_or_default(),
+                Tone::You,
+            ),
+            "user.compact" => ("You sent /compact".into(), String::new(), Tone::You),
+            k => (k.replace(['.', '_'], " "), String::new(), Tone::Neutral),
+        };
+        TimelineItem {
+            ago: fmt_age(now.saturating_sub(e.ts.unix_timestamp()).max(0) as u64),
+            label,
+            detail,
+            tone,
+        }
+    });
+    // Consecutive repeats are one row ("Working ×4", the newest one's age and detail), and
+    // the cut to `max` comes after, so the rows reach further back.
+    let mut out: Vec<(TimelineItem, usize)> = vec![];
+    for it in items {
+        if let Some((_, n)) = out.last_mut().filter(|(l, _)| l.label == it.label) {
+            *n += 1;
+        } else if out.len() >= max {
+            break;
+        } else {
+            out.push((it, 1));
+        }
+    }
+    out.into_iter()
+        .map(|(mut it, n)| {
+            if n > 1 {
+                it.label = format!("{} ×{n}", it.label);
+            }
+            it
         })
         .collect()
 }
@@ -2285,7 +2719,7 @@ pub fn decision_view(
 /// The open command palette: the hits around the highlighted one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaletteView {
-    pub query: String,
+    pub query: crate::lineedit::LineEdit,
     pub items: Vec<PaletteItem>,
     /// Index of the highlighted hit inside `items`.
     pub picked: usize,
@@ -2301,7 +2735,7 @@ pub fn palette_view(st: &UiState, km: &Keymap) -> Option<PaletteView> {
     if !matches!(st.mode, Mode::Palette) {
         return None;
     }
-    let mut hits = palette::search(&st.palette, &st.input);
+    let mut hits = palette::hits(st);
     hits.iter_mut().for_each(|h| h.keys = km.key_for(&h.action));
     let total = hits.len();
     let at = st.choice.min(total.saturating_sub(1));
@@ -2336,7 +2770,7 @@ pub fn confirm_view(st: &UiState) -> Option<ConfirmView> {
         .find(&c.id)
         .map(|n| clip(&n.title, 48))
         .unwrap_or_else(|| "this session".into());
-    Some(match c.kind {
+    Some(match &c.kind {
         ConfirmKind::Archive => ConfirmView {
             title: format!("Archive “{name}”?"),
             body: "It leaves the fleet together with its child sessions. Nothing is deleted: \
@@ -2370,6 +2804,15 @@ pub fn confirm_view(st: &UiState) -> Option<ConfirmView> {
                 alt: None,
             }
         }
+        ConfirmKind::DeleteGroup => ConfirmView {
+            title: "Delete this group?".into(),
+            body: "Its sessions stay in the fleet and fall back to the automatic groups. \
+                   Nothing else is deleted."
+                .into(),
+            yes: "delete group".into(),
+            danger: false,
+            alt: None,
+        },
         ConfirmKind::Terminate => ConfirmView {
             title: format!("Terminate “{name}”?"),
             body: "The cloud session is stopped and its terminal closes. Work that was not \
@@ -2379,6 +2822,22 @@ pub fn confirm_view(st: &UiState) -> Option<ConfirmView> {
             danger: true,
             alt: None,
         },
+        ConfirmKind::Slash(line) => {
+            let n = line
+                .trim_start_matches('/')
+                .split_whitespace()
+                .next()
+                .unwrap_or("");
+            ConfirmView {
+                title: format!("Send {} to “{name}”?", clip(line, 60)),
+                body: crate::slash::danger_of(n)
+                    .unwrap_or("This command cannot be undone from here.")
+                    .into(),
+                yes: "send it".into(),
+                danger: true,
+                alt: None,
+            }
+        }
         ConfirmKind::Unarchive => {
             let n = c.ids.len();
             ConfirmView {
@@ -2491,25 +2950,58 @@ pub struct Fit {
     pub inspector: bool,
     /// Narrow rail, no header meta, footer hints as keys only.
     pub compact: bool,
+    /// Rail and inspector widths in logical px (round 3 §3.1; the inspector is 0 when hidden).
+    pub left: u32,
+    pub right: u32,
+    /// The width class on `.app` (WP11): `w-narrow`, `w-mid` or `w-wide`.
+    pub class: &'static str,
 }
 
 pub fn fit(w: f32) -> Fit {
     use crate::model::Layout as L;
+    let inspector = w > L::HIDE_RIGHT_BELOW_PX as f32;
+    let compact = w <= L::NARROW_BELOW_PX as f32;
+    let wide = w >= L::WIDE_FROM_PX as f32;
+    let (left, class) = match () {
+        _ if compact => (200, "w-narrow"),
+        _ if !inspector => (L::NARROW_LEFT_PX, "w-narrow"),
+        _ if wide => (L::WIDE_LEFT_PX, "w-wide"),
+        _ => (L::LEFT_PX, "w-mid"),
+    };
+    let right = match () {
+        _ if !inspector => 0,
+        _ if wide => L::WIDE_RIGHT_PX,
+        _ => L::RIGHT_PX,
+    };
+    crate::model::Layout::set_rail(left);
     Fit {
-        inspector: w > L::HIDE_RIGHT_BELOW_PX as f32,
-        compact: w <= L::NARROW_BELOW_PX as f32,
+        inspector,
+        compact,
+        left,
+        right,
+        class,
     }
+}
+
+const CELL_W: f32 = 7.83; // 13px mono, 0.602em advance
+const CELL_H: f32 = 17.55; // 13px * 1.35 line-height
+
+/// The terminal cell (col, row), 0-based, under logical point (`x`, `y`) of a `w`×`h`
+/// window, clamped to [`term_grid`]. Approximate (the pane is laid out by the same
+/// constants); used to place wheel reports for an application that asked for the mouse.
+pub fn term_cell(w: f32, h: f32, x: f32, y: f32) -> (u16, u16) {
+    let (rows, cols) = term_grid(w, h);
+    let left = fit(w).left as f32;
+    let col = ((x - left - 1.0 - 16.0) / CELL_W).floor().max(0.0) as u16;
+    let row = ((y - 40.0 - 1.0 - 12.0) / CELL_H).floor().max(0.0) as u16;
+    (col.min(cols - 1), row.min(rows - 1))
 }
 
 /// Terminal grid (rows, cols) that fills the center pane of a `w`×`h` logical-px window.
 /// Mirrors the layout constants in `neil.css` (bars, rail widths, padding, mono cell size).
 pub fn term_grid(w: f32, h: f32) -> (u16, u16) {
-    use crate::model::Layout as L;
-    const CELL_W: f32 = 7.83; // 13px mono, 0.602em advance
-    const CELL_H: f32 = 17.55; // 13px * 1.35 line-height
     let f = fit(w);
-    let left = if f.compact { 200.0 } else { L::LEFT_PX as f32 };
-    let right = if f.inspector { L::RIGHT_PX as f32 } else { 0.0 };
+    let (left, right) = (f.left as f32, f.right as f32);
     let pane_w = w - left - right - 2.0 - 2.0 * 16.0;
     let pane_h = h - 40.0 - 40.0 - 28.0 - 2.0 * 12.0;
     (
@@ -2541,6 +3033,31 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
             },
             title(&guard.session_id)
         ),
+        Cmd::Resume(id) => format!("Resuming{}", name(id)),
+        Cmd::FollowCloud(id, neil_orchestrator::CloudFollow::Attach) => {
+            format!("Attaching to the cloud session{}", name(id))
+        }
+        Cmd::FollowCloud(id, neil_orchestrator::CloudFollow::Teleport) => {
+            format!("Teleporting here{}", name(id))
+        }
+        Cmd::Local(_) => return None,
+        Cmd::Group(e) => match e {
+            neil_orchestrator::GroupEdit::Create { title, .. } => {
+                format!("Group “{}” created", clip(title, 40))
+            }
+            neil_orchestrator::GroupEdit::Rename { .. } => "Group renamed".into(),
+            // The fold is quiet: it is not worth a toast.
+            neil_orchestrator::GroupEdit::Collapse { .. } => return None,
+            neil_orchestrator::GroupEdit::Move { .. } => "Group moved".into(),
+            neil_orchestrator::GroupEdit::Delete { .. } => "Group deleted".into(),
+            neil_orchestrator::GroupEdit::Assign {
+                sessions, group, ..
+            } => match (group, sessions.len()) {
+                (None, _) => "Taken out of the group".into(),
+                (Some(_), 1) => "Moved".into(),
+                (Some(_), n) => format!("Moved {n} sessions"),
+            },
+        },
         Cmd::Archive(id) => format!("Archived{}", name(id)),
         Cmd::Unarchive(id) => format!("Back in the fleet:{}", name(id)),
         Cmd::Terminate(id) => format!("Terminating{}", name(id)),
@@ -2572,25 +3089,48 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
                 .unwrap_or_default()
         ),
         Cmd::Batch(_)
-        | Cmd::Slack(_)
+        | Cmd::OpenCompare(_)
+        | Cmd::PrTask { .. }
         | Cmd::Anu(_)
         | Cmd::CopyTerm { .. }
         | Cmd::CopyQuestion(_)
         | Cmd::CopyMatch { .. }
         | Cmd::OpenClaude { .. }
+        | Cmd::OpenArtifact { .. }
         | Cmd::SwitchProfile(_)
+        | Cmd::Diary(_)
+        | Cmd::CopyText(_)
+        | Cmd::OpenPath(_)
+        | Cmd::OpenMemory(_)
+        | Cmd::Attach(..)
         | Cmd::OpenSetup(_)
+        | Cmd::OpenSetupPage(_)
         | Cmd::OpenConfigFile(_)
         | Cmd::ExplainSetting
         | Cmd::CheckConfig
+        | Cmd::ShowPaths
         | Cmd::DismissSetup
+        | Cmd::OpenIntegrations(_)
+        | Cmd::OpenAddTool
+        | Cmd::OpenCapabilities
+        | Cmd::OpenFeedback
+        | Cmd::OpenFeedbackDraft(_)
+        | Cmd::OpenCharts
+        | Cmd::OpenOrganize
+        | Cmd::OpenSlackThread(_)
+        | Cmd::OpenCloudGuide
+        | Cmd::ConfigureWithClaude(_)
+        | Cmd::ConfigureWithAgent
         | Cmd::ApplyQuickFix(_) => {
             return None;
         }
         Cmd::Plugin { plugin, .. } => format!("Sent to plugin {plugin}"),
-        Cmd::Refresh => return None,
+        Cmd::Refresh | Cmd::ReloadView(_) | Cmd::HubKv(..) | Cmd::Record(_) => return None,
         Cmd::RunWorkflow(n) => format!("Workflow {n} started"),
         Cmd::Schedule(n, op) => format!("Schedule {n}: {op:?}"),
+        Cmd::SubPause(id, p) => {
+            format!("Subscription {id}: {}", if *p { "pause" } else { "resume" })
+        }
     })
 }
 
@@ -2611,11 +3151,19 @@ pub fn cmd_feedback(label: &str, res: Result<(), String>) -> Toast {
 pub fn cmd_feedback_for(label: &str, types: bool, res: Result<(), String>) -> Toast {
     match res {
         Ok(()) => Toast::ok(format!("{label} ✓")),
-        Err(e) => Toast::error(format!(
-            "{} — {}",
-            if types { "Not sent" } else { "Not done" },
-            clip(&Redactor::default().redact(&e), 140)
-        )),
+        // Long enough for a refusal's whole reason and fix (a spawn refusal names the repo,
+        // what is missing and where to set it); a long one stays up longer.
+        Err(e) => {
+            let mut t = Toast::error(format!(
+                "{} — {}",
+                if types { "Not sent" } else { "Not done" },
+                clip(&Redactor::default().redact(&e), 400)
+            ));
+            if t.text.chars().count() > 140 {
+                t.ttl_ms = t.ttl_ms.max(20_000);
+            }
+            t
+        }
     }
 }
 
@@ -2638,6 +3186,8 @@ pub fn mark_match(html: String, query: &str, matches: &[usize], hit: usize, back
 /// One pageable block of the inspector, with the height it takes (px at 100 % zoom).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InspBlock {
+    /// Activity strip, context bar and tokens sparkline (`vitals`).
+    Vitals,
     /// The session card (details, attention, actions).
     Session,
     /// A rule-trace entry (`why_view` trace line `i`).
@@ -2651,6 +3201,10 @@ pub enum InspBlock {
     TimelineNone,
     /// A browser-check result card (`narro::cards` entry `i`).
     Narro(usize),
+    /// A workflow result card of the session (`updates::session_cards` entry `i`).
+    Results(usize),
+    /// The artifacts of the session (`artifacts::session_rows`, one block).
+    Artifacts,
 }
 
 /// The blocks of one inspector page and what is cut off (rendered with "more" markers).
@@ -2766,4 +3320,353 @@ pub fn inspector_blocks(
 /// Height the inspector may use in a window `h` logical px tall (bars, padding).
 pub fn inspector_px(h: f32) -> f32 {
     h - 40.0 - 28.0 - 12.0
+}
+
+// ---- Cloud to local hand-off (roadmap-next 4.2 steps 3-5) ----
+
+use neil_orchestrator::handoff::{self, Capture, LocalRequest, Route, RouteCaps};
+
+/// The hand-off as the window holds it. The request is read off the UI thread when a
+/// `cloud_waiting` row is opened (one transcript read per state); the shell itself lives in
+/// the GUI (`gui/terminal.rs`), this is what the views draw.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CloudLoop {
+    /// The local request of the selected session, with the session it was read for.
+    pub req: Option<(SessionId, LocalRequest)>,
+    /// Requests found for waiting sessions the inbox lists (read off the UI thread, once
+    /// per state of each session). `req` is the selected session's own.
+    pub found: std::collections::BTreeMap<SessionId, LocalRequest>,
+    /// Sessions of `found` that were shown in the inbox: `local_request.shown` is recorded
+    /// once per (session, command).
+    pub shown: BTreeSet<(SessionId, String)>,
+    /// Requests the user skipped: (session, command).
+    pub skipped: BTreeSet<(SessionId, String)>,
+    /// The result preview, while it is open.
+    pub preview: Option<ResultPreview>,
+}
+
+impl CloudLoop {
+    /// Every request known now: the selected session's, then the inbox's finds.
+    pub fn known(&self) -> Vec<(SessionId, LocalRequest)> {
+        let mut v: Vec<_> = self.req.iter().cloned().collect();
+        for (id, r) in &self.found {
+            if !v.iter().any(|(i, _)| i == id) {
+                v.push((id.clone(), r.clone()));
+            }
+        }
+        v
+    }
+
+    /// The request of `id`, whichever way it was read.
+    pub fn request_of(&self, id: &SessionId) -> Option<&LocalRequest> {
+        match &self.req {
+            Some((i, r)) if i == id => Some(r),
+            _ => self.found.get(id),
+        }
+    }
+}
+
+/// The exact text that would leave the machine, and how it would go back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResultPreview {
+    pub for_id: SessionId,
+    pub capture: Capture,
+    /// Routes the login allows, best first, each with the line that says why.
+    pub routes: Vec<(Route, &'static str)>,
+}
+
+/// What the GUI does for the hand-off (it hosts the shell).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalCmd {
+    /// Start the user's shell for `for_id` in the session's checkout (validated against the
+    /// profile's roots; else the profile's folder) and pre-fill `command`. Never run.
+    /// `n` is the shell's tab number (`shells.rs`); `command` is empty for a plain shell.
+    Open {
+        for_id: SessionId,
+        n: u8,
+        profile: String,
+        work_dir: Option<String>,
+        command: String,
+    },
+    /// Read shell `n`'s output since the command, redacted and cut, into the preview.
+    Capture {
+        for_id: SessionId,
+        n: u8,
+    },
+    /// Stop shell `n` of the session.
+    Close {
+        for_id: SessionId,
+        n: u8,
+    },
+    /// Stop every shell of the session (terminate, archive).
+    CloseAll(SessionId),
+    /// Read the session's shell history (`query`: a search, empty for all).
+    History {
+        for_id: SessionId,
+        query: String,
+    },
+    HistoryDelete {
+        for_id: SessionId,
+        id: i64,
+    },
+    HistoryClear(SessionId),
+    /// Put `text` on shell `n`'s prompt line (bracketed paste; never run).
+    Paste {
+        for_id: SessionId,
+        n: u8,
+        text: String,
+    },
+    /// Pause (`false`) or resume recording in shell `n`.
+    Recording {
+        for_id: SessionId,
+        n: u8,
+        on: bool,
+    },
+    /// Save `text` to a file the user picks (suggested `name`); never into a repository.
+    Export {
+        name: String,
+        text: String,
+    },
+}
+
+/// The request card of the selected session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalCard {
+    pub question: String,
+    pub command: String,
+    /// "Asked to run this locally" (a ` ```neil-run ` block) or a guess from the words.
+    pub explicit: bool,
+    /// A login, password or code: only a person can type it.
+    pub needs_person: bool,
+    /// The local terminal is open for this session.
+    pub open: bool,
+    /// Buttons, primary first.
+    pub actions: Vec<Choice>,
+}
+
+/// The first time a request is on screen for `id`: its `local_request.shown` event (lengths
+/// only). `None` when it was recorded already, or when no request is known for `id`.
+pub fn note_shown(st: &mut UiState, id: &SessionId) -> Option<neil_core::NewEvent> {
+    let r = st.cloud_loop.request_of(id)?.clone();
+    st.cloud_loop
+        .shown
+        .insert((id.clone(), r.command.clone()))
+        .then(|| handoff::record(id, handoff::Stage::Shown, &r, None))
+}
+
+/// The card is shown for the selected `cloud_waiting` session with a request not skipped.
+pub fn local_card_for(st: &UiState, ctx: &crate::ReduceCtx) -> Option<LocalCard> {
+    let v = st.selected.as_ref().and_then(|id| (ctx.view)(id))?;
+    local_card(st, &v, &Keymap::defaults())
+}
+
+/// [`local_card_for`] for a known view; `km` names the keys.
+pub fn local_card(st: &UiState, v: &SessionView, km: &Keymap) -> Option<LocalCard> {
+    let id = &v.facts.id;
+    let r = st.cloud_loop.request_of(id)?;
+    let open = st.shells.handoff(id).is_some();
+    if (!open && v.facts.state != "cloud_waiting")
+        || st
+            .cloud_loop
+            .skipped
+            .contains(&(id.clone(), r.command.clone()))
+    {
+        return None;
+    }
+    let key = |a: &Action, k: &str| km.key_for(a).unwrap_or_else(|| k.into());
+    let choice = |a: Action, keys: String, label: &str, primary| Choice {
+        keys,
+        label: label.into(),
+        action: a,
+        primary,
+    };
+    let actions = if open {
+        vec![
+            choice(
+                Action::TermFocus,
+                key(&Action::TermFocus, "t"),
+                "type in the local terminal",
+                false,
+            ),
+            choice(
+                Action::LocalResult,
+                key(&Action::LocalResult, "Ctrl+Enter"),
+                "use its output as the result",
+                true,
+            ),
+            choice(Action::LocalClose, String::new(), "close terminal", false),
+        ]
+    } else {
+        vec![
+            choice(
+                Action::LocalRun,
+                "Enter".into(),
+                "open a local terminal with it",
+                true,
+            ),
+            choice(
+                Action::OpenClaude,
+                key(&Action::OpenClaude, "Shift+O"),
+                "open on claude.ai",
+                false,
+            ),
+            choice(
+                Action::LocalSkip,
+                key(&Action::LocalSkip, "Shift+X"),
+                "skip",
+                false,
+            ),
+        ]
+    };
+    // Defense at display: `classify` already masks, this covers a request built elsewhere.
+    let red = neil_runner::Redactor::default();
+    Some(LocalCard {
+        question: red.redact(&r.question),
+        command: red.redact(&r.command),
+        explicit: r.explicit,
+        needs_person: handoff::needs_person(&r.command),
+        open,
+        actions,
+    })
+}
+
+/// Return routes for a session: attach when the account allows it; Remote Control is not
+/// offered yet (its serve flow is a later step), so copy is the fallback.
+pub fn local_routes(st: &UiState, v: &SessionView, command: &str) -> Vec<(Route, &'static str)> {
+    handoff::routes(RouteCaps {
+        remote_control: false,
+        checkout: v.work_dir.is_some(),
+        // R2 needs the `SendCloud` verb (not built yet): only copy is offered for now.
+        attach: false,
+        needs_person: handoff::needs_person(command),
+    })
+    .into_iter()
+    .filter(|(r, _)| *r == Route::Copy || !st.attach_unavailable.contains(&v.profile))
+    .collect()
+}
+
+/// The hand-off actions. Pure: the shell is started, read and stopped by the GUI.
+pub fn reduce_local(st: &mut UiState, a: Action, ctx: &crate::ReduceCtx) -> Vec<crate::Cmd> {
+    use crate::{Cmd, Toast};
+    let warn = |st: &mut UiState, m: &str| {
+        st.toast = Some(Toast::warn(m));
+        vec![]
+    };
+    let sel = st.selected.clone();
+    let view = sel.as_ref().and_then(|id| (ctx.view)(id));
+    match a {
+        Action::LocalRun => {
+            let (Some(v), Some(card)) = (view, local_card_for(st, ctx)) else {
+                return warn(st, "This session does not ask you to run anything locally");
+            };
+            if let Some(n) = st.shells.handoff(&v.facts.id).map(|t| t.n) {
+                crate::shells::select(st, &v.facts.id, crate::shells::TermTab::Shell(n));
+                st.mode = Mode::Terminal { id: v.facts.id };
+                return vec![];
+            }
+            let ev = st
+                .cloud_loop
+                .request_of(&v.facts.id)
+                .map(|r| Cmd::Record(handoff::record(&v.facts.id, handoff::Stage::Run, r, None)));
+            let mut out = crate::shells::open(st, &v, card.command);
+            if out.is_empty() {
+                return out;
+            }
+            out.extend(ev);
+            out
+        }
+        Action::LocalSkip => {
+            match st.cloud_loop.req.clone() {
+                Some((id, r)) if Some(&id) == sel.as_ref() => {
+                    st.cloud_loop.skipped.insert((id, r.command));
+                    st.toast = Some(Toast::ok("Skipped — the session keeps waiting"));
+                }
+                _ => st.toast = Some(Toast::warn("Nothing to skip on this session")),
+            }
+            vec![]
+        }
+        // The selected shell tab, else the hand-off's shell.
+        Action::LocalResult => {
+            let n = sel.as_ref().and_then(|id| {
+                st.shells
+                    .active(id)
+                    .or_else(|| st.shells.handoff(id).map(|t| t.n))
+            });
+            match (sel, n) {
+                (Some(for_id), Some(n)) => vec![Cmd::Local(LocalCmd::Capture { for_id, n })],
+                _ => warn(st, "No local terminal is open"),
+            }
+        }
+        Action::LocalReturn => {
+            let Some(p) = st.cloud_loop.preview.take() else {
+                return vec![];
+            };
+            let v = (ctx.view)(&p.for_id);
+            let req = st.cloud_loop.request_of(&p.for_id).cloned();
+            let mut out = vec![];
+            if let Some(r) = &req {
+                out.push(Cmd::Record(handoff::record(
+                    &p.for_id,
+                    handoff::Stage::Returned(Route::Copy),
+                    r,
+                    Some(&p.capture),
+                )));
+            }
+            out.push(Cmd::CopyText(p.capture.text));
+            match v.as_ref().and_then(crate::profiles::session_link) {
+                Some(link) => out.push(Cmd::OpenClaude {
+                    link,
+                    profile: v
+                        .as_ref()
+                        .map_or_else(String::new, |v| crate::profiles::label_of(st, &v.profile)),
+                    by: v.map_or_else(|| st.profile.clone(), |v| v.profile),
+                }),
+                None => st.toast = Some(Toast::warn(crate::profiles::NO_LINK)),
+            }
+            out
+        }
+        Action::LocalPreviewClose => {
+            st.cloud_loop.preview = None;
+            vec![]
+        }
+        Action::LocalClose => {
+            st.cloud_loop.preview = None;
+            let n = sel.as_ref().and_then(|id| {
+                st.shells
+                    .active(id)
+                    .or_else(|| st.shells.handoff(id).map(|t| t.n))
+            });
+            match (sel, n) {
+                (Some(id), Some(n)) => crate::shells::close(st, &id, n),
+                _ => vec![],
+            }
+        }
+        _ => vec![],
+    }
+}
+
+/// The centre pane of a waiting cloud session that asks you to run something locally: the
+/// question in words, the keys that act on it (the card on the right has the command).
+pub fn local_empty(c: &LocalCard, km: &Keymap) -> EmptyState {
+    let mut body = if c.question.is_empty() {
+        "The session waits for you to run a command on your machine.".to_string()
+    } else {
+        c.question.clone()
+    };
+    body.push_str(
+        " The command is on the card on the right. Neil puts it on a terminal's prompt line; \
+         nothing runs until you press Enter there.",
+    );
+    EmptyState {
+        title: "Asks you to run something locally".into(),
+        body,
+        hints: [
+            fixed("Enter", "open a local terminal with it"),
+            hint(km, &Action::OpenClaude, "open on claude.ai"),
+            hint(km, &Action::LocalSkip, "skip"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+    }
 }

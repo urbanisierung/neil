@@ -1,0 +1,8 @@
+# Minisign public key that signs neil releases. SINGLE SOURCE OF TRUTH:
+# - neil-update compiles it in (src/signature.rs) and verifies `neil update` with it;
+# - release-build.yml stamps it into scripts/install.sh and scripts/install.ps1
+#   before they are signed and attached to the release.
+# Lines starting with `#` or `untrusted comment:` are ignored, so the contents of
+# `minisign.pub` can be pasted as they are.
+#
+RWRpsTJTEKC46HM8MV35IJwbv6t2svIOn2tgvRXmWA7psQ1xe97XxQbT

@@ -132,7 +132,7 @@ fn shift_o_opens_the_selected_sessions_page_or_says_why_not() {
     let mut st = state(&c, &v);
     st.selected = Some(sid("a"));
     match &reduce(&mut st, OpenClaude, &ctx!(c, v))[..] {
-        [Cmd::OpenClaude { link, profile }] => {
+        [Cmd::OpenClaude { link, profile, .. }] => {
             assert_eq!(link.url(), format!("https://claude.ai/code/{CSID}"));
             assert_eq!(profile, "Work", "the session's own profile");
         }
@@ -157,7 +157,7 @@ fn claude_home_names_the_active_profile() {
     let mut st = state(&c, &v);
     st.profile = "personal".into();
     match &reduce(&mut st, OpenClaudeHome, &ctx!(c, v))[..] {
-        [Cmd::OpenClaude { link, profile }] => {
+        [Cmd::OpenClaude { link, profile, .. }] => {
             assert_eq!(link, &ClaudeLink::home());
             assert_eq!(profile, "Personal");
             let t = profiles::opened(link, profile, Ok(()));
@@ -403,6 +403,7 @@ fn bind_actions_parse() {
     let binds = vec![neil_core::config::Bind {
         key: "alt+1".into(),
         action: "switch_profile:personal".into(),
+        view: None,
     }];
     let km = Keymap::defaults().with_config(&binds, &[]).unwrap();
     assert_eq!(
@@ -417,11 +418,11 @@ fn the_wizard_offers_what_the_active_profile_allows_and_spawns_as_it() {
     let mut st = state(&c, &v);
     st.profile = "personal".into();
     reduce(&mut st, OpenWizard("spawn".into()), &ctx!(c, v));
-    let p = view::prompt_view(&st, &c).unwrap();
+    let p = wizard::prompt(&st, &c).unwrap();
     assert_eq!(p.choices, ["acme/web"], "only the profile's repositories");
     assert_eq!(p.step.as_deref(), Some("1/3 · as Personal"));
     reduce(&mut st, Submit, &ctx!(c, v));
-    let p = view::prompt_view(&st, &c).unwrap();
+    let p = wizard::prompt(&st, &c).unwrap();
     assert_eq!(p.choices, ["cloud", "local"], "the profile's default first");
     reduce(&mut st, Submit, &ctx!(c, v));
     st.input = "do it".into();
@@ -435,7 +436,7 @@ fn the_wizard_offers_what_the_active_profile_allows_and_spawns_as_it() {
     // Work allows both
     let mut st = state(&c, &v);
     reduce(&mut st, OpenWizard("spawn".into()), &ctx!(c, v));
-    assert_eq!(view::prompt_view(&st, &c).unwrap().choices.len(), 2);
+    assert_eq!(wizard::prompt(&st, &c).unwrap().choices.len(), 2);
     // one profile: the step tag stays as it was
     let c1 = cfg();
     let mut one = state(&c1, &v);
@@ -443,7 +444,7 @@ fn the_wizard_offers_what_the_active_profile_allows_and_spawns_as_it() {
     one.profile = "default".into();
     reduce(&mut one, OpenWizard("spawn".into()), &ctx!(c1, v));
     assert_eq!(
-        view::prompt_view(&one, &c1).unwrap().step.as_deref(),
+        wizard::prompt(&one, &c1).unwrap().step.as_deref(),
         Some("1/3")
     );
 }
@@ -539,4 +540,37 @@ fn a_row_sub_line_drops_whole_parts_first() {
     let cut = view::fit_sub(s, 120.0);
     assert!(!cut.contains("Work") && !cut.ends_with('·'), "{cut}");
     assert!(view::fit_sub("a-very-long-single-part-without-separators", 40.0).ends_with('…'));
+}
+
+#[test]
+fn a_pinned_instance_cannot_switch_and_says_why() {
+    let (c, v) = (cfg2(), views());
+    let mut st = state(&c, &v);
+    st.profile_pinned = true;
+    // The chip stays (it names the profile) but does nothing and carries the reason.
+    let bar = view::top_bar_for(&st);
+    let chip = &bar.filters[0];
+    assert_eq!(chip.label, "profile: Work (pinned)");
+    assert_eq!(chip.action, None);
+    assert_eq!(profiles::pill_tip(chip), Some(profiles::PINNED_TIP));
+    // Other pills have no tooltip.
+    assert!(bar.pills.iter().all(|p| profiles::pill_tip(p).is_none()));
+    // No switch entries in the palette; the picker and a bound switch refuse with the reason.
+    let mut cmds = reduce(&mut st, ProfilePicker, &ctx!(c, v));
+    cmds.extend(reduce(
+        &mut st,
+        SwitchProfile("personal".into()),
+        &ctx!(c, v),
+    ));
+    assert!(cmds.is_empty());
+    assert_eq!(st.toast.as_ref().unwrap().text, profiles::PINNED_TIP);
+    st.profile_pinned = true;
+    st.mode = Mode::Palette;
+    let km = Keymap::defaults();
+    let p = view::palette_view(&st, &km).unwrap();
+    assert!(
+        p.items
+            .iter()
+            .all(|i| !i.label.starts_with("Switch profile"))
+    );
 }

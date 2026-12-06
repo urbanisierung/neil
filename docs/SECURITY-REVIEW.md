@@ -70,7 +70,7 @@ File and line are where the problem was before the fix.
 | SR-27 | Info | 6 Slack | `crates/neil-bridge/src/slack.rs:189` | Unwired webhook bridge: no timeout, any URL, no mrkdwn escaping | Fixed |
 | SR-28 | Info | 6 Narro | `crates/neil-narro/src/cli.rs` | Findings / screenshot files checked, then opened | Fixed |
 | SR-29 | Info | 10 Dependencies | `Cargo.lock` | Three unmaintained crates, no known vulnerability | Open: no upgrade exists |
-| SR-30 | Info | 7 Update | release process | Checksum comes from the same release as the binary; no signature | Open: needs signing |
+| SR-30 | Info | 7 Update | release process | Checksum comes from the same release as the binary; no signature | Fixed by SA-08 (minisign, docs/RELEASING.md; key pending) |
 
 ## Detail
 
@@ -84,11 +84,14 @@ This went around `sanitize_line` and the guard.
 
 Fix: task, title and the compiled prompt are refused when they hold C0 controls other than
 `\n` / `\t`, DEL, or U+0080–U+009F — in `Orchestrator::spawn` (nothing is stored) and again in
-the backend before any process starts. The prompt is written as one bracketed paste followed
-by one `\r`, so a newline inside it is text, and the body cannot end the paste because it
-holds no ESC.
+the backend before any process starts. The prompt is passed as one argument (`claude --cloud
+"<task>"`, `claude "<prompt>"`, `opencode --prompt "<prompt>"`; no shell, so nothing in it is
+expanded; a leading `-` gets a space so it is never a flag; at most `MAX_PROMPT_ARG` bytes).
+It is kept out of logs and spawn error messages. Only through a Windows `.cmd` shim is it
+written as one bracketed paste followed by one `\r`, and only once the agent has enabled
+bracketed paste; the body cannot end the paste because it holds no ESC.
 
-Tests: `prompt_is_one_bracketed_paste_and_refuses_controls`,
+Tests: `prompt_arg_rules`, `cloud_task_is_the_argument_of_cloud_and_nothing_is_typed`, `prompt_is_one_bracketed_paste_and_refuses_controls`,
 `spawn_refuses_prompt_with_escape_or_cr_and_starts_nothing` (`neil-backend/tests/cloud_cli.rs`),
 `spawn_refuses_control_characters_in_task_and_title` (`neil-orchestrator/tests/e2e_fake.rs`).
 
@@ -420,7 +423,7 @@ checked file. Tests: `findings_fifo_is_refused_without_blocking`,
 CI now runs `cargo audit` and fails on a known vulnerability. `cargo deny` was not run.
 Action: watch `cel-interpreter` for a release that drops `chrono` / `paste`.
 
-### SR-30 Release integrity (Info, open)
+### SR-30 Release integrity (Info, fixed by SA-08)
 
 Installers and updater take the checksum from the same release as the archive. That detects
 corruption, not a compromised release or account. Action: sign releases (see below).

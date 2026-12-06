@@ -335,7 +335,8 @@ fn yes_no_on_a_numbered_menu_is_refused_in_words_and_does_not_advance() {
         assert!(st.toast.as_ref().unwrap().text.contains("numbered menu"));
     }
     // the menu's own answers still go out and advance
-    let cmds = reduce(&mut st, AnswerOption(1), &ctx!(c, v));
+    reduce(&mut st, AnswerOption(1), &ctx!(c, v)); // D1: select
+    let cmds = reduce(&mut st, AnswerEnter, &ctx!(c, v));
     assert_eq!(typed(&cmds), 1);
     assert_ne!(st.selected, top);
     // outside the inbox, with auto-advance: the same refusal
