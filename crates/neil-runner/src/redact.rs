@@ -44,7 +44,7 @@ static PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
             "${1}[REDACTED]@",
         ),
         p(
-            r#"(?i)([A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key)[A-Za-z0-9_-]*"?\s*[=:]\s*["']?)[^\s"'&,;}\]]+"#,
+            r#"(?i)([A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key)[A-Za-z0-9_-]*"?\s*[=:]\s*["']?)(?:\[REDACTED\]|[^\s"'&,;}\]]+)"#,
             "${1}[REDACTED]",
         ),
         // A quoted value with spaces: the rule above masked its first word, so take the rest
@@ -235,13 +235,18 @@ mod private_tests {
 /// docs/design/session-terminals-eval.md "Secret leakage controls"): [`Redactor::redact`],
 /// then command-line forms. Returns the text and whether anything was masked.
 pub fn redact_command(r: &Redactor, cmd: &str) -> (String, bool) {
-    let mut out = r.redact(cmd);
-    let name_ok = |c: &regex::Captures<'_>| SECRET_KEY.is_match(&c["name"]);
+    // Command forms first, on the raw text: the generic rules would cut a word at a `\`
+    // (line continuation) or a quote and leave the rest of the value behind.
+    let mut out = cmd.to_string();
+    let name_ok = |c: &regex::Captures<'_>| {
+        SECRET_KEY.is_match(&c["name"]) || SECRET_NAME.is_match(&c["name"])
+    };
+    // Headers first: their value is the rest of the quoted argument.
+    out = replace_if(&HEADER, &out, |_| true);
     // `NAME=value` (also after `export`, `env`, `declare -x`) with a secret-like NAME.
     out = replace_if(&ASSIGN, &out, name_ok);
     // fish `set -x NAME v…` / csh `setenv NAME v…`: every value word up to the next command.
     out = replace_if(&SET_VAR, &out, name_ok);
-    out = replace_if(&HEADER, &out, |_| true);
     // `--token=v` / `--token v`; a value that starts with `-` is the next flag.
     out = replace_if(&FLAG, &out, |c| {
         c["sep"].starts_with('=') || !c["val"].starts_with('-')
@@ -249,6 +254,18 @@ pub fn redact_command(r: &Redactor, cmd: &str) -> (String, bool) {
     if MYSQL_LIKE.is_match(&out) {
         out = replace_if(&ATTACHED_P, &out, |_| true);
     }
+    // `-p v` / `-a v` on programs whose short flag takes a password.
+    if SPACED_P_LIKE.is_match(&out) {
+        out = replace_if(&SPACED_P, &out, |c| !c["val"].starts_with('-'));
+    }
+    // `curl -u user:pass`, `--user`, `--proxy-user`: the part after the first `:`.
+    out = replace_if(&USER_PASS, &out, |_| true);
+    // openssl `pass:v`, `-b`/`--cookie name=v`.
+    out = replace_if(&PASS_ARG, &out, |_| true);
+    if CURL_LIKE.is_match(&out) {
+        out = replace_if(&COOKIE_FLAG, &out, |c| !c["val"].starts_with('-'));
+    }
+    let out = r.redact(&out);
     let changed = out != cmd;
     (out, changed)
 }
@@ -262,7 +279,14 @@ fn command_re(re: &str) -> Regex {
 }
 
 static ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
-    command_re(r"(?P<pre>(?:^|[\s;&|(])(?P<name>[A-Za-z_][A-Za-z0-9_]*)=)(?P<val>WORD)")
+    command_re(r"(?P<pre>(?:^|[\s;&|('\x22])(?P<name>[A-Za-z_][A-Za-z0-9_]*)\+?=)(?P<val>WORD)")
+});
+/// Variable names that hold credentials but miss [`SECRET_KEY`]: `PGPASS`, `DB_PWD`,
+/// `PRIVATE_KEY`, `AWS_ACCESS_KEY`, `AUTH`, `NPM_AUTH`, `CREDENTIALS`, `COOKIE`, `SESSION`.
+/// `AUTHOR`/`MONKEY` stay: `auth` and `key` count only as whole `_` parts.
+static SECRET_NAME: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)pass|pwd|credential|cookie|session|(?:^|_)(?:auth|key|private)(?:$|_)|(?:private|access|signing|master)_?key")
+        .expect("static regex")
 });
 static SET_VAR: LazyLock<Regex> = LazyLock::new(|| {
     command_re(
@@ -270,11 +294,13 @@ static SET_VAR: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 static HEADER: LazyLock<Regex> = LazyLock::new(|| {
-    command_re(r#"(?i)(?P<pre>\b(?:proxy-)?authorization\s*:[ \t]*)(?P<val>[^"'\n]+)"#)
+    command_re(
+        r#"(?i)(?P<pre>(?:^|[\s"'])(?:(?:proxy-)?authorization|cookie|x-[a-z0-9-]*(?:token|key|auth|secret|session)[a-z0-9-]*)\s*:[ \t]*)(?P<val>[^"'\n]+)"#,
+    )
 });
 static FLAG: LazyLock<Regex> = LazyLock::new(|| {
     command_re(
-        r"(?i)(?P<pre>(?:^|\s)--?[A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key)[A-Za-z0-9_-]*(?P<sep>=|[ \t]+))(?P<val>WORD)",
+        r"(?i)(?P<pre>(?:^|\s)--?[A-Za-z0-9_-]*(?:token|secret|pass|pwd|pw|auth|credentials?|api[_-]?key|private[_-]?key|access[_-]?key)[A-Za-z0-9_-]*(?P<sep>=|[ \t]+))(?P<val>WORD)",
     )
 });
 /// Programs that take `-p<password>` (attached): only on their lines, so `mkdir -pv` or
@@ -285,6 +311,24 @@ static MYSQL_LIKE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static ATTACHED_P: LazyLock<Regex> =
     LazyLock::new(|| command_re(r"(?P<pre>(?:^|\s)-p)(?P<val>WORD)"));
+/// Programs whose `-p v` (docker/podman/helm/sshpass login) or `-a v` (redis-cli) is a password.
+static SPACED_P_LIKE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:^|[\s;&|(/])(?:(?:docker|podman|nerdctl|buildah|skopeo|helm|oras)\s+(?:\S+\s+)*login|sshpass|redis-cli|keydb-cli)(?:\s|$)")
+        .expect("static regex")
+});
+static SPACED_P: LazyLock<Regex> =
+    LazyLock::new(|| command_re(r"(?P<pre>(?:^|\s)-[pa][ \t]+)(?P<val>WORD)"));
+static USER_PASS: LazyLock<Regex> = LazyLock::new(|| {
+    command_re(
+        r#"(?P<pre>(?:^|\s)(?:-u|--user|--proxy-user|-U)(?:=|[ \t]+|)["']?[^\s:"'@/]+:)(?P<val>WORD)"#,
+    )
+});
+static PASS_ARG: LazyLock<Regex> =
+    LazyLock::new(|| command_re(r"(?P<pre>(?:^|[\s=])pass:)(?P<val>WORD)"));
+static CURL_LIKE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:^|[\s;&|(/])curl(?:\s|$)").expect("static regex"));
+static COOKIE_FLAG: LazyLock<Regex> =
+    LazyLock::new(|| command_re(r"(?P<pre>(?:^|\s)(?:-b|--cookie)(?:=|[ \t]+))(?P<val>WORD)"));
 
 /// Replaces group `val` of every match of `re` by [`MASK`] (keeping `pre`) where `keep`
 /// says the match is a secret.
@@ -395,6 +439,45 @@ mod command_tests {
     }
 
     #[test]
+    fn review_bypasses() {
+        masked("export TOKEN=\\\nabc", &["abc"], &["export TOKEN="]);
+        masked("export TOKEN+=abc", &["abc"], &["TOKEN+="]);
+        masked("export 'TOKEN=abc'", &["abc"], &["export '"]);
+        for (c, gone) in [
+            ("AUTH=abcdef1234 x", "abcdef1234"),
+            ("PRIVATE_KEY=pk1 x", "pk1"),
+            ("AWS_ACCESS_KEY=ak1 x", "ak1"),
+            ("CREDENTIALS=c1 x", "c1"),
+            ("OP_SESSION=s1 x", "s1"),
+            ("PGPASS=p1 psql", "p1"),
+            ("DB_PWD=p2 x", "p2"),
+            ("tool --pass p3", "p3"),
+            ("tool --pw=p4", "p4"),
+            ("tool --auth p5", "p5"),
+            ("tool --credentials=p6", "p6"),
+            ("tool --private-key=p7", "p7"),
+            ("curl -u admin:p8 https://x", "p8"),
+            ("curl --user=admin:p9 https://x", "p9"),
+            ("curl -b 'sid=c2' https://x", "c2"),
+            ("curl -H 'Cookie: sid=c3' x", "c3"),
+            ("curl -H 'X-Auth-Token: c4' x", "c4"),
+            ("docker login -u me -p p10 reg.io", "p10"),
+            ("sshpass -p p11 ssh h", "p11"),
+            ("redis-cli -a p12", "p12"),
+            ("openssl rsa -passin pass:p13", "p13"),
+        ] {
+            masked(c, &[gone], &[]);
+        }
+        // Headers keep the rest of the line; URLs keep their host.
+        masked("curl -H 'Cookie: sid=c3' x", &["c3"], &["' x"]);
+        masked(
+            "git clone https://x-access-token:ghs_abcdefghijkl@github.com/a/b",
+            &["ghs_"],
+            &["@github.com/a/b"],
+        );
+    }
+
+    #[test]
     fn urls_and_known_values() {
         masked(
             "git clone https://bob:pa55w0rd@git.host/x.git",
@@ -422,6 +505,12 @@ mod command_tests {
             "cargo test -p neil-runner",
             "echo hello world",
             "ssh git@github.com",
+            "GIT_AUTHOR_NAME=me git commit",
+            "HOTKEY=1 app",
+            "htpasswd -b f user",
+            "docker run -p 80:80 img",
+            "cut -d: -f1 /etc/passwd",
+            "ssh -u x",
             "",
         ] {
             let (out, changed) = redact_command(&Redactor::default(), c);
