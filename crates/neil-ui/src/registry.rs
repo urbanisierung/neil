@@ -292,6 +292,17 @@ const CORE: &[ActionSpec] = &[
         KEYONLY
     ),
     sp!(
+        Action::ShellHistoryAct(crate::shells::HistoryAct::Clear),
+        "",
+        "act on a row of the shell history",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        PTR
+    ),
+    sp!(
         Action::ShellHistory,
         "shell_history",
         "show the session's shell command history",
@@ -2093,6 +2104,7 @@ kinds! {
     Action::ShellClose => "ShellClose",
     Action::ShellTab(_) => "ShellTab",
     Action::ShellHistory => "ShellHistory",
+    Action::ShellHistoryAct(_) => "ShellHistoryAct",
     Action::Compact => "Compact",
     Action::Slash(_) => "Slash",
     Action::SlashLine(_) => "SlashLine",

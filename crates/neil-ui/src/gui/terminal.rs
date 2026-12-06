@@ -11,10 +11,11 @@ use dioxus::prelude::*;
 use neil_backend::{PtyHost, PtySize};
 use neil_core::SessionId;
 use neil_orchestrator::handoff::{self, Capture};
+use neil_vt::shellmarks::{Assembler, Scanner};
 use neil_vt::{InputModes, Size, VtEngine};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// `column-reverse` + a growing spacer: the snapshot sits at the top while it fits and is
@@ -83,6 +84,64 @@ pub fn ShellTabBar(
     }
 }
 
+/// The command history of a session's shells: newest first; copy, re-run (pastes, no
+/// Enter), delete, clear, export. The terminal search box filters it.
+#[component]
+pub fn HistoryPane(
+    list: crate::shells::HistoryList,
+    tabs: Vec<ShellTab>,
+    onact: EventHandler<crate::shells::HistoryAct>,
+) -> Element {
+    use crate::shells::{ExportKind, HistoryAct};
+    let n = list.rows.len();
+    let clear = if list.confirm_clear {
+        format!("delete all {n}? click again")
+    } else {
+        "clear".to_string()
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
+    rsx! {
+        div { class: "history",
+            div { class: "history-head",
+                span { class: "meta", "{n} commands" }
+                if !list.query.is_empty() { span { class: "tag", "search: {list.query}" } }
+                for t in tabs.iter().filter(|t| t.up) {
+                    span { key: "{t.n}", class: "act", onclick: { let k = t.n; move |_| onact.call(HistoryAct::Pause(k)) },
+                        if t.recording { "pause recording {t.label()}" } else { "resume recording {t.label()}" }
+                    }
+                }
+                span { class: "spacer" }
+                span { class: "act", onclick: move |_| onact.call(HistoryAct::Export(ExportKind::Markdown)), "export .md" }
+                span { class: "act", onclick: move |_| onact.call(HistoryAct::Export(ExportKind::Shell)), "export .sh" }
+                span { class: "act", onclick: move |_| onact.call(HistoryAct::Clear), "{clear}" }
+            }
+            if list.rows.is_empty() {
+                div { class: "muted", "Nothing recorded yet. Commands typed in this session's shells (bash, zsh, fish) show here; a leading space skips one." }
+            }
+            for r in list.rows.iter() {
+                div { key: "{r.id}", class: "history-row",
+                    span { class: "meta", "{crate::shells::ago(now, r.ts_start)}" }
+                    span { class: "meta", "sh {r.term}" }
+                    if let Some(c) = &r.cwd { span { class: "meta", "{show_dir(Path::new(c))}" } }
+                    code { class: "history-cmd", "{r.cmd}" }
+                    match r.exit {
+                        Some(0) => rsx! { span { class: "tag ok", "0" } },
+                        Some(e) => rsx! { span { class: "tag bad", "{e}" } },
+                        None => rsx! { span { class: "tag", "?" } },
+                    }
+                    span { class: "meta", "{crate::shells::duration(r.ts_end - r.ts_start)}" }
+                    if r.redacted { span { class: "tag", title: "a secret was masked", "masked" } }
+                    span { class: "act", onclick: { let i = r.id; move |_| onact.call(HistoryAct::Copy(i)) }, "copy" }
+                    span { class: "act", onclick: { let i = r.id; move |_| onact.call(HistoryAct::Rerun(i)) }, "re-run" }
+                    span { class: "act", onclick: { let i = r.id; move |_| onact.call(HistoryAct::Delete(i)) }, "delete" }
+                }
+            }
+        }
+    }
+}
+
 /// The exact text that would leave the machine; nothing goes until the user says so.
 #[component]
 pub fn ResultPreviewCard(p: ResultPreview, onaction: EventHandler<crate::Action>) -> Element {
@@ -124,6 +183,52 @@ pub struct LocalShell {
     /// History line where the user's command started (set by their first Enter).
     mark: Mutex<Option<usize>>,
     ended: Arc<AtomicBool>,
+    /// Finished commands are stored (off when paused, or when the shell has no hooks).
+    pub recording: Arc<AtomicBool>,
+}
+
+/// Where a shell's finished commands go: the app's history hook, and the data dir its hook
+/// scripts are written to (never a repository, never a user rc file).
+#[derive(Clone)]
+pub struct RecordTo {
+    pub data_dir: PathBuf,
+    pub hook: Arc<super::ShellHistoryFn>,
+}
+
+/// Writes in flight; above [`MAX_PENDING`] a record is dropped (counted), never queued
+/// behind a busy database and never waited for by the PTY reader.
+static PENDING: AtomicUsize = AtomicUsize::new(0);
+const MAX_PENDING: usize = 8;
+/// Records dropped because the database was busy.
+pub static DROPPED: AtomicU64 = AtomicU64::new(0);
+/// Bumped after each stored record: a shown history list reads itself again.
+pub static HISTORY_GEN: AtomicU64 = AtomicU64::new(0);
+
+impl RecordTo {
+    fn store(&self, session: String, term: u8, rec: neil_vt::shellmarks::Record) {
+        if PENDING.fetch_add(1, Ordering::AcqRel) >= MAX_PENDING {
+            PENDING.fetch_sub(1, Ordering::AcqRel);
+            DROPPED.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        let hook = self.hook.clone();
+        tokio::task::spawn_blocking(move || {
+            let ok = hook(crate::shells::ShellDb::Record { session, term, rec }).is_ok();
+            PENDING.fetch_sub(1, Ordering::AcqRel);
+            if ok {
+                HISTORY_GEN.fetch_add(1, Ordering::Release);
+                neil_core::activity::output();
+            } else {
+                DROPPED.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
 }
 
 type Key = (SessionId, u8);
@@ -218,6 +323,8 @@ pub fn show_dir(d: &Path) -> String {
 
 impl LocalShell {
     /// Start the shell in `dir`. Blocking only for the fork; output is read on its own task.
+    /// `rec`: where finished commands go (`None`: no history for this shell). With it, the
+    /// shell loads Neil's hooks from `rec.data_dir` when it is bash, zsh or fish.
     pub fn open(
         rt: &tokio::runtime::Handle,
         for_id: SessionId,
@@ -225,15 +332,40 @@ impl LocalShell {
         dir: &Path,
         command: &str,
         size: (u16, u16),
+        rec: Option<RecordTo>,
     ) -> Result<Arc<Self>, String> {
-        let cl =
-            neil_backend::shell_command(std::env::var("SHELL").ok().as_deref(), std::env::vars());
+        let shell_env = std::env::var("SHELL").ok();
+        let nonce = rec
+            .as_ref()
+            .map(|_| neil_backend::new_nonce())
+            .unwrap_or_default();
+        let data = rec.as_ref().map(|r| r.data_dir.as_path());
+        // Hooks that cannot be written: the shell still starts, without history.
+        let ms = neil_backend::manual_shell(
+            shell_env.as_deref(),
+            std::env::vars(),
+            data,
+            &for_id.to_string(),
+            &nonce,
+            rec.is_some(),
+        )
+        .or_else(|_| {
+            neil_backend::manual_shell(
+                shell_env.as_deref(),
+                std::env::vars(),
+                None,
+                &for_id.to_string(),
+                "",
+                false,
+            )
+        })
+        .map_err(|e| format!("the local terminal did not start: {e}"))?;
         let host = PtyHost::new();
         let pty = SessionId::new();
         let spawned = host
             .spawn_command_paste(
                 &pty,
-                neil_backend::shell_builder(&cl, dir),
+                neil_backend::shell_builder(&ms.line, dir),
                 PtySize {
                     rows: size.0,
                     cols: size.1,
@@ -246,11 +378,33 @@ impl LocalShell {
             cols: size.1,
         })));
         let ended = Arc::new(AtomicBool::new(false));
+        let recording = Arc::new(AtomicBool::new(ms.history));
         let (v, e) = (vt.clone(), ended.clone());
+        // Marks are read only from a shell with hooks; the nonce never leaves this task.
+        let mut marks = rec.filter(|_| ms.history).map(|r| {
+            (
+                Scanner::new(nonce),
+                Assembler::default(),
+                r,
+                recording.clone(),
+            )
+        });
+        let session = for_id.to_string();
         let mut out = spawned.output;
         rt.spawn(async move {
+            let mut found = Vec::new();
             while let Some(b) = out.recv().await {
                 v.lock().unwrap_or_else(|p| p.into_inner()).feed(&b);
+                if let Some((sc, asm, to, on)) = marks.as_mut() {
+                    sc.feed(&b, &mut found);
+                    for m in found.drain(..) {
+                        if let Some(r) = asm.on(m, now_ms())
+                            && on.load(Ordering::Acquire)
+                        {
+                            to.store(session.clone(), n, r);
+                        }
+                    }
+                }
                 neil_core::activity::output();
             }
             e.store(true, Ordering::Release);
@@ -263,6 +417,7 @@ impl LocalShell {
             vt,
             mark: Mutex::new(None),
             ended,
+            recording,
         });
         // A tab number is never shared (the reducer hands them out); belt and braces.
         if let Some(old) = reg().insert((for_id, n), s.clone()) {
@@ -387,9 +542,14 @@ pub fn exec(
             let cfg = h.cfg.clone();
             let rt = h.rt.clone();
             let (id, cmd) = (for_id.clone(), command.clone());
+            let rec = super::hub()
+                .and_then(|x| x.shell_history.clone())
+                .zip(h.prefs_dir.clone())
+                .filter(|_| cfg.shell.history)
+                .map(|(hook, data_dir)| RecordTo { data_dir, hook });
             let task = h.rt.spawn_blocking(move || {
                 let dir = shell_dir(&cfg, &profile, work_dir.as_deref());
-                LocalShell::open(&rt, id, n, &dir, &cmd, grid).map(|s| (s, show_dir(&dir)))
+                LocalShell::open(&rt, id, n, &dir, &cmd, grid, rec).map(|s| (s, show_dir(&dir)))
             });
             spawn(async move {
                 match tokio::task::unconstrained(task).await {
@@ -406,6 +566,7 @@ pub fn exec(
                         };
                         t.dir = dir;
                         t.up = true;
+                        t.recording = sh.recording.load(Ordering::Acquire);
                         if !command.is_empty() {
                             st.toast = Some(crate::Toast::ok(
                                 "Local terminal: the command is on the prompt line, not started — read it, then press Enter",
@@ -461,6 +622,47 @@ pub fn exec(
                 h.rt.spawn_blocking(move || s.stop());
             }
         }
+        LocalCmd::History { for_id, query } => load_history(ui, h, for_id, query),
+        LocalCmd::HistoryDelete { for_id, id } => {
+            history_write(ui, h, for_id, crate::shells::ShellDb::Delete(id));
+        }
+        LocalCmd::HistoryClear(for_id) => {
+            let s = for_id.to_string();
+            history_write(ui, h, for_id, crate::shells::ShellDb::Clear(s));
+        }
+        LocalCmd::Paste { for_id, n, text } => {
+            let Some(s) = shell(&for_id, n) else {
+                ui.write().toast = Some(crate::Toast::warn("That shell is closed"));
+                return;
+            };
+            // Bracketed, never run: the user reads it and presses Enter.
+            if let Some(b) = prefill(&text) {
+                h.rt.spawn_blocking(move || s.write(&b));
+            }
+        }
+        LocalCmd::Recording { for_id, n, on } => {
+            if let Some(s) = shell(&for_id, n) {
+                s.recording.store(on, Ordering::Release);
+            }
+        }
+        LocalCmd::Export { name, text } => {
+            // The user picks the place (the home folder is offered, never a repository).
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            spawn(async move {
+                let mut d = rfd::AsyncFileDialog::new().set_file_name(&name);
+                if let Some(h) = &home {
+                    d = d.set_directory(h);
+                }
+                let Some(f) = d.save_file().await else { return };
+                let path = f.path().to_path_buf();
+                let task = tokio::task::spawn_blocking(move || std::fs::write(&path, text));
+                let t = match task.await {
+                    Ok(Ok(())) => crate::Toast::ok("History exported"),
+                    _ => crate::Toast::warn("The history file was not written"),
+                };
+                ui.write().toast = Some(t);
+            });
+        }
         LocalCmd::CloseAll(id) => {
             let v: Vec<_> = {
                 let mut r = reg();
@@ -475,6 +677,58 @@ pub fn exec(
             }
         }
     }
+}
+
+/// Read the history of `id` (blocking thread); the rows land if the list is still for `id`.
+pub fn load_history(
+    mut ui: Signal<UiState>,
+    h: &'static super::GuiHandle,
+    id: SessionId,
+    query: String,
+) {
+    let Some(f) = super::hub().and_then(|x| x.shell_history.clone()) else {
+        return;
+    };
+    let (s, q) = (id.to_string(), query.clone());
+    let task = h.rt.spawn_blocking(move || {
+        f(crate::shells::ShellDb::List {
+            session: s,
+            query: q,
+        })
+    });
+    spawn(async move {
+        match tokio::task::unconstrained(task).await {
+            Ok(Ok(rows)) => {
+                let mut st = ui.write();
+                if st.shells.history.for_id.as_ref() == Some(&id) {
+                    st.shells.history.rows = rows;
+                    st.shells.history.query = query;
+                }
+            }
+            Ok(Err(e)) => ui.write().toast = Some(crate::Toast::warn(e)),
+            Err(_) => {}
+        }
+    });
+}
+
+/// A delete or clear (blocking thread), then the list is read again.
+fn history_write(
+    mut ui: Signal<UiState>,
+    h: &'static super::GuiHandle,
+    id: SessionId,
+    op: crate::shells::ShellDb,
+) {
+    let Some(f) = super::hub().and_then(|x| x.shell_history.clone()) else {
+        return;
+    };
+    let task = h.rt.spawn_blocking(move || f(op));
+    spawn(async move {
+        if let Ok(Err(e)) = tokio::task::unconstrained(task).await {
+            ui.write().toast = Some(crate::Toast::warn(e));
+        }
+        let q = ui.peek().shells.history.query.clone();
+        load_history(ui, h, id, q);
+    });
 }
 
 #[cfg(test)]

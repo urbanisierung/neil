@@ -1420,10 +1420,11 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         | Action::LocalReturn
         | Action::LocalPreviewClose
         | Action::LocalClose) => crate::view::reduce_local(st, a, ctx),
-        a
-        @ (Action::ShellNew | Action::ShellClose | Action::ShellTab(_) | Action::ShellHistory) => {
-            crate::shells::reduce(st, a, ctx)
-        }
+        a @ (Action::ShellNew
+        | Action::ShellClose
+        | Action::ShellTab(_)
+        | Action::ShellHistory
+        | Action::ShellHistoryAct(_)) => crate::shells::reduce(st, a, ctx),
         Action::CloudAttach | Action::CloudTeleport => {
             let Some(v) = selected_view(st, ctx) else {
                 return vec![];

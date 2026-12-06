@@ -644,6 +644,8 @@ fn Main() -> Element {
             let mut slash_done: Option<SessionId> = None;
             let (mut toast_seen, mut toast_left) = (None::<crate::Toast>, 0u32);
             let mut sized = HashMap::<(SessionId, u8), (u16, u16)>::new();
+            // The history list read last: its record generation (a new command was stored).
+            let mut hist_gen = 0u64;
             let mut events = h.bus.subscribe();
             let (mut kicked, mut shown_why) = (0u32, false);
             let (mut moved_seen, mut moved_left) = (Vec::<SessionId>::new(), 0u32);
@@ -1303,6 +1305,27 @@ fn Main() -> Element {
                     term_due = false;
                     term_for.clone_from(&sel);
                     term_back_for = back;
+                }
+                // A shown history list reads itself again when a command was stored or the
+                // search changed (both wake this loop; no polling).
+                if let Some(id) = &sel {
+                    let (on, q) = {
+                        let st = ui.peek();
+                        let on = st.shells.selected(id) == crate::shells::TermTab::History
+                            && st.shells.history.for_id.as_ref() == Some(id);
+                        (
+                            on,
+                            (st.search.as_str().trim() != st.shells.history.query)
+                                .then(|| st.search.as_str().trim().to_string()),
+                        )
+                    };
+                    let g = super::terminal::HISTORY_GEN.load(std::sync::atomic::Ordering::Acquire);
+                    if on && (g != hist_gen || q.is_some()) {
+                        hist_gen = g;
+                        let q = q.unwrap_or_else(|| ui.peek().shells.history.query.clone());
+                        ui.write().shells.history.query.clone_from(&q);
+                        super::terminal::load_history(ui, h, id.clone(), q);
+                    }
                 }
                 // Every shell of the selected session follows the pane size; ended shells
                 // are marked on their tab (focus on an ended shell ends).
@@ -2726,14 +2749,23 @@ fn Main() -> Element {
     let local_card = view
         .as_ref()
         .and_then(|v| view::local_card(&st, v, &keymap));
-    let shell_tabs = sel.as_ref().filter(|id| st.shells.has(id)).map(|id| {
-        (
-            st.shells.tabs(id).to_vec(),
-            st.shells.selected(id),
-            st.shells.full(id).is_none(),
-        )
-    });
+    let shell_tabs = sel
+        .as_ref()
+        .filter(|id| st.shells.has(id) || st.shells.selected(id) == crate::shells::TermTab::History)
+        .map(|id| {
+            (
+                st.shells.tabs(id).to_vec(),
+                st.shells.selected(id),
+                st.shells.full(id).is_none(),
+            )
+        });
     let local_on = shell_tabs.is_some();
+    // The History tab replaces the terminal with the list (the selected session's).
+    let history_v = sel
+        .as_ref()
+        .filter(|id| st.shells.selected(id) == crate::shells::TermTab::History)
+        .filter(|id| st.shells.history.for_id.as_ref() == Some(*id))
+        .map(|id| (st.shells.history.clone(), st.shells.tabs(id).to_vec()));
     // Attachments: a local session whose terminal runs here (not the hand-off shell).
     let attach_to = view
         .as_ref()
@@ -3197,7 +3229,9 @@ fn Main() -> Element {
                     if let Some(id) = attach_to.clone().filter(|_| !staged.is_empty()) {
                         super::attach::AttachBar { id, items: staged.clone() }
                     }
-                    if let Some(b) = brief_v {
+                    if let Some((list, tabs)) = history_v {
+                        super::terminal::HistoryPane { list, tabs, onact: move |a| dispatch.call(Action::ShellHistoryAct(a)) }
+                    } else if let Some(b) = brief_v {
                         super::brief::BriefPane { b, context: brief_context.clone(), onaction: move |a| dispatch.call(a) }
                     } else if let Some(t) = snap {
                         Terminal {

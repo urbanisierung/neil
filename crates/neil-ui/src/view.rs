@@ -3389,11 +3389,44 @@ pub enum LocalCmd {
         command: String,
     },
     /// Read shell `n`'s output since the command, redacted and cut, into the preview.
-    Capture { for_id: SessionId, n: u8 },
+    Capture {
+        for_id: SessionId,
+        n: u8,
+    },
     /// Stop shell `n` of the session.
-    Close { for_id: SessionId, n: u8 },
+    Close {
+        for_id: SessionId,
+        n: u8,
+    },
     /// Stop every shell of the session (terminate, archive).
     CloseAll(SessionId),
+    /// Read the session's shell history (`query`: a search, empty for all).
+    History {
+        for_id: SessionId,
+        query: String,
+    },
+    HistoryDelete {
+        for_id: SessionId,
+        id: i64,
+    },
+    HistoryClear(SessionId),
+    /// Put `text` on shell `n`'s prompt line (bracketed paste; never run).
+    Paste {
+        for_id: SessionId,
+        n: u8,
+        text: String,
+    },
+    /// Pause (`false`) or resume recording in shell `n`.
+    Recording {
+        for_id: SessionId,
+        n: u8,
+        on: bool,
+    },
+    /// Save `text` to a file the user picks (suggested `name`); never into a repository.
+    Export {
+        name: String,
+        text: String,
+    },
 }
 
 /// The request card of the selected session.

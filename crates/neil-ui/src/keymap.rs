@@ -166,6 +166,8 @@ pub enum Action {
     ShellTab(u8),
     /// Show the selected session's shell command history.
     ShellHistory,
+    /// A click in the history view (pointer only).
+    ShellHistoryAct(crate::shells::HistoryAct),
     Compact,
     /// Send the Claude slash command `name` of the selected live session (palette; not
     /// bindable).

@@ -414,7 +414,14 @@ pub struct HubHooks {
     /// The artifacts of a profile and the last scan time (`hub/artifacts.rs`). Blocking:
     /// called off the UI thread. `None`: the drawer stays empty.
     pub artifacts: Option<Arc<ArtifactsFn>>,
+    /// The shell command history (`shells::ShellDb`). Blocking: called off the UI thread.
+    /// `None`: no history (no database).
+    pub shell_history: Option<Arc<ShellHistoryFn>>,
 }
+
+/// See [`HubHooks::shell_history`]: the rows of a `List`, else none.
+pub type ShellHistoryFn =
+    dyn Fn(crate::shells::ShellDb) -> Result<Vec<crate::shells::HistoryRow>, String> + Send + Sync;
 
 /// See [`HubHooks::artifacts`].
 pub type ArtifactsFn = dyn Fn(&str) -> crate::artifacts::Loaded + Send + Sync;

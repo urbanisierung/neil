@@ -13,6 +13,7 @@ pub(crate) mod feed;
 mod ledger;
 mod prs;
 mod settings;
+pub(crate) mod shell_history;
 
 use neil_core::{EventBus, config::Config};
 use neil_runner::{ProcessExec, Redactor, Runner};
@@ -236,6 +237,10 @@ impl Hub {
             artifacts: Some(Arc::new(move |profile| {
                 artifacts::to_ui(profile, art.load_artifacts(profile))
             })),
+            shell_history: Some(shell_history::hook(
+                hub.ctx.db.clone(),
+                hub.ctx.redactor.clone(),
+            )),
         }
     }
 }
