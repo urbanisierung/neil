@@ -544,6 +544,20 @@ impl Default for OrganizeCfg {
     }
 }
 cfg!(
+    /// `[shell]`: manual shell terminals of a session. User layer only; applied without restart.
+    pub struct ShellCfg {
+        /// Record the commands typed in a session's shell terminals (commands only, redacted,
+        /// local database).
+        #[serde(default = "d_true")]
+        pub history: bool,
+    }
+);
+impl Default for ShellCfg {
+    fn default() -> Self {
+        Self { history: true }
+    }
+}
+cfg!(
     pub struct WizardStep {
         pub ask: String,
         pub kind: String,
@@ -788,6 +802,7 @@ pub struct Config {
     pub ledger: LedgerCfg,
     pub diary: DiaryCfg,
     pub organize: OrganizeCfg,
+    pub shell: ShellCfg,
 }
 
 /// Event kinds a native notification can announce (`[notify.kinds.<kind>]`).

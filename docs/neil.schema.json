@@ -1442,6 +1442,20 @@
       ],
       "type": "object"
     },
+    "ShellCfg": {
+      "additionalProperties": false,
+      "description": "`[shell]`: manual shell terminals of a session. User layer only; applied without restart.",
+      "properties": {
+        "history": {
+          "default": true,
+          "description": "Record commands typed in session shells (bash, zsh, fish; redacted, local only).",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
     "Source": {
       "additionalProperties": false,
       "properties": {
@@ -3042,6 +3056,12 @@
         "$ref": "#/$defs/Repo"
       },
       "type": "array"
+    },
+    "shell": {
+      "$ref": "#/$defs/ShellCfg",
+      "default": {
+        "history": true
+      }
     },
     "source": {
       "default": [],

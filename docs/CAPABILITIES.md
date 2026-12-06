@@ -58,5 +58,6 @@ new config section or command without an entry there fails CI.
 | Ledger | Tokens and an estimated cost per session and day, with an optional daily warning. | `ledger` | `ledger`, `usage` | [LEDGER.md](LEDGER.md) |
 | Diary | Optional short summaries of finished sessions, per profile, with a spending cap. | `diary` | - | [CONFIG.md](CONFIG.md) |
 | Session names and groups | Optional AI names and group suggestions for sessions. Nothing is grouped without you. | `organize` | `name`, `rename`, `organize` | [ORGANIZE.md](ORGANIZE.md) |
+| Shell history | Records commands typed in a session's shell terminals (redacted, kept locally). | `shell` | - | [CONFIG.md](CONFIG.md) |
 | Global settings | Where Neil keeps its data, how many sessions run at once, and which programs it calls. | `global` | - | [CONFIG.md](CONFIG.md) |
 <!-- capabilities:end -->
