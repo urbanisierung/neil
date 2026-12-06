@@ -117,8 +117,8 @@ without the compiler (default), **26.5 MB** with `--features plugin-compile`: cr
 | Check | Where | Limit | Why this number |
 |---|---|---|---|
 | Binary size, head vs base (headless release, same runner) | `bench.yml` job `size` (PRs) | fails above **+3%** | Size is deterministic for a fixed toolchain; typical PRs move it by under 1%. 3% of 19 MB is 0.6 MB: a new dependency has to be justified. |
-| Binary size, absolute (every release target, GUI features) | `release-build.yml` step `Size budget` | fails above **42 MB** | x86_64 Linux measured 40.67 MB (docs/design/size-2026-12.md), +3%. Other targets not measured yet: set from the first release log if one is over. |
-| Binary size, absolute (default + GUI features) | `perf.yml` | fails above **44 MiB** | measured 43.97 MB, +5% (CI and local builds differ slightly). |
+| Binary size, absolute (every release target, GUI features) | `release-build.yml` step `Size budget` | fails above **43 MB** | x86_64 Linux measured 40.67 MB locally, ~41.9 MB on CI runners (+3%, see the perf row), budget +3% on that. Other targets not measured yet: set from the first release log if one is over. |
+| Binary size, absolute (default + GUI features) | `perf.yml` | fails above **44 MiB** | CI measured 45.29 MB (local 43.97 MB), so 1.9% headroom. |
 | Key bench, head vs base | `bench.yml` job `criterion`, step `Key bench gate` | fails above **+40%** twice in a row | Same-runner base and head cancel machine speed; run-to-run noise of the quick profile is 6% median, up to 55% on small benches. 40% with one automatic re-run keeps flakes rare. Slow benches (frame, probe, feed, `list_sessions`, `append_event`, rules attention) only. |
 | Per-op budgets | `budgets` job | see Budgets above | unchanged |
 
