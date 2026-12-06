@@ -118,7 +118,7 @@ pub fn HistoryPane(
                 span { class: "act", onclick: move |_| onact.call(HistoryAct::Clear), "{clear}" }
             }
             if n > crate::shells::HISTORY_SHOWN {
-                div { class: "muted", "Newest {crate::shells::HISTORY_SHOWN} shown — search (Ctrl+F) to find older ones; export has them all." }
+                div { class: "muted", "Newest {crate::shells::HISTORY_SHOWN} shown — search (Ctrl+F) to find older ones; export has the newest {crate::shells::HISTORY_LIMIT} that match." }
             }
             if list.rows.is_empty() {
                 div { class: "muted", "Nothing recorded yet. Commands typed in this session's shells (bash, zsh, fish) show here; a leading space skips one." }
@@ -293,6 +293,14 @@ pub fn prefill(command: &str) -> Option<Vec<u8>> {
     Some(v)
 }
 
+/// Bytes for a history re-run: [`prefill`], only while the shell has bracketed paste on.
+pub fn paste_back(command: &str, bracketed: bool) -> Result<Vec<u8>, &'static str> {
+    if !bracketed {
+        return Err("The shell is not at its prompt; copy the command instead");
+    }
+    prefill(command).ok_or("Nothing to paste")
+}
+
 /// The folder for the shell: the session's checkout when it is inside the profile's roots,
 /// else the profile's first folder, else home.
 pub fn shell_dir(
@@ -401,9 +409,8 @@ impl LocalShell {
                 if let Some((sc, asm, to, on)) = marks.as_mut() {
                     sc.feed(&b, &mut found);
                     for m in found.drain(..) {
-                        if let Some(r) = asm.on(m, now_ms())
-                            && on.load(Ordering::Acquire)
-                        {
+                        // Paused at the start or at the end: not stored.
+                        if let Some(r) = asm.on_recording(m, now_ms(), on.load(Ordering::Acquire)) {
                             to.store(session.clone(), n, r);
                         }
                     }
@@ -627,7 +634,13 @@ pub fn exec(
         }
         LocalCmd::History { for_id, query } => load_history(ui, h, for_id, query),
         LocalCmd::HistoryDelete { for_id, id } => {
-            history_write(ui, h, for_id, crate::shells::ShellDb::Delete(id));
+            let session = for_id.to_string();
+            history_write(
+                ui,
+                h,
+                for_id,
+                crate::shells::ShellDb::Delete { session, id },
+            );
         }
         LocalCmd::HistoryClear(for_id) => {
             let s = for_id.to_string();
@@ -638,9 +651,13 @@ pub fn exec(
                 ui.write().toast = Some(crate::Toast::warn("That shell is closed"));
                 return;
             };
-            // Bracketed, never run: the user reads it and presses Enter.
-            if let Some(b) = prefill(&text) {
-                h.rt.spawn_blocking(move || s.write(&b));
+            // Bracketed, never run: the user reads it and presses Enter. Without bracketed
+            // paste (a program in the foreground, a shell mid-command) each line would run.
+            match paste_back(&text, s.modes().bracketed_paste) {
+                Ok(b) => {
+                    h.rt.spawn_blocking(move || s.write(&b));
+                }
+                Err(why) => ui.write().toast = Some(crate::Toast::warn(why)),
             }
         }
         LocalCmd::Recording { for_id, n, on } => {
@@ -737,6 +754,18 @@ fn history_write(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paste_back_needs_bracketed_paste() {
+        // With 2004 off a pasted `\r` would submit each line of a stored command.
+        assert!(paste_back("for i in 1 2\ndo rm $i\ndone", false).is_err());
+        assert!(paste_back("ls", false).is_err());
+        assert_eq!(
+            paste_back("a\nb", true).unwrap(),
+            b"\x1b[200~a\rb\x1b[201~".to_vec()
+        );
+        assert!(paste_back(" \n", true).is_err());
+    }
 
     #[test]
     fn prefill_is_a_bracketed_paste_that_cannot_run_or_escape() {

@@ -33,7 +33,9 @@ pub fn apply(db: &Db, red: &Redactor, op: ShellDb) -> Result<Vec<HistoryRow>, St
                 redacted: r.redacted,
             })
             .collect()),
-        ShellDb::Delete(id) => db.shell_delete(id).map(|_| vec![]).map_err(err),
+        ShellDb::Delete { session, id } => {
+            db.shell_delete(&session, id).map(|_| vec![]).map_err(err)
+        }
         ShellDb::Clear(session) => db.shell_clear(&session).map(|_| vec![]).map_err(err),
         ShellDb::Record { session, term, rec } => {
             let (cmd, masked) = neil_runner::redact_command(red, &rec.cmd);
@@ -117,7 +119,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(hits.len(), 1);
-        apply(&db, &red, ShellDb::Delete(hits[0].id)).unwrap();
+        let del = |session: &str| ShellDb::Delete {
+            session: session.into(),
+            id: hits[0].id,
+        };
+        apply(&db, &red, del("s2")).unwrap();
+        assert_eq!(
+            db.shell_list("s1", None, 10).unwrap().len(),
+            2,
+            "other session's id"
+        );
+        apply(&db, &red, del("s1")).unwrap();
         apply(&db, &red, ShellDb::Clear("s1".into())).unwrap();
         assert!(db.shell_list("s1", None, 10).unwrap().is_empty());
     }

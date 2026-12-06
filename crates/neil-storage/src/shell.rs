@@ -7,6 +7,19 @@ use rusqlite::{Row, Transaction, params};
 pub const MAX_PER_SESSION: i64 = 2000;
 /// Rows kept overall; the oldest go first.
 pub const MAX_TOTAL: i64 = 50_000;
+/// Bytes kept of a command line or folder; the rest is cut (at a character boundary).
+pub const MAX_FIELD: usize = 4096;
+
+fn clip(s: &str) -> &str {
+    if s.len() <= MAX_FIELD {
+        return s;
+    }
+    let mut end = MAX_FIELD;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewShellCommand {
@@ -115,8 +128,8 @@ impl Db {
                 c.term,
                 c.ts_start,
                 c.ts_end,
-                c.cwd,
-                c.cmd,
+                c.cwd.as_deref().map(clip),
+                clip(&c.cmd),
                 c.exit,
                 i64::from(c.redacted)
             ],
@@ -157,11 +170,12 @@ impl Db {
         Ok(rows)
     }
 
-    pub fn shell_delete(&self, id: i64) -> Result<bool> {
-        Ok(self
-            .conn()
-            .execute("DELETE FROM shell_commands WHERE id=?1", [id])?
-            > 0)
+    /// Deletes row `id` of `session_id`; a row of another session is left alone.
+    pub fn shell_delete(&self, session_id: &str, id: i64) -> Result<bool> {
+        Ok(self.conn().execute(
+            "DELETE FROM shell_commands WHERE id=?1 AND session_id=?2",
+            params![id, session_id],
+        )? > 0)
     }
 
     pub fn shell_clear(&self, session_id: &str) -> Result<usize> {
@@ -262,13 +276,25 @@ mod tests {
     }
 
     #[test]
+    fn long_fields_are_clipped_at_a_char_boundary() {
+        let db = Db::open_in_memory().unwrap();
+        let mut c = n("s", &"é".repeat(MAX_FIELD));
+        c.cwd = Some("x".repeat(MAX_FIELD * 3));
+        db.shell_insert(&c).unwrap();
+        let r = &db.shell_list("s", None, 1).unwrap()[0];
+        assert!(r.cmd.len() <= MAX_FIELD && r.cmd.len() > MAX_FIELD - 2);
+        assert_eq!(r.cwd.as_ref().unwrap().len(), MAX_FIELD);
+    }
+
+    #[test]
     fn delete_and_clear() {
         let db = Db::open_in_memory().unwrap();
         let id = db.shell_insert(&n("s", "x")).unwrap();
         db.shell_insert(&n("s", "y")).unwrap();
         db.shell_insert(&n("t", "z")).unwrap();
-        assert!(db.shell_delete(id).unwrap());
-        assert!(!db.shell_delete(id).unwrap());
+        assert!(!db.shell_delete("t", id).unwrap(), "scoped to the session");
+        assert!(db.shell_delete("s", id).unwrap());
+        assert!(!db.shell_delete("s", id).unwrap());
         assert_eq!(db.shell_clear("s").unwrap(), 1);
         assert_eq!(db.shell_clear("s").unwrap(), 0);
         assert_eq!(db.shell_list("t", None, 10).unwrap().len(), 1);

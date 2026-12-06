@@ -247,37 +247,42 @@ pub struct Record {
 #[derive(Default)]
 pub struct Assembler {
     cwd: Option<String>,
-    pending: Option<(String, Option<String>, i64)>,
+    /// Command, folder, start time, and whether recording was on when it started.
+    pending: Option<(String, Option<String>, i64, bool)>,
 }
 
 impl Assembler {
     pub fn on(&mut self, m: Mark, now_ms: i64) -> Option<Record> {
+        self.on_recording(m, now_ms, true)
+    }
+
+    /// [`Self::on`] with the shell's pause switch: a command is returned only when
+    /// recording was on both when it started and when it ended, so a command typed while
+    /// paused is not stored after a resume.
+    pub fn on_recording(&mut self, m: Mark, now_ms: i64, recording: bool) -> Option<Record> {
+        let done = |(cmd, cwd, ts, on): (String, Option<String>, i64, bool), exit| {
+            (on && recording).then_some(Record {
+                cmd,
+                cwd,
+                ts_start_ms: ts,
+                ts_end_ms: now_ms,
+                exit,
+            })
+        };
         match m {
             Mark::Cwd(c) => {
                 self.cwd = Some(c);
                 None
             }
             Mark::Command(cmd) => {
-                let prev = self.pending.take().map(|(cmd, cwd, ts)| Record {
-                    cmd,
-                    cwd,
-                    ts_start_ms: ts,
-                    ts_end_ms: now_ms,
-                    exit: None,
-                });
+                let prev = self.pending.take().and_then(|p| done(p, None));
                 let cwd = self.cwd.take();
                 if !(cmd.trim().is_empty() || cmd.starts_with(' ')) {
-                    self.pending = Some((cmd, cwd, now_ms));
+                    self.pending = Some((cmd, cwd, now_ms, recording));
                 }
                 prev
             }
-            Mark::Done(code) => self.pending.take().map(|(cmd, cwd, ts)| Record {
-                cmd,
-                cwd,
-                ts_start_ms: ts,
-                ts_end_ms: now_ms,
-                exit: Some(code),
-            }),
+            Mark::Done(code) => self.pending.take().and_then(|p| done(p, Some(code))),
         }
     }
 }
@@ -287,6 +292,21 @@ mod tests {
     use super::*;
 
     const N: &str = "n0nce";
+
+    #[test]
+    fn a_command_started_or_ended_while_paused_is_not_returned() {
+        let mut a = Assembler::default();
+        let cmd = |c: &str| Mark::Command(c.into());
+        // started paused, resumed before it ended
+        assert!(a.on_recording(cmd("mysql -psecret"), 1, false).is_none());
+        assert!(a.on_recording(Mark::Done(0), 2, true).is_none());
+        // started recording, paused before it ended
+        assert!(a.on_recording(cmd("a"), 3, true).is_none());
+        assert!(a.on_recording(Mark::Done(0), 4, false).is_none());
+        // recording throughout
+        a.on_recording(cmd("b"), 5, true);
+        assert_eq!(a.on_recording(Mark::Done(1), 6, true).unwrap().cmd, "b");
+    }
 
     fn scan(chunks: &[&[u8]], nonce: &str) -> (Vec<Mark>, u64) {
         let mut s = Scanner::new(nonce);

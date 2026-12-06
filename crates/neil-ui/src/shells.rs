@@ -96,7 +96,11 @@ pub enum ShellDb {
         session: String,
         query: String,
     },
-    Delete(i64),
+    /// One row of `session` (a row of another session is left alone).
+    Delete {
+        session: String,
+        id: i64,
+    },
     Clear(String),
     /// Store one finished command of shell `term` (the app redacts it first; a busy
     /// database drops it).
