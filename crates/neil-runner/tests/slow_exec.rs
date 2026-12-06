@@ -6,6 +6,10 @@ use neil_runner::*;
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
+/// Tests here write fake programs and then run them. Run in parallel, one test's fork can
+/// hold another's script open for writing while it is exec'd ("Text file busy").
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn fake(dir: &std::path::Path, name: &str, script: &str) {
     let p = dir.join(name);
     std::fs::write(&p, script).unwrap();
@@ -26,6 +30,7 @@ fn git_optional_locks_are_off() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_hung_git_is_killed_at_its_timeout_and_others_run_beside_it() {
+    let _serial = SERIAL.lock().await;
     let t = tempfile::tempdir().unwrap();
     let pidfile = t.path().join("pid");
     // `git` hangs (and records its pid); `gh` answers at once with its environment.
@@ -84,6 +89,7 @@ async fn a_hung_git_is_killed_at_its_timeout_and_others_run_beside_it() {
 
 #[tokio::test]
 async fn output_over_the_cap_fails_closed_and_the_child_is_not_blocked() {
+    let _serial = SERIAL.lock().await;
     let t = tempfile::tempdir().unwrap();
     // 9 MiB on stdout (cap 8 MiB): must drain it all, then report an error, not truncated JSON.
     fake(
