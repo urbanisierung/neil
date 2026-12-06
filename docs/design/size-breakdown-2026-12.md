@@ -1,154 +1,108 @@
 # Binary size breakdown (2026-12)
 
-Why is `neil` big? Measured, not guessed. Release profile of the CI size budget
-(`opt-level "s"`, fat LTO, cgu 1, `strip = symbols`, `panic = unwind`; hot crates at opt 3),
-rustc 1.97.0, x86_64 Linux, `--locked`.
+Where the bytes of the shipped binary are, and why the view count is not the driver. Companion to
+[size-2026-12.md](size-2026-12.md) (the P2 cuts already made: one TLS provider, one reqwest,
+GUI dev features off, opt-level "z" for cold crates, axum features). Not repeated here.
 
-| Build | Command | Size |
-|---|---|---|
-| GUI | `cargo build --release -p neil-desktop --features gui` (default `web,os-notify,plugins` + `gui`) | **47.3 MB** (47,303,824 B) |
-| Headless | `cargo build --release -p neil-desktop` | **19.9 MB** (19,946,632 B) |
+Measured at HEAD `1e49d08` (after P2), x86_64 Linux, rustc 1.97.0, `--locked`, release profile of
+the CI size budget (`opt "s"`, cold crates `"z"`, fat LTO, cgu 1, `strip = symbols`, `panic = unwind`).
 
-The GUI costs about **27.4 MB** over headless. The figure quoted earlier (40.7 MB) is another
-feature set or target; this document uses the numbers above. Budgets are 60 MB (`release-build.yml`,
-`perf.yml`) and +3 % head vs base headless (`bench.yml`).
+| Build | Features | Size |
+|---|---|---:|
+| **Shipped GUI** | `--no-default-features --features gui,web,keychain` | **40,640,640 B** (40.6 MB) |
+| Headless | default (`web,os-notify,plugins`) | 18,857,992 B (18.9 MB) |
 
-## Method
+Method: `size -A` on the stripped build; the same code relinked with `-C strip=none` (54.8 MB;
+note `strip` must be overridden through `cargo rustc -- -C strip=none` because the bin crate
+override restates it); `nm -S -C --defined-only` summed per leading crate path (29.4 MB of
+named symbols). `cargo-bloat` was not used (not installed). Under fat LTO, generic code is
+attributed to the instantiating path (`core`, `alloc`, `tokio`, `hashbrown` rows): every group
+is a lower bound.
 
-1. Stripped build: section sizes with `size -A`.
-2. Same build with `CARGO_PROFILE_RELEASE_STRIP=none` (identical code, 62.3 MB with symbols):
-   `nm -S -C --defined-only`, summed per leading crate path (script in the PR notes, 35.4 MB of
-   named symbols = all of `.text`, `.rodata` tables and `.data.rel.ro` that carry symbols).
-3. `cargo tree -d`, `cargo tree -i` for who pulls what; `include_*!` grep for embedded data.
+## Sections
 
-Caveat: with fat LTO, generic code is attributed to the crate that holds the *instantiation's
-leading path*. `core`/`alloc`/`hashbrown`/`tokio` rows (20 %) are monomorphized generics spilled
-from every other crate, so each feature group below is a lower bound. `cargo-bloat` was not
-installed (no unvetted installs); `nm` gives the same data.
+| Section | GUI | % | Headless |
+|---|---:|---:|---:|
+| `.text` | 28.80 MB | 70.9 | 13.03 MB |
+| `.rodata` (unicode/ICU, crypto tables, strings) | 3.38 MB | 8.3 | 1.74 MB |
+| `.eh_frame` (+`_hdr`) | 3.11 MB (+0.4) | 8.6 | 1.60 MB |
+| `.rela.dyn` (PIE relocations) | 1.96 MB | 4.8 | 0.95 MB |
+| `.data.rel.ro` | 1.57 MB | 3.9 | 0.63 MB |
+| `.gcc_except_table` | 1.32 MB | 3.3 | ~0.6 MB |
 
-## Sections (GUI, stripped)
+No debug info, symbols stripped. Unwind data (`panic = unwind`) is about 4.8 MB of the GUI binary.
 
-| Section | Bytes | % | What |
+## Crates (GUI, % of 29.4 MB named symbols)
+
+| Crate | MB | % | Crate | MB | % |
+|---|---:|---:|---|---:|---:|
+| core (generics) | 3.43 | 11.7 | blitz_dom | 0.49 | 1.7 |
+| neil_ui (views; `Main` alone ~0.43) | 2.78 | 9.4 | wgpu_core | 0.44 | 1.5 |
+| style (Stylo CSS) | 2.10 | 7.1 | wayland_client | 0.41 | 1.4 |
+| neil (bin: CLI, sources, hub) | 1.68 | 5.7 | zbus (+zvariant 0.16) | 0.37 | 1.3 |
+| naga (shader translator) | 0.89 | 3.0 | harfrust (shaping) | 0.37 | 1.2 |
+| alloc | 0.84 | 2.9 | taffy (layout) | 0.34 | 1.2 |
+| neil_core | 0.74 | 2.5 | wgpu_hal | 0.33 | 1.1 |
+| SQLite C | 0.73 | 2.5 | tiny_skia | 0.32 | 1.1 |
+| toml (serde instantiations) | 0.68 | 2.3 | usvg (SVG) | 0.29 | 1.0 |
+| tokio | 0.58 | 2.0 | rustls | 0.25 | 0.9 |
+| std | 0.54 | 1.8 | SQLite FTS (unused) | 0.27 | 0.9 |
+| hashbrown | 0.51 | 1.7 | antlr4rust (CEL) | 0.22 | 0.8 |
+
+## Feature groups (GUI)
+
+| Group | MB | % | Main parts |
 |---|---:|---:|---|
-| `.text` | 34,120,572 | 72.1 | code |
-| `.rodata` | 3,953,344 | 8.4 | tables: ICU/unicode data, crypto tables, brotli dictionary, strings |
-| `.eh_frame` + `_hdr` | 3,665,640 | 7.7 | unwind tables (`panic = unwind`) |
-| `.rela.dyn` | 2,252,808 | 4.8 | PIE relative relocations (RELR would pack them) |
-| `.data.rel.ro` | 1,750,568 | 3.7 | vtables, relocated statics |
-| `.gcc_except_table` | 1,490,856 | 3.2 | landing pads (`panic = unwind`) |
-| rest (`.data`, `.bss`, `.got`, dyn*) | ~0.1 MB | 0.2 | |
+| Renderer: CSS, layout, paint, text, images, SVG | 7.42 | 25.2 | Stylo 2.1, blitz_dom 0.49, harfrust 0.37, taffy 0.34, tiny_skia 0.32, usvg 0.29 |
+| Generics of all groups (core/alloc/std/hashbrown/tokio) | 6.23 | 21.2 | not attributable |
+| neil views and app | 5.02 | 17.0 | neil_ui 2.78, neil 1.68, orchestrator 0.23, workflow 0.20 |
+| Config, rules, CLI, serde, regex | 2.98 | 10.1 | neil_core 0.74, toml 0.68, regex 0.3, CEL 0.37 |
+| GPU | 1.99 | 6.8 | naga 0.89, wgpu_core 0.44, wgpu_hal 0.33 |
+| Windowing, D-Bus | 1.98 | 6.7 | wayland 0.41, zbus 0.37, x11 0.27, wayland-winit 0.21, zvariant 0.16 |
+| Storage (bundled SQLite) | 1.34 | 4.5 | SQLite 0.73, FTS 0.27, neil_storage 0.17 |
+| TLS / HTTP (ring only) | 1.26 | 4.3 | rustls 0.25, ring tables 0.3+, reqwest 0.08, axum 0.07 |
+| Terminal (vt100, pty) | 0.18 | 0.6 | |
+| Plugins | 0.09 | 0.3 | wasmtime is **not** in the shipped build (`plugins` off) |
+| other | 0.94 | 3.2 | jiff, webbrowser, zip, infer |
 
-Headless: `.text` 14.4 MB, `.rodata` 1.7, `.eh_frame`+hdr 1.5, `.rela.dyn` 0.94, `.gcc_except_table` 0.63.
-Debug info: none (`debug = 0`), symbols stripped. Nothing to strip further.
+GitHub, Slack and Anu clients are tens of KB each. Embedded data is about 0.2 MB (CSS 76 KB,
+JSON schema 94 KB, agent guide, migrations, one 2.8 KB PNG, one key); no fonts, images or wasm
+are embedded (fonts come from the system).
 
-## Crates (GUI, named symbols, 35.4 MB = 100 %)
+## Why few views still means 40 MB
 
-| Crate | Bytes | % |
-|---|---:|---:|
-| core (generics) | 3.81 M | 10.8 |
-| neil_ui (views, `Main` component alone 436 KB) | 2.71 M | 7.7 |
-| style (Stylo CSS engine) | 2.31 M | 6.5 |
-| neil (app crate: CLI, sources, hub) | 2.04 M | 5.8 |
-| wasmtime | 1.16 M | 3.3 |
-| alloc | 1.00 M | 2.8 |
-| naga | 0.92 M | 2.6 |
-| zbus (two versions: 5.19 via rfd/ashpd, 6.6 via notify-rust) | 0.83 M | 2.3 |
-| tokio | 0.77 M | 2.2 |
-| toml (serde instantiations for config) | 0.76 M | 2.1 |
-| SQLite C (amalgamation) | 0.73 M | 2.1 |
-| neil_core | 0.70 M | 2.0 |
-| std | 0.63 M | 1.8 |
-| hashbrown | 0.59 M | 1.7 |
-| aws-lc C/asm | 0.55 M | 1.6 |
-| blitz_dom | 0.50 M | 1.4 |
-| wgpu_core | 0.47 M | 1.3 |
-| wayland_client | 0.40 M | 1.1 |
-| harfrust (shaping) | 0.37 M | 1.0 |
-| regex_automata | 0.36 M | 1.0 |
-| wgpu_hal | 0.35 M | 1.0 |
-| taffy (layout) | 0.34 M | 1.0 |
-| tiny_skia | 0.33 M | 0.9 |
-| rustls | 0.30 M | 0.8 |
-| usvg (SVG) | 0.30 M | 0.8 |
-| winit_x11 / winit_wayland | 0.29 / 0.22 M | 0.8 / 0.6 |
-| read_fonts + skrifa | 0.27 + 0.21 M | 0.8 + 0.6 |
-| SQLite FTS (compiled in, unused) | 0.27 M | 0.8 |
-| dioxus_vdom | 0.26 M | 0.7 |
-| wasmtime_wasi | 0.25 M | 0.7 |
-| antlr4rust + cel_parser (CEL) | 0.24 + 0.14 M | 0.7 + 0.4 |
-| neil_orchestrator / neil_workflow | 0.24 / 0.23 M | 0.7 / 0.7 |
-| ring (C/asm tables) | ~0.5 M | 1.4 |
-| brotli_decompressor (via wuff, WOFF2) | 0.17 M | 0.5 (+ 123 KB dictionary) |
-| clap_builder | 0.17 M | 0.5 |
+All screens are `neil_ui` + the bin crate: about 15 % of the file; adding a view costs KB. About
+**14 MB** is the engine under them: `dioxus-native`/Blitz is a small browser (Stylo CSS engine,
+layout, shaping, SVG, image decoders, vello+wgpu+naga GPU renderer, winit/Wayland/X11). A further
+5 MB is unwind tables, 2 MB relocations, 1.3 MB SQLite, 1.3 MB TLS. Headless (no engine) is 18.9 MB:
+the rest is neil itself plus shared plumbing.
 
-Biggest single items: `neil_ui::gui::app::Main` 436 KB, its closures 178 KB + 83 KB,
-`ecp_nistz256_precomputed` 152 KB, brotli dictionary 123 KB, `Cmd::augment_subcommands` 92 KB.
+## Remaining cut candidates
 
-## By feature group
+(m) measured, (e) estimated. Risk L/M/H.
 
-| Group | Bytes | % of named | Main parts |
-|---|---:|---:|---|
-| Renderer: CSS, layout, paint, text, images, SVG | 7.95 M | 22.5 | Stylo 2.3, blitz_dom 0.5, harfrust 0.37, taffy 0.34, tiny_skia 0.33, usvg 0.3, vello, parley, ICU, png/jpeg/webp/gif |
-| core/alloc/std/hashbrown/tokio (generics of all groups) | 7.13 M | 20.2 | not attributable |
-| neil app + views | 5.39 M | 15.2 | neil_ui 2.7, neil 2.0, orchestrator 0.24, workflow 0.23 |
-| Config, rules, CLI, serde, regex | 3.22 M | 9.1 | toml 0.76, neil_core 0.70, regex 0.5, CEL 0.4, clap 0.17, serde_json 0.16 |
-| Windowing, D-Bus, dialogs | 2.65 M | 7.5 | zbus x2 0.83 + zvariant 0.21, wayland 0.4+0.22, x11 0.29 |
-| Net / TLS / HTTP | 2.47 M | 7.0 | aws-lc 0.55 + 0.4 asm, ring ~0.5, rustls 0.3, reqwest x2, hyper |
-| GPU | 2.06 M | 5.8 | naga 0.92, wgpu_core 0.47, wgpu_hal 0.35, wgpu 0.15 |
-| Plugins (wasm runtime, no Cranelift) | 1.98 M | 5.6 | wasmtime 1.16, wasi 0.25, environ 0.09, neil_plugin 0.13 |
-| Storage (SQLite bundled) | 1.40 M | 4.0 | SQLite C 0.73, FTS 0.27, neil_storage 0.18 |
-| Terminal (vt100, pty, neil_vt/backend) | 0.20 M | 0.6 | |
-| other small | 0.95 M | 2.7 | |
-
-GitHub, Slack and Anu clients are thin (`neil_github`, `neil_anu`, `neil_subscribe` are tens of KB
-each; they ride on the shared reqwest/rustls). Terminal is tiny. Embedded data is tiny too:
-CSS 76 KB, JSON schema 94 KB, agent guide 8 KB, migrations, one 2.8 KB PNG, one key. **No fonts,
-no images, no wasm are embedded** (fonts come from the system via fontconfig).
-
-## Why the number of views is not the driver
-
-All screens together are `neil_ui` (2.7 MB) plus the app crate (2.0 MB): about 13 % of the file.
-The other 87 % is the engine under them. `neil-ui` renders with **Dioxus-native / Blitz**, which is a
-small web browser: Stylo (Firefox CSS engine), layout, text shaping, SVG, image decoders, a
-GPU renderer (vello + wgpu + naga shader translator) and window system glue (winit, Wayland, X11,
-D-Bus). Adding a view costs kilobytes; having the engine costs about 14 MB. On top of that, every
-binary carries a TLS stack (twice: two reqwest versions, two crypto providers), bundled SQLite,
-a wasm runtime, and 5 MB of unwind tables. Headless drops the GUI and still weighs 19.9 MB for
-those shared pieces.
-
-## Cut candidates
-
-Savings measured where marked (m), else estimated (e). Risk: L low, M medium, H high.
-
-| # | Candidate | Saves | Risk | Notes |
-|---|---|---:|---|---|
-| 1 | `panic = "abort"` | **2.2 MB headless (m: 19.95 -> 17.74), about 5 MB GUI (e)** | H | Blocked: `neil-rules` uses `catch_unwind` around CEL, `Drop` kills helpers and joins plugin threads. Needs CEL in a guarded helper first (BENCHMARKS.md). |
-| 2 | One TLS provider: move our reqwest 0.12 (ring, webpki-roots) to 0.13 (aws-lc, platform verifier) | 0.5 to 0.8 MB (e) | M | Removes ring + a reqwest/hyper copy. Changes root store (bundled to OS), so behavior changes. |
-| 3 | Dedup rfd/zbus: neil-ui rfd 0.15 to 0.17 (already in tree via blitz-shell) | 0.4 to 0.6 MB (e) | M | rfd 0.17 reaches the portal with dlopen `libdbus` instead of zbus; check dialogs on a real desktop. |
-| 4 | Link-time identical code folding (`-Wl,--icf=all`, rust-lld) | 0.16 MB headless (m: 19.95 -> 19.79), about 0.4 MB GUI (e) | L-M | `--icf=safe` folded nothing. Needs a `.cargo/config` for all release targets (lld only on Linux). |
-| 5 | Pack relative relocs (`-z pack-relative-relocs`) | about 2 MB GUI (e) | M | Needs glibc 2.36+ at run time; breaks older distros. |
-| 6 | Hot crates opt 3 to "s": `neil-ui`, regex family, `neil-core`, storage | 0.5 to 1.2 MB (e) | M | Perf budgets were set on purpose; re-run `budgets` benches first. |
-| 7 | Drop SQLite FTS3/FTS5, JSON etc. (custom `LIBSQLITE3_FLAGS` cannot remove defaults; needs own build.rs or patched libsqlite3-sys) | 0.3 MB | M | FTS is unused by neil. |
-| 8 | Plugins opt-in at build time (`--no-default-features` without `plugins`) | 2.0 MB | H | Removes a shipped feature; ship a second "lite" artifact instead. |
-| 9 | Drop WOFF2 (wuff + brotli) in Blitz | 0.3 MB | M | Upstream feature, fork needed. |
-| 10 | Window-system backends: X11 or Wayland only per artifact | 0.5 to 0.8 MB | H | Breaks half of Linux users. |
-| 11 | CEL (antlr4rust) replaced by a smaller parser | 0.4 MB | H | Large rewrite. |
-| 12 | UPX or similar packing | 40 to 50 % | M | Slower start, AV false positives, memory not shared. Not recommended. |
+| # | Candidate | Saves | Risk |
+|---|---|---:|---|
+| 1 | `panic = "abort"` | (m, on pre-P2 headless) 19.95 to 17.74 MB, -11 %; about 4.5 MB GUI (e) | H: `neil-rules` `catch_unwind` around CEL, `Drop` kills helpers and joins threads. Move CEL behind a guard first. |
+| 2 | `-Wl,-z,pack-relative-relocs` | about 1.7 MB GUI (e) | M: needs glibc 2.36+ at run time |
+| 3 | Drop SQLite FTS3/FTS5 (unused): own build flags or patched libsqlite3-sys | 0.3 MB | M |
+| 4 | zbus/zvariant from `keyring` and `notify-rust`: one D-Bus stack or feature trim | 0.2 to 0.4 MB (e) | M: check which crate pulls what |
+| 5 | `-Wl,--icf=all` (rust-lld) | (m, pre-P2 headless) -0.16 MB; about 0.4 MB GUI (e); `--icf=safe` folds nothing | L-M: lld only |
+| 6 | Per-frame crates (Stylo, blitz, vello) to "z" | up to 1.5 MB | M: no bench, runs every frame (size-2026-12.md row 5) |
+| 7 | CEL parser (antlr4rust) replaced by a smaller one | 0.4 MB | H |
+| 8 | X11-only or Wayland-only artifact | 0.5 to 0.7 MB | H |
 
 ## Done in this change
 
-Nothing in code. Every candidate with a measurable gain either changes behavior (root store,
-dialog backend, platform support, a shipped feature) or needs a perf re-baseline, and the
-trivial feature trims were already done (`default-features = false` on wasmtime, image, wgpu,
-rfd, notify; no Cranelift; no debug info; symbols stripped). Candidate 1 is the single large
-win and is queued behind moving CEL into a guarded helper.
+No code. Every remaining candidate with a real gain changes behaviour or platform support, or
+needs perf work first. P2 already took the safe ones.
 
 ## Reproduce
 
 ```
-cargo build --release --locked -p neil-desktop --features gui
+cargo build --release --locked -p neil-desktop --no-default-features --features gui,web,keychain
 size -A target/release/neil
-CARGO_PROFILE_RELEASE_STRIP=none cargo build --release --locked -p neil-desktop --features gui \
-  --target-dir /tmp/sym
+cargo rustc --release --locked -p neil-desktop --bin neil --no-default-features \
+  --features gui,web,keychain --target-dir /tmp/sym -- -C strip=none
 nm -S -C --defined-only /tmp/sym/release/neil   # sum sizes by leading crate path
 ```
