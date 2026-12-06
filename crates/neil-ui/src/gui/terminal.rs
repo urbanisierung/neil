@@ -1,14 +1,18 @@
-//! The terminal pane, and the local terminal of the cloud hand-off (roadmap-next 4.2 step 4):
-//! the user's own `$SHELL` in a Neil PTY, in the cloud session's checkout. A command the
-//! cloud session asks for is pasted into the prompt line (bracketed: never run); only the
-//! user's Enter runs it. Local surface only: the web surface cannot open or type into it.
-use crate::view::{LocalCmd, LocalTab, ResultPreview};
+//! The terminal pane and the manual shells of a session (docs/design/session-terminals-eval.md):
+//! the user's own `$SHELL` in a Neil PTY, as tabs beside the agent's terminal (`shells.rs` has
+//! the tab state). The cloud hand-off's local terminal (roadmap-next 4.2 step 4) is one of
+//! them: a command the cloud session asks for is pasted into the prompt line (bracketed: never
+//! run); only the user's Enter runs it. Local surface only: the web surface cannot open or
+//! type into a shell.
+use crate::shells::{ShellTab, TermTab};
+use crate::view::{LocalCmd, ResultPreview};
 use crate::{TermSnap, UiState};
 use dioxus::prelude::*;
 use neil_backend::{PtyHost, PtySize};
 use neil_core::SessionId;
 use neil_orchestrator::handoff::{self, Capture};
 use neil_vt::{InputModes, Size, VtEngine};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -27,26 +31,53 @@ pub fn Terminal(html: String, focused: bool, onfocus: EventHandler<()>) -> Eleme
     }
 }
 
-/// The tab strip above the local terminal: where it runs and what can be done with it.
+/// The tab row of a session with shells: `Agent | sh 1 | sh 2 | + | History`, then what the
+/// selected shell can do. A dot marks a shell whose commands are recorded (D1).
 #[component]
-pub fn LocalTabBar(
-    tab: LocalTab,
+pub fn ShellTabBar(
+    tabs: Vec<ShellTab>,
+    sel: TermTab,
+    /// The agent's terminal runs here (a cloud session has none).
+    agent: bool,
+    can_add: bool,
     result_key: Option<String>,
     onaction: EventHandler<crate::Action>,
 ) -> Element {
     use crate::Action;
+    let cur = match sel {
+        TermTab::Shell(n) => tabs.iter().find(|t| t.n == n).cloned(),
+        _ => None,
+    };
+    let class = |on: bool| if on { "shell-tab on" } else { "shell-tab" };
     rsx! {
         div { class: "local-tab",
-            span { class: "local-tab-name", "Local terminal" }
-            span { class: "meta", "{tab.dir}" }
-            if tab.ended { span { class: "tag", "shell ended" } }
-            span { class: "spacer" }
-            span { class: "act on", onclick: move |_| onaction.call(Action::LocalResult),
-                if let Some(k) = result_key { span { class: "kbd", "{k}" } }
-                span { "use output as result" }
+            if agent {
+                span { class: class(sel == TermTab::Agent), onclick: move |_| onaction.call(Action::ShellTab(1)), "Agent" }
             }
-            span { class: "act", onclick: move |_| onaction.call(Action::LocalClose),
-                span { "close" }
+            for (i, t) in tabs.iter().enumerate() {
+                span { key: "{t.n}", class: class(sel == TermTab::Shell(t.n)),
+                    onclick: move |_| onaction.call(Action::ShellTab(i as u8 + 2)),
+                    if t.recording { span { class: "rec-dot", title: "commands are recorded" } }
+                    "{t.label()}"
+                    if t.ended { span { class: "tag", "ended" } }
+                }
+            }
+            if can_add {
+                span { class: "shell-tab", title: "new shell", onclick: move |_| onaction.call(Action::ShellNew), "+" }
+            }
+            span { class: class(sel == TermTab::History), onclick: move |_| onaction.call(Action::ShellHistory), "History" }
+            if let Some(t) = cur {
+                span { class: "meta", "{t.dir}" }
+                span { class: "spacer" }
+                if !t.command.is_empty() {
+                    span { class: "act on", onclick: move |_| onaction.call(Action::LocalResult),
+                        if let Some(k) = result_key { span { class: "kbd", "{k}" } }
+                        span { "use output as result" }
+                    }
+                }
+                span { class: "act", onclick: move |_| onaction.call(Action::ShellClose),
+                    span { "close" }
+                }
             }
         }
     }
@@ -83,9 +114,10 @@ pub fn ResultPreviewCard(p: ResultPreview, onaction: EventHandler<crate::Action>
     }
 }
 
-/// One local terminal (one at a time).
+/// One manual shell of a session.
 pub struct LocalShell {
     pub for_id: SessionId,
+    pub n: u8,
     pty: SessionId,
     host: PtyHost,
     vt: Arc<Mutex<Box<dyn VtEngine>>>,
@@ -94,17 +126,48 @@ pub struct LocalShell {
     ended: Arc<AtomicBool>,
 }
 
-static SHELL: Mutex<Option<Arc<LocalShell>>> = Mutex::new(None);
+type Key = (SessionId, u8);
+static SHELLS: Mutex<BTreeMap<Key, Arc<LocalShell>>> = Mutex::new(BTreeMap::new());
 
-fn slot() -> std::sync::MutexGuard<'static, Option<Arc<LocalShell>>> {
-    SHELL
+fn reg() -> std::sync::MutexGuard<'static, BTreeMap<Key, Arc<LocalShell>>> {
+    SHELLS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The local terminal of `id`, if one is open.
-pub fn shell_of(id: &SessionId) -> Option<Arc<LocalShell>> {
-    slot().clone().filter(|s| &s.for_id == id)
+/// Shell `n` of `id`, if it is running here.
+pub fn shell(id: &SessionId, n: u8) -> Option<Arc<LocalShell>> {
+    reg().get(&(id.clone(), n)).cloned()
+}
+
+/// Every shell of `id`, in number order.
+pub fn shells_of(id: &SessionId) -> Vec<Arc<LocalShell>> {
+    reg()
+        .range((id.clone(), 0)..=(id.clone(), u8::MAX))
+        .map(|(_, s)| s.clone())
+        .collect()
+}
+
+/// The shell the pane of `id` shows and types into: the selected shell tab; on the agent tab
+/// of a session with no agent terminal here (a cloud session), its first shell.
+pub fn shown(st: &UiState, id: &SessionId, agent: bool) -> Option<Arc<LocalShell>> {
+    match st.shells.selected(id) {
+        TermTab::Shell(n) => shell(id, n),
+        TermTab::Agent if !agent => shells_of(id).into_iter().next(),
+        _ => None,
+    }
+}
+
+/// Stop every manual shell (app quit, decision D3). Quick: a signal each, no waiting.
+pub fn stop_every_shell() {
+    let v: Vec<_> = std::mem::take(&mut *reg()).into_values().collect();
+    stop_all(v);
+}
+
+fn stop_all(v: Vec<Arc<LocalShell>>) {
+    for s in v {
+        s.stop();
+    }
 }
 
 /// Bytes that put `command` on the prompt line without running it: a bracketed paste of the
@@ -158,6 +221,7 @@ impl LocalShell {
     pub fn open(
         rt: &tokio::runtime::Handle,
         for_id: SessionId,
+        n: u8,
         dir: &Path,
         command: &str,
         size: (u16, u16),
@@ -192,14 +256,16 @@ impl LocalShell {
             e.store(true, Ordering::Release);
         });
         let s = Arc::new(Self {
-            for_id,
+            for_id: for_id.clone(),
+            n,
             pty,
             host,
             vt,
             mark: Mutex::new(None),
             ended,
         });
-        if let Some(old) = slot().replace(s.clone()) {
+        // A tab number is never shared (the reducer hands them out); belt and braces.
+        if let Some(old) = reg().insert((for_id, n), s.clone()) {
             old.stop();
         }
         Ok(s)
@@ -313,6 +379,7 @@ pub fn exec(
     match c {
         LocalCmd::Open {
             for_id,
+            n,
             profile,
             work_dir,
             command,
@@ -322,34 +389,40 @@ pub fn exec(
             let (id, cmd) = (for_id.clone(), command.clone());
             let task = h.rt.spawn_blocking(move || {
                 let dir = shell_dir(&cfg, &profile, work_dir.as_deref());
-                LocalShell::open(&rt, id, &dir, &cmd, grid).map(|_| show_dir(&dir))
+                LocalShell::open(&rt, id, n, &dir, &cmd, grid).map(|s| (s, show_dir(&dir)))
             });
             spawn(async move {
                 match tokio::task::unconstrained(task).await {
-                    Ok(Ok(dir)) => {
+                    Ok(Ok((sh, dir))) => {
                         let mut st = ui.write();
-                        st.cloud_loop.shell = Some(LocalTab {
-                            for_id: for_id.clone(),
-                            dir,
-                            command,
-                            ended: false,
-                        });
-                        // Keys go to the shell at once: the user reads the line and presses Enter.
-                        if st.selected.as_ref() == Some(&for_id) {
-                            st.mode = crate::Mode::Terminal { id: for_id };
-                            st.term_back = 0;
+                        // Closed while it started: stop it again.
+                        let Some(t) = st.shells.get_mut(&for_id, n) else {
+                            drop(st);
+                            if let Some(s) = reg().remove(&(for_id, n)) {
+                                tokio::task::spawn_blocking(move || s.stop());
+                            }
+                            drop(sh);
+                            return;
+                        };
+                        t.dir = dir;
+                        t.up = true;
+                        if !command.is_empty() {
+                            st.toast = Some(crate::Toast::ok(
+                                "Local terminal: the command is on the prompt line, not started — read it, then press Enter",
+                            ));
                         }
-                        st.toast = Some(crate::Toast::ok(
-                            "Local terminal: the command is on the prompt line, not started — read it, then press Enter",
-                        ));
                     }
-                    Ok(Err(e)) => ui.write().toast = Some(crate::Toast::warn(e)),
+                    Ok(Err(e)) => {
+                        let mut st = ui.write();
+                        crate::shells::close(&mut st, &for_id, n);
+                        st.toast = Some(crate::Toast::warn(e));
+                    }
                     Err(_) => {}
                 }
             });
         }
-        LocalCmd::Capture(id) => {
-            let Some(s) = shell_of(&id) else {
+        LocalCmd::Capture { for_id: id, n } => {
+            let Some(s) = shell(&id, n) else {
                 ui.write().toast = Some(crate::Toast::warn("The local terminal is closed"));
                 return;
             };
@@ -364,9 +437,8 @@ pub fn exec(
                         return;
                     }
                     let cmd = st
-                        .cloud_loop
-                        .shell
-                        .as_ref()
+                        .shells
+                        .get(&id, n)
                         .map(|t| t.command.clone())
                         .unwrap_or_default();
                     let routes = view
@@ -384,9 +456,22 @@ pub fn exec(
                 }
             });
         }
-        LocalCmd::Close => {
-            if let Some(s) = slot().take() {
+        LocalCmd::Close { for_id, n } => {
+            if let Some(s) = reg().remove(&(for_id, n)) {
                 h.rt.spawn_blocking(move || s.stop());
+            }
+        }
+        LocalCmd::CloseAll(id) => {
+            let v: Vec<_> = {
+                let mut r = reg();
+                let keys: Vec<Key> = r
+                    .range((id.clone(), 0)..=(id.clone(), u8::MAX))
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                keys.iter().filter_map(|k| r.remove(k)).collect()
+            };
+            if !v.is_empty() {
+                h.rt.spawn_blocking(move || stop_all(v));
             }
         }
     }

@@ -45,6 +45,7 @@ pub mod routines;
 pub mod search;
 pub mod search_all;
 pub mod setup;
+pub mod shells;
 pub mod slack_thread;
 pub mod slash;
 pub mod table;

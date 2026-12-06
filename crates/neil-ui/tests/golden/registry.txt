@@ -1,4 +1,4 @@
-## default_bindings (133)
+## default_bindings (136)
   => Settings(Toggle)
 $ => Ledger(ToggleUsd)
 * => Settings(MakeDefault)
@@ -14,9 +14,12 @@ a => Feed(AddSub)
 a => Prs(AddressReview)
 a => Settings(Add)
 alt+down => MoveDown
+alt+h => ShellHistory
 alt+j => MoveDown
 alt+k => MoveUp
+alt+t => ShellNew
 alt+up => MoveUp
+alt+w => ShellClose
 b => NarroTest
 c => Settings(AskClaude)
 c => ToggleCollapse
@@ -197,6 +200,8 @@ z => Snooze
 "Send /compact" | session | Some("Ctrl+Shift+M") | Compact
 "Claude commands" | session | Some("Ctrl+/") | SlashPicker
 "Session info: refresh /context" | session | None | RefreshContext
+"New shell for this session" | session | Some("Alt+T") | ShellNew
+"Shell command history" | session | Some("Alt+H") | ShellHistory
 "Open pull request in browser" | session | Some("o") | OpenPr
 "Pin 1 marked session to the top" | session | Some("p") | TogglePin
 "Mute 1 marked session" | session | Some("m") | ToggleMute
@@ -326,6 +331,9 @@ Ctrl+Shift+M | send /compact
 Ctrl+/ | Claude slash commands
 # Session
 Ctrl+K | wizard: spawn
+Alt+T | open a plain shell for the session
+Alt+W | close the selected shell tab
+Alt+H | show the session's shell command history
 f | ended: follow-up in the same repo
 o | open pull request in browser
 Shift+O | open session on claude.ai

@@ -150,11 +150,13 @@ fn every_palette_spec_is_offered_somewhere() {
         .filter(|k| !offered.contains(k))
         .collect();
     // Need a board with sessions (not built here); the group commands need a user group;
+    // closing a shell needs an open shell tab;
     // `SlashLine` is the free entry of a typed `/…` query, built in `palette::hits`.
     assert_eq!(
         missing,
         [
             "ToggleInbox",
+            "ShellClose",
             "SlashLine",
             "Select",
             "GroupRename",
@@ -306,6 +308,10 @@ fn the_config_names_are_the_ones_users_already_have() {
         "local_run",
         "local_skip",
         "local_result",
+        // manual shells of a session (docs/design/session-terminals-eval.md)
+        "shell_new",
+        "shell_close",
+        "shell_history",
         // user groups of the rail
         "group_new",
         "group_move_to",

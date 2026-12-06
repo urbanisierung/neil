@@ -32,6 +32,7 @@ use neil_orchestrator::Orchestrator;
 use std::sync::Arc;
 
 pub use setup::open_file_os;
+pub use terminal::stop_every_shell;
 
 pub const CSS: &str = include_str!("../../assets/neil.css");
 

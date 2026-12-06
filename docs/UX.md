@@ -166,6 +166,9 @@ The fleet. Session keys (`a`, `y`, `x`, …) work only here. Rail on the left, t
 | `ctrl+shift+m` | send /compact |
 | `ctrl+shift+p` | fleet: this profile only |
 | `ctrl+shift+t` | leave the terminal (typing in it) |
+| `alt+t` | open a plain shell for the session |
+| `alt+w` | close the selected shell tab |
+| `alt+h` | show the session's shell command history |
 | `ctrl+shift+y` | copy the matched line of a search |
 | `ctrl+y` | copy the visible page |
 | `ctrl+z` | undo archive (while its toast shows) |

@@ -3341,8 +3341,6 @@ pub struct CloudLoop {
     pub shown: BTreeSet<(SessionId, String)>,
     /// Requests the user skipped: (session, command).
     pub skipped: BTreeSet<(SessionId, String)>,
-    /// The local terminal, while one is open (one at a time).
-    pub shell: Option<LocalTab>,
     /// The result preview, while it is open.
     pub preview: Option<ResultPreview>,
 }
@@ -3366,23 +3364,6 @@ impl CloudLoop {
             _ => self.found.get(id),
         }
     }
-
-    /// The local terminal is open for `id`.
-    pub fn shell_for(&self, id: &SessionId) -> bool {
-        self.shell.as_ref().is_some_and(|t| &t.for_id == id)
-    }
-}
-
-/// The local terminal tab of one cloud session.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LocalTab {
-    pub for_id: SessionId,
-    /// Working directory as shown (`~/src/app`).
-    pub dir: String,
-    /// The command that was pre-filled (empty: nothing could be pre-filled).
-    pub command: String,
-    /// The shell ended (the tab stays until closed, its output can still be used).
-    pub ended: bool,
 }
 
 /// The exact text that would leave the machine, and how it would go back.
@@ -3399,16 +3380,20 @@ pub struct ResultPreview {
 pub enum LocalCmd {
     /// Start the user's shell for `for_id` in the session's checkout (validated against the
     /// profile's roots; else the profile's folder) and pre-fill `command`. Never run.
+    /// `n` is the shell's tab number (`shells.rs`); `command` is empty for a plain shell.
     Open {
         for_id: SessionId,
+        n: u8,
         profile: String,
         work_dir: Option<String>,
         command: String,
     },
-    /// Read the terminal's output since the command, redacted and cut, into the preview.
-    Capture(SessionId),
-    /// Stop the shell.
-    Close,
+    /// Read shell `n`'s output since the command, redacted and cut, into the preview.
+    Capture { for_id: SessionId, n: u8 },
+    /// Stop shell `n` of the session.
+    Close { for_id: SessionId, n: u8 },
+    /// Stop every shell of the session (terminate, archive).
+    CloseAll(SessionId),
 }
 
 /// The request card of the selected session.
@@ -3446,7 +3431,7 @@ pub fn local_card_for(st: &UiState, ctx: &crate::ReduceCtx) -> Option<LocalCard>
 pub fn local_card(st: &UiState, v: &SessionView, km: &Keymap) -> Option<LocalCard> {
     let id = &v.facts.id;
     let r = st.cloud_loop.request_of(id)?;
-    let open = st.cloud_loop.shell_for(id);
+    let open = st.shells.handoff(id).is_some();
     if (!open && v.facts.state != "cloud_waiting")
         || st
             .cloud_loop
@@ -3541,28 +3526,19 @@ pub fn reduce_local(st: &mut UiState, a: Action, ctx: &crate::ReduceCtx) -> Vec<
             let (Some(v), Some(card)) = (view, local_card_for(st, ctx)) else {
                 return warn(st, "This session does not ask you to run anything locally");
             };
-            if card.open {
+            if let Some(n) = st.shells.handoff(&v.facts.id).map(|t| t.n) {
+                crate::shells::select(st, &v.facts.id, crate::shells::TermTab::Shell(n));
                 st.mode = Mode::Terminal { id: v.facts.id };
                 return vec![];
-            }
-            if let Some(t) = &st.cloud_loop.shell {
-                let other = t.for_id.clone();
-                let name = (ctx.view)(&other).map_or_else(String::new, |o| o.title);
-                return warn(
-                    st,
-                    &format!("A local terminal is open for {name:?}: close it first"),
-                );
             }
             let ev = st
                 .cloud_loop
                 .request_of(&v.facts.id)
                 .map(|r| Cmd::Record(handoff::record(&v.facts.id, handoff::Stage::Run, r, None)));
-            let mut out = vec![Cmd::Local(LocalCmd::Open {
-                for_id: v.facts.id,
-                profile: v.profile,
-                work_dir: v.work_dir,
-                command: card.command,
-            })];
+            let mut out = crate::shells::open(st, &v, card.command);
+            if out.is_empty() {
+                return out;
+            }
             out.extend(ev);
             out
         }
@@ -3576,10 +3552,18 @@ pub fn reduce_local(st: &mut UiState, a: Action, ctx: &crate::ReduceCtx) -> Vec<
             }
             vec![]
         }
-        Action::LocalResult => match st.cloud_loop.shell.as_ref().map(|t| t.for_id.clone()) {
-            Some(id) => vec![Cmd::Local(LocalCmd::Capture(id))],
-            None => warn(st, "No local terminal is open"),
-        },
+        // The selected shell tab, else the hand-off's shell.
+        Action::LocalResult => {
+            let n = sel.as_ref().and_then(|id| {
+                st.shells
+                    .active(id)
+                    .or_else(|| st.shells.handoff(id).map(|t| t.n))
+            });
+            match (sel, n) {
+                (Some(for_id), Some(n)) => vec![Cmd::Local(LocalCmd::Capture { for_id, n })],
+                _ => warn(st, "No local terminal is open"),
+            }
+        }
         Action::LocalReturn => {
             let Some(p) = st.cloud_loop.preview.take() else {
                 return vec![];
@@ -3614,13 +3598,15 @@ pub fn reduce_local(st: &mut UiState, a: Action, ctx: &crate::ReduceCtx) -> Vec<
         }
         Action::LocalClose => {
             st.cloud_loop.preview = None;
-            if st.cloud_loop.shell.take().is_none() {
-                return vec![];
+            let n = sel.as_ref().and_then(|id| {
+                st.shells
+                    .active(id)
+                    .or_else(|| st.shells.handoff(id).map(|t| t.n))
+            });
+            match (sel, n) {
+                (Some(id), Some(n)) => crate::shells::close(st, &id, n),
+                _ => vec![],
             }
-            if matches!(st.mode, Mode::Terminal { .. }) {
-                st.mode = Mode::Normal;
-            }
-            vec![Cmd::Local(LocalCmd::Close)]
         }
         _ => vec![],
     }

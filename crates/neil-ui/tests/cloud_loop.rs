@@ -81,7 +81,8 @@ fn usage_pill_falls_back_to_every_profile() {
 use neil_core::{Location, SessionId};
 use neil_orchestrator::handoff::{Capture, LocalRequest};
 use neil_runner::PtyGuard;
-use neil_ui::view::{LocalCmd, LocalTab, ResultPreview};
+use neil_ui::shells::{MAX_PER_SESSION, ShellTab, TermTab};
+use neil_ui::view::{LocalCmd, ResultPreview};
 use neil_ui::{Action, Cmd, Mode, ReduceCtx, reduce};
 
 const ID: &str = "01890000-0000-7000-8000-000000000001";
@@ -156,6 +157,7 @@ fn enter_opens_the_local_terminal_prefilled_never_run() {
         [
             Cmd::Local(LocalCmd::Open {
                 for_id,
+                n: 1,
                 profile,
                 work_dir,
                 command,
@@ -170,8 +172,15 @@ fn enter_opens_the_local_terminal_prefilled_never_run() {
         }
         c => panic!("{c:?}"),
     }
-    // nothing is started by the reducer itself
-    assert!(st.cloud_loop.shell.is_none());
+    // nothing is started by the reducer itself: the tab waits for the GUI's shell
+    let t = st.shells.handoff(&sid(ID)).unwrap();
+    assert!(!t.up && t.command == "npm run migrate");
+    assert_eq!(st.shells.selected(&sid(ID)), TermTab::Shell(1));
+    // Enter again focuses the same shell, no second one
+    st.mode = Mode::Normal;
+    assert!(run(&mut st, &waiting(), Action::LocalRun).is_empty());
+    assert!(matches!(&st.mode, Mode::Terminal { id } if *id == sid(ID)));
+    assert_eq!(st.shells.tabs(&sid(ID)).len(), 1);
 }
 
 #[test]
@@ -184,19 +193,30 @@ fn skip_hides_the_card_and_keeps_the_session_waiting() {
     assert!(run(&mut st, &waiting(), Action::AnswerEnter).is_empty());
 }
 
-#[test]
-fn one_local_terminal_at_a_time_and_focus_reaches_it() {
-    let mut st = state();
-    st.cloud_loop.shell = Some(LocalTab {
-        for_id: sid("01890000-0000-7000-8000-000000000002"),
+fn tab(n: u8, command: &str) -> ShellTab {
+    ShellTab {
+        n,
         dir: "~/x".into(),
-        command: String::new(),
+        command: command.into(),
+        up: true,
         ended: false,
-    });
-    assert!(run(&mut st, &waiting(), Action::LocalRun).is_empty());
-    assert!(st.toast.as_ref().unwrap().text.contains("close it first"));
-    // its own terminal: focus works although the session has no PTY here
-    st.cloud_loop.shell.as_mut().unwrap().for_id = sid(ID);
+        recording: false,
+    }
+}
+
+#[test]
+fn hand_off_shell_is_a_tab_of_its_session_and_limits_apply() {
+    let mut st = state();
+    // another session's shells do not block this one (D7: one per cloud session)
+    let other = sid("01890000-0000-7000-8000-000000000002");
+    st.shells.open.insert(other, vec![tab(1, "")]);
+    let cmds = run(&mut st, &waiting(), Action::LocalRun);
+    assert!(
+        matches!(&cmds[0], Cmd::Local(LocalCmd::Open { n: 1, .. })),
+        "{cmds:?}"
+    );
+    // focus works although the session has no PTY here
+    st.mode = Mode::Normal;
     assert!(run(&mut st, &waiting(), Action::TermFocus).is_empty());
     assert!(matches!(&st.mode, Mode::Terminal { id } if *id == sid(ID)));
     let km = neil_ui::Keymap::defaults();
@@ -209,9 +229,54 @@ fn one_local_terminal_at_a_time_and_focus_reaches_it() {
     );
     // close: the shell stops, focus ends
     let cmds = run(&mut st, &waiting(), Action::LocalClose);
-    assert!(matches!(&cmds[..], [Cmd::Local(LocalCmd::Close)]));
-    assert!(st.cloud_loop.shell.is_none());
+    assert!(
+        matches!(&cmds[..], [Cmd::Local(LocalCmd::Close { for_id, n: 1 })] if *for_id == sid(ID))
+    );
+    assert!(!st.shells.has(&sid(ID)));
     assert!(matches!(st.mode, Mode::Normal));
+    // the per-session limit (D8) stops a new hand-off shell too
+    st.shells.open.insert(
+        sid(ID),
+        (1..=MAX_PER_SESSION as u8).map(|n| tab(n, "")).collect(),
+    );
+    assert!(run(&mut st, &waiting(), Action::LocalRun).is_empty());
+    assert!(st.toast.as_ref().unwrap().text.contains("limit"));
+}
+
+#[test]
+fn shell_keys_open_select_and_close_tabs() {
+    let mut st = state();
+    let cmds = run(&mut st, &waiting(), Action::ShellNew);
+    assert!(
+        matches!(&cmds[..], [Cmd::Local(LocalCmd::Open { n: 1, command, .. })] if command.is_empty())
+    );
+    run(&mut st, &waiting(), Action::ShellNew);
+    assert_eq!(st.shells.selected(&sid(ID)), TermTab::Shell(2));
+    run(&mut st, &waiting(), Action::ShellTab(2));
+    assert_eq!(st.shells.selected(&sid(ID)), TermTab::Shell(1));
+    assert!(matches!(st.mode, Mode::Normal), "a tab switch ends typing");
+    run(&mut st, &waiting(), Action::ShellTab(1));
+    assert_eq!(st.shells.selected(&sid(ID)), TermTab::Agent);
+    run(&mut st, &waiting(), Action::ShellTab(5));
+    assert_eq!(st.shells.selected(&sid(ID)), TermTab::Agent, "no such tab");
+    run(&mut st, &waiting(), Action::ShellHistory);
+    assert_eq!(st.shells.selected(&sid(ID)), TermTab::History);
+    run(&mut st, &waiting(), Action::ShellTab(3));
+    let cmds = run(&mut st, &waiting(), Action::ShellClose);
+    assert!(matches!(
+        &cmds[..],
+        [Cmd::Local(LocalCmd::Close { n: 2, .. })]
+    ));
+    assert_eq!(st.shells.selected(&sid(ID)), TermTab::Shell(1));
+}
+
+#[test]
+fn shell_keys_are_bindable_and_alt_digits_select_tabs() {
+    let km = neil_ui::Keymap::defaults();
+    assert_eq!(km.key_for(&Action::ShellNew).as_deref(), Some("Alt+T"));
+    assert_eq!(Action::parse("shell_tab:3"), Some(Action::ShellTab(3)));
+    assert_eq!(Action::parse("shell_tab:9"), None);
+    assert_eq!(Action::parse("shell_close"), Some(Action::ShellClose));
 }
 
 #[test]
@@ -221,14 +286,14 @@ fn the_result_is_previewed_then_copied_and_claude_ai_opened() {
         run(&mut st, &waiting(), Action::LocalResult).is_empty(),
         "no terminal"
     );
-    st.cloud_loop.shell = Some(LocalTab {
-        for_id: sid(ID),
-        dir: "~/src/api".into(),
-        command: "npm run migrate".into(),
-        ended: false,
-    });
+    st.shells
+        .open
+        .insert(sid(ID), vec![tab(1, ""), tab(2, "npm run migrate")]);
     let cmds = run(&mut st, &waiting(), Action::LocalResult);
-    assert!(matches!(&cmds[..], [Cmd::Local(LocalCmd::Capture(i))] if *i == sid(ID)));
+    assert!(
+        matches!(&cmds[..], [Cmd::Local(LocalCmd::Capture { for_id, n: 2 })] if *for_id == sid(ID)),
+        "no shell tab selected: the hand-off's shell"
+    );
     st.cloud_loop.preview = Some(ResultPreview {
         for_id: sid(ID),
         capture: Capture {

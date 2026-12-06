@@ -672,6 +672,9 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .local-note { font-size: var(--cv-fs-xs); }
 .local-tab { flex: none; display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); margin: var(--cv-s2) var(--cv-s4) 0; padding: var(--cv-s1) var(--cv-s3); border: 1px solid var(--cv-border); border-bottom: 2px solid var(--cv-accent); border-radius: var(--cv-r) var(--cv-r) 0 0; background: var(--cv-bg-raised); }
 .local-tab-name { font-weight: 700; font-size: var(--cv-fs-sm); }
+.shell-tab { font-size: var(--cv-fs-sm); padding: 0 var(--cv-s2); border-radius: var(--cv-r); color: var(--cv-fg-dim); cursor: pointer; display: flex; flex-direction: row; align-items: center; gap: var(--cv-s1); }
+.shell-tab.on { color: var(--cv-fg); font-weight: 700; background: var(--cv-bg); }
+.rec-dot { width: 6px; height: 6px; border-radius: 3px; background: var(--cv-red-fg); }
 .preview { padding: var(--cv-s3) var(--cv-s4); gap: var(--cv-s2); }
 .preview-text { max-height: 320px; overflow: hidden; }
 

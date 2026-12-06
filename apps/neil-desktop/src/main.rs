@@ -1157,6 +1157,9 @@ impl Ready {
     }
 
     async fn shutdown(self) {
+        // Manual shells die with the app (session terminals, decision D3).
+        #[cfg(feature = "gui")]
+        neil_ui::gui::stop_every_shell();
         self.stop.cancel();
         let _ = self.orch.await;
         // Stops the plugin workers (each finishes its current call, bounded by its budget).

@@ -259,6 +259,50 @@ const CORE: &[ActionSpec] = &[
         KEYONLY
     ),
     sp!(
+        Action::ShellNew,
+        "shell_new",
+        "open a plain shell for the session",
+        &["alt+t"],
+        SESSIONS,
+        true,
+        Some("Session"),
+        Some(("Shells", "open a plain shell tab (4 per session)")),
+        NO
+    ),
+    sp!(
+        Action::ShellClose,
+        "shell_close",
+        "close the selected shell tab",
+        &["alt+w"],
+        SESSIONS,
+        true,
+        Some("Session"),
+        Some(("Shells", "close the selected shell tab")),
+        NO
+    ),
+    sp!(
+        Action::ShellTab(1),
+        "",
+        "select a terminal tab (1 = agent, 2.. = shells)",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        Some(("Shells", "alt+1 agent, alt+2..alt+5 shells")),
+        KEYONLY
+    ),
+    sp!(
+        Action::ShellHistory,
+        "shell_history",
+        "show the session's shell command history",
+        &["alt+h"],
+        SESSIONS,
+        true,
+        Some("Session"),
+        Some(("Shells", "command history of the session's shells")),
+        NO
+    ),
+    sp!(
         Action::Compact,
         "compact",
         "send /compact",
@@ -2045,6 +2089,10 @@ kinds! {
     Action::LineInput => "LineInput",
     Action::TermFocus => "TermFocus",
     Action::TermLeave => "TermLeave",
+    Action::ShellNew => "ShellNew",
+    Action::ShellClose => "ShellClose",
+    Action::ShellTab(_) => "ShellTab",
+    Action::ShellHistory => "ShellHistory",
     Action::Compact => "Compact",
     Action::Slash(_) => "Slash",
     Action::SlashLine(_) => "SlashLine",

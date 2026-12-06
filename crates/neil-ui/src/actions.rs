@@ -1420,6 +1420,10 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         | Action::LocalReturn
         | Action::LocalPreviewClose
         | Action::LocalClose) => crate::view::reduce_local(st, a, ctx),
+        a
+        @ (Action::ShellNew | Action::ShellClose | Action::ShellTab(_) | Action::ShellHistory) => {
+            crate::shells::reduce(st, a, ctx)
+        }
         Action::CloudAttach | Action::CloudTeleport => {
             let Some(v) = selected_view(st, ctx) else {
                 return vec![];
@@ -1871,9 +1875,19 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         Action::TermFocus => match st
             .selected
             .clone()
-            .filter(|id| (ctx.guard)(id).is_some() || st.cloud_loop.shell_for(id))
+            .filter(|id| (ctx.guard)(id).is_some() || st.shells.has(id))
         {
+            // A shell tab types into that shell; no agent terminal here: the first shell.
+            Some(id) if st.shells.selected(&id) == crate::shells::TermTab::History => {
+                toast(st, "The history is a list: pick a terminal tab to type")
+            }
             Some(id) => {
+                if (ctx.guard)(&id).is_none() && st.shells.active(&id).is_none() {
+                    let n = st.shells.tabs(&id)[0].n;
+                    st.shells
+                        .tab
+                        .insert(id.clone(), crate::shells::TermTab::Shell(n));
+                }
                 st.mode = Mode::Terminal { id };
                 st.term_back = 0;
                 st.help = false;
@@ -2160,13 +2174,24 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 edit: OverlayEdit::Note(Some(buf.text)),
             }],
             Mode::Confirm(c) => match c.kind {
-                ConfirmKind::Archive => vec![Cmd::Batch(Batch::Archive(vec![c.id]))],
-                ConfirmKind::Terminate => vec![Cmd::Terminate(c.id)],
+                // The session's shells stop with it (decision D3).
+                ConfirmKind::Archive => {
+                    let mut out = crate::shells::close_all(st, [&c.id]);
+                    out.push(Cmd::Batch(Batch::Archive(vec![c.id])));
+                    out
+                }
+                ConfirmKind::Terminate => {
+                    let mut out = crate::shells::close_all(st, [&c.id]);
+                    out.push(Cmd::Terminate(c.id));
+                    out
+                }
                 ConfirmKind::DeleteGroup => crate::groups::confirm_delete(st, &c.id),
                 ConfirmKind::Unarchive => vec![Cmd::Batch(Batch::UnarchiveSubtree(c.id))],
                 ConfirmKind::ArchiveMany => {
                     st.marked.clear();
-                    vec![Cmd::Batch(Batch::Archive(c.ids))]
+                    let mut out = crate::shells::close_all(st, &c.ids);
+                    out.push(Cmd::Batch(Batch::Archive(c.ids)));
+                    out
                 }
                 ConfirmKind::Slash(line) => send_slash(st, ctx, &c.id, line),
             },

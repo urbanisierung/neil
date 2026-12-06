@@ -158,6 +158,14 @@ pub enum Action {
     TermFocus,
     /// Leave terminal focus (the one key that is not sent to the terminal).
     TermLeave,
+    /// Open a plain shell for the selected session (a tab beside the agent's terminal).
+    ShellNew,
+    /// Close the selected shell tab.
+    ShellClose,
+    /// Select terminal tab `n`: 1 = the agent, 2.. = the shells in tab order.
+    ShellTab(u8),
+    /// Show the selected session's shell command history.
+    ShellHistory,
     Compact,
     /// Send the Claude slash command `name` of the selected live session (palette; not
     /// bindable).
@@ -448,6 +456,13 @@ impl Action {
                 .find(|st| neil_core::onboard::state::step_name(**st) == n)
                 .map(|st| Self::OpenSetup(Some(*st)));
         }
+        if let Some(n) = s.strip_prefix("shell_tab:") {
+            return n
+                .parse()
+                .ok()
+                .filter(|n| (1..=SHELL_TABS).contains(n))
+                .map(Self::ShellTab);
+        }
         if let Some(n) = s.strip_prefix("answer_option:") {
             return n
                 .parse()
@@ -464,6 +479,9 @@ impl Action {
             .map(|w| Self::OpenWizard(w.into()))
     }
 }
+
+/// Terminal tabs with a default chord (`alt+1` the agent, `alt+2`.. the shells).
+pub const SHELL_TABS: u8 = 5;
 
 /// Lines one PgUp / PgDn moves the terminal.
 pub const TERM_PAGE: i32 = 20;
@@ -516,6 +534,10 @@ pub fn conflicting(binds: &[Bind]) -> Vec<(usize, String)> {
             Action::AnswerOption(n),
         ));
     }
+    for n in 1..=SHELL_TABS {
+        let k = format!("alt+{n}");
+        defaults.push((chord(&k), k, Action::ShellTab(n)));
+    }
     defaults.push((KeyChord::plain(" "), "space".into(), Action::ToggleMark));
     binds
         .iter()
@@ -562,6 +584,9 @@ impl Keymap {
         }
         for n in 1..=9u8 {
             m.insert_default(KeyChord::plain(&n.to_string()), AnswerOption(n));
+        }
+        for n in 1..=SHELL_TABS {
+            m.insert_default(chord(&format!("alt+{n}")), Action::ShellTab(n));
         }
         m.insert_default(KeyChord::plain(" "), ToggleMark);
         // Sessions marked with shift+space before it was a chord of its own.

@@ -643,7 +643,7 @@ fn Main() -> Element {
             // when the selection changes).
             let mut slash_done: Option<SessionId> = None;
             let (mut toast_seen, mut toast_left) = (None::<crate::Toast>, 0u32);
-            let mut sized = HashMap::<SessionId, (u16, u16)>::new();
+            let mut sized = HashMap::<(SessionId, u8), (u16, u16)>::new();
             let mut events = h.bus.subscribe();
             let (mut kicked, mut shown_why) = (0u32, false);
             let (mut moved_seen, mut moved_left) = (Vec::<SessionId>::new(), 0u32);
@@ -1257,8 +1257,11 @@ fn Main() -> Element {
                     }
                 }
                 let back = ui.peek().term_back;
-                // A cloud session with its local terminal open shows that terminal.
-                let local = sel.as_ref().and_then(super::terminal::shell_of);
+                // A shell tab shows that shell; a cloud session (no agent terminal here)
+                // shows its first shell.
+                let local = sel
+                    .as_ref()
+                    .and_then(|id| super::terminal::shown(&ui.peek(), id, h.orch.is_live(id)));
                 // B8: the snapshot (it takes the session's terminal lock and renders HTML) is
                 // read on a blocking thread, one read at a time; the pane keeps the last
                 // snapshot meanwhile. A read for another selection or scroll is dropped.
@@ -1267,7 +1270,10 @@ fn Main() -> Element {
                 {
                     let (th, l) = (h.term.clone(), local.clone());
                     term_job.run(h.rt.spawn_blocking(move || {
-                        let t = th(&id, back).or_else(|| l.as_ref().map(|s| s.snap(back)));
+                        let t = match &l {
+                            Some(s) => Some(s.snap(back)),
+                            None => th(&id, back),
+                        };
                         (id, back, t)
                     }));
                 }
@@ -1298,26 +1304,33 @@ fn Main() -> Element {
                     term_for.clone_from(&sel);
                     term_back_for = back;
                 }
-                if let Some(s) = &local {
+                // Every shell of the selected session follows the pane size; ended shells
+                // are marked on their tab (focus on an ended shell ends).
+                if let Some(id) = &sel {
                     let grid = view::term_grid(win_w, win_h);
-                    if sized.get(&s.for_id) != Some(&grid) {
-                        sized.insert(s.for_id.clone(), grid);
-                        s.resize(grid.0, grid.1);
-                    }
-                    let ended = s.ended();
-                    if ui
-                        .peek()
-                        .cloud_loop
-                        .shell
-                        .as_ref()
-                        .is_some_and(|t| t.ended != ended)
-                    {
-                        let mut st = ui.write();
-                        if let Some(t) = st.cloud_loop.shell.as_mut() {
-                            t.ended = ended;
+                    for s in super::terminal::shells_of(id) {
+                        let key = (s.for_id.clone(), s.n);
+                        if sized.get(&key) != Some(&grid) {
+                            sized.insert(key, grid);
+                            s.resize(grid.0, grid.1);
                         }
-                        if ended && matches!(st.mode, Mode::Terminal { .. }) {
-                            st.mode = Mode::Normal;
+                        let ended = s.ended();
+                        if ui
+                            .peek()
+                            .shells
+                            .get(id, s.n)
+                            .is_some_and(|t| t.ended != ended)
+                        {
+                            let mut st = ui.write();
+                            if let Some(t) = st.shells.get_mut(id, s.n) {
+                                t.ended = ended;
+                            }
+                            if ended
+                                && matches!(st.mode, Mode::Terminal { .. })
+                                && st.shells.active(id) == Some(s.n)
+                            {
+                                st.mode = Mode::Normal;
+                            }
                         }
                     }
                 }
@@ -1397,8 +1410,8 @@ fn Main() -> Element {
                         // sideways.
                         if let (Some(id), true) = (sel.as_ref(), d.live) {
                             let grid = view::term_grid(win_w, win_h);
-                            if sized.get(id) != Some(&grid) {
-                                sized.insert(id.clone(), grid);
+                            if sized.get(&(id.clone(), 0)) != Some(&grid) {
+                                sized.insert((id.clone(), 0), grid);
                                 let (o, id) = (h.orch.clone(), id.clone());
                                 h.rt.spawn(async move {
                                     let _ = o.resize(&id, grid.0, grid.1).await;
@@ -2063,7 +2076,7 @@ fn Main() -> Element {
             if let Cmd::Local(c) = cmd {
                 let grid = view::term_grid(foot_w(), *win_h_px.peek());
                 let v = match &c {
-                    crate::view::LocalCmd::Capture(id) => {
+                    crate::view::LocalCmd::Capture { for_id: id, .. } => {
                         views.peek().iter().find(|v| &v.facts.id == id).cloned()
                     }
                     _ => None,
@@ -2503,8 +2516,9 @@ fn Main() -> Element {
                     dispatch.call(Action::TermLeave);
                     return;
                 }
-                // The local terminal of the cloud hand-off: keys go to the user's shell.
-                if let Some(sh) = super::terminal::shell_of(&id) {
+                // A shell tab (or a cloud session's shell): keys go to the user's shell.
+                let agent = h.orch.is_live(&id);
+                if let Some(sh) = super::terminal::shown(&ui.peek(), &id, agent) {
                     if c.key == "enter" && ctrl && !alt {
                         dispatch.call(Action::LocalResult);
                         return;
@@ -2712,10 +2726,14 @@ fn Main() -> Element {
     let local_card = view
         .as_ref()
         .and_then(|v| view::local_card(&st, v, &keymap));
-    let local_tab = sel
-        .as_ref()
-        .and_then(|id| st.cloud_loop.shell.clone().filter(|t| &t.for_id == id));
-    let local_on = local_tab.is_some();
+    let shell_tabs = sel.as_ref().filter(|id| st.shells.has(id)).map(|id| {
+        (
+            st.shells.tabs(id).to_vec(),
+            st.shells.selected(id),
+            st.shells.full(id).is_none(),
+        )
+    });
+    let local_on = shell_tabs.is_some();
     // Attachments: a local session whose terminal runs here (not the hand-off shell).
     let attach_to = view
         .as_ref()
@@ -3166,9 +3184,12 @@ fn Main() -> Element {
                     if let Some(d) = decision.filter(|_| brief_v.is_none()) {
                         DecisionCard { d, onaction: move |a| dispatch.call(a) }
                     }
-                    if let Some(tab) = local_tab {
-                        super::terminal::LocalTabBar {
-                            tab,
+                    if let Some((tabs, tsel, can_add)) = shell_tabs {
+                        super::terminal::ShellTabBar {
+                            tabs,
+                            sel: tsel,
+                            agent: live,
+                            can_add,
                             result_key: keymap.key_for(&Action::LocalResult),
                             onaction: move |a| dispatch.call(a),
                         }

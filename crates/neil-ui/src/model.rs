@@ -626,6 +626,8 @@ pub struct UiState {
     pub hub: crate::views::Hub,
     /// Cloud to local hand-off: request card, local terminal tab, result preview.
     pub cloud_loop: crate::view::CloudLoop,
+    /// Manual shell tabs of the sessions (`shells.rs`); the PTYs live in the GUI.
+    pub shells: crate::shells::Shells,
 }
 
 /// A palette command a plugin contributed (from its manifest; listing it never calls

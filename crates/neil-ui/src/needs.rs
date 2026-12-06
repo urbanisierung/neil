@@ -99,7 +99,7 @@ pub fn extras(
         if st.board.needs_me.contains(&id) {
             continue;
         }
-        if sv.facts.state != "cloud_waiting" && !st.cloud_loop.shell_for(&id) {
+        if sv.facts.state != "cloud_waiting" && !st.shells.has(&id) {
             continue;
         }
         if st
