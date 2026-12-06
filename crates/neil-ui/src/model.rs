@@ -798,10 +798,88 @@ pub fn tick_dt(elapsed_ms: u128) -> u32 {
     elapsed_ms.clamp(40, 250) as u32
 }
 
-/// Whether two board reads show the same sessions (the types are not `PartialEq`; their
-/// `Debug` form covers every field).
+/// Whether two board reads show the same sessions: field by field. It compared two
+/// `Debug` strings of the whole fleet (megabytes at 2000 sessions) on every board read.
 pub fn same_views(a: &[SessionView], b: &[SessionView]) -> bool {
-    a.len() == b.len() && format!("{a:?}") == format!("{b:?}")
+    a == b
+}
+
+/// Whether two board reads differ only in session ages that still read the same
+/// ([`fmt_age`]: "42s", "7m", "3h", "2d"). Ages grow every second, so without this every
+/// 1 Hz board read was a change and repainted the window although nothing shown moved.
+/// The caller still stores the new read (silently), so exact ages are never stale.
+pub fn same_shown_views(a: &[SessionView], b: &[SessionView]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x == y || same_but_age(x, y))
+}
+
+fn same_but_age(x: &SessionView, y: &SessionView) -> bool {
+    // Exhaustive on purpose: a new field fails to compile here until it is compared.
+    let SessionView {
+        facts:
+            neil_rules::SessionFacts {
+                id,
+                repo,
+                status,
+                state,
+                light,
+                age_secs,
+                unread,
+                context,
+            },
+        parent,
+        title,
+        overlay,
+        prs,
+        archived,
+        attention,
+        profile,
+        cloud_session_id,
+        location,
+        work_dir,
+        agent,
+        discovered,
+        branch,
+        subagents,
+        status_child,
+        last_change,
+        last_seen,
+    } = x;
+    let f = &y.facts;
+    age_shown(*age_secs) == age_shown(f.age_secs)
+        && *id == f.id
+        && *repo == f.repo
+        && *status == f.status
+        && *state == f.state
+        && *light == f.light
+        && *unread == f.unread
+        && *context == f.context
+        && *parent == y.parent
+        && *title == y.title
+        && *overlay == y.overlay
+        && *prs == y.prs
+        && *archived == y.archived
+        && *attention == y.attention
+        && *profile == y.profile
+        && *cloud_session_id == y.cloud_session_id
+        && *location == y.location
+        && *work_dir == y.work_dir
+        && *agent == y.agent
+        && *discovered == y.discovered
+        && *branch == y.branch
+        && *subagents == y.subagents
+        && *status_child == y.status_child
+        && *last_change == y.last_change
+        && *last_seen == y.last_seen
+}
+
+/// The bucket [`fmt_age`] shows for an age (equal buckets print the same text).
+pub fn age_shown(secs: u64) -> (u8, u64) {
+    match secs {
+        0..60 => (0, secs),
+        60..3600 => (1, secs / 60),
+        3600..86400 => (2, secs / 3600),
+        _ => (3, secs / 86400),
+    }
 }
 
 pub struct Layout;

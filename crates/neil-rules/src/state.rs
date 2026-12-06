@@ -51,7 +51,7 @@ impl ContextUsage {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SessionFacts {
     pub id: SessionId,
     pub repo: Option<String>,

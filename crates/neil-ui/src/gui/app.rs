@@ -249,14 +249,12 @@ impl Every {
 static LOOP_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// The UI loop's longest sleep: the 1 Hz fallback for changes that come without an event
-/// (PR trackers, ages, deep links, the setup clock); 4 Hz while a live session is shown.
-fn loop_cap(live_shown: bool) -> Duration {
-    if live_shown {
-        Duration::from_millis(250)
-    } else {
-        Duration::from_secs(1)
-    }
-}
+/// (PR trackers, ages, deep links, the setup clock). A shown live session needs no faster
+/// pace: its output wakes the loop (`activity::output_ready`, sent by the output pump as
+/// soon as a backend queues output), and its state changes come on the bus. It woke the
+/// loop at 4 Hz before, and in this window every wake of a vdom task costs a full repaint
+/// (dioxus-native reports a polled task as a change).
+const LOOP_CAP: Duration = Duration::from_secs(1);
 
 /// The earliest of the loop's pending deadlines (countdowns in ms, debounce instants).
 fn next_deadline(cap: Duration, left_ms: &[u32], at: &[Option<std::time::Instant>]) -> Duration {
@@ -1035,7 +1033,18 @@ fn Main() -> Element {
                         ui.write().waiting_by_profile = waiting;
                     }
                     if !crate::model::same_views(&views.peek(), &v) {
-                        views.set(v);
+                        if crate::model::same_shown_views(&views.peek(), &v) {
+                            // Only ages moved, inside what they print as: keep the exact
+                            // values without a re-render (each one repaints the window).
+                            // Deprecated as a pattern, but exactly this: data that readers
+                            // `peek` stays current, nothing shown changes.
+                            #[allow(deprecated)]
+                            {
+                                *views.write_silent() = v;
+                            }
+                        } else {
+                            views.set(v);
+                        }
                     }
                     // The start flag is used up by the first board read, empty or not.
                     if super::take_start_inbox() {
@@ -1279,10 +1288,11 @@ fn Main() -> Element {
                     out_gen = out_gen.wrapping_add(1);
                     term.set(t);
                 }
-                // Detail (events, PRs, live flag): asked at once on a selection change, else
-                // 4 Hz; read off the UI thread (B4). A read for an older selection is dropped.
+                // Detail (events, PRs, live flag): asked at once on a selection change or a bus
+                // event, else 1 Hz (its ages count in seconds); read off the UI thread (B4). A
+                // read for an older selection is dropped.
                 let why = ui.peek().why;
-                if sel != shown || why != shown_why || dirty || fast_due {
+                if sel != shown || why != shown_why || dirty || slow_due {
                     detail_job.ask();
                     shown = sel.clone();
                     shown_why = why;
@@ -1438,10 +1448,6 @@ fn Main() -> Element {
                 // P5: no fixed period. The loop sleeps until something happens (a bus event,
                 // terminal output for the pane, a UI change, a finished read, a window event)
                 // or the next real deadline (a countdown, a debounce, the 1 Hz fallback).
-                let live = views
-                    .peek()
-                    .iter()
-                    .any(|v| matches!(v.facts.status.as_str(), "queued" | "spawning" | "running"));
                 // Overlay: one relaxed load per pass while it is off.
                 let perf_on = crate::perf::enabled();
                 if perf_on {
@@ -1461,7 +1467,7 @@ fn Main() -> Element {
                 } else {
                     0
                 };
-                let cap = loop_cap(live && sel.is_some());
+                let cap = LOOP_CAP;
                 sleep_for = next_deadline(
                     if perf_on {
                         cap.min(Duration::from_secs(1))
@@ -3382,7 +3388,6 @@ mod bg_tests {
         );
         let soon = std::time::Instant::now() + Duration::from_millis(100);
         assert!(next_deadline(cap, &[], &[Some(soon)]) <= Duration::from_millis(100));
-        assert_eq!(loop_cap(true), Duration::from_millis(250));
-        assert_eq!(loop_cap(false), cap);
+        assert_eq!(LOOP_CAP, cap);
     }
 }

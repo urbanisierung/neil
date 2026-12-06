@@ -58,6 +58,23 @@ fn frame(c: &mut Criterion) {
         g.bench_function(BenchmarkId::new("filter_board", n), |b| {
             b.iter(|| black_box(filter_board(&st.all, "repo7 refactor")))
         });
+        // The 1 Hz board read: is the new read a change? (ages one second older)
+        let older: Vec<_> = views
+            .iter()
+            .cloned()
+            .map(|mut v| {
+                v.facts.age_secs += 1;
+                v
+            })
+            .collect();
+        g.bench_function(BenchmarkId::new("board_read_diff", n), |b| {
+            b.iter(|| {
+                black_box(
+                    neil_ui::model::same_views(&views, &older)
+                        || neil_ui::model::same_shown_views(&views, &older),
+                )
+            })
+        });
         g.bench_function(BenchmarkId::new("fleet_html_full", n), |b| {
             b.iter(|| black_box(fleet_html(&st.board, st.selected.as_ref())))
         });
