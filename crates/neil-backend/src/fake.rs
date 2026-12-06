@@ -22,6 +22,8 @@ struct Inner {
     spawned: Vec<SpawnSpec>,
     /// The next spawn fails with this message (once).
     fail_next: Option<String>,
+    /// Pinged on every input, so a scripted reader waits instead of polling.
+    input: Arc<tokio::sync::Notify>,
 }
 
 /// In-memory backend: emits a scripted output on spawn, records inputs.
@@ -38,6 +40,10 @@ impl FakeBackend {
     }
     fn g(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// Notified after each `send_input` (a permit is kept when nobody waits).
+    pub fn input_notify(&self) -> Arc<tokio::sync::Notify> {
+        self.g().input.clone()
     }
     pub fn inputs(&self, id: &SessionId) -> Vec<Vec<u8>> {
         self.g()
@@ -128,6 +134,7 @@ impl SessionBackend for FakeBackend {
             .get_mut(id)
             .ok_or_else(|| BackendError::NotFound(id.clone()))?;
         s.inputs.push(bytes.to_vec());
+        g.input.notify_one();
         Ok(())
     }
     async fn resize(&self, id: &SessionId, rows: u16, cols: u16) -> Result<(), BackendError> {

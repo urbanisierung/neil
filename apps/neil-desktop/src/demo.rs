@@ -9,7 +9,7 @@ use neil_core::{Light, NewEvent, SessionId};
 use neil_orchestrator::SpawnRequest;
 use neil_storage::{PrTrackerRow, SessionRow, SessionStatus, ThreadRow};
 use serde_json::{Value, json};
-use std::{collections::HashMap, process::ExitCode, sync::Arc, time::Duration};
+use std::{collections::HashMap, process::ExitCode, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 const CONFIG: &str = include_str!("../../../examples/neil.toml");
@@ -1425,9 +1425,14 @@ pub async fn run() -> Result<ExitCode> {
             .iter()
             .map(|id| (id.clone(), fake.inputs(id).len()))
             .collect();
+        let input = fake.input_notify();
         tokio::spawn(async move {
-            while !stop.is_cancelled() {
-                tokio::time::sleep(Duration::from_millis(120)).await;
+            // Woken by input, not polled (it slept 120 ms steps: ~8 idle wakeups/s).
+            loop {
+                tokio::select! {
+                    _ = stop.cancelled() => break,
+                    _ = input.notified() => {}
+                }
                 let mut any = false;
                 for (id, n) in seen.iter_mut() {
                     let inputs = fake.inputs(id);
