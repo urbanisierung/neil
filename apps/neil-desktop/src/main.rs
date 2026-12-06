@@ -1287,6 +1287,10 @@ fn gui_handle(
             Arc::new(move || wf.lines())
         },
         detail: Arc::new(move |id| d.detail(id)),
+        events: {
+            let e = w.clone();
+            Arc::new(move |id| e.events(id))
+        },
         why: Arc::new(move |id| y.why(id)),
         open: {
             let o = w.orchestrator.clone();

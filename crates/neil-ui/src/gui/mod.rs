@@ -50,6 +50,8 @@ pub type SubPauseFn = dyn Fn(&str, bool) -> Result<String, String> + Send + Sync
 pub type ScheduleFn = dyn Fn(&str, crate::ScheduleOp) -> Result<String, String> + Send + Sync;
 pub type WfLogFn = dyn Fn() -> Vec<String> + Send + Sync;
 pub type DetailFn = dyn Fn(&SessionId) -> SessionDetail + Send + Sync;
+/// The newest events of one session, oldest first (what [`DetailFn`] returns as `events`).
+pub type EventsFn = dyn Fn(&SessionId) -> Vec<neil_core::Event> + Send + Sync;
 pub type WhyFn = dyn Fn(&SessionId) -> Why + Send + Sync;
 /// Hand a link to the browser of the named profile (`None`: the active one).
 pub type OpenFn = dyn Fn(&BrowserLink, Option<&str>) -> Result<(), String> + Send + Sync;
@@ -336,6 +338,9 @@ pub struct GuiHandle {
     pub wf_log: Arc<WfLogFn>,
     /// Live flag, event log and PR trackers of one session (read-only).
     pub detail: Arc<DetailFn>,
+    /// Only the event log part of [`Self::detail`]: the board read needs it for every
+    /// waiting session each second, without PRs, rules, token hours or the session row.
+    pub events: Arc<EventsFn>,
     /// Rule trace of one session (read-only; only asked for while the trace is shown).
     pub why: Arc<WhyFn>,
     /// Opens a pull request or a claude.ai page in the system browser (validated links only).

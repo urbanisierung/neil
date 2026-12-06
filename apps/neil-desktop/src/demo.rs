@@ -1469,6 +1469,10 @@ pub async fn run() -> Result<ExitCode> {
         sub_pause: Arc::new(|_: &str, _| Err("not in the demo".into())),
         wf_log: Arc::new(Vec::new),
         detail: Arc::new(move |id| d.detail(id)),
+        events: {
+            let e = w.clone();
+            Arc::new(move |id| e.events(id))
+        },
         why: Arc::new(move |id| y.why(id)),
         // The demo starts no process: "open in browser" only checks the link and reports.
         open: Arc::new(|l, _| {

@@ -424,7 +424,7 @@ fn read_board(
         .needs_me
         .iter()
         .filter_map(|id| {
-            let events = (h.detail)(id).events;
+            let events = (h.events)(id);
             if crate::needs::is_permission(&events) {
                 perms.insert(id.clone());
             }

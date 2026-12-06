@@ -916,6 +916,12 @@ impl Wire {
     }
 
     /// Read-only detail for the GUI's center pane and inspector (and the web info route).
+    /// The events part of [`Self::detail`] alone (newest [`DETAIL_EVENTS`], oldest first).
+    #[cfg(feature = "gui")]
+    pub fn events(&self, id: &neil_core::SessionId) -> Vec<neil_core::Event> {
+        self.db.last_events(id, DETAIL_EVENTS).unwrap_or_default()
+    }
+
     pub fn detail(&self, id: &neil_core::SessionId) -> neil_ui::SessionDetail {
         // Only the newest 40, read as such (B5: the whole log was read, then cut).
         let events = self.db.last_events(id, DETAIL_EVENTS).unwrap_or_default();
