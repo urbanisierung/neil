@@ -9,9 +9,9 @@ Per-operation criterion benches and their budgets are in [BENCHMARKS.md](BENCHMA
 | What | Budget | Gate |
 |---|---|---|
 | Start to first frame (Xvfb, software Vulkan) | 3 s on CI, target < 300 ms on a desktop GPU | `perf.yml` desktop probe |
-| Idle CPU, window open, nothing happening | 1.5 % on CI (llvmpipe), target < 0.5 % | desktop probe |
-| Context switches per second, idle | 40 | desktop probe |
-| Idle, demo fleet of 2000 sessions (CPU / switches/s / RSS) | 25 % / 300 / 500 MB | desktop probe (demo step) |
+| Idle CPU, window open, nothing happening | 1 % on CI (llvmpipe), target < 0.5 % | desktop probe |
+| Context switches per second, idle | 15 | desktop probe |
+| Idle, demo fleet of 2000 sessions (CPU / switches/s / RSS) | 12 % / 250 / 500 MB | desktop probe (demo step) |
 | Board read change test at 2000 sessions (1 Hz) | 500 µs | `neil-ui` budgets bench |
 | RSS, idle | 400 MB | desktop probe |
 | Release binary | 60 MiB | desktop probe |

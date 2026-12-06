@@ -48,21 +48,23 @@ jobs:
           IDLE_SECS: "20"
           RUNS: "3"
           BUDGET_START_MS: "3000"
-          # Measured (container, llvmpipe): 0.15 % CPU, 14 switches/s, ~200 MB (perf-2026-12.md).
-          BUDGET_IDLE_CPU_PCT: "1.5"
+          # Measured (container, llvmpipe): 0.17 % CPU, ~2.5 switches/s, ~200 MB
+          # (perf-2026-12.md; the first-run screen re-checks for Claude every 5 s).
+          BUDGET_IDLE_CPU_PCT: "1"
           BUDGET_RSS_MB: "400"
-          BUDGET_CTX_PER_S: "40"
+          BUDGET_CTX_PER_S: "15"
         run: bash scripts/perf-probe.sh target/release/neil | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Demo fleet of 2000 sessions, idle
         # A big fleet with a live session shown: catches a board read or a repaint that runs
-        # every second for nothing (measured 8-9 % CPU, ~110 switches/s, 250 MB under
-        # llvmpipe, which paints in software; it was 16 % / 207 before perf-2026-12).
+        # every second for nothing (measured 3.9 % CPU, ~80-90 switches/s, 230-250 MB under
+        # llvmpipe, which paints in software; it was 16 % / 207 before perf-2026-12; the
+        # selected session is seconds old, so one repaint a second is its age counter).
         env:
           IDLE_SECS: "20"
           RUNS: "3"
           NEIL_DEMO_FLEET: "2000"
           BUDGET_START_MS: "4000"
-          BUDGET_IDLE_CPU_PCT: "25"
+          BUDGET_IDLE_CPU_PCT: "12"
           BUDGET_RSS_MB: "500"
-          BUDGET_CTX_PER_S: "300"
+          BUDGET_CTX_PER_S: "250"
         run: bash scripts/perf-probe.sh target/release/neil demo | tee -a "$GITHUB_STEP_SUMMARY"
