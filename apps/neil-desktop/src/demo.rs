@@ -1539,8 +1539,10 @@ pub async fn run() -> Result<ExitCode> {
                     note: "Drafted by AI (7 of 10 drafting runs left today). Edit it, or Ctrl+G to draft again.".into(),
                 }
             }),
-            drafts: Arc::new(|| {
-                neil_runner::feedback::AgentDraft::new(
+            // Built once: a new draft per call (fresh id and time) made every board read a
+            // change, and every change repaints the window.
+            drafts: {
+                let d: Vec<_> = neil_runner::feedback::AgentDraft::new(
                     neil_runner::feedback::Kind::Bug,
                     "claude (api-refactor)",
                     "Session list jumps to the top after an answer\nWhen I answer a prompt in the inbox, the rail scrolls to the top and I lose my place.",
@@ -1548,8 +1550,9 @@ pub async fn run() -> Result<ExitCode> {
                     None,
                 )
                 .into_iter()
-                .collect()
-            }),
+                .collect();
+                Arc::new(move || d.clone())
+            },
             remove: Arc::new(|_| {}),
         }),
         cloud_guide: Some(crate::cloud_guide::demo_hooks(
