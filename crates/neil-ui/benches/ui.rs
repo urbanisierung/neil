@@ -58,20 +58,24 @@ fn frame(c: &mut Criterion) {
         g.bench_function(BenchmarkId::new("filter_board", n), |b| {
             b.iter(|| black_box(filter_board(&st.all, "repo7 refactor")))
         });
-        // The 1 Hz board read: is the new read a change? (ages one second older)
-        let older: Vec<_> = views
-            .iter()
-            .cloned()
-            .map(|mut v| {
-                v.facts.age_secs += 1;
-                v
-            })
-            .collect();
+        // The 1 Hz board read: is the new read a change? Ages one second older and still
+        // printed the same, the common idle case (the whole fleet is compared).
+        let aged = |d: u64| -> Vec<_> {
+            views
+                .iter()
+                .cloned()
+                .map(|mut v| {
+                    v.facts.age_secs = 3600 + v.facts.age_secs % 60 + d;
+                    v
+                })
+                .collect()
+        };
+        let (read, older) = (aged(0), aged(1));
         g.bench_function(BenchmarkId::new("board_read_diff", n), |b| {
             b.iter(|| {
                 black_box(
-                    neil_ui::model::same_views(&views, &older)
-                        || neil_ui::model::same_shown_views(&views, &older),
+                    neil_ui::model::same_views(&read, &older)
+                        || neil_ui::model::same_shown_views(&read, &older),
                 )
             })
         });
