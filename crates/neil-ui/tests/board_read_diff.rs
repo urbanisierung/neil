@@ -29,11 +29,13 @@ fn ticking_ages_inside_their_text_are_no_shown_change() {
     }
     assert!(!same_views(&b, &c), "exact ages differ");
     assert!(same_shown_views(&b, &c), "both print 1h");
-    // A second under a minute is shown.
+    // Seconds under a minute are not shown ("<1m"); crossing the minute is.
     let mut d = b.clone();
     d[0].facts.age_secs = 5;
     let mut e = d.clone();
-    e[0].facts.age_secs = 6;
+    e[0].facts.age_secs = 59;
+    assert!(same_shown_views(&d, &e), "both print <1m");
+    e[0].facts.age_secs = 60;
     assert!(!same_shown_views(&d, &e));
     // Any other field is a change.
     let mut f = c.clone();

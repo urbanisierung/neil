@@ -807,7 +807,7 @@ pub fn same_views(a: &[SessionView], b: &[SessionView]) -> bool {
 }
 
 /// Whether two board reads differ only in session ages that still read the same
-/// ([`fmt_age`]: "42s", "7m", "3h", "2d"). Ages grow every second, so without this every
+/// ([`fmt_age`]: "<1m", "7m", "3h", "2d"). Ages grow every second, so without this every
 /// 1 Hz board read was a change and repainted the window although nothing shown moved.
 /// The caller still stores the new read (silently), so exact ages are never stale.
 pub fn same_shown_views(a: &[SessionView], b: &[SessionView]) -> bool {
@@ -877,7 +877,7 @@ fn same_but_age(x: &SessionView, y: &SessionView) -> bool {
 /// Seconds until [`fmt_age`] of an age `secs` old prints something else.
 pub fn age_flip_in(secs: u64) -> u64 {
     match secs {
-        0..60 => 1,
+        0..60 => 60 - secs,
         60..3600 => 60 - secs % 60,
         3600..86400 => 3600 - secs % 3600,
         _ => 86400 - secs % 86400,
@@ -887,7 +887,7 @@ pub fn age_flip_in(secs: u64) -> u64 {
 /// The bucket [`fmt_age`] shows for an age (equal buckets print the same text).
 pub fn age_shown(secs: u64) -> (u8, u64) {
     match secs {
-        0..60 => (0, secs),
+        0..60 => (0, 0),
         60..3600 => (1, secs / 60),
         3600..86400 => (2, secs / 3600),
         _ => (3, secs / 86400),
@@ -968,9 +968,11 @@ pub fn hold_step(jumped: bool, seq: u64, seen: &mut u64, left: &mut u32, dt_ms: 
     *left == 0
 }
 
+/// Coarse age: "<1m", then minutes, hours, days. No seconds anywhere, so nothing on
+/// screen changes every second and no 1 Hz repaint is needed (perf-2026-12 open item 1).
 pub fn fmt_age(secs: u64) -> String {
     match secs {
-        0..60 => format!("{secs}s"),
+        0..60 => "<1m".into(),
         60..3600 => format!("{}m", secs / 60),
         3600..86400 => format!("{}h", secs / 3600),
         _ => format!("{}d", secs / 86400),

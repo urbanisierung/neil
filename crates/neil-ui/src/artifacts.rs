@@ -650,7 +650,7 @@ mod tests {
         assert_eq!(v.as_of, "as of 1m ago");
         assert_eq!(v.note, NOTE);
         assert_eq!((v.rows[0].rel, v.rows[0].source), ("linked", "cloud"));
-        assert_eq!(v.rows[0].ago, "50s");
+        assert_eq!(v.rows[0].ago, "<1m");
         key(&mut st, &KeyChord::plain("f"));
         let v = drawer(&st, 1_000).unwrap();
         assert_eq!(v.filter, "published");

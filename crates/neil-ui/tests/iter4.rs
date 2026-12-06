@@ -493,7 +493,7 @@ fn notification_trace_counts_unseen_and_jumps_to_the_session() {
     assert_eq!(nv.rows[0].title, "t-b<x>");
     assert_eq!(nv.rows[0].bridge, "desktop notification");
     assert_eq!(nv.rows[0].reason, "needs you");
-    assert_eq!(nv.rows[0].ago, "10s ago");
+    assert_eq!(nv.rows[0].ago, "<1m ago");
     assert_eq!(nv.rows[1].title, "session no longer on the board");
     assert!(
         !nv.rows[1].reason.contains("ghp_"),

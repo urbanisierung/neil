@@ -1202,8 +1202,10 @@ fn Main() -> Element {
                     if ui.peek().rail_now / 60 != t / 60 {
                         ui.write().rail_now = t;
                     }
-                    // The inspector's ages and windows count from the detail's clock.
-                    if sel.is_some() && detail.peek().1.now != t {
+                    // The inspector's ages and windows count from the detail's clock. Ages
+                    // show minutes at best (`fmt_age`), so the clock moves once a minute: no
+                    // per-second write, no per-second repaint.
+                    if sel.is_some() && detail.peek().1.now / 60 != t / 60 {
                         detail.write().1.now = t;
                     }
                 }
