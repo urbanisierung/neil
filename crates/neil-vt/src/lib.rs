@@ -11,6 +11,7 @@ pub mod probe;
 pub mod queries;
 pub mod screen;
 pub mod search;
+pub mod shellmarks;
 mod vt100_engine;
 
 pub use engine::{
