@@ -1033,7 +1033,7 @@ pub static ALL: &[Capability] = &[
         sections: &["shell"],
         files: &[ConfigFile::NeilToml],
         commands: &[],
-        docs: "docs/CONFIG.md",
+        docs: "docs/SHELLS.md",
         setup: None,
         primary: Act::EditFile(ConfigFile::NeilToml),
         check: |c| {

@@ -92,6 +92,21 @@ Linux container, 4 cores, Xvfb with llvmpipe (software rendering), release build
 | `unread_count_one` | 17.5 µs | 3.9 µs | -78 % |
 | `unread_count_all_2000` | 35.6 ms | 7.6 ms | -79 % |
 
+### Session shells (`crates/neil-backend/tests/idle_shells_probe.rs`)
+
+Gate for session terminals (docs/SHELLS.md): 4 sessions x 4 idle bash shells with the
+history hooks, each drained by a task as in the GUI, against the same window with no
+shells. 10 s each, this container:
+
+| Metric | No shells | 16 shells |
+|---|---|---|
+| Idle CPU (process) | 0.00 % | 0.00 % |
+| Context switches/s (all threads) | 0.5 | 0.5 |
+
+The OSC 633 scanner runs only on manual shells: 1 MiB of output in ~0.5 ms
+(`vt/shellmarks/scan_1MiB`, budget 5 ms). Scrollback stays at 2000 lines (D6): no
+measurable idle cost.
+
 ### Desktop window (`scripts/perf-probe.sh`)
 
 Event-driven redraw (this round). `IDLE_SECS=20 RUNS=3`, fresh HOME, window unfocused

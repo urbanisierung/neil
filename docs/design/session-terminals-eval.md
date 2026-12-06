@@ -1,6 +1,7 @@
 # Session terminals: evaluation
 
-Status: evaluation only. No code. Date: 2026-12-06.
+Status: phase 1 + phase 2 built (plan: docs/plans/session-terminals-plan.md; user doc:
+docs/SHELLS.md). Evaluation date: 2026-12-06.
 
 Idea (owner): attach one or more plain shell terminals (no agent) to a
 session. The user runs commands by hand. Neil keeps a history per

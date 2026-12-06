@@ -41,6 +41,7 @@ No change needed to binding or authentication.
 | 8 | Low | GUI copy of the PTY screen (`gui/app.rs`) | Raw screen text to the clipboard. | Accepted: local, user initiated; the terminal pane shows the same text. |
 | 9 | Low | `neil config explain <key>` | Prints a config value. | Accepted: config load rejects secret-named keys. |
 | 10 | Low | `source.rs` `upsert_pr` | PR snapshots (titles) are stored as GitHub returns them; only events are redacted before storage. | Accepted: GitHub data, not a local secret; every web output is masked at the boundary. |
+| 11 | Medium | Session shell history (`hub/shell_history.rs`, `shell_commands`) | Command lines typed in a session's shells are stored. A secret in a command line (`export X=…`, `curl -H "Authorization: …"`) would reach the db. | **Mitigated.** `neil_runner::redact_command` (known values, patterns, secret-named assignments, auth headers, secret flags) runs before every insert; a leading space skips a line; no-echo input never reaches the hook; nonce-checked records; local db only, never the web surface or a prompt; per-row delete and clear. Residual: secrets < 8 chars or of unknown form (docs/SHELLS.md). Tests: `hub::shell_history::tests`, `redact_command` tests. |
 
 ## Checked and clean
 

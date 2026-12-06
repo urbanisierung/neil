@@ -33,3 +33,11 @@ Spec: [../design/session-terminals-eval.md](../design/session-terminals-eval.md)
 | T10 Docs | SPEC, user doc, CONFIG, audit row, backup note | — |
 
 Order: T1–T4 in parallel (disjoint crates), T5–T7 (phase 1, one commit series), then T8–T10.
+
+## Status (2026-12-06)
+
+T1–T10 done. Probe (T7): 16 idle hooked bash shells, 10 s: 0.00 % CPU, 0.5 wakeups/s,
+same as no shells. Open: zsh and fish hooks are generated and documented but were not run
+here (no binaries); test them on macOS. fish sees the nonce until its config has run.
+Sessions have no purge yet, so "delete rows on purge" (D5) waits for one; rows are deleted
+by the caps, per row, or per session (History → clear).
