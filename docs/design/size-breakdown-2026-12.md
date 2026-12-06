@@ -10,6 +10,7 @@ the CI size budget (`opt "s"`, cold crates `"z"`, fat LTO, cgu 1, `strip = symbo
 | Build | Features | Size |
 |---|---|---:|
 | **Shipped GUI** | `--no-default-features --features gui,web,keychain` | **40,640,640 B** (40.6 MB) |
+| Shipped GUI since 2026-12-06 | `--no-default-features --features gui,web,keychain,plugins,os-notify` | 44,302,088 B (44.3 MB) |
 | Headless | default (`web,os-notify,plugins`) | 18,857,992 B (18.9 MB) |
 
 Method: `size -A` on the stripped build; the same code relinked with `-C strip=none` (54.8 MB;

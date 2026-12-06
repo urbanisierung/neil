@@ -33,7 +33,7 @@ Fedora:
 sudo dnf install -y gcc pkgconf-pkg-config wayland-devel libxkbcommon-devel \
   libxkbcommon-x11 libX11-devel gtk3-devel
 cargo build --release --locked -p neil-desktop --no-default-features \
-  --features "gui,web,keychain"
+  --features "gui,web,keychain,plugins,os-notify"
 ./target/release/neil              # starts the GUI in the background, logs: <data dir>/neil.log
 ./target/release/neil --foreground # stay attached to the terminal (also: NEIL_FOREGROUND=1)
 ```

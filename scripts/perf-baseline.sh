@@ -40,7 +40,7 @@ say size_headless_bytes "$(stat -c %s "$BIN" 2>/dev/null || stat -f %z "$BIN")"
 
 if [ "$gui" = 1 ]; then
   CARGO_TARGET_DIR=$TARGET_DIR/gui-build cargo build --release --locked -p neil-desktop \
-    --no-default-features --features "gui,web,keychain" >/dev/null
+    --no-default-features --features "gui,web,keychain,plugins,os-notify" >/dev/null
   gbin=$TARGET_DIR/gui-build/release/neil
   say size_gui_bytes "$(stat -c %s "$gbin" 2>/dev/null || stat -f %z "$gbin")"
 fi
