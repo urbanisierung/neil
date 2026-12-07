@@ -61,7 +61,7 @@ async fn poll_stores_ready_mine_and_reasons() {
         pr(1, "alice", ""),
         pr(2, "me", ""),
         pr(3, "bob", r#","assignees":[{"login":"ME"}]"#).replace(r#""assignees":[],"#, ""),
-        pr(4, "carol", &format!(r#","title2":"x""#))
+        pr(4, "carol", "")
             .replace(r#""mergeable":"MERGEABLE""#, r#""mergeable":"CONFLICTING""#)
             .replace("PR 4", &format!("PR {TOKEN}")),
     );
