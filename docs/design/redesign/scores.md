@@ -334,3 +334,161 @@ J2, J3, J5, J6 (text), J7 and J10 are design work: about +5, to about 80.
 J4 needs a change of approach for `Alt` before phase 3, or the lenses fall
 back to the menu on two of three platforms. Past 85 needs the running app:
 scenario replay (J1), the fuzz tests (J2), a live PTY (J6) and roles (J9).
+
+## Round 6
+
+Rubric: `rubric.md` with the §5 addendum (F2, S17–S25, T5–T8), scored here
+for the first time; not changed. Scored afresh: `round3.md` as amended by
+`round4.md`, `round5.md`, `round6.md` (later wins), `no-terminal.md` as
+folded in by round 6, `PLAN.md`, the 56 Chrome pages in `mockups/round6/`
+and the 56 Blitz renders in `blitz/`. Evaluator: independent of the design
+rounds. Earlier sections are not changed.
+
+How I checked. I read the chips and counts of all 56 pages from the HTML
+and opened 12 PNGs (`01` `03` `10` `40` `42` `44` `45` `46` `50` `53` `55`
+`56`; nine of them the Blitz render). All 56 Chrome / Blitz pairs: same
+size, 0.4–2.5 % of pixels differ. I recomputed every count sum of pages
+`40`–`56` (all give 2,000) and ran `tokens.cjs` (all pass). I traced the
+typed-word table of §1.4 and my own words through every scope. I read
+`gui/app.rs:2341–2400, 2607`, `keymap.rs:40–70`, `termkeys.rs:109–114`, and,
+after `cargo fetch`, `winit-appkit-0.31.0-beta.4/src/view.rs` and
+`event.rs`, `winit-win32-0.31.0-beta.4/src/keyboard_layout.rs` and
+`event_loop.rs`, `blitz-shell-0.3.0-beta.6/src/lib.rs`. Nothing ran on
+macOS or Windows.
+
+Evidence class, as before: Blitz PNGs are real-renderer evidence for static
+rendering only. Not for input, a live PTY, frame time or the reducer.
+
+**Total: 72 / 100 (71.9).** Round 5: 75 (74.75). Change: −2.9. Band:
+"sound; ship behind a switch".
+
+The design is better than round 5 in substance: the hole J2 (text that
+sends or destroys) is closed, and the cloud design passes T5, T7 and T8 with
+no dead key. The total falls for three reasons, all cheap to remove: one
+sentence (K5) contradicts the paths of S4, S6 and S22; the new check T6
+fails on two block heads; and the new commit chord opens a slip in terminal
+focus. With G1, G2 and G3 closed on paper the total is about 78.
+
+### R6.1 Scores
+
+| # | Criterion | Points | Max | Level | Delta | Justification |
+|---|-----------|--------|-----|-------|-------|---------------|
+| C1 | Core-job efficiency | 8.75 | 14 | 50 % + step | −1.75 | 24 of 25 within limit, 19 at target. S4, S6, S22 use an `Alt` chord inside the find field; K5 says `Alt` chords are not live in Neil's text fields. Scored as the worse meaning (rubric §1.1): S4 = 8.5, failed; S6 and S22 = 7. 75 % needs none failed and none unverified among S1–S7. |
+| C2 | Error prevention and safety | 7.5 | 12 | 50 % + step | 0 | J2 is closed: no word I tried sends, approves, archives, terminates or reaches a PTY. The level does not move, for new reasons: `Ctrl+Enter` in terminal focus is `Enter` to the PTY (G3); I7 and registry test 4 say every outside act has a `Shift` key, but `i` `f` `b` `Ctrl+K` send from a field; T2 and T5 disagree on what the key that closes a confirm does; dialogs opened by chord or by name have no stated commit key. |
+| C3 | Glanceability and information scent | 5.6 | 9 | 50 % + step | −1.1 | T2, T3, T5 pass; all sums agree. T6 fails by its own words: the blocks Changed and Commits on `40` `42` `47` `49` are polled from GitHub and carry no source age; ages are "static text, redrawn on a check", so no rule makes them tick. `53` writes `+12 other` where §6.1 and `18` write the kinds. |
+| C4 | Interruption handling in a terminal | 6.75 | 9 | 75 % | 0 | Five points defined; the visit rule closes J6; a cloud arrival is drawn (`50`). S5 = 4.5, S23 = 3.5. 100 % needs S4 at target and a live PTY. |
+| C5 | Consistency of the key model | 5.0 | 8 | 50 % + step | 0 | Type (b) 0; type (e) 0 on watched objects (I checked every cap on `40`–`56`). Six exceptions: (a) `Enter`, `Shift+X`, `Shift+R`; (c) K5 against §8.5 / §8.6, T2 against T5 and §1.4, I7 against the field keys. One act (open the page) has three keys on one card: `Enter`, `o`, `Alt+Enter`. |
+| C6 | Density and use of space | 7.0 | 8 | 75 % + step | 0 | F and F2 at 760, 1024, 1440, 1920, three panes, 2,000 sessions, in Blitz. `01` and `03` are repaired. Not 100 %: no cloud page at zoom 200 %; "Its last message" leaves a third of its card empty at 1440. |
+| C7 | Recovery and undo | 6.1 | 7 | 75 % + step | 0 | S7 = 2, S13 = 1, S20 = 1. Hand-off is on the `Ctrl+Z` stack. Not run in the app. |
+| C8 | Learnability and discoverability | 5.25 | 7 | 75 % | 0 | Chips, map, lock card and `39` hold. T3 (an answer key must be a first key) can be learned only from the lock card. No users. |
+| C9 | Visual hierarchy and clarity | 5.25 | 7 | 75 % | 0 | The away card sits at the decision's place with its boundary; `03` is fixed. `42` shows "last event 38s ago" three times. Light Blitz: `03` and `40` only. |
+| C10 | Accessibility | 5.25 | 7 | 75 % | 0 | Tokens pass in both themes (recomputed). Roles are still read from source, not tested. |
+| C11 | Feasibility, performance, scope | 4.4 | 7 | 50 % + step | 0 | The chord scheme is now sound in outline and I could confirm its base in the winit source (R6.4). Three claims in it are wrong (G5). Still no frame time, no live PTY, no prototype with input. |
+| C12 | Empty, error and edge states | 5.0 | 5 | 100 % | 0 | All fourteen states have text, a key and a Blitz render; `46` gives no false all-clear. |
+| | **Total** | **71.9** | **100** | | **−2.9** | |
+
+### R6.2 Scenario counts (my recount)
+
+| # | Path | Mine | Designer | Target / limit | Result |
+|---|------|------|----------|----------------|--------|
+| S1 | `y` `Enter` | 2 | 2 | 2 / 3 | at target |
+| S2 | (`y` `Enter`) × 3, two holds | 8 | 8 | 7 / 9 | within limit |
+| S3 | `i`, 10 characters, `Ctrl+Enter` | 12 | 12 | 12 / 13 | at target |
+| S4 | by K5: `Ctrl+Shift+T` `Alt+R` `j` `j` `Shift+A` `Ctrl+Enter` `Esc` `Alt+Enter` (by §8.6: 7.5) | 8.5 | 7.5 | 5 / 8 | **failed** (conflict) |
+| S5 | `Ctrl+Shift+L` `y` `Enter` `Esc` | 4.5 | 4.5 | 5 / 7 | at target |
+| S6 | by K5: `,`, 4 characters, `Enter`, `Alt+Enter` (by §8.5: 6) | 7 | 6 | 6 / 8 | within limit (conflict) |
+| S7 | `Esc` `i` | 2 | 2 | 2 / 5 | at target |
+| S8 | `Shift+O` | 1–2 | 1–2 | 3 / 5 | at target |
+| S9 | `Ctrl+K` | 1 | 1 | 1 / 2 | at target |
+| S10 | `Alt+S`, click the fold's box (2), `a`, `Ctrl+Enter` | 5 | 5 | 8 / 12 | at target |
+| S11 | `Alt+F` | 1 | 1 | 2 / 3 | at target |
+| S12 | `Alt+G`, click row 17 (2), `Enter` | 4 | 4 | 4 / 7 | at target |
+| S13 | `Ctrl+Z` | 1 | 1 | 1 / 2 | at target |
+| S14 | click the option, click `Enter send` | 2 | 2 | 2 / 3 | at target |
+| S15 | `y` `Enter` | 2 | 2 | 4 / 6 | at target |
+| S16 | `Alt+S` | 1 | 1 | 2 / 4 | at target |
+| S17 | `Enter` on the away card; `45` shows `[opened]`, the notice, the next item | 1 | 1 | 1 / 2 | at target |
+| S18 | `Enter`, hold, `Enter`, hold, `y`, `Enter` | 6 | 6 | 5 / 7 | within limit |
+| S19 | nothing: "Set aside" on `45` names the ask and "still waits · checked 12s ago" | 0 | 0 | 0 / 2 | at target |
+| S20 | `Ctrl+Z` | 1 | 1 | 1 / 2 | at target |
+| S21 | nothing: `42` shows state, "last event 38s ago", checks by name, with `cloud 12s` and `github 41s` | 0 | 0 | 0 / 1 | at target |
+| S22 | by K5: `,`, 4 characters, `Enter`, `Alt+Enter` (by §8.5: 6) | 7 | 6 | 6 / 8 | within limit (conflict) |
+| S23 | `Ctrl+Shift+L` `Enter` `Esc` | 3.5 | 3.5 | 3 / 5 | within limit |
+| S24 | `Down` `Down` `y` `Enter` | 4 | 4 | 4 / 6 | at target |
+| S25 | click (2), `Shift`+click (1), `a`, `Ctrl+Enter`; `55` says "They keep running on claude.ai." | 5 | 5 | 8 / 12 | at target |
+
+At target: 19. Within limit: 24. Failed: 1. Dead keys on watched objects:
+none. With K5 corrected (G1): 21 at target, 25 within limit, none failed,
+as the designer counts.
+
+Timed checks: T1–T4 pass (T4 now also by T3 and the lock). T5 pass (boxed
+`CLOUD`, card head `ANSWER ON CLAUDE.AI`). T6 fail on one clause (G2). T7
+pass: no `t`, tail, answer key or "terminal" on any watched object. T8 pass
+(`46`).
+
+### R6.3 Ranked gaps
+
+| Rank | Gap | Criterion | Points at stake | Evidence | What closes it |
+|------|-----|-----------|-----------------|----------|----------------|
+| G1 | K5 says `Alt` chords are not live in Neil's text fields and drops round 5's †. The menu is the find field: §8.6 and `10` ("These keys work with the panel closed too") say `Alt+G S R O F L D` act there, §8.5 gives the find field `Alt+Enter`. S4, S6, S22 run through it. | C1 (also C5, C8) | 1.75 to 75 %; 5.25 with the app replay | `round6.md` §2.2 K5, §8.1, §8.5, §8.6, §10; `10` | One sentence: the find field is the exception; there the chord is taken before the character (the event carries the physical key, R6.4), and Option does not type in it on macOS. Mark those rows †. |
+| G2 | T6. Changed and Commits have no source age. "Static text, redrawn on a check" gives an age that is right for one frame. `53`: `+12 other`. | C3 | 1.1 to 75 % | `40` `42` `47` `49`; `round6.md` §4.5; `53` against `18` | `github 41s ago` on the two heads. One rule: ages are redrawn every 10 s under one minute and every minute after, on a timer, not per frame. Redraw `53`. |
+| G3 | `Ctrl+Enter` is now the commit for every confirm and every field, and in terminal focus it is `\r` to the PTY. A person who is still in terminal focus (a missed `Ctrl+Shift+Space` or `Ctrl+Shift+L`) and runs `a` `Ctrl+Enter`, `Shift+A` `Ctrl+Enter` or `i` text `Ctrl+Enter` submits that text to the shell or the agent of the wrong session. Round 5's `Shift+A` `Shift+A` did not submit. §7 names this danger for a seventh chord only. | C2 | 1.5 to 75 %; 4.5 in all | `termkeys.rs:114`; `round6.md` §1.2 T1, §7 | Terminal focus takes `Ctrl+Enter` as a seventh reserved chord: it sends nothing and the strip says "You are in a terminal". Then fix the two text conflicts: I7 and test 4 ("a `Shift` key or a field with `Ctrl+Enter`"); T2 against T5 (does the closing key also lock?). State the commit key of new session…, resume session…, run workflow…, edit config with Claude…. |
+| G4 | Nothing ran in the app. S2 8/7, S4 7.5/5, S18 6/5, S23 3.5/3 are above target by design. | C1 | 3.5 (after G1) | `round6.md` §7, §10, §13 | PLAN 3.13. S18 and S23 cannot reach target with the hold and the visit; say so in the rubric owner's next revision or accept. |
+| G5 | Three chord claims are wrong. (1) K8 says `Alt+1`–`5` are read by physical key under K1 / K2. On AZERTY on Windows and Linux the unshifted digit row gives `&` `é` `"` `'` `(`; four of them are ASCII, so K3 applies and `alt+&` matches nothing. (2) K1 reads every Option press on macOS by position. On a German or French Mac `[` and `]` are Option+5 / 6: the safe keys `[` `]` cannot be typed and become `alt+5` `alt+6`. (3) K7 `super` on GNOME: Super+`L` locks the screen; `D` `S` `V` `H` and the digits are the shell's. | C11 | 2.6 with the probe | `round6.md` §2.2; `keymap.rs:57`; R6.4 | Digits: always by physical key. K1: only when the chord built from the physical key is bound; otherwise use the character. K7: offer `super` with the list of letters GNOME takes, or only for sway / i3. Then run PLAN 2.0. |
+| G6 | The lock fires on a correct, frequent sequence: snooze, then answer the next item. A safety signal that shows many times a day is dismissed by reflex. Also `p` then `y` on the same item. | C2, C8 | part of G3's 4.5 | `round6.md` §1.5, §9; `56` | Recommendation (a) below. |
+| G7 | A typed `Enter` on an away card opens the browser and sets the ask aside for 10 minutes (out of the total). On F2 three of four asks are away cards: `⏎`, `p⏎`, `zoom⏎` do it. `Shift+R` on a run-locally request starts a shell and pastes with no confirm; the fuzz allow-list of §1.4 (`set_note` `pin` `mute` `snooze` `open_url`) does not hold it, nor `k` keep, `u`, `c`, `r` check now, `Shift+P`. | C2 | 0 alone | `round6.md` §1.4, §4.3, §8.3 | `Enter` on an away card obeys T3: not directly after a text key. Complete the allow-list, or the test fails on day one. |
+| G8 | One act, three keys on the away card (`Enter`, `o`, `Alt+Enter`); §8.3 lists neither `o` nor `Alt+Enter` for a cloud ask. `24` draws `i reply` inside the lock card; `24` and `56` draw the full action row while every text key is off. `44` labels `z` "later", the rows say "snooze". | C5 | 1.0 to 75 % (with G1, G3) | `round6.md` §4.3, §8.3; `24` `44` `56` | `Enter` and `Alt+Enter` on the card; `o` in `.` only. In a locked pane draw `Esc` and the chords only. |
+| G9 | No cloud page at zoom 200 %; light Blitz renders for `03` and `40` only; `42` repeats one age three times. | C6, C9 | 1.0 + 1.75 | `mockups/round6/`, `blitz-light/` | Draw `40` and `42` at 200 %; keep light renders of `24` `25` `45` `46`; the strip of a watch pane drops what the state block says. |
+| G10 | Roles untested; no live region; no users. | C10, C8 | 1.75 + 1.75 | `round6.md` §13.7 | As round 5 J8, J9. |
+
+### R6.4 Safety and feasibility findings
+
+Typed text (the J2 hunt). I typed, on paper, into each scope: `ship`,
+`artifacts`, `profile`, `notices`, `yes please`, `ok`, `no`, `my`, `toy`,
+`zoom`, `keep`, `summary`, `pump up`, `test`, `Approve`, `Exit`, `Run`,
+`Please`, `21`, and lines after an empty `Enter`. Result: nothing is sent,
+approved, archived or terminated, and no key reaches a PTY. The only
+sending stream is a one-character line `y`, `n` or a digit on a hosted ask,
+which is S1. What typed text can still do: pin, mute, snooze, a note, a
+browser page, a hand-off (G7), a pasted shell (G7), a profile dialog.
+`pump up a camp` in a lens with marks is more than eight housekeeping acts:
+the `Ctrl+Z` stack does not hold them all.
+
+Chord delivery, read from the winit source (the design could not):
+
+| Claim | Finding | Where |
+|-------|---------|-------|
+| K1: Option+letter can be matched by position on macOS | Holds. `keyDown:` queues `KeyboardInput` with the physical key for Option+letter. The logical key is the composed character (`©`), so today's code never matches. | `winit-appkit/src/view.rs:458–512`, `event.rs:108–125` |
+| K8: avoid dead keys | Needed, and right. When IME is on (blitz-shell turns it on for a focused text input), a dead key puts the view in preedit and no `KeyboardInput` is queued at all. | `view.rs:481–506`; `blitz-shell/src/lib.rs:126` |
+| K4: AltGr never matches | Holds. On a layout with AltGr, right Alt clears `CONTROL` and `ALT` from the modifier state. Consequence not in the design: on those layouts only the left Alt makes a chord. | `winit-win32/src/keyboard_layout.rs:275–281` |
+| `Alt`+letter on Windows without a menu | No system beep: `WM_MENUCHAR` returns `MNC_CLOSE`. | `winit-win32/src/event_loop.rs:1632` |
+| Not considered | winit has `OptionAsAlt` for macOS windows. It is a second way to K1 and worth one line in the probe. | `view.rs:474` |
+| `Ctrl+Enter` in a terminal | `\r`, the same as `Enter` (G3). `Alt+Enter` is `ESC \r`. | `termkeys.rs:109–114, 310` |
+
+### R6.5 The two open choices
+
+(a) Extra `Esc` before an answer after snooze, or a non-text snooze key:
+**a non-text key.** `Shift+Down` snooze, next to `Down` next (one family:
+"later"). It cannot occur in typed text, so T3 loses nothing; S-type cost
+falls from `z` `Esc` `y` `Enter` to `Shift+Down` `y` `Enter`; and the lock
+card keeps its meaning because it stops firing on correct use. Keep `z` in
+lenses, where no answer key exists. Do not make `z` a safe key: `zy⏎` would
+send. `t` and `w` before an answer need no change: there `Esc` closes the
+view, which is what a person does anyway.
+
+(b) `Enter` or `Alt+Enter` only for the cloud hand-off: **keep `Enter` on
+the away card**, with `Alt+Enter` as the chord that works everywhere, and
+drop `o` from the card. The counts are equal (S17 1, S18 6, S23 3.5). The
+difference is the miss. On F2 the queue mixes 30 away cards and 10 hosted
+asks. A habit `Enter` that lands on a hosted ask does nothing (no
+selection). A habit `Alt+Enter` that lands on a hosted ask gives the
+keyboard to the terminal of a session that waits for an answer, guarded by
+the 0.8 s hold alone, and the next keys go to its PTY. Condition: `Enter`
+on an away card must obey T3 (G7), so a typed line cannot hand off.
+
+### R6.6 Path from here
+
+G1, G2, G3 (text), G7 and G8 are one pass over the document and four
+pages: about +6, to about 78. G5 needs the probe of PLAN 2.0. Past 85 needs
+the running app: the replay (G4), the fuzz test with the completed
+allow-list, a live PTY, roles.
