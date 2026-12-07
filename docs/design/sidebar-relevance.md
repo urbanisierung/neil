@@ -104,9 +104,9 @@ before (a status head is a stop; its table lists the members).
 
 Status mode, 63 and 150 sessions (demo data, `NAME=status scripts/sidebar-shots.sh`):
 
-| 63 sessions | 150 sessions |
+| 63 sessions | 150 sessions, rail scrolled to the end |
 |---|---|
-| ![](../screenshots/sidebar-relevance/sidebar-status-63.png) | ![](../screenshots/sidebar-relevance/sidebar-status-150.png) |
+| ![](../screenshots/sidebar-relevance/sidebar-status-63.png) | ![](../screenshots/sidebar-relevance/sidebar-status-150-end.png) |
 
 ## Open points
 
