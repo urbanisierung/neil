@@ -11,8 +11,8 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 | `[overlay]` | `allow` ⊆ `pin mute note snooze` |
 | `[prompts]` | `base`, `layers` (`base < environment < repo < task`) |
 | `[[environments]]` | `id`, `cloud_env_id`, `prompt` |
-| `[[repos]]` | `slug`, `environment` (unset by default), `match` (globs), `prompt`, `policy` (`keelstack\|bosun\|none`), `[repos.review_flow]` `steps`, `reviewers`, `auto_merge` |
-| `[[source]]` | `id`, `kind` (`github_pr`, `cloud_discovery` and `cloud_api`), `every_secs`; `enabled` (`false` turns a source off), `cloud_discovery` also `repos`, `scan_account`, `all_branches`, `adopt_max_age_days`, `status_ref` |
+| `[[repos]]` | `slug`, `environment` (unset by default), `match` (globs), `prompt`, `policy` (`keelstack\|bosun\|none`), `[repos.review_flow]` `steps`, `reviewers`, `auto_merge`, `approve` |
+| `[[source]]` | `id`, `kind` (`github_pr`, `cloud_discovery`, `cloud_api` and `pr_watch`), `every_secs`; `pr_watch` also `repos`, `label`; `enabled` (`false` turns a source off), `cloud_discovery` also `repos`, `scan_account`, `all_branches`, `adopt_max_age_days`, `status_ref` |
 | `[[state]]` | `name`, `light`, `enter`, `exit` (CEL; first matching `enter` wins, top-down) |
 | `[flow.<name>]` | `stages`, `stage.<s>.when`, `[[flow.<name>.problems]]` `name`, `when`, `light` |
 | `[[attention]]` | `name`, `when`, `priority`, `notify` |
@@ -319,6 +319,27 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 ### Cloud discovery source
 
 `[[source]] kind = "cloud_api"` (`id`, `every_secs`, `adopt_max_age_days`) reads the session list of your claude.ai login from the local `claude` CLI, once per login (profiles with their own `claude_config_dir` are asked separately). Neil reads no token and sends nothing to a session. It runs by default (every 60 s) when none is configured and `claude` is signed in; `enabled = false` on a `cloud_api` source turns it off. It finds sessions with no commit and on any repository, with the states `cloud_busy`, `cloud_idle`, `cloud_waiting` (the session waits for you), `cloud_failed`, `cloud_unknown`, `cloud_done`, and the real parent of a session another session started. A session archived at claude.ai is archived in Neil. While it works for a profile, `cloud_discovery` adds no rows for that profile. When it does not work (not signed in, organization policy, old `claude`), Neil says so once in the log and `cloud_discovery` works as before. Details: [design/cloud-api.md](design/cloud-api.md).
+
+`[[source]] kind = "pr_watch"` (`id`, `repos`, `label`, `every_secs`, at least 60, default 60) lists the open pull requests of `repos` that carry `label` in the PRs view (Watched), yours and other people's: yours = you are the author or an assignee. It reads GitHub with your local `gh` login on the PRs view's own poll (no extra loop) and writes nothing. For each PR it shows whether it is ready to approve and, if not, why: draft, merge conflicts, behind base, required checks failing or pending, changes requested, unresolved conversations. Approving is a separate, deliberate action (a key and a confirm dialog, never automatic) and needs `review_flow.approve = true` on the repository plus `[write.approve] shape = "gh_pr_approve"`; your own PRs are never approved (GitHub forbids it) — auto-merge is offered for them instead (`review_flow.auto_merge`, `[write.auto_merge] shape = "gh_pr_auto_merge"`). See [UX.md](UX.md) and [WORKFLOWS.md](WORKFLOWS.md#approve-never-unattended).
+
+```toml
+[[source]]
+id = "ready-prs"
+kind = "pr_watch"
+repos = ["acme/api", "acme/web"]
+label = "ready for review"
+every_secs = 120
+
+[[repos]]
+slug = "acme/api"
+policy = "keelstack"
+[repos.review_flow]
+approve = true
+
+[write.approve]
+shape = "gh_pr_approve"
+verify = "gh_pr_approved"
+```
 
 `[[source]] kind = "cloud_discovery"` finds cloud sessions you started outside Neil (phone, web). It reads GitHub with your local `gh` login and writes nothing. It adds a row for each session it finds, in state `discovered`, and then follows it with the states `cloud_active`, `cloud_quiet`, `cloud_stale`, `cloud_done` (events `session.discovered`, `session.cloud_activity`). `repos` lists repositories to watch always (repositories of your profiles are added). A listed repository is watched, but only `claude/*` branches that you pushed yourself are added: a colleague's sessions in a shared repository are never adopted. `scan_account` (default on) also finds repositories from your own push events. `adopt_max_age_days` (default 3) skips sessions whose last commit is older, and archives adopted rows that old once they are finished. Ownership comes from the repository activity API (your own pushes), not only the event feed. `profiles.<p>.cloud_scope = ["owner/*", "owner/name"]` assigns repositories to a profile: the first profile whose scope matches adopts the session; with any scope set, event-feed repositories that match no scope are ignored (unless the default profile has no scope). `all_branches` is read but not used yet. `status_ref = true` also reads the optional status branch `claude/neil-status/<id>` that a hook in the cloud session writes (install it with `neil sessions cloud-hook --setup-script`): states `cloud_busy` / `cloud_idle` / `cloud_done`, real parent/child links and subagents; Neil deletes the branches of the sessions it follows when they are done. A profile with `gh_config_dir` is scanned with that other `gh` login (`GH_CONFIG_DIR`). How it works and its limits: [CLOUD_FOLLOW.md](CLOUD_FOLLOW.md).
 

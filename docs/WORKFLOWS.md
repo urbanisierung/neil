@@ -93,7 +93,7 @@ text = "Session ${{ steps.fix.outputs.session_id }} finished"
 | `wait` | `for = "5m"`, or polls `until` (CEL) every `every` (default `30s`) until `timeout`; with `pr = "o/r#n"` the poll also reads the pull request (`pr.state`, `pr.checks`) | `waited_secs` |
 | `answer` | answers the pending prompt of a session this run started (`session`, `answer` = `y`/`n`/`enter`/`1`–`9`, optional `when` CEL over `question`); same guard as the UI. No pending prompt ⇒ error (use `retries`); `when` false ⇒ `answered = false`, nothing typed | `answered` |
 | `notify` | desktop notification (`title`, `text`), redacted | — |
-| `gh` | `action` = `view` / `checks` (read: the PR snapshot incl. `state`, `checks`) or `comment` / `auto_merge` (write) on `pr = "o/r#n"`; only the existing compiled shapes; writes go through the CAS verifier | `json` (reads), `outcome` (writes) |
+| `gh` | `action` = `view` / `checks` (read: the PR snapshot incl. `state`, `checks`) or `comment` / `auto_merge` / `approve` (write) on `pr = "o/r#n"`; only the existing compiled shapes; writes go through the CAS verifier. `approve` (see [Approve](#approve-never-unattended)) runs only in a run you confirm by hand | `json` (reads), `outcome` (writes) |
 
 #### `run` on Linux, macOS and Windows
 
@@ -229,6 +229,9 @@ at most once across processes (dedupe key `sched:<slot>` in `wf_runs`); the run'
   needs `review_flow.auto_merge`) and the shape is enabled under `[write.*]`. `retries`
   on a write step is a validation error. The write journal is persistent: an unsure write
   is never re-executed, and the same comment body is never posted twice to one PR.
+* **Approve** is never unattended: a workflow with a `gh` `approve` step may have no
+  `[schedule]` and no event trigger (validation error), the palette refuses to start it,
+  and `neil wf run` refuses it without `--confirm-approve`. See below.
 * **Answers** go through `Orchestrator::answer` with a fresh guard; only into sessions
   the same run started.
 * **Fail closed**: validation error, untrusted file, unknown kind, unknown template
@@ -258,3 +261,45 @@ built-ins and rejects a plugin kind as unknown. See [PLUGINS.md](PLUGINS.md).
 Each run's result (status, error, the last step's plain outputs) is listed in the Updates
 drawer (`Shift+U`, see [UX.md](UX.md)). A failed run shows a toast. A run whose `claude` step
 started a session also shows under "Workflow results" in that session's inspector.
+
+## Approve: never unattended
+
+A `gh` step with `action = "approve"` submits an approving review of `pr`, pinned to the
+head commit Neil reads at that moment (`commit_id`). It takes no `body`.
+
+```toml
+name = "approve-release-pr"
+[inputs.pr]
+required = true
+[[step]]
+id = "approve"
+kind = "gh"
+action = "approve"
+pr = "${{ inputs.pr }}"
+```
+
+```sh
+neil wf run approve-release-pr -i pr=acme/api#42 --confirm-approve
+```
+
+Gates, all of them, in this order:
+
+1. The run was started by hand (`neil wf run`, trigger `manual`) **and** with
+   `--confirm-approve`. Without it the engine refuses the run before any step. A palette
+   start, a `[schedule]` or an event trigger never runs an approve step (the last two are
+   validation errors). `--dry-run` needs no confirmation and writes nothing.
+2. The repository is in `[[repos]]`, its `policy` is `keelstack` or `bosun`, and
+   `review_flow.approve = true`.
+3. The write shape is enabled: `[write.approve] shape = "gh_pr_approve"`,
+   `verify = "gh_pr_approved"`.
+4. The CAS writer reads the PR again right before the write: the head is still the
+   commit read at the start of the step, the PR is not yours (author or assignee; GitHub
+   refuses a self-approve anyway), and it is ready (see [UX.md](UX.md), PR watch: not
+   draft, no conflicts, not behind base, required checks green, no changes requested, no
+   unresolved conversation). Anything changed: the step fails with the reason, nothing
+   is written.
+5. After the write, Neil reads the latest reviews and checks that your approval of that
+   commit is there. An unsure write is never repeated.
+
+Neil never reads a token: `gh` approves with its own login. The approve is the only side
+effect: no label, comment or branch update.
