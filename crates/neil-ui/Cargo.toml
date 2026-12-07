@@ -33,9 +33,12 @@ wgpu = { version = "=30.0.2", default-features = false, optional = true }
 # Previews of attached and referenced images (already in the tree through the renderer: same
 # decoders, no new code in the binary beyond the calls).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
+# The renderer's DOM (already in the tree through dioxus-native, same version): headless view
+# tests drive a `DioxusDocument` through its `Document` trait.
+blitz-dom = { version = "=0.3.0-beta.6", default-features = false, optional = true }
 
 [features]
-gui = ["dep:dioxus", "dep:dioxus-native", "dep:wgpu", "dep:tokio", "dep:rfd", "dep:neil-backend", "dep:image"]
+gui = ["dep:dioxus", "dep:dioxus-native", "dep:wgpu", "dep:tokio", "dep:rfd", "dep:neil-backend", "dep:image", "dep:blitz-dom"]
 
 [dev-dependencies]
 tempfile.workspace = true
