@@ -464,7 +464,7 @@ fn watched_group_shows_mine_and_readiness_and_the_filter_cycles() {
 }
 
 fn is_write(c: &Cmd) -> bool {
-    matches!(c, Cmd::ApprovePrs(_) | Cmd::AutoMergePr(_))
+    matches!(c, Cmd::ApprovePrs(..) | Cmd::AutoMergePr(_))
 }
 
 #[test]
@@ -494,7 +494,7 @@ fn approve_asks_first_and_only_yes_writes() {
     );
     let cmds = run(&mut st, Action::Submit);
     assert!(
-        matches!(cmds.as_slice(), [Cmd::ApprovePrs(v)] if v.len() == 1 && v[0].number == 301
+        matches!(cmds.as_slice(), [Cmd::ApprovePrs(v, s)] if s.is_empty() && v.len() == 1 && v[0].number == 301
             && v[0].head == format!("{:040x}", 301)),
         "{cmds:?}"
     );
@@ -535,7 +535,7 @@ fn approve_all_lists_only_ready_not_mine_rows() {
     assert!(!q.body.contains("Title 303") && !q.body.contains("Title 88"));
     let cmds = run(&mut st, Action::Submit);
     match cmds.as_slice() {
-        [Cmd::ApprovePrs(v)] => {
+        [Cmd::ApprovePrs(v, _)] => {
             let n: Vec<u64> = v.iter().map(|t| t.number).collect();
             assert_eq!(n, [301, 304]);
         }
@@ -586,5 +586,91 @@ fn auto_merge_is_for_my_pr_with_policy_and_a_confirm() {
     assert!(
         matches!(cmds.as_slice(), [Cmd::AutoMergePr(t)] if t.number == 302),
         "{cmds:?}"
+    );
+}
+
+#[test]
+fn space_marks_others_never_mine_and_toggles() {
+    let mut st = ui(watch_data());
+    select(&mut st, "acme/api#301");
+    assert!(run(&mut st, Action::Prs(Act::ToggleMark)).is_empty());
+    let r = prs::rows(&st)
+        .into_iter()
+        .find(|r| r.key == "acme/api#301")
+        .unwrap();
+    assert!(r.text.starts_with("[x] "), "{}", r.text);
+    // mine: refused, with a toast; never marked
+    select(&mut st, "acme/api#302");
+    run(&mut st, Action::Prs(Act::ToggleMark));
+    assert!(st.toast.as_ref().unwrap().text.contains("own pull request"));
+    assert!(!st.hub.prs.marked.contains(&("acme/api".into(), 302)));
+    // toggle off again
+    select(&mut st, "acme/api#301");
+    run(&mut st, Action::Prs(Act::ToggleMark));
+    assert!(st.hub.prs.marked.is_empty());
+}
+
+#[test]
+fn approve_selected_confirms_marked_lists_skipped_and_clears_marks() {
+    let mut st = ui(watch_data());
+    for k in [
+        "acme/api#301",
+        "acme/api#303",
+        "acme/web#88",
+        "acme/api#304",
+    ] {
+        select(&mut st, k);
+        run(&mut st, Action::Prs(Act::ToggleMark));
+    }
+    assert!(run(&mut st, Action::Prs(Act::ApproveSelected)).is_empty());
+    let q = neil_ui::view::confirm_view(&st).expect("confirm");
+    assert_eq!(q.title, "Approve 2 pull requests?");
+    assert!(q.body.contains("Title 301") && q.body.contains("Title 304"));
+    assert!(q.body.contains("Skipped (2)"), "{}", q.body);
+    assert!(
+        q.body
+            .contains("acme/api#303: not ready: changes requested"),
+        "{}",
+        q.body
+    );
+    assert!(
+        q.body.contains("acme/web#88: policy: approve is off"),
+        "{}",
+        q.body
+    );
+    let cmds = run(&mut st, Action::Submit);
+    match cmds.as_slice() {
+        [Cmd::ApprovePrs(v, skipped)] => {
+            let n: Vec<u64> = v.iter().map(|t| t.number).collect();
+            assert_eq!(n, [301, 304]);
+            assert_eq!(skipped.len(), 2);
+        }
+        o => panic!("{o:?}"),
+    }
+    assert!(st.hub.prs.marked.is_empty(), "marks cleared once sent");
+}
+
+#[test]
+fn approve_selected_cancel_keeps_marks_and_nothing_marked_only_toasts() {
+    let mut st = ui(watch_data());
+    assert!(run(&mut st, Action::Prs(Act::ApproveSelected)).is_empty());
+    assert!(!matches!(st.mode, Mode::Confirm(_)));
+    assert!(st.toast.as_ref().unwrap().text.contains("Nothing marked"));
+    select(&mut st, "acme/api#301");
+    run(&mut st, Action::Prs(Act::ToggleMark));
+    run(&mut st, Action::Prs(Act::ApproveSelected));
+    assert!(matches!(st.mode, Mode::Confirm(_)));
+    assert!(!run(&mut st, Action::Cancel).iter().any(is_write));
+    assert_eq!(st.hub.prs.marked.len(), 1, "cancel keeps the marks");
+    // only unapprovable marks: a toast with the reasons, no dialog
+    let mut st = ui(watch_data());
+    select(&mut st, "acme/api#303");
+    run(&mut st, Action::Prs(Act::ToggleMark));
+    assert!(run(&mut st, Action::Prs(Act::ApproveSelected)).is_empty());
+    assert!(!matches!(st.mode, Mode::Confirm(_)));
+    let t = st.toast.as_ref().unwrap().text.clone();
+    assert!(
+        t.contains("Nothing to approve") && t.contains("changes requested"),
+        "{t}"
     );
 }

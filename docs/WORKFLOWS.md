@@ -301,5 +301,7 @@ Gates, all of them, in this order:
 5. After the write, Neil reads the latest reviews and checks that your approval of that
    commit is there. An unsure write is never repeated.
 
+The PRs view approves the same way, through the same writer: one PR (`shift+a`), all ready PRs that are not yours (`ctrl+shift+a`) or the PRs you marked (`space`, then `alt+a`), each after a confirm dialog that lists them (see [UX.md](UX.md)).
+
 Neil never reads a token: `gh` approves with its own login. The approve is the only side
 effect: no label, comment or branch update.

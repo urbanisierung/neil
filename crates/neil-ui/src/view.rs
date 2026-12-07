@@ -1357,7 +1357,7 @@ pub fn footer_hints(
                     ConfirmKind::Terminate => "terminate",
                     ConfirmKind::DeleteGroup => "delete group",
                     ConfirmKind::Slash(_) => "send it",
-                    ConfirmKind::ApprovePrs(_) => "approve",
+                    ConfirmKind::ApprovePrs(..) => "approve",
                     ConfirmKind::AutoMergePr(_) => "auto-merge",
                 },
             ),
@@ -2860,7 +2860,9 @@ pub fn confirm_view(st: &UiState) -> Option<ConfirmView> {
                 alt: None,
             }
         }
-        ConfirmKind::ApprovePrs(items) => crate::views::prs::approve_confirm(items),
+        ConfirmKind::ApprovePrs(items, skipped) => {
+            crate::views::prs::approve_confirm(items, skipped)
+        }
         ConfirmKind::AutoMergePr(t) => crate::views::prs::auto_merge_confirm(t),
         ConfirmKind::Unarchive => {
             let n = c.ids.len();
@@ -3115,7 +3117,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         Cmd::Batch(_)
         | Cmd::OpenCompare(_)
         | Cmd::PrTask { .. }
-        | Cmd::ApprovePrs(_)
+        | Cmd::ApprovePrs(..)
         | Cmd::AutoMergePr(_)
         | Cmd::Anu(_)
         | Cmd::CopyTerm { .. }

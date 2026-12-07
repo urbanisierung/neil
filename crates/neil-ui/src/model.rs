@@ -139,7 +139,8 @@ pub enum ConfirmKind {
     Slash(String),
     /// PRs view: approve these pull requests (`Confirm::id` is unused). Each is pinned to
     /// the head commit the user saw.
-    ApprovePrs(Vec<crate::views::prs::PrTarget>),
+    /// PRs to approve, and marked ones that will not be (`repo#n: reason`).
+    ApprovePrs(Vec<crate::views::prs::PrTarget>, Vec<String>),
     /// PRs view: enable auto-merge on this pull request of the user's own (`Confirm::id`
     /// is unused).
     AutoMergePr(crate::views::prs::PrTarget),

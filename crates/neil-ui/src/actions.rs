@@ -48,7 +48,8 @@ pub enum Cmd {
     OpenPr(PrLink),
     /// Approve these watched pull requests (each pinned to its head; the app writes off the
     /// UI thread and answers with a toast). Only from the confirm dialog.
-    ApprovePrs(Vec<crate::views::prs::PrTarget>),
+    /// PRs to approve, and marked ones skipped before the write (`repo#n: reason`).
+    ApprovePrs(Vec<crate::views::prs::PrTarget>, Vec<String>),
     /// Enable auto-merge on one of the user's own watched pull requests (confirm dialog only).
     AutoMergePr(crate::views::prs::PrTarget),
     /// Hand a claude.ai artifact page to the browser of `profile` (never rendered in Neil).
@@ -2241,7 +2242,11 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                     out
                 }
                 ConfirmKind::Slash(line) => send_slash(st, ctx, &c.id, line),
-                ConfirmKind::ApprovePrs(items) => vec![Cmd::ApprovePrs(items)],
+                ConfirmKind::ApprovePrs(items, skipped) => {
+                    // Sent: the marks are done with, whatever the outcome.
+                    st.hub.prs.marked.clear();
+                    vec![Cmd::ApprovePrs(items, skipped)]
+                }
                 ConfirmKind::AutoMergePr(t) => vec![Cmd::AutoMergePr(t)],
             },
             Mode::Snooze { buf, id } => {

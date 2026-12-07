@@ -39,6 +39,12 @@ pub enum Act {
     ApproveAll,
     /// `shift+m`: enable auto-merge on my own watched PR (confirm dialog first).
     AutoMerge,
+    /// `space`: mark / unmark the watched PR under the cursor for "approve selected". My own
+    /// PRs cannot be marked.
+    ToggleMark,
+    /// `alt+a`: approve the marked PRs (confirm dialog with the count and the titles first;
+    /// marked PRs that cannot be approved are listed as skipped, with the reason).
+    ApproveSelected,
 }
 
 /// What the session of a PR action is for (`Cmd::PrTask`).
@@ -141,6 +147,28 @@ pub const SPECS: &[ActionSpec] = &[
         Some("a key of the PRs view: it acts on the watched rows, not on the cursor")
     ),
     crate::action_spec!(
+        Action::Prs(Act::ToggleMark),
+        "prs_toggle_mark",
+        "mark or unmark this watched PR for approve selected (not my own)",
+        &["space"],
+        Scope::View(VIEW),
+        false,
+        Some("PRs"),
+        None,
+        Some("a key of the PRs view: it acts on the row under the cursor")
+    ),
+    crate::action_spec!(
+        Action::Prs(Act::ApproveSelected),
+        "prs_approve_selected",
+        "approve the marked watched PRs (you confirm the list first)",
+        &["alt+a"],
+        Scope::View(VIEW),
+        false,
+        Some("PRs"),
+        None,
+        Some("a key of the PRs view: it acts on the marked rows, not on the cursor")
+    ),
+    crate::action_spec!(
         Action::Prs(Act::AutoMerge),
         "prs_auto_merge",
         "enable auto-merge on my watched pull request (you confirm first)",
@@ -157,6 +185,8 @@ pub const SPECS: &[ActionSpec] = &[
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct State {
     pub list: list::ListState,
+    /// Watched PRs marked for "approve selected" (`space`); cleared once they are sent.
+    pub marked: BTreeSet<(String, u64)>,
 }
 
 /// A pull request of one of Neil's sessions.
@@ -485,9 +515,14 @@ fn group_title(g: &str) -> &'static str {
     }
 }
 
-fn row(d: &Data, i: &Item, group: Option<&str>) -> Row {
+fn row(d: &Data, marked: &BTreeSet<(String, u64)>, i: &Item, group: Option<&str>) -> Row {
     if let Some(w) = i.watch.and_then(|k| d.watched.get(k)) {
         let mine = if w.mine { " · mine" } else { "" };
+        let mark = if marked.contains(&(w.repo.clone(), w.number)) {
+            "[x] "
+        } else {
+            ""
+        };
         let ready = if w.ready {
             "ready".to_string()
         } else {
@@ -496,7 +531,7 @@ fn row(d: &Data, i: &Item, group: Option<&str>) -> Row {
         return Row {
             key: i.key(),
             text: format!(
-                "{} {} #{} {}{mine}",
+                "{mark}{} {} #{} {}{mine}",
                 if w.ready { "✓" } else { "○" },
                 short(&i.repo),
                 i.number,
@@ -560,7 +595,7 @@ pub fn rows(ui: &UiState) -> Vec<Row> {
                 } else {
                     out.push(header(g, group_title(g), v.len()));
                 }
-                out.extend(v.iter().map(|i| row(d, i, Some(g))));
+                out.extend(v.iter().map(|i| row(d, &ui.hub.prs.marked, i, Some(g))));
                 if let Some(until) = paused {
                     out.push(Row {
                         key: format!("{g}:paused"),
@@ -578,7 +613,7 @@ pub fn rows(ui: &UiState) -> Vec<Row> {
                 newest_first(&mut v);
                 let k = format!("repo:{r}");
                 out.push(header(&k, r, v.len()));
-                out.extend(v.iter().map(|i| row(d, i, Some(&k))));
+                out.extend(v.iter().map(|i| row(d, &ui.hub.prs.marked, i, Some(&k))));
             }
         }
         2 => {
@@ -591,13 +626,13 @@ pub fn rows(ui: &UiState) -> Vec<Row> {
                 newest_first(&mut v);
                 let k = format!("stage:{s}");
                 out.push(header(&k, &s.to_uppercase(), v.len()));
-                out.extend(v.iter().map(|i| row(d, i, Some(&k))));
+                out.extend(v.iter().map(|i| row(d, &ui.hub.prs.marked, i, Some(&k))));
             }
         }
         _ => {
             let mut v: Vec<&Item> = all.iter().collect();
             newest_first(&mut v);
-            out.extend(v.iter().map(|i| row(d, i, None)));
+            out.extend(v.iter().map(|i| row(d, &ui.hub.prs.marked, i, None)));
         }
     }
     out
@@ -767,7 +802,7 @@ fn approve_one(ui: &mut UiState) -> Vec<Cmd> {
     if w.head_sha.is_empty() {
         return warn(ui, "The head commit is unknown: refresh first");
     }
-    confirm(ui, ConfirmKind::ApprovePrs(vec![target(&w)]))
+    confirm(ui, ConfirmKind::ApprovePrs(vec![target(&w)], vec![]))
 }
 
 /// The PRs "approve all" may touch: ready, not mine, approve allowed by the policy.
@@ -788,7 +823,72 @@ fn approve_all(ui: &mut UiState) -> Vec<Cmd> {
     if items.is_empty() {
         return warn(ui, "Nothing to approve: no ready pull request of others");
     }
-    confirm(ui, ConfirmKind::ApprovePrs(items))
+    confirm(ui, ConfirmKind::ApprovePrs(items, vec![]))
+}
+
+/// Why a watched PR cannot be approved from here; `None` when it can.
+fn not_approvable(d: &Data, w: &Watched) -> Option<String> {
+    if w.mine {
+        return Some("your own pull request".into());
+    }
+    if !policy_of(d, &w.repo).is_some_and(|p| p.approve_allowed) {
+        return Some(format!("policy: approve is off for {}", w.repo));
+    }
+    if !w.ready {
+        return Some(format!("not ready: {}", reasons_text(w)));
+    }
+    if w.head_sha.is_empty() {
+        return Some("head commit unknown".into());
+    }
+    None
+}
+
+/// `space`: mark / unmark the watched PR under the cursor. My own PRs are never marked.
+fn toggle_mark(ui: &mut UiState) -> Vec<Cmd> {
+    let Some(w) = selected_watched(ui) else {
+        return warn(ui, "Only watched pull requests can be marked");
+    };
+    if w.mine {
+        return warn(
+            ui,
+            "That is your own pull request: it is never approved here. Shift+M turns on auto-merge instead",
+        );
+    }
+    let id = (w.repo.clone(), w.number);
+    let m = &mut ui.hub.prs.marked;
+    if !m.remove(&id) {
+        m.insert(id);
+    }
+    vec![]
+}
+
+/// The marked PRs split into the ones a confirm may approve and the skipped ones (with the
+/// reason). A mark whose PR is no longer listed is skipped as "no longer listed".
+pub fn selected(d: &Data, marked: &BTreeSet<(String, u64)>) -> (Vec<PrTarget>, Vec<String>) {
+    let (mut ok, mut skipped) = (vec![], vec![]);
+    for (repo, n) in marked {
+        match d.watched.iter().find(|w| &w.repo == repo && w.number == *n) {
+            None => skipped.push(format!("{repo}#{n}: no longer listed")),
+            Some(w) => match not_approvable(d, w) {
+                Some(why) => skipped.push(format!("{repo}#{n}: {why}")),
+                None => ok.push(target(w)),
+            },
+        }
+    }
+    (ok, skipped)
+}
+
+/// `alt+a`: approve the marked PRs, after a confirm that lists them and the skipped ones.
+fn approve_selected(ui: &mut UiState) -> Vec<Cmd> {
+    if ui.hub.prs.marked.is_empty() {
+        return warn(ui, "Nothing marked: space marks a watched pull request");
+    }
+    let (ok, skipped) = selected(&ui.hub.data.prs, &ui.hub.prs.marked);
+    if ok.is_empty() {
+        let m = format!("Nothing to approve. Skipped: {}", skipped.join("; "));
+        return warn(ui, &m);
+    }
+    confirm(ui, ConfirmKind::ApprovePrs(ok, skipped))
 }
 
 /// `shift+m`: auto-merge on my own watched PR, after a confirm.
@@ -823,13 +923,23 @@ fn one(t: &PrTarget) -> String {
     )
 }
 
-/// The question of `Cmd::ApprovePrs`: one PR by name, several by count and titles.
-pub fn approve_confirm(items: &[PrTarget]) -> crate::view::ConfirmView {
+/// The question of `Cmd::ApprovePrs`: one PR by name, several by count and titles; marked
+/// PRs that will not be approved are listed under "Skipped" with their reason.
+pub fn approve_confirm(items: &[PrTarget], skipped: &[String]) -> crate::view::ConfirmView {
     const LISTED: usize = 12;
     let rule = "Neil submits an approving review with gh, only if each head is still the commit \
                 shown and the PR is still ready. Nothing else is written.";
+    let skip = if skipped.is_empty() {
+        String::new()
+    } else {
+        let mut v: Vec<String> = skipped.iter().take(LISTED).cloned().collect();
+        if skipped.len() > LISTED {
+            v.push(format!("… and {} more", skipped.len() - LISTED));
+        }
+        format!("\n\nSkipped ({}):\n{}", skipped.len(), v.join("\n"))
+    };
     let (title, body) = match items {
-        [t] => (format!("Approve {}?", one(t)), rule.to_string()),
+        [t] => (format!("Approve {}?", one(t)), format!("{rule}{skip}")),
         _ => {
             let mut lines: Vec<String> = items.iter().take(LISTED).map(one).collect();
             if items.len() > LISTED {
@@ -837,7 +947,7 @@ pub fn approve_confirm(items: &[PrTarget]) -> crate::view::ConfirmView {
             }
             (
                 format!("Approve {} pull requests?", items.len()),
-                format!("{}\n\n{rule}", lines.join("\n")),
+                format!("{}\n\n{rule}{skip}", lines.join("\n")),
             )
         }
     };
@@ -884,6 +994,8 @@ pub fn reduce(ui: &mut UiState, a: &Action, ctx: &ReduceCtx) -> Option<Vec<Cmd>>
         Action::Prs(Act::Approve) => Some(approve_one(ui)),
         Action::Prs(Act::ApproveAll) => Some(approve_all(ui)),
         Action::Prs(Act::AutoMerge) => Some(auto_merge(ui)),
+        Action::Prs(Act::ToggleMark) => Some(toggle_mark(ui)),
+        Action::Prs(Act::ApproveSelected) => Some(approve_selected(ui)),
         Action::Prs(Act::ToggleWatchFilter) => {
             let d = &mut ui.hub.data.prs;
             d.watch_filter = d.watch_filter.next();
@@ -1103,6 +1215,8 @@ pub fn footer(_ui: &UiState, km: &Keymap) -> Vec<Hint> {
         (Action::Prs(Act::ToggleScope), "scope"),
         (Action::Prs(Act::ToggleWatchFilter), "watched filter"),
         (Action::Prs(Act::Approve), "approve"),
+        (Action::Prs(Act::ToggleMark), "mark"),
+        (Action::Prs(Act::ApproveSelected), "approve marked"),
         (Action::Prs(Act::AutoMerge), "auto-merge"),
     ] {
         if let Some(keys) = km.key_for(&a) {

@@ -1,4 +1,4 @@
-## default_bindings (140)
+## default_bindings (142)
   => Settings(Toggle)
 $ => Ledger(ToggleUsd)
 * => Settings(MakeDefault)
@@ -13,6 +13,7 @@ a => Archive
 a => Feed(AddSub)
 a => Prs(AddressReview)
 a => Settings(Add)
+alt+a => Prs(ApproveSelected)
 alt+down => MoveDown
 alt+h => ShellHistory
 alt+j => MoveDown
@@ -126,6 +127,7 @@ shift+w => ToggleArtifacts
 shift+x => LocalSkip
 shift+z => SnoozeCustom
 space => Feed(MarkRead)
+space => Prs(ToggleMark)
 t => Settings(Test)
 t => TermFocus
 tab => ViewNext
@@ -431,6 +433,8 @@ a | address the review comments of my pull request (new session, you see the tex
 m | watched PRs: all / mine / others'
 Shift+A | approve this watched pull request (you confirm first)
 Ctrl+Shift+A | approve every ready watched PR that is not mine (you confirm the list first)
+Space | mark or unmark this watched PR for approve selected (not my own)
+Alt+A | approve the marked watched PRs (you confirm the list first)
 Shift+M | enable auto-merge on my watched pull request (you confirm first)
 # Feed
 Space | mark read (this and older)
