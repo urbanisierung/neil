@@ -18,6 +18,11 @@ fn median(mut f: impl FnMut(), n: usize) -> Duration {
     v[n / 2]
 }
 
+/// The stage Line (redesign PLAN.md task 1.4): built and fitted in every frame case.
+fn line(st: &neil_ui::UiState) -> neil_ui::stage::line::LineVm {
+    neil_ui::stage::line::fit_line(neil_ui::stage::line::line_vm(st, None), 1440.0)
+}
+
 fn main() {
     let cfg = cfg();
     let views = fleet(2000);
@@ -66,13 +71,13 @@ fn main() {
         ),
         // The frame budget (60 fps = 16 ms) minus the GUI toolkit: view-model gets 2 ms.
         (
-            "frame view-model (rows+window+annotate+top bar) @2000",
+            "frame view-model (rows+window+annotate+top bar+line) @2000",
             median(
                 || {
                     let w = fleet_window_at(fleet_rows_for(&st), 800.0, st.fleet_top);
                     let mut rows = w.rows;
                     annotate_rows(&mut rows, &views, 0, &st.moved);
-                    std::hint::black_box((rows, top_bar_for(&st)));
+                    std::hint::black_box((rows, top_bar_for(&st), line(&st)));
                 },
                 50,
             ),
@@ -135,6 +140,19 @@ fn main() {
             ms(2),
         ));
         rail(&mut st);
+        if n == 2000 {
+            // Inside the frame cases below as well; alone here to see its share.
+            checks.push((
+                "line view-model @2000",
+                median(
+                    || {
+                        std::hint::black_box(line(&st));
+                    },
+                    50,
+                ),
+                Duration::from_micros(300),
+            ));
+        }
         checks.push((
             Box::leak(format!("frame view-model, round-3 rail {label}").into_boxed_str()),
             median(
@@ -142,7 +160,7 @@ fn main() {
                     let w = fleet_window_at(fleet_rows_for(&st), 800.0, st.fleet_top);
                     let mut rows = w.rows;
                     annotate_rows(&mut rows, &views, 0, &st.moved);
-                    std::hint::black_box((rows, top_bar_for(&st)));
+                    std::hint::black_box((rows, top_bar_for(&st), line(&st)));
                 },
                 50,
             ),
@@ -157,7 +175,7 @@ fn main() {
                     let w = fleet_window_at(fleet_rows_for(&st), 800.0, st.fleet_top);
                     let mut rows = w.rows;
                     annotate_rows(&mut rows, &views, 0, &st.moved);
-                    std::hint::black_box((rows, top_bar_for(&st)));
+                    std::hint::black_box((rows, top_bar_for(&st), line(&st)));
                 },
                 50,
             ),
@@ -172,7 +190,7 @@ fn main() {
                     let w = fleet_window_at(fleet_rows_for(&st), 800.0, st.fleet_top);
                     let mut rows = w.rows;
                     annotate_rows(&mut rows, &views, 0, &st.moved);
-                    std::hint::black_box((rows, top_bar_for(&st)));
+                    std::hint::black_box((rows, top_bar_for(&st), line(&st)));
                 },
                 50,
             ),

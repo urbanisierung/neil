@@ -1024,13 +1024,10 @@ pub fn top_bar_for(st: &UiState) -> TopBar {
     bar
 }
 
-/// Top-bar plan-limit pill (roadmap-next 5.3): the active profile's tightest windows
-/// (`5h 62% · 14:20  7d 31% · Thu`), every profile when the active one has no data, and
-/// `usage: unknown` without data (never zero). Quiet below 75 %, amber from 75 %, red from
-/// 90 % or `rejected`, grey when stale. A click opens the Ledger. Read from the Ledger's
-/// data, which the hub loads off the UI thread.
-pub fn usage_pill(st: &UiState) -> Pill {
-    use crate::views::ledger::limits::{Level, LimitsView};
+/// The plan limits the usage pill and the stage Line show: the active profile's lines, or
+/// every profile's when the active one has no measured window.
+pub fn usage_limits(st: &UiState) -> crate::views::ledger::limits::LimitsView {
+    use crate::views::ledger::limits::LimitsView;
     let all = &st.hub.data.ledger.limits;
     let mine: Vec<_> = all
         .lines
@@ -1038,14 +1035,24 @@ pub fn usage_pill(st: &UiState) -> Pill {
         .filter(|l| l.profile == st.profile)
         .cloned()
         .collect();
-    let v = if mine.iter().any(|l| l.pct.is_some()) {
+    if mine.iter().any(|l| l.pct.is_some()) {
         LimitsView {
             lines: mine,
             ..all.clone()
         }
     } else {
         all.clone()
-    };
+    }
+}
+
+/// Top-bar plan-limit pill (roadmap-next 5.3): the active profile's tightest windows
+/// (`5h 62% · 14:20  7d 31% · Thu`), every profile when the active one has no data, and
+/// `usage: unknown` without data (never zero). Quiet below 75 %, amber from 75 %, red from
+/// 90 % or `rejected`, grey when stale. A click opens the Ledger. Read from the Ledger's
+/// data, which the hub loads off the UI thread.
+pub fn usage_pill(st: &UiState) -> Pill {
+    use crate::views::ledger::limits::Level;
+    let v = usage_limits(st);
     let worst = v.lines.iter().map(|l| l.level).max_by_key(|l| match l {
         Level::Hot => 3,
         Level::Warn => 2,
