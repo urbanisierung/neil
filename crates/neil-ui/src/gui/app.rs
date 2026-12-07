@@ -2255,6 +2255,8 @@ fn Main() -> Element {
     let key_hub = hub_shell.clone();
     let mut mods = use_signal(|| (false, false, false));
     let mut meta = use_signal(|| false);
+    // The mounted root: the way to the document, whose viewport holds the renderer's zoom.
+    let mut root = use_signal(|| None::<dioxus_native::NodeHandle>);
     // Pointer position in logical px, to know which pane the wheel is over.
     let pointer = use_hook(|| Arc::new(std::sync::Mutex::new((0.0f32, 0.0f32))));
     let wheel_win = dioxus_native::use_window();
@@ -2345,8 +2347,8 @@ fn Main() -> Element {
                 _ => return,
             };
             let (ctrl, shift, alt) = *mods.peek();
-            // blitz zooms the document itself on these physical keys (Ctrl / Super, ±0.1);
-            // the model replays the same step so layout maths and renderer share one level.
+            // Zoom, on the physical keys (Ctrl / Super). The renderer shell has no keys of its
+            // own (K9, vendor/blitz-shell): the model steps and the renderer is set to its level.
             if ctrl || *meta.peek() {
                 let z = match event.physical_key {
                     PhysicalKey::Code(KeyCode::Equal) => Some(Action::ZoomIn),
@@ -2356,6 +2358,9 @@ fn Main() -> Element {
                 };
                 if let Some(z) = z {
                     dispatch.call(z);
+                    if let Some(n) = root.peek().as_ref() {
+                        set_renderer_zoom(&mut n.doc_mut(), ui.peek().zoom);
+                    }
                     return;
                 }
             }
@@ -3120,6 +3125,7 @@ fn Main() -> Element {
         style { {CSS} }
         div {
             class: format!("app {}{}{theme}", fit.class, if fit.compact { " compact" } else { "" }),
+            onmounted: move |e| root.set(e.data().downcast::<dioxus_native::NodeHandle>().cloned()),
             if let Some(vm) = line {
                 super::stage::Line { vm, onaction: move |a| dispatch.call(a) }
             }
@@ -3513,6 +3519,159 @@ fn perf_start() -> std::time::Instant {
     let now = std::time::Instant::now();
     now.checked_sub(std::time::Duration::from_secs_f64(up.unwrap_or(0.0)))
         .unwrap_or(now)
+}
+
+/// The renderer draws at the model's zoom level. The shell has no zoom keys of its own (K9).
+fn set_renderer_zoom(doc: &mut blitz_dom::BaseDocument, z: crate::zoom::Zoom) {
+    doc.zoom_to(z.renderer());
+}
+
+/// I23 (stage-spec §13 K9): the renderer shell handles no key by itself.
+#[cfg(test)]
+mod shell_key_tests {
+    use super::set_renderer_zoom;
+    use crate::zoom::Zoom;
+    use blitz_dom::Document as _;
+    use blitz_traits::events::{BlitzKeyEvent, KeyState, UiEvent};
+    use dioxus::html::{Code, Key, Location, Modifiers, NamedKey};
+    use dioxus::prelude::*;
+    use dioxus_native::{DioxusDocument, DocumentConfig, NodeHandle};
+
+    /// The vendored shell's window code, as built into Neil.
+    const SHELL_WINDOW: &str = include_str!("../../../../vendor/blitz-shell/src/window.rs");
+
+    thread_local! {
+        /// The mounted root, as `Main` keeps it.
+        static ROOT: std::cell::RefCell<Option<NodeHandle>> = const { std::cell::RefCell::new(None) };
+    }
+
+    #[component]
+    fn Host() -> Element {
+        rsx! {
+            div { id: "host",
+                onmounted: |e| ROOT.set(e.data().downcast::<NodeHandle>().cloned()),
+                button { "one" }
+                button { "two" }
+                span { "text" }
+            }
+        }
+    }
+
+    fn key(doc: &mut DioxusDocument, key: Key, code: Code, modifiers: Modifiers) {
+        for state in [KeyState::Pressed, KeyState::Released] {
+            let e = BlitzKeyEvent {
+                key: key.clone(),
+                code,
+                modifiers,
+                location: Location::Standard,
+                is_auto_repeating: false,
+                is_composing: false,
+                state,
+                text: None,
+            };
+            doc.handle_ui_event(if state.is_pressed() {
+                UiEvent::KeyDown(e)
+            } else {
+                UiEvent::KeyUp(e)
+            });
+        }
+        doc.poll(None);
+    }
+
+    /// What a shell key would change: the zoom and the two debug overlays, plus the tree.
+    fn flags(doc: &DioxusDocument) -> (f32, bool, bool, String) {
+        let d = doc.inner.borrow();
+        let host = d.query_selector("#host").unwrap().expect("the host");
+        (
+            d.viewport().zoom(),
+            d.devtools().show_layout,
+            d.devtools().highlight_hover,
+            d.get_node(host).unwrap().outer_html(),
+        )
+    }
+
+    #[test]
+    fn renderer_shell_handles_no_key() {
+        // The shell's key arm only forwards the key to the document: none of upstream's six
+        // handlers is left. A renderer upgrade that drops the patch fails here.
+        let arm = SHELL_WINDOW
+            .split_once("WindowEvent::KeyboardInput {")
+            .expect("the key arm")
+            .1;
+        let arm = arm.split_once("WindowEvent::").expect("the arm after it").0;
+        assert!(arm.contains("UiEvent::KeyDown") && arm.contains("UiEvent::KeyUp"));
+        assert!(arm.contains("self.doc.handle_ui_event(event)"));
+        for gone in [
+            "zoom",
+            "devtools",
+            "toggle_show_layout",
+            "toggle_highlight_hover",
+            "print_taffy_tree",
+            "KeyCode::",
+            "physical_key",
+        ] {
+            assert!(!arm.contains(gone), "the shell handles a key: `{gone}`");
+        }
+
+        // The six chords, as the shell hands them on: the document changes nothing for them.
+        let mut doc = DioxusDocument::new(VirtualDom::new(Host), DocumentConfig::default());
+        doc.initial_build();
+        let before = flags(&doc);
+        assert_eq!((before.0, before.1, before.2), (1.0, false, false));
+        let ch = |c: &str| Key::Character(c.into());
+        for mods in [Modifiers::CONTROL, Modifiers::META] {
+            key(&mut doc, ch("="), Code::Equal, mods);
+            key(&mut doc, ch("-"), Code::Minus, mods);
+            key(&mut doc, ch("0"), Code::Digit0, mods);
+        }
+        key(&mut doc, ch("d"), Code::KeyD, Modifiers::ALT);
+        key(&mut doc, ch("h"), Code::KeyH, Modifiers::ALT);
+        key(&mut doc, ch("t"), Code::KeyT, Modifiers::ALT);
+        assert_eq!(flags(&doc), before);
+
+        // The two keys the document still handles (Neil's window hook has them first, and
+        // cannot veto them): `Tab` only moves the document's focus, `Ctrl+C` copies a
+        // selection and there is none. Neither reaches the zoom, the overlays or the tree.
+        key(
+            &mut doc,
+            Key::Named(NamedKey::Tab),
+            Code::Tab,
+            Modifiers::empty(),
+        );
+        assert!(doc.inner.borrow().get_focussed_node_id().is_some());
+        key(
+            &mut doc,
+            Key::Named(NamedKey::Tab),
+            Code::Tab,
+            Modifiers::SHIFT,
+        );
+        key(&mut doc, ch("c"), Code::KeyC, Modifiers::CONTROL);
+        assert_eq!(flags(&doc), before);
+    }
+
+    /// Zoom is Neil's: the model's level is what the renderer draws at, step for step,
+    /// set through the mounted root as the window hook does.
+    #[test]
+    fn renderer_zoom_follows_the_model() {
+        let mut doc = DioxusDocument::new(VirtualDom::new(Host), DocumentConfig::default());
+        doc.initial_build();
+        let root = ROOT
+            .take()
+            .expect("the root is mounted with the first build");
+        let zoom = |doc: &DioxusDocument| doc.inner.borrow().viewport().zoom();
+        let mut z = Zoom::default();
+        for (step, want) in [
+            (Zoom::zoom_in as fn(Zoom) -> Zoom, 1.1),
+            (Zoom::zoom_in, 1.2),
+            (Zoom::zoom_out, 1.1),
+            (Zoom::reset, 1.0),
+            (Zoom::zoom_out, 0.9),
+        ] {
+            z = step(z);
+            set_renderer_zoom(&mut root.doc_mut(), z);
+            assert_eq!(zoom(&doc), want);
+        }
+    }
 }
 
 #[cfg(test)]

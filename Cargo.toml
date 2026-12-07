@@ -227,6 +227,8 @@ webpki-roots = "1.0.12"
 vt100 = { path = "vendor/vt100" }
 # rustls on ring instead of aws-lc-rs (one crypto library in the GUI); see vendor/blitz-net/PATCH.md
 blitz-net = { path = "vendor/blitz-net" }
+# The renderer shell handles no key by itself (no built-in zoom or debug keys); see vendor/blitz-shell/PATCH.md
+blitz-shell = { path = "vendor/blitz-shell" }
 
 # CI only: optimized like release (so identical functions are merged, as in the shipped
 # binary) but without LTO, to catch release-only UI bugs at a fraction of the build time.
