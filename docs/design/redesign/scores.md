@@ -103,3 +103,124 @@ Ranked by points at stake, then by cost to close.
 Closing G2, G3, G4, G5, G6, G7 and G9 is design work only and is worth about
 18 points (to about 69). G8, G10, G12 and G13 add about 8 (to about 77).
 Passing 80 needs G1: the same screens and counts shown in the real renderer.
+
+## Round 4
+
+Rubric: `rubric.md`, unchanged. Scored afresh: `round3.md` as amended by
+`round4.md` (round 4 wins), with the 20 Chrome mockups in `mockups/round4/`
+and the 20 Blitz renders in `mockups/round4/blitz/`. Evaluator: independent
+of the design rounds. The baseline section above is not changed.
+
+Evidence class. The Blitz PNGs are real-renderer screenshots of static
+HTML. I compared all 20 pairs: same size, 0.3–1.7 % of pixels differ (glyph
+edges only). They count as real-renderer evidence for static rendering
+(C6, C9, parts of C10 and C11). They are not evidence for frame time, a live
+PTY, input, roles or the reducer. No criterion that needs behaviour passes
+75 % on them.
+
+Points are the level arithmetic of rubric §1 rule 4 with no extra rounding;
+only the total is rounded.
+
+**Total: 67 / 100 (66.9) — "sound; ship behind a switch" (band 60–74).**
+Baseline: 51. Change: +16.
+
+### R4.1 Scores
+
+| # | Criterion | Points | Max | Level | Justification |
+|---|-----------|--------|-----|-------|---------------|
+| C1 | Core-job efficiency | 10.5 | 14 | 75 % | 16 within limit, 11 at target, none failed, S1–S7 all verified. S10 and S13 unverified; S2, S4, S12 above target. 100 % needs all 16 at target in the running app. |
+| C2 | Error prevention and safety | 7.5 | 12 | 50 % + step | `Enter` is fixed and "Will send …" is drawn. Stops 75 %: menu keys `1` `2` `3` and `i` equal answer-path keys, so a missed `,` turns `,` `2` `Enter` into "send option 2", and §5.7 and registry test 3 say this cannot happen; the return to the shell after a short-pane send is guarded by 0.8 s only. |
+| C3 | Glanceability and information scent | 5.6 | 9 | 50 % + step | T2 and T3 pass; kind and age on every queue reference; reason on the item. Counts do not agree everywhere: `05` shows `+72` where the rule gives `+73`; `11` lists a skipped item as "still in the queue", round 3 §4.3 says it is out; "99 rows" is 84 session rows. |
+| C4 | Interruption handling in a terminal | 6.8 | 9 | 75 % | All five points defined and drawn; S5 = 4.5; one chord defers; yes/no answered over the pane with the grid unchanged. 100 % needs S4 at target (7.5 against 5) and a live PTY. |
+| C5 | Consistency of the key model | 3.0 | 8 | 25 % + step | Applied as written: type (b) counts every key that differs bare and after the menu key, and there are 18. Three type (c) conflicts remain. None pairs a harmless act with a destructive one (the step). |
+| C6 | Density and use of space | 5.0 | 8 | 50 % + step | 1024, 1440, 1920, 760, zoom 200 %, three panes and 2,000 sessions are drawn, in Blitz too. Stops 75 %: prose lines are 114–121 characters at 1440 and 1920 (limit 110; the spec says "about 105"). |
+| C7 | Recovery and undo | 5.3 | 7 | 75 % | S7 = 2, S13 = 1; `Ctrl+Z` for every housekeeping act; Handled list drawn and kept over a restart. No cancel window; `Ctrl+Z` ends at the next act; nothing verified in the app. |
+| C8 | Learnability and discoverability | 5.3 | 7 | 75 % | Chips drop whole with `all actions (+n)` at 1024, 760 and 200 %; rows are built from the real answer set; queue order is stated on the item. The move from the old layout is thin (aliases and one toast). 100 % needs users. |
+| C9 | Visual hierarchy and clarity | 5.3 | 7 | 75 % | At 25 % size the decision card, the tinted kind head and the red strip lead. Blemishes: three blues (focus, review, kind head); question and `y`/`n` shown three times; a hole in the right column. Light theme drawn once, so not 100 %. |
+| C10 | Accessibility | 5.3 | 7 | 75 % | I recomputed every pair in `tokens.cjs` plus 50 pairs it does not list: all text ≥ 4.9, all marks ≥ 3.9, in both themes. Six mark shapes. 11 px minimum. One open item of the list: roles are unverified in Blitz. |
+| C11 | Feasibility, performance, scope | 4.4 | 7 | 50 % + step | Static Blitz render of all 20 screens with node counts (≤ 908) and one renderer difference found and designed around. No app frame time, no live terminal or peek prototype. PLAN.md is still nine phases and now contradicts round 4. |
+| C12 | Empty, error and edge states | 3.1 | 5 | 50 % + step | 9–10 of the ten check states have text and a key; no false all-clear. Only 3 of the ten are drawn (queue empty, filter hides the queue, not sent as a strip row); 75 % needs 4. |
+| | **Total** | **66.9** | **100** | | |
+
+### R4.2 Change against the baseline
+
+| # | Baseline | Round 4 | Delta | One line |
+|---|----------|---------|-------|----------|
+| C1 | 5 | 10.5 | +5.5 | Six failures to none: S4, S5, S7, S8, S12, S13 all have a path now. |
+| C2 | 7 | 7.5 | +0.5 | `Enter` and the chips are fixed; a new slip path (menu digits) and a time-only guard at the shell keep it under 75 %. |
+| C3 | 5 | 5.6 | +0.6 | Oldest age, kind tags and one total added; three small disagreements remain. |
+| C4 | 4 | 6.8 | +2.8 | The strip is fully designed; answer-in-place exists. |
+| C5 | 3 | 3.0 | 0 | The dangerous collisions are gone, but the count of bare-against-menu keys did not fall, and that count sets the level. |
+| C6 | 4 | 5.0 | +1.0 | All sizes drawn; held back by one measurable clause (line length). |
+| C7 | 3 | 5.3 | +2.3 | Way back after an answer, undo for all housekeeping, Handled list. |
+| C8 | 5 | 5.3 | +0.3 | Labels never cut; order explained. The baseline was rounded up. |
+| C9 | 5 | 5.3 | +0.3 | Banner, mode badge and card position fixed. The baseline was rounded up. |
+| C10 | 3 | 5.3 | +2.3 | Tokens pass in both themes; shapes differ; sizes fixed; timing has a preference. |
+| C11 | 4 | 4.4 | +0.4 | Static renderer evidence added; scope grew and the plan was not revised. |
+| C12 | 3 | 3.1 | +0.1 | More states in text, false all-clear closed; too few of the ten are drawn. |
+
+### R4.3 Scenario counts (my recount)
+
+| # | Path | Mine | Designer | Target / limit | Result |
+|---|------|------|----------|----------------|--------|
+| S1 | `y` `Enter` | 2 | 2 | 2 / 3 | at target |
+| S2 | (`y` `Enter`) × 3, two holds | 8 | 8 | 7 / 9 | within limit |
+| S3 | `i`, 10 characters, `Enter` | 12 | 12 | 12 / 13 | at target |
+| S4 | `Ctrl+Shift+Space` `p` `j` `j` `Shift+A` `y` `Esc` | 7.5 | 7.5 | 5 / 8 | within limit |
+| S5 | `Ctrl+Shift+Enter` `y` `Enter`, one hold at the shell | 4.5 | 4.5 | 5 / 7 | at target |
+| S6 | `Ctrl+P`, 4 characters, `Alt+Enter` | 6 | 6 | 6 / 8 | at target (rests on one table cell, §5.6) |
+| S7 | `Esc` `i` | 2 | 2 | 2 / 5 | at target |
+| S8 | `Shift+O`, then `t` when the pane is not on its terminal | 1–2 | 1 | 3 / 5 | at target |
+| S9 | `Ctrl+K` | 1 | 1 | 1 / 2 | at target |
+| S10 | `,` `s`, move, then `Space` `Shift+J` × 7 `a` `y`, or `a` × 8 | 12 at best | ≥ 12 | 8 / 12 | within limit, unverified |
+| S11 | `,` `f` | 2 | 2 | 2 / 3 | at target |
+| S12 | `Ctrl+P`, 4 characters, `Enter` | 6 | 6 | 4 / 7 | within limit |
+| S13 | `Ctrl+Z` | 1 | 1 | 1 / 2 | within limit, unverified |
+| S14 | click the option, click `Enter send` | 2 | 2 | 2 / 3 | at target |
+| S15 | `y` `Enter`; facts are on screen in `17` | 2 | 2 | 4 / 6 | at target |
+| S16 | `,` `s`; repository heads carry five counts in `12` | 2 | 2 | 2 / 4 | at target |
+
+At target: 11 (S1, S3, S5, S6, S7, S8, S9, S11, S14, S15, S16). Within
+limit: 16. Failed: 0. Unverified: S10, S13.
+
+Notes on the two unverified rows:
+
+- S10. The fixture gives no position. The cheapest plausible path is 12 and
+  needs the eight rows to be visible and the selection to reach the first
+  one with a click. In the lens as drawn (`12-lens-sessions.png`) every
+  quiet row is folded and at most five old rows are next to each other, so
+  the real cost is 13–15: one more key fails it.
+- S13. A snooze advances the stage, and an advance starts the 0.8 s hold in
+  which keys are dropped (UX.md; round 4 §3.3). Round 4 does not say that
+  `Ctrl+Z` is exempt. If it is not, the count is 2.
+
+Timed checks: T1 pass. T2 pass. T3 pass (a stuck item on the stage is not
+drawn). T4 pass for stage items; not for the return to the shell after a
+short-pane send, which rests on 0.8 s alone.
+
+### R4.4 Ranked gaps
+
+Ranked by points at stake, then by cost to close. "To 75 %" is design work;
+the rest needs the app.
+
+| Rank | Gap | Criterion | Points at stake | Evidence | What closes it |
+|------|-----|-----------|-----------------|----------|----------------|
+| H1 | Two key sets. 18 keys mean one thing bare and another after `,`: `p` `f` `e` `o` `i` `t` `w` `z` `1`–`3` `,` on a session, and `s` `l` `u` `c` `k` `r` `v` `h` `d` in a lens or on a PR. Three conflicts between sections: (1) §5.7 says `z` is the same bare and in the menu, but menu `z` is "later, nothing is snoozed" (§3.4) and bare `z` snoozes (`07`, `10`); (2) rule 5, §5.7 and registry test 3 say no menu key selects an answer, but `1` `2` `3` do and `i` opens the reply; (3) `[` `]` page the facts (§5.4) and page options above five (§4) on the same item. Also `Shift+K` is "keep" on a config change and "mark range" in a lens. | C5 | 3 to 75 %, 5 in all | `round4.md` §3.4, §4, §5.3, §5.4, §5.5, §5.7; `10-menu-arrival.png` | Give menu entries keys that have no bare meaning in any object scope, or the same key as the bare act; at most three left, each shown. Go to pane by `Tab` only. "Later" gets its own letter. Options page with other keys than `[` `]`. Then add the five registry tests. |
+| H2 | Counts are not confirmed in the app, and five scenarios miss target: S2 8/7, S4 7.5/5, S12 6/4, S10 and S13 unverified. | C1 | 3.5 | R4.3 | A "stale" fold that `Space` marks whole (S10). State that `Ctrl+Z` is live in the hold (S13). A menu or strip key for "ready PRs" that lands on the lens with `Esc` back (S4). `,` `q` plus a row number (S12). Then replay all 16 in the running app. |
+| H3 | An answer can leave by one slip. Intended `,` `2` `Enter` (go to pane 2, open the row): if `,` does not register, `2` selects option 2 and `Enter` sends it. After a short-pane send the pane closes by itself and the shell gets the keys after 0.8 s; a late habit `Enter` runs a half-typed command line (`07`, `08`). The strip renames itself when its item is handled elsewhere, and `Ctrl+Shift+Enter` then opens another item with live answer keys and no hold. Confirms for terminate and archive accept `y`, the most used answer key. | C2 | 1.5 to 75 %, 4.5 in all | `round4.md` §3.1, §3.3, §5.1 rule 5, §5.3; UX.md hold rules | Remove digits and `i` from the menu. Keep the short pane open with `sent` until a key that is not an answer key, as the default there. Start a hold on the chord when the strip's item changed in the last 0.8 s. Then run the fuzz test and show it in the app. |
+| H4 | Line length. Recap and PR description lines are 114, 120 and 121 characters at 1440 and 1920; the rubric limit is 110. The fleet table head in `15` overlaps ("repository" over "need you") in Chrome and in Blitz. Not drawn: the short pane under 560, a lens at 1920, 760 or 200 %. `15` is close to 15 % empty. | C6 | 1 to 75 %, 3 in all | `01`, `03`, `15` PNGs; `stage.css` `.prose{max-width:760px}` | Cap prose at 700 px or by characters; fix the table head; draw the missing four. With that, the Blitz set already supplies the 100 % evidence. |
+| H5 | Plan and proof. PLAN.md is nine phases with daily use after phase 4, and still names the kind banner, the double hold, `sent ✓`, `/` as the command field and `StagePrev`. Round 4 adds the short pane, Handled, `Shift+O` and a diff view. The Blitz numbers are one cold frame of static HTML. | C11 | 2.6 | `PLAN.md` phases 2, 3, 5, 6; `round4.md` §12, §14 items 6–8 | Rewrite the plan to three phases to daily use (Triage; Queue and Sessions lens; two panes with the strip). Measure frame time in the app for Triage, a 3-column lens with a live peek, and the short pane over a live terminal. |
+| H6 | Small disagreements. `05-recovery-back.png` shows `+72`; total 74, nothing of the queue on stage, one shown, so `+73` (compare `08`: 75 and `+74`). `11` Handled: "skipped … still in the queue: position 31" against round 3 §4.3. `12` is called 99 rows and says itself "84 shown as rows". "asks" in the Line is "need you" in the Sessions lens and the fleet table. The Line in `14` hides asks and stuck, which §6 says are never dropped. A stuck item on the stage is not drawn. `× 4` is not explained on screen. | C3 | 1.1 to 75 %, 3.4 in all | PNGs `05`, `08`, `11`, `12`, `14`; `round4.md` §6 | Put `+n` in the `data.cjs` check; pick one word; decide whether a skipped item counts; draw a stuck item; write "ask, waited 19h" in words. |
+| H7 | S4 costs 7.5 and nothing is proven with a live PTY. The short pane covers the top rows, which a full-screen program uses. `Ctrl+Shift+Enter` and `Ctrl+Shift+Z` are unchecked against the kitty keyboard protocol. | C4 | 2.2 | `round4.md` §3.3, §14 items 2, 9, 10 | See H2 for S4. Prototype the strip and the short pane over a live terminal in the app; test in one terminal program that uses the kitty protocol. |
+| H8 | Three of the ten edge states are drawn. Text only: answered elsewhere, all sources down, more than five options, long question, the only item skipped, approve refused, two Neil items, terminal dead. A long question text has no rule (only long options have). | C12 | 0.6 to 75 %, 1.9 in all | `round4.md` §9; `13`, `14`, `09` PNGs | Draw four more through Blitz: sources down, eight options with a long one, approve refused, answered elsewhere. |
+| H9 | Roles are unverified in Blitz; no screen-reader test; the light theme is drawn for one screen. Line kind tags are 18 px high and round 3 §4.6 makes each Line segment a click target. | C10 | 1.7 | `round4.md` §8.5, §14 items 5, 12 | Prove `role=alert` on the strip in the spike; state the hit height of Line segments; render all 20 pages light. |
+| H10 | No cancel window before an answer leaves. `Ctrl+Z` works only until the next act; after that the way back is `,` `q`, move to Handled, `Enter`, the act's key. "Leave settings" has no stated way back. | C7 | 1.7 | `round4.md` §2, §9 G13 | An opt-in 2 s cancel window; `Ctrl+Z` steps back through the last few housekeeping acts; verify in the app. |
+| H11 | The move from the classic layout is one toast and a set of aliases, several of which round 4 removes. `Shift+P` and `Ctrl+Shift+P` are the only way out of `14` and are not in the round 4 key tables. Panes 2 and 3 in `06` and `16` have no `,` chip though §4 says it is never dropped. | C8 | 1.7 | `round4.md` §5.2; `14`, `16` PNGs | A table old chord → new place; add the two chords to §5.2; then test S1, S6, S9 with three new users. |
+| H12 | Three blues: focus and selection, the review mark, the kind head. The question and its keys are shown three times in Triage. | C9 | 1.7 | `03`, `06`, `01` PNGs | Give the kind head its own hue or a neutral ground with the boxed word; drop the "Nothing selected `y` or `n`" key caps when the action row shows them. |
+
+### R4.5 Path to 75 and beyond
+
+H1, H3, H4, H6 and H8 are design work only: about +7, to about 74. H5 (plan)
+adds about 1. Past 80 needs the running app: scenario replay (H2), a live
+PTY under the strip (H7), the fuzz and registry tests (H1, H3) and roles
+(H9).
