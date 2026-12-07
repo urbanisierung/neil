@@ -228,16 +228,30 @@ async fn not_resumable_keeps_record_with_reason() {
     assert!(es.iter().all(|e| !e.resumable));
 }
 
-async fn resumed_args(h: &H, id: &neil_core::SessionId) -> Vec<String> {
+/// A restart: copy the spawned session's stored launch info onto a row that is Running with
+/// no live PTY (as `leave_behind` does), recover it and resume it. Returns the resume args.
+async fn resumed_args(h: &H, spawned: &neil_core::SessionId) -> Vec<String> {
+    let i = h.db.resume_info(spawned).unwrap().unwrap();
+    let mut row = h.db.get_session(spawned).unwrap();
+    row.id = "22222222-2222-7222-8222-222222222222".parse().unwrap();
+    row.status = SessionStatus::Running;
+    h.db.insert_session(&row).unwrap();
+    h.db.set_resume_claude_id(&row.id, row.id.as_str()).unwrap();
+    h.db.set_resume_proc(&row.id, 4242, Some(99)).unwrap();
+    h.db.set_resume_launch(&row.id, i.model.as_deref(), &i.allowed_tools)
+        .unwrap();
     h.o.recover().await.unwrap();
-    h.o.resume(id).await.unwrap();
-    h.fake
+    h.o.resume(&row.id).await.unwrap();
+    let args = h
+        .fake
         .spawned()
         .into_iter()
-        .rfind(|s| s.session_id == *id)
+        .rfind(|s| s.session_id == row.id)
         .unwrap()
         .extra
-        .args
+        .args;
+    assert_eq!(args[..2], ["--resume".to_string(), row.id.to_string()]);
+    args[2..].to_vec()
 }
 
 #[tokio::test]
@@ -261,8 +275,6 @@ async fn resume_passes_stored_model_and_allowed_tools() {
     assert_eq!(
         resumed_args(&h, &id).await,
         [
-            "--resume",
-            id.as_str(),
             "--model",
             "haiku",
             "--allowedTools",
@@ -280,5 +292,5 @@ async fn resume_without_stored_model_is_unchanged() {
     let id = h.o.spawn(local(root.path())).await.unwrap();
     let i = h.db.resume_info(&id).unwrap().unwrap();
     assert_eq!((i.model, i.allowed_tools.is_empty()), (None, true));
-    assert_eq!(resumed_args(&h, &id).await, ["--resume", id.as_str()]);
+    assert!(resumed_args(&h, &id).await.is_empty());
 }
