@@ -546,6 +546,7 @@ fn Main() -> Element {
             crate::perf::set_enabled(true);
         }
         let mut st = UiState {
+            layout: crate::model::layout_of(&h.cfg),
             profiles: crate::profiles::tags(&h.cfg),
             profile: h.orch.active_profile(),
             profile_pinned: neil_core::config::instance().is_some(),
@@ -747,6 +748,7 @@ fn Main() -> Element {
                 if super::cfg_applied() != applied_seen {
                     applied_seen = super::cfg_applied();
                     let mut st = ui.write();
+                    st.layout = crate::model::layout_of(&h.cfg);
                     st.profiles = crate::profiles::tags(&h.cfg);
                     st.profile = h.orch.active_profile();
                     if st.toast.is_none() {

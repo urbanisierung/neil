@@ -48,6 +48,7 @@ pub mod setup;
 pub mod shells;
 pub mod slack_thread;
 pub mod slash;
+pub mod stage;
 pub mod table;
 pub mod termkeys;
 pub mod textfield;

@@ -414,6 +414,9 @@ pub fn where_label(w: Where, counts: (usize, usize)) -> String {
 
 #[derive(Debug, Default)]
 pub struct UiState {
+    /// The shell in use (`global.layout`, `NEIL_LAYOUT`): read once at start and on config
+    /// reload ([`resolve_layout`]), never per frame.
+    pub layout: LayoutKind,
     /// Rail head filter and the (local, cloud) counts it is computed from (§3.2).
     pub where_filter: Where,
     pub where_counts: (usize, usize),
@@ -908,6 +911,55 @@ pub fn age_shown(secs: u64) -> (u8, u64) {
         3600..86400 => (2, secs / 3600),
         _ => (3, secs / 86400),
     }
+}
+
+/// Which shell the window shows. `Classic` is the rail + center + inspector; `Stage` is the
+/// round 3 stage (docs/design/redesign/round3.md).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LayoutKind {
+    #[default]
+    Classic,
+    Stage,
+}
+
+impl LayoutKind {
+    /// `classic` or `stage`, case-insensitive, surrounding spaces ignored.
+    pub fn parse(s: &str) -> Option<Self> {
+        let s = s.trim();
+        if s.eq_ignore_ascii_case("classic") {
+            Some(Self::Classic)
+        } else if s.eq_ignore_ascii_case("stage") {
+            Some(Self::Stage)
+        } else {
+            None
+        }
+    }
+}
+
+impl From<neil_core::config::UiLayout> for LayoutKind {
+    fn from(l: neil_core::config::UiLayout) -> Self {
+        match l {
+            neil_core::config::UiLayout::Classic => Self::Classic,
+            neil_core::config::UiLayout::Stage => Self::Stage,
+        }
+    }
+}
+
+/// The layout a config asks for, with `NEIL_LAYOUT` applied. Read at start and on reload.
+pub fn layout_of(cfg: &neil_core::config::Config) -> LayoutKind {
+    resolve_layout(cfg.global.layout.into(), env_layout().as_deref())
+}
+
+/// The layout for a config value and the `NEIL_LAYOUT` value (`None` when unset): the
+/// environment wins; an invalid environment value is ignored. Pure: callers read the
+/// environment once ([`env_layout`]) at start and on reload.
+pub fn resolve_layout(cfg: LayoutKind, env: Option<&str>) -> LayoutKind {
+    env.and_then(LayoutKind::parse).unwrap_or(cfg)
+}
+
+/// The raw `NEIL_LAYOUT` value, if set and valid unicode.
+pub fn env_layout() -> Option<String> {
+    std::env::var("NEIL_LAYOUT").ok()
 }
 
 pub struct Layout;
