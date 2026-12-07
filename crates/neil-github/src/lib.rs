@@ -5,6 +5,7 @@ pub mod ext_prs;
 pub mod gh;
 pub mod policy;
 pub mod pr_task;
+pub mod pr_watch;
 pub mod review_flow;
 pub mod routing;
 pub mod tracker;

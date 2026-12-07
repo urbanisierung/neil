@@ -388,7 +388,7 @@ pub enum PrSearchRole {
 pub const SEARCH_PRS_FIELDS: &str = "number,repository,title,url,author,state,isDraft,updatedAt";
 
 /// Fields requested by `GhPrView`. Fixed; never config-driven.
-pub const PR_VIEW_FIELDS: &str = "number,url,state,isDraft,reviewDecision,reviewRequests,autoMergeRequest,mergeable,mergeStateStatus,author,headRefOid,comments,title,additions,deletions,headRefName";
+pub const PR_VIEW_FIELDS: &str = "number,url,state,isDraft,reviewDecision,reviewRequests,autoMergeRequest,mergeable,mergeStateStatus,author,assignees,headRefOid,comments,title,additions,deletions,headRefName";
 
 /// Fields requested by `GhPrListLabeled`. Fixed; never config-driven.
 pub const WATCH_LIST_FIELDS: &str = "number,title,url,author,assignees,isDraft,headRefOid,updatedAt,mergeable,mergeStateStatus,reviewDecision,state";

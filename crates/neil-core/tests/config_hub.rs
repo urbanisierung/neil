@@ -307,3 +307,32 @@ fn cloud_env_id_shape() {
         "{e:?}"
     );
 }
+
+#[test]
+fn pr_watch_source_needs_label_repos_and_a_sane_interval() {
+    let bad = r#"[[environments]]
+id="default"
+cloud_env_id="e"
+[[source]]
+id="w"
+kind="pr_watch"
+label="-x"
+every_secs=5
+"#;
+    let e = check(&neil_core::config::load_str(bad).unwrap()).unwrap_err();
+    let t = format!("{e:?}");
+    assert!(
+        t.contains("label") && t.contains("repos") && t.contains("every_secs"),
+        "{t}"
+    );
+    let ok = r#"[[environments]]
+id="default"
+cloud_env_id="e"
+[[source]]
+id="w"
+kind="pr_watch"
+repos=["acme/api"]
+label="ready to merge"
+"#;
+    check(&neil_core::config::load_str(ok).unwrap()).unwrap();
+}

@@ -24,7 +24,7 @@ pub use backup::{
 pub use db::{Db, StorageError, private_data_dir, use_lock_path};
 pub use diary::{LearningRow, SessionSummaryRow, TopicRow};
 pub use groups::{GroupId, GroupRow, GroupSource};
-pub use hub::ExtPrRow;
+pub use hub::{ExtPrRow, WatchPrRow};
 pub use ingest::Ingest;
 pub use limits::{LimitRow, LimitSnapshot, UsageHourRow};
 pub use migrate::migrate;

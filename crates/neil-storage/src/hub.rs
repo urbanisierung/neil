@@ -1,4 +1,5 @@
-//! `ext_prs` (PRs the user authored or must review, outside Neil sessions) and `ui_kv`.
+//! `ext_prs` (PRs the user authored or must review, outside Neil sessions), `watch_prs`
+//! (labelled PRs of watched repositories) and `ui_kv`.
 use crate::{Db, Result};
 use rusqlite::{OptionalExtension, params};
 
@@ -17,7 +18,93 @@ pub struct ExtPrRow {
     pub fetched_at: i64,
 }
 
+/// One watched PR (`watch_prs`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WatchPrRow {
+    pub repo: String,
+    pub number: u64,
+    /// Id of the `pr_watch` source that found it.
+    pub source: String,
+    pub title: String,
+    pub url: String,
+    pub author: String,
+    /// Authored by the signed-in user, or the user is an assignee.
+    pub mine: bool,
+    pub draft: bool,
+    pub head_sha: String,
+    pub ready: bool,
+    /// Why not ready: fixed wording joined by `"; "`; empty when ready.
+    pub reasons: String,
+    pub updated_at: i64,
+    pub fetched_at: i64,
+}
+
 impl Db {
+    pub fn upsert_watch_pr(&self, p: &WatchPrRow) -> Result<()> {
+        self.conn().execute(
+            "INSERT INTO watch_prs(repo,number,source,title,url,author,mine,draft,head_sha,ready,reasons,updated_at,fetched_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+             ON CONFLICT(repo,number) DO UPDATE SET source=excluded.source,title=excluded.title,url=excluded.url,
+               author=excluded.author,mine=excluded.mine,draft=excluded.draft,head_sha=excluded.head_sha,
+               ready=excluded.ready,reasons=excluded.reasons,updated_at=excluded.updated_at,fetched_at=excluded.fetched_at",
+            params![
+                p.repo, p.number as i64, p.source, p.title, p.url, p.author, p.mine as i64,
+                p.draft as i64, p.head_sha, p.ready as i64, p.reasons, p.updated_at, p.fetched_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Every watched PR: ready first, then newest `updated_at`.
+    pub fn list_watch_prs(&self) -> Result<Vec<WatchPrRow>> {
+        let c = self.rconn();
+        let mut st = c.prepare_cached(
+            "SELECT repo,number,source,title,url,author,mine,draft,head_sha,ready,reasons,updated_at,fetched_at
+             FROM watch_prs ORDER BY ready DESC, updated_at DESC, repo, number",
+        )?;
+        let rows = st
+            .query_map([], |r| {
+                Ok(WatchPrRow {
+                    repo: r.get(0)?,
+                    number: r.get::<_, i64>(1)? as u64,
+                    source: r.get(2)?,
+                    title: r.get(3)?,
+                    url: r.get(4)?,
+                    author: r.get(5)?,
+                    mine: r.get::<_, i64>(6)? != 0,
+                    draft: r.get::<_, i64>(7)? != 0,
+                    head_sha: r.get(8)?,
+                    ready: r.get::<_, i64>(9)? != 0,
+                    reasons: r.get(10)?,
+                    updated_at: r.get(11)?,
+                    fetched_at: r.get(12)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Drop rows of `repo` not seen since `fetched_before` (closed, unlabelled); returns how many.
+    pub fn prune_watch_prs(&self, repo: &str, fetched_before: i64) -> Result<usize> {
+        Ok(self.conn().execute(
+            "DELETE FROM watch_prs WHERE repo=?1 AND fetched_at<?2",
+            params![repo, fetched_before],
+        )?)
+    }
+
+    /// Drop rows of repositories no longer watched.
+    pub fn retain_watch_repos(&self, repos: &[String]) -> Result<usize> {
+        let all = self.list_watch_prs()?;
+        let mut n = 0;
+        for r in all.iter().filter(|r| !repos.contains(&r.repo)) {
+            n += self.conn().execute(
+                "DELETE FROM watch_prs WHERE repo=?1 AND number=?2",
+                params![r.repo, r.number as i64],
+            )?;
+        }
+        Ok(n)
+    }
+
     pub fn upsert_ext_pr(&self, p: &ExtPrRow) -> Result<()> {
         self.conn().execute(
             "INSERT INTO ext_prs(repo,number,role,title,url,author,state,draft,updated_at,fetched_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)

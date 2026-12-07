@@ -140,8 +140,9 @@ impl<E: Exec> Runner<E> {
         if v["headRefOid"].as_str() != Some(head) {
             return Ok(Some("head changed since it was checked".into()));
         }
-        let author = crate::ready::author_login(v);
-        if me.is_empty() || author.is_empty() || author.eq_ignore_ascii_case(me) {
+        // Mine = author or assignee; GitHub refuses a self-approve anyway.
+        if crate::ready::author_login(v).is_empty() || crate::ready::is_mine(v, me) || me.is_empty()
+        {
             return Ok(Some("own pull request (or author unknown)".into()));
         }
         let mut f = crate::ready::facts_from_view(v);

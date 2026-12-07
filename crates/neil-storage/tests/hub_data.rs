@@ -20,8 +20,8 @@ fn usage(day: &str, model: &str, side: bool, input: u64) -> UsageDayRow {
 #[test]
 fn fresh_and_v7_databases_reach_latest_and_rerun_is_noop() {
     let mut c = rusqlite::Connection::open_in_memory().unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 17);
-    assert_eq!(migrate(&mut c).unwrap(), 17);
+    assert_eq!(migrate(&mut c).unwrap(), 18);
+    assert_eq!(migrate(&mut c).unwrap(), 18);
     // a database at version 7
     let mut c = rusqlite::Connection::open_in_memory().unwrap();
     for sql in [
@@ -36,8 +36,8 @@ fn fresh_and_v7_databases_reach_latest_and_rerun_is_noop() {
         c.execute_batch(sql).unwrap();
     }
     c.pragma_update(None, "user_version", 7).unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 17);
-    assert_eq!(migrate(&mut c).unwrap(), 17);
+    assert_eq!(migrate(&mut c).unwrap(), 18);
+    assert_eq!(migrate(&mut c).unwrap(), 18);
     for t in ["usage_day", "usage_file", "topics", "ext_prs", "ui_kv"] {
         c.query_row(&format!("SELECT count(*) FROM {t}"), [], |r| {
             r.get::<_, i64>(0)
@@ -372,4 +372,40 @@ fn diary_edits_and_lists() {
     assert_eq!(db.list_session_summaries().unwrap().len(), 1);
     assert!(db.delete_session_summary("s1").unwrap());
     assert!(db.session_summary("s1").unwrap().is_none());
+}
+
+#[test]
+fn watch_prs_upsert_list_prune() {
+    let t = tempfile::tempdir().unwrap();
+    let db = neil_storage::Db::open(&t.path().join("n.db")).unwrap();
+    let row = |n: u64, ready: bool, at: i64| neil_storage::WatchPrRow {
+        repo: "acme/api".into(),
+        number: n,
+        source: "watch".into(),
+        title: format!("PR {n}"),
+        url: format!("https://github.com/acme/api/pull/{n}"),
+        author: "alice".into(),
+        mine: n == 2,
+        draft: false,
+        head_sha: "a".repeat(40),
+        ready,
+        reasons: if ready {
+            String::new()
+        } else {
+            "behind base".into()
+        },
+        updated_at: n as i64,
+        fetched_at: at,
+    };
+    db.upsert_watch_pr(&row(1, false, 10)).unwrap();
+    db.upsert_watch_pr(&row(2, true, 10)).unwrap();
+    db.upsert_watch_pr(&row(1, true, 20)).unwrap();
+    let l = db.list_watch_prs().unwrap();
+    assert_eq!(l.len(), 2);
+    assert!(l.iter().all(|r| r.ready));
+    assert!(l.iter().any(|r| r.mine));
+    assert_eq!(db.prune_watch_prs("acme/api", 20).unwrap(), 1);
+    assert_eq!(db.list_watch_prs().unwrap()[0].number, 1);
+    assert_eq!(db.retain_watch_repos(&["other/x".into()]).unwrap(), 1);
+    assert!(db.list_watch_prs().unwrap().is_empty());
 }
