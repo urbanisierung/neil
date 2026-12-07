@@ -492,3 +492,167 @@ G1, G2, G3 (text), G7 and G8 are one pass over the document and four
 pages: about +6, to about 78. G5 needs the probe of PLAN 2.0. Past 85 needs
 the running app: the replay (G4), the fuzz test with the completed
 allow-list, a live PTY, roles.
+
+## Round 7
+
+Rubric: `rubric.md` with the §5 addendum; not changed. Scored afresh:
+`round3.md` as amended by `round4.md` … `round7.md` (later wins),
+`no-terminal.md` as folded in, `PLAN.md`, the 49 pages of
+`mockups/round7/` and the 12 unchanged pages of `mockups/round6/`.
+Evaluator: independent of the design rounds. Earlier sections are not
+changed.
+
+How I checked. I listed every key cap of all 61 pages from the HTML and
+opened 10 Blitz PNGs (`09` `24` `42` `44` `56` `57` `58` `59` `60` `61`).
+I re-added the counts of `counts-cloud.md` (all give 2,000). I traced my
+own typed streams through every scope, including two-line streams,
+`Shift` words, non-Latin layouts and a stream that crosses a focus change.
+I read `gui/app.rs:2251–2402, 2576–2607`, `keymap.rs:11–119`,
+`termkeys.rs:18–141`, and, after `cargo fetch`,
+`blitz-shell-0.3.0-beta.6/src/window.rs:695–740`,
+`winit-win32-0.31.0-beta.4/src/event_loop.rs:1922–1937`,
+`winit-appkit` `view.rs`, `winit-common` `xkb/state.rs`,
+`dioxus-native` `dioxus_application.rs:259–261`. Nothing ran on macOS or
+Windows; nothing ran in the app.
+
+Evidence class, as before: Blitz PNGs are real-renderer evidence for
+static rendering only.
+
+**Total: 73 / 100 (73.35).** Round 6: 72 (71.9). Change: +1.45. Band:
+"sound; ship behind a switch".
+
+The specification is clearly better: G1, G3, G6, G7 and G8 are closed in
+the text, and I found no destroy-by-typing path. The total moves little
+because the pages do not follow the text in four places (R7.3 H1–H4), and
+two of them hit rules that the rubric scores hard: a dead chip on the
+object of S18 and S24, and a block of polled data without its source age.
+All four are drawing fixes: with them the total is about 77.
+
+### R7.1 Scores
+
+| # | Criterion | Points | Max | Level | Delta | Justification |
+|---|-----------|--------|-----|-------|-------|---------------|
+| C1 | Core-job efficiency | 8.75 | 14 | 50 % + step | 0 | 23 of 25 within limit, 19 at target, 2 failed. The K5 conflict is gone: S4 = 7.5, S6 = 6, S22 = 6. But `45` `54` `56` draw `Shift+O PR beside` on the hosted ask whose Facts say "PR none yet". Rubric §5: a drawn key that does nothing on the object in that state fails the scenario. That object is the end of S18 and S24. 75 % needs none failed. |
+| C2 | Error prevention and safety | 9.0 | 12 | 75 % | +1.5 | Every clause of 75 % holds now: I7 has one wording, T2 / T5 agree, dialogs have a commit key, `Shift+S` asks, `Ctrl+Enter` is held back in terminal focus (possible: `termkeys.rs:114` sends `\r`, and no kitty / CSI u mode exists). No step up: the new focus-gain clause of T3 (H5), key repeat on `Shift`+arrow and on the away card's `Enter` is not specified, K2 maps a bare non-ASCII letter to an answer key (H8). |
+| C3 | Glanceability and information scent | 5.6 | 9 | 50 % + step | 0 | T2, T3, T5 pass; sums agree; Changed and Commits have their age; the age rule is sound (§2.2). T6 still fails on one block: Facts on `42` `51` reads `cloud 12s ago` and holds PR and Diff, which are GitHub data; §2.1 says "the sources of the rows shown". `57` writes `+12 other` at 720 px (§6.1: kinds above 700 px), the defect of round 6 `53` on a new page. `58` has no Line. |
+| C4 | Interruption handling in a terminal | 6.75 | 9 | 75 % | 0 | Unchanged in substance. The held-back `Ctrl+Enter` and its strip row (`09`) are good. S5 = 4.5, S23 = 3.5. 100 % needs S4 at target and a live PTY. |
+| C5 | Consistency of the key model | 5.0 | 8 | 50 % + step | 0 | Type (b) 0, type (c) 0 (was 3). Six exceptions remain: (a) `Enter`; `Shift+X`; `Down` = `j` in a lens but `Shift+Down` snoozes while `Shift+J` extends marks. (d) `24` draws `/` `]` `Shift+O` `Down` hints in a locked pane, against §5.4; `09` draws `End live` in terminal focus, against N1 and registry test 7. (e) `Shift+O PR beside` with no PR. 75 % needs at most 3 and no (d). |
+| C6 | Density and use of space | 7.0 | 8 | 75 % + step | 0 | Cloud pages at 200 % exist (`57` `58`); two columns remove the empty card. Not 100 %: `57` and `58` carry the two Line defects above; at 200 % the Activity block shows 1 of 16 rows. |
+| C7 | Recovery and undo | 6.1 | 7 | 75 % + step | 0 | S7 = 2, S13 = 1, S20 = 1. Snooze by marks is one key now; whether it is one entry on the eight-deep stack is not said. Not run. |
+| C8 | Learnability and discoverability | 5.25 | 7 | 75 % | 0 | First-run card now states T3 and the arrow family. `Shift+Down` against "extend the selection" is accepted by the design, not solved. No users. |
+| C9 | Visual hierarchy and clarity | 5.25 | 7 | 75 % | 0 | `42` shows each fact once; `59` and `60` read well at 25 %. Light Blitz: `20` only in this round. |
+| C10 | Accessibility | 5.25 | 7 | 75 % | 0 | Tokens unchanged. Roles untested, no live region (the age timer makes that question larger, not smaller). |
+| C11 | Feasibility, performance, scope | 4.4 | 7 | 50 % + step | 0 | G5 is corrected on paper. New finding H6: blitz-shell acts on `Alt+D`, `Alt+H`, `Alt+T` by physical key before the app can stop it. Still no prototype with input, no frame time, no live PTY. |
+| C12 | Empty, error and edge states | 5.0 | 5 | 100 % | 0 | All fourteen states drawn in Blitz; `46` gives no false all-clear. |
+| | **Total** | **73.35** | **100** | | **+1.45** | |
+
+### R7.2 Scenario counts (my recount)
+
+| # | Path | Mine | Designer | Target / limit | Result |
+|---|------|------|----------|----------------|--------|
+| S1 | `y` `Enter` | 2 | 2 | 2 / 3 | at target |
+| S2 | (`y` `Enter`) × 3, two holds | 8 | 8 | 7 / 9 | within limit |
+| S3 | `i`, 10 characters, `Ctrl+Enter` | 12 | 12 | 12 / 13 | at target |
+| S4 | `Ctrl+Shift+Space` `Alt+R` `j` `j` `Shift+A` `Ctrl+Enter` `Esc` | 7.5 | 7.5 | 5 / 8 | within limit |
+| S5 | `Ctrl+Shift+L` `y` `Enter` `Esc` | 4.5 | 4.5 | 5 / 7 | at target |
+| S6 | `,`, 4 characters, `Alt+Enter` | 6 | 6 | 6 / 8 | at target |
+| S7 | `Esc` `i` | 2 | 2 | 2 / 5 | at target |
+| S8 | `Shift+O` | 1–2 | 1–2 | 3 / 5 | at target |
+| S9 | `Ctrl+K` | 1 | 1 | 1 / 2 | at target |
+| S10 | `Alt+S`, click the fold's box (2), `a`, `Ctrl+Enter` | 5 | 5 | 8 / 12 | at target |
+| S11 | `Alt+F` | 1 | 1 | 2 / 3 | at target |
+| S12 | `Alt+G`, click row 17 (2), `Enter` | 4 | 4 | 4 / 7 | at target |
+| S13 | `Ctrl+Z` | 1 | 1 | 1 / 2 | at target |
+| S14 | click the option, click `Enter send` | 2 | 2 | 2 / 3 | at target |
+| S15 | `y` `Enter` | 2 | 2 | 4 / 6 | at target |
+| S16 | `Alt+S` | 1 | 1 | 2 / 4 | at target |
+| S17 | `Enter` on the away card | 1 | 1 | 1 / 2 | at target |
+| S18 | `Enter`, hold, `Enter`, hold, `y`, `Enter` | 6 | 6 | 5 / 7 | **failed** (dead chip `Shift+O` on the hosted ask, `45`) |
+| S19 | nothing: "Set aside" row | 0 | 0 | 0 / 2 | at target |
+| S20 | `Ctrl+Z` | 1 | 1 | 1 / 2 | at target |
+| S21 | nothing: `42` state block, Checks, strip with both ages | 0 | 0 | 0 / 1 | at target |
+| S22 | `,`, 4 characters, `Alt+Enter` | 6 | 6 | 6 / 8 | at target |
+| S23 | `Ctrl+Shift+L` `Enter` `Esc` | 3.5 | 3.5 | 3 / 5 | within limit |
+| S24 | `Down` `Down` `y` `Enter` | 4 | 4 | 4 / 6 | **failed** (same chip, same object, `54`) |
+| S25 | click (2), `Shift`+click (1), `a`, `Ctrl+Enter` | 5 | 5 | 8 / 12 | at target |
+
+At target: 19. Within limit: 23. Failed: 2. Unverified: 0. With the chip
+removed: 21 at target, 25 within limit, as the designer counts.
+
+Timed checks: T1–T4 pass. T5 pass. T6 fail on one block (Facts of the
+watch pane). T7 pass: no `t`, `o`, tail, answer key or "terminal" on any
+watched object on `40`–`61`; `Shift+D` and `Enter` on `59` are dimmed
+under the lock. T8 pass (`46`).
+
+### R7.3 Ranked gaps
+
+| Rank | Gap | Criterion | Points at stake | Evidence | What closes it |
+|------|-----|-----------|-----------------|----------|----------------|
+| H1 | `Shift+O PR beside` is drawn on a session with no pull request. | C1, C5 | 1.75 to 75 %; 5.25 with the app replay | `45` `54` `56`: Facts "PR none yet"; round 6 §5 row 10, registry test 9 | The chip list takes `Shift+O` only when a related object exists. Add the build check. |
+| H2 | T6: Facts in the watch pane names one source and shows data of two. `57`: `+12 other`. `58`: no Line. | C3, C6 | 1.15 to 75 % | `42` `51` `58`; `57`; `round7.md` §2.1, round 6 §6.1 | Head `cloud 12s ago · github 41s ago`; build check per row source, not per block name. Redraw `57` `58`. |
+| H3 | The pages break two rules of this round. A locked pane (`24`) still draws `/` `]` `Shift+O` `Down` in block heads (§5.4: "no object key, no safe key"). The terminal strip (`09`) draws `End live` (N1: reserved chords only). | C5 | 1.0 to 75 % (with H1, H4) | `24`, `09`; §5.4, §3.4 | Block-head hints follow the lock. `End`: reserve it while scrolled back and say so in test 7, or drop the chip. |
+| H4 | `Down` and `j` are one key in a lens; `Shift+Down` snoozes and `Shift+J` extends marks. With marks set, the habit "extend down" snoozes all marked rows at once. | C5, C8 | part of H3's 1.0; 1.75 in C8 needs users | `round7.md` §1.2 (2), §9 | `Shift+Down` in a lens with marks extends the marks; snooze there is in `.` and by pointer. Or keep it and make a marks-snooze one undo entry, stated. |
+| H5 | T3 now arms the answer keys on "the window getting focus". A typed stream cannot make a focus change, but it can cross one: with focus-follows-mouse (the default of sway and i3) or when another window closes, the tail of a line typed elsewhere lands in Neil. `git log -n 2⏎` crossing before `2` sends option 2; `npm run⏎` crossing before `n` sends "no". No hold is stated after a focus gain. | C2 | 0 at 75 %; blocks the step to 100 % | `round7.md` §1.3, I18; `app.rs:2315` (the event exists) | Arm on focus gain only when Neil's own act took the focus away (`o`, `Enter` on an away card), and apply the 0.8 s hold after every focus gain. State that key repeat never fires `Shift`+arrow or the away card's `Enter`. |
+| H6 | blitz-shell handles `Alt+D` (layout overlay), `Alt+H` (hover highlight) and `Alt+T` (prints the layout tree) by physical key, not behind a feature, and the app's handler cannot cancel it. The design binds all three (diary lens, shell tabs). It also zooms the document on `Ctrl`/`Super` + `=` `-` `0` by itself. The key probe has no UI and will not show this. | C11 | 0.85 to 75 % with the probe | `blitz-shell/src/window.rs:702–737`; `dioxus_application.rs:259–261`; `Cargo.toml:25` | Check in the app what the two toggles draw. Then patch blitz-shell, or move the three letters (K8 leaves `B C F G J K L O P R S V X`). Add the check to PLAN 2.0. |
+| H7 | Nothing ran in the app. S2, S4, S18, S23 are above target by design. | C1, C4 | 3.5 + 2.25 | `round7.md` §8, §11 | PLAN 3.13. S18 and S23 cannot reach target under T4 and I11: a decision for the rubric's owner. |
+| H8 | Chord rules, small. K2 has no "modifier held" condition: on AZERTY a bare `é` is `2`, on a Russian layout `н` is `y`, so one-letter lines in those scripts answer. K1 (1) against K5: on a German Mac Option+L types `@`, an ASCII character, in the find field; which rule wins is not said. `Ctrl+Enter` in a shell tab is "send the local result" today (`app.rs:2584`); the design makes it inert there and does not say so. The fuzz list (§5.3) omits what `Shift+P` `Enter`, `s`, `v`, `Space`, `Shift+O` emit. | C2, C11 | part of H5, H6 | `round6.md` K2; `round7.md` §4, §5.3 | K2 only with `Ctrl` or `Alt` held; without one, a non-ASCII key is a stray key. One sentence each for the other three. |
+| H9 | Roles untested; no live region; no users; light renders for one page. | C10, C8, C9 | 1.75 each | `round7.md` §11 | As round 6 G10. |
+
+### R7.4 Safety and feasibility findings
+
+Typed text. Streams tried in every scope: the table of §7, and `ls`,
+`such`, `curl`, `trust`, `us⏎y⏎`, `every thing⏎y⏎`, `OK`, `Go`, `P⏎`,
+`Shell`, `Down`, `é⏎`, `нет⏎`, `да⏎`, lines after an empty `Enter`.
+Result: nothing archives, terminates, approves, reruns, attaches or
+reaches a PTY; all of these end in `Ctrl+Enter`. Sending by typing: only
+the one-character line `y`, `n` or a digit on a hosted ask, directly after
+a non-text key. That includes a second line after any harmless first
+line (`ls⏎` in a lens opens the row; `y⏎` then answers it). This is the
+S1 path and the price of its target of 2; the guard is the drawn "Will
+send". The new paths are H5 and the non-Latin lines of H8.
+
+Chords, read from source:
+
+| Claim | Finding | Where |
+|-------|---------|-------|
+| `Ctrl+Enter` can be held back in a terminal | Holds. `\r` for `Enter` and `Ctrl+Enter`; a kitty query gets no reply. | `termkeys.rs:109–114`; `neil-vt/src/queries.rs` |
+| `Shift`+arrow is free | Holds on all platforms. In terminal focus they go to the PTY as `ESC[1;2B` and so on. | `termkeys.rs:18–44`; `keymap.rs:33–69` |
+| `Alt` chord in the find field before the character | Holds. Neil's fields are drawn by the app; the window-event handler runs first. | `app.rs:2251, 2380–2392` |
+| Focus gain is known | Holds: `WindowEvent::Focused`. | `app.rs:2315` |
+| Digit chords by physical key | Possible; the event carries it. | `app.rs:2350` |
+| `Alt`+letter on Windows | Delivered, then also passed to `DefWindowProc`. No chord uses `Alt+Space` or `Alt+F4`. | `winit-win32/src/event_loop.rs:1926` |
+| `super` on Linux | Arrives as `META` when the compositor does not take it; a taken chord never reaches the app, so Neil cannot detect a loss. | `winit-common/src/xkb/state.rs:132` |
+| Not in the design | H6. | `blitz-shell/src/window.rs:702–737` |
+
+Desktops (from general knowledge, not run): with `alt`, GNOME, KDE,
+Windows, macOS (K1) and sway / i3 on `Mod4` leave the whole `Alt` class
+free. i3 or sway on `Mod1` take most of it (`Enter`, `D` `F` `S` `V` `H`
+`J` `K` `L` `R`, digits); that is the case for `super`.
+
+### R7.5 The open question: refusing `super` under GNOME and KDE
+
+**Acceptable as a default, not as a refusal.** The reasoning is right:
+GNOME takes Super+`L` `D` `S` `V` `H` `A` and the digits, KDE takes
+Meta+`L` `D` `V` `G` `T` and the digits, so about half of the lens and
+shell chords would be dead or would lock the screen, and Neil cannot see
+a chord the desktop took. Nobody on those desktops needs `super` either:
+`Alt` is free there. No point is lost for it.
+
+Three faults in the rule as written. (1) It overrides an explicit
+setting; a person who freed those keys, or runs i3 inside a KDE session,
+has no way through. (2) The test is too narrow: Cinnamon, COSMIC,
+Hyprland, Budgie and Unity take `Super` as well and are not named, and
+`XDG_CURRENT_DESKTOP` is a list (`ubuntu:GNOME`). (3) "One notice" does
+not say what to do.
+
+Better: keep `alt` as the default everywhere; when `super` is set on a
+desktop in a known table, keep the notice with the taken chords named,
+and accept `keys.go_modifier = "super!"` (or a second setting) as "I know".
+Per-chord `[[bind]]` already covers the rest.
+
+### R7.6 Path from here
+
+H1, H2, H3: one pass over the build script and six pages, about +4, to
+about 77. H4, H5, H8: text, no points at these levels, but H5 should be
+closed before any code for T3. H6 needs ten minutes in the running app
+and belongs in PLAN 2.0. Past 85 needs the running app, as before.
