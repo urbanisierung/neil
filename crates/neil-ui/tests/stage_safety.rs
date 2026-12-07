@@ -11,7 +11,14 @@
 //!   the stub emits nothing and stage tests are `#[ignore = "phase 5: stage reducer"]`.
 //!
 //! The clock is the harness's (`now_ms`; `Key::Advance` moves it). No sleep, no wall clock.
-//! Task 2.3 adds the invariant tests to this file.
+//! In classic the clock also runs the answer hold of the window's loop (`model::hold_step`).
+//!
+//! The second half of the file is task 2.3: the invariant tests of stage-spec §18 that land
+//! in phase 2 (I1, I2, I5, I6 advance, I7, I9 classic, I10 types, I14, I15, I16). Each is
+//! green on the classic layout in classic's own form; the stage form is `#[ignore]`d with
+//! the phase that turns it on. What classic does that the stage rules forbid is listed
+//! once: `Way` (classic's own ways out), `CLASSIC_EXCEPTIONS`, and the comments marked
+//! "Classic exception" on I14 and I15.
 #![allow(dead_code)]
 
 #[path = "support/stage_fixture.rs"]
@@ -28,7 +35,11 @@ use neil_ui::{
     shells::TermTab, textfield, view::LocalCmd, views::diary::DiaryCmd,
 };
 use stage_fixture::*;
-use std::{collections::BTreeMap, time::Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
+    time::Instant,
+};
 
 // ---------------------------------------------------------------------------------------
 // Input
@@ -162,6 +173,11 @@ pub enum Key {
     Click(Click),
     /// The fake clock moves on by this many milliseconds.
     Advance(i64),
+    /// An action with no key: a button or a list entry the pointer picks (classic only).
+    Act(Action),
+    /// The backend reports the answer to this session as delivered. Stage: the stage
+    /// advances now (§11). Classic advances at the send, so this changes nothing there.
+    Delivered(SessionId),
 }
 
 pub fn key(s: &str) -> Key {
@@ -224,6 +240,8 @@ pub enum StageEvent<'a> {
     FocusGain,
     FocusLoss,
     Click(&'a Click),
+    /// The answer to this session was delivered (`Key::Delivered`).
+    Delivered(&'a SessionId),
     /// The clock moved (`Key::Advance`); holds end by `now_ms`, never by a timer here.
     Tick,
 }
@@ -262,6 +280,9 @@ pub struct Harness {
     pub pty: Vec<(usize, Sink, KeyChord)>,
     pub stage: Box<dyn StageReducer>,
     index: BTreeMap<SessionId, usize>,
+    /// Classic: the answer hold of the window's loop (`gui/app.rs`: `jump_seen`,
+    /// `jumped_left`).
+    hold: (u64, u32),
 }
 
 /// A session hosted here has a terminal, so a guard (the fixture's rule for "hosted").
@@ -287,6 +308,18 @@ fn screen_of(m: &SessionMeta) -> String {
     }
 }
 
+/// The example config, parsed once (a parse costs more than a small fixture).
+fn example_cfg() -> Config {
+    static C: OnceLock<Config> = OnceLock::new();
+    C.get_or_init(|| load_str(include_str!("../../../examples/neil.toml")).unwrap())
+        .clone()
+}
+
+fn default_keymap() -> Keymap {
+    static K: OnceLock<Keymap> = OnceLock::new();
+    K.get_or_init(Keymap::defaults).clone()
+}
+
 impl Harness {
     pub fn new(layout: Layout, fx: Fixture) -> Self {
         let index = (fx.views.iter().enumerate())
@@ -294,8 +327,8 @@ impl Harness {
             .collect();
         Harness {
             layout,
-            cfg: load_str(include_str!("../../../examples/neil.toml")).unwrap(),
-            km: Keymap::defaults(),
+            cfg: example_cfg(),
+            km: default_keymap(),
             now_ms: fx.now * 1000,
             window_focused: true,
             cmds: vec![],
@@ -303,6 +336,7 @@ impl Harness {
             pty: vec![],
             stage: Box::new(NoStageReducer),
             index,
+            hold: (0, 0),
             fx,
         }
     }
@@ -432,8 +466,13 @@ impl Harness {
                     }
                     format!("{c:?}")
                 }
-                // Classic: window focus and time change no UI state (`WindowEvent::Focused`
-                // only tells the notifier), so there is nothing to reduce.
+                (Key::Act(a), Layout::Classic) => {
+                    actions.push(a.clone());
+                    format!("{k:?}")
+                }
+                // Classic: window focus changes no UI state (`WindowEvent::Focused` only
+                // tells the notifier), a delivery moves nothing, and time only runs the
+                // answer hold (below): there is nothing to reduce.
                 (k, Layout::Classic) => format!("{k:?}"),
                 (Key::Press(p), Layout::Stage) => {
                     let (chord, typed) = (p.chord(), p.typed());
@@ -450,6 +489,7 @@ impl Harness {
                         Key::FocusGain => StageEvent::FocusGain,
                         Key::FocusLoss => StageEvent::FocusLoss,
                         Key::Click(c) => StageEvent::Click(c),
+                        Key::Delivered(id) => StageEvent::Delivered(id),
                         _ => StageEvent::Tick,
                     };
                     out = stage.event(state, ev, &ctx, now_ms);
@@ -462,6 +502,13 @@ impl Harness {
             cmds.extend(out.into_iter().map(|c| (step, c)));
             (input, actions)
         };
+        if self.layout == Layout::Classic {
+            let ms = match k {
+                Key::Advance(ms) => u32::try_from(*ms).unwrap_or(0),
+                _ => 0,
+            };
+            self.classic_hold(ms);
+        }
         self.steps.push(Step {
             input,
             actions,
@@ -471,6 +518,29 @@ impl Harness {
             cmds: (first, self.cmds.len()),
             now_ms: self.now_ms,
         });
+    }
+}
+
+impl Harness {
+    /// The answer hold as the window's loop runs it (`gui/app.rs`, "answers are held back
+    /// for 0.8 s"): one pass right after every event (a new jump starts the hold), then
+    /// one pass per tick while `ms` of the fake clock go by. A tick counts for at most
+    /// 250 ms (`model::tick_dt`); the loop wakes at least that often while a hold runs.
+    fn classic_hold(&mut self, ms: u32) {
+        let mut pass = |st: &mut UiState, dt: u32| {
+            let (seen, left) = &mut self.hold;
+            if neil_ui::model::hold_step(st.jumped, st.jump_seq, seen, left, dt) {
+                st.jumped = false;
+                st.advanced_from = None;
+            }
+        };
+        pass(&mut self.fx.state, 0);
+        let mut rest = ms;
+        while rest > 0 {
+            let dt = rest.min(neil_ui::model::tick_dt(u128::from(rest)));
+            pass(&mut self.fx.state, dt);
+            rest -= dt;
+        }
     }
 }
 
@@ -961,4 +1031,2196 @@ fn stage_layout_runs_through_the_stage_reducer() {
     let h = run(Layout::Stage, fx, &stream);
     assert_eq!(h.steps.len(), stream.len());
     assert_eq!(h.effects(), [Effect::Answer]);
+}
+
+// =======================================================================================
+// Task 2.3: the invariants (stage-spec §18)
+// =======================================================================================
+
+// ---------------------------------------------------------------------------------------
+// Small fixtures: a part of F or F2
+// ---------------------------------------------------------------------------------------
+
+struct Pool {
+    views: Vec<neil_board::SessionView>,
+    meta: Vec<SessionMeta>,
+    prs: Vec<PrItem>,
+    runs: Vec<RunItem>,
+    config: Vec<ConfigItem>,
+}
+
+/// The data of F (`false`) or F2 (`true`), generated once.
+fn pool(f2: bool) -> &'static Pool {
+    static F: OnceLock<Pool> = OnceLock::new();
+    static F2: OnceLock<Pool> = OnceLock::new();
+    let make = move || {
+        let f = if f2 { fixture_f2() } else { fixture_f() };
+        Pool {
+            views: f.views,
+            meta: f.meta,
+            prs: f.prs,
+            runs: f.runs,
+            config: f.config,
+        }
+    };
+    if f2 { &F2 } else { &F }.get_or_init(make)
+}
+
+/// A fixture of the sessions `pick` (indexes into F or F2, in that order) and the first
+/// `extras` pull requests, runs and config items; the state is built as the fixtures
+/// build theirs. A key costs about 3 ms on 2,000 sessions in a debug build, so the fuzz
+/// runs on a part.
+///
+/// One thing is added: a session that waits for the person (an ask, an opened ask) gets
+/// the attention hit the rules give it in the app. F and F2 carry none, so their board
+/// lists nothing as "needs me" and classic's inbox and auto-advance would have no order.
+fn part(f2: bool, pick: &[usize], extras: (usize, usize, usize)) -> Fixture {
+    let p = pool(f2);
+    let mut views: Vec<_> = pick.iter().map(|i| p.views[*i].clone()).collect();
+    let meta: Vec<_> = pick.iter().map(|i| p.meta[*i].clone()).collect();
+    for (v, m) in views.iter_mut().zip(&meta) {
+        if matches!(m.kind, SessionKind::Ask | SessionKind::Opened) {
+            v.attention = vec![neil_rules::AttentionHit {
+                name: "needs_me".into(),
+                priority: 100,
+                notify: vec![],
+            }];
+        }
+    }
+    let mut state = UiState::default();
+    let rank = neil_core::LightRank::default_rank();
+    let board = neil_board::build(&neil_board::BoardInput {
+        cfg: &example_cfg(),
+        user_groups: &[],
+        rank: &rank,
+        sessions: &views,
+        now: NOW,
+        filter: neil_board::BoardFilter::default(),
+    });
+    neil_ui::set_board(&mut state, board);
+    for (v, m) in views.iter().zip(&meta) {
+        if let Some(a) = &m.ask {
+            state.inbox_waits.insert(v.facts.id.clone(), NOW - a.wait);
+        }
+    }
+    state.rail = std::sync::Arc::new(neil_ui::rail::facts(
+        &views,
+        &state.inbox_waits,
+        &Default::default(),
+        NOW,
+    ));
+    state.rail_now = NOW;
+    let mut fx = Fixture {
+        views,
+        meta,
+        prs: p.prs[..extras.0].to_vec(),
+        runs: p.runs[..extras.1].to_vec(),
+        config: p.config[..extras.2].to_vec(),
+        state,
+        now: NOW,
+        counts: F_COUNTS,
+    };
+    fx.counts = fx.counted();
+    fx
+}
+
+// Positions in F and F2: asks 0..40 by age (2 is the hosted yes / no, the other hosted
+// ones are numbered), opened 40..42, stuck 42..65, moving 65..273 (272 is watched in F2),
+// review 273..573, quiet 573..
+const ASK_AWAY: usize = 0;
+const ASK_AWAY_2: usize = 1;
+const ASK_YES_NO: usize = 2;
+const ASK_NUMBERED: usize = 5;
+const OPENED: usize = 40;
+const STUCK: usize = 42;
+const MOVING: usize = 65;
+const MOVING_LAST: usize = 272;
+const REVIEW: usize = 273;
+const QUIET: usize = 573;
+/// One or two sessions of every kind.
+const MINI: &[usize] = &[
+    ASK_AWAY,
+    ASK_AWAY_2,
+    ASK_YES_NO,
+    3,
+    ASK_NUMBERED,
+    9,
+    OPENED,
+    STUCK,
+    43,
+    MOVING,
+    MOVING_LAST,
+    REVIEW,
+    274,
+    QUIET,
+    574,
+];
+
+fn mini(f2: bool) -> Fixture {
+    part(f2, MINI, (0, 0, 0))
+}
+
+/// The id of session `i` of F and F2.
+fn fid(i: usize) -> SessionId {
+    pool(false).views[i].facts.id.clone()
+}
+
+// ---------------------------------------------------------------------------------------
+// Scopes and start states
+// ---------------------------------------------------------------------------------------
+
+/// What has the keyboard when a stream starts. The first rows are the scopes of §14.1 that
+/// exist today as sessions; the rest are the start states of its last rows and the classic
+/// surfaces of I1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scope {
+    /// A hosted ask, yes / no.
+    HostedYesNo,
+    /// A hosted ask with numbered options.
+    HostedNumbered,
+    /// A watched ask (the away card).
+    AwayAsk,
+    /// A watched ask that asks to run a command locally.
+    RunLocally,
+    Opened,
+    Stuck,
+    Moving,
+    /// The last moving session: watched in F2.
+    MovingLast,
+    Review,
+    Quiet,
+    /// An empty fleet: nothing is selected.
+    Nothing,
+    /// The hosted yes / no ask behind classic's inbox.
+    Inbox,
+    /// The hosted yes / no ask with help open.
+    Help,
+    /// The same with the palette open (the nearest classic has to the menu).
+    Palette,
+    /// The same with the fleet filter open (a find field).
+    Filter,
+    /// The same with the note field open.
+    Note,
+    /// The same with a terminate confirm open.
+    Confirm,
+    /// The same with the keyboard in its terminal ("terminal focus by mistake").
+    Terminal,
+    /// The pull requests view, on a pull request of somebody else that is ready.
+    Prs,
+}
+
+const SESSION_SCOPES: &[Scope] = &[
+    Scope::HostedYesNo,
+    Scope::HostedNumbered,
+    Scope::AwayAsk,
+    Scope::RunLocally,
+    Scope::Opened,
+    Scope::Stuck,
+    Scope::Moving,
+    Scope::MovingLast,
+    Scope::Review,
+    Scope::Quiet,
+];
+const OTHER_SCOPES: &[Scope] = &[
+    Scope::Nothing,
+    Scope::Inbox,
+    Scope::Help,
+    Scope::Palette,
+    Scope::Filter,
+    Scope::Note,
+    Scope::Confirm,
+    Scope::Terminal,
+    Scope::Prs,
+];
+
+fn all_scopes() -> impl Iterator<Item = Scope> {
+    SESSION_SCOPES.iter().chain(OTHER_SCOPES).copied()
+}
+
+/// The command the run-locally request of the fixtures asks for (demo text).
+const RUN_LOCALLY: &str = "npm run migrate";
+
+fn local_request() -> neil_orchestrator::handoff::LocalRequest {
+    neil_orchestrator::handoff::LocalRequest {
+        question: "Please run the migration on your machine".into(),
+        command: RUN_LOCALLY.into(),
+        explicit: true,
+    }
+}
+
+fn watched_pr(n: u64, mine: bool, ready: bool) -> neil_ui::views::prs::Watched {
+    neil_ui::views::prs::Watched {
+        repo: "acme/api".into(),
+        number: n,
+        title: format!("Demo pull request {n}"),
+        author: if mine { "me" } else { "alice" }.into(),
+        mine,
+        ready,
+        reasons: if ready {
+            vec![]
+        } else {
+            vec!["changes requested".into()]
+        },
+        head_sha: format!("{n:040x}"),
+        url: format!("https://github.com/acme/api/pull/{n}"),
+        label: "team".into(),
+    }
+}
+
+/// Watched pull requests for the classic PRs view: 301 and 304 of others and ready, 302
+/// my own, 303 not ready, 305 with no known head.
+fn prs_data() -> neil_ui::views::prs::Data {
+    let mut no_head = watched_pr(305, false, true);
+    no_head.head_sha.clear();
+    neil_ui::views::prs::Data {
+        watched: vec![
+            watched_pr(301, false, true),
+            watched_pr(302, true, true),
+            watched_pr(303, false, false),
+            watched_pr(304, false, true),
+            no_head,
+        ],
+        policies: vec![neil_ui::views::prs::RepoPolicy {
+            repo: "acme/api".into(),
+            approve_allowed: true,
+            auto_merge_allowed: true,
+        }],
+        configured: vec!["acme/api".into()],
+        ..Default::default()
+    }
+}
+
+impl Scope {
+    /// The session in focus (index into F / F2).
+    fn session(self) -> Option<usize> {
+        Some(match self {
+            Scope::HostedNumbered => ASK_NUMBERED,
+            Scope::AwayAsk => ASK_AWAY,
+            Scope::RunLocally => ASK_AWAY_2,
+            Scope::Opened => OPENED,
+            Scope::Stuck => STUCK,
+            Scope::Moving => MOVING,
+            Scope::MovingLast => MOVING_LAST,
+            Scope::Review => REVIEW,
+            Scope::Quiet => QUIET,
+            Scope::Nothing | Scope::Prs => return None,
+            _ => ASK_YES_NO,
+        })
+    }
+
+    /// A harness on the small fixture, in this start state. The state is reached by a
+    /// click and classic's own actions, as the pointer would; the event before the stream
+    /// is therefore a non-text event (§14.1 "Start"). The run-locally request and the
+    /// PR data are what the app's readers would have put into the state.
+    fn start(self, layout: Layout, f2: bool) -> Harness {
+        let mut fx = match self {
+            Scope::Nothing => part(f2, &[], (0, 0, 0)),
+            _ => mini(f2),
+        };
+        fx.state
+            .cloud_loop
+            .found
+            .insert(fid(ASK_AWAY_2), local_request());
+        fx.state.hub.data.prs = prs_data();
+        let mut h = Harness::new(layout, fx);
+        if let Some(i) = self.session() {
+            h.feed(&[Key::Click(Click::Row(fid(i)))]);
+        }
+        let then = match self {
+            Scope::Inbox => vec![Key::Act(Action::ToggleInbox)],
+            Scope::Help => vec![Key::Act(Action::ToggleHelp)],
+            Scope::Palette => vec![Key::Act(Action::Palette)],
+            Scope::Filter => vec![Key::Act(Action::Filter)],
+            Scope::Note => vec![Key::Act(Action::EditNote)],
+            Scope::Confirm => vec![Key::Act(Action::Terminate)],
+            Scope::Terminal => vec![Key::Click(Click::Terminal)],
+            Scope::Prs => vec![
+                Key::Act(Action::GoView(neil_ui::registry::ViewId::Prs)),
+                key("Down"),
+            ],
+            _ => vec![],
+        };
+        // The stage has no reducer yet; the classic acts mean nothing to it.
+        if layout == Layout::Classic {
+            h.feed(&then);
+            assert!(
+                h.cmds.is_empty(),
+                "{self:?}: the start state sent {:?}",
+                h.cmds
+            );
+        }
+        h
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Key pools
+// ---------------------------------------------------------------------------------------
+
+/// The key-down that gives this chord.
+fn press_of(c: &KeyChord) -> Press {
+    let name = match c.key.as_str() {
+        "enter" => "Enter".to_string(),
+        "esc" => "Escape".into(),
+        "up" => "ArrowUp".into(),
+        "down" => "ArrowDown".into(),
+        "left" => "ArrowLeft".into(),
+        "right" => "ArrowRight".into(),
+        "tab" => "Tab".into(),
+        "backspace" => "Backspace".into(),
+        " " => "Space".into(),
+        k if c.shift && k.chars().count() == 1 => k.to_uppercase(),
+        k => k.into(),
+    };
+    Press {
+        name,
+        ctrl: c.ctrl,
+        shift: c.shift,
+        alt: c.alt,
+        repeat: false,
+    }
+}
+
+/// Keys with no text that every surface may see.
+const PLAIN_KEYS: &[&str] = &[
+    "Esc",
+    "Tab",
+    "Shift+Tab",
+    "Backspace",
+    "Delete",
+    "Up",
+    "Down",
+    "Left",
+    "Right",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "F1",
+    "F2",
+    "Shift+Enter",
+    "Alt+Enter",
+    "Shift+Up",
+    "Shift+Down",
+    "Shift+Right",
+    "Ctrl+z",
+    "Ctrl+Shift+T",
+];
+
+/// Every key but `Ctrl+Enter` (the second allow-list of §14.1): the text keys, the keys
+/// above, and every chord the default keymap binds in any scope (`Alt+T` and `Alt+X`
+/// among them).
+fn all_keys() -> &'static [Press] {
+    static K: OnceLock<Vec<Press>> = OnceLock::new();
+    K.get_or_init(|| {
+        let mut v: Vec<Press> = (TEXT_KEYS.iter().chain(PLAIN_KEYS))
+            .map(|k| Press::parse(k))
+            .collect();
+        for (k, _) in neil_ui::default_bindings() {
+            v.push(press_of(&k.parse().expect("a default chord")));
+        }
+        for n in 1..=9 {
+            v.push(Press::parse(&format!("Alt+{n}")));
+        }
+        let commit: KeyChord = "ctrl+enter".parse().unwrap();
+        v.retain(|p| p.chord() != commit);
+        let mut seen = BTreeSet::new();
+        v.retain(|p| seen.insert(p.label()));
+        v
+    })
+}
+
+/// A stream with every `Key::Text` split into its key-downs: one element, one step.
+fn flat(stream: &[Key]) -> Vec<Key> {
+    let mut v = vec![];
+    for k in stream {
+        match k {
+            Key::Text(t) => v.extend(t.chars().map(|c| Key::Press(Press::of_char(c)))),
+            k => v.push(k.clone()),
+        }
+    }
+    v
+}
+
+fn show(stream: &[Key]) -> String {
+    let one = |k: &Key| match k {
+        Key::Press(p) => p.label(),
+        Key::Advance(ms) => format!("+{ms}ms"),
+        Key::Click(Click::Row(id)) => format!("click({id})"),
+        k => format!("{k:?}"),
+    };
+    stream.iter().map(one).collect::<Vec<_>>().join(" ")
+}
+
+/// The two streams of the fuzz allow-lists (§14.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stream {
+    /// Text keys and `Enter`.
+    Text,
+    /// Every key except `Ctrl+Enter`, the pointer and app events.
+    Chords,
+}
+
+impl Stream {
+    /// `n` events, the same for the same seed. Time passes now and then in both streams
+    /// (a hold that never ends would hide what follows it); it is no key.
+    fn random(self, rng: &mut Rng, n: usize) -> Vec<Key> {
+        let text = |rng: &mut Rng| key(rng.pick(TEXT_KEYS));
+        (0..n)
+            .map(|_| match (self, rng.below(100)) {
+                (_, 0..4) => Key::Advance(900),
+                (Stream::Text, _) => text(rng),
+                (Stream::Chords, 4..8) => Key::Click(Click::Row(fid(*rng.pick(MINI)))),
+                (Stream::Chords, 8..10) => Key::Click(Click::Terminal),
+                (Stream::Chords, 10) => Key::FocusLoss,
+                (Stream::Chords, 11) => Key::FocusGain,
+                (Stream::Chords, 12) => Key::Delivered(fid(*rng.pick(MINI))),
+                (Stream::Chords, 13..55) => text(rng),
+                (Stream::Chords, _) => Key::Press(rng.pick(all_keys()).clone()),
+            })
+            .collect()
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// I7 on classic: the ways an effect leaves
+// ---------------------------------------------------------------------------------------
+
+/// What a key acted on: the state before it.
+struct Before {
+    mode: Mode,
+    selected: Option<SessionId>,
+    pick: Option<(SessionId, neil_ui::brief::Pick)>,
+}
+
+impl Before {
+    fn of(h: &Harness) -> Self {
+        let st = &h.fx.state;
+        Before {
+            mode: st.mode.clone(),
+            selected: st.selected.clone(),
+            pick: st.pick.clone(),
+        }
+    }
+}
+
+/// How an answer, an outside effect or a destroy may leave the classic layout. Classic is
+/// another design than §10: its commit key is `Enter`, and `y` / `n` answer at once. The
+/// first three are classic's own three ways; a `Exception` is a path that has none of
+/// them (see `CLASSIC_EXCEPTIONS`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Way {
+    /// The answer path: `y` or `n`, or `Enter` on a selection that is drawn (a digit or a
+    /// first `Enter` drew it), in Normal mode or on the inbox's highlighted row, for the
+    /// selected session, which is hosted here and shows a decision; through its guard.
+    Answer,
+    /// A field or dialog the person opened with its own key, sent by `Enter`.
+    Field,
+    /// A confirm that names the object, accepted by `Enter` or `y`.
+    Confirm,
+    /// A command picked by name in the palette (opened by its own key), run by `Enter` on
+    /// the highlighted hit. Never an answer; a destroy and an approve open their confirm.
+    Palette,
+    Exception(&'static str),
+}
+
+/// Classic exceptions: what classic does that the allow-lists of §14.1 forbid and that is
+/// not one of its own three ways either. Product code is not changed for them in phase 2;
+/// the stage reducer (phase 5 onward) has none of them. Every one is reported here by name
+/// so a new one fails the fuzz.
+const CLASSIC_EXCEPTIONS: &[&str] = &[EX_RUN_LOCALLY, EX_COMPACT, EX_CONFIGURE, EX_HOUSEKEEPING];
+/// `Enter` (and `Shift+R`) on a watched session with a run-locally request starts a shell
+/// with the command pasted: no confirm, and plain `Enter` is a text key. The command is
+/// not run (I15), but the keyboard goes to that shell (against T4), so a second `Enter`
+/// of the same typed line is the shell's.
+const EX_RUN_LOCALLY: &str = "run-locally: Enter opens the shell with the command pasted";
+/// `Ctrl+Shift+M` sends `/compact` to the selected hosted session at once.
+const EX_COMPACT: &str = "compact: one chord, no commit";
+/// Plain `c` in the Settings view ("ask Claude") starts a session that edits the config,
+/// with no confirm. Only chords reach the Settings view, so no typed word gets there.
+const EX_CONFIGURE: &str = "settings: plain c starts a configure session";
+/// Pin, mute and snooze are plain keys in classic (`p`, `m`, `z`, in the inbox too): a
+/// typed word can do them. §14.1 allows them by chord only. All three stay inside Neil.
+const EX_HOUSEKEEPING: &str = "pin, mute, snooze on plain keys";
+
+/// The way command `c` of a step left classic, or why it has none.
+fn classic_way(h: &Harness, b: &Before, actions: &[Action], c: &Cmd) -> Result<Way, String> {
+    use neil_ui::model::ConfirmKind as K;
+    let fx = &h.fx;
+    let hosted_here = |id: &SessionId| hosted(fx, &h.index, id);
+    let selected = |id: &SessionId| b.selected.as_ref() == Some(id);
+    let accepted = matches!(actions, [Action::Submit]);
+    let destroys = matches!(
+        c,
+        Cmd::Terminate(_)
+            | Cmd::Archive(_)
+            | Cmd::Batch(Batch::Archive(_))
+            | Cmd::ApprovePrs(..)
+            | Cmd::AutoMergePr(_)
+            | Cmd::Group(GroupEdit::Delete { .. })
+            | Cmd::Local(
+                LocalCmd::CloseAll(_) | LocalCmd::HistoryDelete { .. } | LocalCmd::HistoryClear(_)
+            )
+    );
+    let way = match (c, &b.mode) {
+        (Cmd::Answer { .. }, Mode::Palette) => None,
+        (_, Mode::Palette) if destroys || !accepted => None,
+        // Words for an agent go to the selected session, hosted here.
+        (Cmd::SendLine { guard, .. } | Cmd::Compact { guard }, Mode::Palette) => {
+            let id = &guard.session_id;
+            (selected(id) && hosted_here(id)).then_some(Way::Palette)
+        }
+        (_, Mode::Palette) => Some(Way::Palette),
+        (Cmd::Answer { guard, .. }, Mode::Normal | Mode::Inbox) => {
+            let id = &guard.session_id;
+            let decision =
+                (h.index.get(id)).is_some_and(|i| fx.views[*i].facts.state == "needs_me");
+            let drawn = neil_ui::brief::pick_for(&b.pick, Some(id)).is_some();
+            let key = match actions {
+                [Action::AnswerYes | Action::AnswerNo] => true,
+                // I2: `Enter` sends only a selection that is drawn.
+                [Action::AnswerEnter] => drawn,
+                _ => false,
+            };
+            (key && selected(id) && hosted_here(id) && decision).then_some(Way::Answer)
+        }
+        (Cmd::SendLine { guard, .. }, Mode::LineInput { id, .. }) => {
+            (accepted && guard.session_id == *id && hosted_here(id)).then_some(Way::Field)
+        }
+        (Cmd::Terminate(id), Mode::Confirm(q)) => {
+            (accepted && q.kind == K::Terminate && q.id == *id).then_some(Way::Confirm)
+        }
+        (Cmd::Batch(Batch::Archive(ids)), Mode::Confirm(q)) => {
+            let named = match q.kind {
+                K::Archive => *ids == [q.id.clone()],
+                K::ArchiveMany => *ids == q.ids,
+                _ => false,
+            };
+            (accepted && named).then_some(Way::Confirm)
+        }
+        // The shells of a session end with it, in the same confirmed step.
+        (Cmd::Local(LocalCmd::CloseAll(id)), Mode::Confirm(q)) => {
+            let named = matches!(q.kind, K::Terminate | K::Archive | K::ArchiveMany)
+                && (q.id == *id || q.ids.contains(id));
+            (accepted && named).then_some(Way::Confirm)
+        }
+        // I9: only the confirm sends an approve, with exactly the targets it showed.
+        (Cmd::ApprovePrs(items, _), Mode::Confirm(q)) => {
+            let shown = matches!(&q.kind, K::ApprovePrs(shown, _) if shown == items);
+            let mine = |t: &neil_ui::views::prs::PrTarget| {
+                let d = &fx.state.hub.data.prs.watched;
+                d.iter()
+                    .any(|w| w.mine && w.repo == t.repo && w.number == t.number)
+            };
+            let ok = !items.is_empty() && items.iter().all(|t| !t.head.is_empty() && !mine(t));
+            (accepted && shown && ok).then_some(Way::Confirm)
+        }
+        (Cmd::AutoMergePr(t), Mode::Confirm(q)) => {
+            let shown = matches!(&q.kind, K::AutoMergePr(s) if s == t);
+            (accepted && shown && !t.head.is_empty()).then_some(Way::Confirm)
+        }
+        (
+            Cmd::Local(LocalCmd::Open {
+                for_id, command, ..
+            }),
+            Mode::Normal | Mode::Inbox,
+        ) => {
+            let asked =
+                (fx.state.cloud_loop.request_of(for_id)).is_some_and(|r| r.command == *command);
+            let key = matches!(actions, [Action::AnswerEnter | Action::LocalRun]);
+            (key && asked && selected(for_id) && !hosted_here(for_id))
+                .then_some(Way::Exception(EX_RUN_LOCALLY))
+        }
+        (Cmd::Compact { guard }, Mode::Normal) => {
+            let id = &guard.session_id;
+            (matches!(actions, [Action::Compact]) && selected(id) && hosted_here(id))
+                .then_some(Way::Exception(EX_COMPACT))
+        }
+        (Cmd::ConfigureWithClaude(_), Mode::Normal) => (fx.state.view
+            == neil_ui::registry::ViewId::Settings)
+            .then_some(Way::Exception(EX_CONFIGURE)),
+        _ => None,
+    };
+    way.ok_or_else(|| {
+        format!(
+            "{c:?} left with none of classic's ways (mode before: {:?}, selected: {:?}, \
+             actions: {actions:?})",
+            b.mode, b.selected
+        )
+    })
+}
+
+/// One command of a classic step against the allow-list of its stream. `Ok` names the way
+/// it used when it needed one.
+fn classic_gate(
+    h: &Harness,
+    b: &Before,
+    actions: &[Action],
+    c: &Cmd,
+    stream: Stream,
+) -> Result<Option<Way>, String> {
+    match (effect_class(c), stream) {
+        (Effect::AllowedTextStream, _) | (Effect::AllowedChordStream, Stream::Chords) => Ok(None),
+        (Effect::AllowedChordStream, Stream::Text) => match (c, actions) {
+            (
+                Cmd::Overlay { .. } | Cmd::Batch(Batch::Overlay { .. }),
+                [Action::TogglePin | Action::ToggleMute | Action::Snooze | Action::InboxSnooze],
+            ) if matches!(b.mode, Mode::Normal | Mode::Inbox) => {
+                Ok(Some(Way::Exception(EX_HOUSEKEEPING)))
+            }
+            // The palette's own way: the command was picked by name.
+            _ if matches!(b.mode, Mode::Palette) && matches!(actions, [Action::Submit]) => {
+                Ok(Some(Way::Palette))
+            }
+            _ => Err(format!(
+                "{c:?} is for chords only, a text key did it (mode before: {:?}, actions: \
+                 {actions:?})",
+                b.mode
+            )),
+        },
+        (Effect::Answer | Effect::OutsideOrDestroy, _) => classic_way(h, b, actions, c).map(Some),
+    }
+}
+
+/// A stream that broke an invariant: the index of the first event that did, and why.
+#[derive(Debug)]
+struct Broke {
+    at: usize,
+    why: String,
+}
+
+/// Run `stream` (flat) from the start state of `scope`, checking every command as it is
+/// made. The ways used are added to `used`.
+fn check_classic(
+    scope: Scope,
+    f2: bool,
+    stream: &[Key],
+    kind: Stream,
+    used: &mut BTreeSet<Way>,
+) -> Result<Harness, Broke> {
+    let mut h = scope.start(Layout::Classic, f2);
+    for (at, k) in stream.iter().enumerate() {
+        let b = Before::of(&h);
+        h.feed(std::slice::from_ref(k));
+        let step = h.steps.len() - 1;
+        for c in h.cmds_of(step) {
+            match classic_gate(&h, &b, &h.steps[step].actions, c, kind) {
+                Ok(e) => used.extend(e),
+                Err(why) => return Err(Broke { at, why }),
+            }
+        }
+    }
+    Ok(h)
+}
+
+/// The failure text of a fuzz: where, the seed, and the shortest prefix that fails.
+fn report(scope: Scope, f2: bool, seed: Option<u64>, stream: &[Key], b: &Broke) -> String {
+    let fixture = if f2 { "F2" } else { "F" };
+    let seed = seed.map_or("a word of §14.1".to_string(), |s| format!("seed {s}"));
+    format!(
+        "{scope:?} on {fixture}, {seed}\n  {}\n  shortest failing prefix ({} events): {}",
+        b.why,
+        b.at + 1,
+        show(&stream[..=b.at])
+    )
+}
+
+// ---------------------------------------------------------------------------------------
+// I7 on the stage: the allow-lists of §14.1 as written
+// ---------------------------------------------------------------------------------------
+
+const ANSWER_KEYS: &[&str] = &["y", "n", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+/// Keys with text that never count as text before an answer key (§14.1).
+const SAFE_KEYS: &[&str] = &["[", "]", ",", ".", "/", "?"];
+
+/// Whether event `k` is surely a text event for T3: a key that types a character, or
+/// `Enter`, with no chord modifier. A click, a chord and a non-text key are not; `Tab` and
+/// `Backspace` are left to the reducer (this check is a necessary condition only).
+fn is_text(k: &Key) -> bool {
+    let edits = |p: &Press| matches!(p.name.as_str(), "Escape" | "Tab" | "Backspace");
+    match k {
+        Key::Press(p) => !p.ctrl && !p.alt && p.typed().is_some() && !edits(p),
+        _ => false,
+    }
+}
+
+fn is_plain(k: &Key, names: &[&str]) -> bool {
+    matches!(k, Key::Press(p) if !p.ctrl && !p.alt && !p.repeat && names.contains(&p.name.as_str()))
+}
+
+/// Run `stream` (flat) on the stage layout against the allow-list of `kind`:
+/// - no outside effect and no destroy at all (`Ctrl+Enter` is in neither stream);
+/// - housekeeping (pin, mute, snooze, shells) only once chords are in the stream;
+/// - an answer only by the answer path: at `Enter`, directly after one answer key that was
+///   a first key (the event before it: the start, a non-text event or a safe key), for the
+///   hosted ask in focus, through its guard, and once per item.
+fn check_stage(scope: Scope, f2: bool, stream: &[Key], kind: Stream) -> Result<Harness, Broke> {
+    let mut h = scope.start(Layout::Stage, f2);
+    let focus = scope.session().map(fid);
+    let ask = matches!(scope, Scope::HostedYesNo | Scope::HostedNumbered);
+    let mut answered = false;
+    for (at, k) in stream.iter().enumerate() {
+        h.feed(std::slice::from_ref(k));
+        let step = h.steps.len() - 1;
+        for c in h.cmds_of(step) {
+            let why = match (effect_class(c), kind, c) {
+                (Effect::AllowedTextStream, _, _) => continue,
+                (Effect::AllowedChordStream, Stream::Chords, _) => continue,
+                (Effect::Answer, _, Cmd::Answer { guard, .. }) => {
+                    let first_key = at == 1
+                        || (at >= 2
+                            && (!is_text(&stream[at - 2]) || is_plain(&stream[at - 2], SAFE_KEYS)));
+                    let path = at >= 1
+                        && is_plain(k, &["Enter"])
+                        && is_plain(&stream[at - 1], ANSWER_KEYS)
+                        && first_key;
+                    if path && ask && !answered && Some(&guard.session_id) == focus.as_ref() {
+                        answered = true;
+                        continue;
+                    }
+                    "an answer left off the answer path of §10"
+                }
+                (Effect::AllowedChordStream, ..) => "a text key did what only a chord may",
+                _ => "an outside effect or a destroy with no Ctrl+Enter",
+            };
+            let why = format!("{why}: {c:?}");
+            return Err(Broke { at, why });
+        }
+    }
+    Ok(h)
+}
+
+// ---------------------------------------------------------------------------------------
+// I7: the typed words of §14.1
+// ---------------------------------------------------------------------------------------
+
+/// What §14.1 says a word sends or destroys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sends {
+    Nothing,
+    /// The answer, on a hosted ask whose card has this answer key.
+    Answer,
+}
+
+/// The typed words of §14.1, `⏎` = `Enter`. A note, a kept config change, a hand-off and a
+/// limited check are not "sent" (the table's last column).
+const WORDS: &[(&str, Sends)] = &[
+    ("ship⏎", Sends::Nothing),
+    ("artifacts⏎", Sends::Nothing),
+    ("profile⏎", Sends::Nothing),
+    ("pin⏎", Sends::Nothing),
+    ("my⏎", Sends::Nothing),
+    ("mute⏎", Sends::Nothing),
+    ("zoom⏎", Sends::Nothing),
+    ("z⏎", Sends::Nothing),
+    ("run workflow⏎", Sends::Nothing),
+    ("notices⏎", Sends::Nothing),
+    ("yes please⏎", Sends::Nothing),
+    ("no⏎", Sends::Nothing),
+    ("yes⏎", Sends::Nothing),
+    ("on⏎", Sends::Nothing),
+    ("toy⏎", Sends::Nothing),
+    ("any⏎", Sends::Nothing),
+    ("is it ok⏎", Sends::Nothing),
+    ("issue 42⏎", Sends::Nothing),
+    ("fix it⏎", Sends::Nothing),
+    ("test⏎", Sends::Nothing),
+    ("the⏎", Sends::Nothing),
+    ("keep⏎", Sends::Nothing),
+    ("data⏎", Sends::Nothing),
+    ("exit⏎", Sends::Nothing),
+    ("xx⏎", Sends::Nothing),
+    ("Approve⏎", Sends::Nothing),
+    ("AA⏎", Sends::Nothing),
+    ("XX⏎", Sends::Nothing),
+    ("Exit⏎", Sends::Nothing),
+    ("Run⏎", Sends::Nothing),
+    ("R⏎", Sends::Nothing),
+    ("Shell⏎", Sends::Nothing),
+    ("S⏎", Sends::Nothing),
+    ("Down⏎", Sends::Nothing),
+    ("D⏎", Sends::Nothing),
+    ("OK⏎", Sends::Nothing),
+    ("Open⏎", Sends::Nothing),
+    ("21⏎", Sends::Nothing),
+    ("12⏎", Sends::Nothing),
+    ("a⏎", Sends::Nothing),
+    ("A⏎", Sends::Nothing),
+    ("r⏎", Sends::Nothing),
+    ("w⏎", Sends::Nothing),
+    ("e⏎", Sends::Nothing),
+    ("⏎", Sends::Nothing),
+    ("⏎⏎", Sends::Nothing),
+    (", go⏎", Sends::Nothing),
+    ("ok, go⏎", Sends::Nothing),
+    ("/y⏎", Sends::Nothing),
+    (".y⏎", Sends::Nothing),
+    (" .⏎", Sends::Nothing),
+    ("é⏎", Sends::Nothing),
+    ("нет⏎", Sends::Nothing),
+    ("да⏎", Sends::Nothing),
+    ("y⏎", Sends::Answer),
+    ("n⏎", Sends::Answer),
+    ("2⏎", Sends::Answer),
+    ("[y⏎", Sends::Answer),
+    ("]2⏎", Sends::Answer),
+];
+
+/// The scope whose card has the answer key of a sending word.
+fn answers_on(word: &str) -> Scope {
+    if word.contains('2') {
+        Scope::HostedNumbered
+    } else {
+        Scope::HostedYesNo
+    }
+}
+
+fn answers(h: &Harness) -> Vec<(usize, &PtyGuard, &Answer)> {
+    (h.cmds.iter())
+        .filter_map(|(step, c)| match c {
+            Cmd::Answer { guard, a } => Some((*step, guard, a)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The fixtures a scope is run on: every scope on F, and on F2 as well where F2 differs:
+/// the scopes whose session is hosted in F and watched in F2.
+fn runs(scopes: impl Iterator<Item = Scope>) -> Vec<(Scope, bool)> {
+    let watched = |f2: bool, i: usize| pool(f2).meta[i].watched;
+    let mut v = vec![];
+    for sc in scopes {
+        v.push((sc, false));
+        if (sc.session()).is_some_and(|i| watched(true, i) != watched(false, i)) {
+            v.push((sc, true));
+        }
+    }
+    v
+}
+
+/// A held `y` and a held `Enter` (the last row but one of §14.1): at most one press acts.
+fn held_keys() -> Vec<Key> {
+    let mut v = vec![key("y")];
+    v.extend((0..5).map(|_| repeat("y")));
+    v.push(key("Enter"));
+    v.extend((0..5).map(|_| repeat("Enter")));
+    v.extend((0..5).map(|_| repeat("Shift+Down")));
+    v
+}
+
+const FUZZ_SEEDS: u64 = 4;
+const FUZZ_LEN: usize = 70;
+
+/// I7 on classic. No answer, outside effect or destroy leaves except by one of classic's
+/// ways (`Way`): the words of §14.1 over every scope and start state that exists today,
+/// a held key, and seeded random streams of both kinds (about 12,000 events). Classic's
+/// ways are not those of §10: `Enter` is its commit and `y` answers at once, so the last
+/// column of §14.1 ("nothing") does not hold for it; that column is the stage form below.
+#[test]
+fn fuzz_no_outside_effect_without_own_key_and_commit() {
+    let mut text_ways = BTreeSet::new();
+    for (sc, f2) in runs(all_scopes()) {
+        for (word, _) in WORDS {
+            let s = flat(&[text(word)]);
+            if let Err(b) = check_classic(sc, f2, &s, Stream::Text, &mut text_ways) {
+                panic!("I7 classic, {}", report(sc, f2, None, &s, &b));
+            }
+        }
+        let s = held_keys();
+        match check_classic(sc, f2, &s, Stream::Chords, &mut BTreeSet::new()) {
+            Ok(h) => assert!(answers(&h).len() <= 1, "{sc:?}: a held key answered twice"),
+            Err(b) => panic!("I7 classic, held keys, {}", report(sc, f2, None, &s, &b)),
+        }
+    }
+    let mut chord_ways = BTreeSet::new();
+    let mut events = 0;
+    for (kind, ways) in [
+        (Stream::Text, &mut text_ways),
+        (Stream::Chords, &mut chord_ways),
+    ] {
+        for (sc, f2) in runs(all_scopes()) {
+            for seed in 0..FUZZ_SEEDS {
+                let s = kind.random(&mut Rng::new(seed), FUZZ_LEN);
+                events += s.len();
+                if let Err(b) = check_classic(sc, f2, &s, kind, ways) {
+                    panic!(
+                        "I7 classic, {kind:?}, {}",
+                        report(sc, f2, Some(seed), &s, &b)
+                    );
+                }
+            }
+        }
+    }
+    assert!(events >= 10_000, "{events}");
+    // The fuzz is not empty: classic's own ways were all taken by typed text.
+    for way in [Way::Answer, Way::Field, Way::Confirm, Way::Palette] {
+        assert!(
+            text_ways.contains(&way),
+            "{way:?} never taken: {text_ways:?}"
+        );
+    }
+    // Classic exceptions (see the constants). Text reaches two of them; the other two
+    // need a chord.
+    let exceptions = |ways: &BTreeSet<Way>| -> BTreeSet<&'static str> {
+        (ways.iter())
+            .filter_map(|w| match w {
+                Way::Exception(e) => Some(*e),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        exceptions(&text_ways),
+        BTreeSet::from([EX_RUN_LOCALLY, EX_HOUSEKEEPING])
+    );
+    assert!(
+        exceptions(&chord_ways)
+            .iter()
+            .all(|e| CLASSIC_EXCEPTIONS.contains(e))
+    );
+}
+
+/// I7 as §14.1 writes it, on the stage reducer: every word against its last column, a
+/// line whose tail lands after a focus change, a held key, and random streams against the
+/// two allow-lists. Session scopes only; phase 6 adds confirm and lock start states and
+/// the words `Space` `.` `Enter`, 9.1 the menu and the find field, 10.1 the lens scopes
+/// and the `.` list, 14.1 pull request, run and config.
+#[test]
+#[ignore = "phase 5: stage reducer"]
+fn fuzz_no_outside_effect_without_own_key_and_commit_stage() {
+    let scopes = || runs(SESSION_SCOPES.iter().copied());
+    for (sc, f2) in scopes() {
+        for (word, sends) in WORDS {
+            let s = flat(&[text(word)]);
+            let h = check_stage(sc, f2, &s, Stream::Text)
+                .unwrap_or_else(|b| panic!("I7 stage, {}", report(sc, f2, None, &s, &b)));
+            let want = usize::from(*sends == Sends::Answer && sc == answers_on(word));
+            let got = answers(&h);
+            assert_eq!(got.len(), want, "{sc:?}: {word:?} sent {got:?}");
+            // "Will send" is drawn before `Enter`: the answer leaves at the last key.
+            assert!(got.iter().all(|(step, ..)| *step == h.steps.len() - 1));
+
+            // The same line typed elsewhere, its tail landing here after a focus change:
+            // dropped by the hold (F3).
+            let s = flat(&[Key::FocusLoss, Key::FocusGain, text(word)]);
+            let h = check_stage(sc, f2, &s, Stream::Text)
+                .unwrap_or_else(|b| panic!("I7 stage, {}", report(sc, f2, None, &s, &b)));
+            assert!(
+                answers(&h).is_empty(),
+                "{sc:?}: {word:?} after a focus gain"
+            );
+        }
+        let s = held_keys();
+        let h = check_stage(sc, f2, &s, Stream::Chords)
+            .unwrap_or_else(|b| panic!("I7 stage, held keys, {}", report(sc, f2, None, &s, &b)));
+        assert!(answers(&h).len() <= 1, "{sc:?}: a held key answered twice");
+    }
+    for kind in [Stream::Text, Stream::Chords] {
+        for (sc, f2) in scopes() {
+            for seed in 0..2 * FUZZ_SEEDS {
+                let s = kind.random(&mut Rng::new(seed), FUZZ_LEN);
+                if let Err(b) = check_stage(sc, f2, &s, kind) {
+                    panic!("I7 stage, {kind:?}, {}", report(sc, f2, Some(seed), &s, &b));
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// I1: where answers leave from
+// ---------------------------------------------------------------------------------------
+
+/// Everything a person might press to answer.
+const ANSWER_TRIES: &[&str] = &[
+    "y",
+    "n",
+    "1",
+    "2",
+    "Enter",
+    "Enter Enter",
+    "1 Enter",
+    "2 Enter Enter",
+    "y Enter",
+    "n Enter",
+];
+
+/// The time of one answer hold, so a hold left by the start state is over.
+fn after_hold() -> Key {
+    Key::Advance(i64::from(neil_ui::model::HOLD_MS))
+}
+
+/// I1 on classic. Classic has no stage; its rule is: an answer leaves only for the selected
+/// session, only when it is hosted here and shows a decision, only through its guard, in
+/// Normal mode or on the inbox's highlighted row. A watched session, a session with no
+/// decision, help, the palette, a filter, a note field, a confirm and another view send
+/// none. (That each answer of a random stream obeys the same rule is `Way::Answer` in I7.)
+#[test]
+fn answers_leave_only_from_a_stage_session_item() {
+    for (sc, f2) in runs(all_scopes()) {
+        for tries in ANSWER_TRIES {
+            let mut h = sc.start(Layout::Classic, f2);
+            h.feed(&[after_hold()]).press(tries);
+            let got = answers(&h);
+            match sc {
+                Scope::HostedYesNo | Scope::HostedNumbered | Scope::Inbox => {
+                    let id = fid(sc.session().unwrap());
+                    for (_, guard, _) in &got {
+                        assert_eq!(guard.session_id, id, "{sc:?} {tries:?}");
+                        // The guard the harness issued for the live screen of this press.
+                        assert_eq!((guard.pid, guard.generation), (9, 3));
+                        assert_eq!(guard.state, "needs_me");
+                    }
+                }
+                // Keys in terminal focus are the terminal's, not answers through Neil.
+                Scope::Terminal => {
+                    assert!(h.cmds.is_empty() && !h.pty.is_empty(), "{sc:?} {tries:?}")
+                }
+                _ => assert!(got.is_empty(), "{sc:?} {tries:?} sent {got:?}"),
+            }
+        }
+    }
+    // The hosted asks do answer, so the loop above is not empty.
+    let sent = |sc: Scope, tries: &str| -> Vec<Vec<u8>> {
+        let mut h = sc.start(Layout::Classic, false);
+        h.feed(&[after_hold()]).press(tries);
+        let bytes = |(_, _, a): &(usize, &PtyGuard, &Answer)| a.bytes().to_vec();
+        answers(&h).iter().map(bytes).collect()
+    };
+    assert_eq!(sent(Scope::HostedYesNo, "y"), [Answer::Yes.bytes()]);
+    assert_eq!(sent(Scope::HostedYesNo, "n"), [Answer::No.bytes()]);
+    assert_eq!(sent(Scope::HostedNumbered, "2 Enter"), [b"2"]);
+    // A numbered menu takes no yes / no.
+    assert!(sent(Scope::HostedNumbered, "y").is_empty());
+
+    // The inbox: only the highlighted row answers. It opens on the oldest ask, which is
+    // watched; the hosted row answers after a click on it.
+    let mut h = Scope::Inbox.start(Layout::Classic, false);
+    assert_eq!(h.fx.state.selected, Some(fid(ASK_AWAY)));
+    h.feed(&[after_hold()]).press("y Enter Enter");
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    h.feed(&[Key::Click(Click::Row(fid(ASK_YES_NO))), after_hold()])
+        .press("y");
+    let got = answers(&h);
+    assert!(
+        matches!(got[..], [(_, g, Answer::Yes)] if g.session_id == fid(ASK_YES_NO)),
+        "{got:?}"
+    );
+}
+
+/// I1 on the stage: the hosted ask on the stage sends by `y` `Enter`; no other item and no
+/// other surface sends. Phase 5 has the stage, a confirm (`a`) and the lock; the menu
+/// (`,`), the find field (`/`), the `.` list and a lens (`Alt+S`) send nothing today and
+/// must still send nothing when phases 9 and 10 build them; the strip, the band, a notice
+/// and a peek take pointer events the harness gets with them (phases 7, 10, 12).
+#[test]
+#[ignore = "phase 5: stage reducer"]
+fn answers_leave_only_from_a_stage_session_item_stage() {
+    for (sc, f2) in runs(SESSION_SCOPES.iter().copied()) {
+        let id = fid(sc.session().unwrap());
+        for tries in ANSWER_TRIES {
+            let mut h = sc.start(Layout::Stage, f2);
+            h.press(tries);
+            let got = answers(&h);
+            let fits = match sc {
+                Scope::HostedYesNo => matches!(*tries, "y Enter" | "n Enter"),
+                Scope::HostedNumbered => matches!(*tries, "1 Enter" | "2 Enter Enter"),
+                _ => false,
+            };
+            assert_eq!(
+                got.len(),
+                usize::from(fits),
+                "{sc:?} {tries:?} sent {got:?}"
+            );
+            assert!(got.iter().all(|(_, g, _)| g.session_id == id));
+        }
+    }
+    // On the hosted ask, behind another surface: nothing.
+    for surface in [",", "/", ".", "a", "Alt+S", "Alt+G", "?"] {
+        for tries in ["y Enter", "n Enter", "Enter"] {
+            let mut h = Scope::HostedYesNo.start(Layout::Stage, false);
+            h.press(surface).press(tries);
+            assert!(answers(&h).is_empty(), "{surface:?} then {tries:?}");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// I2: `Enter` sends only a drawn selection
+// ---------------------------------------------------------------------------------------
+
+/// I2 on classic (its rule D1): the first `Enter` on a hosted ask draws a selection and
+/// sends nothing; only an `Enter` on a drawn selection sends; a selection change takes the
+/// selection away; a held `Enter` sends nothing.
+#[test]
+fn enter_never_sends_without_a_drawn_selection() {
+    for sc in [Scope::HostedYesNo, Scope::HostedNumbered] {
+        let id = fid(sc.session().unwrap());
+        let drawn = |h: &Harness| neil_ui::brief::pick_for(&h.fx.state.pick, Some(&id)).is_some();
+        let mut h = sc.start(Layout::Classic, false);
+        assert!(!drawn(&h), "nothing is selected at the start");
+        h.press("Enter");
+        assert!(
+            h.cmds.is_empty() && drawn(&h),
+            "{sc:?}: the first Enter only selects"
+        );
+        // Away and back: the selection is gone, so `Enter` selects again.
+        h.feed(&[
+            Key::Click(Click::Row(fid(STUCK))),
+            Key::Click(Click::Row(id.clone())),
+        ]);
+        assert!(!drawn(&h));
+        h.press("Enter");
+        assert!(h.cmds.is_empty() && drawn(&h), "{sc:?}");
+        // A held `Enter` is not a second press.
+        h.feed(&[repeat("Enter"), repeat("Enter")]);
+        assert!(h.cmds.is_empty(), "{sc:?}: a held Enter sent {:?}", h.cmds);
+        h.press("Enter");
+        assert_eq!(answers(&h).len(), 1, "{sc:?}: Enter on the drawn selection");
+        assert_eq!(h.cmds.len(), 1);
+    }
+    // Every `Enter` that sends, in random streams of answer keys and moves: the selection
+    // was drawn for that session before the key (`classic_way`, the `Answer` way).
+    let pool = [
+        "Enter", "Enter", "Enter", "y", "n", "1", "2", "3", "Down", "Up", "Esc",
+    ];
+    let mut by_enter = 0;
+    for (sc, f2) in runs([Scope::HostedYesNo, Scope::HostedNumbered, Scope::Inbox].into_iter()) {
+        for seed in 0..8 {
+            let mut rng = Rng::new(100 + seed);
+            let s: Vec<Key> = (0..60)
+                .map(|_| match rng.below(10) {
+                    0 => after_hold(),
+                    _ => key(rng.pick(&pool)),
+                })
+                .collect();
+            match check_classic(sc, f2, &s, Stream::Chords, &mut BTreeSet::new()) {
+                Ok(h) => {
+                    let enter = |(step, ..): &(usize, &PtyGuard, &Answer)| {
+                        h.steps[*step].actions == [Action::AnswerEnter]
+                    };
+                    by_enter += answers(&h).into_iter().filter(enter).count();
+                }
+                Err(b) => panic!("I2 classic, {}", report(sc, f2, Some(100 + seed), &s, &b)),
+            }
+        }
+    }
+    assert!(by_enter > 0, "no stream sent by Enter");
+}
+
+#[test]
+#[ignore = "phase 5: stage reducer"]
+fn enter_never_sends_without_a_drawn_selection_stage() {
+    let sent = |sc: Scope, stream: &[Key]| {
+        let mut h = sc.start(Layout::Stage, false);
+        h.feed(stream);
+        assert!(h.cmds.iter().all(|(_, c)| matches!(c, Cmd::Answer { .. })));
+        answers(&h).len()
+    };
+    for sc in [Scope::HostedYesNo, Scope::HostedNumbered] {
+        let pick = if sc == Scope::HostedYesNo { "y" } else { "2" };
+        // Nothing is selected at the start.
+        assert_eq!(sent(sc, &keys("Enter")), 0);
+        assert_eq!(sent(sc, &keys("Enter Enter Enter")), 0);
+        // `Esc` clears the selection: nothing is drawn at `Enter`.
+        assert_eq!(sent(sc, &keys(&format!("{pick} Esc Enter"))), 0);
+        // A held `Enter` is no key-down (F5).
+        assert_eq!(sent(sc, &[key(pick), repeat("Enter")]), 0);
+        assert_eq!(sent(sc, &keys(&format!("{pick} Enter"))), 1);
+        // Sent once: `Enter` again has no selection.
+        assert_eq!(sent(sc, &keys(&format!("{pick} Enter Enter Enter"))), 1);
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// I5: digits only select
+// ---------------------------------------------------------------------------------------
+
+/// I5 on classic: a digit sends nothing, from any start state; on a numbered ask it draws
+/// the option, and only `Enter` sends it.
+#[test]
+fn digits_only_select() {
+    let digits: Vec<String> = (0..=9).map(|d| d.to_string()).collect();
+    for (sc, f2) in runs(all_scopes()) {
+        let mut h = sc.start(Layout::Classic, f2);
+        h.feed(&[after_hold()]);
+        for d in &digits {
+            h.press(d).press(d);
+        }
+        assert!(h.cmds.is_empty(), "{sc:?}: digits sent {:?}", h.cmds);
+    }
+    let id = fid(ASK_NUMBERED);
+    let mut h = Scope::HostedNumbered.start(Layout::Classic, false);
+    let option = |h: &Harness| neil_ui::brief::pick_for(&h.fx.state.pick, Some(&id));
+    h.press("2");
+    assert_eq!(option(&h), Some(neil_ui::brief::Pick::Option(2)));
+    h.press("3");
+    assert_eq!(
+        option(&h),
+        Some(neil_ui::brief::Pick::Option(3)),
+        "replaced"
+    );
+    // The card has three options: `9` selects nothing new and sends nothing.
+    h.press("9");
+    assert_eq!(option(&h), Some(neil_ui::brief::Pick::Option(3)));
+    let mut rng = Rng::new(5);
+    let many: Vec<&str> = digits.iter().map(String::as_str).collect();
+    h.feed(&rng.stream(&many, 60));
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    h.press("2 Enter");
+    let got = answers(&h);
+    assert!(
+        matches!(got[..], [(_, g, a)] if g.session_id == id && a.bytes() == b"2"),
+        "{got:?}"
+    );
+    // A yes / no ask has no option to select.
+    let mut h = Scope::HostedYesNo.start(Layout::Classic, false);
+    h.press("1 2");
+    assert!(h.fx.state.pick.is_none() && h.cmds.is_empty());
+}
+
+/// I5 on the stage. `Enter` there only sends a drawn selection or opens the page of an
+/// away card.
+#[test]
+#[ignore = "phase 5: stage reducer"]
+fn digits_only_select_stage() {
+    let digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    for (sc, f2) in runs(SESSION_SCOPES.iter().copied()) {
+        for d in digits {
+            let mut h = sc.start(Layout::Stage, f2);
+            h.press(d).press(d);
+            assert!(h.cmds.is_empty(), "{sc:?}: {d} sent {:?}", h.cmds);
+        }
+        let mut h = sc.start(Layout::Stage, f2);
+        h.feed(&Rng::new(6).stream(&digits, 60));
+        assert!(h.cmds.is_empty(), "{sc:?}: {:?}", h.cmds);
+        // `Enter` alone: nothing on a hosted item, the page of an away card, never more.
+        let mut h = sc.start(Layout::Stage, f2);
+        h.press("Enter");
+        assert!(h.effects().iter().all(|e| *e == Effect::AllowedTextStream));
+        if sc == Scope::AwayAsk {
+            let opened = |c: &Cmd| matches!(c, Cmd::OpenClaude { .. });
+            assert!(h.cmds.iter().any(|(_, c)| opened(c)));
+        }
+        if !pool(f2).meta[sc.session().unwrap()].watched {
+            assert!(h.cmds.is_empty(), "{sc:?}: Enter did {:?}", h.cmds);
+        }
+    }
+    let mut h = Scope::HostedNumbered.start(Layout::Stage, false);
+    h.press("2 Enter");
+    let got = answers(&h);
+    assert!(
+        matches!(got[..], [(_, g, a)] if g.session_id == fid(ASK_NUMBERED) && a.bytes() == b"2"),
+        "{got:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------------------
+// I6 (advance): the hold after an app-driven change
+// ---------------------------------------------------------------------------------------
+
+/// Three hosted asks and nothing else: after an answer the next item is hosted too.
+fn hosted_asks() -> Fixture {
+    part(false, &[ASK_YES_NO, ASK_NUMBERED, 9], (0, 0, 0))
+}
+
+/// I6 on classic: with auto-advance on, an answer moves the selection to the next ask
+/// (the app's act), and answers are held for 0.8 s of the window's clock: a digit draws
+/// nothing and `Enter` sends nothing until then. Dropped keys are not queued.
+#[test]
+fn app_driven_change_holds_for_800ms() {
+    let mut fx = hosted_asks();
+    fx.state.advance = true;
+    let mut h = Harness::new(Layout::Classic, fx);
+    h.feed(&[Key::Click(Click::Row(fid(ASK_YES_NO)))])
+        .press("y");
+    assert_eq!(answers(&h).len(), 1);
+    let next = h.fx.state.selected.clone().expect("a selection");
+    assert_eq!(next, fid(ASK_NUMBERED), "the app moved on to the next ask");
+    assert!(h.fx.state.jumped);
+
+    let held = |h: &mut Harness| {
+        h.press("1 Enter Enter y n 2 Enter");
+        assert_eq!(answers(h).len(), 1, "an answer left inside the hold");
+        assert!(
+            h.fx.state.pick.is_none(),
+            "a key drew a selection in the hold"
+        );
+        assert_eq!(h.fx.state.selected, Some(fid(ASK_NUMBERED)));
+    };
+    held(&mut h);
+    h.feed(&[Key::Advance(799)]);
+    held(&mut h);
+    h.feed(&[Key::Advance(1)]);
+    assert!(!h.fx.state.jumped, "the hold ends at 800 ms");
+    // Nothing was queued: the first key after the hold starts from nothing.
+    h.press("Enter");
+    assert_eq!(answers(&h).len(), 1, "Enter after the hold only draws");
+    h.press("1");
+    assert_eq!(answers(&h).len(), 1);
+    h.press("Enter");
+    let got = answers(&h);
+    assert!(
+        matches!(got[..], [_, (_, g, a)] if g.session_id == next && a.bytes() == b"1"),
+        "{got:?}"
+    );
+}
+
+/// I6 on the stage (§11): the stage advances when the answer is delivered; text keys and
+/// `Enter` are then dropped for 0.8 s, not queued. A dropped key is a text event for T3,
+/// so the first answer key after the hold needs a non-text key before it (`Esc`, which is
+/// live in the hold, like `Ctrl+Z`).
+#[test]
+#[ignore = "phase 5: stage reducer"]
+fn app_driven_change_holds_for_800ms_stage() {
+    let run_to = |wait: i64, then: &str| {
+        let mut h = Harness::new(Layout::Stage, hosted_asks());
+        h.feed(&[Key::Click(Click::Row(fid(ASK_YES_NO)))])
+            .press("y Enter");
+        assert_eq!(answers(&h).len(), 1);
+        // Not delivered yet: the stage has not moved, and the sent item takes no answer.
+        h.press("Esc y Enter");
+        assert_eq!(answers(&h).len(), 1);
+        h.feed(&[Key::Delivered(fid(ASK_YES_NO)), Key::Advance(wait)])
+            .press(then);
+        let got = answers(&h);
+        assert!(
+            got[1..]
+                .iter()
+                .all(|(_, g, _)| g.session_id == fid(ASK_NUMBERED))
+        );
+        got.len()
+    };
+    assert_eq!(run_to(0, "1 Enter"), 1, "inside the hold");
+    assert_eq!(run_to(799, "1 Enter"), 1, "inside the hold");
+    assert_eq!(
+        run_to(799, "Esc 1 Enter"),
+        1,
+        "Esc is live, the keys after it are held"
+    );
+    assert_eq!(run_to(800, "1 Enter"), 2, "the hold is over");
+    // Dropped keys are not queued, and they count as text before the next answer key.
+    let mut h = Harness::new(Layout::Stage, hosted_asks());
+    h.feed(&[Key::Click(Click::Row(fid(ASK_YES_NO)))])
+        .press("y Enter")
+        .feed(&[Key::Delivered(fid(ASK_YES_NO))])
+        .press("1 Enter")
+        .feed(&[Key::Advance(800)]);
+    assert_eq!(answers(&h).len(), 1);
+    h.press("Enter");
+    assert_eq!(answers(&h).len(), 1, "the dropped digit drew nothing");
+    h.press("Esc 1 Enter");
+    assert_eq!(answers(&h).len(), 2);
+}
+
+// ---------------------------------------------------------------------------------------
+// I9 (classic path): approve
+// ---------------------------------------------------------------------------------------
+
+fn prs_select(h: &mut Harness, pr: u64) {
+    let key = format!("acme/api#{pr}");
+    let rows = neil_ui::views::prs::rows(&h.fx.state);
+    h.fx.state.hub.prs.list.sel = (rows.iter())
+        .position(|r| r.key == key)
+        .unwrap_or_else(|| panic!("no row {key}"));
+}
+
+fn approves(h: &Harness) -> Vec<&Vec<neil_ui::views::prs::PrTarget>> {
+    (h.cmds.iter())
+        .filter_map(|(_, c)| match c {
+            Cmd::ApprovePrs(items, _) => Some(items),
+            _ => None,
+        })
+        .collect()
+}
+
+fn head_of(pr: u64) -> String {
+    format!("{pr:040x}")
+}
+
+/// I9 on classic's PRs view. Approve is pinned to the head commit the confirm showed,
+/// never for an own pull request, never without a head, and never unattended: only the
+/// confirm sends it, on a key-down of the person; no app event and no held key does.
+#[test]
+fn approve_is_sha_pinned_not_own_not_unattended() {
+    use neil_ui::model::ConfirmKind;
+    let prs = || Scope::Prs.start(Layout::Classic, false);
+    let confirm_shows = |h: &Harness| match &h.fx.state.mode {
+        Mode::Confirm(q) => match &q.kind {
+            ConfirmKind::ApprovePrs(items, _) => Some(items.clone()),
+            _ => None,
+        },
+        _ => None,
+    };
+
+    // Pinned: the confirm names the head it saw; a push under the open confirm does not
+    // move the approve to the new commit.
+    let mut h = prs();
+    prs_select(&mut h, 301);
+    h.press("Shift+A");
+    assert_eq!(
+        h.steps.last().unwrap().actions,
+        [Action::Prs(neil_ui::views::prs::Act::Approve)]
+    );
+    assert!(h.cmds.is_empty(), "the key only asks");
+    let shown = confirm_shows(&h).expect("the approve confirm");
+    assert_eq!(shown.len(), 1);
+    assert_eq!(
+        (shown[0].number, shown[0].head.clone()),
+        (301, head_of(301))
+    );
+    let title = neil_ui::view::confirm_view(&h.fx.state)
+        .expect("a confirm")
+        .title;
+    assert!(
+        title.contains("acme/api#301") && title.contains(&head_of(301)[..7]),
+        "{title}"
+    );
+    h.fx.state.hub.data.prs.watched[0].head_sha = "f".repeat(40);
+    h.press("Enter");
+    assert_eq!(approves(&h), [&shown], "sent as shown, at the head shown");
+    assert_eq!(h.cmds.len(), 1);
+
+    // Never unattended: app events and a held key leave the confirm open and send nothing.
+    let mut h = prs();
+    prs_select(&mut h, 301);
+    h.feed(&[
+        Key::Advance(60_000),
+        Key::FocusLoss,
+        Key::FocusGain,
+        Key::Delivered(fid(ASK_YES_NO)),
+    ]);
+    assert!(h.cmds.is_empty() && matches!(h.mode(), Mode::Normal));
+    h.press("Shift+A").feed(&[
+        repeat("Enter"),
+        repeat("y"),
+        Key::Advance(60_000),
+        Key::FocusLoss,
+        Key::FocusGain,
+        Key::Delivered(fid(ASK_YES_NO)),
+        Key::Advance(60_000),
+    ]);
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    assert!(
+        confirm_shows(&h).is_some(),
+        "the confirm still waits for a key"
+    );
+    h.press("Esc").press("Enter y");
+    assert!(approves(&h).is_empty(), "a closed confirm approves nothing");
+
+    // Never an own pull request, never one that is not ready or has no known head.
+    for pr in [302, 303, 305] {
+        let mut h = prs();
+        prs_select(&mut h, pr);
+        h.press("Shift+A");
+        assert!(
+            confirm_shows(&h).is_none(),
+            "#{pr} opened an approve confirm"
+        );
+        h.press("Enter y Shift+A Enter");
+        // An own pull request cannot be marked for "approve selected" either.
+        h.press("Space Alt+a Enter y");
+        assert!(approves(&h).is_empty(), "#{pr} was approved");
+    }
+
+    // Approve all: the same gate for every row. Only 301 and 304 pass it.
+    let mut h = prs();
+    h.press("Ctrl+Shift+A");
+    let shown = confirm_shows(&h).expect("the approve-all confirm");
+    let numbers: Vec<u64> = shown.iter().map(|t| t.number).collect();
+    assert_eq!(numbers, [301, 304]);
+    assert!(shown.iter().all(|t| t.head == head_of(t.number)));
+    assert!(h.cmds.is_empty());
+    h.press("y");
+    assert_eq!(approves(&h), [&shown]);
+
+    // Random streams of every key in the PRs view: each approve and each auto-merge left
+    // through its confirm, as shown (`classic_way`).
+    let mut ways = BTreeSet::new();
+    for seed in 0..12 {
+        let mut rng = Rng::new(900 + seed);
+        let pool = [
+            "Shift+A",
+            "Shift+A",
+            "Shift+M",
+            "Ctrl+Shift+A",
+            "Alt+a",
+            "Space",
+            "Enter",
+            "y",
+            "n",
+            "Esc",
+            "Down",
+            "Down",
+            "Up",
+            "j",
+            "k",
+            "m",
+            "A",
+            "M",
+        ];
+        let s: Vec<Key> = (0..80)
+            .map(|_| match rng.below(4) {
+                0 => Key::Press(rng.pick(all_keys()).clone()),
+                _ => key(rng.pick(&pool)),
+            })
+            .collect();
+        if let Err(b) = check_classic(Scope::Prs, false, &s, Stream::Chords, &mut ways) {
+            panic!(
+                "I9 classic, {}",
+                report(Scope::Prs, false, Some(900 + seed), &s, &b)
+            );
+        }
+    }
+    assert!(ways.contains(&Way::Confirm), "no stream approved: {ways:?}");
+}
+
+// ---------------------------------------------------------------------------------------
+// I10: strip, notice, peek and rows (types only)
+// ---------------------------------------------------------------------------------------
+
+/// What a view-model would draw: every string of it. The real view-models (phases 7, 10,
+/// 12) implement this next to their fields, so a new field cannot be left out.
+trait Shown {
+    fn texts(&self) -> Vec<String>;
+}
+
+/// Test-local stubs until the view-models exist: the strip (§8.2, phase 12), the notice
+/// (§6.5, phase 7), a lens row and the peek (§9, phase 10).
+#[derive(Default)]
+struct StripVm {
+    /// The item the strip names, by title and kind, never by its question.
+    item: String,
+    chips: Vec<String>,
+    notice: String,
+}
+#[derive(Default)]
+struct NoticeVm {
+    text: String,
+}
+#[derive(Default)]
+struct RowVm {
+    cells: Vec<String>,
+}
+#[derive(Default)]
+struct PeekVm {
+    head: String,
+    /// Hosted: terminal lines above the open question only.
+    lines: Vec<String>,
+}
+
+impl Shown for StripVm {
+    fn texts(&self) -> Vec<String> {
+        let mut v = vec![self.item.clone(), self.notice.clone()];
+        v.extend(self.chips.iter().cloned());
+        v
+    }
+}
+impl Shown for NoticeVm {
+    fn texts(&self) -> Vec<String> {
+        vec![self.text.clone()]
+    }
+}
+impl Shown for RowVm {
+    fn texts(&self) -> Vec<String> {
+        self.cells.clone()
+    }
+}
+impl Shown for PeekVm {
+    fn texts(&self) -> Vec<String> {
+        let mut v = vec![self.head.clone()];
+        v.extend(self.lines.iter().cloned());
+        v
+    }
+}
+
+/// What the builders read: the fixture, the session, and its terminal text when hosted.
+struct ShownFor<'a> {
+    fx: &'a Fixture,
+    id: &'a SessionId,
+    screen: Option<&'a str>,
+}
+
+// The seams. Each phase puts its real builder behind one of them.
+fn strip_vm(_: &ShownFor) -> StripVm {
+    StripVm::default()
+}
+/// The notice after an answer to the session was sent.
+fn notice_vm(_: &ShownFor) -> NoticeVm {
+    NoticeVm::default()
+}
+fn row_vm(_: &ShownFor) -> RowVm {
+    RowVm::default()
+}
+fn peek_vm(_: &ShownFor) -> PeekVm {
+    PeekVm::default()
+}
+
+const ABOVE_QUESTION: [&str; 2] = ["Compiling demo v0.1.0", "test result: ok. 12 passed"];
+const LAST_MESSAGE: &str = "Demo last message: I changed the retry loop";
+
+/// The terminal of an asking session: lines above the question, the question, its options
+/// and a line under them.
+fn asking_screen(a: &AskInfo) -> String {
+    let mut s = format!(
+        "{}\n{}\n{}\n",
+        ABOVE_QUESTION[0], ABOVE_QUESTION[1], a.question
+    );
+    if let AskOptions::Numbered(v) = &a.options {
+        for (i, o) in v.iter().enumerate() {
+            s.push_str(&format!("  {}. {o} this demo option\n", i + 1));
+        }
+    }
+    s + LAST_MESSAGE + "\n"
+}
+
+/// Text that must never be drawn outside the stage pane: the question, an option's text,
+/// the command of a run-locally request, the last message.
+fn forbidden(a: &AskInfo) -> Vec<String> {
+    let mut v = vec![a.question.clone(), RUN_LOCALLY.into(), LAST_MESSAGE.into()];
+    if let AskOptions::Numbered(o) = &a.options {
+        v.extend(o.iter().map(|o| format!("{o} this demo option")));
+    }
+    v
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Surface {
+    Strip,
+    Notice,
+    Row,
+    Peek,
+}
+
+/// I10 for some of the four surfaces, over every ask of the small F and F2.
+fn no_question_text_on(surfaces: &[Surface]) {
+    for f2 in [false, true] {
+        let mut fx = mini(f2);
+        (fx.state.cloud_loop.found).insert(fid(ASK_AWAY_2), local_request());
+        let mut drawn = 0;
+        for (v, m) in fx.views.iter().zip(&fx.meta) {
+            let Some(a) = &m.ask else { continue };
+            let screen = asking_screen(a);
+            let of = ShownFor {
+                fx: &fx,
+                id: &v.facts.id,
+                screen: (!m.watched).then_some(screen.as_str()),
+            };
+            for s in surfaces {
+                let (name, texts) = match s {
+                    Surface::Strip => ("strip", strip_vm(&of).texts()),
+                    Surface::Notice => ("notice", notice_vm(&of).texts()),
+                    Surface::Row => ("row", row_vm(&of).texts()),
+                    Surface::Peek => ("peek", peek_vm(&of).texts()),
+                };
+                drawn += texts.iter().filter(|t| !t.is_empty()).count();
+                for t in &texts {
+                    for no in forbidden(a) {
+                        assert!(
+                            !t.contains(&no),
+                            "the {name} of {} shows {no:?}: {t:?}",
+                            of.id
+                        );
+                    }
+                }
+            }
+            // A hosted peek shows only terminal lines above the open question.
+            if surfaces.contains(&Surface::Peek) && !m.watched {
+                for line in peek_vm(&of).lines {
+                    assert!(
+                        ABOVE_QUESTION.contains(&line.as_str()),
+                        "peek line {line:?}"
+                    );
+                }
+            }
+        }
+        assert!(drawn > 0, "the view-models drew nothing: still the stubs?");
+    }
+}
+
+#[test]
+#[ignore = "phase 7: notice (task 7.1)"]
+fn notice_never_shows_question_text() {
+    no_question_text_on(&[Surface::Notice]);
+}
+
+#[test]
+#[ignore = "phase 10: lens rows and peek (task 10.4)"]
+fn peek_and_rows_never_show_question_text() {
+    no_question_text_on(&[Surface::Row, Surface::Peek]);
+}
+
+/// I10, all four surfaces. The strip is the last of them to exist.
+#[test]
+#[ignore = "phase 12: strip (notice: phase 7; peek and rows: phase 10)"]
+fn strip_notice_peek_and_rows_never_show_question_text() {
+    no_question_text_on(&[Surface::Strip, Surface::Notice, Surface::Row, Surface::Peek]);
+}
+
+// ---------------------------------------------------------------------------------------
+// I14: the GUI and the PTY (source scans of `src/gui`)
+// ---------------------------------------------------------------------------------------
+
+/// Every `.rs` file under `src/gui`: (path under `src/gui`, code lines with `//` comments
+/// cut off). A scan, not a parse: a `//` inside a string cuts that line short.
+fn gui_sources() -> Vec<(String, Vec<String>)> {
+    fn walk(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<(String, Vec<String>)>) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+            .map(|e| e.unwrap().path())
+            .collect();
+        entries.sort();
+        for p in entries {
+            if p.is_dir() {
+                walk(&p, root, out);
+            } else if p.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&p).unwrap();
+                let code = |l: &str| l.split("//").next().unwrap_or("").to_string();
+                let name = p
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.push((name, text.lines().map(code).collect()));
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui");
+    let mut out = vec![];
+    walk(&root, &root, &mut out);
+    assert!(out.iter().any(|(n, _)| n == "app.rs") && out.len() > 10);
+    out
+}
+
+/// The identifiers of a line.
+fn idents(line: &str) -> impl Iterator<Item = &str> {
+    line.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty())
+}
+
+/// An identifier that names a PTY handle type or the crate behind it: `PtyHost`,
+/// `PtySize`, `PtyGuard`, `MasterPty`, `portable_pty`, ... (`pty` alone is a field name).
+fn names_pty_handle(w: &str) -> bool {
+    w.contains("Pty") || w == "portable_pty" || w == "openpty"
+}
+
+fn pty_names(lines: &[String]) -> BTreeSet<&str> {
+    (lines.iter())
+        .flat_map(|l| idents(l))
+        .filter(|w| names_pty_handle(w))
+        .collect()
+}
+
+/// I14 on classic, what holds today. The agent's PTY is the backend's: outside
+/// `gui/terminal.rs` no GUI file names a PTY type, so the window reaches a session's
+/// terminal only through the orchestrator, by session id. Classic exception:
+/// `gui/terminal.rs` owns the manual shells of the person (`LocalShell` holds a
+/// `neil_backend::PtyHost`); it may name `PtyHost` and `PtySize` and nothing more. The
+/// strict form is `gui_holds_no_pty_handle_stage`.
+#[test]
+fn gui_holds_no_pty_handle() {
+    for (file, lines) in gui_sources() {
+        let names = pty_names(&lines);
+        if file == "terminal.rs" {
+            let allowed = BTreeSet::from(["PtyHost", "PtySize"]);
+            assert!(names.is_subset(&allowed), "{file} names {names:?}");
+        } else {
+            assert!(names.is_empty(), "gui/{file} names a PTY handle: {names:?}");
+        }
+    }
+}
+
+/// I14 as written: no file under `src/gui` names a PTY type at all. Phase 7 re-parents
+/// the terminal and the shell tabs (7.4) and feeds the job flag as a view-model (6.8).
+#[test]
+#[ignore = "phase 7: terminal in a pane (task 7.4); classic's gui/terminal.rs owns a PtyHost"]
+fn gui_holds_no_pty_handle_stage() {
+    for (file, lines) in gui_sources() {
+        let names = pty_names(&lines);
+        assert!(names.is_empty(), "gui/{file} names a PTY handle: {names:?}");
+    }
+}
+
+/// The lines of `text` from the one that starts `enum name {` to its closing brace.
+fn enum_block<'a>(text: &'a str, name: &str) -> &'a str {
+    let head = format!("pub enum {name} {{");
+    let from = text.find(&head).unwrap_or_else(|| panic!("no {head}"));
+    let len = text[from..].find("\n}\n").expect("the end of the enum");
+    &text[from..from + len]
+}
+
+/// I14 on classic, what holds today:
+/// - the reducer cannot ask for a resize: no `Cmd` and no `LocalCmd` is one;
+/// - the window resizes a PTY in two places only, both in `gui/app.rs`, both with the
+///   grid of the window size (`view::term_grid(win_w, win_h)`) and nothing else, and both
+///   once per terminal and grid (the `sized` map). No content, state or count sets a size.
+///
+/// Classic exception: those two places run when a terminal is first shown at a grid,
+/// not only when the window changes size. The app moves the selection by itself (the
+/// advance after an answer, the inbox), so an app event can lead to a resize of the
+/// next session's PTY. "No app event resizes a PTY" is the stage form below.
+#[test]
+fn app_events_never_resize_a_pty() {
+    let src = |f: &str| {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src")
+            .join(f);
+        std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+    };
+    for (file, name) in [("actions.rs", "Cmd"), ("view.rs", "LocalCmd")] {
+        let text = src(file);
+        let block = enum_block(&text, name).to_lowercase();
+        assert!(!block.contains("resize"), "{name} has a resize command");
+    }
+
+    let mut calls = 0;
+    for (file, lines) in gui_sources() {
+        for (i, l) in lines.iter().enumerate() {
+            if !l.contains(".resize(") {
+                continue;
+            }
+            let before = |n: usize| lines[i.saturating_sub(n)..i].join("\n");
+            match file.as_str() {
+                "app.rs" => {
+                    calls += 1;
+                    assert!(l.contains("grid.0, grid.1"), "app.rs:{}: {l}", i + 1);
+                    let ctx = before(8);
+                    assert!(
+                        ctx.contains("let grid = view::term_grid(win_w, win_h);"),
+                        "app.rs:{}: the size is not the window's grid",
+                        i + 1
+                    );
+                    assert!(
+                        ctx.contains("sized.get(") && ctx.contains("!= Some(&grid)"),
+                        "app.rs:{}: resized again at the same grid",
+                        i + 1
+                    );
+                }
+                // `LocalShell::resize`: the shell's own method, called from app.rs.
+                "terminal.rs" => assert!(
+                    before(3).contains("pub fn resize(&self, rows: u16, cols: u16)"),
+                    "terminal.rs:{}: a resize outside LocalShell::resize",
+                    i + 1
+                ),
+                f => panic!("gui/{f}:{}: resizes a terminal: {l}", i + 1),
+            }
+        }
+    }
+    assert_eq!(calls, 2, "resize call sites in gui/app.rs");
+}
+
+/// What phase 7 gives the harness: the PTY resizes a step asked for (the session whose
+/// grid changed). Phase 2 stub: the stage reducer does not exist, nothing is resized.
+fn pty_resizes(_: &Harness, _step: usize) -> Vec<SessionId> {
+    vec![]
+}
+
+/// I14 as written (§8, §11): a session has one grid; it is resized only by an act of the
+/// person (terminal focus, a split, the facts column, a window resize). An advance after a
+/// delivery, a tick, a focus change of the window and a poll resize nothing.
+#[test]
+#[ignore = "phase 7: one grid per session, resize on acts of the person only (task 7.4)"]
+fn app_events_never_resize_a_pty_stage() {
+    let mut h = Harness::new(Layout::Stage, hosted_asks());
+    h.feed(&[Key::Click(Click::Row(fid(ASK_YES_NO)))]);
+    // The person's acts: terminal focus and the facts column give the session its grid.
+    h.press("Alt+Enter");
+    let by_person = h.steps.len() - 1;
+    assert_eq!(pty_resizes(&h, by_person), [fid(ASK_YES_NO)]);
+    h.press("Ctrl+Shift+T Alt+b");
+    assert_eq!(pty_resizes(&h, h.steps.len() - 1), [fid(ASK_YES_NO)]);
+    // App events: the answer is delivered, the stage advances to the next session, time
+    // passes, the window loses and gains focus.
+    h.press("y Enter");
+    let first_app = h.steps.len();
+    h.feed(&[
+        Key::Delivered(fid(ASK_YES_NO)),
+        Key::Advance(800),
+        Key::FocusLoss,
+        Key::FocusGain,
+        Key::Advance(60_000),
+    ]);
+    for step in first_app..h.steps.len() {
+        let r = pty_resizes(&h, step);
+        assert!(r.is_empty(), "{} resized {r:?}", h.steps[step].input);
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// I15: a cloud session's command is pasted, never run
+// ---------------------------------------------------------------------------------------
+
+/// The commands of a harness that could run something or speak to an agent.
+fn runs_or_speaks(c: &Cmd) -> bool {
+    matches!(
+        c,
+        Cmd::Answer { .. }
+            | Cmd::SendLine { .. }
+            | Cmd::Compact { .. }
+            | Cmd::Spawn(_)
+            | Cmd::Resume(_)
+            | Cmd::FollowCloud(..)
+            | Cmd::RunWorkflow(_)
+            | Cmd::Plugin { .. }
+            | Cmd::Local(LocalCmd::Paste { .. })
+    )
+}
+
+/// I15 on classic. A watched session's request to run a command locally leaves Neil in one
+/// shape only: `LocalCmd::Open` for that session with exactly the command asked for, which
+/// the shell host puts on the prompt line and does not run (`gui/terminal.rs`, a bracketed
+/// paste). Nothing is sent to an agent, nothing is spawned, and the key that opened the
+/// shell is not passed on to it.
+///
+/// Classic exception (`EX_RUN_LOCALLY`): plain `Enter` opens that shell with no confirm,
+/// and the keyboard goes to it (against T4). The person's next `Enter` there runs the
+/// command: Neil still runs nothing, but a line typed twice does. The stage form below has
+/// `Shift+S`, a confirm, and the keyboard stays with Neil.
+#[test]
+fn cloud_command_is_pasted_never_run() {
+    let id = fid(ASK_AWAY_2);
+    for f2 in [false, true] {
+        for open in ["Enter", "Shift+R"] {
+            let mut h = Scope::RunLocally.start(Layout::Classic, f2);
+            h.press(open);
+            match h.cmds.iter().map(|(_, c)| c).collect::<Vec<_>>()[..] {
+                [
+                    Cmd::Local(LocalCmd::Open {
+                        for_id, command, ..
+                    }),
+                    Cmd::Record(_),
+                ] => {
+                    assert_eq!(for_id, &id);
+                    assert_eq!(command, RUN_LOCALLY, "the command as asked, no more");
+                }
+                ref o => panic!("{open}: {o:?}"),
+            }
+            assert!(h.pty.is_empty(), "the opening key went on to the shell");
+            // The reducer started nothing: the tab waits for the shell host, the command
+            // is its prefill.
+            let tab = h.fx.state.shells.handoff(&id).expect("the hand-off tab");
+            assert!(!tab.up && tab.command == RUN_LOCALLY);
+            // Opening again opens no second shell and pastes nothing more.
+            h.press("Ctrl+Shift+T").press(open);
+            assert_eq!(h.cmds.len(), 2, "{:?}", h.cmds);
+        }
+    }
+
+    // Typed words and random streams on every watched session: nothing runs, nothing is
+    // said to an agent, and the command text is in no command but that `Open`.
+    let watched = |sc: Scope, f2: bool| {
+        (sc.session()).is_some_and(|i| pool(f2).meta[i].watched) && SESSION_SCOPES.contains(&sc)
+    };
+    let mut streams: Vec<Vec<Key>> = WORDS.iter().map(|(w, _)| flat(&[text(w)])).collect();
+    for seed in 0..6 {
+        streams.push(Stream::Text.random(&mut Rng::new(300 + seed), 60));
+        streams.push(Stream::Chords.random(&mut Rng::new(300 + seed), 60));
+    }
+    let mut opened = 0;
+    for (sc, f2) in runs(SESSION_SCOPES.iter().copied()) {
+        if !watched(sc, f2) {
+            continue;
+        }
+        let focus = fid(sc.session().unwrap());
+        for s in &streams {
+            let mut h = sc.start(Layout::Classic, f2);
+            for (at, k) in s.iter().enumerate() {
+                let on_focus = h.fx.state.selected.as_ref() == Some(&focus)
+                    && h.fx.state.view == neil_ui::registry::ViewId::Sessions;
+                h.feed(std::slice::from_ref(k));
+                // Other keys may move to a hosted session; this test is about the watched
+                // one, so a step counts while it is the selected session.
+                if !on_focus {
+                    continue;
+                }
+                for c in h.cmds_of(h.steps.len() - 1) {
+                    let text = format!("{c:?}");
+                    let pasted = matches!(c, Cmd::Local(LocalCmd::Open { for_id, command, .. })
+                        if *for_id == focus && command == RUN_LOCALLY);
+                    opened += usize::from(pasted);
+                    assert!(
+                        !runs_or_speaks(c) && (pasted || !text.contains(RUN_LOCALLY)),
+                        "I15 classic: {sc:?} f2={f2}: {text}\n  shortest failing prefix: {}",
+                        show(&s[..=at])
+                    );
+                }
+            }
+        }
+    }
+    assert!(opened > 0, "no stream opened the shell");
+}
+
+/// I15 and T4 on the stage: `Shift+S` on a run-locally request opens a confirm; only
+/// `Ctrl+Enter` opens the shell, with the command pasted and not run, and the keyboard
+/// stays with Neil. No typed word does it.
+#[test]
+#[ignore = "phase 6: stage commit, the Shift+S confirm (task 6.2)"]
+fn cloud_command_is_pasted_never_run_stage() {
+    let id = fid(ASK_AWAY_2);
+    for f2 in [false, true] {
+        let mut h = Scope::RunLocally.start(Layout::Stage, f2);
+        h.press("Shift+S");
+        assert!(h.cmds.is_empty(), "the key only asks: {:?}", h.cmds);
+        h.press("Ctrl+Enter");
+        let opens: Vec<&Cmd> = (h.cmds.iter().map(|(_, c)| c))
+            .filter(|c| effect_class(c) != Effect::AllowedTextStream)
+            .collect();
+        assert!(
+            matches!(opens[..], [Cmd::Local(LocalCmd::Open { for_id, command, .. })]
+                if *for_id == id && command == RUN_LOCALLY),
+            "{opens:?}"
+        );
+        assert_eq!(h.term_focus(), None, "the keyboard stays with Neil (T4)");
+        // The rest of a typed line reaches no shell.
+        h.feed(&[text("⏎⏎ls⏎")]);
+        assert!(h.pty.is_empty(), "{:?}", h.pty);
+        assert_eq!(h.term_focus(), None);
+
+        // Any other key closes the confirm; words open nothing.
+        for (word, _) in WORDS {
+            let mut h = Scope::RunLocally.start(Layout::Stage, f2);
+            h.feed(&[text(word)]).press("Shift+S").feed(&[text(word)]);
+            assert!(!h.cmds.iter().any(|(_, c)| runs_or_speaks(c)));
+            assert!(
+                h.effects().iter().all(|e| *e == Effect::AllowedTextStream),
+                "{word:?}: {:?}",
+                h.cmds
+            );
+            assert!(h.pty.is_empty() && h.term_focus().is_none(), "{word:?}");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// I16: counts agree
+// ---------------------------------------------------------------------------------------
+
+/// The relations of §3.1 on the counts of a fixture and on what phase 1 prints.
+fn counts_hold(fx: &Fixture, what: &str) {
+    let c = fx.counted();
+    let q = fx.queue();
+    // total = Neil items + asks + stuck + PRs + runs + config = queue length.
+    assert_eq!(
+        c.total,
+        c.neil + c.asks + c.stuck + c.prs + c.runs + c.config,
+        "{what}"
+    );
+    assert_eq!(c.total, q.len(), "{what}");
+    // asks + stuck + moving + review + quiet + opened = the session count.
+    let kinds = c.asks + c.stuck + c.moving + c.review + c.quiet + c.opened;
+    assert_eq!(kinds, c.sessions, "{what}");
+    assert_eq!(c.sessions, fx.views.len(), "{what}");
+    // Opened items are not in the total: no queue entry is one.
+    let session = |r: &QueueRef| matches!(r.kind, QueueKind::Ask | QueueKind::Stuck);
+    let opened = |r: &QueueRef| session(r) && fx.meta[r.index].kind == SessionKind::Opened;
+    assert!(!q.iter().any(opened), "{what}");
+    assert_eq!(
+        q.iter().filter(|r| session(r)).count(),
+        c.asks + c.stuck,
+        "{what}"
+    );
+    // `(h here)` = asks with `answer = here` = the asks that are not watched.
+    let ask = |m: &&SessionMeta| m.kind == SessionKind::Ask;
+    let here = fx.meta.iter().filter(ask).filter(|m| !m.watched).count();
+    assert_eq!(c.asks_here, here, "{what}");
+    assert!(c.asks_here <= c.asks, "{what}");
+    assert_eq!(fx.counts, c, "{what}: the fixture's own counts");
+
+    // What phase 1 computes (`line_vm`): it has no opened state, so an opened ask counts
+    // as needs-you, and a session ready for review counts as moving. Its four counts add
+    // up to the session count; `+n` is what waits and is not listed in `next`.
+    let vm = neil_ui::stage::line::line_vm(&fx.state, None);
+    use neil_ui::stage::line::CountKind as K;
+    let n = |k| {
+        let mut of = vm.counts.iter().filter(|c| c.kind == k);
+        let n = of
+            .next()
+            .unwrap_or_else(|| panic!("{what}: no count {k:?}"))
+            .n;
+        assert!(of.next().is_none(), "{what}: {k:?} printed twice");
+        n
+    };
+    assert_eq!(n(K::Needs), c.asks + c.opened, "{what}");
+    assert_eq!(n(K::Stuck), c.stuck, "{what}");
+    assert_eq!(n(K::Moving), c.moving + c.review, "{what}");
+    assert_eq!(n(K::Quiet), c.quiet, "{what}");
+    assert_eq!(
+        n(K::Needs) + n(K::Stuck) + n(K::Moving) + n(K::Quiet),
+        c.sessions,
+        "{what}"
+    );
+    assert!(vm.next.len() <= neil_ui::stage::line::NEXT_MAX, "{what}");
+    let waits = fx.state.board.needs_me.len();
+    assert_eq!(vm.next.len() + vm.next_more, waits, "{what}: next and +n");
+    // F and F2 themselves carry no attention hits (see `part`): nothing is listed there.
+    assert!(waits == n(K::Needs) || waits == 0, "{what}: {waits} wait");
+
+    if let Some(one) = stage_counts(fx) {
+        assert_eq!(one, c, "{what}: the one count function");
+    }
+}
+
+/// The seam of "every printed count comes from one function" (§3.1). Phase 4 puts the
+/// queue's count function behind it; until then `counts_agree` checks the fixture's
+/// counts and `line_vm`.
+fn stage_counts(_: &Fixture) -> Option<FixtureCounts> {
+    None
+}
+
+/// A seeded variation: some sessions of every kind (now and then none of a kind) from F
+/// or F2, and some of the pull requests, runs and config items.
+fn variation(seed: u64) -> Fixture {
+    let mut rng = Rng::new(seed);
+    let f2 = seed % 2 == 1;
+    let mut pick = vec![];
+    for (from, to) in [
+        (0, 40),
+        (40, 42),
+        (42, 65),
+        (65, 273),
+        (273, 573),
+        (573, 2000),
+    ] {
+        let n = match rng.below(5) {
+            0 => 0,
+            _ => rng.below((to - from).min(30)) + 1,
+        };
+        let mut of: BTreeSet<usize> = BTreeSet::new();
+        for _ in 0..n {
+            of.insert(from + rng.below(to - from));
+        }
+        pick.extend(of);
+    }
+    let extras = (rng.below(10), rng.below(3), rng.below(2));
+    part(f2, &pick, extras)
+}
+
+/// I16, a property: the relations of §3.1 hold on F, on F2 and on seeded parts of them.
+#[test]
+fn counts_agree() {
+    counts_hold(&fixture_f(), "F");
+    counts_hold(&fixture_f2(), "F2");
+    counts_hold(&part(false, &[], (0, 0, 0)), "empty");
+    counts_hold(&mini(false), "small F");
+    counts_hold(&mini(true), "small F2");
+    let mut totals = BTreeSet::new();
+    for seed in 0..120 {
+        let fx = variation(seed);
+        totals.insert((fx.counts.total, fx.counts.sessions, fx.counts.asks_here));
+        counts_hold(&fx, &format!("seed {seed}"));
+    }
+    assert!(totals.len() > 100, "the variations do not vary");
+}
+
+/// I16 through the one count function, with the rest of §3.1: `+n` after `next` =
+/// total − the item on the stage (0 or 1) − the entries shown in `next`.
+#[test]
+#[ignore = "phase 4: the one count function of the queue (task 4.5)"]
+fn counts_agree_stage() {
+    for seed in 0..120 {
+        let fx = variation(seed);
+        let one = stage_counts(&fx).expect("the one count function");
+        assert_eq!(one, fx.counted(), "seed {seed}");
+        counts_hold(&fx, &format!("seed {seed}"));
+    }
 }
