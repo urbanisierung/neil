@@ -845,3 +845,28 @@ J1–J5: nine sentences in `stage-spec.md` and one build check: C1 to
 edits: move test 5 to 5.1, I11 to 7, I9 (lens) to 11.1; add the three
 pane tasks; move the band to 12 and the watched peek after 8. Past 85
 still needs the running app.
+
+## Post-round-8 fixes applied
+
+Round 8 is not rescored. Each fix below follows R8.3, R8.5 and R8.6.
+
+| Fix | Changed in |
+|-----|-----------|
+| J1 lens selection on open (first non-head row; remembered selection only on `Esc` return); S4 starts on the first ready row | `stage-spec.md` §9.1, §2.2; `PLAN.md` 10.1, 11 tests |
+| J2 `Alt+X`: confirm when a job runs, idle shell closes at once; `Alt+T` empty shell; `Alt` class reworded; I7 case stated | §10 (shell tabs, guard table), §12 class, §12.3, §18 I8; `PLAN.md` 6.8, safety table |
+| J3 fuzz allow-list: `answer` by §10 only; `open_shell` / `close_shell`; `.` list: no row chosen at open, `Enter` only after `Up`, `Down` or a click; sending streams widened | §14.1, §12.3, §9.4; `PLAN.md` 6.7, 9.1, 10.1 |
+| J4 §17 row 17 `r`; §7.5 exceptions (run-locally card, `f` on a PR); build checks for `all actions (+n)` and dim `Enter send` | §17, §7.5, §18 |
+| J5 `r` inside the 30 s limiter: notice, chip stays | §11; `PLAN.md` 6.4 |
+| J6 peek and compact row show lines above the question | §9.1, I10; `PLAN.md` 10.4 |
+| J7 answer keys off on a sent item; a dropped key is a text event | §10 T3; `PLAN.md` 5.1 |
+| J9 one line per source finding; K9 fallback; "tab 5" | §13.1, K9 |
+| R8.5 put-off never returns; F4; Line stale label; Activity with no events, session archived; `ui.stale_days` 14 and `ui.stuck_after_h` 2 | §12.2, §10, §16, §7.3 text, §2.2; `PLAN.md` 9.5 |
+| §9.7 lock card outside Triage (bar over the action row) | §9.7; `PLAN.md` 7.2, 8.6, 10.4 |
+| R8.6 missing tasks: run, config, Neil panes (14.8); stuck card (7.7); watched stuck, failed, done (8.5); watch pane moved to 8.6; object keys `e` `w` `b` `f` (6.7); pointer (7.8, 10.6); profile dialog, `ui.stale_days` (9.5); OS notification (16.9); build checks as tests (16.10); settings draft notice (15.6); watched peek (11.5) | `PLAN.md` |
+| R8.6 order and table faults: registry test 5 to 5.1; I11 to 7.0; I9 to 7.0 and 11.0; I7 fuzz over lens, menu, find field, `.`; band to 12.3; shared files; flip gate; fixture counts (2.1); 3.3 six handlers | `PLAN.md` safety table, phases table, 2.1, 3.3, phase 16 Exit |
+
+Not applied: the pictures `40` `41` `47` `48` still draw `all actions`
+without `(+n)` and `Enter send` dim; the build check now fails them, so
+they must be redrawn. J8 (nothing ran in the app) needs the running app.
+Items of R8.5 with no source text in the repo (the exact "Draft kept"
+wording is kept as in round 5; session memory `Shift+M`) were not added.

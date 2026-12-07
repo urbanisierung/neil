@@ -122,7 +122,11 @@ request yet").
 | `ui.stage_hints` | how often each old chord showed its hint (stops at 3) |
 
 Lens state (selection, filter, layout, folds) and the pane layout per
-width class are kept in memory for the run.
+width class are kept in memory for the run. The selection is used only
+as §9.1 says.
+
+`ui.stale_days` is 14 unless set. The stuck limit (no event on a running
+cloud session) is 2 h unless set in `ui.stuck_after_h`.
 
 ### 2.3 Start-up
 
@@ -502,7 +506,7 @@ An age is text made from a time and one clock: `age_text(as_of, now)`.
 | Action row | `Enter` open on claude.ai · `Shift+D` attach here… (when offered) · `Down` next · `Shift+Down` snooze · `Shift+Up` pin · `Shift+Right` mute · `Shift+O` PR beside (when a PR exists) · `a` archive… · `e` note · `w` why · `r` check now · `.` · `,` |
 
 Activity: one 24 px row per event, newest first: time · source tag
-(`cloud` `github` `neil`) · event. Foot: "Start of what Neil has seen."
+(`cloud` `github` `neil`) · event. Foot: "Start of what Neil has seen." With no events: "Neil first saw this session at {time}. Nothing has changed since." A session archived on claude.ai: state word `Done`, "Archived on claude.ai {age}."
 `/` finds in it; `PgDn` pages it. Rows are windowed like a lens.
 
 The away card, at the place and with the boundary of the decision card:
@@ -569,6 +573,10 @@ waits · checked 12s ago` / `moving again`).
 
 Absent, not drawn, not bound: answer keys, `i`, `t`, `f` follow up…, `b`,
 `o`, `Shift+X` terminate…, `Alt+T` `X` `H` `1`–`5`, `Ctrl+Shift+T`.
+Three cases are not this session's keys and stay: the run-locally card
+(§7.2) has `i` result field, `Shift+S` and `Shift+X` skip…; a failed
+session, or one with failed checks, has `f` start a session on its PR…
+(§7.6, a new session, not a send route).
 
 ### 7.6 Stuck, failed, done
 
@@ -691,8 +699,14 @@ ages. The list flows in columns like a newspaper: it fills column 1 and
 continues in column 2; one paging offset. Every line is 24 px. The peek
 shows the selected row: verdict, terminal lines (hosted) or state block
 and Activity (watched), facts. The peek follows the selection after
-120 ms. `Enter` opens the row on the stage; `Esc` returns. A lens can sit
+120 ms. The hosted peek and a compact row's last output line show the terminal lines above the open question, never the question or its options (I10). `Enter` opens the row on the stage; `Esc` returns. A lens can sit
 in a Focus pane. A watched peek shows no last message.
+
+**Start of the selection.** A lens opened by its `Alt` key, by the menu or
+by `Enter` on a lens name selects its first row that is not a group head
+or a fold line. The remembered selection of §2.2 wins only when the same
+lens is reopened by `Esc` from a row it opened. The PR lens lists
+*ready to approve* first, so `Alt+R` selects its first ready row (S4).
 
 ### 9.2 Queue lens
 
@@ -733,7 +747,7 @@ The lens ends with Handled (§6.5). Filter word `here`.
 | `Shift+Down` · `Shift+Up` | extend the marks down, up (the same as `Shift+J` `Shift+K`) |
 | `Shift+Right` | not bound, not drawn |
 | `a` | archive the marked rows… (confirm with the list) |
-| `.` | lists `snooze 8 marked` · `pin 8 marked` · `mute 8 marked`; `Enter` on a row does it |
+| `.` | lists `snooze 8 marked` · `pin 8 marked` · `mute 8 marked`; a row is chosen with `Up` `Down` or a click, then `Enter` does it (§12.3) |
 | `Esc` | clear the marks |
 
 The action row then draws `Shift+Down` `Shift+Up` `extend` and `.`
@@ -792,7 +806,7 @@ new line in a multi-line field) · `Ctrl+Enter` start, resume, run, send ·
 · `Enter` choose · `Esc`.
 
 **Lock card** (T5). In the place of the card's status line: "Keys are
-off. You typed `r`. Nothing was sent." `Esc` turn keys on. The pane then
+off. You typed `r`. Nothing was sent." `Esc` turn keys on. Where the pane has no card (a lens, a PR pane, a watch pane) the lock card is one 36 px bar over the action row. The pane then
 draws exactly three caps: `Esc`, `Ctrl+Z`, `Ctrl+Shift+Space`. Block
 heads lose their hints and options lose their caps.
 
@@ -826,12 +840,13 @@ back at any time; both layouts read the same state.
 | R1 | **A selection lives for one key.** `Enter` sends it. Another answer key replaces it. Any other key clears it. |
 | T1 | **Commit is `Ctrl+Enter`.** A confirm is accepted by it and by nothing else. Every field or dialog whose content leaves Neil is sent by it; plain `Enter` there is a new line or the next field. |
 | T2 | **A confirm closes on any other key.** The key is used up and does not lock. For T3 it counts as the key it is. |
-| T3 | **An answer key is a first key.** `y` `n` `1`–`9` select, and `Enter` on an away card opens, only when the event before was a non-text key or a safe key. After any other text key they lock the pane. `Enter` sends only a selection that is drawn. |
+| T3 | **An answer key is a first key.** `y` `n` `1`–`9` select, and `Enter` on an away card opens, only when the event before was a non-text key or a safe key. After any other text key they lock the pane. `Enter` sends only a selection that is drawn. After a send, on that item, in every `ui.advance` mode and inside the cancel window, answer keys and the away-card `Enter` are off until the item leaves. A key dropped in a hold counts as a text event for T3 unless it is a non-text key. |
 | T4 | **No text key gives the keyboard to a terminal** (§8.1). `Shift+S` on a run-locally request opens the shell with the command pasted and not run, and leaves the keyboard with Neil. |
 | T5 | **Lock.** With no confirm open: a text key that is not a key of the object in focus, or an answer key or away-card `Enter` that breaks T3, clears the selection and turns off every text key and `Enter` in that pane. Only `Esc` turns them on. Chords and the pointer still work. |
 | F1 | A window focus gain is not an event for T3: the "event before" stays what it was when the window lost focus. |
 | F2 | When Neil's own act took the focus away (`Enter` on an away card, `Alt+Enter` on a watched session, `o`), the focus gain counts as a non-text event. |
 | F3 | After every focus gain, text keys and `Enter` are dropped for 0.8 s; a key dropped in this hold restarts it. `Esc`, chords and the pointer are not held. |
+| F4 | A pointer click inside Neil is a non-text event for T3. |
 | F5 | Key repeat acts only on list movement, on text and editing keys in a field, and on zoom. Every other key acts once per key-down. |
 
 An act with an outside effect, or a destroy, starts in exactly one of
@@ -846,6 +861,14 @@ three ways (I7):
 `a` archive… is inside Neil (it hides; `Ctrl+Z`); it has a confirm and
 `Ctrl+Enter` too. Opening a page changes nothing outside Neil.
 
+**Shell tabs.** `Alt+T` starts an empty shell with no command; `Alt+X`
+ends the shell of the tab. They are the stated case of I7, by chord only
+(no text key reaches them). `Alt+X` closes a shell that is idle at its
+prompt at once (`Ctrl+Z` does not bring back a process). When the shell
+has a running job it opens a confirm: "End shell 2 and its running job?
+`Ctrl+Enter` end · `Esc`"; T2 applies, so no other key ends it. `Alt+X`
+never closes the agent tab. `Alt+C` closes the pane, not the process.
+
 Guards per act:
 
 | Act | Own key | Commit | Guard that is not time |
@@ -857,6 +880,7 @@ Guards per act:
 | Shell with the command pasted | `Shift+S` | `Ctrl+Enter` | pasted, never run (I15); T4 |
 | Attach a cloud session | `Shift+D` | `Ctrl+Enter` | offered only when `attach = offered`; names session and login |
 | Archive (Neil only) | `a` | `Ctrl+Enter` | `Ctrl+Z` |
+| Close a shell tab | `Alt+X` | `Ctrl+Enter` when a job runs | idle shell: closes at once; running job: confirm (T2) |
 | Keys into a shell | `Alt+Enter`, `Alt+T`, click | — | T4 |
 
 ## 11. Timing
@@ -872,7 +896,7 @@ Guards per act:
 | Peek follows the selection | 120 ms | static skeleton blocks meanwhile |
 | Terminal resize | debounce 150 ms | acts of the person only |
 | Snapshot of a terminal not in focus | at most 1 per s | on a generation change |
-| Cloud check on demand (`r`, window focus) | at least 30 s apart | one limiter; in the cloud source's own task (I20) |
+| Cloud check on demand (`r`, window focus) | at least 30 s apart | one limiter; in the cloud source's own task (I20). `r` inside the limiter checks nothing and draws the notice "checked 12s ago · next check at 14:02:41"; the chip stays, it acts. |
 | Poll | every 60 s | the strip says so; no countdown |
 | Stale | a source older than 3 polls | chip in the Line |
 | Opened item | back after 10 min if it still waits | §7.4 |
@@ -892,7 +916,7 @@ A key's modifier says what kind of act it is.
 | `Shift` + arrow | queue order | `Down` `Up` `Right` |
 | `Shift` + letter, outside act | opens a confirm | `A M R X D S` |
 | `Shift` + letter, inside Neil | — | `O P J K G F` |
-| `Alt` + key | goes somewhere or arranges what is shown; never changes data | `G S R O F L D` · `V C B` · `T X H 1–5` · `J K` · `Enter` |
+| `Alt` + key | goes somewhere or arranges what is shown; never changes data. `Alt+T` and `Alt+X` open and close Neil's own shell tab: the one stated case of I7 (§10) | `G S R O F L D` · `V C B` · `T X H 1–5` · `J K` · `Enter` |
 | `Ctrl` + key | app commands | `K P Z T N` `,` `=` `-` `0` `Enter` |
 | `Ctrl+Shift` + key | Neil's keys while a terminal has the keyboard; they work elsewhere too | `T Space L N C V` · `P` · `A` (PR lens) |
 
@@ -931,7 +955,7 @@ Not Stage keys: `g`, `x`, `z`, `p`, `m` (plain), `Ctrl+F`, `Ctrl+1`–`6`
 | `Ctrl+Shift+T` | leave the terminal |
 | `Ctrl+Shift+Space` | menu |
 | `Ctrl+Shift+L` | look: open the item the strip names (a visit) |
-| `Ctrl+Shift+N` | not now: put the strip's item off |
+| `Ctrl+Shift+N` | not now: put the strip's item off. It stays in the queue at its rank and never returns by itself; the strip then names the next arrival |
 | `Ctrl+Shift+C`, `Ctrl+Shift+V` | copy, paste (macOS also `Cmd+C`, `Cmd+V`) |
 | `Ctrl+Enter` (macOS also `Cmd+Enter`) | held back; the strip says why |
 
@@ -953,7 +977,7 @@ same byte as `Enter` there, so no program can depend on it.
 | Any object with a related object | `Shift+O` the related object in a pane beside: session → its PR; PR → its session; run → the session it started |
 | Hosted ask, yes/no | `y` `n` select · `Enter` send · `i` reply (`Ctrl+Enter` sends) |
 | Hosted ask, numbered | `1`–`9` select · `Enter` send · `i` reply |
-| Hosted session (any) | `t` terminal view · `Alt+Enter` type in it · `f` follow up… · `a` archive… · `Shift+X` terminate… · `e` note · `w` why · `b` browser check… · `o` open elsewhere · `[` `]` facts page · shells `Alt+T` new, `Alt+X` close, `Alt+H`, `Alt+1`–`5` |
+| Hosted session (any) | `t` terminal view · `Alt+Enter` type in it · `f` follow up… · `a` archive… · `Shift+X` terminate… · `e` note · `w` why · `b` browser check… · `o` open elsewhere · `[` `]` facts page · shells `Alt+T` new (an empty shell, no command), `Alt+X` close (a confirm when a job runs, §10), `Alt+H`, `Alt+1`–`5` |
 | Watched ask (away card) | `Enter` open on claude.ai · `Alt+Enter` the same · `Shift+D` attach here… (when offered) · `a` archive… · `e` note · `w` why · `r` check now · `[` `]` |
 | Watched session (any) | `Alt+Enter` open on claude.ai · `r` check now · `Shift+D` (when offered) · `a` · `e` · `w` · `[` `]` |
 | Run-locally request | `Shift+S` open a shell with it… · `Shift+X` skip… · `i` result field (`Ctrl+Enter`) |
@@ -967,8 +991,12 @@ same byte as `Enter` there, so no program can depend on it.
 | Locked pane | `Esc` · `Ctrl+Z` · chords · pointer |
 
 `.` lists the object's keys with their words; it holds no answer key and
-no `Enter send`. `Enter` on a row of `.` presses that row's key; for an
-outside act this opens its confirm.
+no `Enter send`. It opens with no row chosen. `Up` `Down` or a click
+choose a row; `Esc` closes it. `Enter` acts only on a chosen row, and
+only when the event before was `Up`, `Down` or a click: after any text
+key (`Space` `.` `Enter`) it is dropped. It presses that row's key; for an
+outside act this opens its confirm. The same holds for the `.` list of
+marked rows (§9.4).
 
 ### 12.4 In a lens
 
@@ -1013,14 +1041,14 @@ key event itself.
 | K6 | **macOS: `Cmd` is an alias for `Ctrl`** for the `Ctrl` class. `Cmd`+`Q` `W` `H` `M` stay the system's. In terminal focus only `Cmd+C`, `Cmd+V`, `Cmd+Enter` are Neil's. |
 | K7 | **Linux: `keys.go_modifier`** (§13.4). Not offered on Windows or macOS. |
 | K8 | **`Alt` letters** are only letters that sit on the same physical key on QWERTY, QWERTZ and AZERTY and are not dead keys with Option on a US layout: `B C D F G H J K L O P R S T V X`. **Digit chords** (`Alt+1`–`5`, `Ctrl+0`) are read from the physical key on every platform, when K1 (1) does not apply. |
-| K9 | **The renderer shell handles no key by itself.** Its debug keys (`Alt+D`, `Alt+H`, `Alt+T` by physical key) and its own zoom (`Ctrl` or `Super` with `=` `-` `0`) are removed in Neil's build by a patch on a vendored copy (`vendor/blitz-shell`, with `PATCH.md`). (I23) |
+| K9 | **The renderer shell handles no key by itself.** If the patch cannot be kept, the diary loses its chord (found by name) and the two shell-tab chords move to the menu. Its debug keys (`Alt+D`, `Alt+H`, `Alt+T` by physical key) and its own zoom (`Ctrl` or `Super` with `=` `-` `0`) are removed in Neil's build by a patch on a vendored copy (`vendor/blitz-shell`, with `PATCH.md`). (I23) |
 
 ### 13.1 Consequences
 
 - macOS with a layout where letters move (Dvorak, Colemak): Option chords
   follow the QWERTY position. Help says so; `[[bind]]` rebinding exists.
-- German Mac: `[` `]` are Option+5 / 6 and are typed (K1 (1)); shell tabs
-  5 and 6 have no chord there (click, or the menu). Option+L in the find
+- German Mac: `[` `]` are Option+5 / 6 and are typed (K1 (1)); shell tab
+  5 has no chord there (click, or the menu). There are five tabs. Option+L in the find
   field opens the ledger; `@` is pasted.
 - Windows: `Alt`+letter is delivered and also passed on to the system; no
   chord uses `Alt+Space` or `Alt+F4`.
@@ -1028,6 +1056,20 @@ key event itself.
   unused (input methods).
 - i3 or sway with `Mod1` take most of the `Alt` class: that is the case
   for `super`.
+- The renderer shell's window hook only observes a key and cannot veto
+  it. K9 removes its handlers; the gui test reads the document flags.
+- After K9 the document still walks focus on `Tab` and copies on
+  `Ctrl+C`. K9 lists six shell handlers (three debug, three zoom) and
+  these two DOM ones; Neil's reducer takes both keys first and the test
+  covers them.
+- `Ctrl+K` in every text field replaces kill-to-end-of-line there.
+  `Ctrl+-` (readline undo) goes to zoom, not to the PTY.
+- `Ctrl+=` has no reachable form on a German (QWERTZ) layout: use
+  `Ctrl+Shift+=` or the menu; help says so.
+- K1 reads the physical key on macOS and the logical key elsewhere; the
+  build may use winit's `key_without_modifiers` on both, one table.
+- `Ctrl+Shift+A` is "show archived" in the classic layout; Stage gives
+  it to approve all in the PR lens only.
 
 ### 13.2 The probe
 
@@ -1105,9 +1147,11 @@ Space`. Safe everywhere: `[` `]` `,` `.` `/` `?`.
 | a line typed elsewhere whose tail lands in Neil after a focus change | dropped by F3 | same | same | same | nothing |
 | a held key (repeat) of `y`, `Enter`, `Shift+Down` | one act (F5) | same | same | same | at most one press |
 
-Result: no send-by-typing and no destroy-by-typing path. The one sending
-stream is the one-character line `y`, `n` or a digit on a hosted ask on
-the stage, with "Will send … to …" drawn before `Enter`. A typed word can
+Result: no send-by-typing and no destroy-by-typing path. The sending
+streams are the one-character line `y`, `n` or a digit, after a non-text
+or safe key (`[y⏎` and `]2⏎` too), on a hosted ask on the stage, with
+"Will send … to …" drawn before `Enter`; in a lens, `ls⏎` then `y⏎`
+opens a row and then answers it, by the same rule. A typed word can
 still: save a note, open a page, hand off (set aside, `Ctrl+Z`), mark
 unread, collapse, keep a config change, start a limited check, and change
 what Neil shows. It cannot pin, mute or snooze.
@@ -1117,11 +1161,13 @@ every scope and start state, the reducer may emit only:
 
 | Kind | Commands |
 |------|----------|
-| Backend | `set_note` · `open_url` · `hand_off` (opened, no network) · `mark_unread` · `collapse` · `keep_config` · `check_now` and `refresh` (limited, I20) |
+| Backend | `answer` (only by the way of §10: one answer key, then `Enter`, after a non-text or safe key) · `set_note` · `open_url` · `hand_off` (opened, no network) · `mark_unread` · `collapse` · `keep_config` · `check_now` and `refresh` (limited, I20) |
 | View only | move · fold · mark · sort · layout · group and scope · filter and find text · facts page · open a view, pane, lens row or the related pane · menu · the profile list and a profile filter chosen in it |
 
 For streams with every key except `Ctrl+Enter`: the same, plus `pin`,
-`mute`, `snooze`, pane and lens moves.
+`mute`, `snooze`, pane and lens moves, `open_shell` and `close_shell`
+(`close_shell` only on an idle shell; with a running job it ends in the
+confirm, which this stream cannot accept).
 
 ### 14.2 Collisions
 
@@ -1248,7 +1294,7 @@ out. The tree is rebuilt per change only while a tool is connected.
 
 | Part | Role and label |
 |------|----------------|
-| Line | `status`; label in words: "Triage. 75 waiting, oldest 2 days. 40 asks, 10 here, 23 stuck, 9 pull requests, 2 runs, 1 config change." Written when the total or a kind count changes, not when an age ticks. |
+| Line | `status`; label in words: "Triage. 75 waiting, oldest 2 days. 40 asks, 10 here, 23 stuck, 9 pull requests, 2 runs, 1 config change." Written when the total or a kind count changes, not when an age ticks. When a cloud source is stale it adds "cloud states are 6 minutes old". |
 | Pane | `region`, labelled by its title |
 | Strip | `alert` for an ask, `status` otherwise; its label changes with its state ("New ask: Typed error codes, acme/api") |
 | Notice | `status` |
@@ -1293,7 +1339,7 @@ one source checked (I17).
 | 14 | Triage | long question, many options | §6.2 | — | `1`–`9`, `i` |
 | 15 | Triage | stray key | the lock card (§9.7) | warn | `Esc` |
 | 16 | Triage | approve refused | "Not approved. GitHub refused: the head moved. It was 77b0d13 when you confirmed. It is 9c1e4aa now. Nothing changed on GitHub." | warn card | `d`, `o`, `Shift+A` |
-| 17 | Triage | detail failed to load | "Could not load {what} — {reason}. Shown: last known." | — | `r` |
+| 17 | Triage | detail failed to load | "Could not load {what} — {reason}. Shown: last known." | — | `r` on a watched object or in a lens; on a hosted ask or a PR `r` is not a key (it would lock), the load retries at the next poll and `Down` moves on |
 | 18 | Triage | watched ask, question text unknown | away card: "It waits for you. Neil could not read what it asks." + reason | — | `Enter` |
 | 19 | Triage | opened and still waiting | head note `opened 10m ago · still waits`; Set aside row | — | `Enter` |
 | 20 | Triage | session with no claude.ai link | card: "Neil found this session on GitHub only. It has no claude.ai link." | — | `Shift+O` when a PR exists |
@@ -1328,10 +1374,10 @@ real reducer: fixture and key stream in, backend commands and mode out.
 | I4 | A stray key locks every text key and `Enter` of the pane; a key that closes a confirm is used up and does not lock. | `stray_key_locks_every_text_key_and_enter`, `key_that_closes_a_confirm_is_used_up_and_does_not_lock` |
 | I5 | Digits only select. `Enter` on the stage only sends a drawn selection or opens the page of an away card. | `digits_only_select`, registry test 5 |
 | I6 | 0.8 s hold after an app-driven change of the stage, after a focus gain (restarted by a dropped key), and on the strip's chords after a rename. | `app_driven_change_holds_for_800ms`, `focus_gain_holds_and_restarts`, `strip_rename_holds_its_chords` |
-| I7 | No outside effect and no destroy except by the three ways of §10. | `fuzz_no_outside_effect_without_own_key_and_commit` (the words of §14.1 over every scope and start state, and random streams, against the two allow-lists) |
-| I8 | A confirm accepts `Ctrl+Enter` only and closes on every other key. Fields with an outside effect send by `Ctrl+Enter` only. | `confirm_accepts_ctrl_enter_only_and_closes_on_any_other_key`, `outside_effect_fields_send_by_ctrl_enter_only` |
+| I7 | No outside effect and no destroy except by the three ways of §10. | `fuzz_no_outside_effect_without_own_key_and_commit` (the words of §14.1 over every scope, start state, the lens, the menu, the find field and the `.` list, and random streams, against the two allow-lists) |
+| I8 | A confirm accepts `Ctrl+Enter` only and closes on every other key. Fields with an outside effect send by `Ctrl+Enter` only. | `confirm_accepts_ctrl_enter_only_and_closes_on_any_other_key`, `outside_effect_fields_send_by_ctrl_enter_only`, `alt_x_asks_when_a_job_runs`, `dot_list_enter_needs_a_chosen_row` |
 | I9 | Approve is pinned to the commit shown, never for an own PR, never unattended; the same gate from the stage and from a lens. | `approve_is_sha_pinned_not_own_not_unattended`, `approve_from_stage_and_lens_same_gate` |
-| I10 | The Line, the strip, the notice, a peek and a lens row never show question, option, command or last-message text. | `line_never_shows_question_or_command_text`, `strip_notice_peek_and_rows_never_show_question_text` |
+| I10 | The Line, the strip, the notice, a peek and a lens row never show question, option, command or last-message text; a hosted peek and a lens row show only terminal lines above the open question. | `line_never_shows_question_or_command_text`, `strip_notice_peek_and_rows_never_show_question_text` |
 | I11 | The app never gives the keyboard to a terminal, and no text key does. | `app_never_gives_keys_to_a_terminal` (fuzz: terminal focus begins only on `Alt+Enter`, `Alt+T`, a click, or `Esc` to a snapshot), registry test 11 |
 | I12 | The menu scope binds no plain key. | `menu_scope_binds_no_plain_key` |
 | I13 | One chord, one action per scope; the same verb across object scopes. | `one_chord_one_action_per_scope`, `same_verb_across_object_scopes` |
@@ -1359,7 +1405,9 @@ text; every count through one function with the relations of §3.1;
 cap; a forbidden word or key on a watched object; a polled row whose
 block head lacks its source age; `other` in the Line; a full page
 without the Line; `Shift+O` with no related object; any cap but the
-three in a locked pane; a queue-order chip in a lens with marks.
+three in a locked pane; a queue-order chip in a lens with marks; `all actions` without `(+n)`
+when chips were dropped; a dim `Enter send` chip (a chip is drawn only
+when its key acts).
 
 ## 19. Scenarios and the picture index
 
