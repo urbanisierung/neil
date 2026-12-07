@@ -632,3 +632,24 @@ fn validate_notify(n: &NotifyCfg, e: &mut Vec<ConfigError>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::config::{UiLayout, load_str};
+
+    /// `global.layout` is a serde enum: the default is `classic`, and any other word is a
+    /// parse error that names the allowed values.
+    #[test]
+    fn layout_values() {
+        assert_eq!(load_str("").unwrap().global.layout, UiLayout::Classic);
+        let stage = load_str("[global]\nlayout = \"stage\"\n").unwrap();
+        assert_eq!(stage.global.layout, UiLayout::Stage);
+        let e = load_str("[global]\nlayout = \"tiles\"\n")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("tiles") && e.contains("classic") && e.contains("stage"),
+            "{e}"
+        );
+    }
+}

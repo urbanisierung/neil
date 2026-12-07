@@ -311,6 +311,17 @@
           "x-neil-default": "the only profile",
           "x-neil-tier": "later"
         },
+        "layout": {
+          "$ref": "#/$defs/UiLayout",
+          "default": "classic",
+          "description": "Window layout: `classic` keeps the current one; `stage` is the new one.",
+          "enum": [
+            "classic",
+            "stage"
+          ],
+          "x-neil-default": "`classic`",
+          "x-neil-tier": "later"
+        },
         "max_concurrent_sessions": {
           "default": 4,
           "description": "How many sessions run at once; more wait in line.",
@@ -2570,6 +2581,14 @@
         }
       ]
     },
+    "UiLayout": {
+      "description": "The window layout (`global.layout`). `classic` is the default; `stage` is the new layout.",
+      "enum": [
+        "classic",
+        "stage"
+      ],
+      "type": "string"
+    },
     "UpdateCfg": {
       "additionalProperties": false,
       "description": "`[update]`: self-update behaviour of the `neil` binary.",
@@ -2985,6 +3004,7 @@
         "claude_bin": "claude",
         "data_dir": "~/.local/share/neil",
         "default_profile": "",
+        "layout": "classic",
         "max_concurrent_sessions": 4,
         "opencode_bin": "opencode",
         "perf_overlay": false
