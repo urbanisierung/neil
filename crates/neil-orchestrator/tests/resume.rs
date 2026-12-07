@@ -227,3 +227,58 @@ async fn not_resumable_keeps_record_with_reason() {
     assert_eq!(es.len(), 3);
     assert!(es.iter().all(|e| !e.resumable));
 }
+
+async fn resumed_args(h: &H, id: &neil_core::SessionId) -> Vec<String> {
+    h.o.recover().await.unwrap();
+    h.o.resume(id).await.unwrap();
+    h.fake
+        .spawned()
+        .into_iter()
+        .rfind(|s| s.session_id == *id)
+        .unwrap()
+        .extra
+        .args
+}
+
+#[tokio::test]
+async fn resume_passes_stored_model_and_allowed_tools() {
+    let root = tempfile::tempdir().unwrap();
+    let h = harness(cfg_with(root.path()), vec![]);
+    h.o.set_proc_probe(Arc::new(|_| None));
+    let mut r = local(root.path());
+    r.model = Some(" haiku ".into());
+    r.allowed_tools = vec!["Bash(/x/neil config:*)".into(), "Read".into()];
+    let id = h.o.spawn(r).await.unwrap();
+    assert_eq!(
+        h.db.get_session(&id).unwrap().status,
+        SessionStatus::Running
+    );
+    let i = h.db.resume_info(&id).unwrap().unwrap();
+    assert_eq!(i.model.as_deref(), Some("haiku"));
+    assert_eq!(i.allowed_tools, ["Bash(/x/neil config:*)", "Read"]);
+    // a restart: the process is gone, Neil resumes it
+    h.o.set_proc_probe(Arc::new(|_| None));
+    assert_eq!(
+        resumed_args(&h, &id).await,
+        [
+            "--resume",
+            id.as_str(),
+            "--model",
+            "haiku",
+            "--allowedTools",
+            "Bash(/x/neil config:*)",
+            "Read"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn resume_without_stored_model_is_unchanged() {
+    let root = tempfile::tempdir().unwrap();
+    let h = harness(cfg_with(root.path()), vec![]);
+    h.o.set_proc_probe(Arc::new(|_| None));
+    let id = h.o.spawn(local(root.path())).await.unwrap();
+    let i = h.db.resume_info(&id).unwrap().unwrap();
+    assert_eq!((i.model, i.allowed_tools.is_empty()), (None, true));
+    assert_eq!(resumed_args(&h, &id).await, ["--resume", id.as_str()]);
+}

@@ -199,6 +199,20 @@ fn probe_for(agent: neil_core::Agent, vt: &dyn VtEngine, pats: &ProbePatterns) -
     p
 }
 
+/// Claude's per-spawn `--model` / `--allowedTools`, in the order Claude needs (`--allowedTools`
+/// is variadic, so it goes last). Used by the first spawn and by a resume.
+pub(crate) fn launch_args(model: Option<&str>, allowed_tools: &[String]) -> Vec<String> {
+    let mut a = vec![];
+    if let Some(m) = model {
+        a.extend(["--model".to_string(), m.to_string()]);
+    }
+    if !allowed_tools.is_empty() {
+        a.push("--allowedTools".into());
+        a.extend(allowed_tools.iter().cloned());
+    }
+    a
+}
+
 /// `pid` → process start time, `None` when unknown or gone.
 pub type ProcProbe = dyn Fn(u32) -> Option<u64> + Send + Sync;
 
@@ -1078,13 +1092,11 @@ impl Orchestrator {
         if location == neil_core::Location::Local && agent == neil_core::Agent::Claude {
             extra.args = vec!["--session-id".into(), id.to_string()];
             self.d.db.set_resume_claude_id(&id, id.as_str())?;
-            if let Some(m) = r.model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
-                extra.args.push("--model".into());
-                extra.args.push(m.into());
-            }
-            if !r.allowed_tools.is_empty() {
-                extra.args.push("--allowedTools".into());
-                extra.args.extend(r.allowed_tools.iter().cloned());
+            let model = r.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
+            extra.args.extend(launch_args(model, &r.allowed_tools));
+            if model.is_some() || !r.allowed_tools.is_empty() {
+                // repeated by `claude --resume` after a restart
+                self.d.db.set_resume_launch(&id, model, &r.allowed_tools)?;
             }
         }
         lock(&self.queue).push(

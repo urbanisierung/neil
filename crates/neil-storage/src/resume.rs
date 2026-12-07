@@ -39,10 +39,13 @@ pub struct ResumeRow {
     pub state: ResumeState,
     /// Why not resumable (plain words, no secrets).
     pub reason: String,
+    /// `--model` the session was spawned with (`None`: none, resume adds no flag).
+    pub model: Option<String>,
+    /// `--allowedTools` rules the session was spawned with (empty: none).
+    pub allowed_tools: Vec<String>,
 }
 
-const SEL: &str =
-    "SELECT session_id,claude_session_id,pid,pid_start,state,reason FROM session_resume";
+const SEL: &str = "SELECT session_id,claude_session_id,pid,pid_start,state,reason,model,allowed_tools FROM session_resume";
 
 impl Db {
     pub fn resume_info(&self, id: &SessionId) -> Result<Option<ResumeRow>> {
@@ -63,6 +66,22 @@ impl Db {
             "INSERT INTO session_resume(session_id,claude_session_id) VALUES(?1,?2)
              ON CONFLICT(session_id) DO UPDATE SET claude_session_id=?2",
             params![id.as_str(), claude_id],
+        )?;
+        Ok(())
+    }
+    /// Remember the per-spawn `--model` / `--allowedTools` so a resume repeats them.
+    pub fn set_resume_launch(
+        &self,
+        id: &SessionId,
+        model: Option<&str>,
+        allowed_tools: &[String],
+    ) -> Result<()> {
+        let tools = (!allowed_tools.is_empty())
+            .then(|| serde_json::to_string(allowed_tools).expect("strings serialize"));
+        self.conn().execute(
+            "INSERT INTO session_resume(session_id,model,allowed_tools) VALUES(?1,?2,?3)
+             ON CONFLICT(session_id) DO UPDATE SET model=?2, allowed_tools=?3",
+            params![id.as_str(), model, tools],
         )?;
         Ok(())
     }
@@ -92,5 +111,10 @@ fn to_row(r: &rusqlite::Row) -> rusqlite::Result<ResumeRow> {
         pid_start: r.get::<_, Option<i64>>(3)?.map(|s| s as u64),
         state: ResumeState::parse(&r.get::<_, String>(4)?),
         reason: r.get(5)?,
+        model: r.get(6)?,
+        allowed_tools: r
+            .get::<_, Option<String>>(7)?
+            .and_then(|j| serde_json::from_str(&j).ok())
+            .unwrap_or_default(),
     })
 }
