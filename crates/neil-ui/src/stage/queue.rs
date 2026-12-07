@@ -1,0 +1,503 @@
+//! The queue (stage-spec.md §3) and the one count function (§3.1, I16): one ordered list of
+//! everything that waits for the person, across all profiles.
+//!
+//! Pure and feature-free: no I/O, no clock. [`build`] runs on a data change only (a board
+//! read, an act of the person on the queue), never per frame; [`refresh`] writes
+//! `UiState::stage.queue` only when the value changed. A [`Queue`] holds no "now": an item
+//! stores `since`, and the reader makes the age text from the age clock (`stage::age`).
+//!
+//! Readings (the spec names the rules; these are the rules on today's data):
+//! - **Session kinds** come from the rail's bucket (`rail::Fact`): `Needs` is an **ask**
+//!   (question, permission, run-locally request), `Stuck` is **stuck** (stalled, failed, CI
+//!   failed). A watched session that the rail lists as moving and whose last event is older
+//!   than the stuck limit is **stuck** too (`derived`: "the reason says Neil derived it").
+//!   The limit is `QueueInput::stuck_after`; the config key `ui.stuck_after_h` does not
+//!   exist yet, so the caller passes [`STUCK_AFTER_SECS`] (2 h).
+//! - **Snoozed and muted** come from the rail's `hushed` (muted, or snoozed at the board
+//!   read): out of the queue.
+//! - **Opened** is Neil's own state (`StageData::opened`: session → opened at), not a field
+//!   of the view. An ask opened less than [`OPENED_SECS`] ago is out of the queue and out
+//!   of the total, counted as `opened`. After that, or when it stopped asking, the entry
+//!   has no effect (the reducer of phase 6 removes it).
+//! - **The wait** counts from the rail's `since`: for an ask the time in `inbox_waits`
+//!   (the time of Neil's own event that first recorded the waiting state; for a watched
+//!   session that is its `session.cloud_status` event), else the last change. For a watched
+//!   ask it is a lower bound (`wait_at_least`, drawn `≥`).
+//! - **Ended**: a hosted session whose process ended (status not `queued`, `spawning`,
+//!   `running`; `failed` is its own stuck reason and stays). It is an item only when a pull
+//!   request is open or checks finished. The status of a watched session is the status of
+//!   Neil's launcher, not of the session, so the rule is not applied to it.
+//! - **Counts** (§3.1): a session is counted once. A session of the `Needs` or `Stuck`
+//!   bucket that is not an item (snoozed, muted, ended) is counted as quiet, so
+//!   `asks + stuck + moving + review + quiet + opened = sessions` always holds. Archived
+//!   sessions are in no count.
+//! - **Filters** define a population: with a profile, only that profile's sessions and
+//!   items; with `here`, only sessions with `answer = here` and every non-session item.
+//!   `Queue::counts` is over the population (its `total` is the filtered `m`),
+//!   `Queue::all` is without a filter, `Queue::hidden` is the difference of the totals.
+//! - **Pinned**: "in the same class" is the class of the rank rule: Neil items, and all
+//!   others. A pinned ask ranks before every unpinned item that is not a Neil item.
+//! - **Non-session kinds** (Neil item, pull request, run, config change) come from outside
+//!   as [`ExtItem`]. The app feeds none before phase 14, so every count is of what the
+//!   queue holds.
+//! - `AskKind::RunLocally` cannot be derived from a `SessionView` today: not produced yet.
+use crate::{
+    model::UiState,
+    rail::{Bucket, Fact, Facts},
+    stage::reach::{self, Answer, Reach, ReachMap},
+};
+use neil_board::SessionView;
+use neil_core::{Light, SessionId};
+use std::{collections::BTreeMap, sync::Arc};
+
+/// An opened item is out of the queue this long (§7.4, §11).
+pub const OPENED_SECS: i64 = 600;
+/// The stuck limit unless set (§2.2): no event on a running watched session.
+pub const STUCK_AFTER_SECS: i64 = 2 * 3600;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ItemKind {
+    Neil,
+    Ask,
+    Stuck,
+    Pr,
+    Run,
+    Config,
+}
+
+impl ItemKind {
+    /// Weight of §3. A Neil item is class 0: first, by age.
+    pub fn weight(self) -> i64 {
+        match self {
+            ItemKind::Neil => 0,
+            ItemKind::Ask => 4,
+            ItemKind::Stuck => 2,
+            ItemKind::Pr | ItemKind::Run | ItemKind::Config => 1,
+        }
+    }
+
+    /// The item is a session.
+    pub fn session(self) -> bool {
+        matches!(self, ItemKind::Ask | ItemKind::Stuck)
+    }
+}
+
+/// What an ask waits for, where it can be derived.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AskKind {
+    Question,
+    Permission,
+    RunLocally,
+}
+
+/// `(kind, id)`: the id of the session, or of the outside item.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ItemKey {
+    pub kind: ItemKind,
+    pub id: String,
+}
+
+impl ItemKey {
+    pub fn new(kind: ItemKind, id: impl Into<String>) -> Self {
+        ItemKey {
+            kind,
+            id: id.into(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueueItem {
+    pub key: ItemKey,
+    pub kind: ItemKind,
+    /// For an ask.
+    pub ask: Option<AskKind>,
+    /// Unix seconds the wait counts from.
+    pub since: i64,
+    /// A watched ask: the wait is a lower bound, drawn with `≥`.
+    pub wait_at_least: bool,
+    pub pinned: bool,
+    /// `Down` moved it to the end of the queue.
+    pub skipped: bool,
+    /// Stuck by Neil's own rule (a watched session with no event beyond the limit).
+    pub derived: bool,
+    pub profile: String,
+    /// It can be acted on in Neil: `answer = here`, and every non-session kind.
+    pub here: bool,
+    /// A watched session (no terminal stream).
+    pub watched: bool,
+    pub title: String,
+    /// "owner/name", or empty.
+    pub repo: String,
+}
+
+impl QueueItem {
+    /// Seconds it waits at `now`.
+    pub fn wait(&self, now: i64) -> i64 {
+        (now - self.since).max(0)
+    }
+
+    /// `wait_seconds × weight` (§3).
+    pub fn rank(&self, now: i64) -> i64 {
+        self.wait(now).saturating_mul(self.kind.weight())
+    }
+}
+
+/// A queue item that is not a session: a Neil item, a pull request, a workflow run, a
+/// config change. An entry with a session kind is not taken.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtItem {
+    pub kind: ItemKind,
+    pub id: String,
+    /// Unix seconds the wait counts from.
+    pub since: i64,
+    pub pinned: bool,
+    pub profile: String,
+    pub title: String,
+    pub repo: String,
+}
+
+/// Everything the queue is computed from.
+pub struct QueueInput<'a> {
+    pub views: &'a [SessionView],
+    /// The rail's facts of the same board read: bucket, `since`, pinned, hushed, permission.
+    pub rail: &'a Facts,
+    /// Parallel to `views` (`reach_all`).
+    pub reach: &'a ReachMap,
+    pub extra: &'a [ExtItem],
+    /// Session → opened at (unix s).
+    pub opened: &'a BTreeMap<SessionId, i64>,
+    /// Items moved to the end with `Down`; their order here does not matter.
+    pub skipped: &'a [ItemKey],
+    /// The profile filter.
+    pub profile: Option<&'a str>,
+    /// The `here` filter.
+    pub here_only: bool,
+    /// The stuck limit in seconds ([`STUCK_AFTER_SECS`]).
+    pub stuck_after: i64,
+    pub now: i64,
+}
+
+/// Every printed count (§3.1). `total` = the queue length; opened items are not in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Counts {
+    pub neil: usize,
+    pub asks: usize,
+    /// Asks with `answer = here`.
+    pub asks_here: usize,
+    pub stuck: usize,
+    pub prs: usize,
+    pub runs: usize,
+    pub config: usize,
+    pub moving: usize,
+    pub review: usize,
+    pub quiet: usize,
+    pub opened: usize,
+    /// asks + stuck + moving + review + quiet + opened.
+    pub sessions: usize,
+    /// neil + asks + stuck + prs + runs + config.
+    pub total: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Queue {
+    /// In queue order, after the filters.
+    pub items: Vec<QueueItem>,
+    /// Over what the filters keep; `counts.total == items.len()`.
+    pub counts: Counts,
+    /// Without a filter.
+    pub all: Counts,
+    /// Queue items the filters hide: `all.total - counts.total`.
+    pub hidden: usize,
+    /// The only item was skipped: it is back at once ("skipped once · nothing else waits").
+    pub only_skipped: bool,
+}
+
+/// The queue part of `UiState`: Neil's own state of the queue, and the queue.
+#[derive(Clone, Debug, Default)]
+pub struct StageData {
+    /// Watched asks whose page Neil opened: session → opened at (unix s).
+    pub opened: BTreeMap<SessionId, i64>,
+    /// Items moved to the end with `Down`.
+    pub skipped: Vec<ItemKey>,
+    /// Items the strip stops naming. No rank and no count depends on it.
+    pub put_off: Vec<ItemKey>,
+    /// The profile filter.
+    pub profile: Option<String>,
+    /// The `here` filter.
+    pub here_only: bool,
+    /// Neil items, pull requests, runs and config changes (fed from phase 14 on).
+    pub extra: Vec<ExtItem>,
+    /// Written by [`refresh`] only when the value changed.
+    pub queue: Arc<Queue>,
+}
+
+/// Where one session is counted.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Class {
+    Ask,
+    Stuck { derived: bool },
+    Opened,
+    Moving,
+    Review,
+    Quiet,
+}
+
+/// What the queue needs of the rail's fact; made from the view when the rail has none.
+struct Sess {
+    bucket: Bucket,
+    since: i64,
+    pinned: bool,
+    hushed: bool,
+    permission: bool,
+}
+
+fn sess(v: &SessionView, fact: Option<&Fact>, now: i64) -> Sess {
+    match fact {
+        Some(f) => Sess {
+            bucket: f.bucket,
+            since: f.since,
+            pinned: f.pinned,
+            hushed: f.hushed,
+            permission: f.permission,
+        },
+        None => Sess {
+            bucket: crate::rail::bucket(v, now),
+            since: v.last_change,
+            pinned: v.overlay.pinned,
+            hushed: v.overlay.muted || v.overlay.snooze_until.is_some_and(|t| t > now),
+            permission: false,
+        },
+    }
+}
+
+/// A hosted session whose process ended. `failed` is a stuck reason of its own.
+fn ended(v: &SessionView, r: Reach) -> bool {
+    r.hosted()
+        && !matches!(
+            v.facts.status.as_str(),
+            "queued" | "spawning" | "running" | "failed"
+        )
+}
+
+/// A pull request is open, or checks finished.
+fn has_pr_news(v: &SessionView) -> bool {
+    v.prs.iter().any(|p| {
+        !matches!(p.stage.as_str(), "merged" | "closed")
+            || matches!(p.light, Light::Red | Light::Green | Light::Blue)
+    })
+}
+
+fn classify(v: &SessionView, s: &Sess, r: Reach, input: &QueueInput) -> Class {
+    let now = input.now;
+    let item = |v: &SessionView| !s.hushed && (!ended(v, r) || has_pr_news(v));
+    match s.bucket {
+        Bucket::Needs if item(v) => {
+            let opened = !input.opened.is_empty()
+                && (input.opened.get(&v.facts.id)).is_some_and(|at| now - at < OPENED_SECS);
+            if opened { Class::Opened } else { Class::Ask }
+        }
+        Bucket::Stuck if item(v) => Class::Stuck { derived: false },
+        Bucket::Needs | Bucket::Stuck | Bucket::Quiet => Class::Quiet,
+        Bucket::Ready => Class::Review,
+        Bucket::Moving => {
+            let silent = r.watched()
+                && !s.hushed
+                && v.last_change > 0
+                && now - v.last_change > input.stuck_after;
+            if silent {
+                Class::Stuck { derived: true }
+            } else {
+                Class::Moving
+            }
+        }
+    }
+}
+
+impl Counts {
+    fn session(&mut self, c: Class, here: bool) {
+        self.sessions += 1;
+        match c {
+            Class::Ask => {
+                self.asks += 1;
+                self.asks_here += usize::from(here);
+                self.total += 1;
+            }
+            Class::Stuck { .. } => {
+                self.stuck += 1;
+                self.total += 1;
+            }
+            Class::Opened => self.opened += 1,
+            Class::Moving => self.moving += 1,
+            Class::Review => self.review += 1,
+            Class::Quiet => self.quiet += 1,
+        }
+    }
+
+    fn outside(&mut self, kind: ItemKind) {
+        match kind {
+            ItemKind::Neil => self.neil += 1,
+            ItemKind::Pr => self.prs += 1,
+            ItemKind::Run => self.runs += 1,
+            ItemKind::Config => self.config += 1,
+            ItemKind::Ask | ItemKind::Stuck => return,
+        }
+        self.total += 1;
+    }
+}
+
+/// One pass over the sessions and the outside items: the counts with and without the
+/// filters, and (with `collect`) the items the filters keep, not yet in order.
+fn scan(input: &QueueInput, collect: bool) -> (Vec<QueueItem>, Counts, Counts) {
+    debug_assert_eq!(input.views.len(), input.reach.len(), "reach per view");
+    let (mut shown, mut all) = (Counts::default(), Counts::default());
+    let mut items = Vec::new();
+    let skipped = |key: &ItemKey| !input.skipped.is_empty() && input.skipped.contains(key);
+    let in_profile = |p: &str| input.profile.is_none_or(|want| want == p);
+    for (i, v) in input.views.iter().enumerate() {
+        if v.archived {
+            continue;
+        }
+        let r = (input.reach.get(i).copied()).unwrap_or_else(|| reach::reach(v, false));
+        let here = r.answer == Answer::Here;
+        let s = sess(v, input.rail.get(&v.facts.id), input.now);
+        let class = classify(v, &s, r, input);
+        all.session(class, here);
+        if !in_profile(&v.profile) || (input.here_only && !here) {
+            continue;
+        }
+        shown.session(class, here);
+        let (kind, derived) = match class {
+            Class::Ask => (ItemKind::Ask, false),
+            Class::Stuck { derived } => (ItemKind::Stuck, derived),
+            _ => continue,
+        };
+        if !collect {
+            continue;
+        }
+        let key = ItemKey::new(kind, v.facts.id.as_str());
+        let ask = (kind == ItemKind::Ask).then_some(if s.permission {
+            AskKind::Permission
+        } else {
+            AskKind::Question
+        });
+        items.push(QueueItem {
+            skipped: skipped(&key),
+            key,
+            kind,
+            ask,
+            since: if derived { v.last_change } else { s.since },
+            wait_at_least: kind == ItemKind::Ask && r.watched(),
+            pinned: s.pinned,
+            derived,
+            profile: v.profile.clone(),
+            here,
+            watched: r.watched(),
+            title: crate::rail::clean_title(&v.title),
+            repo: v.facts.repo.clone().unwrap_or_default(),
+        });
+    }
+    for e in input.extra.iter().filter(|e| !e.kind.session()) {
+        all.outside(e.kind);
+        if !in_profile(&e.profile) {
+            continue;
+        }
+        shown.outside(e.kind);
+        if !collect {
+            continue;
+        }
+        let key = ItemKey::new(e.kind, e.id.as_str());
+        items.push(QueueItem {
+            skipped: skipped(&key),
+            key,
+            kind: e.kind,
+            ask: None,
+            since: e.since,
+            wait_at_least: false,
+            pinned: e.pinned,
+            derived: false,
+            profile: e.profile.clone(),
+            here: true,
+            watched: false,
+            title: e.title.clone(),
+            repo: e.repo.clone(),
+        });
+    }
+    (items, shown, all)
+}
+
+/// The order of §3: skipped items last; Neil items first, by age; pinned before unpinned;
+/// then `wait × weight` descending; ties older first, then id.
+fn order(items: &mut [QueueItem], now: i64) {
+    items.sort_unstable_by(|a, b| {
+        let neil = |i: &QueueItem| i.kind != ItemKind::Neil;
+        (a.skipped.cmp(&b.skipped))
+            .then(neil(a).cmp(&neil(b)))
+            .then(b.pinned.cmp(&a.pinned))
+            .then(b.rank(now).cmp(&a.rank(now)))
+            .then(a.since.cmp(&b.since))
+            .then_with(|| a.key.id.cmp(&b.key.id))
+            .then(a.kind.cmp(&b.kind))
+    });
+}
+
+/// The one count function (§3.1, I16): everything that prints a count reads this, over
+/// what the filters of `input` keep.
+pub fn counts(input: &QueueInput) -> Counts {
+    scan(input, false).1
+}
+
+/// The queue: items in order, and the counts of [`counts`].
+pub fn build(input: &QueueInput) -> Queue {
+    let (mut items, counts, all) = scan(input, true);
+    order(&mut items, input.now);
+    Queue {
+        only_skipped: items.len() == 1 && items[0].skipped,
+        hidden: all.total - counts.total,
+        items,
+        counts,
+        all,
+    }
+}
+
+/// The queue of the state: `st.rail`, `st.attach_unavailable` and `st.stage` with the views
+/// of the same board read.
+pub fn of(st: &UiState, views: &[SessionView], now: i64) -> Queue {
+    let reach = reach::reach_all(views, &st.attach_unavailable);
+    build(&QueueInput {
+        views,
+        rail: &st.rail,
+        reach: &reach,
+        extra: &st.stage.extra,
+        opened: &st.stage.opened,
+        skipped: &st.stage.skipped,
+        profile: st.stage.profile.as_deref(),
+        here_only: st.stage.here_only,
+        stuck_after: STUCK_AFTER_SECS,
+        now,
+    })
+}
+
+/// Recomputes the queue after a data change and writes it only when the value changed.
+/// Returns whether it wrote.
+pub fn refresh(st: &mut UiState, views: &[SessionView], now: i64) -> bool {
+    let q = of(st, views, now);
+    let changed = *st.stage.queue != q;
+    if changed {
+        st.stage.queue = Arc::new(q);
+    }
+    changed
+}
+
+/// The item whose detail the background runtime fetches next, so an advance shows content
+/// (§3): the one after the item on the stage, the head after the last one, and the head
+/// when the stage shows no queue item. `None`: nothing else waits.
+pub fn prefetch_next(q: &Queue, on_stage: Option<&ItemKey>) -> Option<ItemKey> {
+    let at = on_stage.and_then(|k| q.items.iter().position(|i| &i.key == k));
+    let next = match at {
+        Some(i) if q.items.len() > 1 => q.items.get(i + 1).or(q.items.first()),
+        Some(_) => None,
+        None => q.items.first(),
+    };
+    next.map(|i| i.key.clone())
+}

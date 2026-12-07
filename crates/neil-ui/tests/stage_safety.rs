@@ -1110,6 +1110,12 @@ fn part(f2: bool, pick: &[usize], extras: (usize, usize, usize)) -> Fixture {
         NOW,
     ));
     state.rail_now = NOW;
+    let ext = stage_fixture::extras(
+        &p.prs[..extras.0],
+        &p.runs[..extras.1],
+        &p.config[..extras.2],
+    );
+    fill_stage(&mut state, &views, &meta, ext);
     let mut fx = Fixture {
         views,
         meta,
@@ -3160,11 +3166,43 @@ fn counts_hold(fx: &Fixture, what: &str) {
     }
 }
 
-/// The seam of "every printed count comes from one function" (§3.1). Phase 4 puts the
-/// queue's count function behind it; until then `counts_agree` checks the fixture's
-/// counts and `line_vm`.
-fn stage_counts(_: &Fixture) -> Option<FixtureCounts> {
-    None
+/// The seam of "every printed count comes from one function" (§3.1): the queue's count
+/// function (`stage::queue::counts`, task 4.5) on the fixture's sessions, with its pull
+/// requests, runs and config items fed as the queue's outside items.
+fn stage_counts(fx: &Fixture) -> Option<FixtureCounts> {
+    use neil_ui::stage::{queue, reach::reach_all};
+    let reach = reach_all(&fx.views, &[]);
+    let extra = fx.extras();
+    let c = queue::counts(&queue::QueueInput {
+        views: &fx.views,
+        rail: &fx.state.rail,
+        reach: &reach,
+        extra: &extra,
+        opened: &fx.state.stage.opened,
+        skipped: &[],
+        profile: None,
+        here_only: false,
+        stuck_after: queue::STUCK_AFTER_SECS,
+        now: fx.now,
+    });
+    // The queue in the state (the reducer path) prints the same counts.
+    assert_eq!(fx.state.stage.queue.counts, c);
+    assert_eq!(fx.state.stage.queue.items.len(), c.total);
+    Some(FixtureCounts {
+        neil: c.neil,
+        asks: c.asks,
+        asks_here: c.asks_here,
+        stuck: c.stuck,
+        prs: c.prs,
+        runs: c.runs,
+        config: c.config,
+        moving: c.moving,
+        review: c.review,
+        quiet: c.quiet,
+        opened: c.opened,
+        sessions: c.sessions,
+        total: c.total,
+    })
 }
 
 /// A seeded variation: some sessions of every kind (now and then none of a kind) from F
@@ -3215,7 +3253,6 @@ fn counts_agree() {
 /// I16 through the one count function, with the rest of §3.1: `+n` after `next` =
 /// total − the item on the stage (0 or 1) − the entries shown in `next`.
 #[test]
-#[ignore = "phase 4: the one count function of the queue (task 4.5)"]
 fn counts_agree_stage() {
     for seed in 0..120 {
         let fx = variation(seed);

@@ -9,8 +9,11 @@
 //! - ask: light Red (`needs_me` hosted, `cloud_waiting` watched); stuck: light Yellow
 //!   (`stalled` / `cloud_failed`); moving: Green; review: state `cloud_pr` and a Blue PR;
 //!   quiet: Grey, changed long ago.
-//! - opened: a watched ask the person opened on claude.ai. `SessionView` has no opened flag
-//!   (phase 4 adds it), so it looks like a watched ask; only `SessionMeta.kind` says opened.
+//! - opened: a watched ask the person opened on claude.ai. Opened is Neil's own state, not a
+//!   `SessionView` field: the view looks like a watched ask, `SessionMeta.kind` says opened,
+//!   and `state.stage.opened` holds it, opened at `NOW` (inside the 10 minutes).
+//! - `state.stage`: `opened`, the pull requests, runs and config items as `extra`
+//!   ([`extras`]; the app feeds none before phase 14), and the queue built from them.
 #![allow(dead_code)]
 
 use neil_board::{BoardFilter, PrView, SessionView, build};
@@ -20,7 +23,10 @@ use neil_core::{
     local::Location,
 };
 use neil_rules::{ContextUsage, SessionFacts};
-use neil_ui::{UiState, set_board};
+use neil_ui::{
+    UiState, set_board,
+    stage::queue::{ExtItem, ItemKey, ItemKind},
+};
 
 /// The fixed clock of both fixtures.
 pub const NOW: i64 = 2_000_000_000;
@@ -277,6 +283,24 @@ impl Fixture {
         }
     }
 
+    /// The pull requests, runs and config items as the queue takes them.
+    pub fn extras(&self) -> Vec<ExtItem> {
+        extras(&self.prs, &self.runs, &self.config)
+    }
+
+    /// The queue key of a golden entry.
+    pub fn key(&self, r: &QueueRef) -> ItemKey {
+        match r.kind {
+            QueueKind::Ask => ItemKey::new(ItemKind::Ask, self.views[r.index].facts.id.as_str()),
+            QueueKind::Stuck => {
+                ItemKey::new(ItemKind::Stuck, self.views[r.index].facts.id.as_str())
+            }
+            QueueKind::Pr => ItemKey::new(ItemKind::Pr, pr_id(&self.prs[r.index])),
+            QueueKind::Run => ItemKey::new(ItemKind::Run, self.runs[r.index].name.as_str()),
+            QueueKind::Config => ItemKey::new(ItemKind::Config, config_id(r.index)),
+        }
+    }
+
     pub fn watched(&self) -> usize {
         self.meta.iter().filter(|m| m.watched).count()
     }
@@ -293,6 +317,61 @@ impl Fixture {
             .then(|| self.meta[r.index].ask.as_ref())
             .flatten()
     }
+}
+
+fn pr_id(p: &PrItem) -> String {
+    format!("{}#{}", p.repo, p.number)
+}
+
+fn config_id(i: usize) -> String {
+    format!("config-{i}")
+}
+
+/// Pull requests, runs and config items as queue input (`ExtItem`), waiting since
+/// `NOW - wait`.
+pub fn extras(prs: &[PrItem], runs: &[RunItem], config: &[ConfigItem]) -> Vec<ExtItem> {
+    let ext = |kind, id: String, wait: i64, title: &str, repo: &str| ExtItem {
+        kind,
+        id,
+        since: NOW - wait,
+        pinned: false,
+        profile: "default".into(),
+        title: title.into(),
+        repo: repo.into(),
+    };
+    let mut out = Vec::new();
+    out.extend(
+        prs.iter()
+            .map(|p| ext(ItemKind::Pr, pr_id(p), p.wait, &p.title, &p.repo)),
+    );
+    out.extend(
+        runs.iter()
+            .map(|r| ext(ItemKind::Run, r.name.clone(), r.wait, &r.name, "")),
+    );
+    out.extend(
+        config
+            .iter()
+            .enumerate()
+            .map(|(i, c)| ext(ItemKind::Config, config_id(i), c.wait, &c.title, "")),
+    );
+    out
+}
+
+/// Fills `state.stage` for a fixture: the opened sessions (opened at `NOW`), `extra`, and
+/// the queue. Call it after `state.rail` is set.
+pub fn fill_stage(
+    state: &mut UiState,
+    views: &[SessionView],
+    meta: &[SessionMeta],
+    extra: Vec<ExtItem>,
+) {
+    for (v, m) in views.iter().zip(meta) {
+        if m.kind == SessionKind::Opened {
+            state.stage.opened.insert(v.facts.id.clone(), NOW);
+        }
+    }
+    state.stage.extra = extra;
+    neil_ui::stage::queue::refresh(state, views, NOW);
 }
 
 fn cfg() -> Config {
@@ -428,7 +507,7 @@ fn build_fixture(hosted_others: usize) -> Fixture {
         i if i % 2 == 0 => PrRole::ToApprove,
         _ => PrRole::ToReview,
     };
-    let prs = PR_MIN
+    let prs: Vec<PrItem> = PR_MIN
         .iter()
         .enumerate()
         .map(|(i, m)| PrItem {
@@ -479,6 +558,7 @@ fn build_fixture(hosted_others: usize) -> Fixture {
         NOW,
     ));
     state.rail_now = NOW;
+    fill_stage(&mut state, &views, &meta, extras(&prs, &runs, &config));
     Fixture {
         views,
         meta,

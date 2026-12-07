@@ -138,6 +138,74 @@ fn main() {
         ),
         Duration::from_micros(300),
     ));
+    // The queue (task 4.5): built and ordered on data change only. 2000 sessions, 75 items:
+    // 60 sessions that ask or are stuck (half of them watched) and 15 outside items.
+    {
+        use neil_ui::stage::queue;
+        let now = 2_000_000_000i64;
+        let fleet: Vec<_> = (mixed.iter().cloned().enumerate())
+            .map(|(i, mut v)| {
+                v.last_change = now - 60 - (i as i64 * 37) % 90_000;
+                let (light, hosted, cloud) = match i {
+                    i if i < 40 => (neil_core::Light::Red, "needs_me", "cloud_waiting"),
+                    i if i < 60 => (neil_core::Light::Yellow, "stalled", "cloud_failed"),
+                    i if i % 5 == 0 => (neil_core::Light::Green, "working", "cloud_running"),
+                    _ => (neil_core::Light::Grey, "done", "cloud_done"),
+                };
+                if i % 5 == 0 && i >= 60 {
+                    v.last_change = now - 30;
+                }
+                v.facts.light = light;
+                v.facts.state = if i % 2 == 0 { cloud } else { hosted }.into();
+                v.archived = false;
+                v.attention.clear();
+                v.prs.clear();
+                v
+            })
+            .collect();
+        let rail = neil_ui::rail::facts(&fleet, &Default::default(), &Default::default(), now);
+        let reach = neil_ui::stage::reach::reach_all(&fleet, &unavailable);
+        let extra: Vec<_> = (0..15)
+            .map(|i| queue::ExtItem {
+                kind: [
+                    queue::ItemKind::Pr,
+                    queue::ItemKind::Run,
+                    queue::ItemKind::Config,
+                ][i % 3],
+                id: format!("ext-{i}"),
+                since: now - 600 * (i as i64 + 1),
+                pinned: false,
+                profile: "default".into(),
+                title: format!("Outside item {i}"),
+                repo: "acme/api".into(),
+            })
+            .collect();
+        let opened = Default::default();
+        let input = queue::QueueInput {
+            views: &fleet,
+            rail: &rail,
+            reach: &reach,
+            extra: &extra,
+            opened: &opened,
+            skipped: &[],
+            profile: None,
+            here_only: false,
+            stuck_after: queue::STUCK_AFTER_SECS,
+            now,
+        };
+        let q = queue::build(&input);
+        assert_eq!((fleet.len(), q.items.len()), (2000, 75), "{:?}", q.counts);
+        checks.push((
+            "queue build + order @2000 / 75",
+            median(
+                || {
+                    std::hint::black_box(queue::build(std::hint::black_box(&input)));
+                },
+                50,
+            ),
+            Duration::from_micros(500),
+        ));
+    }
     // The age clock (task 4.6): one tick, then 2000 age texts re-made, written when changed.
     {
         let mut clock = neil_ui::stage::age::AgeClock::default();

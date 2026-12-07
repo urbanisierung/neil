@@ -3,4 +3,5 @@
 pub mod age;
 pub mod fit;
 pub mod line;
+pub mod queue;
 pub mod reach;

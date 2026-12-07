@@ -1073,6 +1073,15 @@ fn Main() -> Element {
                     if ui.peek().inbox_waits != waits {
                         ui.write().inbox_waits = waits;
                     }
+                    // The queue (stage-spec §3): recomputed here, on the board read, never per
+                    // frame; written only when its value changed. After `rail` and
+                    // `attach_unavailable` of the same read.
+                    if ui.peek().layout == crate::model::LayoutKind::Stage {
+                        let q = crate::stage::queue::of(&ui.peek(), &v, rail_now);
+                        if *ui.peek().stage.queue != q {
+                            ui.write().stage.queue = std::sync::Arc::new(q);
+                        }
+                    }
                     // Views carry ages, overlay flags and PRs: refresh when a read differs
                     // (an unconditional set would re-render the whole app on every read).
                     // §3.2 rail head counts: (local, cloud), unarchived.

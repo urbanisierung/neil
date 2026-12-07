@@ -421,6 +421,9 @@ pub struct UiState {
     /// app timer only when the step changes; 0 before the first tick. View-models make age
     /// texts from this, never from the wall clock (`stage::age`).
     pub stage_clock: i64,
+    /// The queue and Neil's own state of it (stage-spec §3): opened, skipped, put off, the
+    /// filters. `stage::queue::refresh` writes the queue on a data change, never per frame.
+    pub stage: crate::stage::queue::StageData,
     /// Rail head filter and the (local, cloud) counts it is computed from (§3.2).
     pub where_filter: Where,
     pub where_counts: (usize, usize),
