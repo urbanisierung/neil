@@ -227,3 +227,13 @@ webpki-roots = "1.0.12"
 vt100 = { path = "vendor/vt100" }
 # rustls on ring instead of aws-lc-rs (one crypto library in the GUI); see vendor/blitz-net/PATCH.md
 blitz-net = { path = "vendor/blitz-net" }
+
+# CI only: optimized like release (so identical functions are merged, as in the shipped
+# binary) but without LTO, to catch release-only UI bugs at a fraction of the build time.
+[profile.ci-opt]
+inherits = "release"
+lto = false
+strip = false
+
+[profile.ci-opt.package."*"]
+codegen-units = 16
