@@ -307,7 +307,7 @@ the scenario replay in the app (3.13) are before daily use.
 | Full repaint with more nodes (lens up to 1,267 in the static render) | medium | CPU while paging | rows change on input only; node budget and probe 3.12; fall back to 3 columns |
 | Two or three panes with terminals | medium | frame time | one live terminal; probe 4.10 |
 | PTY resize breaks pending detection | medium | guard misfires | one grid per session; the strip and the short pane never change the grid; test counts resizes |
-| `Shift+Down` in a lens is read as "extend the selection" | medium | one row snoozed by habit | notice and `Ctrl+Z`; the lens action row draws `Shift+J` `Shift+K` for ranges; measured in soak (8.2) |
+| `Shift+Down` in a lens is read as "extend the selection" | medium | one row snoozed by habit | notice and `Ctrl+Z`; the chips carry the word; measured in soak (8.2) |
 | A person presses `Ctrl+Enter` in a terminal and expects `Enter` | low | nothing is sent | the strip says `not sent` and why; `Enter` submits as always |
 | `Alt` chords on macOS or under a window manager | medium | lenses need the menu | physical-key match on macOS, stable letters, no `Ctrl+Alt` (K1–K8); probe 2.0 before 3.1; `keys.go_modifier = "super"` on Linux |
 | Cloud data shown as fresher than it is | medium | wrong decision | every block head carries its source age, kept current by the age clock (I22); `stale: cloud` in the Line; I19 |

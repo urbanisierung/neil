@@ -1,5 +1,5 @@
-// Redesign round 6 mockups (pages 01-39). node build.cjs [name-part]  -> *.html + *.png (Playwright Chromium, deviceScaleFactor 1),
-// blitz/*.png and blitz-light/*.png (target/release/blitz-shot), stats.md, counts.md. NO_BLITZ=1 skips Blitz.
+// Redesign round 7 mockups (pages 01-39 and 61). node build.cjs [name-part]  -> *.html + *.png (Playwright Chromium, deviceScaleFactor 1),
+// blitz/*.png (target/release/blitz-shot, dark), stats.md, counts.md, keys.md, unchanged.md. NO_BLITZ=1 skips Blitz.
 // Demo data only (data.cjs). Tokens and contrast: tokens.cjs. Every printed count goes through n(); the build fails when two disagree.
 const fs=require('fs'),path=require('path'),assert=require('assert');const D=__dirname;
 const {css}=require('./tokens.cjs');const X=require('./data.cjs');const {items,F,B,A,Z,arrival,repos}=X;
@@ -71,22 +71,23 @@ function decision(d,sel,o={}){
  const orow=(k,t,s)=>`<div class="opt row${s?' sel':''}"${many?' style="height:28px"':''}><kbd>${k}</kbd><span class="grow nw">${esc(o.optcut?cutw(t,o.optcut):t)}</span>${s?'<span class="acc sm fn">selected</span>':''}</div>`;
  const opts=d.yn?`<div class="row" style="gap:8px">${labels.map((t,i)=>`<div class="grow">${opt(keys[i],t,sel===i)}</div>`).join('')}</div>`
   :labels.slice(0,9).map((t,i)=>orow(keys[i],t,sel===i)).join('')+(labels.length>9?`<div class="faint xs">${labels.length-9} more have no key. Name one in a reply.</div>`:'');
- const will=o.lock?`<div class="lock col"><div class="wrap">You typed ${kbd(o.lock)}. <b>It is not a key here.</b> All keys of this pane are off. ${kbd('Esc')} turns them on.</div></div>`
+ const will=o.lock?`<div class="lock col" style="gap:6px"><div class="wrap">Keys are off. You typed ${kbd(o.lock)}. Nothing was sent.</div><div class="row">${kl('Esc','turn keys on')}</div></div>`
   :o.fail?`<div class="lock row" style="background:var(--redbg);border-color:var(--redbd);color:var(--redfg)"><span class="grow wrap"><b>Not sent</b> — ${o.fail} Nothing was delivered. Select again.</span></div>`
   :o.delay?`<div class="will row"><span>Sending</span><span class="b" style="color:var(--fg)">${keys[sel]} · ${esc(labels[sel])}</span><span>to ${esc(d.it.title)} at ${o.delay}</span><span class="grow"></span>${kl('Esc','cancel')}${kl('Enter','send now')}</div>`
   :sel===undefined?`<div class="will row"><span class="b" style="color:var(--fg)">Nothing selected.</span><span>Nothing is sent yet.</span></div>`
   :`<div class="will row"><span>Will send</span><span class="b wrap" style="color:var(--fg)">${keys[sel]} · ${esc(o.short?cutw(labels[sel],28):labels[sel])}</span><span>to ${esc(d.it.title)}</span><span class="grow"></span>${kl('Enter','send')}${kl('Esc','clear')}</div>`;
  const q=o.qcut?cutw(d.it.needs,o.qcut):d.it.needs;
  return `<div class="dec col"><div class="row" style="gap:8px">${m('ask')}<span class="cap red">Decision</span><span class="grow"></span><span class="xs faint">asked ${d.it.age} ago</span></div>
- <div class="qn">${esc(q)}</div>${q!==d.it.needs?`<div class="faint xs">Question cut at 3 lines. The full text is the end of the tail.</div>`:''}${o.lock?`<div class="col" style="gap:8px;opacity:.4">${opts}</div>`:opts}${will}${o.noreply||o.delay?'':`<div class="row">${kl('i','reply',!!o.lock)}</div>`}</div>`}
+ <div class="qn">${esc(q)}</div>${q!==d.it.needs?`<div class="faint xs">Question cut at 3 lines. The full text is the end of the tail.</div>`:''}${o.lock?`<div class="col" style="gap:8px;opacity:.4">${opts}</div>`:opts}${will}${o.noreply||o.delay||o.lock?'':`<div class="row">${kl('i','reply')}</div>`}</div>`}
 const factsBlk=(d,n=6)=>`<div class="blk col" style="gap:0;padding:8px 14px 2px"><div class="row" style="height:22px"><span class="cap">Facts</span><span class="grow"></span><span class="faint xs row hk">1 of 3 · ${kbd(']')} more</span></div>${d.facts.slice(0,n).map(([k,v])=>`<div class="kv row"><span class="k">${k}</span><span class="nw">${v}</span></div>`).join('')}</div>`;
 const changedBlk=d=>`<div class="blk col" style="gap:0;padding:8px 14px 2px"><div class="row" style="height:22px"><span class="cap">Changed</span><span class="grow"></span><span class="faint xs row hk">top ${d.changed.length} of ${d.nfiles} · ${kbd('Shift+O')} PR beside</span></div>${d.changed.map(([p,a,r])=>`<div class="kv row"><span class="mono xs dim grow nw">${p}</span><span class="add xs mono fn">+${a}</span><span class="del xs mono fn" style="width:30px;text-align:right">−${r}</span></div>`).join('')}</div>`;
 const recapBlk=(d,n=2)=>`<div class="blk col"><span class="cap">What it did</span>${d.recap.slice(0,n).map((t,i)=>`<div class="prose${i?' dim':''}">${t}</div>`).join('')}</div>`;
 const tailBox=(d,lines,st='')=>`<div class="tailbox" style="${st}"><div class="tailhead row"><span class="cap">Session tail</span><span class="faint xs grow nw">${d.branch}</span><span class="faint xs row hk">live · ${kbd('/')} search</span></div><div class="tailbody term">${tl(lines||d.tail)}</div></div>`;
 const head=(d,pos,o={})=>`<div class="phead row" style="${o.st||''}"><span class="pos fn">${pos}</span>${m('ask')}<span class="ttl fn">${esc(d.it.title)}</span><span class="dim sm nw">${o.meta||d.meta}</span><span class="grow"></span>${o.nowhy?'':`<span class="faint xs fn">${d.why}</span>`}</div>`;
 const askActs=(d,sel,o={})=>{const sk=d.yn?[['y','yes'],['n','no']]:[['1–'+d.opts.length,'choose']];
- const off=!!(o.lock);const all=[...sk.map(a=>[...a,off]),['Enter','send',sel===undefined||off],['i','reply',off],['t','terminal view',off],['Alt+Enter','type in it'],...(o.only?[]:[['Down','next']]),['Shift+Down','snooze',off],['Shift+Up','pin',off],['Shift+Right','mute',off],['Shift+O','PR beside'],['f','follow up…',off],['a','archive…',off]];
- const keep=Math.min(o.keep||all.length,all.length),drop=all.length-keep;return acts([...(off?[['Esc','turn the keys on']]:[]),...all.slice(0,keep),['.','all actions'+(drop?` (+${drop})`:''),off],[',','menu',off]],o.note||'',o.st)};
+ if(o.lock)return acts([['Esc','unlock'],['Ctrl+Z','take back'],['Ctrl+Shift+Space','menu']],o.note||'',o.st);
+ const all=[...sk,['Enter','send',sel===undefined],['i','reply'],['t','terminal view'],['Alt+Enter','type in it'],...(o.only?[]:[['Down','next']]),['Shift+Down','snooze'],['Shift+Up','pin'],['Shift+Right','mute'],['Shift+O','PR beside'],['f','follow up…'],['a','archive…']];
+ const keep=Math.min(o.keep||all.length,all.length),drop=all.length-keep;return acts([...all.slice(0,keep),['.','all actions'+(drop?` (+${drop})`:'')],[',','menu']],o.note||'',o.st)};
 // up next + fleet (wide only)
 const upnext=S=>`<div class="mid"><span class="cap">Up next</span>${items.slice(S.total==75?1:2,S.total==75?8:9).map(i=>`<div class="blk col" style="gap:4px"><div class="row" style="gap:8px">${kt(i.kind)}<span class="b nw grow">${esc(i.title)}</span><span class="faint xs fn">${i.age}</span></div><div class="dim sm nw">acme/${i.repo} · ${i.profile} · position ${i.pos}</div><div class="sm">${esc(i.needs)}</div></div>`).join('')}
  <div class="faint xs row hk">Read only. ${kbd('Down')} puts the next item on the stage.</div><div class="grow"></div>
@@ -143,7 +144,7 @@ const prPage=(o={})=>line(F,'Triage','mid',{onstage:1,next:items.slice(pr.pos,pr
  ${o.card?'':sec('Discussion','<span class="faint xs">5 comments</span>',`<div class="sm dim nw">mira-k, 1d: Honour an incoming X-Request-Id?</div><div class="sm dim nw">dev-sam, 1d: Yes, if it is a valid UUID.</div><div class="faint xs">3 more · ${kbd('PgDn')}</div>`)}
  <div class="grow"></div>
  ${o.card||readyCard()}
-</div></div>${acts([['Shift+A','approve…'],['d','diff'],['PgDn','more'],['f','start a session on it…'],['o','open on GitHub'],['Down','next'],['Shift+Down','snooze'],...END])}${o.over||''}</div>`;
+</div></div>${acts([['Shift+A','approve…'],['d','diff'],['PgDn','more'],['f','start a session on it…'],['o','open on GitHub'],['Down','next'],['Shift+Down','snooze'],['Shift+Up','pin'],['Shift+Right','mute'],...END])}${o.over||''}</div>`;
 page('03-triage-pr',1440,900,prPage());
 
 // ---------- 04, 05: mis-answer recovery
@@ -206,7 +207,7 @@ page('08-terminal-returned',1440,900,line(F,'Terminal','mid',{next:items.slice(0
 // ---------- 09: every state of the status strip
 const cell=(lab,strip,note)=>`<div class="cell row"><span class="sm b fn" style="width:150px">${lab}</span><div style="width:700px;flex:none;border:1px solid var(--bd)">${strip.replace('border-bottom','x')}</div><span class="sm dim grow">${note}</span></div>`;
 const K=k=>`<span class="kt row">${k}</span>`;
-page('09-strip-states',1440,570,`<div class="lhead row"><span class="t">Status strip</span><span class="dim sm">26 px under the head of every session pane in Focus. Always there, so the terminal grid never changes. One state at a time. It never shows a question.</span></div>
+page('09-strip-states',1440,610,`<div class="lhead row"><span class="t">Status strip</span><span class="dim sm">26 px under the head of every session pane in Focus. Always there, so the terminal grid never changes. One state at a time. It never shows a question.</span></div>
 ${cell('idle',STRIP.idle,'Terminal state. Keys go to the terminal.')}
 ${cell('scrolled back',`<div class="strip row"><span class="nw" style="color:var(--fg)">zsh 1 · scrolled back 240 lines</span><span class="grow"></span>${kbd('End')}<span>live</span></div>`,'Existing rule: answers are off while scrolled back.')}
 ${cell('new ask',STRIP.ask(),'Kind, title, repo, age. Two chords.')}
@@ -219,7 +220,8 @@ ${cell('put off',`<div class="strip row"><span class="nw" style="color:var(--dim
 ${cell('open below',STRIP.open,'The short pane is open over the top rows.')}
 ${cell('sent, shown below',`<div class="strip oks row"><span class="b fn">sent</span><span class="nw"><b>y</b> to ${arrival.title} · delivered · shown below</span><span class="grow"></span>${kbd('Esc')}<span class="fn">back to the terminal</span></div>`,'The short pane stays until Esc. Neil never gives the keys back to a terminal by itself.')}
 ${cell('sent, returned',STRIP.sent,'After Esc. Until the next key reaches the terminal.')}
-${cell('not sent',`<div class="strip ask row"><span class="b fn">not sent</span><span class="nw">${arrival.title} · the question changed · nothing was delivered</span><span class="grow"></span>${kbd('Ctrl+Shift+L')}<span class="fn">look</span></div>`,'The short pane stays open with the reason.')}`);
+${cell('not sent',`<div class="strip ask row"><span class="b fn">not sent</span><span class="nw">${arrival.title} · the question changed · nothing was delivered</span><span class="grow"></span>${kbd('Ctrl+Shift+L')}<span class="fn">look</span></div>`,'The short pane stays open with the reason.')}
+${cell('commit chord in a terminal',`<div class="strip stk row"><span class="b fn">not sent</span><span class="nw">Ctrl+Enter is Neil's commit key · you are in a terminal</span><span class="grow"></span>${kbd('Ctrl+Shift+T')}<span class="fn">leave</span></div>`,'In a terminal only the reserved Ctrl+Shift chords are Neil\'s. Leave it first.')}`);
 
 // ---------- 10: the menu is the find field with a map. Every key on the map is a chord that means the same
 // with the panel closed. A plain letter typed here is text for the field. So no key has a second meaning after `,`.
@@ -255,7 +257,7 @@ function queueLens(w,h,cls,o={}){const compact=cls=='compact',S=F;
  <span class="cap">Question</span><div class="qn">${d.it.needs}</div>${d.opts.map((t,i)=>`<div class="sm row" style="gap:8px"><span class="mono faint">${i+1}</span><span>${t}</span></div>`).join('')}
  <div class="faint xs row hk">Read only. ${kbd('Enter')} puts it on the stage. Answers leave from there</div>${tailBox(d,d.tail.slice(-9))}${factsBlk(d,3)}`})()}</div>`;
  const keys=compact?[['Enter','put on stage'],['Space','mark'],['Shift+Down','snooze'],['.','all actions (+3)'],[',','menu'],['Esc','back']]
-  :[['Enter','put on stage'],['Space','mark'],['Shift+Down','snooze'],['Shift+Right','mute'],['s','sort'],['/','filter'],['.','all actions'],[',','menu'],['Esc','back']];
+  :[['Enter','put on stage'],['Space','mark'],['Shift+Down','snooze'],['Shift+Up','pin'],['Shift+Right','mute'],['s','sort'],['/','filter'],['.','all actions'],[',','menu'],['Esc','back']];
  return line(S,'Queue',cls,{onstage:0})+`<div class="stage"><div class="lhead row" style="${compact?'padding:0 10px;gap:10px':''}"><span class="t">Queue</span><span class="dim sm nw">${headTxt}</span><div class="flt row" style="${compact?'width:120px':''}">/ filter</div><span class="grow"></span>${compact?'':`<span class="faint xs row hk">by rank (wait × weight) · ${kbd('s')} by age, by kind</span>`}</div>
 <div class="lbody"><div class="col grow" style="${compact?'':'border-right:1px solid var(--bd)'}">${list}${bucket}</div>${peek}</div>
 ${acts(keys,'',compact?'padding:0 10px;gap:10px':'')}</div>`}
@@ -290,7 +292,7 @@ function sessionsLens(w,h,cls,o={}){
  const headTxt=compact?`${n('sessions',2000)} · ${n('ask',F.k.ask)} asks · ${n('stuck',F.k.stuck)} stuck`:`${n('sessions',2000)} sessions · ${n('ask',F.k.ask)} asks · ${n('stuck',F.k.stuck)} stuck · ${n('mov',F.f.mov)} moving · ${n('rev',F.f.rev)} review · ${n('quiet',F.f.quiet)} quiet`;
  const right=`${vis.length} lines: ${rows} sessions, ${vis.length-rows} heads and folds · page 1 of ${pages}${compact?'':` · by repo · `}`;
  const keys=compact?[['Enter','open'],['t','terminal view'],['Space','mark'],['a','archive…'],['.','all actions (+3)'],[',','menu'],['Esc','back']]
-  :[['Enter','open'],['t','terminal view'],['Space','mark (on a fold: all in it)'],['a','archive…'],['Shift+Down','snooze'],['h l','fold'],['/','filter'],['.','all actions'],[',','menu'],['Esc','back']];
+  :[['Enter','open'],['t','terminal view'],['Space','mark (on a fold: all in it)'],['a','archive…'],['Shift+Down','snooze'],['Shift+Up','pin'],['Shift+Right','mute'],['h l','fold'],['/','filter'],['.','all actions'],[',','menu'],['Esc','back']];
  return {lines:vis.length,rows,html:line(F,'Sessions',cls,{onstage:0})+`<div class="stage"><div class="lhead row" style="${compact?'padding:0 10px;gap:10px':''}"><span class="t">Sessions</span><span class="dim sm nw">${headTxt}</span><div class="flt row" style="${compact?'width:110px':''}">/ filter</div><span class="grow"></span><span class="faint xs row hk">${right}${compact?'':kbd('v')+' layout'}</span></div>
 <div class="lbody">${colsH}${compact?'':peekS()}</div>
 ${acts(keys,'',compact?'padding:0 10px;gap:10px':'')}${o.over||''}</div>`}}
@@ -339,7 +341,7 @@ page('21-triage-stuck',1440,900,line(F,'Triage','mid',{onstage:1,next:items.slic
  <div class="qn">test (ubuntu) failed 3 times in a row</div><div class="sm dim wrap">2 of 318 tests: limits/window.test.ts:41 and :88. It asks nothing. It waits for a direction.</div>
  <div class="will row"><span class="wrap">Nothing can be sent with one key here. Give it a direction, or look in its terminal.</span></div>
  <div class="row" style="gap:14px">${kl('f','follow up…')}${kl('t','terminal view')}</div></div></div></div>
-${acts([['f','follow up…'],['t','terminal view'],['Alt+Enter','type in it'],['Shift+O','PR beside'],['Down','next'],['Shift+Down','snooze'],['Shift+Right','mute'],['a','archive…'],['Shift+X','terminate…'],...END])}</div>`);
+${acts([['f','follow up…'],['t','terminal view'],['Alt+Enter','type in it'],['Shift+O','PR beside'],['Down','next'],['Shift+Down','snooze'],['Shift+Up','pin'],['Shift+Right','mute'],['a','archive…'],['Shift+X','terminate…'],...END])}</div>`);
 
 // ---------- 22, 23: the short pane after a send (it stays), and under 560 px
 Object.defineProperty(STRIP,'sentopen',{get:()=>`<div class="strip oks row"><span class="b fn">sent</span><span class="nw"><b>y</b> to ${arrival.title} · delivered · shown below</span><span class="grow"></span>${kbd('Esc')}<span class="fn">back to the terminal</span></div>`});
@@ -369,7 +371,7 @@ page('30-sources-down',1440,900,line(F,'Stale','mid',{onstage:0,chip:'stale: all
  <div class="dec warn col" style="gap:6px;padding:10px 14px"><div class="row" style="gap:8px">${m('stuck')}<span class="b">Shown: the last known state, 6 minutes old.</span></div><div class="sm wrap">GitHub: no route to api.github.com (3 tries). Local sessions: the backend does not answer. Cloud sessions: not signed in.</div>
  <div class="sm dim wrap">Answers are off until one check passes, because a question can have changed. Terminals of local sessions still work.</div><div class="row" style="gap:14px">${kl('r','check now')}${kl('Alt+G','queue, as last known')}${kl('Ctrl+,','settings')}</div></div></div>
  <div class="blk col" style="padding:10px 16px 4px;gap:0"><div class="row" style="height:24px"><span class="cap">Waiting, as last known at 14:02</span><span class="grow"></span><span class="faint xs">6 of ${n('total',F.total)}</span></div><div class="tbl">${items.slice(0,6).map(i=>`<div class="mrow row"><span class="row fn" style="width:74px">${kt(i.kind)}</span><span class="b nw fn" style="width:230px">${esc(i.title)}</span><span class="faint xs nw fn" style="width:80px">acme/${i.repo}</span><span class="dim grow nw sm">${esc(i.needs)}</span><span class="faint xs fn">${i.age}</span></div>`).join('')}</div></div>
- <div class="blk col" style="padding:10px 16px 4px;gap:0"><div class="row" style="height:24px"><span class="cap">Sources</span><span class="grow"></span><span class="faint xs">next try in 30 s</span></div><div class="tbl">${[['GitHub','no route to api.github.com','last ok 14:02'],['Local backend','no answer on the socket','last ok 14:02'],['claude.ai','not signed in','last ok 13:58'],['Slack','token ok, network down','last ok 14:01']].map(([a,b,c2])=>`<div class="mrow row"><span class="yel xs fn" style="width:44px">down</span><span class="b nw fn" style="width:190px">${a}</span><span class="dim grow nw sm">${b}</span><span class="faint xs fn">${c2}</span></div>`).join('')}</div></div>
+ <div class="blk col" style="padding:10px 16px 4px;gap:0"><div class="row" style="height:24px"><span class="cap">Sources</span><span class="grow"></span><span class="faint xs">tries every 30 s</span></div><div class="tbl">${[['GitHub','no route to api.github.com','last ok 14:02'],['Local backend','no answer on the socket','last ok 14:02'],['claude.ai','not signed in','last ok 13:58'],['Slack','token ok, network down','last ok 14:01']].map(([a,b,c2])=>`<div class="mrow row"><span class="yel xs fn" style="width:44px">down</span><span class="b nw fn" style="width:190px">${a}</span><span class="dim grow nw sm">${b}</span><span class="faint xs fn">${c2}</span></div>`).join('')}</div></div>
 </div><div class="side" style="padding-top:28px"><span class="cap">Still works</span>
  ${[['Ctrl+K','New session… (starts when the backend is back)'],['Alt+S','Sessions, as last known'],['t','Terminal of the session in focus']].map(([a,l])=>`<div class="big row" style="height:auto;min-height:40px;padding:8px 12px">${kbd(a)}<span class="grow wrap sm">${l}</span></div>`).join('')}</div></div>
 ${acts([['r','check now'],['Alt+G','queue'],...END],'answer keys are off: the state is 6m old')}</div>`);
@@ -412,7 +414,7 @@ page('37-two-neil-items',1440,900,line(N2,'Triage','mid',{onstage:1,next:[{kind:
  <div class="blk col" style="gap:0;padding:8px 14px 2px"><div class="row" style="height:22px"><span class="cap">Last-known fleet</span><span class="grow"></span><span class="faint xs">as of 14:02 · ${n('sessions',2000)} sessions</span></div>${[['mov','moving',N2.f.mov],['rev','review',N2.f.rev],['quiet','quiet',N2.f.quiet]].map(([k,w,v])=>`<div class="kv row"><span class="row fn" style="gap:8px;width:120px">${m(k)}${w}</span><span class="mono">${n(k,v)}</span></div>`).join('')}</div><div class="grow"></div></div>
 <div class="side"> <div class="blk col" style="gap:0;padding:8px 14px 2px"><div class="row" style="height:22px"><span class="cap">${n('others',N2.total-N2.k.neil)} others wait</span><span class="grow"></span><span class="faint xs">after the Neil items</span></div>${items.slice(0,5).map(i=>`<div class="kv row"><span class="row fn" style="width:60px">${kt(i.kind)}</span><span class="grow nw">${esc(i.title)}</span><span class="faint xs fn">${i.repo} · ${i.age}</span></div>`).join('')}</div><div class="grow"></div><div class="dec col" style="background:var(--raised);border-color:var(--ctl)"><div class="row" style="gap:8px"><span class="cap">Neil needs a fix</span><span class="grow"></span><span class="xs faint">since 09:12</span></div>
  <div class="qn">Give Slack a new token.</div><div class="sm wrap dim">Opens Settings › Integrations › Slack. Nothing is changed until you save there.</div><div class="row" style="gap:14px">${kl('o','open the fix')}${kl('Shift+Down','snooze')}</div></div></div></div>
-${acts([['o','open the fix'],['Down','next'],['Shift+Down','snooze'],...END],`${n('others',N2.total-N2.k.neil)} others wait`)}</div>`);
+${acts([['o','open the fix'],['Down','next'],['Shift+Down','snooze'],['Shift+Up','pin'],['Shift+Right','mute'],...END],`${n('others',N2.total-N2.k.neil)} others wait`)}</div>`);
 
 // ---------- 38: the cancel window (opt-in, ui.send_delay = 2)
 page('38-cancel-window',1440,900,triage(F,IT[4],P(F,4),'mid',{sel:1,next:items.slice(4,7),delay:'14:02:09'}));
@@ -421,7 +423,17 @@ page('38-cancel-window',1440,900,triage(F,IT[4],P(F,4),'mid',{sel:1,next:items.s
 const moved=[['Shift+I','inbox','the stage: it is the inbox now'],['Ctrl+1 … Ctrl+6','views','Alt+G  S  R  O  F  L  D · Ctrl+, settings'],['Tab','next view','next pane · views: Alt keys'],['/','filter the rail','find inside the pane · , finds anything'],['Shift+U  Shift+N','updates, notices',', and type the name'],['Enter (run, PR)','rerun, open','Shift+R rerun… · o open'],['y in a confirm','confirm','Ctrl+Enter'],['Ctrl+Shift+T','leave terminal','the same']];
 const firstRun=()=>`<div class="scrim"></div><div class="dlg" style="left:360px;top:150px;width:720px"><div class="t">This is the Stage layout</div><div class="sm dim wrap">The oldest thing that waits for you is on the stage. The bar on top counts the rest. Keys that changed:</div>
  <div class="col" style="gap:0"><div class="tr row first cap"><span class="fn" style="width:150px">old key</span><span class="fn" style="width:130px">it was</span><span>now</span></div>${moved.map(([a,b,c2])=>`<div class="tr row"><span class="mono xs fn" style="width:150px">${a}</span><span class="dim fn" style="width:130px">${b}</span><span class="nw">${c2}</span></div>`).join('')}</div>
+ <div class="sm wrap">Typed text never answers: ${kbd('y')} ${kbd('n')} ${kbd('1')}–${kbd('9')} select only as the first key after a key that types nothing. A stray letter locks the pane; ${kbd('Esc')} unlocks.</div>
+ <div class="row sm dim" style="gap:12px;flex-wrap:wrap">Queue order keys:${kl('Down','next')}${kl('Shift+Down','snooze')}${kl('Shift+Up','pin')}${kl('Shift+Right','mute')}</div>
  <div class="row" style="gap:14px">${kl('Esc','close')}${kl('F1','all keys')}${kl('Ctrl+,','settings › layout: classic')}</div><div class="faint xs wrap">Shown once. An old key that moved shows a one-line note with the new key the first three times you press it.</div></div>`;
+// ---------- 61: the new-session dialog (Ctrl+K) over the stage
+const nsField=(lab,val,o={})=>`<div class="col" style="gap:4px;flex:${o.flex||1};min-width:0"><span class="cap">${lab}</span><div class="row" style="min-height:${o.h||30}px;padding:${o.h?'8px':'0'} 10px;border:${o.focus?'2px solid var(--acc)':'1px solid var(--ctl)'};border-radius:5px;background:var(--bg);font:13px var(--mono);${o.h?'align-items:flex-start;':''}${o.faint?'color:var(--faint)':''}"><div class="${o.h?'col':'row'}" style="gap:2px;width:100%">${val}</div></div></div>`;
+const newSession=()=>`<div class="scrim"></div><div class="dlg" style="left:340px;top:120px;width:760px;gap:14px"><div class="row" style="gap:10px"><span class="t">New session</span><span class="grow"></span><span class="faint xs">draft kept if you close it</span></div>
+ <div class="row" style="gap:12px">${nsField('Repository','<span>acme/api</span>',{flex:2})}${nsField('Branch / base','<span>main</span>',{flex:1})}${nsField('Profile','<span>Work</span>',{flex:1})}</div>
+ <div class="col" style="gap:4px"><span class="cap">Where</span><div class="row" style="gap:10px"><div class="row b" style="height:30px;padding:0 16px;border:2px solid var(--acc);border-radius:5px;background:var(--sel)">local</div><div class="row dim" style="height:30px;padding:0 16px;border:1px solid var(--ctl);border-radius:5px;background:var(--raised)">cloud</div><span class="faint xs">local runs on this computer. cloud runs on claude.ai and is only watched here.</span></div></div>
+ ${nsField('Prompt','<span>Drop the legacy token table once the dual-read has run for a week.</span><span>Add the migration with a down script, run the auth tests, and open a draft PR.</span><span style="color:var(--faint)">Keep the change to src/auth and migrations.</span><div class="row" style="gap:0"><div class="caret"></div></div>',{h:108,focus:true})}
+ <div class="row" style="gap:14px;flex-wrap:wrap">${kl('Tab','next field')}${kl('Enter','new line')}${kl('Ctrl+Enter','start')}${kl('Esc','close (draft kept)')}</div></div>`;
+page('61-new-session-dialog',1440,900,triage(F,IT[1],P(F,1),'mid',{over:newSession()}));
 page('39-first-run-from-classic',1440,900,triage(F,IT[1],P(F,1),'mid',{over:firstRun()}));
 
 // ---------- 32, 25: approve refused; the approve confirm
@@ -431,43 +443,14 @@ page('32-approve-refused',1440,900,prPage({card:`<div class="dec warn col"><div 
 page('25-confirm-approve',1440,900,prPage({over:confirmApprove()}));
 
 // ---------- key caps: every chip must be in the §8 list of round6.md; keys.md is the table of what is drawn.
-const ALLOW=new Set([',','Ctrl+P','Ctrl+Shift+Space','Alt+G','Alt+S','Alt+R','Alt+O','Alt+F','Alt+L','Alt+D','Ctrl+,','Alt+V','Alt+C','Alt+B','Alt+Enter','Tab','Shift+Tab','Down','Up','PgUp','PgDn','End','/','.','?','F1','Esc','Ctrl+Enter','Enter','Ctrl+Z','Shift+O','Ctrl+K','Shift+P','Ctrl+Shift+P','Ctrl+T','Ctrl+=','Ctrl+-','Ctrl+0','Ctrl+Shift+T','Ctrl+Shift+L','Ctrl+Shift+N','Ctrl+Shift+C','Ctrl+Shift+V','y','n','i','t','f','a','Shift+X','p','m','z','e','w','b','o','[',']','Alt+T','Alt+X','Alt+H','Alt+1','r','Shift+D','Shift+R','Shift+A','Shift+M','d','l','k','u','c','j','h','h l','v','s','Space','Shift+J','Shift+K','Shift+G','Ctrl+N','F2','Alt+J','Alt+K','Shift+F','Ctrl+Shift+A']);
-const BAD=[/^g$/,/^x$/,/^Alt\+[QAIW,]$/,/PgDn full pane/,/again/i];
+const ALLOW=new Set([',','Ctrl+P','Ctrl+Shift+Space','Alt+G','Alt+S','Alt+R','Alt+O','Alt+F','Alt+L','Alt+D','Ctrl+,','Alt+V','Alt+C','Alt+B','Alt+Enter','Tab','Shift+Tab','Down','Up','PgUp','PgDn','End','/','.','?','F1','Esc','Ctrl+Enter','Enter','Ctrl+Z','Shift+O','Ctrl+K','Shift+P','Ctrl+Shift+P','Ctrl+T','Ctrl+=','Ctrl+-','Ctrl+0','Ctrl+Shift+T','Ctrl+Shift+L','Ctrl+Shift+N','Ctrl+Shift+C','Ctrl+Shift+V','y','n','i','t','f','a','Shift+X','Shift+Down','Shift+Up','Shift+Right','Shift+S','e','w','b','o','[',']','Alt+T','Alt+X','Alt+H','Alt+1','r','Shift+D','Shift+R','Shift+A','Shift+M','d','l','k','u','c','j','h','h l','v','s','Space','Shift+J','Shift+K','Shift+G','Ctrl+N','F2','Alt+J','Alt+K','Shift+F','Ctrl+Shift+A']);
+const BAD=[/^[zmp]$/,/^g$/,/^x$/,/^Alt\+[QAIW,]$/,/PgDn full pane/,/again/i];
 for(const c of CHIPS){assert(ALLOW.has(c.k)||/^\d(–\d)?$/.test(c.k)||/^1–\d+$/.test(c.k),`${c.page}: chip key cap "${c.k}" is not in round6.md §8`);
  assert(!BAD.some(r=>r.test(c.k)||r.test(c.l)),`${c.page}: forbidden chip "${c.k} ${c.l}"`)}
-{const grp=nm=>{const k=+nm.slice(0,2);return [1,2,3,15,17,18,19,20,21,24,25,31,32,34,35,37,38,39].includes(k)?'Triage (stage)':[4,5,33].includes(k)?'Handled and recovery':[6,7,8,9,10,16,22,23,36].includes(k)?'Terminal, strip, short pane, menu':[11,12,26,27,28,29].includes(k)?'Lenses and their confirm':'Clear, filter, sources down'};
+{const grp=nm=>{const k=+nm.slice(0,2);return [1,2,3,15,17,18,19,20,21,24,25,31,32,34,35,37,38,39,61].includes(k)?'Triage (stage)':[4,5,33].includes(k)?'Handled and recovery':[6,7,8,9,10,16,22,23,36].includes(k)?'Terminal, strip, short pane, menu':[11,12,26,27,28,29].includes(k)?'Lenses and their confirm':'Clear, filter, sources down'};
  const by={};for(const c of CHIPS){const g=grp(c.page),id=c.k+'\u0000'+c.l,o=((by[g]=by[g]||{})[id]=by[g][id]||{k:c.k,l:c.l,p:new Set()});o.p.add(c.page.slice(0,2))}
- let md='# Chips drawn on pages 01-39 (generated by build.cjs; do not edit)\n\nEvery key cap is in round6.md section 8. The build fails on a cap that is not, and on `g`, `x`, `Alt+Q`, `Alt+A`, `Alt+I`, `Alt+,`, `PgDn full pane` or a label with "again". A bare key cap with no label is a key named in running text.\n';
+ let md='# Chips drawn on pages 01-39 and 61 (generated by build.cjs; do not edit)\n\nEvery key cap is in round6.md section 8. The build fails on a cap that is not, and on `g`, `x`, `Alt+Q`, `Alt+A`, `Alt+I`, `Alt+,`, `PgDn full pane` or a label with "again". A bare key cap with no label is a key named in running text.\n';
  for(const g of Object.keys(by).sort()){md+=`\n## ${g}\n\n| Key cap | Label | Pages |\n|---|---|---|\n`+Object.values(by[g]).sort((a,b)=>a.k.localeCompare(b.k)||a.l.localeCompare(b.l)).map(o=>`| \`${o.k}\` | ${o.l.replace(/\|/g,'/')} | ${[...o.p].join(' ')} |`).join('\n')+'\n'}
  fs.writeFileSync(path.join(D,'keys.md'),md)}
-// ---------- write + render. Chrome PNG here; Blitz PNG in blitz/ (dark, as drawn) and blitz-light/ (every page, light).
-// Checks that fail the build: text under 11 px; a bar that overflows; a prose line over 110 characters; a fixed-width cell
-// whose text is wider than the cell (the table-head overlap of round 4); every count (regCheck above).
-(async()=>{const {chromium}=require('playwright');const b=await chromium.launch();const only=process.argv[2];const SHOT='/home/user/neil/tools/blitz-shot/target/release/blitz-shot';
-const haveBlitz=fs.existsSync(SHOT)&&!process.env.NO_BLITZ;let bad=0;const tab=[];
-for(const [name,p] of Object.entries(pages)){if(only&&!name.includes(only))continue;const file=path.join(D,name+'.html');fs.writeFileSync(file,p.html);
- const pg=await b.newPage({viewport:{width:p.w*p.zoom,height:p.h*p.zoom},deviceScaleFactor:1});await pg.goto('file://'+file);
- const st=await pg.evaluate(()=>{let small=0;const over=[],long=[],cells=[];
-  for(const e of document.querySelectorAll('.app *')){const s=getComputedStyle(e);const own=[...e.childNodes].some(c=>c.nodeType==3&&c.textContent.trim());
-   if(own&&parseFloat(s.fontSize)<11)small++;
-   if(own&&e.style.width&&e.scrollWidth>e.clientWidth+1&&s.overflow!='hidden')cells.push(e.textContent.trim().slice(0,24)+' '+e.scrollWidth+'>'+e.clientWidth);
-   if(own&&s.whiteSpace=='normal'&&s.display!='inline'&&!e.closest('.term')){const tw=document.createTreeWalker(e,NodeFilter.SHOW_TEXT),r=document.createRange(),ys=[];let t;
-    while(t=tw.nextNode())for(let i=0;i<t.length;i++){r.setStart(t,i);r.setEnd(t,i+1);const q=r.getClientRects()[0];if(q&&q.width)ys.push(q.top+q.height/2)}
-    ys.sort((a,c)=>a-c);let mx=0,run=0,last=-99;for(const y of ys){if(y-last>8){run=0}run++;last=y;mx=Math.max(mx,run)}
-    if(mx>110)long.push(mx+' chars: '+e.textContent.trim().slice(0,30))}}
-  for(const e of document.querySelectorAll('.line,.acts,.phead,.strip,.pnh,.lhead'))if(e.scrollWidth>e.clientWidth+1)over.push(e.className+' '+e.scrollWidth+'>'+e.clientWidth);
-  return {nodes:document.querySelectorAll('.app *').length,small,over,long,cells}});
- const fails=[st.small?'TEXT<11: '+st.small:'',st.over.length?'OVERFLOW '+st.over.join(' | '):'',st.long.length?'LINE>110 '+st.long.join(' | '):'',st.cells.length?'CELL '+st.cells.join(' | '):''].filter(Boolean);
- if(fails.length)bad++;
- await pg.screenshot({path:path.join(D,name+'.png')});await pg.close();
- let bz='';if(haveBlitz){const {execFileSync}=require('child_process');const run=(inp,out)=>execFileSync(SHOT,[inp,out,'--width',String(p.w*p.zoom),'--height',String(p.h*p.zoom),'--dark'],{encoding:'utf8'}).trim();
-  bz=run(file,path.join(D,'blitz',name+'.png'));
-  if(name.startsWith('03-')){const lf=path.join(D,name+'.light.tmp.html');fs.writeFileSync(lf,p.html.replace(/<html( class="light")?>/,'<html class="light">'));run(lf,path.join(D,'blitz-light',name+'.png'));fs.unlinkSync(lf)}}
- const g=k=>(bz.match(new RegExp(k+'=([0-9.]+)'))||[])[1]||'';
- tab.push(`| ${name} | ${p.w} × ${p.h}${p.zoom>1?' × '+p.zoom:''} | ${st.nodes} | ${g('nodes')} | ${g('layout_ms')} | ${g('paint_ms')} |`);
- console.log(name,p.w+'x'+p.h,'elements',st.nodes,bz,fails.join('  '))}
-await b.close();
-if(!only){fs.writeFileSync(path.join(D,'stats.md'),'| Page | Size | Elements (Chrome) | Nodes (Blitz) | Layout ms | Paint ms |\n|---|---|---|---|---|---|\n'+tab.join('\n')+'\n');
- const keys=['total','ask','stuck','pr','run','config','neil','mov','rev','quiet','sessions','onstage','shown','rest','hidden'];
- fs.writeFileSync(path.join(D,'counts.md'),'| Page | '+keys.join(' | ')+' |\n|---|'+keys.map(()=>'---').join('|')+'|\n'+Object.entries(COUNTS).map(([k,r])=>`| ${k} | `+keys.map(x=>x in r?r[x]:'').join(' | ')+' |').join('\n')+'\n')}
-if(bad){console.error(bad+' page(s) fail a check');process.exit(1)}})();
+// ---------- write + render: see render.cjs (checks on every page; only changed or new pages are written).
+require('./render.cjs')({D,pages,COUNTS,statsFile:'stats.md',countsFile:'counts.md',countKeys:['total','ask','stuck','pr','run','config','neil','mov','rev','quiet','sessions','onstage','shown','rest','hidden']});

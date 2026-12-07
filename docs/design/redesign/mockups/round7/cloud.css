@@ -148,3 +148,4 @@ kbd{font:11px var(--mono);height:20px;line-height:18px;padding:0 6px;border:1px 
 .tile{flex:1;min-width:0;border:1px solid var(--bd);border-radius:6px;background:var(--panel);padding:10px 14px;gap:4px}
 .tile b{font-size:22px;font-weight:700}
 .tr.tall{height:30px}
+.abtn.off{border-color:var(--bd);background:var(--panel);color:var(--faint)}.abtn.off kbd{color:var(--faint);border-color:var(--bd)}

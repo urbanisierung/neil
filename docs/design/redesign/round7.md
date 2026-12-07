@@ -62,7 +62,8 @@ draw them as one group after `Down next`.
   are not live in fields, as no object key is. (2) In a lens a person may
   expect `Shift+Down` to extend marks. It snoozes one row, shows the
   notice, and `Ctrl+Z` takes it back. Range marks stay `Shift+J`
-  `Shift+K` and `Shift`+click; the lens action row draws both. Accepted
+  `Shift+K` and `Shift`+click; the lens action row draws the three
+  queue-order keys with their words, and `.` lists the range keys. Accepted
   (§9). (3) `Shift+Right` on a laptop needs no `Fn` key; that is why mute
   is not `Shift+End`.
 
@@ -124,7 +125,8 @@ An age is text made from a time and the clock: `age_text(as_of, now)`.
   precision; no text claims more.
 - The window is hidden: the timer stops. On show: one tick at once.
 - No countdown. "next check in 48s" is gone; the strip says `checks
-  every 60s`.
+  every 60s`. Also `30` "tries every 30 s", `46` "retries every 30s",
+  `47` "back at 16:31".
 - `53`: the compact Line writes `+12: 9 PR 2 run 1 config` (round 6
   §6.1), as `18` does.
 
@@ -283,7 +285,7 @@ are off. `24`, `59`.
 
 | Page | Change | Why |
 |------|--------|-----|
-| `40` `41` `47` `48` `49` `52` | Main area in two columns: What it did, Its last message, Activity · Changed, Checks, Commits. | The message card was a third empty at 1440; prose stays under 110 characters. |
+| `40` `41` `47` `48` `49` | Main area in two columns: What it did, Its last message, Activity · Changed, Checks, Commits. `52` (1024) keeps one column. | The message card was a third empty at 1440; prose stays under 110 characters. |
 | `42` `51` | Each fact once. Strip (idle): `cloud 12s ago · github 41s ago · checks every 60s` + `r check now`. State block: mark · state word · `running for 41m · since Thu 15:39 · last event 38s ago`. Facts keeps Branch, PR, Diff, Origin, "Not reported". | "last event 38s ago" stood three times. The strip now holds what no other block has: the sources. |
 | `44` | Row "opened, terminal focus"; label `snooze`. | N1, G8 |
 | `09` | Row "commit chord in a terminal". | §3.1 |
@@ -297,8 +299,9 @@ are off. `24`, `59`.
 | every page with a queue-order chip | `Shift+Down` `Shift+Up` `Shift+Right` | §1 |
 
 Renders: Chrome and Blitz dark for each written page, PNG with a
-64-colour palette (flat UI colours; a full-colour render needs
-`FULL=1`). No light renders in this round: the repository already
+64-colour palette (octree, no dither; flat UI colours; `quantise.py`).
+The build writes a page only when its HTML differs from round 6
+(`render.cjs`): 49 written, 12 unchanged, 6.9 MB. No light renders in this round: the repository already
 carries 57 MB of mockups (user's rule). The light tokens did not change;
 round 6 `blitz-light/` stands for them.
 
