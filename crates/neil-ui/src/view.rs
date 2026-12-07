@@ -110,6 +110,12 @@ pub enum RowKind {
     Last,
 }
 
+impl Default for FleetRow {
+    fn default() -> Self {
+        Self::blank()
+    }
+}
+
 impl FleetRow {
     /// An empty line (every field at its neutral value).
     pub fn blank() -> Self {
@@ -306,7 +312,15 @@ pub fn fleet_rows_in(
 
 /// The rail for the whole UI state: folded groups and subtrees, marks, archived drawer.
 pub fn fleet_rows_for(st: &UiState) -> Vec<FleetRow> {
-    let mut rows = fleet_rows_with(&st.board, st.selected.as_ref(), &st.collapsed, &st.folded);
+    // With the relevance rail a collapsed group still sends its active sessions up to ACTIVE:
+    // the rail closes groups itself ([`crate::rail::Cx::kept`]).
+    let none = BTreeSet::new();
+    let collapsed = if st.relevance.is_some() && !st.rail.is_empty() {
+        &none
+    } else {
+        &st.collapsed
+    };
+    let mut rows = fleet_rows_with(&st.board, st.selected.as_ref(), collapsed, &st.folded);
     for r in rows.iter_mut() {
         if let Some(id) = &r.id {
             r.marked = st.marked.contains(id);
@@ -327,6 +341,9 @@ pub fn rail_cx(st: &UiState) -> crate::rail::Cx<'_> {
         open: &st.rail_open,
         marked: &st.marked,
         avail: st.rail_px,
+        rel: st.relevance,
+        kept: &st.rail_kept,
+        stable: st.stable,
     }
 }
 

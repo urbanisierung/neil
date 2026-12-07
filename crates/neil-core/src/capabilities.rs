@@ -438,6 +438,25 @@ pub static ALL: &[Capability] = &[
         check: |_| ready(),
     },
     Capability {
+        id: "sessions.rail",
+        title: "Session rail relevance",
+        summary: "Shows sessions that need you, run, or changed lately on top; the rest in collapsed groups.",
+        category: Category::Sessions,
+        sections: &["rail"],
+        files: &[ConfigFile::NeilToml],
+        commands: &[],
+        docs: "docs/CONFIG.md",
+        setup: None,
+        primary: Act::EditFile(ConfigFile::NeilToml),
+        check: |c| {
+            if c.cfg.rail.relevance {
+                (Status::Default, None)
+            } else {
+                (Status::Off, None)
+            }
+        },
+    },
+    Capability {
         id: "sessions.wizard",
         title: "New-session wizard",
         summary: "The questions Neil asks when you start a new session; add or reorder your own.",

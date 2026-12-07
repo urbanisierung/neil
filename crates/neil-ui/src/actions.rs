@@ -1079,6 +1079,15 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 Some(Stop::Fold(k)) if unfold => {
                     st.rail_open.insert(k);
                 }
+                // Relevance rail: groups start collapsed; an opened one is remembered.
+                Some(Stop::Group(k)) if st.relevance.is_some() => {
+                    let h = crate::rail::key_hash(&k);
+                    if unfold {
+                        st.rail_kept.insert(h);
+                    } else if !st.rail_kept.remove(&h) {
+                        st.rail_open.remove(&k);
+                    }
+                }
                 Some(Stop::Group(k)) if unfold => {
                     st.collapsed.remove(&k);
                     st.rail_open.insert(k);
@@ -1612,6 +1621,13 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 Some(k) => reduce(st, Action::ToggleGroup(k), ctx),
                 None => vec![],
             }
+        }
+        Action::ToggleGroup(key) if st.relevance.is_some() && !st.rail.is_empty() => {
+            let h = crate::rail::key_hash(&key);
+            if !st.rail_kept.remove(&h) {
+                st.rail_kept.insert(h);
+            }
+            vec![]
         }
         Action::ToggleGroup(key) => {
             let on = !st.collapsed.remove(&key);

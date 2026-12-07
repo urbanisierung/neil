@@ -529,6 +529,12 @@ fn validate_hub(cfg: &Config, e: &mut Vec<ConfigError>) {
             "must be more than 0",
         ));
     }
+    if cfg.rail.recent_mins > 10_080 {
+        e.push(ConfigError::invalid(
+            "rail.recent_mins",
+            "must be at most 10080 (one week)",
+        ));
+    }
 }
 
 fn hhmm(s: &str) -> bool {

@@ -534,6 +534,11 @@ pub struct UiState {
     pub rail_stop: Option<crate::rail::Stop>,
     /// Groups whose quiet fold `l` opened for this run.
     pub rail_open: BTreeSet<String>,
+    /// `[rail]` relevance (ACTIVE section, collapsed groups); `None` = groups open.
+    pub relevance: Option<crate::rail::Relevance>,
+    /// Groups opened on the relevance rail ([`crate::rail::key_hash`] of the key); kept in
+    /// the view preferences across restarts.
+    pub rail_kept: BTreeSet<u64>,
     /// Rail height in logical px (set by the shell; 0 = unknown).
     pub rail_px: f32,
     /// "Seen" times kept in memory (D18); written with the next board sync.

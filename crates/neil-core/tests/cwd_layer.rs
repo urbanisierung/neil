@@ -56,6 +56,7 @@ const DENIED: &[(&str, &str)] = &[
     ("[ledger]\ndaily_warn_usd = 1000.0\n", "ledger"),
     ("[diary]\nsummary_model = \"opus\"\n", "diary"),
     ("[organize]\nnaming = true\n", "organize"),
+    ("[rail]\nrecent_mins = 5\n", "rail"),
     ("[shell]\nhistory = false\n", "shell"),
     ("[config_agent]\nmodel = \"opus\"\n", "config_agent"),
     ("[surface.web]\nenabled = true\nport = 8080\n", "surface"),

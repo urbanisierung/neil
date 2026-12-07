@@ -295,6 +295,10 @@ pub static FIELDS: &[FieldDoc] = &[
     f("organize.model", "The Claude model that names and groups sessions.", "`haiku`", L, None, FieldKind::Text),
     f("organize.budget_usd", "Most US dollars one naming or grouping run may spend.", "`0.01`", L, None, FieldKind::Float),
     f("organize.max_per_day", "Most cheap-model runs per day, naming and grouping together (one shared cap).", "`100`", L, None, FieldKind::Int { min: 0, max: 100_000 }),
+    f("rail.relevance", "Put an ACTIVE section on top of the rail; the rest sit in collapsed groups.", "`true`", L, None, FieldKind::Bool),
+    f("rail.recent_mins", "Minutes a changed session stays in ACTIVE (0 = only running ones).", "`120`", L, None, FieldKind::Int { min: 0, max: 10_080 }),
+    f("rail.pinned_active", "Pinned sessions always stay in ACTIVE.", "`true`", L, None, FieldKind::Bool),
+    f("rail.muted_active", "Let muted or snoozed sessions be in ACTIVE (else their group, unless they need you).", "`false`", L, None, FieldKind::Bool),
     f("shell.history", "Record commands typed in session shells (bash, zsh, fish; redacted, local only).", "`true`", L, None, FieldKind::Bool),
     f("config_agent.model", "The Claude model for Configure with agent (`--model` overrides once).", "`haiku`", L, None, FieldKind::Text),
 ];

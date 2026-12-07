@@ -1241,6 +1241,43 @@
       ],
       "type": "object"
     },
+    "RailCfg": {
+      "additionalProperties": false,
+      "description": "`[rail]`: what the session rail lists in its ACTIVE section; the rest sits in collapsed groups. User layer only; applied without restart.",
+      "properties": {
+        "muted_active": {
+          "default": false,
+          "description": "Let muted or snoozed sessions be in ACTIVE (else their group, unless they need you).",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "later"
+        },
+        "pinned_active": {
+          "default": true,
+          "description": "Pinned sessions always stay in ACTIVE.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "later"
+        },
+        "recent_mins": {
+          "default": 120,
+          "description": "Minutes a changed session stays in ACTIVE (0 = only running ones).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`120`",
+          "x-neil-tier": "later"
+        },
+        "relevance": {
+          "default": true,
+          "description": "Put an ACTIVE section on top of the rail; the rest sit in collapsed groups.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
     "Repo": {
       "additionalProperties": false,
       "properties": {
@@ -3058,6 +3095,15 @@
         "$ref": "#/$defs/Queue"
       },
       "type": "array"
+    },
+    "rail": {
+      "$ref": "#/$defs/RailCfg",
+      "default": {
+        "muted_active": false,
+        "pinned_active": true,
+        "recent_mins": 120,
+        "relevance": true
+      }
     },
     "repos": {
       "default": [],

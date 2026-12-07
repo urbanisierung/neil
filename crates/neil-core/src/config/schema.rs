@@ -543,6 +543,36 @@ impl Default for OrganizeCfg {
         }
     }
 }
+fn d_120() -> u32 {
+    120
+}
+cfg!(
+    /// `[rail]`: what the session rail lists in its ACTIVE section; the rest sits in collapsed groups. User layer only; applied without restart.
+    pub struct RailCfg {
+        /// ACTIVE section on top, other sessions in collapsed counted groups. `false` = the older rail (groups open).
+        #[serde(default = "d_true")]
+        pub relevance: bool,
+        /// A session that changed within this many minutes stays in ACTIVE (0 = only running ones).
+        #[serde(default = "d_120")]
+        pub recent_mins: u32,
+        /// Pinned sessions always stay in ACTIVE.
+        #[serde(default = "d_true")]
+        pub pinned_active: bool,
+        /// Muted or snoozed sessions may be in ACTIVE (else they go to their group unless they need you).
+        #[serde(default)]
+        pub muted_active: bool,
+    }
+);
+impl Default for RailCfg {
+    fn default() -> Self {
+        Self {
+            relevance: true,
+            recent_mins: d_120(),
+            pinned_active: true,
+            muted_active: false,
+        }
+    }
+}
 cfg!(
     /// `[shell]`: manual shell terminals of a session. User layer only; applied without restart.
     pub struct ShellCfg {
@@ -815,6 +845,7 @@ pub struct Config {
     pub ledger: LedgerCfg,
     pub diary: DiaryCfg,
     pub organize: OrganizeCfg,
+    pub rail: RailCfg,
     pub shell: ShellCfg,
     pub config_agent: ConfigAgentCfg,
 }
