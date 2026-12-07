@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/neil-desktop"]
+members = ["crates/*", "apps/neil-desktop", "tools/blitz-shot"]
 exclude = ["site"]
 
 [workspace.package]
