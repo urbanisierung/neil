@@ -34,6 +34,25 @@ fn frame(c: &mut Criterion) {
         g.bench_function(BenchmarkId::new("fleet_rows_for", n), |b| {
             b.iter(|| black_box(fleet_rows_for(&st)))
         });
+        // Relevance rail with facts, both group modes (docs/design/sidebar-relevance.md).
+        let mut rel = state_for(&views, &cfg);
+        rel.rail_px = 800.0;
+        rel.rail = std::sync::Arc::new(neil_ui::rail::facts(
+            &views,
+            &Default::default(),
+            &Default::default(),
+            1_000_000,
+        ));
+        rel.rail_now = 1_000_000;
+        rel.relevance = Some(neil_ui::rail::Relevance::default());
+        g.bench_function(BenchmarkId::new("fleet_rows_for_relevance_repo", n), |b| {
+            b.iter(|| black_box(fleet_rows_for(&rel)))
+        });
+        rel.group_by = neil_ui::rail::GroupBy::Status;
+        g.bench_function(
+            BenchmarkId::new("fleet_rows_for_relevance_status", n),
+            |b| b.iter(|| black_box(fleet_rows_for(&rel))),
+        );
         g.bench_function(BenchmarkId::new("fleet_window_at", n), |b| {
             b.iter_batched(
                 || fleet_rows_for(&st),

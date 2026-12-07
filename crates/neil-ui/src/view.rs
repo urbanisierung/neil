@@ -341,7 +341,10 @@ pub fn rail_cx(st: &UiState) -> crate::rail::Cx<'_> {
         open: &st.rail_open,
         marked: &st.marked,
         avail: st.rail_px,
-        rel: st.relevance,
+        rel: st.relevance.map(|r| crate::rail::Relevance {
+            by_status: st.group_by == crate::rail::GroupBy::Status,
+            ..r
+        }),
         kept: &st.rail_kept,
         stable: st.stable,
     }

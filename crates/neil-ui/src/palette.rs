@@ -325,6 +325,13 @@ fn commands(
         "view",
         Action::CycleWhere,
     );
+    if st.relevance.is_some() {
+        add(
+            "Sidebar: group by repo/status",
+            "view",
+            Action::CycleGroupBy,
+        );
+    }
     add("Notification trace", "view", Action::ToggleNotices);
     add(
         "Updates: workflow results and subscriptions",

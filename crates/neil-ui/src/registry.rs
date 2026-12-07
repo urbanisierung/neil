@@ -656,6 +656,17 @@ const CORE: &[ActionSpec] = &[
         Some(("View", "all / local / cloud")),
         NO
     ),
+    sp!(
+        Action::CycleGroupBy,
+        "cycle_group_by",
+        "sidebar: group by repo / status",
+        &[],
+        SESSIONS,
+        true,
+        Some("Sessions"),
+        Some(("View", "sidebar group by repo / status")),
+        NO
+    ),
     // --- View
     sp!(
         Action::Palette,
@@ -2112,6 +2123,7 @@ kinds! {
     Action::RefreshContext => "RefreshContext",
     Action::ToggleArchived => "ToggleArchived",
     Action::CycleWhere => "CycleWhere",
+    Action::CycleGroupBy => "CycleGroupBy",
     Action::SelectUp => "SelectUp",
     Action::SelectDown => "SelectDown",
     Action::Cancel => "Cancel",

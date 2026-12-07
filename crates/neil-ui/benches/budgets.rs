@@ -163,6 +163,22 @@ fn main() {
             ),
             ms(2),
         ));
+        // Status mode: flat status groups, closed.
+        st.group_by = neil_ui::rail::GroupBy::Status;
+        checks.push((
+            Box::leak(format!("frame view-model, status rail {label}").into_boxed_str()),
+            median(
+                || {
+                    let w = fleet_window_at(fleet_rows_for(&st), 800.0, st.fleet_top);
+                    let mut rows = w.rows;
+                    annotate_rows(&mut rows, &views, 0, &st.moved);
+                    std::hint::black_box((rows, top_bar_for(&st)));
+                },
+                50,
+            ),
+            ms(2),
+        ));
+        st.group_by = neil_ui::rail::GroupBy::Repo;
         st.relevance = None;
     }
     let mut bad = false;

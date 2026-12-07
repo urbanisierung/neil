@@ -1245,6 +1245,17 @@
       "additionalProperties": false,
       "description": "`[rail]`: what the session rail lists in its ACTIVE section; the rest sits in collapsed groups. User layer only; applied without restart.",
       "properties": {
+        "group_by": {
+          "default": "repo",
+          "description": "Split collapsed groups by `repo` or `status`; the sidebar switch is remembered.",
+          "enum": [
+            "repo",
+            "status"
+          ],
+          "type": "string",
+          "x-neil-default": "`repo`",
+          "x-neil-tier": "later"
+        },
         "muted_active": {
           "default": false,
           "description": "Let muted or snoozed sessions be in ACTIVE (else their group, unless they need you).",
@@ -3099,6 +3110,7 @@
     "rail": {
       "$ref": "#/$defs/RailCfg",
       "default": {
+        "group_by": "repo",
         "muted_active": false,
         "pinned_active": true,
         "recent_mins": 120,

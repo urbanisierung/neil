@@ -30,6 +30,8 @@ pub struct Prefs {
     /// Open rail groups (hashed keys, ascending); `open_n` of them are used.
     pub open: [u64; MAX_OPEN],
     pub open_n: u8,
+    /// The sidebar grouping the user chose (`None` = the config decides).
+    pub group_by: Option<crate::rail::GroupBy>,
 }
 
 impl Prefs {
@@ -46,6 +48,7 @@ impl Prefs {
             advance: st.advance,
             open,
             open_n: n,
+            group_by: st.group_by_chosen.then_some(st.group_by),
         }
     }
 
@@ -53,6 +56,10 @@ impl Prefs {
         st.light_theme = self.light_theme;
         st.stable = self.stable;
         st.advance = self.advance;
+        if let Some(g) = self.group_by {
+            st.group_by = g;
+            st.group_by_chosen = true;
+        }
         st.rail_kept = self.open[..usize::from(self.open_n)]
             .iter()
             .copied()
@@ -68,6 +75,9 @@ impl Prefs {
             if self.stable { "name" } else { "urgency" },
             self.advance
         );
+        if let Some(g) = self.group_by {
+            s.push_str(&format!("rail_group_by = \"{}\"\n", g.word()));
+        }
         if self.open_n > 0 {
             let v: Vec<String> = self.open[..usize::from(self.open_n)]
                 .iter()
@@ -85,7 +95,7 @@ impl Prefs {
             return None;
         }
         let mut p = Self::default();
-        let mut seen = [false; 4];
+        let mut seen = [false; 5];
         for line in s.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -134,6 +144,14 @@ impl Prefs {
                         }
                     }
                     3
+                }
+                ("rail_group_by", "\"repo\"") => {
+                    p.group_by = Some(crate::rail::GroupBy::Repo);
+                    4
+                }
+                ("rail_group_by", "\"status\"") => {
+                    p.group_by = Some(crate::rail::GroupBy::Status);
+                    4
                 }
                 _ => return None,
             };

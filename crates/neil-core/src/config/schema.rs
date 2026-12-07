@@ -561,8 +561,15 @@ cfg!(
         /// Muted or snoozed sessions may be in ACTIVE (else they go to their group unless they need you).
         #[serde(default)]
         pub muted_active: bool,
+        /// How the collapsed groups under ACTIVE are split: `repo` (repo and user groups) or `status` (Idle / Done / Stale / Archived / Muted). The sidebar header and the palette switch it without restart; the last choice is remembered.
+        #[serde(default = "d_group_by")]
+        pub group_by: String,
     }
 );
+fn d_group_by() -> String {
+    "repo".into()
+}
+pub const RAIL_GROUP_BY: [&str; 2] = ["repo", "status"];
 impl Default for RailCfg {
     fn default() -> Self {
         Self {
@@ -570,6 +577,7 @@ impl Default for RailCfg {
             recent_mins: d_120(),
             pinned_active: true,
             muted_active: false,
+            group_by: d_group_by(),
         }
     }
 }

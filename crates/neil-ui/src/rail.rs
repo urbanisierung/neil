@@ -139,6 +139,81 @@ pub struct Relevance {
     pub pinned: bool,
     /// Muted or snoozed sessions may be active.
     pub muted: bool,
+    /// The collapsed groups are flat status groups instead of repo / user groups
+    /// ([`GroupBy::Status`]). Set from the UI state, not from the config file.
+    pub by_status: bool,
+}
+
+/// How the groups under ACTIVE are split (`rail.group_by`; the sidebar switch).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GroupBy {
+    #[default]
+    Repo,
+    Status,
+}
+
+impl GroupBy {
+    pub fn of(s: &str) -> Self {
+        if s == "status" {
+            Self::Status
+        } else {
+            Self::Repo
+        }
+    }
+    pub fn next(self) -> Self {
+        match self {
+            Self::Repo => Self::Status,
+            Self::Status => Self::Repo,
+        }
+    }
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Repo => "repo",
+            Self::Status => "status",
+        }
+    }
+}
+
+/// A session with no change for this long counts as stale in the status groups.
+pub const STALE_SECS: i64 = 7 * 24 * 3600;
+
+/// Status groups of the status mode, in display order.
+pub const STATUS_GROUPS: [(&str, &str); 5] = [
+    ("status:idle", "Idle"),
+    ("status:done", "Done"),
+    ("status:stale", "Stale"),
+    ("status:archived", "Archived"),
+    ("status:muted", "Muted"),
+];
+
+/// Index into [`STATUS_GROUPS`] of a session outside ACTIVE and the attention sections.
+pub fn status_idx(f: &Fact, now: i64) -> usize {
+    if f.archived {
+        3
+    } else if f.hushed {
+        4
+    } else if f.ended {
+        1
+    } else if f.last_change > 0 && now - f.last_change >= STALE_SECS {
+        2
+    } else {
+        0
+    }
+}
+
+/// The repo as a short tag after a title in the status groups (10 chars at most).
+fn repo_tag(repo: &str) -> String {
+    if repo.chars().count() <= 10 {
+        return repo.into();
+    }
+    let mut t: String = repo.chars().take(9).collect();
+    t.push('…');
+    t
+}
+
+/// Group key of a session in the status mode.
+pub fn status_key(f: &Fact, now: i64) -> &'static str {
+    STATUS_GROUPS[status_idx(f, now)].0
 }
 
 impl Default for Relevance {
@@ -147,6 +222,7 @@ impl Default for Relevance {
             recent_secs: 2 * 3600,
             pinned: true,
             muted: false,
+            by_status: false,
         }
     }
 }
@@ -158,6 +234,7 @@ impl Relevance {
             recent_secs: i64::from(c.recent_mins) * 60,
             pinned: c.pinned_active,
             muted: c.muted_active,
+            by_status: GroupBy::of(&c.group_by) == GroupBy::Status,
         })
     }
 }
@@ -549,6 +626,12 @@ pub fn shape_full(tree: Vec<FleetRow>, cx: &Cx) -> Shape {
         Group,
     }
     let rel = cx.rel;
+    let status = rel.is_some_and(|r| r.by_status);
+    // Status mode: flat groups by status, units and counts per group.
+    let mut st_units: [Vec<Unit>; 5] = Default::default();
+    let mut st_n = [0usize; 5];
+    let mut st_new = [0usize; 5];
+    let mut cur_st = 0usize;
     let mut groups: Vec<G> = vec![];
     let (mut needs, mut stuck, mut ready): (Vec<FleetRow>, Vec<FleetRow>, Vec<i64>) =
         (vec![], vec![], vec![]);
@@ -586,6 +669,7 @@ pub fn shape_full(tree: Vec<FleetRow>, cx: &Cx) -> Shape {
                 r.depth = 1;
                 match dest {
                     Dest::Active => active_units.last_mut().map(|u| u.1.push(r)),
+                    Dest::Group if status => st_units[cur_st].last_mut().map(|u| u.1.push(r)),
                     Dest::Group => g.units.last_mut().map(|u| u.1.push(r)),
                     Dest::None => None,
                 };
@@ -599,7 +683,13 @@ pub fn shape_full(tree: Vec<FleetRow>, cx: &Cx) -> Shape {
             r.shaped = true;
             if rel.is_some() {
                 r.depth = 0;
-                g.units.push((r, vec![]));
+                if status {
+                    cur_st = 0;
+                    st_n[0] += 1;
+                    st_units[0].push((r, vec![]));
+                } else {
+                    g.units.push((r, vec![]));
+                }
                 dest = Dest::Group;
             } else {
                 g.rows.push(r);
@@ -625,13 +715,23 @@ pub fn shape_full(tree: Vec<FleetRow>, cx: &Cx) -> Shape {
             && !is_active
             && f.bucket != Bucket::Ready
         {
-            if f.ended {
-                g.done += 1;
+            if status {
+                let si = status_idx(f, cx.now);
+                st_n[si] += 1;
+                st_new[si] += usize::from(unread(f));
+                cur_st = si;
+                if !keep && !cx.kept.contains(&key_hash(STATUS_GROUPS[si].0)) {
+                    continue;
+                }
             } else {
-                g.idle += 1;
+                if f.ended {
+                    g.done += 1;
+                } else {
+                    g.idle += 1;
+                }
+                g.new += usize::from(unread(f));
             }
-            g.new += usize::from(unread(f));
-            if !keep && (!g.open || (!cx.open.contains(&g.head.key) && folds(f))) {
+            if !status && !keep && (!g.open || (!cx.open.contains(&g.head.key) && folds(f))) {
                 if g.open {
                     g.folded += 1;
                     g.newest = g.newest.max(f.last_change);
@@ -696,6 +796,11 @@ pub fn shape_full(tree: Vec<FleetRow>, cx: &Cx) -> Shape {
                     g.active += 1;
                     active_units.push((r, vec![]));
                     dest = Dest::Active;
+                } else if status {
+                    // the repo, compactly, after the title
+                    r.sub = repo_tag(&f.repo);
+                    st_units[cur_st].push((r, vec![]));
+                    dest = Dest::Group;
                 } else {
                     g.units.push((r, vec![]));
                     dest = Dest::Group;
@@ -799,6 +904,51 @@ pub fn shape_full(tree: Vec<FleetRow>, cx: &Cx) -> Shape {
             out.push(r);
             out.extend(leaves);
         }
+    }
+    // Status mode: the repo / user groups are not listed; flat status groups come instead.
+    if status {
+        groups.clear();
+        let mut tucked = 0;
+        for (i, (key, word)) in STATUS_GROUPS.iter().enumerate() {
+            let mut units = std::mem::take(&mut st_units[i]);
+            if st_n[i] == 0 && units.is_empty() {
+                continue;
+            }
+            tucked += st_n[i];
+            let is_open = cx.kept.contains(&key_hash(key));
+            let mut head = line(
+                K::Group,
+                (*word).into(),
+                Some(Stop::Group((*key).into())),
+                cx.stop == Some(&Stop::Group((*key).into())),
+            );
+            head.key = (*key).into();
+            head.collapsed = !is_open;
+            head.count = st_n[i];
+            head.sub = if st_new[i] > 0 {
+                format!("{} · {} new", st_n[i], st_new[i])
+            } else {
+                st_n[i].to_string()
+            };
+            out.push(head);
+            sort_units(&mut units);
+            for (r, leaves) in units {
+                out.push(r);
+                out.extend(leaves);
+            }
+        }
+        let text = format!(
+            "{} · {n_active} active · {tucked} in groups",
+            plural(sessions, "session", "sessions"),
+        );
+        let mut last = line(K::Last, text, None, false);
+        last.count = sessions;
+        out.push(last);
+        return Shape {
+            rows: out,
+            sessions,
+            folded: 0,
+        };
     }
     // Groups: drop the ones left empty (a user group stays: it is a drop target).
     groups.retain(|g| {
@@ -986,6 +1136,11 @@ pub fn members(tree: &[FleetRow], cx: &Cx, stop: &Stop) -> Vec<SessionId> {
             }
             Stop::Ready => f.bucket == Bucket::Ready && !f.archived,
             Stop::Fold(k) => *k == key && folds(f),
+            Stop::Group(k) if k.starts_with("status:") => {
+                !(matches!(f.bucket, Bucket::Needs | Bucket::Stuck | Bucket::Ready) && !f.archived)
+                    && status_key(f, cx.now) == k
+                    && !cx.rel.is_some_and(|rl| active(f, &rl, cx.now))
+            }
             Stop::Group(k) => {
                 *k == key && !(matches!(f.bucket, Bucket::Needs | Bucket::Stuck) && !f.archived)
             }

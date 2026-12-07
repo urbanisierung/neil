@@ -529,6 +529,9 @@ fn validate_hub(cfg: &Config, e: &mut Vec<ConfigError>) {
             "must be more than 0",
         ));
     }
+    if !super::schema::RAIL_GROUP_BY.contains(&cfg.rail.group_by.as_str()) {
+        e.push(ConfigError::invalid("rail.group_by", "must be repo|status"));
+    }
     if cfg.rail.recent_mins > 10_080 {
         e.push(ConfigError::invalid(
             "rail.recent_mins",
