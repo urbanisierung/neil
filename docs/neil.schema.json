@@ -2097,7 +2097,7 @@
           "description": "Read or write a GitHub pull request through the checked writer.",
           "properties": {
             "action": {
-              "description": "`view` or `checks` (read), `comment` or `auto_merge` (write).",
+              "description": "`view` or `checks` (read), `comment`, `auto_merge` or `approve` (write; `approve`\nonly in a run the person confirmed, see docs/WORKFLOWS.md).",
               "type": "string"
             },
             "backoff": {
