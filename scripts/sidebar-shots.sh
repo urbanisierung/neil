@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Sidebar relevance shots (docs/design/sidebar-relevance.md) on `neil demo` (demo data only).
-#   BIN=<neil binary> OUT=<dir> NAME=<before|after> [DISP=:97] scripts/sidebar-shots.sh
+#   BIN=<neil binary> OUT=<dir> NAME=<before|after|status> [DISP=:97] scripts/sidebar-shots.sh
+# NAME=status: the "after" rail switched to status groups with the palette action.
 # Helpers are copied from before-after.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-: "${BIN:?set BIN=<neil binary>}"; : "${OUT:?set OUT=<dir>}"; : "${NAME:?set NAME=before|after}"
+: "${BIN:?set BIN=<neil binary>}"; : "${OUT:?set OUT=<dir>}"; : "${NAME:?set NAME=before|after|status}"
 BIN=$(realpath "$BIN"); mkdir -p "$OUT"; OUT=$(realpath "$OUT")
 DISP=${DISP:-:97}
 TMP=$(mktemp -d); APP=""; XVFB=""; WIN=""
@@ -57,9 +58,12 @@ begin() { # w h "ENV=.. ENV=.." args...
 }
 
 # The start view of the 63-session demo fleet, and a 150-session fleet.
+status_mode() { [[ "$NAME" == status ]] && pick "Sidebar: group by"; return 0; }
 begin 1280 800 "NEIL_DEMO_FLEET=63" demo
+status_mode
 shot "sidebar-$NAME-63"; stop
 begin 1280 900 "NEIL_DEMO_FLEET=150" demo
+status_mode
 shot "sidebar-$NAME-150"
 # the end of the rail (wheel over it): the groups
 DISPLAY=$DISP xdotool mousemove 150 600 click --repeat 30 --delay 60 5; sleep 1.0

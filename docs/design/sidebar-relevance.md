@@ -74,9 +74,41 @@ frame: @2000 1.02 ms (round-3 rail 1.17 ms), @200 0.08 ms, budget 2 ms.
 | 150 sessions, 1280x900 | ![](../screenshots/sidebar-relevance/sidebar-before-150.png) | ![](../screenshots/sidebar-relevance/sidebar-after-150.png) |
 | 150 sessions, rail scrolled to the end | ![](../screenshots/sidebar-relevance/sidebar-before-150-end.png) | ![](../screenshots/sidebar-relevance/sidebar-after-150-end.png) |
 
+## Group by status (`rail.group_by`)
+
+The area under ACTIVE has two modes. `repo` (default) is the rail above. `status` replaces the
+repo / user groups with flat, collapsed groups, newest first inside:
+
+| Group | Sessions |
+|---|---|
+| Idle | not ended, changed less than 7 days ago |
+| Done | ended (process not running) |
+| Stale | not ended, no change for 7 days or more |
+| Archived | archived (shown with the Archived drawer) |
+| Muted | muted or snoozed |
+
+A row inside lists its repo as a short tag (10 characters) after the title. ACTIVE, NEEDS YOU,
+STUCK and the ready line are the same in both modes; `j` / `k`, `g`, `/`, `l` / `h` work as
+before (a status head is a stop; its table lists the members).
+
+* Switch: the `by repo` / `by status` control in the sidebar header, the palette entry
+  "Sidebar: group by repo/status", or the key action `cycle_group_by` (no default chord:
+  every free key is taken; bind it under `[keys]`).
+* `rail.group_by` sets the start mode. The last switch is remembered in `ui-prefs.toml`
+  (`rail_group_by = "status"`) and wins over the config.
+* Open / closed state is kept per mode: status heads hash as `status:idle` and so on, so they
+  never collide with a repo key.
+* Drag to a group works in repo mode only; in status mode there is no drop target.
+* Cost: a collapsed status group is only counted, as in repo mode. The status mode bench cases
+  are `frame view-model, status rail` in the budgets bench and `fleet_rows_for_relevance_status` in the ui bench.
+
+Status mode, 63 and 150 sessions (demo data, `NAME=status scripts/sidebar-shots.sh`):
+
+| 63 sessions | 150 sessions |
+|---|---|
+| ![](../screenshots/sidebar-relevance/sidebar-status-63.png) | ![](../screenshots/sidebar-relevance/sidebar-status-150.png) |
+
 ## Open points
 
-* Collapsed groups are the existing groups (repo, user, Archived), with idle / done as counts.
-  A status split instead ("Idle 40", "Done 60") would be shorter on a fleet with many repos,
-  but would hide the user's own groups. Not done.
+* The status mode hides the user's own groups; the repo mode is the default for that reason.
 * ACTIVE has no cap; on a fleet with many running sessions the rail pages as before.

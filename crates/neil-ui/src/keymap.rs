@@ -181,6 +181,8 @@ pub enum Action {
     ToggleArchived,
     /// Rail head (round 3 §3.2): show all sessions, local only, cloud only (cycles).
     CycleWhere,
+    /// Sidebar: group the collapsed sessions by repo or by status (no default key).
+    CycleGroupBy,
     SelectUp,
     SelectDown,
     Cancel,

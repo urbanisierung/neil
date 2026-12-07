@@ -752,6 +752,8 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .rail-head { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); }
 .rail-count { color: var(--cv-fg-faint); font-weight: 400; letter-spacing: 0; text-transform: none; cursor: pointer; }
 .rail-count:hover { color: var(--cv-fg); }
+.rail-group { color: var(--cv-fg-faint); font-weight: 400; letter-spacing: 0; text-transform: none; cursor: pointer; margin-left: 8px; }
+.rail-group:hover { color: var(--cv-fg); }
 /* §3.4 table inspector: one note under the selection counts. */
 .tbl-note { margin-top: var(--cv-s2); color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); }
 /* WP8: footer source ages (right). */
@@ -777,6 +779,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .r3row.att .r3title, .r3row.sel .r3title { color: var(--cv-fg); font-weight: 600; }
 .r3row.rest .r3title { color: var(--cv-fg-faint); }
 .r3row.rest.sel .r3title, .r3row.marked .r3title { color: var(--cv-fg); }
+.r3repo { color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); white-space: nowrap; margin-left: 6px; }
 .r3sub { color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); overflow: hidden; white-space: nowrap; }
 .r3age { flex: none; width: 30px; text-align: right; color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); }
 .mk { flex: none; width: 8px; height: 8px; }

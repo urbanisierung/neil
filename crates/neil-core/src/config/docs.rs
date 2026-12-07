@@ -299,6 +299,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("rail.recent_mins", "Minutes a changed session stays in ACTIVE (0 = only running ones).", "`120`", L, None, FieldKind::Int { min: 0, max: 10_080 }),
     f("rail.pinned_active", "Pinned sessions always stay in ACTIVE.", "`true`", L, None, FieldKind::Bool),
     f("rail.muted_active", "Let muted or snoozed sessions be in ACTIVE (else their group, unless they need you).", "`false`", L, None, FieldKind::Bool),
+    f("rail.group_by", "Split collapsed groups by `repo` or `status`; the sidebar switch is remembered.", "`repo`", L, None, FieldKind::Enum(&super::schema::RAIL_GROUP_BY)),
     f("shell.history", "Record commands typed in session shells (bash, zsh, fish; redacted, local only).", "`true`", L, None, FieldKind::Bool),
     f("config_agent.model", "The Claude model for Configure with agent (`--model` overrides once).", "`haiku`", L, None, FieldKind::Text),
 ];

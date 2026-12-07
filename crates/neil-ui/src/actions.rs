@@ -908,6 +908,27 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.where_filter = st.where_filter.next();
             vec![Cmd::Refresh]
         }
+        Action::CycleGroupBy => {
+            if st.relevance.is_none() {
+                st.toast = Some(Toast::ok("Sidebar groups need rail.relevance = true"));
+                return vec![];
+            }
+            st.group_by = st.group_by.next();
+            st.group_by_chosen = true;
+            // a group or fold stop of the other mode is gone
+            if matches!(
+                st.rail_stop,
+                Some(crate::rail::Stop::Group(_) | crate::rail::Stop::Fold(_))
+            ) {
+                st.rail_stop = None;
+            }
+            st.fleet_top = None;
+            st.toast = Some(Toast::ok(format!(
+                "Sidebar: grouped by {}",
+                st.group_by.word()
+            )));
+            vec![]
+        }
         Action::SelectUp | Action::SelectDown | Action::SelectBy(_) if !st.rail.is_empty() => {
             let by = match a {
                 Action::SelectDown => 1,
@@ -1613,10 +1634,14 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             }
         }
         Action::ToggleCollapse => {
-            let key = st
-                .selected
-                .as_ref()
-                .and_then(|id| crate::view::group_of(&st.board, id));
+            let key = st.selected.as_ref().and_then(|id| {
+                match (st.group_by, st.relevance, st.rail.get(id)) {
+                    (crate::rail::GroupBy::Status, Some(_), Some(f)) => {
+                        Some(crate::rail::status_key(f, st.rail_now).to_string())
+                    }
+                    _ => crate::view::group_of(&st.board, id),
+                }
+            });
             match key {
                 Some(k) => reduce(st, Action::ToggleGroup(k), ctx),
                 None => vec![],

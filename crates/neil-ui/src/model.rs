@@ -539,6 +539,10 @@ pub struct UiState {
     /// Groups opened on the relevance rail ([`crate::rail::key_hash`] of the key); kept in
     /// the view preferences across restarts.
     pub rail_kept: BTreeSet<u64>,
+    /// How the groups under ACTIVE are split (`rail.group_by`, then the sidebar switch).
+    pub group_by: crate::rail::GroupBy,
+    /// The user switched it: remembered in the view preferences, wins over the config.
+    pub group_by_chosen: bool,
     /// Rail height in logical px (set by the shell; 0 = unknown).
     pub rail_px: f32,
     /// "Seen" times kept in memory (D18); written with the next board sync.

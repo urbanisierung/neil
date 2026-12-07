@@ -549,6 +549,7 @@ fn Main() -> Element {
             profile_pinned: neil_core::config::instance().is_some(),
             plugin_commands: h.plugins.commands.clone(),
             relevance: crate::rail::Relevance::of(&h.cfg.rail),
+            group_by: crate::rail::GroupBy::of(&h.cfg.rail.group_by),
             ..UiState::default()
         };
         if let Some(dir) = h.prefs_dir.as_deref() {
@@ -3140,6 +3141,14 @@ fn Main() -> Element {
                             title: "click: all / local / cloud",
                             onclick: move |_| dispatch.call(Action::CycleWhere),
                             "{crate::model::where_label(st.where_filter, st.where_counts)}"
+                        }
+                        if st.relevance.is_some() {
+                            span {
+                                class: "rail-group click",
+                                title: "group the folded sessions by repo / status",
+                                onclick: move |_| dispatch.call(Action::CycleGroupBy),
+                                "by {st.group_by.word()}"
+                            }
                         }
                     }
                     Fleet {

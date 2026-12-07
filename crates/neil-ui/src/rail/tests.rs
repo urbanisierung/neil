@@ -655,3 +655,105 @@ fn relevance_from_config_defaults() {
     };
     assert_eq!(Relevance::of(&off), None);
 }
+
+// --- status groups (docs/design/sidebar-relevance.md, "Group by status")
+
+fn status_world() -> World {
+    let mut w = rel_world();
+    w.rel = Some(Relevance {
+        by_status: true,
+        ..Relevance::default()
+    });
+    // f: idle for ten days (stale)
+    let mut f = sv("f", Light::Grey, "idle");
+    f.last_change = NOW - 10 * 86_400;
+    w.views.push(f);
+    w.facts = facts(&w.views, &BTreeMap::new(), &BTreeMap::new(), NOW);
+    w
+}
+
+#[test]
+fn status_mode_lists_flat_status_groups_collapsed_with_counts() {
+    let w = status_world();
+    let rows = w.rows(None, 0.0);
+    let heads: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == RowKind::Group)
+        .map(|r| (r.title.as_str(), r.key.as_str(), r.count, r.collapsed))
+        .collect();
+    assert_eq!(
+        heads,
+        vec![
+            ("Idle", "status:idle", 1, true),
+            ("Done", "status:done", 1, true),
+            ("Stale", "status:stale", 1, true),
+            ("Muted", "status:muted", 1, true),
+        ]
+    );
+    // ACTIVE unchanged; collapsed groups list no session
+    assert_eq!(rows[0].title, "ACTIVE");
+    assert_eq!(rows.iter().filter(|r| r.id.is_some()).count(), 2);
+    assert_eq!(
+        rows.last().unwrap().title,
+        "6 sessions · 2 active · 4 in groups"
+    );
+}
+
+#[test]
+fn status_mode_open_group_lists_rows_newest_first_with_a_repo_tag() {
+    let mut w = status_world();
+    // two idle sessions: c (5 h) and g (6 h)
+    let mut g = sv("g", Light::Grey, "idle");
+    g.last_change = NOW - 6 * 3600;
+    g.facts.repo = Some("acme/a-very-long-repository-name".into());
+    w.views.push(g);
+    w.facts = facts(&w.views, &BTreeMap::new(), &BTreeMap::new(), NOW);
+    w.kept.insert(key_hash("status:idle"));
+    let rows = w.rows(None, 0.0);
+    let i = rows.iter().position(|r| r.key == "status:idle").unwrap();
+    assert!(!rows[i].collapsed);
+    assert_eq!(rows[i].count, 2);
+    assert_eq!(rows[i + 1].id, Some(id("c")));
+    assert_eq!(rows[i + 1].sub, "api");
+    assert_eq!(rows[i + 2].id, Some(id("g")));
+    assert_eq!(rows[i + 2].sub, "a-very-lo…");
+    assert!(!rows.iter().any(|r| r.kind == RowKind::Fold));
+}
+
+#[test]
+fn status_mode_keeps_the_selected_row_in_a_closed_group_and_members() {
+    let w = status_world();
+    let sel = id("d");
+    let rows = w.rows(Some(&sel), 0.0);
+    let i = rows.iter().position(|r| r.key == "status:done").unwrap();
+    assert_eq!(rows[i + 1].id, Some(sel));
+    let cx = Cx {
+        facts: &w.facts,
+        now: NOW,
+        selected: None,
+        stop: None,
+        open: &w.open,
+        marked: &w.marked,
+        avail: 0.0,
+        rel: w.rel,
+        kept: &w.kept,
+        stable: false,
+    };
+    let t = tree(&w.views);
+    assert_eq!(
+        members(&t, &cx, &Stop::Group("status:stale".into())),
+        vec![id("f")]
+    );
+    assert_eq!(
+        members(&t, &cx, &Stop::Group("status:idle".into())),
+        vec![id("c")]
+    );
+}
+
+#[test]
+fn repo_mode_is_unchanged_by_the_status_field() {
+    let w = rel_world();
+    let rows = w.rows(None, 0.0);
+    assert!(rows.iter().all(|r| r.key != "status:idle"));
+    assert_eq!(rows[3].sub, "2 active · 2 idle · 1 done");
+}

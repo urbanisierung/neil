@@ -130,6 +130,7 @@ fn every_palette_spec_is_offered_somewhere() {
         active: false,
     }];
     st.query = "x".into();
+    st.relevance = Some(neil_ui::rail::Relevance::default());
     let mut cfg_narro = c.clone();
     cfg_narro
         .integrations
@@ -186,6 +187,7 @@ fn the_config_names_are_the_ones_users_already_have() {
         "compact",
         "refresh_context",
         "toggle_archived",
+        "cycle_group_by",
         "cycle_where",
         "select_up",
         "select_down",
