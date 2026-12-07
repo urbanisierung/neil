@@ -112,6 +112,32 @@ fn main() {
     // Round-3 rail (docs/design/ui-redesign/round-3.md §5.2): facts in the board read, the
     // shaped rail per frame; 2000 sessions and the "200 sessions, 20 waiting" fleet.
     let mut checks = checks;
+    // `reach` (redesign PLAN.md task 4.4): per session, on data change only (not per frame).
+    // Half the fleet is watched, so both arms run.
+    let mixed: Vec<_> = views
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(i, mut v)| {
+            if i % 2 == 0 {
+                v.location = neil_core::Location::Cloud;
+                v.cloud_session_id = Some(format!("session_{i:08}"));
+                v.facts.state = "cloud_waiting".into();
+            }
+            v
+        })
+        .collect();
+    let unavailable = vec!["other".to_string()];
+    checks.push((
+        "reach @2000",
+        median(
+            || {
+                std::hint::black_box(neil_ui::stage::reach::reach_all(&mixed, &unavailable));
+            },
+            50,
+        ),
+        Duration::from_micros(300),
+    ));
     for (n, label) in [(2000, "@2000"), (200, "@200 (20 waiting)")] {
         let mut views = fleet(n);
         if n == 200 {

@@ -2,3 +2,4 @@
 //! view-models. The GUI mapping lives in `gui/stage.rs`; no logic there.
 pub mod fit;
 pub mod line;
+pub mod reach;
