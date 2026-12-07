@@ -824,7 +824,11 @@ pub async fn serve(
     let got = l.local_addr()?.port();
     s.bound.store(got, std::sync::atomic::Ordering::Relaxed);
     let file = port_file(&dir);
-    if let Err(e) = std::fs::write(&file, format!("{got}\n")) {
+    // Write then rename, so a reader never sees an empty or partial file.
+    let tmp = file.with_extension("port.tmp");
+    if let Err(e) =
+        std::fs::write(&tmp, format!("{got}\n")).and_then(|()| std::fs::rename(&tmp, &file))
+    {
         tracing::warn!("web.port not written ({}): {e}", file.display());
     }
     tracing::info!("web surface on http://127.0.0.1:{got}");
