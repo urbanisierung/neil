@@ -20,7 +20,7 @@
 #   ONLY=rail scripts/ui-shots.sh     # user groups, rail search, Move to group, drag (180-182, 184)
 #   ONLY=nav scripts/ui-shots.sh      # the six views in a row: ctrl+1..6, tab / shift+tab, ctrl+, (120, 121)
 #   ONLY=prs scripts/ui-shots.sh      # the PRs view (122-123), fix CI to the wizard (157-158)
-#   ONLY=watch scripts/ui-shots.sh    # PR watch: watched rows (263), approve-all confirm (264)
+#   ONLY=watch scripts/ui-shots.sh    # PR watch: watched rows (280), approve-all confirm (281)
 #   ONLY=feed scripts/ui-shots.sh     # the Feed view (124-125)
 #   ONLY=updates scripts/ui-shots.sh  # the Updates drawer: chip closed, open with mixed results, a run's result in the inspector, the routines filter (260-263)
 #   ONLY=artifacts scripts/ui-shots.sh # the Artifacts drawer: inspector block, drawer open, quick look (270-272)
@@ -556,9 +556,9 @@ key ctrl+2; sleep 1.8
 key m; sleep 0.8                 # watched filter: All -> Mine
 key m; sleep 0.8                 # Mine -> Others
 key m; sleep 0.8                 # back to All
-shot 263-prs-watched             # watched label: others' and mine, ready or why not (demo data)
+shot 280-prs-watched             # watched label: others' and mine, ready or why not (demo data)
 key ctrl+shift+a; sleep 1.0
-shot 264-prs-approve-all-confirm # approve all: count + titles, ready and not mine only
+shot 281-prs-approve-all-confirm # approve all: count + titles, ready and not mine only
 key Escape; sleep 0.6
 stop
 fi
