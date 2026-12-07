@@ -1,8 +1,8 @@
 [package]
 name = "blitz-shot"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
 publish = false
 description = "Dev-only: render an HTML+CSS file through Blitz headlessly to a PNG"
 
@@ -14,3 +14,6 @@ blitz-html = { version = "=0.3.0-beta.6", default-features = false }
 blitz-paint = { version = "=0.3.0-beta.6", default-features = false }
 blitz-traits = { version = "=0.3.0-beta.6", default-features = false }
 png = { version = "0.18", default-features = false }
+
+# Not a workspace member: its system-font deps need fontconfig, which CI's check job lacks.
+[workspace]
