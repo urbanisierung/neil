@@ -445,6 +445,7 @@ Absent on a watched session, not drawn, not bound: `y` `n` digits, `i`,
 | # | State (rubric C12 addendum in bold) | Mockup | Text | Key |
 |---|-------|--------|------|-----|
 | 11 | **Cloud list down**, nothing else waits | `46` | "Nothing known needs you — but 1,760 cloud sessions were not checked for 6 min." + warn card with the helper's reason + last-known counts. Mode `Stale`. | `o` open the fix · `r` |
+| — | Cloud list down, cloud items were waiting when last checked | text | They stay in the queue and in the count. Their head note is `cloud state 6m old`; the Line has `stale: cloud 6m` and `oldest ≥`. `Enter` still opens the page. The all-clear text of row 11 is used only when no last-known item waits. | `Enter` · `r` |
 | 12 | **Ask with unknown question text** | `41` | away card, "Neil could not read what it asks." | `Enter` |
 | 13 | **Opened and still waiting** | `47` | head note `opened 10m ago · still waits`; Set aside row | `Enter` |
 | 14 | **Session with no link** | `48` | card: "Neil found this session on GitHub only. It has no claude.ai link." Evidence: pushes and PR. | `Shift+O`; `Enter`, `o`, `Alt+Enter` absent |
@@ -478,8 +479,9 @@ Absent on a watched session, not drawn, not bound: `y` `n` digits, `i`,
 | 9 | `a` `a` on the stage, plain `a` in a lens | `a` always asks (§1.2). |
 | 10 | `g next` drawn on the only item, where it does nothing (`35`) | A chip is drawn only when it can act: no `Down next` on the only item. Registry test 9. |
 
-§8.1 is written from the chip list in `build.cjs`; the build prints the
-table (`mockups/round6/keys.md`) and fails when a chip is not in it.
+The chips of pages `01`–`39` come from one list per object kind in
+`build.cjs`; the build prints them (`mockups/round6/keys.md`) and fails on
+a key cap that is not on the allow-list of §8.
 
 ## 6. Remaining gaps
 
@@ -637,8 +639,9 @@ Type (a), one key on two kinds of object:
 | `Down` | stage: next item · list: next row | one verb: next |
 | `Alt+Enter` | terminal · claude.ai page | one verb: go type in it |
 
-Type (c): §5. Type (d), (e): the build fails on a chip that is not in
-`keys.md` or that is drawn on an object whose `reach` does not allow it.
+Type (c): §5. Type (d), (e): the build fails on a key cap outside the allow-list (pages `01`–`39`) and
+on an answer, terminal or follow-up key inside a watched container
+(pages `40`–`56`).
 
 Chords across classes (no chord in two classes; no `Ctrl+Alt`):
 
@@ -745,8 +748,7 @@ F2. Each page is a Chrome PNG and a Blitz dark PNG (`blitz/`). Light, in
 `blitz-light/`: `03` and `40` only. Build checks, all failing the build:
 text under 11 px; a bar that overflows; a prose line over 110 characters;
 a cell narrower than its text; every count through `n()` with the sums of
-round 5 §4.2 **plus opened** (§4.8); `1 asks`; a chip that is not in
-`keys.md`; a forbidden word (`live`, `tail`, `terminal`) on a watched
+round 5 §4.2 **plus opened** (§4.8); `1 asks`; a chip key cap that is not on the allow-list of §8 (pages `01`–`39`; the list is printed to `keys.md`); a forbidden word (`live`, `tail`, `terminal`) on a watched
 object. Node counts and times: `stats.md`, `stats-cloud.md`.
 
 | Page | Shows |
