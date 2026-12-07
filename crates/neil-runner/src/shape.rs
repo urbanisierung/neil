@@ -54,6 +54,23 @@ str_newtype!(Login);
 str_newtype!(Body);
 str_newtype!(CommitSha);
 str_newtype!(Etag);
+str_newtype!(Label);
+
+static LABEL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9 ._:/+-]{1,50}$").expect("static regex"));
+
+impl Label {
+    /// A PR label to filter on: letters, digits, space and `._:/+-`, 1–50 chars, never a flag.
+    pub fn new(s: &str) -> Result<Self, ArgError> {
+        if !LABEL.is_match(s) || s.starts_with(['-', ' ']) || s.ends_with(' ') {
+            return Err(arg_err(
+                "label",
+                "must match [A-Za-z0-9 ._:/+-]{1,50}, no leading '-'",
+            ));
+        }
+        Ok(Self(s.into()))
+    }
+}
 
 static ETAG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"^(W/)?"[A-Za-z0-9._:+/=-]{1,128}"$"#).expect("static regex"));
@@ -334,6 +351,30 @@ pub enum Shape {
         repo: RepoSlug,
         number: u64,
     },
+    /// Open PRs of a repository carrying one label (the PR watch list). Read-only.
+    GhPrListLabeled {
+        repo: RepoSlug,
+        label: Label,
+    },
+    /// Only the required checks of a PR (`gh pr checks --required`). Read-only.
+    GhPrChecksRequired {
+        repo: RepoSlug,
+        number: u64,
+    },
+    /// The latest review of each reviewer, the author and the head (approve verify). Read-only.
+    GhPrReviews {
+        repo: RepoSlug,
+        number: u64,
+    },
+    /// The signed-in `gh` user (`gh api user`, JSON body only). Read-only.
+    GhApiUser,
+    /// An approving review, pinned to the head commit Neil checked (`commit_id`). The only
+    /// review shape: no body, no other event. Never automatic: only on a confirmed request.
+    GhPrApprove {
+        repo: RepoSlug,
+        number: u64,
+        head: CommitSha,
+    },
 }
 
 /// Which side of `gh search prs` a [`Shape::GhSearchPrs`] reads.
@@ -347,7 +388,10 @@ pub enum PrSearchRole {
 pub const SEARCH_PRS_FIELDS: &str = "number,repository,title,url,author,state,isDraft,updatedAt";
 
 /// Fields requested by `GhPrView`. Fixed; never config-driven.
-pub const PR_VIEW_FIELDS: &str = "number,url,state,isDraft,reviewDecision,reviewRequests,autoMergeRequest,mergeable,headRefOid,comments,title,additions,deletions,headRefName";
+pub const PR_VIEW_FIELDS: &str = "number,url,state,isDraft,reviewDecision,reviewRequests,autoMergeRequest,mergeable,mergeStateStatus,author,headRefOid,comments,title,additions,deletions,headRefName";
+
+/// Fields requested by `GhPrListLabeled`. Fixed; never config-driven.
+pub const WATCH_LIST_FIELDS: &str = "number,title,url,author,assignees,isDraft,headRefOid,updatedAt,mergeable,mergeStateStatus,reviewDecision,state";
 
 /// Rendered command. Only constructible via `Shape::render`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -391,12 +435,18 @@ impl Shape {
         "gh_pr_checks_links",
         "gh_run_log_failed",
         "gh_pr_threads",
+        "gh_pr_list_labeled",
+        "gh_pr_checks_required",
+        "gh_pr_reviews",
+        "gh_api_user",
+        "gh_pr_approve",
     ];
     pub const WRITE_NAMES: &'static [&'static str] = &[
         "gh_pr_comment",
         "gh_pr_review_request",
         "gh_pr_ready",
         "gh_pr_auto_merge",
+        "gh_pr_approve",
     ];
 
     pub fn name(&self) -> &'static str {
@@ -418,6 +468,11 @@ impl Shape {
             Shape::GhPrChecksLinks { .. } => "gh_pr_checks_links",
             Shape::GhRunLogFailed { .. } => "gh_run_log_failed",
             Shape::GhPrThreads { .. } => "gh_pr_threads",
+            Shape::GhPrListLabeled { .. } => "gh_pr_list_labeled",
+            Shape::GhPrChecksRequired { .. } => "gh_pr_checks_required",
+            Shape::GhPrReviews { .. } => "gh_pr_reviews",
+            Shape::GhApiUser => "gh_api_user",
+            Shape::GhPrApprove { .. } => "gh_pr_approve",
         }
     }
 
@@ -428,7 +483,9 @@ impl Shape {
     /// Exit codes treated as success. `gh pr checks` exits 1 (failing) / 8 (pending).
     pub fn ok_codes(&self) -> &'static [i32] {
         match self {
-            Shape::GhPrChecks { .. } | Shape::GhPrChecksLinks { .. } => &[0, 1, 8],
+            Shape::GhPrChecks { .. }
+            | Shape::GhPrChecksLinks { .. }
+            | Shape::GhPrChecksRequired { .. } => &[0, 1, 8],
             Shape::GhApiGet { .. } => &[0, 1],
             _ => &[0],
         }
@@ -441,6 +498,9 @@ impl Shape {
             | Shape::GhPrChecks { repo, number }
             | Shape::GhPrChecksLinks { repo, number }
             | Shape::GhPrThreads { repo, number }
+            | Shape::GhPrChecksRequired { repo, number }
+            | Shape::GhPrReviews { repo, number }
+            | Shape::GhPrApprove { repo, number, .. }
             | Shape::GhPrComment { repo, number, .. }
             | Shape::GhPrReviewRequest { repo, number, .. }
             | Shape::GhPrReady { repo, number }
@@ -457,9 +517,9 @@ impl Shape {
     pub fn validate(&self) -> Result<(), ArgError> {
         let repo = match self {
             Shape::GhApiGet { path, .. } => path.repo(),
-            Shape::GhApiDeleteStatus { repo, .. } | Shape::GhRunLogFailed { repo, .. } => {
-                Some(repo)
-            }
+            Shape::GhApiDeleteStatus { repo, .. }
+            | Shape::GhRunLogFailed { repo, .. }
+            | Shape::GhPrListLabeled { repo, .. } => Some(repo),
             _ => None,
         };
         if let Some(pr) = self.pr()
@@ -628,6 +688,59 @@ impl Shape {
                     None,
                 )
             }
+            Shape::GhPrListLabeled { repo, label } => (
+                "gh",
+                vec![
+                    "pr".into(),
+                    "list".into(),
+                    "-R".into(),
+                    repo.to_string(),
+                    "--label".into(),
+                    label.to_string(),
+                    "--state".into(),
+                    "open".into(),
+                    "--limit".into(),
+                    "100".into(),
+                    "--json".into(),
+                    WATCH_LIST_FIELDS.into(),
+                ],
+                None,
+            ),
+            Shape::GhPrChecksRequired { repo, number } => (
+                "gh",
+                gh_pr(
+                    "checks",
+                    repo,
+                    *number,
+                    &["--required", "--json", "name,bucket"],
+                ),
+                None,
+            ),
+            Shape::GhPrReviews { repo, number } => (
+                "gh",
+                gh_pr(
+                    "view",
+                    repo,
+                    *number,
+                    &["--json", "latestReviews,author,headRefOid"],
+                ),
+                None,
+            ),
+            Shape::GhApiUser => ("gh", vec!["api".into(), "user".into()], None),
+            Shape::GhPrApprove { repo, number, head } => (
+                "gh",
+                vec![
+                    "api".into(),
+                    "-X".into(),
+                    "POST".into(),
+                    format!("repos/{repo}/pulls/{number}/reviews"),
+                    "--raw-field".into(),
+                    "event=APPROVE".into(),
+                    "--raw-field".into(),
+                    format!("commit_id={head}"),
+                ],
+                None,
+            ),
             Shape::GhSearchPrs { role } => (
                 "gh",
                 vec![
@@ -728,7 +841,49 @@ pub fn deny_scan_for(shape: &str, program: &str, argv: &[String]) -> Result<(), 
             Err("not the status-ref delete".into())
         };
     }
+    if shape == "gh_pr_approve" {
+        return approve_argv_ok(program, argv)
+            .then_some(())
+            .ok_or_else(|| "not the pinned approve".into());
+    }
+    // Only the two pinned shapes above may change the HTTP method of `gh api`.
+    if program == "gh"
+        && argv.first().is_some_and(|a| a == "api")
+        && argv.iter().any(|a| {
+            let l = a.to_ascii_lowercase();
+            l == "-x" || l.starts_with("--method")
+        })
+    {
+        return Err("gh api with a method is only allowed for the pinned writes".into());
+    }
     deny_scan_argv(program, argv)
+}
+
+/// Exactly `gh api -X POST repos/<o>/<r>/pulls/<n>/reviews --raw-field event=APPROVE
+/// --raw-field commit_id=<40|64 hex>`: an approving review pinned to one commit, nothing else.
+fn approve_argv_ok(program: &str, argv: &[String]) -> bool {
+    let path_ok = |p: &str| {
+        p.strip_prefix("repos/")
+            .and_then(|p| p.strip_suffix("/reviews"))
+            .and_then(|p| p.rsplit_once("/pulls/"))
+            .is_some_and(|(repo, n)| {
+                repo.split('/').count() == 2
+                    && !repo
+                        .split('/')
+                        .any(|x| x.is_empty() || x.starts_with(['-', '.']))
+                    && n.parse::<u64>().is_ok_and(|n| n > 0)
+            })
+    };
+    program == "gh"
+        && argv.len() == 8
+        && argv[..3] == ["api", "-X", "POST"]
+        && path_ok(&argv[3])
+        && argv[4] == "--raw-field"
+        && argv[5] == "event=APPROVE"
+        && argv[6] == "--raw-field"
+        && argv[7]
+            .strip_prefix("commit_id=")
+            .is_some_and(|h| CommitSha::new(h).is_ok())
 }
 
 /// Pure scan of a program + argv. `Err(reason)` ⇒ deny.

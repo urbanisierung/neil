@@ -25,12 +25,25 @@ pub enum Precondition {
     HeadSha(String),
     CommentCount(u32),
     AutoMergeOff,
+    /// Approve: the head is still `head`, the PR is not `me`'s (author) and it is ready
+    /// ([`crate::ready::not_ready`] empty), all read again right before the write.
+    ApproveReady {
+        head: String,
+        me: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verify {
-    GhPrLastCommentMatches { sha256: String },
+    GhPrLastCommentMatches {
+        sha256: String,
+    },
     GhPrAutoMergeEnabled,
+    /// `login`'s latest review is an approval of commit `head`.
+    GhPrApprovedBy {
+        login: String,
+        head: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,6 +65,7 @@ impl WriteOp {
         match &self.verify {
             Verify::GhPrLastCommentMatches { sha256 } => format!("{pr}:comment:{sha256}"),
             Verify::GhPrAutoMergeEnabled => format!("{pr}:auto_merge"),
+            Verify::GhPrApprovedBy { head, .. } => format!("{pr}:approve:{head}"),
         }
     }
 }
@@ -92,9 +106,14 @@ impl<E: Exec> Runner<E> {
         json(&o.stdout)
     }
 
-    async fn precondition_holds(&self, pr: &PrRef, p: &Precondition) -> Result<bool, String> {
+    /// `Ok(None)` holds, `Ok(Some(why))` does not, `Err` the read failed.
+    async fn precondition_holds(
+        &self,
+        pr: &PrRef,
+        p: &Precondition,
+    ) -> Result<Option<String>, String> {
         let v = self.read_json(pr_view(pr)).await?;
-        Ok(match p {
+        let ok = match p {
             Precondition::HeadSha(sha) => v["headRefOid"].as_str() == Some(sha.as_str()),
             Precondition::CommentCount(n) => {
                 let a = v["comments"].as_array().ok_or("missing comments")?;
@@ -104,7 +123,50 @@ impl<E: Exec> Runner<E> {
                 .get("autoMergeRequest")
                 .ok_or("missing autoMergeRequest")?
                 .is_null(),
-        })
+            Precondition::ApproveReady { head, me } => {
+                return self.approve_ready(pr, &v, head, me).await;
+            }
+        };
+        Ok((!ok).then(|| "precondition mismatch".into()))
+    }
+
+    async fn approve_ready(
+        &self,
+        pr: &PrRef,
+        v: &Value,
+        head: &str,
+        me: &str,
+    ) -> Result<Option<String>, String> {
+        if v["headRefOid"].as_str() != Some(head) {
+            return Ok(Some("head changed since it was checked".into()));
+        }
+        let author = crate::ready::author_login(v);
+        if me.is_empty() || author.is_empty() || author.eq_ignore_ascii_case(me) {
+            return Ok(Some("own pull request (or author unknown)".into()));
+        }
+        let mut f = crate::ready::facts_from_view(v);
+        let checks = self
+            .run_unredacted(Shape::GhPrChecksRequired {
+                repo: pr.repo.clone(),
+                number: pr.number,
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        f.required_checks = crate::ready::required_buckets(&checks.stdout)?;
+        let t = self
+            .read_json(Shape::GhPrThreads {
+                repo: pr.repo.clone(),
+                number: pr.number,
+            })
+            .await?;
+        f.unresolved = crate::ready::unresolved_threads(&t)?;
+        let why = crate::ready::not_ready(&f);
+        Ok((!why.is_empty()).then(|| {
+            format!(
+                "not ready: {}",
+                why.iter().map(|w| w.label()).collect::<Vec<_>>().join(", ")
+            )
+        }))
     }
 
     /// `Ok(true)` verified, `Ok(false)` definitely not, `Err` inconclusive.
@@ -129,6 +191,24 @@ impl<E: Exec> Runner<E> {
                     .ok_or("missing autoMergeRequest")?;
                 Ok(!am.is_null())
             }
+            Verify::GhPrApprovedBy { login, head } => {
+                let j = self
+                    .read_json(Shape::GhPrReviews {
+                        repo: pr.repo.clone(),
+                        number: pr.number,
+                    })
+                    .await?;
+                let a = j["latestReviews"]
+                    .as_array()
+                    .ok_or("missing latestReviews")?;
+                Ok(a.iter().any(|r| {
+                    r["author"]["login"]
+                        .as_str()
+                        .is_some_and(|l| l.eq_ignore_ascii_case(login))
+                        && r["state"].as_str() == Some("APPROVED")
+                        && r["commit"]["oid"].as_str() == Some(head.as_str())
+                }))
+            }
         }
     }
 
@@ -145,6 +225,13 @@ impl<E: Exec> Runner<E> {
                 }
             }
             (Shape::GhPrAutoMerge { .. }, Verify::GhPrAutoMergeEnabled) => {}
+            (Shape::GhPrApprove { head, .. }, Verify::GhPrApprovedBy { login, head: vh }) => {
+                let pinned = matches!(&op.expect,
+                    Precondition::ApproveReady { head: ph, me } if ph == vh && me == login);
+                if head.as_str() != vh || !pinned || login.is_empty() {
+                    return Err("approve must pin one head and one login".into());
+                }
+            }
             _ => return Err("verify does not fit shape".into()),
         }
         self.check(&op.shape).map_err(|e| e.to_string())?;
@@ -191,8 +278,8 @@ impl<E: Exec> Runner<E> {
         }
 
         match self.precondition_holds(&pr, &op.expect).await {
-            Ok(true) => {}
-            Ok(false) => return fail("precondition mismatch".into()),
+            Ok(None) => {}
+            Ok(Some(why)) => return fail(why),
             Err(e) => return fail(format!("precondition read failed: {e}")),
         }
 

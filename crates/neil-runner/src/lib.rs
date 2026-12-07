@@ -4,6 +4,7 @@
 pub mod exec;
 pub mod feedback;
 pub mod guard;
+pub mod ready;
 pub mod redact;
 pub mod runner;
 pub mod secret;
@@ -19,8 +20,8 @@ pub use redact::{MIN_REGISTERED_LEN, Redactor, register_env_secrets, register_se
 pub use runner::{Runner, RunnerError, RunnerPolicy};
 pub use secret::Secret;
 pub use shape::{
-    ApiPath, ArgError, Body, BranchName, ClaudeBranch, CloudSessionRef, Etag, Login, PrSearchRole,
-    Rendered, SafeDir, Shape, deny_scan, deny_scan_argv,
+    ApiPath, ArgError, Body, BranchName, ClaudeBranch, CloudSessionRef, Etag, Label, Login,
+    PrSearchRole, Rendered, SafeDir, Shape, deny_scan, deny_scan_argv,
 };
 pub use write::{
     Precondition, Verify, WriteJournal, WriteOp, WriteOutcome, WriteState, body_sha256,

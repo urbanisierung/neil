@@ -86,6 +86,24 @@ fn all(d: &SafeDir) -> Vec<Shape> {
             repo: r.clone(),
             number: 7,
         },
+        Shape::GhPrListLabeled {
+            repo: r.clone(),
+            label: neil_runner::Label::new("ready to merge").unwrap(),
+        },
+        Shape::GhPrChecksRequired {
+            repo: r.clone(),
+            number: 7,
+        },
+        Shape::GhPrReviews {
+            repo: r.clone(),
+            number: 7,
+        },
+        Shape::GhApiUser,
+        Shape::GhPrApprove {
+            repo: r.clone(),
+            number: 7,
+            head: sha(),
+        },
     ]
 }
 
@@ -108,7 +126,12 @@ fn _exhaustive(x: &Shape) {
         | Shape::GhSearchPrs { .. }
         | Shape::GhPrChecksLinks { .. }
         | Shape::GhRunLogFailed { .. }
-        | Shape::GhPrThreads { .. } => {}
+        | Shape::GhPrThreads { .. }
+        | Shape::GhPrListLabeled { .. }
+        | Shape::GhPrChecksRequired { .. }
+        | Shape::GhPrReviews { .. }
+        | Shape::GhApiUser
+        | Shape::GhPrApprove { .. } => {}
     }
 }
 
@@ -118,7 +141,7 @@ fn names_cover_all_variants() {
     let got: BTreeSet<_> = all(&d).iter().map(Shape::name).collect();
     let want: BTreeSet<_> = Shape::NAMES.iter().copied().collect();
     assert_eq!(got, want);
-    assert_eq!(Shape::NAMES.len(), 17);
+    assert_eq!(Shape::NAMES.len(), 22);
     for w in Shape::WRITE_NAMES {
         assert!(Shape::NAMES.contains(w));
     }
@@ -892,7 +915,8 @@ fn api_status_delete_is_fixed_to_the_status_prefix() {
     ]);
     assert!(shape::deny_scan_for("gh_api_delete_status", "gh", &v).is_err());
     for sh in all(&dir().1) {
-        if sh.name() != "gh_api_delete_status" {
+        // The two pinned method shapes (each with its own exact scan).
+        if !matches!(sh.name(), "gh_api_delete_status" | "gh_pr_approve") {
             assert!(
                 !sh.render()
                     .argv()
