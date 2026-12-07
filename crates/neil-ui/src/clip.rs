@@ -297,14 +297,18 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn script(name: &str, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
+    /// Writes a script that `/bin/sh` reads; it is never exec'd itself, so a sibling test's
+    /// fork can't make the spawn fail with ETXTBSY ("text file busy").
+    fn script(name: &str, body: &str) -> String {
         let d = std::env::temp_dir().join(format!("neil-clip-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let f = d.join(name);
-        std::fs::write(&f, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
-        f
+        std::fs::write(&f, format!("{body}\n")).unwrap();
+        f.to_str().unwrap().to_owned()
+    }
+
+    fn sh() -> &'static Path {
+        Path::new("/bin/sh")
     }
 
     #[cfg(unix)]
@@ -314,7 +318,7 @@ mod tests {
         let exe = script("stuck-copy", "sleep 30");
         let big = "x".repeat(1 << 20);
         let t = Instant::now();
-        let r = copy_with("stuck", &exe, &[], &big, Duration::from_millis(300));
+        let r = copy_with("stuck", sh(), &[&exe], &big, Duration::from_millis(300));
         assert!(r.is_err());
         assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
     }
@@ -323,9 +327,9 @@ mod tests {
     #[test]
     fn copy_reports_the_helper_verdict() {
         let ok = script("ok-copy", "cat >/dev/null");
-        assert_eq!(copy_with("ok", &ok, &[], "hi", HELPER_TIMEOUT), Ok(()));
+        assert_eq!(copy_with("ok", sh(), &[&ok], "hi", HELPER_TIMEOUT), Ok(()));
         let bad = script("bad-copy", "cat >/dev/null; exit 3");
-        assert!(copy_with("bad", &bad, &[], "hi", HELPER_TIMEOUT).is_err());
+        assert!(copy_with("bad", sh(), &[&bad], "hi", HELPER_TIMEOUT).is_err());
     }
 
     #[cfg(unix)]
@@ -333,7 +337,7 @@ mod tests {
     fn paste_gives_up_on_a_helper_that_never_ends() {
         let exe = script("stuck-paste", "printf abc; sleep 30");
         let t = Instant::now();
-        let r = paste_with("stuck", &exe, &[], 1024, Duration::from_millis(300));
+        let r = paste_with("stuck", sh(), &[&exe], 1024, Duration::from_millis(300));
         assert!(r.is_err());
         assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
     }
@@ -342,10 +346,10 @@ mod tests {
     #[test]
     fn paste_reads_and_caps() {
         let exe = script("ok-paste", "printf 'h\\303\\251llo'");
-        let b = paste_with("ok", &exe, &[], 2, HELPER_TIMEOUT).unwrap();
+        let b = paste_with("ok", sh(), &[&exe], 2, HELPER_TIMEOUT).unwrap();
         // "h" + half of "é": the valid prefix stays.
         assert_eq!(text_of(&b).unwrap().as_str(), "h");
-        let b = paste_with("ok", &exe, &[], 64, HELPER_TIMEOUT).unwrap();
+        let b = paste_with("ok", sh(), &[&exe], 64, HELPER_TIMEOUT).unwrap();
         assert_eq!(text_of(&b).unwrap().as_str(), "héllo");
     }
 }
