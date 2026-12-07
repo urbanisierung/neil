@@ -1,4 +1,4 @@
-## default_bindings (136)
+## default_bindings (140)
   => Settings(Toggle)
 $ => Ledger(ToggleUsd)
 * => Settings(MakeDefault)
@@ -43,6 +43,7 @@ ctrl+n => GroupNew
 ctrl+o => OpenWizard("spawn")
 ctrl+p => Palette
 ctrl+s => Settings(Save)
+ctrl+shift+a => Prs(ApproveAll)
 ctrl+shift+a => ToggleArchived
 ctrl+shift+d => TogglePerf
 ctrl+shift+g => SearchPrev
@@ -75,6 +76,7 @@ k => SelectUp
 l => UnfoldTree
 left => FoldTree
 m => Feed(TogglePause)
+m => Prs(ToggleWatchFilter)
 m => Settings(Pause)
 m => ToggleMute
 n => AnswerNo
@@ -92,6 +94,7 @@ s => ToggleStable
 shift+, => Ledger(SizeSmaller)
 shift+. => Ledger(SizeLarger)
 shift+a => Ledger(LearnApply)
+shift+a => Prs(Approve)
 shift+a => ToggleAdvance
 shift+b => NarroShot
 shift+d => CloudAttach
@@ -106,6 +109,7 @@ shift+l => Diary(Learning)
 shift+l => Ledger(LearnAdd)
 shift+m => Diary(Memory)
 shift+m => OpenMemory
+shift+m => Prs(AutoMerge)
 shift+n => ToggleNotices
 shift+o => OpenClaude
 shift+p => ProfilePicker
@@ -424,6 +428,10 @@ s | start a session for this pull request
 Shift+F | other people's PRs: configured repos only / all
 f | fix the failing check of my pull request (new session, you see the text first)
 a | address the review comments of my pull request (new session, you see the text first)
+m | watched PRs: all / mine / others'
+Shift+A | approve this watched pull request (you confirm first)
+Ctrl+Shift+A | approve every ready watched PR that is not mine (you confirm the list first)
+Shift+M | enable auto-merge on my watched pull request (you confirm first)
 # Feed
 Space | mark read (this and older)
 Shift+Space | mark all read

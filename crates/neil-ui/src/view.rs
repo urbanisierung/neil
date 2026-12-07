@@ -1357,6 +1357,8 @@ pub fn footer_hints(
                     ConfirmKind::Terminate => "terminate",
                     ConfirmKind::DeleteGroup => "delete group",
                     ConfirmKind::Slash(_) => "send it",
+                    ConfirmKind::ApprovePrs(_) => "approve",
+                    ConfirmKind::AutoMergePr(_) => "auto-merge",
                 },
             ),
             fixed("n", "keep it"),
@@ -2221,7 +2223,7 @@ pub struct TimelineItem {
     pub tone: Tone,
 }
 
-pub(crate) fn clip(s: &str, max: usize) -> String {
+pub fn clip(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_string();
     }
@@ -2858,6 +2860,8 @@ pub fn confirm_view(st: &UiState) -> Option<ConfirmView> {
                 alt: None,
             }
         }
+        ConfirmKind::ApprovePrs(items) => crate::views::prs::approve_confirm(items),
+        ConfirmKind::AutoMergePr(t) => crate::views::prs::auto_merge_confirm(t),
         ConfirmKind::Unarchive => {
             let n = c.ids.len();
             ConfirmView {
@@ -3111,6 +3115,8 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         Cmd::Batch(_)
         | Cmd::OpenCompare(_)
         | Cmd::PrTask { .. }
+        | Cmd::ApprovePrs(_)
+        | Cmd::AutoMergePr(_)
         | Cmd::Anu(_)
         | Cmd::CopyTerm { .. }
         | Cmd::CopyQuestion(_)

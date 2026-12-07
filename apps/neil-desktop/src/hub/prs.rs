@@ -6,12 +6,16 @@
 use super::HubCtx;
 use neil_core::Light;
 use neil_github::ext_prs::{self, KV_SIGNED_OUT};
+use neil_github::{GhAction, permits_repo, pr_watch};
 use neil_storage::SessionFilter;
 use neil_ui::chart::ChartSource;
 use neil_ui::registry::ViewId;
-use neil_ui::views::prs::{Data, ExtPr, Gh, NeilPr, Role, SCOPE_KEY};
+use neil_ui::views::prs::{
+    Data, ExtPr, Gh, NeilPr, RepoPolicy, Role, SCOPE_KEY, WATCH_FILTER_KEY, WatchFilter, Watched,
+};
+use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Duration;
 
 const EVERY: Duration = Duration::from_secs(5 * 60);
@@ -21,6 +25,10 @@ const MIN_GAP_SECS: i64 = 30;
 /// Unix time of the last poll start (process-wide: one hub per process).
 static LAST_POLL: AtomicI64 = AtomicI64::new(0);
 
+/// Set after a confirmed write: the watches are polled in the next round whatever their
+/// interval (the rows then show the new state).
+pub static WATCH_NOW: AtomicBool = AtomicBool::new(false);
+
 fn now() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
 }
@@ -29,13 +37,43 @@ fn now() -> i64 {
 pub fn spawn(ctx: &Arc<HubCtx>) {
     let c = ctx.clone();
     let task = async move {
+        // Per watch: Unix time of its last poll. The login is asked once (again next
+        // round while `gh` cannot tell).
+        let mut last: BTreeMap<String, i64> = BTreeMap::new();
+        let mut me: Option<String> = None;
         loop {
             let t = now();
             LAST_POLL.store(t, Ordering::Relaxed);
             ext_prs::poll(&c.db, &c.runner, &c.redactor, t).await;
+            let watches = pr_watch::watches(&c.cfg);
+            if !watches.is_empty() {
+                let _ = c.db.retain_watch_repos(&pr_watch::watched_repos(&watches));
+                if me.is_none() {
+                    me = pr_watch::login(&c.runner).await;
+                }
+                let force = WATCH_NOW.swap(false, Ordering::Relaxed);
+                if let Some(me) = &me {
+                    for w in &watches {
+                        let due = force
+                            || last.get(&w.id).is_none_or(|l| {
+                                t - l >= i64::try_from(w.every_secs).unwrap_or(i64::MAX)
+                            });
+                        if due {
+                            last.insert(w.id.clone(), t);
+                            pr_watch::poll(&c.db, &c.runner, &c.redactor, w, me, t).await;
+                        }
+                    }
+                }
+            }
             let _ = c.changed.send(ViewId::Prs);
+            // Five minutes, or the shortest watch interval when that is shorter.
+            let wait = watches
+                .iter()
+                .map(|w| w.every_secs)
+                .min()
+                .map_or(EVERY, |s| EVERY.min(Duration::from_secs(s)));
             tokio::select! {
-                () = neil_core::activity::sleep(EVERY) => {}
+                () = neil_core::activity::sleep(wait) => {}
                 () = c.prs_poke.notified() => {}
             }
         }
@@ -140,6 +178,44 @@ pub fn load(ctx: &HubCtx) -> Data {
         })
         .collect();
     let kv = |k: &str| ctx.db.ui_kv_get(k).ok().flatten().unwrap_or_default();
+    let labels: BTreeMap<String, String> = pr_watch::watches(&ctx.cfg)
+        .into_iter()
+        .map(|w| (w.id, w.label.as_str().to_string()))
+        .collect();
+    let watched: Vec<Watched> = ctx
+        .db
+        .list_watch_prs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| labels.contains_key(&r.source))
+        .map(|r| Watched {
+            label: labels.get(&r.source).cloned().unwrap_or_default(),
+            reasons: r
+                .reasons
+                .split("; ")
+                .filter(|x| !x.is_empty())
+                .map(str::to_string)
+                .collect(),
+            repo: r.repo,
+            number: r.number,
+            title: r.title,
+            author: r.author,
+            mine: r.mine,
+            ready: r.ready,
+            head_sha: r.head_sha,
+            url: r.url,
+        })
+        .collect();
+    let policies = ctx
+        .cfg
+        .repos
+        .iter()
+        .map(|r| RepoPolicy {
+            repo: r.slug.to_string(),
+            approve_allowed: permits_repo(r, GhAction::Approve),
+            auto_merge_allowed: permits_repo(r, GhAction::EnableAutoMerge),
+        })
+        .collect();
     let gh = match ext_prs::paused_until(&ctx.db, t) {
         Some(until) => Gh::Paused { until },
         None if kv(KV_SIGNED_OUT) == "1" => Gh::SignedOut,
@@ -151,6 +227,9 @@ pub fn load(ctx: &HubCtx) -> Data {
         configured: ctx.cfg.repos.iter().map(|r| r.slug.to_string()).collect(),
         external_all: kv(SCOPE_KEY) == "1",
         gh,
+        watched,
+        policies,
+        watch_filter: WatchFilter::parse(&kv(WATCH_FILTER_KEY)),
         now: t,
         charts: super::charts::PrStats(ctx).charts(),
     }

@@ -387,6 +387,9 @@ pub type DiaryFn = dyn Fn(crate::views::diary::DiaryCmd) -> Result<String, Strin
 /// there is none (a toast line).
 pub type PrTaskFn = dyn Fn(crate::views::prs::TaskKind, String, u64) -> ActFuture + Send + Sync;
 
+/// A confirmed PRs-view write (approve, auto-merge) → one toast line (ok, or the reasons).
+pub type PrWriteFn = dyn Fn(crate::views::prs::PrWrite) -> ActFuture + Send + Sync;
+
 /// The app's side of the hub views (plan 3 D16): loaders, the "data of view X changed"
 /// channel its background tasks publish on, and the remembered view.
 pub struct HubHooks {
@@ -400,6 +403,8 @@ pub struct HubHooks {
     /// Reads GitHub (read-only) for a PR action and answers with the task text, or why
     /// there is none. Runs on `GuiHandle::rt`; never blocks the UI.
     pub pr_task: Arc<PrTaskFn>,
+    /// Approve / enable auto-merge after the user's confirm. Runs on `GuiHandle::rt`.
+    pub pr_write: Arc<PrWriteFn>,
     /// The local request of a waiting cloud session (`profile`, claude.ai id, state key):
     /// one transcript read per state, cached by the app. Blocking: called off the UI thread.
     pub local_request: Option<Arc<LocalRequestFn>>,

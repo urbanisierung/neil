@@ -137,6 +137,12 @@ pub enum ConfirmKind {
     /// A slash command that cannot be undone: the line is sent on yes (`Confirm::id` is the
     /// session it was chosen for).
     Slash(String),
+    /// PRs view: approve these pull requests (`Confirm::id` is unused). Each is pinned to
+    /// the head commit the user saw.
+    ApprovePrs(Vec<crate::views::prs::PrTarget>),
+    /// PRs view: enable auto-merge on this pull request of the user's own (`Confirm::id`
+    /// is unused).
+    AutoMergePr(crate::views::prs::PrTarget),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

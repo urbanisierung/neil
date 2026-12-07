@@ -6,7 +6,7 @@ use super::list::{self, Row};
 use super::{DetailLine, LineStyle};
 use crate::actions::{Cmd, ReduceCtx};
 use crate::keymap::{Action, KeyChord, Keymap};
-use crate::model::{Mode, PrLink, Toast, UiState, fmt_age};
+use crate::model::{Confirm, ConfirmKind, Mode, PrLink, Toast, UiState, fmt_age};
 use crate::registry::{ActionSpec, Scope, ViewId};
 use crate::view::{EmptyState, Hint};
 use neil_core::{Light, SessionId};
@@ -16,6 +16,8 @@ pub const VIEW: ViewId = ViewId::Prs;
 
 /// `ui_kv` key of the scope toggle (`"1"`: everything `gh` can see).
 pub const SCOPE_KEY: &str = "prs.external_all";
+/// `ui_kv` key of the watched filter (`all` / `mine` / `others`).
+pub const WATCH_FILTER_KEY: &str = "prs.watch_filter";
 
 /// This view's actions (D15), carried by `Action::Prs`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +30,15 @@ pub enum Act {
     FixCi,
     /// `a`: read the unresolved review threads of the PR and start a session to address them.
     AddressReview,
+    /// `m`: watched PRs: all / only mine / only others'.
+    ToggleWatchFilter,
+    /// `shift+a`: approve the watched PR under the cursor (confirm dialog first).
+    Approve,
+    /// `ctrl+shift+a`: approve every ready PR of a watch that is not mine (confirm dialog
+    /// with the count and the titles first).
+    ApproveAll,
+    /// `shift+m`: enable auto-merge on my own watched PR (confirm dialog first).
+    AutoMerge,
 }
 
 /// What the session of a PR action is for (`Cmd::PrTask`).
@@ -90,6 +101,50 @@ pub const SPECS: &[ActionSpec] = &[
         "prs_address_review",
         "address the review comments of my pull request (new session, you see the text first)",
         &["a"],
+        Scope::View(VIEW),
+        false,
+        Some("PRs"),
+        None,
+        Some("a key of the PRs view: it acts on the row under the cursor")
+    ),
+    crate::action_spec!(
+        Action::Prs(Act::ToggleWatchFilter),
+        "prs_toggle_watch_filter",
+        "watched PRs: all / mine / others'",
+        &["m"],
+        Scope::View(VIEW),
+        false,
+        Some("PRs"),
+        None,
+        Some("a key of the PRs view: it filters the watched rows")
+    ),
+    crate::action_spec!(
+        Action::Prs(Act::Approve),
+        "prs_approve",
+        "approve this watched pull request (you confirm first)",
+        &["shift+a"],
+        Scope::View(VIEW),
+        false,
+        Some("PRs"),
+        None,
+        Some("a key of the PRs view: it acts on the row under the cursor")
+    ),
+    crate::action_spec!(
+        Action::Prs(Act::ApproveAll),
+        "prs_approve_all",
+        "approve every ready watched PR that is not mine (you confirm the list first)",
+        &["ctrl+shift+a"],
+        Scope::View(VIEW),
+        false,
+        Some("PRs"),
+        None,
+        Some("a key of the PRs view: it acts on the watched rows, not on the cursor")
+    ),
+    crate::action_spec!(
+        Action::Prs(Act::AutoMerge),
+        "prs_auto_merge",
+        "enable auto-merge on my watched pull request (you confirm first)",
+        &["shift+m"],
         Scope::View(VIEW),
         false,
         Some("PRs"),
@@ -166,6 +221,89 @@ pub struct ExtPr {
     pub updated_at: i64,
 }
 
+/// Which watched PRs the list shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WatchFilter {
+    #[default]
+    All,
+    Mine,
+    Others,
+}
+
+impl WatchFilter {
+    pub fn next(self) -> Self {
+        match self {
+            Self::All => Self::Mine,
+            Self::Mine => Self::Others,
+            Self::Others => Self::All,
+        }
+    }
+    /// The `ui_kv` value.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Mine => "mine",
+            Self::Others => "others",
+        }
+    }
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "mine" => Self::Mine,
+            "others" => Self::Others,
+            _ => Self::All,
+        }
+    }
+    fn shows(self, mine: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Mine => mine,
+            Self::Others => !mine,
+        }
+    }
+}
+
+/// An open PR of a `pr_watch` source (title already redacted), with its readiness.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Watched {
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    pub author: String,
+    /// Authored by the signed-in user: never approved from here.
+    pub mine: bool,
+    pub ready: bool,
+    /// Why it is not ready (fixed wording); empty when ready.
+    pub reasons: Vec<String>,
+    pub head_sha: String,
+    pub url: String,
+    /// Label of the watch (the section title).
+    pub label: String,
+}
+
+/// What the config's policy allows for one repository (`neil_github::permits_repo`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RepoPolicy {
+    pub repo: String,
+    pub approve_allowed: bool,
+    pub auto_merge_allowed: bool,
+}
+
+/// One pull request a confirmed write acts on, pinned to the head the user saw.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PrTarget {
+    pub repo: String,
+    pub number: u64,
+    pub head: String,
+    pub title: String,
+}
+
+/// A confirmed write of this view, for the app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PrWrite {
+    Approve(Vec<PrTarget>),
+    AutoMerge(PrTarget),
+}
+
 /// State of the GitHub reads behind the external rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Gh {
@@ -187,6 +325,12 @@ pub struct Data {
     /// `ui_kv` `prs.external_all`.
     pub external_all: bool,
     pub gh: Gh,
+    /// Open PRs of the `pr_watch` sources (mine and others').
+    pub watched: Vec<Watched>,
+    /// Per repository: what the policy allows (a repository missing here allows nothing).
+    pub policies: Vec<RepoPolicy>,
+    /// `ui_kv` `prs.watch_filter`.
+    pub watch_filter: WatchFilter,
     /// Unix time of the load (ages).
     /// Charts of this view (`crate::chart`), built and downsampled by the loader off the UI thread.
     pub charts: Vec<crate::chart::Chart>,
@@ -200,6 +344,7 @@ const NEEDS_ME: &str = "needs_me";
 const WAITING: &str = "waiting";
 const MINE: &str = "mine";
 const REVIEW: &str = "review";
+const WATCHED: &str = "watched";
 
 /// One PR of the merged list.
 struct Item {
@@ -211,6 +356,8 @@ struct Item {
     group: &'static str,
     session: Option<SessionId>,
     light: Light,
+    /// Index into `Data::watched` of a watched PR.
+    watch: Option<usize>,
 }
 
 impl Item {
@@ -241,13 +388,39 @@ fn items(d: &Data) -> Vec<Item> {
             },
             session: Some(p.session.clone()),
             light: p.light,
+            watch: None,
         })
         .collect();
     let neil: BTreeSet<(String, u64)> = d.neil.iter().map(|p| (p.repo.clone(), p.number)).collect();
     let mut seen = BTreeSet::new();
+    // Watched PRs next to Neil's: a PR of Neil's is listed once, under Neil. The filter
+    // (`m`) applies to the watched rows only.
+    for (k, w) in d.watched.iter().enumerate() {
+        let id = (w.repo.clone(), w.number);
+        if neil.contains(&id) || !d.watch_filter.shows(w.mine) || !seen.insert(id) {
+            continue;
+        }
+        out.push(Item {
+            repo: w.repo.clone(),
+            number: w.number,
+            title: w.title.clone(),
+            updated: 0,
+            stage: if w.ready { "ready" } else { "not ready" }.into(),
+            group: WATCHED,
+            session: None,
+            light: Light::Grey,
+            watch: Some(k),
+        });
+    }
+    // The filter hides a PR from the watched group only; the other lists still skip it.
+    let watched_ids: BTreeSet<(String, u64)> = d
+        .watched
+        .iter()
+        .map(|w| (w.repo.clone(), w.number))
+        .collect();
     for e in &d.ext {
         let id = (e.repo.clone(), e.number);
-        if neil.contains(&id) || !seen.insert(id) {
+        if neil.contains(&id) || watched_ids.contains(&id) || !seen.insert(id) {
             continue;
         }
         if !d.external_all && !d.configured.iter().any(|c| c == &e.repo) {
@@ -270,6 +443,7 @@ fn items(d: &Data) -> Vec<Item> {
             },
             session: None,
             light: Light::Grey,
+            watch: None,
         });
     }
     out
@@ -284,6 +458,24 @@ fn newest_first(v: &mut [&Item]) {
     });
 }
 
+/// `WATCHED (label)`: the labels of the watches that have rows here.
+fn watched_title(d: &Data) -> String {
+    let labels: BTreeSet<&str> = d
+        .watched
+        .iter()
+        .map(|w| w.label.as_str())
+        .filter(|l| !l.is_empty())
+        .collect();
+    if labels.is_empty() {
+        "WATCHED".into()
+    } else {
+        format!(
+            "WATCHED ({})",
+            labels.into_iter().collect::<Vec<_>>().join(", ")
+        )
+    }
+}
+
 fn group_title(g: &str) -> &'static str {
     match g {
         NEEDS_ME => "NEEDS ME",
@@ -293,7 +485,29 @@ fn group_title(g: &str) -> &'static str {
     }
 }
 
-fn row(i: &Item, group: Option<&str>) -> Row {
+fn row(d: &Data, i: &Item, group: Option<&str>) -> Row {
+    if let Some(w) = i.watch.and_then(|k| d.watched.get(k)) {
+        let mine = if w.mine { " · mine" } else { "" };
+        let ready = if w.ready {
+            "ready".to_string()
+        } else {
+            format!("not ready: {}", w.reasons.join(", "))
+        };
+        return Row {
+            key: i.key(),
+            text: format!(
+                "{} {} #{} {}{mine}",
+                if w.ready { "✓" } else { "○" },
+                short(&i.repo),
+                i.number,
+                i.title
+            ),
+            detail: format!("{} · {ready}{mine}", i.repo),
+            group: group.map(str::to_string),
+            header: false,
+            session: None,
+        };
+    }
     let glyph = if i.session.is_some() {
         crate::render::light_glyph(i.light)
     } else {
@@ -330,7 +544,7 @@ pub fn rows(ui: &UiState) -> Vec<Row> {
     let mut out = vec![];
     match ui.hub.prs.list.mode % MODES {
         0 => {
-            for g in [NEEDS_ME, WAITING, MINE, REVIEW] {
+            for g in [NEEDS_ME, WAITING, MINE, REVIEW, WATCHED] {
                 let mut v: Vec<&Item> = all.iter().filter(|i| i.group == g).collect();
                 newest_first(&mut v);
                 let external = g == MINE || g == REVIEW;
@@ -341,8 +555,12 @@ pub fn rows(ui: &UiState) -> Vec<Row> {
                 if v.is_empty() && paused.is_none() {
                     continue;
                 }
-                out.push(header(g, group_title(g), v.len()));
-                out.extend(v.iter().map(|i| row(i, Some(g))));
+                if g == WATCHED {
+                    out.push(header(g, &watched_title(d), v.len()));
+                } else {
+                    out.push(header(g, group_title(g), v.len()));
+                }
+                out.extend(v.iter().map(|i| row(d, i, Some(g))));
                 if let Some(until) = paused {
                     out.push(Row {
                         key: format!("{g}:paused"),
@@ -360,7 +578,7 @@ pub fn rows(ui: &UiState) -> Vec<Row> {
                 newest_first(&mut v);
                 let k = format!("repo:{r}");
                 out.push(header(&k, r, v.len()));
-                out.extend(v.iter().map(|i| row(i, Some(&k))));
+                out.extend(v.iter().map(|i| row(d, i, Some(&k))));
             }
         }
         2 => {
@@ -373,13 +591,13 @@ pub fn rows(ui: &UiState) -> Vec<Row> {
                 newest_first(&mut v);
                 let k = format!("stage:{s}");
                 out.push(header(&k, &s.to_uppercase(), v.len()));
-                out.extend(v.iter().map(|i| row(i, Some(&k))));
+                out.extend(v.iter().map(|i| row(d, i, Some(&k))));
             }
         }
         _ => {
             let mut v: Vec<&Item> = all.iter().collect();
             newest_first(&mut v);
-            out.extend(v.iter().map(|i| row(i, None)));
+            out.extend(v.iter().map(|i| row(d, i, None)));
         }
     }
     out
@@ -400,6 +618,12 @@ fn title_of(d: &Data, repo: &str, n: u64) -> String {
         .iter()
         .find(|p| p.repo == repo && p.number == n)
         .map(|p| p.title.clone())
+        .or_else(|| {
+            d.watched
+                .iter()
+                .find(|p| p.repo == repo && p.number == n)
+                .map(|p| p.title.clone())
+        })
         .or_else(|| {
             d.ext
                 .iter()
@@ -479,6 +703,170 @@ fn pr_task(ui: &mut UiState, ctx: &ReduceCtx, kind: TaskKind) -> Vec<Cmd> {
     vec![Cmd::PrTask { kind, repo, number }]
 }
 
+/// The watched PR under the cursor (a Neil PR with the same number is a Neil row).
+fn selected_watched(ui: &UiState) -> Option<&Watched> {
+    let (repo, n) = selected_pr(ui)?;
+    let d = &ui.hub.data.prs;
+    if d.neil.iter().any(|p| p.repo == repo && p.number == n) {
+        return None;
+    }
+    d.watched.iter().find(|w| w.repo == repo && w.number == n)
+}
+
+fn policy_of<'a>(d: &'a Data, repo: &str) -> Option<&'a RepoPolicy> {
+    d.policies.iter().find(|p| p.repo == repo)
+}
+
+fn target(w: &Watched) -> PrTarget {
+    PrTarget {
+        repo: w.repo.clone(),
+        number: w.number,
+        head: w.head_sha.clone(),
+        title: w.title.clone(),
+    }
+}
+
+fn confirm(ui: &mut UiState, kind: ConfirmKind) -> Vec<Cmd> {
+    ui.mode = Mode::Confirm(Confirm {
+        kind,
+        id: SessionId::default(),
+        ids: vec![],
+    });
+    vec![]
+}
+
+fn reasons_text(w: &Watched) -> String {
+    if w.reasons.is_empty() {
+        "no reason given".into()
+    } else {
+        w.reasons.join(", ")
+    }
+}
+
+/// `shift+a`: approve the PR under the cursor, after a confirm. Never on my own PR (auto-
+/// merge is offered instead), never when the policy is off, never when it is not ready.
+fn approve_one(ui: &mut UiState) -> Vec<Cmd> {
+    let Some(w) = selected_watched(ui) else {
+        return warn(ui, "Select a watched pull request first");
+    };
+    let w = w.clone();
+    let d = &ui.hub.data.prs;
+    if w.mine {
+        return warn(
+            ui,
+            "That is your own pull request: it is never approved here. Shift+M turns on auto-merge instead",
+        );
+    }
+    if !policy_of(d, &w.repo).is_some_and(|p| p.approve_allowed) {
+        return warn(ui, &format!("Policy: approve is off for {}", w.repo));
+    }
+    if !w.ready {
+        let m = format!("Not ready: {}", reasons_text(&w));
+        return warn(ui, &m);
+    }
+    if w.head_sha.is_empty() {
+        return warn(ui, "The head commit is unknown: refresh first");
+    }
+    confirm(ui, ConfirmKind::ApprovePrs(vec![target(&w)]))
+}
+
+/// The PRs "approve all" may touch: ready, not mine, approve allowed by the policy.
+/// Mine are never in it.
+pub fn approvable(d: &Data) -> Vec<PrTarget> {
+    let mut seen = BTreeSet::new();
+    d.watched
+        .iter()
+        .filter(|w| w.ready && !w.mine && !w.head_sha.is_empty())
+        .filter(|w| policy_of(d, &w.repo).is_some_and(|p| p.approve_allowed))
+        .filter(|w| seen.insert((w.repo.clone(), w.number)))
+        .map(target)
+        .collect()
+}
+
+fn approve_all(ui: &mut UiState) -> Vec<Cmd> {
+    let items = approvable(&ui.hub.data.prs);
+    if items.is_empty() {
+        return warn(ui, "Nothing to approve: no ready pull request of others");
+    }
+    confirm(ui, ConfirmKind::ApprovePrs(items))
+}
+
+/// `shift+m`: auto-merge on my own watched PR, after a confirm.
+fn auto_merge(ui: &mut UiState) -> Vec<Cmd> {
+    let Some(w) = selected_watched(ui) else {
+        return warn(ui, "Select a watched pull request first");
+    };
+    let w = w.clone();
+    if !w.mine {
+        return warn(ui, "Auto-merge is only for your own pull requests");
+    }
+    if !policy_of(&ui.hub.data.prs, &w.repo).is_some_and(|p| p.auto_merge_allowed) {
+        return warn(ui, &format!("Policy: auto-merge is off for {}", w.repo));
+    }
+    if w.head_sha.is_empty() {
+        return warn(ui, "The head commit is unknown: refresh first");
+    }
+    confirm(ui, ConfirmKind::AutoMergePr(target(&w)))
+}
+
+fn sha7(h: &str) -> String {
+    h.chars().take(7).collect()
+}
+
+fn one(t: &PrTarget) -> String {
+    format!(
+        "{}#{} “{}” at {}",
+        t.repo,
+        t.number,
+        crate::view::clip(&t.title, 60),
+        sha7(&t.head)
+    )
+}
+
+/// The question of `Cmd::ApprovePrs`: one PR by name, several by count and titles.
+pub fn approve_confirm(items: &[PrTarget]) -> crate::view::ConfirmView {
+    const LISTED: usize = 12;
+    let rule = "Neil submits an approving review with gh, only if each head is still the commit \
+                shown and the PR is still ready. Nothing else is written.";
+    let (title, body) = match items {
+        [t] => (format!("Approve {}?", one(t)), rule.to_string()),
+        _ => {
+            let mut lines: Vec<String> = items.iter().take(LISTED).map(one).collect();
+            if items.len() > LISTED {
+                lines.push(format!("… and {} more", items.len() - LISTED));
+            }
+            (
+                format!("Approve {} pull requests?", items.len()),
+                format!("{}\n\n{rule}", lines.join("\n")),
+            )
+        }
+    };
+    crate::view::ConfirmView {
+        title,
+        body,
+        yes: if items.len() == 1 {
+            "approve".into()
+        } else {
+            format!("approve {}", items.len())
+        },
+        danger: false,
+        alt: None,
+    }
+}
+
+/// The question of `Cmd::AutoMergePr`.
+pub fn auto_merge_confirm(t: &PrTarget) -> crate::view::ConfirmView {
+    crate::view::ConfirmView {
+        title: format!("Turn on auto-merge for {}?", one(t)),
+        body: "GitHub merges it once the required checks pass. Neil sets it only if the head \
+               is still this commit. Nothing else is written."
+            .into(),
+        yes: "auto-merge".into(),
+        danger: false,
+        alt: None,
+    }
+}
+
 fn open_url(ui: &UiState) -> Vec<Cmd> {
     selected_pr(ui)
         .and_then(|(r, n)| PrLink::new(&r, n))
@@ -493,6 +881,19 @@ pub fn reduce(ui: &mut UiState, a: &Action, ctx: &ReduceCtx) -> Option<Vec<Cmd>>
         Action::Prs(Act::Spawn) => Some(spawn(ui, ctx)),
         Action::Prs(Act::FixCi) => Some(pr_task(ui, ctx, TaskKind::FixCi)),
         Action::Prs(Act::AddressReview) => Some(pr_task(ui, ctx, TaskKind::AddressReview)),
+        Action::Prs(Act::Approve) => Some(approve_one(ui)),
+        Action::Prs(Act::ApproveAll) => Some(approve_all(ui)),
+        Action::Prs(Act::AutoMerge) => Some(auto_merge(ui)),
+        Action::Prs(Act::ToggleWatchFilter) => {
+            let d = &mut ui.hub.data.prs;
+            d.watch_filter = d.watch_filter.next();
+            let v = d.watch_filter.name();
+            ui.hub.prs.list.sel = 0;
+            Some(vec![
+                Cmd::HubKv(WATCH_FILTER_KEY.into(), v.into()),
+                Cmd::ReloadView(VIEW),
+            ])
+        }
         Action::Prs(Act::ToggleScope) => {
             let d = &mut ui.hub.data.prs;
             d.external_all = !d.external_all;
@@ -535,8 +936,12 @@ pub fn title(ui: &UiState) -> String {
     } else {
         "configured repos"
     };
+    let watch = match ui.hub.data.prs.watch_filter {
+        WatchFilter::All => String::new(),
+        f => format!(" · watched: {}", f.name()),
+    };
     format!(
-        "PRs · {} ({n}) · {scope}",
+        "PRs · {} ({n}) · {scope}{watch}",
         MODE_NAMES[ui.hub.prs.list.mode % MODES]
     )
 }
@@ -591,6 +996,37 @@ pub fn lines(ui: &UiState) -> Vec<DetailLine> {
         );
         return v;
     }
+    if let Some(w) = d.watched.iter().find(|p| p.repo == repo && p.number == n) {
+        let mut v = vec![
+            DetailLine::new(LineStyle::Title, w.title.clone()),
+            DetailLine::new(LineStyle::Meta, format!("{repo} #{n}")),
+            DetailLine::field("Author", w.author.clone()),
+            DetailLine::field("Whose", if w.mine { "mine" } else { "someone else's" }),
+            DetailLine::field("Ready", if w.ready { "yes" } else { "not ready" }),
+        ];
+        v.extend(
+            w.reasons
+                .iter()
+                .map(|r| DetailLine::field("Reason", r.clone())),
+        );
+        if !w.head_sha.is_empty() {
+            v.push(DetailLine::field("Head", sha7(&w.head_sha)));
+        }
+        if let Some(p) = policy_of(d, &repo) {
+            let on = |b: bool| if b { "on" } else { "off" };
+            v.push(DetailLine::field(
+                "Policy",
+                format!(
+                    "approve {} · auto-merge {}",
+                    on(p.approve_allowed),
+                    on(p.auto_merge_allowed)
+                ),
+            ));
+        } else {
+            v.push(DetailLine::field("Policy", "approve off · auto-merge off"));
+        }
+        return v;
+    }
     match d.ext.iter().find(|p| p.repo == repo && p.number == n) {
         Some(p) => vec![
             DetailLine::new(LineStyle::Title, p.title.clone()),
@@ -608,6 +1044,19 @@ pub fn inspector(ui: &UiState) -> Vec<(String, String)> {
     let Some((repo, n)) = selected_pr(ui) else {
         return vec![];
     };
+    if let Some(w) = d.watched.iter().find(|p| p.repo == repo && p.number == n)
+        && !d.neil.iter().any(|p| p.repo == repo && p.number == n)
+    {
+        let mut v = vec![
+            (
+                "whose".into(),
+                if w.mine { "mine" } else { "others" }.into(),
+            ),
+            ("ready".into(), if w.ready { "yes" } else { "no" }.into()),
+        ];
+        v.extend(w.reasons.iter().map(|r| ("reason".into(), r.clone())));
+        return v;
+    }
     match d.neil.iter().find(|p| p.repo == repo && p.number == n) {
         Some(p) => vec![
             ("session".into(), p.session_title.clone()),
@@ -652,6 +1101,9 @@ pub fn footer(_ui: &UiState, km: &Keymap) -> Vec<Hint> {
         (Action::Prs(Act::AddressReview), "address review"),
         (Action::OpenPr, "browser"),
         (Action::Prs(Act::ToggleScope), "scope"),
+        (Action::Prs(Act::ToggleWatchFilter), "watched filter"),
+        (Action::Prs(Act::Approve), "approve"),
+        (Action::Prs(Act::AutoMerge), "auto-merge"),
     ] {
         if let Some(keys) = km.key_for(&a) {
             h.push(Hint {

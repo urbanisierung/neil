@@ -46,6 +46,11 @@ pub enum Cmd {
     /// Edit the user groups of the rail (create, rename, fold, move, delete, assign).
     Group(neil_orchestrator::GroupEdit),
     OpenPr(PrLink),
+    /// Approve these watched pull requests (each pinned to its head; the app writes off the
+    /// UI thread and answers with a toast). Only from the confirm dialog.
+    ApprovePrs(Vec<crate::views::prs::PrTarget>),
+    /// Enable auto-merge on one of the user's own watched pull requests (confirm dialog only).
+    AutoMergePr(crate::views::prs::PrTarget),
     /// Hand a claude.ai artifact page to the browser of `profile` (never rendered in Neil).
     OpenArtifact {
         link: crate::artifacts::ArtifactLink,
@@ -2236,6 +2241,8 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                     out
                 }
                 ConfirmKind::Slash(line) => send_slash(st, ctx, &c.id, line),
+                ConfirmKind::ApprovePrs(items) => vec![Cmd::ApprovePrs(items)],
+                ConfirmKind::AutoMergePr(t) => vec![Cmd::AutoMergePr(t)],
             },
             Mode::Snooze { buf, id } => {
                 // Nothing typed: the highlighted preset. Typed text is never guessed at.

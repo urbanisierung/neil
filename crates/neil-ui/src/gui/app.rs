@@ -93,6 +93,8 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         // Batches run through `bulk::run` (see `dispatch`).
         Cmd::Batch(_)
         | Cmd::PrTask { .. }
+        | Cmd::ApprovePrs(_)
+        | Cmd::AutoMergePr(_)
         | Cmd::Anu(_)
         | Cmd::CopyTerm { .. }
         | Cmd::CopyQuestion(_)
@@ -2080,6 +2082,28 @@ fn Main() -> Element {
                                     Some(crate::Toast::error("Could not read the pull request"));
                             }
                         }
+                    });
+                }
+                continue;
+            }
+            // The only GitHub writes of the PRs view: after the confirm dialog, on the
+            // runtime. The answer is one toast with a line per pull request.
+            if let Cmd::ApprovePrs(_) | Cmd::AutoMergePr(_) = &cmd {
+                let w = match cmd {
+                    Cmd::ApprovePrs(v) => crate::views::prs::PrWrite::Approve(v),
+                    Cmd::AutoMergePr(t) => crate::views::prs::PrWrite::AutoMerge(t),
+                    _ => continue,
+                };
+                if let Some(x) = super::hub() {
+                    let task = h.rt.spawn((x.pr_write)(w));
+                    ui.write().toast = Some(crate::Toast::ok("Writing to GitHub…"));
+                    spawn(async move {
+                        let t = match tokio::task::unconstrained(task).await {
+                            Ok(Ok(m)) => crate::Toast::ok(m),
+                            Ok(Err(e)) => crate::Toast::warn(e),
+                            Err(_) => crate::Toast::error("The GitHub write did not finish"),
+                        };
+                        ui.write().toast = Some(t);
                     });
                 }
                 continue;

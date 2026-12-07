@@ -302,7 +302,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .ns-hint { display: flex; flex-direction: row; align-items: center; gap: 4px; }
 /* confirm question */
 .modal.confirm { width: 440px; display: flex; flex-direction: column; gap: var(--cv-s3); padding: var(--cv-s5); }
-.confirm-body { color: var(--cv-fg-dim); }
+.confirm-body { color: var(--cv-fg-dim); white-space: pre-line; }
 /* command palette: anchored near the top like a launcher */
 .overlay-top { align-items: flex-start; padding-top: 96px; }
 .palette { width: 620px; max-width: 92%; display: flex; flex-direction: column; background: var(--cv-bg-raised); border: 1px solid var(--cv-border-strong); border-radius: 10px; overflow: hidden; }

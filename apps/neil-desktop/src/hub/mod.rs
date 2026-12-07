@@ -193,6 +193,105 @@ impl Hub {
         })
     }
 
+    /// The confirmed writes of the PRs view (`Cmd::ApprovePrs` / `Cmd::AutoMergePr`): only
+    /// from the confirm dialog, never from a schedule. Each PR is pinned to the head the
+    /// user saw; the runner's compare-and-set writer reads it again and verifies after.
+    /// The answer is one toast line per pull request.
+    pub fn pr_write(&self, w: neil_ui::views::prs::PrWrite) -> neil_ui::gui::ActFuture {
+        use neil_github::pr_watch::{self, ApproveResult, ApproveTarget};
+        use neil_ui::views::prs::PrWrite;
+        let ctx = self.ctx.clone();
+        // The demo has no `gh` and writes nothing.
+        if ctx.config_home.is_some() {
+            return Box::pin(async { Err("Demo: nothing is written to GitHub".to_string()) });
+        }
+        Box::pin(async move {
+            let history = neil_workflow::History::new(ctx.db.clone()).map_err(|e| e.to_string())?;
+            let target = |t: &neil_ui::views::prs::PrTarget| -> Result<ApproveTarget, String> {
+                let repo = t
+                    .repo
+                    .parse::<neil_core::RepoSlug>()
+                    .map_err(|_| "Not a repository name".to_string())?;
+                Ok(ApproveTarget {
+                    pr: neil_core::PrRef {
+                        repo,
+                        number: t.number,
+                    },
+                    head: t.head.clone(),
+                    title: t.title.clone(),
+                })
+            };
+            let line = match w {
+                PrWrite::Approve(items) => {
+                    let me = pr_watch::login(&ctx.runner)
+                        .await
+                        .ok_or("GitHub login unknown (is gh signed in?)")?;
+                    let ts = items.iter().map(target).collect::<Result<Vec<_>, _>>()?;
+                    let res =
+                        pr_watch::approve_many(&ctx.runner, &history, &ctx.cfg.repos, &ts, &me)
+                            .await;
+                    let mut parts = vec![];
+                    let mut all = true;
+                    for (t, r) in res {
+                        let id = format!("{}#{}", t.pr.repo, t.pr.number);
+                        parts.push(match r {
+                            ApproveResult::Approved => format!("Approved {id}"),
+                            ApproveResult::Skipped(why) => {
+                                all = false;
+                                format!("Skipped {id}: {why}")
+                            }
+                            ApproveResult::NeedsHuman(why) => {
+                                all = false;
+                                format!("{id} needs a human: {why}")
+                            }
+                        });
+                    }
+                    (all, parts.join("; "))
+                }
+                PrWrite::AutoMerge(t) => {
+                    use neil_github::{GhAction, permits_repo};
+                    use neil_runner::{
+                        Precondition, Shape, Verify, WriteOp, WriteOutcome, shape::CommitSha,
+                    };
+                    let a = target(&t)?;
+                    let id = format!("{}#{}", a.pr.repo, a.pr.number);
+                    let Some(repo) = ctx.cfg.repos.iter().find(|r| r.slug == a.pr.repo) else {
+                        return Err(format!("Skipped {id}: repository not configured"));
+                    };
+                    if !permits_repo(repo, GhAction::EnableAutoMerge) {
+                        return Err(format!("Skipped {id}: policy does not allow auto-merge"));
+                    }
+                    let head = CommitSha::new(&a.head)
+                        .map_err(|_| format!("Skipped {id}: no valid head commit"))?;
+                    let op = WriteOp {
+                        name: "pr:auto_merge".into(),
+                        shape: Shape::GhPrAutoMerge {
+                            repo: a.pr.repo.clone(),
+                            number: a.pr.number,
+                            head,
+                        },
+                        verify: Verify::GhPrAutoMergeEnabled,
+                        expect: Precondition::AutoMergeOff,
+                    };
+                    match ctx.runner.write(op, &history).await {
+                        WriteOutcome::Verified => (true, format!("Auto-merge on for {id}")),
+                        WriteOutcome::Failed { reason } => {
+                            (false, format!("Skipped {id}: {reason}"))
+                        }
+                        WriteOutcome::NeedsHuman { reason } => {
+                            (false, format!("{id} needs a human: {reason}"))
+                        }
+                    }
+                }
+            };
+            // The rows show the new state in the next round.
+            prs::WATCH_NOW.store(true, std::sync::atomic::Ordering::Relaxed);
+            ctx.prs_poke.notify_one();
+            let text = neil_ui::view::clip(&line.1, 300);
+            if line.0 { Ok(text) } else { Err(text) }
+        })
+    }
+
     /// The window's hooks onto this hub. Cloud transcripts are read with each login's CLI.
     pub fn hooks(self) -> neil_ui::gui::HubHooks {
         let lr = crate::cloud_api_source::local_request_hook(&self.ctx.cfg);
@@ -208,7 +307,8 @@ impl Hub {
         detail: Option<Arc<neil_ui::gui::ListsFn>>,
     ) -> neil_ui::gui::HubHooks {
         let hub = Arc::new(self);
-        let (l, s, k, d, p, rec, art) = (
+        let (l, s, k, d, p, rec, art, pw) = (
+            hub.clone(),
             hub.clone(),
             hub.clone(),
             hub.clone(),
@@ -225,6 +325,7 @@ impl Hub {
             set_kv: Arc::new(move |key, value| k.set_kv(key, value)),
             diary: Arc::new(move |c| d.diary(c)),
             pr_task: Arc::new(move |kind, repo, n| p.pr_task(kind, repo, n)),
+            pr_write: Arc::new(move |w| pw.pr_write(w)),
             local_request,
             search: Some(crate::search_corpus::hook(
                 hub.ctx.db.clone(),

@@ -14,6 +14,9 @@ use tokio_util::sync::CancellationToken;
 
 const CONFIG: &str = include_str!("../../../examples/neil.toml");
 
+/// A PR watch over the two demo repositories (the rows are seeded; the demo polls nothing).
+const PR_WATCH: &str = "\n[[source]]\nid = \"team-prs\"\nkind = \"pr_watch\"\nrepos = [\"acme/api\", \"acme/web\"]\nlabel = \"team\"\n";
+
 /// A plugin subscription whose `tsuga-metrics.metric` points feed a Feed chart (seeded below).
 const TSUGA_SUB: &str =
     "\n[[subscription]]\nid = \"tsuga\"\nkind = \"plugin\"\nplugin = \"tsuga-metrics\"\n";
@@ -987,8 +990,10 @@ pub async fn run() -> Result<ExitCode> {
         .ok()
         .and_then(|p| p.parse::<u16>().ok());
     let mut cfg = match web_port {
-        Some(_) => neil_core::config::load_str(&format!("{CONFIG}{TSUGA_SUB}{WEB_EXTRA}"))?,
-        None => neil_core::config::load_str(&format!("{CONFIG}{TSUGA_SUB}"))?,
+        Some(_) => {
+            neil_core::config::load_str(&format!("{CONFIG}{TSUGA_SUB}{PR_WATCH}{WEB_EXTRA}"))?
+        }
+        None => neil_core::config::load_str(&format!("{CONFIG}{TSUGA_SUB}{PR_WATCH}"))?,
     };
     if let Some(port) = web_port {
         let web = &mut cfg.surface.web;
@@ -1005,6 +1010,15 @@ pub async fn run() -> Result<ExitCode> {
         web.match_globs = vec!["acme/web*".into()];
         web.review_flow = None;
         cfg.repos.push(web);
+    }
+    // The PR watch demo: acme/api allows a confirmed approve and auto-merge, acme/web does
+    // not (the view says "policy: approve off"). The demo hub writes nothing anyway.
+    if let Some(api) = cfg.repos.first_mut() {
+        api.policy = "keelstack".into();
+        if let Some(rf) = api.review_flow.as_mut() {
+            rf.approve = true;
+            rf.auto_merge = true;
+        }
     }
     profiles(&mut cfg, &dir);
     seed_memory(&dir)?;
@@ -2082,6 +2096,64 @@ fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> 
     ] {
         db.upsert_ext_pr(&p)?;
     }
+    // --- PR watch: made-up pull requests of a made-up watch (nothing real) -----------------
+    let wp = |repo: &str, number, title: &str, author: &str, mine, ready, reasons: &str| {
+        neil_storage::WatchPrRow {
+            repo: repo.into(),
+            number,
+            source: "team-prs".into(),
+            title: title.into(),
+            url: format!("https://github.com/{repo}/pull/{number}"),
+            author: author.into(),
+            mine,
+            draft: false,
+            head_sha: format!("{:07x}{:033x}", number * 7919 + 4242, number),
+            ready,
+            reasons: reasons.into(),
+            updated_at: now - 3_000,
+            fetched_at: now,
+        }
+    };
+    for p in [
+        wp(
+            "acme/api",
+            301,
+            "Add pagination to the sessions list",
+            "alice",
+            false,
+            true,
+            "",
+        ),
+        wp(
+            "acme/api",
+            302,
+            "Cache the repo lookups",
+            "me",
+            true,
+            true,
+            "",
+        ),
+        wp(
+            "acme/web",
+            88,
+            "Dark mode for the settings page",
+            "bob",
+            false,
+            false,
+            "behind base; 1 required check(s) pending",
+        ),
+        wp(
+            "acme/api",
+            303,
+            "Rename the retry knob",
+            "bob",
+            false,
+            false,
+            "changes requested",
+        ),
+    ] {
+        db.upsert_watch_pr(&p)?;
+    }
     // --- feed: what the subscriptions saw, under the hidden host session ------------------
     let host = db.sub_host(now)?;
     let ev = |ago: i64, kind: &str, data: Value| {
@@ -2594,7 +2666,9 @@ mod tests {
             ids.insert(k, id);
         }
         seed_hub(&db, &ids, now).unwrap();
-        let cfg = Arc::new(neil_core::config::load_str(&format!("{CONFIG}{TSUGA_SUB}")).unwrap());
+        let cfg = Arc::new(
+            neil_core::config::load_str(&format!("{CONFIG}{TSUGA_SUB}{PR_WATCH}")).unwrap(),
+        );
         let runner = Arc::new(neil_runner::Runner::new(
             neil_runner::ProcessExec::new(),
             neil_runner::RunnerPolicy::with_writes(&[]).unwrap(),

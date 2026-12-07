@@ -260,6 +260,10 @@ fn the_config_names_are_the_ones_users_already_have() {
         "prs_toggle_scope",
         "prs_fix_ci",
         "prs_address_review",
+        "prs_toggle_watch_filter",
+        "prs_approve",
+        "prs_approve_all",
+        "prs_auto_merge",
         // the Ledger view (plan 3 §3.5)
         "ledger.prev",
         "ledger.next",

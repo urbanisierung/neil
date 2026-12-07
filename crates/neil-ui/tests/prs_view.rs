@@ -382,3 +382,209 @@ fn the_footer_names_the_two_actions() {
     assert!(labels.iter().any(|l| l == "fix CI"), "{labels:?}");
     assert!(labels.iter().any(|l| l == "address review"), "{labels:?}");
 }
+
+// --- PR watch and the deliberate approve -------------------------------------------------
+
+fn w(repo: &str, n: u64, mine: bool, ready: bool, reasons: &[&str]) -> prs::Watched {
+    prs::Watched {
+        repo: repo.into(),
+        number: n,
+        title: format!("Title {n}"),
+        author: if mine { "me" } else { "alice" }.into(),
+        mine,
+        ready,
+        reasons: reasons.iter().map(|s| s.to_string()).collect(),
+        head_sha: format!("{n:040x}"),
+        url: format!("https://github.com/{repo}/pull/{n}"),
+        label: "team".into(),
+    }
+}
+
+fn watch_data() -> Data {
+    Data {
+        watched: vec![
+            w("acme/api", 301, false, true, &[]),
+            w("acme/api", 302, true, true, &[]),
+            w("acme/api", 303, false, false, &["changes requested"]),
+            w(
+                "acme/web",
+                88,
+                false,
+                false,
+                &["behind base", "1 required check(s) pending"],
+            ),
+            w("acme/api", 304, false, true, &[]),
+        ],
+        policies: vec![
+            prs::RepoPolicy {
+                repo: "acme/api".into(),
+                approve_allowed: true,
+                auto_merge_allowed: true,
+            },
+            prs::RepoPolicy {
+                repo: "acme/web".into(),
+                approve_allowed: false,
+                auto_merge_allowed: false,
+            },
+        ],
+        configured: vec!["acme/api".into(), "acme/web".into()],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn watched_group_shows_mine_and_readiness_and_the_filter_cycles() {
+    let mut st = ui(watch_data());
+    let rows = prs::rows(&st);
+    assert_eq!(rows[0].text, "WATCHED (team) (5)");
+    let mine = rows.iter().find(|r| r.key == "acme/api#302").unwrap();
+    assert!(mine.text.contains("mine"), "{}", mine.text);
+    let web = rows.iter().find(|r| r.key == "acme/web#88").unwrap();
+    assert!(
+        web.detail
+            .contains("not ready: behind base, 1 required check(s) pending"),
+        "{}",
+        web.detail
+    );
+    let cmds = run(&mut st, Action::Prs(Act::ToggleWatchFilter));
+    assert!(
+        matches!(cmds.as_slice(), [Cmd::HubKv(k, v), Cmd::ReloadView(ViewId::Prs)]
+            if k == "prs.watch_filter" && v == "mine"),
+        "{cmds:?}"
+    );
+    assert_eq!(keys(&st), ["watched", "acme/api#302"]);
+    run(&mut st, Action::Prs(Act::ToggleWatchFilter));
+    let k = keys(&st);
+    assert!(
+        !k.contains(&"acme/api#302".to_string()) && k.len() == 5,
+        "{k:?}"
+    );
+    run(&mut st, Action::Prs(Act::ToggleWatchFilter));
+    assert_eq!(keys(&st).len(), 6);
+}
+
+fn is_write(c: &Cmd) -> bool {
+    matches!(c, Cmd::ApprovePrs(_) | Cmd::AutoMergePr(_))
+}
+
+#[test]
+fn approve_on_my_own_pr_never_approves() {
+    let mut st = ui(watch_data());
+    select(&mut st, "acme/api#302");
+    let cmds = run(&mut st, Action::Prs(Act::Approve));
+    assert!(cmds.is_empty());
+    assert!(!matches!(st.mode, Mode::Confirm(_)));
+    let t = st.toast.as_ref().expect("a toast").text.clone();
+    assert!(t.contains("auto-merge"), "{t}");
+    // even a stray yes does nothing
+    assert!(!run(&mut st, Action::Submit).iter().any(is_write));
+}
+
+#[test]
+fn approve_asks_first_and_only_yes_writes() {
+    let mut st = ui(watch_data());
+    select(&mut st, "acme/api#301");
+    assert!(run(&mut st, Action::Prs(Act::Approve)).is_empty());
+    let q = neil_ui::view::confirm_view(&st).expect("confirm");
+    assert!(
+        q.title
+            .starts_with("Approve acme/api#301 “Title 301” at 0000000?"),
+        "{}",
+        q.title
+    );
+    let cmds = run(&mut st, Action::Submit);
+    assert!(
+        matches!(cmds.as_slice(), [Cmd::ApprovePrs(v)] if v.len() == 1 && v[0].number == 301
+            && v[0].head == format!("{:040x}", 301)),
+        "{cmds:?}"
+    );
+    // cancel: nothing
+    select(&mut st, "acme/api#301");
+    run(&mut st, Action::Prs(Act::Approve));
+    assert!(!run(&mut st, Action::Cancel).iter().any(is_write));
+    assert!(!matches!(st.mode, Mode::Confirm(_)));
+}
+
+#[test]
+fn approve_refuses_not_ready_and_policy_off() {
+    let mut st = ui(watch_data());
+    select(&mut st, "acme/api#303");
+    run(&mut st, Action::Prs(Act::Approve));
+    assert!(
+        st.toast
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("changes requested")
+    );
+    assert!(!matches!(st.mode, Mode::Confirm(_)));
+    select(&mut st, "acme/web#88");
+    run(&mut st, Action::Prs(Act::Approve));
+    assert!(st.toast.as_ref().unwrap().text.contains("Policy"));
+    assert!(!matches!(st.mode, Mode::Confirm(_)));
+}
+
+#[test]
+fn approve_all_lists_only_ready_not_mine_rows() {
+    let mut st = ui(watch_data());
+    assert!(run(&mut st, Action::Prs(Act::ApproveAll)).is_empty());
+    let q = neil_ui::view::confirm_view(&st).expect("confirm");
+    assert_eq!(q.title, "Approve 2 pull requests?");
+    assert!(q.body.contains("Title 301") && q.body.contains("Title 304"));
+    assert!(!q.body.contains("Title 302"), "mine listed: {}", q.body);
+    assert!(!q.body.contains("Title 303") && !q.body.contains("Title 88"));
+    let cmds = run(&mut st, Action::Submit);
+    match cmds.as_slice() {
+        [Cmd::ApprovePrs(v)] => {
+            let n: Vec<u64> = v.iter().map(|t| t.number).collect();
+            assert_eq!(n, [301, 304]);
+        }
+        o => panic!("{o:?}"),
+    }
+}
+
+#[test]
+fn approve_all_with_nothing_to_approve_only_toasts() {
+    let mut d = watch_data();
+    d.watched.retain(|x| x.mine || !x.ready);
+    let mut st = ui(d);
+    assert!(run(&mut st, Action::Prs(Act::ApproveAll)).is_empty());
+    assert!(!matches!(st.mode, Mode::Confirm(_)));
+    assert!(
+        st.toast
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("Nothing to approve")
+    );
+}
+
+#[test]
+fn approve_all_cancel_yields_nothing() {
+    let mut st = ui(watch_data());
+    run(&mut st, Action::Prs(Act::ApproveAll));
+    assert!(matches!(st.mode, Mode::Confirm(_)));
+    assert!(run(&mut st, Action::Cancel).is_empty());
+    assert!(!matches!(st.mode, Mode::Confirm(_)));
+}
+
+#[test]
+fn auto_merge_is_for_my_pr_with_policy_and_a_confirm() {
+    let mut st = ui(watch_data());
+    select(&mut st, "acme/api#301");
+    assert!(run(&mut st, Action::Prs(Act::AutoMerge)).is_empty());
+    assert!(!matches!(st.mode, Mode::Confirm(_)));
+    select(&mut st, "acme/api#302");
+    assert!(run(&mut st, Action::Prs(Act::AutoMerge)).is_empty());
+    let q = neil_ui::view::confirm_view(&st).expect("confirm");
+    assert!(
+        q.title.starts_with("Turn on auto-merge for acme/api#302"),
+        "{}",
+        q.title
+    );
+    let cmds = run(&mut st, Action::Submit);
+    assert!(
+        matches!(cmds.as_slice(), [Cmd::AutoMergePr(t)] if t.number == 302),
+        "{cmds:?}"
+    );
+}
