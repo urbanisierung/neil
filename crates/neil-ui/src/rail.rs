@@ -579,6 +579,10 @@ pub fn shape_full(tree: Vec<FleetRow>, cx: &Cx) -> Shape {
             // subagent leaf: stays under its session
             r.shaped = true;
             if rel.is_some() {
+                // only running subagents are relevant
+                if r.leaf.as_ref().is_some_and(|l| !l.running) {
+                    continue;
+                }
                 r.depth = 1;
                 match dest {
                     Dest::Active => active_units.last_mut().map(|u| u.1.push(r)),
