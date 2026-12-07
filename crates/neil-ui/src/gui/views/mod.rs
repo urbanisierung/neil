@@ -1,15 +1,14 @@
 //! Bodies of the hub views other than Sessions (plan 3 §3.1): list | detail | inspector,
-//! drawn from [`crate::views::Screen`]. Each view has its own file; a view stream replaces
-//! its `Body` without touching this one.
-mod diary;
-mod feed;
-mod ledger;
-mod prs;
-mod settings;
+//! drawn from [`crate::views::Screen`].
+//!
+//! Every view renders through the one [`ViewScreen`] component. Do not add per-view wrapper
+//! components with identical bodies: the release build (fat LTO) merges identical functions,
+//! so dioxus sees one render function, fails to memoize the differently typed props and
+//! re-renders the old view (switching 2 → 3 kept showing 2). A view with its own body must
+//! render different code, and `every_view_switch_redraws_the_body` must pass in release.
 
 use super::widgets::{Empty, PromptBar, TextField};
 use crate::Action;
-use crate::registry::ViewId;
 use crate::views::{DetailLine, LineStyle, Screen};
 use dioxus::prelude::*;
 
@@ -21,15 +20,7 @@ pub fn body(
     theme: crate::chart::Theme,
     onaction: EventHandler<Action>,
 ) -> Element {
-    match screen.view {
-        ViewId::Prs => rsx! { prs::Body { screen, inspector, chart_w, theme, onaction } },
-        ViewId::Feed => rsx! { feed::Body { screen, inspector, chart_w, theme, onaction } },
-        ViewId::Ledger => rsx! { ledger::Body { screen, inspector, chart_w, theme, onaction } },
-        ViewId::Diary => rsx! { diary::Body { screen, inspector, chart_w, theme, onaction } },
-        ViewId::Settings | ViewId::Sessions => {
-            rsx! { settings::Body { screen, inspector, chart_w, theme, onaction } }
-        }
-    }
+    rsx! { ViewScreen { screen, inspector, chart_w, theme, onaction } }
 }
 
 /// The shared three panes: the list (with its filter line and error line), the detail, and
@@ -154,6 +145,77 @@ fn strip(charts: &[crate::chart::Chart], chart_w: f32, theme: crate::chart::Them
                     cursor: None,
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keymap::Keymap;
+    use crate::model::UiState;
+    use crate::registry::ViewId;
+    use dioxus_native::{DioxusDocument, DocumentConfig};
+
+    /// The view shown by [`Host`]; set from the test between polls.
+    static VIEW: GlobalSignal<ViewId> = Signal::global(|| ViewId::Sessions);
+
+    /// The shape of the app's main body: Sessions draws its own panes, every other view
+    /// goes through [`body`].
+    #[component]
+    fn Host() -> Element {
+        let v = VIEW();
+        let screen = (v != ViewId::Sessions)
+            .then(|| crate::views::screen(&UiState::default(), v, &Keymap::defaults()));
+        rsx! {
+            div { id: "host",
+                if v == ViewId::Settings {
+                    div { class: "banner", "changed" }
+                }
+                if let Some(scr) = screen {
+                    {{
+                        let cw = 600.0;
+                        body(scr, false, cw, crate::chart::Theme::Dark, EventHandler::new(|_| {}))
+                    }}
+                } else {
+                    div { class: "body",
+                        div { class: "left", div { class: "section-label", "Sessions" } }
+                    }
+                }
+            }
+        }
+    }
+
+    fn html(doc: &DioxusDocument) -> String {
+        let d = doc.inner.borrow();
+        let id = d.query_selector("#host").unwrap().expect("the host");
+        d.get_node(id).unwrap().outer_html()
+    }
+
+    /// The body as a fresh document draws view `v`.
+    fn fresh(v: ViewId) -> String {
+        let mut doc = DioxusDocument::new(VirtualDom::new(Host), DocumentConfig::default());
+        doc.vdom.in_runtime(|| *VIEW.write() = v);
+        doc.initial_build();
+        html(&doc)
+    }
+
+    /// Regression: switching between two non-Sessions views (2 → 3 → 4 …) must replace the
+    /// body each time, not only on the first switch.
+    #[test]
+    fn every_view_switch_redraws_the_body() {
+        use ViewId::*;
+        use blitz_dom::Document as _;
+        let mut doc = DioxusDocument::new(VirtualDom::new(Host), DocumentConfig::default());
+        doc.initial_build();
+        for v in [
+            Prs, Feed, Ledger, Diary, Settings, Prs, Diary, Sessions, Feed, Settings, Ledger,
+        ] {
+            doc.vdom.in_runtime(|| *VIEW.write() = v);
+            doc.poll(None);
+            let got = html(&doc);
+            let want = doc.vdom.in_runtime(|| fresh(v));
+            assert_eq!(got, want, "after switching to {v:?}");
         }
     }
 }

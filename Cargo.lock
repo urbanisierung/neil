@@ -4304,6 +4304,7 @@ dependencies = [
 name = "neil-ui"
 version = "0.2.0"
 dependencies = [
+ "blitz-dom",
  "criterion",
  "dioxus",
  "dioxus-native",
