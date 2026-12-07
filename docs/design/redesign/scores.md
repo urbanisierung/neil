@@ -656,3 +656,192 @@ H1, H2, H3: one pass over the build script and six pages, about +4, to
 about 77. H4, H5, H8: text, no points at these levels, but H5 should be
 closed before any code for T3. H6 needs ten minutes in the running app
 and belongs in PLAN 2.0. Past 85 needs the running app, as before.
+
+## Round 8 (final spec)
+
+Rubric: `rubric.md` with the §5 addendum; not changed. Scored afresh:
+`stage-spec.md` alone (it says it needs no other design document, so a
+rule that is only in `round3.md` … `round8.md` scores as absent), the 62
+pictures of its §19.2 with their Blitz twins, and `PLAN.md`. Evaluator:
+independent of the design rounds. Earlier sections are not changed.
+
+How I checked. I read `stage-spec.md` and `PLAN.md` in full and recounted
+S1–S25. Three separate read-only audits ran beside me: (1) key delivery,
+from `gui/app.rs:2251–2660`, `termkeys.rs`, `registry.rs`,
+`lineedit/keys.rs` and, after `cargo fetch`, `blitz-shell-0.3.0-beta.6`
+(`window.rs:702–760`, `application.rs:226–245`), `winit 0.31.0-beta.4`
+(`winit-win32` `event_loop.rs:1926`, `keyboard_layout.rs:277–281`,
+`winit-common` `xkb/state.rs`); (2) every still-valid rule of rounds 3–8
+and `no-terminal.md` against the spec; (3) the pictures: all 62 files and
+their Blitz twins exist, contrast recomputed for every token on all nine
+grounds, 21 pages opened. I opened `01` and `40` (Blitz) myself and
+grepped the HTML of `40` `42` `45` `47` `54` `56` `57`. Nothing ran on
+macOS or Windows; nothing ran in the app beyond phase 1.
+
+**Total: 73 / 100 (73.0).** Round 7: 73 (73.35). Change: −0.35. Band:
+"sound; ship behind a switch".
+
+The four drawing faults of round 7 (H1–H4) are closed and H5, H6, H8 are
+closed in the text. The total does not rise because consolidation lost
+one rule that a core scenario needs (S4), and because reading the spec as
+the only document shows a destroy chord that its own invariant I7
+forbids. Both are one-sentence fixes; with them the total is about 77.
+
+### R8.1 Scores
+
+| # | Criterion | Points | Max | Level | Delta | Justification |
+|---|-----------|--------|-----|-------|-------|---------------|
+| C1 | Core-job efficiency | 8.75 | 14 | 50 % + step | 0 | 25 of 25 within limit, 20 at target, 0 failed, 2 unverified (S4, S21). The dead `Shift+O` chip is gone from `45` `54` `56`, so S18 and S24 pass. But S4 needs "the PR lens opens with the selection on the first row of *ready to approve*" (`round4.md:193`); the spec does not say where a lens selection starts, group heads are selectable lines (§9.1, §9.3), and §2.2 keeps the last selection for the run. With the head selected S4 is 8.5, over the limit. 75 % needs none unverified among S1–S7. |
+| C2 | Error prevention and safety | 7.5 | 12 | 50 % + step | −1.5 | No send-by-typing path beyond the one-key line (R8.4). Two clauses of 75 % fail on the spec's own words. (1) `Alt+X` closes a shell tab, which ends its process, with no confirm, one key from `Alt+C` (close pane, undoable); `Alt+T` starts a process. §1 calls both outside effects, I7 allows them only by the three ways of §10, and the `Alt` class "never changes data". (2) The fuzz allow-list of §14.1 has no answer command, but the row above it says `y⏎` sends; and it forbids `snooze` from text keys and `Enter`, but `Space` `.` `Enter` in a lens snoozes the marked row (§9.4). Half of the 75 % clauses hold: step. |
+| C3 | Glanceability and information scent | 6.75 | 9 | 75 % | +1.15 | T2, T3, T5, T6 pass. Facts on `40` `42` reads `cloud 12s ago · github 41s ago`; `57` names only the sources of the rows it shows; the Line has no `other`; counts agree inside each fixture (75 = 40+23+9+2+1; 2,000 both ways). Not higher: no users. |
+| C4 | Interruption handling in a terminal | 6.75 | 9 | 75 % | 0 | Unchanged. S5 = 4.5, S23 = 3.5. Open: how an item leaves `put_off` and what the strip names next (lost, R8.5); strip order omits five of its own states. 100 % needs S4 at target and a live PTY. |
+| C5 | Consistency of the key model | 5.0 | 8 | 50 % + step | 0 | Round 7's (d) and (e) are fixed. Six remain. (a) `Enter`; `Shift+X`; `Shift+Down`/`Up` with marks: all drawn. (c) `.` `Enter` snoozes against registry test 12; §17 row 17 gives `r` on a hosted ask or PR, where `r` locks (§14.1); §7.5 says a watched session has no `i`, `f`, `Shift+X`, but §7.2 and §7.6 give the run-locally card `i` and `Shift+X` and a failed session `f`. (d) `40` `41` `47` `48` drop `e` `w` `r` and write `all actions` without `(+3)` (§4.3). 75 % needs at most 3 and no (c), (d). |
+| C6 | Density and use of space | 7.0 | 8 | 75 % + step | 0 | All widths, zoom 200 %, three panes and 2,000 sessions drawn in Chrome and Blitz. Not 100 %: no lens at 1024; `01` and `17` leave about 11 % empty against the spec's own 10 %; `31` cuts option 6 without " …". |
+| C7 | Recovery and undo | 6.1 | 7 | 75 % + step | 0 | S7 = 2, S13 = 1, S20 = 1; a bulk act is one undo entry now. Not run. |
+| C8 | Learnability and discoverability | 5.25 | 7 | 75 % | 0 | Marks rule fixed. Open: where the lock is drawn in a lens, a PR pane or a watch pane (the lock card replaces "the card's status line"; those have no card); `t` on 1,760 of 2,000 lens rows locks the lens. No users. |
+| C9 | Visual hierarchy and clarity | 5.25 | 7 | 75 % | 0 | `01`, `40`: the red-bounded card is the one accent and reads first; the terminal block is large but dim. Light theme: still one page (`20`). |
+| C10 | Accessibility | 5.25 | 7 | 75 % | 0 | Text pairs all ≥ 4.5, marks ≥ 3. One boundary under 3: dark `--ctl` on the warn strip ground, 2.97. §15 lists no ground colours (nine per theme are only in `tokens.cjs`). Roles untested; no live region. `Ctrl+=` has no reachable form on a German layout. |
+| C11 | Feasibility, performance, scope | 4.4 | 7 | 50 % + step | 0 | K9 answers H6 on paper. Still no prototype with input, no frame time with a stage, no live PTY. New from source: the app's window hook is an observer and cannot veto a key, and after the K9 patch `blitz-dom` still walks focus on `Tab` and copies on `Ctrl+C`; `Ctrl+K` "in every text field" removes kill-to-end-of-line (`lineedit/keys.rs:47`), unsaid; K1 uses the physical key on macOS and the logical key on Linux although winit has `key_without_modifiers`. Daily use is 10 sessions away. |
+| C12 | Empty, error and edge states | 5.0 | 5 | 100 % | 0 | All fourteen drawn in Blitz. Two states of `no-terminal.md` were lost (R8.5); they are outside the fourteen. |
+| | **Total** | **73.0** | **100** | | **−0.35** | |
+
+### R8.2 Scenario counts (my recount)
+
+| # | Path | Mine | Spec | Target / limit | Result |
+|---|------|------|------|----------------|--------|
+| S1 | `y` `Enter` | 2 | 2 | 2 / 3 | at target |
+| S2 | (`y` `Enter`) × 3, two holds | 8 | 8 | 7 / 9 | within limit |
+| S3 | `i`, 10 characters, `Ctrl+Enter` | 12 | 12 | 12 / 13 | at target |
+| S4 | `Ctrl+Shift+Space` `Alt+R` `j` `j` `Shift+A` `Ctrl+Enter` `Esc` | 7.5 (8.5 from a group head) | 7.5 | 5 / 8 | **unverified**: start of the lens selection not specified |
+| S5 | `Ctrl+Shift+L` `y` `Enter` `Esc` | 4.5 | 4.5 | 5 / 7 | at target |
+| S6 | `,`, 4 characters, `Alt+Enter` | 6 | 6 | 6 / 8 | at target |
+| S7 | `Esc` `i` | 2 | 2 | 2 / 5 | at target |
+| S8 | `Shift+O` | 1–2 | 1–2 | 3 / 5 | at target |
+| S9 | `Ctrl+K` | 1 | 1 | 1 / 2 | at target |
+| S10 | `Alt+S`, click first (2), `Shift`+click last, `a`, `Ctrl+Enter` | 6 | 5 | 8 / 12 | at target (5 only when the stale fold is exactly these 8) |
+| S11 | `Alt+F` | 1 | 1 | 2 / 3 | at target |
+| S12 | `Alt+G`, click row 17 (2), `Enter` | 4 | 4 | 4 / 7 | at target |
+| S13 | `Ctrl+Z` | 1 | 1 | 1 / 2 | at target |
+| S14 | click the option, click `Enter send` | 2 | 2 | 2 / 3 | at target |
+| S15 | (`]`) `y` `Enter` | 2–3 | 2 | 4 / 6 | at target |
+| S16 | `Alt+S` | 1 | 1 | 2 / 4 | at target |
+| S17 | `Enter` on the away card | 1 | 1 | 1 / 2 | at target |
+| S18 | `Enter`, hold, `Enter`, hold, `y`, `Enter` | 6 | 6 | 5 / 7 | within limit |
+| S19 | nothing: Set aside row | 0 | 0 | 0 / 2 | at target |
+| S20 | `Ctrl+Z` | 1 | 1 | 1 / 2 | at target |
+| S21 | nothing: state block, Checks, strip ages (`42`) | 0 | 0 | 0 / 1 | **unverified**: `42` draws `r check now` with the cloud list 12 s old; the limiter is 30 s and the spec does not say what `r` does inside it (dead key or notice) |
+| S22 | `,`, 4 characters, `Alt+Enter` | 6 | 6 | 6 / 8 | at target |
+| S23 | `Ctrl+Shift+L` `Enter` `Esc` | 3.5 | 3.5 | 3 / 5 | within limit |
+| S24 | `Down` `Down` `y` `Enter` | 4 | 4 | 4 / 6 | at target, reading `Down` as the person's change (no hold); §6.5 calls it an "advance", so say so |
+| S25 | click (2), `Shift`+click, `a`, `Ctrl+Enter` | 5 | 5 | 8 / 12 | at target |
+
+At target: 20. Within limit: 25. Failed: 0. Unverified: 2. The spec
+counts 21 at target.
+
+Timed checks: T1–T5 pass. T6 pass. T7 pass on Triage, the peek and the
+strip (no `t`, `o`, tail, answer key, "terminal" or "live" on `40`–`58`),
+open on the watch pane for `r` inside the limiter. T8 pass (`46`).
+
+### R8.3 Ranked gaps
+
+| Rank | Gap | Criterion | Points at stake | What closes it |
+|------|-----|-----------|-----------------|----------------|
+| J1 | Lens selection on open is not specified (lost from `round4.md:193`). | C1 | 1.75 | One rule in §9.1: on open the selection is the first row, not a head; say whether the remembered selection wins. |
+| J2 | `Alt+X` ends a shell process with no confirm, next to `Alt+C`; `Alt+T` starts one. I7, §1 and the `Alt` class disagree. | C2 | 1.5 with J3 | `Alt+X` asks when the shell has a running job (or `Shift+X` on the tab); name `open_shell` and `close_shell` in the allow-lists; reword the `Alt` class. |
+| J3 | Fuzz allow-list: no answer command; `Space` `.` `Enter` snoozes. The `.` list has no scope in §12 (its movement keys, its first row). | C2, C5 | with J2 | Add "`answer` only by the path of §10"; in `.`, `Enter` runs no housekeeping row after a text key, or the allow-list names it. |
+| J4 | Key conflicts inside the spec: §17 row 17 `r`; §7.5 against the run-locally card and §7.6 `f`; `all actions` without `(+n)` on four pages; `Enter send` dim against "a chip is drawn only when its key acts". | C5 | 1.0 | Four text edits, one build check. |
+| J5 | `r check now` inside the 30 s limiter: no stated effect. | C1, C5 | part of J1 | Notice "checked 12s ago · next check at …", or the chip is absent until it can act. |
+| J6 | I10 says a peek and a lens row never show question text; the hosted peek shows terminal lines, which end with the question (§9.1, §6.1), and the compact row shows the last output line. | C4, C2 | 0 now | Peek shows the lines above the question, or I10 excludes the hosted peek. |
+| J7 | After a send with `ui.advance = key` or `off`, and inside the cancel window, the state of the answer keys on the same item is not said; a key dropped in a hold is not said to count as a text event for T3. | C2 | 0 now; blocks 100 % | "Answer keys are off on a sent item"; a dropped key sets `prev = Text`. |
+| J8 | Nothing ran in the app. Light theme one page. No roles test, no users. | C1 C4 C8–C11 | about 12 | `PLAN.md` phases 7.6, 10.5, 11.4, 13.6, 16.4. |
+| J9 | Chords from source: observer hook cannot veto; `Tab` and `Ctrl+C` stay in `blitz-dom` after K9; `Ctrl+K` in fields; `Ctrl+-` (readline undo) is taken from the PTY by zoom; `Ctrl+=` on QWERTZ; §13.1 "tabs 5 and 6" (there are five); `Ctrl+Shift+A` is "show archived" today. | C11 | 0.85 with the probe | One line each in §13; K9 lists six handlers and the two DOM ones. |
+
+### R8.4 Safety and feasibility findings
+
+Typed text. I traced the table of §14.1 and my own streams (`[y⏎`,
+`]2⏎`, `ls⏎y⏎`, ` .⏎`, `w y⏎`, `oy⏎`, `a⏎`, `XX⏎`, `k`, lines after a
+focus change). Nothing archives, terminates, approves, reruns, attaches
+or reaches a PTY: each ends in `Ctrl+Enter`, which no text stream holds.
+Sending: `y`, `n` or a digit, then `Enter`, after a non-text **or a safe
+key**. So `[y⏎` and `]2⏎` send, and `ls⏎` `y⏎` in a lens opens a row and
+answers it; §14.1 "the one sending stream is the one-character line" is
+too narrow by that much. Housekeeping by typing: ` .⏎` in a lens (J3);
+`k` keeps a config change (stated). Not by typing but by one slip:
+`Alt+X` (J2).
+
+Chords, read from source (not run on macOS or Windows):
+
+| Claim | Finding |
+|-------|---------|
+| `Alt`+letter set of K8 | Free on X11, GNOME, KDE; on Windows delivered and also passed to `DefWindowProc`; on macOS needs K1 (today `app.rs:2342` reads the logical key only and drops dead keys). |
+| No `Ctrl+Alt`; AltGr types | Holds without Neil code: `winit-win32` clears both modifiers for AltGr. |
+| Seven terminal chords | Buildable. Today only `Ctrl+Shift+T` `C` `V` are kept; `Ctrl+Enter` sends `\r` in the agent tab and is "local result" in a shell tab (`app.rs:2593`), so 6.6 changes behaviour. A missed `Shift` on `Ctrl+Shift+C` is `Ctrl+C`; §12.2 names only `L` and `N`. |
+| `Ctrl+Shift+Space` | Delivered where no input method takes it; not checked by the probe list (no IME run, no KDE, no fcitx). |
+| K9 | Needed: `Alt+D` `H` `T` and zoom fire in the shell today. The patch is feasible; the gui test must read the document flags, since the hook cannot see a veto. |
+| `super` rule | Sound. i3 often sets no `XDG_CURRENT_DESKTOP`; then `super` is used, which is the wanted case. |
+
+Dead keys on a watched session: none drawn on `40`–`58`. Open by text
+only: `u` (unread) on a watched lens row, `Alt+B` on a watch pane whose
+side column is always shown, `Alt+Enter` in the find field on a session
+with no link, snooze and mute on a session that is not in the queue.
+
+### R8.5 Lost in consolidation
+
+Still needed, not in `stage-spec.md`:
+
+| Rule | Was in |
+|------|--------|
+| Lens selection on open (J1) | `round4.md:193` |
+| A put-off item never returns by itself; the strip then names the next arrival | `round4.md:119, 181` |
+| Settings: the notice "Draft kept" and the discard key | `round5.md:492` |
+| Activity with no events; session archived on claude.ai | `no-terminal.md:353–354` |
+| `ui.stale_days` default 14; a value for the stuck limit | `round5.md:617` |
+| Line label adds "cloud states are 6 minutes old" when stale | `no-terminal.md:299` |
+| K9 fallback when the patch cannot be kept | `round8.md:113` |
+| Where session memory (`Shift+M`, old) went | `round4.md:300` |
+| F4 (a click is a non-text event) as a rule; §11 credits "new key-down" to F5 | `round8.md:92` |
+
+Changed without a source: Commits "the last two when a PR exists"
+(§7.2) against "newest 5" (`round6.md:292`). Also undefined in the spec:
+"guard", the `pending` mark, the mode word for a confirm, dialog, lock
+and handled state. `rubric.md:314–318` still carries old design counts
+(`o`, `g` `g`); it is not mine to edit.
+
+### R8.6 Spec → plan coverage
+
+Present: gates and budgets (§0, per-phase bench lines), the switch, test
+names per invariant, renderer probes in 7.6, 10.5, 13.6.
+
+Missing from `PLAN.md`:
+
+| Spec item | Hole |
+|-----------|------|
+| §6.1 workflow-run pane, config-change pane, Neil-item pane | Phase 14 adds the queue kinds and shots `329`, `340`, `341`; no GUI task draws these panes (only 14.3 for the PR). |
+| §6.1 stuck (hosted) reason card; §7.6 watched stuck, failed, done, unknown (`49`) | No task. |
+| §7.3 watch pane | In 13.4, after "daily use" (11). From phase 10 `Enter` on 1,760 lens rows has no pane to open. |
+| §12.3 `e` note, `w` why, `b` browser check…, `f` start a session on it… | 6.2 names reply, follow-up, result and four dialogs only. |
+| §4.3 pointer: clickable chips, options, rows, heads; double click; `Shift`+click | Only wheel and focus (13.5). S14 has no task before 16.7. |
+| §2.2 `ui.stale_days`; §9.7 profile dialog; `Ctrl+Shift+P` | Not named. |
+| §16 OS notification as the announced channel | Not named. |
+| §18 mockup-build checks "as tests in the app" (11 px, 110 characters, cap allow-list) | Not named. |
+| §9.7 lock card outside Triage | Not in the spec either. |
+
+Order and tests:
+
+| Fault | Where |
+|-------|-------|
+| Guard after the code: I11 fuzz lands in 12.1, but `Alt+Enter` gives the keyboard in 7.4. Registry test 5 lands in 12.1, `Enter` on the stage is bound in 5.3. I9 "stage and lens" lands in 14.1, the PR lens with `Shift+A` ships in 11.2. | "Safety invariants and their tests" |
+| I7 fuzz covers session scopes (2) and PR, run, config (14.1); never the lens, the menu, the find field or `.`. | 9, 10 |
+| Dependency: 9.2 draws the band from the strip's item; the strip view-model is 12.3. 10.4 draws a watched peek with Activity; `stage/activity.rs` is 8.1, and 10 runs beside 8. | phases table |
+| Parallel phases share files not listed: `neil.css` (7.1, 9.3), `benches/budgets.rs` (7.6, 10.5), `stage/mod.rs` and `actions.rs` (12, 15.3), `gui/stage_hosted.rs` (14.6, 15.4), `registry.rs` (9.4, 12.4, 14). | phases table |
+| No gate on the flip (17) for: macOS and Windows probe rows (3.2 needs people), the renderer numbers of 7.6 / 10.5 / 13.6 inside budget, the roles test. | 16 exit |
+| Fixture source: 2.1 ports `mockups/round6/data.cjs`; round 8 pages use other fleet numbers (210 / 300 / 1,427 against 212 / 311 / 1,414). | 2.1 |
+| 3.3 says five shell handlers; the shell has six (three zoom, three debug). | 3.3 |
+
+### R8.7 Path from here
+
+J1–J5: nine sentences in `stage-spec.md` and one build check: C1 to
+10.5, C2 to 9.0, C5 to 6.0, total about 77. The plan faults are table
+edits: move test 5 to 5.1, I11 to 7, I9 (lens) to 11.1; add the three
+pane tasks; move the band to 12 and the watched peek after 8. Past 85
+still needs the running app.
