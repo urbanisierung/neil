@@ -350,6 +350,10 @@ pub enum WfCmd {
         /// Validate and print what each step would do; execute nothing
         #[arg(long)]
         dry_run: bool,
+        /// Confirm the workflow's `gh` approve steps for this one run (they never run
+        /// without it, and never from a schedule or an event)
+        #[arg(long)]
+        confirm_approve: bool,
     },
     /// Recent runs, newest first
     History {

@@ -683,3 +683,103 @@ async fn claude_step_still_completes_on_exit_and_fails_on_error_exit() {
     let r = run_one(m).await;
     assert_eq!(r.status, "failed");
 }
+
+// ---- approve: only in a run the person confirmed by hand ----------------------------------
+
+const APPROVE: &str = r#"
+name = "appr"
+"#;
+const APPROVE_STEP: &str = r#"
+[[step]]
+id = "ok"
+kind = "gh"
+action = "approve"
+pr = "acme/api#7"
+"#;
+fn approve_wf(mid: &str) -> String {
+    format!("{APPROVE}{mid}{APPROVE_STEP}")
+}
+
+#[test]
+fn approve_takes_no_body_and_never_a_schedule_or_event() {
+    assert!(
+        errs(&approve_wf("")).is_empty(),
+        "{:?}",
+        errs(&approve_wf(""))
+    );
+    assert!(!errs(&format!("{}body = \"x\"\n", approve_wf(""))).is_empty());
+    let sched = approve_wf("[schedule]\nevery = \"1h\"\nprofile = \"p\"\n");
+    assert!(
+        errs(&sched)
+            .iter()
+            .any(|e| e.contains("never runs unattended")),
+        "{:?}",
+        errs(&sched)
+    );
+    let ev = approve_wf("[[trigger]]\nkind = \"event\"\nevent = \"session.exited\"\n");
+    assert!(
+        errs(&ev)
+            .iter()
+            .any(|e| e.contains("never runs unattended")),
+        "{:?}",
+        errs(&ev)
+    );
+}
+
+#[tokio::test]
+async fn approve_runs_only_when_confirmed_by_hand() {
+    let l = load(&approve_wf(""), Origin::User, true);
+    for (trigger, confirm) in [("manual", false), ("palette", true), ("schedule", true)] {
+        let m = Arc::new(Mock::default());
+        let (e, _) = engine(m.clone());
+        let r = e
+            .run(
+                &l,
+                RunOpts {
+                    trigger: trigger.into(),
+                    confirm_approve: confirm,
+                    ..Default::default()
+                },
+            )
+            .await;
+        assert!(r.is_err(), "{trigger} {confirm}");
+        assert!(m.calls().is_empty(), "{trigger}: {:?}", m.calls());
+    }
+    let m = Arc::new(Mock::default());
+    let (e, _) = engine(m.clone());
+    let r = e
+        .run(
+            &l,
+            RunOpts {
+                trigger: "manual".into(),
+                confirm_approve: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status, "ok", "{r:?}");
+    assert!(
+        m.calls()
+            .iter()
+            .any(|c| c.contains("Approve") && c.contains("acme/api#7")),
+        "{:?}",
+        m.calls()
+    );
+    // A dry run needs no confirmation and writes nothing.
+    let m = Arc::new(Mock::default());
+    let (e, _) = engine(m.clone());
+    let r = e
+        .run(
+            &l,
+            RunOpts {
+                trigger: "manual".into(),
+                dry_run: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status, "dry-run");
+    assert!(m.calls().iter().all(|c| !c.contains("gh_write")));
+}

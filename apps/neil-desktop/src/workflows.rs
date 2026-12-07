@@ -312,6 +312,38 @@ impl Host for WfHost {
                     Precondition::CommentCount(snap.comments),
                 )
             }
+            GhWrite::Approve { pr } => {
+                let p = Self::pr(pr)?;
+                self.permitted(&p, GhAction::Approve)?;
+                // Pinned to the head read now; the writer reads head + readiness again.
+                let snap = self.gh.snapshot(&p).await.map_err(|e| e.to_string())?;
+                let me = neil_github::pr_watch::login(self.gh.runner())
+                    .await
+                    .ok_or("GitHub login unknown (gh auth status)")?;
+                let t = neil_github::pr_watch::ApproveTarget {
+                    pr: p,
+                    head: snap.head_sha,
+                    title: String::new(),
+                };
+                let cfg = self.orch.cfg();
+                return match neil_github::pr_watch::approve(
+                    self.gh.runner(),
+                    &self.history,
+                    &cfg.repos,
+                    &t,
+                    &me,
+                )
+                .await
+                {
+                    neil_github::pr_watch::ApproveResult::Approved => Ok("verified".into()),
+                    neil_github::pr_watch::ApproveResult::Skipped(w) => {
+                        Err(format!("approve skipped: {w}"))
+                    }
+                    neil_github::pr_watch::ApproveResult::NeedsHuman(w) => {
+                        Err(format!("needs a human: {w}"))
+                    }
+                };
+            }
             GhWrite::AutoMerge { pr } => {
                 let p = Self::pr(pr)?;
                 self.permitted(&p, GhAction::EnableAutoMerge)?;
@@ -650,6 +682,7 @@ pub async fn cmd(c: WfCmd, w: Wire, profile: String) -> Result<ExitCode> {
             name,
             input,
             dry_run,
+            confirm_approve,
         } => {
             let l = find(&ls, &name)?.clone();
             let host = Arc::new(WfHost::new(&w, h.clone(), profile, true));
@@ -659,6 +692,7 @@ pub async fn cmd(c: WfCmd, w: Wire, profile: String) -> Result<ExitCode> {
                 inputs: parse_inputs(&input)?,
                 trigger: "manual".into(),
                 dry_run,
+                confirm_approve,
                 sink: Some(tx),
                 ..Default::default()
             };
@@ -987,6 +1021,9 @@ impl Live {
         }
         if l.wf.needs_inputs() {
             return Err("needs inputs (neil wf run --input)".into());
+        }
+        if neil_workflow::engine::needs_confirm(&self.engine.registry, &l) {
+            return Err("has an approve step (neil wf run --confirm-approve)".into());
         }
         let (eng, tx) = (self.engine.clone(), self.tx.clone());
         self.rt.spawn(async move {

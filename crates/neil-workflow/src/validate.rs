@@ -154,6 +154,14 @@ pub fn validate(wf: &Workflow, reg: &Registry) -> Vec<String> {
                 if let Err(x) = k.validate(&s.params) {
                     e(format!("{at}: {x}"));
                 }
+                if k.needs_confirm(&s.params)
+                    && (wf.schedule.is_some()
+                        || wf.triggers.iter().any(|t| !matches!(t, Trigger::Manual)))
+                {
+                    e(format!(
+                        "{at}: approve never runs unattended: no [schedule] and no event trigger"
+                    ));
+                }
                 if s.retries > 0 && k.is_write(&s.params) {
                     e(format!(
                         "{at}: retries are not allowed on a write (an unsure write is never repeated)"

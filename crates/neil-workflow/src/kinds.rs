@@ -32,6 +32,8 @@ pub struct StepCx<'a> {
     pub redact: &'a RunRedactor,
     /// Sessions this run started (only those may be answered).
     pub sessions: &'a Mutex<Vec<String>>,
+    /// The person who started this run confirmed its approve steps (`RunOpts::confirm_approve`).
+    pub approve_confirmed: bool,
 }
 
 #[async_trait]
@@ -45,6 +47,11 @@ pub trait StepKind: Send + Sync {
     fn validate(&self, params: &toml::Table) -> Result<(), String>;
     /// Writes outside neil (never retried).
     fn is_write(&self, _params: &toml::Table) -> bool {
+        false
+    }
+    /// Needs the person's explicit confirmation of this run (never unattended): `gh`
+    /// `approve`. Such a workflow takes no schedule and no event trigger.
+    fn needs_confirm(&self, _params: &toml::Table) -> bool {
         false
     }
     /// One line for dry-run, from rendered params.
@@ -865,7 +872,8 @@ impl StepKind for Notify {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GhP {
-    /// `view` or `checks` (read), `comment` or `auto_merge` (write).
+    /// `view` or `checks` (read), `comment`, `auto_merge` or `approve` (write; `approve`
+    /// only in a run the person confirmed, see docs/WORKFLOWS.md).
     action: String,
     /// Pull request as `owner/name#number`.
     pr: String,
@@ -882,15 +890,15 @@ impl StepKind for Gh {
     fn validate(&self, p: &toml::Table) -> Result<(), String> {
         let g: GhP = parse(p)?;
         match (g.action.as_str(), &g.body) {
-            ("view" | "checks" | "auto_merge", None) => {}
+            ("view" | "checks" | "auto_merge" | "approve", None) => {}
             ("comment", Some(b)) if !b.trim().is_empty() => {}
             ("comment", _) => return Err("comment needs a body".into()),
-            ("view" | "checks" | "auto_merge", Some(_)) => {
+            ("view" | "checks" | "auto_merge" | "approve", Some(_)) => {
                 return Err(format!("{} takes no body", g.action));
             }
             (a, _) => {
                 return Err(format!(
-                    "gh action {a:?} unknown (view, checks, comment, auto_merge)"
+                    "gh action {a:?} unknown (view, checks, comment, auto_merge, approve)"
                 ));
             }
         }
@@ -902,6 +910,10 @@ impl StepKind for Gh {
     fn is_write(&self, p: &toml::Table) -> bool {
         // Unknown / unparsable counts as a write (fail closed).
         parse::<GhP>(p).map_or(true, |g| !matches!(g.action.as_str(), "view" | "checks"))
+    }
+    fn needs_confirm(&self, p: &toml::Table) -> bool {
+        // Unparsable counts as needing confirmation (fail closed).
+        parse::<GhP>(p).map_or(true, |g| g.action == "approve")
     }
     fn describe(&self, p: &toml::Table) -> String {
         match parse::<GhP>(p) {
@@ -940,6 +952,17 @@ impl StepKind for Gh {
             }
             "auto_merge" => {
                 let r = cx.host.gh_write(GhWrite::AutoMerge { pr: g.pr }).await?;
+                o.insert("outcome".into(), json!(r));
+            }
+            "approve" => {
+                // Belt and braces: the engine refuses an unconfirmed run before any step.
+                if !cx.approve_confirmed {
+                    return Err(
+                        "approve needs your confirmation: neil wf run <name> --confirm-approve"
+                            .into(),
+                    );
+                }
+                let r = cx.host.gh_write(GhWrite::Approve { pr: g.pr }).await?;
                 o.insert("outcome".into(), json!(r));
             }
             a => return Err(format!("gh action {a:?} unknown")),

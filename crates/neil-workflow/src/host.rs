@@ -66,8 +66,17 @@ pub enum GhRead {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GhWrite {
-    Comment { pr: String, body: String },
-    AutoMerge { pr: String },
+    Comment {
+        pr: String,
+        body: String,
+    },
+    AutoMerge {
+        pr: String,
+    },
+    /// An approving review pinned to the head the host reads now; only in a confirmed run.
+    Approve {
+        pr: String,
+    },
 }
 
 #[async_trait]
