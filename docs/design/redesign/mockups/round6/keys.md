@@ -60,7 +60,7 @@ Every key cap is in round6.md section 8. The build fails on a cap that is not, a
 | `]` |  | 11 |
 | `/` |  | 11 |
 | `/` | filter | 11 12 26 29 |
-| `a` | archive | 12 26 27 29 |
+| `a` | archive… | 12 26 27 29 |
 | `Ctrl+Enter` | archive 8 | 29 |
 | `Ctrl+Z` |  | 11 |
 | `End` |  | 28 |
