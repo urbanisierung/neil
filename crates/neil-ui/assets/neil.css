@@ -21,9 +21,16 @@
   --cv-red-border: #5c2a30; --cv-red-bg-hover: #4a2026; --cv-red-border-hover: #7a3640; --cv-red-fg-hover: #ffc1c3;
   --cv-red-bg-soft: #1d1316; --cv-red-bg-ghost: #2a1a1e; --cv-red-bg-toast: #24161a;
   --cv-warn-bg: #2e2710; --cv-warn-border: #6b5720; --cv-warn-fg: #f2d37a;
-  /* line height (rows, kind banner) and the info / ok state trios */
+  /* line height (rows, kind banner) and the ok state trio */
   --cv-line-h: 32px;
-  --cv-info-bg: #141c33; --cv-info-fg: #a9bcff; --cv-info-border: #2a3a6b;
+  /* stage tokens (stage-spec.md §15). Own names: classic rules above keep their values. */
+  --cv-bd: #23252e;
+  --cv-st-panel: #121318; --cv-st-raised: #191b22; --cv-st-sel: #1c2333; --cv-st-term: #08090b;
+  --cv-st-cardr: #1d1316; --cv-st-redbg: #3a1a1e; --cv-st-warnbg: #2e2710; --cv-st-okbg: #11261c;
+  --cv-on-fg: #0c0d10; --cv-dim: #a9acb8; --cv-faint: #9194a0; --cv-acc: #8aa6ff; --cv-accfg: #0b1020;
+  --cv-redfg: #ffa3a6; --cv-yelfg: #f2d37a; --cv-okfg: #7fd6a8;
+  --cv-red: #f2555a; --cv-yel: #f2c037; --cv-green: #3fb97f; --cv-teal: #3bb4c6; --cv-violet: #a78bfa; --cv-grey: #7d808c;
+  --cv-ctl: #6b6f7d; --cv-redbd: #c05a60; --cv-warnbd: #9c7f2a; --cv-okbd: #2f8a60;
   --cv-ok-bg: #11261c; --cv-ok-fg: #7fd6a8; --cv-ok-border: #245c44;
   --cv-accent-hover: #a9bdff; --cv-accent-bg-hover: #243050; --cv-on-accent: #0b1020;
   --cv-pin-border: #33416e; --cv-moved-bg: #171b2a; --cv-moved-border: #3d5290;
@@ -49,7 +56,14 @@
   --cv-red-border: #e8b4b6; --cv-red-bg-hover: #f6cfd0; --cv-red-border-hover: #d98a8e; --cv-red-fg-hover: #7a1218;
   --cv-red-bg-soft: #fdf1f0; --cv-red-bg-ghost: #f9e6e6; --cv-red-bg-toast: #fdeeee;
   --cv-warn-bg: #fbf0d2; --cv-warn-border: #e3c77a; --cv-warn-fg: #6e4a00;
-  --cv-info-bg: #dfe6fb; --cv-info-fg: #24408f; --cv-info-border: #b4c3ee;
+  /* stage tokens (stage-spec.md §15), light */
+  --cv-bd: #d6d2c6;
+  --cv-st-panel: #efede6; --cv-st-raised: #e6e3da; --cv-st-sel: #dce3f7; --cv-st-term: #fbfaf6;
+  --cv-st-cardr: #f8e6e2; --cv-st-redbg: #f6dcd8; --cv-st-warnbg: #f3e7bf; --cv-st-okbg: #dcf0e4;
+  --cv-on-fg: #f7f5f0; --cv-dim: #4b4d55; --cv-faint: #5c5e66; --cv-acc: #2a48b8; --cv-accfg: #ffffff;
+  --cv-redfg: #8a1b18; --cv-yelfg: #5e4700; --cv-okfg: #15593a;
+  --cv-red: #c9302c; --cv-yel: #8a6700; --cv-green: #1c7d4f; --cv-teal: #0b7285; --cv-violet: #6d3fd0; --cv-grey: #6c6e76;
+  --cv-ctl: #7d7868; --cv-redbd: #b8554e; --cv-warnbd: #8a6f1f; --cv-okbd: #3d8a63;
   --cv-ok-bg: #dcf0e4; --cv-ok-fg: #145837; --cv-ok-border: #86c9a5;
   --cv-accent-hover: #1f3aa8; --cv-accent-bg-hover: #cdd8f5; --cv-on-accent: #ffffff;
   --cv-pin-border: #a9b8ea; --cv-moved-bg: #e9edf9; --cv-moved-border: #8fa3e0;
@@ -863,15 +877,19 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 
 /* Stage layout (docs/design/redesign/round3.md §2): the Line. No transitions. */
 .stage-line { display: flex; flex-direction: row; align-items: center; gap: 16px; height: var(--cv-line-h); flex: none; padding: 0 12px; background: var(--cv-bg-panel); border-bottom: 1px solid var(--cv-border); font-size: var(--cv-fs-sm); white-space: nowrap; overflow: hidden; }
-.stage-badge { flex: none; padding: 2px 8px; border-radius: var(--cv-r-sm); background: var(--cv-accent); color: var(--cv-on-accent); font-family: var(--cv-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; }
+/* mode word: plain bold text, 64 px wide (stage-spec.md §2) */
+.stage-mode { flex: none; width: 64px; font-weight: 700; color: var(--cv-fg); }
 .stage-count { display: flex; flex-direction: row; align-items: center; gap: 6px; flex: none; color: var(--cv-fg-dim); }
 .stage-count b { color: var(--cv-fg); font-weight: 600; }
 .stage-count.dim, .stage-count.dim b { color: var(--cv-fg-faint); }
-.stage-mark { display: block; width: 8px; height: 8px; flex: none; box-sizing: border-box; }
-.stage-mark.needs { background: var(--cv-light-red); border-radius: 1px; }
-.stage-mark.stuck { border: 1.5px solid var(--cv-light-yellow); border-radius: 1px; }
-.stage-mark.moving { background: var(--cv-light-green); border-radius: 50%; }
-.stage-mark.quiet { border: 1.5px solid var(--cv-light-grey); border-radius: 50%; }
+/* marks (stage-spec.md §15): 10 x 10, one node each, borders and radius only */
+.stage-mark { display: block; width: 10px; height: 10px; flex: none; box-sizing: border-box; }
+.stage-mark.asks, .stage-mark.needs { background: var(--cv-red); }
+.stage-mark.stuck { border: 2px solid var(--cv-yel); }
+.stage-mark.moving { background: var(--cv-green); border-radius: 50%; }
+.stage-mark.review { border-top: 2px solid var(--cv-teal); border-bottom: 2px solid var(--cv-teal); }
+.stage-mark.quiet { border: 2px solid var(--cv-grey); border-radius: 50%; }
+.stage-mark.pending { border-left: 2px solid var(--cv-violet); border-right: 2px solid var(--cv-violet); }
 .stage-profile { display: flex; flex-direction: row; align-items: center; gap: 6px; flex: none; color: var(--cv-fg-dim); }
 .stage-profile.on { color: var(--cv-fg); }
 .stage-profile b { color: var(--cv-red-fg); font-weight: 600; }
@@ -887,7 +905,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-use.dim, .stage-use.dim b { color: var(--cv-fg-faint); }
 .stage-use.warn b { color: var(--cv-warn-fg); }
 .stage-use.hot b { color: var(--cv-red-fg); }
-.stage-chip { flex: none; padding: 2px 8px; border-radius: var(--cv-r-sm); background: var(--cv-info-bg); border: 1px solid var(--cv-info-border); color: var(--cv-info-fg); font-size: var(--cv-fs-xs); }
+.stage-chip { flex: none; padding: 2px 8px; border-radius: var(--cv-r-sm); background: var(--cv-st-sel); border: 1px solid var(--cv-ctl); color: var(--cv-fg); font-size: var(--cv-fs-xs); }
 .stage-chip.warn { background: var(--cv-warn-bg); border-color: var(--cv-warn-border); color: var(--cv-warn-fg); }
 .stage-chip.hot { background: var(--cv-red-bg); border-color: var(--cv-red-border); color: var(--cv-red-fg); }
 .stage-chip.dim { background: none; border-color: var(--cv-border-strong); color: var(--cv-fg-faint); }

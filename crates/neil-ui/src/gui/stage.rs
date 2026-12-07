@@ -21,20 +21,20 @@ fn tone_class(t: Tone) -> &'static str {
 
 fn mark_class(k: CountKind) -> &'static str {
     match k {
-        CountKind::Needs => "stage-mark needs",
+        CountKind::Needs => "stage-mark asks",
         CountKind::Stuck => "stage-mark stuck",
         CountKind::Moving => "stage-mark moving",
         CountKind::Quiet => "stage-mark quiet",
     }
 }
 
-/// The Line: mode badge, counts, profiles, next, usage, chips.
+/// The Line: mode word, counts, profiles, next, usage, chips.
 #[component]
 pub fn Line(vm: LineVm, onaction: EventHandler<Action>) -> Element {
     let label = aria_label(&vm);
     rsx! {
         div { class: "stage-line", role: "status", aria_label: "{label}",
-            span { class: "stage-badge", "{vm.mode}" }
+            span { class: "stage-mode", "{vm.mode}" }
             for c in vm.counts.iter().copied() {
                 span {
                     key: "{c.kind.word()}",

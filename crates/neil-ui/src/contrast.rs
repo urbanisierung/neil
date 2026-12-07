@@ -191,6 +191,147 @@ pub fn audit(css: &str, light: bool) -> Vec<Check> {
         .collect()
 }
 
+/// `stage-spec.md` §15, one row per pair: `(text token, grounds it is drawn on, minimum,
+/// expected dark, expected light)`. The expected values are the lowest ratio over the
+/// grounds, as `tokens.cjs` in the mockups prints them. Grounds are `--cv-*` names;
+/// `on-fg` is the inverse kind word (`--bg` text on `--fg`).
+// 3.14 is a contrast ratio (the `ctl` row), not pi.
+#[allow(clippy::approx_constant)]
+#[cfg(test)]
+const STAGE_PAIRS: [(&str, &[&str], f64, f64, f64); 19] = [
+    (
+        "fg",
+        &[
+            "bg",
+            "st-panel",
+            "st-raised",
+            "st-sel",
+            "st-term",
+            "st-cardr",
+        ],
+        7.0,
+        12.82,
+        13.11,
+    ),
+    ("on-fg", &["fg"], 7.0, 15.87, 15.44),
+    (
+        "dim",
+        &[
+            "bg",
+            "st-panel",
+            "st-raised",
+            "st-sel",
+            "st-term",
+            "st-cardr",
+        ],
+        4.5,
+        6.94,
+        6.57,
+    ),
+    (
+        "faint",
+        &[
+            "bg",
+            "st-panel",
+            "st-raised",
+            "st-sel",
+            "st-term",
+            "st-cardr",
+        ],
+        4.5,
+        5.19,
+        5.04,
+    ),
+    (
+        "acc",
+        &["bg", "st-panel", "st-raised", "st-sel", "st-term"],
+        4.5,
+        6.71,
+        6.02,
+    ),
+    ("accfg", &["acc"], 4.5, 8.10, 7.73),
+    (
+        "redfg",
+        &["bg", "st-cardr", "st-redbg", "st-term", "st-panel"],
+        4.5,
+        8.20,
+        7.17,
+    ),
+    (
+        "yelfg",
+        &["bg", "st-warnbg", "st-term", "st-panel"],
+        4.5,
+        10.17,
+        7.15,
+    ),
+    (
+        "okfg",
+        &["bg", "st-okbg", "st-term", "st-panel", "st-raised"],
+        4.5,
+        9.17,
+        6.49,
+    ),
+    (
+        "red",
+        &[
+            "bg",
+            "st-panel",
+            "st-raised",
+            "st-sel",
+            "st-redbg",
+            "st-cardr",
+        ],
+        3.0,
+        4.62,
+        4.10,
+    ),
+    (
+        "yel",
+        &["bg", "st-panel", "st-raised", "st-sel", "st-warnbg"],
+        3.0,
+        8.75,
+        4.07,
+    ),
+    (
+        "green",
+        &["bg", "st-panel", "st-raised", "st-sel"],
+        3.0,
+        6.32,
+        4.00,
+    ),
+    (
+        "teal",
+        &["bg", "st-panel", "st-raised", "st-sel"],
+        3.0,
+        6.38,
+        4.35,
+    ),
+    (
+        "violet",
+        &["bg", "st-panel", "st-raised", "st-sel"],
+        3.0,
+        5.77,
+        5.00,
+    ),
+    (
+        "grey",
+        &["bg", "st-panel", "st-raised", "st-sel"],
+        3.0,
+        3.99,
+        3.96,
+    ),
+    (
+        "ctl",
+        &["bg", "st-panel", "st-raised", "st-sel", "st-cardr"],
+        3.0,
+        3.14,
+        3.44,
+    ),
+    ("redbd", &["bg", "st-cardr", "st-redbg"], 3.0, 3.62, 3.63),
+    ("warnbd", &["bg", "st-warnbg"], 3.0, 3.88, 3.88),
+    ("okbd", &["bg", "st-okbg"], 3.0, 3.74, 3.52),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,22 +341,37 @@ mod tests {
         parse_hex(v).unwrap_or_else(|| panic!("--cv-{k} is not hex: {v}"))
     }
 
-    fn check(css: &str, light: bool, fg: &str, bg: &str, min: f64) {
-        let t = tokens(css, light);
-        let r = ratio(hex(&t, fg), hex(&t, bg));
-        let theme = if light { "light" } else { "dark" };
-        assert!(r >= min, "{theme} {fg} on {bg}: {r:.2} < {min}");
+    #[test]
+    fn stage_pairs_meet_section_15_in_both_themes() {
+        let css = include_str!("../assets/neil.css");
+        for light in [false, true] {
+            let t = tokens(css, light);
+            let theme = if light { "light" } else { "dark" };
+            for (fg, grounds, min, dark, lite) in STAGE_PAIRS {
+                let want = if light { lite } else { dark };
+                let mut lowest = f64::INFINITY;
+                for g in grounds {
+                    let r = ratio(hex(&t, fg), hex(&t, g));
+                    assert!(r >= min, "{theme} --{fg} on --{g}: {r:.2} < {min}");
+                    lowest = lowest.min(r);
+                }
+                assert!(
+                    (lowest - want).abs() <= 0.02,
+                    "{theme} --{fg}: lowest {lowest:.2}, §15 says {want:.2}"
+                );
+            }
+        }
     }
 
     #[test]
-    fn info_and_ok_text_on_their_tints_meet_the_fg_threshold() {
+    fn ok_text_on_its_tint_meets_the_fg_threshold() {
         let css = include_str!("../assets/neil.css");
-        // info text is fg-grade in both themes
-        check(css, false, "info-fg", "info-bg", 7.0);
-        check(css, true, "info-fg", "info-bg", 7.0);
         // light ok-fg is #145837, not round3's #17623f (6.17): darkened to reach 7.
-        check(css, false, "ok-fg", "ok-bg", 7.0);
-        check(css, true, "ok-fg", "ok-bg", 7.0);
+        for light in [false, true] {
+            let t = tokens(css, light);
+            let r = ratio(hex(&t, "ok-fg"), hex(&t, "ok-bg"));
+            assert!(r >= 7.0, "ok-fg on ok-bg: {r:.2} < 7");
+        }
     }
 
     #[test]
@@ -223,16 +379,13 @@ mod tests {
         let css = include_str!("../assets/neil.css");
         for light in [false, true] {
             let t = tokens(css, light);
-            for k in [
-                "info-bg",
-                "info-fg",
-                "info-border",
-                "ok-bg",
-                "ok-fg",
-                "ok-border",
-            ] {
+            for k in ["ok-bg", "ok-fg", "ok-border"] {
                 hex(&t, k);
             }
+            assert!(
+                !t.keys().any(|k| k.starts_with("info-")),
+                "info tokens are gone"
+            );
             assert_eq!(t.get("line-h").map(String::as_str), Some("32px"));
         }
     }
