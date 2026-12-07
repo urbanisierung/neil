@@ -242,6 +242,10 @@ cfg!(
         /// Skip the "approved" precondition of auto-merge (checks must still be green).
         #[serde(default)]
         pub auto_merge_without_review: bool,
+        /// Allow a deliberate, confirmed approve of other people's ready PRs from the PR
+        /// watch list (never automatic). Also needs `[write.approve]`.
+        #[serde(default)]
+        pub approve: bool,
     }
 );
 
@@ -277,6 +281,9 @@ cfg!(
         /// `cloud_discovery`: repositories (`owner/name`) always watched for cloud sessions.
         #[serde(default)]
         pub repos: Vec<String>,
+        /// `pr_watch`: only open PRs carrying this label are listed.
+        #[serde(default)]
+        pub label: String,
         /// `cloud_discovery`: also find repositories from the user's own push events.
         #[serde(default = "d_true")]
         pub scan_account: bool,

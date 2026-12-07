@@ -45,6 +45,33 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
                 ));
             }
         }
+        if s.kind == "pr_watch" {
+            let label_ok = Some(s.label.as_str()).is_some_and(|l| {
+                (1..=50).contains(&l.len())
+                    && !l.starts_with(['-', ' '])
+                    && !l.ends_with(' ')
+                    && l.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b" ._:/+-".contains(&b))
+            });
+            if !label_ok {
+                e.push(ConfigError::invalid(
+                    format!("source[{}].label", s.id),
+                    "pr_watch needs a label: letters, digits, space and ._:/+-, 1-50 chars",
+                ));
+            }
+            if s.repos.is_empty() {
+                e.push(ConfigError::invalid(
+                    format!("source[{}].repos", s.id),
+                    "pr_watch needs at least one owner/name",
+                ));
+            }
+            if s.every_secs < 60 {
+                e.push(ConfigError::invalid(
+                    format!("source[{}].every_secs", s.id),
+                    "pr_watch reads GitHub: at least 60",
+                ));
+            }
+        }
         if s.adopt_max_age_days == 0 {
             e.push(ConfigError::invalid(
                 format!("source[{}].adopt_max_age_days", s.id),

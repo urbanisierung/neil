@@ -36,17 +36,22 @@ fn no_review(r: &Repo) -> bool {
         .is_some_and(|f| f.auto_merge_without_review)
 }
 
-fn clamp_repo(mut r: Repo, policy: String, am: bool, no_rev: bool) -> Repo {
+fn approve(r: &Repo) -> bool {
+    r.review_flow.as_ref().is_some_and(|f| f.approve)
+}
+
+fn clamp_repo(mut r: Repo, policy: String, am: bool, no_rev: bool, appr: bool) -> Repo {
     r.policy = policy;
     if let Some(f) = r.review_flow.as_mut() {
         f.auto_merge = am;
         f.auto_merge_without_review = no_rev && am;
+        f.approve = appr;
     }
     r
 }
 
 /// Per slug: policy may only stay or move to `none`, auto_merge = base && over, and
-/// `auto_merge_without_review` likewise.
+/// `auto_merge_without_review` and `approve` likewise.
 /// Slugs unknown to the base layer get `none` / no auto-merge.
 fn merge_repos(base: Vec<Repo>, over: Vec<Repo>) -> Vec<Repo> {
     let mut out: Vec<Repo> = Vec::new();
@@ -63,6 +68,7 @@ fn merge_repos(base: Vec<Repo>, over: Vec<Repo>) -> Vec<Repo> {
                     p,
                     auto_merge(b) && auto_merge(o),
                     no_review(b) && no_review(o),
+                    approve(b) && approve(o),
                 )
             }
             None => b.clone(),
@@ -71,7 +77,7 @@ fn merge_repos(base: Vec<Repo>, over: Vec<Repo>) -> Vec<Repo> {
     }
     for o in over {
         if !base.iter().any(|b| b.slug == o.slug) {
-            out.push(clamp_repo(o, "none".into(), false, false));
+            out.push(clamp_repo(o, "none".into(), false, false, false));
         }
     }
     out

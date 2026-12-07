@@ -182,6 +182,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `repos.review_flow.steps` | Review steps a pull request must pass. | none |
 | `repos.review_flow.reviewers` | Who reviews a pull request in this repository. | none |
 | `repos.review_flow.auto_merge` | Whether a pull request merges by itself once it passes. | `false` |
+| `repos.review_flow.approve` | Allow a confirmed approve of other people's ready watched PRs; never automatic. | `false` |
 | `repos.review_flow.auto_merge_without_review` | Allow auto-merge without an approving review (checks must still be green). | `false` |
 | `environments.id` | Short name of a place sessions run in. | implicit `default` |
 | `environments.cloud_env_id` | The Claude cloud environment behind that name. | Claude's own default |
@@ -213,9 +214,10 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `light.rank` | Which status colour wins when a group mixes several, worst first. | red ... grey |
 | `overlay.allow` | Personal marks you may put on a session. | `pin, mute, note, snooze` |
 | `source.id` | Short name of an outside feed Neil reads (pull requests). | none |
-| `source.kind` | The kind of outside feed: `github_pr`, `cloud_discovery` or `cloud_api`. | none |
+| `source.kind` | The kind of outside feed: `github_pr`, `cloud_discovery`, `cloud_api` or `pr_watch`. | none |
 | `source.every_secs` | How often Neil reads that feed. | `60` |
-| `source.repos` | `cloud_discovery`: repositories (owner/name) always watched for cloud sessions. | none |
+| `source.label` | `pr_watch`: list only open pull requests with this label. | none |
+| `source.repos` | Repositories (owner/name) to watch, for `cloud_discovery` or `pr_watch`. | none |
 | `source.scan_account` | `cloud_discovery`: also find repositories from your own push events. | `true` |
 | `source.all_branches` | `cloud_discovery`: not implemented yet. | `false` |
 | `source.adopt_max_age_days` | Cloud sources: older sessions are not added; finished adopted ones are archived. | `3` |

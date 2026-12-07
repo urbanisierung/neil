@@ -33,6 +33,7 @@ fn flow(steps: &[&str], auto: bool) -> ReviewFlow {
         reviewers: vec!["octo".into()],
         auto_merge: auto,
         auto_merge_without_review: false,
+        approve: false,
     }
 }
 fn snap() -> PrSnapshot {

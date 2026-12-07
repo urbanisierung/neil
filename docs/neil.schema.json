@@ -1308,6 +1308,13 @@
     "ReviewFlow": {
       "additionalProperties": false,
       "properties": {
+        "approve": {
+          "default": false,
+          "description": "Allow a confirmed approve of other people's ready watched PRs; never automatic.",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "advanced"
+        },
         "auto_merge": {
           "default": false,
           "description": "Whether a pull request merges by itself once it passes.",
@@ -1484,14 +1491,21 @@
           "x-neil-tier": "later"
         },
         "kind": {
-          "description": "The kind of outside feed: `github_pr`, `cloud_discovery` or `cloud_api`.",
+          "description": "The kind of outside feed: `github_pr`, `cloud_discovery`, `cloud_api` or `pr_watch`.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "label": {
+          "default": "",
+          "description": "`pr_watch`: list only open pull requests with this label.",
           "type": "string",
           "x-neil-default": "none",
           "x-neil-tier": "later"
         },
         "repos": {
           "default": [],
-          "description": "`cloud_discovery`: repositories (owner/name) always watched for cloud sessions.",
+          "description": "Repositories (owner/name) to watch, for `cloud_discovery` or `pr_watch`.",
           "items": {
             "type": "string"
           },
