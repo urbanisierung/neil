@@ -266,7 +266,7 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
             file.as_deref(),
             cli.config.as_deref(),
         )),
-        Some(Cmd::Config(ConfigCmd::Agent { request })) => {
+        Some(Cmd::Config(ConfigCmd::Agent { model, request })) => {
             let env = |k: &str| std::env::var_os(k);
             let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
             let profile = w.orchestrator.active_profile();
@@ -277,6 +277,7 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
                 &profile,
                 neil_core::config::user_config_path(&env),
                 std::env::current_exe().ok().as_deref(),
+                model.as_deref(),
             )
             .map_err(|e| anyhow::anyhow!(e))?;
             let id = w.orchestrator.spawn(plan.req).await?;
@@ -440,6 +441,7 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
                 agent,
                 extra_root: None,
                 allowed_tools: Vec::new(),
+                model: None,
             };
             let id = w.orchestrator.spawn(req).await?;
             println!("{id}");

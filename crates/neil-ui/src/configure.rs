@@ -183,10 +183,21 @@ pub fn agent_prompt(target: &Path, exe: Option<&Path>, user_request: Option<&str
     neil_runner::Redactor::default().redact(&p)
 }
 
+/// The model a "Configure with agent" session runs: the one-off override (`--model`), else
+/// `config_agent.model`. Blank values count as unset; `None` leaves claude on its own default.
+pub fn agent_model(cfg: &Config, over: Option<&str>) -> Option<String> {
+    over.map(str::trim)
+        .filter(|m| !m.is_empty())
+        .or_else(|| Some(cfg.config_agent.model.trim()).filter(|m| !m.is_empty()))
+        .map(str::to_string)
+}
+
 /// "Configure with agent": a local session of `profile` in the config dir that has the agent
 /// guide and the person's request (if any) as its first message. Same safety net as
 /// [`plan`]; the profile's permission mode applies, plus a per-spawn allow rule for
-/// `<exe> config` only ([`config_allow_rule`]).
+/// `<exe> config` only ([`config_allow_rule`]). It starts claude with `--model`
+/// ([`agent_model`]: `model_override`, else `config_agent.model`) for this session only, and
+/// the title names the model. opencode would ignore the model; this session is always claude.
 ///
 /// # Errors
 /// No config location, or the snapshot failed.
@@ -196,10 +207,17 @@ pub fn plan_agent(
     profile: &str,
     target: Option<PathBuf>,
     exe: Option<&Path>,
+    model_override: Option<&str>,
 ) -> Result<Plan, String> {
     let (target, dir, snapshot) = prepare(target)?;
     let task = agent_prompt(&target, exe, user_request);
-    let mut req = request(task, "Configure Neil (agent)".into(), cfg, profile, dir);
+    let model = agent_model(cfg, model_override);
+    let title = match &model {
+        Some(m) => format!("Configure Neil (agent · {m})"),
+        None => "Configure Neil (agent)".to_string(),
+    };
+    let mut req = request(task, title, cfg, profile, dir);
+    req.model = model;
     req.allowed_tools = exe.and_then(config_allow_rule).into_iter().collect();
     Ok(Plan { req, snapshot })
 }
@@ -250,6 +268,7 @@ mod tests {
             "x",
             Some(t.clone()),
             Some(exe),
+            None,
         )
         .unwrap();
         assert!(p.req.task.contains("only acme/api"));
@@ -258,7 +277,7 @@ mod tests {
         assert!(p.req.task.starts_with(AGENT_GUIDE.lines().next().unwrap()));
         assert_eq!(p.req.location, Some(neil_core::Location::Local));
         assert_eq!(p.req.extra_root.as_deref(), t.parent());
-        let none = plan_agent(None, &Config::default(), "x", Some(t), None).unwrap();
+        let none = plan_agent(None, &Config::default(), "x", Some(t), None, None).unwrap();
         assert!(none.req.task.contains("Ask the person"));
     }
 
@@ -294,12 +313,20 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let t = d.path().join("neil.toml");
         let exe = Path::new("/opt/my neil/bin/neil");
-        let p = plan_agent(None, &Config::default(), "x", Some(t.clone()), Some(exe)).unwrap();
+        let p = plan_agent(
+            None,
+            &Config::default(),
+            "x",
+            Some(t.clone()),
+            Some(exe),
+            None,
+        )
+        .unwrap();
         assert_eq!(
             p.req.allowed_tools,
             ["Bash(/opt/my neil/bin/neil config:*)"]
         );
-        let n = plan_agent(None, &Config::default(), "x", Some(t.clone()), None).unwrap();
+        let n = plan_agent(None, &Config::default(), "x", Some(t.clone()), None, None).unwrap();
         assert!(n.req.allowed_tools.is_empty());
         let g = plan(None, &Config::default(), "x", Some(t), &Origins::default()).unwrap();
         assert!(g.req.allowed_tools.is_empty());
@@ -309,6 +336,37 @@ mod tests {
         );
         assert!(config_allow_rule(Path::new("neil")).is_none());
         assert!(config_allow_rule(Path::new("/a,b/neil")).is_none());
+    }
+
+    #[test]
+    fn agent_model_from_config_then_flag_and_shown_in_title() {
+        let d = tempfile::tempdir().unwrap();
+        let t = d.path().join("neil.toml");
+        let mut cfg = Config::default();
+        let p = plan_agent(None, &cfg, "x", Some(t.clone()), None, None).unwrap();
+        assert_eq!(p.req.model.as_deref(), Some("haiku"));
+        assert!(p.req.title.as_deref().unwrap().contains("haiku"));
+        cfg.config_agent.model = "opus".into();
+        let p = plan_agent(None, &cfg, "x", Some(t.clone()), None, None).unwrap();
+        assert_eq!(p.req.model.as_deref(), Some("opus"));
+        let p = plan_agent(None, &cfg, "x", Some(t.clone()), None, Some(" sonnet ")).unwrap();
+        assert_eq!(p.req.model.as_deref(), Some("sonnet"));
+        assert_eq!(
+            p.req.title.as_deref(),
+            Some("Configure Neil (agent · sonnet)")
+        );
+        let p = plan_agent(None, &cfg, "x", Some(t), None, Some("  ")).unwrap();
+        assert_eq!(p.req.model.as_deref(), Some("opus"));
+        // the other Configure plan never sets a model
+        let g = plan(
+            None,
+            &cfg,
+            "x",
+            Some(d.path().join("n2.toml")),
+            &Origins::default(),
+        )
+        .unwrap();
+        assert!(g.req.model.is_none());
     }
 
     #[test]

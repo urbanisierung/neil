@@ -55,6 +55,8 @@ neil config explain workflow.step.kind
    is written.
 4. If `ok` is `false`, fix each error. Use its `path` and `hint`, and run
    `neil config explain <path>` when the hint names it. Go back to step 3.
+   If `neil config check` still fails after two attempts, stop. Tell the person to start a
+   new session with `neil config agent --model sonnet`. Do not retry in a loop.
 5. When `ok` is `true`, copy the candidate over the user config. Then run
    `neil config check --json` on the real layers.
 
@@ -211,3 +213,5 @@ Put this in a `CLAUDE.md` (yours, not one in a shared repository) or use the ski
 ## Started by Neil
 
 `neil config agent [REQUEST…]` and the palette item "Configure with agent" start a local session in the user config directory with this guide as the first message. The prompt names the absolute path of the `neil` binary: use it when `neil` is not on `PATH`. The permission mode is the profile's, so the person approves edits and other commands as usual. Only `<neil binary> config …` is pre-allowed for this one session (`--allowedTools "Bash(<neil binary> config:*)"`), so call neil by exactly that path and no other way.
+
+Neil starts this session with `--model <m>`: `config_agent.model` (default `haiku`), or the one-off `neil config agent --model <m>`. The model is in the session title. Only this session gets the flag; opencode ignores it. If `neil config check` fails twice, tell the person to re-run with `--model sonnet`. Neil never switches the model for you.

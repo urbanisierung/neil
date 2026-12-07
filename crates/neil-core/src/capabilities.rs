@@ -1049,7 +1049,7 @@ pub static ALL: &[Capability] = &[
         title: "Global settings",
         summary: "Where Neil keeps its data, how many sessions run at once, and which programs it calls.",
         category: Category::Data,
-        sections: &["global"],
+        sections: &["global", "config_agent"],
         files: &[ConfigFile::NeilToml],
         commands: &[],
         docs: "docs/CONFIG.md",

@@ -138,6 +138,20 @@
       },
       "type": "object"
     },
+    "ConfigAgentCfg": {
+      "additionalProperties": false,
+      "description": "`[config_agent]`: the model \"Configure with agent\" (`neil config agent`) starts claude\nwith. User layer only; applied without restart.",
+      "properties": {
+        "model": {
+          "default": "haiku",
+          "description": "The Claude model for Configure with agent (`--model` overrides once).",
+          "type": "string",
+          "x-neil-default": "`haiku`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
     "Defaults": {
       "additionalProperties": false,
       "properties": {
@@ -2864,6 +2878,12 @@
       "$ref": "#/$defs/Bridges",
       "default": {},
       "description": "Removed bridges; accepted and ignored so older files still load."
+    },
+    "config_agent": {
+      "$ref": "#/$defs/ConfigAgentCfg",
+      "default": {
+        "model": "haiku"
+      }
     },
     "diary": {
       "$ref": "#/$defs/DiaryCfg",

@@ -1773,6 +1773,7 @@ fn Main() -> Element {
                             &profile,
                             target,
                             std::env::current_exe().ok().as_deref(),
+                            None,
                         ),
                     };
                     match planned {

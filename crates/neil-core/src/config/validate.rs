@@ -513,6 +513,12 @@ fn validate_hub(cfg: &Config, e: &mut Vec<ConfigError>) {
             "must be more than 0",
         ));
     }
+    if cfg.config_agent.model.trim().is_empty() {
+        e.push(ConfigError::invalid(
+            "config_agent.model",
+            "must not be empty",
+        ));
+    }
     let o = &cfg.organize;
     if o.model.trim().is_empty() {
         e.push(ConfigError::invalid("organize.model", "must not be empty"));

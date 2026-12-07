@@ -139,6 +139,7 @@ impl Host for WfHost {
                 agent: r.agent,
                 extra_root: None,
                 allowed_tools: Vec::new(),
+                model: None,
             })
             .await
             .map(|id| id.to_string())

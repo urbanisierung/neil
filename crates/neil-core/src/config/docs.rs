@@ -296,6 +296,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("organize.budget_usd", "Most US dollars one naming or grouping run may spend.", "`0.01`", L, None, FieldKind::Float),
     f("organize.max_per_day", "Most cheap-model runs per day, naming and grouping together (one shared cap).", "`100`", L, None, FieldKind::Int { min: 0, max: 100_000 }),
     f("shell.history", "Record commands typed in session shells (bash, zsh, fish; redacted, local only).", "`true`", L, None, FieldKind::Bool),
+    f("config_agent.model", "The Claude model for Configure with agent (`--model` overrides once).", "`haiku`", L, None, FieldKind::Text),
 ];
 
 /// Keys with no form editor, each with the reason (checked against `FIELDS` by tests).

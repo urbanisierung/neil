@@ -558,6 +558,19 @@ impl Default for ShellCfg {
     }
 }
 cfg!(
+    /// `[config_agent]`: the model "Configure with agent" (`neil config agent`) starts claude
+    /// with. User layer only; applied without restart.
+    pub struct ConfigAgentCfg {
+        #[serde(default = "d_haiku")]
+        pub model: String,
+    }
+);
+impl Default for ConfigAgentCfg {
+    fn default() -> Self {
+        Self { model: d_haiku() }
+    }
+}
+cfg!(
     pub struct WizardStep {
         pub ask: String,
         pub kind: String,
@@ -803,6 +816,7 @@ pub struct Config {
     pub diary: DiaryCfg,
     pub organize: OrganizeCfg,
     pub shell: ShellCfg,
+    pub config_agent: ConfigAgentCfg,
 }
 
 /// Event kinds a native notification can announce (`[notify.kinds.<kind>]`).

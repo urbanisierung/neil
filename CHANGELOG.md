@@ -14,6 +14,7 @@ All notable changes to this project are documented here.
 
 ### Agents
 
+- "Configure with agent" runs on a cheap model: new `[config_agent] model` (default `haiku`) and `neil config agent --model <m>` (one session only; the title shows the model). If `neil config check` fails twice, the agent tells you to re-run with `--model sonnet`.
 - Config spec for agents: `neil config schema --format json-schema` prints the JSON Schema (draft 2020-12) of `neil.toml` and of workflow files, generated from the real types by the new `neil-schema` crate (schemars derives behind a `schema` feature, not linked into the binary) and committed as `docs/neil.schema.json`; a test fails when it is stale and checks the example configs, workflows and guide snippets against it.
 - `neil config explain <key>` adds type, allowed values, keys, required keys, step-kind variants and a TOML example; it also explains sections and workflow keys (`subscription`, `source.kind`, `workflow.step`).
 - `neil config check --json` (errors with `path`, `message`, `hint`) and `--file <candidate>` (dry run in place of your user config, or a workflow file).

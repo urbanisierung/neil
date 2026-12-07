@@ -95,6 +95,39 @@ async fn allowed_tools_only_for_the_spawn_that_asks() {
 }
 
 #[tokio::test]
+async fn model_only_for_the_spawn_that_asks() {
+    let root = tempfile::tempdir().unwrap();
+    let h = harness(cfg_with(root.path()), vec![]);
+    let mut r = local(root.path());
+    r.model = Some("sonnet".into());
+    r.allowed_tools = vec!["Bash(/x/neil config:*)".into()];
+    let id = h.o.spawn(r).await.unwrap();
+    let plain = h.o.spawn(local(root.path())).await.unwrap();
+    let args = |i| {
+        h.fake
+            .spawned()
+            .into_iter()
+            .find(|s| s.session_id == i)
+            .unwrap()
+            .extra
+            .args
+    };
+    // --model comes before the variadic --allowedTools
+    assert_eq!(
+        args(id.clone()),
+        [
+            "--session-id",
+            id.as_str(),
+            "--model",
+            "sonnet",
+            "--allowedTools",
+            "Bash(/x/neil config:*)"
+        ]
+    );
+    assert_eq!(args(plain.clone()), ["--session-id", plain.as_str()]);
+}
+
+#[tokio::test]
 async fn recover_marks_resumable_and_resume_uses_claude_resume() {
     let root = tempfile::tempdir().unwrap();
     let h = harness(cfg_with(root.path()), vec![]);

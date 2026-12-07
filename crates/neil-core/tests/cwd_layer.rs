@@ -57,6 +57,7 @@ const DENIED: &[(&str, &str)] = &[
     ("[diary]\nsummary_model = \"opus\"\n", "diary"),
     ("[organize]\nnaming = true\n", "organize"),
     ("[shell]\nhistory = false\n", "shell"),
+    ("[config_agent]\nmodel = \"opus\"\n", "config_agent"),
     ("[surface.web]\nenabled = true\nport = 8080\n", "surface"),
     ("[[bind]]\nkey = \"j\"\naction = \"kill\"\n", "bind"),
     (
