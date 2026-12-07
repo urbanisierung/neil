@@ -1,7 +1,11 @@
 # Stage layout — implementation plan
 
-Spec: `round3.md`. Reasons: `round1.md`, `round2.md`. Mockups:
-`mockups/round2/`.
+Spec: `round3.md` as amended by `round4.md` and `round5.md`. Where they
+differ, the later round wins. Reasons: `round1.md`, `round2.md`, `scores.md`.
+Mockups: `mockups/round5/` (Chrome, Blitz, Blitz light).
+
+Rewritten for round 5. Phase 1 is done and committed. Daily use is reached
+after phase 3. What left the plan with rounds 4 and 5 is listed at the end.
 
 ## 0. Ground rules
 
@@ -36,196 +40,252 @@ reducers with many cases); **S** = Sonnet (well-specified components, tests,
 wiring); **H** = Haiku (mechanical: constants, CSS from the token table, docs,
 shot scripts).
 
-## Phase 1 — switch and skeleton
+## Safety invariants and their tests
+
+Ids are those of `round5.md` §13. Every invariant is one named test (or
+test group) in `crates/neil-ui/tests/stage_safety.rs` or
+`tests/stage_registry.rs`. The column "lands in" is always a phase before
+the first code that could break it ("guards"). A phase does not start until
+the tests that guard it are merged and green on both layouts.
+
+The harness (task 1.7) drives the real reducer: fixture + key stream in,
+backend commands and mode out. It needs no stage code, so it can be written
+first.
+
+| Id | Test name | Lands in | Guards code of |
+|----|-----------|----------|----------------|
+| I1 | `answers_leave_only_from_a_stage_session_item` | 1.7 | 2 (stage reducer), 3 (menu, lenses), 4 (short pane) |
+| I2 | `enter_never_sends_without_a_drawn_selection` | 1.7 | 2, 4 |
+| I5 | `digits_only_select` | 1.7 | 2, 3 |
+| I6 | `app_driven_change_holds_for_800ms` (stage, advance, resolve elsewhere) | 1.7 | 2 |
+| I7 | `fuzz_no_outside_effect_without_own_key_and_confirm` (random key streams; tightened to "the same key again" with 2.5) | 1.7 | 2, 3, 5 |
+| I9 | `approve_is_sha_pinned_not_own_not_unattended` | 1.7 (classic path), extended 4.9 | 5 |
+| I10 | `line_never_shows_question_or_command_text` | done in 1.4; extended to strip and notice in 3.10 | 2, 4 |
+| I14 | `gui_holds_no_pty_handle`, `app_events_never_resize_a_pty` | 1.7 | 2 (terminal in a pane), 4 |
+| I15 | `cloud_command_is_pasted_never_run` | 1.7 | 2, 5 |
+| I16 | `counts_agree` (property: Line total = queue length; kinds and states sum; `+n` = total − on stage − shown) | 1.7 | 2, 3 |
+| I3 | `selection_lives_for_one_key` | 2.3, before 2.4 | 3, 4 |
+| I4 | `stray_key_turns_answer_keys_off` | 2.3, before 2.4 | 3, 4 |
+| I8 | `confirm_takes_the_asking_key_and_ignores_y_n_enter` | 2.3, before 2.5 | 3 (bulk confirm), 5 (approve, rerun, discard) |
+| I17 | `no_false_all_clear` (empty, filter hides, sources down) | 2.3, before 2.8 | 3 |
+| I12 | `menu_scope_binds_no_plain_key` | 2.10 | 3 (menu) |
+| I13 | `one_chord_one_action_per_scope`, `same_verb_across_object_scopes` | 2.10 | 3, 5 |
+| — | `terminal_scope_reserves_exactly_six_chords` | 2.10 | 3, 4 |
+| I11 | `app_never_gives_keys_to_a_terminal` (fuzz: terminal focus begins only on a key or click event) | 3.10 | 4 (panes, strip, short pane) |
+| I6 | `strip_rename_holds_its_chords` | 3.10 | 4 |
+| I9 | `approve_from_stage_and_lens_same_gate` | 4.9 | 5 |
+
+## Phase 1 — switch and skeleton (done)
 
 Goal: `layout = "stage"` starts, shows the Line and the classic center pane
 under it. Nothing else changes.
 
+| # | Task | Files | Model | State |
+|---|------|-------|-------|-------|
+| 1.1 | Config key `global.layout`, default, validation, schema, docs | `crates/neil-core/src/config/`, `docs/neil.schema.json`, `docs/CONFIG.md` | H | done |
+| 1.2 | `LayoutKind` in `UiState`; `NEIL_LAYOUT` override; hot-reload | `neil-ui/src/model.rs`, start path | S | done (b42d734) |
+| 1.3 | Width classes for stage | `neil-ui/src/stage/fit.rs` | S | done (b42d734) |
+| 1.4 | `LineVm` with drop order, redaction, bench @2000 | `neil-ui/src/stage/line.rs`, `tests/stage_line.rs` | F | done (662fccd) |
+| 1.5 | GUI: `Line` over the classic center; `.stage-*` CSS, tokens; shot 300 | `gui/app.rs`, `gui/stage.rs`, `assets/neil.css` | S | done (29b1293) |
+| 1.6 | Contrast tests for the new tokens | `neil-ui/src/contrast.rs` | H | done |
+| 1.7 | Safety harness and the ten guards marked "1.7" above. Tests only. Fixture: 2,000 sessions, 75 queue items (the mockup fixture, `mockups/round5/data.cjs`, ported). | new `neil-ui/tests/stage_safety.rs`, `tests/support/stage_fixture.rs` | F | open; first |
+
+1.7 is new in this plan. It adds no product code and must merge before
+phase 2 starts.
+
+## Phase 2 — Triage for sessions
+
+Goal: the stage shows the head of the queue. A session question is answered
+with the guards of `round5.md` §2. A session opens in one pane with its
+terminal. The way back after an answer exists.
+
 | # | Task | Files | Model |
 |---|------|-------|-------|
-| 1.1 | Config key `global.layout`, default, validation, schema, docs | `crates/neil-core/src/config/{schema.rs,defaults.toml,validate.rs}`, `docs/neil.schema.json`, `docs/CONFIG.md` | H |
-| 1.2 | `LayoutKind` in `UiState`; `NEIL_LAYOUT` override; hot-reload | `neil-ui/src/model.rs`, `apps/neil-desktop` start path | S |
-| 1.3 | Width classes for stage (`compact/narrow/mid/wide`, pane max, right column, list columns) next to `view::fit` | `neil-ui/src/view.rs`, new `neil-ui/src/stage/fit.rs` | S |
-| 1.4 | `LineVm` (mode, counts, profiles, next, usage, chips, drop order) from existing `TopBar`, `needs`, `vitals` | new `neil-ui/src/stage/line.rs`; tests `tests/stage_line.rs` | F |
-| 1.5 | GUI: branch at the body in `gui/app.rs` (≈ line 3101): stage shell = `Line` + existing center; CSS block `.stage-*`, new tokens | `neil-ui/src/gui/app.rs`, new `gui/stage.rs`, `assets/neil.css` | S |
-| 1.6 | Contrast tests for new tokens, both themes | `neil-ui/src/contrast.rs` | H |
+| 2.1 | Bring phase 1 code to rounds 4 and 5: width classes (compact < 900, narrow 900–1099; lens columns = floor((w − 360) / 330)); `LineVm` gets total + oldest, kind counts (PR, run, config, Neil), review, the word `asks`, `+n`, filter chip with the hidden count, new drop order; tokens: `--teal`, inverse kind word, remove the `info` tokens; marks 10 px, six shapes | `stage/fit.rs`, `stage/line.rs`, `gui/stage.rs`, `neil.css`, `contrast.rs`, `tests/stage_line.rs` | S |
+| 2.2 | `queue.rs`: items from sessions (ask, permission, run-locally, stuck); rank = wait × weight; pinned first; snoozed and muted out; a skipped item goes to the end and still counts; recomputed on data change only | new `stage/queue.rs`; `tests/stage_queue.rs` (golden order for the 75-item fixture; no starvation property) | F |
+| 2.3 | Tests first: I3, I4, I8, I17 against the reducer interface of 2.4 (written red, merged with 2.4–2.8) | `tests/stage_safety.rs` | F |
+| 2.4 | `StageVm`, `Pane`, `ObjectRef`, `back` (8 deep, with `term_focus`); actions `StageNext`, `StageBack`, `StageOpen`; answer path: nothing selected at start, R1 one-key selection, R2 stray-key lock, "Will send" text, not-sent, answered-elsewhere; advance on delivery; `ui.advance` | new `stage/mod.rs`, `actions.rs`, `keymap.rs`, `prefs.rs` | F |
+| 2.5 | Confirm dialog takes the asking key (R3); archive and terminate confirm on the stage | `actions.rs`, existing confirm model, `gui/widgets.rs` | F |
+| 2.6 | `Pane` component: head (with "here because"), main column (recap, tail), right column (facts, changed, up next, decision card from the real answer set, up to nine options, cut rules), `ActionRow` from one chip list per object kind, chips dropped whole with `(+n)` | `gui/stage.rs`, `gui/inspector.rs` (export blocks), `hints.rs` | S |
+| 2.7 | Recovery: notice after a send; `Esc` to the handled state; `ui.handled` (20 entries, no question text); `Ctrl+Z` stack of eight housekeeping acts, live in the hold; `ui.last_stage` | `stage/mod.rs`, `actions.rs`, `prefs.rs`, `neil-storage` if needed | F |
+| 2.8 | Stage states without an item: all clear (digest, moving now, start chips), filter hides the queue (`Filtered`), all sources down (`Stale`, answers off), the only item skipped | new `stage/clear.rs`, `gui/stage.rs` | S |
+| 2.9 | A session in one pane with its terminal: existing terminal and shell tabs re-parented; one grid per session; resize only on user acts, debounced 150 ms; terminal ended state | `view.rs` (`term_grid`), `gui/terminal.rs` | F |
+| 2.10 | Registry tests I12, I13 and the terminal-scope test, against the current registry (guards for phase 3) | new `tests/stage_registry.rs` | S |
+| 2.11 | Release-ui test: item A → item B of the same kind redraws the pane | gui test module | S |
+| 2.12 | Renderer probe: the app with `NEIL_LAYOUT=stage` on `neil demo`, Triage at 2,000 sessions: frame time, idle CPU, RSS into `docs/BENCHMARKS.md` | `perf.yml` probe, `benches/budgets.rs` | S |
 
-Tests: `LineVm` drop order per width; zero counts stay; no question text in
-`next`; switch round-trips through config reload.
-Bench: add `line view-model @2000` to `benches/budgets.rs` inside the 2 ms
-frame case.
-Shots: `300-stage-skeleton.png`.
-
-## Phase 2 — queue and Triage for sessions
-
-Goal: the stage shows the head of the queue; session questions can be answered
-with the same guard as today.
-
-| # | Task | Files | Model |
-|---|------|-------|-------|
-| 2.1 | `queue.rs`: `QueueItem { kind, key, wait, weight, profile }`, build from sessions only (asks, permissions, run-locally, stuck); order per `round3.md` §4.3; skip / handed-off / snooze sets | new `neil-ui/src/stage/queue.rs`, uses `needs.rs`, `inbox.rs`; tests `tests/stage_queue.rs` | F |
-| 2.2 | `StageVm`, `Pane`, `ObjectRef`, `back` stack; reducer actions `StageNext`, `StagePrev`, `StageBack`, `StageOpen(ObjectRef)` | new `neil-ui/src/stage/mod.rs`, `actions.rs`, `keymap.rs`, `registry.rs` | F |
-| 2.3 | Triage rules: never swap by itself; `sent ✓` hold; advance after delivery; resolved-elsewhere strip; auto-advance pref default on for stage | `actions.rs`, `stage/mod.rs`, `prefs.rs` | F |
-| 2.4 | `Pane` component: head, body (existing terminal / brief / decision card), right column (existing inspector blocks via `paging.rs`), `ActionRow` (from `hints.rs` fit) | `gui/stage.rs`, `gui/inspector.rs` (export blocks), `gui/widgets.rs` | S |
-| 2.5 | All-clear stage: digest from `updates.rs` + feed unread since last focus; moving-now rows; start chips | new `neil-ui/src/stage/clear.rs`, `gui/stage.rs` | S |
-| 2.6 | Terminal grid rule: one grid per session; resize only on user acts, debounced 150 ms | `neil-ui/src/view.rs` (`term_grid`), `gui/terminal.rs` | F |
-| 2.7 | Release-ui test: item A → item B of the same kind redraws the pane | `neil-ui/src/gui/` test module | S |
-
-Tests (safety): answer only from a session item on stage; `Enter` first press
-never sends; digit only selects; guard 0.8 s after any app-driven move; no
-advance on "not sent"; queue order golden for a 60-item fixture; weighted wait
-has no starvation (property test: every item reaches the head in bounded
-time).
-Bench: `queue build + order @2000 sessions / 60 items` < 500 µs; inside the
+Tests: the guards of 1.7 stay green; I3, I4, I8, I17; queue order golden;
+hold after every app-driven change; no advance on "not sent"; `Ctrl+Z`
+restores item, position and stage; handled list holds no question text.
+Bench: `queue build + order @2000 sessions / 75 items` < 500 µs, inside the
 2 ms frame case.
-Shots: `301-triage-ask`, `302-triage-permission`, `303-all-clear`,
-`304-resolved-elsewhere`.
+Shots: `301-triage-ask`, `302-triage-options-selected`, `303-all-clear`,
+`304-answered-elsewhere`, `305-not-sent`, `306-stray-key-lock`,
+`307-handled`, `308-filtered`, `309-stale`.
 
-## Phase 3 — menu, command field, scopes
+## Phase 3 — menu, Queue lens, Sessions lens
 
-Goal: everything reachable in two keys; old chords still work.
-
-| # | Task | Files | Model |
-|---|------|-------|-------|
-| 3.1 | Registry: menu group + menu key per action; `Scope` resolves from the focused object kind; new ids `queue`, `workflows`, `artifacts`, `notices`; `[[bind]] view=` unchanged | `registry.rs`, `keymap.rs`; `tests/registry_golden.rs` | F |
-| 3.2 | `Mode::Menu`; `,` and `Ctrl+Shift+Space` (kept in terminal focus: `termkeys.rs`); unbound key falls into the command field | `model.rs`, `actions.rs`, `termkeys.rs`, `keymap.rs` | F |
-| 3.3 | `Menu` component (four columns from the registry) | `gui/stage.rs`, `neil.css` | S |
-| 3.4 | Command field in the Line: palette input and results re-parented; `/` binding in stage layout | `gui/app.rs`, `palette.rs` (no logic change) | S |
-| 3.5 | Help first page = menu content; `.` all-actions list uses object scope | `help.rs` | S |
-| 3.6 | Ledger period keys `[` `]` in stage layout | `views/ledger/mod.rs`, registry | H |
-
-Tests: every registry action is reachable by menu, object key, or command
-field (golden); no menu key collides inside a group; terminal focus passes all
-keys but the reserved set; docs test `tests/docs_ux.rs` gets a stage section.
-Shots: `305-menu`, `306-command-field`.
-
-## Phase 4 — lenses
-
-Goal: every classic view has a lens; marks, bulk, groups work.
+Goal: everything is reachable. After this phase the Stage layout can be
+used for daily work with one pane.
 
 | # | Task | Files | Model |
 |---|------|-------|-------|
-| 4.1 | Column flow: `fleet_window_cols(rows, height, top, cols)` greedy fill over mixed 24/40 rows, one offset | `view.rs`; tests `tests/stage_lens.rs` | F |
-| 4.2 | `LensVm` trait over `rail.rs` rows and the `views/*` row models; lens head; filter chip | new `neil-ui/src/stage/lens.rs` | F |
-| 4.3 | `LensList` + `Peek` components; Sessions lens (columns layout) | new `gui/lens.rs`, `gui/rail.rs` (row reuse) | S |
-| 4.4 | Hub views as lenses: PRs, Feed (+ updates, routines), Ledger, Diary, Settings through the existing `ViewScreen` body inside a pane | `gui/views/mod.rs`, `views/mod.rs` | S |
-| 4.5 | Queue lens (buckets, marks, bulk snooze/mute, peek) | `stage/queue.rs`, `gui/lens.rs` | S |
-| 4.6 | Sessions lens by-state layout and table layout (`v`) | `stage/lens.rs`, `organize.rs` (group-by state exists) | S |
-| 4.7 | Artifacts and Notices lenses from the drawer / overlay models | `stage/lens.rs` | S |
-| 4.8 | Aliases: `Ctrl+1..6`, `Shift+U/I/W/N`, `Ctrl+Shift+A` open the lens | `registry.rs` | H |
-| 4.9 | Release-ui test: lens A → lens B, lens → object → back all redraw | gui test module | S |
+| 3.1 | Registry: key classes of `round5.md` §1.2; `Alt` chords for lenses and panes; `Scope` from the focused object kind; verb and risk tags per action; `[[bind]] view=` unchanged | `registry.rs`, `keymap.rs`; `tests/registry_golden.rs` | F |
+| 3.2 | The menu: `Mode::Menu` is the palette input with the map as its empty state; `,`, `Ctrl+P`, `Ctrl+Shift+Space` (kept in terminal focus: `termkeys.rs`); the map lists only chords with a modifier and is generated from the registry | `model.rs`, `actions.rs`, `termkeys.rs`, `palette.rs` (no search change) | F |
+| 3.3 | `Menu` component: find field, band, three map columns, name list | `gui/stage.rs`, `neil.css` | S |
+| 3.4 | Column flow: `lens_window(rows, height, cols)` greedy fill of 24 px lines, one offset; fold lines and repository heads are lines | `view.rs`; `tests/stage_lens.rs` (no line lost or doubled under paging: property) | F |
+| 3.5 | `LensVm` over `rail.rs` rows; lens head with the line / session wording; filter; `/` finds inside the pane | new `stage/lens.rs` | F |
+| 3.6 | `LensList` and `Peek`; Sessions lens by repository: state counts in the head, asks and stuck as one fold line, stale fold (`ui.stale_days`), `Space` on a fold marks all in it, `Shift`+click range | new `gui/lens.rs`, `gui/rail.rs` (row reuse), `bulk.rs` | S |
+| 3.7 | Queue lens: rank order, position, "why here", Handled bucket, marks, bulk snooze and mute, bulk confirm with the list | `stage/queue.rs`, `gui/lens.rs` | S |
+| 3.8 | Hub views as lenses: PRs, Feed, Ledger, Diary, Settings through the existing `ViewScreen` body inside a pane; settings draft kept on leaving, `settings: unsaved` chip | `gui/views/mod.rs`, `views/mod.rs` | S |
+| 3.9 | Old chords: free ones do the new act and show the new key three times (`ui.stage_hints`); help first page = the map; `.` uses the object scope | `registry.rs`, `help.rs` | H |
+| 3.10 | Tests first for phase 4: I11 fuzz, strip-rename hold, I10 for strip and notice (against a strip view-model stub with the final interface) | `tests/stage_safety.rs`, new `stage/strip.rs` (types only) | F |
+| 3.11 | Release-ui test: lens A → lens B, lens → object → `Esc` all redraw | gui test module | S |
+| 3.12 | Renderer probe: Sessions lens, 3 and 4 columns with a live peek, at 2,000 sessions; node count asserted ≤ 1,400 in a headless `blitz-dom` test; fall back to 3 columns at wide if a frame is over 2 ms | `benches/budgets.rs`, gui test module | S |
 
-Tests: column fill is stable under paging (no row lost or doubled; property
-test); marks and bulk actions equal to classic on the same fixture; settings
-draft survives leaving the lens; `Enter`/`Esc` stack.
-Bench: `lens window 3 columns @2000` inside the frame case; node count of a
-full lens asserted ≤ 140 rows in a headless `blitz-dom` test.
-Shots: `307-lens-sessions`, `308-lens-sessions-2000` (`NEIL_DEMO_FLEET`),
-`309-lens-by-state`, `310-lens-queue`, `311-lens-prs`, `312-lens-feed`,
-`313-lens-settings`.
+Tests: every registry action is reachable by a chord, an object key or the
+find field (golden); I12, I13 green with the real menu; marks and bulk
+actions equal to classic on the same fixture; S6, S10, S11, S12, S16 as
+reducer replays with their key counts asserted.
+Shots: `310-menu`, `311-lens-queue`, `312-lens-sessions`,
+`313-lens-sessions-2000-1920`, `314-lens-sessions-760`, `315-lens-stale-confirm`.
 
-## Phase 5 — Focus panes and terminals
+**Daily use starts here** (switch on, one pane).
 
-Goal: up to three panes; terminal and shells in a pane; interruptions.
+## Phase 4 — panes, the strip, the short pane
 
-| # | Task | Files | Model |
-|---|------|-------|-------|
-| 5.1 | Reducer: split, close, only, focus by `Tab`/digit, pane max per width class, shrink rule, layout memory per class | `stage/mod.rs`, `actions.rs` | F |
-| 5.2 | Stage with n panes; focus ring; pane head 28 px; facts column toggle | `gui/stage.rs`, `neil.css` | S |
-| 5.3 | Live terminal only in the focused pane; other panes a tail snapshot at ≤ 1 Hz on generation change | `gui/terminal.rs`, `neil-vt` snapshot API if missing | F |
-| 5.4 | Shell tab strip and history in a pane (existing logic) | `gui/terminal.rs`, `shells.rs` | S |
-| 5.5 | Interrupt strip on the focused pane; `g` pulls into the focused pane | `stage/mod.rs`, `gui/stage.rs` | S |
-| 5.6 | Wheel routing by pane; pointer focus | `gui/app.rs` (≈ line 2255) | S |
-
-Tests: pane limits per width; one live terminal invariant; PTY resize count
-on advance = 0; strip appears in terminal focus; release-ui test with two
-panes of the same kind.
-Bench: frame case with two panes. Manual probe: `perf.yml` desktop probe with
-`NEIL_LAYOUT=stage` (idle CPU, RSS) — numbers recorded in `docs/BENCHMARKS.md`.
-Shots: `314-focus-split`, `315-focus-interrupt`, `316-focus-three-1920`.
-
-## Phase 6 — the other queue kinds and Workflows
-
-Goal: the queue is complete; workflows have a home.
+Goal: up to three panes; the terminal tells about arrivals; a question is
+answered without leaving the terminal view.
 
 | # | Task | Files | Model |
 |---|------|-------|-------|
-| 6.1 | Queue kinds: PR approve / review / merge-mine from `pr_watch`; kind banner; double hold; answer keys inert | `stage/queue.rs`, `actions.rs`, `views/prs/mod.rs` (read only) | F |
-| 6.2 | PR pane: description, files, commits, ready card, checks (existing detail model) | `gui/stage.rs`, `views/prs` detail export | S |
-| 6.3 | Queue kinds: workflow run failed / wants review; config changed by Claude (existing bar → item); Neil itself (safe mode, restart, integration, limit, resumable) | `stage/queue.rs`, `configure.rs`, `integrations.rs`, `setup.rs` | F |
-| 6.4 | Overlay store keyed by item (snooze/mute/pin for non-session items) | `neil-ui` overlay model, `neil-storage` if persisted | F |
-| 6.5 | Workflows lens: workflows, schedules, runs, steps, run output | new `neil-ui/src/views/workflows/`, uses `neil-workflow` read APIs | S |
-| 6.6 | Setup / safe-mode screens hosted on the stage | `gui/setup.rs`, `gui/stage.rs` | S |
+| 4.1 | Reducer: `Alt+V` split, `Alt+C` close (on the `Ctrl+Z` stack), `Tab`, pane max per width class, shrink rule, `Shift+O` related beside | `stage/mod.rs`, `actions.rs` | F |
+| 4.2 | Stage with n panes; 2 px focus border; pane head 28; `Alt+I` facts column | `gui/stage.rs`, `neil.css` | S |
+| 4.3 | One live terminal (the focused pane); other panes a tail snapshot at ≤ 1 Hz on generation change | `gui/terminal.rs`, `neil-vt` snapshot API if missing | F |
+| 4.4 | Status strip view-model: ten states and their order, `+n more`, put-off list, `changed` with the 0.8 s hold on both chords, never question text | `stage/strip.rs` | F |
+| 4.5 | Terminal chords `Ctrl+Shift+L` and `Ctrl+Shift+N`; the reserved set is exactly six | `termkeys.rs`, `keymap.rs`, `registry.rs` | F |
+| 4.6 | Short pane: `Stage.inset`, same `Pane` and reducer path; stays after a send until `Esc` (R5); `PgDn` full pane; placement rule (main screen and cursor row below the pane, else full pane) from the engine's alternate-screen mode and cursor row | `stage/mod.rs`, `gui/stage.rs`, `neil-vt` (read cursor row, mode 1049) | F |
+| 4.7 | Strip and short pane components; stacked layout under 560 px | `gui/stage.rs`, `neil.css` | S |
+| 4.8 | Wheel routing by pane; pointer focus | `gui/app.rs` | S |
+| 4.9 | Tests first for phase 5: I9 from the stage and from the lens; I7 fuzz extended to PR, run and config items (fixture items exist, commands must stay empty) | `tests/stage_safety.rs` | F |
+| 4.10 | Renderer probe with a live PTY: strip and short pane over a running terminal; PTY resize count on arrival, open, send, `Esc` = 0; frame time with two and three panes | `perf.yml` probe, `docs/BENCHMARKS.md` | S |
 
-Tests (safety): approve needs `Shift+A` + confirm, sha-pinned, refused for
-own PR — from the stage and from the lens; no key that answers a session acts
-on a PR item; nothing approves without a key press (fuzz the reducer with
-random key streams across item-kind changes: zero approvals without
-`Shift+A`,`y`); the Line never contains question or command text.
-Shots: `317-triage-pr`, `318-triage-run-failed`, `319-triage-config`,
-`320-lens-workflows`, `321-safe-mode`.
+Tests: I11, strip-rename hold; pane limits per width; one live terminal;
+S5 and S8 as reducer replays (4.5 and 1); release-ui test with two panes of
+the same kind.
+Shots: `316-focus-split`, `317-terminal-arrival`, `318-short-pane`,
+`319-short-pane-sent`, `320-three-panes-1920`, `321-short-pane-narrow-1600`.
 
-## Phase 7 — parity, narrow, light, a11y
+## Phase 5 — the other queue kinds
+
+Goal: the queue is complete.
 
 | # | Task | Files | Model |
 |---|------|-------|-------|
-| 7.1 | Parity audit: walk the registry action table; each action exercised once in stage layout by a reducer test | `tests/stage_parity.rs` | S |
-| 7.2 | Narrow and compact layouts; Line drop order under zoom 200 % | `stage/fit.rs`, `neil.css` | S |
-| 7.3 | Light theme pass; contrast tests | `neil.css`, `contrast.rs` | H |
-| 7.4 | Roles and labels (`round3.md` §8); headless DOM test | `gui/stage.rs`, `gui/lens.rs` | S |
-| 7.5 | Empty and error states table (`round3.md` §9) — one test per row | `stage/*`, `gui/widgets.rs` | S |
-| 7.6 | Docs: `docs/UX.md` stage chapter, keymap table generated from the registry; README shot | `docs/` | H |
-| 7.7 | Full `ONLY=stage` shot set incl. 1024, 760, light, 2000 fleet; before/after composites | `scripts/ui-shots.sh`, `scripts/before-after.sh` | H |
+| 5.1 | Queue kinds from `pr_watch`: approve, review, merge-mine; neutral kind head with the boxed word; answer keys off | `stage/queue.rs`, `views/prs/mod.rs` (read only) | F |
+| 5.2 | PR pane: description, files, checks, ready card, evidence pages (`PgUp` `PgDn`), `d` diff by file, "You opened n of m files"; approve confirm with `Shift+A` again; refused state | `gui/stage.rs`, `views/prs` detail export | S |
+| 5.3 | Queue kinds: workflow run (`Shift+R` rerun…, `l` log), config change (`k` keep, `Shift+X` discard…, `d` diff), Neil itself (`o` open the fix; counted first in the Line) | `stage/queue.rs`, `configure.rs`, `integrations.rs`, `setup.rs` | F |
+| 5.4 | Overlay store keyed by item (snooze, mute, pin for non-session items) | overlay model, `neil-storage` if persisted | F |
+| 5.5 | Workflows lens: workflows, schedules, runs, steps, output | new `views/workflows/`, `neil-workflow` read APIs | S |
+| 5.6 | Setup and safe-mode screens hosted on the stage | `gui/setup.rs`, `gui/stage.rs` | S |
+| 5.7 | Release-ui test: a kind change (session → PR → session) redraws the pane | gui test module | S |
 
-Exit: parity test green; no action marked "classic only".
+Tests: I7 and I9 with real PR, run and config items; no key that answers a
+session acts on another kind; S4 as a reducer replay (7.5); two Neil items.
+Shots: `322-triage-pr`, `323-approve-confirm`, `324-approve-refused`,
+`325-triage-run`, `326-triage-config`, `327-two-neil-items`, `328-lens-workflows`.
+
+## Phase 6 — remaining lenses and recovery extras
+
+| # | Task | Files | Model |
+|---|------|-------|-------|
+| 6.1 | Sessions lens by-state and table layouts (`v`) | `stage/lens.rs`, `organize.rs` | S |
+| 6.2 | Artifacts and Notices lenses (found by name) | `stage/lens.rs` | S |
+| 6.3 | Cancel window `ui.send_delay_s` (default 0): one timer off the UI thread, static text, `Esc` cancel, `Enter` send now; cancel when the app loses the item | `stage/mod.rs`, `actions.rs`, `prefs.rs` | F |
+| 6.4 | Wide Triage: up-next column and fleet table | `gui/stage.rs` | S |
+| 6.5 | Ledger period keys `[` `]` in the lens | `views/ledger/mod.rs`, registry | H |
+
+Tests: with a delay, no answer command before the time and none after
+`Esc`; I1–I5 green with the delay on.
+
+## Phase 7 — parity, sizes, light, accessibility
+
+| # | Task | Files | Model |
+|---|------|-------|-------|
+| 7.1 | Parity audit: each registry action exercised once in Stage by a reducer test; none marked "classic only" | `tests/stage_parity.rs` | S |
+| 7.2 | Compact, narrow and zoom 200 %: block priority, chips dropped whole, Line drop order | `stage/fit.rs`, `neil.css` | S |
+| 7.3 | Light theme pass; contrast tests for every pair of `round5.md` §10 | `neil.css`, `contrast.rs` | H |
+| 7.4 | Roles and labels; headless `blitz-dom` test of the accessibility tree: Line (`status` + label in words), strip (`alert` or `status` + label), options (`option`, `aria-selected`), confirm (`dialog`), chips (`button`, "key, action"); marks carry their state in the label | `gui/stage.rs`, `gui/lens.rs`, gui test module | S |
+| 7.5 | Edge states: one test per row of `round3.md` §9, `round4.md` §9 and the ten of `round5.md` §6.1 | `stage/*`, `gui/widgets.rs` | S |
+| 7.6 | First-run card (`ui.stage_intro`); `docs/UX.md` stage chapter; keymap table generated from the registry; `docs_ux` test | `gui/stage.rs`, `docs/`, `tests/docs_ux.rs` | H |
+| 7.7 | Scenario replay: S1–S16 of `rubric.md` as reducer tests with the key counts of `round5.md` §11 asserted | `tests/stage_scenarios.rs` | S |
+| 7.8 | Full `ONLY=stage` shot set: 1024, 760, 1600, 1920, 200 %, light, 2,000 fleet; before / after composites | `scripts/ui-shots.sh`, `scripts/before-after.sh` | H |
+
+Exit: parity test green; scenario replay green; no action "classic only".
 
 ## Phase 8 — default flip, then removal
 
 | # | Task | Model |
 |---|------|-------|
-| 8.1 | Default `global.layout = "stage"`; changelog; one-time toast "New layout — `,` is the menu; classic: settings › layout" | H |
-| 8.2 | One release of soak with classic still selectable; collect feedback (`docs/FEEDBACK.md` path) | — |
-| 8.3 | Remove classic body, rail pane, inspector pane, footer, top-bar tabs; keep models that lenses reuse; drop dead CSS (expect `neil.css` to shrink); remove the key or keep it as a no-op with a notice | S |
+| 8.1 | Default `global.layout = "stage"`; changelog; the first-run card is the notice | H |
+| 8.2 | One release of soak with classic still selectable; feedback path `docs/FEEDBACK.md` | — |
+| 8.3 | Remove the classic body, rail pane, inspector pane, footer, top-bar tabs; keep the models that lenses reuse; drop dead CSS; keep the key as a no-op with a notice | S |
 | 8.4 | Re-baseline shots and budgets | H |
 
 ## Phase 9 — multi-window (optional, separate decision)
 
 Spike first (F): can `dioxus-native` 0.8 open a second root window in one
-process? If yes: move `RAIL_PX`, the perf atomics and the window-root waiter
-into per-window state; a window = a `Stage` on the shared queue; menu
-`PANES › w` "move pane to a new window". If no: stop; revisit on the next
-dioxus-native upgrade.
+process? If yes: per-window state for `RAIL_PX`, the perf atomics and the
+window-root waiter; a window is a `Stage` on the shared queue. If no: stop.
 
 ## Order and size
 
-| Phase | Depends on | Rough size |
-|-------|------------|-----------|
-| 1 | — | small |
-| 2 | 1 | large |
-| 3 | 2 | medium |
-| 4 | 3 | large |
-| 5 | 2 (4 for lens-in-pane) | medium |
-| 6 | 2, 4 | large |
-| 7 | 1–6 | medium |
-| 8 | 7 | small |
-| 9 | 8 | unknown |
+| Phase | Depends on | Rough size | Layout usable for |
+|-------|------------|-----------|-------------------|
+| 1 | — | small (done; 1.7 open) | nothing new |
+| 2 | 1.7 | large | answering, one session |
+| 3 | 2 | large | daily work, one pane |
+| 4 | 3 | medium | terminal work with interruptions |
+| 5 | 2, 3 (4.9 for its guards) | large | the whole queue |
+| 6 | 3 | small | — |
+| 7 | 2–6 | medium | — |
+| 8 | 7 | small | default |
+| 9 | 8 | unknown | — |
 
-Phases 4 and 5 can run in parallel after 3. The stage layout is usable for
-daily work after phase 4.
+Phases 4 and 5 can run in parallel after 3, once 4.9 is merged. Three
+phases (1, 2, 3) reach daily use. Renderer measurements are in 2.12, 3.12
+and 4.10, one per risky part, not at the end.
+
+## Out of the plan since round 3
+
+| Was in the old plan | Now |
+|---------------------|-----|
+| Kind banner; 1.6 s double hold on a kind change | Removed (round 4). Neutral kind head; answer keys off on other kinds. |
+| `sent ✓` on the card, 0.8 s, then advance | Advance on delivery; `sent` is a notice (round 4). |
+| `/` as the command field | `/` finds inside the pane. The menu is `,` / `Ctrl+P` (round 5). |
+| `StagePrev`, `Shift+G` on the stage | `Esc` (`StageBack`). |
+| Menu groups with letter keys; `Mode::Menu` as a which-key mode | The menu is the find field with a map of chords (round 5). |
+| `Enter` rerun, retry, next | `Enter` only sends (round 4). |
+| Confirm with `y` | The asking key again (round 5). |
+| 0.8 s hold on the shell after a short-pane send | The app never gives keys to a terminal (round 5). |
+| `Ctrl+Shift+Enter`, `Ctrl+Shift+Z` | `Ctrl+Shift+L`, `Ctrl+Shift+N` (round 5). |
+| Aliases kept through phase 8 | Free old chords work with a hint; changed ones are on the first-run card. |
 
 ## Risks
 
 | Risk | Likelihood | Effect | Answer |
 |------|-----------|--------|--------|
-| Release build merges identical components → stale pane | high if ignored | wrong content shown | rule 4; release-ui test extended in phases 2, 4, 5 |
-| Mixed 24/40 rows drift in column flow | medium | rows cut at column end | property test; fallback all rows 24 px |
-| Full repaint with more rows (lens ≈ 100) | medium | CPU while paging | rows only change on input; probe in phase 4; reduce to 2 columns at mid if needed |
-| Two/three panes with terminals | medium | frame time | one live terminal; pane max by width |
-| PTY resize breaks pending detection | medium | guard misfires | one grid per session; resize only on user acts; test counts resizes |
-| Approve reachable by habit keys | low after §4.2 | unwanted approval | own key, banner, double hold, reducer fuzz test |
-| Queue order surprises (weights) | medium | trust in the queue | golden fixtures; weights are constants in one place; Queue lens shows the order |
-| Concurrent work on the PRs view | high now | merge conflicts in `views/prs` | phase 6 reads the PR models, does not edit them; rebase before 6.1 |
-| Two layouts to maintain | certain until phase 8 | slower feature work | shared models; phases 1–7 kept short; flip as soon as parity is green |
-| `app.rs` (3.5k lines) grows | high | hard reviews | stage code in `gui/stage.rs` and `gui/lens.rs`; `app.rs` gets one branch |
-| Key habits (`Tab`, `Space` unchanged; `,` new) | medium | friction | aliases stay through phase 8; one-time toast; help first page |
-| CSS size / binary budget | low | CI fail | no dependency added; classic CSS removed in 8.3 |
+| Release build merges identical components → stale pane | high if ignored | wrong content shown | rule 4; release-ui tests 2.11, 3.11, 5.7 |
+| Mixed line kinds drift in column flow | medium | lines cut at a column end | all lines are 24 px (round 4); property test 3.4 |
+| Full repaint with more nodes (lens up to 1,267 in the static render) | medium | CPU while paging | rows change on input only; node budget and probe 3.12; fall back to 3 columns |
+| Two or three panes with terminals | medium | frame time | one live terminal; probe 4.10 |
+| PTY resize breaks pending detection | medium | guard misfires | one grid per session; the strip and the short pane never change the grid; test counts resizes |
+| The stray-key lock annoys | medium | friction on a typo | one `Esc`; the card says which key; measured in soak (8.2) before the flip |
+| `Alt` chords on macOS or under a window manager | medium | lenses need the menu | tried in 3.1 on each platform; fallback `Ctrl+Alt` + the same letter, one registry constant |
+| Approve reachable by habit keys | low | unwanted approval | own key twice, sha pin, fuzz I7, I9 |
+| Screen readers get no live announcement (Blitz reads no `aria-live`, handles no reader actions) | certain today | arrivals are silent in the tree | OS notification is the announced channel; labels change with state; 7.4 tests the tree; revisit on a Blitz upgrade |
+| Queue order surprises (weights) | medium | trust in the queue | golden fixture; weights in one place; "here because" on the item |
+| Concurrent work on the PRs view | high now | merge conflicts in `views/prs` | phase 5 reads the PR models, does not edit them |
+| Two layouts to maintain | certain until phase 8 | slower feature work | shared models; daily use after phase 3; flip when 7 is green |
+| `app.rs` (3.5k lines) grows | high | hard reviews | stage code in `gui/stage.rs` and `gui/lens.rs`; `app.rs` keeps one branch |
+| CSS size / binary budget | low | CI fail | no dependency added in any phase; classic CSS removed in 8.3 |
