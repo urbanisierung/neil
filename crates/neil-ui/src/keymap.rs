@@ -14,6 +14,8 @@ pub struct KeyChord {
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,
+    /// Super (Linux), the Windows key, or Cmd (macOS). Config tokens `super` and `cmd`.
+    pub meta: bool,
     pub key: String,
 }
 
@@ -23,6 +25,7 @@ impl KeyChord {
             ctrl: false,
             shift: false,
             alt: false,
+            meta: false,
             key: key.into(),
         }
     }
@@ -47,6 +50,7 @@ impl KeyChord {
             ctrl,
             shift,
             alt,
+            meta: false,
             key: key.into(),
         }
         .normalized()
@@ -68,8 +72,15 @@ impl KeyChord {
         self
     }
 
-    /// Human label, e.g. `Ctrl+Shift+C`, `Esc`, `j`.
+    /// Human label, e.g. `Ctrl+Shift+C`, `Esc`, `j`, for the platform Neil runs on.
     pub fn label(&self) -> String {
+        self.label_for(Platform::current(), GoMod::Alt)
+    }
+
+    /// [`label`](Self::label) for a named platform and go modifier: the meta key prints as
+    /// `Cmd` on macOS and `Super` elsewhere; with `go` Super (§13.4) an `Alt` chord prints
+    /// `Super`, the modifier in use.
+    pub fn label_for(&self, platform: Platform, go: GoMod) -> String {
         let key = match self.key.as_str() {
             "enter" => "Enter".to_string(),
             "esc" => "Esc".into(),
@@ -82,12 +93,21 @@ impl KeyChord {
             "pagedown" => "PgDn".into(),
             "end" => "End".into(),
             "tab" => "Tab".into(),
-            k if self.ctrl || self.alt || self.shift => k.to_uppercase(),
+            k if self.ctrl || self.alt || self.shift || self.meta => k.to_uppercase(),
             k => k.into(),
+        };
+        let meta = match platform {
+            Platform::MacOs => "Cmd+",
+            _ => "Super+",
+        };
+        let alt = match go {
+            GoMod::Alt => "Alt+",
+            GoMod::Super => "Super+",
         };
         let mods = [
             (self.ctrl, "Ctrl+"),
-            (self.alt, "Alt+"),
+            (self.meta, meta),
+            (self.alt, alt),
             (self.shift, "Shift+"),
         ];
         let mut s: String = mods.iter().filter(|m| m.0).map(|m| m.1).collect();
@@ -105,6 +125,7 @@ impl FromStr for KeyChord {
                 "ctrl" => c.ctrl = true,
                 "shift" => c.shift = true,
                 "alt" => c.alt = true,
+                "cmd" | "super" => c.meta = true,
                 "" => return Err(ConfigError::invalid("key", format!("bad chord {s:?}"))),
                 "space" if c.key.is_empty() => c.key = " ".into(),
                 k if c.key.is_empty() => c.key = k.into(),
@@ -115,6 +136,358 @@ impl FromStr for KeyChord {
             return Err(ConfigError::invalid("key", format!("bad chord {s:?}")));
         }
         Ok(c)
+    }
+}
+
+/// The platform a key event comes from. A value, not a `cfg`, so the rules of
+/// [`chord_from_event`] are tested for all three on one machine.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Platform {
+    MacOs,
+    Windows,
+    Linux,
+}
+
+impl Platform {
+    /// The platform this build runs on (every Unix that is not macOS counts as Linux).
+    pub fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else if cfg!(windows) {
+            Self::Windows
+        } else {
+            Self::Linux
+        }
+    }
+}
+
+/// The modifier that makes the go chords (the `Alt` class of the key map) in this run.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum GoMod {
+    #[default]
+    Alt,
+    Super,
+}
+
+/// What `keys.go_modifier` comes to: the modifier in use and, when `super` was asked for
+/// but is not used, the notice to show once per start and as a row in Settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GoModifierChoice {
+    pub modifier: GoMod,
+    pub notice: Option<String>,
+}
+
+/// Desktops that take Super chords themselves (stage-spec §13.4).
+const SUPER_DESKTOPS: [&str; 7] = [
+    "GNOME", "KDE", "Cinnamon", "COSMIC", "Hyprland", "Budgie", "Unity",
+];
+
+/// The go modifier for a `keys.go_modifier` value (stage-spec §13.4, K7). Pure: the
+/// caller reads `XDG_CURRENT_DESKTOP` (a `:` list; pass `""` when unset). Only Linux offers
+/// Super; `super` keeps `Alt` on a desktop of the list and returns the notice; `super!`
+/// skips that check.
+pub fn resolve_go_modifier(
+    value: neil_core::config::GoModifier,
+    platform: Platform,
+    xdg_current_desktop: &str,
+) -> GoModifierChoice {
+    use neil_core::config::GoModifier as G;
+    let choice = |modifier, notice| GoModifierChoice { modifier, notice };
+    if platform != Platform::Linux {
+        return choice(GoMod::Alt, None);
+    }
+    match value {
+        G::Alt => choice(GoMod::Alt, None),
+        G::SuperForced => choice(GoMod::Super, None),
+        G::Super => {
+            let desktop = xdg_current_desktop.split(':').find_map(|e| {
+                SUPER_DESKTOPS
+                    .into_iter()
+                    .find(|d| d.eq_ignore_ascii_case(e.trim()))
+            });
+            match desktop {
+                None => choice(GoMod::Super, None),
+                Some(desktop) => choice(
+                    GoMod::Alt,
+                    Some(format!(
+                        "`keys.go_modifier = super` is not used. {desktop} takes Super+L, D, S, V, H \
+                         and the digits, and Neil cannot see a chord the desktop took. Neil keeps \
+                         Alt. To use Super anyway set `super!`. To move one chord use `[[bind]]`."
+                    )),
+                ),
+            }
+        }
+    }
+}
+
+/// The logical key of a key event (winit's `Key`, as plain data).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum LogicalKey<'a> {
+    /// A named key by its W3C name: `Enter`, `Escape`, `ArrowUp`, `PageDown`, `F1`, `Space`.
+    Named(&'a str),
+    /// The character the key types with the modifiers held (`g`, `G`, `[`, `©`, `К`).
+    Character(&'a str),
+    /// A dead key (it types nothing until the next key).
+    Dead,
+    Unidentified,
+}
+
+/// The modifiers held with a key event.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeyMods {
+    pub ctrl: bool,
+    pub shift: bool,
+    /// An `Alt` key (Option on macOS), left or right, as the platform reports it.
+    pub alt: bool,
+    /// The right `Alt` key is down. Windows delivers AltGr as `Ctrl` + right `Alt`.
+    pub right_alt: bool,
+    /// AltGr is held, where the caller knows (Linux: the `AltGraph` key is down).
+    pub alt_graph: bool,
+    /// Super, the Windows key, or Cmd.
+    pub meta: bool,
+}
+
+/// Where the keyboard is, as far as building a chord needs to know.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ChordFocus {
+    /// An object, a list or a dialog: keys act, nothing is typed.
+    Object,
+    /// The find field of the menu: it holds names, so `Alt` chords are live in it (K5).
+    FindField,
+    /// Every other text field: Option and AltGr type.
+    TextField,
+    /// A terminal has the keyboard (§12.2).
+    Terminal,
+}
+
+/// The scope in focus, as [`chord_from_event`] sees it. The registry's scopes implement it.
+pub trait ChordScope {
+    /// Whether the chord has an action in the focused scope. In the find field no text key
+    /// (a chord without `Ctrl`, `Alt` or meta on a character) counts as bound.
+    fn is_bound(&self, chord: &KeyChord) -> bool;
+    fn focus(&self) -> ChordFocus;
+    /// The go modifier in use ([`resolve_go_modifier`]). Read on Linux only.
+    fn go_modifier(&self) -> GoMod {
+        GoMod::Alt
+    }
+}
+
+/// What a key event is, once the platform rules are applied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChordOutcome {
+    /// A chord to resolve in the focused scope. With a terminal in focus, a chord that the
+    /// scope does not bind goes to the PTY.
+    Chord(KeyChord),
+    /// Text, as typed: for the field or terminal in focus; a stray key on an object.
+    Text(String),
+    /// Not Neil's (the system's chord, a dead key, a combination no chord uses).
+    Nothing,
+}
+
+/// `Alt` letters that sit on the same physical key on QWERTY, QWERTZ and AZERTY and are
+/// not dead keys with Option on a US layout (K8).
+pub const ALT_LETTERS: &str = "bcdfghjkloprstvx";
+
+/// The key a physical key types on a US layout, by its W3C `code` (`KeyG` is `g`,
+/// `Digit5` is `5`, `Equal` is `=`).
+fn us_key(code: &str) -> Option<String> {
+    let one = |rest: &str, ok: fn(&char) -> bool| {
+        let mut it = rest.chars();
+        match (it.next().filter(ok), it.next()) {
+            (Some(c), None) => Some(c.to_ascii_lowercase().to_string()),
+            _ => None,
+        }
+    };
+    if let Some(rest) = code.strip_prefix("Key") {
+        return one(rest, char::is_ascii_uppercase);
+    }
+    if let Some(rest) = code.strip_prefix("Digit") {
+        return one(rest, char::is_ascii_digit);
+    }
+    let key = match code {
+        "Minus" => "-",
+        "Equal" => "=",
+        "BracketLeft" => "[",
+        "BracketRight" => "]",
+        "Backslash" => "\\",
+        "Semicolon" => ";",
+        "Quote" => "'",
+        "Backquote" => "`",
+        "Comma" => ",",
+        "Period" => ".",
+        "Slash" => "/",
+        _ => return None,
+    };
+    Some(key.into())
+}
+
+/// The key of a chord (K2, K3): the logical key; for a character that is not ASCII, or a
+/// dead key, the US name of the physical key when a chord modifier is held, else none.
+fn chord_key(logical: LogicalKey<'_>, physical: &str, modifier: bool) -> Option<String> {
+    match logical {
+        LogicalKey::Named(n) => Some(n.into()),
+        LogicalKey::Character(s) if s.is_ascii() => Some(s.into()),
+        LogicalKey::Character(_) | LogicalKey::Dead if modifier => us_key(physical),
+        _ => None,
+    }
+}
+
+fn typed(logical: LogicalKey<'_>) -> ChordOutcome {
+    match logical {
+        LogicalKey::Character(s) => ChordOutcome::Text(s.into()),
+        _ => ChordOutcome::Nothing,
+    }
+}
+
+/// Builds the chord of a key press: the one place that knows how the three platforms and
+/// their keyboard layouts deliver keys (stage-spec §13, K1 to K8).
+///
+/// - `logical`: the key with the modifiers applied; `physical`: the W3C `code` of the key
+///   (`KeyG`, `Digit5`, `Equal`); `mods`: what is held.
+/// - `scope`: the scope in focus: which chords it binds, what kind of focus it is, and the
+///   go modifier in use.
+///
+/// Rules, in order:
+/// - K4: AltGr (the flag, or `Ctrl` + right `Alt` on Windows) is not a modifier: the key is
+///   read as typed. Any other `Ctrl+Alt` is nothing.
+/// - K7: on Linux with go modifier Super, Super is the `Alt` class and `Alt` is nothing.
+/// - K6: on macOS `Cmd` reads as `Ctrl`, unless the scope binds the `cmd+` chord itself.
+///   `Cmd`+`Q` `W` `H` `M` are the system's. In terminal focus only `Cmd+C`, `Cmd+V`
+///   (as `ctrl+shift+c`, `ctrl+shift+v`) and `Cmd+Enter` (as `ctrl+enter`) are Neil's.
+///   On Windows and Linux the meta key makes a `super+` chord of its own.
+/// - K5: with the go modifier in a text field other than the find field, a character
+///   types (macOS) or is nothing, and `Enter` is nothing; other named keys stay chords
+///   (word movement).
+/// - K1: macOS with Option: the typed ASCII character if the scope binds it as a plain
+///   key (not in the find field); else the chord of the physical key if the scope binds
+///   it; else the character as typed.
+/// - K8: `Alt+1` to `Alt+5` and `Ctrl+0` are read from the physical key (no `Shift`). An
+///   `Alt` letter outside [`ALT_LETTERS`] is a chord only where the scope binds it.
+/// - K2, K3: the logical key; a character that is not ASCII, or a dead key, is the US name
+///   of its physical key with a modifier held, and text without.
+///
+/// A character with no modifier but `Shift` is [`ChordOutcome::Text`] in a field or a
+/// terminal and a plain chord on an object.
+pub fn chord_from_event(
+    logical: LogicalKey<'_>,
+    physical: &str,
+    mods: KeyMods,
+    platform: Platform,
+    scope: &dyn ChordScope,
+) -> ChordOutcome {
+    use ChordOutcome::{Chord, Nothing, Text};
+    let focus = scope.focus();
+    let logical = match logical {
+        LogicalKey::Named("Space") => LogicalKey::Character(" "),
+        l => l,
+    };
+    let (mut ctrl, mut alt, shift) = (mods.ctrl, mods.alt, mods.shift);
+    // K4: AltGr types; it is never part of a chord.
+    let windows_alt_gr = platform == Platform::Windows && ctrl && mods.right_alt;
+    if mods.alt_graph || windows_alt_gr {
+        alt = false;
+        ctrl &= !windows_alt_gr;
+    }
+    // K7: with Super as the go modifier, Super is the Alt class and Alt makes no chord.
+    let mut meta = mods.meta;
+    if platform == Platform::Linux && scope.go_modifier() == GoMod::Super {
+        if alt {
+            return Nothing;
+        }
+        (alt, meta) = (meta, false);
+    }
+    if ctrl && alt {
+        return Nothing;
+    }
+    let chord = |key: &str, ctrl: bool, shift: bool, alt: bool, meta: bool| KeyChord {
+        meta,
+        ..KeyChord::from_key_name(key, ctrl, shift, alt)
+    };
+    let digit = |range: std::ops::RangeInclusive<char>| {
+        physical
+            .strip_prefix("Digit")
+            .filter(|d| !shift && d.len() == 1 && d.starts_with(|c| range.contains(&c)))
+    };
+
+    if meta {
+        let Some(key) = chord_key(logical, physical, true) else {
+            return Nothing;
+        };
+        let own = chord(&key, ctrl, shift, alt, true);
+        if platform != Platform::MacOs {
+            return Chord(own);
+        }
+        // K6.
+        let alias = chord(&key, true, shift, false, false);
+        let system = !shift && matches!(alias.key.as_str(), "q" | "w" | "h" | "m");
+        return if system {
+            Nothing
+        } else if scope.is_bound(&own) {
+            Chord(own)
+        } else if alt {
+            Nothing
+        } else if focus != ChordFocus::Terminal {
+            Chord(alias)
+        } else {
+            match (alias.key.as_str(), shift) {
+                ("c" | "v", false) => Chord(chord(&alias.key, true, true, false, false)),
+                ("enter", false) => Chord(alias),
+                _ => Nothing,
+            }
+        };
+    }
+
+    if alt {
+        let named = matches!(logical, LogicalKey::Named(_));
+        // K5.
+        if focus == ChordFocus::TextField && (!named || logical == LogicalKey::Named("Enter")) {
+            return match platform {
+                Platform::MacOs => typed(logical),
+                _ => Nothing,
+            };
+        }
+        if platform == Platform::MacOs && !named {
+            // K1 (1), (2), (3).
+            if let LogicalKey::Character(s) = logical
+                && s.is_ascii()
+                && focus != ChordFocus::FindField
+            {
+                let plain = chord(s, false, shift, false, false);
+                if scope.is_bound(&plain) {
+                    return Chord(plain);
+                }
+            }
+            return match us_key(physical).map(|k| chord(&k, false, shift, true, false)) {
+                Some(c) if scope.is_bound(&c) => Chord(c),
+                _ => typed(logical),
+            };
+        }
+        if let Some(d) = digit('1'..='5') {
+            return Chord(chord(d, false, false, true, false));
+        }
+        let Some(key) = chord_key(logical, physical, true) else {
+            return Nothing;
+        };
+        let c = chord(&key, false, shift, true, false);
+        let letter = c.key.len() == 1 && c.key.starts_with(|k: char| k.is_ascii_lowercase());
+        return if letter && !ALT_LETTERS.contains(c.key.as_str()) && !scope.is_bound(&c) {
+            Nothing
+        } else {
+            Chord(c)
+        };
+    }
+
+    if ctrl && let Some(d) = digit('0'..='0') {
+        return Chord(chord(d, true, false, false, false));
+    }
+    match logical {
+        LogicalKey::Character(s) if !ctrl && (focus != ChordFocus::Object || !s.is_ascii()) => {
+            Text(s.into())
+        }
+        _ => match chord_key(logical, physical, ctrl) {
+            Some(key) => Chord(chord(&key, ctrl, shift, false, false)),
+            None => Nothing,
+        },
     }
 }
 
@@ -328,7 +701,7 @@ pub enum Action {
     /// Back to the live tail of the terminal.
     TermLive,
     /// Zoom (`zoom.rs`). Driven by the physical `Ctrl+=` / `Ctrl+-` / `Ctrl+0` in the shell,
-    /// because the renderer zooms by itself on those keys; never in the palette.
+    /// which also sets the renderer to the new level; never in the palette.
     ZoomIn,
     ZoomOut,
     ZoomReset,

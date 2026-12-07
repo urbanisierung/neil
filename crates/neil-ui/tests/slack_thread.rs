@@ -56,6 +56,7 @@ fn enter_on_other_fields_moves_on_and_empty_fields_block() {
                     ctrl: true,
                     shift: false,
                     alt: false,
+                    meta: false,
                     key: "enter".into()
                 },
                 None
