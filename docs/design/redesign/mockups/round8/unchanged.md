@@ -1,0 +1,43 @@
+# Pages that are identical to their latest earlier version
+
+Not written again, to keep the repository small. Open the file the pointer names (round 7, else round 6).
+
+- 01-triage-ask-yesno → see ../round7/01-triage-ask-yesno.png
+- 02-triage-ask-options-selected → see ../round7/02-triage-ask-options-selected.png
+- 03-triage-pr → see ../round7/03-triage-pr.png
+- 04-recovery-notice → see ../round7/04-recovery-notice.png
+- 05-recovery-back → see ../round6/05-recovery-back.png
+- 06-terminal-arrival → see ../round6/06-terminal-arrival.png
+- 07-terminal-answer-here → see ../round7/07-terminal-answer-here.png
+- 08-terminal-returned → see ../round6/08-terminal-returned.png
+- 10-menu-arrival → see ../round6/10-menu-arrival.png
+- 11-lens-queue → see ../round7/11-lens-queue.png
+- 12-lens-sessions → see ../round7/12-lens-sessions.png
+- 13-all-clear → see ../round6/13-all-clear.png
+- 14-filter-hides-queue → see ../round6/14-filter-hides-queue.png
+- 15-triage-wide-1920 → see ../round7/15-triage-wide-1920.png
+- 16-focus-three-panes-1920 → see ../round7/16-focus-three-panes-1920.png
+- 17-triage-narrow-1024 → see ../round7/17-triage-narrow-1024.png
+- 18-triage-compact-760 → see ../round7/18-triage-compact-760.png
+- 19-triage-zoom200-1440 → see ../round7/19-triage-zoom200-1440.png
+- 20-triage-light → see ../round7/20-triage-light.png
+- 21-triage-stuck → see ../round7/21-triage-stuck.png
+- 22-short-pane-sent → see ../round6/22-short-pane-sent.png
+- 23-short-pane-narrow-1600 → see ../round7/23-short-pane-narrow-1600.png
+- 25-confirm-approve → see ../round7/25-confirm-approve.png
+- 26-lens-sessions-1920 → see ../round7/26-lens-sessions-1920.png
+- 27-lens-sessions-760 → see ../round6/27-lens-sessions-760.png
+- 28-lens-queue-zoom200 → see ../round7/28-lens-queue-zoom200.png
+- 30-sources-down → see ../round7/30-sources-down.png
+- 31-many-options-long-question → see ../round7/31-many-options-long-question.png
+- 32-approve-refused → see ../round7/32-approve-refused.png
+- 33-answered-elsewhere → see ../round6/33-answered-elsewhere.png
+- 34-not-sent → see ../round7/34-not-sent.png
+- 35-only-item-skipped → see ../round7/35-only-item-skipped.png
+- 36-terminal-dead → see ../round6/36-terminal-dead.png
+- 37-two-neil-items → see ../round7/37-two-neil-items.png
+- 38-cancel-window → see ../round7/38-cancel-window.png
+- 39-first-run-from-classic → see ../round7/39-first-run-from-classic.png
+- 44-strip-states-cloud → see ../round7/44-strip-states-cloud.png
+- 46-cloud-not-checked → see ../round7/46-cloud-not-checked.png
+- 61-new-session-dialog → see ../round7/61-new-session-dialog.png

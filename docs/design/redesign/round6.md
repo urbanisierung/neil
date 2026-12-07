@@ -1,3 +1,5 @@
+> Superseded by `stage-spec.md`.
+
 # Redesign round 6 — Stage: typing cannot act, chords that arrive, cloud sessions
 
 Where this differs from earlier rounds or from `no-terminal.md`, this wins.

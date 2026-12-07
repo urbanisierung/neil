@@ -1,3 +1,5 @@
+> Superseded by `stage-spec.md`.
+
 # Redesign round 7 — Stage: defects of round 6 closed
 
 Where this differs from earlier rounds or from `no-terminal.md`, this wins.

@@ -1,3 +1,5 @@
+> Superseded by `stage-spec.md`.
+
 # Redesign round 5 — Stage, round 4 gaps closed
 
 Where this differs from round4.md or round3.md, this wins.

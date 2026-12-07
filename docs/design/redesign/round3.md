@@ -1,3 +1,5 @@
+> Superseded by `stage-spec.md`.
+
 # Redesign round 3 — final specification: Stage
 
 Status: ready to implement behind a switch. No round 4.
