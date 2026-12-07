@@ -224,3 +224,113 @@ H1, H3, H4, H6 and H8 are design work only: about +7, to about 74. H5 (plan)
 adds about 1. Past 80 needs the running app: scenario replay (H2), a live
 PTY under the strip (H7), the fuzz and registry tests (H1, H3) and roles
 (H9).
+
+## Round 5
+
+Rubric: `rubric.md`, unchanged. Scored afresh: `round3.md` as amended by
+`round4.md` and `round5.md` (later wins), `PLAN.md` as rewritten, the 39
+Chrome mockups in `mockups/round5/` and the 39 Blitz renders in
+`mockups/round5/blitz/`. Evaluator: independent of the design rounds.
+Earlier sections are not changed.
+
+How I checked. I read the text of all 39 pages (chips, counts, cards) and
+opened 16 PNGs. I compared all 39 Chrome / Blitz pairs by pixel: same size,
+0.2–1.8 % of pixels differ. I recomputed the count sums of every page. I
+checked the claims about the code against `gui/app.rs`, `termkeys.rs`,
+`neil-vt/src/queries.rs`, `registry.rs` and `docs/UX.md`. The Blitz source
+(§8.1) is not in this checkout; §8.1 stays a claim.
+
+Evidence class, as in round 4: the Blitz PNGs are real-renderer evidence for
+static rendering (C6, C9, C12, parts of C10 and C11). They are not evidence
+for input, a live PTY, frame time or the reducer.
+
+**Total: 75 / 100 (74.75).** Round 4: 67 (66.9). Change: +7.9. The number
+sits on the line between two bands. I read it as the lower one ("sound; ship
+behind a switch"): nothing ran in the app, and one way to send text by one
+slip is open (J2).
+
+### R5.1 Scores
+
+| # | Criterion | Points | Max | Level | Delta | Justification |
+|---|-----------|--------|-----|-------|-------|---------------|
+| C1 | Core-job efficiency | 10.5 | 14 | 75 % | 0 | 16 within limit, 14 at target, none failed, none unverified. S2 (8/7) and S4 (7.5/5) miss target. 100 % needs all 16 at target, confirmed in the app. |
+| C2 | Error prevention and safety | 7.5 | 12 | 50 % + step | 0 | The four round 4 holes are closed (menu digits, hold at the shell, strip rename, `y` confirm). Stops 75 %: a missed `,` or `i` followed by plain text still sends a reply or archives (J2); the lock leaves `i` `t` `f` `e` `a` `x` live; a confirm ignores other keys and takes the same key again. |
+| C3 | Glanceability and information scent | 6.75 | 9 | 75 % | +1.1 | T2, T3 pass. All sums on all 39 pages agree (I recomputed them). Reason for the order is on the item. No step: the strip and the short-pane head drop the age when narrow (`23`); no test with users. |
+| C4 | Interruption handling in a terminal | 6.75 | 9 | 75 % | 0 | All five points defined and drawn; S5 = 4.5; one chord defers; the two chords are well chosen against missed modifiers. 100 % needs S4 at target and a live PTY. |
+| C5 | Consistency of the key model | 5.0 | 8 | 50 % + step | +2.0 | Type (b) fell from 18 to 0: checked against `10`. One key model. Stops 75 %: conflicts between sections remain (J3). |
+| C6 | Density and use of space | 7.0 | 8 | 75 % + step | +2.0 | 760, 1024, 1440, 1600, 1920, 200 %, three panes and 2,000 sessions are drawn, in Blitz too; longest prose line is under 110. Not 100 %: the 620 px cap leaves the right 38 % of the recap card empty at 1440 and 1920; `37` is a third empty. |
+| C7 | Recovery and undo | 6.1 | 7 | 75 % + step | +0.9 | S7 = 2, S13 = 1 and now specified; `Ctrl+Z` eight deep; settings draft kept; a cancel window exists (off by default, timer path not specified). Not verified in the app. |
+| C8 | Learnability and discoverability | 5.25 | 7 | 75 % | 0 | The map shows every chord; chips drop whole; first-run card and old → new table are drawn (`39`). 100 % needs users. |
+| C9 | Visual hierarchy and clarity | 5.25 | 7 | 75 % | 0 | Blue is focus only; the kind head works; the lock card is strong. No step: the "Ready to approve" card in `03` is cut by the action row; only two light Blitz pages are kept. |
+| C10 | Accessibility | 5.25 | 7 | 75 % | 0 | Tokens recomputed with `tokens.cjs`: all pass. 11 px minimum, 24 px targets. One open item: roles are read from source, not tested; live regions do not exist in Blitz, so the strip is silent for a screen reader. |
+| C11 | Feasibility, performance, scope | 4.4 | 7 | 50 % + step | 0 | The plan now reaches daily use after phase 3 and puts each safety test before its code. Still no frame time in the app and no live prototype. New: the `Alt` class does not arrive on macOS as the code is today (J4). |
+| C12 | Empty, error and edge states | 5.0 | 5 | 100 % | +1.9 | All ten check states have text, a key and a Blitz render; none gives a false all-clear. Blemishes are in J12. |
+| | **Total** | **74.75** | **100** | | **+7.9** | |
+
+### R5.2 Scenario counts (my recount)
+
+| # | Path | Mine | Designer | Target / limit | Result |
+|---|------|------|----------|----------------|--------|
+| S1 | `y` `Enter` | 2 | 2 | 2 / 3 | at target |
+| S2 | (`y` `Enter`) × 3, two holds | 8 | 8 | 7 / 9 | within limit |
+| S3 | `i`, 10 characters, `Enter` | 12 | 12 | 12 / 13 | at target |
+| S4 | `Ctrl+Shift+Space` `Alt+R` `j` `j` `Shift+A` `Shift+A` `Esc` | 7.5 | 7.5 | 5 / 8 | within limit |
+| S5 | `Ctrl+Shift+L` `y` `Enter` `Esc` | 4.5 | 4.5 | 5 / 7 | at target (short-pane case; see note) |
+| S6 | `,`, 4 characters, `Alt+Enter` | 6 | 6 | 6 / 8 | at target |
+| S7 | `Esc` `i` | 2 | 2 | 2 / 5 | at target |
+| S8 | `Shift+O`; `t` first when the pane is not on its terminal | 1–2 | 1–2 | 3 / 5 | at target |
+| S9 | `Ctrl+K` | 1 | 1 | 1 / 2 | at target |
+| S10 | `Alt+S`, click the box of the stale fold (2), `a`, `a` | 5 (6 by range) | 5 | 8 / 12 | at target |
+| S11 | `Alt+F` | 1 | 1 | 2 / 3 | at target |
+| S12 | `Alt+Q`, click row 17 (2), `Enter` | 4 | 4 | 4 / 7 | at target |
+| S13 | `Ctrl+Z`, live in the hold | 1 | 1 | 1 / 2 | at target |
+| S14 | click the option, click `Enter send` | 2 | 2 | 2 / 3 | at target |
+| S15 | `y` `Enter`; facts are on screen in `17` | 2 | 2 | 4 / 6 | at target |
+| S16 | `Alt+S`; repository heads carry five counts | 1 | 1 | 2 / 4 | at target |
+
+At target: 14. Within limit: 16. Failed: 0. Unverified: 0. All designer
+counts hold.
+
+Notes:
+
+- S5. 4.5 holds when the short pane opens. When the cursor row is in the
+  top rows (new shell, after `clear`) or a full-screen program runs, §3.2
+  opens a full pane instead. What the stage does there after the send
+  (advance, then `Esc` to the handled item, then `Esc` again?) is not
+  written. That branch is 5.5 or more and unspecified.
+- S10. 5 needs the eight sessions to be exactly one stale fold. `29` is
+  drawn that way (8 in acme/api; the other folds hold 21 and 13). The range
+  path (click, `Shift`+click, `a`, `a`) is 6 when the rows are unfolded.
+  Keyboard only is 4 + moves, over the limit from row 1.
+- S12. Row 17 is on page 1 of `11`. Keyboard only is 6.
+- S4. The floor argument in §3.3 is sound. 5 is out of reach with R4 and
+  the confirm.
+
+Timed checks: T1 pass. T2 pass. T3 pass (stuck is drawn in `21`). T4 pass
+for the stage, the short pane and the strip.
+
+### R5.3 Ranked gaps
+
+Ranked by points at stake, then by cost to close.
+
+| Rank | Gap | Criterion | Points at stake | Evidence | What closes it |
+|------|-----|-----------|-----------------|----------|----------------|
+| J1 | Nothing ran in the app. S2 is 8 against 7; S4 is 7.5 against 5 and cannot reach 5. | C1 | 3.5 | R5.2; `round5.md` §3.3, §15.1 | Replay S1–S16 in the running app (PLAN 7.7 is too late: move it to the end of phase 3 for the scenarios that exist then). Decide the seventh terminal chord (S4 = 6.5). |
+| J2 | Plain text after a missed `,` or `i` still acts. (1) The lock turns off `y` `n` digits `Enter` only; `24` draws `i` `t` `f` `a` live. "ship" → `s` locks, `i` opens the reply field, `p` `Enter` sends "p". (2) The design's own command names: "artifacts" → `a` opens the confirm, `r` `t` `i` `f` are ignored, the second `a` archives; "profile" and "run workflow" reach `f` and put text and `Enter` into the follow-up dialog; "notices" reaches `t` (§15.4 admits this one only). (3) S6 with a missed `,` and a session name that starts with `t`: the rest and `Alt+Enter` go to the terminal of a session that waits for an answer. (4) A confirm ignores every other key and takes the asking key again, with no least time: any stream with two `a` archives, two `x` terminates. `Shift+X` `Shift+X` (skip, discard) with a dropped `Shift` is `x` `x` = terminate on a run-locally session. (5) `a` `a` is taught on the stage; in a lens it archives two rows with no confirm. | C2 | 1.5 to 75 %, 4.5 in all | `round5.md` §2.1 R2, R3, §2.2, §15.4; `24`, `25`, `29` | The lock turns off every plain key of the item until `Esc`, not the answer keys only. A confirm closes on any key that is not its own key (cancel, not ignore). A text field or terminal that a plain key opened drops the keys of the same burst. Terminate gets a `Shift` key, as I7 says. Then the fuzz test with word lists, in the app. |
+| J3 | Conflicts between sections. I7 and §1.2 say every outside act has a `Shift` key; terminate is plain `x`. §1.2 lists `Ctrl+F`; §1.4 has no row for it; `Ctrl+Z` is in a class "also in text fields" but has no † mark. R4 lists four ways into a terminal; `Shift+R` (local shell), `t` new shell (`36`) and `Alt+T` are not in it. `09` "put off" shows `Ctrl+Shift+L open the oldest here`; §1.4 says "the item that the strip names". `PgDn` is evidence page, full pane and lens page. The chip `open here` can open a full pane (§3.2). `round5.md` names phases 1b, 1c, 1d and tasks 1b.3, 1b.6, 1c.2; `PLAN.md` has none of them. | C5 | 1 to 75 %, 3 in all | `round5.md` §1.2, §1.4, §2.1, §3.2, §13, §14; `PLAN.md`; `09`, `36` | One pass over the tables; generate §1.4 from the chip list; fix the phase names. Then the registry tests. |
+| J4 | `Alt` chords are not feasible as claimed. `gui/app.rs:2342` builds the chord from the logical key. On macOS Option+S is "ß", so `alt+s` never matches; Option+I, E, U, N are dead keys and are dropped (`_ => return`). `UX.md` says key delivery on macOS and Windows was not checked. §1.3 says the shell-tab chords "already work there". The fallback `Ctrl+Alt`+letter is AltGr on Windows: on a German layout AltGr+Q is `@`. The † mark (lens chords also in text fields) takes typed characters away on those layouts. i3 and sway with `Mod1` take most of the letters. Also: no frame time in the app; PRs join the queue in phase 5, but the Line counts them from task 2.1 and `counts_agree` lands in 1.7. | C11 | 2.6 | `gui/app.rs:2342`; `docs/UX.md` "Key delivery"; `round5.md` §1.3, §15.5; `PLAN.md` 2.1, 2.2, 5.1 | Match `Alt` chords on the physical key, test on macOS, Windows with AltGr and one tiling WM before phase 3; choose a fallback that is not AltGr. Drop † for `Alt` chords. Run probes 2.12, 3.12, 4.10. State what the Line counts in phases 2–4. |
+| J5 | Age is dropped from the strip and the short-pane head when narrow (`23`). `+12 other` hides the kinds at compact. "1 asks" in `35`. No test with users. | C3 | 2.25 | `23`, `27`, `35`; round 4 §3.1 drop order | Drop the repository before the age; write "1 ask". A 5-second test. |
+| J6 | S4 above target; no live PTY; the full-pane branch of `Ctrl+Shift+L` has no stated end (R5.2, S5). | C4 | 2.25 | `round5.md` §3.2, §3.3 | Write the branch: after a send in the full pane nothing moves and `Esc` returns to the terminal. Probe 4.10. |
+| J7 | The "Ready to approve" card in `03` runs under the action row (no lower boundary, last line at the edge), in Chrome and in Blitz. `37` is a third empty. Light theme in Blitz: two pages kept. | C9 | 1.75 | `03`, `37`; `blitz-light/` | Let the discussion block yield to the card; keep the light renders of `03`, `06`, `24`, `25`. |
+| J8 | No users yet. `g next` is shown on the only item (`35`), where it does nothing. `Alt+R` and `Alt+A` are weak names for pull requests and workflows. | C8 | 1.75 | `35`, `10` | Test S1, S6, S9 with three new users. |
+| J9 | Roles are not tested in the renderer; no live region; a screen reader cannot press a chip; no node has bounds. | C10 | 1.75 | `round5.md` §8.1, §15.6 | Move test 7.4 to phase 2 for the Line and the card. One session with a real reader. |
+| J10 | The prose cap leaves the recap card 38 % empty at 1440 and 1920; the short pane under 560 px hides `i` and `PgDn` behind `(+3)`. By-state, Workflows and Feed layouts are not redrawn. | C6 | 1.0 | `01`, `15`, `23` | Put the facts or the changed files beside the recap when the column is over 900 px. |
+| J11 | The cancel window is off by default and its timer path is not specified. Nothing verified in the app. | C7 | 0.9 | `round5.md` §7, §15.11 | Specify cancel when the app loses focus or the item changes; test in the app. |
+| J12 | Blemishes in full-mark states: the question in `31` is cut on the card that asks for the decision; `37` is sparse. | C12 | 0 | `31`, `37` | Show the whole question when an option is selected. |
+
+### R5.4 Path from here
+
+J2, J3, J5, J6 (text), J7 and J10 are design work: about +5, to about 80.
+J4 needs a change of approach for `Alt` before phase 3, or the lenses fall
+back to the menu on two of three platforms. Past 85 needs the running app:
+scenario replay (J1), the fuzz tests (J2), a live PTY (J6) and roles (J9).
