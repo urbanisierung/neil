@@ -281,3 +281,59 @@ terminal dead; two Neil-itself items.
 | 50 % | 4–6 covered in text; one drawn. |
 | 75 % | 7–9 covered, each with text and a key; at least 4 drawn; none gives a false "all clear". |
 | 100 % | All ten covered and drawn in the real renderer. |
+
+## 5. Addendum (after round 5): watched cloud sessions, no terminal
+
+Added by the user's request: a cloud session Neil cannot follow (no terminal output). Weights unchanged. Scored from round 6 on. Source: `no-terminal.md` §D.
+
+Fixture **F2** = fixture F with: 1,760 of the 2,000 sessions are watched
+cloud sessions; 30 of the 40 asks are cloud (answer away), 10 are hosted;
+the 2 oldest asks are cloud with a known question text; the third oldest is
+a hosted yes/no ask; the cloud list is 12 s old; attach is offered for the
+login. Counting rule: rubric §2, plus:
+
+- Opening the browser = the key that opens it (1). Keys pressed inside the
+  browser are not counted. Returning to the Neil window is not counted.
+- "Opened" as an end state means: the session's claude.ai page was opened
+  by Neil **and** the design shows the item as opened, not as answered.
+- A drawn key that does nothing on the object in that state = the scenario
+  is "failed" (dead key), whatever the count.
+
+| # | Scenario | Start | End state | Target | Limit |
+|---|----------|-------|-----------|--------|-------|
+| S17 | Hand off the oldest ask (cloud) | Triage, F2 | its page is opened; the item is shown as opened; next item on stage | 1 | 2 |
+| S18 | Hand off the 2 oldest asks, then answer the third (hosted, yes) | Triage, F2 | 2 pages opened, 1 answer delivered | 5 | 7 |
+| S19 | After S18, back in Neil: one opened ask was not answered. See which | Triage | title and "still waits" of that ask visible | 0 | 2 |
+| S20 | Put an opened item back in the queue (opened by mistake) | just opened | item back at its place, on stage | 1 | 2 |
+| S21 | Read state, age of the last event, and PR check result of a running cloud session | Focus pane on it | all three visible, each with the age of the data | 0 | 1 |
+| S22 | Find cloud session X among 2,000 and get to where it can be typed into | Triage, F2 | its page opened | 6 | 8 |
+| S23 | A cloud ask arrives while typing in a hosted shell: hand it off, type again | terminal focus | page opened; item shown as opened; typing in the same shell | 3 | 5 |
+| S24 | Answer the oldest ask that can be answered here (2 cloud asks are before it) | Triage, F2 | answer delivered | 4 | 6 |
+| S25 | Archive 8 quiet cloud sessions next to each other | Sessions lens, F2 | archived in Neil, confirm done; the confirm says they keep running | 8 | 12 |
+
+Design count for this document: S17 `o` = 1. S18 `o`, hold, `o`, hold, `y`
+`Enter` = 6 (the hold is the audited rule; within limit). S19 = 0 (Line
+`[opened]`, "Set aside" block). S20 `Ctrl+Z` = 1. S21 = 0. S22 `Ctrl+P`, 4
+characters, `Alt+Enter` = 6. S23 `Ctrl+Shift+Enter` `o` = 2.5. S24 `g` `g`
+`y` `Enter` = 4. S25 as S10 (unverified in round 4 for the same reason).
+
+Timed checks:
+
+| # | Check | Pass when |
+|---|-------|-----------|
+| T5 | Triage on an ask, 1 s glance: can I answer it here | readable without the action row, by a word and a place, not by colour |
+| T6 | Any watched session: is this live | no block says "live"; every block of polled data shows the age of its source; a failed source is named within one glance of the count |
+| T7 | No dead keys | on Triage, a Focus pane, a peek and the strip, for a watched session, every drawn key acts; no `t`, tail, answer key or "terminal" label |
+| T8 | Cloud list down, hosted queue empty | the stage does not say "nothing needs you" without the qualifier and the age |
+
+Criteria wording to extend (weights unchanged):
+
+- C1: evidence "S1–S25"; the 75 % anchor "none unverified among S1–S7 and
+  S17–S19".
+- C3: 75 % adds "T5 and T6 pass".
+- C5: count type (e) "a key drawn on an object on which it cannot act".
+- C6: "at 2,000 sessions **in fixtures F and F2**"; an empty terminal or
+  tail block counts as empty area.
+- C12: add to the ten: cloud list down; ask with unknown question text;
+  opened and still waiting; session with no link.
+
