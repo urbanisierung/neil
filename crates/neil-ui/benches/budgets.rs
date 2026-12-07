@@ -148,6 +148,22 @@ fn main() {
             ),
             ms(2),
         ));
+        // Relevance rail (docs/design/sidebar-relevance.md): ACTIVE on top, groups closed.
+        st.relevance = Some(neil_ui::rail::Relevance::default());
+        checks.push((
+            Box::leak(format!("frame view-model, relevance rail {label}").into_boxed_str()),
+            median(
+                || {
+                    let w = fleet_window_at(fleet_rows_for(&st), 800.0, st.fleet_top);
+                    let mut rows = w.rows;
+                    annotate_rows(&mut rows, &views, 0, &st.moved);
+                    std::hint::black_box((rows, top_bar_for(&st)));
+                },
+                50,
+            ),
+            ms(2),
+        ));
+        st.relevance = None;
     }
     let mut bad = false;
     for (name, got, budget) in checks {
