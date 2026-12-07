@@ -21,7 +21,10 @@
   --cv-red-border: #5c2a30; --cv-red-bg-hover: #4a2026; --cv-red-border-hover: #7a3640; --cv-red-fg-hover: #ffc1c3;
   --cv-red-bg-soft: #1d1316; --cv-red-bg-ghost: #2a1a1e; --cv-red-bg-toast: #24161a;
   --cv-warn-bg: #2e2710; --cv-warn-border: #6b5720; --cv-warn-fg: #f2d37a;
-  --cv-ok-border: #245c44;
+  /* line height (rows, kind banner) and the info / ok state trios */
+  --cv-line-h: 32px;
+  --cv-info-bg: #141c33; --cv-info-fg: #a9bcff; --cv-info-border: #2a3a6b;
+  --cv-ok-bg: #11261c; --cv-ok-fg: #7fd6a8; --cv-ok-border: #245c44;
   --cv-accent-hover: #a9bdff; --cv-accent-bg-hover: #243050; --cv-on-accent: #0b1020;
   --cv-pin-border: #33416e; --cv-moved-bg: #171b2a; --cv-moved-border: #3d5290;
   --cv-light-unknown-fill: #3a3c47; --cv-border-hover: #4a4e5e;
@@ -46,7 +49,8 @@
   --cv-red-border: #e8b4b6; --cv-red-bg-hover: #f6cfd0; --cv-red-border-hover: #d98a8e; --cv-red-fg-hover: #7a1218;
   --cv-red-bg-soft: #fdf1f0; --cv-red-bg-ghost: #f9e6e6; --cv-red-bg-toast: #fdeeee;
   --cv-warn-bg: #fbf0d2; --cv-warn-border: #e3c77a; --cv-warn-fg: #6e4a00;
-  --cv-ok-border: #86c9a5;
+  --cv-info-bg: #dfe6fb; --cv-info-fg: #24408f; --cv-info-border: #b4c3ee;
+  --cv-ok-bg: #dcf0e4; --cv-ok-fg: #145837; --cv-ok-border: #86c9a5;
   --cv-accent-hover: #1f3aa8; --cv-accent-bg-hover: #cdd8f5; --cv-on-accent: #ffffff;
   --cv-pin-border: #a9b8ea; --cv-moved-bg: #e9edf9; --cv-moved-border: #8fa3e0;
   --cv-light-unknown-fill: #d5d7de; --cv-border-hover: #a9a597;

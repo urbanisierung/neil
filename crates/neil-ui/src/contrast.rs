@@ -190,3 +190,50 @@ pub fn audit(css: &str, light: bool) -> Vec<Check> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex(t: &HashMap<String, String>, k: &str) -> [u8; 3] {
+        let v = t.get(k).unwrap_or_else(|| panic!("missing --cv-{k}"));
+        parse_hex(v).unwrap_or_else(|| panic!("--cv-{k} is not hex: {v}"))
+    }
+
+    fn check(css: &str, light: bool, fg: &str, bg: &str, min: f64) {
+        let t = tokens(css, light);
+        let r = ratio(hex(&t, fg), hex(&t, bg));
+        let theme = if light { "light" } else { "dark" };
+        assert!(r >= min, "{theme} {fg} on {bg}: {r:.2} < {min}");
+    }
+
+    #[test]
+    fn info_and_ok_text_on_their_tints_meet_the_fg_threshold() {
+        let css = include_str!("../assets/neil.css");
+        // info text is fg-grade in both themes
+        check(css, false, "info-fg", "info-bg", 7.0);
+        check(css, true, "info-fg", "info-bg", 7.0);
+        // light ok-fg is #145837, not round3's #17623f (6.17): darkened to reach 7.
+        check(css, false, "ok-fg", "ok-bg", 7.0);
+        check(css, true, "ok-fg", "ok-bg", 7.0);
+    }
+
+    #[test]
+    fn new_state_tokens_are_defined_in_both_themes() {
+        let css = include_str!("../assets/neil.css");
+        for light in [false, true] {
+            let t = tokens(css, light);
+            for k in [
+                "info-bg",
+                "info-fg",
+                "info-border",
+                "ok-bg",
+                "ok-fg",
+                "ok-border",
+            ] {
+                hex(&t, k);
+            }
+            assert_eq!(t.get("line-h").map(String::as_str), Some("32px"));
+        }
+    }
+}
