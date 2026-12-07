@@ -21,6 +21,17 @@ jobs:
       # shipped runtime-only config and the desktop `plugin-compile` config. Test them as built.
       - run: cargo test -p neil-desktop
       - run: cargo test -p neil-desktop --features plugin-compile
+  release-ui:
+    # Release-only UI bugs: the optimizer merges identical functions, which once made view
+    # switches 2-6 keep the old body. `ci-opt` = release opts without LTO (faster build).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libx11-dev libgtk-3-dev libfontconfig1-dev
+      - run: cargo test --profile ci-opt -p neil-ui --features gui --lib every_view_switch_redraws_the_body
   features:
     runs-on: ubuntu-latest
     continue-on-error: true
