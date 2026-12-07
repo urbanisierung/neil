@@ -575,3 +575,192 @@ fn go_modifier_by_desktop() {
         }
     }
 }
+
+// ---- Recorded key delivery (docs/UX.md "Key delivery") ----------------------------------
+// Rows replayed from `neil keyprobe` on Linux, X11 (Xvfb, no window manager), 2026-12-07.
+// Each row: (logical key, physical key, modifiers held, chord of §12 expected).
+
+/// One recorded press: how the key arrived and the chord Neil must read from it.
+type Row = (
+    LogicalKey<'static>,
+    &'static str,
+    &'static str,
+    ChordOutcome,
+);
+
+fn replay(layout: &str, rows: &[Row], focus: ChordFocus) {
+    let s = scope(focus, &[]);
+    for (l, code, m, want) in rows {
+        let got = ev(*l, code, m, Linux, &s);
+        assert_eq!(&got, want, "{layout}: {l:?} {code} [{m}] in {focus:?}");
+    }
+}
+
+/// The rows every layout delivers the same way: Latin letters and the named keys.
+fn common_rows() -> Vec<Row> {
+    let mut rows: Vec<Row> = vec![];
+    for (c, code) in [
+        ("b", "KeyB"),
+        ("c", "KeyC"),
+        ("d", "KeyD"),
+        ("f", "KeyF"),
+        ("g", "KeyG"),
+        ("h", "KeyH"),
+        ("j", "KeyJ"),
+        ("k", "KeyK"),
+        ("l", "KeyL"),
+        ("o", "KeyO"),
+        ("p", "KeyP"),
+        ("r", "KeyR"),
+        ("s", "KeyS"),
+        ("t", "KeyT"),
+        ("v", "KeyV"),
+        ("x", "KeyX"),
+    ] {
+        let want = chord(&format!("alt+{c}"));
+        rows.push((Character(c), code, "alt", want));
+    }
+    rows.extend([
+        (Named("Enter"), "Enter", "alt", chord("alt+enter")),
+        (Named("Enter"), "Enter", "ctrl", chord("ctrl+enter")),
+        (
+            Named("ArrowDown"),
+            "ArrowDown",
+            "shift",
+            chord("shift+down"),
+        ),
+        (Named("ArrowUp"), "ArrowUp", "shift", chord("shift+up")),
+        (
+            Named("ArrowRight"),
+            "ArrowRight",
+            "shift",
+            chord("shift+right"),
+        ),
+        (Character("l"), "KeyL", "meta", chord("super+l")),
+        (Character("k"), "KeyK", "ctrl", chord("ctrl+k")),
+        (Character("p"), "KeyP", "ctrl", chord("ctrl+p")),
+        (Character("t"), "KeyT", "ctrl", chord("ctrl+t")),
+        (Character("n"), "KeyN", "ctrl", chord("ctrl+n")),
+        (Character(","), "Comma", "ctrl", chord("ctrl+,")),
+        (
+            Character(" "),
+            "Space",
+            "ctrl shift",
+            chord("ctrl+shift+space"),
+        ),
+        (Character("T"), "KeyT", "ctrl shift", chord("ctrl+shift+t")),
+        (Character("L"), "KeyL", "ctrl shift", chord("ctrl+shift+l")),
+        (Character("N"), "KeyN", "ctrl shift", chord("ctrl+shift+n")),
+        (Character("C"), "KeyC", "ctrl shift", chord("ctrl+shift+c")),
+        (Character("V"), "KeyV", "ctrl shift", chord("ctrl+shift+v")),
+        (Character("P"), "KeyP", "ctrl shift", chord("ctrl+shift+p")),
+        (Character("A"), "KeyA", "ctrl shift", chord("ctrl+shift+a")),
+    ]);
+    rows
+}
+
+/// A layout's digit row, `Alt+1`..`Alt+5` and `Ctrl+0`: read from the physical key.
+fn digit_rows(typed: [&'static str; 5], zero: &'static str) -> Vec<Row> {
+    let mut rows: Vec<Row> = vec![];
+    for (i, (t, code)) in typed
+        .into_iter()
+        .zip(["Digit1", "Digit2", "Digit3", "Digit4", "Digit5"])
+        .enumerate()
+    {
+        rows.push((Character(t), code, "alt", chord(&format!("alt+{}", i + 1))));
+    }
+    rows.push((Character(zero), "Digit0", "ctrl", chord("ctrl+0")));
+    rows
+}
+
+#[test]
+fn linux_x11_us_rows() {
+    let mut rows = common_rows();
+    rows.extend(digit_rows(["1", "2", "3", "4", "5"], "0"));
+    rows.extend([
+        (Character("="), "Equal", "ctrl", chord("ctrl+=")),
+        (Character("-"), "Minus", "ctrl", chord("ctrl+-")),
+        (Character("["), "BracketLeft", "", chord("[")),
+        (Character("]"), "BracketRight", "", chord("]")),
+        (Character(","), "Comma", "", chord(",")),
+        (Character("."), "Period", "", chord(".")),
+        (Character("/"), "Slash", "", chord("/")),
+        (Character("?"), "Slash", "shift", chord("?")),
+    ]);
+    replay("us", &rows, ChordFocus::Object);
+    // The same keys in terminal focus: the reserved ones are still chords.
+    let term: Vec<Row> = rows.into_iter().filter(|r| r.2.contains("ctrl")).collect();
+    replay("us", &term, ChordFocus::Terminal);
+}
+
+#[test]
+fn linux_x11_azerty_rows() {
+    let mut rows = common_rows();
+    // The digit row types `& é " ' (` and `à`: the physical key decides.
+    rows.extend(digit_rows(["&", "é", "\"", "'", "("], "à"));
+    rows.extend([
+        (Character("="), "Equal", "ctrl", chord("ctrl+=")),
+        // `-` is the 6 key on AZERTY.
+        (Character("-"), "Digit6", "ctrl", chord("ctrl+-")),
+        // `,` is on the M key; `.` and `/` need Shift; `?` is Shift+M.
+        (Character(","), "KeyM", "ctrl", chord("ctrl+,")),
+        (Character(","), "KeyM", "", chord(",")),
+        (Character("."), "Comma", "shift", chord(".")),
+        (Character("/"), "Period", "shift", chord("/")),
+        (Character("?"), "KeyM", "shift", chord("?")),
+        // `z` is on the W key.
+        (Character("z"), "KeyW", "ctrl", chord("ctrl+z")),
+    ]);
+    // `[` and `]` are AltGr+5 and AltGr+6: X11 sends no AltGr modifier, so they are text keys.
+    rows.extend([
+        (Character("["), "Digit5", "", chord("[")),
+        (Character("]"), "Minus", "", chord("]")),
+    ]);
+    replay("fr", &rows, ChordFocus::Object);
+    // `Ctrl+)` is the key that is `-` on US: it is not zoom.
+    let s = scope(ChordFocus::Object, &[]);
+    assert_eq!(
+        ev(Character(")"), "Minus", "ctrl", Linux, &s),
+        chord("ctrl+)")
+    );
+}
+
+#[test]
+fn linux_x11_qwertz_rows() {
+    let mut rows = common_rows();
+    rows.extend(digit_rows(["1", "2", "3", "4", "5"], "0"));
+    rows.extend([
+        // `-` is on the US `/` key; `=` is Shift+0, so zoom in is Ctrl+Shift+0, which is
+        // `ctrl+=` after shift is dropped for symbols (§13.1), or Ctrl+´ (a dead key: K2).
+        (Character("-"), "Slash", "ctrl", chord("ctrl+-")),
+        (Character("="), "Digit0", "ctrl shift", chord("ctrl+=")),
+        (Dead, "Equal", "ctrl", chord("ctrl+=")),
+        // Ctrl+ß arrives as an unidentified key: nothing.
+        (Unidentified, "Minus", "ctrl", Nothing),
+        // `z` is on the Y key.
+        (Character("z"), "KeyY", "ctrl", chord("ctrl+z")),
+        (Character(","), "Comma", "", chord(",")),
+        (Character("."), "Period", "", chord(".")),
+        (Character("/"), "Digit7", "shift", chord("/")),
+        (Character("?"), "Minus", "shift", chord("?")),
+        // `[` `]` are AltGr+8 / AltGr+9: no AltGr modifier on X11, so plain text keys.
+        (Character("["), "Digit8", "", chord("[")),
+        (Character("]"), "Digit9", "", chord("]")),
+        // AltGr+q types `@`: not an Alt chord.
+        (Character("@"), "KeyQ", "", chord("@")),
+        (Character("{"), "Digit7", "", chord("{")),
+    ]);
+    replay("de", &rows, ChordFocus::Object);
+    // In a text field the AltGr characters are text.
+    let field = [
+        (Character("@"), "KeyQ", "", text("@")),
+        (Character("["), "Digit8", "", text("[")),
+    ];
+    replay("de", &field, ChordFocus::TextField);
+    // With the AltGr flag set (a platform that reports it), the key is read as typed too.
+    let s = scope(ChordFocus::Object, &[]);
+    assert_eq!(
+        ev(Character("@"), "KeyQ", "altgr alt", Linux, &s),
+        chord("@")
+    );
+}
