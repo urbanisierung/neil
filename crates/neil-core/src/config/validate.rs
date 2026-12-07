@@ -635,7 +635,27 @@ fn validate_notify(n: &NotifyCfg, e: &mut Vec<ConfigError>) {
 
 #[cfg(test)]
 mod tests {
-    use crate::config::{UiLayout, load_str};
+    use crate::config::{GoModifier, UiLayout, load_str};
+
+    /// `keys.go_modifier` is a serde enum: `alt` by default, `super`, `super!`; any other
+    /// word is a parse error that names the allowed values.
+    #[test]
+    fn go_modifier_values() {
+        assert_eq!(load_str("").unwrap().keys.go_modifier, GoModifier::Alt);
+        for (word, want) in [
+            ("alt", GoModifier::Alt),
+            ("super", GoModifier::Super),
+            ("super!", GoModifier::SuperForced),
+        ] {
+            let c = load_str(&format!("[keys]\ngo_modifier = \"{word}\"\n")).unwrap();
+            assert_eq!(c.keys.go_modifier, want);
+        }
+        let e = load_str("[keys]\ngo_modifier = \"meta\"\n")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("meta") && e.contains("super!"), "{e}");
+        assert!(load_str("[keys]\nmodifier = \"alt\"\n").is_err());
+    }
 
     /// `global.layout` is a serde enum: the default is `classic`, and any other word is a
     /// parse error that names the allowed values.

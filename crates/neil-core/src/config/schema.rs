@@ -616,6 +616,32 @@ impl Default for ShellCfg {
         Self { history: true }
     }
 }
+/// Which modifier makes the go chords, the `Alt` class (`keys.go_modifier`). Linux only:
+/// Windows and macOS always use `Alt` / Option.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GoModifier {
+    /// `Alt` (the default everywhere).
+    #[default]
+    #[serde(rename = "alt")]
+    Alt,
+    /// Super, unless the desktop takes Super chords itself; then Neil keeps `Alt` and says so.
+    #[serde(rename = "super")]
+    Super,
+    /// Super everywhere, no desktop check.
+    #[serde(rename = "super!")]
+    SuperForced,
+}
+cfg!(
+    /// `[keys]`: how key chords are read. User layer only.
+    #[derive(Default)]
+    pub struct KeysCfg {
+        /// Modifier of the go chords on Linux: `alt` (default), `super` (falls back to `alt`
+        /// on a desktop that takes Super chords) or `super!` (Super, no check).
+        #[serde(default)]
+        pub go_modifier: GoModifier,
+    }
+);
 cfg!(
     /// `[config_agent]`: the model "Configure with agent" (`neil config agent`) starts claude
     /// with. User layer only; applied without restart.
@@ -858,6 +884,8 @@ pub struct Config {
     pub web: WebCfg,
     /// Your own keys for actions (`[[bind]]`).
     pub bind: Vec<Bind>,
+    /// How key chords are read (`[keys]`).
+    pub keys: KeysCfg,
     /// Your own "new session" forms (`[[wizard]]`).
     pub wizard: Vec<Wizard>,
     /// Kinds of text Neil may type into a session (`[write.<n>]`).

@@ -348,6 +348,26 @@
       },
       "type": "object"
     },
+    "GoModifier": {
+      "description": "Which modifier makes the go chords, the `Alt` class (`keys.go_modifier`). Linux only:\nWindows and macOS always use `Alt` / Option.",
+      "oneOf": [
+        {
+          "const": "alt",
+          "description": "`Alt` (the default everywhere).",
+          "type": "string"
+        },
+        {
+          "const": "super",
+          "description": "Super, unless the desktop takes Super chords itself; then Neil keeps `Alt` and says so.",
+          "type": "string"
+        },
+        {
+          "const": "super!",
+          "description": "Super everywhere, no desktop check.",
+          "type": "string"
+        }
+      ]
+    },
     "Group": {
       "additionalProperties": false,
       "properties": {
@@ -414,6 +434,25 @@
             }
           ],
           "default": null
+        }
+      },
+      "type": "object"
+    },
+    "KeysCfg": {
+      "additionalProperties": false,
+      "description": "`[keys]`: how key chords are read. User layer only.",
+      "properties": {
+        "go_modifier": {
+          "$ref": "#/$defs/GoModifier",
+          "default": "alt",
+          "description": "Linux: modifier of the go chords; `super` keeps `alt` where the desktop takes Super.",
+          "enum": [
+            "alt",
+            "super",
+            "super!"
+          ],
+          "x-neil-default": "`alt`",
+          "x-neil-tier": "later"
         }
       },
       "type": "object"
@@ -3025,6 +3064,13 @@
         "narro": null
       },
       "description": "Optional integrations (`[integrations.narro]`)."
+    },
+    "keys": {
+      "$ref": "#/$defs/KeysCfg",
+      "default": {
+        "go_modifier": "alt"
+      },
+      "description": "How key chords are read (`[keys]`)."
     },
     "ledger": {
       "$ref": "#/$defs/LedgerCfg",

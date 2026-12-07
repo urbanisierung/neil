@@ -149,6 +149,7 @@ pub fn cmd_chord(key: &str, shift: bool, alt: bool) -> Option<KeyChord> {
         ctrl,
         shift,
         alt,
+        meta: false,
         key: key.to_string(),
     };
     match key.to_lowercase().as_str() {
