@@ -489,7 +489,7 @@ table (`mockups/round6/keys.md`) and fails when a chip is not in it.
 |-------|-----------|
 | Strip | repo → profile → `+n more` words to `+n` → title cut with " …". Never: the boxed kind, the age, the two chords. |
 | Short-pane head | repo → profile → position. Never the age. |
-| Line, compact | `+12` keeps one line of kinds: `+12: 7 ask 3 stuck 2 PR`; under 700 px `+12`. |
+| Line, compact | `+12 other` names its kinds: `+12: 9 PR 2 run 1 config`; under 700 px `+12`. |
 
 `23` is redrawn at 533 px per pane: `[ask] Typed error codes … · 12s`.
 

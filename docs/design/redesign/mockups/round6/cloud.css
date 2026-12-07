@@ -134,16 +134,17 @@ kbd{font:11px var(--mono);height:20px;line-height:18px;padding:0 6px;border:1px 
 .cword.gh{border-color:var(--ctl);color:var(--dim)}
 .cword.stk{border-color:var(--warnbd);color:var(--yelfg)}
 .away{border-width:2px}
-.abtn{height:46px;padding:0 14px;gap:12px;border:2px solid var(--acc);border-radius:6px;background:var(--sel);font-size:14px;font-weight:700;flex:none;white-space:nowrap;overflow:hidden}
+.abtn{height:46px;padding:0 14px;gap:12px;border:2px solid var(--acc);border-radius:6px;background:var(--sel);font-size:13px;font-weight:700;flex:none;white-space:nowrap;overflow:hidden}
 .abtn2{height:32px;padding:0 12px;gap:10px;border:1px solid var(--ctl);border-radius:6px;background:var(--raised);font-size:12px;flex:none;white-space:nowrap;overflow:hidden}
 .atag{width:52px;height:18px;border:1px solid var(--ctl);border-radius:3px;font:11px var(--mono);color:var(--dim);justify-content:center;flex:none}
 .atag.neil{color:var(--fg);background:var(--raised)}
 .atag.github{color:var(--dim)}
 .state{font-size:20px;font-weight:700}
 .stblock{height:52px;flex:none;padding:0 16px;gap:14px;border-bottom:1px solid var(--bd);background:var(--panel);white-space:nowrap;overflow:hidden}
-.msg{font-size:13px;line-height:1.5;max-width:700px;color:var(--fg)}
+.msg{font-size:13px;line-height:1.5;max-width:660px;color:var(--fg)}
 .tbar{height:8px;border-radius:2px;flex:none}
 .hrow{height:24px;gap:8px;font-size:12px;border-top:1px solid var(--bd);flex:none;white-space:nowrap;overflow:hidden}
 .dlg.wide{width:640px}
 .tile{flex:1;min-width:0;border:1px solid var(--bd);border-radius:6px;background:var(--panel);padding:10px 14px;gap:4px}
 .tile b{font-size:22px;font-weight:700}
+.tr.tall{height:30px}
