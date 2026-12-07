@@ -22,6 +22,7 @@ mod feedback_cmd;
 #[cfg(feature = "gui")]
 mod hub;
 mod init;
+mod keyprobe;
 mod ledger_cmd;
 mod limits_cmd;
 #[cfg(feature = "gui")]
@@ -168,6 +169,13 @@ fn probe_running(dir: &std::path::Path) -> Result<()> {
 }
 
 async fn run(mut cli: Cli) -> Result<ExitCode> {
+    // The probe needs no config, instance or data dir.
+    if let Some(Cmd::Keyprobe {
+        macos_option_as_alt,
+    }) = &cli.cmd
+    {
+        return keyprobe::run(*macos_option_as_alt);
+    }
     // `neil open <link>` runs as the instance the link names (or the flag's).
     let instance = match &cli.cmd {
         Some(Cmd::Open { link, .. }) => {
@@ -537,6 +545,7 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
         }
         Some(Cmd::Backup { out }) => backup_cmd(&cli_cfg!(&paths), out),
         Some(Cmd::Restore { path }) => restore_cmd(&cli_cfg!(&paths), &path),
+        Some(Cmd::Keyprobe { .. }) => unreachable!("handled before the config loads"),
         None => run_app(&paths, cli.profile.as_deref()).await,
     }
 }

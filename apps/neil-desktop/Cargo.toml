@@ -51,6 +51,8 @@ tracing-subscriber = { version = "0.3", features = ["fmt"] }
 # Only what web.rs uses (no form/query/matched-path/original-uri extractors, no tower-log).
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "tracing"], optional = true }
 keyring = { workspace = true, optional = true }
+# `neil keyprobe` window; the version and default features blitz-shell already resolves.
+winit = { version = "=0.31.0-beta.4", optional = true }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }
@@ -59,7 +61,7 @@ rustix = { version = "1", features = ["process"] }
 default = ["web", "os-notify", "plugins"]
 os-notify = ["neil-bridge/os-notify"]
 web = ["dep:axum"]
-gui = ["neil-ui/gui"]
+gui = ["neil-ui/gui", "dep:winit"]
 ghostty = ["neil-vt/ghostty"]
 keychain = ["neil-runner/keychain", "dep:keyring"]
 ## WebAssembly plugins (wasmtime). Off: `neil plugin` still manages the registry, nothing runs.
