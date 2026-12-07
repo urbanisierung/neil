@@ -19,7 +19,7 @@ use crate::{
 use dioxus::prelude::*;
 use dioxus_native::winit::{
     event::{MouseScrollDelta, WindowEvent},
-    keyboard::{Key, KeyCode, PhysicalKey},
+    keyboard::{Key, KeyCode, ModifiersKeyState, PhysicalKey},
 };
 use neil_board::{SessionView, Surface};
 use neil_core::SessionId;
@@ -2255,6 +2255,13 @@ fn Main() -> Element {
     let key_hub = hub_shell.clone();
     let mut mods = use_signal(|| (false, false, false));
     let mut meta = use_signal(|| false);
+    // Right Alt (Stage key rules only; no repaint), and the go modifier, resolved once.
+    let right_alt = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(false)));
+    let go_mod = use_hook(|| {
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        let platform = crate::keymap::Platform::current();
+        crate::keymap::resolve_go_modifier(h.cfg.keys.go_modifier, platform, &desktop).modifier
+    });
     // The mounted root: the way to the document, whose viewport holds the renderer's zoom.
     let mut root = use_signal(|| None::<dioxus_native::NodeHandle>);
     // Pointer position in logical px, to know which pane the wheel is over.
@@ -2339,6 +2346,7 @@ fn Main() -> Element {
             if *meta.peek() != s.meta_key() {
                 meta.set(s.meta_key());
             }
+            right_alt.set(m.ralt_state() == ModifiersKeyState::Pressed);
         }
         WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
             let name = match &event.logical_key {
@@ -2365,9 +2373,50 @@ fn Main() -> Element {
                 }
             }
             let mut c = KeyChord::from_key_name(&name, ctrl, shift, alt);
+            let stage = ui.peek().layout == crate::model::LayoutKind::Stage;
+            if stage {
+                use crate::keymap::{ChordOutcome, KeyMods, LogicalKey};
+                let logical = match &event.logical_key {
+                    Key::Named(_) => LogicalKey::Named(&name),
+                    Key::Character(c) => LogicalKey::Character(c),
+                    Key::Dead(_) => LogicalKey::Dead,
+                    _ => LogicalKey::Unidentified,
+                };
+                let physical = match event.physical_key {
+                    PhysicalKey::Code(k) => format!("{k:?}"),
+                    _ => String::new(),
+                };
+                let key_mods = KeyMods {
+                    ctrl,
+                    shift,
+                    alt,
+                    right_alt: right_alt.get(),
+                    alt_graph: false,
+                    meta: *meta.peek(),
+                };
+                let st = ui.peek();
+                let scope = crate::keymap::ClassicScope {
+                    keymap: &km,
+                    mode: &st.mode,
+                    view: st.view,
+                    text_field: crate::textfield::is_active(&st)
+                        || matches!(st.mode, Mode::ViewEdit),
+                    go: go_mod,
+                };
+                let platform = crate::keymap::Platform::current();
+                let outcome =
+                    crate::keymap::chord_from_event(logical, &physical, key_mods, platform, &scope);
+                drop(st);
+                match outcome {
+                    ChordOutcome::Nothing => return,
+                    ChordOutcome::Text(t) => c = KeyChord::from_key_name(&t, false, shift, false),
+                    ChordOutcome::Chord(chord) => c = chord,
+                }
+            }
             // Cmd chords (macOS) are the system's, except in a text field, where the usual
             // editing ones (a c x v z, arrows, backspace) are its own: mapped to ctrl / home / end.
-            let mut is_meta = *meta.peek();
+            // Stage: the platform rules already folded the meta key into the chord.
+            let mut is_meta = if stage { c.meta } else { *meta.peek() };
             let text_open = {
                 let st = ui.peek();
                 crate::textfield::is_active(&st) || matches!(st.mode, Mode::ViewEdit)

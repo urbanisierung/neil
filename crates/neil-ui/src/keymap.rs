@@ -284,6 +284,35 @@ pub enum ChordOutcome {
     Nothing,
 }
 
+/// The classic keymap as a [`ChordScope`]: a chord is bound when the classic keymap
+/// resolves it in the mode and view (stage screens have no scopes of their own yet).
+pub struct ClassicScope<'a> {
+    pub keymap: &'a Keymap,
+    pub mode: &'a Mode,
+    pub view: ViewId,
+    /// A text field is open (the palette, a prompt, a view's field in edit).
+    pub text_field: bool,
+    pub go: GoMod,
+}
+
+impl ChordScope for ClassicScope<'_> {
+    fn is_bound(&self, chord: &KeyChord) -> bool {
+        self.keymap
+            .resolve_for(chord, self.mode, self.view)
+            .is_some()
+    }
+    fn focus(&self) -> ChordFocus {
+        match self.mode {
+            Mode::Terminal { .. } => ChordFocus::Terminal,
+            _ if self.text_field => ChordFocus::TextField,
+            _ => ChordFocus::Object,
+        }
+    }
+    fn go_modifier(&self) -> GoMod {
+        self.go
+    }
+}
+
 /// `Alt` letters that sit on the same physical key on QWERTY, QWERTZ and AZERTY and are
 /// not dead keys with Option on a US layout (K8).
 pub const ALT_LETTERS: &str = "bcdfghjkloprstvx";
