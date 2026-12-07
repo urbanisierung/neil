@@ -3111,11 +3111,19 @@ fn Main() -> Element {
         .and_then(super::setup::checklist);
     let fleet_empty_state = view::empty_fleet_setup(&st, &keymap, &h.cfg)
         .unwrap_or_else(|| view::empty_fleet(&st.filter, st.query.as_str(), &keymap, &h.cfg));
+    // Stage layout: the Line replaces the top bar; no rail, no inspector (phase 1).
+    let stage = st.layout == crate::model::LayoutKind::Stage;
+    let line = stage
+        .then(|| crate::stage::line::fit_line(crate::stage::line::line_vm(&st, None), st.win_w));
     crate::perf::frame_end(frame);
     rsx! {
         style { {CSS} }
         div {
             class: format!("app {}{}{theme}", fit.class, if fit.compact { " compact" } else { "" }),
+            if let Some(vm) = line {
+                super::stage::Line { vm, onaction: move |a| dispatch.call(a) }
+            }
+            if !stage {
             div { class: "topbar",
                 span { class: "brand", "Neil" }
                 for t in bar.tabs {
@@ -3140,6 +3148,7 @@ fn Main() -> Element {
                 for p in bar.filters {
                     PillView { key: "{p.label}", pill: p, chip: true, onaction: move |a| dispatch.call(a) }
                 }
+            }
             }
             if let Some((text, warn)) = banner {
                 super::setup::ConfigBanner { text, warn, onopen: move |_| safe_open.set(true) }
@@ -3170,6 +3179,7 @@ fn Main() -> Element {
                 }}
             } else {
             div { class: "body",
+                if !stage {
                 div { class: "left",
                     div { class: "section-label rail-head",
                         span { "Sessions" }
@@ -3198,6 +3208,7 @@ fn Main() -> Element {
                     if let Some(items) = checklist {
                         super::setup::SetupChecklist { items, onaction: move |a| dispatch.call(a) }
                     }
+                }
                 }
                 div {
                     class: if drop_hover { "center drop-on" } else { "center" },
@@ -3315,7 +3326,8 @@ fn Main() -> Element {
                     }
                     }
                 }
-                if fit.inspector && st.info {
+                if stage {
+                } else if fit.inspector && st.info {
                   div { class: "right info",
                     InfoPane {
                         info: view.as_ref().map(|v| crate::info::session_info(v, &det, sel.as_ref().and_then(|id| st.ctx_seen.get(id)))),

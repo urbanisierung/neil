@@ -440,3 +440,15 @@ fn equal_states_give_equal_lines() {
     st.rail_now += 60;
     assert_ne!(line_vm(&full(), None), line_vm(&st, None), "waits moved on");
 }
+
+#[test]
+fn aria_label_reads_counts_in_words_and_holds_no_question() {
+    let st = state(&fleet());
+    let vm = line_vm(&st, None);
+    let label = neil_ui::stage::line::aria_label(&vm);
+    assert!(label.starts_with(&format!("{}: ", vm.mode)), "{label}");
+    for w in ["need you", "stuck", "moving", "quiet"] {
+        assert!(label.contains(w), "{label}");
+    }
+    assert!(!label.contains(QUESTION) && !label.contains(COMMAND));
+}

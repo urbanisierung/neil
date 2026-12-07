@@ -33,6 +33,7 @@
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
 #   ONLY=attach scripts/ui-shots.sh   # attachments: clipboard images as chips, the image strip, the large view (210-212; needs xclip)
+#   ONLY=stage scripts/ui-shots.sh    # the stage layout skeleton: the Line over the classic center pane (300; NEIL_LAYOUT=stage)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=docs/screenshots
@@ -756,6 +757,13 @@ shot 211-image-strip
 click 420 815; sleep 1.5
 shot 212-image-view              # a click on a preview opens the large view (made off the UI thread)
 key Escape
+stop
+fi
+if [[ "$ONLY" == stage ]]; then
+# --- stage layout, phase 1: the Line and the classic center pane (demo data) -----------------
+NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
+park
+shot 300-stage-skeleton
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == rail ]]; then

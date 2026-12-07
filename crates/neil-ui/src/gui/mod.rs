@@ -18,6 +18,7 @@ mod organize;
 mod rail;
 mod setup;
 mod slack_thread;
+mod stage;
 mod table;
 mod terminal;
 mod triage;

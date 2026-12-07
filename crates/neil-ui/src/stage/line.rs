@@ -517,3 +517,15 @@ pub fn fit_line(mut vm: LineVm, width_px: f32) -> LineVm {
     }
     vm
 }
+
+/// What a screen reader hears for the Line: the mode word and the counts in words, zero
+/// counts included (`TRIAGE: 4 need you, 2 stuck, 12 moving, 0 quiet`). Never question text.
+pub fn aria_label(vm: &LineVm) -> String {
+    let counts = vm
+        .counts
+        .iter()
+        .map(|c| format!("{} {}", c.number(), c.kind.word()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("{}: {counts}", vm.mode)
+}

@@ -860,3 +860,34 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .history-cmd { flex: 1; font-family: var(--cv-mono); white-space: pre-wrap; overflow: hidden; color: var(--cv-fg); }
 .tag.ok { color: var(--cv-fg-dim); }
 .tag.bad { background: var(--cv-red-bg); border-color: var(--cv-red-border); color: var(--cv-red-fg); }
+
+/* Stage layout (docs/design/redesign/round3.md §2): the Line. No transitions. */
+.stage-line { display: flex; flex-direction: row; align-items: center; gap: 16px; height: var(--cv-line-h); flex: none; padding: 0 12px; background: var(--cv-bg-panel); border-bottom: 1px solid var(--cv-border); font-size: var(--cv-fs-sm); white-space: nowrap; overflow: hidden; }
+.stage-badge { flex: none; padding: 2px 8px; border-radius: var(--cv-r-sm); background: var(--cv-accent); color: var(--cv-on-accent); font-family: var(--cv-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; }
+.stage-count { display: flex; flex-direction: row; align-items: center; gap: 6px; flex: none; color: var(--cv-fg-dim); }
+.stage-count b { color: var(--cv-fg); font-weight: 600; }
+.stage-count.dim, .stage-count.dim b { color: var(--cv-fg-faint); }
+.stage-mark { display: block; width: 8px; height: 8px; flex: none; box-sizing: border-box; }
+.stage-mark.needs { background: var(--cv-light-red); border-radius: 1px; }
+.stage-mark.stuck { border: 1.5px solid var(--cv-light-yellow); border-radius: 1px; }
+.stage-mark.moving { background: var(--cv-light-green); border-radius: 50%; }
+.stage-mark.quiet { border: 1.5px solid var(--cv-light-grey); border-radius: 50%; }
+.stage-profile { display: flex; flex-direction: row; align-items: center; gap: 6px; flex: none; color: var(--cv-fg-dim); }
+.stage-profile.on { color: var(--cv-fg); }
+.stage-profile b { color: var(--cv-red-fg); font-weight: 600; }
+.stage-next { display: flex; flex-direction: row; align-items: center; gap: 12px; min-width: 0; overflow: hidden; color: var(--cv-fg-dim); }
+.stage-cap { flex: none; font-size: var(--cv-fs-xs); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--cv-fg-faint); }
+.stage-next-item { flex: none; }
+.stage-next-item.click:hover { color: var(--cv-fg); }
+.stage-more { flex: none; color: var(--cv-fg-faint); }
+.stage-usage { display: flex; flex-direction: row; align-items: center; gap: 10px; flex: none; height: 22px; padding: 0 10px; border: 1px solid var(--cv-border-strong); border-radius: 11px; color: var(--cv-fg-dim); }
+.stage-usage.click:hover { border-color: var(--cv-border-hover); background: var(--cv-bg-hover); }
+.stage-use { display: flex; flex-direction: row; align-items: center; gap: 6px; }
+.stage-use b { color: var(--cv-fg); font-weight: 600; }
+.stage-use.dim, .stage-use.dim b { color: var(--cv-fg-faint); }
+.stage-use.warn b { color: var(--cv-warn-fg); }
+.stage-use.hot b { color: var(--cv-red-fg); }
+.stage-chip { flex: none; padding: 2px 8px; border-radius: var(--cv-r-sm); background: var(--cv-info-bg); border: 1px solid var(--cv-info-border); color: var(--cv-info-fg); font-size: var(--cv-fs-xs); }
+.stage-chip.warn { background: var(--cv-warn-bg); border-color: var(--cv-warn-border); color: var(--cv-warn-fg); }
+.stage-chip.hot { background: var(--cv-red-bg); border-color: var(--cv-red-border); color: var(--cv-red-fg); }
+.stage-chip.dim { background: none; border-color: var(--cv-border-strong); color: var(--cv-fg-faint); }
