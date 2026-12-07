@@ -3224,3 +3224,73 @@ fn counts_agree_stage() {
         counts_hold(&fx, &format!("seed {seed}"));
     }
 }
+
+// ---------------------------------------------------------------------------------------
+// I22: ages
+// ---------------------------------------------------------------------------------------
+
+/// I22: an age under one minute is at most 10 s behind; no age is computed per frame.
+#[test]
+fn age_text_is_at_most_10s_behind_and_never_per_frame() {
+    use neil_ui::stage::age::{AgeClock, age_text, set_if_changed};
+    // (a) every wall time and every as_of in the last minute.
+    let base = 1_700_000_000i64;
+    let mut clock = AgeClock::default();
+    for w in base..base + 120 {
+        clock.tick(w);
+        for as_of in (w - 59)..=w {
+            let shown: i64 = age_text(as_of, clock.now())
+                .strip_suffix('s')
+                .expect("seconds under a minute")
+                .parse()
+                .unwrap();
+            let truth = w - as_of;
+            assert!(shown <= truth, "w {w} as_of {as_of}: {shown} > {truth}");
+            assert!(
+                shown >= truth - 10,
+                "w {w} as_of {as_of}: {shown} < {truth} - 10"
+            );
+        }
+    }
+    // (b) the clock is written once per 10 s step, however often it is ticked.
+    let mut clock = AgeClock::default();
+    let mut writes = 0;
+    for i in 0..1000 {
+        if clock.tick(base + (i % 10)) {
+            writes += 1;
+        }
+    }
+    assert_eq!(writes, 1, "1000 ticks in one step write once");
+    // A text is written only when it differs.
+    let mut slot = String::new();
+    let n = (0..1000)
+        .filter(|_| set_if_changed(&mut slot, age_text(base - 5, clock.now())))
+        .count();
+    assert_eq!(n, 1);
+    // View-models do not read a clock of their own: equal without a tick.
+    let st = UiState::default();
+    assert_eq!(
+        neil_ui::stage::line::line_vm(&st, None),
+        neil_ui::stage::line::line_vm(&st, None)
+    );
+    // No source of the stage view-models reads the wall clock.
+    let sources = [
+        ("age.rs", include_str!("../src/stage/age.rs")),
+        ("fit.rs", include_str!("../src/stage/fit.rs")),
+        ("line.rs", include_str!("../src/stage/line.rs")),
+        ("mod.rs", include_str!("../src/stage/mod.rs")),
+        ("reach.rs", include_str!("../src/stage/reach.rs")),
+    ];
+    for (name, src) in sources {
+        // Test modules may build fixtures; the code above them may not read the clock.
+        let code = src.split("#[cfg(test)]").next().unwrap();
+        for pat in [
+            "SystemTime::now",
+            "Instant::now",
+            "Utc::now",
+            "OffsetDateTime::now",
+        ] {
+            assert!(!code.contains(pat), "stage/{name} reads the clock: {pat}");
+        }
+    }
+}

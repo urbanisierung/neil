@@ -26,6 +26,9 @@ use neil_core::SessionId;
 use neil_orchestrator::Orchestrator;
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
+/// The age clock's period (`stage::age::STEP`).
+const CLOCK_EVERY: Duration = Duration::from_secs(crate::stage::age::STEP as u64);
+
 fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -724,8 +727,26 @@ fn Main() -> Element {
             let (mut term_due, mut term_for, mut term_back_for) = (true, None::<SessionId>, 0usize);
             // The last image references looked up (an unchanged screen costs nothing).
             let mut img_seen: Option<(SessionId, Vec<String>)> = None;
+            // The age clock (stage-spec §7.1, I22): the one timer of the app. `clock_at` is when
+            // `stage_clock` was last checked; `clock_shown` whether the window was shown then.
+            let mut age_clock = crate::stage::age::AgeClock::default();
+            let (mut clock_at, mut clock_shown) = (None::<std::time::Instant>, false);
             loop {
                 let tick_at = std::time::Instant::now();
+                // Ticks every 10 s while the window is shown (and the stage layout is on), once
+                // on show; stops while hidden. Written only when the value changed.
+                {
+                    let shown = neil_core::activity::get().visible
+                        && ui.peek().layout == crate::model::LayoutKind::Stage;
+                    let due = clock_at.is_none_or(|t| tick_at.duration_since(t) >= CLOCK_EVERY);
+                    if shown && (due || !clock_shown) {
+                        clock_at = Some(tick_at);
+                        if age_clock.tick(now()) && ui.peek().stage_clock != age_clock.now() {
+                            ui.write().stage_clock = age_clock.now();
+                        }
+                    }
+                    clock_shown = shown;
+                }
                 let (slow_due, fast_due) = (slow.due(tick_at), fast.due(tick_at));
                 if let Some(rx) = views_rx.as_mut() {
                     while let Ok(v) = rx.try_recv() {
@@ -1601,6 +1622,9 @@ fn Main() -> Element {
                         typed_due,
                         query_due,
                         det_due.map(|ms| det_t0 + Duration::from_millis(ms)),
+                        clock_shown
+                            .then(|| clock_at.map(|t| t + CLOCK_EVERY))
+                            .flatten(),
                     ],
                 );
                 let term_shown = sel.is_some();

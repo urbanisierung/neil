@@ -138,6 +138,28 @@ fn main() {
         ),
         Duration::from_micros(300),
     ));
+    // The age clock (task 4.6): one tick, then 2000 age texts re-made, written when changed.
+    {
+        let mut clock = neil_ui::stage::age::AgeClock::default();
+        let mut slots = vec![String::new(); 2000];
+        let mut wall = 1_700_000_000i64;
+        checks.push((
+            "age tick @2000",
+            median(
+                || {
+                    wall += 10;
+                    clock.tick(wall);
+                    let now = clock.now();
+                    for (i, s) in slots.iter_mut().enumerate() {
+                        let t = neil_ui::stage::age::age_text(now - (i as i64 * 7) % 5000, now);
+                        std::hint::black_box(neil_ui::stage::age::set_if_changed(s, t));
+                    }
+                },
+                50,
+            ),
+            Duration::from_micros(100),
+        ));
+    }
     for (n, label) in [(2000, "@2000"), (200, "@200 (20 waiting)")] {
         let mut views = fleet(n);
         if n == 200 {

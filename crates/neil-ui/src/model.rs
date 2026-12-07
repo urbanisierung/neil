@@ -417,6 +417,10 @@ pub struct UiState {
     /// The shell in use (`global.layout`, `NEIL_LAYOUT`): read once at start and on config
     /// reload ([`resolve_layout`]), never per frame.
     pub layout: LayoutKind,
+    /// The one age clock (stage-spec §7.1, I22): unix seconds at 10 s steps, written by the one
+    /// app timer only when the step changes; 0 before the first tick. View-models make age
+    /// texts from this, never from the wall clock (`stage::age`).
+    pub stage_clock: i64,
     /// Rail head filter and the (local, cloud) counts it is computed from (§3.2).
     pub where_filter: Where,
     pub where_counts: (usize, usize),
