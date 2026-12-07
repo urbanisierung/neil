@@ -31,6 +31,9 @@ pub struct Rules {
     pub flows: FlowEngine,
     pub(crate) attention: Vec<attention::CompiledAttention>,
     pub(crate) queues: Vec<queue::CompiledQueue>,
+    /// An attention rule reads the session's age: its outcome can change with time alone,
+    /// so the board must be re-read on a clock (GUI), not only when data changes.
+    pub uses_age: bool,
 }
 
 impl Rules {
@@ -44,6 +47,7 @@ impl Rules {
             flows: FlowEngine::compile(cfg)?,
             attention: attention::compile(&att)?,
             queues: queue::compile(cfg)?,
+            uses_age: att.iter().any(|a| a.when.contains("age_secs")),
         })
     }
 }

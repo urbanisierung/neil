@@ -672,6 +672,9 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .local-note { font-size: var(--cv-fs-xs); }
 .local-tab { flex: none; display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); margin: var(--cv-s2) var(--cv-s4) 0; padding: var(--cv-s1) var(--cv-s3); border: 1px solid var(--cv-border); border-bottom: 2px solid var(--cv-accent); border-radius: var(--cv-r) var(--cv-r) 0 0; background: var(--cv-bg-raised); }
 .local-tab-name { font-weight: 700; font-size: var(--cv-fs-sm); }
+.shell-tab { font-size: var(--cv-fs-sm); padding: 0 var(--cv-s2); border-radius: var(--cv-r); color: var(--cv-fg-dim); cursor: pointer; display: flex; flex-direction: row; align-items: center; gap: var(--cv-s1); }
+.shell-tab.on { color: var(--cv-fg); font-weight: 700; background: var(--cv-bg); }
+.rec-dot { width: 6px; height: 6px; border-radius: 3px; background: var(--cv-red-fg); }
 .preview { padding: var(--cv-s3) var(--cv-s4); gap: var(--cv-s2); }
 .preview-text { max-height: 320px; overflow: hidden; }
 
@@ -749,6 +752,8 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .rail-head { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); }
 .rail-count { color: var(--cv-fg-faint); font-weight: 400; letter-spacing: 0; text-transform: none; cursor: pointer; }
 .rail-count:hover { color: var(--cv-fg); }
+.rail-group { color: var(--cv-fg-faint); font-weight: 400; letter-spacing: 0; text-transform: none; cursor: pointer; margin-left: 8px; }
+.rail-group:hover { color: var(--cv-fg); }
 /* §3.4 table inspector: one note under the selection counts. */
 .tbl-note { margin-top: var(--cv-s2); color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); }
 /* WP8: footer source ages (right). */
@@ -774,6 +779,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .r3row.att .r3title, .r3row.sel .r3title { color: var(--cv-fg); font-weight: 600; }
 .r3row.rest .r3title { color: var(--cv-fg-faint); }
 .r3row.rest.sel .r3title, .r3row.marked .r3title { color: var(--cv-fg); }
+.r3repo { color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); white-space: nowrap; margin-left: 6px; }
 .r3sub { color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); overflow: hidden; white-space: nowrap; }
 .r3age { flex: none; width: 30px; text-align: right; color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); }
 .mk { flex: none; width: 8px; height: 8px; }
@@ -831,3 +837,22 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .upd-origin { color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); margin-top: 2px; padding-left: 16px; }
 .upd-detail { color: var(--cv-fg-dim); font-family: var(--cv-mono); font-size: var(--cv-fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; margin-top: var(--cv-s1); padding-left: 16px; }
 .updates-keys { flex: none; padding: var(--cv-s2) var(--cv-s4); border-top: 1px solid var(--cv-border); color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); }
+/* Artifacts drawer (docs/design/artifacts.md): the Updates drawer's frame; quick look is plain text. */
+.art-drawer.art-quick { width: 640px; }
+.art-rel { flex: none; }
+.art-pub { color: var(--cv-accent); border-color: var(--cv-accent); }
+.art-note { flex: none; padding: var(--cv-s2) var(--cv-s4); border-top: 1px solid var(--cv-border); color: var(--cv-fg-faint); font-size: var(--cv-fs-xs); line-height: 16px; }
+.art-quick-head { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); flex: none; padding: var(--cv-s2) var(--cv-s4); border-bottom: 1px solid var(--cv-border); }
+.art-quick-title { flex: 1; color: var(--cv-fg); font-weight: 600; font-size: var(--cv-fs-sm); overflow: hidden; white-space: nowrap; }
+.art-quick-body { flex: 1; overflow: hidden; padding: var(--cv-s2) var(--cv-s4); }
+.art-quick-line { color: var(--cv-fg-dim); font-family: var(--cv-mono); font-size: var(--cv-fs-xs); line-height: 18px; min-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.art-card { display: flex; flex-direction: column; gap: 2px; }
+.art-row { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); height: 26px; }
+.art-row-title { flex: 1; color: var(--cv-fg); font-size: var(--cv-fs-sm); overflow: hidden; white-space: nowrap; }
+/* Session shell history (History tab of the terminal pane) */
+.history { flex: 1; display: flex; flex-direction: column; gap: 2px; overflow: hidden; margin: 0 var(--cv-s4) var(--cv-s2); padding: var(--cv-s2) var(--cv-s3); border: 1px solid var(--cv-border); border-top: none; background: var(--cv-bg-panel); }
+.history-head { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); padding-bottom: var(--cv-s2); border-bottom: 1px solid var(--cv-border); }
+.history-row { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); padding: 2px 0; font-size: var(--cv-fs-sm); }
+.history-cmd { flex: 1; font-family: var(--cv-mono); white-space: pre-wrap; overflow: hidden; color: var(--cv-fg); }
+.tag.ok { color: var(--cv-fg-dim); }
+.tag.bad { background: var(--cv-red-bg); border-color: var(--cv-red-border); color: var(--cv-red-fg); }

@@ -438,6 +438,25 @@ pub static ALL: &[Capability] = &[
         check: |_| ready(),
     },
     Capability {
+        id: "sessions.rail",
+        title: "Session rail relevance",
+        summary: "Shows sessions that need you, run, or changed lately on top; the rest in collapsed groups.",
+        category: Category::Sessions,
+        sections: &["rail"],
+        files: &[ConfigFile::NeilToml],
+        commands: &[],
+        docs: "docs/CONFIG.md",
+        setup: None,
+        primary: Act::EditFile(ConfigFile::NeilToml),
+        check: |c| {
+            if c.cfg.rail.relevance {
+                (Status::Default, None)
+            } else {
+                (Status::Off, None)
+            }
+        },
+    },
+    Capability {
         id: "sessions.wizard",
         title: "New-session wizard",
         summary: "The questions Neil asks when you start a new session; add or reorder your own.",
@@ -1026,11 +1045,30 @@ pub static ALL: &[Capability] = &[
         },
     },
     Capability {
+        id: "data.shell",
+        title: "Shell history",
+        summary: "Records commands typed in a session's shell terminals (redacted, kept locally).",
+        category: Category::Data,
+        sections: &["shell"],
+        files: &[ConfigFile::NeilToml],
+        commands: &[],
+        docs: "docs/SHELLS.md",
+        setup: None,
+        primary: Act::EditFile(ConfigFile::NeilToml),
+        check: |c| {
+            if c.cfg.shell.history {
+                (Status::Ready, None)
+            } else {
+                (Status::Off, None)
+            }
+        },
+    },
+    Capability {
         id: "data.global",
         title: "Global settings",
         summary: "Where Neil keeps its data, how many sessions run at once, and which programs it calls.",
         category: Category::Data,
-        sections: &["global"],
+        sections: &["global", "config_agent"],
         files: &[ConfigFile::NeilToml],
         commands: &[],
         docs: "docs/CONFIG.md",

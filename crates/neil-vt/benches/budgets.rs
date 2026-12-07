@@ -1,6 +1,7 @@
 //! Per-op budgets for the terminal engine. `cargo bench -p neil-vt --bench budgets`
 //! exits non-zero when one is exceeded. Budgets sit several times above the measured baseline so noisy
 //! shared CI runners do not flake; see docs/BENCHMARKS.md.
+use neil_vt::shellmarks::Scanner;
 use neil_vt::{HtmlOpts, ProbePatterns, Size, Vt100Engine, VtEngine, probe, render_html};
 use std::time::{Duration, Instant};
 
@@ -31,6 +32,11 @@ fn main() {
     e.feed(&log);
     let pats = ProbePatterns::default();
     let chunk = &log[..4096];
+    let mut big = Vec::new();
+    while big.len() < 1 << 20 {
+        big.extend_from_slice(&log);
+    }
+    big.extend_from_slice(b"\x1b]633;E;make;tok\x07\x1b]633;D;0;tok\x07");
     let checks: Vec<(&str, Duration, Duration)> = vec![
         // The per-tick probe of one session must stay far below the 40 ms tick.
         (
@@ -100,6 +106,22 @@ fn main() {
                 50,
             ),
             Duration::from_millis(3),
+        ),
+        // Manual-shell mark scanner beside the engine: every PTY chunk passes through it.
+        (
+            "shellmarks scan 1MiB",
+            median(
+                || {
+                    let mut s = Scanner::new("tok");
+                    let mut out = Vec::new();
+                    for c in std::hint::black_box(&big).chunks(4096) {
+                        s.feed(c, &mut out);
+                    }
+                    std::hint::black_box(out);
+                },
+                20,
+            ),
+            Duration::from_millis(5),
         ),
     ];
     let mut bad = false;

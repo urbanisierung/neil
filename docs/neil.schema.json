@@ -138,6 +138,20 @@
       },
       "type": "object"
     },
+    "ConfigAgentCfg": {
+      "additionalProperties": false,
+      "description": "`[config_agent]`: the model \"Configure with agent\" (`neil config agent`) starts claude\nwith. User layer only; applied without restart.",
+      "properties": {
+        "model": {
+          "default": "haiku",
+          "description": "The Claude model for Configure with agent (`--model` overrides once).",
+          "type": "string",
+          "x-neil-default": "`haiku`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
     "Defaults": {
       "additionalProperties": false,
       "properties": {
@@ -1227,6 +1241,54 @@
       ],
       "type": "object"
     },
+    "RailCfg": {
+      "additionalProperties": false,
+      "description": "`[rail]`: what the session rail lists in its ACTIVE section; the rest sits in collapsed groups. User layer only; applied without restart.",
+      "properties": {
+        "group_by": {
+          "default": "repo",
+          "description": "Split collapsed groups by `repo` or `status`; the sidebar switch is remembered.",
+          "enum": [
+            "repo",
+            "status"
+          ],
+          "type": "string",
+          "x-neil-default": "`repo`",
+          "x-neil-tier": "later"
+        },
+        "muted_active": {
+          "default": false,
+          "description": "Let muted or snoozed sessions be in ACTIVE (else their group, unless they need you).",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "later"
+        },
+        "pinned_active": {
+          "default": true,
+          "description": "Pinned sessions always stay in ACTIVE.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "later"
+        },
+        "recent_mins": {
+          "default": 120,
+          "description": "Minutes a changed session stays in ACTIVE (0 = only running ones).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`120`",
+          "x-neil-tier": "later"
+        },
+        "relevance": {
+          "default": true,
+          "description": "Put an ACTIVE section on top of the rail; the rest sit in collapsed groups.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
     "Repo": {
       "additionalProperties": false,
       "properties": {
@@ -1447,6 +1509,20 @@
       "required": [
         "secret"
       ],
+      "type": "object"
+    },
+    "ShellCfg": {
+      "additionalProperties": false,
+      "description": "`[shell]`: manual shell terminals of a session. User layer only; applied without restart.",
+      "properties": {
+        "history": {
+          "default": true,
+          "description": "Record commands typed in session shells (bash, zsh, fish; redacted, local only).",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "later"
+        }
+      },
       "type": "object"
     },
     "Source": {
@@ -2865,6 +2941,12 @@
       "default": {},
       "description": "Removed bridges; accepted and ignored so older files still load."
     },
+    "config_agent": {
+      "$ref": "#/$defs/ConfigAgentCfg",
+      "default": {
+        "model": "haiku"
+      }
+    },
     "diary": {
       "$ref": "#/$defs/DiaryCfg",
       "default": {
@@ -3039,6 +3121,16 @@
       },
       "type": "array"
     },
+    "rail": {
+      "$ref": "#/$defs/RailCfg",
+      "default": {
+        "group_by": "repo",
+        "muted_active": false,
+        "pinned_active": true,
+        "recent_mins": 120,
+        "relevance": true
+      }
+    },
     "repos": {
       "default": [],
       "description": "Repositories offered for new sessions (`[[repos]]`).",
@@ -3056,6 +3148,12 @@
         "$ref": "#/$defs/Repo"
       },
       "type": "array"
+    },
+    "shell": {
+      "$ref": "#/$defs/ShellCfg",
+      "default": {
+        "history": true
+      }
     },
     "source": {
       "default": [],

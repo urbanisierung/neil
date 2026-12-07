@@ -151,6 +151,8 @@ pub struct Data {
     pub runs: Vec<crate::updates::RunResult>,
     /// Workflow read watermark (`updates.wf_read_upto` in `ui_kv`).
     pub wf_read_upto: i64,
+    /// Runs of the claude login's scheduled tasks (Updates drawer, `routines`).
+    pub routines: crate::routines::Data,
 }
 
 /// What this view keeps for the life of the process.

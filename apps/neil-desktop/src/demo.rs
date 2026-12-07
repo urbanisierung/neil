@@ -9,7 +9,7 @@ use neil_core::{Light, NewEvent, SessionId};
 use neil_orchestrator::SpawnRequest;
 use neil_storage::{PrTrackerRow, SessionRow, SessionStatus, ThreadRow};
 use serde_json::{Value, json};
-use std::{collections::HashMap, process::ExitCode, sync::Arc, time::Duration};
+use std::{collections::HashMap, process::ExitCode, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 const CONFIG: &str = include_str!("../../../examples/neil.toml");
@@ -1379,6 +1379,7 @@ pub async fn run() -> Result<ExitCode> {
     }
 
     seed_hub(&w.db, &ids, now)?;
+    seed_artifacts(&w.db, &ids, now, &dir)?;
     // The hub views read the seeded rows only: no background task, and Settings uses a config
     // under the demo dir (written below), never the real one.
     let config_home = dir.join("xdg");
@@ -1406,6 +1407,8 @@ pub async fn run() -> Result<ExitCode> {
 
     let stop = CancellationToken::new();
     tokio::spawn(w.orchestrator.clone().run(stop.clone()));
+    // Like a real start: the window re-reads its board when the demo's database changes.
+    crate::spawn_data_watch(&w, dir.clone(), stop.clone());
     // The footer's source ages (WP8): the demo's cloud source reads fine every 20 s.
     tokio::spawn(async {
         loop {
@@ -1424,9 +1427,14 @@ pub async fn run() -> Result<ExitCode> {
             .iter()
             .map(|id| (id.clone(), fake.inputs(id).len()))
             .collect();
+        let input = fake.input_notify();
         tokio::spawn(async move {
-            while !stop.is_cancelled() {
-                tokio::time::sleep(Duration::from_millis(120)).await;
+            // Woken by input, not polled (it slept 120 ms steps: ~8 idle wakeups/s).
+            loop {
+                tokio::select! {
+                    _ = stop.cancelled() => break,
+                    _ = input.notified() => {}
+                }
                 let mut any = false;
                 for (id, n) in seen.iter_mut() {
                     let inputs = fake.inputs(id);
@@ -1468,6 +1476,10 @@ pub async fn run() -> Result<ExitCode> {
         sub_pause: Arc::new(|_: &str, _| Err("not in the demo".into())),
         wf_log: Arc::new(Vec::new),
         detail: Arc::new(move |id| d.detail(id)),
+        events: {
+            let e = w.clone();
+            Arc::new(move |id| e.events(id))
+        },
         why: Arc::new(move |id| y.why(id)),
         // The demo starts no process: "open in browser" only checks the link and reports.
         open: Arc::new(|l, _| {
@@ -1538,8 +1550,10 @@ pub async fn run() -> Result<ExitCode> {
                     note: "Drafted by AI (7 of 10 drafting runs left today). Edit it, or Ctrl+G to draft again.".into(),
                 }
             }),
-            drafts: Arc::new(|| {
-                neil_runner::feedback::AgentDraft::new(
+            // Built once: a new draft per call (fresh id and time) made every board read a
+            // change, and every change repaints the window.
+            drafts: {
+                let d: Vec<_> = neil_runner::feedback::AgentDraft::new(
                     neil_runner::feedback::Kind::Bug,
                     "claude (api-refactor)",
                     "Session list jumps to the top after an answer\nWhen I answer a prompt in the inbox, the rail scrolls to the top and I lose my place.",
@@ -1547,8 +1561,9 @@ pub async fn run() -> Result<ExitCode> {
                     None,
                 )
                 .into_iter()
-                .collect()
-            }),
+                .collect();
+                Arc::new(move || d.clone())
+            },
             remove: Arc::new(|_| {}),
         }),
         cloud_guide: Some(crate::cloud_guide::demo_hooks(
@@ -1712,9 +1727,152 @@ fn seed_runs(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) ->
     Ok(())
 }
 
+/// Runs of cloud routines (docs/design/cloud-routines.md), as the `cloud_api` poll would cache
+/// them. Invented names and ids; the newest failure is unread.
+fn seed_routines(db: &neil_storage::Db, now: i64) -> Result<()> {
+    use neil_core::cloud_routines::Run;
+    let routines = [
+        (
+            "trig_01DemoNightlyDeps",
+            "Nightly dependency bump",
+            &[(360, "ok"), (86_760, "ok"), (173_160, "failed")][..],
+        ),
+        (
+            "trig_01DemoFlakyTriage",
+            "Flaky test triage",
+            &[(2_400, "failed"), (88_800, "ok")][..],
+        ),
+        (
+            "trig_01DemoLinkCheck",
+            "Docs link check",
+            &[(180, "running")][..],
+        ),
+        (
+            "trig_01DemoWeeklyNotes",
+            "Weekly changelog draft",
+            &[(190_000, "ok")][..],
+        ),
+    ];
+    let mut runs = vec![];
+    let mut n = 0;
+    for (trigger, title, list) in routines {
+        for (ago, verdict) in list {
+            n += 1;
+            runs.push(Run {
+                profile: "default".into(),
+                session_id: format!("session_01DemoRoutineRun{n:04}"),
+                trigger_id: trigger.into(),
+                title: title.into(),
+                verdict: (*verdict).into(),
+                started: now - ago - 300,
+                ended: (*verdict != "running").then_some(now - ago),
+            });
+        }
+    }
+    db.put_routine_runs("default", &runs, now - 240)?;
+    // The failure 40 minutes ago is new; the older ones were read.
+    db.ui_kv_set(neil_ui::routines::READ_KEY, &(now - 3_000).to_string())?;
+    Ok(())
+}
+
 /// Rows for the hub views: ledger usage (cloud sessions have none: their cost is "unknown"),
 /// external PRs to review and your own, feed events, topics, summaries and learnings. All ids,
 /// names and numbers are invented.
+/// Demo artifacts: neutral titles, fake ids; one published local one points to a markdown file
+/// written under the demo dir.
+fn seed_artifacts(
+    db: &neil_storage::Db,
+    ids: &HashMap<&str, SessionId>,
+    now: i64,
+    dir: &std::path::Path,
+) -> Result<()> {
+    use neil_storage::ArtifactRow;
+    let file = dir.join("demo-release-checklist.md");
+    std::fs::write(
+        &file,
+        "# Release checklist\n\n- [x] Changelog updated\n- [x] Tests green\n- [ ] Tag the release\n",
+    )?;
+    let file = file.display().to_string();
+    let sid = |k: &str| ids.get(k).map(|i| i.as_str().to_string());
+    let rows = [
+        (
+            "demoArt0001aa",
+            "Release checklist",
+            "published",
+            "docs",
+            "local",
+            Some(file),
+            600,
+        ),
+        (
+            "demoArt0002bb",
+            "Latency report",
+            "published",
+            "auth",
+            "cloud",
+            None,
+            3_000,
+        ),
+        (
+            "demoArt0003cc",
+            "Migration plan",
+            "published",
+            "page",
+            "local",
+            None,
+            7_200,
+        ),
+        (
+            "demoArt0004dd",
+            "Roadmap sketch",
+            "linked",
+            "docs",
+            "local",
+            None,
+            9_000,
+        ),
+        (
+            "demoArt0005ee",
+            "Test matrix",
+            "linked",
+            "auth",
+            "cloud",
+            None,
+            26_000,
+        ),
+        (
+            "demoArt0006ff",
+            "Onboarding notes",
+            "linked",
+            "flaky",
+            "local",
+            None,
+            90_000,
+        ),
+    ];
+    let out: Vec<ArtifactRow> = rows
+        .into_iter()
+        .map(
+            |(id, title, rel, sess, source, local_file, ago)| ArtifactRow {
+                profile: "work".into(),
+                id: id.into(),
+                url: format!("https://claude.ai/code/artifact/{id}"),
+                title: Some(title.into()),
+                rel: rel.into(),
+                session_id: sid(sess),
+                source: source.into(),
+                local_file,
+                first_seen: now - ago,
+                updated_at: now - ago,
+                seen_at: now,
+            },
+        )
+        .collect();
+    db.upsert_artifacts(&out)?;
+    db.set_scan_mark(crate::hub::artifacts::PASS_KEY, &(now - 60).to_string())?;
+    Ok(())
+}
+
 fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> Result<()> {
     use neil_storage::{ExtPrRow, SessionSummaryRow, SubRow, UsageDayRow};
     let sid = |k: &str| ids.get(k).map(|i| i.as_str().to_string());
@@ -2047,6 +2205,7 @@ fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> 
     )?;
     // --- workflow runs: results for the Updates drawer and the inspector ---------------------
     seed_runs(db, ids, now)?;
+    seed_routines(db, now)?;
     // --- diary: areas, topics, summaries, learnings ------------------------------------------
     let auth = db.create_topic(None, "Auth and tokens", now - 5 * 86_400)?;
     let rot = db.create_topic(Some(auth), "Token rotation", now - 5 * 86_400)?;

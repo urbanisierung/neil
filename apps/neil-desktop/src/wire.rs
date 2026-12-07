@@ -765,13 +765,31 @@ impl Wire {
             .unwrap_or_default();
         let rules = self.orchestrator.rules();
         // Status layer (opt-in): newest `session.cloud_status` of each adopted session.
-        let status: std::collections::HashMap<_, _> = rows
+        // One read per kind for all sessions, not one per adopted session (that was
+        // O(adopted x events of the kind), ~50 ms a second with 500 adopted rows).
+        let adopted: std::collections::HashSet<&neil_core::SessionId> = rows
             .iter()
             .filter(|r| neil_core::cloud_discovery::is_adopted(&r.prompt_sha))
-            .filter_map(|r| {
-                let e = self.db.latest_event(&r.id, "session.cloud_status").ok()??;
-                Some((r.id.clone(), e.data))
-            })
+            .map(|r| &r.id)
+            .collect();
+        let (mut status, mut found) = if adopted.is_empty() {
+            Default::default()
+        } else {
+            (
+                self.db
+                    .latest_event_data_all("session.cloud_status")
+                    .unwrap_or_default(),
+                self.db
+                    .latest_event_data_all("session.discovered")
+                    .unwrap_or_default(),
+            )
+        };
+        status.retain(|id, _| adopted.contains(id));
+        found.retain(|id, _| adopted.contains(id));
+        // Cloud id of every row, by session id (parent lookups without a scan per row).
+        let csid_of: std::collections::HashMap<&neil_core::SessionId, Option<&str>> = rows
+            .iter()
+            .map(|r| (&r.id, r.cloud_session_id.as_deref()))
             .collect();
         // One query per table, not per session (B4: `views()` was N+1).
         let unread = self.db.unread_counts().unwrap_or_default();
@@ -786,7 +804,7 @@ impl Wire {
             .map(|r| {
                 let facts = self.facts_with(r, now, unread.get(&r.id).copied().unwrap_or(0));
                 let (branch, subagents, status_child, from_api) =
-                    self.status_bits(r, &rows, &status);
+                    self.status_bits(r, &csid_of, &status, &found);
                 let o = overlays
                     .remove(&r.id)
                     .unwrap_or_else(|| neil_storage::OverlayRow {
@@ -859,33 +877,23 @@ impl Wire {
     fn status_bits(
         &self,
         r: &neil_storage::SessionRow,
-        rows: &[neil_storage::SessionRow],
+        csid_of: &std::collections::HashMap<&neil_core::SessionId, Option<&str>>,
         status: &std::collections::HashMap<neil_core::SessionId, serde_json::Value>,
+        found: &std::collections::HashMap<neil_core::SessionId, serde_json::Value>,
     ) -> (Option<String>, Vec<neil_board::SubagentView>, bool, bool) {
         if !neil_core::cloud_discovery::is_adopted(&r.prompt_sha) {
             return (None, vec![], false, false);
         }
-        let found = self
-            .db
-            .latest_event(&r.id, "session.discovered")
-            .ok()
-            .flatten()
-            .map(|e| e.data);
-        let branch = found
-            .as_ref()
-            .and_then(|d| d.get("branch")?.as_str().map(str::to_string));
+        let found = found.get(&r.id);
+        let branch = found.and_then(|d| d.get("branch")?.as_str().map(str::to_string));
         let subagents = status.get(&r.id).map(subagents_of).unwrap_or_default();
-        let from_api = found_by_api(found.as_ref());
+        let from_api = found_by_api(found);
         // `cloud_api`: the service named the parent when the session was found
         let api_child = r.parent_id.as_ref().is_some_and(|p| {
             let named = found
-                .as_ref()
                 .filter(|d| d.get("source").and_then(|s| s.as_str()) == Some("cloud_api"))
                 .and_then(|d| d.get("parent")?.as_str());
-            named.is_some()
-                && rows
-                    .iter()
-                    .any(|x| &x.id == p && x.cloud_session_id.as_deref() == named)
+            named.is_some() && csid_of.get(p).is_some_and(|c| *c == named)
         });
         let status_child = api_child
             || r.parent_id.as_ref().is_some_and(|p| {
@@ -902,12 +910,18 @@ impl Wire {
                                     == Some(x.trim_start_matches("session_"))
                         })
                     })
-                    && rows.iter().any(|x| &x.id == p)
+                    && csid_of.contains_key(p)
             });
         (branch, subagents, status_child, from_api)
     }
 
     /// Read-only detail for the GUI's center pane and inspector (and the web info route).
+    /// The events part of [`Self::detail`] alone (newest [`DETAIL_EVENTS`], oldest first).
+    #[cfg(feature = "gui")]
+    pub fn events(&self, id: &neil_core::SessionId) -> Vec<neil_core::Event> {
+        self.db.last_events(id, DETAIL_EVENTS).unwrap_or_default()
+    }
+
     pub fn detail(&self, id: &neil_core::SessionId) -> neil_ui::SessionDetail {
         // Only the newest 40, read as such (B5: the whole log was read, then cut).
         let events = self.db.last_events(id, DETAIL_EVENTS).unwrap_or_default();

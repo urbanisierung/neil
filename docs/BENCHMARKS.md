@@ -76,6 +76,7 @@ Root `Cargo.toml` `[profile.release]`: `lto = "fat"`, `codegen-units = 1`, `stri
 | fat LTO, cgu 1, strip, opt "s" everywhere | 24.3 MB | 9 min |
 | fat, cgu 1, strip, opt "s" + opt 3 on hot crates, with `plugin-compile` | 26.5 MB | ~9 min |
 | **chosen**: same, default features (no cranelift, D4) | **19.1 MB** | ~6 min |
+| December 2026 size pass (one TLS library, one reqwest, GUI dev features off, opt "z" for cold crates): docs/design/size-2026-12.md | **18.86 MB** (GUI release binary 40.67 MB) | |
 
 (Rows 3 to 5 were built before the plugin session removed cranelift from the default build, so they include it; compare them with the 26.5 MB row. The `strip`-only row is from the roadmap baseline.)
 
@@ -116,7 +117,8 @@ without the compiler (default), **26.5 MB** with `--features plugin-compile`: cr
 | Check | Where | Limit | Why this number |
 |---|---|---|---|
 | Binary size, head vs base (headless release, same runner) | `bench.yml` job `size` (PRs) | fails above **+3%** | Size is deterministic for a fixed toolchain; typical PRs move it by under 1%. 3% of 19 MB is 0.6 MB: a new dependency has to be justified. |
-| Binary size, absolute (every release target, GUI features) | `release-build.yml` step `Size budget` | fails above **60 MB** | Was 115.5 MB with GUI before the profile; expected about 45 MB after. NOT measured on a GUI build yet: tighten after the first release run. |
+| Binary size, absolute (every release target, GUI features) | `release-build.yml` step `Size budget` | fails above **47 MB** | Shipped set `gui,web,keychain,plugins,os-notify`. x86_64 Linux measured 44.30 MB locally, ~45.6 MB on CI runners est. (+3%, see the perf row), budget +3% on that. Other targets not measured yet: set from the first release log if one is over. |
+| Binary size, absolute (default + GUI features) | `perf.yml` | fails above **44 MiB** | CI measured 45.29 MB (local 43.97 MB), so 1.9% headroom. |
 | Key bench, head vs base | `bench.yml` job `criterion`, step `Key bench gate` | fails above **+40%** twice in a row | Same-runner base and head cancel machine speed; run-to-run noise of the quick profile is 6% median, up to 55% on small benches. 40% with one automatic re-run keeps flakes rare. Slow benches (frame, probe, feed, `list_sessions`, `append_event`, rules attention) only. |
 | Per-op budgets | `budgets` job | see Budgets above | unchanged |
 

@@ -295,6 +295,10 @@ pub enum ConfigCmd {
     /// can say what to change ("only include acme/api in the work profile"). The session
     /// runs under the active profile (`--profile`) and its permission mode; open it in Neil
     Agent {
+        /// Claude model for this one session (overrides `config_agent.model`, default
+        /// `haiku`); other sessions are unchanged. Ignored by opencode
+        #[arg(long)]
+        model: Option<String>,
         /// What to change; without it the agent asks
         request: Vec<String>,
     },

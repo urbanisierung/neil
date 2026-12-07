@@ -216,6 +216,10 @@ impl ClaudeLink {
     pub fn session(cloud_session_id: &str) -> Option<Self> {
         neil_core::claude_ai::session_url(cloud_session_id).map(|url| Self { url })
     }
+    /// The page of one cloud routine (`None` for anything that is not a valid trigger id).
+    pub fn routine(trigger_id: &str) -> Option<Self> {
+        neil_core::claude_ai::routine_url(trigger_id).map(|url| Self { url })
+    }
     /// The session list of whoever is signed in to the browser.
     pub fn home() -> Self {
         Self {
@@ -238,6 +242,8 @@ pub enum BrowserLink {
     Pr(PrLink),
     Claude(ClaudeLink),
     Compare(CompareLink),
+    /// A claude.ai artifact page (`artifacts::ArtifactLink`, rebuilt from the id).
+    Artifact(crate::artifacts::ArtifactLink),
 }
 
 /// GitHub's "open a pull request" form for a branch (`/compare/<branch>?expand=1`): the
@@ -278,6 +284,7 @@ impl BrowserLink {
             Self::Pr(l) => l.url(),
             Self::Claude(l) => l.url(),
             Self::Compare(l) => l.url(),
+            Self::Artifact(l) => l.url(),
         }
     }
     /// The last check before a URL leaves the app: a github pull URL of a valid slug and
@@ -288,6 +295,7 @@ impl BrowserLink {
             Self::Pr(_) => is_github_pull_url(&u),
             Self::Claude(_) => neil_core::claude_ai::is_claude_ai_url(&u),
             Self::Compare(l) => CompareLink::new(&l.repo.to_string(), &l.branch).is_some(),
+            Self::Artifact(_) => crate::artifacts::ArtifactLink::is_valid(&u),
         };
         ok.then_some(u)
     }
@@ -526,6 +534,15 @@ pub struct UiState {
     pub rail_stop: Option<crate::rail::Stop>,
     /// Groups whose quiet fold `l` opened for this run.
     pub rail_open: BTreeSet<String>,
+    /// `[rail]` relevance (ACTIVE section, collapsed groups); `None` = groups open.
+    pub relevance: Option<crate::rail::Relevance>,
+    /// Groups opened on the relevance rail ([`crate::rail::key_hash`] of the key); kept in
+    /// the view preferences across restarts.
+    pub rail_kept: BTreeSet<u64>,
+    /// How the groups under ACTIVE are split (`rail.group_by`, then the sidebar switch).
+    pub group_by: crate::rail::GroupBy,
+    /// The user switched it: remembered in the view preferences, wins over the config.
+    pub group_by_chosen: bool,
     /// Rail height in logical px (set by the shell; 0 = unknown).
     pub rail_px: f32,
     /// "Seen" times kept in memory (D18); written with the next board sync.
@@ -545,6 +562,8 @@ pub struct UiState {
     pub notices_seen: i64,
     /// The Updates drawer (workflow results and subscription events).
     pub updates: crate::updates::State,
+    /// The Artifacts drawer and the loaded artifacts of the active profile.
+    pub artifacts: crate::artifacts::State,
     /// Auto-advance: after an answer the selection moves to the next session that needs
     /// you (always on while the inbox is open). The answer hold applies after the move.
     pub advance: bool,
@@ -616,6 +635,8 @@ pub struct UiState {
     pub hub: crate::views::Hub,
     /// Cloud to local hand-off: request card, local terminal tab, result preview.
     pub cloud_loop: crate::view::CloudLoop,
+    /// Manual shell tabs of the sessions (`shells.rs`); the PTYs live in the GUI.
+    pub shells: crate::shells::Shells,
 }
 
 /// A palette command a plugin contributed (from its manifest; listing it never calls
@@ -788,10 +809,98 @@ pub fn tick_dt(elapsed_ms: u128) -> u32 {
     elapsed_ms.clamp(40, 250) as u32
 }
 
-/// Whether two board reads show the same sessions (the types are not `PartialEq`; their
-/// `Debug` form covers every field).
+/// Whether two board reads show the same sessions: field by field. It compared two
+/// `Debug` strings of the whole fleet (megabytes at 2000 sessions) on every board read.
 pub fn same_views(a: &[SessionView], b: &[SessionView]) -> bool {
-    a.len() == b.len() && format!("{a:?}") == format!("{b:?}")
+    a == b
+}
+
+/// Whether two board reads differ only in session ages that still read the same
+/// ([`fmt_age`]: "<1m", "7m", "3h", "2d"). Ages grow every second, so without this every
+/// 1 Hz board read was a change and repainted the window although nothing shown moved.
+/// The caller still stores the new read (silently), so exact ages are never stale.
+pub fn same_shown_views(a: &[SessionView], b: &[SessionView]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x == y || same_but_age(x, y))
+}
+
+fn same_but_age(x: &SessionView, y: &SessionView) -> bool {
+    // Exhaustive on purpose: a new field fails to compile here until it is compared.
+    let SessionView {
+        facts:
+            neil_rules::SessionFacts {
+                id,
+                repo,
+                status,
+                state,
+                light,
+                age_secs,
+                unread,
+                context,
+            },
+        parent,
+        title,
+        overlay,
+        prs,
+        archived,
+        attention,
+        profile,
+        cloud_session_id,
+        location,
+        work_dir,
+        agent,
+        discovered,
+        branch,
+        subagents,
+        status_child,
+        last_change,
+        last_seen,
+    } = x;
+    let f = &y.facts;
+    age_shown(*age_secs) == age_shown(f.age_secs)
+        && *id == f.id
+        && *repo == f.repo
+        && *status == f.status
+        && *state == f.state
+        && *light == f.light
+        && *unread == f.unread
+        && *context == f.context
+        && *parent == y.parent
+        && *title == y.title
+        && *overlay == y.overlay
+        && *prs == y.prs
+        && *archived == y.archived
+        && *attention == y.attention
+        && *profile == y.profile
+        && *cloud_session_id == y.cloud_session_id
+        && *location == y.location
+        && *work_dir == y.work_dir
+        && *agent == y.agent
+        && *discovered == y.discovered
+        && *branch == y.branch
+        && *subagents == y.subagents
+        && *status_child == y.status_child
+        && *last_change == y.last_change
+        && *last_seen == y.last_seen
+}
+
+/// Seconds until [`fmt_age`] of an age `secs` old prints something else.
+pub fn age_flip_in(secs: u64) -> u64 {
+    match secs {
+        0..60 => 60 - secs,
+        60..3600 => 60 - secs % 60,
+        3600..86400 => 3600 - secs % 3600,
+        _ => 86400 - secs % 86400,
+    }
+}
+
+/// The bucket [`fmt_age`] shows for an age (equal buckets print the same text).
+pub fn age_shown(secs: u64) -> (u8, u64) {
+    match secs {
+        0..60 => (0, 0),
+        60..3600 => (1, secs / 60),
+        3600..86400 => (2, secs / 3600),
+        _ => (3, secs / 86400),
+    }
 }
 
 pub struct Layout;
@@ -868,9 +977,11 @@ pub fn hold_step(jumped: bool, seq: u64, seen: &mut u64, left: &mut u32, dt_ms: 
     *left == 0
 }
 
+/// Coarse age: "<1m", then minutes, hours, days. No seconds anywhere, so nothing on
+/// screen changes every second and no 1 Hz repaint is needed (perf-2026-12 open item 1).
 pub fn fmt_age(secs: u64) -> String {
     match secs {
-        0..60 => format!("{secs}s"),
+        0..60 => "<1m".into(),
         60..3600 => format!("{}m", secs / 60),
         3600..86400 => format!("{}h", secs / 3600),
         _ => format!("{}d", secs / 86400),

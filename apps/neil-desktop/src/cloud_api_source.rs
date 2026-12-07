@@ -653,6 +653,17 @@ impl Source for CloudApiSource {
         self.apply_parents(&list.sessions);
         self.cleanup(now);
         self.record_limits(&list, now);
+        let profiles: Vec<String> = std::iter::once(&self.profile)
+            .chain(&self.serves)
+            .cloned()
+            .collect();
+        crate::routines::record(
+            &self.db,
+            list.runs.as_ref(),
+            &profiles,
+            |s| self.route_of(s),
+            now,
+        );
         Ok(out)
     }
 }

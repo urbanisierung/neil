@@ -80,6 +80,7 @@ fn prefs_round_trip_and_hold_nothing_but_three_fixed_words() {
             light_theme: bits & 1 != 0,
             stable: bits & 2 != 0,
             advance: bits & 4 != 0,
+            ..Default::default()
         };
         prefs::save(&d, p).unwrap();
         assert_eq!(prefs::load(&d), p);
@@ -111,6 +112,10 @@ fn prefs_load_is_fail_safe() {
         "theme = \"light\"\npath = \"/etc/passwd\"\n",
         "\u{0}\u{1}\u{2}",
         "auto_advance = yes\n",
+        "open_groups = [1, x]\n",
+        "open_groups = [-1]\n",
+        "open_groups = 1\n",
+        "open_groups = []\nopen_groups = []\n",
     ] {
         std::fs::write(&f, bad).unwrap();
         assert_eq!(prefs::load(&d), Prefs::default(), "{bad:?}");
@@ -517,6 +522,28 @@ fn prefs_save_never_writes_through_a_planted_temp_symlink() {
             .unwrap()
             .is_file()
     );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn prefs_keep_open_rail_groups_as_numbers_only() {
+    let d = tmp("open");
+    let st = neil_ui::UiState {
+        rail_kept: (1..=40u64).map(|i| i * 1_000_000_007).collect(),
+        ..Default::default()
+    };
+    let p = Prefs::of(&st);
+    assert_eq!(usize::from(p.open_n), prefs::MAX_OPEN, "capped");
+    prefs::save(&d, p).unwrap();
+    let text = std::fs::read_to_string(d.join(prefs::FILE)).unwrap();
+    assert!(text.ends_with("]\n") && text.contains("open_groups = [1000000007, "));
+    assert!((text.len() as u64) < prefs::MAX_BYTES);
+    let back = prefs::load(&d);
+    assert_eq!(back, p);
+    let mut st2 = neil_ui::UiState::default();
+    back.apply(&mut st2);
+    assert_eq!(st2.rail_kept.len(), prefs::MAX_OPEN);
+    assert!(st2.rail_kept.is_subset(&st.rail_kept));
     let _ = std::fs::remove_dir_all(&d);
 }
 

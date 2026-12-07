@@ -37,7 +37,33 @@ fn main() {
             .map(|i| (f64::from(i) * 60.0, f64::from((i * 7919) % 1000)))
             .collect(),
     );
+    // The 1 Hz board read's change test on an idle fleet (ages one second older, printed
+    // the same): the whole fleet is compared. It formatted two Debug strings (2.9 ms).
+    let aged = |d: u64| -> Vec<_> {
+        views
+            .iter()
+            .cloned()
+            .map(|mut v| {
+                v.facts.age_secs = 3600 + v.facts.age_secs % 60 + d;
+                v
+            })
+            .collect()
+    };
+    let (read, older) = (aged(0), aged(1));
     let checks = vec![
+        (
+            "board read change test @2000 (1 Hz)",
+            median(
+                || {
+                    std::hint::black_box(
+                        neil_ui::model::same_views(&read, &older)
+                            || neil_ui::model::same_shown_views(&read, &older),
+                    );
+                },
+                50,
+            ),
+            Duration::from_micros(500),
+        ),
         // The frame budget (60 fps = 16 ms) minus the GUI toolkit: view-model gets 2 ms.
         (
             "frame view-model (rows+window+annotate+top bar) @2000",
@@ -122,6 +148,38 @@ fn main() {
             ),
             ms(2),
         ));
+        // Relevance rail (docs/design/sidebar-relevance.md): ACTIVE on top, groups closed.
+        st.relevance = Some(neil_ui::rail::Relevance::default());
+        checks.push((
+            Box::leak(format!("frame view-model, relevance rail {label}").into_boxed_str()),
+            median(
+                || {
+                    let w = fleet_window_at(fleet_rows_for(&st), 800.0, st.fleet_top);
+                    let mut rows = w.rows;
+                    annotate_rows(&mut rows, &views, 0, &st.moved);
+                    std::hint::black_box((rows, top_bar_for(&st)));
+                },
+                50,
+            ),
+            ms(2),
+        ));
+        // Status mode: flat status groups, closed.
+        st.group_by = neil_ui::rail::GroupBy::Status;
+        checks.push((
+            Box::leak(format!("frame view-model, status rail {label}").into_boxed_str()),
+            median(
+                || {
+                    let w = fleet_window_at(fleet_rows_for(&st), 800.0, st.fleet_top);
+                    let mut rows = w.rows;
+                    annotate_rows(&mut rows, &views, 0, &st.moved);
+                    std::hint::black_box((rows, top_bar_for(&st)));
+                },
+                50,
+            ),
+            ms(2),
+        ));
+        st.group_by = neil_ui::rail::GroupBy::Repo;
+        st.relevance = None;
     }
     let mut bad = false;
     for (name, got, budget) in checks {

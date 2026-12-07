@@ -73,6 +73,9 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         Cmd::Group(e) => o.edit_group(e, Surface::Local).map(|_| ()),
         Cmd::OpenPr(l) => return open(&crate::BrowserLink::Pr(l), None),
         Cmd::OpenCompare(l) => return open(&crate::BrowserLink::Compare(l), None),
+        Cmd::OpenArtifact { link, profile } => {
+            return open(&crate::BrowserLink::Artifact(link), Some(&profile));
+        }
         Cmd::OpenClaude { link, by, .. } => {
             return open(&crate::BrowserLink::Claude(link), Some(&by));
         }
@@ -148,10 +151,16 @@ fn load_view(v: ViewId, mut ui: Signal<UiState>) {
     spawn(async move {
         if let Ok(Some(d)) = tokio::task::unconstrained(task).await {
             let mut w = ui.write();
+            let feed = matches!(d, crate::views::ViewData::Feed(_));
             if let crate::views::ViewData::Feed(f) = &d {
                 crate::updates::on_feed_load(&mut w, f);
             }
             w.hub.set(d);
+            drop(w);
+            // Artifacts announce their changes as a Feed change (`hub/artifacts.rs`).
+            if feed {
+                super::artifacts::load(ui);
+            }
         }
     });
 }
@@ -240,13 +249,19 @@ impl Every {
 static LOOP_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// The UI loop's longest sleep: the 1 Hz fallback for changes that come without an event
-/// (PR trackers, ages, deep links, the setup clock); 4 Hz while a live session is shown.
-fn loop_cap(live_shown: bool) -> Duration {
-    if live_shown {
-        Duration::from_millis(250)
-    } else {
-        Duration::from_secs(1)
-    }
+/// (PR trackers, ages, deep links, the setup clock). A shown live session needs no faster
+/// pace: its output wakes the loop (`activity::output_ready`, sent by the output pump as
+/// soon as a backend queues output), and its state changes come on the bus. It woke the
+/// loop at 4 Hz before, and in this window every wake of a vdom task costs a full repaint
+/// (dioxus-native reports a polled task as a change).
+const LOOP_CAP: Duration = Duration::from_secs(1);
+
+/// Which sessions' ages (`SessionView::facts.age_secs`) are on screen. The round-3 rail
+/// prints its own ages (rail facts, clocked per minute), so there only the selected session
+/// shows one (header, inspector); the older rail prints every row's.
+fn age_shown_ids(st: &UiState) -> impl Fn(&SessionView) -> bool + use<> {
+    let (all, sel) = (st.rail.is_empty(), st.selected.clone());
+    move |v| all || sel.as_ref() == Some(&v.facts.id)
 }
 
 /// The earliest of the loop's pending deadlines (countdowns in ms, debounce instants).
@@ -417,7 +432,7 @@ fn read_board(
         .needs_me
         .iter()
         .filter_map(|id| {
-            let events = (h.detail)(id).events;
+            let events = (h.events)(id);
             if crate::needs::is_permission(&events) {
                 perms.insert(id.clone());
             }
@@ -533,6 +548,8 @@ fn Main() -> Element {
             profile: h.orch.active_profile(),
             profile_pinned: neil_core::config::instance().is_some(),
             plugin_commands: h.plugins.commands.clone(),
+            relevance: crate::rail::Relevance::of(&h.cfg.rail),
+            group_by: crate::rail::GroupBy::of(&h.cfg.rail.group_by),
             ..UiState::default()
         };
         if let Some(dir) = h.prefs_dir.as_deref() {
@@ -628,7 +645,9 @@ fn Main() -> Element {
             // when the selection changes).
             let mut slash_done: Option<SessionId> = None;
             let (mut toast_seen, mut toast_left) = (None::<crate::Toast>, 0u32);
-            let mut sized = HashMap::<SessionId, (u16, u16)>::new();
+            let mut sized = HashMap::<(SessionId, u8), (u16, u16)>::new();
+            // The history list read last: its record generation (a new command was stored).
+            let mut hist_gen = 0u64;
             let mut events = h.bus.subscribe();
             let (mut kicked, mut shown_why) = (0u32, false);
             let (mut moved_seen, mut moved_left) = (Vec::<SessionId>::new(), 0u32);
@@ -648,6 +667,8 @@ fn Main() -> Element {
                 load_view(v, ui);
             }
             let mut view_saved = ui.peek().view;
+            // Artifacts are per profile: a switch loads the new profile's rows.
+            let mut art_profile = ui.peek().profile.clone();
             // B4/B11/P5: database and scrollback reads run on blocking threads, one at a
             // time each; the pace is real time, so the idle loop may sleep longer.
             let mut board_job = Bg::<BoardRead>::new();
@@ -689,6 +710,13 @@ fn Main() -> Element {
             let mut asked_inbox: std::collections::BTreeSet<SessionId> = Default::default();
             let mut sleep_for;
             let mut woke = false;
+            // P5: the board is read when its data changed (bus, file watcher, output), not every
+            // second. `data_due`: the watcher (or an in-process source) said so. Output marks
+            // `out_pending` and is read at most once a second. Ages advance in memory between
+            // reads (`views_at`: the unix time the shown views were read at).
+            let (mut data_due, mut out_pending) = (true, false);
+            let mut board_at = std::time::Instant::now();
+            let (mut views_at, mut hour_seen) = (now(), now() / 3600);
             // Terminal reads (see below): due on output; last asked for this session/scroll.
             let (mut term_due, mut term_for, mut term_back_for) = (true, None::<SessionId>, 0usize);
             // The last image references looked up (an unchanged screen costs nothing).
@@ -700,6 +728,10 @@ fn Main() -> Element {
                     while let Ok(v) = rx.try_recv() {
                         load_view(v, ui);
                     }
+                }
+                if ui.peek().profile != art_profile {
+                    art_profile = ui.peek().profile.clone();
+                    super::artifacts::load(ui);
                 }
                 if ui.peek().view != view_saved {
                     view_saved = ui.peek().view;
@@ -792,8 +824,14 @@ fn Main() -> Element {
                 {
                     cfg_edit_changed.set(c);
                 }
-                if slow_due && h.setup.is_some() {
+                // Without the file watcher (or with a rule on session age) the board and the
+                // config status are read every second, as before P5.
+                let poll = !neil_core::activity::data_watch() || h.orch.rules().uses_age;
+                // In memory and cheap; repaints only when a countdown or re-check moved.
+                if sh.ticking() {
                     sh.tick();
+                }
+                if h.setup.is_some() && (data_due || (slow_due && poll)) {
                     status_job.ask();
                 }
                 if status_job.ready()
@@ -889,8 +927,16 @@ fn Main() -> Element {
                     seen_clock.left_ms(ms)
                 };
                 // The board read (B4): off the UI thread; signals change only on real diffs.
-                if dirty || slow_due {
+                // The 24 h token window moves on the hour.
+                if now() / 3600 != hour_seen {
+                    hour_seen = now() / 3600;
+                    dirty = true;
+                }
+                let out_due = out_pending && board_at.elapsed() >= Duration::from_secs(1);
+                if dirty || data_due || out_due || (slow_due && poll) {
                     board_job.ask();
+                    board_at = std::time::Instant::now();
+                    out_pending &= !out_due;
                 }
                 if board_job.ready() {
                     let (narrow, filter) = {
@@ -931,6 +977,7 @@ fn Main() -> Element {
                         rail,
                         now: rail_now,
                     } = r;
+                    views_at = rail_now;
                     // The rail changes with its facts, and its ages once a minute (§5.1).
                     if *ui.peek().rail != rail || ui.peek().rail_now / 60 != rail_now / 60 {
                         let mut w = ui.write();
@@ -1020,7 +1067,18 @@ fn Main() -> Element {
                         ui.write().waiting_by_profile = waiting;
                     }
                     if !crate::model::same_views(&views.peek(), &v) {
-                        views.set(v);
+                        if crate::model::same_shown_views(&views.peek(), &v) {
+                            // Only ages moved, inside what they print as: keep the exact
+                            // values without a re-render (each one repaints the window).
+                            // Deprecated as a pattern, but exactly this: data that readers
+                            // `peek` stays current, nothing shown changes.
+                            #[allow(deprecated)]
+                            {
+                                *views.write_silent() = v;
+                            }
+                        } else {
+                            views.set(v);
+                        }
                     }
                     // The start flag is used up by the first board read, empty or not.
                     if super::take_start_inbox() {
@@ -1107,6 +1165,13 @@ fn Main() -> Element {
                         st.search_matches = m;
                     }
                 }
+                if data_due || (slow_due && poll) {
+                    // Deep links are files in the data folder: the watcher sees them arrive.
+                    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                    let dir =
+                        neil_core::config::expand_home(&h.cfg.global.data_dir, home.as_deref());
+                    links.extend(neil_core::deeplink::take(&dir, now().max(0) as u64));
+                }
                 if slow_due {
                     // WP8: source ages for the footer (in memory; changes once a minute).
                     let t = now();
@@ -1117,10 +1182,34 @@ fn Main() -> Element {
                     if ui.peek().source_ages != ages {
                         ui.write().source_ages = ages;
                     }
-                    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-                    let dir =
-                        neil_core::config::expand_home(&h.cfg.global.data_dir, home.as_deref());
-                    links.extend(neil_core::deeplink::take(&dir, now().max(0) as u64));
+                    // Ages between board reads: advanced in memory, written only when what
+                    // they print changes (no read, no thread hop).
+                    let t = now();
+                    if t > views_at {
+                        let dt = (t - views_at) as u64;
+                        let shown = age_shown_ids(&ui.peek());
+                        let moved = views.peek().iter().filter(|v| shown(v)).any(|v| {
+                            crate::model::age_shown(v.facts.age_secs)
+                                != crate::model::age_shown(v.facts.age_secs + dt)
+                        });
+                        if moved {
+                            let mut v = views.peek().clone();
+                            for x in &mut v {
+                                x.facts.age_secs += dt;
+                            }
+                            views.set(v);
+                            views_at = t;
+                        }
+                    }
+                    if ui.peek().rail_now / 60 != t / 60 {
+                        ui.write().rail_now = t;
+                    }
+                    // The inspector's ages and windows count from the detail's clock. Ages
+                    // show minutes at best (`fmt_age`), so the clock moves once a minute: no
+                    // per-second write, no per-second repaint.
+                    if sel.is_some() && detail.peek().1.now / 60 != t / 60 {
+                        detail.write().1.now = t;
+                    }
                 }
                 if !links.is_empty() && crate::open_link::ready(&ui.peek()) {
                     let link = links.remove(0);
@@ -1174,8 +1263,11 @@ fn Main() -> Element {
                     }
                 }
                 let back = ui.peek().term_back;
-                // A cloud session with its local terminal open shows that terminal.
-                let local = sel.as_ref().and_then(super::terminal::shell_of);
+                // A shell tab shows that shell; a cloud session (no agent terminal here)
+                // shows its first shell.
+                let local = sel
+                    .as_ref()
+                    .and_then(|id| super::terminal::shown(&ui.peek(), id, h.orch.is_live(id)));
                 // B8: the snapshot (it takes the session's terminal lock and renders HTML) is
                 // read on a blocking thread, one read at a time; the pane keeps the last
                 // snapshot meanwhile. A read for another selection or scroll is dropped.
@@ -1184,7 +1276,10 @@ fn Main() -> Element {
                 {
                     let (th, l) = (h.term.clone(), local.clone());
                     term_job.run(h.rt.spawn_blocking(move || {
-                        let t = th(&id, back).or_else(|| l.as_ref().map(|s| s.snap(back)));
+                        let t = match &l {
+                            Some(s) => Some(s.snap(back)),
+                            None => th(&id, back),
+                        };
                         (id, back, t)
                     }));
                 }
@@ -1215,26 +1310,54 @@ fn Main() -> Element {
                     term_for.clone_from(&sel);
                     term_back_for = back;
                 }
-                if let Some(s) = &local {
-                    let grid = view::term_grid(win_w, win_h);
-                    if sized.get(&s.for_id) != Some(&grid) {
-                        sized.insert(s.for_id.clone(), grid);
-                        s.resize(grid.0, grid.1);
+                // A shown history list reads itself again when a command was stored or the
+                // search changed (both wake this loop; no polling).
+                if let Some(id) = &sel {
+                    let (on, q) = {
+                        let st = ui.peek();
+                        let on = st.shells.selected(id) == crate::shells::TermTab::History
+                            && st.shells.history.for_id.as_ref() == Some(id);
+                        (
+                            on,
+                            (st.search.as_str().trim() != st.shells.history.query)
+                                .then(|| st.search.as_str().trim().to_string()),
+                        )
+                    };
+                    let g = super::terminal::HISTORY_GEN.load(std::sync::atomic::Ordering::Acquire);
+                    if on && (g != hist_gen || q.is_some()) {
+                        hist_gen = g;
+                        let q = q.unwrap_or_else(|| ui.peek().shells.history.query.clone());
+                        ui.write().shells.history.query.clone_from(&q);
+                        super::terminal::load_history(ui, h, id.clone(), q);
                     }
-                    let ended = s.ended();
-                    if ui
-                        .peek()
-                        .cloud_loop
-                        .shell
-                        .as_ref()
-                        .is_some_and(|t| t.ended != ended)
-                    {
-                        let mut st = ui.write();
-                        if let Some(t) = st.cloud_loop.shell.as_mut() {
-                            t.ended = ended;
+                }
+                // Every shell of the selected session follows the pane size; ended shells
+                // are marked on their tab (focus on an ended shell ends).
+                if let Some(id) = &sel {
+                    let grid = view::term_grid(win_w, win_h);
+                    for s in super::terminal::shells_of(id) {
+                        let key = (s.for_id.clone(), s.n);
+                        if sized.get(&key) != Some(&grid) {
+                            sized.insert(key, grid);
+                            s.resize(grid.0, grid.1);
                         }
-                        if ended && matches!(st.mode, Mode::Terminal { .. }) {
-                            st.mode = Mode::Normal;
+                        let ended = s.ended();
+                        if ui
+                            .peek()
+                            .shells
+                            .get(id, s.n)
+                            .is_some_and(|t| t.ended != ended)
+                        {
+                            let mut st = ui.write();
+                            if let Some(t) = st.shells.get_mut(id, s.n) {
+                                t.ended = ended;
+                            }
+                            if ended
+                                && matches!(st.mode, Mode::Terminal { .. })
+                                && st.shells.active(id) == Some(s.n)
+                            {
+                                st.mode = Mode::Normal;
+                            }
                         }
                     }
                 }
@@ -1264,10 +1387,11 @@ fn Main() -> Element {
                     out_gen = out_gen.wrapping_add(1);
                     term.set(t);
                 }
-                // Detail (events, PRs, live flag): asked at once on a selection change, else
-                // 4 Hz; read off the UI thread (B4). A read for an older selection is dropped.
+                // Detail (events, PRs, live flag): asked at once on a selection change or a bus
+                // event, else 1 Hz (its ages count in seconds); read off the UI thread (B4). A
+                // read for an older selection is dropped.
                 let why = ui.peek().why;
-                if sel != shown || why != shown_why || dirty || fast_due {
+                if sel != shown || why != shown_why || dirty || data_due {
                     detail_job.ask();
                     shown = sel.clone();
                     shown_why = why;
@@ -1313,8 +1437,8 @@ fn Main() -> Element {
                         // sideways.
                         if let (Some(id), true) = (sel.as_ref(), d.live) {
                             let grid = view::term_grid(win_w, win_h);
-                            if sized.get(id) != Some(&grid) {
-                                sized.insert(id.clone(), grid);
+                            if sized.get(&(id.clone(), 0)) != Some(&grid) {
+                                sized.insert((id.clone(), 0), grid);
                                 let (o, id) = (h.orch.clone(), id.clone());
                                 h.rt.spawn(async move {
                                     let _ = o.resize(&id, grid.0, grid.1).await;
@@ -1423,10 +1547,6 @@ fn Main() -> Element {
                 // P5: no fixed period. The loop sleeps until something happens (a bus event,
                 // terminal output for the pane, a UI change, a finished read, a window event)
                 // or the next real deadline (a countdown, a debounce, the 1 Hz fallback).
-                let live = views
-                    .peek()
-                    .iter()
-                    .any(|v| matches!(v.facts.status.as_str(), "queued" | "spawning" | "running"));
                 // Overlay: one relaxed load per pass while it is off.
                 let perf_on = crate::perf::enabled();
                 if perf_on {
@@ -1446,7 +1566,26 @@ fn Main() -> Element {
                 } else {
                     0
                 };
-                let cap = loop_cap(live && sel.is_some());
+                data_due = false;
+                // Idle, nothing open and the watcher running: no 1 Hz pass. The next pass is
+                // the next minute (footer and rail ages), the next change of a shown session
+                // age, or an event. A selection, setup, a config edit, pending output, no
+                // watcher or a rule on age keep the 1 s pace.
+                let cap = if poll || sel.is_some() || cfg_edit.peek().is_some() || out_pending {
+                    LOOP_CAP
+                } else if let Some(d) = sh.tick_in() {
+                    // Setup's countdowns (toast, undo) and its 5 s re-check.
+                    d.clamp(Duration::from_millis(40), LOOP_CAP)
+                } else {
+                    let t = now();
+                    let dt = u64::try_from(t - views_at).unwrap_or(0);
+                    let mut s = 60 - u64::try_from(t.rem_euclid(60)).unwrap_or(0);
+                    let shown = age_shown_ids(&ui.peek());
+                    for v in views.peek().iter().filter(|v| shown(v)) {
+                        s = s.min(crate::model::age_flip_in(v.facts.age_secs + dt));
+                    }
+                    Duration::from_secs(s.max(1))
+                };
                 sleep_for = next_deadline(
                     if perf_on {
                         cap.min(Duration::from_secs(1))
@@ -1473,8 +1612,16 @@ fn Main() -> Element {
                             None
                         }
                         _ = LOOP_WAKE.notified() => None,
-                        _ = neil_core::activity::output_ready(), if term_shown => {
-                            term_due = true;
+                        _ = neil_core::activity::data_changed_ready() => {
+                            data_due = true;
+                            None
+                        }
+                        // Output for the shown pane: read it now. Output anywhere: the board
+                        // (search text, context use) is read within a second; until then
+                        // output does not wake the loop again.
+                        _ = neil_core::activity::output_ready(), if term_shown || !out_pending => {
+                            term_due |= term_shown;
+                            out_pending = true;
                             None
                         }
                         _ = std::future::poll_fn(|cx| {
@@ -1628,6 +1775,7 @@ fn Main() -> Element {
                             &profile,
                             target,
                             std::env::current_exe().ok().as_deref(),
+                            None,
                         ),
                     };
                     match planned {
@@ -1855,6 +2003,28 @@ fn Main() -> Element {
                 });
                 continue;
             }
+            // Artifact page: the profile's browser, off the UI thread; Neil never renders it.
+            if let Cmd::OpenArtifact { link, profile } = cmd {
+                let (open, l, p) = (h.open.clone(), link.clone(), profile.clone());
+                let task =
+                    h.rt.spawn_blocking(move || open(&crate::BrowserLink::Artifact(l), Some(&p)));
+                spawn(async move {
+                    let res = match tokio::task::unconstrained(task).await {
+                        Ok(r) => r,
+                        Err(e) => Err(e.to_string()),
+                    };
+                    ui.write().toast = Some(match res {
+                        Ok(()) => crate::Toast::ok(format!(
+                            "Opened the artifact in the {profile} browser"
+                        )),
+                        Err(e) => crate::Toast::error(format!(
+                            "Not opened — {}",
+                            crate::view::clip(&neil_runner::Redactor::default().redact(&e), 120)
+                        )),
+                    });
+                });
+                continue;
+            }
             // PR link: the same off-thread spawn as claude.ai (never on the UI thread).
             if let Cmd::OpenPr(l) = cmd {
                 let (open, link) = (h.open.clone(), l.clone());
@@ -1934,7 +2104,7 @@ fn Main() -> Element {
             if let Cmd::Local(c) = cmd {
                 let grid = view::term_grid(foot_w(), *win_h_px.peek());
                 let v = match &c {
-                    crate::view::LocalCmd::Capture(id) => {
+                    crate::view::LocalCmd::Capture { for_id: id, .. } => {
                         views.peek().iter().find(|v| &v.facts.id == id).cloned()
                     }
                     _ => None,
@@ -2253,6 +2423,9 @@ fn Main() -> Element {
             if super::updates::key(&mut ui, &c, &dispatch) {
                 return;
             }
+            if super::artifacts::key(&mut ui, &c, &dispatch) {
+                return;
+            }
             if super::chart::key(&mut ui, &c) {
                 return;
             }
@@ -2371,8 +2544,9 @@ fn Main() -> Element {
                     dispatch.call(Action::TermLeave);
                     return;
                 }
-                // The local terminal of the cloud hand-off: keys go to the user's shell.
-                if let Some(sh) = super::terminal::shell_of(&id) {
+                // A shell tab (or a cloud session's shell): keys go to the user's shell.
+                let agent = h.orch.is_live(&id);
+                if let Some(sh) = super::terminal::shown(&ui.peek(), &id, agent) {
                     if c.key == "enter" && ctrl && !alt {
                         dispatch.call(Action::LocalResult);
                         return;
@@ -2522,6 +2696,7 @@ fn Main() -> Element {
     });
     let notices = view::notices_view(&st, det.now.max(now()));
     let updates_view = super::updates::screen_view(&st);
+    let artifacts_view = super::artifacts::screen_view(&st);
     let anu = view::anu_view(&st);
     let theme = if st.light_theme { " theme-light" } else { "" };
     let palette = view::palette_view(&st, &keymap);
@@ -2579,10 +2754,23 @@ fn Main() -> Element {
     let local_card = view
         .as_ref()
         .and_then(|v| view::local_card(&st, v, &keymap));
-    let local_tab = sel
+    let shell_tabs = sel
         .as_ref()
-        .and_then(|id| st.cloud_loop.shell.clone().filter(|t| &t.for_id == id));
-    let local_on = local_tab.is_some();
+        .filter(|id| st.shells.has(id) || st.shells.selected(id) == crate::shells::TermTab::History)
+        .map(|id| {
+            (
+                st.shells.tabs(id).to_vec(),
+                st.shells.selected(id),
+                st.shells.full(id).is_none(),
+            )
+        });
+    let local_on = shell_tabs.is_some();
+    // The History tab replaces the terminal with the list (the selected session's).
+    let history_v = sel
+        .as_ref()
+        .filter(|id| st.shells.selected(id) == crate::shells::TermTab::History)
+        .filter(|id| st.shells.history.for_id.as_ref() == Some(*id))
+        .map(|id| (st.shells.history.clone(), st.shells.tabs(id).to_vec()));
     // Attachments: a local session whose terminal runs here (not the hand-off shell).
     let attach_to = view
         .as_ref()
@@ -2701,6 +2889,11 @@ fn Main() -> Element {
         .map(|id| crate::updates::session_cards(&st, id.as_str(), det.now.max(now())))
         .unwrap_or_default();
     crate::narro::insert_blocks(&mut blocks, crate::updates::blocks(&results));
+    let artifacts = sel
+        .as_ref()
+        .map(|id| crate::artifacts::session_rows(&st, id.as_str(), now()))
+        .unwrap_or_default();
+    crate::artifacts::insert_blocks(&mut blocks, crate::artifacts::blocks(&artifacts));
     if briefed {
         // D17: no row without a fact ("No pull request tracked").
         blocks.retain(|(b, _)| !matches!(b, view::InspBlock::PrNone));
@@ -2949,6 +3142,14 @@ fn Main() -> Element {
                             onclick: move |_| dispatch.call(Action::CycleWhere),
                             "{crate::model::where_label(st.where_filter, st.where_counts)}"
                         }
+                        if st.relevance.is_some() {
+                            span {
+                                class: "rail-group click",
+                                title: "group the folded sessions by repo / status",
+                                onclick: move |_| dispatch.call(Action::CycleGroupBy),
+                                "by {st.group_by.word()}"
+                            }
+                        }
                     }
                     Fleet {
                         win: rows,
@@ -3028,9 +3229,12 @@ fn Main() -> Element {
                     if let Some(d) = decision.filter(|_| brief_v.is_none()) {
                         DecisionCard { d, onaction: move |a| dispatch.call(a) }
                     }
-                    if let Some(tab) = local_tab {
-                        super::terminal::LocalTabBar {
-                            tab,
+                    if let Some((tabs, tsel, can_add)) = shell_tabs {
+                        super::terminal::ShellTabBar {
+                            tabs,
+                            sel: tsel,
+                            agent: live,
+                            can_add,
                             result_key: keymap.key_for(&Action::LocalResult),
                             onaction: move |a| dispatch.call(a),
                         }
@@ -3038,7 +3242,9 @@ fn Main() -> Element {
                     if let Some(id) = attach_to.clone().filter(|_| !staged.is_empty()) {
                         super::attach::AttachBar { id, items: staged.clone() }
                     }
-                    if let Some(b) = brief_v {
+                    if let Some((list, tabs)) = history_v {
+                        super::terminal::HistoryPane { list, tabs, onact: move |a| dispatch.call(Action::ShellHistoryAct(a)) }
+                    } else if let Some(b) = brief_v {
                         super::brief::BriefPane { b, context: brief_context.clone(), onaction: move |a| dispatch.call(a) }
                     } else if let Some(t) = snap {
                         Terminal {
@@ -3095,6 +3301,7 @@ fn Main() -> Element {
                         prs,
                         checks,
                         results,
+                        artifacts,
                         page,
                         page_keys: (keymap.key_for(&Action::InspScroll(-crate::keymap::INSP_PAGE)), keymap.key_for(&Action::InspScroll(crate::keymap::INSP_PAGE))),
                         open_key: keymap.key_for(&Action::OpenPr),
@@ -3158,6 +3365,9 @@ fn Main() -> Element {
             }
             if let Some(v) = updates_view {
                 super::updates::UpdatesDrawer { v, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some(v) = artifacts_view {
+                super::artifacts::ArtifactsDrawer { v, onaction: move |a| dispatch.call(a) }
             }
             if let Some(lines) = wf_log {
                 WfLog { lines, onaction: move |a| dispatch.call(a) }
@@ -3332,7 +3542,6 @@ mod bg_tests {
         );
         let soon = std::time::Instant::now() + Duration::from_millis(100);
         assert!(next_deadline(cap, &[], &[Some(soon)]) <= Duration::from_millis(100));
-        assert_eq!(loop_cap(true), Duration::from_millis(250));
-        assert_eq!(loop_cap(false), cap);
+        assert_eq!(LOOP_CAP, cap);
     }
 }

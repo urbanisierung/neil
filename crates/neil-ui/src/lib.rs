@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Feature-free UI core: view-model, keymap, wizard, reducer, HTML. GUI is behind `gui`.
 pub mod actions;
+pub mod artifacts;
 pub mod attach;
 pub mod brief;
 pub mod bulk;
@@ -40,9 +41,11 @@ pub mod rail_search;
 pub mod recents;
 pub mod registry;
 pub mod render;
+pub mod routines;
 pub mod search;
 pub mod search_all;
 pub mod setup;
+pub mod shells;
 pub mod slack_thread;
 pub mod slash;
 pub mod table;

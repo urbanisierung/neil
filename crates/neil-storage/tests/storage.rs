@@ -39,8 +39,8 @@ fn wal_on_file_db() {
 #[test]
 fn migrate_idempotent_and_newer_refused() {
     let mut c = rusqlite::Connection::open_in_memory().unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 18);
-    assert_eq!(migrate(&mut c).unwrap(), 18);
+    assert_eq!(migrate(&mut c).unwrap(), 22);
+    assert_eq!(migrate(&mut c).unwrap(), 22);
     c.pragma_update(None, "user_version", 99).unwrap();
     assert!(matches!(
         migrate(&mut c),
@@ -307,7 +307,7 @@ fn v1_database_migrates_to_default_profile() {
         [],
     )
     .unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 18);
+    assert_eq!(migrate(&mut c).unwrap(), 22);
     let p: String = c
         .query_row("SELECT profile FROM sessions WHERE id='s1'", [], |r| {
             r.get(0)
@@ -439,4 +439,35 @@ fn last_change_and_last_seen() {
     db.set_last_seen(&[(a.id.clone(), 40)]).unwrap();
     let ls = db.last_seen_all().unwrap();
     assert_eq!((ls.get(&a.id), ls.get(&b.id)), (Some(&50), Some(&7)));
+}
+
+#[test]
+fn latest_event_data_all_matches_latest_event() {
+    let db = Db::open_in_memory().unwrap();
+    let (a, b, c) = (sess(None), sess(None), sess(None));
+    for s in [&a, &b, &c] {
+        db.insert_session(s).unwrap();
+    }
+    let ev = |id: &SessionId, kind: &str, n: i64| NewEvent {
+        session_id: id.clone(),
+        kind: kind.into(),
+        data: json!({ "n": n }),
+    };
+    db.append_event(&ev(&a.id, "k", 1), 1).unwrap();
+    db.append_event(&ev(&b.id, "k", 2), 2).unwrap();
+    db.append_event(&ev(&a.id, "other", 3), 3).unwrap();
+    db.append_event(&ev(&a.id, "k", 4), 4).unwrap();
+    db.append_event(&ev(&c.id, "other", 5), 5).unwrap();
+    let all = db.latest_event_data_all("k").unwrap();
+    assert_eq!(all.len(), 2);
+    for s in [&a, &b, &c] {
+        assert_eq!(
+            all.get(&s.id),
+            db.latest_event(&s.id, "k")
+                .unwrap()
+                .map(|e| e.data)
+                .as_ref()
+        );
+    }
+    assert_eq!(all.get(&a.id), Some(&json!({ "n": 4 })));
 }

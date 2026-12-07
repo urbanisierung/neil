@@ -1,6 +1,7 @@
-//! View preferences that survive a restart: theme, fleet order, auto-advance. Nothing else
-//! is ever written to the file — three booleans as fixed words, no session data, no text
-//! from anywhere. The file lives directly in the configured data dir (`ui-prefs.toml`); no
+//! View preferences that survive a restart: theme, fleet order, auto-advance, and the rail
+//! groups you opened. Nothing else is ever written to the file — three booleans as fixed
+//! words and at most [`MAX_OPEN`] numbers (hashes of group keys, [`crate::rail::key_hash`]),
+//! no session data, no text from anywhere. The file lives directly in the configured data dir (`ui-prefs.toml`); no
 //! part of the path comes from user input.
 //!
 //! Zoom is *not* persisted: blitz zooms the document itself and has no API to set a level,
@@ -14,8 +15,10 @@ use std::{
 };
 
 pub const FILE: &str = "ui-prefs.toml";
-/// A valid file is ~60 bytes; anything larger is not ours.
-pub const MAX_BYTES: u64 = 512;
+/// A valid file is ~60 bytes plus ~21 per open group; anything larger is not ours.
+pub const MAX_BYTES: u64 = 1024;
+/// Most remembered open groups (past that, the highest hashes are not saved).
+pub const MAX_OPEN: usize = 32;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Prefs {
@@ -24,14 +27,28 @@ pub struct Prefs {
     pub stable: bool,
     /// After an answer, go on to the next session that needs you.
     pub advance: bool,
+    /// Open rail groups (hashed keys, ascending); `open_n` of them are used.
+    pub open: [u64; MAX_OPEN],
+    pub open_n: u8,
+    /// The sidebar grouping the user chose (`None` = the config decides).
+    pub group_by: Option<crate::rail::GroupBy>,
 }
 
 impl Prefs {
     pub fn of(st: &UiState) -> Self {
+        let mut open = [0u64; MAX_OPEN];
+        let mut n = 0;
+        for (slot, h) in open.iter_mut().zip(&st.rail_kept) {
+            *slot = *h;
+            n += 1;
+        }
         Self {
             light_theme: st.light_theme,
             stable: st.stable,
             advance: st.advance,
+            open,
+            open_n: n,
+            group_by: st.group_by_chosen.then_some(st.group_by),
         }
     }
 
@@ -39,16 +56,36 @@ impl Prefs {
         st.light_theme = self.light_theme;
         st.stable = self.stable;
         st.advance = self.advance;
+        if let Some(g) = self.group_by {
+            st.group_by = g;
+            st.group_by_chosen = true;
+        }
+        st.rail_kept = self.open[..usize::from(self.open_n)]
+            .iter()
+            .copied()
+            .collect();
     }
 
-    /// The whole file: three fixed keys with enumerated values.
+    /// The whole file: three fixed keys with enumerated values, and the open groups as a
+    /// list of numbers when there are any.
     pub fn to_toml(self) -> String {
-        format!(
+        let mut s = format!(
             "theme = \"{}\"\norder = \"{}\"\nauto_advance = {}\n",
             if self.light_theme { "light" } else { "dark" },
             if self.stable { "name" } else { "urgency" },
             self.advance
-        )
+        );
+        if let Some(g) = self.group_by {
+            s.push_str(&format!("rail_group_by = \"{}\"\n", g.word()));
+        }
+        if self.open_n > 0 {
+            let v: Vec<String> = self.open[..usize::from(self.open_n)]
+                .iter()
+                .map(u64::to_string)
+                .collect();
+            s.push_str(&format!("open_groups = [{}]\n", v.join(", ")));
+        }
+        s
     }
 
     /// Strict: every line must be one of the known keys with one of its known values
@@ -58,7 +95,7 @@ impl Prefs {
             return None;
         }
         let mut p = Self::default();
-        let mut seen = [false; 3];
+        let mut seen = [false; 5];
         for line in s.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -90,6 +127,31 @@ impl Prefs {
                 ("auto_advance", "false") => {
                     p.advance = false;
                     2
+                }
+                ("open_groups", v) => {
+                    let inner = v.strip_prefix('[')?.strip_suffix(']')?.trim();
+                    if !inner.is_empty() {
+                        for (i, n) in inner.split(',').enumerate() {
+                            let n = n.trim();
+                            if i >= MAX_OPEN
+                                || n.is_empty()
+                                || !n.bytes().all(|b| b.is_ascii_digit())
+                            {
+                                return None;
+                            }
+                            p.open[i] = n.parse().ok()?;
+                            p.open_n = (i + 1) as u8;
+                        }
+                    }
+                    3
+                }
+                ("rail_group_by", "\"repo\"") => {
+                    p.group_by = Some(crate::rail::GroupBy::Repo);
+                    4
+                }
+                ("rail_group_by", "\"status\"") => {
+                    p.group_by = Some(crate::rail::GroupBy::Status);
+                    4
                 }
                 _ => return None,
             };

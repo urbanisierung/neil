@@ -55,6 +55,16 @@ for profiles where this does not work. Check your machine with `bash scripts/pro
 Not done yet: the title of a row does not follow a rename at claude.ai. Outside
 `neil doctor cloud`, a refusal is in the log only (no Setup status row).
 
+## Cloud routines (scheduled tasks)
+
+The same `cloud_api` poll also asks `list_cloud_sessions {only_runs: true}`: the sessions your
+scheduled tasks started. Neil groups them by `trigger_id` and keeps them in the local database
+(30 days, 20 runs per routine, 500 per profile; rows go to a profile by `cloud_scope`). They
+show in the Updates drawer (`Shift+U`, filter `routines`). Neil reads no token, so the routine's
+schedule, next run and on/off switch are not available; `o` opens the routine on claude.ai.
+Neil does not enable, disable or run routines. A `claude` without `only_runs` shows
+"routines not available". Design: [design/cloud-routines.md](design/cloud-routines.md).
+
 ## What claude does (real captures, 2026-12-03, logged-in account)
 
 ```text

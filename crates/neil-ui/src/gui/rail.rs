@@ -21,6 +21,12 @@ fn title_px(r: &FleetRow, compact: bool) -> f32 {
         - if r.dot { 12.0 } else { 0.0 }
         - if r.check.is_some() { 16.0 } else { 0.0 }
         - f32::from(r.depth) * 10.0
+        // the repo tag of a status-group row
+        - if !r.att && !r.sub.is_empty() {
+            r.sub.chars().count() as f32 * 6.5 + 8.0
+        } else {
+            0.0
+        }
 }
 
 fn stop_line(cls: &str, sel: bool) -> String {
@@ -87,6 +93,7 @@ pub fn RailLine(row: FleetRow, compact: bool, onaction: EventHandler<Action>) ->
                         span { class: "r3title", "{title}" }
                         if r.att && !sub.is_empty() { span { class: "r3sub", "{sub}" } }
                     }
+                    if !r.att && !r.sub.is_empty() { span { class: "r3repo", "{r.sub}" } }
                     if r.dot { span { class: "udot", title: "changed since you looked" } }
                     if let Some(c) = r.check { span { class: "ck {c.class()}" } }
                     span { class: "r3age", "{r.age}" }
@@ -103,7 +110,11 @@ pub fn RailLine(row: FleetRow, compact: bool, onaction: EventHandler<Action>) ->
                     onclick: pick,
                     onmouseenter: {
                         let key = key.clone();
-                        move |_| onaction.call(Action::DragOver(DropTarget::Header(key.clone())))
+                        move |_| {
+                            if !key.starts_with("status:") {
+                                onaction.call(Action::DragOver(DropTarget::Header(key.clone())))
+                            }
+                        }
                     },
                     span {
                         class: "r3caret",

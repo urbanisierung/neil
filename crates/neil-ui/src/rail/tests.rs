@@ -63,6 +63,8 @@ struct World {
     facts: Facts,
     open: BTreeSet<String>,
     marked: BTreeSet<SessionId>,
+    kept: BTreeSet<u64>,
+    rel: Option<Relevance>,
 }
 
 impl World {
@@ -73,6 +75,8 @@ impl World {
             facts,
             open: BTreeSet::new(),
             marked: BTreeSet::new(),
+            kept: BTreeSet::new(),
+            rel: None,
         }
     }
     fn rows(&self, sel: Option<&SessionId>, avail: f32) -> Vec<FleetRow> {
@@ -95,6 +99,9 @@ impl World {
                 open: &self.open,
                 marked: &self.marked,
                 avail,
+                rel: self.rel,
+                kept: &self.kept,
+                stable: false,
             },
         )
     }
@@ -455,6 +462,9 @@ fn members_of_stops() {
         open: &w.open,
         marked: &w.marked,
         avail: 0.0,
+        rel: None,
+        kept: &w.kept,
+        stable: false,
     };
     let t = tree(&w.views);
     assert_eq!(members(&t, &cx, &Stop::Fold("acme/api".into())).len(), 3);
@@ -497,4 +507,253 @@ fn waiting_by_profile_counts_asking_sessions() {
         crate::profiles::waiting_by_profile(&[a, b, c]),
         vec![("personal".to_string(), 1), ("work".to_string(), 1)]
     );
+}
+
+// --- relevance rail (docs/design/sidebar-relevance.md)
+
+/// a: running (moving), b: changed 30 min ago, c: changed 5 h ago and seen, d: 3 days ago
+/// and ended, e: changed 1 h ago but muted.
+fn rel_world() -> World {
+    let mut a = sv("a", Light::Green, "working");
+    a.last_change = NOW - 60;
+    let mut b = sv("b", Light::Grey, "idle");
+    b.last_change = NOW - 1800;
+    let mut c = sv("c", Light::Grey, "idle");
+    c.last_change = NOW - 5 * 3600;
+    c.last_seen = Some(NOW - 3600);
+    let mut d = sv("d", Light::Grey, "done");
+    d.last_change = NOW - 3 * 86_400;
+    d.facts.status = "exited".into();
+    let mut e = sv("e", Light::Grey, "idle");
+    e.last_change = NOW - 3600;
+    e.overlay.muted = true;
+    let mut w = World::new(vec![a, b, c, d, e]);
+    w.rel = Some(Relevance::default());
+    w
+}
+
+#[test]
+fn relevance_lists_active_on_top_and_closes_the_rest() {
+    let w = rel_world();
+    let rows = w.rows(None, 0.0);
+    assert_eq!(
+        kinds(&rows),
+        vec![
+            RowKind::Head,
+            RowKind::Session,
+            RowKind::Session,
+            RowKind::Group,
+            RowKind::Last
+        ]
+    );
+    assert_eq!(rows[0].title, "ACTIVE");
+    assert_eq!(rows[0].count, 2);
+    assert_eq!(rows[0].stop, None, "ACTIVE is a label, not a j/k stop");
+    // running first, then the newest change
+    assert_eq!(rows[1].id, Some(id("a")));
+    assert_eq!(rows[2].id, Some(id("b")));
+    let g = &rows[3];
+    assert!(g.collapsed, "groups start collapsed");
+    assert_eq!(g.count, 3);
+    assert_eq!(g.sub, "2 active · 2 idle · 1 done");
+    assert_eq!(rows[4].title, "5 sessions · 2 active · 3 in groups");
+}
+
+#[test]
+fn relevance_window_moves_with_the_board_read_time() {
+    let w = rel_world();
+    // three hours later the 30-minute-old change is outside the 2 h window
+    let rows = w.rows_at(None, None, 0.0, NOW + 3 * 3600);
+    let ids: Vec<_> = rows.iter().filter_map(|r| r.id.clone()).collect();
+    assert_eq!(ids, vec![id("a")]);
+}
+
+#[test]
+fn relevance_config_knobs() {
+    let mut w = rel_world();
+    w.rel = Some(Relevance {
+        recent_secs: 0,
+        ..Relevance::default()
+    });
+    let ids: Vec<_> = w.rows(None, 0.0).into_iter().filter_map(|r| r.id).collect();
+    assert_eq!(ids, vec![id("a")], "0 = only running sessions");
+    w.rel = Some(Relevance {
+        muted: true,
+        ..Relevance::default()
+    });
+    let ids: Vec<_> = w.rows(None, 0.0).into_iter().filter_map(|r| r.id).collect();
+    assert_eq!(ids, vec![id("a"), id("b"), id("e")]);
+}
+
+#[test]
+fn relevance_pinned_stays_active_and_sorts_first() {
+    let mut views = rel_world().views;
+    views[3].overlay.pinned = true;
+    let mut w = World::new(views);
+    w.rel = Some(Relevance::default());
+    let ids: Vec<_> = w.rows(None, 0.0).into_iter().filter_map(|r| r.id).collect();
+    assert_eq!(ids, vec![id("d"), id("a"), id("b")]);
+}
+
+#[test]
+fn relevance_opened_group_lists_its_rest_newest_first_with_the_quiet_fold() {
+    let mut w = rel_world();
+    w.kept.insert(key_hash("acme/api"));
+    let rows = w.rows(None, 0.0);
+    let g = rows.iter().position(|r| r.kind == RowKind::Group).unwrap();
+    assert!(!rows[g].collapsed);
+    // c was seen after its change: it folds; e (muted, unseen) and d (ended) are listed
+    assert_eq!(rows[g + 1].id, Some(id("e")));
+    assert_eq!(rows[g + 2].id, Some(id("d")));
+    assert_eq!(rows[g + 3].kind, RowKind::Fold);
+    assert_eq!(rows[g + 3].stop, Some(Stop::Fold("acme/api".into())));
+}
+
+#[test]
+fn relevance_closed_group_keeps_the_selected_row() {
+    let w = rel_world();
+    let rows = w.rows(Some(&id("d")), 0.0);
+    let g = rows.iter().position(|r| r.kind == RowKind::Group).unwrap();
+    assert!(rows[g].collapsed);
+    assert_eq!(rows[g + 1].id, Some(id("d")));
+    assert!(rows[g + 1].selected);
+    let e = entries(&rows);
+    assert!(e.contains(&Entry::Session(id("d"))), "j/k reaches it");
+}
+
+#[test]
+fn relevance_keeps_attention_sections_and_archived_out_of_active() {
+    let mut views = rel_world().views;
+    views.push(sv("n", Light::Red, "needs_me"));
+    let mut arch = sv("z", Light::Green, "working");
+    arch.archived = true;
+    views.push(arch);
+    let mut w = World::new(views);
+    w.rel = Some(Relevance::default());
+    let rows = w.rows(None, 0.0);
+    assert_eq!(rows[0].title, "NEEDS YOU");
+    let act = rows.iter().position(|r| r.title == "ACTIVE").unwrap();
+    assert_eq!(rows[act].count, 2);
+    assert!(!rows.iter().any(|r| r.id == Some(id("z"))));
+    assert_eq!(next_attention(&[id("n")], &w.facts, None), Some(id("n")));
+}
+
+#[test]
+fn key_hash_is_stable() {
+    // stored in ui-prefs.toml: must never change between builds
+    assert_eq!(key_hash(""), 0xcbf2_9ce4_8422_2325);
+    assert_eq!(key_hash("a"), 0xaf63_dc4c_8601_ec8c);
+}
+
+#[test]
+fn relevance_from_config_defaults() {
+    let c = neil_core::config::RailCfg::default();
+    assert_eq!(Relevance::of(&c), Some(Relevance::default()));
+    let off = neil_core::config::RailCfg {
+        relevance: false,
+        ..c
+    };
+    assert_eq!(Relevance::of(&off), None);
+}
+
+// --- status groups (docs/design/sidebar-relevance.md, "Group by status")
+
+fn status_world() -> World {
+    let mut w = rel_world();
+    w.rel = Some(Relevance {
+        by_status: true,
+        ..Relevance::default()
+    });
+    // f: idle for ten days (stale)
+    let mut f = sv("f", Light::Grey, "idle");
+    f.last_change = NOW - 10 * 86_400;
+    w.views.push(f);
+    w.facts = facts(&w.views, &BTreeMap::new(), &BTreeMap::new(), NOW);
+    w
+}
+
+#[test]
+fn status_mode_lists_flat_status_groups_collapsed_with_counts() {
+    let w = status_world();
+    let rows = w.rows(None, 0.0);
+    let heads: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == RowKind::Group)
+        .map(|r| (r.title.as_str(), r.key.as_str(), r.count, r.collapsed))
+        .collect();
+    assert_eq!(
+        heads,
+        vec![
+            ("Idle", "status:idle", 1, true),
+            ("Done", "status:done", 1, true),
+            ("Stale", "status:stale", 1, true),
+            ("Muted", "status:muted", 1, true),
+        ]
+    );
+    // ACTIVE unchanged; collapsed groups list no session
+    assert_eq!(rows[0].title, "ACTIVE");
+    assert_eq!(rows.iter().filter(|r| r.id.is_some()).count(), 2);
+    assert_eq!(
+        rows.last().unwrap().title,
+        "6 sessions · 2 active · 4 in groups"
+    );
+}
+
+#[test]
+fn status_mode_open_group_lists_rows_newest_first_with_a_repo_tag() {
+    let mut w = status_world();
+    // two idle sessions: c (5 h) and g (6 h)
+    let mut g = sv("g", Light::Grey, "idle");
+    g.last_change = NOW - 6 * 3600;
+    g.facts.repo = Some("acme/a-very-long-repository-name".into());
+    w.views.push(g);
+    w.facts = facts(&w.views, &BTreeMap::new(), &BTreeMap::new(), NOW);
+    w.kept.insert(key_hash("status:idle"));
+    let rows = w.rows(None, 0.0);
+    let i = rows.iter().position(|r| r.key == "status:idle").unwrap();
+    assert!(!rows[i].collapsed);
+    assert_eq!(rows[i].count, 2);
+    assert_eq!(rows[i + 1].id, Some(id("c")));
+    assert_eq!(rows[i + 1].sub, "api");
+    assert_eq!(rows[i + 2].id, Some(id("g")));
+    assert_eq!(rows[i + 2].sub, "a-very-lo…");
+    assert!(!rows.iter().any(|r| r.kind == RowKind::Fold));
+}
+
+#[test]
+fn status_mode_keeps_the_selected_row_in_a_closed_group_and_members() {
+    let w = status_world();
+    let sel = id("d");
+    let rows = w.rows(Some(&sel), 0.0);
+    let i = rows.iter().position(|r| r.key == "status:done").unwrap();
+    assert_eq!(rows[i + 1].id, Some(sel));
+    let cx = Cx {
+        facts: &w.facts,
+        now: NOW,
+        selected: None,
+        stop: None,
+        open: &w.open,
+        marked: &w.marked,
+        avail: 0.0,
+        rel: w.rel,
+        kept: &w.kept,
+        stable: false,
+    };
+    let t = tree(&w.views);
+    assert_eq!(
+        members(&t, &cx, &Stop::Group("status:stale".into())),
+        vec![id("f")]
+    );
+    assert_eq!(
+        members(&t, &cx, &Stop::Group("status:idle".into())),
+        vec![id("c")]
+    );
+}
+
+#[test]
+fn repo_mode_is_unchanged_by_the_status_field() {
+    let w = rel_world();
+    let rows = w.rows(None, 0.0);
+    assert!(rows.iter().all(|r| r.key != "status:idle"));
+    assert_eq!(rows[3].sub, "2 active · 2 idle · 1 done");
 }

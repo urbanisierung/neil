@@ -206,7 +206,13 @@ impl Orchestrator {
                 profile_env: profile.launch_env(home.as_deref()),
                 profile: row.profile.clone(),
                 extra: LaunchExtras {
-                    args: vec!["--resume".into(), info.claude_session_id],
+                    args: ["--resume".to_string(), info.claude_session_id.clone()]
+                        .into_iter()
+                        .chain(crate::orchestrator::launch_args(
+                            info.model.as_deref(),
+                            &info.allowed_tools,
+                        ))
+                        .collect(),
                     env: vec![],
                 },
                 location: neil_core::Location::Local,

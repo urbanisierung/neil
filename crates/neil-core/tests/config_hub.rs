@@ -34,6 +34,7 @@ fn hub_sections_default() {
     assert_eq!(c.ledger.daily_warn_usd, None);
     assert!(c.ledger.prices.is_empty());
     assert_eq!(c.diary.summary_model, "haiku");
+    assert_eq!(c.config_agent.model, "haiku");
     assert_eq!(c.diary.summary_budget_usd, 0.02);
     assert_eq!(c.diary.summary_max_per_day, 50);
     check(&c).unwrap();
@@ -117,6 +118,7 @@ fn hub_sections_are_documented_and_hot() {
         "diary.summary_model",
         "diary.summary_budget_usd",
         "diary.summary_max_per_day",
+        "config_agent.model",
         "profiles.<p>.summarise",
         "bind.view",
     ] {

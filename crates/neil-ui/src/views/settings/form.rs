@@ -469,6 +469,7 @@ pub fn groups(sec: Sec, c: &Config) -> Vec<Group> {
                 g("prompts", "prompts", "prompts.", &[]),
                 g("diary", "diary", "diary.", &[]),
                 g("organize", "organize", "organize.", &[]),
+                g("rail", "rail", "rail.", &[]),
                 g("narro", "integrations.narro", "integrations.narro.", &[]),
             ];
             v.extend(RAW.iter().map(|r| g(r, r, "", &[])));

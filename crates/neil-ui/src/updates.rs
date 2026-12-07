@@ -58,6 +58,7 @@ pub enum Filter {
     All,
     Workflows,
     Subscriptions,
+    Routines,
     Unread,
 }
 
@@ -66,7 +67,8 @@ impl Filter {
         match self {
             Filter::All => Filter::Workflows,
             Filter::Workflows => Filter::Subscriptions,
-            Filter::Subscriptions => Filter::Unread,
+            Filter::Subscriptions => Filter::Routines,
+            Filter::Routines => Filter::Unread,
             Filter::Unread => Filter::All,
         }
     }
@@ -75,6 +77,7 @@ impl Filter {
             Filter::All => "all",
             Filter::Workflows => "workflows",
             Filter::Subscriptions => "subscriptions",
+            Filter::Routines => "routines",
             Filter::Unread => "unread",
         }
     }
@@ -88,12 +91,16 @@ pub struct State {
     pub filter: Filter,
     /// Workflow watermark written this run (ahead of the loaded one until the next load).
     pub wf_read: Option<i64>,
+    /// Routine watermark written this run (`crate::routines::READ_KEY`).
+    pub rt_read: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Workflow,
     Subscription,
+    /// A run of a cloud routine (scheduled task), or a routine (`routines` filter).
+    Routine,
 }
 
 /// One drawer row, ready to render as text.
@@ -112,8 +119,13 @@ pub struct Entry {
     pub tone: Tone,
     pub detail: String,
     pub unread: bool,
-    /// The session `Enter` goes to (a workflow run that started one).
+    /// The session `Enter` goes to (a workflow run that started one; a routine run Neil
+    /// follows).
     pub session: Option<String>,
+    /// A routine run's cloud session id (opened on claude.ai when Neil has no row for it).
+    pub cloud: Option<String>,
+    /// A routine's trigger id (`o` opens the routine on claude.ai).
+    pub trigger: Option<String>,
 }
 
 /// Text from outside as the drawer shows it: redacted, no control characters, at most
@@ -173,6 +185,8 @@ fn run_entry(st: &UiState, red: &Redactor, r: &RunResult, now: i64) -> Entry {
         detail,
         unread: run_unread(st, r),
         session: r.sessions.first().cloned(),
+        cloud: None,
+        trigger: None,
     }
 }
 
@@ -198,6 +212,8 @@ fn event_entry(st: &UiState, red: &Redactor, e: &feed::Event, now: i64) -> Entry
         detail: plain(red, &e.detail),
         unread: feed::is_unread(st, e),
         session: None,
+        cloud: None,
+        trigger: None,
     }
 }
 
@@ -216,6 +232,7 @@ pub fn all(st: &UiState, now: i64) -> Vec<Entry> {
                 .take(MAX_ENTRIES)
                 .map(|e| event_entry(st, &red, e, now)),
         )
+        .chain(crate::routines::run_entries(st, now))
         .collect();
     v.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| b.key.cmp(&a.key)));
     v.truncate(MAX_ENTRIES);
@@ -224,12 +241,16 @@ pub fn all(st: &UiState, now: i64) -> Vec<Entry> {
 
 pub fn entries(st: &UiState, now: i64) -> Vec<Entry> {
     let f = st.updates.filter;
+    if f == Filter::Routines {
+        return crate::routines::routine_entries(st, now);
+    }
     all(st, now)
         .into_iter()
         .filter(|e| match f {
             Filter::All => true,
             Filter::Workflows => e.source == Source::Workflow,
             Filter::Subscriptions => e.source == Source::Subscription,
+            Filter::Routines => e.source == Source::Routine,
             Filter::Unread => e.unread,
         })
         .collect()
@@ -245,7 +266,7 @@ pub fn unread(st: &UiState) -> usize {
         .iter()
         .filter(|r| run_unread(st, r))
         .count();
-    runs + feed::unread(st)
+    runs + feed::unread(st) + crate::routines::unread(st)
 }
 
 /// Top-bar pill label.
@@ -266,6 +287,8 @@ pub struct DrawerView {
     pub total: usize,
     pub unread: usize,
     pub filter: &'static str,
+    /// Routines freshness or why they are not available (empty: no cloud login asked).
+    pub note: String,
 }
 
 pub fn drawer(st: &UiState, now: i64) -> Option<DrawerView> {
@@ -283,6 +306,7 @@ pub fn drawer(st: &UiState, now: i64) -> Option<DrawerView> {
         total,
         unread: unread(st),
         filter: st.updates.filter.label(),
+        note: crate::routines::note(st, now),
     })
 }
 
@@ -312,6 +336,10 @@ pub fn mark_all_read(st: &mut UiState) -> Vec<(String, String)> {
     if let Some(t) = wf.filter(|t| *t > wf_watermark(st)) {
         st.updates.wf_read = Some(t);
         kv.push((WF_READ_KEY.to_string(), t.to_string()));
+    }
+    if let Some(t) = crate::routines::newest(st).filter(|t| *t > crate::routines::watermark(st)) {
+        st.updates.rt_read = Some(t);
+        kv.push((crate::routines::READ_KEY.to_string(), t.to_string()));
     }
     if let Some(id) = ev.filter(|id| *id > feed::watermark(st)) {
         st.hub.feed.read_upto = Some(id);
@@ -344,6 +372,18 @@ pub fn key(st: &mut UiState, c: &KeyChord, now: i64) -> Outcome {
             Outcome::None
         }
         ("r", false, true) => Outcome::Kv(mark_all_read(st)),
+        ("o", false, true) => {
+            let Some(e) = entries(st, now).into_iter().nth(st.updates.choice) else {
+                return Outcome::None;
+            };
+            match e.trigger.as_deref().and_then(crate::ClaudeLink::routine) {
+                Some(link) => {
+                    st.updates.open = false;
+                    Outcome::Go(Action::OpenLink(link))
+                }
+                None => Outcome::None,
+            }
+        }
         ("enter", false, true) => {
             let Some(e) = entries(st, now).into_iter().nth(st.updates.choice) else {
                 return Outcome::None;
@@ -365,6 +405,20 @@ pub fn key(st: &mut UiState, c: &KeyChord, now: i64) -> Outcome {
                     Outcome::None
                 }
                 (Source::Subscription, _) => Outcome::Go(Action::GoView(ViewId::Feed)),
+                (Source::Routine, Some(id))
+                    if let Some(sid) = id
+                        .parse::<SessionId>()
+                        .ok()
+                        .filter(|s| st.all.find(s).is_some()) =>
+                {
+                    Outcome::Go(Action::Select(sid))
+                }
+                (Source::Routine, _) => {
+                    match e.cloud.as_deref().and_then(crate::ClaudeLink::session) {
+                        Some(link) => Outcome::Go(Action::OpenLink(link)),
+                        None => Outcome::None,
+                    }
+                }
             }
         }
         _ => Outcome::None,
@@ -388,7 +442,25 @@ pub fn on_feed_load(st: &mut UiState, new: &feed::Data) {
             .events
             .iter()
             .find(|e| e.id > max_ev && e.kind == "sub.failed");
+        let seen_rt = |id: &str| {
+            old.routines
+                .runs
+                .iter()
+                .any(|r| r.run.session_id == id && r.run.verdict == "failed")
+        };
+        let failed_rt = (old.routines.fetched_at.is_some())
+            .then(|| {
+                new.routines
+                    .runs
+                    .iter()
+                    .find(|r| r.run.verdict == "failed" && !seen_rt(&r.run.session_id))
+            })
+            .flatten();
         let text = match (failed_run, failed_sub) {
+            (None, None) if let Some(r) = failed_rt => Some(format!(
+                "Routine {} failed — Shift+U for updates",
+                one_line(&red, &r.run.title, 40)
+            )),
             (Some(r), _) => Some(format!(
                 "Workflow {} failed — Shift+U for updates",
                 one_line(&red, &r.workflow, 40)

@@ -98,6 +98,76 @@ pub fn output() {
     out().notify_one();
 }
 
+/// Threads that drain terminal output (the orchestrator's pump). The backends' readers
+/// call [`output_pending`] when they hand over a chunk, so a pump parks until output
+/// arrives instead of polling the queues.
+fn pumps() -> &'static std::sync::RwLock<Vec<std::thread::Thread>> {
+    static P: std::sync::RwLock<Vec<std::thread::Thread>> = std::sync::RwLock::new(Vec::new());
+    &P
+}
+
+/// Register the calling thread as a pump (woken by [`output_pending`]).
+pub fn register_pump() {
+    let me = std::thread::current();
+    let mut p = pumps()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !p.iter().any(|t| t.id() == me.id()) {
+        p.push(me);
+    }
+}
+
+/// Undo [`register_pump`] for the calling thread.
+pub fn unregister_pump() {
+    let id = std::thread::current().id();
+    pumps()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .retain(|t| t.id() != id);
+}
+
+/// A backend queued terminal output for a pump (cheap; never blocks on the pump).
+pub fn output_pending() {
+    for t in pumps()
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+    {
+        t.unpark();
+    }
+}
+
+/// Data the board shows changed outside the bus: a write to the database (this process or
+/// another one), a registry or config file, a deep link, a workflow log line. The GUI
+/// re-reads the board on it instead of every second. Pings coalesce.
+fn data() -> &'static tokio::sync::Notify {
+    static N: tokio::sync::Notify = tokio::sync::Notify::const_new();
+    &N
+}
+
+/// Note a change of board data (cheap; never blocks).
+pub fn data_changed() {
+    data().notify_one();
+}
+
+/// Wait until board data changed since the last wait returned.
+pub async fn data_changed_ready() {
+    data().notified().await;
+}
+
+static DATA_WATCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The file watcher behind [`data_changed`] is running. Until it is (or when it failed),
+/// the GUI keeps reading the board every second.
+pub fn set_data_watch(ok: bool) {
+    DATA_WATCH.store(ok, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// See [`set_data_watch`].
+pub fn data_watch() -> bool {
+    DATA_WATCH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Wait until terminal output was fed since the last wait returned.
 pub async fn output_ready() {
     out().notified().await;

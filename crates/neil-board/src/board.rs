@@ -3,7 +3,7 @@ use neil_core::{Agent, Light, LightRank, Location, SessionId, config::Config};
 use neil_rules::{AttentionHit, SessionFacts};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PrView {
     pub repo: String,
     pub number: u64,
@@ -11,7 +11,7 @@ pub struct PrView {
     pub stage: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SessionView {
     pub facts: SessionFacts,
     pub parent: Option<SessionId>,

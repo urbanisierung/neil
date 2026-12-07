@@ -158,6 +158,10 @@ pub struct CloudSession {
     pub recap: String,
     /// `pending_action` (a string or `{description|title|message|text}`), cleaned likewise.
     pub pending_action: String,
+    /// The scheduled task (routine) that started the session, when it is a safe word.
+    pub trigger_id: Option<String>,
+    /// When the session finished (`completed_at`).
+    pub completed_at: Option<i64>,
 }
 
 /// One page of the list.
@@ -202,7 +206,7 @@ pub fn parse_list(line: &str, request_id: &str) -> Option<ListAnswer> {
     })
 }
 
-fn list_from(body: &Value) -> ListAnswer {
+pub(crate) fn list_from(body: &Value) -> ListAnswer {
     match body.get("status").and_then(Value::as_str) {
         Some("ok") => {}
         Some("unavailable") => {
@@ -306,6 +310,8 @@ fn session_from(row: &Value) -> Option<CloudSession> {
             row.get("pending_action").or_else(|| s("pending_action")),
             &["description", "title", "message", "text", "summary"],
         ),
+        trigger_id: Some(word(row, "trigger_id")).filter(|t| !t.is_empty()),
+        completed_at: row.get("completed_at").and_then(time_of),
     })
 }
 
@@ -335,6 +341,8 @@ pub struct TranscriptEntry {
     pub stop_reason: String,
     /// Unix seconds, when the entry has a time.
     pub at: Option<i64>,
+    /// Artifacts found in this entry (links, `Artifact` tool results, session metadata).
+    pub artifacts: Vec<crate::artifacts::Found>,
 }
 
 /// One transcript page.
@@ -379,8 +387,18 @@ pub fn parse_transcript(
         .find_map(|k| body.get(*k).and_then(Value::as_array))
         .map(Vec::as_slice)
         .unwrap_or(&[]);
+    // one scanner over the rows in page order, so a tool call pairs with its later result
+    let mut scanner = crate::artifacts::Scanner::new();
     Some(Ok(TranscriptPage {
-        entries: rows.iter().take(MAX_ROWS).map(entry_from).collect(),
+        entries: rows
+            .iter()
+            .take(MAX_ROWS)
+            .map(|r| {
+                let mut e = entry_from(r);
+                e.artifacts = scanner.feed(r);
+                e
+            })
+            .collect(),
         next_cursor: body
             .get("next_cursor")
             .and_then(Value::as_str)
@@ -436,6 +454,7 @@ fn entry_from(row: &Value) -> TranscriptEntry {
         at: ["timestamp", "created_at", "at"]
             .iter()
             .find_map(|k| inner.get(*k).or_else(|| row.get(*k)).and_then(time_of)),
+        artifacts: Vec::new(),
     }
 }
 
@@ -918,6 +937,22 @@ mod tests {
             Some(Err(Unavailable::Unsupported))
         );
         assert!(parse_usage_answer("not json", "u1").is_none());
+    }
+
+    #[test]
+    fn transcript_entries_carry_artifacts_in_page_order() {
+        let body = json!({"entries": [
+            {"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "t1", "name": "Artifact", "input": {"title": "Latency report"}}]}},
+            {"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": "ok https://claude.ai/code/artifact/abcdefgh12"}]}}
+        ]});
+        let p = parse_transcript(&line("t", body), "t").unwrap().unwrap();
+        assert!(p.entries[0].artifacts.is_empty());
+        let f = &p.entries[1].artifacts;
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].rel, crate::artifacts::Rel::Published);
+        assert_eq!(f[0].title.as_deref(), Some("Latency report"));
     }
 
     #[test]

@@ -19,6 +19,121 @@ codegen-units = 1
 strip = "symbols"
 debug = 0
 
+# Cold code at opt-level "z": the CLI, the plugin runtime (wasmtime), D-Bus (portal,
+# keychain), the HTTP server and clients, TLS, the updater. Start-up, I/O or once-per-command
+# paths only; everything else (the GUI renderer, tokio, serde, the session pump) stays at "s".
+# Saving and benches: docs/design/size-2026-12.md.
+[profile.release.package.neil-desktop]
+opt-level = "z"
+# A package override of the bin crate drops the inherited `strip`; restate it.
+strip = "symbols"
+[profile.release.package.neil-github]
+opt-level = "z"
+[profile.release.package.neil-plugin]
+opt-level = "z"
+[profile.release.package.neil-anu]
+opt-level = "z"
+[profile.release.package.neil-update]
+opt-level = "z"
+[profile.release.package.neil-subscribe]
+opt-level = "z"
+[profile.release.package.neil-narro]
+opt-level = "z"
+[profile.release.package.neil-workflow]
+opt-level = "z"
+[profile.release.package.neil-tools]
+opt-level = "z"
+[profile.release.package.neil-tls]
+opt-level = "z"
+[profile.release.package.wasmtime]
+opt-level = "z"
+[profile.release.package.wasmtime-environ]
+opt-level = "z"
+[profile.release.package.wasmtime-internal-core]
+opt-level = "z"
+[profile.release.package.wasmtime-internal-fiber]
+opt-level = "z"
+[profile.release.package.wasmtime-internal-unwinder]
+opt-level = "z"
+[profile.release.package.wasmtime-wasi]
+opt-level = "z"
+[profile.release.package.wasmtime-wasi-io]
+opt-level = "z"
+[profile.release.package.wasmparser]
+opt-level = "z"
+[profile.release.package.wasm-encoder]
+opt-level = "z"
+[profile.release.package.wasm-metadata]
+opt-level = "z"
+[profile.release.package.cranelift-entity]
+opt-level = "z"
+[profile.release.package.gimli]
+opt-level = "z"
+[profile.release.package.object]
+opt-level = "z"
+[profile.release.package.zbus]
+opt-level = "z"
+[profile.release.package.zvariant]
+opt-level = "z"
+[profile.release.package.zbus_names]
+opt-level = "z"
+[profile.release.package.ashpd]
+opt-level = "z"
+[profile.release.package.rfd]
+opt-level = "z"
+[profile.release.package.keyring]
+opt-level = "z"
+[profile.release.package.clap]
+opt-level = "z"
+[profile.release.package.clap_builder]
+opt-level = "z"
+[profile.release.package.clap_lex]
+opt-level = "z"
+[profile.release.package.axum]
+opt-level = "z"
+[profile.release.package.axum-core]
+opt-level = "z"
+[profile.release.package.hyper]
+opt-level = "z"
+[profile.release.package.hyper-util]
+opt-level = "z"
+[profile.release.package.hyper-rustls]
+opt-level = "z"
+[profile.release.package.tower]
+opt-level = "z"
+[profile.release.package.tower-http]
+opt-level = "z"
+[profile.release.package.reqwest]
+opt-level = "z"
+[profile.release.package.rustls]
+opt-level = "z"
+[profile.release.package.rustls-webpki]
+opt-level = "z"
+[profile.release.package.rustls-platform-verifier]
+opt-level = "z"
+[profile.release.package.rustls-native-certs]
+opt-level = "z"
+[profile.release.package.tokio-rustls]
+opt-level = "z"
+[profile.release.package.url]
+opt-level = "z"
+[profile.release.package.idna]
+opt-level = "z"
+[profile.release.package.serde_urlencoded]
+opt-level = "z"
+[profile.release.package.tracing-subscriber]
+opt-level = "z"
+[profile.release.package.minisign-verify]
+opt-level = "z"
+[profile.release.package.zip]
+opt-level = "z"
+[profile.release.package.tar]
+opt-level = "z"
+[profile.release.package.flate2]
+opt-level = "z"
+[profile.release.package.self-replace]
+opt-level = "z"
+
 # Hot paths stay at opt-level 3 (frame view-model, terminal feed/probe, rules, SQLite).
 [profile.release.package.neil-vt]
 opt-level = 3
@@ -101,7 +216,24 @@ neil-workflow = { path = "crates/neil-workflow" }
 neil-tools = { path = "crates/neil-tools" }
 jiff = { version = "1.1.0", default-features = false, features = ["std", "tzdb-bundle-always"] }
 neil-anu = { path = "crates/neil-anu" }
+neil-tls = { path = "crates/neil-tls" }
+# HTTPS: reqwest takes neil-tls's rustls config (ring, webpki roots); no aws-lc-rs.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1.0.12"
 
 [patch.crates-io]
 # Local perf patch (O(1) Grid::visible_row); see vendor/vt100/PATCH.md
 vt100 = { path = "vendor/vt100" }
+# rustls on ring instead of aws-lc-rs (one crypto library in the GUI); see vendor/blitz-net/PATCH.md
+blitz-net = { path = "vendor/blitz-net" }
+
+# CI only: optimized like release (so identical functions are merged, as in the shipped
+# binary) but without LTO, to catch release-only UI bugs at a fraction of the build time.
+[profile.ci-opt]
+inherits = "release"
+lto = false
+strip = false
+
+[profile.ci-opt.package."*"]
+codegen-units = 16

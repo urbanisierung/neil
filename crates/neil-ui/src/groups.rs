@@ -205,8 +205,13 @@ pub(crate) fn stored_fold(key: &str, now_collapsed: bool) -> Vec<Cmd> {
 
 // --- drag and drop
 
+/// Status groups are not drop targets: dragging is for the repo mode only.
+fn status_mode(st: &UiState) -> bool {
+    st.relevance.is_some() && st.group_by == crate::rail::GroupBy::Status
+}
+
 pub(crate) fn arm(st: &mut UiState, id: SessionId) {
-    if !matches!(st.mode, Mode::Normal) {
+    if !matches!(st.mode, Mode::Normal) || status_mode(st) {
         return;
     }
     let ids = if st.marked.contains(&id) {
@@ -223,7 +228,7 @@ pub(crate) fn arm(st: &mut UiState, id: SessionId) {
 }
 
 pub(crate) fn arm_group(st: &mut UiState, key: String) {
-    if matches!(st.mode, Mode::Normal) && key.starts_with("u:") {
+    if matches!(st.mode, Mode::Normal) && key.starts_with("u:") && !status_mode(st) {
         st.drag = Some(Drag {
             ids: vec![],
             header: Some(key),

@@ -19,7 +19,7 @@ for a in "$@"; do case "$a" in
   -h|--help) sed -n 2,12p "$0"; exit 0 ;; *) echo "unknown option: $a" >&2; exit 2 ;; esac; done
 
 BINDIR=${BINDIR:-target/alloc-study}; RUNS=${RUNS:-20}; IDLE_SECS=${IDLE_SECS:-6}; REPS=${REPS:-3}
-FEAT=${FEAT:-}; [ "${GUI:-0}" = 1 ] && FEAT="gui,web,keychain"
+FEAT=${FEAT:-}; [ "${GUI:-0}" = 1 ] && FEAT="gui,web,keychain,plugins,os-notify"
 mkdir -p "$BINDIR"
 if [ "$build" = 1 ]; then
   # The allocator features are not in the tree (study rejected them): apply the patch, revert on exit.

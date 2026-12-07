@@ -34,6 +34,25 @@ fn frame(c: &mut Criterion) {
         g.bench_function(BenchmarkId::new("fleet_rows_for", n), |b| {
             b.iter(|| black_box(fleet_rows_for(&st)))
         });
+        // Relevance rail with facts, both group modes (docs/design/sidebar-relevance.md).
+        let mut rel = state_for(&views, &cfg);
+        rel.rail_px = 800.0;
+        rel.rail = std::sync::Arc::new(neil_ui::rail::facts(
+            &views,
+            &Default::default(),
+            &Default::default(),
+            1_000_000,
+        ));
+        rel.rail_now = 1_000_000;
+        rel.relevance = Some(neil_ui::rail::Relevance::default());
+        g.bench_function(BenchmarkId::new("fleet_rows_for_relevance_repo", n), |b| {
+            b.iter(|| black_box(fleet_rows_for(&rel)))
+        });
+        rel.group_by = neil_ui::rail::GroupBy::Status;
+        g.bench_function(
+            BenchmarkId::new("fleet_rows_for_relevance_status", n),
+            |b| b.iter(|| black_box(fleet_rows_for(&rel))),
+        );
         g.bench_function(BenchmarkId::new("fleet_window_at", n), |b| {
             b.iter_batched(
                 || fleet_rows_for(&st),
@@ -57,6 +76,27 @@ fn frame(c: &mut Criterion) {
         });
         g.bench_function(BenchmarkId::new("filter_board", n), |b| {
             b.iter(|| black_box(filter_board(&st.all, "repo7 refactor")))
+        });
+        // The 1 Hz board read: is the new read a change? Ages one second older and still
+        // printed the same, the common idle case (the whole fleet is compared).
+        let aged = |d: u64| -> Vec<_> {
+            views
+                .iter()
+                .cloned()
+                .map(|mut v| {
+                    v.facts.age_secs = 3600 + v.facts.age_secs % 60 + d;
+                    v
+                })
+                .collect()
+        };
+        let (read, older) = (aged(0), aged(1));
+        g.bench_function(BenchmarkId::new("board_read_diff", n), |b| {
+            b.iter(|| {
+                black_box(
+                    neil_ui::model::same_views(&read, &older)
+                        || neil_ui::model::same_shown_views(&read, &older),
+                )
+            })
         });
         g.bench_function(BenchmarkId::new("fleet_html_full", n), |b| {
             b.iter(|| black_box(fleet_html(&st.board, st.selected.as_ref())))

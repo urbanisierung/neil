@@ -9,8 +9,11 @@ ARGS=("$@"); [ ${#ARGS[@]} -eq 0 ] && ARGS=(--foreground); IDLE=${IDLE_SECS:-30}
 WORK=${WORK:-$(mktemp -d)}; mkdir -p "$WORK"
 HZ=$(getconf CLK_TCK)
 median() { sort -g | awk '{a[NR]=$1} END{print (NR? a[int((NR+1)/2)] : "nan")}'; }
-ctx_sum() { local s=0 f v; for f in /proc/$1/task/*/status; do
-  v=$(awk '/ctxt_switches/{s+=$2} END{print s+0}' "$f" 2>/dev/null); s=$((s+v)); done; echo $s; }
+# Per-thread switch counts ("tid count" lines). The delta is summed over threads alive at both
+# samples: a thread that ended in between must not make the total go down.
+ctx_snap() { local f t; for f in /proc/$1/task/*/status; do t=${f%/status}; t=${t##*/}
+  echo "$t $(awk '/ctxt_switches/{s+=$2} END{print s+0}' "$f" 2>/dev/null)"; done | sort; }
+ctx_delta() { join <(echo "$1") <(echo "$2") | awk '{d=$3-$2; if (d>0) s+=d} END{print s+0}'; }
 cpu_ticks() { local t; t=$(cat /proc/$1/stat 2>/dev/null) || { echo 0; return; }
   t=${t##*) }; set -- $t; echo $((${12}+${13})); }
 start=(); cpu=(); ctx=(); rss=(); thr=()
@@ -31,9 +34,9 @@ for i in $(seq "$RUNS"); do
     grep -q first-frame "$WORK/err$i" 2>/dev/null && [ -n "$PID" ] && break; done
   if [ -z "$PID" ]; then echo "no process" >&2; kill $XP 2>/dev/null; continue; fi
   sleep 3   # settle
-  c0=$(cpu_ticks "$PID"); x0=$(ctx_sum "$PID"); sleep "$IDLE"; c1=$(cpu_ticks "$PID"); x1=$(ctx_sum "$PID")
+  c0=$(cpu_ticks "$PID"); x0=$(ctx_snap "$PID"); sleep "$IDLE"; c1=$(cpu_ticks "$PID"); x1=$(ctx_snap "$PID")
   cpu+=("$(awk -v a=$c0 -v b=$c1 -v hz=$HZ -v s=$IDLE 'BEGIN{printf "%.2f",(b-a)/hz/s*100}')")
-  ctx+=("$(awk -v a=$x0 -v b=$x1 -v s=$IDLE 'BEGIN{printf "%.0f",(b-a)/s}')")
+  ctx+=("$(awk -v d="$(ctx_delta "$x0" "$x1")" -v s=$IDLE 'BEGIN{printf "%.1f",d/s}')")
   rss+=("$(awk '/VmRSS/{printf "%.1f",$2/1024}' /proc/$PID/status)")
   thr+=("$(ls /proc/$PID/task | wc -l)")
   kill "$PID" 2>/dev/null; sleep 0.5; kill $XP 2>/dev/null; pkill -P $XP 2>/dev/null; wait 2>/dev/null

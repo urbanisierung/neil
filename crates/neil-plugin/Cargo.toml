@@ -18,7 +18,8 @@ toml.workspace = true
 tokio = { workspace = true, features = ["sync", "rt"] }
 wasmtime = { version = "51", default-features = false, features = ["component-model", "runtime", "std"], optional = true }
 url = "2"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"], optional = true }
+reqwest = { workspace = true, features = ["blocking"], optional = true }
+neil-tls = { workspace = true, optional = true }
 wasmtime-wasi = { version = "51", default-features = false, features = ["p2"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
@@ -34,7 +35,7 @@ default = ["runtime"]
 runtime = ["dep:wasmtime", "dep:wasmtime-wasi", "http"]
 ## Real HTTPS for the plugin HTTP broker (reqwest + rustls). Without it the broker still
 ## enforces policy but has no network transport.
-http = ["dep:reqwest"]
+http = ["dep:reqwest", "dep:neil-tls"]
 ## Cranelift: compile `.wasm` components to native code (the `neil-plugin-compile`
 ## helper and tests). Adds several MB; neil itself does not need it at run time.
 compile = ["runtime", "wasmtime/cranelift", "wasmtime/parallel-compilation"]

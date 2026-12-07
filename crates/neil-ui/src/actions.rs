@@ -46,6 +46,11 @@ pub enum Cmd {
     /// Edit the user groups of the rail (create, rename, fold, move, delete, assign).
     Group(neil_orchestrator::GroupEdit),
     OpenPr(PrLink),
+    /// Hand a claude.ai artifact page to the browser of `profile` (never rendered in Neil).
+    OpenArtifact {
+        link: crate::artifacts::ArtifactLink,
+        profile: String,
+    },
     /// Read the failing check / the review threads of this PR (the app does it off the UI
     /// thread, read-only) and answer with `pr_task_ready`.
     PrTask {
@@ -881,6 +886,11 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 None => toast(st, crate::profiles::NO_LINK),
             }
         }
+        Action::OpenLink(link) => vec![Cmd::OpenClaude {
+            link,
+            profile: crate::profiles::active_label(st),
+            by: st.profile.clone(),
+        }],
         Action::OpenClaudeHome => vec![Cmd::OpenClaude {
             link: ClaudeLink::home(),
             profile: crate::profiles::active_label(st),
@@ -897,6 +907,27 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         Action::CycleWhere => {
             st.where_filter = st.where_filter.next();
             vec![Cmd::Refresh]
+        }
+        Action::CycleGroupBy => {
+            if st.relevance.is_none() {
+                st.toast = Some(Toast::ok("Sidebar groups need rail.relevance = true"));
+                return vec![];
+            }
+            st.group_by = st.group_by.next();
+            st.group_by_chosen = true;
+            // a group or fold stop of the other mode is gone
+            if matches!(
+                st.rail_stop,
+                Some(crate::rail::Stop::Group(_) | crate::rail::Stop::Fold(_))
+            ) {
+                st.rail_stop = None;
+            }
+            st.fleet_top = None;
+            st.toast = Some(Toast::ok(format!(
+                "Sidebar: grouped by {}",
+                st.group_by.word()
+            )));
+            vec![]
         }
         Action::SelectUp | Action::SelectDown | Action::SelectBy(_) if !st.rail.is_empty() => {
             let by = match a {
@@ -1068,6 +1099,15 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 // `l` opens the quiet fold for this run; `h` closes it again.
                 Some(Stop::Fold(k)) if unfold => {
                     st.rail_open.insert(k);
+                }
+                // Relevance rail: groups start collapsed; an opened one is remembered.
+                Some(Stop::Group(k)) if st.relevance.is_some() => {
+                    let h = crate::rail::key_hash(&k);
+                    if unfold {
+                        st.rail_kept.insert(h);
+                    } else if !st.rail_kept.remove(&h) {
+                        st.rail_open.remove(&k);
+                    }
                 }
                 Some(Stop::Group(k)) if unfold => {
                     st.collapsed.remove(&k);
@@ -1393,6 +1433,16 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             crate::updates::toggle(st);
             vec![]
         }
+        Action::ToggleArtifacts => {
+            st.help = false;
+            crate::artifacts::toggle(st);
+            vec![]
+        }
+        // Only an artifact loaded for the active profile, only its rebuilt claude.ai URL.
+        Action::OpenArtifact(id) => match crate::artifacts::link_for(st, &id) {
+            Some((link, profile)) => vec![Cmd::OpenArtifact { link, profile }],
+            None => toast(st, "No such artifact for this profile"),
+        },
         Action::ResumeSession(id) => vec![Cmd::Resume(id)],
         a @ (Action::LocalRun
         | Action::LocalSkip
@@ -1400,6 +1450,11 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         | Action::LocalReturn
         | Action::LocalPreviewClose
         | Action::LocalClose) => crate::view::reduce_local(st, a, ctx),
+        a @ (Action::ShellNew
+        | Action::ShellClose
+        | Action::ShellTab(_)
+        | Action::ShellHistory
+        | Action::ShellHistoryAct(_)) => crate::shells::reduce(st, a, ctx),
         Action::CloudAttach | Action::CloudTeleport => {
             let Some(v) = selected_view(st, ctx) else {
                 return vec![];
@@ -1579,14 +1634,25 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             }
         }
         Action::ToggleCollapse => {
-            let key = st
-                .selected
-                .as_ref()
-                .and_then(|id| crate::view::group_of(&st.board, id));
+            let key = st.selected.as_ref().and_then(|id| {
+                match (st.group_by, st.relevance, st.rail.get(id)) {
+                    (crate::rail::GroupBy::Status, Some(_), Some(f)) => {
+                        Some(crate::rail::status_key(f, st.rail_now).to_string())
+                    }
+                    _ => crate::view::group_of(&st.board, id),
+                }
+            });
             match key {
                 Some(k) => reduce(st, Action::ToggleGroup(k), ctx),
                 None => vec![],
             }
+        }
+        Action::ToggleGroup(key) if st.relevance.is_some() && !st.rail.is_empty() => {
+            let h = crate::rail::key_hash(&key);
+            if !st.rail_kept.remove(&h) {
+                st.rail_kept.insert(h);
+            }
+            vec![]
         }
         Action::ToggleGroup(key) => {
             let on = !st.collapsed.remove(&key);
@@ -1851,9 +1917,19 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         Action::TermFocus => match st
             .selected
             .clone()
-            .filter(|id| (ctx.guard)(id).is_some() || st.cloud_loop.shell_for(id))
+            .filter(|id| (ctx.guard)(id).is_some() || st.shells.has(id))
         {
+            // A shell tab types into that shell; no agent terminal here: the first shell.
+            Some(id) if st.shells.selected(&id) == crate::shells::TermTab::History => {
+                toast(st, "The history is a list: pick a terminal tab to type")
+            }
             Some(id) => {
+                if (ctx.guard)(&id).is_none() && st.shells.active(&id).is_none() {
+                    let n = st.shells.tabs(&id)[0].n;
+                    st.shells
+                        .tab
+                        .insert(id.clone(), crate::shells::TermTab::Shell(n));
+                }
                 st.mode = Mode::Terminal { id };
                 st.term_back = 0;
                 st.help = false;
@@ -2140,13 +2216,24 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 edit: OverlayEdit::Note(Some(buf.text)),
             }],
             Mode::Confirm(c) => match c.kind {
-                ConfirmKind::Archive => vec![Cmd::Batch(Batch::Archive(vec![c.id]))],
-                ConfirmKind::Terminate => vec![Cmd::Terminate(c.id)],
+                // The session's shells stop with it (decision D3).
+                ConfirmKind::Archive => {
+                    let mut out = crate::shells::close_all(st, [&c.id]);
+                    out.push(Cmd::Batch(Batch::Archive(vec![c.id])));
+                    out
+                }
+                ConfirmKind::Terminate => {
+                    let mut out = crate::shells::close_all(st, [&c.id]);
+                    out.push(Cmd::Terminate(c.id));
+                    out
+                }
                 ConfirmKind::DeleteGroup => crate::groups::confirm_delete(st, &c.id),
                 ConfirmKind::Unarchive => vec![Cmd::Batch(Batch::UnarchiveSubtree(c.id))],
                 ConfirmKind::ArchiveMany => {
                     st.marked.clear();
-                    vec![Cmd::Batch(Batch::Archive(c.ids))]
+                    let mut out = crate::shells::close_all(st, &c.ids);
+                    out.push(Cmd::Batch(Batch::Archive(c.ids)));
+                    out
                 }
                 ConfirmKind::Slash(line) => send_slash(st, ctx, &c.id, line),
             },

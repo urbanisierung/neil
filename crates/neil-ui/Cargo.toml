@@ -19,8 +19,10 @@ neil-narro.workspace = true
 # The secret typed into the integrations hub is wiped from memory when it is dropped.
 zeroize.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "sync", "time"], optional = true }
-dioxus = { version = "=0.8.0-alpha.4", optional = true }
-dioxus-native = { version = "=0.8.0-alpha.4", optional = true }
+# Default features off: devtools/hot-reload, logger, asset, document and the file-input dialog
+# are unused in neil (size: docs/design/size-2026-12.md).
+dioxus = { version = "=0.8.0-alpha.4", default-features = false, features = ["macro", "html", "signals", "hooks"], optional = true }
+dioxus-native = { version = "=0.8.0-alpha.4", default-features = false, features = ["accessibility", "net", "html", "svg", "system-fonts", "vello-gpu", "apple-font-embolden"], optional = true }
 # The local terminal of the cloud hand-off (a PTY for the user's shell).
 neil-backend = { workspace = true, optional = true }
 # Native folder picker (XDG desktop portal on Linux, no GTK).
@@ -31,9 +33,12 @@ wgpu = { version = "=30.0.2", default-features = false, optional = true }
 # Previews of attached and referenced images (already in the tree through the renderer: same
 # decoders, no new code in the binary beyond the calls).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
+# The renderer's DOM (already in the tree through dioxus-native, same version): headless view
+# tests drive a `DioxusDocument` through its `Document` trait.
+blitz-dom = { version = "=0.3.0-beta.6", default-features = false, optional = true }
 
 [features]
-gui = ["dep:dioxus", "dep:dioxus-native", "dep:wgpu", "dep:tokio", "dep:rfd", "dep:neil-backend", "dep:image"]
+gui = ["dep:dioxus", "dep:dioxus-native", "dep:wgpu", "dep:tokio", "dep:rfd", "dep:neil-backend", "dep:image", "dep:blitz-dom"]
 
 [dev-dependencies]
 tempfile.workspace = true

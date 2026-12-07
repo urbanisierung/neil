@@ -16,6 +16,8 @@ declare -A DESC=(
   [07-narrow]="Narrow 1024 px window, discovered cloud session"
   [08-light]="Light theme, discovered cloud session"
   [09-updates]="Updates drawer (Shift+U): before, a workflow result was only a start toast (base 3ead231); after, results and subscription events in one drawer (composed by hand, see docs/design/updates-panel.md)"
+  [10-routines]="Cloud routines: before, scheduled-task runs were not in Neil (drawer at 4971f70); after, Updates drawer filter routines, one row per routine with last run, run count and freshness (demo data, composed by hand, see docs/design/cloud-routines.md)"
+  [11-artifacts]="Artifacts (Shift+W): before, the session's claude.ai artifacts were nowhere in Neil (base 2e8b413); after, an Artifacts block after Pull request in the inspector (the drawer is docs/screenshots/271-272)"
 )
 TMPD=$(mktemp -d); trap 'rm -rf "$TMPD"' EXIT
 label() { convert -size "${3}x34" xc:'#202428' -fill white -font DejaVu-Sans-Bold -pointsize 18 -gravity west -annotate +14+0 "$1" "$2"; }

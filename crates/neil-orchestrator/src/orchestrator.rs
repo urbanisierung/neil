@@ -180,6 +180,9 @@ pub struct SpawnRequest {
     /// otherwise). Never changes the profile's permission mode or other sessions. Only
     /// "Configure with agent" sets it (`Bash(<neil exe> config:*)`).
     pub allowed_tools: Vec<String>,
+    /// Claude `--model` for this one spawn only (local claude; opencode ignores it). Only
+    /// "Configure with agent" sets it (`config_agent.model` or `--model`).
+    pub model: Option<String>,
 }
 
 /// [`neil_vt::probe`] for a session of `agent`. The decision and context parsers read
@@ -194,6 +197,20 @@ fn probe_for(agent: neil_core::Agent, vt: &dyn VtEngine, pats: &ProbePatterns) -
         p.context_pct = None;
     }
     p
+}
+
+/// Claude's per-spawn `--model` / `--allowedTools`, in the order Claude needs (`--allowedTools`
+/// is variadic, so it goes last). Used by the first spawn and by a resume.
+pub(crate) fn launch_args(model: Option<&str>, allowed_tools: &[String]) -> Vec<String> {
+    let mut a = vec![];
+    if let Some(m) = model {
+        a.extend(["--model".to_string(), m.to_string()]);
+    }
+    if !allowed_tools.is_empty() {
+        a.push("--allowedTools".into());
+        a.extend(allowed_tools.iter().cloned());
+    }
+    a
 }
 
 /// `pid` → process start time, `None` when unknown or gone.
@@ -260,9 +277,10 @@ struct ProbeResult {
     events: Option<Vec<(&'static str, Value)>>,
 }
 
-/// How long the pump thread sleeps when no session has output waiting.
-const PUMP_IDLE: Duration = Duration::from_millis(200);
-/// Longest the pump sleeps while no terminal is live.
+/// Longest the pump thread parks when no session has output waiting. Backends unpark it
+/// when they queue output (`activity::output_pending`) and a spawn unparks it, so the
+/// timeout only bounds a missed wake and lets shutdown be noticed: no idle polling (it
+/// slept 200 ms steps, 5 wakeups/s, while any terminal was live).
 const PUMP_PARKED: Duration = Duration::from_secs(5);
 /// Longest wait for one bridge to take one notification (the tick waits for it).
 pub const BRIDGE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -1074,9 +1092,11 @@ impl Orchestrator {
         if location == neil_core::Location::Local && agent == neil_core::Agent::Claude {
             extra.args = vec!["--session-id".into(), id.to_string()];
             self.d.db.set_resume_claude_id(&id, id.as_str())?;
-            if !r.allowed_tools.is_empty() {
-                extra.args.push("--allowedTools".into());
-                extra.args.extend(r.allowed_tools.iter().cloned());
+            let model = r.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
+            extra.args.extend(launch_args(model, &r.allowed_tools));
+            if model.is_some() || !r.allowed_tools.is_empty() {
+                // repeated by `claude --resume` after a restart
+                self.d.db.set_resume_launch(&id, model, &r.allowed_tools)?;
             }
         }
         lock(&self.queue).push(
@@ -2239,21 +2259,21 @@ impl Orchestrator {
         let pump = std::thread::Builder::new()
             .name("neil-pump".into())
             .spawn(move || {
+                neil_core::activity::register_pump();
                 while !stop.is_cancelled() {
                     let Some(o) = me.upgrade() else { break };
                     let more = o.pump_all();
-                    let idle = lock(&o.live).is_empty();
                     drop(o);
                     if more {
                         std::thread::yield_now();
-                    } else if idle {
-                        // No terminal: no wakeups until a spawn unparks it (the timeout only
-                        // bounds a missed unpark and lets shutdown be noticed).
-                        std::thread::park_timeout(PUMP_PARKED);
                     } else {
-                        std::thread::sleep(PUMP_IDLE);
+                        // Nothing waiting: park until a backend queues output or a spawn
+                        // unparks it. An unpark that came while pumping is kept, so output
+                        // queued after `pump_all` looked is never left behind.
+                        std::thread::park_timeout(PUMP_PARKED);
                     }
                 }
+                neil_core::activity::unregister_pump();
             });
         if let Ok(h) = &pump {
             let _ = self.pump_thread.set(h.thread().clone());

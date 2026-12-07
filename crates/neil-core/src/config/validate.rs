@@ -540,6 +540,12 @@ fn validate_hub(cfg: &Config, e: &mut Vec<ConfigError>) {
             "must be more than 0",
         ));
     }
+    if cfg.config_agent.model.trim().is_empty() {
+        e.push(ConfigError::invalid(
+            "config_agent.model",
+            "must not be empty",
+        ));
+    }
     let o = &cfg.organize;
     if o.model.trim().is_empty() {
         e.push(ConfigError::invalid("organize.model", "must not be empty"));
@@ -548,6 +554,15 @@ fn validate_hub(cfg: &Config, e: &mut Vec<ConfigError>) {
         e.push(ConfigError::invalid(
             "organize.budget_usd",
             "must be more than 0",
+        ));
+    }
+    if !super::schema::RAIL_GROUP_BY.contains(&cfg.rail.group_by.as_str()) {
+        e.push(ConfigError::invalid("rail.group_by", "must be repo|status"));
+    }
+    if cfg.rail.recent_mins > 10_080 {
+        e.push(ConfigError::invalid(
+            "rail.recent_mins",
+            "must be at most 10080 (one week)",
         ));
     }
 }

@@ -16,6 +16,7 @@ new config section or command without an entry there fails CI.
 | opencode sessions | Use opencode instead of Claude for local sessions, per profile or per session. | - | - | [OPENCODE.md](OPENCODE.md) |
 | Resume after a restart | Pick up sessions a restart of Neil left behind with claude --resume. | - | `sessions` | [LOCAL.md](LOCAL.md) |
 | Attachments and images | Drop, paste or pick files for a local session; images in its output show as previews. | - | - | [ATTACHMENTS.md](ATTACHMENTS.md) |
+| Session rail relevance | Shows sessions that need you, run, or changed lately on top; the rest in collapsed groups. | `rail` | - | [CONFIG.md](CONFIG.md) |
 | New-session wizard | The questions Neil asks when you start a new session; add or reorder your own. | `wizard` | - | [CONFIG.md](CONFIG.md) |
 | Cloud environments | Name your Claude cloud environments and give each a starting prompt. | `environments` | - | [CONFIG.md](CONFIG.md) |
 | Repositories | Tell Neil which repos you work on, their environment and per-repo prompt. | `repos` | - | [CONFIG.md](CONFIG.md) |
@@ -58,5 +59,6 @@ new config section or command without an entry there fails CI.
 | Ledger | Tokens and an estimated cost per session and day, with an optional daily warning. | `ledger` | `ledger`, `usage` | [LEDGER.md](LEDGER.md) |
 | Diary | Optional short summaries of finished sessions, per profile, with a spending cap. | `diary` | - | [CONFIG.md](CONFIG.md) |
 | Session names and groups | Optional AI names and group suggestions for sessions. Nothing is grouped without you. | `organize` | `name`, `rename`, `organize` | [ORGANIZE.md](ORGANIZE.md) |
-| Global settings | Where Neil keeps its data, how many sessions run at once, and which programs it calls. | `global` | - | [CONFIG.md](CONFIG.md) |
+| Shell history | Records commands typed in a session's shell terminals (redacted, kept locally). | `shell` | - | [SHELLS.md](SHELLS.md) |
+| Global settings | Where Neil keeps its data, how many sessions run at once, and which programs it calls. | `global`, `config_agent` | - | [CONFIG.md](CONFIG.md) |
 <!-- capabilities:end -->

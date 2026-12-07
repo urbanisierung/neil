@@ -98,6 +98,14 @@ fn commands(
                 Action::RefreshContext,
             );
         }
+        // Manual shells (docs/design/session-terminals-eval.md): any session, any state.
+        if st.shells.full(&s.facts.id).is_none() {
+            add("New shell for this session", "session", Action::ShellNew);
+        }
+        if st.shells.active(&s.facts.id).is_some() {
+            add("Close this shell tab", "session", Action::ShellClose);
+        }
+        add("Shell command history", "session", Action::ShellHistory);
         if !s.prs.is_empty() {
             add("Open pull request in browser", "session", Action::OpenPr);
         }
@@ -317,11 +325,23 @@ fn commands(
         "view",
         Action::CycleWhere,
     );
+    if st.relevance.is_some() {
+        add(
+            "Sidebar: group by repo/status",
+            "view",
+            Action::CycleGroupBy,
+        );
+    }
     add("Notification trace", "view", Action::ToggleNotices);
     add(
         "Updates: workflow results and subscriptions",
         "view",
         Action::ToggleUpdates,
+    );
+    add(
+        "Artifacts: claude.ai pages your sessions made",
+        "view",
+        Action::ToggleArtifacts,
     );
     add("Charts", "view", Action::OpenCharts);
     add("Organize sessions", "view", Action::OpenOrganize);

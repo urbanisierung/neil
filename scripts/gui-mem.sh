@@ -13,7 +13,7 @@ IDLE_SECS=${IDLE_SECS:-8}
 REPS=${REPS:-3}
 BIN=${BIN:-target/release/neil}
 if [ "${1:-}" != "--no-build" ] && [ "${GUI:-0}" = 1 ]; then
-  cargo build --release -p neil-desktop --features gui,web,keychain
+  cargo build --release -p neil-desktop --features gui,web,keychain,plugins,os-notify
 fi
 [ -x "$BIN" ] || { echo "no binary at $BIN (GUI=1 to build)"; exit 1; }
 

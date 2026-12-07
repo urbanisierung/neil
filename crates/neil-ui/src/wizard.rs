@@ -445,6 +445,7 @@ impl WizardRun {
             profile: self.profile.clone(),
             extra_root: None,
             allowed_tools: Vec::new(),
+            model: None,
         })))
     }
 }

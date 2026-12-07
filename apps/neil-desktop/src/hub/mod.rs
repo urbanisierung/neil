@@ -5,6 +5,7 @@
 //!
 //! A background task says "the data of view X changed" with [`HubCtx::changed`]; the window
 //! then calls that view's `load` again, off the UI thread.
+pub(crate) mod artifacts;
 mod charts;
 mod diary;
 pub(crate) use diary::ensure_topic;
@@ -12,6 +13,7 @@ pub(crate) mod feed;
 mod ledger;
 mod prs;
 mod settings;
+pub(crate) mod shell_history;
 
 use neil_core::{EventBus, config::Config};
 use neil_runner::{ProcessExec, Redactor, Runner};
@@ -94,6 +96,7 @@ fn start_with(
         prs::spawn(&ctx);
         feed::spawn(&ctx);
         ledger::spawn(&ctx);
+        artifacts::spawn(&ctx);
         diary::spawn(&ctx);
         settings::spawn(&ctx);
         crate::naming::spawn(&ctx);
@@ -116,6 +119,12 @@ impl Hub {
             ViewId::Diary => ViewData::Diary(diary::load(c)),
             ViewId::Settings => ViewData::Settings(settings::load(c)),
         })
+    }
+
+    /// The profile's artifacts and the last scan time (blocking: call off the UI thread). Changes
+    /// are announced as `ViewId::Feed` on the change channel (see `hub/artifacts.rs`).
+    pub fn load_artifacts(&self, profile: &str) -> artifacts::ArtifactsLoad {
+        artifacts::load(&self.ctx, profile)
     }
 
     /// The view shown when the window last closed (`ui_kv` `ui.last_view`).
@@ -199,7 +208,8 @@ impl Hub {
         detail: Option<Arc<neil_ui::gui::ListsFn>>,
     ) -> neil_ui::gui::HubHooks {
         let hub = Arc::new(self);
-        let (l, s, k, d, p, rec) = (
+        let (l, s, k, d, p, rec, art) = (
+            hub.clone(),
             hub.clone(),
             hub.clone(),
             hub.clone(),
@@ -224,6 +234,13 @@ impl Hub {
                 let _ = rec.ctx.db.append_event(&e, crate::ledger_cmd::now_unix());
             })),
             detail,
+            artifacts: Some(Arc::new(move |profile| {
+                artifacts::to_ui(profile, art.load_artifacts(profile))
+            })),
+            shell_history: Some(shell_history::hook(
+                hub.ctx.db.clone(),
+                hub.ctx.redactor.clone(),
+            )),
         }
     }
 }

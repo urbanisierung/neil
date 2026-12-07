@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 pub mod activity;
+pub mod artifacts;
 pub mod browser;
 pub mod bus;
 pub mod capabilities;
@@ -7,6 +8,7 @@ pub mod claude_ai;
 pub mod cloud_api;
 pub mod cloud_discovery;
 pub mod cloud_hook;
+pub mod cloud_routines;
 pub mod config;
 pub mod deeplink;
 pub mod detail;

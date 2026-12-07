@@ -139,6 +139,7 @@ impl Host for WfHost {
                 agent: r.agent,
                 extra_root: None,
                 allowed_tools: Vec::new(),
+                model: None,
             })
             .await
             .map(|id| id.to_string())
@@ -918,6 +919,7 @@ impl Live {
                 let line = format!("{} {}{step} {}", &ts(l.ts)[11..16], l.workflow, l.line);
                 let mut b = buf.lock().unwrap_or_else(|p| p.into_inner());
                 b.push_back(line);
+                neil_core::activity::data_changed();
                 while b.len() > LOG_LINES {
                     b.pop_front();
                 }

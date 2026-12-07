@@ -177,8 +177,10 @@ mod keychain {
 /// Where plugin `[[secret]]` values come from: the OS keychain. A value that is read is
 /// registered with the redactor, so it is masked in every log, event and error. It is
 /// handed to the host's HTTP broker and nowhere else.
+#[cfg(feature = "plugins")]
 pub struct KeychainSecrets;
 
+#[cfg(feature = "plugins")]
 impl neil_plugin::broker::SecretStore for KeychainSecrets {
     fn get(&self, account: &str) -> Option<String> {
         // Only the plugin namespace; the broker already scoped the name.

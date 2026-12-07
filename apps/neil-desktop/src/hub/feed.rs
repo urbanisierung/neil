@@ -306,6 +306,37 @@ pub fn load(ctx: &HubCtx) -> Data {
         charts,
         runs: runs(ctx),
         wf_read_upto: kv(neil_ui::updates::WF_READ_KEY),
+        routines: routines(ctx, kv(neil_ui::routines::READ_KEY)),
+    }
+}
+
+/// The cached runs of the claude login's scheduled tasks (docs/design/cloud-routines.md), each
+/// with the Neil row that follows its session. Titles are redacted again here.
+fn routines(ctx: &HubCtx, read_upto: i64) -> neil_ui::routines::Data {
+    let runs = ctx
+        .db
+        .routine_runs(None, neil_ui::routines::MAX_RUNS)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|mut run| {
+            run.title = ctx.redactor.redact(&run.title);
+            let local = ctx
+                .db
+                .find_by_cloud_session_id(&run.session_id)
+                .ok()
+                .flatten()
+                .map(|r| r.id.to_string());
+            neil_ui::routines::RoutineRun { run, local }
+        })
+        .collect();
+    let fetches = ctx.db.routine_fetches().unwrap_or_default();
+    // Any profile that answered wins over one that could not; then the newest.
+    let best = fetches.iter().max_by_key(|(_, at, st)| (st == "ok", *at));
+    neil_ui::routines::Data {
+        runs,
+        fetched_at: best.map(|b| b.1),
+        status: best.map(|b| b.2.clone()).unwrap_or_default(),
+        read_upto,
     }
 }
 

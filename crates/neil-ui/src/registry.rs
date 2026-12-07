@@ -259,6 +259,61 @@ const CORE: &[ActionSpec] = &[
         KEYONLY
     ),
     sp!(
+        Action::ShellNew,
+        "shell_new",
+        "open a plain shell for the session",
+        &["alt+t"],
+        SESSIONS,
+        true,
+        Some("Session"),
+        Some(("Shells", "open a plain shell tab (4 per session)")),
+        NO
+    ),
+    sp!(
+        Action::ShellClose,
+        "shell_close",
+        "close the selected shell tab",
+        &["alt+w"],
+        SESSIONS,
+        true,
+        Some("Session"),
+        Some(("Shells", "close the selected shell tab")),
+        NO
+    ),
+    sp!(
+        Action::ShellTab(1),
+        "",
+        "select a terminal tab (1 = agent, 2.. = shells)",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        Some(("Shells", "alt+1 agent, alt+2..alt+5 shells")),
+        KEYONLY
+    ),
+    sp!(
+        Action::ShellHistoryAct(crate::shells::HistoryAct::Clear),
+        "",
+        "act on a row of the shell history",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        PTR
+    ),
+    sp!(
+        Action::ShellHistory,
+        "shell_history",
+        "show the session's shell command history",
+        &["alt+h"],
+        SESSIONS,
+        true,
+        Some("Session"),
+        Some(("Shells", "command history of the session's shells")),
+        NO
+    ),
+    sp!(
         Action::Compact,
         "compact",
         "send /compact",
@@ -601,6 +656,17 @@ const CORE: &[ActionSpec] = &[
         Some(("View", "all / local / cloud")),
         NO
     ),
+    sp!(
+        Action::CycleGroupBy,
+        "cycle_group_by",
+        "sidebar: group by repo / status",
+        &[],
+        SESSIONS,
+        true,
+        Some("Sessions"),
+        Some(("View", "sidebar group by repo / status")),
+        NO
+    ),
     // --- View
     sp!(
         Action::Palette,
@@ -666,6 +732,17 @@ const CORE: &[ActionSpec] = &[
         true,
         Some("View"),
         Some(("View", "updates drawer")),
+        NO
+    ),
+    sp!(
+        Action::ToggleArtifacts,
+        "artifacts",
+        "artifacts: claude.ai pages your sessions published or linked",
+        &["shift+w"],
+        G,
+        true,
+        Some("View"),
+        Some(("View", "artifacts drawer")),
         NO
     ),
     sp!(
@@ -1220,6 +1297,17 @@ const CORE: &[ActionSpec] = &[
         NO
     ),
     sp!(
+        Action::OpenLink(crate::ClaudeLink::home()),
+        "",
+        "open on claude.ai",
+        &[],
+        SESSIONS,
+        false,
+        NO,
+        NOL,
+        Some("opened from the Updates drawer (a routine or a run)")
+    ),
+    sp!(
         Action::SwitchProfile(String::new()),
         "",
         "switch profile",
@@ -1710,6 +1798,17 @@ const CORE: &[ActionSpec] = &[
         PTR
     ),
     sp!(
+        Action::OpenArtifact(String::new()),
+        "",
+        "",
+        &[],
+        G,
+        false,
+        NO,
+        NOL,
+        PTR
+    ),
+    sp!(
         Action::SubmitAlt,
         "",
         "",
@@ -2012,6 +2111,11 @@ kinds! {
     Action::LineInput => "LineInput",
     Action::TermFocus => "TermFocus",
     Action::TermLeave => "TermLeave",
+    Action::ShellNew => "ShellNew",
+    Action::ShellClose => "ShellClose",
+    Action::ShellTab(_) => "ShellTab",
+    Action::ShellHistory => "ShellHistory",
+    Action::ShellHistoryAct(_) => "ShellHistoryAct",
     Action::Compact => "Compact",
     Action::Slash(_) => "Slash",
     Action::SlashLine(_) => "SlashLine",
@@ -2019,6 +2123,7 @@ kinds! {
     Action::RefreshContext => "RefreshContext",
     Action::ToggleArchived => "ToggleArchived",
     Action::CycleWhere => "CycleWhere",
+    Action::CycleGroupBy => "CycleGroupBy",
     Action::SelectUp => "SelectUp",
     Action::SelectDown => "SelectDown",
     Action::Cancel => "Cancel",
@@ -2078,6 +2183,8 @@ kinds! {
     Action::SnoozeCustom => "SnoozeCustom",
     Action::ToggleNotices => "ToggleNotices",
     Action::ToggleUpdates => "ToggleUpdates",
+    Action::ToggleArtifacts => "ToggleArtifacts",
+    Action::OpenArtifact(_) => "OpenArtifact",
     Action::ToggleTheme => "ToggleTheme",
     Action::ToggleInbox => "ToggleInbox",
     Action::InboxMove(_) => "InboxMove",
@@ -2112,6 +2219,7 @@ kinds! {
     Action::ToggleProfileFilter => "ToggleProfileFilter",
     Action::OpenClaude => "OpenClaude",
     Action::OpenClaudeHome => "OpenClaudeHome",
+    Action::OpenLink(_) => "OpenLink",
     Action::NarroTest => "NarroTest",
     Action::NarroShot => "NarroShot",
     Action::ToolInfo(_) => "ToolInfo",

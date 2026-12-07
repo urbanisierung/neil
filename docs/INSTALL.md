@@ -65,7 +65,7 @@ tests can relax this: `NEIL_INSTALL_ALLOW_FILE_URLS=1` lets `install.sh` read `f
 URLs, and `NEIL_INSTALL_ALLOW_INSECURE_LOOPBACK=1` lets `install.ps1` use `http://` to
 `127.0.0.1` or `localhost`. The scripts take only the `neil` binary from the archive.
 
-From source: `cargo install --git https://github.com/urbanisierung/neil neil-desktop --features gui,web,keychain`.
+From source: `cargo install --git https://github.com/urbanisierung/neil neil-desktop --features gui,web,keychain,plugins,os-notify`.
 
 ## First run
 
