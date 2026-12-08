@@ -66,8 +66,7 @@ fn clean(s: &str) -> String {
             }
             continue;
         }
-        let invisible = matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}' | '\u{FEFF}');
-        if invisible || (c.is_control() && !matches!(c, '\n' | '\t')) {
+        if neil_core::text::is_invisible(c) || (c.is_control() && !matches!(c, '\n' | '\t')) {
             continue;
         }
         out.push(c);

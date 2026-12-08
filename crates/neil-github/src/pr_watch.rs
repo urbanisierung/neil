@@ -83,7 +83,9 @@ fn list_facts(v: &Value) -> Facts {
 }
 
 fn clean_title(t: &str, red: &Redactor) -> String {
-    let c: String = t.chars().filter(|c| !c.is_control()).take(300).collect();
+    let c: String = t.chars()
+        .filter(|c| !c.is_control() && !neil_core::text::is_invisible(*c))
+        .take(300).collect();
     red.redact(&c)
 }
 

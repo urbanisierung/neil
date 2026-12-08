@@ -25,6 +25,7 @@ pub mod notify_rt;
 pub mod onboard;
 pub mod prompt;
 pub mod sync_status;
+pub mod text;
 
 pub use bus::EventBus;
 pub use error::{ConfigError, Located};
