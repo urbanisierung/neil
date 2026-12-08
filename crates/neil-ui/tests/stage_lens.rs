@@ -4163,6 +4163,8 @@ fn the_hosted_peek_has_its_blocks_and_a_failed_block_is_one_warn_line() {
         lists: Some(&lists),
         checks_error: None,
     };
+    // A page of 16 lines: the peek lists the least, 3 commits and 3 files.
+    lens_state(&mut h).page.height = 16 * LENS_LINE_PX;
     let peek = h.vm_with(S, false, &src).peek.expect("a peek");
     assert_eq!(peek.kind, PeekKind::Hosted);
     assert!(peek.hosted && !peek.cloud);
@@ -4196,6 +4198,7 @@ fn the_hosted_peek_has_its_blocks_and_a_failed_block_is_one_warn_line() {
         .map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string()))
     );
     assert_eq!(changed.foot, "+1 more file · 4 commits ahead of main");
+    lens_state(&mut h).page.height = 40 * LENS_LINE_PX;
     let Some(PeekBlock::Ready(checks)) = &peek.checks else {
         panic!("Checks: {:?}", peek.checks);
     };
@@ -4847,18 +4850,19 @@ fn a_title_row_leaves_out_the_cells_no_row_of_the_page_fills() {
         vec![title(&[(Mark::Rest, 2)], ""), session.clone()],
         vec![title(&[(Mark::Flowing, 1), (Mark::Rest, 4)], "")],
     ];
-    lens::title_cells(&mut page);
+    lens::title_cells(&mut page, 2000);
     let no = lens::TitleCells {
         review: true,
         moving: false,
         quiet: false,
         above: true,
+        short: false,
     };
     assert_eq!(page[0][0].no_cells, no);
     assert_eq!(page[1][0].no_cells, no, "the cells of a page are aligned");
     assert_eq!(page[0][1].no_cells, lens::TitleCells::default());
     page[1].push(title(&[(Mark::Ready, 1)], "+1 in Needs you"));
-    lens::title_cells(&mut page);
+    lens::title_cells(&mut page, 2000);
     assert_eq!(page[0][0].no_cells, lens::TitleCells::default());
 
     // In the lens: two quiet sessions with one title, nothing above.
@@ -4877,7 +4881,8 @@ fn a_title_row_leaves_out_the_cells_no_row_of_the_page_fills() {
             review: true,
             moving: true,
             quiet: false,
-            above: true
+            above: true,
+            short: true,
         }
     );
 }
@@ -5604,7 +5609,7 @@ fn hub_lenses_open_by_their_key_and_show_their_view_body() {
             assert_eq!(stage::hub_lens::view_in_focus(h.st()), Some(view));
             // The body is the view's: the same screen the classic layout draws.
             let scr = neil_ui::views::screen(h.st(), view, &km);
-            assert_eq!(scr.view, view);
+            assert_eq!(scr.view, Some(view));
             assert!(!scr.title.is_empty() || !scr.rows.is_empty() || scr.empty.is_some());
             // The lens has no rows of the stage's own: the view's rows are its rows.
             assert!(h.rows(lens).is_empty(), "{key}");
@@ -5813,6 +5818,139 @@ fn settings_lens_keeps_the_draft_and_discards_with_a_confirm() {
     assert_eq!(confirm_of(&h), None);
 }
 
+fn named_h() -> H {
+    use neil_ui::artifacts::{Artifact, Loaded};
+    let mut fx = fixture_f();
+    fx.state.profile = "work".into();
+    let art = |id: &str, published: bool, at: i64| Artifact {
+        id: id.into(),
+        url: format!("https://claude.ai/code/artifact/{id}"),
+        title: Some(format!("Page {id}")),
+        published,
+        session_id: Some(nth(3).to_string()),
+        cloud: false,
+        local_file: None,
+        updated_at: at,
+    };
+    fx.state.artifacts.data = Loaded {
+        profile: "work".into(),
+        rows: vec![art("aaaaaaaa01", true, 900), art("bbbbbbbb02", false, 950)],
+        scanned_at: Some(990),
+    };
+    fx.state.notices = vec![neil_ui::Notice {
+        session: nth(3),
+        at: 980,
+        bridge: "os".into(),
+        reason: "needs_me".into(),
+    }];
+    H::new(fx)
+}
+
+/// §9.5, §9.6 (PLAN 15.2): Artifacts and Notices have no chord; the menu finds them by
+/// name and they open as lenses with their first row. The row keys move, `Enter` opens the
+/// page of an artifact (a `Cmd::OpenArtifact`, never a send) or the session of a notice on
+/// the stage, `Esc` leaves, and the filter narrows. Notices count as seen once opened.
+#[test]
+fn artifacts_and_notices_lenses_open_by_name_and_take_the_lens_keys() {
+    use neil_ui::views::named::{Which, screen};
+    let km = neil_ui::Keymap::defaults();
+    let mut h = named_h();
+    // By name, from the menu: `Enter` only after the `Down` that chose the row.
+    assert!(
+        h.press("ctrl+shift+space a r t i f a c t s down enter")
+            .is_empty()
+    );
+    assert_eq!(h.object(), Some(ObjectRef::Lens(LensId::Artifacts)));
+    assert_eq!(h.st().stage_vm.kind, StageKind::Lens);
+    assert!(h.st().hub.named.want_load, "opening asks for a read");
+    let s = screen(h.st(), Which::Artifacts, &km);
+    assert_eq!(s.rows[0].row.text, "Page bbbbbbbb02", "newest first");
+    h.press("j");
+    assert!(screen(h.st(), Which::Artifacts, &km).rows[1].selected);
+    h.press("k");
+    // `Enter` on a page with no text file is the page in the browser.
+    let out = h.press("enter");
+    assert!(matches!(&out[..], [Cmd::OpenArtifact { .. }]), "{out:?}");
+    // The filter field narrows; `Esc` clears it, then leaves.
+    h.press("/ a a a a enter");
+    assert_eq!(screen(h.st(), Which::Artifacts, &km).rows.len(), 1);
+    h.press("esc");
+    assert_eq!(screen(h.st(), Which::Artifacts, &km).rows.len(), 2);
+    assert!(h.press("esc").is_empty());
+    assert_ne!(h.st().stage_vm.kind, StageKind::Lens);
+
+    // Notices: opened by name, seen at once, `Enter` opens the session on the stage.
+    assert!(h.st().notices_seen < 980);
+    h.press("ctrl+shift+space n o t i c e s down enter");
+    assert_eq!(h.object(), Some(ObjectRef::Lens(LensId::Notices)));
+    assert_eq!(h.st().notices_seen, 980);
+    let s = screen(h.st(), Which::Notices, &km);
+    assert_eq!(s.rows.len(), 1);
+    assert!(
+        s.rows[0]
+            .row
+            .detail
+            .starts_with("needs you · desktop notification")
+    );
+    assert!(h.press("enter").is_empty(), "nothing is sent");
+    assert_eq!(h.object(), Some(ObjectRef::Session(nth(3))));
+    h.press("esc");
+    assert_eq!(h.object(), Some(ObjectRef::Lens(LensId::Notices)));
+}
+
+/// §9.5 (PLAN 15.6): leaving the Settings lens with a draft says so once, in the notice;
+/// without a draft it says nothing. The chord is the registry's (`Ctrl+,`; round 6 moved it
+/// from `Alt+,`), and it goes back to the lens with the draft.
+#[test]
+fn leaving_settings_with_a_draft_says_draft_kept() {
+    let said = |h: &H| {
+        h.st()
+            .stage_vm
+            .notice
+            .as_ref()
+            .map(|n| n.text(&|t| t.to_string()))
+    };
+    let mut h = hub_h();
+    // No draft: leaving says nothing.
+    h.press("ctrl+,");
+    h.press("esc");
+    assert_eq!(said(&h), None);
+    // A draft: `Esc` leaves, the notice names the way back, exactly once.
+    h.press("ctrl+,");
+    neil_ui::views::settings::draft::set(
+        &mut h.fx.state.hub.settings.edits,
+        "global.layout",
+        toml::Value::String("stage".into()),
+    );
+    let changes = neil_ui::views::settings::changes(h.st());
+    h.press("esc");
+    assert_ne!(h.object(), Some(ObjectRef::Lens(LensId::Settings)));
+    assert_eq!(
+        said(&h).as_deref(),
+        Some("Draft kept. `Ctrl+,` goes back to it.")
+    );
+    // The next act of the person ends it; it does not come back.
+    h.press("j");
+    assert_eq!(said(&h), None);
+    // The chord goes back to the lens with the draft; leaving by another lens key says it too.
+    h.press("ctrl+,");
+    assert_eq!(h.object(), Some(ObjectRef::Lens(LensId::Settings)));
+    assert_eq!(neil_ui::views::settings::changes(h.st()), changes);
+    assert_eq!(said(&h), None);
+    h.press("alt+l");
+    assert_eq!(
+        said(&h).as_deref(),
+        Some("Draft kept. `Ctrl+,` goes back to it.")
+    );
+    // Discarded: nothing is kept, nothing is said.
+    h.press("ctrl+,");
+    h.press("shift+x");
+    h.press("ctrl+enter");
+    assert_eq!(neil_ui::views::settings::changes(h.st()), 0);
+    h.press("esc");
+    assert_eq!(said(&h), None);
+}
+
 fn watched_event(n: usize, kind: &str, at: i64, data: serde_json::Value) -> neil_core::Event {
     neil_core::Event {
         id: n as i64,
@@ -5945,4 +6083,250 @@ fn the_watched_peek_has_state_block_activity_ages_and_facts() {
     let hosted = h.vm(S, false).peek.unwrap();
     assert!(hosted.state_block.is_none() && hosted.activity.is_none());
     assert!(hosted.not_reported.is_empty());
+}
+
+fn wf_h() -> H {
+    use neil_ui::views::workflows::{Data, Run, Workflow};
+    let run = |id: &str, status: &str| Run {
+        id: id.into(),
+        trigger: "schedule".into(),
+        status: status.into(),
+        started: 1_000,
+        ended: Some(1_090),
+        ..Run::default()
+    };
+    let wf = |name: &str, runs: Vec<Run>| Workflow {
+        name: name.into(),
+        rule: "every 6h".into(),
+        enabled: true,
+        runs,
+        ..Workflow::default()
+    };
+    let mut fx = fixture_f();
+    fx.state.hub.data.workflows = Data {
+        items: vec![
+            wf("nightly-docs", vec![run("r2", "ok"), run("r1", "failed")]),
+            wf("weekly-metrics", vec![run("r3", "ok")]),
+        ],
+        dir: "/w".into(),
+        error: None,
+        loaded: true,
+    };
+    H::new(fx)
+}
+
+/// §9.5, §12.4 (PLAN 15.1): the Workflows lens opens by `Alt+O` with the first workflow
+/// selected, asks the app to read the data, moves with the row keys, opens a workflow's
+/// runs with `Enter`, goes back with `Esc` one level at a time and leaves at the top. The
+/// filter narrows the workflows. Nothing is sent on the way.
+#[test]
+fn workflows_lens_opens_on_its_first_row_and_takes_the_lens_keys() {
+    use neil_ui::views::workflows::Level;
+    let name = |h: &H| {
+        let (d, s) = (&h.st().hub.data.workflows, &h.st().hub.workflows);
+        neil_ui::views::list::selected(&neil_ui::views::workflows::rows(h.st()), &s.wf).and_then(
+            |r| {
+                d.items
+                    .iter()
+                    .find(|w| w.name == r.key)
+                    .map(|w| w.name.clone())
+            },
+        )
+    };
+    let mut h = wf_h();
+    assert!(h.press("alt+o").is_empty());
+    assert_eq!(h.object(), Some(ObjectRef::Lens(LensId::Workflows)));
+    assert_eq!(h.st().stage_vm.kind, StageKind::Lens);
+    assert!(stage::wf_lens::in_focus(h.st()));
+    assert!(h.st().hub.workflows.want_load, "opening asks for a read");
+    assert_eq!(name(&h).as_deref(), Some("nightly-docs"));
+    h.press("j");
+    assert_eq!(name(&h).as_deref(), Some("weekly-metrics"));
+    h.press("k");
+    h.press("enter");
+    assert_eq!(h.st().hub.workflows.level, Level::Runs);
+    h.press("r");
+    assert!(h.st().hub.workflows.want_load, "r asks for a read");
+    // `Esc` goes up one level; the lens stays.
+    h.press("esc");
+    assert_eq!(h.st().hub.workflows.level, Level::Workflows);
+    assert_eq!(h.object(), Some(ObjectRef::Lens(LensId::Workflows)));
+    // The filter field of the lens narrows the workflows.
+    h.press("/");
+    for c in "week".chars() {
+        h.press(&c.to_string());
+    }
+    h.press("enter");
+    let scr = neil_ui::views::workflows::screen(h.st(), &neil_ui::Keymap::defaults());
+    assert_eq!(scr.rows.len(), 1);
+    assert_eq!(scr.rows[0].row.key, "weekly-metrics");
+    // `Esc` clears the filter, then leaves.
+    h.press("esc");
+    assert_eq!(
+        neil_ui::views::workflows::screen(h.st(), &neil_ui::Keymap::defaults())
+            .rows
+            .len(),
+        2
+    );
+    assert!(h.press("esc").is_empty());
+    assert_ne!(h.st().stage_vm.kind, StageKind::Lens);
+    // Opened again: the first row again.
+    h.press("alt+o");
+    assert_eq!(name(&h).as_deref(), Some("nightly-docs"));
+}
+
+/// §4.4, §9.3: the peek of a tall page lists more commits and files (up to 7), so the
+/// room of a 1920 screen is not left empty; a short page keeps 3.
+#[test]
+fn a_tall_peek_lists_more_commits_and_files() {
+    use neil_ui::stage::peek::{self, PeekBlock};
+    assert_eq!(peek::changed_rows(peek::MIN_LINES), 3);
+    assert_eq!(peek::changed_rows(0), 3);
+    assert_eq!(peek::changed_rows(10), 4);
+    assert_eq!(peek::changed_rows(peek::MAX_LINES), peek::CHANGED_ROWS_MAX);
+    let mut h = vm_fleet();
+    select(&mut h, RowId::Object(ObjectRef::Session(nth(10))));
+    let (detail, lists) = loaded();
+    let src = lens::PeekSrc {
+        detail: Some(&detail),
+        lists: Some(&lists),
+        checks_error: None,
+    };
+    // 1080 px of page: all four commits and all four files, nothing "more".
+    lens_state(&mut h).page.height = 41 * LENS_LINE_PX;
+    let peek = h.vm_with(S, false, &src).peek.expect("a peek");
+    let Some(PeekBlock::Ready(c)) = &peek.changed else {
+        panic!("Changed: {:?}", peek.changed);
+    };
+    assert_eq!((c.commits.len(), c.files.len()), (4, 4));
+    assert_eq!(c.foot, "4 commits ahead of main");
+}
+
+/// §9.3 "Rows", §21.1 item 6, backlog F7: a title row gives its title the width. In a
+/// column of 640 (1920) or 480 (1440) the cells are short (`× 18`, a mark and its
+/// number), a narrow column loses `+n in Needs you`, the title keeps at least what
+/// "Document the billing export" needs, and a longer one ends with `…`.
+#[test]
+fn a_title_row_gives_its_title_the_width() {
+    use neil_ui::{rail::Mark, view::ellipsize};
+    let long = "Document the billing export for the finance team and the auditors";
+    let page = |title: &str| {
+        vec![vec![LensRowVm {
+            kind: RowKind::Title,
+            title: title.into(),
+            states: vec![(Mark::Ready, 2), (Mark::Flowing, 4), (Mark::Rest, 12)],
+            above: "+1 in Needs you".into(),
+            ..LensRowVm::default()
+        }]]
+    };
+    // Wide: the words stay and the title is whole.
+    let mut p = page(long);
+    lens::title_cells(&mut p, 1000);
+    assert_eq!(p[0][0].no_cells, lens::TitleCells::default());
+    assert!(p[0][0].cut.is_empty());
+    let need = "Document the billing export";
+    for col_w in [640, 560, 480] {
+        let mut p = page(long);
+        lens::title_cells(&mut p, col_w);
+        let r = &p[0][0];
+        let room = lens::title_room(col_w, &r.no_cells);
+        assert_eq!(
+            ellipsize(need, room as f32, 12.0, true),
+            need,
+            "{col_w}: {room} px"
+        );
+        assert!(r.no_cells.short, "{col_w}");
+        assert_eq!(
+            r.no_cells.above,
+            col_w < 640,
+            "{col_w}: above is kept from 640"
+        );
+        assert!(
+            r.cut.ends_with('…') && r.cut.len() < long.len(),
+            "{col_w}: {}",
+            r.cut
+        );
+        assert_eq!(r.drawn_title(), r.cut);
+        assert_eq!(r.title, long, "the label keeps the whole title");
+        assert_eq!(
+            ellipsize(&r.cut, room as f32, 12.0, true),
+            r.cut,
+            "{col_w}: cut to its room"
+        );
+        let mut p = page("Fix the CSV import");
+        lens::title_cells(&mut p, col_w);
+        assert_eq!(
+            p[0][0].drawn_title(),
+            "Fix the CSV import",
+            "{col_w}: it fits"
+        );
+    }
+}
+
+/// §4.3, §9.3: the action row drops a chip only when it does not fit. The estimate is
+/// not smaller than the drawing (shots 314: 1163 px drawn; 347: 992; 315: 703); at 1024
+/// and at 760 the row keeps every chip that fits, and the next one would not.
+#[test]
+fn the_action_row_drops_only_what_does_not_fit() {
+    let act = |keys: &[&str], label: &str| lens::LensAction {
+        keys: keys.iter().map(|k| k.to_lowercase()).collect(),
+        caps: keys.iter().map(|k| k.to_string()).collect(),
+        label: label.into(),
+    };
+    let all = vec![
+        act(&["Enter"], "open on the stage"),
+        act(&["/"], "filter"),
+        act(&["Shift+Down"], "snooze"),
+        act(&["Shift+Up"], "pin"),
+        act(&["Shift+→"], "mute"),
+        act(&["a"], "archive…"),
+        act(&["Space"], "mark"),
+        act(&["[", "]"], "group"),
+        act(&["."], "all actions"),
+        act(&[","], "menu"),
+        act(&["Esc"], "back"),
+    ];
+    let px = lens::actions_px(&all);
+    assert!((1163.0..=1175.0).contains(&px), "1920: {px}");
+    let own = 2..8;
+    for (width, kept) in [(1024.0, 4), (760.0, 1), (1200.0, 6)] {
+        let fit = lens::fit_actions(all.clone(), own.clone(), width);
+        assert!(lens::actions_px(&fit) <= width, "{width}: {fit:?}");
+        let dot = fit.iter().find(|a| a.keys == ["."]).expect("the `.` chip");
+        let dropped = own.len() - kept;
+        assert_eq!(
+            dot.label,
+            match dropped {
+                0 => "all actions".into(),
+                n => format!("all actions (+{n})"),
+            },
+            "{width}"
+        );
+        assert_eq!(fit.len(), all.len() - dropped, "{width}");
+        // One more chip of the row would not fit.
+        let mut more = fit.clone();
+        more.insert(2 + kept, all[2 + kept].clone());
+        let n = dropped.saturating_sub(1);
+        let d = more.iter_mut().find(|a| a.keys == ["."]).unwrap();
+        d.label = if n == 0 {
+            "all actions".into()
+        } else {
+            format!("all actions (+{n})")
+        };
+        assert!(
+            dropped == 0 || lens::actions_px(&more) > width,
+            "{width}: it fits"
+        );
+    }
+}
+
+/// A compact head's field (160 px) draws `filter`, not a cut text.
+#[test]
+fn compact_head_placeholder_is_short() {
+    use neil_ui::stage::lens::{FILTER_PLACEHOLDER, placeholder_for};
+    assert_eq!(placeholder_for(FILTER_PLACEHOLDER, true), "filter");
+    assert_eq!(
+        placeholder_for(FILTER_PLACEHOLDER, false),
+        FILTER_PLACEHOLDER
+    );
 }

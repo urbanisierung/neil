@@ -534,11 +534,12 @@ fn answer_here_only_toggles_the_here_filter() {
     assert!(h.fx.state.stage.here_only);
     assert!(matches!(h.cmds[..], [Cmd::Refresh]), "{:?}", h.cmds);
     assert!(!h.open());
-    // "what can I do" is help; notices and artifacts wait for their lenses.
+    // "what can I do" is help; notices and artifacts open their lenses (task 15.2).
     let mut h = H::on_ask();
     h.press(",").text("what can").press("down enter");
     assert_eq!(h.layer(), Some(Layer::Help));
     let mut h = H::on_ask();
     h.press(",").text("notices").press("down enter");
-    assert!(!h.open() && h.cmds.is_empty() && h.layer().is_none());
+    assert!(h.cmds.is_empty() && h.layer().is_none());
+    assert_eq!(h.object(), Some(ObjectRef::Lens(LensId::Notices)));
 }

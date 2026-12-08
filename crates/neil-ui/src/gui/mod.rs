@@ -13,6 +13,7 @@ pub mod gpu;
 mod info;
 mod inspector;
 mod integrations;
+mod workflows;
 // The pane frame (phase 7) renders it; until then only its test does.
 #[allow(dead_code)]
 mod lens;
@@ -28,6 +29,7 @@ mod stage_hosted;
 mod stage_other;
 mod stage_pr;
 mod stage_watched;
+mod stage_wide;
 mod table;
 mod terminal;
 mod triage;
@@ -456,7 +458,14 @@ pub struct HubHooks {
     /// check now. It never blocks and reads nothing; the stage reducer limits how often.
     /// `None`: no cloud source runs.
     pub cloud_check: Option<Arc<CloudCheckFn>>,
+    /// The Workflows lens (stage-spec §9.5): the workflows with their schedules, runs,
+    /// steps and output (`hub/workflows.rs`). Blocking and read-only: called off the UI
+    /// thread when the lens opens and on `r`. `None`: the lens says there are none.
+    pub workflows: Option<Arc<WorkflowsLensFn>>,
 }
+
+/// See [`HubHooks::workflows`].
+pub type WorkflowsLensFn = dyn Fn() -> crate::views::workflows::Data + Send + Sync;
 
 /// See [`HubHooks::cloud_check`].
 pub type CloudCheckFn = dyn Fn() + Send + Sync;

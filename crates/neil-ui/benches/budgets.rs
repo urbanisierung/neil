@@ -386,6 +386,25 @@ fn main() {
                 ms(2),
             ));
         }
+        // PLAN 15.4: the same frame at 1920 with the third column (up next and the fleet
+        // table of 2000 sessions over their repositories).
+        {
+            let frame = || {
+                let l = stage::line::fit_line(stage::line::line_vm(&st, None, None), 1920.0);
+                let p = stage::pane::screen(&st, &ctx, 1920.0, now);
+                std::hint::black_box((l, p));
+            };
+            let wide = match stage::pane::screen(&st, &ctx, 1920.0, now) {
+                Some(stage::pane::StageScreen::Pane(p)) => p.wide.is_some(),
+                _ => false,
+            };
+            assert!(wide, "the wide Triage has its third column");
+            checks.push((
+                "frame view-model, stage Triage wide @2000",
+                median(frame, 50),
+                ms(2),
+            ));
+        }
         let (mut slowest, mut moved) = (Duration::ZERO, false);
         for k in [
             "y", "esc", "down", "n", "left", "s", "esc", "?", "esc", "enter",

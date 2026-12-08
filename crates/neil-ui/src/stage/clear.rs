@@ -102,6 +102,11 @@ pub struct ClearVm {
     /// (`Scope::Normal`), with the words of the registry. Filled by [`clear_screen`] only:
     /// the Line reads [`clear_vm`] for its word on every frame and needs no chips.
     pub start: Vec<Chip>,
+    /// Row 7: the setup checklist under "No sessions yet." (the first-run screen, §9.7). The
+    /// same items as the classic rail card (`setup::rail_checklist`); empty on every other
+    /// row, and once the setup badge is gone (dismissed, hidden, nothing left). Filled by
+    /// [`clear_screen`] only, like [`Self::start`].
+    pub setup: Box<[crate::setup::RailItem]>,
 }
 
 /// [`clear_vm`] with its start chips, for the stage body.
@@ -114,6 +119,14 @@ pub fn clear_screen(st: &UiState, now: i64) -> Option<ClearVm> {
                 .or_else(|| Some(pane::chip_of_action(chord.clone(), own_action(k)?)))
         })
         .collect();
+    if vm.why == ClearWhy::NoSessions {
+        vm.setup = st
+            .setup
+            .as_ref()
+            .and_then(crate::setup::rail_checklist)
+            .unwrap_or_default()
+            .into();
+    }
     Some(vm)
 }
 
@@ -205,6 +218,7 @@ pub fn clear_vm(st: &UiState, now: i64) -> Option<ClearVm> {
         .filter(|r| r.1 > 0)
         .collect(),
         start: vec![],
+        setup: Box::default(),
     };
     // Row 4.
     if !cloud_ok && !github_ok {

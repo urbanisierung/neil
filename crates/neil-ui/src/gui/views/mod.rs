@@ -39,9 +39,9 @@ pub fn ViewScreen(
     onaction: EventHandler<Action>,
 ) -> Element {
     // Rows are keyboard-driven (j/k, enter); only the prompt's choices take a click.
-    let label = screen.view.label();
+    let label = screen.label;
     rsx! {
-        div { class: "body view-{screen.view.name()}",
+        div { class: "body view-{screen.name}",
             div { class: "left",
                 div { class: "section-label", "{label}" }
                 if let Some(e) = screen.error.clone() {
