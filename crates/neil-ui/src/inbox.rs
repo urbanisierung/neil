@@ -20,6 +20,38 @@ pub fn waiting_since(events: &[Event]) -> Option<i64> {
         .map(|e| e.ts.unix_timestamp())
 }
 
+/// Unix time of the `session.cloud_status` event that first recorded the current waiting
+/// state of a watched session (stage-spec §3): the oldest event of the newest run of
+/// `cloud_waiting` status events. Later checks that saw the same state do not move it.
+/// `None`: the newest status is not a waiting one, or there is none.
+pub fn cloud_waiting_since(events: &[Event]) -> Option<i64> {
+    cloud_state_since(events, "cloud_waiting")
+}
+
+/// Unix time of the oldest `session.cloud_status` event of the newest run of events that
+/// say `state`. `None`: the newest status event says another state, or there is none.
+pub fn cloud_state_since(events: &[Event], state: &str) -> Option<i64> {
+    let mut since = None;
+    for e in events
+        .iter()
+        .rev()
+        .filter(|e| e.kind == "session.cloud_status")
+    {
+        if e.data["state"].as_str() != Some(state) {
+            break;
+        }
+        since = Some(e.ts.unix_timestamp());
+    }
+    since
+}
+
+/// Since when a session waits, for the stage's queue: a hosted ask from its newest
+/// `vt.decision`; a watched ask (no decision event) from [`cloud_waiting_since`]. The
+/// classic inbox keeps [`waiting_since`] (`stage`: false).
+pub fn wait_since(events: &[Event], stage: bool) -> Option<i64> {
+    waiting_since(events).or_else(|| stage.then(|| cloud_waiting_since(events)).flatten())
+}
+
 /// Sort key of a waiting session: known wait first (oldest first), then by id. Only data
 /// the board and the wait feed hold, so every caller sees the same order.
 fn key(id: &SessionId, since: Option<i64>) -> (bool, i64, String) {
@@ -356,6 +388,40 @@ mod tests {
 
     fn id(s: &str) -> SessionId {
         s.parse().unwrap()
+    }
+
+    fn status(at: i64, state: &str) -> Event {
+        Event {
+            id: at,
+            session_id: "s1".parse().unwrap(),
+            ts: time::OffsetDateTime::from_unix_timestamp(at).unwrap(),
+            kind: "session.cloud_status".into(),
+            data: serde_json::json!({ "state": state }),
+        }
+    }
+
+    #[test]
+    fn a_watched_wait_counts_from_the_status_that_first_recorded_it() {
+        // working → waiting (first recorded at 200) → still waiting (a later check, 500).
+        let ev = [
+            status(100, "cloud_busy"),
+            status(200, "cloud_waiting"),
+            status(500, "cloud_waiting"),
+        ];
+        assert_eq!(cloud_waiting_since(&ev), Some(200));
+        // It moved and asked again: the wait counts from the newer run.
+        let again = [
+            status(100, "cloud_waiting"),
+            status(200, "cloud_busy"),
+            status(300, "cloud_waiting"),
+        ];
+        assert_eq!(cloud_waiting_since(&again), Some(300));
+        // Not waiting now, and no status at all: no wait.
+        assert_eq!(
+            cloud_waiting_since(&[status(100, "cloud_waiting"), status(200, "cloud_busy")]),
+            None
+        );
+        assert_eq!(cloud_waiting_since(&[]), None);
     }
 
     #[test]

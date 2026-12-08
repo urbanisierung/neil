@@ -506,10 +506,13 @@ fn fleet(c: &crate::stage::queue::Counts) -> Vec<FleetSeg> {
 
 /// The longest wait of the queue, as text.
 fn oldest(q: &Queue, now: i64) -> String {
+    // Reading: an item of unknown wait is skipped; the oldest is the oldest known wait.
     q.items
         .iter()
-        .min_by_key(|i| i.since)
-        .map(|i| wait_text(i.since, now, i.wait_at_least))
+        .map(|i| (i.since, wait_text(i.since, now, i.wait_at_least)))
+        .filter(|(_, t)| !t.is_empty())
+        .min_by_key(|(since, _)| *since)
+        .map(|(_, t)| t)
         .unwrap_or_default()
 }
 
@@ -652,6 +655,32 @@ fn chips(st: &UiState, q: &Queue, now: i64) -> (Option<String>, Vec<Chip>) {
         );
     }
     (source, v)
+}
+
+/// The queue item on the stage: the item of the pane in focus while the Sessions view is
+/// shown (a lens or another view has no item on it). `next` skips it and `+n` leaves it
+/// out (§3.1).
+pub fn item_on_stage(st: &UiState) -> Option<ItemKey> {
+    if st.view != ViewId::Sessions {
+        return None;
+    }
+    let p = st.stage_vm.pane()?;
+    (st.stage.queue.items.iter())
+        .find(|i| p.object.is_item(&i.key))
+        .map(|i| i.key.clone())
+}
+
+/// [`line_vm`] of the screen as it is: the stage kind from the view and the item that is on
+/// the stage ([`item_on_stage`]). What the window draws.
+pub fn line_of(st: &UiState) -> LineVm {
+    // §8: a pane that was opened (from a lens, or by a split) is a Focus stage; the mode word
+    // says so, whatever the pane shows.
+    let focus = (st.view == ViewId::Sessions
+        && st.stage_vm.kind == super::StageKind::Focus
+        && super::lens::lens_in_focus(st).is_none()
+        && st.stage_vm.pane().is_some())
+    .then_some(StageKind::Focus);
+    line_vm(st, focus, item_on_stage(st).as_ref())
 }
 
 /// The whole Line for the UI state, nothing dropped yet ([`fit_line`] does that).

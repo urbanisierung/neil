@@ -3859,6 +3859,56 @@ fn peek_vm(of: &ShownFor) -> PeekVm {
     }
 }
 
+/// The stored last message of a watched ask (§7): shown on the stage only.
+const WATCHED_MESSAGE: &str = "Demo watched message: the legacy table has had no writes";
+const WATCHED_RECAP: &str = "Demo watched recap: moved issuance to the new table.";
+
+/// What the cloud source stored for a watched ask: one status event with its question as
+/// the status detail, its last message and its recap.
+fn watched_detail(v: &neil_board::SessionView, a: &AskInfo) -> neil_ui::SessionDetail {
+    let event = |kind: &str, ago: i64, data| neil_core::Event {
+        id: ago,
+        session_id: v.facts.id.clone(),
+        ts: time::OffsetDateTime::from_unix_timestamp(NOW - ago).unwrap(),
+        kind: kind.into(),
+        data,
+    };
+    neil_ui::SessionDetail {
+        events: vec![
+            event("session.discovered", a.wait + 60, serde_json::json!({})),
+            event(
+                "session.cloud_status",
+                a.wait,
+                serde_json::json!({
+                    "state": "cloud_waiting",
+                    "detail": a.question,
+                    "recap": WATCHED_RECAP,
+                    "last_message": format!("{WATCHED_MESSAGE}. {}", a.question),
+                }),
+            ),
+        ],
+        ..Default::default()
+    }
+}
+
+/// The watched read of the ask gives the stage pane the texts I10 keeps off every other
+/// surface: without this the checks below would hold on a reader that reads nothing.
+fn stage_reads_the_watched_texts(v: &neil_board::SessionView, a: &AskInfo) {
+    use neil_ui::stage::{pane::PaneSrc, watched};
+    let d = watched_detail(v, a);
+    let src = PaneSrc {
+        detail: Some(&d),
+        lists: None,
+    };
+    let r = watched::watched_read(&v.facts.state, &src);
+    let m = r.last_message.expect("the stage shows the last message");
+    assert!(m.text.contains(WATCHED_MESSAGE), "{}", m.text);
+    assert_eq!(r.recap.expect("the recap").lines, [WATCHED_RECAP]);
+    let ask = r.ask.expect("a watched ask has the away card");
+    assert!(ask.question.is_ok(), "{:?}", ask.question);
+    assert!(a.question.contains(ask.title().trim_end_matches(" …")));
+}
+
 const ABOVE_QUESTION: [&str; 2] = ["Compiling demo v0.1.0", "test result: ok. 12 passed"];
 const LAST_MESSAGE: &str = "Demo last message: I changed the retry loop";
 
@@ -3880,7 +3930,13 @@ fn asking_screen(a: &AskInfo) -> String {
 /// Text that must never be drawn outside the stage pane: the question, an option's text,
 /// the command of a run-locally request, the last message.
 fn forbidden(a: &AskInfo) -> Vec<String> {
-    let mut v = vec![a.question.clone(), RUN_LOCALLY.into(), LAST_MESSAGE.into()];
+    let mut v = vec![
+        a.question.clone(),
+        RUN_LOCALLY.into(),
+        LAST_MESSAGE.into(),
+        WATCHED_MESSAGE.into(),
+        WATCHED_RECAP.into(),
+    ];
     if let AskOptions::Numbered(o) = &a.options {
         v.extend(o.iter().map(|o| format!("{o} this demo option")));
     }
@@ -3900,6 +3956,22 @@ fn no_question_text_on(surfaces: &[Surface]) {
     for f2 in [false, true] {
         let mut fx = mini(f2);
         (fx.state.cloud_loop.found).insert(fid(ASK_AWAY_2), local_request());
+        // A watched ask carries a stored last message, a recap and its question as the
+        // status detail. They are put where a surface could read text of the session
+        // from the state: the cause of its rail fact.
+        let mut facts = (*fx.state.rail).clone();
+        let mut watched_asks = 0;
+        for (v, m) in fx.views.iter().zip(&fx.meta) {
+            let Some(a) = m.ask.as_ref().filter(|_| m.watched) else {
+                continue;
+            };
+            watched_asks += 1;
+            stage_reads_the_watched_texts(v, a);
+            let stored = watched_detail(v, a).events[1].data.to_string();
+            facts.get_mut(&v.facts.id).expect("a rail fact").cause = stored;
+        }
+        assert!(watched_asks > 0, "no watched ask in the fixture");
+        fx.state.rail = std::sync::Arc::new(facts);
         let mut drawn = 0;
         let mut rows_with_line = 0;
         for (v, m) in fx.views.iter().zip(&fx.meta) {
@@ -3957,6 +4029,54 @@ fn no_question_text_on(surfaces: &[Surface]) {
             "no hosted row drew its line above the question"
         );
     }
+}
+
+/// I10 for the last message (task 8.2): only the stage pane reads the stored text of a
+/// watched session. No source file of the Line, the strip, a notice, a peek or a lens row
+/// names the reader or the stored field.
+#[test]
+fn last_message_is_read_by_the_stage_pane_only() {
+    /// The reader itself, its module line, the pane view-model, the watched pane's
+    /// view-model (task 8.3), the watch pane's (task 8.6; its strip says only words of its
+    /// own, never the text it reads), the watched pane, and the block component that hands its
+    /// blocks to it (it names the module, not the text).
+    const MAY_READ: &[&str] = &[
+        "stage/watched.rs",
+        "stage/mod.rs",
+        "stage/pane.rs",
+        "stage/cloud_pane.rs",
+        "stage/watch_pane.rs",
+        "gui/stage_hosted.rs",
+        "gui/stage_watched.rs",
+    ];
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|e| e == "rs") {
+                out.push(p);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![];
+    walk(&root, &mut files);
+    assert!(files.len() > 50);
+    let mut readers = 0;
+    for p in files {
+        let name = (p.strip_prefix(&root).unwrap().to_string_lossy()).replace('\\', "/");
+        let text = std::fs::read_to_string(&p).unwrap();
+        let reads = text.lines().any(|l| {
+            let code = l.split("//").next().unwrap_or("");
+            code.contains("watched::") || code.contains("last_message")
+        });
+        if reads {
+            readers += 1;
+            assert!(MAY_READ.contains(&name.as_str()), "src/{name} reads it");
+        }
+    }
+    assert!(readers > 0, "the reader was not found: did it move?");
 }
 
 /// I10 for the lens rows (task 10.3).
@@ -7237,6 +7357,75 @@ fn item_arriving_on_the_all_clear_stage_starts_the_hold() {
     assert_eq!(h.fx.state.stage_vm.hold_until, None);
 }
 
+/// §17 rows 4 and 5: the keys the stage names are drawn as start chips and act. `r` asks
+/// the cloud source for one check (the limiter of §11 holds it); `o` opens the fix of the
+/// cloud list (the guide with its checks). A key the state does not name is not bound.
+#[test]
+fn rows_4_and_5_name_r_and_o_and_they_act() {
+    let down = || {
+        let mut fx = part(true, &[MOVING, MOVING_LAST, QUIET], (0, 0, 0));
+        checked(&mut fx, Some(OLD), Some(FRESH));
+        neil_ui::stage::queue::refresh(&mut fx.state, &fx.views, NOW);
+        fx
+    };
+    let caps = |fx: &Fixture| {
+        let vm = clear::clear_screen(&fx.state, NOW).expect("a stage with no item");
+        (vm.start.iter().map(|c| c.cap.clone())).collect::<Vec<_>>()
+    };
+    // Row 5: both keys are drawn.
+    let fx = down();
+    assert_eq!(caps(&fx), ["o", "r"]);
+    let mut h = Harness::new(Layout::Stage, fx);
+    h.press("r");
+    assert!(
+        matches!(h.last_cmds()[..], [Cmd::CloudCheck]),
+        "{:?}",
+        h.cmds
+    );
+    // Inside the limiter `r` checks nothing and says so.
+    h.press("r");
+    assert!(h.last_cmds().is_empty(), "{:?}", h.last_cmds());
+    assert!(matches!(notice(&h), Some(Notice::Checked { .. })));
+    h.press("o");
+    assert!(
+        matches!(h.last_cmds()[..], [Cmd::OpenCloudGuide]),
+        "{:?}",
+        h.last_cmds()
+    );
+    // A click on the chips is the same act.
+    let mut h = Harness::new(Layout::Stage, down());
+    h.feed(&[chip("o"), chip("r")]);
+    assert!(
+        matches!(
+            h.cmds.iter().map(|c| &c.1).collect::<Vec<_>>()[..],
+            [Cmd::OpenCloudGuide, Cmd::CloudCheck]
+        ),
+        "{:?}",
+        h.cmds
+    );
+    // Row 4: only `r`; `o` is no key there and does nothing.
+    let mut fx = down();
+    checked(&mut fx, Some(OLD), Some(OLD));
+    neil_ui::stage::queue::refresh(&mut fx.state, &fx.views, NOW);
+    assert_eq!(caps(&fx), ["r"]);
+    let mut h = Harness::new(Layout::Stage, fx);
+    h.press("o");
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    h.press("r");
+    assert!(matches!(h.last_cmds()[..], [Cmd::CloudCheck]));
+    // Row 1: neither key is named, neither acts.
+    let mut fx = {
+        let mut f = part(false, &[MOVING, REVIEW, QUIET], (0, 0, 0));
+        checked(&mut f, Some(FRESH), Some(FRESH));
+        f
+    };
+    neil_ui::stage::queue::refresh(&mut fx.state, &fx.views, NOW);
+    assert!(!caps(&fx).iter().any(|c| c == "r" || c == "o"));
+    let mut h = Harness::new(Layout::Stage, fx);
+    h.press("o").press("r");
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+}
+
 /// I17: the all-clear needs all three: the queue is empty, no filter hides an item, and
 /// at least one source was checked. A filter that hides the queue says `Filtered`, and
 /// sources that are down say `Stale`; the Line's mode word is the same word.
@@ -7547,14 +7736,17 @@ fn chips_resolve_to_enabled_commands() {
             assert_eq!(ks.resolve(&r.chord), Some(r.action), "{what}: chip {c}");
             // Enabled: held back keys and a key the scope does not bind are not chips.
             assert!(!r.action.first_key, "{what}: chip {c} is a first key");
-            if *r.action == skeys::act::RELATED {
-                assert!(has_related, "{what}: Shift+O chip with no related object");
-            }
+            // Reading: `Shift+O` opens the related object in a pane beside (PLAN 12.2); the
+            // panes beside do not exist yet, so no list has a chip for it (§2.1).
+            assert!(
+                *r.action != skeys::act::RELATED,
+                "{what}: a Shift+O chip that does nothing"
+            );
         }
         let shift_o = dot_rows(&list)
             .iter()
             .any(|r| *r.action == skeys::act::RELATED);
-        assert_eq!(shift_o, has_related, "{what}: Shift+O chip");
+        assert!(!shift_o, "{what}: Shift+O chip");
         if has_related {
             related += 1;
         } else {
@@ -9012,6 +9204,66 @@ fn opened_item_that_moves_is_done() {
     assert!(queued(&h).contains(&away.to_string()), "a new ask");
     h.feed(&[Key::Click(Click::Row(away.clone())), key("Enter")]);
     assert_eq!(opens(&h), 2);
+}
+
+/// §17 row 22: the attach was refused for the login. The notice says so, once, in the
+/// words of the spec, nothing else changes, and the key is absent from then on.
+#[test]
+fn row_22_a_refused_attach_says_so_and_the_key_is_gone_for_that_login() {
+    let (away, profile) = (fid(ASK_AWAY), String::from("work"));
+    let mut h = confirm_start(Scope::AwayAsk, &Confirm::Attach);
+    let at = h.at(ASK_AWAY);
+    h.fx.views[at].profile = profile.clone();
+    let has_attach = |h: &Harness| dot_rows(h).iter().any(|r| r.action.name == "attach");
+    assert!(
+        has_attach(&h),
+        "offered at first: {:?}",
+        dot_rows(&h)
+            .iter()
+            .map(|r| r.action.name)
+            .collect::<Vec<_>>()
+    );
+    h.press("Shift+D").press("Ctrl+Enter");
+    assert!(
+        h.cmds
+            .iter()
+            .any(|(_, c)| matches!(c, Cmd::FollowCloud(id, _) if *id == away)),
+        "{:?}",
+        h.cmds
+    );
+    assert_eq!(notice(&h), None, "nothing is said before claude refuses");
+    // The orchestrator marked the login; the next board read says so, and the clock ticks.
+    h.fx.state.attach_unavailable = vec![profile.clone()];
+    h.feed(&evs("+10000"));
+    let said = Notice::NotAttached {
+        reason: neil_ui::stage::ATTACH_REFUSED.into(),
+    };
+    assert_eq!(notice(&h), Some(&said));
+    let text = said.text(&|_| String::new());
+    assert!(
+        text.starts_with("Not attached — ") && text.ends_with(". Nothing changed."),
+        "{text}"
+    );
+    assert!(!has_attach(&h), "the key is absent for that login");
+    // It is said once: the next act ends the notice and it does not come back.
+    h.press("Down");
+    h.feed(&evs("+10000 +10000"));
+    assert!(notice(&h).is_none_or(|n| !matches!(n, Notice::NotAttached { .. })));
+    // A refusal that comes back as an error of the command says the same.
+    let mut h = confirm_start(Scope::AwayAsk, &Confirm::Attach);
+    h.press("Shift+D").press("Ctrl+Enter");
+    neil_ui::stage::commit::attach_failed(&mut h.fx.state, "boom");
+    assert_eq!(
+        notice(&h),
+        Some(&Notice::NotAttached {
+            reason: "boom".into()
+        })
+    );
+    // Without an attach in flight nothing is said.
+    let mut h = confirm_start(Scope::AwayAsk, &Confirm::Attach);
+    h.fx.state.attach_unavailable = vec![profile];
+    h.feed(&evs("+10000"));
+    assert_eq!(notice(&h), None);
 }
 
 /// S17, S18 and S19 (spec §19.1) as key counts on the reducer, on F2. A hold counts as

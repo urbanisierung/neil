@@ -3225,6 +3225,11 @@ impl LensRowVm {
         };
         format!("{place:<2} {:>4}", self.age)
     }
+
+    /// The label of the row's check box: `marked` says it is ticked (§9.4).
+    pub fn box_label(&self) -> &'static str {
+        if self.marked { "marked" } else { "not marked" }
+    }
 }
 
 /// What a screen reader says of a row (§16): a title row, a parent row, a fold and a group
@@ -3311,7 +3316,7 @@ pub fn row_aria(r: &LensRowVm) -> String {
 
 /// The label of the check box of a row (§9.4): a marked box says "marked".
 pub fn box_label(r: &LensRowVm) -> &'static str {
-    if r.marked { "marked" } else { "not marked" }
+    r.box_label()
 }
 
 pub(super) fn mark_word(m: Mark) -> &'static str {

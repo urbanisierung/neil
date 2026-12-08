@@ -8,10 +8,13 @@
 //! Pure and feature-free: no I/O, no clock; `now` is the age clock (`UiState::stage_clock`).
 //! Task 6.1 wrote the types and the tests (`no_false_all_clear`); [`clear_vm`] is task 6.5.
 use crate::{
+    Cmd, KeyChord, ReduceCtx,
     model::UiState,
     stage::{
+        act,
         age::age_text,
-        keys::Scope,
+        handoff,
+        keys::{Scope, StageAction},
         line::{FleetKind, STALE_SECS},
         pane::{self, Chip},
     },
@@ -105,9 +108,47 @@ pub struct ClearVm {
 pub fn clear_screen(st: &UiState, now: i64) -> Option<ClearVm> {
     let mut vm = clear_vm(st, now)?;
     vm.start = (vm.keys.iter())
-        .filter_map(|k| pane::chip_of(Scope::Normal, &k.parse().ok()?))
+        .filter_map(|k| {
+            let chord: KeyChord = k.parse().ok()?;
+            pane::chip_of(Scope::Normal, &chord)
+                .or_else(|| Some(pane::chip_of_action(chord.clone(), own_action(k)?)))
+        })
         .collect();
     Some(vm)
+}
+
+/// The two keys that only a stage with no item has (§17 rows 4, 5): `r` check now and `o`
+/// open the fix. No scope binds them (`Scope::Normal` is §12.1 alone, and a text key
+/// there would lock a pane), so the stage with no item answers them here ([`press`]).
+fn own_action(key: &str) -> Option<&'static StageAction> {
+    match key {
+        "r" => Some(&act::CHECK_NOW),
+        "o" => Some(&act::OPEN_FIX),
+        _ => None,
+    }
+}
+
+/// A key or a click on a chip, on the stage with no item: `r` asks the cloud source for
+/// one check by the limiter of §11, and `o` opens the fix of the cloud list (the guide
+/// of "Try cloud discovery", with its checks). Only a key the state names acts (§2.1: a
+/// key that cannot act is not bound). `None`: not such a key; the caller goes on.
+pub(super) fn press(
+    st: &mut UiState,
+    chord: &KeyChord,
+    ctx: &ReduceCtx,
+    now_ms: i64,
+) -> Option<Vec<Cmd>> {
+    let plain = !(chord.ctrl || chord.alt || chord.shift || chord.meta);
+    if st.stage_vm.pane().is_some() || !plain {
+        return None;
+    }
+    let vm = clear_vm(st, ctx.now)?;
+    let action = own_action(&chord.key).filter(|_| vm.keys.contains(&chord.key.as_str()))?;
+    Some(if *action == act::CHECK_NOW {
+        handoff::check(st, true, now_ms)
+    } else {
+        vec![Cmd::OpenCloudGuide]
+    })
 }
 
 /// The state of the stage when the queue has no item for it; `None` while the queue has

@@ -58,6 +58,9 @@ pub enum State {
 pub struct Lists {
     /// Newest first: (age, subject, short sha).
     pub commits: Vec<(String, String, String)>,
+    /// Unix seconds of each commit, parallel to `commits` (0: unknown). Empty when the
+    /// times were not loaded. The stage's Commits block shows the time (stage-spec §7.2).
+    pub commit_at: Vec<i64>,
     /// Commits the branch is ahead in total (`None`: unknown).
     pub ahead: Option<u32>,
     /// Commits in the last hour (`None`: unknown).
@@ -142,6 +145,7 @@ impl Lists {
                     .filter(|c| c.at > 0 && now - c.at <= 3600)
                     .count() as u64)
             }),
+            commit_at: commits.iter().map(|c| c.at).collect(),
             commits: commits
                 .into_iter()
                 .map(|c| {

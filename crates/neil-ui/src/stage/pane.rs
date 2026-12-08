@@ -36,12 +36,17 @@ use super::{
     ActKind, AnswerKey, Card, CardNote, DotRow, FieldUse, Layer, ObjectRef, Pane, Scope,
     StageAction, Why, act, age, answer,
     clear::{self, ClearVm},
+    cloud_pane::{
+        self, ActivityBlock, AsideLine, AwayCard, ChecksBlock, CommitsBlock, NoLinkCard, SaidVm,
+        StuckCard,
+    },
     dot,
     fit::{CARD_PROSE_MAX, StageClass},
     handoff,
     line::{STALE_SECS, kind_tag},
     queue::{AskKind, ItemKind, QueueItem},
-    reach,
+    reach::{self, RowSource},
+    watch_pane::{self, StateBlockVm, StateTodayVm, StripVm, TypeIntoVm},
 };
 use crate::{
     KeyChord, ReduceCtx, UiState,
@@ -69,6 +74,12 @@ pub const FACTS_ROWS: usize = 6;
 pub const FACTS_ROWS_COMPACT: usize = 3;
 /// Up next: three rows, read only (§6.1).
 pub const UP_NEXT_ROWS: usize = 3;
+
+/// Rows of Up next while Set aside has `aside` rows: it yields first (§4.4, mockup 47), a
+/// row for each row of Set aside, and goes when none is left.
+pub fn up_next_rows(aside: usize) -> usize {
+    UP_NEXT_ROWS.saturating_sub(aside)
+}
 /// Changed: files shown.
 pub const CHANGED_ROWS: usize = 5;
 /// Recap: lines shown.
@@ -194,6 +205,12 @@ fn chip(chords: Vec<KeyChord>, a: &'static StageAction) -> Chip {
     }
 }
 
+/// The chip of `chord` for action `a`, where no scope binds it (the stage with no item,
+/// [`super::clear::press`]).
+pub(super) fn chip_of_action(chord: KeyChord, a: &'static StageAction) -> Chip {
+    chip(vec![chord], a)
+}
+
 /// The chip of `chord` in `scope`. `None`: the scope does not bind the chord, or holds
 /// it back.
 pub fn chip_of(scope: Scope, chord: &KeyChord) -> Option<Chip> {
@@ -278,7 +295,7 @@ fn acts_now(
 }
 
 /// The chips of the object of pane `p` in `scope`, in rank order, before the fit.
-fn object_chips(st: &UiState, p: &Pane, scope: Scope, ctx: &ReduceCtx) -> Vec<Chip> {
+pub(super) fn object_chips(st: &UiState, p: &Pane, scope: Scope, ctx: &ReduceCtx) -> Vec<Chip> {
     let d = match &p.object {
         ObjectRef::Session(id) => answer::decision(id, ctx),
         _ => None,
@@ -315,11 +332,31 @@ fn scope_chips(scope: Scope, actions: &[&StageAction]) -> Vec<Chip> {
 }
 
 /// The action row of the pane in focus for what has the keyboard now.
-fn action_row(st: &UiState, p: &Pane, ctx: &ReduceCtx, width_px: f32) -> ActionRow {
+/// `facts`: the page and the pages of the Facts block drawn (§2.1: `[` has a cap only with
+/// an earlier page, `]` only with a later one); `None`: no Facts block, so neither key.
+/// `watch_side`: the pane is the watch pane, and whether it has a side column.
+fn action_row(
+    st: &UiState,
+    p: &Pane,
+    ctx: &ReduceCtx,
+    width_px: f32,
+    facts: Option<(usize, usize)>,
+    watch_side: Option<bool>,
+) -> ActionRow {
     let scope = super::scope(st, ctx);
     let acts = match scope {
         Scope::Object(_) | Scope::Visit(_) => {
-            let acts = object_chips(st, p, scope, ctx);
+            let mut acts = object_chips(st, p, scope, ctx);
+            acts.retain(|c| match c.action {
+                "facts_prev" => facts.is_some_and(|(page, _)| page > 0),
+                "facts_next" => facts.is_some_and(|(page, pages)| page + 1 < pages),
+                _ => true,
+            });
+            if let Some(side) = watch_side {
+                watch_pane::order_row(&mut acts, side);
+            } else if scope.object_kind().is_some_and(|k| k.is_watched()) {
+                cloud_pane::order_row(&mut acts);
+            }
             let dot = chip_for(scope, &act::ALL_ACTIONS);
             let menu = chip_for(scope, &act::MENU);
             return fit_row(acts, dot, menu, width_px);
@@ -392,6 +429,10 @@ pub struct PaneHead {
     pub title: String,
     /// The boxed `CLOUD` (§7.2): the session is not here, Neil watches it.
     pub cloud: bool,
+    /// The boxed word is `GITHUB ONLY`, not `CLOUD`: no claude.ai link (§7.6; mockup 48).
+    pub github_only: bool,
+    /// The watch pane's last word of the head: `runs on claude.ai` (§7.3); empty elsewhere.
+    pub runs_on: &'static str,
     /// Short repository name; empty when unknown.
     pub repo: String,
     /// The label of the profile; empty when unknown.
@@ -507,12 +548,18 @@ pub struct UpNextRow {
     pub tag: &'static str,
     pub title: String,
     pub wait: String,
+    /// A watched pane's second line: `web · cloud · ≥ 1d`. Empty on a hosted pane.
+    pub detail: String,
+    /// The mark of the tag of an ask or a stuck session (§6 rule 4); none for the other kinds.
+    pub mark: Option<Mark>,
 }
 
 /// The column of a block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Col {
     Main,
+    /// The second column of the main area (a watched pane, §7.2: Changed, Checks, Commits).
+    Main2,
     Right,
 }
 
@@ -533,6 +580,14 @@ pub enum Block {
         load: Load,
         /// Beside the recap (§6.1), not under it.
         beside_recap: bool,
+        /// A watched pane's head, right side: `github 41s ago · top 8 of 14` (§7.1).
+        /// Empty on a hosted pane.
+        head: String,
+        /// A watched pane's row height; 0 on a hosted pane.
+        row_px: u32,
+        /// The block takes the room that is left of its column (a watched pane's
+        /// Changed alone in column 2); false under Activity in the watch pane.
+        fills: bool,
     },
     /// The last lines of the session's screen; with a question it ends with it.
     Terminal(Vec<String>),
@@ -541,11 +596,43 @@ pub enum Block {
     /// One page of facts.
     Facts {
         rows: Vec<(String, String)>,
+        /// The source of each row, parallel to `rows` (§7.1). The head of a watched
+        /// pane's Facts is `reach::head_ages` over it; the hosted pane draws no head.
+        sources: Vec<RowSource>,
         page: usize,
         pages: usize,
+        /// A watched pane's head, right side: `cloud 12s ago · github 41s ago` (§7.1).
+        /// Empty on a hosted pane.
+        head: String,
+        /// The dim last row of a watched pane's Facts (§7.2).
+        note: Option<String>,
     },
     /// The next items of the queue, read only.
     UpNext(Vec<UpNextRow>),
+    /// What Neil has seen of a watched session (§7.2), one window.
+    Activity(ActivityBlock),
+    /// Checks by name (§7.2).
+    Checks(ChecksBlock),
+    /// The newest commits (§7.2).
+    Commits(CommitsBlock),
+    /// What it did, Its last message (§7.2).
+    Said(SaidVm),
+    /// The away card of a watched ask (§7.2).
+    Away(AwayCard),
+    /// Set aside: the opened items and what the last check said (§7.4).
+    Aside(Vec<AsideLine>),
+    /// A watched session with no claude.ai link (§7.6, §17 row 20).
+    NoLink(NoLinkCard),
+    /// A watched session that failed, went quiet beyond the stuck limit, has failed checks
+    /// or has a pull request ready (§7.6; mockup 49).
+    Stuck(StuckCard),
+    /// A watched session with no pull request yet (§17 row 21): `No pull request yet.
+    /// Neil looks again at {time}.`
+    NoPr(String),
+    /// State today of the watch pane's side column (§7.3).
+    StateToday(StateTodayVm),
+    /// "To type into it" of the watch pane's side column (§7.3).
+    TypeInto(TypeIntoVm),
 }
 
 /// One tab of a hosted session's terminal (§8): `agent`, a shell, `history`.
@@ -677,6 +764,8 @@ pub struct PaneVm {
     pub head: PaneHead,
     /// One column (§4.1: no right column at this width).
     pub compact: bool,
+    /// The width of the right column in px (§4.1: 340, 400, 440); 0 when compact.
+    pub right_px: u32,
     /// The short pane (§4.4).
     pub short: bool,
     pub blocks: Vec<Placed>,
@@ -689,6 +778,10 @@ pub struct PaneVm {
     pub dot: Option<DotList>,
     /// The words of the open confirm ([`super::confirm_text`]).
     pub confirm: Option<String>,
+    /// The strip under the head of a session pane in Focus (§8.2); `None` elsewhere.
+    pub strip: Option<StripVm>,
+    /// The state block of the watch pane (§7.3); `None` elsewhere.
+    pub state: Option<StateBlockVm>,
     /// Not sent / answered elsewhere (§17 rows 11 and 13); the card's status has the
     /// words.
     pub note: Option<CardNote>,
@@ -713,12 +806,12 @@ pub struct PaneSrc<'a> {
     pub lists: Option<&'a Lists>,
 }
 
-fn text_px(s: &str, font: f32) -> f32 {
+pub(super) fn text_px(s: &str, font: f32) -> f32 {
     s.chars().map(char_em).sum::<f32>() * font
 }
 
 /// One line, cut with " …" when it is wider than `px`.
-fn cut_line(s: &str, px: f32, font: f32) -> String {
+pub(super) fn cut_line(s: &str, px: f32, font: f32) -> String {
     if text_px(s, font) <= px {
         return s.to_string();
     }
@@ -736,7 +829,7 @@ fn cut_line(s: &str, px: f32, font: f32) -> String {
 
 /// `text` wrapped at words into lines `px` wide; with `max` lines at most, the last one
 /// then ends with " …". Returns the lines and whether text was cut.
-fn wrap(text: &str, px: f32, font: f32, max: Option<usize>) -> (Vec<String>, bool) {
+pub(super) fn wrap(text: &str, px: f32, font: f32, max: Option<usize>) -> (Vec<String>, bool) {
     let mut lines: Vec<String> = Vec::new();
     let mut cur = String::new();
     for w in text.split_whitespace() {
@@ -896,14 +989,25 @@ fn facts(v: &SessionView, src: &PaneSrc, hosted: bool, ctx: &ReduceCtx) -> Vec<(
     rows
 }
 
-fn facts_block(rows: Vec<(String, String)>, page: usize, per: usize) -> Option<Block> {
+fn facts_block(
+    rows: Vec<(String, String)>,
+    watched: bool,
+    page: usize,
+    per: usize,
+) -> Option<Block> {
     if rows.is_empty() {
         return None;
     }
     let pages = rows.len().div_ceil(per);
     let page = page.min(pages - 1);
+    let rows: Vec<(String, String)> = rows.into_iter().skip(page * per).take(per).collect();
     Some(Block::Facts {
-        rows: rows.into_iter().skip(page * per).take(per).collect(),
+        head: String::new(),
+        note: None,
+        sources: (rows.iter())
+            .map(|r| reach::fact_source(&r.0, watched))
+            .collect(),
+        rows,
         page,
         pages,
     })
@@ -926,17 +1030,31 @@ fn changed_block(l: &Lists, beside_recap: bool) -> Option<Block> {
         del,
         load: l.load.clone(),
         beside_recap,
+        head: String::new(),
+        row_px: 0,
+        fills: false,
     })
 }
 
-fn up_next(items: &[QueueItem], at: Option<usize>, now: i64) -> Option<Block> {
+/// The mark of the tag of a queue item in Up next.
+pub(super) fn item_mark(k: ItemKind) -> Option<Mark> {
+    match k {
+        ItemKind::Ask => Some(Mark::Blocked),
+        ItemKind::Stuck => Some(Mark::Stuck),
+        _ => None,
+    }
+}
+
+fn up_next(items: &[QueueItem], at: Option<usize>, now: i64, rows: usize) -> Option<Block> {
     let rows: Vec<UpNextRow> = (items.iter())
         .skip(at.map_or(0, |i| i + 1))
-        .take(UP_NEXT_ROWS)
+        .take(rows)
         .map(|i| UpNextRow {
             tag: kind_tag(i.kind),
             title: i.title.clone(),
             wait: age::wait_text(i.since, now, i.wait_at_least),
+            detail: String::new(),
+            mark: item_mark(i.kind),
         })
         .collect();
     (!rows.is_empty()).then_some(Block::UpNext(rows))
@@ -1021,6 +1139,7 @@ fn head(
     v: Option<&SessionView>,
     at: Option<usize>,
     watched: bool,
+    compact: bool,
     now: i64,
 ) -> PaneHead {
     let items = &st.stage.queue.items;
@@ -1034,10 +1153,15 @@ fn head(
     };
     let mut mark = None;
     if let ObjectRef::Session(id) = &p.object {
-        mark = (st.rail.get(id).map(|f| f.mark)).or(item.map(|i| match i.kind {
-            ItemKind::Stuck => Mark::Stuck,
-            _ => Mark::Blocked,
-        }));
+        // The rail's mark; else the item's; else the bucket of the session as it is now (a
+        // session that is no queue item, opened from a lens: a quiet ring for an unknown
+        // state, §7.6).
+        mark = (st.rail.get(id).map(|f| f.mark))
+            .or(item.map(|i| match i.kind {
+                ItemKind::Stuck => Mark::Stuck,
+                _ => Mark::Blocked,
+            }))
+            .or_else(|| v.map(|v| rail::mark_of(rail::bucket(v, now))));
         if item.is_some_and(|i| i.kind == ItemKind::Stuck) {
             (boxed, tone) = (Some("STUCK"), HeadTone::Warn);
         }
@@ -1066,9 +1190,10 @@ fn head(
             ObjectRef::Lens(_) => String::new(),
         },
     };
+    // A cloud session shows `acme/api`, as claude.ai names it; a hosted one the short name.
     let repo = (v
         .and_then(|v| v.facts.repo.as_deref())
-        .map(rail::short_repo))
+        .map(|r| if watched { r } else { rail::short_repo(r) }))
     .map(str::to_string)
     .or(item.map(|i| i.repo.clone()))
     .unwrap_or_default();
@@ -1086,12 +1211,50 @@ fn head(
         tone,
         title,
         cloud: watched,
+        github_only: watched && v.is_some_and(|v| v.cloud_session_id.is_none()),
+        runs_on: "",
         repo,
         profile,
         pr: v.and_then(|v| v.prs.first()).map(|p| p.number),
-        because: item.map_or_else(String::new, |i| dot::head(i, items, now)),
+        // §7.2: a watched ask says `waiting ≥ 2d`; the `w` view keeps the shared words.
+        because: item.map_or_else(String::new, |i| {
+            let b = dot::head(i, items, now);
+            let stuck = v
+                .filter(|_| watched)
+                .and_then(|v| cloud_pane::stuck_because(i, v, now));
+            if watched && compact {
+                // Room: the head of a compact watched pane ends with the pull request.
+                String::new()
+            } else if let Some(b) = stuck {
+                b
+            } else if watched && i.kind == ItemKind::Ask && b.contains("oldest ask (") {
+                b.replacen("oldest ask (", "oldest ask (waiting ", 1)
+            } else {
+                b
+            }
+        }),
         notes,
     }
+}
+
+/// The width of the side column of the watch pane (§4.2); `None`: compact.
+fn right_of_watch(width_px: f32) -> Option<u32> {
+    StageClass::of(width_px)
+        .right_col()
+        .map(|_| watch_pane::SIDE_PX)
+}
+
+/// The head of the watch pane (§7.3): the pane number, the mark, the title, `CLOUD`, the
+/// repository, the profile and where it runs. Why it is here and the age of the cloud are
+/// the strip's and the state block's.
+fn watch_head(h: &mut PaneHead, focus: usize) {
+    h.position = (focus + 1).to_string();
+    h.because.clear();
+    h.boxed = None;
+    h.tone = HeadTone::Session;
+    h.pr = None;
+    h.notes.retain(|n| !n.starts_with("cloud state "));
+    h.runs_on = watch_pane::RUNS_ON;
 }
 
 /// The pane in focus as a view-model. `None`: no pane, or a lens (phase 10).
@@ -1115,13 +1278,81 @@ fn pane_vm(
     let at = items.iter().position(|i| p.object.is_item(&i.key));
     let item = at.map(|i| &items[i]);
     let locked = p.input.locked.as_ref();
-    let mut blocks: Vec<Placed> = Vec::new();
-    let mut put = |col: Col, b: Option<Block>| blocks.extend(b.map(|block| Placed { col, block }));
-    let side = if compact { Col::Main } else { Col::Right };
     let mut view = None;
     let mut has_card = false;
     if let ObjectRef::Session(id) = &p.object {
         view = (ctx.view)(id);
+    }
+    // §7.2: the watched layout; every word is made in `cloud_pane`. On a Focus stage it is
+    // the watch pane (§7.3, `watch_pane`).
+    let watched_layout = cloud_pane::applies(st, view.as_ref(), &p.object);
+    let watch = watch_pane::applies(st, p, view.as_ref());
+    let right = if watch {
+        right_of_watch(width_px)
+    } else {
+        right
+    };
+    let compact = right.is_none();
+    let mut strip = None;
+    let mut state = None;
+    let mut blocks: Vec<Placed> = match view.as_ref().filter(|_| watched_layout) {
+        Some(v) if watch => {
+            let src = cloud_pane::Src {
+                st,
+                ctx,
+                pane: p,
+                src,
+                view: v,
+                item,
+                at,
+                room: cloud_pane::Room {
+                    width: width_px,
+                    height: if st.win_h > 0.0 { st.win_h } else { 900.0 },
+                    right,
+                },
+                now,
+            };
+            let h = head(st, p, view.as_ref(), at, true, compact, now);
+            let title = h.title.clone();
+            let l = watch_pane::layout(&src, h.mark, &title);
+            strip = Some(l.strip);
+            state = Some(l.state);
+            l.blocks
+        }
+        Some(v) => cloud_pane::blocks(&cloud_pane::Src {
+            st,
+            ctx,
+            pane: p,
+            src,
+            view: v,
+            item,
+            at,
+            room: cloud_pane::Room {
+                width: width_px,
+                height: if st.win_h > 0.0 { st.win_h } else { 900.0 },
+                right,
+            },
+            now,
+        }),
+        None => Vec::new(),
+    };
+    let mut put = |col: Col, b: Option<Block>| blocks.extend(b.map(|block| Placed { col, block }));
+    let side = if compact { Col::Main } else { Col::Right };
+    if watched_layout && view.is_some() {
+        if let Some(h) = &p.handled {
+            // §6.5 rule 3: the handled card takes the place of the away card.
+            blocks.retain(|b| {
+                !matches!(
+                    b.block,
+                    Block::Away(_) | Block::Reason(_) | Block::NoLink(_) | Block::Stuck(_)
+                )
+            });
+            blocks.push(Placed {
+                col: side,
+                block: Block::Handled(handled_card(h, now)),
+            });
+        }
+    } else if let ObjectRef::Session(id) = &p.object {
         let v = view.as_ref();
         let hosted = v.is_some_and(|v| reach::reach(v, false).hosted());
         let red = Redactor::default();
@@ -1173,8 +1404,12 @@ fn pane_vm(
             FACTS_ROWS
         };
         let fact_rows = v.map(|v| facts(v, src, hosted, ctx)).unwrap_or_default();
-        let facts = facts_block(fact_rows, p.facts_page, per);
-        let next = up_next(items, at, now).filter(|_| p.handled.is_none());
+        let facts = facts_block(fact_rows, !hosted, p.facts_page, per);
+        let aside_rows = super::handoff::set_aside(st).len();
+        let next =
+            up_next(items, at, now, up_next_rows(aside_rows)).filter(|_| p.handled.is_none());
+        // §7.4: while items are opened the right column has Set aside, on any pane.
+        let aside = cloud_pane::set_aside(st, ctx, now);
         if live && (short || compact) {
             // The terminal has the room of the pane; the card stays over it.
             put(Col::Main, card);
@@ -1185,6 +1420,7 @@ fn pane_vm(
             put(side, facts);
             put(side, changed.filter(|_| !beside));
             put(side, next);
+            put(side, aside);
         } else if short {
             // §4.4: three terminal lines, then the card at full width.
             put(Col::Main, term);
@@ -1210,9 +1446,10 @@ fn pane_vm(
             put(side, facts);
             put(if beside { Col::Main } else { side }, changed);
             put(side, next);
+            put(side, aside);
         }
     } else {
-        put(side, up_next(items, at, now));
+        put(side, up_next(items, at, now, UP_NEXT_ROWS));
     }
     let v = view.as_ref();
     let watched = v.is_some_and(|v| reach::reach(v, false).watched());
@@ -1248,10 +1485,19 @@ fn pane_vm(
             .collect(),
         note: dot::note(st, ctx),
     });
+    let facts_at = (blocks.iter()).find_map(|b| match &b.block {
+        Block::Facts { page, pages, .. } => Some((*page, *pages)),
+        _ => None,
+    });
+    let mut pane_head = head(st, p, v, at, watched, compact, now);
+    if watch {
+        watch_head(&mut pane_head, st.stage_vm.focus);
+    }
     Some(PaneVm {
         object: p.object.clone(),
-        head: head(st, p, v, at, watched, now),
+        head: pane_head,
         compact,
+        right_px: right.unwrap_or(0),
         short,
         blocks,
         lock,
@@ -1259,8 +1505,10 @@ fn pane_vm(
         why: dot::why(st, ctx),
         dot,
         confirm: super::confirm_text(st, ctx),
+        strip,
+        state,
         note: p.input.note,
-        actions: action_row(st, p, ctx, width_px),
+        actions: action_row(st, p, ctx, width_px, facts_at, watch.then_some(!compact)),
     })
 }
 
@@ -1750,6 +1998,30 @@ mod tests {
     }
 
     #[test]
+    fn up_next_wait_of_unknown_age_is_empty_never_0s() {
+        let mut w = World::asks(&[YES_NO, YES_NO, YES_NO]);
+        let mut q = (*w.st.stage.queue).clone();
+        for (i, since) in [(1, 0), (2, NOW)] {
+            q.items[i].since = since;
+            q.items[i].wait_at_least = true;
+        }
+        w.st.stage.queue = std::sync::Arc::new(q);
+        let vm = w.vm();
+        let rows = vm
+            .blocks
+            .iter()
+            .find_map(|b| match &b.block {
+                Block::UpNext(r) => Some(r.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert!(rows.len() >= 2);
+        for r in &rows {
+            assert!(r.wait.is_empty(), "{:?}", r.wait);
+        }
+    }
+
+    #[test]
     fn rows_are_bounded() {
         let mut long: String = (0..80).map(|i| format!("line {i}\n")).collect();
         long.push_str(YES_NO);
@@ -1775,13 +2047,22 @@ mod tests {
         let facts = |vm: &PaneVm| {
             (vm.blocks.iter())
                 .find_map(|b| match &b.block {
-                    Block::Facts { rows, page, pages } => Some((rows.len(), *page, *pages)),
+                    Block::Facts {
+                        rows, page, pages, ..
+                    } => Some((rows.len(), *page, *pages)),
                     _ => None,
                 })
                 .unwrap()
         };
         let (rows, page, pages) = facts(&vm);
         assert!(rows <= FACTS_ROWS && page == 0 && pages >= 2);
+        // §7.1: one source per row, parallel to the rows; a hosted session's are Neil's.
+        for b in &vm.blocks {
+            if let Block::Facts { rows, sources, .. } = &b.block {
+                assert_eq!(rows.len(), sources.len());
+                assert!(sources.iter().all(|s| *s == RowSource::Neil), "{sources:?}");
+            }
+        }
         // `]` pages; a page beyond the last is the last.
         w.pane().facts_page = 99;
         let (rows, page, pages2) = facts(&w.vm());

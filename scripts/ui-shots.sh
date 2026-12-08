@@ -33,7 +33,7 @@
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
 #   ONLY=attach scripts/ui-shots.sh   # attachments: clipboard images as chips, the image strip, the large view (210-212; needs xclip)
-#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage). 304, 305, 306, 309, 310 are not scripted yet; phase 10b Sessions lens: 313-317, 314, 315, 336, 347 (1024), 348 (filter), 349 (title open) (NEIL_LAYOUT=stage; 314 and 347 restart the display at 1920x1080 and 1024x768). 304, 305, 306, 309, 310 are not scripted yet (see the block)
+#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1), hand-off, cloud not checked, opened still waits, no link (332-335), a failed session (380), the watch pane (337); phase 10b Sessions lens: 313, 316, 317, 315, 348 (filter), 349 (title open), 314, 336, 347 (1024) (314 and 347 restart the display at 1920x1080 and 1024x768). 304, 305, 306, 309, 310 are not scripted yet (see the block)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=docs/screenshots
@@ -790,6 +790,71 @@ park
 for _ in $(seq "$STAGE_STUCK_DOWNS"); do key Down; done; sleep 1.0
 shot 346-stage-triage-stuck      # warn head with STUCK, reason card, failing output, no answer keys
 stop
+# --- stage phase 8: a watched ask (spec §7, §7.2; demo data only) -----------------------------------
+# NEIL_DEMO_WATCHED=1 puts "Rotate auth tokens" (a claude.ai session: last message, recap, PR #482,
+# checks, commits; attach offered) at the queue head; Down steps through "Port retry queue" and
+# "Dark mode" (no question stored, attach off). The keys are Neil's; nothing is sent anywhere.
+NEIL_DEMO_WATCHED=1 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+sleep 1.0
+shot 330-stage-cloud-ask         # away card, Facts with source ages, Activity rows, Changed, Checks, Commits
+STAGE_DARK_DOWNS=${STAGE_DARK_DOWNS:-1}
+for _ in $(seq "$STAGE_DARK_DOWNS"); do key Down; sleep 0.6; done; sleep 1.0
+shot 331-stage-cloud-ask-no-text # Dark mode: the question is unknown, attach is off for the login
+stop
+# --- stage phase 8, task 8.4: hand-off, cloud not checked, opened still waits, no link (§7.4, §7.6, §17) ---
+# The demo's browser opener only checks the link and reports (demo.rs `open`): no browser and no
+# network are needed for the hand-off. Enter must come after the 0.8 s hold (the sleep).
+NEIL_DEMO_WATCHED=1 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+sleep 1.0
+key Return; sleep 1.5            # open the head's page: it is set aside and the next item comes
+shot 332-stage-after-hand-off    # notice `opened … set aside 10 min   Ctrl+Z put back`, Set aside in the right column
+stop
+# NEIL_DEMO_CLOUD_DOWN=1: the cloud's last good read is 6 min old and no newer one comes (row 6).
+NEIL_DEMO_CLOUD_DOWN=1 NEIL_DEMO_WATCHED=1 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+sleep 1.0
+shot 333-stage-cloud-not-checked # head note `cloud state 6m old`, Line chip `stale: cloud 6m`, `oldest ≥`
+stop
+# NEIL_DEMO_HANDOFFS=1: the demo's first state has two hand-offs of the past (the stage's own maps,
+# seeded with the first board read): "Rotate auth tokens" opened 10 min ago and still waiting (back in
+# the queue with `opened 10m ago · still waits`, on the stage) and "Dark mode" opened 100 s ago (the row
+# of Set aside).
+NEIL_DEMO_HANDOFFS=1 NEIL_DEMO_WATCHED=1 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 3.5
+park
+shot 334-stage-opened-still-waits
+stop
+# "Sync the changelog": a session found on GitHub only (no claude.ai link), stuck through a failed check.
+NEIL_DEMO_WATCHED=1 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+STAGE_NOLINK_DOWNS=${STAGE_NOLINK_DOWNS:-3}   # it is the 4th item of the queue (Rotate auth tokens, Dark mode, Port retry queue)
+for _ in $(seq "$STAGE_NOLINK_DOWNS"); do key Down; sleep 0.6; done; sleep 1.0
+shot 335-stage-no-link           # card "Neil found this session on GitHub only…", Shift+O, no Enter / Alt+Enter
+stop
+# 380 (task 8.5; 349 is the lens title row of phase 10b): "Port retry queue" failed on claude.ai (the 3rd item of the queue): the card with the
+# status detail as the reason, `Alt+Enter` and `f`; evidence in Activity, Changed, Checks and Commits.
+NEIL_DEMO_WATCHED=1 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+STAGE_FAILED_DOWNS=${STAGE_FAILED_DOWNS:-2}
+for _ in $(seq "$STAGE_FAILED_DOWNS"); do key Down; sleep 0.6; done; sleep 1.0
+shot 380-stage-watched-stuck     # warn head STUCK, card FAILED ON CLAUDE.AI with the reason, Alt+Enter, f
+stop
+# 337 (task 8.6): the watch pane. "Add request tracing" is a watched session that works (not in the queue):
+# Alt+S opens the Sessions lens, `/` and the filter word pick the row, Enter goes to the list, Enter opens it as a
+# Focus stage: strip, state block, Activity, Changed, and the side with Checks, Facts, State today.
+NEIL_DEMO_WATCHED=1 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+key alt+s; sleep 1.0
+key slash; typ "tracing"
+key Return; sleep 0.6            # to the list: the one row
+key Return; sleep 1.5            # open it: the watch pane
+shot 337-stage-watch-pane        # mode Focus; strip `cloud … ago · github … ago · checks every 60s` and `r check now`
+if [[ -n "${SCRATCH_760:-}" ]]; then   # a scratch render of the compact width: not committed
+  fit 760 "$H"; sleep 1.2
+  DISPLAY=$DISP import -window root "$SCRATCH_760"
+fi
+stop
 # Not scripted (no demo switch for them yet; add NEIL_DEMO_* support, then add the shot):
 #   304-stage-all-clear: needs an empty queue with every source checked (§17 row 1).
 #   305-stage-answered-elsewhere: needs the session answered in its own terminal while on stage (§17 row 11).
@@ -845,6 +910,7 @@ park
 key alt+s; sleep 1.0; key j; sleep 2.5
 shot 347-stage-lens-sessions-1024
 stop
+start_x "$W" "$H"
 fi
 if [[ -z "$ONLY" || "$ONLY" == rail ]]; then
 # --- rail: user groups with state bars and sparklines, search, Move to group, drag -----------

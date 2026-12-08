@@ -201,8 +201,10 @@ use crate::{
     KeyChord,
     rail::Mark,
     stage::{
+        NoticeVm,
         pane::Block,
         pane::{ActionRow as RowVm, Chip, ChipRole, Col, HeadTone, PaneVm, Placed},
+        watch_pane::{StateBlockVm, StateTone, StripTone, StripVm},
     },
 };
 
@@ -238,6 +240,40 @@ pub(super) fn chip_el(c: &Chip, onchip: EventHandler<KeyChord>) -> Element {
     }
 }
 
+/// The notice (§4.2): right 12, top 4 under the Line, 36 high. Reading: 500 wide (mockup 45
+/// draws it so; its longest sentence does not fit 400); the accent word, the words
+/// and, when the notice names the way back, its key as a boxed cap (mockup round8 45). A
+/// click on the cap presses the key.
+pub(super) fn notice_el(n: NoticeVm, onchip: EventHandler<KeyChord>) -> Element {
+    let chord = n.cap.and_then(|(c, _)| c.parse::<KeyChord>().ok());
+    let label = match n.cap {
+        Some((c, w)) => format!("{} {} {} {c} {w}", n.lead, n.subject, n.text),
+        None => format!("{} {} {}", n.lead, n.subject, n.text),
+    };
+    rsx! {
+        div { class: "stage-notice", role: "status", aria_label: "{label}",
+            if !n.lead.is_empty() { span { class: "stage-nlead", "{n.lead}" } }
+            if !n.subject.is_empty() { span { class: "stage-nsub", "{n.subject}" } }
+            if !n.text.is_empty() { span { class: "stage-ntext", "{n.text}" } }
+            span { class: "spacer" }
+            if let Some((cap, words)) = n.cap {
+                span {
+                    class: "stage-key click",
+                    role: "button",
+                    aria_label: "{cap} {words}",
+                    onclick: move |_| {
+                        if let Some(ch) = chord.clone() {
+                            onchip.call(ch);
+                        }
+                    },
+                    b { "{cap}" }
+                    span { "{words}" }
+                }
+            }
+        }
+    }
+}
+
 /// The action row: chips, left to right. `.` and `,` keep their place at the end.
 #[component]
 pub fn ActionRow(row: RowVm, onchip: EventHandler<KeyChord>) -> Element {
@@ -254,7 +290,7 @@ pub fn ActionRow(row: RowVm, onchip: EventHandler<KeyChord>) -> Element {
     }
 }
 
-fn mark_class(m: Mark) -> &'static str {
+pub(super) fn mark_class(m: Mark) -> &'static str {
     match m {
         Mark::Blocked => "stage-mark asks",
         Mark::Stuck => "stage-mark stuck",
@@ -264,8 +300,9 @@ fn mark_class(m: Mark) -> &'static str {
     }
 }
 
-fn head_class(t: HeadTone) -> &'static str {
+fn head_class(t: HeadTone, focus: bool) -> &'static str {
     match t {
+        HeadTone::Session if focus => "stage-phead focus",
         HeadTone::Session => "stage-phead",
         HeadTone::Neutral => "stage-phead kind",
         HeadTone::Warn => "stage-phead warnh",
@@ -284,6 +321,17 @@ fn block_tag(b: &Block) -> &'static str {
         Block::Live(_) => "live",
         Block::Facts { .. } => "facts",
         Block::UpNext(_) => "upnext",
+        Block::Activity(_) => "activity",
+        Block::Checks(_) => "checks",
+        Block::Commits(_) => "commits",
+        Block::Said(s) => s.title,
+        Block::Away(_) => "away",
+        Block::Aside(_) => "aside",
+        Block::NoLink(_) => "nolink",
+        Block::Stuck(_) => "stuck",
+        Block::NoPr(_) => "nopr",
+        Block::StateToday(_) => "statetoday",
+        Block::TypeInto(_) => "typeinto",
     }
 }
 
@@ -312,6 +360,10 @@ fn column(blocks: &[&Placed], onchip: EventHandler<KeyChord>) -> Element {
             i += 2;
         } else {
             let b = b.clone();
+            // The away card has the foot of its column, at the place of the decision card.
+            if i > 0 && matches!(b, Block::Away(_) | Block::NoLink(_) | Block::Stuck(_)) {
+                out.push(rsx! { div { key: "gap{i}", class: "stage-gap" } });
+            }
             out.push(rsx! { HostedBlock { key: "{block_tag(&b)}", b, onchip } });
             i += 1;
         }
@@ -319,16 +371,64 @@ fn column(blocks: &[&Placed], onchip: EventHandler<KeyChord>) -> Element {
     rsx! { for e in out { {e} } }
 }
 
+/// The strip under the head of a session pane in Focus (§8.2): the boxed word with its mark,
+/// the item, the words and the keys that act. It never shows a question or a command (I10).
+fn strip_el(s: &StripVm, onchip: EventHandler<KeyChord>) -> Element {
+    let label = s.label();
+    let class = match s.tone {
+        StripTone::Plain => "stage-strip",
+        StripTone::Ask => "stage-strip ask",
+        StripTone::Stuck => "stage-strip stuck",
+        StripTone::Stale => "stage-strip stale",
+    };
+    rsx! {
+        div { class, role: "status", aria_label: "{label}",
+            if let Some(w) = s.boxed {
+                span { class: "stage-skind",
+                    if let Some(m) = s.mark { span { class: mark_class(m) } }
+                    "{w}"
+                }
+            }
+            if !s.title.is_empty() { span { class: "stage-stitle", "{s.title}" } }
+            span { class: "stage-stext", "{s.text}" }
+            span { class: "spacer" }
+            for c in s.chips.iter() { {chip_el(c, onchip)} }
+        }
+    }
+}
+
+/// The state block of the watch pane (§7.3): mark, the state word in 20 px, its detail.
+fn state_el(b: &StateBlockVm) -> Element {
+    let class = match b.tone {
+        StateTone::Moving => "stage-state moving",
+        StateTone::Asks => "stage-state asks",
+        StateTone::Warn => "stage-state warn",
+        StateTone::Plain => "stage-state",
+    };
+    rsx! {
+        div { class: "stage-stblock", role: "group", aria_label: "state: {b.word}",
+            if let Some(m) = b.mark { span { class: mark_class(m) } }
+            span { class, "{b.word}" }
+            if !b.detail.is_empty() { span { class: "stage-stinfo", "{b.detail}" } }
+        }
+    }
+}
+
 /// One pane: head, body (main | right), the lock bar, the notice and the action row; the
 /// field, why view, dot list and confirm draw over the body. One component for every
 /// kind of object: the enum inside decides (PLAN rule 4).
 #[component]
-pub fn Pane(vm: PaneVm, notice: Option<String>, onchip: EventHandler<KeyChord>) -> Element {
+pub fn Pane(vm: PaneVm, notice: Option<NoticeVm>, onchip: EventHandler<KeyChord>) -> Element {
     let h = &vm.head;
     let main: Vec<&Placed> = vm
         .blocks
         .iter()
         .filter(|p| vm.compact || p.col == Col::Main)
+        .collect();
+    let main2: Vec<&Placed> = vm
+        .blocks
+        .iter()
+        .filter(|p| !vm.compact && p.col == Col::Main2)
         .collect();
     let right: Vec<&Placed> = vm
         .blocks
@@ -338,27 +438,45 @@ pub fn Pane(vm: PaneVm, notice: Option<String>, onchip: EventHandler<KeyChord>) 
     let label = format!("{} {}", h.position, h.title);
     rsx! {
         div { class: "stage-pane", role: "region", aria_label: "{label}",
-            div { class: head_class(h.tone),
+            div { class: head_class(h.tone, vm.strip.is_some()),
+                // The watch pane's head has the number of the pane first (§7.3; mockup 42).
+                if vm.strip.is_some() { span { class: "stage-pos", "{h.position}" } }
                 if let Some(m) = h.mark { span { class: mark_class(m) } }
                 if let Some(w) = h.boxed { span { class: "stage-kword", "{w}" } }
-                span { class: "stage-pos", "{h.position}" }
+                if vm.strip.is_none() { span { class: "stage-pos", "{h.position}" } }
                 span { class: "stage-ttl", "{h.title}" }
-                if h.cloud { span { class: "stage-kword cloud", "CLOUD" } }
+                if h.cloud { span { class: "stage-kword cloud", if h.github_only { "GITHUB ONLY" } else { "CLOUD" } } }
                 if !h.repo.is_empty() { span { class: "stage-dim", "{h.repo}" } }
                 if !h.profile.is_empty() { span { class: "stage-dim", "{h.profile}" } }
-                if let Some(n) = h.pr { span { class: "stage-dim", "#{n}" } }
+                if !h.runs_on.is_empty() { span { class: "stage-dim", "{h.runs_on}" } }
+                if let Some(n) = h.pr { span { class: "stage-dim", "PR #{n}" } }
                 span { class: "spacer" }
-                if !h.because.is_empty() { span { class: "stage-because", "{h.because}" } }
-            }
-            if !h.notes.is_empty() {
-                div { class: "stage-notes",
-                    for n in h.notes.iter() { span { key: "{n}", "{n}" } }
+                // The notice is drawn over the right of the head (§4.2): what it would cover
+                // is left out while it stays.
+                if notice.is_none() {
+                    for n in h.notes.iter() { span { key: "{n}", class: "stage-note", "{n}" } }
+                    if !h.because.is_empty() { span { class: "stage-because", "{h.because}" } }
                 }
             }
+            if let Some(sv) = vm.strip.as_ref() { {strip_el(sv, onchip)} }
+            if let Some(sb) = vm.state.as_ref() { {state_el(sb)} }
             div { class: "stage-pbody",
-                div { class: "stage-main", {column(&main, onchip)} }
+                div { class: "stage-main",
+                    if main2.is_empty() {
+                        {column(&main, onchip)}
+                    } else {
+                        div { class: "stage-mcols",
+                            div { class: "stage-mcol", {column(&main, onchip)} }
+                            div { class: "stage-mcol two", {column(&main2, onchip)} }
+                        }
+                    }
+                }
                 if !right.is_empty() {
-                    div { class: "stage-side", {column(&right, onchip)} }
+                    div {
+                        class: if vm.strip.is_some() { "stage-side w watch" } else if h.cloud { "stage-side w" } else { "stage-side" },
+                        style: if vm.right_px > 0 { format!("width: {}px;", vm.right_px) } else { String::new() },
+                        {column(&right, onchip)}
+                    }
                 }
             }
             if let Some(f) = vm.field.as_ref() {
@@ -397,7 +515,7 @@ pub fn Pane(vm: PaneVm, notice: Option<String>, onchip: EventHandler<KeyChord>) 
             if let Some(l) = vm.lock.as_ref().filter(|l| !l.in_card) {
                 div { class: "stage-lock", role: "status", "{l.text}" }
             }
-            if let Some(n) = notice.as_ref() { div { class: "stage-notice", role: "status", "{n}" } }
+            if let Some(n) = notice { {notice_el(n, onchip)} }
             ActionRow { row: vm.actions.clone(), onchip }
         }
     }

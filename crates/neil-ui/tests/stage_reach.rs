@@ -135,3 +135,28 @@ fn source_as_of_is_the_last_good_check_per_source() {
     let demo = source_as_of(&[age("cloud", Some(7), None), age("x", None, None)], &[]);
     assert_eq!((demo.cloud, demo.github), (Some(7), None));
 }
+
+/// The strip of the watch pane says why the cloud was not read (§8.2 "cloud not checked"): the
+/// reason of the newest failed cloud read, only while it is newer than the last good one.
+#[test]
+fn the_reason_of_a_failed_cloud_read_is_the_newest_failure_of_a_cloud_source() {
+    use neil_ui::stage::reach::cloud_why;
+    let age = |id: &str, ok_at: Option<i64>, failed: Option<(i64, &str)>| SourceAge {
+        id: id.into(),
+        ok_at,
+        failed: failed.map(|(t, w)| (t, w.to_string())),
+    };
+    // The cloud and GitHub (ids the config does not know: `cloud`, `github`).
+    let snap = [
+        age("cloud", Some(100), Some((200, "not signed in"))),
+        age("github", Some(100), Some((300, "rate limited"))),
+    ];
+    assert_eq!(cloud_why(&snap, &[]).as_deref(), Some("not signed in"));
+    // A good read after the failure: nothing to say.
+    let snap = [age("cloud", Some(250), Some((200, "not signed in")))];
+    assert_eq!(cloud_why(&snap, &[]), None);
+    // No good read yet, a failure: it is the reason.
+    let snap = [age("cloud", None, Some((50, "no network")))];
+    assert_eq!(cloud_why(&snap, &[]).as_deref(), Some("no network"));
+    assert_eq!(cloud_why(&[], &[]), None);
+}

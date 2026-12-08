@@ -436,6 +436,9 @@ pub struct UiState {
     /// `cloud 12s` and the `stale:` chips from it and `stage_clock`. Written with
     /// `source_ages`, only when it changed.
     pub source_as_of: crate::stage::reach::SourceAsOf,
+    /// Why the newest cloud read failed, when it did (already redacted by the source): the
+    /// words of the watch pane's stale strip (§8.2). `None`: it did not fail.
+    pub source_why_cloud: Option<String>,
     /// Waiting sessions per profile name (WP8, D11), from the board read.
     pub waiting_by_profile: Vec<(String, usize)>,
     /// Round 3 WP10: "since you left", shown once per start above the first selection's

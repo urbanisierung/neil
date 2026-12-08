@@ -697,6 +697,7 @@ pub fn of(st: &UiState, views: &[SessionView], now: i64) -> Queue {
 pub fn refresh(st: &mut UiState, views: &[SessionView], now: i64) -> bool {
     let view = |id: &SessionId| views.iter().find(|v| &v.facts.id == id).cloned();
     crate::stage::handoff::settle(st, &view, now);
+    crate::stage::commit::attach_settle(st);
     let q = of(st, views, now);
     let changed = *st.stage.queue != q;
     if changed {

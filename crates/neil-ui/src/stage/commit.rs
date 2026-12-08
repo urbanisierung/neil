@@ -70,8 +70,8 @@
 //!   place; the lines after it are the task. A draft without a listed repository or
 //!   without a task starts nothing: a start from a task alone would guess the rest.
 use super::{
-    ActKind, Confirm, Dialog, Field, FieldUse, Layer, ObjectRef, Press, Sent, StageAction, act,
-    answer, keys, lens, reach, recover,
+    ActKind, Confirm, Dialog, Field, FieldUse, Layer, Notice, ObjectRef, Press, Sent, StageAction,
+    act, answer, keys, lens, reach, recover,
 };
 use crate::{
     Cmd, ReduceCtx, UiState,
@@ -186,10 +186,38 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
             vec![]
         }
         Confirm::ShellWithCommand => shell_with_command(st, &id, ctx),
-        Confirm::Attach => vec![Cmd::FollowCloud(id, neil_orchestrator::CloudFollow::Attach)],
+        Confirm::Attach => {
+            // Claude answers later: the login is marked unavailable (`attach_settle`).
+            st.stage_vm.attach_tried = (ctx.view)(&id).map(|v| v.profile);
+            vec![Cmd::FollowCloud(id, neil_orchestrator::CloudFollow::Attach)]
+        }
         Confirm::EndShell(n) => end_shell(st, &id, n),
         Confirm::ArchiveRows(_) => vec![],
     }
+}
+
+/// §17 row 22: the login of an attach in flight was marked unavailable (the board read
+/// brought `attach_unavailable`): `Not attached — {reason}. Nothing changed.` is said once
+/// and the key is gone for that login ([`offered`] reads the same list). Nothing else
+/// changes. Writes only when it says something.
+pub fn attach_settle(st: &mut UiState) {
+    let refused = (st.stage_vm.attach_tried.as_deref())
+        .is_some_and(|p| st.attach_unavailable.iter().any(|u| u == p));
+    if refused {
+        st.stage_vm.attach_tried = None;
+        st.stage_vm.notice = Some(Notice::NotAttached {
+            reason: super::ATTACH_REFUSED.into(),
+        });
+    }
+}
+
+/// The attach command failed with `why` (the orchestrator's own reason): the same notice.
+/// The app calls it with the error of `Cmd::FollowCloud(_, Attach)`.
+pub fn attach_failed(st: &mut UiState, why: &str) {
+    st.stage_vm.attach_tried = None;
+    st.stage_vm.notice = Some(Notice::NotAttached {
+        reason: why.trim().to_string(),
+    });
 }
 
 /// The shell-tab chords of a hosted session (§10 "Shell tabs"; the stated case of I7, by

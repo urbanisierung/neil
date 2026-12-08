@@ -29,6 +29,9 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 /// The age clock's period (`stage::age::STEP`).
 const CLOCK_EVERY: Duration = Duration::from_secs(crate::stage::age::STEP as u64);
 
+/// The demo's [`super::StageSeedFn`] ran (once per process).
+static STAGE_SEEDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -734,15 +737,23 @@ fn read_board(
     let board = view::archive_drawer((h.build)(&shown, filter), &archived);
     // Since when each waits, and which wait for a permission (round 3 §3.3 bucket table).
     let mut perms = std::collections::BTreeSet::new();
+    // The stage's wait of a watched ask counts from Neil's own status event (§3).
+    let stage = narrow.layout == crate::model::LayoutKind::Stage;
+    // A watched ask is not on the board's needs-you list (no terminal prompt): the stage
+    // adds the cloud sessions that wait.
+    let watched_asks = (v.iter())
+        .filter(|s| stage && !s.archived && s.facts.state == "cloud_waiting")
+        .map(|s| &s.facts.id);
     let waits = board
         .needs_me
         .iter()
+        .chain(watched_asks)
         .filter_map(|id| {
             let events = (h.events)(id);
             if crate::needs::is_permission(&events) {
                 perms.insert(id.clone());
             }
-            let t = crate::inbox::waiting_since(&events)?;
+            let t = crate::inbox::wait_since(&events, stage)?;
             Some((id.clone(), t))
         })
         .collect();
@@ -1310,6 +1321,8 @@ fn Main() -> Element {
                             profile: st.profile.clone(),
                             profile_only: st.profile_only,
                             seen_mem: st.seen_mem.clone(),
+                            // The stage adds the waits of its watched asks (§3).
+                            layout: st.layout,
                             ..UiState::default()
                         };
                         (n, st.filter)
@@ -1416,6 +1429,15 @@ fn Main() -> Element {
                     // frame; written only when its value changed. After `rail` and
                     // `attach_unavailable` of the same read.
                     if ui.peek().layout == crate::model::LayoutKind::Stage {
+                        // The demo's first state of the stage, once, with the first board
+                        // read: before it, the reducer forgets a hand-off of a session it
+                        // has no view of (`handoff::settle`).
+                        if let Some(seed) = handle().stage_seed.as_ref()
+                            && !v.is_empty()
+                            && !STAGE_SEEDED.swap(true, std::sync::atomic::Ordering::Relaxed)
+                        {
+                            seed(&mut ui.write().stage, now());
+                        }
                         let q = crate::stage::queue::of(&ui.peek(), &v, rail_now);
                         if *ui.peek().stage.queue != q {
                             ui.write().stage.queue = std::sync::Arc::new(q);
@@ -1492,8 +1514,8 @@ fn Main() -> Element {
                     crate::stage::lens::fit_page(&mut st, win_w, hh);
                     crate::textfield::sync(&mut st, &h.cfg);
                 }
-                // The state's height too: its first value is 0, and the signal may already be
-                // at the window's height (the lens page is made from it).
+                // `UiState::win_h` starts at 0 while the signal starts at the default window
+                // height: a window of that height must still tell the state (the lens page).
                 if *win_h_px.peek() != win_h.round() || (ui.peek().win_h - win_h).abs() > 0.5 {
                     win_h_px.set(win_h.round());
                     ui.write().win_h = win_h;
@@ -1605,6 +1627,13 @@ fn Main() -> Element {
                     );
                     if ui.peek().source_as_of != as_of {
                         ui.write().source_as_of = as_of;
+                    }
+                    let why = crate::stage::reach::cloud_why(
+                        &neil_core::sync_status::snapshot(),
+                        &h.cfg.source,
+                    );
+                    if ui.peek().source_why_cloud != why {
+                        ui.write().source_why_cloud = why;
                     }
                     // Ages between board reads: advanced in memory, written only when what
                     // they print changes (no read, no thread hop).
@@ -2447,6 +2476,9 @@ fn Main() -> Element {
             }
             // claude.ai: the opener takes only a validated link; the toast names the profile.
             if let Cmd::OpenClaude { link, profile, by } = cmd {
+                // Stage layout: the notice of the hand-off says it, a toast would cover the
+                // card; only a page that did not open is told.
+                let stage = ui.peek().layout == crate::model::LayoutKind::Stage;
                 // Starting the browser is a process spawn: off the UI thread.
                 let (open, l) = (h.open.clone(), link.clone());
                 let task =
@@ -2456,7 +2488,11 @@ fn Main() -> Element {
                         Ok(r) => r,
                         Err(e) => Err(e.to_string()),
                     };
-                    ui.write().toast = Some(crate::profiles::opened(&link, &profile, res));
+                    if !(stage && res.is_ok()) {
+                        ui.write().toast = Some(crate::profiles::opened(&link, &profile, res));
+                    }
+                    // The opened item leaves the queue and the counts: one board read.
+                    kick += 1;
                 });
                 continue;
             }
@@ -2661,6 +2697,11 @@ fn Main() -> Element {
                 }
                 _ => None,
             };
+            // Stage layout: an attach that fails says so on the stage (§17 row 22).
+            let attached = matches!(
+                &cmd,
+                Cmd::FollowCloud(_, neil_orchestrator::CloudFollow::Attach)
+            ) && ui.peek().layout == crate::model::LayoutKind::Stage;
             let hold = run_hold.clone();
             let task = h.rt.spawn(exec(h.orch.clone(), h.open.clone(), cmd));
             spawn(async move {
@@ -2675,6 +2716,9 @@ fn Main() -> Element {
                     }
                     Some(id) => crate::stage::answer::not_delivered(&mut ui.write(), &id),
                     None => {}
+                }
+                if let (true, Err(why)) = (attached, &res) {
+                    crate::stage::commit::attach_failed(&mut ui.write(), why);
                 }
                 // Every command reports back: "… ✓" or why nothing happened.
                 if let Some(l) = label {
@@ -3575,7 +3619,11 @@ fn Main() -> Element {
         .map(|v| {
             use crate::brief::{Lists, Load};
             use neil_core::detail::Block;
-            let n = if foot_w() >= crate::model::Layout::WIDE_FROM_PX as f32 {
+            let n = if st.layout == crate::model::LayoutKind::Stage {
+                // The stage's Changed block takes the rows its column has room for
+                // (`stage::cloud_pane`); the pane cuts to what fits.
+                crate::stage::cloud_pane::LISTS_LOADED
+            } else if foot_w() >= crate::model::Layout::WIDE_FROM_PX as f32 {
                 crate::brief::LIST_ROWS_WIDE
             } else {
                 crate::brief::LIST_ROWS
@@ -3683,9 +3731,8 @@ fn Main() -> Element {
         .unwrap_or_else(|| view::empty_fleet(&st.filter, st.query.as_str(), &keymap, &h.cfg));
     // Stage layout: the Line replaces the top bar; no rail, no inspector (phase 1).
     let stage = st.layout == crate::model::LayoutKind::Stage;
-    let line = stage.then(|| {
-        crate::stage::line::fit_line(crate::stage::line::line_vm(&st, None, None), st.win_w)
-    });
+    let line =
+        stage.then(|| crate::stage::line::fit_line(crate::stage::line::line_of(&st), st.win_w));
     // Stage layout (phase 7): the pane or the clear screen, computed once per render (a signal
     // change), never per frame. Only the pane's own session gets the loaded detail and lists.
     let (stage_screen, stage_notice) = if stage {
@@ -3726,7 +3773,7 @@ fn Main() -> Element {
             .stage_vm
             .notice
             .as_ref()
-            .map(|n| n.text(&|t| crate::views::ledger::limits::clock(t, off)));
+            .map(|n| n.parts(&|t| crate::views::ledger::limits::clock(t, off)));
         (
             crate::stage::pane::screen_with(&st, &ctx, &src, st.win_w, st.stage_clock),
             notice,

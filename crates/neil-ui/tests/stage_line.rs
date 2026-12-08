@@ -26,6 +26,8 @@ const NOW: i64 = 1_000_000;
 /// Text that only a question or a command would hold.
 const QUESTION: &str = "Drop the legacy token table?";
 const COMMAND: &str = "rm -rf ./legacy-tokens";
+/// The stored last message of a watched session (§7): on the stage only.
+const LAST_MESSAGE: &str = "Every active token now reads from tokens_v2";
 
 fn session(id: &str, title: &str, light: Light, state: &str, changed: i64) -> SessionView {
     let mut v = view(id, light, state, None);
@@ -361,6 +363,46 @@ fn oldest_is_the_longest_wait_and_gets_the_lower_bound_mark() {
         line_vm(&st, None, None).total_text(),
         "4 waiting · oldest ≥ 4d"
     );
+}
+
+/// A wait of unknown age (no start, or one not older than a clock step) is never `0s`: the
+/// `next` entry drops it and the total's `oldest` ignores it.
+#[test]
+fn a_wait_of_unknown_age_is_never_0s_in_next_and_total() {
+    let mut st = counted(Counts::default());
+    let items = vec![
+        queued(ItemKind::Ask, "a", 0, true),
+        queued(ItemKind::Ask, "b", NOW, true),
+        queued(ItemKind::Ask, "c", NOW - 600, true),
+    ];
+    let counts = Counts {
+        asks: 3,
+        total: 3,
+        ..Default::default()
+    };
+    st.stage.queue = Arc::new(Queue {
+        items: items.clone(),
+        counts,
+        ..Default::default()
+    });
+    let vm = line_vm(&st, None, None);
+    assert_eq!(vm.total_text(), "3 waiting · oldest ≥ 10m");
+    let texts: Vec<_> = vm.next.iter().map(|n| n.text()).collect();
+    assert!(texts.iter().all(|t| !t.contains("0s")), "{texts:?}");
+    assert!(texts.iter().all(|t| !t.contains('≥')), "{texts:?}");
+    // Nothing known at all: the total says no age.
+    st.stage.queue = Arc::new(Queue {
+        items: items[..2].to_vec(),
+        counts: Counts {
+            asks: 2,
+            total: 2,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let vm = line_vm(&st, None, None);
+    assert_eq!(vm.total_text(), "2 waiting");
+    assert!(!aria_label(&vm).contains("0s"));
 }
 
 #[test]
@@ -1131,12 +1173,31 @@ fn equal_states_give_equal_lines_and_the_line_reads_no_clock() {
 
 #[test]
 fn the_line_never_holds_question_or_command_text() {
-    let views = fleet();
+    let mut views = fleet();
+    // A watched ask whose stored last message asks the question (task 8.2).
+    let mut watched = session("w1", "Watched one", Light::Red, "cloud_waiting", NOW - 40);
+    watched.location = neil_core::Location::Cloud;
+    watched.cloud_session_id = Some("session_01DemoWatched".into());
+    watched.facts.status = "exited".into();
+    views.push(watched.clone());
+    assert!(neil_ui::stage::reach::reach(&watched, false).watched());
     let mut st = state(&views);
+    let stored = neil_core::Event {
+        id: 1,
+        session_id: watched.facts.id.clone(),
+        ts: time::OffsetDateTime::from_unix_timestamp(NOW - 40).unwrap(),
+        kind: "session.cloud_status".into(),
+        data: serde_json::json!({
+            "state": "cloud_waiting",
+            "last_message": format!("{LAST_MESSAGE}. {QUESTION}"),
+        }),
+    };
+    let read = neil_ui::stage::watched::away_ask(Some(std::slice::from_ref(&stored)));
+    assert_eq!(read.title(), QUESTION, "the stage reads it");
     // Everywhere a question or a command could reach the state the Line is built from.
     let mut facts = (*st.rail).clone();
     for f in facts.values_mut() {
-        f.cause = format!("{QUESTION} {COMMAND}");
+        f.cause = format!("{QUESTION} {COMMAND} {LAST_MESSAGE}");
         f.branch = Some(COMMAND.into());
     }
     st.rail = Arc::new(facts);
@@ -1146,12 +1207,27 @@ fn the_line_never_holds_question_or_command_text() {
         buf: COMMAND.into(),
         id: views[0].facts.id.clone(),
     };
-    st.source_ages = vec![(format!("cloud: {QUESTION} {COMMAND}"), SourceTone::Failed)];
+    st.source_ages = vec![(
+        format!("cloud: {QUESTION} {COMMAND} {LAST_MESSAGE}"),
+        SourceTone::Failed,
+    )];
+    // With nothing on the stage, and with the watched ask on it.
+    let on = ItemKey::new(ItemKind::Ask, watched.facts.id.to_string());
+    assert!(st.stage.queue.items.iter().any(|i| i.key == on));
     for width in [2400.0, 1440.0, 1024.0, 700.0, 300.0] {
-        let vm = fit_line(line_vm(&st, None, None), width);
-        let dbg = format!("{vm:?} {}", aria_label(&vm));
-        for secret in [QUESTION, COMMAND, "legacy token", "rm -rf"] {
-            assert!(!dbg.contains(secret), "{secret:?} at {width}: {dbg}");
+        for stage in [None, Some(&on)] {
+            let vm = fit_line(line_vm(&st, None, stage), width);
+            let dbg = format!("{vm:?} {}", aria_label(&vm));
+            for secret in [
+                QUESTION,
+                COMMAND,
+                LAST_MESSAGE,
+                "legacy token",
+                "rm -rf",
+                "tokens_v2",
+            ] {
+                assert!(!dbg.contains(secret), "{secret:?} at {width}: {dbg}");
+            }
         }
     }
     let vm = line_vm(&st, None, None);

@@ -299,6 +299,37 @@ fn ids_of(cmds: &[Cmd]) -> BTreeSet<SessionId> {
 // §9.4, §6.5 rule 4: marks and bulk acts
 // ---------------------------------------------------------------------------------------
 
+/// §9.4: a check box that is marked says `marked` in its label; the row's label too.
+#[test]
+fn a_marked_row_says_marked_in_its_box_and_row_labels() {
+    let mut h = H::new(fixture_f());
+    assert!(h.press("alt+s").is_empty());
+    assert!(h.press("space").is_empty());
+    let rows = h.page(S, false);
+    let marked: Vec<_> = rows.iter().filter(|r| r.marked).collect();
+    assert_eq!(marked.len(), 1);
+    for r in &rows {
+        if r.kind != RowKind::Session {
+            continue;
+        }
+        assert_eq!(r.box_label() == "marked", r.marked);
+        assert_eq!(lens::row_aria(r).contains("marked"), r.marked);
+        if !r.marked {
+            assert_eq!(r.box_label(), "not marked");
+        }
+    }
+}
+
+/// §2: with a lens open the mode word is the lens name, not `Triage`.
+#[test]
+fn line_mode_word_is_the_lens_name_while_a_lens_is_open() {
+    use neil_ui::stage::line::line_vm;
+    let mut h = H::new(fixture_f());
+    assert_eq!(line_vm(h.st(), None, None).mode, "Triage");
+    assert!(h.press("alt+s").is_empty());
+    assert_eq!(line_vm(h.st(), None, None).mode, "Sessions");
+}
+
 /// One bulk act on N marked rows is one `Ctrl+Z` entry: N rows are marked, snoozed from
 /// the `.` list (and archived by `a`, `Ctrl+Enter`), and one `Ctrl+Z` takes the act back
 /// for all N.
@@ -669,6 +700,62 @@ fn a_watched_row_offers_no_stream_or_send_action() {
     assert!(matches!(&row, ObjectRef::Session(id) if !h.watched(id)));
     h.press("alt+enter");
     assert_eq!(h.object(), Some(row));
+}
+
+/// §7.3: `Enter` on a watched row of the Sessions lens opens the watch pane (a Focus stage:
+/// the mode word is `Focus`, the pane has its strip and state block); `Esc` is the lens
+/// again with the row selected; `Alt+Enter` on the pane is the hand-off to claude.ai, and
+/// the pane has no key of a terminal or a send route.
+#[test]
+fn enter_on_a_watched_row_opens_the_watch_pane_and_esc_comes_back() {
+    let mut h = H::new(fixture_f2());
+    h.press("alt+s");
+    // The rows of phase 10b are not one per session (title rows, folds) and Needs you is
+    // first: `j` until the selected row is a watched session that is no queue item (the
+    // hand-off of a watched ask goes on to the next item, §7.4).
+    let on_watched = |h: &H| match h.selected(S) {
+        Some(RowId::Object(ObjectRef::Session(id)))
+            if h.watched(&id)
+                && !(h.st().stage.queue.items.iter()).any(|i| i.key.id == id.as_str()) =>
+        {
+            Some(id)
+        }
+        _ => None,
+    };
+    let mut steps = 0;
+    while on_watched(&h).is_none() {
+        assert!(steps < 2000, "F2 is mostly cloud");
+        h.press("j");
+        steps += 1;
+    }
+    let id = on_watched(&h).expect("a watched row");
+    h.press("enter");
+    assert_eq!(h.object(), Some(ObjectRef::Session(id.clone())));
+    assert_eq!(h.st().stage_vm.kind, StageKind::Focus);
+    assert_eq!(neil_ui::stage::line::line_of(h.st()).mode, "Focus");
+    let vm = h.read(|st, ctx| neil_ui::stage::pane::screen(st, ctx, 1440.0, h.fx.now));
+    let Some(neil_ui::stage::pane::StageScreen::Pane(p)) = vm else {
+        panic!("a pane");
+    };
+    assert!(p.strip.is_some() && p.state.is_some(), "the watch pane");
+    assert_eq!(p.head.position, "1");
+    let caps: Vec<&str> = p.actions.chips.iter().map(|c| c.cap.as_str()).collect();
+    for no in ["t", "i", "f", "b", "o", "Shift+X", "Alt+T", "Shift+O"] {
+        assert!(!caps.contains(&no), "{no} in {caps:?}");
+    }
+    // `Alt+Enter` opens the page (a command), and the pane stays.
+    if caps.contains(&"Alt+Enter") {
+        let out = h.press("alt+enter");
+        assert!(!out.is_empty(), "the hand-off");
+        assert_eq!(h.object(), Some(ObjectRef::Session(id.clone())));
+    }
+    h.press("esc");
+    assert_eq!(h.object(), Some(ObjectRef::Lens(S)));
+    assert_eq!(
+        h.selected(S),
+        Some(RowId::Object(ObjectRef::Session(id))),
+        "remembered"
+    );
 }
 
 // ---------------------------------------------------------------------------------------
@@ -4846,4 +4933,25 @@ fn stuck_by_neils_own_rule_is_stuck_in_the_head_the_row_and_the_peek() {
     assert_eq!(peek.state, "stuck · waiting 3h 0m");
     assert_eq!(peek.verdict, "", "never \"Working.\"");
     assert_eq!(peek.reason_words, "no event for 3h");
+}
+
+/// A resize from 3 columns to 1 (§4.1, §9.1): one paging offset, so the page is found
+/// again for the new room: the selected row stays on screen and the column is full.
+#[test]
+fn width_class_change_repages_and_fills_the_column() {
+    let mut h = H::new(fixture_f());
+    h.press("alt+s");
+    // Wide: 3 columns of 10 lines; go to a later page.
+    lens::set_page(&mut h.fx.state, S, 10 * LENS_LINE_PX, 3);
+    h.press("pagedown");
+    assert!(lens::window(h.st(), S).cols.len() == 3 && h.vm(S, false).offset > 0);
+    let sel = h.selected(S).expect("a selection");
+    // Compact: one column of 33 lines.
+    lens::set_page(&mut h.fx.state, S, 33 * LENS_LINE_PX, 1);
+    let vm = h.vm(S, true);
+    let col: Vec<&LensRowVm> = vm.columns.iter().flatten().collect();
+    assert_eq!(vm.columns.len(), 1);
+    assert!(col.iter().any(|r| r.selected), "selection on screen");
+    assert_eq!(vm.selected, Some(sel));
+    assert!(col.len() >= 25, "a full column: {}", col.len());
 }

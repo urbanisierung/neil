@@ -606,6 +606,61 @@ fn main() {
             }
         }
     }
+    // Activity (PLAN 8.1, stage-spec §7.2): one window of 500 events with its head, as a
+    // `PgDn` makes it. The rows are built on data change, not here.
+    {
+        use neil_ui::stage::{activity, reach::SourceAsOf};
+        let now = 1_700_000_000i64;
+        let events: Vec<neil_core::Event> = (0..500i64)
+            .map(|i| neil_core::Event {
+                id: i,
+                session_id: "s1".parse().unwrap(),
+                ts: time::OffsetDateTime::from_unix_timestamp(now - 50_000 + i * 60).unwrap(),
+                kind: ["session.cloud_status", "pr.pushed", "pr.commented"][i as usize % 3].into(),
+                data: serde_json::json!({
+                    "state": if i % 2 == 0 { "cloud_busy" } else { "cloud_waiting" },
+                    "number": 482, "head_sha": "a3f91c2d00aa", "new": 2,
+                }),
+            })
+            .collect();
+        let rows = activity::rows(&activity::ActivitySrc {
+            events: &events,
+            commits: &[],
+            state: "cloud_waiting",
+            cloud_checked: None,
+            hand_off: None,
+            first_seen: None,
+            now,
+            linked: true,
+        });
+        assert_eq!(rows.len(), 500);
+        let as_of = SourceAsOf {
+            cloud: Some(now - 12),
+            github: Some(now - 41),
+        };
+        let window = |off: usize| {
+            activity::activity_vm(&rows, off, 16, as_of, now, activity::Archived::No, None)
+        };
+        let vm = window(240);
+        assert!(
+            vm.rows.len() == 16 && vm.head == "cloud 12s ago · github 41s ago",
+            "{} rows, head {:?}",
+            vm.rows.len(),
+            vm.head
+        );
+        let mut off = 0;
+        checks.push((
+            "activity window @500 events",
+            median(
+                || {
+                    off = activity::page_down(off, 16, rows.len());
+                    std::hint::black_box(window(off));
+                },
+                200,
+            ),
+            Duration::from_micros(100),
+        ));
+    }
     let mut bad = false;
     for (name, got, budget) in checks {
         let ok = got <= budget;
