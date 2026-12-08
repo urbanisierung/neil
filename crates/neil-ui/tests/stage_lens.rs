@@ -1,4 +1,4 @@
-//! The lens reducer (stage-spec §9.1, §9.3, §9.4, §12.4; PLAN task 10.1): marks and bulk
+//! The lens reducer (stage-spec §9.1, §9.3, §9.4, §12.4; PLAN tasks 10.1, 10.2): marks and bulk
 //! acts, the start of the selection, the column flow, and the lens side of I7, I8 and
 //! I19. Every test drives the real reducer (`neil_ui::stage::event`) on fixtures F and F2.
 //! The fuzz of I7 over the lens start states is in `stage_safety.rs`
@@ -20,7 +20,10 @@ use neil_ui::{
         keys::{LensKind, Scope},
         lens::{self, LensRow, RowId},
     },
-    view::{LENS_LINE_PX, lens_window},
+    view::{
+        LENS_HEAD, LENS_LINE_PX, lens_page_back, lens_page_next, lens_page_start, lens_reveal,
+        lens_window,
+    },
 };
 use stage_fixture::*;
 use std::{
@@ -644,4 +647,186 @@ fn no_line_lost_or_doubled_under_paging() {
         (last.cols.len(), last.cols[0].clone(), last.end),
         (1, 1990..2000, 2000)
     );
+}
+
+/// Paging with group heads (property, task 10.2): no row is lost or doubled; a head is
+/// never the last line of a column while a row follows it (but alone at the start of a
+/// column that has no room for the next row); a page on and a page back undo each
+/// other; `lens_reveal` keeps the offset while the row is on its page and else gives a
+/// page that holds it.
+#[test]
+fn page_back_and_forward_round_trip_and_heads_keep_their_first_row() {
+    let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+    for case in 0..1500 {
+        let n = rng.below(300) as usize;
+        let tall = rng.below(4) == 0;
+        let mut lines: Vec<u8> = (0..n)
+            .map(|_| match rng.below(10) {
+                9 if tall => 1 + rng.below(3) as u8,
+                _ => 1,
+            })
+            .collect();
+        // A head is followed by a row at least.
+        for i in 0..n {
+            if rng.below(7) == 0 && (i == 0 || lines[i - 1] & LENS_HEAD == 0) {
+                lines[i] = 1 | LENS_HEAD;
+            }
+        }
+        let height = rng.below(1100) as u32;
+        let cols = 1 + rng.below(4) as usize;
+        let what = format!("case {case}: n={n} height={height} cols={cols}");
+        let page = |o| lens_window(&lines, o, height, cols);
+
+        let (mut offset, mut starts, mut seen) = (0, vec![], vec![]);
+        while offset < n {
+            let w = page(offset);
+            starts.push(offset);
+            for c in &w.cols {
+                assert!(c.start < c.end, "{what}: an empty column");
+                let last = c.end - 1;
+                assert!(
+                    lines[last] & LENS_HEAD == 0 || c.end == n || c.len() == 1,
+                    "{what}: head {last} ends column {c:?}"
+                );
+                seen.extend(c.clone());
+            }
+            offset = w.end;
+        }
+        assert_eq!(seen, (0..n).collect::<Vec<_>>(), "{what}: lost or doubled");
+
+        for (i, o) in starts.iter().copied().enumerate() {
+            let next = lens_page_next(&lines, o, height, cols);
+            let back = lens_page_back(&lines, o, height, cols);
+            assert_eq!(
+                next,
+                *starts.get(i + 1).unwrap_or(&o),
+                "{what}: next of {o}"
+            );
+            assert_eq!(back, starts[i.saturating_sub(1)], "{what}: back of {o}");
+            if next != o {
+                let b = lens_page_back(&lines, next, height, cols);
+                assert_eq!(b, o, "{what}: PgDn PgUp from {o}");
+            }
+            if back != o {
+                let f = lens_page_next(&lines, back, height, cols);
+                assert_eq!(f, o, "{what}: PgUp PgDn from {o}");
+            }
+        }
+        // From any offset (the rows changed under it) one page gives a page start.
+        for _ in 0..8.min(n) {
+            let o = rng.below(n as u64) as usize;
+            let row = rng.below(n as u64) as usize;
+            for to in [
+                lens_page_next(&lines, o, height, cols),
+                lens_page_back(&lines, o, height, cols),
+            ] {
+                assert!(to == o || starts.contains(&to), "{what}: {o} -> {to}");
+            }
+            assert_eq!(
+                starts[starts.partition_point(|s| *s <= row) - 1],
+                lens_page_start(&lines, row, height, cols),
+                "{what}: the page of row {row}"
+            );
+            let to = lens_reveal(&lines, o, row, height, cols);
+            let held = |o: usize| (o..page(o).end).contains(&row);
+            assert!(held(to), "{what}: row {row} not shown from {to}");
+            assert_eq!(to == o, held(o), "{what}: reveal moved {o} -> {to}");
+        }
+        assert_eq!(lens_page_back(&lines, n + 9, height, cols), {
+            *starts.last().unwrap_or(&0)
+        });
+    }
+}
+
+/// The selection drives the window (§9.1, §12.4): after every movement key the selected
+/// row is on the page; `End` selects the last row; `PgDn` then `PgUp` gives the offset
+/// back; the offset stays while the selection moves inside the page.
+#[test]
+fn the_selection_is_always_in_the_window() {
+    let mut h = H::new(fixture_f());
+    h.press("alt+s l");
+    let at = |h: &H| {
+        let sel = h.selected(S);
+        let rows = h.rows(S);
+        rows.iter()
+            .position(|r| r.id() == sel)
+            .expect("a selection")
+    };
+    let shown = |h: &H| {
+        let (w, at) = (lens::window(h.st(), S), at(h));
+        let offset = lens::state(h.st(), S).map_or(0, |s| s.offset);
+        assert_eq!(w.cols.first().map(|c| c.start), Some(offset));
+        assert!((offset..w.end).contains(&at), "row {at} not in {w:?}");
+        offset
+    };
+    let n = h.rows(S).len();
+    assert!(n > 400, "fixture F has rows to page: {n}");
+    // Before the window said its room: the page of §9.3.
+    assert_eq!(lens::window(h.st(), S).cols.len(), 4);
+    assert_eq!(lens::window(h.st(), S).end, 160);
+    shown(&h);
+    // Two columns of 30 lines.
+    lens::set_page(&mut h.fx.state, S, 30 * LENS_LINE_PX, 2);
+    assert_eq!(shown(&h), 0);
+
+    // `PgDn` to the end, `PgUp` back: the same offsets.
+    let mut down = vec![0];
+    loop {
+        h.press("pagedown");
+        let o = shown(&h);
+        if Some(&o) == down.last() {
+            break;
+        }
+        down.push(o);
+    }
+    assert!(down.len() > 2, "{down:?}");
+    let last = (0..n).rfind(|i| h.rows(S)[*i].id().is_some()).unwrap();
+    assert_eq!(at(&h), last, "PgDn on the last page: the last row");
+    for o in down.iter().rev().skip(1) {
+        h.press("pageup");
+        assert_eq!(shown(&h), *o);
+    }
+    h.press("pageup");
+    // `PgUp` on the first page: the first row that can be selected (a fold line here).
+    let top = h.rows(S).iter().find_map(LensRow::id);
+    assert_eq!((shown(&h), h.selected(S)), (0, top));
+
+    // `End`: the last row, on the last page.
+    h.press("end");
+    assert_eq!((at(&h), shown(&h)), (last, *down.last().unwrap()));
+    // A step inside the page keeps the offset; a step out of it moves the page.
+    let o = shown(&h);
+    let mut moved = false;
+    for _ in 0..70 {
+        h.press("k");
+        let (to, a) = (shown(&h), at(&h));
+        assert!(to == o || a < o, "the offset moved under row {a}");
+        moved |= to != o;
+    }
+    assert!(moved);
+
+    // Any movement key, in any order, with the room changing.
+    let keys = [
+        "j", "k", "down", "up", "end", "pagedown", "pageup", "shift+j", "shift+k", "l", "h",
+        "space",
+    ];
+    let mut rng = Rng(0xA076_1D64_78BD_642F);
+    for i in 0..200 {
+        if i % 25 == 0 {
+            let (lines, cols) = (1 + rng.below(6) as u32, 1 + rng.below(3) as usize);
+            lens::set_page(&mut h.fx.state, S, lines * LENS_LINE_PX, cols);
+            shown(&h);
+        }
+        let k = keys[rng.below(keys.len() as u64) as usize];
+        let before = (shown(&h), at(&h));
+        h.press(k);
+        let after = (shown(&h), at(&h));
+        assert!(h.object() == Some(ObjectRef::Lens(S)), "{k} left the lens");
+        if before.1 == after.1 && !["pagedown", "pageup", "l", "h"].contains(&k) {
+            assert_eq!(
+                before.0, after.0,
+                "{k}: the offset moved, the selection not"
+            );
+        }
+    }
 }

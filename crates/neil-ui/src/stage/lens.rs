@@ -39,7 +39,11 @@ use super::{
     ActKind, Confirm, DotRow, LensId, ObjectRef, StageAction, act, answer, keys::Scope,
     queue::ItemKind, reach, recover,
 };
-use crate::{Cmd, ReduceCtx, UiState, bulk::Batch};
+use crate::{
+    Cmd, ReduceCtx, UiState,
+    bulk::Batch,
+    view::{self, LENS_HEAD, LENS_LINE_PX, LensWindow},
+};
 use neil_core::SessionId;
 use neil_orchestrator::OverlayEdit;
 use std::collections::BTreeSet;
@@ -86,6 +90,24 @@ impl LensRow {
     }
 }
 
+/// The room of the list of a lens: the height of a column in px and the columns. The
+/// window sets it ([`set_page`]); before that it is the page of §9.3, 4 columns of 40
+/// lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Page {
+    pub height: u32,
+    pub cols: usize,
+}
+
+impl Default for Page {
+    fn default() -> Self {
+        Page {
+            height: 40 * LENS_LINE_PX,
+            cols: 4,
+        }
+    }
+}
+
 /// The state of one lens, kept in memory for the run (§2.2).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LensState {
@@ -99,6 +121,8 @@ pub struct LensState {
     pub opened: Option<ObjectRef>,
     /// The one paging offset (§9.1): the first row drawn (`view::lens_window`).
     pub offset: usize,
+    /// The room the offset pages by.
+    pub page: Page,
 }
 
 /// The lens of the pane in focus.
@@ -407,6 +431,75 @@ pub(super) fn archive_text(ids: &[SessionId], st: &UiState, ctx: &ReduceCtx) -> 
     }
 }
 
+/// The lines of `rows` for `view::lens_window`: every row is one 24 px line (§9.1); a
+/// group head carries [`LENS_HEAD`].
+pub fn lines(rows: &[LensRow]) -> Vec<u8> {
+    (rows.iter())
+        .map(|r| match r {
+            LensRow::Head { .. } => 1 | LENS_HEAD,
+            _ => 1,
+        })
+        .collect()
+}
+
+fn paging(st: &UiState, lens: LensId) -> (usize, Page) {
+    state(st, lens).map_or((0, Page::default()), |s| (s.offset, s.page))
+}
+
+/// The page of `lens` as drawn: the rows of each column.
+pub fn window(st: &UiState, lens: LensId) -> LensWindow {
+    let (offset, p) = paging(st, lens);
+    view::lens_window(&lines(&rows(st, lens)), offset, p.height, p.cols)
+}
+
+/// The window found room for `cols` columns of `height` px. The offset moves only when
+/// the selection is not on its page any more.
+pub fn set_page(st: &mut UiState, lens: LensId, height: u32, cols: usize) {
+    let page = Page { height, cols };
+    if paging(st, lens).1 != page {
+        state_mut(st, lens).page = page;
+        show(st, lens);
+    }
+}
+
+/// The selection drives the window (§9.1): after a key that moved the selection or
+/// changed the rows, the offset is the one that shows the selected row. It stays while
+/// the row is on its page. Never run for a frame.
+fn show(st: &mut UiState, lens: LensId) {
+    let rows = rows(st, lens);
+    let (offset, p) = paging(st, lens);
+    let at = selected_at(st, lens, &rows).unwrap_or(0);
+    let to = view::lens_reveal(&lines(&rows), offset, at, p.height, p.cols);
+    if to != offset {
+        state_mut(st, lens).offset = to;
+    }
+}
+
+/// `PgDn` / `PgUp`: the offset goes one page on or back and the selection to the first
+/// row of that page that can be selected. On the last page `PgDn` selects the last row,
+/// on the first page `PgUp` the first. A page back and a page on undo each other.
+fn page(st: &mut UiState, lens: LensId, down: bool) {
+    let rows = rows(st, lens);
+    let lines = lines(&rows);
+    let (offset, p) = paging(st, lens);
+    let to = if down {
+        view::lens_page_next(&lines, offset, p.height, p.cols)
+    } else {
+        view::lens_page_back(&lines, offset, p.height, p.cols)
+    };
+    let mut stops = (0..rows.len()).filter(|i| rows[*i].id().is_some());
+    let row = match (to == offset, down) {
+        (true, true) => stops.next_back(),
+        (true, false) => stops.next(),
+        (false, _) => stops.clone().find(|i| *i >= to).or(stops.next_back()),
+    };
+    let Some(row) = row else { return };
+    let s = state_mut(st, lens);
+    s.offset = to;
+    s.selected = rows[row].id();
+    show(st, lens);
+}
+
 /// Moves the selection by `by` rows that can be selected (`isize::MAX`: the last row);
 /// it stays at an end. Returns the row left and the row reached.
 fn step(st: &mut UiState, lens: LensId, by: isize) -> Option<(LensRow, LensRow)> {
@@ -418,6 +511,7 @@ fn step(st: &mut UiState, lens: LensId, by: isize) -> Option<(LensRow, LensRow)>
     let pos = stops.iter().position(|i| *i == at)?;
     let to = stops[pos.saturating_add_signed(by).min(stops.len() - 1)];
     state_mut(st, lens).selected = rows[to].id();
+    show(st, lens);
     Some((rows[at].clone(), rows[to].clone()))
 }
 
@@ -440,6 +534,8 @@ pub(super) fn key(
         step(st, lens, -1);
     } else if is(&act::ROW_END) {
         step(st, lens, isize::MAX);
+    } else if is(&act::PAGE_DOWN) || is(&act::PAGE_UP) {
+        page(st, lens, is(&act::PAGE_DOWN));
     } else if is(&act::FOLD) || is(&act::UNFOLD) {
         if let Some(LensRow::Fold { key, .. }) = row {
             let s = state_mut(st, lens);
@@ -448,6 +544,7 @@ pub(super) fn key(
             } else {
                 s.unfolded.remove(&key);
             }
+            show(st, lens);
         }
     } else if is(&act::MARK) {
         let ids = match row {
