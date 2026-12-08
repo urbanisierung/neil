@@ -16,9 +16,9 @@ use neil_ui::{
     Action, Cmd, KeyChord, Mode, ReduceCtx,
     bulk::Batch,
     stage::{
-        self, ActKind, Confirm, Input, Layer, LensId, ObjectRef, StageKind,
+        self, ActKind, Click, Confirm, Input, Layer, LensId, ObjectRef, StageKind,
         keys::{LensKind, Scope},
-        lens::{self, Layout, LensRow, LensRowVm, LensVm, RowId, RowKind, Sort},
+        lens::{self, Layout, LensRow, LensRowVm, LensVm, Pointer, RowId, RowKind, Sort},
     },
     view::{
         LENS_HEAD, LENS_LINE_PX, lens_page_back, lens_page_next, lens_page_start, lens_reveal,
@@ -123,6 +123,28 @@ impl H {
             out.extend(stage::event(state, ev, &ctx, *now_ms));
         }
         out
+    }
+
+    /// A pointer click on a row of the lens in focus; the commands it gave.
+    fn click(&mut self, row: &RowId, p: Pointer) -> Vec<Cmd> {
+        let H {
+            fx,
+            cfg,
+            now_ms,
+            index,
+        } = self;
+        let Fixture { views, state, .. } = &mut *fx;
+        let view = |id: &SessionId| index.get(id).map(|i| views[*i].clone());
+        let ctx = ReduceCtx {
+            cfg,
+            guard: &|_| None,
+            has_decision: &|_| false,
+            view: &view,
+            screen: &|_| None,
+            now: *now_ms / 1000,
+        };
+        let c = Click::Lens(row.clone(), p);
+        stage::event(state, Input::Click(&c), &ctx, *now_ms)
     }
 
     /// A reader's context: the views, no guard, no screen.
@@ -1492,7 +1514,7 @@ fn labels_say_marked_and_a_lens_has_a_lock_bar_and_an_archive_confirm() {
     assert!(c.text.starts_with("Archive "), "{}", c.text);
     assert_eq!(c.caps.len(), 2);
     assert!(vm.lock.is_none());
-    h.press("escape");
+    h.press("esc");
     h.press("x");
     let lock = h
         .vm(S, false)
@@ -1504,4 +1526,238 @@ fn labels_say_marked_and_a_lens_has_a_lock_bar_and_an_archive_confirm() {
         lock.text
     );
     assert_eq!(lock.caps, ["esc", "ctrl+z", "ctrl+shift+space"]);
+}
+
+// ---------------------------------------------------------------------------------------
+// §12.4 pointer (task 10.6) and the scenario replays S10, S16, S25 (§19.1, rubric §2)
+// ---------------------------------------------------------------------------------------
+
+const BOX: Pointer = Pointer {
+    shift: false,
+    double: false,
+    on_box: true,
+};
+const CLICK: Pointer = Pointer {
+    shift: false,
+    double: false,
+    on_box: false,
+};
+const SHIFT: Pointer = Pointer {
+    shift: true,
+    double: false,
+    on_box: false,
+};
+const DOUBLE: Pointer = Pointer {
+    shift: false,
+    double: true,
+    on_box: false,
+};
+
+/// The cost of keys by rubric §2: a chord with 0 or 1 modifier is 1, with 2 or more 1.5.
+fn key_cost(keys: &str) -> f64 {
+    keys.split_whitespace()
+        .map(|k| match k.matches('+').count() {
+            0 | 1 => 1.0,
+            _ => 1.5,
+        })
+        .sum()
+}
+
+/// A click is 1, plus 1 when the hand leaves the keyboard for it (`aim`); `Shift`+click
+/// follows a click, so the hand is on the pointer already (§19.1).
+fn click_cost(aim: bool) -> f64 {
+    1.0 + f64::from(u8::from(aim))
+}
+
+fn stale_ids(h: &mut H, n: usize) -> Vec<SessionId> {
+    // Backdate rows one at a time until the stale fold holds `n` (the queue takes its
+    // sessions first, and some quiet rows are not stale for other reasons).
+    let fold = |h: &H| {
+        (h.rows(S).into_iter())
+            .find_map(|r| match r {
+                LensRow::Fold { key, ids, .. } if key.ends_with("/stale") => Some(ids),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    for id in h.sessions(S) {
+        if fold(h).len() >= n {
+            break;
+        }
+        let now = h.fx.now;
+        std::sync::Arc::make_mut(&mut h.fx.state.rail)
+            .get_mut(&id)
+            .unwrap()
+            .last_change = now - 20 * 86_400;
+        stage::lens::refresh(&mut h.fx.state);
+    }
+    fold(h)
+}
+
+/// Confirm, then `Ctrl+Enter`: the archive command and one new undo entry.
+fn archive_confirmed(h: &mut H, want: &BTreeSet<SessionId>, cost: &mut f64) {
+    let undo = h.st().stage_vm.undo.len();
+    assert!(h.press("a").is_empty(), "`a` only opens the confirm");
+    *cost += key_cost("a");
+    let vm = h.vm(S, false);
+    let c = vm.confirm.expect("archive asks first");
+    assert!(c.text.contains("keep running"), "{}", c.text);
+    assert!(
+        c.text
+            .starts_with(&format!("Archive {} sessions in Neil?", want.len()))
+    );
+    let out = h.press("ctrl+enter");
+    *cost += key_cost("ctrl+enter");
+    let [Cmd::Batch(Batch::Archive(ids))] = &out[..] else {
+        panic!("{out:?}");
+    };
+    assert_eq!(&ids.iter().cloned().collect::<BTreeSet<_>>(), want);
+    assert_eq!(h.st().stage_vm.undo.len(), undo + 1, "one entry for all");
+    assert_eq!(h.st().stage_vm.undo.last().unwrap().act, ActKind::Archived);
+    assert!(h.marks(S).is_empty(), "the marks are used up");
+}
+
+/// S10 on F: `Alt+S`, click the box of the stale fold (2), `a`, `Ctrl+Enter` = 5.
+#[test]
+fn s10_replay_archive_the_stale_fold_costs_5() {
+    let mut h = H::new(fixture_f());
+    h.press("alt+s");
+    let old = stale_ids(&mut h, 8);
+    // The first board read after the change.
+    stage::lens::refresh(&mut h.fx.state);
+    let mut cost = key_cost("alt+s");
+    let fold = (h.rows(S).into_iter())
+        .find_map(|r| match r {
+            LensRow::Fold { key, ids, .. } if key.ends_with("/stale") => Some((key, ids)),
+            _ => None,
+        })
+        .expect("a stale fold");
+    assert_eq!(fold.1.iter().collect::<BTreeSet<_>>(), old.iter().collect());
+    let before = h.st().stage_vm.undo.len();
+    assert!(h.click(&RowId::Fold(fold.0.clone()), BOX).is_empty());
+    cost += click_cost(true);
+    assert_eq!(h.marks(S).len(), 8);
+    assert_eq!(h.selected(S), Some(RowId::Fold(fold.0)));
+    assert_eq!(h.st().stage_vm.undo.len(), before, "a click is no act");
+    archive_confirmed(&mut h, &old.into_iter().collect(), &mut cost);
+    assert_eq!(cost, 5.0);
+}
+
+/// S16 on F: `Alt+S` = 1; the lens is on the stage with its head.
+#[test]
+fn s16_replay_the_state_mix_costs_1() {
+    let mut h = H::new(fixture_f());
+    let cost = key_cost("alt+s");
+    assert!(h.press("alt+s").is_empty());
+    assert_eq!(h.object(), Some(ObjectRef::Lens(S)));
+    assert!(
+        !h.vm(S, false).head.summary.is_empty(),
+        "the state mix is shown"
+    );
+    assert_eq!(cost, 1.0);
+}
+
+/// The first 8 rows of the list are sessions, next to each other (S25 on F2).
+fn eight_in_a_row(h: &H) -> (Vec<RowId>, BTreeSet<SessionId>) {
+    let rows = h.rows(S);
+    let at = rows.iter().position(|r| r.session().is_some()).unwrap();
+    let run = &rows[at..at + 8];
+    assert!(
+        run.iter().all(|r| r.session().is_some()),
+        "next to each other"
+    );
+    (
+        run.iter().filter_map(LensRow::id).collect(),
+        run.iter().filter_map(|r| r.session().cloned()).collect(),
+    )
+}
+
+/// S25 on F2: click the first row (2), `Shift`+click the last (1), `a`, `Ctrl+Enter` = 5.
+#[test]
+fn s25_replay_pointer_range_costs_5() {
+    let mut h = H::new(fixture_f2());
+    h.press("alt+s");
+    let (ids, want) = eight_in_a_row(&h);
+    let mut cost = 0.0;
+    assert!(h.click(&ids[0], CLICK).is_empty());
+    cost += click_cost(true);
+    assert!(h.marks(S).is_empty(), "a click only selects");
+    assert_eq!(h.selected(S), Some(ids[0].clone()));
+    assert!(h.click(&ids[7], SHIFT).is_empty());
+    cost += click_cost(false);
+    assert_eq!(h.marks(S).into_iter().collect::<BTreeSet<_>>(), want);
+    archive_confirmed(&mut h, &want, &mut cost);
+    assert_eq!(cost, 5.0);
+}
+
+/// S25 with the keyboard only: `Space`, `Shift+Down` × 7, `a`, `Ctrl+Enter` = 10; the
+/// same end state as the pointer.
+#[test]
+fn s25_replay_keyboard_only_costs_10() {
+    let mut h = H::new(fixture_f2());
+    h.press("alt+s");
+    let (_, want) = eight_in_a_row(&h);
+    let keys = format!("space{}", " shift+down".repeat(7));
+    let mut cost = key_cost(&keys);
+    assert!(h.press(&keys).is_empty());
+    assert_eq!(h.marks(S).into_iter().collect::<BTreeSet<_>>(), want);
+    archive_confirmed(&mut h, &want, &mut cost);
+    assert_eq!(cost, 10.0);
+}
+
+/// §12.4 pointer: click selects, the box marks and unmarks (a fold's box all in it),
+/// `Shift`+click marks the range either way, a double click opens like `Enter`; nothing
+/// leaves Neil and archive still wants its confirm.
+#[test]
+fn the_pointer_selects_marks_ranges_and_opens() {
+    let mut h = H::new(fixture_f2());
+    h.press("alt+s");
+    let rows = h.rows(S);
+    let ids: Vec<RowId> = rows
+        .iter()
+        .filter(|r| r.session().is_some())
+        .filter_map(LensRow::id)
+        .collect();
+    // The box marks and unmarks; the row is selected.
+    assert!(h.click(&ids[2], BOX).is_empty());
+    assert_eq!(h.marks(S).len(), 1);
+    assert_eq!(h.selected(S), Some(ids[2].clone()));
+    let page = h.page(S, false);
+    let r = page
+        .iter()
+        .find(|r| r.id.as_ref() == Some(&ids[2]))
+        .unwrap();
+    assert!(r.marked && lens::row_aria(r).contains("marked"));
+    h.click(&ids[2], BOX);
+    assert!(h.marks(S).is_empty());
+    // A range up from the selection marks both ends and what lies between.
+    h.click(&ids[5], CLICK);
+    h.click(&ids[3], SHIFT);
+    assert_eq!(h.marks(S).len(), 3);
+    assert_eq!(h.selected(S), Some(ids[3].clone()));
+    // Esc clears the marks (§9.4).
+    h.press("esc");
+    assert!(h.marks(S).is_empty());
+    // A double click opens the row on the stage, as Enter does; Esc comes back to it.
+    let out = h.click(&ids[4], DOUBLE);
+    assert!(out.is_empty());
+    let RowId::Object(o) = ids[4].clone() else {
+        panic!()
+    };
+    assert_eq!(h.object(), Some(o));
+    h.press("esc");
+    assert_eq!(h.object(), Some(ObjectRef::Lens(S)));
+    assert_eq!(h.selected(S), Some(ids[4].clone()));
+    // Whatever the pointer did, nothing was sent.
+    for p in [CLICK, BOX, SHIFT] {
+        assert!(h.click(&ids[1], p).is_empty());
+    }
+    h.press("esc");
+    assert!(h.marks(S).is_empty());
+    // A click while the archive confirm is up changes nothing.
+    h.click(&ids[0], BOX);
+    h.press("a");
+    h.click(&ids[1], BOX);
+    assert_eq!(h.marks(S).len(), 1);
+    assert!(h.vm(S, false).confirm.is_some());
 }

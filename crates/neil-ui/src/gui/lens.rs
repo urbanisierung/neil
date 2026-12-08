@@ -5,23 +5,26 @@
 //! One `LensPane` component for every lens (PLAN.md rule 4): rows, folds and heads are
 //! branches of one row, the peek is one block with a hosted and a watched branch. It draws
 //! the page the model made (`LensVm.columns`), never the list; nothing here runs per frame.
-//! Node budget (§9.3, 1,400 at 4 × 40 lines and a peek): a session row is 6 nodes
-//! (row, mark, title and its text, end cell and its text), 7 when marked.
+//! Node budget (§9.3, 1,400 at 4 × 40 lines and a peek): a session row is 7 nodes
+//! (row, check box, mark, title and its text, end cell and its text).
 //!
 //! The pane frame (phase 7) renders it for an `ObjectRef::Lens` pane, sets the page of
 //! the lens from the pane size on a resize ([`crate::stage::lens::set_page`]), builds the
 //! [`LensVm`] after a key or a board read, and feeds a [`LensEvent`] back as a stage key
 //! or a click.
 use crate::rail::Mark;
-use crate::stage::lens::{LensRowVm, LensVm, PeekFollow, PeekVm, RowId, RowKind, STATES, row_aria};
+use crate::stage::lens::{
+    LensRowVm, LensVm, PeekFollow, PeekVm, Pointer, RowId, RowKind, STATES, row_aria,
+};
 use dioxus::prelude::*;
 use std::{cell::RefCell, rc::Rc, time::Instant};
 
 /// What the person did in the pane.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LensEvent {
-    /// A click on a row or a fold line.
-    Row(RowId),
+    /// A click on a row or a fold line, with what the pointer did (§12.4). The model
+    /// ([`crate::stage::Click::Lens`]) decides what it means.
+    Row(RowId, Pointer),
     /// A click on a chip of the action row: its first key, as the registry writes it.
     Key(String),
 }
@@ -173,14 +176,53 @@ fn LensLine(row: LensRowVm, onevent: EventHandler<LensEvent>) -> Element {
         if row.selected { " sel" } else { "" },
         if row.marked { " marked" } else { "" },
     );
-    let pick = {
-        let id = row.id.clone();
-        move |_| {
-            if let Some(id) = id.clone() {
-                onevent.call(LensEvent::Row(id));
-            }
+    // Mapping only: the modifier, the box and the second click go to the model.
+    let send = move |id: Option<RowId>, p: Pointer| {
+        if let Some(id) = id {
+            onevent.call(LensEvent::Row(id, p));
         }
     };
+    let pick = {
+        let id = row.id.clone();
+        move |e: MouseEvent| {
+            let shift = e.modifiers().shift();
+            send(
+                id.clone(),
+                Pointer {
+                    shift,
+                    ..Pointer::default()
+                },
+            );
+        }
+    };
+    let open = {
+        let id = row.id.clone();
+        move |_| {
+            send(
+                id.clone(),
+                Pointer {
+                    double: true,
+                    ..Pointer::default()
+                },
+            )
+        }
+    };
+    let toggle = {
+        let id = row.id.clone();
+        move |e: MouseEvent| {
+            e.stop_propagation();
+            let shift = e.modifiers().shift();
+            send(
+                id.clone(),
+                Pointer {
+                    shift,
+                    on_box: true,
+                    double: false,
+                },
+            );
+        }
+    };
+    let box_label = if row.marked { "marked" } else { "not marked" };
     if row.kind == RowKind::Head {
         let counts = row.counts.unwrap_or_default();
         return rsx! {
@@ -197,8 +239,15 @@ fn LensLine(row: LensRowVm, onevent: EventHandler<LensEvent>) -> Element {
     }
     let end = row.end();
     rsx! {
-        div { class: "{cls}", role: "treeitem", aria_label: "{label}", onclick: pick,
-            if row.marked { span { class: "check" } }
+        div { class: "{cls}", role: "treeitem", aria_label: "{label}", onclick: pick, ondoubleclick: open,
+            span {
+                class: if row.marked { "check on" } else { "check" },
+                role: "checkbox",
+                aria_checked: "{row.marked}",
+                aria_label: "{box_label}",
+                onclick: toggle,
+                ondoubleclick: |e: MouseEvent| e.stop_propagation(),
+            }
             if row.kind == RowKind::Fold {
                 span { class: if row.open { "chev chev-down" } else { "chev chev-right" } }
             } else if let Some(m) = row.mark {
@@ -483,7 +532,9 @@ mod tests {
         );
         press(&mut st, "alt+g");
         check("another lens", draw(&mut st, LensId::Queue), &mut doc);
+        // `Alt+S` starts at the first row (§9.1); the same row as before is three down.
         press(&mut st, "alt+s");
+        press(&mut st, "j j j");
         press(&mut st, "enter");
         press(&mut st, "esc");
         let back = draw(&mut st, LensId::Sessions);

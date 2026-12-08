@@ -983,20 +983,7 @@ pub(super) fn key(
             state_mut(st, lens).marks.extend(ids.into_iter().flatten());
         }
     } else if is(&act::ROW_OPEN) || is(&act::GO_TYPE) {
-        let Some(LensRow::Object(o)) = row else {
-            return Some(vec![]);
-        };
-        // I19: no "go type in it" on a row with no stream.
-        let can = match &session {
-            Some(id) => reach_of(st, id, ctx).is_some_and(|r| offered(action, r)),
-            None => is(&act::ROW_OPEN),
-        };
-        if can {
-            let s = state_mut(st, lens);
-            s.selected = Some(RowId::Object(o.clone()));
-            s.opened = Some(o.clone());
-            super::open(st, o);
-        }
+        open_row(st, lens, row, action, ctx);
     } else if is(&act::ARCHIVE) || is(&act::ARCHIVE_MARKED) {
         // §10: `a` only opens its confirm, with the rows it is about.
         let ids = if is(&act::ARCHIVE_MARKED) {
@@ -1036,6 +1023,92 @@ pub(super) fn key(
         return Some(cmds);
     }
     Some(vec![])
+}
+
+/// `Enter` / `Alt+Enter` on `row` (§12.4): an object row opens on the stage and is the
+/// row `Esc` comes back to (§9.1).
+fn open_row(
+    st: &mut UiState,
+    lens: LensId,
+    row: Option<LensRow>,
+    action: &'static StageAction,
+    ctx: &ReduceCtx,
+) {
+    let Some(LensRow::Object(o)) = row else {
+        return;
+    };
+    let session = match &o {
+        ObjectRef::Session(id) => Some(id.clone()),
+        _ => None,
+    };
+    // I19: no "go type in it" on a row with no stream.
+    let can = match &session {
+        Some(id) => reach_of(st, id, ctx).is_some_and(|r| offered(action, r)),
+        None => *action == act::ROW_OPEN,
+    };
+    if can {
+        let s = state_mut(st, lens);
+        s.selected = Some(RowId::Object(o.clone()));
+        s.opened = Some(o.clone());
+        super::open(st, o);
+    }
+}
+
+/// What the pointer did on a row (§12.4): the modifier and the part of the row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pointer {
+    /// `Shift` was down: the rows from the selection to this one are marked.
+    pub shift: bool,
+    /// The second click of a double click: the row opens, as with `Enter`.
+    pub double: bool,
+    /// The click was on the check box: the row's mark toggles (a fold's: all in it).
+    pub on_box: bool,
+}
+
+/// The sessions a row stands for: a fold's rows, a session row's session.
+fn row_sessions(r: &LensRow) -> Vec<SessionId> {
+    match r {
+        LensRow::Fold { ids, .. } => ids.clone(),
+        LensRow::Object(ObjectRef::Session(id)) => vec![id.clone()],
+        _ => vec![],
+    }
+}
+
+/// A click on a row of the lens in focus (§12.4). It selects the row; the check box
+/// toggles its mark; `Shift` marks the rows from the selection to it; a double click
+/// opens it. It only moves the selection and the marks, and opens a row: nothing leaves
+/// Neil (I1, I7), archive stays `a` and `Ctrl+Enter`. Returns whether the lens took it.
+pub(super) fn click(st: &mut UiState, row: &RowId, p: Pointer, ctx: &ReduceCtx) -> bool {
+    let Some(lens) = lens_in_focus(st) else {
+        return false;
+    };
+    // A confirm is answered with its own keys.
+    if (st.stage_vm.pane()).is_some_and(|p| p.input.confirm.is_some()) {
+        return true;
+    }
+    let b = sync(st, lens);
+    let Some(to) = b.rows.iter().position(|r| r.id().as_ref() == Some(row)) else {
+        return false;
+    };
+    let from = selected_at(st, lens, &b.rows);
+    let s = state_mut(st, lens);
+    s.selected = Some(row.clone());
+    if p.shift {
+        let (a, z) = from.map_or((to, to), |f| (f.min(to), f.max(to)));
+        s.marks.extend(b.rows[a..=z].iter().flat_map(row_sessions));
+    } else if p.on_box {
+        let ids = row_sessions(&b.rows[to]);
+        if ids.iter().all(|id| s.marks.contains(id)) {
+            s.marks.retain(|m| !ids.contains(m));
+        } else {
+            s.marks.extend(ids);
+        }
+    }
+    show(st, lens);
+    if p.double && !p.shift && !p.on_box {
+        open_row(st, lens, Some(b.rows[to].clone()), &act::ROW_OPEN, ctx);
+    }
+    true
 }
 
 // ---------------------------------------------------------------------------------------

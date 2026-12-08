@@ -561,6 +561,8 @@ pub enum Click {
     /// A row of the open `.` list (§12.3): the row is chosen, the list stays open, and
     /// `Enter` directly after it presses the row's key.
     DotRow(usize),
+    /// A row of the lens in focus (§12.4): select, check box, `Shift` range, double click.
+    Lens(lens::RowId, lens::Pointer),
 }
 
 /// One event for the stage reducer.
@@ -654,6 +656,11 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
         }
         // Task 7.4 gives the keyboard to the terminal (T4); for T3 it is a click (F4).
         // `DotRow`: the row was chosen above.
+        Input::Click(Click::Lens(row, p)) => {
+            lens::click(st, row, *p, ctx);
+            note_event(st, PrevEvent::NonText);
+            vec![]
+        }
         Input::Click(Click::Terminal | Click::DotRow(_)) => {
             note_event(st, PrevEvent::NonText);
             vec![]
