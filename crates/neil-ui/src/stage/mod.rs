@@ -40,11 +40,13 @@
 //! the hand-off, the opened state, the cloud check and its limiter ([`handoff`],
 //! [`CLOUD_CHECK_MS`], `Cmd::CloudCheck`; 6.4), the stage
 //! without an item ([`clear`]; 6.5), `Ctrl+Enter` in a terminal (`StageVm::commit_held`,
-//! `termkeys::stage_route`; 6.6) and the `.` list ([`dot_rows`], `StageVm::dot_row`; 6.7).
+//! `termkeys::stage_route`; 6.6), the `.` list and the why view ([`dot`]: [`dot_rows`],
+//! `StageVm::dot_row`, [`why`]; 6.7) and the fields of `f` and `b` ([`commit`]; 6.7).
 pub mod age;
 pub mod answer;
 pub mod clear;
 pub mod commit;
+pub mod dot;
 pub mod fit;
 pub mod handoff;
 pub mod keys;
@@ -57,6 +59,7 @@ use crate::termkeys::{StageRoute, stage_route};
 use crate::{Cmd, KeyChord, Mode, ReduceCtx, UiState, lineedit::LineEdit, shells::TermTab};
 pub use answer::{Card, CardNote, Dialog, Layer, Sent};
 pub use commit::{confirm_text, open_dialog};
+pub use dot::{Why, note as dot_note, why};
 use keys::{FieldKind, LensKind, ObjectKind, Scope, StageAction, Stray, act};
 use neil_core::SessionId;
 use queue::{ItemKey, ItemKind};
@@ -218,13 +221,15 @@ pub enum FieldUse {
     /// `i` on a hosted ask or a handled hosted item: `Cmd::SendLine` through the guard
     /// issued at the `Ctrl+Enter` press.
     Reply,
-    /// `f` on a hosted session, follow up….
+    /// `f` on a hosted session, follow up…: text into the session, by the route of the
+    /// reply.
     FollowUp,
     /// `i` on a run-locally request: the result of the command.
     Result,
-    /// `f` on a pull request, a run or a failed watched session: start a session on it….
+    /// `f` on a pull request, a run or a failed watched session: start a session on it…
+    /// (`Cmd::Spawn`; a new session, not a send route).
     StartSession,
-    /// `b` browser check…: the URL.
+    /// `b` browser check…: the URL (`Cmd::Narro`).
     BrowserCheck,
     /// `e`: the personal note. Inside Neil; saved by `Enter`, one `Ctrl+Z` entry.
     Note,
@@ -267,6 +272,8 @@ pub struct PaneInput {
     /// the input state they go when the pane shows another object: "the draft is kept
     /// until the item leaves".
     pub drafts: Vec<Field>,
+    /// The why view is shown (`w`, [`why`]): `w` and `Esc` hide it.
+    pub why: bool,
 }
 
 /// A rectangle on the stage that shows one object (§2).
@@ -493,6 +500,9 @@ pub struct StageVm {
     /// The chosen row of the open `.` list, an index into [`dot_rows`]. `None`: no row is
     /// chosen (the list opens like that), `Enter` does nothing.
     pub dot_row: Option<usize>,
+    /// The event before was `Up`, `Down` or a click on a row of the open `.` list: the
+    /// only time `Enter` there acts (§12.3). Every other event but the clock ends it.
+    pub dot_armed: bool,
     /// The drafts of the dialogs (§9.7: `Esc` closes a dialog, "the draft is kept"). In
     /// memory only; a dialog that committed has none.
     pub drafts: Vec<(Dialog, LineEdit)>,
@@ -610,10 +620,15 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
     }
     answer::forget_left(st, ctx);
     recover::still_handled(st, ctx);
-    if matches!(ev, Input::Click(_)) {
+    // §12.3: `Enter` in the `.` list acts only directly after `Up`, `Down` or a click on a
+    // row. Every event but the clock is "the event before" the next one.
+    let dot_armed = !matches!(ev, Input::Tick) && std::mem::take(&mut st.stage_vm.dot_armed);
+    if let Input::Click(c) = ev {
         // The pointer is the person: a layer closes, a hand-off is over (F2), and the
-        // notice goes (§11: until the next act).
-        if st.stage_vm.layer.is_some() {
+        // notice goes (§11: until the next act). A click on a row of the `.` list chooses
+        // the row and keeps the list.
+        let on_row = matches!(c, Click::DotRow(i) if dot::click(st, *i, ctx));
+        if !on_row && st.stage_vm.layer.is_some() {
             st.stage_vm.layer = None;
         }
         end_hand_off(st);
@@ -624,7 +639,7 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
             chord,
             typed,
             repeat,
-        } => key(st, chord, typed, repeat, ctx, now_ms),
+        } => key(st, chord, typed, repeat, dot_armed, ctx, now_ms),
         Input::Click(Click::Row(id)) => {
             open(st, ObjectRef::Session(id.clone()));
             // F4, and R1: on the pane that has the focus now.
@@ -632,7 +647,7 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
             vec![]
         }
         // Task 7.4 gives the keyboard to the terminal (T4); for T3 it is a click (F4).
-        // `DotRow`: task 6.7 chooses the row and keeps the list open.
+        // `DotRow`: the row was chosen above.
         Input::Click(Click::Terminal | Click::DotRow(_)) => {
             note_event(st, PrevEvent::NonText);
             vec![]
@@ -661,6 +676,12 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
         // A focus loss changes nothing (F1). The clock ended a hold above.
         Input::FocusLoss | Input::Tick => vec![],
     });
+    // The `.` list opens with no row chosen: a list that closed keeps none.
+    let vm = &mut st.stage_vm;
+    if vm.layer != Some(Layer::DotList) && (vm.dot_row.is_some() || vm.dot_armed) {
+        vm.dot_row = None;
+        vm.dot_armed = false;
+    }
     out
 }
 
@@ -806,9 +827,9 @@ fn restore(st: &mut UiState, snap: StageSnapshot, ctx: &ReduceCtx) {
 /// The rows of the `.` list of the object in focus (§12.3), in the order drawn: every key
 /// that acts on the object in its state with its words, no answer key and no `Enter`
 /// send. `Enter` on a chosen row presses that row's key: an outside act opens its confirm
-/// or its field. Task 6.7.
-pub fn dot_rows(_st: &UiState, _ctx: &ReduceCtx) -> Vec<DotRow> {
-    vec![]
+/// or its field. The list ends with [`dot_note`]. Task 6.7 ([`dot`]).
+pub fn dot_rows(st: &UiState, ctx: &ReduceCtx) -> Vec<DotRow> {
+    dot::rows(st, ctx)
 }
 
 /// What has the keyboard, as a registry scope: a terminal, else an open layer, else the
@@ -834,6 +855,11 @@ pub fn scope(st: &UiState, ctx: &ReduceCtx) -> Scope {
     if p.input.locked.is_some() {
         return Scope::Locked;
     }
+    pane_scope(st, p, ctx)
+}
+
+/// The scope of the object a pane shows, with no layer, field, confirm or lock over it.
+fn pane_scope(st: &UiState, p: &Pane, ctx: &ReduceCtx) -> Scope {
     match &p.object {
         ObjectRef::Lens(l) => Scope::Lens {
             kind: l.kind(),
@@ -890,6 +916,9 @@ fn live_kind(st: &UiState, o: &ObjectRef, ctx: &ReduceCtx) -> ObjectKind {
             ObjectKind::RunLocally
         } else if asks && r.answer == reach::Answer::Away {
             ObjectKind::WatchedAsk
+        } else if commit::failed(&v) && commit::start_on(st, o, ctx).is_some() {
+            // §7.6: `f` start a session on its PR…, only when one can start.
+            ObjectKind::WatchedFailed
         } else {
             ObjectKind::WatchedSession
         };
@@ -914,6 +943,8 @@ pub(crate) struct Press<'a> {
     pub sel: Option<AnswerKey>,
     /// The reducer's clock at the key.
     pub now_ms: i64,
+    /// The event before was `Up`, `Down` or a click on a row of the `.` list (§12.3).
+    pub dot_armed: bool,
 }
 
 /// One key-down: the registry says what the chord is in the scope that has the keyboard.
@@ -922,6 +953,7 @@ fn key(
     chord: &KeyChord,
     typed: Option<&str>,
     repeat: bool,
+    dot_armed: bool,
     ctx: &ReduceCtx,
     now_ms: i64,
 ) -> Vec<Cmd> {
@@ -959,6 +991,7 @@ fn key(
         // `Enter` gets it here and sends it.
         sel: (st.stage_vm.pane_mut()).and_then(|p| p.input.selection.take()),
         now_ms,
+        dot_armed,
     };
     let out = run_key(st, scope, &k, ctx);
     // The key is the event before the next one (T3), on the pane that has the focus now.
@@ -978,8 +1011,7 @@ fn run_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Vec<Cm
         return out;
     }
     if st.stage_vm.layer.is_some() {
-        layer_key(st, scope, action, k);
-        return vec![];
+        return layer_key(st, scope, action, k, ctx);
     }
     if let Some(out) = commit::field_key(st, action, k, ctx) {
         return out;
@@ -992,6 +1024,18 @@ fn run_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Vec<Cm
     if k.repeat && !action.repeats() {
         return vec![];
     }
+    act_on(st, scope, action, k, ctx)
+}
+
+/// The action of a key of the scope that has the keyboard, with no layer and no field
+/// open: a key-down ([`run_key`]), or the key of a row of the `.` list ([`dot::enter`]).
+fn act_on(
+    st: &mut UiState,
+    scope: Scope,
+    action: &'static StageAction,
+    k: &Press,
+    ctx: &ReduceCtx,
+) -> Vec<Cmd> {
     if *action == act::NEXT_ITEM {
         // §6.5 rule 3: `Down` on a handled item goes back to the queue; it skips nothing.
         if st.stage_vm.pane().is_none_or(|p| p.handled.is_none()) {
@@ -1028,6 +1072,10 @@ fn esc(st: &mut UiState, ctx: &ReduceCtx) {
         if i.confirm.take().is_some() || i.locked.take().is_some() || i.note.take().is_some() {
             return;
         }
+        // The why view is a layer of the pane too.
+        if std::mem::take(&mut i.why) {
+            return;
+        }
     }
     // §6.5 rule 3: the way back to an answered item shows it in the handled state.
     if back(st, ctx) {
@@ -1038,11 +1086,18 @@ fn esc(st: &mut UiState, ctx: &ReduceCtx) {
 /// A key while a [`Layer`] has the keyboard (a dialog reads its own keys first,
 /// [`commit::dialog_key`]). Phase 5 models a layer as open or closed:
 /// `Esc` closes it, the chord that opened it closes it, another layer's chord and a lens
-/// chord replace it. Every other key is used up: text for its field, a row move, an
-/// `Enter` on a row that phases 6 and 10 give a meaning. Nothing here answers (I1).
-fn layer_key(st: &mut UiState, scope: Scope, action: Option<&'static StageAction>, k: &Press) {
+/// chord replace it. The `.` list has its rows ([`dot`]): `Up` `Down` choose, `Enter`
+/// presses the key of a chosen row. Every other key is used up: text for its field, a row
+/// move, an `Enter` on a row that phase 10 gives a meaning. Nothing here answers (I1).
+fn layer_key(
+    st: &mut UiState,
+    scope: Scope,
+    action: Option<&'static StageAction>,
+    k: &Press,
+    ctx: &ReduceCtx,
+) -> Vec<Cmd> {
     let Some(layer) = st.stage_vm.layer else {
-        return;
+        return vec![];
     };
     let Some(action) = action else {
         if k.repeat {
@@ -1053,13 +1108,20 @@ fn layer_key(st: &mut UiState, scope: Scope, action: Option<&'static StageAction
             st.stage_vm.layer = None;
             answer::stray(st, scope, k);
         }
-        return;
+        return vec![];
     };
     if k.repeat && !action.repeats() {
-        return;
+        return vec![];
     }
     if *action == act::BACK {
         st.stage_vm.layer = None;
+    } else if *action == act::DOT_UP {
+        dot::move_row(st, -1, ctx);
+    } else if *action == act::DOT_DOWN {
+        dot::move_row(st, 1, ctx);
+    } else if *action == act::DOT_ENTER {
+        // §12.3: only on a chosen row, only directly after `Up`, `Down` or a click.
+        return dot::enter(st, k.dot_armed, k, ctx);
     } else if let Some(l) = Layer::opened_by(action) {
         st.stage_vm.layer = (l != layer).then_some(l);
     } else if *action == act::NEW_SESSION {
@@ -1068,6 +1130,7 @@ fn layer_key(st: &mut UiState, scope: Scope, action: Option<&'static StageAction
         st.stage_vm.layer = None;
         open(st, ObjectRef::Lens(lens));
     }
+    vec![]
 }
 
 /// An event that is no key still counts for T3 (`prev`) and ends a selection (R1): a

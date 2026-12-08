@@ -39,6 +39,26 @@
 //!   (`Action::LocalReturn`): onto the clipboard, with the session's page on claude.ai
 //!   opened and the audit line (lengths only). Neil has no route that writes into a
 //!   cloud session.
+//! - **Follow up… on a hosted session** (task 6.7) is text into the session: it leaves by
+//!   the guarded send route of the reply (`Cmd::SendLine`, the guard issued at the
+//!   `Ctrl+Enter` press), and like a reply it turns the answer keys of a pending question
+//!   off. Classic has no one-field follow-up for a session that runs (its "follow-up"
+//!   opens the new-session wizard for a session that ended); the registry gives `f` here
+//!   a send route (`needs: send`), so it is no new session. With no guard nothing leaves.
+//! - **Start a session on it…** (`f` on a pull request, a run, a failed watched session
+//!   with a pull request; §7.5: "a new session, not a send route") has one field: the
+//!   task. `Ctrl+Enter` emits classic's `Cmd::Spawn`, in the shape the spawn wizard gives
+//!   it: the repository of the object, accepted only when the spawn wizard lists it
+//!   (`next_steps::prefilled_wizard`); for a session the place and the login it ran with
+//!   (as classic's follow-up); every other choice is left to the spawn path's own
+//!   defaults (the profile's `default_location`, its agent). The stage guesses nothing,
+//!   and the orchestrator checks the request as it checks every spawn. The field opens
+//!   with one line that names the object ([`StartOn::note`]; for a session classic's
+//!   follow-up note), which the person sees and may edit; that line alone is no task.
+//! - **Browser check…** (`b`) is classic's Narro check (`Cmd::Narro`, the UI test) on the
+//!   URL in the field, which opens with the last URL checked for the session. It exists
+//!   only while `integrations.narro` is on: else `b` opens nothing. A draft that is no
+//!   single word (a URL has no blank) starts nothing.
 //! - **A confirm holds no command text** (I10 keeps it off every surface but the card):
 //!   the `Shift+S` confirm says what will happen, the card shows the command.
 //! - **Dialogs**: phase 6 has one draft per dialog and no fields yet (the menu, task 9.2,
@@ -60,6 +80,8 @@ use crate::{
 use neil_core::SessionId;
 use neil_orchestrator::handoff::{self, Capture, LocalRequest, Route};
 
+use super::queue::ItemKind;
+
 /// The run-locally request of a watched session, as the board read found it; `None` once
 /// the person skipped it.
 pub(super) fn request<'a>(st: &'a UiState, id: &SessionId) -> Option<&'a LocalRequest> {
@@ -72,7 +94,7 @@ pub(super) fn request<'a>(st: &'a UiState, id: &SessionId) -> Option<&'a LocalRe
 // ---------------------------------------------------------------------------------------
 
 /// The confirm a key of the object opens (§10, the `Shift` keys and `a`).
-fn confirm_of(a: &StageAction) -> Option<Confirm> {
+pub(super) fn confirm_of(a: &StageAction) -> Option<Confirm> {
     [
         (&act::ARCHIVE, Confirm::Archive),
         (&act::TERMINATE, Confirm::Terminate),
@@ -92,7 +114,7 @@ fn confirm_of(a: &StageAction) -> Option<Confirm> {
 /// - Skip, shell with the command: the request is still there.
 /// - Attach: `reach.attach` is `offered` (§10; never while Neil's own process runs, never
 ///   for a login that is marked unavailable).
-fn offered(st: &UiState, c: &Confirm, id: &SessionId, ctx: &ReduceCtx) -> bool {
+pub(super) fn offered(st: &UiState, c: &Confirm, id: &SessionId, ctx: &ReduceCtx) -> bool {
     let Some(v) = (ctx.view)(id) else {
         return false;
     };
@@ -317,10 +339,12 @@ pub fn confirm_text(st: &UiState, ctx: &ReduceCtx) -> Option<String> {
 // Fields
 // ---------------------------------------------------------------------------------------
 
-/// The field a key of the object opens. `f` and `b` are task 6.7; `e` is [`open_note`].
+/// The field a key of a session opens, empty or with its draft. `e` is [`open_note`],
+/// `b` [`open_browser_check`], `f` start a session on it… [`open_start`].
 pub(super) fn field_of(a: &StageAction) -> Option<FieldUse> {
     [
         (&act::REPLY, FieldUse::Reply),
+        (&act::FOLLOW_UP, FieldUse::FollowUp),
         (&act::RESULT, FieldUse::Result),
     ]
     .into_iter()
@@ -330,6 +354,12 @@ pub(super) fn field_of(a: &StageAction) -> Option<FieldUse> {
 /// Opens the field in the pane in focus, with the draft the pane kept for it. The key
 /// only opens: nothing leaves.
 pub(super) fn open_field(st: &mut UiState, what: FieldUse) {
+    open_with(st, what, String::new);
+}
+
+/// Opens field `what` in the pane in focus with the draft the pane kept, else with
+/// `text` in it.
+fn open_with(st: &mut UiState, what: FieldUse, text: impl FnOnce() -> String) {
     let Some(p) = st.stage_vm.pane_mut() else {
         return;
     };
@@ -339,9 +369,124 @@ pub(super) fn open_field(st: &mut UiState, what: FieldUse) {
         Some(at) => i.drafts.remove(at),
         None => Field {
             what,
-            buf: LineEdit::new(what != FieldUse::Note),
+            buf: LineEdit::with_text(&text(), what != FieldUse::Note),
         },
     });
+}
+
+/// Whether browser checks are on (`integrations.narro`), as classic's `NarroTest` asks.
+pub(super) fn browser_checks_on(ctx: &ReduceCtx) -> bool {
+    (ctx.cfg.integrations.narro.as_ref()).is_some_and(|n| n.enabled)
+}
+
+/// `b`: the browser check… field of a hosted session, with the last URL checked for it
+/// (as classic's `Mode::Narro`). Nothing opens while browser checks are off. The key
+/// only opens: nothing runs.
+pub(super) fn open_browser_check(st: &mut UiState, id: &SessionId, ctx: &ReduceCtx) {
+    if !browser_checks_on(ctx) {
+        return;
+    }
+    let last = st.narro_url.get(id).cloned().unwrap_or_default();
+    open_with(st, FieldUse::BrowserCheck, || last);
+}
+
+/// What `f` start a session on it… starts on (module doc).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct StartOn {
+    /// `owner/name`, a repository the spawn wizard lists.
+    repo: neil_core::RepoSlug,
+    /// A watched session: where it ran. Else the spawn path's default.
+    place: Option<neil_core::Location>,
+    /// The login the new session runs with; `None`: the active one.
+    profile: Option<String>,
+    /// The line the field opens with: which object the task is about. Titles and
+    /// numbers only, never question, comment or command text.
+    pub(super) note: String,
+}
+
+/// A watched session that failed, or whose pull request has failed checks (§7.6). The
+/// status of Neil's own launcher says nothing about a watched session and is not read.
+pub(super) fn failed(v: &neil_board::SessionView) -> bool {
+    v.facts.state == "cloud_failed" || v.prs.iter().any(|p| p.light == neil_core::Light::Red)
+}
+
+/// What a new session on `o` would start on. `None`: nothing can start (no pull request,
+/// no repository, a repository the spawn wizard does not list), so `f` opens nothing
+/// and the `.` list has no row for it (§2.1 key rule).
+pub(super) fn start_on(st: &UiState, o: &ObjectRef, ctx: &ReduceCtx) -> Option<StartOn> {
+    let listed = |repo: &str, place| {
+        crate::next_steps::prefilled_wizard(ctx.cfg, repo, place).and(repo.parse().ok())
+    };
+    let known = |p: &str| neil_core::config::profile(ctx.cfg, p).is_some();
+    let active = || Some(st.profile.clone()).filter(|p| !p.is_empty());
+    match o {
+        // Its pull request: the one whose checks failed, else the first.
+        ObjectRef::Session(id) => {
+            let v = (ctx.view)(id)?;
+            let red = v.prs.iter().find(|p| p.light == neil_core::Light::Red);
+            let pr = red.or(v.prs.first())?;
+            Some(StartOn {
+                repo: listed(&pr.repo, Some(v.location))?,
+                place: Some(v.location),
+                profile: Some(v.profile.clone()).filter(|p| known(p)).or_else(active),
+                note: crate::next_steps::follow_up_note(&v),
+            })
+        }
+        ObjectRef::Pr(id) | ObjectRef::Run(id) => {
+            let (kind, word) = match o {
+                ObjectRef::Pr(_) => (ItemKind::Pr, "Pull request"),
+                _ => (ItemKind::Run, "Workflow run"),
+            };
+            let q = &st.stage.queue.items;
+            let item = q.iter().find(|i| i.kind == kind && i.key.id == *id)?;
+            let title: String = (item.title.chars())
+                .filter(|c| !c.is_control())
+                .take(80)
+                .collect();
+            Some(StartOn {
+                repo: listed(&item.repo, None)?,
+                place: None,
+                profile: Some(item.profile.clone())
+                    .filter(|p| known(p))
+                    .or_else(active),
+                note: format!("{word} {id}: {title}"),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// `f` on a pull request, a run or a failed watched session: the start a session on it…
+/// field, with the line that names the object. The key only opens: nothing starts.
+pub(super) fn open_start(st: &mut UiState, ctx: &ReduceCtx) {
+    let Some(o) = st.stage_vm.pane().map(|p| p.object.clone()) else {
+        return;
+    };
+    if let Some(t) = start_on(st, &o, ctx) {
+        open_with(st, FieldUse::StartSession, || format!("{}\n", t.note));
+    }
+}
+
+/// `Ctrl+Enter` in the start a session on it… field (T1): classic's new-session command
+/// with the draft as the task. The line the field opened with is no task alone.
+fn start_session(st: &mut UiState, o: &ObjectRef, text: &str, ctx: &ReduceCtx) -> Vec<Cmd> {
+    let Some(t) = start_on(st, o, ctx) else {
+        return vec![];
+    };
+    let task = text.trim();
+    if task.is_empty() || task == t.note.trim() {
+        return vec![];
+    }
+    // As the wizard does when it is done.
+    let by = t.profile.clone().unwrap_or_else(|| st.profile.clone());
+    crate::recents::note(&mut st.recent_repos, &by, t.repo.as_str());
+    vec![Cmd::Spawn(neil_orchestrator::SpawnRequest {
+        repo: Some(t.repo),
+        task: task.to_string(),
+        location: t.place,
+        profile: t.profile,
+        ..Default::default()
+    })]
 }
 
 /// `e`: the note field of the session, with the note it has (as classic's `EditNote`), or
@@ -446,16 +591,16 @@ pub(super) fn field_key(
         return None;
     }
     let (what, text) = (f.what, f.buf.text.clone());
-    let ObjectRef::Session(id) = p.object.clone() else {
-        return Some(vec![]);
+    let object = p.object.clone();
+    let out = match object {
+        // A new session on a pull request or a run: the object is no session.
+        _ if what == FieldUse::StartSession => start_session(st, &object, &text, ctx),
+        ObjectRef::Session(id) if *action == act::NOTE_SAVE => {
+            return Some(save_note(st, &id, text, ctx));
+        }
+        ObjectRef::Session(id) if !text.trim().is_empty() => send(st, what, &id, text, ctx),
+        _ => vec![],
     };
-    if *action == act::NOTE_SAVE {
-        return Some(save_note(st, &id, text, ctx));
-    }
-    if text.trim().is_empty() {
-        return Some(vec![]);
-    }
-    let out = send(st, what, &id, text, ctx);
     if !out.is_empty()
         && let Some(p) = st.stage_vm.pane_mut()
     {
@@ -474,8 +619,9 @@ fn send(
     ctx: &ReduceCtx,
 ) -> Vec<Cmd> {
     match what {
-        // The guard is issued now, at this press, for the session in the pane.
-        FieldUse::Reply => {
+        // The guard is issued now, at this press, for the session in the pane. A follow-up
+        // goes the same way (module doc).
+        FieldUse::Reply | FieldUse::FollowUp => {
             let Some(guard) = (ctx.guard)(id) else {
                 return vec![];
             };
@@ -506,10 +652,22 @@ fn send(
             out.extend(answer::open_claude(st, id, None, ctx));
             out
         }
-        // Task 6.7: follow up…, start a session on it…, browser check…, the note.
-        FieldUse::FollowUp | FieldUse::StartSession | FieldUse::BrowserCheck | FieldUse::Note => {
-            vec![]
+        // Classic's check (`Mode::Narro` at `Enter`): the URL as typed, remembered for the
+        // next check of this session. The orchestrator checks it against the allowed hosts.
+        FieldUse::BrowserCheck => {
+            let url = text.trim();
+            if !browser_checks_on(ctx) || url.chars().any(char::is_whitespace) {
+                return vec![];
+            }
+            st.narro_url.insert(id.clone(), url.to_string());
+            vec![Cmd::Narro {
+                id: id.clone(),
+                kind: neil_narro::CheckKind::UiTest,
+                url: url.to_string(),
+            }]
         }
+        // Neither leaves here: [`start_session`], [`save_note`].
+        FieldUse::StartSession | FieldUse::Note => vec![],
     }
 }
 

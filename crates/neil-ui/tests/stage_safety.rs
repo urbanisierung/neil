@@ -5278,7 +5278,6 @@ const FIELD_CASES: &[(Scope, &str, FieldUse)] = &[
 /// plain `Enter` (a new line) stay in it, whatever is typed; only `Ctrl+Enter` sends, by
 /// a new key-down, and what it sends is the draft.
 #[test]
-#[ignore = "red until task 6.7: the two `f` rows of FIELD_CASES (follow up…); the rest is green since 6.2"]
 fn outside_effect_fields_send_by_ctrl_enter_only() {
     const DRAFT: &str = "ship it after the review";
     for &(sc, open, what) in FIELD_CASES {
@@ -5353,7 +5352,8 @@ fn outside_effect_fields_send_by_ctrl_enter_only() {
             sent.iter().any(|c| format!("{c:?}").contains(DRAFT)),
             "{name}: what left is not the draft: {sent:?}"
         );
-        if what == FieldUse::Reply {
+        // A follow-up goes the way of the reply: the guarded send route (task 6.7).
+        if matches!(what, FieldUse::Reply | FieldUse::FollowUp) {
             assert!(
                 matches!(sent[..], [Cmd::SendLine { guard, line }]
                     if guard.session_id == id && line == DRAFT),
@@ -5694,7 +5694,6 @@ fn dot_row(h: &Harness) -> Option<usize> {
 /// presses that row's key, which for an outside act opens its confirm. The list holds no
 /// answer key and no `Enter` send.
 #[test]
-#[ignore = "red until task 6.7"]
 fn dot_list_enter_needs_a_chosen_row() {
     let sc = Scope::Moving;
     let id = fid(MOVING);
@@ -5713,8 +5712,9 @@ fn dot_list_enter_needs_a_chosen_row() {
         .expect("terminate… is a row");
     let down = "Down ".repeat(at + 1);
     let chosen = |then: &str| staged(sc, &format!(". {down}{then}"));
+    // A window focus gain asks for its cloud check (§7.4, task 6.4): no act of a key.
     let idle = |h: &Harness, what: &str| {
-        assert!(h.cmds.is_empty(), "{what}: {:?}", h.cmds);
+        assert!(acts(h).is_empty(), "{what}: {:?}", h.cmds);
         assert!(confirm(h).is_none() && field(h).is_none(), "{what}");
         assert_eq!(on_stage(h), Some(id.clone()), "{what}");
     };
@@ -5805,6 +5805,345 @@ fn dot_list_enter_needs_a_chosen_row() {
             assert!(!h.effects().iter().any(bad), "{sc:?} row {i}: {:?}", h.cmds);
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// Task 6.7: `w`, `b`, `f` start a session on it…, the last line of the `.` list, S3
+// ---------------------------------------------------------------------------------------
+
+fn why(h: &Harness) -> Option<neil_ui::stage::Why> {
+    h.read(neil_ui::stage::why)
+}
+
+/// §12.3 `w`, §6: the why view says why the item is in the queue, in words, from the
+/// queue of the last board read. `w` and `Esc` hide it; it goes with the item. It has
+/// no outside effect, and `w` is a text key: no answer follows it (T3).
+#[test]
+fn why_view_says_why_the_item_is_in_the_queue() {
+    for (sc, f2) in runs(SESSION_SCOPES.iter().copied()) {
+        let what = format!("{sc:?} f2={f2}");
+        let h = sc.start(Layout::Stage, f2);
+        assert_eq!(why(&h), None, "{what}: shown before `w`");
+        if h.kscope().resolve(&kchord("w")) != Some(&skeys::act::WHY) {
+            // The run-locally request has its own keys only.
+            assert_eq!(h.kscope(), KScope::Object(ObjectKind::RunLocally), "{what}");
+            continue;
+        }
+        let mut h = staged_on(sc, f2, "w");
+        let w = why(&h).unwrap_or_else(|| panic!("{what}: `w` shows the why view"));
+        assert!(h.cmds.is_empty(), "{what}: {:?}", h.cmds);
+        let id = fid(sc.session().unwrap());
+        let q = &h.fx.state.stage.queue.items;
+        let at = q.iter().position(|i| i.key.id == id.as_str());
+        match at {
+            Some(at) => {
+                assert!(w.head.starts_with("here because: "), "{what}: {w:?}");
+                let place = format!("{} of {} in the queue", at + 1, q.len());
+                assert_eq!(w.lines.first(), Some(&place), "{what}");
+                assert_eq!(w.head.contains('≥'), q[at].wait_at_least, "{what}: {w:?}");
+            }
+            None => assert_eq!(w.head, "not in the queue", "{what}"),
+        }
+        assert!(!w.lines.is_empty(), "{what}");
+        // No word of I19 on a watched object, and no text of the session (I10).
+        let m = &h.fx.meta[h.index[&id]];
+        for t in std::iter::once(&w.head).chain(&w.lines) {
+            if m.watched {
+                assert_eq!(says_live(t), None, "{what}: {t:?}");
+            }
+            if let Some(a) = &m.ask {
+                assert!(!t.contains(&a.question), "{what}: {t:?}");
+            }
+        }
+        // `w` again hides it; `Esc` hides it and goes nowhere; another item has none.
+        h.press("w");
+        assert_eq!(why(&h), None, "{what}: w w");
+        let mut h = staged_on(sc, f2, "Down Esc w");
+        let (shown, back) = (object(&h), back_len(&h));
+        assert!(why(&h).is_some(), "{what}");
+        h.press("Esc");
+        assert_eq!(why(&h), None, "{what}: Esc hides it");
+        assert_eq!(
+            (object(&h), back_len(&h)),
+            (shown.clone(), back),
+            "{what}: Esc"
+        );
+        h.press("w").press("Down");
+        assert!(why(&h).is_none() || object(&h) == shown, "{what}: Down");
+        // Whatever follows it: nothing leaves.
+        let h = staged_on(sc, f2, "w y Enter w 2 Enter w Enter Ctrl+Enter");
+        assert!(outside(&h).is_empty(), "{what}: {:?}", h.cmds);
+    }
+    // The oldest ask says so; a younger one says its wait and the weight of its kind.
+    let h = staged(Scope::AwayAsk, "w");
+    let head = why(&h).unwrap().head;
+    assert!(head.starts_with("here because: oldest ask (≥ "), "{head}");
+    let h = staged(Scope::HostedNumbered, "w");
+    let head = why(&h).unwrap().head;
+    assert!(
+        head.starts_with("here because: ask, waited ") && head.ends_with("(asks weigh 4×)"),
+        "{head}"
+    );
+}
+
+/// A harness with browser checks on (`integrations.narro`), the hosted moving session on
+/// the stage.
+fn with_browser_checks() -> Harness {
+    let mut h = stage(Scope::Moving);
+    let narro = h.cfg.integrations.narro.as_mut();
+    narro.expect("the example config has the block").enabled = true;
+    h
+}
+
+/// §12.3 `b`, §12.5, T1: browser check… is a field of a hosted session; `Enter` is a new
+/// line, `Esc` keeps the draft, only `Ctrl+Enter` runs the check, by classic's command,
+/// on the URL in the field. With browser checks off the key opens nothing.
+#[test]
+fn browser_check_field_runs_the_classic_check_by_ctrl_enter() {
+    const URL: &str = "http://localhost:3000/demo";
+    let id = fid(MOVING);
+    let row = |h: &Harness| {
+        let rows = dot_rows(h);
+        rows.iter().any(|r| *r.action == skeys::act::BROWSER_CHECK)
+    };
+    // Off (the example config): no field, no row, nothing runs, and no lock (`b` is a
+    // key of the session).
+    let mut h = staged(Scope::Moving, "b");
+    assert!(field(&h).is_none() && !locked(&h));
+    h.feed(&[text(URL)]).press("Ctrl+Enter");
+    assert!(outside(&h).is_empty(), "{:?}", h.cmds);
+    assert!(!row(&staged(Scope::Moving, ".")));
+
+    let mut h = with_browser_checks();
+    assert!(row(&h), "on: the `.` list has the row");
+    h.press("b");
+    let f = field(&h).expect("b opens the field");
+    assert_eq!((f.what, f.buf.as_str()), (FieldUse::BrowserCheck, ""));
+    assert_eq!(h.kscope(), KScope::Field(FieldKind::Reply));
+    h.feed(&[text(URL), key("Enter")]);
+    assert!(h.cmds.is_empty(), "Enter is a new line: {:?}", h.cmds);
+    h.press("Esc").press("Ctrl+Enter");
+    assert!(h.cmds.is_empty() && field(&h).is_none(), "{:?}", h.cmds);
+    h.press("b");
+    let kept = field(&h).map(|f| f.buf.to_string());
+    assert_eq!(kept, Some(format!("{URL}\n")), "the draft is kept");
+    h.feed(&[repeat("Ctrl+Enter")]);
+    assert!(h.cmds.is_empty(), "a repeat event ran {:?}", h.cmds);
+    h.press("Ctrl+Enter");
+    let ran = h.last_cmds();
+    assert!(
+        matches!(ran[..], [Cmd::Narro { id: i, kind: neil_narro::CheckKind::UiTest, url }]
+            if *i == id && url == URL),
+        "{ran:?}"
+    );
+    assert!(field(&h).is_none(), "the field closed");
+    // The next check starts from that URL, as in classic.
+    h.press("b");
+    assert_eq!(field(&h).map(|f| f.buf.to_string()).as_deref(), Some(URL));
+    // More than one word is no URL: nothing runs, the draft stays.
+    let mut h = with_browser_checks();
+    h.press("b")
+        .feed(&[text("see the page")])
+        .press("Ctrl+Enter");
+    assert!(h.cmds.is_empty() && field(&h).is_some(), "{:?}", h.cmds);
+    // No typed word runs a check.
+    for (word, _) in WORDS {
+        let mut h = with_browser_checks();
+        h.press("b").feed(&[text(word)]);
+        assert!(h.cmds.is_empty(), "{word:?}: {:?}", h.cmds);
+    }
+    // A watched session has no `b` (§7.5).
+    let mut h = stage(Scope::AwayAsk);
+    h.cfg.integrations.narro.as_mut().unwrap().enabled = true;
+    h.press("b").press("Ctrl+Enter");
+    assert!(h.cmds.is_empty() && field(&h).is_none(), "{:?}", h.cmds);
+}
+
+fn spawns(h: &Harness) -> Vec<&neil_orchestrator::SpawnRequest> {
+    (h.cmds.iter())
+        .filter_map(|(_, c)| match c {
+            Cmd::Spawn(r) => Some(r),
+            _ => None,
+        })
+        .collect()
+}
+
+/// §12.3 `f` on a pull request and a run, §7.5 and §7.6 on a failed watched session with
+/// a pull request: start a session on it… is a field; only `Ctrl+Enter` starts, by
+/// classic's new-session command (a new session, not a send route), and the line that
+/// names the object is no task alone. Where nothing can start the key opens nothing.
+#[test]
+fn f_starts_a_session_on_a_pull_request_a_run_and_a_failed_watched_session() {
+    const TASK: &str = "fix the failing check";
+    // The first pull request of F is in a repository the spawn wizard lists; the second
+    // is not; a run of the fixture names no repository.
+    let on = |kind: ItemKind, nth: usize| {
+        let mut h = Harness::new(Layout::Stage, part(false, MINI, (2, 1, 0)));
+        let q = h.fx.state.stage.queue.clone();
+        let item = q.items.iter().filter(|i| i.kind == kind).nth(nth).unwrap();
+        let o = ObjectRef::of_item(&item.key).unwrap();
+        neil_ui::stage::open(&mut h.fx.state, o);
+        (h, item.clone())
+    };
+    let (mut h, item) = on(ItemKind::Pr, 0);
+    assert_eq!(h.kscope(), KScope::Object(ObjectKind::PullRequest));
+    assert_eq!(item.repo, "acme/api");
+    let row = |h: &Harness| {
+        let rows = dot_rows(h);
+        rows.iter()
+            .any(|r| *r.action == skeys::act::START_SESSION_ON)
+    };
+    assert!(row(&h), "the `.` list has the row");
+    h.press("f");
+    let f = field(&h).expect("f opens the field");
+    assert_eq!(f.what, FieldUse::StartSession);
+    let note = f.buf.to_string();
+    assert!(
+        note.contains(&item.key.id) && note.contains(&item.title) && note.ends_with('\n'),
+        "the field names the pull request: {note:?}"
+    );
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    // The line alone is no task; text and `Enter` stay in the field.
+    h.press("Ctrl+Enter");
+    assert!(h.cmds.is_empty() && field(&h).is_some(), "{:?}", h.cmds);
+    for (word, _) in WORDS {
+        let (mut h, _) = on(ItemKind::Pr, 0);
+        h.press("f").feed(&[text(word)]);
+        assert!(h.cmds.is_empty(), "{word:?}: {:?}", h.cmds);
+        assert!(field(&h).is_some(), "{word:?} closed the field");
+    }
+    h.feed(&[text(TASK), key("Enter"), repeat("Ctrl+Enter")]);
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    h.press("Esc").press("Ctrl+Enter").press("f");
+    assert!(h.cmds.is_empty(), "a closed field started {:?}", h.cmds);
+    h.press("Ctrl+Enter");
+    let (out, started) = (outside(&h), spawns(&h));
+    assert_eq!(out.len(), 1, "one command: {out:?}");
+    let [r] = started[..] else {
+        panic!("Ctrl+Enter starts one session: {:?}", h.cmds);
+    };
+    assert_eq!(r.repo.as_ref().map(|r| r.as_str()), Some("acme/api"));
+    assert_eq!(r.task, format!("{}\n{TASK}", note.trim()), "the draft");
+    assert_eq!((r.location, &r.parent, &r.dir), (None, &None, &None));
+    assert!(field(&h).is_none(), "the field closed");
+    h.feed(&[key("Ctrl+Enter"), repeat("Ctrl+Enter")]);
+    assert_eq!(spawns(&h).len(), 1, "started twice");
+
+    // Nothing can start: the key opens nothing, the list has no row, nothing leaves.
+    for (kind, nth) in [(ItemKind::Pr, 1), (ItemKind::Run, 0)] {
+        let (mut h, item) = on(kind, nth);
+        assert!(!row(&h), "{kind:?}: a row for {:?}", item.repo);
+        h.press("f").feed(&[text(TASK)]).press("Ctrl+Enter");
+        assert!(field(&h).is_none(), "{kind:?}");
+        assert!(outside(&h).is_empty(), "{kind:?}: {:?}", h.cmds);
+    }
+
+    // A watched session: `f` is no key of it (§7.5) until it failed, or its checks did,
+    // and it has a pull request (§7.6).
+    let watched = |fail: bool, pr: Option<&str>| {
+        let mut h = Scope::MovingLast.start(Layout::Stage, true);
+        let v = &mut h.fx.views[h.index[&fid(MOVING_LAST)]];
+        if fail {
+            v.facts.state = "cloud_failed".into();
+        }
+        v.prs = (pr.iter())
+            .map(|repo| neil_board::PrView {
+                repo: repo.to_string(),
+                number: 7,
+                light: neil_core::Light::Red,
+                stage: "ci_failed".into(),
+            })
+            .collect();
+        h
+    };
+    for (fail, pr) in [(false, None), (true, None), (true, Some("acme/web"))] {
+        let mut h = watched(fail, pr);
+        let what = format!("failed={fail} pr={pr:?}");
+        assert_eq!(
+            h.kscope(),
+            KScope::Object(ObjectKind::WatchedSession),
+            "{what}"
+        );
+        h.press("f").feed(&[text(TASK)]).press("Ctrl+Enter");
+        assert!(field(&h).is_none() && h.cmds.is_empty(), "{what}");
+    }
+    // Failed checks on its pull request are enough (§7.6 row 3).
+    for fail in [true, false] {
+        let mut h = watched(fail, Some("acme/api"));
+        let ks = h.kscope();
+        assert_eq!(ks, KScope::Object(ObjectKind::WatchedFailed));
+        // I19: still a watched object.
+        for a in ks.bindings().iter().filter_map(|b| b.action) {
+            assert!(!a.needs.stream && !a.needs.send && !a.terminal_focus);
+            assert_eq!(says_live(a.label), None, "{}", a.name);
+        }
+        assert!(row(&h));
+        h.press("f");
+        let f = field(&h).expect("f opens the field");
+        assert_eq!(f.what, FieldUse::StartSession);
+        assert_eq!(says_live(f.buf.as_str()), None);
+        h.feed(&[text(TASK)]).press("Ctrl+Enter");
+        let started = spawns(&h);
+        let [r] = started[..] else {
+            panic!("Ctrl+Enter starts one session: {:?}", h.cmds);
+        };
+        assert_eq!(outside(&h).len(), 1, "a new session, no send: {:?}", h.cmds);
+        assert_eq!(r.repo.as_ref().map(|r| r.as_str()), Some("acme/api"));
+        assert!(r.task.ends_with(TASK), "{:?}", r.task);
+        // Where the session ran, as classic's follow-up.
+        assert_eq!(r.location, Some(neil_core::Location::Cloud));
+    }
+}
+
+/// §2.1 key rule: the `.` list ends with one dim line that says why keys are missing. On
+/// a watched object it has no word of I19.
+#[test]
+fn dot_list_ends_with_why_keys_are_missing() {
+    let note = |h: &Harness| h.read(neil_ui::stage::dot_note);
+    for (sc, f2) in runs(SESSION_SCOPES.iter().copied()) {
+        let h = staged_on(sc, f2, ".");
+        let id = fid(sc.session().unwrap());
+        let v = &h.fx.views[h.index[&id]];
+        let n = note(&h);
+        if h.fx.meta[h.index[&id]].watched {
+            let n = n.unwrap_or_else(|| panic!("{sc:?} f2={f2}: a watched object says why"));
+            assert_eq!(says_live(&n), None, "{sc:?}: {n:?}");
+            assert_eq!(n, "No shell here: this session runs on claude.ai");
+        } else if v.prs.is_empty() {
+            assert_eq!(n.as_deref(), Some("No pull request yet"), "{sc:?}");
+            let rows = dot_rows(&h);
+            let open = |r: &neil_ui::stage::DotRow| *r.action == skeys::act::OPEN_ELSEWHERE;
+            assert!(!rows.iter().any(open), "{sc:?}: `o` with no pull request");
+        } else {
+            assert_eq!(n, None, "{sc:?}");
+        }
+        // Every row is a key that is drawn with its words, once.
+        let rows = dot_rows(&h);
+        let chords: BTreeSet<String> = rows.iter().map(|r| skeys::chord_text(&r.chord)).collect();
+        assert_eq!(chords.len(), rows.len(), "{sc:?}: a chord twice");
+        assert!(rows.iter().all(|r| !r.action.label.is_empty()), "{sc:?}");
+    }
+}
+
+/// S3 (spec §19.1) as a key count on the reducer: `i`, 10 characters, `Ctrl+Enter` = 12,
+/// and the reply left once, through the guard of the last press.
+#[test]
+fn scenario_s3_replays_on_the_reducer() {
+    const REPLY: &str = "use redis.";
+    assert_eq!(REPLY.chars().count(), 10);
+    let mut h = stage(Scope::HostedYesNo);
+    let n = h.steps.len();
+    h.press("i").feed(&[text(REPLY)]).press("Ctrl+Enter");
+    assert_eq!(h.steps.len() - n, 12, "S3 is 12 keys");
+    let id = fid(ASK_YES_NO);
+    assert!(
+        matches!(h.last_cmds()[..], [Cmd::SendLine { guard, line }]
+            if guard.session_id == id && line == REPLY),
+        "{:?}",
+        h.cmds
+    );
+    assert_eq!(outside(&h).len(), 1, "{:?}", h.cmds);
+    assert!(field(&h).is_none() && answers(&h).is_empty());
 }
 
 // ---------------------------------------------------------------------------------------

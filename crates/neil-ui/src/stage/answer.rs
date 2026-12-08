@@ -344,6 +344,14 @@ pub(super) fn on_pane(
     } else if is(&act::PAGE_DOWN) {
         p.evidence_page = p.evidence_page.saturating_add(1);
     }
+    if is(&act::WHY) {
+        // `w` shows and hides the why view (`dot::why`). Nothing leaves.
+        p.input.why = !p.input.why;
+    } else if is(&act::START_SESSION_ON) {
+        // `f` on a pull request, a run or a failed watched session only opens its field.
+        commit::open_start(st, ctx);
+        return vec![];
+    }
     let (Some(kind), Some(id)) = (kind, session) else {
         return vec![];
     };
@@ -376,8 +384,11 @@ pub(super) fn on_pane(
     } else if commit::ask(st, action, &id, ctx) {
         // §10: `a` and the `Shift` keys only open their confirm.
     } else if let Some(what) = commit::field_of(action) {
-        // §12.5: `i` only opens its field.
+        // §12.5: `i` and `f` follow up… only open their field.
         commit::open_field(st, what);
+    } else if is(&act::BROWSER_CHECK) {
+        // `b` only opens its field, while browser checks are on.
+        commit::open_browser_check(st, &id, ctx);
     } else if is(&act::NOTE) {
         // `e` only opens its field (the note is saved by `Enter`).
         commit::open_note(st, &id, ctx);
