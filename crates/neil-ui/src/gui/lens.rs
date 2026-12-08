@@ -184,7 +184,7 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
                         div { key: "{c}", class: "lcol", style: "width: {vm.col_w}px",
                             if c == 0 && vm.queue_cols {
                                 div { class: "lthead",
-                                    for (i , name) in vm.table.iter().enumerate() {
+                                    for (i , name) in vm.table.iter().enumerate().filter(|(i, _)| vm.queue_keep[*i]) {
                                         span { key: "{i}", class: "lq lq{i}", "{name}" }
                                     }
                                 }
@@ -201,7 +201,7 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
                                 }
                             }
                             if let Some(Some(name)) = vm.continued.get(c) {
-                                LensLine { key: "cont:{name}", row: LensRowVm::continued(name), onevent }
+                                LensLine { key: "cont:{name}", row: LensRowVm::continued(name), keep: vm.queue_keep, onevent }
                             }
                             if c == 0 && !vm.needs_none.is_empty() {
                                 div { class: "lens-empty", "{vm.needs_none}" }
@@ -210,7 +210,7 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
                                 div { class: "lens-empty", role: "status", "{vm.empty}" }
                             }
                             for r in col.iter() {
-                                LensLine { key: "{r.key()}", row: r.clone(), onevent }
+                                LensLine { key: "{r.key()}", row: r.clone(), keep: vm.queue_keep, onevent }
                             }
                         }
                     }
@@ -291,7 +291,7 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
 /// One line of the page: a group head, a continued head, a fold, a needs-you row (two
 /// lines) or a row. Equal rows are skipped by the window (`PartialEq` props).
 #[component]
-fn LensLine(row: LensRowVm, onevent: EventHandler<LensEvent>) -> Element {
+fn LensLine(row: LensRowVm, keep: [bool; 8], onevent: EventHandler<LensEvent>) -> Element {
     let label = row_aria(&row);
     let expanded = row.expanded.map(|e| e.to_string());
     // Mapping only: the modifier, the box and the second click go to the model.
@@ -419,11 +419,11 @@ fn LensLine(row: LensRowVm, onevent: EventHandler<LensEvent>) -> Element {
                     "{row.kind_word}"
                 }
                 span { class: "ltitle", "{row.title}" }
-                span { class: "lq lq3", "{row.repo}" }
-                span { class: "lq lq4", "{row.reason}" }
-                span { class: "lq lq5", "{row.profile}" }
-                span { class: "lq lq6", "{row.age}" }
-                span { class: "lq lq7", "{row.why}" }
+                if keep[3] { span { class: "lq lq3", "{row.repo}" } }
+                if keep[4] { span { class: "lq lq4", "{row.reason}" } }
+                if keep[5] { span { class: "lq lq5", "{row.profile}" } }
+                if keep[6] { span { class: "lq lq6", "{row.age}" } }
+                if keep[7] { span { class: "lq lq7", "{row.why}" } }
             }
         };
     }
@@ -445,7 +445,7 @@ fn LensLine(row: LensRowVm, onevent: EventHandler<LensEvent>) -> Element {
                     "{row.kind_word}"
                 }
                 span { class: "ltitle", "{row.title}" }
-                span { class: "lq lq3", "{row.repo}" }
+                if keep[3] { span { class: "lq lq3", "{row.repo}" } }
                 span { class: "lq lh1", "{row.age}" }
                 span { class: "lq lh2", "{row.note}" }
             }
@@ -1140,6 +1140,7 @@ mod tests {
         };
         let mut vm = page(1, 40);
         vm.queue_cols = true;
+        vm.queue_keep = [true; 8];
         vm.table = crate::stage::lens::QUEUE_COLUMNS.to_vec();
         vm.col_w = 1040;
         let mut col: Vec<LensRowVm> = (0..34).map(queued).collect();

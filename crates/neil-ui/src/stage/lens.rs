@@ -1926,7 +1926,10 @@ fn list_lines(st: &UiState, lens: LensId) -> u32 {
 pub fn fit_page(st: &mut UiState, win_w: f32, win_h: f32) {
     if let Some(l) = lens_in_focus(st) {
         let foot = StageClass::of(win_w) == StageClass::Compact;
-        let m = fit::lens_page(win_w, win_h, foot, list_lines(st, l));
+        let m = match l {
+            LensId::Queue => fit::queue_page(win_w, win_h, foot),
+            _ => fit::lens_page(win_w, win_h, foot, list_lines(st, l)),
+        };
         let height = m.lines.max(1) * LENS_LINE_PX;
         set_measures(
             st,
@@ -2636,6 +2639,33 @@ pub const QUEUE_COLUMNS: [&str; 8] = [
     "why here",
 ];
 
+/// The width of each cell of a Queue row in px (`.lq*` in `neil.css`); the title (index 2)
+/// takes the rest and needs [`QUEUE_TITLE_MIN`].
+const QUEUE_CELL_PX: [u32; 8] = [22, 62, 0, 64, 190, 60, 40, 210];
+const QUEUE_TITLE_MIN: u32 = 150;
+/// The cells a narrow list drops, first to last: profile, repo, wait, what it needs. `#`,
+/// kind, title and why here stay (§9.2).
+const QUEUE_DROPS: [usize; 4] = [5, 3, 6, 4];
+
+/// Which of [`QUEUE_COLUMNS`] fit in a list `width` px wide: whole cells, never a cut word.
+pub fn queue_keep(width: u32) -> [bool; 8] {
+    let mut keep = [true; 8];
+    let need = |k: &[bool; 8]| {
+        let cells: u32 = (0..8)
+            .filter(|i| k[*i] && *i != 2)
+            .map(|i| QUEUE_CELL_PX[i] + 8)
+            .sum();
+        27 + QUEUE_TITLE_MIN + 8 + cells
+    };
+    for d in QUEUE_DROPS {
+        if need(&keep) <= width {
+            break;
+        }
+        keep[d] = false;
+    }
+    keep
+}
+
 /// The words the filter field of the Queue lens names while it is open (§9.2).
 pub const QUEUE_FILTER_WORDS: [&str; 8] = [
     "here", "asks", "stuck", "prs", "runs", "config", "neil", "is:",
@@ -2738,6 +2768,8 @@ pub struct LensVm {
     pub table: Vec<&'static str>,
     /// `table` is the head line of the Queue lens, not of the table layout.
     pub queue_cols: bool,
+    /// The Queue lens: which of [`QUEUE_COLUMNS`] the width keeps ([`queue_keep`]).
+    pub queue_keep: [bool; 8],
     /// The rows of the page, column by column (`view::lens_window`).
     pub columns: Vec<Vec<LensRowVm>>,
     /// Per column, the name of the group whose head is drawn again as its first line,
@@ -4110,6 +4142,7 @@ pub fn lens_vm_with(
             _ => vec![],
         },
         queue_cols: lens == LensId::Queue,
+        queue_keep: queue_keep(p.col_w),
         columns,
         continued,
         col_w: p.col_w,

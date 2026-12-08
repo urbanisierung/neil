@@ -1138,7 +1138,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .lq0 { width: 22px; text-align: right; font-family: var(--cv-mono); }
 .lq1 { display: flex; flex-direction: row; align-items: center; gap: 6px; width: 62px; color: var(--cv-fg); }
 .lq2 { flex: 1; min-width: 0; }
-.lq3 { width: 64px; } .lq4 { width: 190px; } .lq5 { width: 60px; } .lq6 { width: 40px; text-align: right; font-family: var(--cv-mono); } .lq7 { width: 190px; }
+.lq3 { width: 64px; } .lq4 { width: 190px; } .lq5 { width: 60px; } .lq6 { width: 40px; text-align: right; font-family: var(--cv-mono); } .lq7 { width: 210px; }
 .lthead .lq2 { flex: 1; min-width: 0; }
 .lh0 { width: 92px; color: var(--cv-fg); } .lh1 { width: 64px; text-align: right; } .lh2 { width: 380px; }
 /* a needs-you row: two lines */

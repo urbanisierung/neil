@@ -5027,6 +5027,18 @@ fn queue_lens_is_rank_order_with_the_position() {
     let page: Vec<&LensRowVm> = vm.columns.iter().flatten().collect();
     assert!(page.iter().all(|r| r.kind == RowKind::Queued));
     assert_eq!(page[0].pos, "1");
+    assert!(!page[0].title.is_empty(), "a row has its title cell");
+    assert_eq!(
+        vm.queue_keep, [true; 8],
+        "at the default room every cell fits"
+    );
+    assert_eq!(
+        neil_ui::stage::lens::queue_keep(664),
+        [true, true, true, false, false, false, false, true],
+        "narrower: profile, repo, wait, what it needs go in that order"
+    );
+    let k = neil_ui::stage::lens::queue_keep(400);
+    assert!(k[0] && k[1] && k[2] && k[7] && !k[3] && !k[4] && !k[5] && !k[6]);
     assert_eq!(page[3].pos, "4");
     assert!(vm.queue_cols && vm.table.len() == 8, "{:?}", vm.table);
     // I16: the head counts the queue; the Line reads the same function.
@@ -5452,6 +5464,19 @@ fn queue_lens_here_word_sets_and_clears_the_stage_filter() {
     h.press("down");
     let chips = format!("{:?}", line_vm(h.st(), None, None).chips);
     assert!(chips.contains("filter: here"), "{chips}");
+    assert_eq!(
+        chips.matches("filter: here").count(),
+        1,
+        "one chip: {chips}"
+    );
+    // Other words keep their own `filter: …` chip.
+    h.press("/ space a p i down");
+    let chips = format!("{:?}", line_vm(h.st(), None, None).chips);
+    assert!(
+        chips.contains("filter: api") && chips.matches("filter: here").count() == 1,
+        "{chips}"
+    );
+    h.press("/ backspace backspace backspace backspace down");
     // `Esc` clears the word and the stage filter, with one refresh.
     let out = h.press("esc");
     assert!(!h.st().stage.here_only);

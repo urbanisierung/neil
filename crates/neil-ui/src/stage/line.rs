@@ -637,10 +637,24 @@ fn chips(st: &UiState, q: &Queue, now: i64) -> (Option<String>, Vec<Chip>) {
     }
     // The filter of what is on screen: the stage lens in focus, else the fleet filter, or
     // the lens list's own.
-    let lens = super::lens::lens_in_focus(st)
+    let in_focus = super::lens::lens_in_focus(st);
+    let lens = in_focus
         .and_then(|l| super::lens::state(st, l))
         .map(|s| s.filter.text.as_str())
         .filter(|t| !t.trim().is_empty());
+    // The word `here` of the Queue lens is the stage filter and has its own chip (§5): the
+    // chip of the text keeps the other words only.
+    let rest: String;
+    let lens = match lens {
+        Some(t) if in_focus == Some(super::LensId::Queue) && st.stage.here_only => {
+            rest = (t.split_whitespace())
+                .filter(|w| !w.eq_ignore_ascii_case("here") && !w.eq_ignore_ascii_case("is:here"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            Some(rest.as_str())
+        }
+        t => t,
+    };
     let filter = match (lens, st.view) {
         (Some(t), _) => t,
         (None, ViewId::Sessions) => st.query.as_str(),

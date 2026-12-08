@@ -116,6 +116,30 @@ pub enum Peek {
     Foot,
 }
 
+/// The page of the Queue lens (§9.2, mockup 11): one list column over the room, the peek
+/// the narrow right column (28 % of the window, 360 to 440). A compact window has the foot.
+pub fn queue_page(width: f32, height: f32, foot: bool) -> LensPage {
+    let w = width.max(0.0) as u32;
+    let foot = foot || w < StageClass::NARROW_FROM_PX as u32;
+    let top = LENS_LINES_TOP + if foot { PEEK_FOOT as f32 } else { 0.0 };
+    let lines = (((height - top) / ROW as f32).floor().max(0.0)) as u32;
+    if foot {
+        return LensPage {
+            cols: 1,
+            col_w: w,
+            peek: Peek::Foot,
+            lines,
+        };
+    }
+    let peek = (w * 28 / 100).clamp(PEEK_MIN, 440);
+    LensPage {
+        cols: 1,
+        col_w: w - peek,
+        peek: Peek::Side(peek),
+        lines,
+    }
+}
+
 /// The measures of a lens page (stage-spec.md §4.1): at most 2 columns, ever.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LensPage {
