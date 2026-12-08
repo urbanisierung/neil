@@ -436,6 +436,9 @@ pub enum Notice {
     },
     /// The hand-off (§7.4): never "sent" or "delivered".
     Opened { title: String },
+    /// The attach was refused (§17 row 22): `Not attached — {reason}. Nothing changed.`
+    /// The key is absent for that login from then on (`UiState::attach_unavailable`).
+    NotAttached { reason: String },
     /// An old chord that is free in Stage did its new act (§9.7, task 9.4): the old chord
     /// as written, and the new key in words.
     OldKey { old: String, new: &'static str },
@@ -483,10 +486,20 @@ impl Notice {
             Notice::Opened { title } => {
                 format!("opened  {title} on claude.ai · set aside 10 min   Ctrl+Z put back")
             }
+            Notice::NotAttached { reason } => {
+                format!(
+                    "Not attached — {}. Nothing changed.",
+                    reason.trim_end_matches('.')
+                )
+            }
             Notice::OldKey { old, new } => format!("`{old}` is now {new}."),
         }
     }
 }
+
+/// Why claude refused an attach, in the words of the notice (§17 row 22; the orchestrator
+/// marks the login with the same sentence).
+pub const ATTACH_REFUSED: &str = "attaching to an existing cloud session is not enabled for this account; open it on claude.ai or teleport it";
 
 /// One row of the `.` list (§12.3): a key of the object in focus with its words. The list
 /// holds no answer key and no `Enter` send.
@@ -524,6 +537,10 @@ pub struct StageVm {
     /// Neil's own act opened a page (F2): the next focus gain counts as a non-text event.
     /// Any key or click before it ends the wait.
     pub handed_off: bool,
+    /// The profile of the login an attach was started for and claude has not answered
+    /// (`Cmd::FollowCloud(_, Attach)`). When the login is marked unavailable the notice of
+    /// §17 row 22 is set, once ([`commit::attach_settle`]).
+    pub attach_tried: Option<String>,
     /// Housekeeping acts `Ctrl+Z` takes back, the newest last; at most [`UNDO_MAX`]. An
     /// answer in between does not empty it (§6.5 rule 4).
     pub undo: Vec<HousekeepingAct>,
@@ -720,6 +737,7 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
     if handoff::settle(st, ctx.view, ctx.now) {
         out.push(Cmd::Refresh);
     }
+    commit::attach_settle(st);
     answer::forget_left(st, ctx);
     recover::still_handled(st, ctx);
     // §12.3: `Enter` in the `.` list acts only directly after `Up`, `Down` or a click on a
@@ -1196,6 +1214,9 @@ fn click_chip(st: &mut UiState, chord: &KeyChord, ctx: &ReduceCtx, now_ms: i64) 
         st.stage_vm.commit_held = false;
     }
     if scope.resolve(chord).is_none() {
+        if let Some(out) = clear::press(st, chord, ctx, now_ms) {
+            return out;
+        }
         note_event(st, PrevEvent::NonText);
         return vec![];
     }
@@ -1243,6 +1264,9 @@ fn run_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Vec<Cm
         return out;
     }
     let Some(action) = action else {
+        if let Some(out) = clear::press(st, k.chord, ctx, k.now_ms) {
+            return out;
+        }
         if let Some(out) = old_key(st, scope, k, ctx) {
             return out;
         }

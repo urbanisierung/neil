@@ -8,7 +8,7 @@ use crate::{
     KeyChord,
     stage::{
         activity::CheckResult,
-        cloud_pane::{ActivityBlock, AwayCard},
+        cloud_pane::{ActivityBlock, AwayCard, NoLinkCard},
         pane::Block,
         reach::RowSource,
     },
@@ -115,6 +115,39 @@ fn away(c: AwayCard, onchip: EventHandler<KeyChord>) -> Element {
     }
 }
 
+fn no_link(c: NoLinkCard, onchip: EventHandler<KeyChord>) -> Element {
+    let press = c.pr.as_ref().and_then(|p| p.chords.first().cloned());
+    rsx! {
+        div { class: "stage-dec nolink", role: "group", aria_label: "{c.head}",
+            div { class: "stage-ah",
+                span { class: "stage-mark quiet" }
+                span { class: "stage-cap", "{c.head}" }
+                span { class: "spacer" }
+                if !c.wait.is_empty() { span { class: "stage-age", "{c.wait}" } }
+            }
+            div { class: "stage-aq", "{c.title}" }
+            div { class: "stage-dim wrap", "{c.note}" }
+            if let Some(p) = c.pr.as_ref() {
+                div { class: "stage-abtns one",
+                    div {
+                        class: "stage-abtn2 click",
+                        role: "button",
+                        aria_label: "{p.cap} {crate::stage::cloud_pane::NO_LINK_PR_WORDS}",
+                        onclick: move |_| {
+                            if let Some(ch) = press.clone() {
+                                onchip.call(ch);
+                            }
+                        },
+                        b { "{p.cap}" }
+                        span { "{crate::stage::cloud_pane::NO_LINK_PR_WORDS}" }
+                    }
+                }
+            }
+            div { class: "stage-dim wrap", "{c.foot}" }
+        }
+    }
+}
+
 /// A block of a watched pane: what it did, its last message, Activity, Checks, Commits,
 /// Set aside and the away card.
 #[component]
@@ -155,16 +188,20 @@ pub fn WatchedBlock(b: Block, onchip: EventHandler<KeyChord>) -> Element {
         },
         Block::Aside(rows) => rsx! {
             div { class: "stage-blk w", role: "group", aria_label: "set aside",
-                {head_row("Set aside", "")}
+                {head_row("Set aside", crate::stage::cloud_pane::ASIDE_HEAD)}
                 for (i , r) in rows.iter().enumerate() {
-                    div { key: "{i}", class: "stage-tr",
-                        span { class: "stage-path", "{r.title}" }
-                        span { class: "stage-dim", "{r.said}" }
+                    div { key: "{i}", class: if i == 0 { "stage-tr aside first" } else { "stage-tr aside" },
+                        span { class: "stage-aside-t", "{r.title}" }
+                        span { class: if r.moving { "stage-aside-s ok" } else { "stage-aside-s" }, "{r.said}" }
                     }
                 }
             }
         },
         Block::Away(c) => away(c, onchip),
+        Block::NoLink(c) => no_link(c, onchip),
+        Block::NoPr(t) => rsx! {
+            div { class: "stage-dim pad", role: "note", "{t}" }
+        },
         _ => rsx! {},
     }
 }

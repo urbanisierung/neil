@@ -535,6 +535,10 @@ pub(super) fn open_claude(
     let Some(v) = (ctx.view)(id) else {
         return vec![];
     };
+    // §7.6: no claude.ai link, no page to open: the key is not bound for it.
+    if v.cloud_session_id.is_none() && super::reach::reach(&v, false).watched() {
+        return vec![];
+    }
     let link = crate::profiles::session_link(&v).unwrap_or_else(ClaudeLink::home);
     st.stage_vm.handed_off = true;
     if let Some(now_ms) = card {

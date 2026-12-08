@@ -25,6 +25,7 @@
 //!   the one age clock, never `0s`.
 //! - **Check time and duration** are not carried by the snapshot (module doc of
 //!   [`super::activity`]): a check row has its result and name, and says no more.
+use super::line::POLL_SECS;
 use super::{
     ObjectRef, Pane,
     activity::{
@@ -38,6 +39,7 @@ use super::{
     reach::RowSource,
     watched::{self, WatchedRead},
 };
+use crate::views::ledger::limits::clock;
 use crate::{ReduceCtx, UiState, brief, inbox, rail};
 use neil_board::SessionView;
 
@@ -62,6 +64,15 @@ pub const ATTACH_WORDS: &str = "Attach here…";
 pub const ATTACH_CMD: &str = "claude --cloud";
 /// The one dim line when attach is off for the login (§7.2).
 pub const ATTACH_OFF: &str = "Attach here is not available for this login.";
+/// The head of the card of a session with no claude.ai link.
+pub const NO_LINK_HEAD: &str = "NO CLAUDE.AI LINK";
+/// The line under its title: what Neil can show.
+pub const NO_LINK_NOTE: &str = "Neil can show its pushes and its pull request. Whether it works, waits or has stopped is not known.";
+/// Its foot: why there is no key.
+pub const NO_LINK_FOOT: &str =
+    "Nothing here can open a page for this session, so there is no key for it.";
+/// The words of its button.
+pub const NO_LINK_PR_WORDS: &str = "Show the pull request beside";
 /// The foot of the away card (§7.2).
 pub const AWAY_FOOT: &str = "Neil cannot send to this session. Opening sets it aside for 10 min; it comes back if it still waits.";
 
@@ -70,6 +81,10 @@ const BLOCK_CHROME: f32 = 38.0;
 const FOOT_ROW: f32 = 22.0;
 const ROW_H: f32 = 24.0;
 const TALL_ROW_H: f32 = 30.0;
+/// The notice row (px).
+const NOTICE_H: f32 = 36.0;
+/// A row of Up next (px).
+const UP_ROW_H: f32 = 42.0;
 const PROSE_LINE: f32 = 19.5;
 const GAP: f32 = 12.0;
 /// The Line, the pane head, the action row and the main area's padding.
@@ -177,13 +192,34 @@ pub struct AwayCard {
     pub one_row: bool,
 }
 
+/// The card of a session with no claude.ai link (§7.6, §17 row 20; mockup 48): where
+/// the away card would be. It has no `Enter`: nothing here can open a page for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoLinkCard {
+    /// `NO CLAUDE.AI LINK`.
+    pub head: &'static str,
+    /// `last push 3h ago`; empty when no push is known.
+    pub wait: String,
+    /// [`watched::NO_LINK`].
+    pub title: &'static str,
+    pub note: &'static str,
+    /// `Shift+O`: only while a pull request exists and the key acts.
+    pub pr: Option<Chip>,
+    pub foot: &'static str,
+}
+
 /// One row of Set aside (§7.4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AsideLine {
     pub title: String,
-    /// `still waits · checked 12s ago`, `moving again`.
+    /// `still waits · checked 12s ago · back at 16:31`, `moving again` (mockup 47).
     pub said: String,
+    /// What the last check saw: it moves again (drawn green).
+    pub moving: bool,
 }
+
+/// The right side of the head of Set aside (§7.4; mockups 45, 47).
+pub const ASIDE_HEAD: &str = "opened on claude.ai";
 
 /// The geometry the layout reads (px; logical).
 #[derive(Clone, Copy, Debug)]
@@ -394,7 +430,12 @@ fn fact_rows(s: &Src, read: &WatchedRead, checks: Option<&ChecksVm>) -> Vec<(Str
     }
     let repo = v.facts.repo.clone().unwrap_or_default();
     let profile = crate::profiles::label_of(s.st, &v.profile);
-    let origin: Vec<&str> = ["claude.ai", repo.as_str(), profile.as_str()]
+    let place = if v.cloud_session_id.is_none() {
+        "GitHub only"
+    } else {
+        "claude.ai"
+    };
+    let origin: Vec<&str> = [place, repo.as_str(), profile.as_str()]
         .into_iter()
         .filter(|p| !p.is_empty())
         .collect();
@@ -423,11 +464,43 @@ fn facts_block(s: &Src, rows: Vec<(String, String)>, per: usize) -> Option<Block
     })
 }
 
-fn up_next(s: &Src) -> Option<Block> {
+/// Rows of Up next that the right column has room for while Set aside is drawn (§4.4: Up
+/// next yields first; mockup 47). `used`: the px the other blocks need. Fewer than
+/// [`super::pane::up_next_rows`] gives, never more; without Set aside the column has its
+/// three rows.
+fn up_next_fit(s: &Src, aside: usize, used: f32) -> usize {
+    let rows = super::pane::up_next_rows(aside);
+    if aside == 0 {
+        return rows;
+    }
+    let free = (s.room.height - FRAME_H - used - BLOCK_CHROME - GAP).max(0.0);
+    rows.min((free / UP_ROW_H).floor() as usize)
+}
+
+/// The height (px) the away card or the no-link card needs in the right column, from the
+/// lines its texts wrap to (about 34 characters of the title and 52 of the lines under it
+/// per line).
+fn card_height(card: Option<&Block>) -> f32 {
+    let lines = |t: &str, per: usize| t.chars().count().div_ceil(per).max(1) as f32;
+    match card {
+        Some(Block::Away(a)) => {
+            let attach = if a.attach.is_some() { 48.0 } else { 20.0 };
+            140.0 + 21.0 * lines(&a.title, 34) + 17.0 * lines(&a.note, 52) + attach + 34.0
+        }
+        Some(Block::NoLink(n)) => {
+            let btn = if n.pr.is_some() { 40.0 } else { 0.0 };
+            120.0 + 24.0 * lines(n.title, 30) + 17.0 * lines(n.note, 52) + btn + 34.0
+        }
+        Some(_) => 120.0,
+        None => 0.0,
+    }
+}
+
+fn up_next(s: &Src, rows: usize) -> Option<Block> {
     let items = &s.st.stage.queue.items;
     let rows: Vec<UpNextRow> = (items.iter())
         .skip(s.at.map_or(0, |i| i + 1))
-        .take(super::pane::UP_NEXT_ROWS)
+        .take(rows)
         .map(|i| {
             let wait = age::wait_text(i.since, s.now, i.wait_at_least);
             let place = if i.here { "here" } else { "cloud" };
@@ -449,11 +522,27 @@ fn up_next(s: &Src) -> Option<Block> {
     (!rows.is_empty()).then_some(Block::UpNext(rows))
 }
 
-fn set_aside(s: &Src) -> Option<Block> {
-    let rows: Vec<AsideLine> = (handoff::set_aside(s.st).into_iter())
-        .map(|r| AsideLine {
-            said: r.said_text(s.now),
-            title: r.title,
+/// The block Set aside of the right column of Triage, on a hosted pane and a watched one
+/// (§7.2, §7.4): one row per opened item. `None`: nothing is opened.
+pub fn set_aside(st: &UiState, ctx: &ReduceCtx, now: i64) -> Option<Block> {
+    let rows: Vec<AsideLine> = (handoff::set_aside(st).into_iter())
+        .map(|r| {
+            let moving = r.said == handoff::Said::MovingAgain;
+            let mut said = r.said_text(now);
+            if !moving {
+                said.push_str(&format!(
+                    " · back at {}",
+                    clock(
+                        r.opened_at.saturating_add(super::queue::OPENED_SECS),
+                        offset(ctx)
+                    )
+                ));
+            }
+            AsideLine {
+                said,
+                moving,
+                title: r.title,
+            }
         })
         .collect();
     (!rows.is_empty()).then_some(Block::Aside(rows))
@@ -483,6 +572,49 @@ fn away_card(s: &Src, read: &WatchedRead, time: &dyn Fn(i64) -> String) -> Optio
         foot: AWAY_FOOT,
         one_row: s.room.compact(),
     }))
+}
+
+/// The card of a session with no claude.ai link, in the place of the away card (§7.6).
+/// Its one key is `Shift+O`, and only while a pull request exists and the key acts.
+fn no_link_card(s: &Src) -> Option<Block> {
+    if s.view.cloud_session_id.is_some() {
+        return None;
+    }
+    let scope = super::pane_scope(s.st, s.pane, s.ctx);
+    let pr = (object_chips(s.st, s.pane, scope, s.ctx).into_iter())
+        .find(|c| c.action == super::act::RELATED.name);
+    let pushed = s.src.detail.and_then(|d| {
+        (d.events.iter().rev())
+            .find(|e| e.kind == "pr.pushed")
+            .map(|e| e.ts.unix_timestamp())
+    });
+    Some(Block::NoLink(NoLinkCard {
+        head: NO_LINK_HEAD,
+        wait: pushed.filter(|t| *t > 0).map_or_else(String::new, |t| {
+            format!("last push {} ago", age::age_text(t, s.now))
+        }),
+        title: watched::NO_LINK,
+        note: NO_LINK_NOTE,
+        pr,
+        foot: NO_LINK_FOOT,
+    }))
+}
+
+/// §17 row 21: no pull request yet. GitHub is polled every [`POLL_SECS`]; the line names the
+/// time of the next poll, from the last good check (written once with the age clock, the
+/// time is a time of day, not a countdown).
+fn no_pr(s: &Src) -> Option<Block> {
+    if !s.view.prs.is_empty() {
+        return None;
+    }
+    let text = match s.st.source_as_of.github {
+        Some(t) => format!(
+            "No pull request yet. Neil looks again at {}.",
+            clock(t + POLL_SECS, offset(s.ctx))
+        ),
+        None => "No pull request yet. Neil has not looked at GitHub yet.".to_string(),
+    };
+    Some(Block::NoPr(text))
 }
 
 fn activity_block(s: &Src, rows: &[activity::ActivityRow], per: usize) -> Block {
@@ -635,7 +767,10 @@ pub fn blocks(s: &Src) -> Vec<Placed> {
         FACTS_ROWS_WATCHED
     };
     let facts = facts_block(s, fact_rows, per_facts);
-    let card = away_card(s, &read, &time).or_else(|| failed_card(s, &read));
+    let card = no_link_card(s)
+        .or_else(|| away_card(s, &read, &time))
+        .or_else(|| failed_card(s, &read));
+    let no_pr = no_pr(s);
 
     // The rows of Activity: what the window height leaves under the prose above it.
     let col1 = room.col1();
@@ -661,6 +796,7 @@ pub fn blocks(s: &Src) -> Vec<Placed> {
         put(Col::Main, card);
         put(Col::Main, Some(activity));
         put(Col::Main, facts);
+        put(Col::Main, no_pr);
         put(Col::Main, said(message));
         put(Col::Main, said(recap));
         return out;
@@ -682,10 +818,35 @@ pub fn blocks(s: &Src) -> Vec<Placed> {
             commits.as_ref().map(|c| commits_block(c, &time)),
         );
     }
+    let facts_h = match &facts {
+        Some(Block::Facts { rows, note, .. }) => {
+            BLOCK_CHROME + 26.0 * rows.len() as f32 + if note.is_some() { FOOT_ROW } else { 0.0 }
+        }
+        _ => 0.0,
+    } + if no_pr.is_some() { 28.0 } else { 0.0 };
     put(Col::Right, facts);
+    put(Col::Right, no_pr);
     // §4.4: Up next yields first; with no room for a column it is not drawn.
-    put(Col::Right, up_next(s).filter(|_| room.right >= Some(400)));
-    put(Col::Right, set_aside(s));
+    let aside = set_aside(s.st, s.ctx, s.now);
+    let n_aside = handoff::set_aside(s.st).len();
+    let aside_h = if n_aside > 0 {
+        BLOCK_CHROME + 40.0 * n_aside as f32 + GAP
+    } else {
+        0.0
+    };
+    // The notice of a hand-off takes a row of the pane.
+    let notice_h = if s.st.stage_vm.notice.is_some() {
+        NOTICE_H
+    } else {
+        0.0
+    };
+    let used = facts_h + aside_h + card_height(card.as_ref()) + GAP * 2.0 + notice_h;
+    let rows = up_next_fit(s, n_aside, used);
+    put(
+        Col::Right,
+        up_next(s, rows).filter(|_| room.right >= Some(400)),
+    );
+    put(Col::Right, aside);
     put(Col::Right, card);
     out
 }
@@ -950,6 +1111,24 @@ pub(crate) mod fixture {
             }
         }
 
+        /// The caps of every key of the object in focus that acts now (the `.` list, not
+        /// the action row, which drops chips to fit).
+        pub fn keys(&self) -> Vec<String> {
+            let ctx = ReduceCtx {
+                cfg: cfg(),
+                guard: &|_| None,
+                has_decision: &|_| false,
+                view: &|id| self.views.iter().find(|v| &v.facts.id == id).cloned(),
+                screen: &|_| None,
+                now: NOW,
+            };
+            let scope = crate::stage::scope(&self.st, &ctx);
+            let p = self.st.stage_vm.pane().expect("a pane");
+            (crate::stage::pane::object_chips(&self.st, p, scope, &ctx).into_iter())
+                .flat_map(|c| c.chords.into_iter().map(|k| k.label()))
+                .collect()
+        }
+
         pub fn vm_at(&mut self, w: f32, h: f32) -> PaneVm {
             self.st.win_h = h;
             self.st.win_w = w;
@@ -977,7 +1156,8 @@ pub(crate) mod fixture {
 #[cfg(test)]
 mod tests {
     use super::{fixture::*, *};
-    use crate::stage::pane::PaneVm;
+    use crate::stage::{pane::PaneVm, queue};
+    use neil_core::{Light, SessionId};
 
     fn col(vm: &PaneVm, c: Col) -> Vec<&'static str> {
         (vm.blocks.iter().filter(|b| b.col == c))
@@ -1259,6 +1439,164 @@ mod tests {
         assert!(a.keys.iter().all(|c| c.cap != "/"));
         w.st.stage_vm.panes[0].evidence_page = 99;
         let _ = w.vm_at(1440.0, 420.0);
+    }
+
+    // --- §17 rows 6, 18 to 22 -------------------------------------------------------
+
+    fn offset_of(c: &neil_core::config::Config) -> i32 {
+        c.notify.quiet.utc_offset_minutes.unwrap_or(0) * 60
+    }
+
+    fn caps(vm: &PaneVm) -> Vec<&str> {
+        vm.actions.chips.iter().map(|c| c.cap.as_str()).collect()
+    }
+
+    /// Row 6: the cloud list is down and the ask waited when it was last checked: it
+    /// stays, and the head says how old the state is. `Enter` still acts.
+    #[test]
+    fn row_6_a_stale_cloud_keeps_the_ask_with_a_head_note() {
+        let mut w = World::ask();
+        w.st.source_as_of.cloud = Some(NOW - 360);
+        let vm = w.vm_at(1440.0, 900.0);
+        assert!(vm.head.notes.contains(&"cloud state 6m old".to_string()));
+        assert_eq!(away(&vm).open.cap, "Enter");
+        assert!(w.keys().contains(&"r".to_string()));
+        // The Line says the same: the chip (warn), and the wait as a lower bound.
+        let line = crate::stage::line::line_vm(&w.st, None, None);
+        let chip = line
+            .chips
+            .iter()
+            .find(|c| c.text.starts_with("stale: cloud"));
+        let chip = chip.expect("the stale chip");
+        assert_eq!(chip.text, "stale: cloud 6m");
+        assert_eq!(chip.tone, crate::stage::line::Tone::Warn);
+        assert!(line.oldest.starts_with('≥'), "{:?}", line.oldest);
+        // A fresh cloud has no such note.
+        let vm = World::ask().vm_at(1440.0, 900.0);
+        assert!(vm.head.notes.iter().all(|n| !n.starts_with("cloud state")));
+    }
+
+    /// Row 18: the question is unknown: the card says so with the reason; `Enter` acts.
+    #[test]
+    fn row_18_an_unknown_question_keeps_enter() {
+        let mut w = World::ask();
+        w.detail.events.clear();
+        let vm = w.vm_at(1440.0, 900.0);
+        let a = away(&vm);
+        assert_eq!(a.title, watched::QUESTION_UNKNOWN);
+        assert!(!a.note.is_empty());
+        assert_eq!(a.open.cap, "Enter");
+        assert!(caps(&vm).contains(&"Enter"));
+        assert!(w.keys().contains(&"Enter".to_string()));
+    }
+
+    /// Row 19: opened and still waiting: the head note, a Set aside row for the others,
+    /// and `Enter`.
+    #[test]
+    fn row_19_opened_and_still_waiting() {
+        let mut w = World::ask();
+        let (auth, dark): (SessionId, SessionId) =
+            ("auth".parse().unwrap(), "dark".parse().unwrap());
+        w.st.stage.returned.insert(auth, NOW - 600);
+        w.st.stage.opened.insert(dark, NOW - 100);
+        let vm = w.vm_at(1440.0, 900.0);
+        assert!(
+            vm.head
+                .notes
+                .contains(&"opened 10m ago · still waits".to_string())
+        );
+        assert_eq!(away(&vm).open.cap, "Enter");
+        let aside = vm.blocks.iter().find_map(|b| match &b.block {
+            Block::Aside(a) => Some(a.clone()),
+            _ => None,
+        });
+        let aside = aside.expect("the Set aside block");
+        assert_eq!(aside.len(), 1);
+        let back = clock(NOW - 100 + queue::OPENED_SECS, offset_of(cfg()));
+        assert_eq!(
+            aside[0].said,
+            format!("still waits · checked 12s ago · back at {back}")
+        );
+        assert!(!aside[0].moving);
+        assert_eq!(col(&vm, Col::Right), ["facts", "upnext", "aside", "away"]);
+    }
+
+    fn no_link(w: &mut World) {
+        w.views[0].cloud_session_id = None;
+        w.views[0].facts.state = "cloud_quiet".into();
+        w.views[0].facts.light = Light::Blue;
+        queue::refresh(&mut w.st, &w.views, NOW);
+    }
+
+    /// Row 20: no claude.ai link: the card says so; no `Enter`, no `Alt+Enter`, no attach;
+    /// `Shift+O` while a pull request exists.
+    #[test]
+    fn row_20_no_link_has_the_card_and_no_key_to_open_a_page() {
+        let mut w = World::ask();
+        no_link(&mut w);
+        for (width, h) in [(1440.0, 900.0), (1024.0, 768.0), (760.0, 800.0)] {
+            let vm = w.vm_at(width, h);
+            let card = vm.blocks.iter().find_map(|b| match &b.block {
+                Block::NoLink(c) => Some(c.clone()),
+                _ => None,
+            });
+            let card = card.expect("the no-link card");
+            assert_eq!(card.title, watched::NO_LINK);
+            assert_eq!(card.pr.as_ref().map(|c| c.cap.as_str()), Some("Shift+O"));
+            assert!(vm.blocks.iter().all(|b| !matches!(b.block, Block::Away(_))));
+            let names: Vec<&str> = vm.actions.chips.iter().map(|c| c.action).collect();
+            for no in ["away_open", "open_claude", "attach", "answer_enter"] {
+                assert!(!names.contains(&no), "{no} in {names:?} at {width}");
+            }
+            let keys = w.keys();
+            assert!(keys.contains(&"Shift+O".to_string()), "{keys:?}");
+            for no in ["Enter", "Alt+Enter", "Shift+D"] {
+                assert!(!keys.contains(&no.to_string()), "{no} in {keys:?}");
+            }
+            assert!(vm.head.github_only, "GITHUB ONLY in the head");
+        }
+        // Without a pull request there is no `Shift+O` and the card names none.
+        w.views[0].prs.clear();
+        let vm = w.vm_at(1440.0, 900.0);
+        let card = vm.blocks.iter().find_map(|b| match &b.block {
+            Block::NoLink(c) => Some(c.clone()),
+            _ => None,
+        });
+        assert_eq!(card.expect("the card").pr, None);
+        assert!(!w.keys().contains(&"Shift+O".to_string()));
+    }
+
+    /// Row 21: no pull request yet: the line says when Neil looks again; no `Shift+O`;
+    /// `r` acts.
+    #[test]
+    fn row_21_no_pull_request_yet_says_when_neil_looks_again() {
+        let mut w = World::ask();
+        let with = w.vm_at(1440.0, 900.0);
+        assert!(
+            with.blocks
+                .iter()
+                .all(|b| !matches!(b.block, Block::NoPr(_)))
+        );
+        assert!(w.keys().contains(&"Shift+O".to_string()));
+        w.views[0].prs.clear();
+        w.detail.prs.clear();
+        for (width, h) in [(1440.0, 900.0), (1024.0, 768.0), (760.0, 800.0)] {
+            let vm = w.vm_at(width, h);
+            let line = vm.blocks.iter().find_map(|b| match &b.block {
+                Block::NoPr(t) => Some(t.clone()),
+                _ => None,
+            });
+            let line = line.unwrap_or_else(|| panic!("no line at {width}"));
+            let at = clock(NOW - 41 + 60, offset_of(cfg()));
+            assert_eq!(
+                line,
+                format!("No pull request yet. Neil looks again at {at}.")
+            );
+            let keys = w.keys();
+            assert!(!keys.contains(&"Shift+O".to_string()), "{keys:?}");
+            assert!(keys.contains(&"r".to_string()), "{keys:?}");
+            let _ = vm;
+        }
     }
 
     #[test]

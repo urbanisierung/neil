@@ -290,6 +290,8 @@ fn block_tag(b: &Block) -> &'static str {
         Block::Said(s) => s.title,
         Block::Away(_) => "away",
         Block::Aside(_) => "aside",
+        Block::NoLink(_) => "nolink",
+        Block::NoPr(_) => "nopr",
     }
 }
 
@@ -319,7 +321,7 @@ fn column(blocks: &[&Placed], onchip: EventHandler<KeyChord>) -> Element {
         } else {
             let b = b.clone();
             // The away card has the foot of its column, at the place of the decision card.
-            if i > 0 && matches!(b, Block::Away(_)) {
+            if i > 0 && matches!(b, Block::Away(_) | Block::NoLink(_)) {
                 out.push(rsx! { div { key: "gap{i}", class: "stage-gap" } });
             }
             out.push(rsx! { HostedBlock { key: "{block_tag(&b)}", b, onchip } });
@@ -358,17 +360,13 @@ pub fn Pane(vm: PaneVm, notice: Option<String>, onchip: EventHandler<KeyChord>) 
                 if let Some(w) = h.boxed { span { class: "stage-kword", "{w}" } }
                 span { class: "stage-pos", "{h.position}" }
                 span { class: "stage-ttl", "{h.title}" }
-                if h.cloud { span { class: "stage-kword cloud", "CLOUD" } }
+                if h.cloud { span { class: "stage-kword cloud", if h.github_only { "GITHUB ONLY" } else { "CLOUD" } } }
                 if !h.repo.is_empty() { span { class: "stage-dim", "{h.repo}" } }
                 if !h.profile.is_empty() { span { class: "stage-dim", "{h.profile}" } }
                 if let Some(n) = h.pr { span { class: "stage-dim", "PR #{n}" } }
                 span { class: "spacer" }
+                for n in h.notes.iter() { span { key: "{n}", class: "stage-note", "{n}" } }
                 if !h.because.is_empty() { span { class: "stage-because", "{h.because}" } }
-            }
-            if !h.notes.is_empty() {
-                div { class: "stage-notes",
-                    for n in h.notes.iter() { span { key: "{n}", "{n}" } }
-                }
             }
             div { class: "stage-pbody",
                 div { class: "stage-main",

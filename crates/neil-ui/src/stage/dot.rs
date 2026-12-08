@@ -79,6 +79,9 @@ pub(super) fn can_act(st: &UiState, a: &StageAction, o: &ObjectRef, ctx: &Reduce
         ctx.cfg.overlay.allow.iter().any(|k| k == "note")
     } else if is(&act::BROWSER_CHECK) {
         commit::browser_checks_on(ctx)
+    } else if is(&act::OPEN_CLAUDE) {
+        // §7.6: with no claude.ai link there is no page to open and no key for it.
+        v.as_ref().is_some_and(|v| v.cloud_session_id.is_some())
     } else if is(&act::OPEN_ELSEWHERE) || is(&act::RELATED) {
         pr()
     } else if is(&act::SHELL_CLOSE) {

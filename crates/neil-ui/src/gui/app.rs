@@ -2285,6 +2285,9 @@ fn Main() -> Element {
             }
             // claude.ai: the opener takes only a validated link; the toast names the profile.
             if let Cmd::OpenClaude { link, profile, by } = cmd {
+                // Stage layout: the notice of the hand-off says it, a toast would cover the
+                // card; only a page that did not open is told.
+                let stage = ui.peek().layout == crate::model::LayoutKind::Stage;
                 // Starting the browser is a process spawn: off the UI thread.
                 let (open, l) = (h.open.clone(), link.clone());
                 let task =
@@ -2294,7 +2297,11 @@ fn Main() -> Element {
                         Ok(r) => r,
                         Err(e) => Err(e.to_string()),
                     };
-                    ui.write().toast = Some(crate::profiles::opened(&link, &profile, res));
+                    if !(stage && res.is_ok()) {
+                        ui.write().toast = Some(crate::profiles::opened(&link, &profile, res));
+                    }
+                    // The opened item leaves the queue and the counts: one board read.
+                    kick += 1;
                 });
                 continue;
             }
@@ -2499,6 +2506,11 @@ fn Main() -> Element {
                 }
                 _ => None,
             };
+            // Stage layout: an attach that fails says so on the stage (§17 row 22).
+            let attached = matches!(
+                &cmd,
+                Cmd::FollowCloud(_, neil_orchestrator::CloudFollow::Attach)
+            ) && ui.peek().layout == crate::model::LayoutKind::Stage;
             let hold = run_hold.clone();
             let task = h.rt.spawn(exec(h.orch.clone(), h.open.clone(), cmd));
             spawn(async move {
@@ -2513,6 +2525,9 @@ fn Main() -> Element {
                     }
                     Some(id) => crate::stage::answer::not_delivered(&mut ui.write(), &id),
                     None => {}
+                }
+                if let (true, Err(why)) = (attached, &res) {
+                    crate::stage::commit::attach_failed(&mut ui.write(), why);
                 }
                 // Every command reports back: "… ✓" or why nothing happened.
                 if let Some(l) = label {

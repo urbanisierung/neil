@@ -36,7 +36,9 @@ use super::{
     ActKind, AnswerKey, Card, CardNote, DotRow, FieldUse, Layer, ObjectRef, Pane, Scope,
     StageAction, Why, act, age, answer,
     clear::{self, ClearVm},
-    cloud_pane::{self, ActivityBlock, AsideLine, AwayCard, ChecksBlock, CommitsBlock, SaidVm},
+    cloud_pane::{
+        self, ActivityBlock, AsideLine, AwayCard, ChecksBlock, CommitsBlock, NoLinkCard, SaidVm,
+    },
     dot,
     fit::{CARD_PROSE_MAX, StageClass},
     handoff,
@@ -70,6 +72,12 @@ pub const FACTS_ROWS: usize = 6;
 pub const FACTS_ROWS_COMPACT: usize = 3;
 /// Up next: three rows, read only (§6.1).
 pub const UP_NEXT_ROWS: usize = 3;
+
+/// Rows of Up next while Set aside has `aside` rows: it yields first (§4.4, mockup 47), a
+/// row for each row of Set aside, and goes when none is left.
+pub fn up_next_rows(aside: usize) -> usize {
+    UP_NEXT_ROWS.saturating_sub(aside)
+}
 /// Changed: files shown.
 pub const CHANGED_ROWS: usize = 5;
 /// Recap: lines shown.
@@ -193,6 +201,12 @@ fn chip(chords: Vec<KeyChord>, a: &'static StageAction) -> Chip {
         primary: false,
         inert: false,
     }
+}
+
+/// The chip of `chord` for action `a`, where no scope binds it (the stage with no item,
+/// [`super::clear::press`]).
+pub(super) fn chip_of_action(chord: KeyChord, a: &'static StageAction) -> Chip {
+    chip(vec![chord], a)
 }
 
 /// The chip of `chord` in `scope`. `None`: the scope does not bind the chord, or holds
@@ -396,6 +410,8 @@ pub struct PaneHead {
     pub title: String,
     /// The boxed `CLOUD` (§7.2): the session is not here, Neil watches it.
     pub cloud: bool,
+    /// The boxed word is `GITHUB ONLY`, not `CLOUD`: no claude.ai link (§7.6; mockup 48).
+    pub github_only: bool,
     /// Short repository name; empty when unknown.
     pub repo: String,
     /// The label of the profile; empty when unknown.
@@ -581,6 +597,11 @@ pub enum Block {
     Away(AwayCard),
     /// Set aside: the opened items and what the last check said (§7.4).
     Aside(Vec<AsideLine>),
+    /// A watched session with no claude.ai link (§7.6, §17 row 20).
+    NoLink(NoLinkCard),
+    /// A watched session with no pull request yet (§17 row 21): `No pull request yet.
+    /// Neil looks again at {time}.`
+    NoPr(String),
 }
 
 /// One tab of a hosted session's terminal (§8): `agent`, a shell, `history`.
@@ -988,10 +1009,10 @@ pub(super) fn item_mark(k: ItemKind) -> Option<Mark> {
     }
 }
 
-fn up_next(items: &[QueueItem], at: Option<usize>, now: i64) -> Option<Block> {
+fn up_next(items: &[QueueItem], at: Option<usize>, now: i64, rows: usize) -> Option<Block> {
     let rows: Vec<UpNextRow> = (items.iter())
         .skip(at.map_or(0, |i| i + 1))
-        .take(UP_NEXT_ROWS)
+        .take(rows)
         .map(|i| UpNextRow {
             tag: kind_tag(i.kind),
             title: i.title.clone(),
@@ -1149,6 +1170,7 @@ fn head(
         tone,
         title,
         cloud: watched,
+        github_only: watched && v.is_some_and(|v| v.cloud_session_id.is_none()),
         repo,
         profile,
         pr: v.and_then(|v| v.prs.first()).map(|p| p.number),
@@ -1219,7 +1241,12 @@ fn pane_vm(
     if watched_layout && view.is_some() {
         if let Some(h) = &p.handled {
             // §6.5 rule 3: the handled card takes the place of the away card.
-            blocks.retain(|b| !matches!(b.block, Block::Away(_) | Block::Reason(_)));
+            blocks.retain(|b| {
+                !matches!(
+                    b.block,
+                    Block::Away(_) | Block::Reason(_) | Block::NoLink(_)
+                )
+            });
             blocks.push(Placed {
                 col: side,
                 block: Block::Handled(handled_card(h, now)),
@@ -1278,7 +1305,11 @@ fn pane_vm(
         };
         let fact_rows = v.map(|v| facts(v, src, hosted, ctx)).unwrap_or_default();
         let facts = facts_block(fact_rows, !hosted, p.facts_page, per);
-        let next = up_next(items, at, now).filter(|_| p.handled.is_none());
+        let aside_rows = super::handoff::set_aside(st).len();
+        let next =
+            up_next(items, at, now, up_next_rows(aside_rows)).filter(|_| p.handled.is_none());
+        // §7.4: while items are opened the right column has Set aside, on any pane.
+        let aside = cloud_pane::set_aside(st, ctx, now);
         if live && (short || compact) {
             // The terminal has the room of the pane; the card stays over it.
             put(Col::Main, card);
@@ -1289,6 +1320,7 @@ fn pane_vm(
             put(side, facts);
             put(side, changed.filter(|_| !beside));
             put(side, next);
+            put(side, aside);
         } else if short {
             // §4.4: three terminal lines, then the card at full width.
             put(Col::Main, term);
@@ -1314,9 +1346,10 @@ fn pane_vm(
             put(side, facts);
             put(if beside { Col::Main } else { side }, changed);
             put(side, next);
+            put(side, aside);
         }
     } else {
-        put(side, up_next(items, at, now));
+        put(side, up_next(items, at, now, UP_NEXT_ROWS));
     }
     let v = view.as_ref();
     let watched = v.is_some_and(|v| reach::reach(v, false).watched());

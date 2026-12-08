@@ -7176,6 +7176,75 @@ fn item_arriving_on_the_all_clear_stage_starts_the_hold() {
     assert_eq!(h.fx.state.stage_vm.hold_until, None);
 }
 
+/// §17 rows 4 and 5: the keys the stage names are drawn as start chips and act. `r` asks
+/// the cloud source for one check (the limiter of §11 holds it); `o` opens the fix of the
+/// cloud list (the guide with its checks). A key the state does not name is not bound.
+#[test]
+fn rows_4_and_5_name_r_and_o_and_they_act() {
+    let down = || {
+        let mut fx = part(true, &[MOVING, MOVING_LAST, QUIET], (0, 0, 0));
+        checked(&mut fx, Some(OLD), Some(FRESH));
+        neil_ui::stage::queue::refresh(&mut fx.state, &fx.views, NOW);
+        fx
+    };
+    let caps = |fx: &Fixture| {
+        let vm = clear::clear_screen(&fx.state, NOW).expect("a stage with no item");
+        (vm.start.iter().map(|c| c.cap.clone())).collect::<Vec<_>>()
+    };
+    // Row 5: both keys are drawn.
+    let fx = down();
+    assert_eq!(caps(&fx), ["o", "r"]);
+    let mut h = Harness::new(Layout::Stage, fx);
+    h.press("r");
+    assert!(
+        matches!(h.last_cmds()[..], [Cmd::CloudCheck]),
+        "{:?}",
+        h.cmds
+    );
+    // Inside the limiter `r` checks nothing and says so.
+    h.press("r");
+    assert!(h.last_cmds().is_empty(), "{:?}", h.last_cmds());
+    assert!(matches!(notice(&h), Some(Notice::Checked { .. })));
+    h.press("o");
+    assert!(
+        matches!(h.last_cmds()[..], [Cmd::OpenCloudGuide]),
+        "{:?}",
+        h.last_cmds()
+    );
+    // A click on the chips is the same act.
+    let mut h = Harness::new(Layout::Stage, down());
+    h.feed(&[chip("o"), chip("r")]);
+    assert!(
+        matches!(
+            h.cmds.iter().map(|c| &c.1).collect::<Vec<_>>()[..],
+            [Cmd::OpenCloudGuide, Cmd::CloudCheck]
+        ),
+        "{:?}",
+        h.cmds
+    );
+    // Row 4: only `r`; `o` is no key there and does nothing.
+    let mut fx = down();
+    checked(&mut fx, Some(OLD), Some(OLD));
+    neil_ui::stage::queue::refresh(&mut fx.state, &fx.views, NOW);
+    assert_eq!(caps(&fx), ["r"]);
+    let mut h = Harness::new(Layout::Stage, fx);
+    h.press("o");
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    h.press("r");
+    assert!(matches!(h.last_cmds()[..], [Cmd::CloudCheck]));
+    // Row 1: neither key is named, neither acts.
+    let mut fx = {
+        let mut f = part(false, &[MOVING, REVIEW, QUIET], (0, 0, 0));
+        checked(&mut f, Some(FRESH), Some(FRESH));
+        f
+    };
+    neil_ui::stage::queue::refresh(&mut fx.state, &fx.views, NOW);
+    assert!(!caps(&fx).iter().any(|c| c == "r" || c == "o"));
+    let mut h = Harness::new(Layout::Stage, fx);
+    h.press("o").press("r");
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+}
+
 /// I17: the all-clear needs all three: the queue is empty, no filter hides an item, and
 /// at least one source was checked. A filter that hides the queue says `Filtered`, and
 /// sources that are down say `Stale`; the Line's mode word is the same word.
@@ -8951,6 +9020,66 @@ fn opened_item_that_moves_is_done() {
     assert!(queued(&h).contains(&away.to_string()), "a new ask");
     h.feed(&[Key::Click(Click::Row(away.clone())), key("Enter")]);
     assert_eq!(opens(&h), 2);
+}
+
+/// §17 row 22: the attach was refused for the login. The notice says so, once, in the
+/// words of the spec, nothing else changes, and the key is absent from then on.
+#[test]
+fn row_22_a_refused_attach_says_so_and_the_key_is_gone_for_that_login() {
+    let (away, profile) = (fid(ASK_AWAY), String::from("work"));
+    let mut h = confirm_start(Scope::AwayAsk, &Confirm::Attach);
+    let at = h.at(ASK_AWAY);
+    h.fx.views[at].profile = profile.clone();
+    let has_attach = |h: &Harness| dot_rows(h).iter().any(|r| r.action.name == "attach");
+    assert!(
+        has_attach(&h),
+        "offered at first: {:?}",
+        dot_rows(&h)
+            .iter()
+            .map(|r| r.action.name)
+            .collect::<Vec<_>>()
+    );
+    h.press("Shift+D").press("Ctrl+Enter");
+    assert!(
+        h.cmds
+            .iter()
+            .any(|(_, c)| matches!(c, Cmd::FollowCloud(id, _) if *id == away)),
+        "{:?}",
+        h.cmds
+    );
+    assert_eq!(notice(&h), None, "nothing is said before claude refuses");
+    // The orchestrator marked the login; the next board read says so, and the clock ticks.
+    h.fx.state.attach_unavailable = vec![profile.clone()];
+    h.feed(&evs("+10000"));
+    let said = Notice::NotAttached {
+        reason: neil_ui::stage::ATTACH_REFUSED.into(),
+    };
+    assert_eq!(notice(&h), Some(&said));
+    let text = said.text(&|_| String::new());
+    assert!(
+        text.starts_with("Not attached — ") && text.ends_with(". Nothing changed."),
+        "{text}"
+    );
+    assert!(!has_attach(&h), "the key is absent for that login");
+    // It is said once: the next act ends the notice and it does not come back.
+    h.press("Down");
+    h.feed(&evs("+10000 +10000"));
+    assert!(notice(&h).is_none_or(|n| !matches!(n, Notice::NotAttached { .. })));
+    // A refusal that comes back as an error of the command says the same.
+    let mut h = confirm_start(Scope::AwayAsk, &Confirm::Attach);
+    h.press("Shift+D").press("Ctrl+Enter");
+    neil_ui::stage::commit::attach_failed(&mut h.fx.state, "boom");
+    assert_eq!(
+        notice(&h),
+        Some(&Notice::NotAttached {
+            reason: "boom".into()
+        })
+    );
+    // Without an attach in flight nothing is said.
+    let mut h = confirm_start(Scope::AwayAsk, &Confirm::Attach);
+    h.fx.state.attach_unavailable = vec![profile];
+    h.feed(&evs("+10000"));
+    assert_eq!(notice(&h), None);
 }
 
 /// S17, S18 and S19 (spec §19.1) as key counts on the reducer, on F2. A hold counts as

@@ -256,6 +256,8 @@ pub fn HostedBlock(b: Block, onchip: EventHandler<KeyChord>) -> Element {
         | Block::Commits(_)
         | Block::Said(_)
         | Block::Away(_)
-        | Block::Aside(_) => rsx! { WatchedBlock { b, onchip } },
+        | Block::Aside(_)
+        | Block::NoLink(_)
+        | Block::NoPr(_) => rsx! { WatchedBlock { b, onchip } },
     }
 }

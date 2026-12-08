@@ -1956,11 +1956,27 @@ pub async fn run() -> Result<ExitCode> {
     tokio::spawn(w.orchestrator.clone().run(stop.clone()));
     // Like a real start: the window re-reads its board when the demo's database changes.
     crate::spawn_data_watch(&w, dir.clone(), stop.clone());
+    // `NEIL_DEMO_OPEN_SKEW=<s>` (stage shots of an opened item that came back, §7.4): a
+    // hand-off is recorded that many seconds earlier. Demo only.
+    if let Some(n) = std::env::var("NEIL_DEMO_OPEN_SKEW")
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok())
+    {
+        neil_ui::stage::handoff::set_demo_skew(n);
+    }
     // The footer's source ages (WP8): the demo's cloud source reads fine every 20 s.
-    tokio::spawn(async {
+    // `NEIL_DEMO_CLOUD_DOWN=1` (stage shots of §17 rows 5 and 6): its last good read was 6
+    // minutes ago and it reads nothing more; GitHub is not touched.
+    let cloud_down = std::env::var_os("NEIL_DEMO_CLOUD_DOWN").is_some();
+    tokio::spawn(async move {
+        let start = time::OffsetDateTime::now_utc().unix_timestamp();
         loop {
             let now = time::OffsetDateTime::now_utc().unix_timestamp();
-            neil_core::sync_status::ok("cloud", now);
+            if cloud_down {
+                neil_core::sync_status::ok("cloud", start - 375);
+            } else {
+                neil_core::sync_status::ok("cloud", now);
+            }
             // The watched demo has GitHub rows too (stage-spec §7.1): its source reads fine.
             if std::env::var_os("NEIL_DEMO_WATCHED").is_some() {
                 neil_core::sync_status::ok("github", now);
