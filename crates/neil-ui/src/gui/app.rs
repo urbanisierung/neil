@@ -250,7 +250,11 @@ fn stage_feed(
             StageIn::Delivered(id) => Input::Delivered(id),
             StageIn::Tick => Input::Tick,
         };
-        crate::stage::event(&mut st, input, &ctx, at)
+        let out = crate::stage::event(&mut st, input, &ctx, at);
+        // A change of pane: the lens in front gets the page of the window.
+        let (w, hh) = (st.win_w, st.win_h);
+        crate::stage::lens::fit_page(&mut st, w, hh);
+        out
     };
     arm_hold(ui, views, kick, hold);
     if out.iter().any(|c| matches!(c, Cmd::Refresh)) {
@@ -1329,10 +1333,14 @@ fn Main() -> Element {
                 if (ui.peek().win_w - win_w).abs() > 0.5 {
                     let mut st = ui.write();
                     st.win_w = win_w;
+                    let hh = st.win_h;
+                    crate::stage::lens::fit_page(&mut st, win_w, hh);
                     crate::textfield::sync(&mut st, &h.cfg);
                 }
                 if *win_h_px.peek() != win_h.round() {
                     win_h_px.set(win_h.round());
+                    ui.write().win_h = win_h;
+                    crate::stage::lens::fit_page(&mut ui.write(), win_w, win_h);
                 }
                 if *foot_w.peek() != win_w.round() {
                     foot_w.set(win_w.round());
@@ -3647,6 +3655,21 @@ fn Main() -> Element {
                                     vm: *vm,
                                     notice: stage_notice.clone(),
                                     onchip: move |c: crate::KeyChord| stage_in.call(StageIn::Chip(c)),
+                                }
+                            },
+                            crate::stage::pane::StageScreen::Lens(vm) => rsx! {
+                                super::lens::LensPane {
+                                    vm: *vm,
+                                    onevent: move |e: super::lens::LensEvent| match e {
+                                        super::lens::LensEvent::Row(r, p) => {
+                                            stage_in.call(StageIn::Click(crate::stage::Click::Lens(r, p)))
+                                        }
+                                        super::lens::LensEvent::Key(k) => {
+                                            if let Ok(c) = k.parse::<KeyChord>() {
+                                                stage_in.call(StageIn::Chip(c));
+                                            }
+                                        }
+                                    },
                                 }
                             },
                             crate::stage::pane::StageScreen::Clear(vm) => rsx! {

@@ -701,6 +701,8 @@ pub enum StageScreen {
     Pane(Box<PaneVm>),
     /// No item (§17 rows 1 to 7): `Clear`, `Filtered` or `Stale`.
     Clear(ClearVm),
+    /// A lens in the pane (phase 10): the page the lens model made.
+    Lens(Box<super::lens::LensVm>),
 }
 
 /// What the window loaded for the session of the pane in focus, off the reducer. The
@@ -1271,6 +1273,12 @@ pub fn screen_with(
     width_px: f32,
     now: i64,
 ) -> Option<StageScreen> {
+    if let Some(l) = super::lens::lens_in_focus(st) {
+        let compact = StageClass::of(width_px).right_col().is_none();
+        return Some(StageScreen::Lens(Box::new(super::lens::lens_vm(
+            st, l, ctx, now, compact,
+        ))));
+    }
     if st.stage_vm.pane().is_some() {
         return pane_vm(st, ctx, src, width_px, now).map(|vm| StageScreen::Pane(Box::new(vm)));
     }

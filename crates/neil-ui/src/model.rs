@@ -604,6 +604,8 @@ pub struct UiState {
     pub search: LineEdit,
     /// Logical window width (px at 100 % zoom): wraps the text fields (`textfield::cols`).
     pub win_w: f32,
+    /// Logical window height (px at 100 % zoom): the page of a lens (`stage::lens::fit_page`).
+    pub win_h: f32,
     /// Matches as `back` offsets, newest first; refreshed by the shell, never by keys.
     pub search_matches: Vec<usize>,
     /// Current match (index into `search_matches`).

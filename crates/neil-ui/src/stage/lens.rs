@@ -873,6 +873,26 @@ pub fn set_page(st: &mut UiState, lens: LensId, height: u32, cols: usize) {
     }
 }
 
+/// The width the peek column keeps (`.lens-peek` `min-width`).
+const PEEK_MIN_PX: f32 = 360.0;
+
+/// The page that the window of `win_w` x `win_h` logical px has room for: the height of a
+/// column in px (the window less the line, the head, the peek and the action row) and the
+/// columns (§9.3: 4 when wide). Only for a resize or a change of pane, never per frame.
+pub fn page_for(win_w: f32, win_h: f32) -> (u32, usize) {
+    let h = (win_h - 300.0).max(view::LENS_LINE_PX as f32 * 4.0) as u32;
+    // The peek column (min 360 px) keeps its room: 4 columns at 1920, 3 at 1440, 1 compact.
+    (h, (((win_w - PEEK_MIN_PX) / 360.0) as usize).clamp(1, 4))
+}
+
+/// [`set_page`] for the lens in focus, from the window size. Cheap and idempotent.
+pub fn fit_page(st: &mut UiState, win_w: f32, win_h: f32) {
+    if let Some(l) = lens_in_focus(st) {
+        let (h, c) = page_for(win_w, win_h);
+        set_page(st, l, h, c);
+    }
+}
+
 /// The selection drives the window (§9.1): after a key that moved the selection or
 /// changed the rows, the offset is the one that shows the selected row. It stays while
 /// the row is on its page. Never run for a frame.
