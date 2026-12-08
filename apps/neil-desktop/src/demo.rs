@@ -558,6 +558,11 @@ const WATCHED_SEEDS: &[Seed] = &[
                     || json!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 1, "state": "cloud_busy"}),
                 ),
                 (
+                    184_400,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 2, "state": "cloud_busy"}),
+                ),
+                (
                     184_020,
                     "pr.seen",
                     || json!({"number": 482, "state": "draft"}),
@@ -568,6 +573,11 @@ const WATCHED_SEEDS: &[Seed] = &[
                     || json!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 3, "state": "cloud_busy"}),
                 ),
                 (
+                    182_300,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 4, "state": "cloud_busy"}),
+                ),
+                (
                     181_800,
                     "pr.pushed",
                     || json!({"number": 482, "head_sha": "a3f91c2d07b84e615c9a"}),
@@ -576,16 +586,6 @@ const WATCHED_SEEDS: &[Seed] = &[
                     181_790,
                     "session.cloud_activity",
                     || json!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 5, "state": "cloud_busy"}),
-                ),
-                (
-                    184_400,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 2, "state": "cloud_busy"}),
-                ),
-                (
-                    182_300,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 4, "state": "cloud_busy"}),
                 ),
                 (181_740, "pr.checks_pending", || json!({"number": 482})),
                 (
@@ -602,8 +602,8 @@ const WATCHED_SEEDS: &[Seed] = &[
                         "pending_action": "",
                         "last_message": "Every active token now reads from tokens_v2. The legacy table is only touched by the dual-read fallback and has had no writes for 14 minutes. Dropping it is the last step of the plan, and it cannot be undone from the branch. I can also keep it for one more release and add the drop to the follow-up migration. Drop the legacy token table? The options and the diff are on claude.ai."})
                 }),
-                (108_240, "pr.review_requested", || json!({"number": 482})),
                 (150_000, "pr.commented", || json!({"number": 482, "new": 2})),
+                (108_240, "pr.review_requested", || json!({"number": 482})),
                 (96_000, "pr.commented", || json!({"number": 482, "new": 1})),
                 (85_140, "pr.commented", || json!({"number": 482, "new": 1})),
             ],
@@ -640,28 +640,11 @@ const WATCHED_SEEDS: &[Seed] = &[
                     "session.cloud_status",
                     || json!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": "", "detail": "", "recap": "", "pending_action": ""}),
                 ),
-                // The Personal login cannot attach: Neil recorded the refusal once.
                 (
                     76_900,
                     "session.cloud_attach_unavailable",
                     || json!({"profile": "personal", "reason": "This login cannot attach to a cloud session."}),
                 ),
-                (
-                    73_860,
-                    "pr.seen",
-                    || json!({"number": 91, "state": "draft"}),
-                ),
-                (
-                    69_840,
-                    "pr.pushed",
-                    || json!({"number": 91, "head_sha": "3c1d8aa5e2f0941b7d66"}),
-                ),
-                (
-                    69_830,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/dark-mode", "last_commit_at": 0, "commits": 4, "state": "cloud_busy"}),
-                ),
-                // claude.ai reports the state and a recap, not what the session asks.
                 (
                     75_500,
                     "session.cloud_activity",
@@ -673,9 +656,24 @@ const WATCHED_SEEDS: &[Seed] = &[
                     || json!({"branch": "claude/dark-mode", "last_commit_at": 0, "commits": 2, "state": "cloud_busy"}),
                 ),
                 (
+                    73_860,
+                    "pr.seen",
+                    || json!({"number": 91, "state": "draft"}),
+                ),
+                (
                     71_800,
                     "session.cloud_activity",
                     || json!({"branch": "claude/dark-mode", "last_commit_at": 0, "commits": 3, "state": "cloud_busy"}),
+                ),
+                (
+                    69_840,
+                    "pr.pushed",
+                    || json!({"number": 91, "head_sha": "3c1d8aa5e2f0941b7d66"}),
+                ),
+                (
+                    69_830,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/dark-mode", "last_commit_at": 0, "commits": 4, "state": "cloud_busy"}),
                 ),
                 (68_340, "session.cloud_status", || {
                     json!({"state": "cloud_waiting", "source": "cloud_api", "worker": "requires_action", "connected": false, "needs_action": true, "category": "waiting",
@@ -683,16 +681,16 @@ const WATCHED_SEEDS: &[Seed] = &[
                         "recap": "Added a dark token set and a theme provider that follows the system setting. Cards, tables and nav are done. Charts still use hard coded greys, which fail contrast on the dark background.",
                         "pending_action": ""})
                 }),
+                (45_000, "pr.commented", || json!({"number": 91, "new": 2})),
                 (
                     29_520,
                     "pr.pushed",
                     || json!({"number": 91, "head_sha": "7e2b9c4a1d3f5086e2b7"}),
                 ),
                 (29_460, "pr.checks_pending", || json!({"number": 91})),
-                (45_000, "pr.commented", || json!({"number": 91, "new": 2})),
                 (27_900, "pr.commented", || json!({"number": 91, "new": 1})),
-                (21_600, "pr.commented", || json!({"number": 91, "new": 3})),
                 (27_000, "pr.review_requested", || json!({"number": 91})),
+                (21_600, "pr.commented", || json!({"number": 91, "new": 3})),
             ],
         },
     },
@@ -729,10 +727,39 @@ const WATCHED_SEEDS: &[Seed] = &[
                     || json!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": "", "detail": "", "recap": "", "pending_action": ""}),
                 ),
                 (
+                    79_020,
+                    "pr.pushed",
+                    || json!({"number": 93, "head_sha": "2b7f0a8d41c6e3957b20"}),
+                ),
+                (
+                    79_010,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/port-retry-queue", "last_commit_at": 0, "commits": 2, "state": "cloud_busy"}),
+                ),
+                (
                     78_540,
                     "pr.seen",
                     || json!({"number": 93, "state": "draft"}),
                 ),
+                (78_500, "pr.checks_pending", || json!({"number": 93})),
+                (
+                    78_200,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/port-retry-queue", "last_commit_at": 0, "commits": 3, "state": "cloud_busy"}),
+                ),
+                (77_900, "pr.checks_passed", || json!({"number": 93})),
+                (
+                    77_700,
+                    "pr.pushed",
+                    || json!({"number": 93, "head_sha": "d91c5e2a60b8f3147c95"}),
+                ),
+                (
+                    77_690,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/port-retry-queue", "last_commit_at": 0, "commits": 4, "state": "cloud_busy"}),
+                ),
+                (77_600, "pr.checks_pending", || json!({"number": 93})),
+                (77_000, "pr.checks_passed", || json!({"number": 93})),
                 (
                     76_860,
                     "pr.pushed",
@@ -743,6 +770,7 @@ const WATCHED_SEEDS: &[Seed] = &[
                     "session.cloud_activity",
                     || json!({"branch": "claude/port-retry-queue", "last_commit_at": 0, "commits": 5, "state": "cloud_busy"}),
                 ),
+                (76_800, "pr.checks_pending", || json!({"number": 93})),
                 (75_540, "session.cloud_status", || {
                     json!({"state": "cloud_failed", "source": "cloud_api", "worker": "idle", "connected": false, "needs_action": false, "category": "failed",
                         "detail": "git push rejected: non-fast-forward on claude/port-retry-queue. Fetch first.",
@@ -759,6 +787,11 @@ const WATCHED_SEEDS: &[Seed] = &[
                     "pr.checks_failed",
                     || json!({"number": 93, "check": "unit tests (ubuntu)"}),
                 ),
+                (
+                    75_380,
+                    "pr.checks_failed",
+                    || json!({"number": 93, "check": "integration tests"}),
+                ),
             ],
         },
     },
@@ -773,38 +806,65 @@ const WATCHED_SEEDS: &[Seed] = &[
         unread: 0,
         pr: Some(Pr(96, "open", &["checks_failed"], || {
             json!({"review_requested": false, "approved": false, "checks": "failure", "auto_merge": false, "mergeable": "MERGEABLE",
-                "title": "Sync the changelog with the release notes", "additions": 74, "deletions": 12,
+                "title": "Sync the changelog with the release notes", "additions": 90, "deletions": 16,
                 "head_ref": "claude/sync-changelog", "checks_failing": 1,
                 "check_runs": [{"name": "lint", "bucket": "pass"}, {"name": "build", "bucket": "pass"},
-                    {"name": "link check", "bucket": "fail"}]})
+                    {"name": "docs check", "bucket": "pass"}, {"name": "link check", "bucket": "fail"}]})
         })),
         kind: Kind::Row {
             state: "cloud_quiet",
             light: Light::Blue,
             status: SessionStatus::Exited,
             age: 32_500,
+            // Found from its pushes: GitHub's events only, no cloud event (it has no claude.ai id).
             events: &[
                 (
                     32_400,
                     "session.discovered",
                     || json!({"repo": "acme/web", "branch": "claude/sync-changelog"}),
                 ),
+                (31_850, "pr.seen", || json!({"number": 96, "state": "open"})),
                 (
-                    32_000,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/sync-changelog", "last_commit_at": 0, "commits": 2, "state": "cloud_active"}),
+                    31_800,
+                    "pr.pushed",
+                    || json!({"number": 96, "head_sha": "9f6a3d1c8b02e47f5a19"}),
                 ),
-                (30_600, "pr.seen", || json!({"number": 96, "state": "open"})),
+                (31_700, "pr.checks_pending", || json!({"number": 96})),
+                (31_100, "pr.checks_passed", || json!({"number": 96})),
+                (30_200, "pr.commented", || json!({"number": 96, "new": 2})),
+                (
+                    28_600,
+                    "pr.pushed",
+                    || json!({"number": 96, "head_sha": "7c2f9a3e51d0b684a2f7"}),
+                ),
+                (28_500, "pr.checks_pending", || json!({"number": 96})),
+                (27_900, "pr.checks_passed", || json!({"number": 96})),
+                (27_000, "pr.commented", || json!({"number": 96, "new": 1})),
+                (
+                    25_000,
+                    "pr.pushed",
+                    || json!({"number": 96, "head_sha": "b02c8f5a97e3d1640c28"}),
+                ),
+                (24_900, "pr.checks_pending", || json!({"number": 96})),
+                (
+                    24_000,
+                    "pr.checks_failed",
+                    || json!({"number": 96, "check": "link check"}),
+                ),
+                (
+                    22_400,
+                    "pr.pushed",
+                    || json!({"number": 96, "head_sha": "e5c1a07d3f9b2846c1a0"}),
+                ),
+                (22_300, "pr.checks_pending", || json!({"number": 96})),
+                (21_600, "pr.checks_passed", || json!({"number": 96})),
+                (20_400, "pr.commented", || json!({"number": 96, "new": 1})),
                 (
                     19_800,
                     "pr.pushed",
                     || json!({"number": 96, "head_sha": "4d7e1b9f03a6c2580e17"}),
                 ),
-                (
-                    19_790,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/sync-changelog", "last_commit_at": 0, "commits": 3, "state": "cloud_quiet"}),
-                ),
+                (19_700, "pr.checks_pending", || json!({"number": 96})),
                 (
                     18_000,
                     "pr.checks_failed",
@@ -971,15 +1031,22 @@ fn watched_lists(branch: &str) -> Option<DemoLists> {
                     "Link the release notes from the changelog",
                     19_800,
                 ),
-                ("b02c8f5", "Sync the changelog for 2.4", 31_200),
-                ("9f6a3d1", "Add the changelog check", 32_000),
+                ("e5c1a07", "Fix the dead links in the 2.3 notes", 22_400),
+                ("b02c8f5", "Sync the changelog for 2.4", 25_000),
+                ("7c2f9a3", "Format the release notes", 28_600),
+                ("9f6a3d1", "Add the changelog check", 31_800),
             ],
             &[
                 ("CHANGELOG.md", 'M', 52, 9),
                 ("docs/releases/2.4.md", 'A', 18, 0),
+                ("docs/releases/index.md", 'M', 6, 1),
                 ("scripts/check-changelog.sh", 'M', 4, 3),
+                (".github/workflows/docs.yml", 'M', 3, 0),
+                ("docs/links.toml", 'M', 2, 2),
+                ("docs/releases/2.3.md", 'M', 3, 1),
+                ("README.md", 'M', 2, 0),
             ],
-            (3, 74, 12),
+            (8, 90, 16),
         ),
         "claude/request-tracing" => (
             &[
@@ -1956,14 +2023,6 @@ pub async fn run() -> Result<ExitCode> {
     tokio::spawn(w.orchestrator.clone().run(stop.clone()));
     // Like a real start: the window re-reads its board when the demo's database changes.
     crate::spawn_data_watch(&w, dir.clone(), stop.clone());
-    // `NEIL_DEMO_OPEN_SKEW=<s>` (stage shots of an opened item that came back, §7.4): a
-    // hand-off is recorded that many seconds earlier. Demo only.
-    if let Some(n) = std::env::var("NEIL_DEMO_OPEN_SKEW")
-        .ok()
-        .and_then(|v| v.parse::<i64>().ok())
-    {
-        neil_ui::stage::handoff::set_demo_skew(n);
-    }
     // The footer's source ages (WP8): the demo's cloud source reads fine every 20 s.
     // `NEIL_DEMO_CLOUD_DOWN=1` (stage shots of §17 rows 5 and 6): its last good read was 6
     // minutes ago and it reads nothing more; GitHub is not touched.
@@ -2019,6 +2078,19 @@ pub async fn run() -> Result<ExitCode> {
         });
     }
 
+    // `NEIL_DEMO_HANDOFFS=1` (stage shots of an opened item that came back, §7.4): the window's
+    // first state has two hand-offs of the past: "Rotate auth tokens" was opened 10 min ago and
+    // still waits (it is back in the queue, with its head note), "Dark mode" was opened 100 s ago
+    // (it is set aside). The maps are Neil's own state, seeded like the app's prefs; the reducer
+    // knows nothing of the demo.
+    let stage_seed = std::env::var_os("NEIL_DEMO_HANDOFFS")
+        .and_then(|_| Some((ids.get("auth")?.clone(), ids.get("dark-cloud")?.clone())))
+        .map(|(back, aside)| -> Arc<neil_ui::gui::StageSeedFn> {
+            Arc::new(move |s, now| {
+                s.returned.insert(back.clone(), now - 610);
+                s.opened.insert(aside.clone(), now - 100);
+            })
+        });
     let anu_file = dir.join("anu.toml");
     std::fs::write(&anu_file, ANU_TOML)?;
     let (schedules, schedule) = demo_schedules();
@@ -2062,6 +2134,7 @@ pub async fn run() -> Result<ExitCode> {
         // View preferences live in the demo's own throwaway dir (fresh on every run, removed
         // below): the demo never reads or writes the real data dir, so shots stay the same.
         prefs_dir: Some(dir.clone()),
+        stage_seed,
         // Fixed results so screenshots look the same on every machine.
         find_repos: Some(Arc::new(|q: &str| {
             use neil_core::onboard::pick::{Found, Source, fuzzy_filter};
@@ -3307,6 +3380,12 @@ mod tests {
         assert_eq!(gh.cloud, None);
         let gh = seed_events(gh, now);
         assert_eq!(watched::last_message(Some(&gh)), Err(Unread::NoStatus));
+        // The cloud never saw it: its seed carries GitHub's events and Neil's own, no cloud one.
+        assert!(
+            gh.iter().all(|e| !e.kind.starts_with("session.cloud")),
+            "a cloud event on a session with no claude.ai link"
+        );
+        assert!(gh.iter().filter(|e| e.kind == "pr.pushed").count() >= 3);
         // A working session has a recap and no card.
         let busy = seed_events(watched_seed("tracing"), now);
         assert_eq!(watched::recap(&busy).unwrap().at, now - 620);

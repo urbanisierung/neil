@@ -253,3 +253,17 @@ pub fn fact_source(name: &str, watched: bool) -> RowSource {
         _ => RowSource::Neil,
     }
 }
+
+/// [`fact_source`] for a session that may have no claude.ai link: GitHub gave every fact of
+/// one found on GitHub only (its branch, its last push, its origin), and its state is
+/// Neil's own finding ("Unknown", §7.6).
+pub fn fact_source_linked(name: &str, watched: bool, linked: bool) -> RowSource {
+    if linked || !watched {
+        return fact_source(name, watched);
+    }
+    match name {
+        "State" => RowSource::Neil,
+        "PR" | "Checks" | "Diff" | "Last push" | "Branch" | "Origin" => RowSource::Github,
+        _ => RowSource::Neil,
+    }
+}

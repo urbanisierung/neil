@@ -657,6 +657,25 @@ fn chips(st: &UiState, q: &Queue, now: i64) -> (Option<String>, Vec<Chip>) {
     (source, v)
 }
 
+/// The queue item on the stage: the item of the pane in focus while the Sessions view is
+/// shown (a lens or another view has no item on it). `next` skips it and `+n` leaves it
+/// out (§3.1).
+pub fn item_on_stage(st: &UiState) -> Option<ItemKey> {
+    if st.view != ViewId::Sessions {
+        return None;
+    }
+    let p = st.stage_vm.pane()?;
+    (st.stage.queue.items.iter())
+        .find(|i| p.object.is_item(&i.key))
+        .map(|i| i.key.clone())
+}
+
+/// [`line_vm`] of the screen as it is: the stage kind from the view and the item that is on
+/// the stage ([`item_on_stage`]). What the window draws.
+pub fn line_of(st: &UiState) -> LineVm {
+    line_vm(st, None, item_on_stage(st).as_ref())
+}
+
 /// The whole Line for the UI state, nothing dropped yet ([`fit_line`] does that).
 /// `stage`: what the stage shows; `None` derives it: the Sessions view is Triage, or Clear
 /// while the queue is empty; any other view is its lens. `on_stage`: the queue item on the

@@ -967,7 +967,12 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-add { color: var(--cv-okfg); }
 .stage-del { color: var(--cv-redfg); }
 .stage-lock { flex: none; margin: 0 20px 8px; padding: 8px 10px; background: var(--cv-st-warnbg); border: 2px solid var(--cv-warnbd); border-radius: 6px; font-size: 12px; color: var(--cv-yelfg); }
-.stage-notice { flex: none; margin: 0 20px 8px; padding: 6px 12px; border: 1px solid var(--cv-acc); border-radius: 4px; background: var(--cv-st-sel); font-size: 12px; color: var(--cv-fg); white-space: nowrap; overflow: hidden; }
+.stage-notice { position: absolute; right: 12px; top: 4px; width: 500px; max-width: calc(100% - 24px); height: 36px; display: flex; flex-direction: row; align-items: center; gap: 10px; padding: 0 12px; background: var(--cv-st-raised); border: 1px solid var(--cv-ctl); border-radius: 6px; font-size: 12px; color: var(--cv-fg); white-space: nowrap; overflow: hidden; z-index: 5; }
+.stage-nlead { flex: none; font-weight: 600; color: var(--cv-acc); }
+.stage-nsub { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; font-weight: 600; margin-right: -5px; }
+.stage-ntext { flex: none; }
+.stage-notice .spacer { flex: 1; }
+.stage-notice .stage-key { flex: none; }
 .stage-over { position: absolute; left: 20px; top: 56px; width: 520px; max-width: calc(100% - 40px); display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; background: var(--cv-st-raised); border: 2px solid var(--cv-ctl); border-radius: 8px; font-size: 13px; }
 .stage-over.warn { background: var(--cv-st-warnbg); border-color: var(--cv-warnbd); color: var(--cv-yelfg); }
 .stage-fld { padding: 6px 10px; border: 2px solid var(--cv-acc); border-radius: 5px; background: var(--cv-bg); font-size: 13px; white-space: pre-wrap; }
@@ -1016,6 +1021,9 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-dec.away { gap: 10px; padding: 14px 16px; }
 .stage-dec.nolink { gap: 10px; padding: 14px 16px; background: var(--cv-st-panel); border-color: var(--cv-ctl); }
 .stage-dec.nolink .stage-aq { font-size: 19px; }
+.stage-dec.away.calm { background: var(--cv-st-panel); border-color: var(--cv-ctl); }
+.stage-cap.warn { color: var(--cv-yelfg); }
+.stage-reason { padding: 10px 12px; border: 1px solid var(--cv-ctl); border-radius: 5px; background: var(--cv-bg); font-family: var(--cv-mono); font-size: 12px; line-height: 1.45; }
 .stage-ah { display: flex; flex-direction: row; align-items: center; gap: 8px; }
 .stage-aq { font-size: 16px; font-weight: 600; line-height: 1.3; }
 .stage-abtns { display: flex; flex-direction: column; gap: 8px; }

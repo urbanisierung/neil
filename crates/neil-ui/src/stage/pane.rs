@@ -38,6 +38,7 @@ use super::{
     clear::{self, ClearVm},
     cloud_pane::{
         self, ActivityBlock, AsideLine, AwayCard, ChecksBlock, CommitsBlock, NoLinkCard, SaidVm,
+        StuckCard,
     },
     dot,
     fit::{CARD_PROSE_MAX, StageClass},
@@ -599,6 +600,9 @@ pub enum Block {
     Aside(Vec<AsideLine>),
     /// A watched session with no claude.ai link (§7.6, §17 row 20).
     NoLink(NoLinkCard),
+    /// A watched session that failed, went quiet beyond the stuck limit, has failed checks
+    /// or has a pull request ready (§7.6; mockup 49).
+    Stuck(StuckCard),
     /// A watched session with no pull request yet (§17 row 21): `No pull request yet.
     /// Neil looks again at {time}.`
     NoPr(String),
@@ -1117,10 +1121,15 @@ fn head(
     };
     let mut mark = None;
     if let ObjectRef::Session(id) = &p.object {
-        mark = (st.rail.get(id).map(|f| f.mark)).or(item.map(|i| match i.kind {
-            ItemKind::Stuck => Mark::Stuck,
-            _ => Mark::Blocked,
-        }));
+        // The rail's mark; else the item's; else the bucket of the session as it is now (a
+        // session that is no queue item, opened from a lens: a quiet ring for an unknown
+        // state, §7.6).
+        mark = (st.rail.get(id).map(|f| f.mark))
+            .or(item.map(|i| match i.kind {
+                ItemKind::Stuck => Mark::Stuck,
+                _ => Mark::Blocked,
+            }))
+            .or_else(|| v.map(|v| rail::mark_of(rail::bucket(v, now))));
         if item.is_some_and(|i| i.kind == ItemKind::Stuck) {
             (boxed, tone) = (Some("STUCK"), HeadTone::Warn);
         }
@@ -1177,9 +1186,14 @@ fn head(
         // §7.2: a watched ask says `waiting ≥ 2d`; the `w` view keeps the shared words.
         because: item.map_or_else(String::new, |i| {
             let b = dot::head(i, items, now);
+            let stuck = v
+                .filter(|_| watched)
+                .and_then(|v| cloud_pane::stuck_because(i, v, now));
             if watched && compact {
                 // Room: the head of a compact watched pane ends with the pull request.
                 String::new()
+            } else if let Some(b) = stuck {
+                b
             } else if watched && i.kind == ItemKind::Ask && b.contains("oldest ask (") {
                 b.replacen("oldest ask (", "oldest ask (waiting ", 1)
             } else {
@@ -1244,7 +1258,7 @@ fn pane_vm(
             blocks.retain(|b| {
                 !matches!(
                     b.block,
-                    Block::Away(_) | Block::Reason(_) | Block::NoLink(_)
+                    Block::Away(_) | Block::Reason(_) | Block::NoLink(_) | Block::Stuck(_)
                 )
             });
             blocks.push(Placed {

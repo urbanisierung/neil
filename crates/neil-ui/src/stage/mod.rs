@@ -497,6 +497,80 @@ impl Notice {
     }
 }
 
+/// A notice in the parts the window draws (§4.2; mockup round8 45): one accent word, the
+/// words, and a key with its words when the notice names the way back. No logic is left to
+/// the GUI.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoticeVm {
+    /// The accent word (`opened`); empty when the notice has none.
+    pub lead: String,
+    /// The item the notice is about: it is the part that gives way (cut at the end) when the
+    /// box is short. Empty when the notice names none.
+    pub subject: String,
+    /// The words after it; never cut.
+    pub text: String,
+    /// `(Ctrl+Z, put back)`: the cap and its words. A click on it presses the key.
+    pub cap: Option<(&'static str, &'static str)>,
+}
+
+impl Notice {
+    /// The notice in parts ([`NoticeVm`]); [`Notice::text`] is the same words on one line.
+    pub fn parts(&self, time: &dyn Fn(i64) -> String) -> NoticeVm {
+        let key = |k: &AnswerKey| match k {
+            AnswerKey::Yes => "y".to_string(),
+            AnswerKey::No => "n".to_string(),
+            AnswerKey::Option(n) => format!("option {n}"),
+        };
+        let part = |lead: &str, text: String| NoticeVm {
+            lead: lead.into(),
+            subject: String::new(),
+            text,
+            cap: None,
+        };
+        match self {
+            Notice::Checked { ago_s, next_at } => part(
+                "checked",
+                format!("{ago_s}s ago · next check at {}", time(*next_at)),
+            ),
+            Notice::TookBack { act, title } => {
+                let what = match act {
+                    ActKind::Answered(_)
+                    | ActKind::Replied
+                    | ActKind::Opened
+                    | ActKind::Started => "put back",
+                    ActKind::Snoozed => "snooze off",
+                    ActKind::Pinned => "pin off",
+                    ActKind::Muted => "mute off",
+                    ActKind::Archived => "archive off",
+                    ActKind::Noted => "note back",
+                };
+                NoticeVm {
+                    subject: title.clone(),
+                    ..part(what, String::new())
+                }
+            }
+            Notice::Sent {
+                key: k,
+                title,
+                delivered,
+            } => {
+                let state = if *delivered {
+                    "delivered"
+                } else {
+                    "not delivered yet"
+                };
+                part("sent", format!("{} to {title} · {state}", key(k)))
+            }
+            Notice::Opened { title } => NoticeVm {
+                subject: title.clone(),
+                cap: Some(("Ctrl+Z", "put back")),
+                ..part("opened", "on claude.ai · set aside 10 min".into())
+            },
+            Notice::NotAttached { .. } | Notice::OldKey { .. } => part("", self.text(time)),
+        }
+    }
+}
+
 /// Why claude refused an attach, in the words of the notice (§17 row 22; the orchestrator
 /// marks the login with the same sentence).
 pub const ATTACH_REFUSED: &str = "attaching to an existing cloud session is not enabled for this account; open it on claude.ai or teleport it";
@@ -1558,4 +1632,80 @@ fn leave_terminal(st: &mut UiState) -> bool {
         st.stage_vm.commit_held = false;
     }
     had
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::*;
+
+    fn time(t: i64) -> String {
+        format!("t{t}")
+    }
+
+    /// The parts say what the one-line text says, in the same order.
+    #[test]
+    fn the_parts_of_a_notice_are_its_words() {
+        let all = [
+            Notice::Checked {
+                ago_s: 12,
+                next_at: 90,
+            },
+            Notice::TookBack {
+                act: ActKind::Snoozed,
+                title: "Rotate auth tokens".into(),
+            },
+            Notice::Sent {
+                key: AnswerKey::Yes,
+                title: "Migrate cron".into(),
+                delivered: true,
+            },
+            Notice::Opened {
+                title: "Rotate auth tokens".into(),
+            },
+            Notice::NotAttached {
+                reason: "no login.".into(),
+            },
+            Notice::OldKey {
+                old: "Ctrl+K".into(),
+                new: "the menu",
+            },
+        ];
+        for n in all {
+            let p = n.parts(&time);
+            let mut words = vec![p.lead.clone(), p.subject.clone(), p.text.clone()];
+            words.extend(p.cap.map(|(c, w)| format!("{c} {w}")));
+            let joined = words.join(" ");
+            let line = n.text(&time);
+            assert_eq!(
+                joined.split_whitespace().collect::<Vec<_>>(),
+                line.split_whitespace().collect::<Vec<_>>(),
+                "{n:?}"
+            );
+        }
+    }
+
+    /// Only the hand-off names a key, and it is `Ctrl+Z` (§7.4).
+    #[test]
+    fn only_the_hand_off_has_a_key_and_an_accent_word() {
+        let p = (Notice::Opened { title: "A".into() }).parts(&time);
+        assert_eq!(p.lead, "opened");
+        assert_eq!(p.subject, "A");
+        assert_eq!(p.text, "on claude.ai · set aside 10 min");
+        assert_eq!(p.cap, Some(("Ctrl+Z", "put back")));
+        let q = (Notice::TookBack {
+            act: ActKind::Opened,
+            title: "A".into(),
+        })
+        .parts(&time);
+        assert_eq!(
+            (q.lead.as_str(), q.subject.as_str(), q.cap),
+            ("put back", "A", None)
+        );
+        let w = (Notice::OldKey {
+            old: "x".into(),
+            new: "y",
+        })
+        .parts(&time);
+        assert!(w.lead.is_empty());
+    }
 }

@@ -541,6 +541,8 @@ fn main() {
             cloud_checked: None,
             hand_off: None,
             first_seen: None,
+            now,
+            linked: true,
         });
         assert_eq!(rows.len(), 500);
         let as_of = SourceAsOf {

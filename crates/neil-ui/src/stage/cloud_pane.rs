@@ -40,7 +40,7 @@ use super::{
     watched::{self, WatchedRead},
 };
 use crate::views::ledger::limits::clock;
-use crate::{ReduceCtx, UiState, brief, inbox, rail};
+use crate::{ReduceCtx, UiState, brief, inbox, rail, rail::Bucket};
 use neil_board::SessionView;
 
 /// Below this main-area width (px) the main area is one column (module doc).
@@ -57,6 +57,12 @@ pub const ACTIVITY_ROWS_MIN: usize = 3;
 pub const UP_NEXT_NOTE: &str = "read only · yields first";
 /// The last dim row of Facts (§7.2).
 pub const NOT_REPORTED: &str = "Not reported by claude.ai: model, tokens, context, cost";
+/// The last dim row of Facts of a session found on GitHub only: nothing of it is from
+/// claude.ai (§7.6, mockup 48).
+pub const NOT_REPORTED_GITHUB_ONLY: &str = "Not reported: state, model, tokens, context, cost";
+/// The second paragraph of "What it did" for a session found on GitHub only.
+pub const NO_STATE_REPORTED: &str =
+    "No state is reported for it: it may work, wait or be finished.";
 /// The words of the away card's button.
 pub const OPEN_WORDS: &str = "Open on claude.ai and answer there";
 /// The words of its second button, and the command it stands for.
@@ -98,6 +104,17 @@ const CHANGED_MIN: usize = 3;
 const CHANGED_MAX: usize = 12;
 /// Files and commits the window loads for a stage pane (the pane shows what fits).
 pub const LISTS_LOADED: usize = CHANGED_MAX;
+
+/// Room (px) that Changed keeps in column 2 at least, and the chrome of the commit block.
+const COMMITS_CHANGED_MIN: f32 = BLOCK_CHROME * 3.0 + CHANGED_MIN as f32 * TALL_ROW_H + GAP * 2.0;
+
+/// The gap between the rows of a block (px; `neil.css`: `.stage-blk.w`).
+const ROW_GAP: f32 = 2.0;
+
+/// The px of the Checks block in column 2.
+fn checks_rows_px(c: Option<&ChecksVm>) -> f32 {
+    c.map_or(0.0, |c| c.rows.len() as f32 * (TALL_ROW_H + ROW_GAP))
+}
 
 /// A paragraph block: What it did, Its last message.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -208,6 +225,49 @@ pub struct NoLinkCard {
     pub foot: &'static str,
 }
 
+/// A button of a card: the chip (its click presses the chord) and its words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardButton {
+    pub chip: Chip,
+    pub words: &'static str,
+}
+
+/// The card of a watched session that is stuck, or whose pull request is ready (§7.6;
+/// mockup 49): at the place of the away card, with its boundary. It has no answer key; its
+/// buttons are keys of the session that act (`Alt+Enter`, `f`, `Shift+O`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StuckCard {
+    /// `FAILED ON CLAUDE.AI`, `NO EVENT BEYOND THE LIMIT`, `CHECKS FAILED ON ITS PR`,
+    /// `READY FOR REVIEW`.
+    pub head: &'static str,
+    /// `stuck ≥ 21h`; empty when the wait is unknown or there is none.
+    pub wait: String,
+    /// The one line of the card (16 semibold).
+    pub title: String,
+    /// The line under it: what the reason is, or how Neil knows.
+    pub lead: String,
+    /// The reason as claude.ai gives it, in a box.
+    pub reason: Option<String>,
+    /// The first button has the accent boundary.
+    pub buttons: Vec<CardButton>,
+    /// What Neil cannot do, and where the person can.
+    pub foot: String,
+    /// The head is warn (stuck); false for a pull request that is ready.
+    pub warn: bool,
+}
+
+/// The head of a card of a derived stuck session (§7.6: the reason says Neil derived it).
+pub const HEAD_DERIVED: &str = "NO EVENT BEYOND THE LIMIT";
+/// The head of a card of a session whose pull request has failed checks.
+pub const HEAD_CHECKS: &str = "CHECKS FAILED ON ITS PR";
+/// The head of a card of a session whose pull request is ready for review.
+pub const HEAD_READY: &str = "READY FOR REVIEW";
+/// The words of the buttons of a stuck card.
+pub const OPEN_PLAIN_WORDS: &str = "Open on claude.ai";
+pub const START_PR_WORDS: &str = "Start a session on its PR…";
+/// The label of `f` on a watched session: it starts a new session, it sends nothing (§7.5).
+pub const START_PR_LABEL: &str = "start a session on its PR…";
+
 /// One row of Set aside (§7.4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AsideLine {
@@ -317,6 +377,56 @@ fn newest_pr<'a>(src: &'a PaneSrc) -> Option<&'a crate::model::PrInfo> {
         .and_then(|d| d.prs.iter().max_by_key(|p| p.updated_at))
 }
 
+/// Unix seconds of the newest push GitHub reported for the session.
+fn last_push(src: &PaneSrc) -> Option<i64> {
+    src.detail.and_then(|d| {
+        (d.events.iter().rev())
+            .find(|e| e.kind == "pr.pushed")
+            .map(|e| e.ts.unix_timestamp())
+    })
+}
+
+/// "What it did" of a session found on GitHub only (§7.6, mockup 48): made of its pushes and
+/// its pull request, headed `github · {time}`, and it says that no state is reported.
+/// `None`: GitHub reported nothing of it yet.
+fn said_github(s: &Src, time: &dyn Fn(i64) -> String) -> Option<SaidVm> {
+    let events = s.src.detail.map(|d| d.events.as_slice())?;
+    let pushes = events.iter().filter(|e| e.kind == "pr.pushed").count();
+    let newest = (events.iter().rev())
+        .find(|e| e.kind.starts_with("pr."))
+        .map(|e| e.ts.unix_timestamp())?;
+    let at = last_push(s.src).unwrap_or(newest);
+    let branch = match pushes {
+        0 => "A branch with no push seen".to_string(),
+        1 => "A branch with 1 push".to_string(),
+        n => format!("A branch with {n} pushes"),
+    };
+    let pr = match newest_pr(s.src) {
+        Some(p) => {
+            let draft = if p.draft == Some(true) { "draft " } else { "" };
+            match p.stage.as_str() {
+                "merged" => "a merged pull request".to_string(),
+                "closed" => "a closed pull request".to_string(),
+                _ => format!("an open {draft}pull request"),
+            }
+        }
+        None if s.view.prs.is_empty() => "no pull request yet".to_string(),
+        None => "a pull request".to_string(),
+    };
+    let mut first = format!("{branch} and {pr}.");
+    let subject = (s.src.lists.and_then(|l| l.commits.first()))
+        .map(|c| activity::free(&neil_runner::Redactor::default(), &c.1))
+        .filter(|t| !t.is_empty());
+    if let Some(t) = subject {
+        first.push_str(&format!(" Its last push: “{t}”."));
+    }
+    Some(SaidVm {
+        title: "What it did",
+        head: format!("github · {}", time(at)),
+        paras: vec![first, NO_STATE_REPORTED.to_string()],
+    })
+}
+
 /// The facts of a watched session (§7.2): State · Since · Last event · Branch · PR ·
 /// Checks · Diff · Origin. A fact that no source gave is left out; none is made up.
 fn fact_rows(s: &Src, read: &WatchedRead, checks: Option<&ChecksVm>) -> Vec<(String, String)> {
@@ -324,9 +434,13 @@ fn fact_rows(s: &Src, read: &WatchedRead, checks: Option<&ChecksVm>) -> Vec<(Str
     let time = |t: i64| time_text(t, offset(s.ctx));
     let events = s.src.detail.map(|d| d.events.as_slice());
     let mut rows: Vec<(String, String)> = Vec::new();
+    let linked = v.cloud_session_id.is_some();
     let archived = events.is_some_and(|e| archived_on_cloud(v, e) != Archived::No);
     let word = if archived {
         Some("Done")
+    } else if !linked {
+        // §7.6: no state is reported for a session found on GitHub only.
+        Some("unknown")
     } else {
         activity::state_word(&v.facts.state)
     };
@@ -337,7 +451,7 @@ fn fact_rows(s: &Src, read: &WatchedRead, checks: Option<&ChecksVm>) -> Vec<(Str
         .and_then(|e| inbox::cloud_state_since(e, &v.facts.state))
         .or(s.item.map(|i| i.since))
         .unwrap_or(v.last_change);
-    if since > 0 {
+    if linked && since > 0 {
         let wait = age::wait_text(since, s.now, true);
         rows.push((
             "Since".into(),
@@ -358,10 +472,21 @@ fn fact_rows(s: &Src, read: &WatchedRead, checks: Option<&ChecksVm>) -> Vec<(Str
             })
             .map(|e| e.ts.unix_timestamp())
     });
-    if let Some(t) = last.filter(|t| *t > 0) {
+    if let Some(t) = last.filter(|t| linked && *t > 0) {
         let ago = age::age_text(t, s.now);
         rows.push((
             "Last event".into(),
+            if ago.is_empty() {
+                time(t)
+            } else {
+                format!("{} · {ago} ago", time(t))
+            },
+        ));
+    }
+    if !linked && let Some(t) = last_push(s.src).filter(|t| *t > 0) {
+        let ago = age::age_text(t, s.now);
+        rows.push((
+            "Last push".into(),
             if ago.is_empty() {
                 time(t)
             } else {
@@ -451,12 +576,18 @@ fn facts_block(s: &Src, rows: Vec<(String, String)>, per: usize) -> Option<Block
     let pages = rows.len().div_ceil(per);
     let page = s.pane.facts_page.min(pages - 1);
     let rows: Vec<(String, String)> = rows.into_iter().skip(page * per).take(per).collect();
+    let linked = s.view.cloud_session_id.is_some();
     let sources: Vec<RowSource> = (rows.iter())
-        .map(|r| reach::fact_source(&r.0, true))
+        .map(|r| reach::fact_source_linked(&r.0, true, linked))
         .collect();
+    let not_reported = if linked {
+        NOT_REPORTED
+    } else {
+        NOT_REPORTED_GITHUB_ONLY
+    };
     Some(Block::Facts {
         head: reach::head_ages(sources.iter().copied(), s.st.source_as_of, s.now),
-        note: (!s.room.compact() && page + 1 == pages).then(|| NOT_REPORTED.to_string()),
+        note: (!s.room.compact() && page + 1 == pages).then(|| not_reported.to_string()),
         sources,
         rows,
         page,
@@ -470,9 +601,6 @@ fn facts_block(s: &Src, rows: Vec<(String, String)>, per: usize) -> Option<Block
 /// three rows.
 fn up_next_fit(s: &Src, aside: usize, used: f32) -> usize {
     let rows = super::pane::up_next_rows(aside);
-    if aside == 0 {
-        return rows;
-    }
     let free = (s.room.height - FRAME_H - used - BLOCK_CHROME - GAP).max(0.0);
     rows.min((free / UP_ROW_H).floor() as usize)
 }
@@ -482,14 +610,26 @@ fn up_next_fit(s: &Src, aside: usize, used: f32) -> usize {
 /// per line).
 fn card_height(card: Option<&Block>) -> f32 {
     let lines = |t: &str, per: usize| t.chars().count().div_ceil(per).max(1) as f32;
+    // Measured on the shots at 1440 × 900: a card is its head, title, lines, buttons and
+    // foot, 14 px of padding each side, 10 px between parts.
     match card {
         Some(Block::Away(a)) => {
             let attach = if a.attach.is_some() { 48.0 } else { 20.0 };
-            140.0 + 21.0 * lines(&a.title, 34) + 17.0 * lines(&a.note, 52) + attach + 34.0
+            100.0 + 21.0 * lines(&a.title, 34) + 17.0 * lines(&a.note, 52) + attach + 34.0
         }
         Some(Block::NoLink(n)) => {
             let btn = if n.pr.is_some() { 40.0 } else { 0.0 };
-            120.0 + 24.0 * lines(n.title, 30) + 17.0 * lines(n.note, 52) + btn + 34.0
+            78.0 + 24.0 * lines(n.title, 30) + 17.0 * lines(n.note, 52) + btn + 34.0
+        }
+        Some(Block::Stuck(c)) => {
+            let reason = if c.reason.is_some() { 56.0 } else { 0.0 };
+            let btns = 46.0 + 42.0 * c.buttons.len().saturating_sub(1) as f32;
+            100.0
+                + 22.0 * lines(&c.title, 34)
+                + 18.0 * lines(&c.lead, 52)
+                + reason
+                + btns
+                + 17.0 * lines(&c.foot, 52)
         }
         Some(_) => 120.0,
         None => 0.0,
@@ -716,13 +856,15 @@ fn changed_block(s: &Src, avail: f32) -> Option<Block> {
             l.files.iter().map(|f| f.2).sum(),
         )
     });
-    let room = ((avail - BLOCK_CHROME) / TALL_ROW_H).floor().max(0.0) as usize;
+    let room = ((avail - BLOCK_CHROME) / (TALL_ROW_H + ROW_GAP))
+        .floor()
+        .max(0.0) as usize;
     let n = l
         .files
         .len()
         .min(room.clamp(CHANGED_MIN, CHANGED_MAX))
         .max(CHANGED_ROWS.min(l.files.len()).min(CHANGED_MIN));
-    let row_px = ((avail - BLOCK_CHROME) / n as f32)
+    let row_px = ((avail - BLOCK_CHROME) / n as f32 - ROW_GAP)
         .clamp(ROW_H, 38.0)
         .floor() as u32;
     Some(Block::Changed {
@@ -748,18 +890,30 @@ pub fn blocks(s: &Src) -> Vec<Placed> {
     let two = room.two_columns();
     let as_of = s.st.source_as_of;
 
-    let recap = read.recap.as_ref().map(|r| said_recap(r, &time));
-    let message = read.last_message.as_ref().map(|m| said_message(m, &time));
+    let linked = s.view.cloud_session_id.is_some();
+    let recap = if linked {
+        read.recap.as_ref().map(|r| said_recap(r, &time))
+    } else {
+        said_github(s, &time)
+    };
+    // A session with no claude.ai link has no message of its own to show.
+    let message = (read.last_message.as_ref().filter(|_| linked)).map(|m| said_message(m, &time));
     let checks = s.src.detail.and_then(|d| checks_vm(d, as_of, s.now));
     let has_pr = !s.view.prs.is_empty();
-    let commits = s.src.lists.and_then(|l| {
-        let n = if has_pr {
-            activity::COMMITS_ROWS_WITH_PR
-        } else {
-            activity::COMMITS_ROWS
-        };
-        commits_vm(l, n, as_of, s.now)
-    });
+    // §7.2: the newest 5, "the last two when a pull request exists": the pull request has
+    // its own block above (Checks), so the commits yield rows to what the column has room for
+    // (mockups 40, 47, 48, 49 show five).
+    let commit_rows = if has_pr {
+        let after = room.height - FRAME_H - checks_rows_px(checks.as_ref()) - COMMITS_CHANGED_MIN;
+        ((after / (TALL_ROW_H + ROW_GAP)).floor().max(0.0) as usize)
+            .clamp(activity::COMMITS_ROWS_WITH_PR, activity::COMMITS_ROWS)
+    } else {
+        activity::COMMITS_ROWS
+    };
+    let commits = s
+        .src
+        .lists
+        .and_then(|l| commits_vm(l, commit_rows, as_of, s.now));
     let fact_rows = fact_rows(s, &read, checks.as_ref());
     let per_facts = if compact {
         FACTS_ROWS_COMPACT
@@ -769,7 +923,7 @@ pub fn blocks(s: &Src) -> Vec<Placed> {
     let facts = facts_block(s, fact_rows, per_facts);
     let card = no_link_card(s)
         .or_else(|| away_card(s, &read, &time))
-        .or_else(|| failed_card(s, &read));
+        .or_else(|| stuck_card(s, &read));
     let no_pr = no_pr(s);
 
     // The rows of Activity: what the window height leaves under the prose above it.
@@ -806,10 +960,10 @@ pub fn blocks(s: &Src) -> Vec<Placed> {
     put(Col::Main, Some(activity));
     if two {
         let checks_h = checks.as_ref().map_or(0.0, |c| {
-            BLOCK_CHROME + c.rows.len() as f32 * TALL_ROW_H + GAP
+            BLOCK_CHROME + c.rows.len() as f32 * (TALL_ROW_H + ROW_GAP) + GAP
         });
         let commits_h = commits.as_ref().map_or(0.0, |c| {
-            BLOCK_CHROME + c.rows.len() as f32 * TALL_ROW_H + GAP
+            BLOCK_CHROME + c.rows.len() as f32 * (TALL_ROW_H + ROW_GAP) + GAP
         });
         put(Col::Main2, changed_block(s, avail - checks_h - commits_h));
         put(Col::Main2, checks.as_ref().map(|c| checks_block(c, &time)));
@@ -851,20 +1005,178 @@ pub fn blocks(s: &Src) -> Vec<Placed> {
     out
 }
 
-/// The card of a watched session that failed (§7.6): the reason as claude.ai gives it, and
-/// the keys of the item.
-fn failed_card(s: &Src, read: &WatchedRead) -> Option<Block> {
-    let f = read.failure.as_ref()?;
+/// Why a stuck watched item is first (§7.6; mockup 49): `here because: failed on claude.ai,
+/// stuck ≥ 21h`. `None`: not a stuck item of a watched session, or no reason is known
+/// (the shared words of `w` then stand).
+pub fn stuck_because(item: &QueueItem, v: &SessionView, now: i64) -> Option<String> {
+    if item.kind != super::queue::ItemKind::Stuck {
+        return None;
+    }
+    let why = if v.facts.state == "cloud_failed" {
+        "failed on claude.ai"
+    } else if item.derived {
+        "no event beyond the stuck limit"
+    } else if v.prs.iter().any(|p| p.light == neil_core::Light::Red) {
+        "checks failed on its PR"
+    } else {
+        return None;
+    };
+    let wait = age::wait_text(item.since, now, true);
+    Some(if wait.is_empty() {
+        format!("here because: {why}")
+    } else {
+        format!("here because: {why}, stuck {wait}")
+    })
+}
+
+/// The names of the failing checks of the pull request, cut to a line.
+fn failing_names(d: &crate::model::SessionDetail, as_of: reach::SourceAsOf, now: i64) -> String {
+    let names: Vec<String> = checks_vm(d, as_of, now)
+        .map(|c| {
+            (c.rows.iter())
+                .filter(|r| r.result == CheckResult::Failed)
+                .map(|r| r.name.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    watched::cut(&names.join(", "), 80)
+}
+
+/// The stuck limit in words: `2h`.
+fn limit_text(st: &UiState) -> String {
+    format!("{}h", st.stage.stuck_after_secs() / 3600)
+}
+
+/// The card of a stuck watched session or of one whose pull request is ready (§7.6), in the
+/// place of the away card. The first matching row of the table:
+///
+/// | State | Card |
+/// |-------|------|
+/// | failed | `FAILED ON CLAUDE.AI`: the status detail as the reason; `Alt+Enter` (`f` is in the action row) |
+/// | running, no event beyond the limit | `NO EVENT BEYOND THE LIMIT`: Neil says it derived this; `Alt+Enter` |
+/// | checks failed on its PR | `CHECKS FAILED ON ITS PR`: the failing names, the last push; `f`, `Shift+O` |
+/// | review ready | `READY FOR REVIEW`: the PR card; `Shift+O` |
+///
+/// Reading: a button is drawn only when the chip is in the object's keys now, so a card
+/// never names a key that cannot act (§2.1).
+fn stuck_card(s: &Src, read: &WatchedRead) -> Option<Block> {
     let scope = super::pane_scope(s.st, s.pane, s.ctx);
-    let mut keys = object_chips(s.st, s.pane, scope, s.ctx);
-    keys.truncate(3);
-    let mut lines = f.lines().into_iter();
-    let _title = lines.next();
-    Some(Block::Reason(super::pane::ReasonCard {
-        reason: watched::FAILED_TITLE.to_string(),
-        evidence: lines.collect(),
-        keys,
-    }))
+    let chips = object_chips(s.st, s.pane, scope, s.ctx);
+    let button = |name: &str, words: &'static str| {
+        (chips.iter().find(|c| c.action == name)).map(|chip| CardButton {
+            chip: Chip {
+                label: words.to_string(),
+                ..chip.clone()
+            },
+            words,
+        })
+    };
+    let open = button("open_claude", OPEN_PLAIN_WORDS);
+    let start = button("start_session_on", START_PR_WORDS);
+    let pr = button("related_beside", NO_LINK_PR_WORDS);
+    let item = s.item.filter(|i| i.kind == super::queue::ItemKind::Stuck);
+    let stuck_wait = || {
+        let w = item.map_or_else(String::new, |i| age::wait_text(i.since, s.now, true));
+        if w.is_empty() {
+            w
+        } else {
+            format!("stuck {w}")
+        }
+    };
+    let pr_no = s.view.prs.first().map(|p| p.number);
+    let can_start = start.is_some();
+    let red = s.view.prs.iter().any(|p| p.light == neil_core::Light::Red);
+    let buttons = |v: Vec<Option<CardButton>>| v.into_iter().flatten().collect::<Vec<_>>();
+    if let Some(f) = read.failure.as_ref() {
+        return Some(Block::Stuck(StuckCard {
+            head: watched::HEAD_FAILED,
+            wait: stuck_wait(),
+            title: watched::FAILED_TITLE.to_string(),
+            lead: match f.reason {
+                Some(_) => "claude.ai gives this reason:".to_string(),
+                None => "claude.ai gives no reason. The details are on claude.ai.".to_string(),
+            },
+            reason: f.reason.as_ref().map(|r| r.text.clone()),
+            // `f` is in the action row; the card has the one way to the page (mockup 49).
+            buttons: buttons(vec![open]),
+            foot: if can_start {
+                "Neil cannot restart it. A new session can start from its pull request."
+            } else {
+                "Neil cannot restart it. The details are on claude.ai."
+            }
+            .to_string(),
+            warn: true,
+        }));
+    }
+    if let Some(i) = item.filter(|i| i.derived) {
+        let silent = age::age_text(i.since, s.now);
+        return Some(Block::Stuck(StuckCard {
+            head: HEAD_DERIVED,
+            wait: stuck_wait(),
+            title: if silent.is_empty() {
+                "It has had no event for a long time.".to_string()
+            } else {
+                format!("It has had no event for {silent}.")
+            },
+            lead: format!(
+                "Neil derived this: claude.ai still says it is working, and Neil calls a session stuck after {} with no event.",
+                limit_text(s.st)
+            ),
+            reason: None,
+            buttons: buttons(vec![open]),
+            foot: "Neil cannot see inside it. Opening it on claude.ai shows what it does.".into(),
+            warn: true,
+        }));
+    }
+    if red && let Some(n) = pr_no {
+        let names = s
+            .src
+            .detail
+            .map(|d| failing_names(d, s.st.source_as_of, s.now))
+            .filter(|n| !n.is_empty());
+        let push = last_push(s.src)
+            .map(|t| age::age_text(t, s.now))
+            .filter(|a| !a.is_empty())
+            .map(|a| format!("Last push {a} ago."));
+        return Some(Block::Stuck(StuckCard {
+            head: HEAD_CHECKS,
+            wait: stuck_wait(),
+            title: match names {
+                Some(n_) => format!("Checks failed on #{n}: {n_}"),
+                None => format!("Checks failed on #{n}."),
+            },
+            lead: push.unwrap_or_default(),
+            reason: None,
+            buttons: buttons(vec![start, pr]),
+            foot: if can_start {
+                "Neil cannot fix it. A new session can start from its pull request."
+            } else {
+                "Neil cannot fix it. The checks are on GitHub."
+            }
+            .to_string(),
+            warn: true,
+        }));
+    }
+    let ready = rail::bucket(s.view, s.now) == Bucket::Ready;
+    if ready && let Some(n) = pr_no {
+        let sum = s
+            .src
+            .detail
+            .and_then(|d| checks_vm(d, s.st.source_as_of, s.now))
+            .map(|c| c.summary)
+            .filter(|t| !t.is_empty());
+        return Some(Block::Stuck(StuckCard {
+            head: HEAD_READY,
+            wait: String::new(),
+            title: format!("Pull request #{n} is ready for review."),
+            lead: sum.unwrap_or_default(),
+            reason: None,
+            buttons: buttons(vec![pr]),
+            foot: "It waits for a review, not for an answer. It is no queue item.".into(),
+            warn: false,
+        }));
+    }
+    None
 }
 
 /// Whether the object is a session with a pane the watched layout applies to.
@@ -891,20 +1203,47 @@ pub const ASK_ROW_ORDER: [&str; 13] = [
     "check_now",
 ];
 
+/// The order of the action row of a watched session that has no away card (§7.6).
+pub const STUCK_ROW_ORDER: [&str; 13] = [
+    "open_claude",
+    "start_session_on",
+    "related_beside",
+    "attach",
+    "next_item",
+    "snooze",
+    "pin",
+    "mute",
+    "archive",
+    "note",
+    "why",
+    "check_now",
+    "away_open",
+];
+
 /// The chips of a watched object in the spec's order; a key that repeats an act of the
 /// card (`Alt+Enter`) is left out, and the rest keep their rank.
 pub fn order_row(chips: &mut Vec<Chip>) {
     let has_enter = chips.iter().any(|c| c.action == "away_open");
     chips.retain(|c| !(has_enter && c.action == "open_claude"));
+    // Without the away card (a stuck session, §7.6; mockup 49) the keys that lead off the
+    // page come first: `Alt+Enter`, `f`, `Shift+O`, then the queue keys.
+    let order: &[&str] = if has_enter {
+        &ASK_ROW_ORDER
+    } else {
+        &STUCK_ROW_ORDER
+    };
     let pos = |c: &Chip| {
-        ASK_ROW_ORDER
+        order
             .iter()
             .position(|n| *n == c.action)
-            .unwrap_or(ASK_ROW_ORDER.len())
+            .unwrap_or(order.len())
     };
     chips.sort_by_key(pos);
     for c in chips.iter_mut().filter(|c| c.action == "related_beside") {
         c.label = "PR beside".into();
+    }
+    for c in chips.iter_mut().filter(|c| c.action == "start_session_on") {
+        c.label = START_PR_LABEL.into();
     }
     // The spec writes the arrows as words (`Shift+Right`).
     for c in chips.iter_mut() {
@@ -1129,6 +1468,34 @@ pub(crate) mod fixture {
                 .collect()
         }
 
+        /// Whether pressing the chord of a chip (a click on it) does something now: a
+        /// command, a notice, a layer or a change of what the pane in focus shows. A chip
+        /// whose key does nothing is a dead key (§2.1).
+        pub fn acts(&mut self, chord: &crate::KeyChord) -> bool {
+            let ctx = ReduceCtx {
+                cfg: cfg(),
+                guard: &|_| None,
+                has_decision: &|_| false,
+                view: &|id| self.views.iter().find(|v| &v.facts.id == id).cloned(),
+                screen: &|_| None,
+                now: NOW,
+            };
+            let st = &mut self.st;
+            let before = st.stage_vm.pane().cloned();
+            let stage_before = format!("{:?}", st.stage);
+            let cmds = crate::stage::chip(st, chord, &ctx, 1_000_000);
+            let mut after = st.stage_vm.pane().cloned();
+            // The previous event moves on every key; it is no act.
+            if let (Some(a), Some(b)) = (after.as_mut(), before.as_ref()) {
+                a.input.prev = b.input.prev;
+            }
+            !cmds.is_empty()
+                || after != before
+                || st.stage_vm.notice.is_some()
+                || st.stage_vm.layer.is_some()
+                || format!("{:?}", st.stage) != stage_before
+        }
+
         pub fn vm_at(&mut self, w: f32, h: f32) -> PaneVm {
             self.st.win_h = h;
             self.st.win_w = w;
@@ -1156,7 +1523,10 @@ pub(crate) mod fixture {
 #[cfg(test)]
 mod tests {
     use super::{fixture::*, *};
-    use crate::stage::{pane::PaneVm, queue};
+    use crate::stage::{
+        pane::PaneVm,
+        queue::{self, ItemKind},
+    };
     use neil_core::{Light, SessionId};
 
     fn col(vm: &PaneVm, c: Col) -> Vec<&'static str> {
@@ -1173,6 +1543,7 @@ mod tests {
                 Block::Away(_) => "away",
                 Block::Reason(_) => "reason",
                 Block::Handled(_) => "handled",
+                Block::Stuck(_) => "stuck",
                 other => panic!("a watched pane has no {other:?}"),
             })
             .collect()
@@ -1365,7 +1736,7 @@ mod tests {
                     assert_eq!(*head, format!("github 41s ago · top {} of 14", rows.len()))
                 }
                 Block::Checks(c) => assert_eq!(c.head, "github 41s ago"),
-                Block::Commits(c) => assert_eq!(c.head, "github 41s ago · newest 2"),
+                Block::Commits(c) => assert_eq!(c.head, "github 41s ago · newest 5"),
                 Block::Facts {
                     head,
                     rows,
@@ -1566,6 +1937,466 @@ mod tests {
         assert!(!w.keys().contains(&"Shift+O".to_string()));
     }
 
+    /// Mockup 48: a session found on GitHub only shows what GitHub gives. No `cloud` row
+    /// and no `cloud` age in any head, State is Unknown, the recap is synthesized from the
+    /// pushes and the pull request, and what is not reported says so.
+    #[test]
+    fn row_20_a_github_only_session_shows_only_what_github_gives() {
+        let mut w = World::ask();
+        no_link(&mut w);
+        for (width, h) in [(1440.0, 900.0), (1024.0, 768.0), (760.0, 800.0)] {
+            let vm = w.vm_at(width, h);
+            for b in &vm.blocks {
+                match &b.block {
+                    Block::Activity(a) => {
+                        assert!(
+                            a.rows.iter().all(|r| r.source != RowSource::Cloud),
+                            "a cloud row at {width}: {:?}",
+                            a.rows
+                        );
+                        assert!(a.rows.iter().any(|r| r.source == RowSource::Github));
+                        assert_eq!(a.head, "github 41s ago");
+                        // Neil says what it looked for, not what the state was.
+                        assert!(
+                            a.rows
+                                .iter()
+                                .any(|r| r.text == "looked for a claude.ai link: none found"),
+                            "{:?}",
+                            a.rows
+                        );
+                        assert!(a.rows.iter().all(|r| !r.text.starts_with("cloud check")));
+                    }
+                    Block::Facts {
+                        head,
+                        rows,
+                        note,
+                        pages,
+                        ..
+                    } => {
+                        assert_eq!(head, "github 41s ago");
+                        let get = |n: &str| rows.iter().find(|r| r.0 == n).map(|r| r.1.clone());
+                        assert_eq!(get("State").as_deref(), Some("Unknown"));
+                        assert!(get("Last push").is_some_and(|t| t.ends_with("ago")));
+                        assert_eq!(get("Since"), None);
+                        assert_eq!(get("Last event"), None);
+                        if *pages == 1 {
+                            assert_eq!(
+                                get("Origin").as_deref(),
+                                Some("GitHub only · acme/api · default")
+                            );
+                        }
+                        if let Some(n) = note {
+                            assert_eq!(n, NOT_REPORTED_GITHUB_ONLY);
+                        }
+                    }
+                    Block::Said(v) if v.title == "What it did" => {
+                        assert!(v.head.starts_with("github · "), "{}", v.head);
+                        assert!(!v.head.contains("claude.ai"));
+                        assert_eq!(
+                            v.paras[0],
+                            "A branch with 1 push and an open draft pull request. Its last push: “Commit number 0”."
+                        );
+                        assert_eq!(
+                            v.paras[1],
+                            "No state is reported for it: it may work, wait or be finished."
+                        );
+                    }
+                    Block::Said(v) => panic!("{} of a session with no message", v.title),
+                    _ => {}
+                }
+            }
+        }
+        let vm = w.vm_at(1440.0, 900.0);
+        let has = |name: &str| {
+            vm.blocks.iter().any(|b| match &b.block {
+                Block::Said(v) => v.title == name,
+                _ => false,
+            })
+        };
+        assert!(has("What it did") && !has("Its last message"));
+    }
+
+    // --- §7.6: stuck, failed, done and unknown -------------------------------------
+
+    const REASON: &str =
+        "git push rejected: non-fast-forward on claude/rotate-auth-tokens. Fetch first.";
+
+    /// A session of each row of the §7.6 table.
+    #[derive(Clone, Copy, Debug)]
+    enum Row {
+        Failed,
+        Silent,
+        ChecksFailed,
+        ReviewReady,
+        Unknown,
+    }
+
+    fn row_world(row: Row) -> World {
+        let mut w = World::ask();
+        let v = &mut w.views[0];
+        let status = |at: i64, data: serde_json::Value| ev(9, "session.cloud_status", at, data);
+        match row {
+            Row::Failed => {
+                v.facts.state = "cloud_failed".into();
+                v.facts.light = Light::Yellow;
+                w.detail.events.push(status(
+                    NOW - 75_540,
+                    serde_json::json!({"state": "cloud_failed", "detail": REASON}),
+                ));
+                v.last_change = NOW - 75_540;
+            }
+            Row::Silent => {
+                v.facts.state = "cloud_busy".into();
+                v.facts.light = Light::Green;
+                v.last_change = NOW - 5 * 3600 - 600;
+            }
+            Row::ChecksFailed => {
+                v.facts.state = "cloud_busy".into();
+                v.facts.light = Light::Green;
+                v.last_change = NOW - 600;
+                v.prs[0].light = Light::Red;
+                w.detail.prs[0].check_runs = vec![
+                    ("lint".into(), "pass".into()),
+                    ("unit tests".into(), "fail".into()),
+                    ("integration tests".into(), "fail".into()),
+                ];
+            }
+            Row::ReviewReady => {
+                v.facts.state = "cloud_pr".into();
+                v.facts.light = Light::Blue;
+                v.prs[0].light = Light::Blue;
+                v.last_change = NOW - 600;
+            }
+            Row::Unknown => {
+                v.facts.state = "cloud_mystery".into();
+                v.facts.light = Light::Grey;
+                v.last_change = NOW - 86_400;
+            }
+        }
+        queue::refresh(&mut w.st, &w.views, NOW);
+        w
+    }
+
+    fn stuck(vm: &PaneVm) -> Option<&StuckCard> {
+        vm.blocks.iter().find_map(|b| match &b.block {
+            Block::Stuck(c) => Some(c),
+            _ => None,
+        })
+    }
+
+    fn button_caps(c: &StuckCard) -> Vec<&str> {
+        c.buttons.iter().map(|b| b.chip.cap.as_str()).collect()
+    }
+
+    fn item_of(w: &World) -> Option<&QueueItem> {
+        w.st.stage.queue.items.iter().find(|i| i.key.id == "auth")
+    }
+
+    /// failed: a stuck item; the status detail is the reason; `Alt+Enter`, and `f` while a
+    /// pull request exists.
+    #[test]
+    fn row_failed_is_stuck_with_the_status_detail_as_the_reason() {
+        let mut w = row_world(Row::Failed);
+        let i = item_of(&w).expect("an item");
+        assert_eq!((i.kind, i.derived), (ItemKind::Stuck, false));
+        for (width, h) in [(1440.0, 900.0), (1024.0, 768.0), (760.0, 800.0)] {
+            let vm = w.vm_at(width, h);
+            assert_eq!(vm.head.boxed, Some("STUCK"), "{width}");
+            let c = stuck(&vm).expect("the card");
+            assert_eq!(c.head, watched::HEAD_FAILED);
+            assert_eq!(c.title, watched::FAILED_TITLE);
+            assert_eq!(c.lead, "claude.ai gives this reason:");
+            assert_eq!(c.reason.as_deref(), Some(REASON));
+            assert!(c.wait.starts_with("stuck ≥ "), "{:?}", c.wait);
+            assert_eq!(button_caps(c), ["Alt+Enter"]);
+            assert!(w.keys().contains(&"f".to_string()), "`f` stays a key");
+            assert!(c.foot.starts_with("Neil cannot restart it."));
+            assert!(c.warn);
+            // The row: the keys that lead off the page first, `Shift+O` after `f`.
+            if width > 1000.0 {
+                let caps = caps(&vm);
+                assert_eq!(&caps[..3], ["Alt+Enter", "f", "Shift+O"], "{caps:?}");
+            }
+            assert!(vm.blocks.iter().all(|b| !matches!(b.block, Block::Away(_))));
+        }
+        // No pull request: no `f`, the card says where the details are.
+        w.views[0].prs.clear();
+        w.detail.prs.clear();
+        queue::refresh(&mut w.st, &w.views, NOW);
+        let vm = w.vm_at(1440.0, 900.0);
+        let c = stuck(&vm).expect("the card");
+        assert_eq!(button_caps(c), ["Alt+Enter"]);
+        assert_eq!(
+            c.foot,
+            "Neil cannot restart it. The details are on claude.ai."
+        );
+        assert!(!w.keys().contains(&"f".to_string()));
+        // No reason from claude.ai: the card says so and shows no box.
+        let mut w = row_world(Row::Failed);
+        w.detail.events.pop();
+        let c = stuck(&w.vm_at(1440.0, 900.0)).cloned().expect("the card");
+        assert_eq!(c.reason, None);
+        assert!(
+            c.lead.starts_with("claude.ai gives no reason"),
+            "{}",
+            c.lead
+        );
+    }
+
+    /// running, no event beyond the limit: stuck; the card says Neil derived it, and
+    /// `Alt+Enter` is its key. It has no `f`: its checks did not fail.
+    #[test]
+    fn row_silent_is_stuck_and_says_neil_derived_it() {
+        let mut w = row_world(Row::Silent);
+        let i = item_of(&w).expect("an item");
+        assert_eq!((i.kind, i.derived), (ItemKind::Stuck, true));
+        let vm = w.vm_at(1440.0, 900.0);
+        assert_eq!(vm.head.boxed, Some("STUCK"));
+        let c = stuck(&vm).expect("the card");
+        assert_eq!(c.head, HEAD_DERIVED);
+        assert_eq!(c.title, "It has had no event for 5h 10m.");
+        assert!(c.lead.starts_with("Neil derived this:"), "{}", c.lead);
+        assert!(c.lead.contains("after 2h"), "{}", c.lead);
+        assert_eq!(c.reason, None);
+        assert_eq!(button_caps(c), ["Alt+Enter"]);
+        let keys = w.keys();
+        assert!(keys.contains(&"Alt+Enter".to_string()), "{keys:?}");
+        assert!(!keys.contains(&"f".to_string()), "{keys:?}");
+        // The limit is the config's.
+        w.st.stage.stuck_after_h = Some(4);
+        queue::refresh(&mut w.st, &w.views, NOW);
+        assert!(
+            stuck(&w.vm_at(1440.0, 900.0))
+                .unwrap()
+                .lead
+                .contains("after 4h")
+        );
+        // Activity is the evidence, and Facts say the state with its age.
+        let vm = w.vm_at(1440.0, 900.0);
+        assert!(
+            vm.blocks
+                .iter()
+                .any(|b| matches!(b.block, Block::Activity(_)))
+        );
+        assert!(vm.blocks.iter().any(
+            |b| matches!(&b.block, Block::Facts { rows, .. } if rows.iter().any(|r| r.0 == "State" && r.1 == "Working"))
+        ));
+    }
+
+    /// checks failed on its PR: stuck; the failing check names and the last push; `f` on
+    /// the PR and `Shift+O`.
+    #[test]
+    fn row_checks_failed_names_the_checks_and_the_last_push() {
+        let mut w = row_world(Row::ChecksFailed);
+        let i = item_of(&w).expect("an item");
+        assert_eq!((i.kind, i.derived), (ItemKind::Stuck, false));
+        let vm = w.vm_at(1440.0, 900.0);
+        let c = stuck(&vm).expect("the card");
+        assert_eq!(c.head, HEAD_CHECKS);
+        assert_eq!(
+            c.title,
+            "Checks failed on #482: unit tests, integration tests"
+        );
+        assert_eq!(c.lead, "Last push 2d ago.");
+        assert_eq!(button_caps(c), ["f", "Shift+O"]);
+        let caps = caps(&vm);
+        assert_eq!(&caps[..3], ["Alt+Enter", "f", "Shift+O"], "{caps:?}");
+        // The Checks block says the same, by name and result.
+        let fails: Vec<&str> = (vm.blocks.iter())
+            .filter_map(|b| match &b.block {
+                Block::Checks(c) => Some(c),
+                _ => None,
+            })
+            .flat_map(|c| c.rows.iter())
+            .filter(|r| r.result == CheckResult::Failed)
+            .map(|r| r.name.as_str())
+            .collect();
+        assert_eq!(fails, ["unit tests", "integration tests"]);
+    }
+
+    /// completed, review ready: a Line state, no queue item; the PR card with `Shift+O`.
+    #[test]
+    fn row_review_ready_is_a_line_state_with_a_pr_card() {
+        let mut w = row_world(Row::ReviewReady);
+        assert!(item_of(&w).is_none(), "no queue item");
+        let q = &w.st.stage.queue;
+        assert_eq!(q.counts.review, 1);
+        assert!(!q.items.iter().any(|i| i.key.id == "auth"));
+        let line = crate::stage::line::line_of(&w.st);
+        assert!(
+            line.fleet
+                .iter()
+                .any(|f| f.kind == crate::stage::line::FleetKind::Review && f.n == 1)
+        );
+        let vm = w.vm_at(1440.0, 900.0);
+        let c = stuck(&vm).expect("the card");
+        assert_eq!(c.head, HEAD_READY);
+        assert_eq!(c.title, "Pull request #482 is ready for review.");
+        assert_eq!(button_caps(c), ["Shift+O"]);
+        assert!(!c.warn);
+        assert!(vm.head.boxed.is_none());
+        assert!(w.keys().contains(&"Shift+O".to_string()));
+    }
+
+    /// unknown: not in the queue; a quiet ring and "Unknown state"; `Alt+Enter`.
+    #[test]
+    fn row_unknown_is_quiet_with_alt_enter_and_no_card() {
+        let mut w = row_world(Row::Unknown);
+        assert!(item_of(&w).is_none(), "no queue item");
+        assert_eq!(w.st.stage.queue.counts.quiet, 1);
+        let vm = w.vm_at(1440.0, 900.0);
+        assert!(stuck(&vm).is_none());
+        assert!(
+            vm.blocks
+                .iter()
+                .all(|b| !matches!(b.block, Block::Away(_) | Block::NoLink(_)))
+        );
+        assert_eq!(vm.head.mark, Some(crate::rail::Mark::Rest));
+        let state = vm.blocks.iter().find_map(|b| match &b.block {
+            Block::Facts { rows, .. } => rows.iter().find(|r| r.0 == "State").map(|r| r.1.clone()),
+            _ => None,
+        });
+        assert_eq!(state.as_deref(), Some("Unknown state"));
+        let keys = w.keys();
+        assert!(keys.contains(&"Alt+Enter".to_string()), "{keys:?}");
+        assert!(!keys.contains(&"Enter".to_string()), "{keys:?}");
+        assert_eq!(caps(&vm)[0], "Alt+Enter");
+    }
+
+    /// No link: the card is the no-link card, whatever the PR does; `Shift+O` only.
+    #[test]
+    fn row_no_link_keeps_its_own_card_over_a_failed_pr() {
+        let mut w = World::ask();
+        no_link(&mut w);
+        w.views[0].prs[0].light = Light::Red;
+        queue::refresh(&mut w.st, &w.views, NOW);
+        let vm = w.vm_at(1440.0, 900.0);
+        assert!(stuck(&vm).is_none());
+        assert!(
+            vm.blocks
+                .iter()
+                .any(|b| matches!(b.block, Block::NoLink(_)))
+        );
+        let keys = w.keys();
+        for no in ["Enter", "Alt+Enter", "Shift+D"] {
+            assert!(!keys.contains(&no.to_string()), "{no} in {keys:?}");
+        }
+        assert!(keys.contains(&"Shift+O".to_string()));
+    }
+
+    /// §2.1 and §7.5 for every row: each key drawn (the action row, a card button) acts
+    /// through the reducer; no key of a send route or a terminal is drawn or bound.
+    #[test]
+    fn every_key_of_a_stuck_row_acts_and_none_is_a_send_route() {
+        for row in [
+            Row::Failed,
+            Row::Silent,
+            Row::ChecksFailed,
+            Row::ReviewReady,
+            Row::Unknown,
+        ] {
+            let mut w = row_world(row);
+            let vm = w.vm_at(1440.0, 900.0);
+            let mut drawn: Vec<&Chip> = vm.actions.chips.iter().collect();
+            if let Some(c) = stuck(&vm) {
+                drawn.extend(c.buttons.iter().map(|b| &b.chip));
+            }
+            assert!(!drawn.is_empty(), "{row:?}");
+            for chip in drawn {
+                assert!(!chip.inert, "{row:?}: {} is dim", chip.cap);
+                // Reading: `Shift+O` (PR beside) is drawn as the spec has it (§7.2, §7.6) and
+                // acts when the panes beside exist (PLAN 12.2); until then it is the one key
+                // that does nothing here.
+                if chip.action == "related_beside" {
+                    continue;
+                }
+                let chord = chip.chords.first().expect("a chord");
+                // A fresh world per key: a key may change what the next one means.
+                let mut fresh = row_world(row);
+                let _ = fresh.vm_at(1440.0, 900.0);
+                assert!(
+                    fresh.acts(chord),
+                    "{row:?}: a dead key {} ({})",
+                    chip.cap,
+                    chip.label
+                );
+            }
+            // Bound keys: none of §7.5, `f` only on a failed session or failed checks.
+            let keys = w.keys();
+            for no in [
+                "i",
+                "t",
+                "b",
+                "o",
+                "y",
+                "n",
+                "Shift+X",
+                "Alt+T",
+                "Alt+X",
+                "Alt+H",
+                "Alt+1",
+                "Alt+5",
+                "Ctrl+Shift+T",
+            ] {
+                assert!(!keys.contains(&no.to_string()), "{row:?}: {no} in {keys:?}");
+            }
+            let may_start = matches!(row, Row::Failed | Row::ChecksFailed);
+            assert_eq!(
+                keys.contains(&"f".to_string()),
+                may_start,
+                "{row:?}: {keys:?}"
+            );
+            // Nothing drawn says terminal, tail or live.
+            let text = format!("{:?}", vm.blocks).to_lowercase();
+            for bad in ["terminal", " tail", "live"] {
+                assert!(!text.contains(bad), "{row:?}: {bad}");
+            }
+            let _ = &mut w;
+        }
+    }
+
+    /// Mockup 49: the head says why a stuck watched session is first, in the card's words.
+    #[test]
+    fn the_head_of_a_stuck_watched_session_says_why_it_is_first() {
+        let mut w = row_world(Row::Failed);
+        let b = w.vm_at(1440.0, 900.0).head.because;
+        assert!(
+            b.starts_with("here because: failed on claude.ai, stuck ≥ "),
+            "{b}"
+        );
+        let b = row_world(Row::Silent).vm_at(1440.0, 900.0).head.because;
+        assert!(
+            b.starts_with("here because: no event beyond the stuck limit, stuck ≥ "),
+            "{b}"
+        );
+        let b = row_world(Row::ChecksFailed)
+            .vm_at(1440.0, 900.0)
+            .head
+            .because;
+        assert!(
+            b.starts_with("here because: checks failed on its PR, stuck ≥ "),
+            "{b}"
+        );
+    }
+
+    /// §7.2: the commits are the newest five while the column has the room, and the last
+    /// two when it has not (a pull request exists).
+    #[test]
+    fn commits_are_five_with_room_and_two_without() {
+        let heads = |h: f32| {
+            let vm = World::ask().vm_at(1440.0, h);
+            vm.blocks
+                .iter()
+                .find_map(|b| match &b.block {
+                    Block::Commits(c) => Some(c.rows.len()),
+                    _ => None,
+                })
+                .expect("commits")
+        };
+        assert_eq!(heads(900.0), 5);
+        assert_eq!(heads(560.0), 2);
+    }
+
     /// Row 21: no pull request yet: the line says when Neil looks again; no `Shift+O`;
     /// `r` acts.
     #[test]
@@ -1597,6 +2428,41 @@ mod tests {
             assert!(keys.contains(&"r".to_string()), "{keys:?}");
             let _ = vm;
         }
+    }
+
+    /// §3.1: the item on the stage is not in `next`, and `+n` counts what is not named:
+    /// total − 1 on the stage − entries shown.
+    #[test]
+    fn the_line_does_not_name_the_item_on_the_stage() {
+        let mut w = World::ask();
+        let head = crate::stage::line::line_of(&w.st);
+        assert_eq!(head.on_stage, 1);
+        assert!(
+            head.next.iter().all(|n| n.key.id != "auth"),
+            "{:?}",
+            head.next.iter().map(|n| &n.key).collect::<Vec<_>>()
+        );
+        assert_eq!(head.next.first().map(|n| n.key.id.as_str()), Some("dark"));
+        assert_eq!(head.total, 2);
+        assert_eq!(head.next_more, 0);
+        // A third ask: `+n` is total − 1 − the entries named.
+        let mut third = w.views[0].clone();
+        third.facts.id = "third".parse().unwrap();
+        third.title = "Third".into();
+        w.views.push(third);
+        queue::refresh(&mut w.st, &w.views, NOW);
+        let l = crate::stage::line::line_of(&w.st);
+        assert_eq!((l.total, l.next.len(), l.next_more), (3, 2, 0));
+        let mut fourth = w.views[0].clone();
+        fourth.facts.id = "fourth".parse().unwrap();
+        fourth.title = "Fourth".into();
+        w.views.push(fourth);
+        queue::refresh(&mut w.st, &w.views, NOW);
+        let l = crate::stage::line::line_of(&w.st);
+        assert_eq!((l.total, l.next.len(), l.next_more), (4, 2, 1));
+        // Another view of the app is a lens: nothing is on the stage.
+        w.st.view = crate::registry::ViewId::Prs;
+        assert_eq!(crate::stage::line::line_of(&w.st).on_stage, 0);
     }
 
     #[test]

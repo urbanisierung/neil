@@ -15,6 +15,9 @@
 //! | `neil` | `session.discovered` / `session.spawned` (first seen), `session.archived` / `session.unarchived`, the last good cloud check when it saw no change, and the hand-off (§7.4) |
 //!
 //! Readings (the spec names the block; these are the rules on today's data):
+//! - **A session with no claude.ai link** (§7.6) has no `cloud` row: the cloud never saw
+//!   it, so a stored cloud event is not shown. Its last cloud look is a `neil` row
+//!   ([`NO_LINK_LOOKED`]), and the block head names no cloud age.
 //! - **No question, option, command, last-message or recap text.** A status event carries
 //!   `detail`, `pending_action` and `recap`; Activity reads only its `state`. An event
 //!   kind this file does not name makes no row.
@@ -49,9 +52,12 @@ pub const FOOT: &str = "Start of what Neil has seen.";
 pub const FIRST_SEEN: &str = "first seen by Neil";
 /// A cloud check that saw no change: `cloud check: still waiting for you`.
 const CHECK_STILL: &str = "cloud check: still ";
+/// What Neil says of a session found on GitHub only, at the time of its last cloud look.
+pub const NO_LINK_LOOKED: &str = "looked for a claude.ai link: none found";
 /// Commits shown: the newest five (§7.2).
 pub const COMMITS_ROWS: usize = 5;
-/// Commits shown when a pull request exists: "the last two".
+/// Commits shown at least when a pull request exists: "the last two" (the pane shows up
+/// to [`COMMITS_ROWS`] while the column has the room).
 pub const COMMITS_ROWS_WITH_PR: usize = 2;
 /// Characters of a commit subject, a check name or a branch in a row.
 const FREE_TEXT: usize = 80;
@@ -70,7 +76,9 @@ impl ActivityRow {
     /// Not a change: "first seen" and a check that saw the same state.
     fn no_change(&self) -> bool {
         self.source == RowSource::Neil
-            && (self.text == FIRST_SEEN || self.text.starts_with(CHECK_STILL))
+            && (self.text == FIRST_SEEN
+                || self.text == NO_LINK_LOOKED
+                || self.text.starts_with(CHECK_STILL))
     }
 }
 
@@ -106,6 +114,11 @@ pub struct ActivitySrc<'a> {
     pub hand_off: Option<HandOff>,
     /// When Neil first saw the session, if no event says it ([`first_seen`]).
     pub first_seen: Option<i64>,
+    /// The age clock (`UiState::stage_clock`): the age of a hand-off row.
+    pub now: i64,
+    /// The session has a claude.ai link. Without one the cloud has said nothing about it:
+    /// no `cloud` row, and the last look says so (module doc).
+    pub linked: bool,
 }
 
 /// A cloud state in the words of Activity (`working`, `waiting for you`). `None`: not a
@@ -133,7 +146,7 @@ pub fn first_seen(events: &[Event]) -> Option<i64> {
         .map(|e| e.ts.unix_timestamp())
 }
 
-fn free(red: &Redactor, s: &str) -> String {
+pub(super) fn free(red: &Redactor, s: &str) -> String {
     let one_line = s.split_whitespace().collect::<Vec<_>>().join(" ");
     clip(&red.redact(&one_line), FREE_TEXT)
 }
@@ -224,6 +237,8 @@ pub fn rows(src: &ActivitySrc) -> Vec<ActivityRow> {
             }
             "session.archived" => push(Neil, "archived in Neil".into()),
             "session.unarchived" => push(Neil, "back from Neil's archive".into()),
+            // A session with no claude.ai link has no cloud rows, whatever is stored.
+            "session.cloud_status" | "session.cloud_activity" if !src.linked => {}
             "session.cloud_status" | "session.cloud_activity" => {
                 last_cloud = last_cloud.max(at);
                 if e.kind == "session.cloud_activity"
@@ -270,11 +285,25 @@ pub fn rows(src: &ActivitySrc) -> Vec<ActivityRow> {
         push(at, FIRST_SEEN.into());
     }
     match src.hand_off {
-        Some(HandOff::Opened { at }) => push(at, "you opened it on claude.ai".into()),
+        Some(HandOff::Opened { at }) => {
+            // §7.4: `you opened it on claude.ai 10m ago · no change since`. The tail is said
+            // only when a good cloud check came after the open and saw it still waiting.
+            let age = age_text(at, src.now);
+            let mut t = "you opened it on claude.ai".to_string();
+            if !age.is_empty() {
+                t.push_str(&format!(" {age} ago"));
+            }
+            if src.cloud_checked.is_some_and(|c| c > at) {
+                t.push_str(" · no change since");
+            }
+            push(at, t);
+        }
         Some(HandOff::Moved(m)) => push(m.at(), m.activity_text()),
         None => {}
     }
-    if let Some(at) = src.cloud_checked.filter(|t| *t > last_cloud)
+    if let (false, Some(at)) = (src.linked, src.cloud_checked.filter(|t| *t > 0)) {
+        push(at, NO_LINK_LOOKED.into());
+    } else if let Some(at) = src.cloud_checked.filter(|t| *t > last_cloud)
         && let Some(w) = state_word(src.state)
     {
         push(at, format!("{CHECK_STILL}{w}"));
@@ -454,6 +483,8 @@ pub fn session_rows(st: &UiState, v: &SessionView, src: &PaneSrc) -> Vec<Activit
         cloud_checked: st.source_as_of.cloud,
         hand_off: hand_off(st, &v.facts.id),
         first_seen: session_first_seen(st, v, events),
+        now: st.stage_clock,
+        linked: v.cloud_session_id.is_some(),
     })
 }
 
@@ -770,6 +801,8 @@ mod tests {
             cloud_checked: Some(NOW),
             hand_off: Some(HandOff::Opened { at: NOW - 5 }),
             first_seen: None,
+            now: NOW,
+            linked: true,
         });
         // No row for `session.exited` (not named) and the activity event that changed
         // nothing; one each for the hand-off and the check.

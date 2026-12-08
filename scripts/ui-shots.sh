@@ -33,7 +33,7 @@
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
 #   ONLY=attach scripts/ui-shots.sh   # attachments: clipboard images as chips, the image strip, the large view (210-212; needs xclip)
-#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1), hand-off, cloud not checked, opened still waits, no link (332-335). 304, 305, 306, 309, 310 are not scripted yet (see the block)
+#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1), hand-off, cloud not checked, opened still waits, no link (332-335), a failed session (349). 304, 305, 306, 309, 310 are not scripted yet (see the block)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=docs/screenshots
@@ -817,16 +817,12 @@ park
 sleep 1.0
 shot 333-stage-cloud-not-checked # head note `cloud state 6m old`, Line chip `stale: cloud 6m`, `oldest ≥`
 stop
-# NEIL_DEMO_OPEN_SKEW=590: a hand-off is recorded 590 s earlier, so an item is back 10 s after its
-# hand-off, with `opened 10m ago · still waits` (the age clock ticks every 10 s: a tick falls past
-# the 10 s before the shot). Two hand-offs 20 s apart: the first is back when Esc goes back twice;
-# the second is still set aside and is the row of Set aside.
-NEIL_DEMO_OPEN_SKEW=590 NEIL_DEMO_WATCHED=1 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+# NEIL_DEMO_HANDOFFS=1: the demo's first state has two hand-offs of the past (the stage's own maps,
+# seeded with the first board read): "Rotate auth tokens" opened 10 min ago and still waiting (back in
+# the queue with `opened 10m ago · still waits`, on the stage) and "Dark mode" opened 100 s ago (the row
+# of Set aside).
+NEIL_DEMO_HANDOFFS=1 NEIL_DEMO_WATCHED=1 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 3.5
 park
-sleep 1.0
-key Return; sleep 20.0           # the first hand-off, then past the hold
-key Return; sleep 1.5            # the second one; the first is back by now
-key Escape; key Escape; sleep 2.5   # the pane loads the record of the session it came back to
 shot 334-stage-opened-still-waits
 stop
 # "Sync the changelog": a session found on GitHub only (no claude.ai link), stuck through a failed check.
@@ -835,6 +831,14 @@ park
 STAGE_NOLINK_DOWNS=${STAGE_NOLINK_DOWNS:-3}   # it is the 4th item of the queue (Rotate auth tokens, Dark mode, Port retry queue)
 for _ in $(seq "$STAGE_NOLINK_DOWNS"); do key Down; sleep 0.6; done; sleep 1.0
 shot 335-stage-no-link           # card "Neil found this session on GitHub only…", Shift+O, no Enter / Alt+Enter
+stop
+# 349 (task 8.5): "Port retry queue" failed on claude.ai (the 3rd item of the queue): the card with the
+# status detail as the reason, `Alt+Enter` and `f`; evidence in Activity, Changed, Checks and Commits.
+NEIL_DEMO_WATCHED=1 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+STAGE_FAILED_DOWNS=${STAGE_FAILED_DOWNS:-2}
+for _ in $(seq "$STAGE_FAILED_DOWNS"); do key Down; sleep 0.6; done; sleep 1.0
+shot 349-stage-watched-stuck     # warn head STUCK, card FAILED ON CLAUDE.AI with the reason, Alt+Enter, f
 stop
 # Not scripted (no demo switch for them yet; add NEIL_DEMO_* support, then add the shot):
 #   304-stage-all-clear: needs an empty queue with every source checked (§17 row 1).

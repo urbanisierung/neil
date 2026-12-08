@@ -368,6 +368,17 @@ pub fn bucket(v: &SessionView, now: i64) -> Bucket {
     Bucket::Quiet
 }
 
+/// The mark of a bucket.
+pub fn mark_of(b: Bucket) -> Mark {
+    match b {
+        Bucket::Needs => Mark::Blocked,
+        Bucket::Stuck => Mark::Stuck,
+        Bucket::Ready => Mark::Ready,
+        Bucket::Moving => Mark::Flowing,
+        Bucket::Quiet => Mark::Rest,
+    }
+}
+
 /// Facts for every session: one pass, no I/O. `waits`: since when a waiting session waits;
 /// `seen`: "seen" times kept in memory (newer than the stored ones until the next sync).
 pub fn facts(
@@ -380,13 +391,7 @@ pub fn facts(
         .iter()
         .map(|v| {
             let b = bucket(v, now);
-            let mark = match b {
-                Bucket::Needs => Mark::Blocked,
-                Bucket::Stuck => Mark::Stuck,
-                Bucket::Ready => Mark::Ready,
-                Bucket::Moving => Mark::Flowing,
-                Bucket::Quiet => Mark::Rest,
-            };
+            let mark = mark_of(b);
             let local = v.location == Location::Local;
             let since = match b {
                 Bucket::Needs => waits.get(&v.facts.id).copied().unwrap_or(v.last_change),

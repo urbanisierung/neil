@@ -1411,6 +1411,7 @@ fn gui_handle(
         anu: Some(anu::gui_handle(w.orchestrator.clone())),
         // The active profile's own data_dir when it has one, else the shared one.
         prefs_dir: Some(wire::prefs_dir(&cfg, &w.orchestrator.active_profile())),
+        stage_seed: None,
         find_repos: Some(repo_finder(&cfg, &w.orchestrator.active_profile())),
         plugins,
         setup: Some(setup_hooks(w, status, paths)),

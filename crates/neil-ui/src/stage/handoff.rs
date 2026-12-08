@@ -55,7 +55,6 @@ use crate::{
 };
 use neil_board::SessionView;
 use neil_core::SessionId;
-use std::sync::atomic::{AtomicI64, Ordering};
 
 /// An opened item that a check saw moving (§7.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,22 +155,11 @@ pub fn activity(st: &UiState, id: &SessionId) -> Option<String> {
     st.stage.moved.get(id).map(Moved::activity_text)
 }
 
-/// Demo only (`NEIL_DEMO_OPEN_SKEW`, set by the demo's start-up and by nothing else): a
-/// hand-off is recorded this many seconds earlier, so a screenshot can show an item that
-/// came back after "10m" without waiting for them.
-static DEMO_SKEW: AtomicI64 = AtomicI64::new(0);
-
-/// Sets the demo skew ([`DEMO_SKEW`]); `0` is the real behaviour.
-pub fn set_demo_skew(secs: i64) {
-    DEMO_SKEW.store(secs.max(0), Ordering::Relaxed);
-}
-
 /// The session was opened at `now` (unix s): set aside, and no longer "returned" or
 /// "moved" from a hand-off before.
 pub(super) fn opened(st: &mut UiState, id: &SessionId, now: i64) {
     forget(st, id);
-    let at = now - DEMO_SKEW.load(Ordering::Relaxed);
-    st.stage.opened.insert(id.clone(), at);
+    st.stage.opened.insert(id.clone(), now);
 }
 
 /// `Ctrl+Z` on a hand-off, and a session that is gone: no trace of the hand-off is left.

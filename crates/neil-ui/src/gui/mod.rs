@@ -319,6 +319,10 @@ pub type FeedbackDraftFn = dyn Fn(
     + Send
     + Sync;
 
+/// Demo only: adjusts the stage's own maps once, with the first board read that has
+/// sessions, and the time of that moment (unix s). Real starts pass `None`.
+pub type StageSeedFn = dyn Fn(&mut crate::stage::queue::StageData, i64) + Send + Sync;
+
 /// Everything the GUI needs; built by `neil-desktop::wire`.
 pub struct GuiHandle {
     pub cfg: Arc<Config>,
@@ -362,6 +366,9 @@ pub struct GuiHandle {
     /// Where the view preferences live (`prefs.rs`): the configured data dir, or the
     /// demo's throwaway dir. `None` = nothing is loaded or saved.
     pub prefs_dir: Option<std::path::PathBuf>,
+    /// The demo's first state of the stage (`None` in a real start): a hand-off that is
+    /// recorded as long ago, so a shot can show an item that came back after 10 min.
+    pub stage_seed: Option<Arc<StageSeedFn>>,
     /// Repository search of the new-session picker (`None`: configured ones only).
     pub find_repos: Option<Arc<FindReposFn>>,
     /// Commands contributed by enabled plugins.

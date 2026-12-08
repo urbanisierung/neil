@@ -1,9 +1,9 @@
 //! The stage without an item (stage-spec §17 rows 1 to 7): Clear, Filtered, Stale.
 //! Mapping only: `ClearVm` has the words.
-use super::stage::chip_el;
+use super::stage::{chip_el, notice_el};
 use crate::{
     KeyChord,
-    stage::{clear::ClearVm, line::FleetKind},
+    stage::{NoticeVm, clear::ClearVm, line::FleetKind},
 };
 use dioxus::prelude::*;
 
@@ -16,7 +16,11 @@ fn fleet_class(k: FleetKind) -> &'static str {
 }
 
 #[component]
-pub fn StageClear(vm: ClearVm, notice: Option<String>, onchip: EventHandler<KeyChord>) -> Element {
+pub fn StageClear(
+    vm: ClearVm,
+    notice: Option<NoticeVm>,
+    onchip: EventHandler<KeyChord>,
+) -> Element {
     let state = vm.state.word();
     rsx! {
         div { class: "stage-pane clear", role: "region", aria_label: "{state}",
@@ -37,7 +41,7 @@ pub fn StageClear(vm: ClearVm, notice: Option<String>, onchip: EventHandler<KeyC
                     }
                 }
             }
-            if let Some(n) = notice.as_ref() { div { class: "stage-notice", role: "status", "{n}" } }
+            if let Some(n) = notice { {notice_el(n, onchip)} }
             div { class: "stage-acts", role: "toolbar", aria_label: "actions",
                 for c in vm.start.iter() { {chip_el(c, onchip)} }
             }

@@ -93,6 +93,8 @@ fn src<'a>(events: &'a [Event], commits: &'a [(String, String, String)]) -> Acti
         cloud_checked: Some(NOW - 12),
         hand_off: None,
         first_seen: None,
+        now: NOW,
+        linked: true,
     }
 }
 
@@ -206,12 +208,41 @@ fn hand_off_rows_are_neils() {
             "you opened it on claude.ai · it moved again after 40s"
         )
     );
+    // Opened, no check since: the age only (§7.4, mockup 47).
     s.hand_off = Some(HandOff::Opened { at: NOW - 100 });
     let r = rows(&s);
     assert_eq!(
         (r[0].at, r[0].source, r[0].text.as_str()),
-        (NOW - 100, RowSource::Neil, "you opened it on claude.ai")
+        (
+            NOW - 100,
+            RowSource::Neil,
+            "you opened it on claude.ai 1m ago"
+        )
     );
+    // A cloud check after the open saw the same state: "no change since".
+    s.cloud_checked = Some(NOW - 12);
+    s.state = "cloud_waiting";
+    s.hand_off = Some(HandOff::Opened { at: NOW - 600 });
+    let r = rows(&s);
+    let open = r
+        .iter()
+        .find(|x| x.at == NOW - 600)
+        .expect("the hand-off row");
+    assert_eq!(
+        (open.source, open.text.as_str()),
+        (
+            RowSource::Neil,
+            "you opened it on claude.ai 10m ago · no change since"
+        )
+    );
+    // A check before the open says nothing about what came after it.
+    s.cloud_checked = Some(NOW - 700);
+    let r = rows(&s);
+    let open = r
+        .iter()
+        .find(|x| x.at == NOW - 600)
+        .expect("the hand-off row");
+    assert_eq!(open.text, "you opened it on claude.ai 10m ago");
 }
 
 fn many(n: usize) -> Vec<Event> {

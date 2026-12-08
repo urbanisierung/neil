@@ -201,6 +201,7 @@ use crate::{
     KeyChord,
     rail::Mark,
     stage::{
+        NoticeVm,
         pane::Block,
         pane::{ActionRow as RowVm, Chip, ChipRole, Col, HeadTone, PaneVm, Placed},
     },
@@ -234,6 +235,40 @@ pub(super) fn chip_el(c: &Chip, onchip: EventHandler<KeyChord>) -> Element {
             },
             b { "{c.cap}" }
             span { "{c.label}" }
+        }
+    }
+}
+
+/// The notice (§4.2): right 12, top 4 under the Line, 36 high. Reading: 500 wide (mockup 45
+/// draws it so; its longest sentence does not fit 400); the accent word, the words
+/// and, when the notice names the way back, its key as a boxed cap (mockup round8 45). A
+/// click on the cap presses the key.
+pub(super) fn notice_el(n: NoticeVm, onchip: EventHandler<KeyChord>) -> Element {
+    let chord = n.cap.and_then(|(c, _)| c.parse::<KeyChord>().ok());
+    let label = match n.cap {
+        Some((c, w)) => format!("{} {} {} {c} {w}", n.lead, n.subject, n.text),
+        None => format!("{} {} {}", n.lead, n.subject, n.text),
+    };
+    rsx! {
+        div { class: "stage-notice", role: "status", aria_label: "{label}",
+            if !n.lead.is_empty() { span { class: "stage-nlead", "{n.lead}" } }
+            if !n.subject.is_empty() { span { class: "stage-nsub", "{n.subject}" } }
+            if !n.text.is_empty() { span { class: "stage-ntext", "{n.text}" } }
+            span { class: "spacer" }
+            if let Some((cap, words)) = n.cap {
+                span {
+                    class: "stage-key click",
+                    role: "button",
+                    aria_label: "{cap} {words}",
+                    onclick: move |_| {
+                        if let Some(ch) = chord.clone() {
+                            onchip.call(ch);
+                        }
+                    },
+                    b { "{cap}" }
+                    span { "{words}" }
+                }
+            }
         }
     }
 }
@@ -291,6 +326,7 @@ fn block_tag(b: &Block) -> &'static str {
         Block::Away(_) => "away",
         Block::Aside(_) => "aside",
         Block::NoLink(_) => "nolink",
+        Block::Stuck(_) => "stuck",
         Block::NoPr(_) => "nopr",
     }
 }
@@ -321,7 +357,7 @@ fn column(blocks: &[&Placed], onchip: EventHandler<KeyChord>) -> Element {
         } else {
             let b = b.clone();
             // The away card has the foot of its column, at the place of the decision card.
-            if i > 0 && matches!(b, Block::Away(_) | Block::NoLink(_)) {
+            if i > 0 && matches!(b, Block::Away(_) | Block::NoLink(_) | Block::Stuck(_)) {
                 out.push(rsx! { div { key: "gap{i}", class: "stage-gap" } });
             }
             out.push(rsx! { HostedBlock { key: "{block_tag(&b)}", b, onchip } });
@@ -335,7 +371,7 @@ fn column(blocks: &[&Placed], onchip: EventHandler<KeyChord>) -> Element {
 /// field, why view, dot list and confirm draw over the body. One component for every
 /// kind of object: the enum inside decides (PLAN rule 4).
 #[component]
-pub fn Pane(vm: PaneVm, notice: Option<String>, onchip: EventHandler<KeyChord>) -> Element {
+pub fn Pane(vm: PaneVm, notice: Option<NoticeVm>, onchip: EventHandler<KeyChord>) -> Element {
     let h = &vm.head;
     let main: Vec<&Placed> = vm
         .blocks
@@ -365,8 +401,12 @@ pub fn Pane(vm: PaneVm, notice: Option<String>, onchip: EventHandler<KeyChord>) 
                 if !h.profile.is_empty() { span { class: "stage-dim", "{h.profile}" } }
                 if let Some(n) = h.pr { span { class: "stage-dim", "PR #{n}" } }
                 span { class: "spacer" }
-                for n in h.notes.iter() { span { key: "{n}", class: "stage-note", "{n}" } }
-                if !h.because.is_empty() { span { class: "stage-because", "{h.because}" } }
+                // The notice is drawn over the right of the head (§4.2): what it would cover
+                // is left out while it stays.
+                if notice.is_none() {
+                    for n in h.notes.iter() { span { key: "{n}", class: "stage-note", "{n}" } }
+                    if !h.because.is_empty() { span { class: "stage-because", "{h.because}" } }
+                }
             }
             div { class: "stage-pbody",
                 div { class: "stage-main",
@@ -423,7 +463,7 @@ pub fn Pane(vm: PaneVm, notice: Option<String>, onchip: EventHandler<KeyChord>) 
             if let Some(l) = vm.lock.as_ref().filter(|l| !l.in_card) {
                 div { class: "stage-lock", role: "status", "{l.text}" }
             }
-            if let Some(n) = notice.as_ref() { div { class: "stage-notice", role: "status", "{n}" } }
+            if let Some(n) = notice { {notice_el(n, onchip)} }
             ActionRow { row: vm.actions.clone(), onchip }
         }
     }

@@ -8,7 +8,7 @@ use crate::{
     KeyChord,
     stage::{
         activity::CheckResult,
-        cloud_pane::{ActivityBlock, AwayCard, NoLinkCard},
+        cloud_pane::{ActivityBlock, AwayCard, NoLinkCard, StuckCard},
         pane::Block,
         reach::RowSource,
     },
@@ -148,6 +148,48 @@ fn no_link(c: NoLinkCard, onchip: EventHandler<KeyChord>) -> Element {
     }
 }
 
+fn stuck(c: StuckCard, onchip: EventHandler<KeyChord>) -> Element {
+    rsx! {
+        div {
+            class: if c.warn { "stage-dec away warn" } else { "stage-dec away calm" },
+            role: "group",
+            aria_label: "{c.head}",
+            div { class: "stage-ah",
+                span { class: if c.warn { "stage-mark stuck" } else { "stage-mark review" } }
+                span { class: "stage-cap warn", "{c.head}" }
+                span { class: "spacer" }
+                if !c.wait.is_empty() { span { class: "stage-age", "{c.wait}" } }
+            }
+            div { class: "stage-aq", "{c.title}" }
+            if !c.lead.is_empty() { div { class: "stage-dim wrap", "{c.lead}" } }
+            if let Some(r) = c.reason.as_ref() { div { class: "stage-reason", "{r}" } }
+            div { class: "stage-abtns",
+                for (i , b) in c.buttons.iter().enumerate() {
+                    {
+                        let chord = b.chip.chords.first().cloned();
+                        rsx! {
+                            div {
+                                key: "{b.chip.action}",
+                                class: if i == 0 { "stage-abtn click" } else { "stage-abtn2 click" },
+                                role: "button",
+                                aria_label: "{b.chip.cap} {b.words}",
+                                onclick: move |_| {
+                                    if let Some(ch) = chord.clone() {
+                                        onchip.call(ch);
+                                    }
+                                },
+                                b { "{b.chip.cap}" }
+                                span { "{b.words}" }
+                            }
+                        }
+                    }
+                }
+            }
+            div { class: "stage-dim wrap", "{c.foot}" }
+        }
+    }
+}
+
 /// A block of a watched pane: what it did, its last message, Activity, Checks, Commits,
 /// Set aside and the away card.
 #[component]
@@ -199,6 +241,7 @@ pub fn WatchedBlock(b: Block, onchip: EventHandler<KeyChord>) -> Element {
         },
         Block::Away(c) => away(c, onchip),
         Block::NoLink(c) => no_link(c, onchip),
+        Block::Stuck(c) => stuck(c, onchip),
         Block::NoPr(t) => rsx! {
             div { class: "stage-dim pad", role: "note", "{t}" }
         },
@@ -213,17 +256,26 @@ mod tests {
     use dioxus::prelude::*;
     use dioxus_native::{DioxusDocument, DocumentConfig};
 
+    use crate::stage::NoticeVm;
+
     thread_local! {
         static VM: std::cell::RefCell<Option<PaneVm>> = const { std::cell::RefCell::new(None) };
+        static NOTICE: std::cell::RefCell<Option<NoticeVm>> = const { std::cell::RefCell::new(None) };
     }
 
     #[component]
     fn Host() -> Element {
         let vm = VM.with_borrow(|v| v.clone()).expect("a view-model");
-        rsx! { div { id: "host", Pane { vm, notice: None, onchip: |_| {} } } }
+        let notice = NOTICE.with_borrow(|n| n.clone());
+        rsx! { div { id: "host", Pane { vm, notice, onchip: |_| {} } } }
     }
 
     fn html(vm: PaneVm) -> String {
+        NOTICE.set(None);
+        render(vm)
+    }
+
+    fn render(vm: PaneVm) -> String {
         VM.set(Some(vm));
         let mut doc = DioxusDocument::new(VirtualDom::new(Host), DocumentConfig::default());
         doc.initial_build();
@@ -273,6 +325,69 @@ mod tests {
         let page = html(w.vm_at(1440.0, 900.0));
         assert!(page.contains("Attach here is not available for this login."));
         assert!(!page.contains("<b>Shift+D</b>"));
+    }
+
+    /// §7.6, mockup 49: the card of a failed session has the head, the reason in a box, the
+    /// button that opens the page and the one that starts a session on its PR; no answer
+    /// key and no word of a terminal.
+    #[test]
+    fn the_rendered_failed_card_has_its_reason_and_two_buttons() {
+        let mut w = World::ask();
+        w.views[0].facts.state = "cloud_failed".into();
+        w.views[0].facts.light = neil_core::Light::Yellow;
+        w.detail.events.push(crate::stage::cloud_pane::fixture::ev(
+            9,
+            "session.cloud_status",
+            crate::stage::cloud_pane::fixture::NOW - 1000,
+            serde_json::json!({"state": "cloud_failed", "detail": "git push rejected: fetch first."}),
+        ));
+        crate::stage::queue::refresh(&mut w.st, &w.views, crate::stage::cloud_pane::fixture::NOW);
+        for (width, h) in [(1440.0, 900.0), (1024.0, 768.0), (760.0, 800.0)] {
+            let page = html(w.vm_at(width, h));
+            assert!(page.contains("FAILED ON CLAUDE.AI"), "{width}");
+            assert!(page.contains("It stopped with an error."));
+            assert!(page.contains("stage-reason"));
+            assert!(page.contains("git push rejected: fetch first."));
+            assert!(page.contains("Open on claude.ai"));
+            assert!(
+                page.contains("start a session on its PR…"),
+                "the key `f` of the row"
+            );
+            assert!(page.contains("Neil cannot restart it."));
+            assert!(!page.contains("ANSWER ON CLAUDE.AI"));
+            let lower = page.to_lowercase();
+            for bad in ["terminal", "tail", "live", "nothing selected", "will send"] {
+                assert!(!lower.contains(bad), "{bad} at {width}");
+            }
+        }
+    }
+
+    /// §4.2, mockup 45: the notice is one box over the right of the pane head: the accent
+    /// word, the words, and the boxed `Ctrl+Z` with its words; the head's own right side
+    /// (the note and the reason it is here) is left out while the notice stays.
+    #[test]
+    fn the_rendered_notice_is_a_box_with_an_accent_word_and_a_cap() {
+        let mut w = World::ask();
+        let vm = w.vm_at(1440.0, 900.0);
+        let plain = html(vm.clone());
+        assert!(plain.contains("here because:"), "the head says why");
+        assert!(!plain.contains("stage-notice"));
+        let n = crate::stage::Notice::Opened {
+            title: "Dark mode".into(),
+        }
+        .parts(&|t| t.to_string());
+        NOTICE.set(Some(n));
+        let page = render(vm);
+        assert!(page.contains("stage-notice"));
+        assert!(page.contains("stage-nlead"));
+        assert!(page.contains(">opened<"));
+        assert!(page.contains("stage-nsub"));
+        assert!(page.contains(">Dark mode<"));
+        assert!(page.contains("on claude.ai · set aside 10 min"));
+        assert!(page.contains("<b>Ctrl+Z</b>"), "the cap is boxed");
+        assert!(page.contains("put back"));
+        assert!(!page.contains("here because:"), "the notice covers it");
+        NOTICE.set(None);
     }
 
     /// Node budget: a watched pane is a screen of rows, not a document.

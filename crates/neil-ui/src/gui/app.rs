@@ -29,6 +29,9 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 /// The age clock's period (`stage::age::STEP`).
 const CLOCK_EVERY: Duration = Duration::from_secs(crate::stage::age::STEP as u64);
 
+/// The demo's [`super::StageSeedFn`] ran (once per process).
+static STAGE_SEEDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1271,6 +1274,15 @@ fn Main() -> Element {
                     // frame; written only when its value changed. After `rail` and
                     // `attach_unavailable` of the same read.
                     if ui.peek().layout == crate::model::LayoutKind::Stage {
+                        // The demo's first state of the stage, once, with the first board
+                        // read: before it, the reducer forgets a hand-off of a session it
+                        // has no view of (`handoff::settle`).
+                        if let Some(seed) = handle().stage_seed.as_ref()
+                            && !v.is_empty()
+                            && !STAGE_SEEDED.swap(true, std::sync::atomic::Ordering::Relaxed)
+                        {
+                            seed(&mut ui.write().stage, now());
+                        }
                         let q = crate::stage::queue::of(&ui.peek(), &v, rail_now);
                         if *ui.peek().stage.queue != q {
                             ui.write().stage.queue = std::sync::Arc::new(q);
@@ -3540,9 +3552,8 @@ fn Main() -> Element {
         .unwrap_or_else(|| view::empty_fleet(&st.filter, st.query.as_str(), &keymap, &h.cfg));
     // Stage layout: the Line replaces the top bar; no rail, no inspector (phase 1).
     let stage = st.layout == crate::model::LayoutKind::Stage;
-    let line = stage.then(|| {
-        crate::stage::line::fit_line(crate::stage::line::line_vm(&st, None, None), st.win_w)
-    });
+    let line =
+        stage.then(|| crate::stage::line::fit_line(crate::stage::line::line_of(&st), st.win_w));
     // Stage layout (phase 7): the pane or the clear screen, computed once per render (a signal
     // change), never per frame. Only the pane's own session gets the loaded detail and lists.
     let (stage_screen, stage_notice) = if stage {
@@ -3572,7 +3583,7 @@ fn Main() -> Element {
             .stage_vm
             .notice
             .as_ref()
-            .map(|n| n.text(&|t| crate::views::ledger::limits::clock(t, off)));
+            .map(|n| n.parts(&|t| crate::views::ledger::limits::clock(t, off)));
         (
             crate::stage::pane::screen_with(&st, &ctx, &src, st.win_w, st.stage_clock),
             notice,
