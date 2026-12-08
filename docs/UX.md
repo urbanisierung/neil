@@ -134,7 +134,157 @@ Key delivery was checked on Linux (X11, Xvfb + xdotool, 2026-12-03): `Ctrl+1` �
 `Alt+1`, `Ctrl+,`, `` ` ``, `Tab` and `Shift+Tab` all arrive as key events with their
 modifiers and are not taken by the renderer. So the defaults are `Ctrl+digit`, with no
 `Alt` fallback. macOS and Windows were not checked; `Tab`, `Shift+Tab` and the palette work
-on every platform.
+on every platform. The stage chords are checked in "Key delivery" below.
+
+## Key delivery
+
+`neil keyprobe` opens a bare window and prints one tab-separated row per key event: state,
+logical key, key without modifiers, physical key, text, location, repeat, modifiers. It uses
+no renderer and no Neil code. It shows what the OS, the layout and the window system hand to
+winit, which is all `keymap::chord_from_event` gets (stage-spec §13, K1 to K8). Press `Esc`
+twice or close the window to stop.
+
+```
+cargo build -p neil-desktop --features gui
+target/debug/neil keyprobe > keyprobe-<env>.tsv
+target/debug/neil keyprobe --macos-option-as-alt        # macOS: left Option as Alt (`=both` for both)
+```
+
+Linux rows were run on Xvfb (X11, no window manager, no GNOME, no sway), 2026-12-07, winit
+0.31.0-beta.4, by sending the keys with `xdotool key` (digit row and `-`/`=` by keycode, the
+rest by keysym). The layouts were set by starting Xvfb with the layout as its default
+(`Xvfb -xkbdir`), because `setxkbmap` exited 0 on this Xvfb and changed nothing. The rows are
+replayed on `Platform::Linux` in `crates/neil-ui/tests/chords.rs` (`linux_x11_us_rows`,
+`linux_x11_azerty_rows`, `linux_x11_qwertz_rows`); all give the chord of §12. GNOME and sway
+with `Mod1` are not covered: see "To be run by the maintainer".
+
+### Linux X11 (Xvfb): the same on US, French AZERTY and German QWERTZ
+
+The last column is the chord `chord_from_event` returns on Linux.
+
+| Pressed | Logical | Physical | Mods | Chord |
+|---------|---------|----------|------|-------|
+| `Alt` + `B C D F G H J K L O P R S T V X` | the letter | `KeyB` … `KeyX` | `alt` | `alt+<letter>` |
+| `Alt+Enter` · `Ctrl+Enter` | `Enter` | `Enter` | `alt` · `ctrl` | `alt+enter` · `ctrl+enter` |
+| `Shift+Down` `Up` `Right` | `ArrowDown` … | `ArrowDown` … | `shift` | `shift+down` … |
+| `Ctrl+K` `P` `T` `N` | the letter | `KeyK` … | `ctrl` | `ctrl+<letter>` |
+| `Ctrl+Shift+T` `L` `N` `C` `V` `P` | the capital (`T`) | `KeyT` … | `ctrl+shift` | `ctrl+shift+<letter>` |
+| `Ctrl+Shift+Space` | `" "` | `Space` | `ctrl+shift` | `ctrl+shift+space` |
+| `Super+L` | `l` (after a `Meta` press) | `KeyL` | `super` | `super+l` |
+
+Some letters have the same logical key and a different physical key: `Ctrl+Z` is physical
+`KeyZ` (US), `KeyW` (AZERTY), `KeyY` (QWERTZ); `Ctrl+Shift+A` is `KeyA` on US and QWERTZ,
+`KeyQ` on AZERTY; `Ctrl+,` is `Comma` (US, QWERTZ) and `KeyM` (AZERTY). The chord is the
+logical letter in all three.
+
+### Linux X11 (Xvfb): where the layouts differ
+
+Logical / physical, then the chord.
+
+| Pressed | US | AZERTY (`fr`) | QWERTZ (`de`) | Chord |
+|---------|----|---------------|---------------|-------|
+| `Alt+1` | `1` / `Digit1` | `&` / `Digit1` | `1` / `Digit1` | `alt+1` |
+| `Alt+2` | `2` / `Digit2` | `é` / `Digit2` | `2` / `Digit2` | `alt+2` |
+| `Alt+3` | `3` / `Digit3` | `"` / `Digit3` | `3` / `Digit3` | `alt+3` |
+| `Alt+4` | `4` / `Digit4` | `'` / `Digit4` | `4` / `Digit4` | `alt+4` |
+| `Alt+5` | `5` / `Digit5` | `(` / `Digit5` | `5` / `Digit5` | `alt+5` |
+| `Ctrl+0` (key 0, no Shift) | `0` / `Digit0` | `à` / `Digit0` | `0` / `Digit0` | `ctrl+0` |
+| `Ctrl+=` | `=` / `Equal` | `=` / `Equal` | `Ctrl+Shift+0`: `=` / `Digit0`; or the `´` key: dead / `Equal` (K2) | `ctrl+=` |
+| `Ctrl+-` | `-` / `Minus` | the 6 key: `-` / `Digit6` | the `-` key: `-` / `Slash` | `ctrl+-` |
+| `Ctrl` + the key that is `-` on US | — | `)` / `Minus` | `ß` arrives as `Unidentified(0x00DF)` / `Minus` | `ctrl+)` · nothing |
+| `[` | `[` / `BracketLeft` | `[` / `Digit5`, AltGr | `[` / `Digit8`, AltGr | `[` |
+| `]` | `]` / `BracketRight` | `]` / `Minus`, AltGr | `]` / `Digit9`, AltGr | `]` |
+| `,` | `,` / `Comma` | `,` / `KeyM` | `,` / `Comma` | `,` |
+| `.` | `.` / `Period` | `.` / `Comma` + `shift` | `.` / `Period` | `.` |
+| `/` | `/` / `Slash` | `/` / `Period` + `shift` | `/` / `Digit7` + `shift` | `/` |
+| `?` | `?` / `Slash` + `shift` | `?` / `KeyM` + `shift` | `?` / `Minus` + `shift` | `?` |
+
+### Linux X11 (Xvfb): German AltGr
+
+AltGr is the right `Alt` key on `de`. Winit on X11 sends it as its own key press
+(`Named(AltGraph)`, physical `Unidentified(Xkb(0x0054))`) and then the typed character with
+the modifiers column empty (`-`): no `alt` flag is set, so no chord can form (K4).
+
+| Pressed | Logical | Physical | Mods | Chord |
+|---------|---------|----------|------|-------|
+| `AltGr+Q` | `@` | `KeyQ` | `-` | `@` (a text key; text in a field) |
+| `AltGr+8` | `[` | `Digit8` | `-` | `[` |
+| `AltGr+9` | `]` | `Digit9` | `-` | `]` |
+| `AltGr+7` | `{` | `Digit7` | `-` | `{` |
+| `AltGr` + the `+` key | `~` | `BracketRight` | `-` | `~` |
+
+### What the Linux rows show
+
+- K3 and K8 hold: the letter on the key is the letter of the chord on all three layouts, and
+  the digit chords read the physical key (`Alt+&` on AZERTY is `alt+1`).
+- K4 holds on X11 by a different route than the flag: AltGr is never in `mods`, so no `alt`
+  is set. `KeyMods.alt_graph` stays false on X11; the rows give the same chords with it set.
+- §13.1 says `Ctrl+=` has no reachable form on QWERTZ. It has two: `Ctrl+Shift+0` and
+  `Ctrl+´` (dead key, read as the physical `Equal`). `Ctrl+ß` gives nothing. Help may say
+  `Ctrl+Shift+0` there. The `-` key (`Ctrl+-`) works.
+- On AZERTY `.` and `/` need `Shift` and `[` `]` need AltGr. Shift is dropped for symbols and
+  AltGr sets no flag, so all four are still the plain keys of §12. On AZERTY `Ctrl+-` is the
+  6 key, and `Ctrl+0` is the 0 key without Shift (which types `à`).
+- `Super+L` reaches the app: Xvfb has no window manager to take it. Desktops that take Super
+  are why `keys.go_modifier = super` has the check of §13.4.
+- Release rows carry the modifiers of the moment before the release. Only `Pressed` rows
+  were used.
+
+### K9: what the renderer shell did with keys
+
+Before the vendored patch, `blitz-shell` 0.3.0-beta.6 (`src/window.rs`) handled six keys by
+itself, by physical key, with no way for an app to turn them off:
+
+| Chord | Upstream did |
+|-------|--------------|
+| `Alt+D` | drew a layout debug overlay |
+| `Alt+H` | drew a hover highlight |
+| `Alt+T` | printed the taffy layout tree to stdout |
+| `Ctrl` or `Super` + `=` · `-` · `0` | zoomed the document by +0.1, -0.1, back to 1.0 |
+
+After the patch (`vendor/blitz-shell/PATCH.md`) it handles none; the test
+`renderer_shell_handles_no_key` guards it. The upstream rows come from the source, not from a
+run of the unpatched shell. In the running app (patched, `neil demo`, `NEIL_LAYOUT=classic`,
+Xvfb with Mesa's software Vulkan driver, 2026-12-07): `Alt+T`, `Alt+D`, `Alt+H`, `Ctrl+=`,
+`Ctrl+-` and `Ctrl+0` sent with `xdotool` left stdout empty and the app running. There was no
+screenshot check of the overlays and no run of the unpatched shell as a control.
+
+### To be run by the maintainer
+
+Not run yet; each needs that machine. Same steps everywhere:
+
+1. Build: `cargo build -p neil-desktop --features gui`.
+2. Run: `target/debug/neil keyprobe > keyprobe-<env>.tsv` (macOS Option rows:
+   `target/debug/neil keyprobe --macos-option-as-alt > keyprobe-macos-optalt.tsv`). Click the
+   window so it has the focus. The first line of the file names the OS, desktop, session and
+   backend.
+3. Press, in this order, one at a time (the digits on the physical digit row; if a chord has
+   no key on the layout, press nothing and note it): `Alt+` each of
+   `B C D F G H J K L O P R S T V X` · `Alt+1` `2` `3` `4` `5` · `Alt+Enter` · `Ctrl+=` ·
+   `Ctrl+-` · `Ctrl+0` · `Ctrl+Shift+T` `Space` `L` `N` `C` `V` `P` `A` · `Ctrl+Enter` ·
+   `Ctrl+K` `P` `Z` `T` `N` `,` · `Shift+Down` `Up` `Right` · `[` `]` `,` `.` `/` `?` ·
+   `Super+L` (the Windows key; on macOS press `Cmd` in place of `Ctrl` for the `Ctrl` chords,
+   in a second pass) · then the extra presses of your row below. Press `Esc` twice.
+4. Paste the logical, physical and mods columns of the `Pressed` rows (not the modifier
+   keys) into a new table under the environment line: OS and version, layout, window system,
+   date.
+5. Check each against §12. A row that gives a different chord, or none, is corrected in the
+   one stage chord table in the registry, not in `chord_from_event`; add the row to
+   `crates/neil-ui/tests/chords.rs` as the Linux rows are.
+
+Extra presses per environment. "Expected" is a guess to compare with, not a result.
+
+| Environment | Extra presses | Look for |
+|-------------|---------------|----------|
+| macOS, US | `Option+` each K8 letter, `Option+1`…`5`, `Option+[`, `Option+]` | Expected: logical is the Option character (`å ∫ ç ∂ …`), physical is the letter; K1 (2) reads the physical key. `Option+E I N U` are dead keys. |
+| macOS, German | `Option+5`, `Option+6` (`[` `]`), `Option+L` (`@`), `Option+Q` | K1 (1): `[` `]` are keys of the object (§13.1). |
+| macOS with `--macos-option-as-alt` | the K8 letters, `Option+1`…`5` | Expected: logical is the plain letter, mods `alt`, as on Linux. |
+| Windows, US | `Alt+Space` (check nothing opens) | `Alt` letters delivered. A lone `Alt` press may move focus to the system menu. |
+| Windows, German with AltGr | `AltGr+Q` (`@`), `AltGr+8` (`[`), `AltGr+9` (`]`), `AltGr+7` (`{`) | Expected: AltGr is `ctrl` plus right `alt`, which K4 reads as typed (`windows_alt_gr` in `chord_from_event`). Record the mods column exactly. |
+| Windows, AZERTY | the digit keys with `Alt`, `Ctrl+Shift+0` | `alt+1`…`5` from the physical key. |
+| Linux GNOME (Wayland) | the whole list, `Super+L`, `Alt+Tab`, `Alt+F1` | `backend=wayland`, `XDG_CURRENT_DESKTOP=GNOME`. `Super+L` locks the screen and is not expected to arrive; the `Alt` letters must. |
+| Linux sway with `Mod1` | the whole list, once with `Mod4` and once with `Mod1` as `$mod` | With `Mod1` sway takes most `Alt` chords: record which arrive. `keys.go_modifier = super` is for this case. |
+
 
 ## Keys per view
 

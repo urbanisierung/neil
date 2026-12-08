@@ -1,0 +1,699 @@
+//! Registry tests of stage-spec §14.3 and invariant I13 (§18) against the Stage key table
+//! (`neil_ui::stage::keys`). Every test walks every scope of `Scope::all()`; none of them
+//! reads a hand-copied copy of the table. Tests 3 to 5, 8, 9 and 14 are in other files.
+use neil_ui::stage::keys::{
+    self, Binding, KeyClass, ObjectKind, Repeat, Risk, Scope, StageAction, Verb,
+};
+use neil_ui::{
+    ALT_LETTERS, ChordOutcome, KeyChord, KeyMods, LogicalKey, Platform, chord_from_event,
+};
+use std::collections::BTreeSet;
+
+const PLATFORMS: [Platform; 3] = [Platform::Linux, Platform::Windows, Platform::MacOs];
+
+fn k(s: &str) -> KeyChord {
+    s.parse().unwrap()
+}
+
+fn text(c: &KeyChord) -> String {
+    keys::chord_text(c)
+}
+
+fn mods(ctrl: bool, alt: bool) -> KeyMods {
+    KeyMods {
+        ctrl,
+        alt,
+        ..KeyMods::default()
+    }
+}
+
+fn name(a: Option<&StageAction>) -> &str {
+    a.map_or("(held back)", |a| a.name)
+}
+
+// --- I13, registry test 1 ---
+
+/// A chord is bound at most once in each table of a scope. A later table may take a chord
+/// from an earlier one on purpose (the object's own table over the shared one); a chord
+/// twice in one table is two actions on one key.
+#[test]
+fn one_chord_one_action_per_scope() {
+    let mut faults = Vec::new();
+    for scope in Scope::all() {
+        for (i, layer) in scope.layers().iter().enumerate() {
+            for (j, b) in layer.iter().enumerate() {
+                for other in &layer[j + 1..] {
+                    if other.chord == b.chord {
+                        faults.push(format!(
+                            "{} layer {i}: {} is {} and {}",
+                            scope.name(),
+                            text(&b.chord),
+                            name(b.action),
+                            name(other.action),
+                        ));
+                    }
+                }
+            }
+        }
+        // The effective table answers one action per chord.
+        let chords: BTreeSet<String> = scope.bindings().iter().map(|b| text(&b.chord)).collect();
+        assert_eq!(
+            chords.len(),
+            scope.bindings().len(),
+            "{}: effective bindings repeat a chord",
+            scope.name()
+        );
+    }
+    assert!(
+        faults.is_empty(),
+        "chords bound twice:\n{}",
+        faults.join("\n")
+    );
+}
+
+// --- I13, registry test 2 ---
+
+fn harmless(a: Option<&StageAction>) -> bool {
+    a.is_some_and(|a| a.risk == Risk::Harmless)
+}
+
+/// The listed exceptions of §14.2 (a): `Enter`, and `Shift+Down` / `Shift+Up` between a
+/// lens with marks (extend) and any other object scope (queue order).
+fn listed_exception(c: &KeyChord, a: Scope, b: Scope) -> bool {
+    if c.key == "enter" && !c.ctrl && !c.alt && !c.shift {
+        return true;
+    }
+    let order = !c.ctrl && !c.alt && c.shift && matches!(c.key.as_str(), "down" | "up");
+    let marks = |s: Scope| matches!(s, Scope::Lens { marks: true, .. });
+    order && (marks(a) != marks(b))
+}
+
+#[test]
+fn same_verb_across_object_scopes() {
+    let scopes: Vec<Scope> = Scope::all().into_iter().filter(|s| s.is_object()).collect();
+    assert!(scopes.len() > 20, "object scopes: {}", scopes.len());
+    let mut faults = BTreeSet::new();
+    let mut compared = 0;
+    for (i, &sa) in scopes.iter().enumerate() {
+        for &sb in &scopes[i + 1..] {
+            for b in sa.bindings() {
+                let Some(other) = sb.binding(&b.chord) else {
+                    continue;
+                };
+                if b.action.map(|a| a.name) == other.action.map(|a| a.name) {
+                    continue;
+                }
+                compared += 1;
+                let same_verb = matches!((b.action, other.action),
+                    (Some(x), Some(y)) if x.verb == y.verb);
+                let both_harmless = harmless(b.action) && harmless(other.action);
+                if !(same_verb || both_harmless || listed_exception(&b.chord, sa, sb)) {
+                    faults.insert(format!(
+                        "{}: {} in {} but {} in {}",
+                        text(&b.chord),
+                        name(b.action),
+                        sa.name(),
+                        name(other.action),
+                        sb.name()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        compared > 10,
+        "the table has too few shared chords: {compared}"
+    );
+    assert!(
+        faults.is_empty(),
+        "one chord, two verbs:\n{}",
+        faults.into_iter().collect::<Vec<_>>().join("\n")
+    );
+}
+
+/// The exceptions are real: they do differ, so the allowance is not dead code.
+#[test]
+fn the_listed_exceptions_exist() {
+    let shift_down = k("shift+down");
+    let stage = Scope::Object(ObjectKind::HostedSession).resolve(&shift_down);
+    let marked = Scope::Lens {
+        kind: keys::LensKind::Queue,
+        marks: true,
+    }
+    .resolve(&shift_down);
+    assert_ne!(stage.map(|a| a.verb), marked.map(|a| a.verb));
+    let enter = k("enter");
+    let verbs: BTreeSet<String> = Scope::all()
+        .into_iter()
+        .filter(|s| s.is_object())
+        .filter_map(|s| s.resolve(&enter))
+        .map(|a| format!("{:?}", a.verb))
+        .collect();
+    assert!(verbs.len() > 1, "Enter: {verbs:?}");
+}
+
+// --- registry test 6 ---
+
+#[test]
+fn no_outside_effect_field_binds_plain_enter() {
+    let enter = k("enter");
+    let mut outside_fields = 0;
+    for scope in Scope::all().into_iter().filter(|s| s.is_field()) {
+        let bound = scope.resolve(&enter);
+        if scope.is_outside_effect_field() {
+            outside_fields += 1;
+            assert!(
+                !bound.is_some_and(StageAction::is_outside),
+                "{}: Enter is {}",
+                scope.name(),
+                name(bound)
+            );
+            // Enter is a new line, and the send is Ctrl+Enter.
+            assert_eq!(name(bound), "field_newline", "{}", scope.name());
+            let send = scope.resolve(&k("ctrl+enter"));
+            assert!(
+                send.is_some_and(|a| a.is_outside()),
+                "{}: Ctrl+Enter is {}",
+                scope.name(),
+                name(send)
+            );
+        }
+        // No field at all has an outside effect on plain Enter.
+        assert!(
+            !bound.is_some_and(StageAction::is_outside),
+            "{}: Enter is {}",
+            scope.name(),
+            name(bound)
+        );
+    }
+    assert!(outside_fields >= 1);
+    // An outside-effect act in a field sits on a Ctrl or Alt chord, never on a plain key.
+    for (scope, b) in keys::all_bindings().filter(|(s, _)| s.is_field()) {
+        if b.action.is_some_and(StageAction::is_outside) {
+            assert!(
+                b.chord.ctrl || b.chord.alt,
+                "{}: {} sends",
+                scope.name(),
+                text(&b.chord)
+            );
+        }
+    }
+}
+
+// --- registry test 7 ---
+
+#[test]
+fn terminal_scope_reserves_exactly_seven_chords() {
+    let want: BTreeSet<String> = [
+        "ctrl+shift+t",
+        "ctrl+shift+space",
+        "ctrl+shift+l",
+        "ctrl+shift+n",
+        "ctrl+shift+c",
+        "ctrl+shift+v",
+        "ctrl+enter",
+        "ctrl+=",
+        "ctrl+-",
+        "ctrl+0",
+    ]
+    .map(String::from)
+    .into();
+    let got: BTreeSet<String> = Scope::Terminal
+        .bindings()
+        .iter()
+        .map(|b| text(&b.chord))
+        .collect();
+    assert_eq!(got, want, "terminal scope chords");
+    assert_eq!(Scope::Terminal.bindings().len(), 10);
+    // Seven chords, then zoom.
+    let zoom: Vec<&str> = ["ctrl+=", "ctrl+-", "ctrl+0"].to_vec();
+    let seven = Scope::Terminal
+        .bindings()
+        .iter()
+        .filter(|b| !zoom.contains(&text(&b.chord).as_str()))
+        .count();
+    assert_eq!(seven, 7);
+    for z in zoom {
+        let a = Scope::Terminal.resolve(&k(z));
+        assert!(a.is_some_and(|a| a.verb == Verb::Zoom), "{z}: {}", name(a));
+    }
+    // Ctrl+Enter is reserved and held back.
+    let b: &Binding = Scope::Terminal.binding(&k("ctrl+enter")).unwrap();
+    assert!(b.action.is_none());
+    assert!(Scope::Terminal.reserves(&k("ctrl+enter")));
+    assert!(Scope::Terminal.resolve(&k("ctrl+enter")).is_none());
+    // The other six do something.
+    for c in want.iter().filter(|c| *c != "ctrl+enter") {
+        assert!(
+            Scope::Terminal.resolve(&k(c)).is_some(),
+            "{c} has no action"
+        );
+    }
+    // Ctrl+Enter has an action elsewhere only in a confirm or a reply field.
+    for scope in Scope::all() {
+        let bound = scope.resolve(&k("ctrl+enter")).is_some();
+        let allowed = scope.is_confirm() || scope.is_outside_effect_field();
+        if bound {
+            assert!(
+                allowed || !scope.reserves(&k("ctrl+enter")) || scope.is_field(),
+                "{}",
+                scope.name()
+            );
+        }
+        if !allowed && scope.reserves(&k("ctrl+enter")) {
+            assert!(
+                scope.resolve(&k("ctrl+enter")).is_none() || scope.is_field(),
+                "{}: Ctrl+Enter acts outside a confirm and a reply field",
+                scope.name()
+            );
+        }
+    }
+    // Nothing else is Neil's in a terminal: plain keys and other chords go to the PTY.
+    for c in [
+        "ctrl+k",
+        "ctrl+t",
+        "ctrl+p",
+        "alt+g",
+        "alt+enter",
+        "esc",
+        "ctrl+z",
+        "y",
+    ] {
+        assert!(!Scope::Terminal.reserves(&k(c)), "{c} reserved in terminal");
+    }
+}
+
+#[test]
+fn terminal_scope_on_macos_reads_cmd_c_v_enter() {
+    let cmd = KeyMods {
+        meta: true,
+        ..KeyMods::default()
+    };
+    let ev = |key: &'static str, phys: &str, m: KeyMods| {
+        chord_from_event(
+            if key == "Enter" {
+                LogicalKey::Named("Enter")
+            } else {
+                LogicalKey::Character(key)
+            },
+            phys,
+            m,
+            Platform::MacOs,
+            &Scope::Terminal,
+        )
+    };
+    for (key, phys, want) in [
+        ("c", "KeyC", "ctrl+shift+c"),
+        ("v", "KeyV", "ctrl+shift+v"),
+        ("Enter", "Enter", "ctrl+enter"),
+    ] {
+        let ChordOutcome::Chord(c) = ev(key, phys, cmd) else {
+            panic!("Cmd+{key} is not a chord in terminal focus");
+        };
+        assert_eq!(c, k(want));
+        assert!(Scope::Terminal.reserves(&c), "{want}");
+    }
+    assert!(Scope::Terminal.resolve(&k("ctrl+shift+c")).is_some());
+    assert!(Scope::Terminal.resolve(&k("ctrl+enter")).is_none());
+    // The rest of Cmd is the system's or the PTY's, never a Neil chord.
+    for (key, phys) in [("k", "KeyK"), ("t", "KeyT"), ("p", "KeyP"), ("z", "KeyZ")] {
+        assert_eq!(ev(key, phys, cmd), ChordOutcome::Nothing, "Cmd+{key}");
+    }
+    // Off macOS the same keys are Super chords the scope does not bind.
+    for p in [Platform::Linux, Platform::Windows] {
+        let o = chord_from_event(LogicalKey::Character("c"), "KeyC", cmd, p, &Scope::Terminal);
+        if let ChordOutcome::Chord(c) = o {
+            assert!(!Scope::Terminal.reserves(&c), "{p:?} Super+C");
+        }
+    }
+}
+
+// --- registry test 10 ---
+
+#[test]
+fn no_chord_uses_ctrl_alt() {
+    let mut n = 0;
+    for (scope, b) in keys::all_bindings() {
+        n += 1;
+        assert!(
+            !(b.chord.ctrl && b.chord.alt),
+            "{}: {}",
+            scope.name(),
+            text(&b.chord)
+        );
+    }
+    assert!(n > 200);
+    for c in KeyClass::ALL.iter().filter_map(|c| c.members()).flatten() {
+        assert!(!(c.ctrl && c.alt), "class member {}", text(&c));
+    }
+    // And the event side: Ctrl+Alt (not AltGr) is never a chord, on any platform and in
+    // every kind of focus.
+    for p in PLATFORMS {
+        for scope in [
+            Scope::Normal,
+            Scope::FindField,
+            Scope::Field(keys::FieldKind::Note),
+            Scope::Terminal,
+        ] {
+            for (key, phys) in [("g", "KeyG"), ("t", "KeyT"), ("l", "KeyL"), ("1", "Digit1")] {
+                let o = chord_from_event(
+                    LogicalKey::Character(key),
+                    phys,
+                    mods(true, true),
+                    p,
+                    &scope,
+                );
+                assert!(
+                    !matches!(&o, ChordOutcome::Chord(c) if c.ctrl && c.alt),
+                    "{p:?} {} ctrl+alt+{key}: {o:?}",
+                    scope.name()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn alt_chords_use_stable_letters() {
+    // K8: B C D F G H J K L O P R S T V X.
+    let mut set: Vec<char> = ALT_LETTERS.chars().collect();
+    set.sort_unstable();
+    assert_eq!(
+        set.iter().collect::<String>(),
+        "bcdfghjklOprstvx".to_lowercase()
+    );
+    assert_eq!(set.len(), 16);
+    let mut alt_chords = 0;
+    for (scope, b) in keys::all_bindings().filter(|(_, b)| b.chord.alt) {
+        alt_chords += 1;
+        let key = b.chord.key.as_str();
+        let ok = key == "enter"
+            || (key.len() == 1 && ALT_LETTERS.contains(key))
+            || (key.len() == 1 && "12345".contains(key));
+        assert!(ok, "{}: {}", scope.name(), text(&b.chord));
+        // A letter on Alt is a class `Alt` chord and nothing else.
+        assert_eq!(keys::key_class(&b.chord), Some(KeyClass::Alt));
+    }
+    assert!(alt_chords > 20);
+    // Every Alt chord of §12 that is a letter is in the set.
+    for c in KeyClass::Alt.members().unwrap() {
+        let key = c.key.as_str();
+        assert!(
+            key == "enter" || "12345".contains(key) || ALT_LETTERS.contains(key),
+            "{}",
+            text(&c)
+        );
+    }
+}
+
+#[test]
+fn digit_chords_match_the_physical_key() {
+    // AZERTY: the digit row types symbols; the chord is read from the physical key.
+    let azerty = [
+        ("&", "Digit1", "1"),
+        ("\u{e9}", "Digit2", "2"),
+        ("\"", "Digit3", "3"),
+        ("'", "Digit4", "4"),
+        ("(", "Digit5", "5"),
+    ];
+    let mut digit_bindings = 0;
+    for (scope, b) in keys::all_bindings().filter(|(_, b)| keys::is_physical_digit_chord(&b.chord))
+    {
+        digit_bindings += 1;
+        // The table never binds a digit chord with Shift (a different physical symbol).
+        assert!(!b.chord.shift, "{}: {}", scope.name(), text(&b.chord));
+        for p in PLATFORMS {
+            let (logical, phys) = if b.chord.alt {
+                let (l, ph, _) = azerty.iter().find(|a| a.2 == b.chord.key).unwrap();
+                (*l, *ph)
+            } else {
+                ("\u{e0}", "Digit0")
+            };
+            let m = if b.chord.alt {
+                mods(false, true)
+            } else {
+                mods(true, false)
+            };
+            let o = chord_from_event(LogicalKey::Character(logical), phys, m, p, &scope);
+            assert_eq!(
+                o,
+                ChordOutcome::Chord(b.chord.clone()),
+                "{p:?} {} {}",
+                scope.name(),
+                text(&b.chord)
+            );
+        }
+    }
+    assert!(
+        digit_bindings >= 6,
+        "digit chords in the table: {digit_bindings}"
+    );
+    // Every digit with Alt or Ctrl in the table is one of the physical-key chords.
+    for (scope, b) in keys::all_bindings() {
+        let digit = b.chord.key.len() == 1 && b.chord.key.chars().all(|c| c.is_ascii_digit());
+        if digit && (b.chord.alt || b.chord.ctrl) {
+            assert!(
+                keys::is_physical_digit_chord(&b.chord),
+                "{}: {}",
+                scope.name(),
+                text(&b.chord)
+            );
+        }
+    }
+    // Option+1 on a US Mac types `¡`, which is not ASCII: the physical key decides.
+    let o = chord_from_event(
+        LogicalKey::Character("\u{a1}"),
+        "Digit1",
+        mods(false, true),
+        Platform::MacOs,
+        &Scope::Object(ObjectKind::HostedSession),
+    );
+    assert_eq!(o, ChordOutcome::Chord(k("alt+1")));
+}
+
+// --- registry tests 11, 12 ---
+
+#[test]
+fn no_text_key_gives_terminal_focus() {
+    let mut focus_chords = 0;
+    for (scope, b) in keys::all_bindings() {
+        let Some(a) = b.action else { continue };
+        if a.terminal_focus {
+            focus_chords += 1;
+            assert!(
+                !keys::is_text_key(&b.chord),
+                "{}: text key {} is {} (terminal focus)",
+                scope.name(),
+                text(&b.chord),
+                a.name
+            );
+        }
+    }
+    assert!(focus_chords >= 1, "no chord gives terminal focus");
+    // Also by name, for an action no chord reaches.
+    for a in keys::actions().into_iter().filter(|a| a.terminal_focus) {
+        assert!(
+            keys::all_bindings().any(|(_, b)| b.action.is_some_and(|x| x.name == a.name)),
+            "{} gives terminal focus and has no chord",
+            a.name
+        );
+    }
+}
+
+#[test]
+fn no_housekeeping_action_on_a_text_key() {
+    let housekeeping: BTreeSet<&str> = keys::actions()
+        .into_iter()
+        .filter(|a| a.housekeeping)
+        .map(|a| a.name)
+        .collect();
+    assert_eq!(housekeeping, BTreeSet::from(["mute", "pin", "snooze"]));
+    let mut bound = 0;
+    for (scope, b) in keys::all_bindings() {
+        let Some(a) = b.action else { continue };
+        if a.housekeeping {
+            bound += 1;
+            assert!(
+                !keys::is_text_key(&b.chord),
+                "{}: {} on text key {}",
+                scope.name(),
+                a.name,
+                text(&b.chord)
+            );
+        }
+    }
+    assert!(bound >= 3);
+}
+
+// --- registry test 13 ---
+
+#[test]
+fn alt_chords_live_in_the_find_field_only() {
+    let alt_members: Vec<KeyChord> = KeyClass::Alt.members().unwrap();
+    // In the find field: the chords marked † of §12.1 and §12.5 resolve.
+    for c in ["g", "s", "r", "o", "f", "l", "d", "v", "c", "b", "enter"] {
+        let chord = k(&format!("alt+{c}"));
+        assert!(
+            Scope::FindField.resolve(&chord).is_some(),
+            "find field: alt+{c} has no action"
+        );
+    }
+    assert!(Scope::FindField.bindings().iter().any(|b| b.chord.alt));
+    // In no other field scope.
+    let mut fields = 0;
+    for scope in Scope::all().into_iter().filter(|s| s.is_field()) {
+        if scope == Scope::FindField {
+            continue;
+        }
+        fields += 1;
+        for b in scope.bindings() {
+            assert!(!b.chord.alt, "{}: {}", scope.name(), text(&b.chord));
+        }
+        for c in &alt_members {
+            assert!(
+                scope.resolve(c).is_none(),
+                "{}: {} resolves",
+                scope.name(),
+                text(c)
+            );
+        }
+    }
+    assert!(fields >= 3);
+    // The event side (K5): the chord is built before the field sees the key.
+    let l = |scope: Scope, p: Platform, logical: &'static str| {
+        chord_from_event(
+            LogicalKey::Character(logical),
+            "KeyL",
+            mods(false, true),
+            p,
+            &scope,
+        )
+    };
+    for scope in Scope::all()
+        .into_iter()
+        .filter(|s| s.is_field() && *s != Scope::FindField)
+    {
+        for p in [Platform::Linux, Platform::Windows] {
+            assert_eq!(
+                l(scope, p, "l"),
+                ChordOutcome::Nothing,
+                "{p:?} {}",
+                scope.name()
+            );
+        }
+        // Option types its character on a Mac.
+        assert!(
+            matches!(l(scope, Platform::MacOs, "\u{ac}"), ChordOutcome::Text(_)),
+            "macOS {}",
+            scope.name()
+        );
+        // Alt+Enter is not a chord in a text field either.
+        for p in PLATFORMS {
+            let o = chord_from_event(
+                LogicalKey::Named("Enter"),
+                "Enter",
+                mods(false, true),
+                p,
+                &scope,
+            );
+            assert!(
+                !matches!(o, ChordOutcome::Chord(_)),
+                "{p:?} {} alt+enter: {o:?}",
+                scope.name()
+            );
+        }
+    }
+    for p in PLATFORMS {
+        let logical = if p == Platform::MacOs { "\u{ac}" } else { "l" };
+        assert_eq!(
+            l(Scope::FindField, p, logical),
+            ChordOutcome::Chord(k("alt+l")),
+            "{p:?} find field"
+        );
+        assert_eq!(
+            l(Scope::Menu, p, logical),
+            ChordOutcome::Chord(k("alt+l")),
+            "{p:?} menu"
+        );
+    }
+}
+
+// --- registry test 15 ---
+
+#[test]
+fn only_movement_editing_and_zoom_repeat() {
+    let mut repeating = 0;
+    for a in keys::actions() {
+        match a.repeat {
+            Some(Repeat::Movement) => {
+                repeating += 1;
+                assert!(
+                    matches!(a.verb, Verb::Move | Verb::Next | Verb::Page),
+                    "{}: {:?} repeats as movement",
+                    a.name,
+                    a.verb
+                );
+            }
+            Some(Repeat::Editing) => {
+                repeating += 1;
+                assert_eq!(a.verb, Verb::Edit, "{}", a.name);
+            }
+            Some(Repeat::Zoom) => {
+                repeating += 1;
+                assert_eq!(a.verb, Verb::Zoom, "{}", a.name);
+            }
+            None => {}
+        }
+        if a.repeats() {
+            assert_eq!(
+                a.risk,
+                Risk::Harmless,
+                "{} repeats and is not harmless",
+                a.name
+            );
+            assert!(
+                !a.housekeeping && !a.first_key && !a.terminal_focus,
+                "{}",
+                a.name
+            );
+            assert!(a.way.is_none(), "{}", a.name);
+        }
+        // Every zoom action repeats (a held `Ctrl+=` zooms on).
+        if a.verb == Verb::Zoom {
+            assert_eq!(a.repeat, Some(Repeat::Zoom), "{}", a.name);
+        }
+    }
+    assert!(repeating >= 6);
+    // F5: a held `y`, `Enter` or `Shift+Down` is one act, on every object and lens.
+    let held = ["y", "n", "enter", "shift+down", "shift+up", "shift+right"];
+    let mut seen = 0;
+    for scope in Scope::all().into_iter().filter(|s| !s.is_field()) {
+        for c in held {
+            if let Some(a) = scope.resolve(&k(c)) {
+                seen += 1;
+                let movement = a.repeat == Some(Repeat::Movement);
+                // `Enter` moves nothing; in the `.` list and the menu it is accept.
+                assert!(
+                    !movement || c == "enter" && a.verb == Verb::Next,
+                    "{}: {c}",
+                    scope.name()
+                );
+                assert!(
+                    !a.repeats(),
+                    "{}: {c} is {} and repeats",
+                    scope.name(),
+                    a.name
+                );
+            }
+        }
+    }
+    assert!(seen > 20);
+    // The send and the confirm never repeat, in any scope.
+    for (scope, b) in keys::all_bindings() {
+        if let Some(a) = b.action
+            && (a.is_outside() || a.name == "confirm_accept")
+        {
+            assert!(!a.repeats(), "{}: {}", scope.name(), a.name);
+        }
+    }
+}

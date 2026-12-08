@@ -1,0 +1,1405 @@
+//! The Stage key registry (stage-spec §12): data only, no reducer behaviour.
+//!
+//! One chord table says, for every scope that can have the keyboard, which chord does
+//! which action; every action carries its verb, its risk, what it needs from the object,
+//! whether a held key repeats it, and, for an act with an outside effect, which of the
+//! ways of §10 reaches it. The classic registry (`crate::registry`) and `[[bind]] view=`
+//! are not touched.
+//!
+//! All chords are written in this file and nowhere else, so a row of the key probe
+//! (§13.2) that moves a letter is corrected here.
+//!
+//! How a scope resolves a chord: its layers are asked in order and the first that has the
+//! chord wins ([`Scope::layers`], [`Scope::bindings`]). A chord may be reserved with no
+//! action ([`Binding::action`] is `None`): `Ctrl+Enter` outside a confirm or a field is
+//! held back and does nothing.
+//!
+//! Not in this table yet (the phase that builds the screen adds them): dialogs (new
+//! session…, profile…), the keys of single lenses outside §12.4 (ledger period, settings
+//! discard), `,` closing the menu while its field is empty (a state of the field, not a
+//! binding), and the handled item's "the act's own key undoes it".
+use crate::keymap::{ChordFocus, ChordScope, GoMod, KeyChord};
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+// --- Key classes (§12) ---
+
+/// What kind of act a chord is, read from its modifier (§12, the class table).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum KeyClass {
+    /// Acts on the object in focus; reversible, or opens a view, a field or a confirm.
+    Plain,
+    /// Queue order.
+    ShiftArrow,
+    /// `Shift` + letter that opens a confirm for an act outside Neil.
+    ShiftOutside,
+    /// `Shift` + letter that stays inside Neil.
+    ShiftInside,
+    /// Goes somewhere or arranges what is shown.
+    Alt,
+    /// App commands.
+    Ctrl,
+    /// Neil's keys while a terminal has the keyboard.
+    CtrlShift,
+}
+
+const SHIFT_OUTSIDE: &str = "amrxds";
+const SHIFT_INSIDE: &str = "opjkgf";
+
+impl KeyClass {
+    pub const ALL: [KeyClass; 7] = [
+        KeyClass::Plain,
+        KeyClass::ShiftArrow,
+        KeyClass::ShiftOutside,
+        KeyClass::ShiftInside,
+        KeyClass::Alt,
+        KeyClass::Ctrl,
+        KeyClass::CtrlShift,
+    ];
+
+    /// Whether the chord has the shape of this class. A `Shift` chord on a key that is
+    /// neither an arrow nor a letter (`Shift+Tab`, `Shift+Enter`) is a plain key.
+    pub fn contains(self, c: &KeyChord) -> bool {
+        let one = c.key.chars().count() == 1;
+        let letter = one && c.key.starts_with(|k: char| k.is_ascii_lowercase());
+        let within = |set: &str| one && set.contains(c.key.as_str());
+        let arrow = matches!(c.key.as_str(), "up" | "down" | "left" | "right");
+        let bare = !c.ctrl && !c.alt && !c.meta;
+        match self {
+            KeyClass::Plain => bare && !(c.shift && (arrow || letter)),
+            KeyClass::ShiftArrow => bare && c.shift && arrow,
+            KeyClass::ShiftOutside => bare && c.shift && within(SHIFT_OUTSIDE),
+            KeyClass::ShiftInside => bare && c.shift && within(SHIFT_INSIDE),
+            KeyClass::Alt => c.alt && !c.ctrl && !c.shift && !c.meta,
+            KeyClass::Ctrl => c.ctrl && !c.shift && !c.alt && !c.meta,
+            KeyClass::CtrlShift => c.ctrl && c.shift && !c.alt && !c.meta,
+        }
+    }
+
+    /// The members the class table of §12 names. `None` for the plain class, whose
+    /// members are the tables of §12.3 and §12.4.
+    pub fn members(self) -> Option<Vec<KeyChord>> {
+        let list = |prefix: &str, keys: &str| {
+            keys.split(' ')
+                .map(|k| chord(&format!("{prefix}{k}")))
+                .collect()
+        };
+        Some(match self {
+            KeyClass::Plain => return None,
+            KeyClass::ShiftArrow => list("shift+", "down up right"),
+            KeyClass::ShiftOutside => list("shift+", "a m r x d s"),
+            KeyClass::ShiftInside => list("shift+", "o p j k g f"),
+            KeyClass::Alt => list("alt+", "g s r o f l d v c b t x h 1 2 3 4 5 j k enter"),
+            KeyClass::Ctrl => list("ctrl+", "k p z t n , = - 0 enter"),
+            KeyClass::CtrlShift => list("ctrl+shift+", "t space l n c v p a"),
+        })
+    }
+}
+
+/// Every class the chord has the shape of. For a chord of the table this is one class.
+pub fn classes_of(c: &KeyChord) -> Vec<KeyClass> {
+    KeyClass::ALL
+        .into_iter()
+        .filter(|k| k.contains(c))
+        .collect()
+}
+
+/// The class of the chord: `None` when it is in no class (`Ctrl+Alt`, a `Shift` letter
+/// outside both lists, a meta chord) or in more than one.
+pub fn key_class(c: &KeyChord) -> Option<KeyClass> {
+    match classes_of(c).as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    }
+}
+
+/// Chords of the table that are in no class or in two, and chords of a class that §12
+/// does not list as its members. Empty when the table is sound.
+pub fn class_faults() -> Vec<(Scope, KeyChord)> {
+    all_bindings()
+        .filter(|(_, b)| match key_class(&b.chord) {
+            None => true,
+            Some(class) => class.members().is_some_and(|m| !m.contains(&b.chord)),
+        })
+        .map(|(s, b)| (s, b.chord.clone()))
+        .collect()
+}
+
+/// A key that types a character: no `Ctrl`, `Alt` or meta, one character (`Shift` + a
+/// letter is the capital letter). `Enter`, `Esc`, `Tab` and the arrows are not text keys.
+pub fn is_text_key(c: &KeyChord) -> bool {
+    !c.ctrl && !c.alt && !c.meta && c.key.chars().count() == 1
+}
+
+/// Digit chords that are read from the physical key (K8): `Alt+1` to `Alt+5`, `Ctrl+0`.
+pub fn is_physical_digit_chord(c: &KeyChord) -> bool {
+    let key = c.key.as_str();
+    let alt = c.alt && !c.ctrl && matches!(key, "1" | "2" | "3" | "4" | "5");
+    let ctrl = c.ctrl && !c.alt && key == "0";
+    !c.shift && !c.meta && (alt || ctrl)
+}
+
+/// The chord as it is written in this table and in config (`ctrl+shift+space`).
+pub fn chord_text(c: &KeyChord) -> String {
+    let mods = [
+        (c.ctrl, "ctrl+"),
+        (c.meta, "super+"),
+        (c.alt, "alt+"),
+        (c.shift, "shift+"),
+    ];
+    let mut s: String = mods.iter().filter(|m| m.0).map(|m| m.1).collect();
+    s.push_str(if c.key == " " { "space" } else { &c.key });
+    s
+}
+
+fn chord(s: &str) -> KeyChord {
+    s.parse()
+        .unwrap_or_else(|_| panic!("stage key table: bad chord {s:?}"))
+}
+
+// --- Actions ---
+
+/// What an action does, as one word. A chord bound on two kinds of object has one verb
+/// (I13, §14.2).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Verb {
+    Menu,
+    GoLens,
+    Pane,
+    GoType,
+    Next,
+    Move,
+    Page,
+    Find,
+    AllActions,
+    Help,
+    Back,
+    Undo,
+    NewSession,
+    Profile,
+    FiltersOff,
+    Theme,
+    Zoom,
+    Look,
+    NotNow,
+    LeaveTerminal,
+    Copy,
+    Paste,
+    Snooze,
+    Pin,
+    Mute,
+    Related,
+    Select,
+    Send,
+    /// Write to it: reply, result.
+    WriteTo,
+    /// Start work on it: follow up…, start a session on it….
+    StartWork,
+    TerminalView,
+    Archive,
+    /// Terminate…, skip…, discard….
+    Reject,
+    Note,
+    Why,
+    BrowserCheck,
+    Open,
+    FactsPage,
+    Shell,
+    Attach,
+    Refresh,
+    PastedShell,
+    Approve,
+    AutoMerge,
+    Diff,
+    Rerun,
+    Log,
+    Keep,
+    Fold,
+    Mark,
+    Extend,
+    Layout,
+    Sort,
+    Unread,
+    Collapse,
+    Group,
+    Scope,
+    Edit,
+    Accept,
+    Resume,
+    RunWorkflow,
+    EditConfig,
+}
+
+/// What an action can change.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Risk {
+    /// Changes what Neil shows, opens a page, or starts a limited check.
+    Harmless,
+    /// Changes Neil's own state; `Ctrl+Z` takes it back where it can.
+    InsideNeil,
+    /// Leaves Neil: an answer, a reply, an approve, a rerun.
+    OutsideEffect,
+    /// Ends or throws away something outside Neil: terminate, discard, end a shell.
+    Destroy,
+}
+
+/// What an action needs from the object in focus (§2.1 `reach`). An object with
+/// `stream: none` offers no action that needs a stream or a send route (I19).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Needs {
+    pub stream: bool,
+    pub send: bool,
+    pub related: bool,
+}
+
+impl Needs {
+    pub const NONE: Needs = Needs {
+        stream: false,
+        send: false,
+        related: false,
+    };
+    pub const STREAM: Needs = Needs {
+        stream: true,
+        ..Needs::NONE
+    };
+    pub const SEND: Needs = Needs {
+        send: true,
+        ..Needs::NONE
+    };
+    pub const STREAM_SEND: Needs = Needs {
+        stream: true,
+        send: true,
+        related: false,
+    };
+    pub const RELATED: Needs = Needs {
+        related: true,
+        ..Needs::NONE
+    };
+
+    pub fn is_empty(self) -> bool {
+        self == Needs::NONE
+    }
+
+    /// `stream+send`, `related`, or `-` for nothing.
+    pub fn text(self) -> String {
+        let parts = [
+            (self.stream, "stream"),
+            (self.send, "send"),
+            (self.related, "related"),
+        ];
+        let on: Vec<&str> = parts.iter().filter(|p| p.0).map(|p| p.1).collect();
+        if on.is_empty() {
+            "-".into()
+        } else {
+            on.join("+")
+        }
+    }
+}
+
+/// Why a held key may repeat an action (F5). Every other action acts once per key-down.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Repeat {
+    Movement,
+    Editing,
+    Zoom,
+}
+
+/// How an act with an outside effect, or a destroy, is reached (§10, I7).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Way {
+    /// A `Shift` key, then a confirm that names the object; `Ctrl+Enter`.
+    ShiftConfirm,
+    /// A field or dialog; `Ctrl+Enter`.
+    Field,
+    /// A drawn selection on a hosted ask; `Enter` directly after one answer key.
+    AnswerPath,
+    /// Not one of the three: Neil's own shell tab, by `Alt+T` and `Alt+X` only, the
+    /// stated case of I7.
+    ShellChord,
+}
+
+/// One Stage action and its tags.
+#[derive(Debug, PartialEq, Eq)]
+pub struct StageAction {
+    /// Stable name.
+    pub name: &'static str,
+    /// Its words on a chip, in the `.` list and on the menu map.
+    pub label: &'static str,
+    pub verb: Verb,
+    pub risk: Risk,
+    pub needs: Needs,
+    pub repeat: Option<Repeat>,
+    /// The action gives the keyboard to a terminal (§8.1, I11).
+    pub terminal_focus: bool,
+    /// Pin, mute, snooze: never on a text key (registry test 12).
+    pub housekeeping: bool,
+    /// Gated by T3: acts only as a first key (answer keys, `Enter` on an ask).
+    pub first_key: bool,
+    /// For an act with an outside effect or a destroy: the way of §10 it belongs to. The
+    /// key that opens its confirm or its field carries the tag, and so does the final key.
+    pub way: Option<Way>,
+}
+
+impl StageAction {
+    const fn needs(mut self, needs: Needs) -> Self {
+        self.needs = needs;
+        self
+    }
+    const fn repeat(mut self, why: Repeat) -> Self {
+        self.repeat = Some(why);
+        self
+    }
+    const fn terminal_focus(mut self) -> Self {
+        self.terminal_focus = true;
+        self
+    }
+    const fn housekeeping(mut self) -> Self {
+        self.housekeeping = true;
+        self
+    }
+    const fn first_key(mut self) -> Self {
+        self.first_key = true;
+        self
+    }
+    const fn way(mut self, way: Way) -> Self {
+        self.way = Some(way);
+        self
+    }
+
+    /// Whether a key-repeat event may run the action (F5).
+    pub fn repeats(&self) -> bool {
+        self.repeat.is_some()
+    }
+
+    /// Whether the act leaves Neil or destroys.
+    pub fn is_outside(&self) -> bool {
+        matches!(self.risk, Risk::OutsideEffect | Risk::Destroy)
+    }
+}
+
+const fn a(name: &'static str, label: &'static str, verb: Verb, risk: Risk) -> StageAction {
+    StageAction {
+        name,
+        label,
+        verb,
+        risk,
+        needs: Needs::NONE,
+        repeat: None,
+        terminal_focus: false,
+        housekeeping: false,
+        first_key: false,
+        way: None,
+    }
+}
+
+/// The actions. A name is stable: config, tests and the golden file use it.
+pub mod act {
+    use super::Repeat::{Editing, Movement};
+    use super::Risk::{Destroy, Harmless, InsideNeil, OutsideEffect};
+    use super::Way::{AnswerPath, Field, ShellChord, ShiftConfirm};
+    use super::{Needs, StageAction as A, Verb as V, a};
+
+    // §12.1 global
+    pub const MENU: A = a("menu", "the menu", V::Menu, Harmless);
+    pub const LENS_QUEUE: A = a("lens_queue", "queue", V::GoLens, Harmless);
+    pub const LENS_SESSIONS: A = a("lens_sessions", "sessions", V::GoLens, Harmless);
+    pub const LENS_PRS: A = a("lens_prs", "pull requests", V::GoLens, Harmless);
+    pub const LENS_WORKFLOWS: A = a("lens_workflows", "workflows", V::GoLens, Harmless);
+    pub const LENS_FEED: A = a("lens_feed", "feed", V::GoLens, Harmless);
+    pub const LENS_LEDGER: A = a("lens_ledger", "ledger", V::GoLens, Harmless);
+    pub const LENS_DIARY: A = a("lens_diary", "diary", V::GoLens, Harmless);
+    pub const SETTINGS: A = a("settings", "settings", V::GoLens, Harmless);
+    pub const SPLIT_RIGHT: A = a("split_right", "split right", V::Pane, Harmless);
+    pub const CLOSE_PANE: A = a("close_pane", "close pane", V::Pane, Harmless);
+    pub const FACTS_COLUMN: A = a("facts_column", "facts column", V::Pane, Harmless);
+    pub const NEXT_PANE: A = a("next_pane", "next pane", V::Pane, Harmless);
+    pub const PREV_PANE: A = a("prev_pane", "previous pane", V::Pane, Harmless);
+    pub const NEXT_ITEM: A = a("next_item", "next", V::Next, Harmless);
+    pub const PAGE_UP: A = a("page_up", "page up", V::Page, Harmless).repeat(Movement);
+    pub const PAGE_DOWN: A = a("page_down", "page down", V::Page, Harmless).repeat(Movement);
+    pub const FIND_IN_PANE: A = a("find_in_pane", "find inside the pane", V::Find, Harmless);
+    pub const ALL_ACTIONS: A = a("all_actions", "all actions", V::AllActions, Harmless);
+    pub const HELP: A = a("help", "help", V::Help, Harmless);
+    pub const BACK: A = a("back", "back", V::Back, Harmless);
+    pub const UNDO: A = a("undo", "take back my last act", V::Undo, InsideNeil);
+    pub const NEW_SESSION: A =
+        a("new_session", "new session…", V::NewSession, OutsideEffect).way(Field);
+    pub const PROFILE: A = a("profile", "profile…", V::Profile, Harmless);
+    pub const FILTERS_OFF: A = a("filters_off", "filters off", V::FiltersOff, Harmless);
+    pub const THEME: A = a("theme", "theme", V::Theme, Harmless);
+    pub const ZOOM_IN: A = a("zoom_in", "zoom in", V::Zoom, Harmless).repeat(super::Repeat::Zoom);
+    pub const ZOOM_OUT: A =
+        a("zoom_out", "zoom out", V::Zoom, Harmless).repeat(super::Repeat::Zoom);
+    pub const ZOOM_RESET: A =
+        a("zoom_reset", "zoom 100%", V::Zoom, Harmless).repeat(super::Repeat::Zoom);
+    pub const LOOK: A = a("look", "look", V::Look, Harmless);
+    pub const NOT_NOW: A = a("not_now", "not now", V::NotNow, InsideNeil);
+    pub const COPY: A = a("copy", "copy", V::Copy, Harmless);
+    pub const PASTE: A = a("paste", "paste", V::Paste, Harmless);
+
+    // §12.2 terminal focus
+    pub const LEAVE_TERMINAL: A = a(
+        "leave_terminal",
+        "leave the terminal",
+        V::LeaveTerminal,
+        Harmless,
+    );
+
+    // §12.3 any queue item or session
+    pub const SNOOZE: A = a("snooze", "snooze", V::Snooze, InsideNeil).housekeeping();
+    pub const PIN: A = a("pin", "pin", V::Pin, InsideNeil).housekeeping();
+    pub const MUTE: A = a("mute", "mute", V::Mute, InsideNeil).housekeeping();
+    pub const RELATED: A =
+        a("related_beside", "related beside", V::Related, Harmless).needs(Needs::RELATED);
+
+    // hosted ask
+    pub const ANSWER_SELECT: A = a("answer_select", "select", V::Select, Harmless)
+        .needs(Needs::SEND)
+        .first_key();
+    pub const ANSWER_ENTER: A = a("answer_enter", "send", V::Send, OutsideEffect)
+        .needs(Needs::SEND)
+        .first_key()
+        .way(AnswerPath);
+    pub const REPLY: A = a("reply", "reply", V::WriteTo, OutsideEffect)
+        .needs(Needs::SEND)
+        .way(Field);
+
+    // hosted session
+    pub const TERMINAL_VIEW: A =
+        a("terminal_view", "terminal", V::TerminalView, Harmless).needs(Needs::STREAM);
+    pub const TYPE_IN_IT: A = a("type_in_it", "type in it", V::GoType, Harmless)
+        .needs(Needs::STREAM_SEND)
+        .terminal_focus();
+    pub const FOLLOW_UP: A = a("follow_up", "follow up…", V::StartWork, OutsideEffect)
+        .needs(Needs::SEND)
+        .way(Field);
+    pub const ARCHIVE: A = a("archive", "archive…", V::Archive, InsideNeil);
+    pub const TERMINATE: A = a("terminate", "terminate…", V::Reject, Destroy).way(ShiftConfirm);
+    pub const NOTE: A = a("note", "note", V::Note, InsideNeil);
+    pub const WHY: A = a("why", "why", V::Why, Harmless);
+    pub const BROWSER_CHECK: A = a(
+        "browser_check",
+        "browser check…",
+        V::BrowserCheck,
+        OutsideEffect,
+    )
+    .needs(Needs::SEND)
+    .way(Field);
+    pub const OPEN_ELSEWHERE: A = a("open_elsewhere", "open elsewhere", V::Open, Harmless);
+    pub const FACTS_PREV: A = a("facts_prev", "facts page back", V::FactsPage, Harmless);
+    pub const FACTS_NEXT: A = a("facts_next", "facts page", V::FactsPage, Harmless);
+    pub const SHELL_NEW: A = a("shell_new", "new shell", V::Shell, InsideNeil)
+        .terminal_focus()
+        .way(ShellChord);
+    pub const SHELL_CLOSE: A = a("shell_close", "close shell", V::Shell, Destroy).way(ShellChord);
+    pub const SHELL_HISTORY: A = a("shell_history", "history tab", V::Shell, Harmless);
+    pub const SHELL_TAB: A = a("shell_tab", "shell tab", V::Shell, Harmless);
+
+    // watched
+    pub const AWAY_OPEN: A = a("away_open", "open on claude.ai", V::Open, InsideNeil).first_key();
+    pub const OPEN_CLAUDE: A = a("open_claude", "open on claude.ai", V::GoType, InsideNeil);
+    pub const ATTACH: A = a("attach", "attach here…", V::Attach, OutsideEffect).way(ShiftConfirm);
+    pub const CHECK_NOW: A = a("check_now", "check now", V::Refresh, Harmless);
+
+    // run-locally request
+    pub const SHELL_WITH_COMMAND: A = a(
+        "shell_with_command",
+        "open a shell with it…",
+        V::PastedShell,
+        OutsideEffect,
+    )
+    .way(ShiftConfirm);
+    pub const SKIP: A = a("skip", "skip…", V::Reject, OutsideEffect).way(ShiftConfirm);
+    pub const RESULT: A = a("result", "result", V::WriteTo, OutsideEffect).way(Field);
+
+    // pull request, workflow run, config change, Neil item
+    pub const APPROVE: A = a("approve", "approve…", V::Approve, OutsideEffect).way(ShiftConfirm);
+    pub const AUTO_MERGE: A =
+        a("auto_merge", "auto-merge…", V::AutoMerge, OutsideEffect).way(ShiftConfirm);
+    pub const START_SESSION_ON: A = a(
+        "start_session_on",
+        "start a session on it…",
+        V::StartWork,
+        OutsideEffect,
+    )
+    .way(Field);
+    pub const DIFF: A = a("diff", "diff", V::Diff, Harmless);
+    pub const OPEN_PAGE: A = a("open_page", "open", V::Open, Harmless);
+    pub const RERUN: A = a("rerun", "rerun…", V::Rerun, OutsideEffect).way(ShiftConfirm);
+    pub const LOG: A = a("log", "log", V::Log, Harmless);
+    /// Harmless by §14.2 (`k`: keep / up, "harmless both sides"); `Ctrl+Z` takes it back.
+    pub const KEEP: A = a("keep", "keep", V::Keep, Harmless);
+    pub const DISCARD: A = a("discard", "discard…", V::Reject, Destroy).way(ShiftConfirm);
+    pub const OPEN_FIX: A = a("open_fix", "open the fix", V::Open, Harmless);
+
+    // visit, confirm, `.` list
+    pub const VISIT_FULL_PANE: A = a("visit_full_pane", "full pane", V::Look, Harmless);
+    pub const VISIT_BACK: A =
+        a("visit_back", "back to the terminal", V::Back, Harmless).terminal_focus();
+    pub const CONFIRM_ACCEPT: A =
+        a("confirm_accept", "accept", V::Accept, OutsideEffect).way(ShiftConfirm);
+    pub const DOT_UP: A = a("dot_up", "row up", V::Move, Harmless).repeat(Movement);
+    pub const DOT_DOWN: A = a("dot_down", "row down", V::Next, Harmless).repeat(Movement);
+    /// Presses the key of the chosen row; only directly after `Up`, `Down` or a click.
+    pub const DOT_ENTER: A = a("dot_enter", "do the chosen row", V::Accept, Harmless);
+
+    // §12.4 lens
+    pub const ROW_DOWN: A = a("row_down", "next row", V::Next, Harmless).repeat(Movement);
+    pub const ROW_UP: A = a("row_up", "row up", V::Move, Harmless).repeat(Movement);
+    pub const ROW_END: A = a("row_end", "last row", V::Move, Harmless);
+    pub const FOLD: A = a("fold", "fold", V::Fold, Harmless);
+    pub const UNFOLD: A = a("unfold", "unfold", V::Fold, Harmless);
+    pub const ROW_OPEN: A = a("row_open", "open on the stage", V::Open, Harmless);
+    pub const GO_TYPE: A = a("go_type", "go type in it", V::GoType, Harmless).terminal_focus();
+    pub const MARK: A = a("mark", "mark", V::Mark, Harmless);
+    pub const EXTEND_DOWN: A = a("extend_down", "extend down", V::Extend, Harmless);
+    pub const EXTEND_UP: A = a("extend_up", "extend up", V::Extend, Harmless);
+    pub const FILTER: A = a("filter", "filter", V::Find, Harmless);
+    pub const LAYOUT: A = a("layout", "layout", V::Layout, Harmless);
+    pub const SORT: A = a("sort", "sort", V::Sort, Harmless);
+    pub const UNREAD: A = a("unread", "unread", V::Unread, InsideNeil);
+    pub const COLLAPSE: A = a("collapse", "collapse", V::Collapse, Harmless);
+    pub const REFRESH: A = a("refresh", "refresh / check now", V::Refresh, Harmless);
+    pub const ARCHIVE_MARKED: A = a(
+        "archive_marked",
+        "archive the marked rows…",
+        V::Archive,
+        InsideNeil,
+    );
+    pub const APPROVE_ALL: A =
+        a("approve_all", "approve all…", V::Approve, OutsideEffect).way(ShiftConfirm);
+    pub const PR_SCOPE: A = a("pr_scope", "scope", V::Scope, Harmless);
+    pub const GROUP_MOVE_TO: A = a("group_move_to", "move to group…", V::Group, InsideNeil);
+    pub const GROUP_NEW: A = a("group_new", "new group", V::Group, InsideNeil);
+    pub const GROUP_RENAME: A = a("group_rename", "rename group", V::Group, InsideNeil);
+    pub const GROUP_DOWN: A = a("group_down", "move down one place", V::Group, Harmless);
+    pub const GROUP_UP: A = a("group_up", "move up one place", V::Group, Harmless);
+
+    // §12.5 text fields
+    pub const FIELD_NEWLINE: A = a("field_newline", "new line", V::Edit, Harmless).repeat(Editing);
+    pub const FIELD_SEND: A = a("field_send", "send", V::Send, OutsideEffect).way(Field);
+    pub const FIELD_UNDO: A =
+        a("field_undo", "undo in the field", V::Edit, Harmless).repeat(Editing);
+    pub const NOTE_SAVE: A = a("note_save", "save", V::Accept, InsideNeil);
+    pub const FILTER_ACCEPT: A = a(
+        "filter_accept",
+        "open the first match / next match",
+        V::Accept,
+        Harmless,
+    );
+    pub const FILTER_TO_LIST: A = a("filter_to_list", "to the list", V::Next, Harmless);
+    pub const RESULT_UP: A = a("result_up", "result up", V::Move, Harmless).repeat(Movement);
+    pub const RESULT_DOWN: A = a("result_down", "next result", V::Next, Harmless).repeat(Movement);
+    /// Opens the match; for a command with an outside effect, its dialog or confirm.
+    pub const FIND_OPEN: A = a("find_open", "open", V::Accept, Harmless);
+    pub const FIND_OPEN_BESIDE: A = a("find_open_beside", "open beside", V::Open, Harmless);
+
+    // §9.6 commands without a chord, found by name in the menu
+    pub const RESUME_SESSION: A = a(
+        "resume_session",
+        "resume session…",
+        V::Resume,
+        OutsideEffect,
+    )
+    .way(Field);
+    pub const RUN_WORKFLOW: A = a(
+        "run_workflow",
+        "run workflow…",
+        V::RunWorkflow,
+        OutsideEffect,
+    )
+    .way(Field);
+    pub const EDIT_CONFIG: A = a(
+        "edit_config",
+        "edit config with Claude…",
+        V::EditConfig,
+        OutsideEffect,
+    )
+    .way(Field);
+    pub const NOTICES: A = a("notices", "notices", V::GoLens, Harmless);
+    pub const ARTIFACTS: A = a("artifacts", "artifacts", V::GoLens, Harmless);
+    pub const WHAT_CAN_I_DO: A = a("what_can_i_do", "what can I do", V::Help, Harmless);
+    pub const ANSWER_HERE_ONLY: A = a(
+        "answer_here_only",
+        "only what I can answer here",
+        V::FiltersOff,
+        Harmless,
+    );
+}
+
+/// Commands that have no chord and are found by name in the menu (§9.6).
+pub const BY_NAME: [&StageAction; 7] = [
+    &act::RESUME_SESSION,
+    &act::RUN_WORKFLOW,
+    &act::EDIT_CONFIG,
+    &act::NOTICES,
+    &act::ARTIFACTS,
+    &act::WHAT_CAN_I_DO,
+    &act::ANSWER_HERE_ONLY,
+];
+
+// --- The chord table ---
+
+type Row = (&'static str, Option<&'static StageAction>, u8);
+
+/// † of §12: also in the find field.
+const FIND: u8 = 1;
+/// ‡ of §12: also in terminal focus.
+const TERM: u8 = 2;
+/// § of §12: also in every text field.
+const FIELD: u8 = 4;
+/// The same with the menu panel open (§9.6 map, §14.2).
+const PANEL: u8 = 8;
+
+const fn b(chord: &'static str, action: &'static StageAction) -> Row {
+    (chord, Some(action), 0)
+}
+const fn m(chord: &'static str, action: &'static StageAction, marks: u8) -> Row {
+    (chord, Some(action), marks)
+}
+/// Reserved, no action: the key is held back.
+const fn held(chord: &'static str, marks: u8) -> Row {
+    (chord, None, marks)
+}
+
+use act::*;
+
+/// §12.1: every Normal mode. `Alt+Enter` is bound by the scopes that have something to
+/// type in. `Ctrl+Shift+L`, `N`, `C`, `V` are §12.2 chords that work elsewhere too.
+const NORMAL: &[Row] = &[
+    b(",", &MENU),
+    m("ctrl+p", &MENU, FIELD),
+    m("ctrl+shift+space", &MENU, FIELD | TERM),
+    m("alt+g", &LENS_QUEUE, FIND),
+    m("alt+s", &LENS_SESSIONS, FIND),
+    m("alt+r", &LENS_PRS, FIND),
+    m("alt+o", &LENS_WORKFLOWS, FIND),
+    m("alt+f", &LENS_FEED, FIND),
+    m("alt+l", &LENS_LEDGER, FIND),
+    m("alt+d", &LENS_DIARY, FIND),
+    m("ctrl+,", &SETTINGS, FIELD),
+    m("alt+v", &SPLIT_RIGHT, FIND),
+    m("alt+c", &CLOSE_PANE, FIND),
+    m("alt+b", &FACTS_COLUMN, FIND),
+    m("tab", &NEXT_PANE, PANEL),
+    b("shift+tab", &PREV_PANE),
+    b("down", &NEXT_ITEM),
+    b("pageup", &PAGE_UP),
+    b("pagedown", &PAGE_DOWN),
+    b("/", &FIND_IN_PANE),
+    b(".", &ALL_ACTIONS),
+    b("?", &HELP),
+    m("f1", &HELP, FIELD),
+    m("esc", &BACK, FIELD),
+    held("ctrl+enter", FIELD | TERM),
+    b("ctrl+z", &UNDO),
+    m("ctrl+k", &NEW_SESSION, FIELD),
+    b("shift+p", &PROFILE),
+    m("ctrl+shift+p", &FILTERS_OFF, FIELD),
+    m("ctrl+t", &THEME, FIELD),
+    m("ctrl+=", &ZOOM_IN, FIELD | TERM),
+    m("ctrl+-", &ZOOM_OUT, FIELD | TERM),
+    m("ctrl+0", &ZOOM_RESET, FIELD | TERM),
+    m("ctrl+shift+l", &LOOK, TERM | PANEL),
+    m("ctrl+shift+n", &NOT_NOW, TERM | PANEL),
+    m("ctrl+shift+c", &COPY, TERM),
+    m("ctrl+shift+v", &PASTE, TERM),
+];
+
+/// §12.2: with the ‡ rows of [`NORMAL`], the seven reserved chords and zoom.
+const TERMINAL: &[Row] = &[b("ctrl+shift+t", &LEAVE_TERMINAL)];
+
+/// §12.3: any queue item or session; any object with a related object.
+const ITEM: &[Row] = &[
+    b("shift+down", &SNOOZE),
+    b("shift+up", &PIN),
+    b("shift+right", &MUTE),
+    b("shift+o", &RELATED),
+];
+
+const HOSTED_YES_NO: &[Row] = &[
+    b("y", &ANSWER_SELECT),
+    b("n", &ANSWER_SELECT),
+    b("enter", &ANSWER_ENTER),
+    b("i", &REPLY),
+];
+
+const HOSTED_NUMBERED: &[Row] = &[
+    b("1", &ANSWER_SELECT),
+    b("2", &ANSWER_SELECT),
+    b("3", &ANSWER_SELECT),
+    b("4", &ANSWER_SELECT),
+    b("5", &ANSWER_SELECT),
+    b("6", &ANSWER_SELECT),
+    b("7", &ANSWER_SELECT),
+    b("8", &ANSWER_SELECT),
+    b("9", &ANSWER_SELECT),
+    b("enter", &ANSWER_ENTER),
+    b("i", &REPLY),
+];
+
+const HOSTED_SESSION: &[Row] = &[
+    b("t", &TERMINAL_VIEW),
+    b("alt+enter", &TYPE_IN_IT),
+    b("f", &FOLLOW_UP),
+    b("a", &ARCHIVE),
+    b("shift+x", &TERMINATE),
+    b("e", &NOTE),
+    b("w", &WHY),
+    b("b", &BROWSER_CHECK),
+    b("o", &OPEN_ELSEWHERE),
+    b("[", &FACTS_PREV),
+    b("]", &FACTS_NEXT),
+    b("alt+t", &SHELL_NEW),
+    b("alt+x", &SHELL_CLOSE),
+    b("alt+h", &SHELL_HISTORY),
+    b("alt+1", &SHELL_TAB),
+    b("alt+2", &SHELL_TAB),
+    b("alt+3", &SHELL_TAB),
+    b("alt+4", &SHELL_TAB),
+    b("alt+5", &SHELL_TAB),
+];
+
+const WATCHED_ASK: &[Row] = &[b("enter", &AWAY_OPEN)];
+
+const WATCHED_SESSION: &[Row] = &[
+    b("alt+enter", &OPEN_CLAUDE),
+    b("r", &CHECK_NOW),
+    b("shift+d", &ATTACH),
+    b("a", &ARCHIVE),
+    b("e", &NOTE),
+    b("w", &WHY),
+    b("[", &FACTS_PREV),
+    b("]", &FACTS_NEXT),
+];
+
+const RUN_LOCALLY: &[Row] = &[
+    b("shift+s", &SHELL_WITH_COMMAND),
+    b("shift+x", &SKIP),
+    b("i", &RESULT),
+];
+
+const PULL_REQUEST: &[Row] = &[
+    b("shift+a", &APPROVE),
+    b("shift+m", &AUTO_MERGE),
+    b("f", &START_SESSION_ON),
+    b("d", &DIFF),
+    b("o", &OPEN_PAGE),
+];
+
+const WORKFLOW_RUN: &[Row] = &[
+    b("shift+r", &RERUN),
+    b("l", &LOG),
+    b("f", &START_SESSION_ON),
+    b("o", &OPEN_PAGE),
+];
+
+const CONFIG_CHANGE: &[Row] = &[b("k", &KEEP), b("shift+x", &DISCARD), b("d", &DIFF)];
+
+const NEIL_ITEM: &[Row] = &[b("o", &OPEN_FIX)];
+
+const HANDLED_HOSTED: &[Row] = &[b("i", &REPLY), b("t", &TERMINAL_VIEW)];
+
+const VISIT: &[Row] = &[b("ctrl+shift+l", &VISIT_FULL_PANE), b("esc", &VISIT_BACK)];
+
+const CONFIRM: &[Row] = &[b("ctrl+enter", &CONFIRM_ACCEPT)];
+
+const DOT_LIST: &[Row] = &[
+    b("up", &DOT_UP),
+    b("down", &DOT_DOWN),
+    b("enter", &DOT_ENTER),
+];
+
+/// §12.4: every lens.
+const LENS: &[Row] = &[
+    b("j", &ROW_DOWN),
+    b("down", &ROW_DOWN),
+    b("k", &ROW_UP),
+    b("up", &ROW_UP),
+    b("end", &ROW_END),
+    b("h", &FOLD),
+    b("l", &UNFOLD),
+    b("enter", &ROW_OPEN),
+    b("alt+enter", &GO_TYPE),
+    b("space", &MARK),
+    b("shift+j", &EXTEND_DOWN),
+    b("shift+k", &EXTEND_UP),
+    b("/", &FILTER),
+    b("v", &LAYOUT),
+    b("s", &SORT),
+    b("t", &TERMINAL_VIEW),
+    b("a", &ARCHIVE),
+    b("u", &UNREAD),
+    b("c", &COLLAPSE),
+    b("r", &REFRESH),
+];
+
+/// A lens with no marks: queue order on the row.
+const LENS_NO_MARKS: &[Row] = &[
+    b("shift+down", &SNOOZE),
+    b("shift+up", &PIN),
+    b("shift+right", &MUTE),
+];
+
+/// A lens with marks set (§9.4): `Shift+Down` `Shift+Up` extend; `Shift+Right` is not bound.
+const LENS_MARKS: &[Row] = &[
+    b("shift+down", &EXTEND_DOWN),
+    b("shift+up", &EXTEND_UP),
+    b("a", &ARCHIVE_MARKED),
+];
+
+/// `Ctrl+Shift+A` is "show archived" in the classic layout; here it is approve all….
+const LENS_PRS_ROWS: &[Row] = &[
+    b("shift+a", &APPROVE),
+    b("shift+m", &AUTO_MERGE),
+    b("ctrl+shift+a", &APPROVE_ALL),
+    b("shift+f", &PR_SCOPE),
+];
+
+const LENS_SESSIONS_ROWS: &[Row] = &[
+    b("shift+g", &GROUP_MOVE_TO),
+    b("ctrl+n", &GROUP_NEW),
+    b("f2", &GROUP_RENAME),
+    b("alt+j", &GROUP_DOWN),
+    b("alt+k", &GROUP_UP),
+];
+
+/// §12.5, every field: `Ctrl+Z` is the field's own undo.
+const FIELD_COMMON: &[Row] = &[b("ctrl+z", &FIELD_UNDO)];
+
+const FIELD_REPLY: &[Row] = &[b("enter", &FIELD_NEWLINE), b("ctrl+enter", &FIELD_SEND)];
+
+const FIELD_NOTE: &[Row] = &[b("enter", &NOTE_SAVE)];
+
+const FIELD_FILTER: &[Row] = &[b("enter", &FILTER_ACCEPT), b("down", &FILTER_TO_LIST)];
+
+const FIND_FIELD: &[Row] = &[
+    b("up", &RESULT_UP),
+    b("down", &RESULT_DOWN),
+    b("enter", &FIND_OPEN),
+    b("alt+enter", &GO_TYPE),
+    b("shift+enter", &FIND_OPEN_BESIDE),
+];
+
+/// The map of the menu panel (§9.6): group and chords. Words and actions come from the
+/// Normal scope ([`menu_map`]).
+const MENU_MAP: &[(&str, &[&str])] = &[
+    (
+        "GO",
+        &[
+            "alt+g", "alt+s", "alt+r", "alt+o", "alt+f", "alt+l", "alt+d", "ctrl+,",
+        ],
+    ),
+    ("PANES", &["alt+v", "alt+c", "alt+b", "tab"]),
+    (
+        "NEIL",
+        &["ctrl+k", "ctrl+t", "ctrl+shift+p", "ctrl+=", "f1"],
+    ),
+];
+
+/// Plain keys and chords that are not Stage keys (§12.1). `Ctrl+F` and `Ctrl+1`–`6` only
+/// show a hint (§9.7).
+pub const NOT_STAGE_KEYS: [&str; 12] = [
+    "g", "x", "z", "p", "m", "ctrl+f", "ctrl+1", "ctrl+2", "ctrl+3", "ctrl+4", "ctrl+5", "ctrl+6",
+];
+
+// --- Scopes ---
+
+/// The kind and state of the object in focus (§12.3).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ObjectKind {
+    HostedAskYesNo,
+    HostedAskNumbered,
+    HostedSession,
+    /// A watched ask: the away card.
+    WatchedAsk,
+    WatchedSession,
+    RunLocally,
+    PullRequest,
+    WorkflowRun,
+    ConfigChange,
+    NeilItem,
+    /// A handled item of a hosted session.
+    HandledHosted,
+    /// Any other handled item.
+    Handled,
+}
+
+impl ObjectKind {
+    pub const ALL: [ObjectKind; 12] = [
+        ObjectKind::HostedAskYesNo,
+        ObjectKind::HostedAskNumbered,
+        ObjectKind::HostedSession,
+        ObjectKind::WatchedAsk,
+        ObjectKind::WatchedSession,
+        ObjectKind::RunLocally,
+        ObjectKind::PullRequest,
+        ObjectKind::WorkflowRun,
+        ObjectKind::ConfigChange,
+        ObjectKind::NeilItem,
+        ObjectKind::HandledHosted,
+        ObjectKind::Handled,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ObjectKind::HostedAskYesNo => "hosted_ask_yes_no",
+            ObjectKind::HostedAskNumbered => "hosted_ask_numbered",
+            ObjectKind::HostedSession => "hosted_session",
+            ObjectKind::WatchedAsk => "watched_ask",
+            ObjectKind::WatchedSession => "watched_session",
+            ObjectKind::RunLocally => "run_locally",
+            ObjectKind::PullRequest => "pull_request",
+            ObjectKind::WorkflowRun => "workflow_run",
+            ObjectKind::ConfigChange => "config_change",
+            ObjectKind::NeilItem => "neil_item",
+            ObjectKind::HandledHosted => "handled_hosted",
+            ObjectKind::Handled => "handled",
+        }
+    }
+
+    /// A queue item or a session: it has queue order and may have a related object.
+    pub fn is_queue_item(self) -> bool {
+        !matches!(self, ObjectKind::HandledHosted | ObjectKind::Handled)
+    }
+
+    /// A watched object: `stream: none`, so nothing on it may need a stream or a send
+    /// route (I19).
+    pub fn is_watched(self) -> bool {
+        matches!(self, ObjectKind::WatchedAsk | ObjectKind::WatchedSession)
+    }
+
+    /// The tables of the kind, the most specific first.
+    fn tables(self) -> &'static [&'static [Row]] {
+        match self {
+            ObjectKind::HostedAskYesNo => &[HOSTED_YES_NO, HOSTED_SESSION],
+            ObjectKind::HostedAskNumbered => &[HOSTED_NUMBERED, HOSTED_SESSION],
+            ObjectKind::HostedSession => &[HOSTED_SESSION],
+            ObjectKind::WatchedAsk => &[WATCHED_ASK, WATCHED_SESSION],
+            ObjectKind::WatchedSession => &[WATCHED_SESSION],
+            ObjectKind::RunLocally => &[RUN_LOCALLY],
+            ObjectKind::PullRequest => &[PULL_REQUEST],
+            ObjectKind::WorkflowRun => &[WORKFLOW_RUN],
+            ObjectKind::ConfigChange => &[CONFIG_CHANGE],
+            ObjectKind::NeilItem => &[NEIL_ITEM],
+            ObjectKind::HandledHosted => &[HANDLED_HOSTED],
+            ObjectKind::Handled => &[],
+        }
+    }
+}
+
+/// Which lens has the keyboard, as far as its keys differ (§12.4).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum LensKind {
+    Queue,
+    Sessions,
+    PullRequests,
+    /// Workflows, feed, ledger, diary, settings, artifacts, notices.
+    Other,
+}
+
+impl LensKind {
+    pub const ALL: [LensKind; 4] = [
+        LensKind::Queue,
+        LensKind::Sessions,
+        LensKind::PullRequests,
+        LensKind::Other,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            LensKind::Queue => "queue",
+            LensKind::Sessions => "sessions",
+            LensKind::PullRequests => "prs",
+            LensKind::Other => "other",
+        }
+    }
+}
+
+/// The text fields of §12.5 other than the find field.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum FieldKind {
+    /// Reply, follow up…, start a session…, browser check…, result: the content leaves
+    /// Neil, by `Ctrl+Enter` only.
+    Reply,
+    Note,
+    /// The filter of a lens and find in pane.
+    Filter,
+}
+
+impl FieldKind {
+    pub const ALL: [FieldKind; 3] = [FieldKind::Reply, FieldKind::Note, FieldKind::Filter];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            FieldKind::Reply => "reply",
+            FieldKind::Note => "note",
+            FieldKind::Filter => "filter",
+        }
+    }
+}
+
+/// What a scope does with a key it does not bind.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Stray {
+    /// A text key locks the pane (T5); a chord does nothing.
+    Lock,
+    /// The key is text for the field.
+    Text,
+    /// The key goes to the PTY.
+    Pty,
+    /// The key closes the confirm and is used up (T2).
+    CloseAndConsume,
+    /// Nothing: the pane is locked already.
+    Nothing,
+}
+
+/// What has the keyboard.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Scope {
+    /// §12.1 alone: a Normal mode with no object in focus (the clear stage).
+    Normal,
+    Object(ObjectKind),
+    /// The short pane of a visit (§8.3): the item's keys, `Ctrl+Shift+L`, `Esc`.
+    Visit(ObjectKind),
+    Lens {
+        kind: LensKind,
+        marks: bool,
+    },
+    Confirm,
+    /// A locked pane (T5): `Esc`, `Ctrl+Z` and the chords with `Ctrl` or `Alt`.
+    Locked,
+    /// The `.` list of an object or of the marked rows.
+    DotList,
+    /// The menu panel: every chord that does the same with the panel open (§9.6, §14.2).
+    Menu,
+    /// The find field of the menu panel.
+    FindField,
+    Field(FieldKind),
+    /// A terminal has the keyboard (§12.2).
+    Terminal,
+}
+
+impl Scope {
+    /// Every scope, in the order of the golden file.
+    pub fn all() -> Vec<Scope> {
+        let mut v = vec![Scope::Normal];
+        v.extend(ObjectKind::ALL.map(Scope::Object));
+        v.extend(
+            ObjectKind::ALL
+                .into_iter()
+                .filter(|k| k.is_queue_item())
+                .map(Scope::Visit),
+        );
+        for marks in [false, true] {
+            v.extend(LensKind::ALL.map(|kind| Scope::Lens { kind, marks }));
+        }
+        v.extend([
+            Scope::Confirm,
+            Scope::Locked,
+            Scope::DotList,
+            Scope::Menu,
+            Scope::FindField,
+        ]);
+        v.extend(FieldKind::ALL.map(Scope::Field));
+        v.push(Scope::Terminal);
+        v
+    }
+
+    pub fn name(self) -> String {
+        match self {
+            Scope::Normal => "normal".into(),
+            Scope::Object(k) => format!("object:{}", k.name()),
+            Scope::Visit(k) => format!("visit:{}", k.name()),
+            Scope::Lens { kind, marks } => {
+                format!("lens:{}{}", kind.name(), if marks { "+marks" } else { "" })
+            }
+            Scope::Confirm => "confirm".into(),
+            Scope::Locked => "locked".into(),
+            Scope::DotList => "dot_list".into(),
+            Scope::Menu => "menu".into(),
+            Scope::FindField => "find_field".into(),
+            Scope::Field(k) => format!("field:{}", k.name()),
+            Scope::Terminal => "terminal".into(),
+        }
+    }
+
+    /// What kind of focus the scope is for [`crate::keymap::chord_from_event`].
+    pub fn focus(self) -> ChordFocus {
+        match self {
+            Scope::Menu | Scope::FindField => ChordFocus::FindField,
+            Scope::Field(_) => ChordFocus::TextField,
+            Scope::Terminal => ChordFocus::Terminal,
+            _ => ChordFocus::Object,
+        }
+    }
+
+    /// An object on the stage, in a visit, or a lens: the scopes of I13 and §14.2 (a).
+    pub fn is_object(self) -> bool {
+        matches!(
+            self,
+            Scope::Object(_) | Scope::Visit(_) | Scope::Lens { .. }
+        )
+    }
+
+    /// The kind of the object, for an object on the stage or in a visit.
+    pub fn object_kind(self) -> Option<ObjectKind> {
+        match self {
+            Scope::Object(k) | Scope::Visit(k) => Some(k),
+            _ => None,
+        }
+    }
+
+    pub fn is_lens(self) -> bool {
+        matches!(self, Scope::Lens { .. })
+    }
+
+    /// A text field: the find field or a field of §12.5.
+    pub fn is_field(self) -> bool {
+        matches!(self, Scope::FindField | Scope::Field(_))
+    }
+
+    pub fn is_confirm(self) -> bool {
+        self == Scope::Confirm
+    }
+
+    /// A field whose content leaves Neil: sent by `Ctrl+Enter` only (T1, I8).
+    pub fn is_outside_effect_field(self) -> bool {
+        self == Scope::Field(FieldKind::Reply)
+    }
+
+    /// What the scope does with a key it does not bind.
+    pub fn stray(self) -> Stray {
+        match self {
+            Scope::Confirm => Stray::CloseAndConsume,
+            Scope::Locked => Stray::Nothing,
+            Scope::Menu | Scope::FindField | Scope::Field(_) => Stray::Text,
+            Scope::Terminal => Stray::Pty,
+            _ => Stray::Lock,
+        }
+    }
+
+    /// The tables of the scope, the first that has a chord wins. Not deduplicated: a
+    /// chord twice in one layer is a fault of the table (registry test 1).
+    pub fn layers(self) -> Vec<Vec<Binding>> {
+        let rows = |t: &[Row]| t.iter().map(Binding::of).collect::<Vec<_>>();
+        let normal = |keep: &dyn Fn(&Row, &KeyChord) -> bool| {
+            NORMAL
+                .iter()
+                .filter(|r| keep(r, &chord(r.0)))
+                .map(Binding::of)
+                .collect::<Vec<_>>()
+        };
+        let marked = |marks: u8| normal(&move |r: &Row, _: &KeyChord| r.2 & marks != 0);
+        // `Esc`, and the chords: a text key and `Enter` are off.
+        let chords = || normal(&|_: &Row, c: &KeyChord| c.ctrl || c.alt || c.key == "esc");
+        let object = |k: ObjectKind| {
+            let mut v: Vec<_> = k.tables().iter().map(|t| rows(t)).collect();
+            if k.is_queue_item() {
+                v.push(rows(ITEM));
+            }
+            v.push(rows(NORMAL));
+            v
+        };
+        match self {
+            Scope::Normal => vec![rows(NORMAL)],
+            Scope::Object(k) => object(k),
+            Scope::Visit(k) => {
+                let mut v = vec![rows(VISIT)];
+                v.extend(object(k));
+                v
+            }
+            Scope::Lens { kind, marks } => {
+                let own = match kind {
+                    LensKind::PullRequests => LENS_PRS_ROWS,
+                    LensKind::Sessions => LENS_SESSIONS_ROWS,
+                    LensKind::Queue | LensKind::Other => &[],
+                };
+                let order = if marks { LENS_MARKS } else { LENS_NO_MARKS };
+                vec![rows(order), rows(own), rows(LENS), rows(NORMAL)]
+            }
+            Scope::Confirm => vec![rows(CONFIRM)],
+            Scope::Locked => vec![chords()],
+            Scope::DotList => vec![rows(DOT_LIST), chords()],
+            Scope::Menu => vec![marked(FIND | FIELD | PANEL)],
+            Scope::FindField => vec![
+                rows(FIND_FIELD),
+                rows(FIELD_COMMON),
+                marked(FIND | FIELD | PANEL),
+            ],
+            Scope::Field(k) => {
+                let own = match k {
+                    FieldKind::Reply => FIELD_REPLY,
+                    FieldKind::Note => FIELD_NOTE,
+                    FieldKind::Filter => FIELD_FILTER,
+                };
+                vec![rows(own), rows(FIELD_COMMON), marked(FIELD)]
+            }
+            Scope::Terminal => vec![rows(TERMINAL), marked(TERM)],
+        }
+    }
+
+    /// Every chord the scope reserves with what it does, the winning layer first.
+    pub fn bindings(self) -> &'static [Binding] {
+        static ALL: LazyLock<HashMap<Scope, Vec<Binding>>> = LazyLock::new(|| {
+            Scope::all()
+                .into_iter()
+                .map(|s| {
+                    let mut out: Vec<Binding> = Vec::new();
+                    for b in s.layers().into_iter().flatten() {
+                        if !out.iter().any(|o| o.chord == b.chord) {
+                            out.push(b);
+                        }
+                    }
+                    (s, out)
+                })
+                .collect()
+        });
+        ALL.get(&self).map_or(&[], Vec::as_slice)
+    }
+
+    /// The binding of the chord in this scope, if the scope reserves it.
+    pub fn binding(self, c: &KeyChord) -> Option<&'static Binding> {
+        self.bindings().iter().find(|b| b.chord == *c)
+    }
+
+    /// The action of the chord in this scope. `None` for a chord the scope does not bind
+    /// and for one it holds back (`Ctrl+Enter` in terminal focus).
+    pub fn resolve(self, c: &KeyChord) -> Option<&'static StageAction> {
+        self.binding(c).and_then(|b| b.action)
+    }
+
+    /// Whether the scope keeps the chord for Neil, with or without an action.
+    pub fn reserves(self, c: &KeyChord) -> bool {
+        self.binding(c).is_some()
+    }
+
+    /// The scope with the go modifier in use, for
+    /// [`chord_from_event`](crate::keymap::chord_from_event).
+    pub fn with_go(self, go: GoMod) -> Focused {
+        Focused { scope: self, go }
+    }
+}
+
+impl ChordScope for Scope {
+    fn is_bound(&self, c: &KeyChord) -> bool {
+        self.reserves(c)
+    }
+    fn focus(&self) -> ChordFocus {
+        Scope::focus(*self)
+    }
+}
+
+/// A scope and the go modifier of this run (§13.4).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Focused {
+    pub scope: Scope,
+    pub go: GoMod,
+}
+
+impl ChordScope for Focused {
+    fn is_bound(&self, c: &KeyChord) -> bool {
+        self.scope.reserves(c)
+    }
+    fn focus(&self) -> ChordFocus {
+        self.scope.focus()
+    }
+    fn go_modifier(&self) -> GoMod {
+        self.go
+    }
+}
+
+/// One row of a scope: a chord and what it does there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Binding {
+    pub chord: KeyChord,
+    /// `None`: the chord is reserved and held back; nothing happens.
+    pub action: Option<&'static StageAction>,
+}
+
+impl Binding {
+    fn of(r: &Row) -> Self {
+        Binding {
+            chord: chord(r.0),
+            action: r.1,
+        }
+    }
+}
+
+/// Every (scope, binding) of the registry.
+pub fn all_bindings() -> impl Iterator<Item = (Scope, &'static Binding)> {
+    Scope::all()
+        .into_iter()
+        .flat_map(|s| s.bindings().iter().map(move |b| (s, b)))
+}
+
+/// Every action: those a chord reaches, then those found by name, each once.
+pub fn actions() -> Vec<&'static StageAction> {
+    let mut out: Vec<&'static StageAction> = Vec::new();
+    let bound = all_bindings().filter_map(|(_, b)| b.action);
+    for a in bound.chain(BY_NAME) {
+        if !out.iter().any(|o| o.name == a.name) {
+            out.push(a);
+        }
+    }
+    out
+}
+
+/// The action with this stable name.
+pub fn action(name: &str) -> Option<&'static StageAction> {
+    actions().into_iter().find(|a| a.name == name)
+}
+
+/// The map of the menu panel (§9.6), generated from the Normal scope: group, then chord
+/// and action.
+pub fn menu_map() -> Vec<(&'static str, Vec<(KeyChord, &'static StageAction)>)> {
+    MENU_MAP
+        .iter()
+        .map(|(group, chords)| {
+            let rows = chords
+                .iter()
+                .map(|s| chord(s))
+                .filter_map(|c| Scope::Normal.resolve(&c).map(|a| (c, a)))
+                .collect();
+            (*group, rows)
+        })
+        .collect()
+}
+
+// --- Help text ---
+
+/// A statement the help overlay makes about Stage chords (§13.1, §13.3).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct HelpNote {
+    pub id: &'static str,
+    pub text: &'static str,
+}
+
+pub const HELP_NOTES: [HelpNote; 6] = [
+    HelpNote {
+        id: "option_follows_qwerty",
+        text: "On macOS an Option chord follows the QWERTY position of the key.",
+    },
+    HelpNote {
+        id: "left_alt_only",
+        text: "On a layout with AltGr only the left Alt makes a chord.",
+    },
+    HelpNote {
+        id: "rebind",
+        text: "To move a chord, add a [[bind]] entry with key and action to your config.",
+    },
+    HelpNote {
+        id: "ctrl_k_in_fields",
+        text: "Ctrl+K is new session… in every text field. It does not delete to the end of \
+               the line there.",
+    },
+    HelpNote {
+        id: "ctrl_minus_is_zoom",
+        text: "Ctrl+- is zoom out, also in a terminal. It does not go to the shell as undo.",
+    },
+    HelpNote {
+        id: "zoom_in_on_qwertz",
+        text: "Ctrl+= has no reachable form on a German (QWERTZ) layout: use Ctrl+Shift+= or \
+               the menu.",
+    },
+];

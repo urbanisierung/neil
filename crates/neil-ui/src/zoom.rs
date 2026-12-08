@@ -1,7 +1,7 @@
-//! Zoom: one scale for the whole window. blitz's shell zooms the document itself on
-//! `Ctrl+=` / `Ctrl+-` / `Ctrl+0` (±0.1 per press, physical keys) and offers no way to read
-//! or set that value, so this module replays the same arithmetic in whole percent and the
-//! model holds the result (`UiState::zoom`). Every px-based layout decision (`view::fit`,
+//! Zoom: one scale for the whole window, on `Ctrl+=` / `Ctrl+-` / `Ctrl+0` (physical keys,
+//! 10 % per press). The model holds the level in whole percent (`UiState::zoom`) and the
+//! shell sets the renderer to it (`renderer`); the renderer has no zoom keys of its own
+//! (vendor/blitz-shell/PATCH.md). Every px-based layout decision (`view::fit`,
 //! `term_grid`, rail paging, footer fitting, wheel routing by x) is then made in *logical
 //! units at 100 %*: the window size is divided by the zoom (`logical`) and the constants stay
 //! the CSS ones. There is no second scale constant anywhere.
@@ -16,10 +16,10 @@ impl Default for Zoom {
     }
 }
 
-/// Step per key press, as in blitz (0.1).
+/// Step per key press.
 pub const STEP: u16 = 10;
-/// Supported range. blitz itself has no limit, so a press past the range is still applied
-/// by the renderer; the layout maths clamp to [`MIN_MATH`, `MAX_MATH`] and the toast says so.
+/// Supported range. A press past the range is still applied by the renderer; the layout
+/// maths clamp to [`MIN_MATH`, `MAX_MATH`] and the toast says so.
 pub const MIN: u16 = 80;
 pub const MAX: u16 = 200;
 const MIN_MATH: u16 = 30;
@@ -31,6 +31,10 @@ impl Zoom {
     }
     pub fn factor(self) -> f32 {
         f32::from(self.0.clamp(MIN_MATH, MAX_MATH)) / 100.0
+    }
+    /// The level the renderer draws at (`1.0` is 100 %): the level itself, not clamped.
+    pub fn renderer(self) -> f32 {
+        f32::from(self.0) / 100.0
     }
     pub fn zoom_in(self) -> Self {
         Self((self.0 + STEP).min(MAX_MATH + STEP))

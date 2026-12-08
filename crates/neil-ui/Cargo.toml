@@ -36,9 +36,12 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # The renderer's DOM (already in the tree through dioxus-native, same version): headless view
 # tests drive a `DioxusDocument` through its `Document` trait.
 blitz-dom = { version = "=0.3.0-beta.6", default-features = false, optional = true }
+# The renderer's event types (already in the tree through dioxus-native, same version): the
+# key events of the headless shell-key test (I23).
+blitz-traits = { version = "=0.3.0-beta.6", default-features = false, optional = true }
 
 [features]
-gui = ["dep:dioxus", "dep:dioxus-native", "dep:wgpu", "dep:tokio", "dep:rfd", "dep:neil-backend", "dep:image", "dep:blitz-dom"]
+gui = ["dep:dioxus", "dep:dioxus-native", "dep:wgpu", "dep:tokio", "dep:rfd", "dep:neil-backend", "dep:image", "dep:blitz-dom", "dep:blitz-traits"]
 
 [dev-dependencies]
 tempfile.workspace = true

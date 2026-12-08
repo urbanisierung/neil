@@ -291,6 +291,7 @@ fn cmd_chords_map_to_the_editing_ones_on_mac() {
         ctrl,
         shift,
         alt: false,
+        meta: false,
         key: key.into(),
     };
     for k in ["a", "c", "x", "v", "z"] {

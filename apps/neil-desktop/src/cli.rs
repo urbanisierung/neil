@@ -35,6 +35,13 @@ pub struct Cli {
     pub cmd: Option<Cmd>,
 }
 
+/// Which Option keys `neil keyprobe --macos-option-as-alt` reads as Alt.
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+pub enum OptionAsAlt {
+    Left,
+    Both,
+}
+
 #[derive(Subcommand)]
 pub enum Cmd {
     /// Spawn a session and host it until it exits
@@ -71,6 +78,13 @@ pub enum Cmd {
     /// Open the GUI on a throwaway in-memory sample fleet (no process spawned, nothing written outside a temp dir)
     #[cfg(feature = "gui")]
     Demo,
+    /// Print one line per key press and release from a bare window, to see what this keyboard,
+    /// layout and window system deliver (no UI; Esc twice or close the window to quit)
+    Keyprobe {
+        /// macOS only: treat the left (or both) Option key as Alt. Ignored elsewhere
+        #[arg(long, value_enum, num_args = 0..=1, default_missing_value = "left", value_name = "left|both")]
+        macos_option_as_alt: Option<OptionAsAlt>,
+    },
     /// Show a session, pull request or view in the running Neil window: a `neil://` link, a
     /// GitHub pull request URL or a session id. Navigation only; nothing is started or changed
     /// (starts Neil when it is not running)
