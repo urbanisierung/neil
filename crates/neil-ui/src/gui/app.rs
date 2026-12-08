@@ -1102,6 +1102,11 @@ fn Main() -> Element {
                         if *ui.peek().stage.queue != q {
                             ui.write().stage.queue = std::sync::Arc::new(q);
                         }
+                        // A lens in front makes its rows again from this read's `rail` and
+                        // `search_idx` (both written above), once; its row cache hits after.
+                        if crate::stage::lens::lens_in_focus(&ui.peek()).is_some() {
+                            crate::stage::lens::refresh(&mut ui.write());
+                        }
                     }
                     // Views carry ages, overlay flags and PRs: refresh when a read differs
                     // (an unconditional set would re-render the whole app on every read).

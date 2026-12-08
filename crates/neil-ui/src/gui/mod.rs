@@ -13,6 +13,9 @@ pub mod gpu;
 mod info;
 mod inspector;
 mod integrations;
+// The pane frame (phase 7) renders it; until then only its test does.
+#[allow(dead_code)]
+mod lens;
 mod memory;
 mod organize;
 mod rail;

@@ -3028,6 +3028,20 @@ fn notice_vm(_: &ShownFor) -> NoticeVm {
 /// The row of the session in the Sessions lens at compact, its fold unfolded (task
 /// 10.3): title, where, age, and the last output line of a hosted row.
 fn row_vm(of: &ShownFor) -> RowVm {
+    use neil_ui::stage::{ObjectRef, lens};
+    let vm = lens_of(of, true);
+    let id = Some(lens::RowId::Object(ObjectRef::Session(of.id.clone())));
+    let row = (vm.columns.into_iter().flatten()).find(|r| r.id == id);
+    let row = row.expect("the session has a row");
+    RowVm {
+        cells: vec![row.title, row.place.into(), row.age],
+        last: row.last_line,
+    }
+}
+
+/// The Sessions lens of the fixture with every fold unfolded and room for every row, with
+/// the session `of.id` selected.
+fn lens_of(of: &ShownFor, compact: bool) -> neil_ui::stage::lens::LensVm {
     use neil_ui::stage::{LensId, ObjectRef, lens};
     let fx = of.fx;
     let mut st = UiState {
@@ -3063,17 +3077,20 @@ fn row_vm(of: &ShownFor) -> RowVm {
         screen: &screen,
         now: fx.now,
     };
-    let vm = lens::lens_vm(&st, LensId::Sessions, &ctx, fx.now, true);
-    let id = Some(lens::RowId::Object(ObjectRef::Session(of.id.clone())));
-    let row = (vm.columns.into_iter().flatten()).find(|r| r.id == id);
-    let row = row.expect("the session has a row");
-    RowVm {
-        cells: vec![row.title, row.place.into(), row.age],
-        last: row.last_line,
-    }
+    st.stage_vm.lenses[0].1.selected = Some(lens::RowId::Object(ObjectRef::Session(of.id.clone())));
+    lens::lens_vm(&st, LensId::Sessions, &ctx, fx.now, compact)
 }
-fn peek_vm(_: &ShownFor) -> PeekVm {
-    PeekVm::default()
+/// The peek of the session when it is the selected row (task 10.4).
+fn peek_vm(of: &ShownFor) -> PeekVm {
+    let p = lens_of(of, false)
+        .peek
+        .expect("the selected row has a peek");
+    let mut texts = vec![p.title, p.verdict];
+    texts.extend(p.facts.into_iter().map(|(k, v)| format!("{k} {v}")));
+    PeekVm {
+        head: texts.join(" · "),
+        lines: p.lines,
+    }
 }
 
 const ABOVE_QUESTION: [&str; 2] = ["Compiling demo v0.1.0", "test result: ok. 12 passed"];
@@ -3176,7 +3193,7 @@ fn no_question_text_on(surfaces: &[Surface]) {
     }
 }
 
-/// I10 for the lens rows (task 10.3); the peek is task 10.4.
+/// I10 for the lens rows (task 10.3).
 #[test]
 fn lens_rows_never_show_question_text() {
     no_question_text_on(&[Surface::Row]);
@@ -3189,14 +3206,13 @@ fn notice_never_shows_question_text() {
 }
 
 #[test]
-#[ignore = "phase 10: lens rows and peek (task 10.4)"]
 fn peek_and_rows_never_show_question_text() {
     no_question_text_on(&[Surface::Row, Surface::Peek]);
 }
 
 /// I10, all four surfaces. The strip is the last of them to exist.
 #[test]
-#[ignore = "phase 12: strip (notice: phase 7; peek and rows: phase 10)"]
+#[ignore = "phase 12: strip (notice: phase 7)"]
 fn strip_notice_peek_and_rows_never_show_question_text() {
     no_question_text_on(&[Surface::Strip, Surface::Notice, Surface::Row, Surface::Peek]);
 }

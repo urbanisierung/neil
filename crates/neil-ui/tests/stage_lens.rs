@@ -1373,3 +1373,135 @@ fn the_rows_are_kept_between_keys() {
     let e = lens::built(h.st(), S);
     assert!(std::sync::Arc::ptr_eq(&e, &lens::built(h.st(), S)));
 }
+
+// ---------------------------------------------------------------------------------------
+// Task 10.4: the peek, its 120 ms follow, the lock bar, the confirm, the labels
+// ---------------------------------------------------------------------------------------
+
+/// The peek of a hosted row has the lines above its question and no question; a watched
+/// row has the facts of its state block and no terminal line (I10, I19); compact has no
+/// peek at all.
+#[test]
+fn the_peek_shows_the_lines_above_the_question_hosted_and_facts_watched() {
+    for fx in [fixture_f(), fixture_f2()] {
+        let mut h = H::new(fx);
+        h.press("alt+s j k");
+        let s = lens_state(&mut h);
+        s.unfolded = ["api/queue", "infra/queue", "web/queue"]
+            .map(String::from)
+            .into();
+        s.page = lens::Page {
+            height: 4000 * LENS_LINE_PX,
+            cols: 1,
+        };
+        let (mut hosted, mut watched) = (0, 0);
+        let (mut w, mut a) = (0, 0);
+        let some: Vec<SessionId> = (h.sessions(S).into_iter())
+            .filter(|id| {
+                let m = &h.fx.meta[h.index[id]];
+                let (n, take) = if m.watched { (&mut w, 6) } else { (&mut a, 6) };
+                *n += 1;
+                (m.watched || m.ask.is_some()) && *n <= take
+            })
+            .collect();
+        for id in some {
+            let want = RowId::Object(ObjectRef::Session(id.clone()));
+            lens_state(&mut h).selected = Some(want.clone());
+            let want = &want;
+            let vm = h.vm(S, false);
+            let peek = vm.peek.expect("a session row has a peek");
+            assert_eq!(peek.id.as_ref(), Some(want));
+            assert_eq!(vm.selected.as_ref(), Some(want));
+            assert!(!peek.verdict.is_empty() && !peek.facts.is_empty());
+            let m = &h.fx.meta[h.index[&id]];
+            if m.watched {
+                assert!(peek.lines.is_empty() && !peek.hosted, "{id}");
+                let all = format!("{peek:?}").to_lowercase();
+                for w in ["live", "tail", "terminal", "last message"] {
+                    assert!(!all.contains(w), "{id}: {w}");
+                }
+                watched += 1;
+            } else {
+                assert!(peek.hosted);
+                if let Some(a) = &m.ask {
+                    assert_eq!(peek.lines, ["Compiling demo", "tests: ok"], "{id}");
+                    assert!(!format!("{peek:?}").contains(&a.question), "{id}");
+                    hosted += 1;
+                }
+            }
+            assert!(h.vm(S, true).peek.is_none());
+        }
+        assert!(
+            hosted > 0 && watched > 0,
+            "hosted {hosted} watched {watched}"
+        );
+    }
+}
+
+/// The peek settles on the selection after 120 ms, once per change, and a selection that
+/// moves on before that never settles.
+#[test]
+fn the_peek_follows_the_selection_after_120_ms() {
+    let row = || RowId::Object(ObjectRef::Session(SessionId::new()));
+    let (a, b, c) = (row(), row(), row());
+    let mut f = lens::PeekFollow::default();
+    assert_eq!(
+        f.observe(Some(&a), 1_000),
+        None,
+        "the first row shows at once"
+    );
+    assert_eq!(f.settled(), Some(&a));
+    assert_eq!(f.observe(Some(&b), 2_000), Some(120));
+    assert_eq!(f.settled(), Some(&a), "skeleton meanwhile");
+    assert_eq!(f.observe(Some(&b), 2_050), Some(70));
+    assert_eq!(
+        f.observe(Some(&c), 2_100),
+        Some(120),
+        "a new row restarts the wait"
+    );
+    assert_eq!(f.observe(Some(&c), 2_219), Some(1));
+    assert_eq!(f.observe(Some(&c), 2_220), None);
+    assert_eq!(f.settled(), Some(&c));
+    assert_eq!(f.observe(Some(&c), 9_000), None);
+    assert_eq!(f.observe(Some(&a), 9_100), Some(120));
+    assert_eq!(
+        f.observe(Some(&c), 9_150),
+        None,
+        "back on the settled row: nothing waits"
+    );
+}
+
+/// §16: a marked row says `marked`; the archive confirm has the words of §9.3 and the lock
+/// bar the three caps of §9.7.
+#[test]
+fn labels_say_marked_and_a_lens_has_a_lock_bar_and_an_archive_confirm() {
+    let mut h = H::new(fixture_f2());
+    h.press("alt+s");
+    h.press("space");
+    let page = h.page(S, false);
+    let row = page.iter().find(|r| r.marked).expect("a marked row");
+    assert!(lens::row_aria(row).contains("marked"));
+    assert!(
+        page.iter()
+            .filter(|r| !r.marked)
+            .all(|r| !lens::row_aria(r).contains("marked"))
+    );
+    h.press("a");
+    let vm = h.vm(S, false);
+    let c = vm.confirm.expect("archive asks first");
+    assert!(c.text.starts_with("Archive "), "{}", c.text);
+    assert_eq!(c.caps.len(), 2);
+    assert!(vm.lock.is_none());
+    h.press("escape");
+    h.press("x");
+    let lock = h
+        .vm(S, false)
+        .lock
+        .expect("a stray text key locks the lens");
+    assert!(
+        lock.text.starts_with("Keys are off. You typed `x`."),
+        "{}",
+        lock.text
+    );
+    assert_eq!(lock.caps, ["esc", "ctrl+z", "ctrl+shift+space"]);
+}

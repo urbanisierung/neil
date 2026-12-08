@@ -104,6 +104,17 @@ pub enum RowId {
     Fold(String),
 }
 
+impl RowId {
+    /// A text that names the row for a list key of the window.
+    pub fn key(&self) -> String {
+        match self {
+            RowId::Fold(k) => format!("fold:{k}"),
+            RowId::Object(ObjectRef::Session(id)) => id.as_str().into(),
+            RowId::Object(o) => format!("{o:?}"),
+        }
+    }
+}
+
 impl LensRow {
     /// The row as a selection; a head has none.
     pub fn id(&self) -> Option<RowId> {
@@ -1111,6 +1122,108 @@ pub struct LensVm {
     /// The marked rows of the list.
     pub marked: usize,
     pub actions: Vec<LensAction>,
+    /// The selected row, on the page.
+    pub selected: Option<RowId>,
+    /// The peek of the selected row (§9.1). `None` at compact (one column, no peek) and
+    /// for a row that has nothing to show. The window shows it only once
+    /// [`PeekFollow`] has settled on its row.
+    pub peek: Option<PeekVm>,
+    /// The lock bar (§9.7): the pane is locked, the action row is these three caps.
+    pub lock: Option<LensLock>,
+    /// The confirm that asks before rows are archived (§9.3).
+    pub confirm: Option<LensConfirm>,
+}
+
+/// The lock bar of a lens (§9.7, T5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LensLock {
+    /// `Keys are off. You typed `r`. Nothing was sent.`
+    pub text: String,
+    /// Exactly three caps: `esc`, `ctrl+z`, `ctrl+shift+space`.
+    pub caps: Vec<String>,
+}
+
+/// The archive confirm of a lens (§9.3): its words, the first rows it names, the rest as
+/// a count, and its keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LensConfirm {
+    pub text: String,
+    pub rows: Vec<String>,
+    pub more: usize,
+    pub caps: Vec<LensAction>,
+}
+
+/// The rows a confirm names before it says "and n more".
+const CONFIRM_ROWS: usize = 8;
+/// The terminal lines of a peek.
+const PEEK_LINES: usize = 14;
+
+/// The peek of the selected row (§9.1): verdict, terminal lines (hosted) or the facts of
+/// its state block (watched). Never the question, an option, a command or the last
+/// message (I10); a watched row has no terminal line and no word of how it is read (I19).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PeekVm {
+    pub id: Option<RowId>,
+    pub title: String,
+    pub mark: Option<Mark>,
+    /// `asks you · 19h`.
+    pub verdict: String,
+    /// Hosted only: the terminal lines above the open question, oldest first.
+    pub lines: Vec<String>,
+    /// The state block: label and value, in the order drawn. Empty values are left out.
+    pub facts: Vec<(&'static str, String)>,
+    /// A session that Neil hosts (the peek has a terminal part).
+    pub hosted: bool,
+}
+
+/// The peek follows the selection after this long (§4.3).
+pub const PEEK_FOLLOW_MS: i64 = 120;
+
+/// The 120 ms follow of the peek: it shows the row it settled on, and settles on the
+/// selection once the selection has stayed for [`PEEK_FOLLOW_MS`]. Meanwhile the window
+/// draws static skeleton blocks. One timer per change of the selection, never per frame:
+/// [`PeekFollow::observe`] says how long to wait.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PeekFollow {
+    started: bool,
+    settled: Option<RowId>,
+    pending: Option<(Option<RowId>, i64)>,
+}
+
+impl PeekFollow {
+    /// The selection is `selected` at `now_ms`. Returns the time to wait before asking
+    /// again, or `None` when the peek shows the selection. The first selection of a lens
+    /// settles at once (nothing was shown before it).
+    pub fn observe(&mut self, selected: Option<&RowId>, now_ms: i64) -> Option<i64> {
+        if !self.started {
+            self.started = true;
+            self.settled = selected.cloned();
+            return None;
+        }
+        if self.settled.as_ref() == selected {
+            self.pending = None;
+            return None;
+        }
+        let since = match &self.pending {
+            Some((p, t)) if p.as_ref() == selected => *t,
+            _ => {
+                self.pending = Some((selected.cloned(), now_ms));
+                now_ms
+            }
+        };
+        let left = PEEK_FOLLOW_MS - (now_ms - since).max(0);
+        if left <= 0 {
+            self.settled = selected.cloned();
+            self.pending = None;
+            return None;
+        }
+        Some(left)
+    }
+
+    /// The row the peek shows.
+    pub fn settled(&self) -> Option<&RowId> {
+        self.settled.as_ref()
+    }
 }
 
 /// The name of a lens in its head.
@@ -1187,10 +1300,11 @@ fn fold_words(key: &str, ids: &[SessionId], st: &UiState) -> String {
     format!("{} — in the queue", words.join(" · "))
 }
 
-/// The last terminal line above the open question of a hosted session (§9.1, I10).
-/// `None`: no stream here (I19), no screen, or a question that cannot be told from the
-/// lines above it.
-fn last_line(st: &UiState, id: &SessionId, ctx: &ReduceCtx) -> Option<String> {
+/// The terminal lines above the open question of a hosted session, the last `keep` of
+/// them, trimmed, without blanks (§9.1, I10). `None`: no stream here (I19), no screen, or
+/// a question that cannot be told from the lines above it. Nothing from the question down
+/// is ever read into the result.
+fn above_lines(st: &UiState, id: &SessionId, ctx: &ReduceCtx, keep: usize) -> Option<Vec<String>> {
     if !reach_of(st, id, ctx)?.hosted() {
         return None;
     }
@@ -1204,9 +1318,17 @@ fn last_line(st: &UiState, id: &SessionId, ctx: &ReduceCtx) -> Option<String> {
         None if (ctx.has_decision)(id) => return None,
         None => usize::MAX,
     };
-    let lines = screen.lines().take(above).map(str::trim);
-    let line = lines.filter(|l| !l.is_empty()).last()?;
-    Some(line.chars().take(200).collect())
+    let mut lines: Vec<String> = (screen.lines().take(above).map(str::trim))
+        .filter(|l| !l.is_empty())
+        .map(|l| l.chars().take(200).collect())
+        .collect();
+    lines.drain(..lines.len().saturating_sub(keep));
+    Some(lines)
+}
+
+/// The last terminal line above the open question of a hosted session (§9.1, I10).
+fn last_line(st: &UiState, id: &SessionId, ctx: &ReduceCtx) -> Option<String> {
+    above_lines(st, id, ctx, 1)?.pop()
 }
 
 fn row_vm(
@@ -1264,6 +1386,161 @@ fn row_vm(
             ..LensRowVm::default()
         },
     }
+}
+
+impl LensRowVm {
+    /// The list key of the row: its object, or the name of a group head.
+    pub fn key(&self) -> String {
+        match &self.id {
+            Some(id) => id.key(),
+            None => format!("head:{}", self.title),
+        }
+    }
+
+    /// The right cells of the row: where (`cl` / `lo`, two columns) and age (four), in one
+    /// text of a monospace cell, so a row has one node less (node budget, §9.3).
+    pub fn end(&self) -> String {
+        format!("{:<2} {:>4}", self.place, self.age)
+    }
+}
+
+/// What a screen reader says of a row: title, state, where, age, `marked` (§16).
+pub fn row_aria(r: &LensRowVm) -> String {
+    let mut v = vec![r.title.clone()];
+    match r.kind {
+        RowKind::Head => v.push("group".into()),
+        RowKind::Fold => v.push(if r.open { "unfolded" } else { "folded" }.into()),
+        _ => {}
+    }
+    if let Some(m) = r.mark {
+        v.push(mark_word(m).into());
+    }
+    match r.place {
+        "cl" => v.push("cloud".into()),
+        "lo" => v.push("local".into()),
+        _ => {}
+    }
+    if !r.age.is_empty() {
+        v.push(r.age.clone());
+    }
+    if r.marked {
+        v.push("marked".into());
+    }
+    if r.selected {
+        v.push("selected".into());
+    }
+    v.join(", ")
+}
+
+fn mark_word(m: Mark) -> &'static str {
+    match m {
+        Mark::Blocked => "asks you",
+        Mark::Stuck => "stuck",
+        Mark::Ready => "ready for review",
+        Mark::Flowing => "moving",
+        Mark::Rest => "quiet",
+    }
+}
+
+/// The peek of row `id` (§9.1): `None` for a row that is gone or a group head. Hosted:
+/// the terminal lines above the open question. Watched: no lines; the facts of the state
+/// block only (I19). Made for the row the person selected, shown after
+/// [`PEEK_FOLLOW_MS`].
+pub fn peek_vm(
+    st: &UiState,
+    lens: LensId,
+    ctx: &ReduceCtx,
+    now: i64,
+    id: &RowId,
+) -> Option<PeekVm> {
+    let b = built(st, lens);
+    let i = b.rows.iter().position(|r| r.id().as_ref() == Some(id))?;
+    let RowId::Object(ObjectRef::Session(sid)) = id else {
+        // A fold: what it holds, no terminal.
+        let LensRow::Fold { key, ids, .. } = &b.rows[i] else {
+            return None;
+        };
+        return Some(PeekVm {
+            id: Some(id.clone()),
+            title: fold_words(key, ids, st),
+            facts: vec![("sessions", group_digits(ids.len()))],
+            ..PeekVm::default()
+        });
+    };
+    let f = st.rail.get(sid)?;
+    let reach = reach_of(st, sid, ctx);
+    let hosted = reach.is_some_and(reach::Reach::hosted);
+    let age = age_text(f.since, now);
+    let mut verdict = mark_word(f.mark).to_string();
+    if f.permission && f.mark == Mark::Blocked {
+        verdict = "needs a permission".into();
+    }
+    if !age.is_empty() {
+        verdict = format!("{verdict} · {age}");
+    }
+    let mut facts: Vec<(&'static str, String)> = vec![
+        ("where", if f.local { "local" } else { "cloud" }.into()),
+        ("repo", f.repo.clone()),
+        ("branch", f.branch.clone().unwrap_or_default()),
+        ("pr", f.pr.map(|n| format!("#{n}")).unwrap_or_default()),
+        ("last event", age_text(f.last_change, now)),
+    ];
+    facts.retain(|(_, v)| !v.is_empty());
+    Some(PeekVm {
+        id: Some(id.clone()),
+        title: f.title.clone(),
+        mark: Some(f.mark),
+        verdict,
+        lines: if hosted {
+            above_lines(st, sid, ctx, PEEK_LINES).unwrap_or_default()
+        } else {
+            vec![]
+        },
+        facts,
+        hosted,
+    })
+}
+
+/// The lock bar and the confirm of the lens in focus (§9.7).
+fn layers(st: &UiState, lens: LensId, ctx: &ReduceCtx) -> (Option<LensLock>, Option<LensConfirm>) {
+    let Some(p) = (lens_in_focus(st) == Some(lens))
+        .then(|| st.stage_vm.pane())
+        .flatten()
+    else {
+        return (None, None);
+    };
+    let chord = |s: &str| chord_text(&s.parse().expect("a fixed chord"));
+    let lock = p.input.locked.as_ref().map(|typed| LensLock {
+        text: format!(
+            "Keys are off. You typed {}. Nothing was sent.",
+            (typed.iter())
+                .map(|k| format!("`{}`", chord_text(k)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
+        caps: ["esc", "ctrl+z", "ctrl+shift+space"].map(chord).to_vec(),
+    });
+    let confirm = match &p.input.confirm {
+        Some(Confirm::ArchiveRows(ids)) => Some(LensConfirm {
+            text: archive_text(ids, st, ctx),
+            rows: (ids.iter().take(CONFIRM_ROWS))
+                .map(|id| recover::title(st, id, ctx))
+                .collect(),
+            more: ids.len().saturating_sub(CONFIRM_ROWS),
+            caps: vec![
+                LensAction {
+                    keys: vec![chord("ctrl+enter")],
+                    label: "archive".into(),
+                },
+                LensAction {
+                    keys: vec![chord("esc")],
+                    label: String::new(),
+                },
+            ],
+        }),
+        _ => None,
+    };
+    (lock, confirm)
 }
 
 /// The action row (§9.3, §9.4). No marks: the keys of the selected row, by its `reach`
@@ -1352,6 +1629,12 @@ pub fn lens_vm(st: &UiState, lens: LensId, ctx: &ReduceCtx, now: i64, compact: b
         })
         .collect();
     let in_focus = lens_in_focus(st) == Some(lens);
+    let selected_id = selected.and_then(|i| b.rows[i].id());
+    let peek = (!compact)
+        .then_some(selected_id.as_ref())
+        .flatten()
+        .and_then(|id| peek_vm(st, lens, ctx, now, id));
+    let (lock, confirm) = layers(st, lens, ctx);
     LensVm {
         head: head(st, lens, &b, now),
         filter: LensFilter {
@@ -1369,5 +1652,9 @@ pub fn lens_vm(st: &UiState, lens: LensId, ctx: &ReduceCtx, now: i64, compact: b
         rows: b.rows.len(),
         marked: s.map_or(0, |s| s.marks.len()),
         actions: actions(st, lens, &b, ctx),
+        selected: selected_id,
+        peek,
+        lock,
+        confirm,
     }
 }
