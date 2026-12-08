@@ -8,6 +8,7 @@ pub mod narro;
 mod orchestrator;
 mod pr_urls;
 pub mod queue;
+mod quiet;
 pub mod resume;
 pub mod tree;
 pub mod watchdog;

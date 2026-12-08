@@ -244,6 +244,7 @@ fn attach_unavailable_msg() -> String {
 }
 
 /// Where claude keeps a teleported session's local transcript (checked against 2.1.335).
+#[derive(Clone)]
 pub(crate) struct Teleport {
     /// `<claude config dir>/projects/<cwd with every non-alphanumeric as '-'>`.
     project: std::path::PathBuf,
@@ -318,14 +319,38 @@ fn is_uuid(s: &str) -> bool {
 impl Orchestrator {
     /// Store the local claude id of teleported sessions once their transcript appears, so a
     /// restart can offer `claude --resume <it>` (from `tick`).
-    pub(crate) fn note_teleports(&self) {
-        let pending: Vec<(SessionId, Option<String>, bool)> = lock(&self.teleports)
+    pub(crate) async fn note_teleports(&self) {
+        self.note_teleports_with(find_teleported).await;
+    }
+
+    /// [`Self::note_teleports`] with the directory read given: it runs on the blocking
+    /// pool (a slow or remote home directory must not hold up the tick), and only while a
+    /// teleport is pending.
+    pub(crate) async fn note_teleports_with(
+        &self,
+        find: impl Fn(&Teleport) -> Option<String> + Send + 'static,
+    ) {
+        let waiting: Vec<(SessionId, Teleport)> = lock(&self.teleports)
             .iter()
-            .map(|(id, t)| {
-                let old = t.since.elapsed().is_ok_and(|e| e > TELEPORT_LOOKUP);
-                (id.clone(), find_teleported(t), old)
-            })
+            .map(|(id, t)| (id.clone(), t.clone()))
             .collect();
+        if waiting.is_empty() {
+            return;
+        }
+        let look = move || -> Vec<(SessionId, Option<String>, bool)> {
+            waiting
+                .into_iter()
+                .map(|(id, t)| {
+                    let old = t.since.elapsed().is_ok_and(|e| e > TELEPORT_LOOKUP);
+                    let found = find(&t);
+                    (id, found, old)
+                })
+                .collect()
+        };
+        // A lookup that could not run (runtime shutting down) is tried on the next tick.
+        let Ok(pending) = tokio::task::spawn_blocking(look).await else {
+            return;
+        };
         for (id, found, old) in pending {
             if let Some(c) = &found {
                 let _ = self.d.db.set_resume_claude_id(&id, c);
@@ -333,6 +358,16 @@ impl Orchestrator {
             if found.is_some() || old {
                 lock(&self.teleports).remove(&id);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+impl Teleport {
+    pub(crate) fn at(project: std::path::PathBuf) -> Self {
+        Self {
+            project,
+            since: std::time::SystemTime::now(),
         }
     }
 }
