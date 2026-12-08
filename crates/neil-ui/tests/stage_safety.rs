@@ -319,6 +319,8 @@ pub struct Harness {
     /// Classic: the answer hold of the window's loop (`gui/app.rs`: `jump_seen`,
     /// `jumped_left`).
     hold: (u64, u32),
+    /// Sessions whose terminal gives no guard at the next press (task 5.3: "not sent").
+    pub guard_off: BTreeSet<SessionId>,
 }
 
 /// A session hosted here has a terminal, so a guard (the fixture's rule for "hosted").
@@ -376,6 +378,7 @@ impl Harness {
             },
             index,
             hold: (0, 0),
+            guard_off: BTreeSet::new(),
             fx,
         }
     }
@@ -437,6 +440,7 @@ impl Harness {
                 pty,
                 stage,
                 index,
+                guard_off,
                 ..
             } = self;
             // Time and focus move before the reducer sees the event.
@@ -453,15 +457,17 @@ impl Harness {
             let fxr = |id: &SessionId| index.get(id).filter(|i| !meta[**i].watched).copied();
             let live = |id: &SessionId| fxr(id).is_some();
             let guard = |id: &SessionId| {
-                fxr(id).map(|i| PtyGuard {
-                    session_id: id.clone(),
-                    pid: 9,
-                    state: views[i].facts.state.clone(),
-                    generation: 3,
-                    fingerprint: None,
-                    // Part of the guard type; no assertion reads it.
-                    issued_at: Instant::now(),
-                })
+                fxr(id)
+                    .filter(|_| !guard_off.contains(id))
+                    .map(|i| PtyGuard {
+                        session_id: id.clone(),
+                        pid: 9,
+                        state: views[i].facts.state.clone(),
+                        generation: 3,
+                        fingerprint: None,
+                        // Part of the guard type; no assertion reads it.
+                        issued_at: Instant::now(),
+                    })
             };
             // As the window does it (`gui/app.rs`, `dispatch`).
             let has_decision = |id: &SessionId| {
@@ -4430,4 +4436,259 @@ fn back_restores_terminal_focus_and_no_selection() {
     );
     h.press("Esc");
     assert_on_stage(&h, ASK_YES_NO);
+}
+
+// =======================================================================================
+// Task 5.3: the answer path beyond the 5.1 tests (stage-spec §6.2, §11, §17 rows 11, 13)
+// =======================================================================================
+
+use neil_ui::stage::{Card, CardNote, Layer, answer};
+
+impl Harness {
+    /// The status line of the decision card in the pane in focus, read as the window
+    /// would: with the fixture's views and screens.
+    fn card(&self) -> Option<Card> {
+        let (fx, index) = (&self.fx, &self.index);
+        let fxr = |id: &SessionId| index.get(id).filter(|i| !fx.meta[**i].watched).copied();
+        let has_decision = |id: &SessionId| {
+            (index.get(id)).is_some_and(|i| fx.views[*i].facts.state == "needs_me")
+        };
+        let view = |id: &SessionId| index.get(id).map(|i| fx.views[*i].clone());
+        let screen = |id: &SessionId| fxr(id).map(|i| screen_of(&fx.meta[i]));
+        let ctx = ReduceCtx {
+            cfg: &self.cfg,
+            guard: &|_| None,
+            has_decision: &has_decision,
+            view: &view,
+            screen: &screen,
+            now: self.now_ms / 1000,
+        };
+        answer::card(&fx.state, &ctx)
+    }
+
+    /// The fixture index of a session.
+    fn at(&self, i: usize) -> usize {
+        self.index[&fid(i)]
+    }
+}
+
+fn note(h: &Harness) -> Option<CardNote> {
+    pane_input(h).and_then(|i| i.note)
+}
+
+/// §17 row 13, §11: an `Enter` that cannot send says "Not sent", sends nothing, clears
+/// the selection (R1) and leaves the item where it is, ready for a new selection.
+#[test]
+fn not_sent_says_so_and_the_item_stays() {
+    // No guard at the press (the terminal is gone or busy).
+    let mut h = stage(Scope::HostedYesNo);
+    assert_eq!(h.card(), Some(Card::Nothing));
+    h.guard_off.insert(fid(ASK_YES_NO));
+    h.press("y Enter");
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    assert_eq!(selection(&h), None);
+    assert_eq!(note(&h), Some(CardNote::NotSent));
+    assert_eq!(h.card(), Some(Card::NotSent));
+    assert!(h.fx.state.stage_vm.sent.is_empty(), "nothing was sent");
+    // No advance, with or without a delivery report.
+    h.feed(&[Key::Delivered(fid(ASK_YES_NO)), Key::Advance(5000)]);
+    assert_eq!(on_stage(&h), Some(fid(ASK_YES_NO)));
+    // `Enter` again has no selection to send.
+    h.press("Enter Enter");
+    assert!(h.cmds.is_empty());
+    // Select again: the note goes, and with a guard the answer leaves.
+    h.guard_off.clear();
+    h.press("n");
+    assert_eq!(note(&h), None);
+    h.press("Enter");
+    assert_eq!(sent_bytes(&h), [Answer::No.bytes()]);
+
+    // The question on the screen changed between the answer key and `Enter`: the
+    // selection is no answer of it.
+    let mut h = staged(Scope::HostedYesNo, "y");
+    let i = h.at(ASK_YES_NO);
+    h.fx.meta[i].ask.as_mut().unwrap().options =
+        AskOptions::Numbered(vec!["Demo one".into(), "Demo two".into()]);
+    h.press("Enter");
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    assert_eq!((selection(&h), note(&h)), (None, Some(CardNote::NotSent)));
+    // The new question is answered by its own keys.
+    h.press("2 Enter");
+    assert_eq!(sent_bytes(&h), [b"2"]);
+    // A numbered selection whose option is gone.
+    let mut h = staged(Scope::HostedNumbered, "3");
+    let i = h.at(ASK_NUMBERED);
+    h.fx.meta[i].ask.as_mut().unwrap().options =
+        AskOptions::Numbered(vec!["Demo one".into(), "Demo two".into()]);
+    h.press("Enter");
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    assert_eq!(note(&h), Some(CardNote::NotSent));
+
+    // The backend's report after a send: the item takes an answer again.
+    let mut h = staged(Scope::HostedYesNo, "y Enter");
+    assert_eq!(h.card(), Some(Card::Sending));
+    answer::not_delivered(&mut h.fx.state, &fid(ASK_YES_NO));
+    assert_eq!(h.card(), Some(Card::NotSent));
+    h.press("y Enter");
+    assert_eq!(answers(&h).len(), 2);
+}
+
+/// §6 rule 1, §17 row 11: an item that was answered elsewhere says so and waits for a
+/// key. Nothing is sent, nothing moves.
+#[test]
+fn answered_elsewhere_says_so_and_waits_for_a_key() {
+    let mut h = staged(Scope::HostedYesNo, "y");
+    assert_eq!(selection(&h), Some(AnswerKey::Yes));
+    // Someone answered in the session's own terminal: the screen asks nothing now.
+    let i = h.at(ASK_YES_NO);
+    h.fx.meta[i].ask = None;
+    h.press("Enter");
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    assert_eq!(selection(&h), None);
+    assert_eq!(note(&h), Some(CardNote::AnsweredElsewhere));
+    assert_eq!(h.card(), Some(Card::AnsweredElsewhere));
+    assert!(!locked(&h));
+    // It waits: time, a delivery report and `Enter` move nothing.
+    h.feed(&[Key::Advance(60_000), Key::Delivered(fid(ASK_YES_NO))]);
+    h.press("Enter");
+    assert_eq!(on_stage(&h), Some(fid(ASK_YES_NO)));
+    assert_eq!(note(&h), Some(CardNote::AnsweredElsewhere));
+    assert!(h.cmds.is_empty());
+    // An answer key is a stray key now (§6 rule 3).
+    h.press("y");
+    assert!(locked(&h));
+    h.press("Esc Down");
+    assert_ne!(on_stage(&h), Some(fid(ASK_YES_NO)), "Down moves on");
+    assert_eq!(note(&h), None);
+    // Without a selection, `Enter` on an item that asks nothing says nothing.
+    let mut h = stage(Scope::HostedYesNo);
+    let i = h.at(ASK_YES_NO);
+    h.fx.meta[i].ask = None;
+    h.press("Enter");
+    assert_eq!((note(&h), h.card()), (None, None));
+}
+
+/// §6.2, §11: the card says what will leave before `Enter`, and what happened after.
+#[test]
+fn card_says_what_will_be_sent_and_what_was() {
+    let mut fx = hosted_asks();
+    fx.state.stage_vm.advance = Advance::Key;
+    let mut h = Harness::new(Layout::Stage, fx);
+    h.feed(&[Key::Click(Click::Row(fid(ASK_NUMBERED)))]);
+    assert_eq!(h.card(), Some(Card::Nothing));
+    h.press("2");
+    let i = h.at(ASK_NUMBERED);
+    let AskOptions::Numbered(options) = h.fx.meta[i].ask.clone().unwrap().options else {
+        panic!("the fixture's numbered ask");
+    };
+    let title = neil_ui::rail::clean_title(&h.fx.views[i].title);
+    let want = Card::WillSend {
+        key: AnswerKey::Option(2),
+        what: format!("2 · {}", options[1]),
+        to: title.clone(),
+    };
+    assert_eq!(h.card(), Some(want));
+    let text = h.card().unwrap().text();
+    assert_eq!(text, format!("Will send 2 · {} to {title}", options[1]));
+    h.press("Enter");
+    assert_eq!(h.card(), Some(Card::Sending));
+    h.feed(&[Key::Delivered(fid(ASK_NUMBERED))]);
+    assert_eq!(h.card().map(|c| c.text()), Some("sent · Down next".into()));
+    // Yes / no.
+    let h = staged(Scope::HostedYesNo, "n");
+    let text = h.card().unwrap().text();
+    assert!(text.starts_with("Will send n · No to "), "{text}");
+    // An object without a card, and a watched ask (§7.2: no "Will send").
+    assert_eq!(stage(Scope::Moving).card(), None);
+    assert_eq!(staged(Scope::AwayAsk, "Enter").card(), None);
+}
+
+/// T3, "until the item leaves": a sent item takes no answer before the delivery, whatever
+/// the screen shows; after it, the same question stays off and a new question of the
+/// same session is a new item.
+#[test]
+fn sent_item_is_off_until_it_leaves() {
+    let ask = |h: &mut Harness, q: &str| {
+        let i = h.at(ASK_YES_NO);
+        h.fx.meta[i].ask.as_mut().unwrap().question = q.into();
+    };
+    let mut fx = hosted_asks();
+    fx.state.stage_vm.advance = Advance::Off;
+    let mut h = Harness::new(Layout::Stage, fx);
+    h.feed(&evs("click y Enter"));
+    assert_eq!(answers(&h).len(), 1);
+    // Not delivered: a changed screen does not turn the keys on.
+    ask(&mut h, "Demo: another question?");
+    h.press("Esc y Enter");
+    assert_eq!(answers(&h).len(), 1);
+    assert!(locked(&h));
+    h.press("Esc");
+    // Delivered twice: one delivery. The new question is a new item.
+    h.feed(&[
+        Key::Delivered(fid(ASK_YES_NO)),
+        Key::Delivered(fid(ASK_YES_NO)),
+    ]);
+    assert_eq!(on_stage(&h), Some(fid(ASK_YES_NO)), "off: no advance");
+    h.press("n Enter");
+    assert_eq!(sent_bytes(&h), [Answer::Yes.bytes(), Answer::No.bytes()]);
+    // Delivered, the same question still on the screen: off.
+    h.feed(&[Key::Delivered(fid(ASK_YES_NO))]);
+    h.press("Esc y Enter");
+    assert_eq!(answers(&h).len(), 2);
+}
+
+/// The layers that take the keyboard (§9): `?`, `,`, `/`, `.`. While one is open no key
+/// answers; `Esc` closes it and is a non-text key.
+#[test]
+fn a_layer_takes_the_keyboard_and_esc_closes_it() {
+    let sc = Scope::HostedYesNo;
+    for (k, layer) in [
+        ("?", Layer::Help),
+        ("F1", Layer::Help),
+        (",", Layer::Menu),
+        ("Ctrl+p", Layer::Menu),
+        ("/", Layer::Find),
+        (".", Layer::DotList),
+    ] {
+        let mut h = staged(sc, &format!("y {k}"));
+        assert_eq!(h.fx.state.stage_vm.layer, Some(layer), "{k}");
+        assert_eq!(selection(&h), None, "{k}");
+        h.press("Enter y Enter n 1 Down Enter");
+        assert!(h.cmds.is_empty(), "{k}: {:?}", h.cmds);
+        assert_eq!(
+            on_stage(&h),
+            Some(fid(ASK_YES_NO)),
+            "{k}: Down moved the stage"
+        );
+        // The `.` list has no field: its stray text key locked the pane and closed it.
+        assert_eq!(locked(&h), layer == Layer::DotList, "{k}");
+        h.press("Esc");
+        assert_eq!(h.fx.state.stage_vm.layer, None, "{k}: Esc closes it");
+        h.press("Esc y Enter");
+        assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()], "{k}");
+    }
+    // The chord that opened it closes it; a lens chord replaces it.
+    let mut h = staged(sc, "? ?");
+    assert_eq!(h.fx.state.stage_vm.layer, None);
+    h.press("Ctrl+p Ctrl+p");
+    assert_eq!(h.fx.state.stage_vm.layer, None);
+    h.press(", Alt+S");
+    assert_eq!(h.fx.state.stage_vm.layer, None);
+    assert_eq!(h.fx.state.stage_vm.kind, StageKind::Lens);
+    // A click closes it.
+    let mut h = staged(sc, ",");
+    h.feed(&evs("click y Enter"));
+    assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()]);
+}
+
+/// §7.2: `Alt+Enter` does the same act as the away card's `Enter`: the page opens once,
+/// and the card's `Enter` is off afterwards. A chord is not held to T3.
+#[test]
+fn alt_enter_on_the_away_card_is_the_same_hand_off() {
+    let h = staged(Scope::AwayAsk, "r Alt+Enter Enter Esc Enter");
+    assert_eq!(opens(&h), 1, "{:?}", h.cmds);
+    assert!(!locked(&h));
+    assert!(answers(&h).is_empty());
+    // On a hosted session it opens no page.
+    assert_eq!(opens(&staged(Scope::HostedYesNo, "Alt+Enter")), 0);
 }

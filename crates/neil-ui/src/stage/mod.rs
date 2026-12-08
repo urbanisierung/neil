@@ -4,20 +4,25 @@
 //! This file is the stage reducer (PLAN phase 5, stage-spec §2 and §10): the state
 //! [`StageVm`] (`UiState::stage_vm`), the input [`Input`] and the entry [`event`].
 //!
-//! Task 5.2 (this state): what is on the stage and the way back. [`event`] dispatches by
-//! input and resolves every key through the registry ([`keys::Scope`]; no chord is written
-//! here). The stage actions are [`next`] (`Down`), [`back`] (`Esc` with nothing else to
-//! undo), [`open`] (a click on a row, a lens chord) and [`start`] (§2.3 steps 3 and 4).
+//! [`event`] dispatches by input and resolves every key through the registry
+//! ([`keys::Scope`]; no chord is written here). What is on the stage and the way back
+//! (task 5.2): [`next`] (`Down`), [`back`] (`Esc` with nothing else to undo), [`open`] (a
+//! click on a row, a lens chord) and [`start`] (§2.3 steps 3 and 4). The answer path
+//! (task 5.3) is [`answer`]: R1, T2, T3, T5, F1, F2, F4, the advance on delivery, and the
+//! layers that take the keyboard ([`Layer`]).
 //!
-//! Seams for the next tasks, all without effect today:
-//! - 5.3 answer path: [`key_on_pane`] (a bound key of the object: answer keys, `Enter`,
-//!   confirms), [`stray_key`] (an unbound key: T5 lock, T2), [`note_event`] (`prev` and
-//!   R1 for clicks and repeats), the layers that take the keyboard in [`scope`].
-//! - 5.4 holds: [`app_changed`] (after an app-driven change of the stage), the
-//!   `FocusGain`, `Delivered` and `Tick` arms of [`event`].
+//! One key-down, in this order ([`key`]): the selection ends (R1); a layer, a confirm or
+//! the lock takes the key if one is open; else the registry's action of the scope runs,
+//! or the key is a stray key. Last, the key becomes the "event before" (`prev`, T3).
+//!
+//! Seams for the next tasks, without effect today:
+//! - 5.4 holds: [`app_changed`] (after an app-driven change of the stage), the hold part
+//!   of the `FocusGain` arm, `Tick`, and the drop of a held key at the top of [`key`]
+//!   (a dropped key must set `prev` by [`answer::class`]: text unless non-text).
 //! - 5.5 queue order: `Down` does not mark the item skipped yet; the `Shift`+arrow keys
-//!   reach [`key_on_pane`].
+//!   only emit their overlay edit ([`answer::queue_order`]).
 pub mod age;
+pub mod answer;
 pub mod fit;
 pub mod keys;
 pub mod line;
@@ -25,10 +30,11 @@ pub mod queue;
 pub mod reach;
 
 use crate::{Cmd, KeyChord, Mode, ReduceCtx, UiState, shells::TermTab};
-use keys::{LensKind, ObjectKind, Scope, StageAction, act};
+pub use answer::{Card, CardNote, Layer, Sent};
+use keys::{FieldKind, LensKind, ObjectKind, Scope, StageAction, Stray, act};
 use neil_core::SessionId;
 use queue::{ItemKey, ItemKind};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 /// A hold lasts this long (§11): after an app-driven change of the stage and after a focus
 /// gain (F3).
@@ -166,6 +172,9 @@ pub struct PaneInput {
     /// The pane is locked (T5): the keys typed since the stray key, that key first.
     pub locked: Option<Vec<KeyChord>>,
     pub confirm: Option<Confirm>,
+    /// What the card says in the place of its status line after an `Enter` that sent
+    /// nothing (§17 rows 11 and 13).
+    pub note: Option<CardNote>,
 }
 
 /// A rectangle on the stage that shows one object (§2).
@@ -236,11 +245,17 @@ pub struct StageVm {
     pub back: Vec<StageSnapshot>,
     /// Text keys and `Enter` are dropped until this time of the reducer's clock (`now_ms`).
     pub hold_until: Option<i64>,
-    /// Items an answer was sent to (T3): their answer keys and `Enter` are off until the
-    /// item leaves, in every [`Advance`] mode, before and after delivery.
-    pub sent: BTreeSet<ItemKey>,
+    /// Items an answer was sent to, and away cards whose page was opened (T3): their
+    /// answer keys and `Enter` are off until the item leaves, in every [`Advance`] mode,
+    /// before and after delivery. See [`answer::forget_left`] for "leaves".
+    pub sent: BTreeMap<ItemKey, Sent>,
     /// `ui.advance`. Task 5.4 stores it in the prefs.
     pub advance: Advance,
+    /// A layer that has the keyboard: while it is open nothing answers (I1).
+    pub layer: Option<Layer>,
+    /// Neil's own act opened a page (F2): the next focus gain counts as a non-text event.
+    /// Any key or click before it ends the wait.
+    pub handed_off: bool,
 }
 
 impl StageVm {
@@ -317,16 +332,24 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
     if !matches!(ev, Input::Click(Click::Row(_))) && start(st) {
         app_changed(st, now_ms);
     }
+    answer::forget_left(st, ctx);
+    if matches!(ev, Input::Click(_)) {
+        // The pointer is the person: a layer closes, and a hand-off is over (F2).
+        if st.stage_vm.layer.is_some() {
+            st.stage_vm.layer = None;
+        }
+        end_hand_off(st);
+    }
     match ev {
         Input::Key {
             chord,
             typed,
             repeat,
-        } => key(st, chord, typed, repeat, ctx, now_ms),
+        } => key(st, chord, typed, repeat, ctx),
         Input::Click(Click::Row(id)) => {
-            if !open(st, ObjectRef::Session(id.clone())) {
-                note_event(st, PrevEvent::NonText);
-            }
+            open(st, ObjectRef::Session(id.clone()));
+            // F4, and R1: on the pane that has the focus now.
+            note_event(st, PrevEvent::NonText);
             vec![]
         }
         // Task 7.4 gives the keyboard to the terminal (T4); for T3 it is a click (F4).
@@ -334,8 +357,25 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
             note_event(st, PrevEvent::NonText);
             vec![]
         }
-        // Tasks 5.3 (F1, F2) and 5.4 (F3, the advance on delivery, the end of a hold).
-        Input::FocusGain | Input::FocusLoss | Input::Delivered(_) | Input::Tick => vec![],
+        // F1: a focus gain is no event for T3, `prev` stays. F2: after Neil's own
+        // hand-off it counts as a non-text event. Task 5.4 starts the hold here (F3).
+        Input::FocusGain => {
+            if st.stage_vm.handed_off {
+                st.stage_vm.handed_off = false;
+                if let Some(p) = st.stage_vm.pane_mut() {
+                    p.input.prev = PrevEvent::NonText;
+                }
+            }
+            vec![]
+        }
+        Input::Delivered(id) => {
+            if answer::delivered(st, id) {
+                app_changed(st, now_ms);
+            }
+            vec![]
+        }
+        // A focus loss changes nothing (F1). Task 5.4: the end of a hold.
+        Input::FocusLoss | Input::Tick => vec![],
     }
 }
 
@@ -422,13 +462,15 @@ pub fn back(st: &mut UiState, ctx: &ReduceCtx) -> bool {
     true
 }
 
-/// What has the keyboard, as a registry scope.
-///
-/// Task 5.3 adds the layers that take it (help, the menu, find, the `.` list, a field)
-/// and refines the ask kinds; a sent item (`StageVm::sent`) loses its answer keys there.
+/// What has the keyboard, as a registry scope: a terminal, else an open layer, else the
+/// confirm, the lock or the object of the pane in focus. A sent item (`StageVm::sent`)
+/// has lost its answer keys and its away-card `Enter` ([`object_kind`]).
 pub fn scope(st: &UiState, ctx: &ReduceCtx) -> Scope {
     if matches!(st.mode, Mode::Terminal { .. }) {
         return Scope::Terminal;
+    }
+    if let Some(l) = &st.stage_vm.layer {
+        return l.scope();
     }
     let Some(p) = st.stage_vm.pane() else {
         return Scope::Normal;
@@ -450,8 +492,24 @@ pub fn scope(st: &UiState, ctx: &ReduceCtx) -> Scope {
 }
 
 /// The kind and state of an object, from `reach` and the live screen (§2.1, §12.3). What
-/// cannot be read fails to the kind with fewer keys.
+/// cannot be read fails to the kind with fewer keys. An ask an answer was sent to, and an
+/// away card whose page was opened, is a session without answer keys until it leaves (T3).
 fn object_kind(st: &UiState, o: &ObjectRef, ctx: &ReduceCtx) -> ObjectKind {
+    let kind = live_kind(st, o, ctx);
+    let sent = |id: &SessionId| st.stage_vm.sent.contains_key(&answer::ask_key(id));
+    match (kind, o) {
+        (ObjectKind::HostedAskYesNo | ObjectKind::HostedAskNumbered, ObjectRef::Session(id))
+            if sent(id) =>
+        {
+            ObjectKind::HostedSession
+        }
+        (ObjectKind::WatchedAsk, ObjectRef::Session(id)) if sent(id) => ObjectKind::WatchedSession,
+        _ => kind,
+    }
+}
+
+/// [`object_kind`] before `StageVm::sent`: what the object is right now.
+fn live_kind(st: &UiState, o: &ObjectRef, ctx: &ReduceCtx) -> ObjectKind {
     let id = match o {
         ObjectRef::Session(id) => id,
         ObjectRef::Pr(_) => return ObjectKind::PullRequest,
@@ -476,16 +534,22 @@ fn object_kind(st: &UiState, o: &ObjectRef, ctx: &ReduceCtx) -> ObjectKind {
             ObjectKind::WatchedSession
         };
     }
-    let decision = ((ctx.has_decision)(id))
-        .then(|| (ctx.screen)(id))
-        .flatten()
-        .and_then(|s| crate::decision::extract(&s))
-        .filter(|d| d.pending);
-    match decision {
+    match answer::decision(id, ctx) {
         Some(d) if d.anchored => ObjectKind::HostedAskNumbered,
         Some(d) if d.options.is_empty() => ObjectKind::HostedAskYesNo,
         _ => ObjectKind::HostedSession,
     }
+}
+
+/// One key-down, as the parts of [`event`] read it.
+pub(crate) struct Press<'a> {
+    pub chord: &'a KeyChord,
+    /// The class of the key for T3 ([`answer::class`]).
+    pub class: PrevEvent,
+    /// The auto-repeat of a held key (F5).
+    pub repeat: bool,
+    /// The selection that was drawn when the key came; the key ended it (R1).
+    pub sel: Option<AnswerKey>,
 }
 
 /// One key-down: the registry says what the chord is in the scope that has the keyboard.
@@ -495,73 +559,116 @@ fn key(
     typed: Option<&str>,
     repeat: bool,
     ctx: &ReduceCtx,
-    now_ms: i64,
 ) -> Vec<Cmd> {
+    // A key before the focus came back: the page did not take the focus (F2).
+    end_hand_off(st);
     let scope = scope(st, ctx);
-    let Some(action) = scope.resolve(chord) else {
-        return stray_key(st, scope, chord, typed, repeat, now_ms);
+    let k = Press {
+        chord,
+        class: answer::class(scope, chord, typed),
+        repeat,
+        // R1: a selection lives for one key, whatever the key is (a repeat event too).
+        // `Enter` gets it here and sends it.
+        sel: (st.stage_vm.pane_mut()).and_then(|p| p.input.selection.take()),
     };
-    // F5: a repeat acts only where the registry says so. Task 5.3 gives it its class for
-    // T3 and lets it clear a selection.
-    if repeat && !action.repeats() {
+    let out = run_key(st, scope, &k, ctx);
+    // The key is the event before the next one (T3), on the pane that has the focus now.
+    if let Some(p) = st.stage_vm.pane_mut() {
+        p.input.prev = k.class;
+    }
+    out
+}
+
+fn run_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Vec<Cmd> {
+    let action = scope.resolve(k.chord);
+    if st.stage_vm.layer.is_some() {
+        layer_key(st, scope, action, k);
+        return vec![];
+    }
+    let Some(action) = action else {
+        answer::stray(st, scope, k);
+        return vec![];
+    };
+    // F5: a repeat acts only where the registry says so.
+    if k.repeat && !action.repeats() {
         return vec![];
     }
     if *action == act::NEXT_ITEM {
         next(st);
     } else if *action == act::BACK {
-        esc(st, ctx);
+        // `Esc` clears a selection first; with none it goes back (§6.2).
+        if k.sel.is_none() {
+            esc(st, ctx);
+        }
     } else if let Some(lens) = LensId::of_action(action) {
         open(st, ObjectRef::Lens(lens));
+    } else if let Some(layer) = Layer::opened_by(action) {
+        st.stage_vm.layer = Some(layer);
     } else {
-        return key_on_pane(st, scope, action, chord, ctx, now_ms);
+        return answer::on_pane(st, scope, action, k, ctx);
     }
     vec![]
 }
 
-/// `Esc`: back one layer (§12.1). The layers of a pane first (a confirm, the lock, a
-/// selection), then the way back. Task 5.3 owns the pane layers and `prev`.
+/// `Esc`: back one layer (§12.1). The layers of a pane first (a confirm, the lock), then
+/// the way back. A drawn selection and an open [`Layer`] are closed before this.
 fn esc(st: &mut UiState, ctx: &ReduceCtx) {
     if let Some(p) = st.stage_vm.pane_mut() {
         let i = &mut p.input;
-        if i.confirm.take().is_some() || i.locked.take().is_some() || i.selection.take().is_some() {
+        if i.confirm.take().is_some() || i.locked.take().is_some() || i.note.take().is_some() {
             return;
         }
     }
     back(st, ctx);
 }
 
-/// Seam of task 5.3 (and 5.5, 6.x): a key the scope binds to the object, the lens or the
-/// confirm in focus: answer keys and `Enter` (T3, R1), `a` and the `Shift` confirms, the
-/// queue-order keys, pane and facts keys. Nothing yet.
-fn key_on_pane(
-    _st: &mut UiState,
-    _scope: Scope,
-    _action: &'static StageAction,
-    _chord: &KeyChord,
-    _ctx: &ReduceCtx,
-    _now_ms: i64,
-) -> Vec<Cmd> {
-    vec![]
+/// A key while a [`Layer`] has the keyboard. Phase 5 models a layer as open or closed:
+/// `Esc` closes it, the chord that opened it closes it, another layer's chord and a lens
+/// chord replace it. Every other key is used up: text for its field, a row move, an
+/// `Enter` on a row that phases 6 and 10 give a meaning. Nothing here answers (I1).
+fn layer_key(st: &mut UiState, scope: Scope, action: Option<&'static StageAction>, k: &Press) {
+    let Some(layer) = st.stage_vm.layer else {
+        return;
+    };
+    let Some(action) = action else {
+        if k.repeat {
+        } else if layer == Layer::Help && Layer::opened_by_chord(k.chord) == Some(Layer::Help) {
+            st.stage_vm.layer = None;
+        } else if scope.stray() == Stray::Lock && k.class != PrevEvent::NonText {
+            // The `.` list has no field: a text key that is no key of it locks the pane.
+            st.stage_vm.layer = None;
+            answer::stray(st, scope, k);
+        }
+        return;
+    };
+    if k.repeat && !action.repeats() {
+        return;
+    }
+    if *action == act::BACK {
+        st.stage_vm.layer = None;
+    } else if let Some(l) = Layer::opened_by(action) {
+        st.stage_vm.layer = (l != layer).then_some(l);
+    } else if let Some(lens) = LensId::of_action(action) {
+        st.stage_vm.layer = None;
+        open(st, ObjectRef::Lens(lens));
+    }
 }
 
-/// Seam of task 5.3: a key the scope does not bind ([`keys::Stray`]): a text key locks
-/// the pane (T5), any key closes a confirm (T2); in a hold it is dropped (5.4). Nothing
-/// yet.
-fn stray_key(
-    _st: &mut UiState,
-    _scope: Scope,
-    _chord: &KeyChord,
-    _typed: Option<&str>,
-    _repeat: bool,
-    _now_ms: i64,
-) -> Vec<Cmd> {
-    vec![]
+/// An event that is no key still counts for T3 (`prev`) and ends a selection (R1): a
+/// click on a row, a click in the terminal (F4).
+fn note_event(st: &mut UiState, class: PrevEvent) {
+    if let Some(p) = st.stage_vm.pane_mut() {
+        p.input.selection = None;
+        p.input.prev = class;
+    }
 }
 
-/// Seam of task 5.3: an event that changed nothing on the stage still counts for T3
-/// (`prev`) and clears a selection (R1): a click on the row of the item on the stage, a
-/// click in the terminal. Nothing yet.
-fn note_event(_st: &mut UiState, _class: PrevEvent) {}
+/// A key or a click of the person ends the wait for the focus gain of a hand-off (F2).
+fn end_hand_off(st: &mut UiState) {
+    if st.stage_vm.handed_off {
+        st.stage_vm.handed_off = false;
+    }
+}
 
 /// Seam of task 5.4: the app changed the stage (not an act of the person): the hold of
 /// §11 starts here. Nothing yet.

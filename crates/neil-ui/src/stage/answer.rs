@@ -1,0 +1,542 @@
+//! The answer path of the stage reducer (stage-spec §6.2, §10, §11; PLAN task 5.3).
+//!
+//! An answer leaves in one way only (I1, I2): the pane in focus shows a hosted ask, one
+//! answer key that was a first key drew a selection (T3), and the very next key is
+//! `Enter` ([`enter`]). The guard is issued at that press. Everything else here keeps
+//! keys from being an answer: the class of a key ([`class`]), the lock ([`stray`], T5),
+//! the confirm (T2), the layers ([`Layer`]) and the items an answer was sent to
+//! ([`Sent`], [`forget_left`]).
+//!
+//! Readings (the choice that keeps the invariants):
+//! - **Not sent** clears the selection (§17 row 13, R1): an `Enter` is a key, and a
+//!   selection never outlives a key. The card says so until the next selection or `Esc`.
+//! - **Answered elsewhere**: `Enter` on a drawn selection whose item no longer asks sends
+//!   nothing and says so (§17 row 11); the note stays until `Esc` or until the pane
+//!   shows another item.
+//! - **A sent item** has no answer keys, so an answer key on it is a stray key and locks
+//!   (T5). Its `Enter` does nothing.
+//! - **An unbound `[` or `]`** (a pane without facts pages) is a text key that is no key
+//!   of the object: it locks (T5), although it is a safe key for T3.
+//! - **A digit beyond the options** selects nothing and does not lock: the digit is a key
+//!   of the card. It is a text key for T3.
+//! - **A repeat event** (F5) never acts, never locks and never closes a confirm (§11: a
+//!   confirm needs a new key-down); it ends a selection and counts as its class.
+//! - **Help** has no scope of its own in the registry: it reads its chords like the menu
+//!   panel (`Scope::Menu`), and every other key is used up.
+//!
+//! The answer keys `y` `n` `1`–`9` are named in [`answer_key`], the one place outside the
+//! registry: the registry binds them to one action (`answer_select`) and cannot say which
+//! answer a chord is.
+use super::{
+    Advance, AnswerKey, Confirm, FieldKind, ObjectKind, ObjectRef, Pane, Press, PrevEvent, Scope,
+    StageAction, Stray, act, keys, next,
+};
+use crate::{
+    Cmd, KeyChord, ReduceCtx, UiState,
+    decision::Decision,
+    model::{ClaudeLink, PrLink},
+};
+use neil_core::SessionId;
+use neil_orchestrator::OverlayEdit;
+use neil_runner::{Answer, MenuDigit};
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use super::queue::{ItemKey, ItemKind};
+
+/// The lock card shows what was typed; it keeps at most this many keys (T5).
+pub const LOCK_KEYS: usize = 32;
+/// `Shift+Down` snoozes for this long (§12.3).
+const SNOOZE_SECS: u32 = 3600;
+
+/// What the decision card says after an `Enter` that sent nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardNote {
+    /// §17 row 13: no guard at the press, or the selection is no option of the question
+    /// on the screen. Nothing left. The stage does not advance (§11).
+    NotSent,
+    /// §17 row 11: the item no longer asks. Nothing left.
+    AnsweredElsewhere,
+}
+
+/// A layer that takes the keyboard (§9): while one is open, no key answers (I1). Phase 5
+/// knows a layer as open or closed; its content comes with phases 6 and 10.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    /// `?`, `F1`.
+    Help,
+    /// `,`, `Ctrl+P`, `Ctrl+Shift+Space`: the panel with the find field (§9.6).
+    Menu,
+    /// `/`: find inside the pane, the filter of a lens.
+    Find,
+    /// `.`: the list of all actions.
+    DotList,
+}
+
+impl Layer {
+    /// The registry scope that reads the keys of the layer.
+    pub fn scope(self) -> Scope {
+        match self {
+            Layer::Help => Scope::Menu,
+            Layer::Menu => Scope::FindField,
+            Layer::Find => Scope::Field(FieldKind::Filter),
+            Layer::DotList => Scope::DotList,
+        }
+    }
+
+    /// The layer an action opens.
+    pub fn opened_by(a: &StageAction) -> Option<Layer> {
+        [
+            (&act::HELP, Layer::Help),
+            (&act::MENU, Layer::Menu),
+            (&act::FIND_IN_PANE, Layer::Find),
+            (&act::FILTER, Layer::Find),
+            (&act::ALL_ACTIONS, Layer::DotList),
+        ]
+        .into_iter()
+        .find_map(|(l, layer)| (l == a).then_some(layer))
+    }
+
+    /// The layer a chord opens where no layer and no object has the keyboard.
+    pub(super) fn opened_by_chord(c: &KeyChord) -> Option<Layer> {
+        Scope::Normal.resolve(c).and_then(Layer::opened_by)
+    }
+}
+
+/// An item an answer was sent to, or an away card whose page was opened (T3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sent {
+    /// The question it was sent to ([`ask_id`]); `0` for an away card.
+    pub ask: u64,
+    /// The backend reported the delivery (§11). An away card has no delivery: true.
+    pub delivered: bool,
+}
+
+/// The key of a session's ask in `StageVm::sent`. It does not come from the queue: a
+/// session that is out of the queue (snoozed, muted) can be on the stage and answered.
+pub fn ask_key(id: &SessionId) -> ItemKey {
+    ItemKey::new(ItemKind::Ask, id.as_str())
+}
+
+/// The pending question of a hosted session, from its live screen. `None`: not hosted
+/// here, no question, or one that cannot be answered now.
+pub fn decision(id: &SessionId, ctx: &ReduceCtx) -> Option<Decision> {
+    ((ctx.has_decision)(id))
+        .then(|| (ctx.screen)(id))
+        .flatten()
+        .and_then(|s| crate::decision::extract(&s))
+        .filter(|d| d.pending)
+}
+
+/// Which question this is, to tell it from the next one of the same session. In memory
+/// only; never `0`.
+fn ask_id(d: &Decision) -> u64 {
+    let mut h = DefaultHasher::new();
+    d.question.hash(&mut h);
+    for o in &d.options {
+        (o.number, &o.label).hash(&mut h);
+    }
+    h.finish() | 1
+}
+
+/// "Until the item leaves" (T3), for the session in the pane in focus (the only place
+/// `sent` is read for keys): the entry goes when the delivery was reported and
+/// - a hosted session shows no pending question, or another question; or
+/// - a session without a screen here is no ask of the queue and shows no decision.
+///
+/// Before the delivery nothing forgets the entry but [`not_delivered`]. What cannot be
+/// read keeps the entry: the answer keys stay off.
+pub(super) fn forget_left(st: &mut UiState, ctx: &ReduceCtx) {
+    let Some(ObjectRef::Session(id)) = st.stage_vm.pane().map(|p| &p.object) else {
+        return;
+    };
+    let key = ask_key(id);
+    let Some(sent) = st.stage_vm.sent.get(&key) else {
+        return;
+    };
+    if !sent.delivered {
+        return;
+    }
+    let stays = match (decision(id, ctx), (ctx.screen)(id)) {
+        (Some(d), _) => ask_id(&d) == sent.ask,
+        (None, Some(_)) => false,
+        (None, None) => st.stage.queue.items.iter().any(|i| i.key == key) || (ctx.has_decision)(id),
+    };
+    if !stays {
+        st.stage_vm.sent.remove(&key);
+    }
+}
+
+/// The backend delivered the answer to `id` (§11). `ui.advance = auto`: the next queue
+/// item comes into the pane that shows the answered one, when that pane has the focus;
+/// the answered item goes onto `back` (§6.5 rule 1). `key` and `off`: nothing moves.
+/// Returns whether the app changed the stage (the hold of §11 follows, task 5.4).
+///
+/// A delivery of nothing that was sent, and a second report, move nothing.
+pub(super) fn delivered(st: &mut UiState, id: &SessionId) -> bool {
+    let Some(sent) = st.stage_vm.sent.get_mut(&ask_key(id)) else {
+        return false;
+    };
+    if sent.delivered {
+        return false;
+    }
+    sent.delivered = true;
+    let vm = &st.stage_vm;
+    let on_stage =
+        (vm.pane()).is_some_and(|p| matches!(&p.object, ObjectRef::Session(s) if s == id));
+    vm.advance == Advance::Auto && on_stage && next(st)
+}
+
+/// The backend reports that the answer to `id` was not delivered (the screen changed
+/// between the press and the write): the item takes an answer again and its card says
+/// "Not sent". No advance (§11). The app calls it; no key does.
+pub fn not_delivered(st: &mut UiState, id: &SessionId) {
+    if st.stage_vm.sent.remove(&ask_key(id)).is_none() {
+        return;
+    }
+    let shows = |p: &&mut Pane| matches!(&p.object, ObjectRef::Session(s) if s == id);
+    if let Some(p) = st.stage_vm.panes.iter_mut().find(shows) {
+        p.input.selection = None;
+        p.input.note = Some(CardNote::NotSent);
+    }
+}
+
+/// The class of a key for T3 (§1). A text key types a character with no `Ctrl`, `Alt` or
+/// `Cmd` held; `typed` (what the window system made of the key) counts too, so a key
+/// with an unknown name that types is a text key. Safe keys: `[` `]` `,` `.` `/` `?`
+/// everywhere, `j` `k` `h` `l` `Space` in a lens.
+pub fn class(scope: Scope, chord: &KeyChord, typed: Option<&str>) -> PrevEvent {
+    let chorded = chord.ctrl || chord.alt || chord.meta;
+    let types = typed.is_some_and(|t| t.chars().any(|c| !c.is_control()));
+    if chorded || !(keys::is_text_key(chord) || types) {
+        return PrevEvent::NonText;
+    }
+    let key = chord.key.as_str();
+    let lens = scope.is_lens() && !chord.shift && ["j", "k", "h", "l", " "].contains(&key);
+    if lens || ["[", "]", ",", ".", "/", "?"].contains(&key) {
+        PrevEvent::Safe
+    } else {
+        PrevEvent::Text
+    }
+}
+
+/// T5: the pane is locked. The selection is gone (the key ended it), and `typed` is the
+/// first of the keys the lock card shows.
+fn lock(p: &mut Pane, typed: &KeyChord) {
+    p.input.selection = None;
+    p.input.locked = Some(vec![typed.clone()]);
+}
+
+/// A key the scope does not bind ([`keys::Stray`]).
+/// - On an object or in a lens: a text key locks the pane (T5); a key without text does
+///   nothing, but `Enter` on a drawn selection whose item no longer asks says "answered
+///   elsewhere".
+/// - In a confirm: the key closes it and is used up (T2).
+/// - In a locked pane: a text key is added to what the lock card shows.
+/// - In a field and in terminal focus: nothing here (phases 6 and 7).
+pub(super) fn stray(st: &mut UiState, scope: Scope, k: &Press) {
+    let Some(p) = st.stage_vm.pane_mut() else {
+        return;
+    };
+    // F5: a repeat event is no key-down.
+    if k.repeat {
+        return;
+    }
+    let text = k.class != PrevEvent::NonText;
+    match scope.stray() {
+        Stray::CloseAndConsume => p.input.confirm = None,
+        Stray::Nothing => {
+            if let Some(typed) = p
+                .input
+                .locked
+                .as_mut()
+                .filter(|t| text && t.len() < LOCK_KEYS)
+            {
+                typed.push(k.chord.clone());
+            }
+        }
+        Stray::Lock if text => lock(p, k.chord),
+        Stray::Lock => {
+            if k.sel.is_some() && is_answer_enter(k.chord) {
+                p.input.note = Some(CardNote::AnsweredElsewhere);
+            }
+        }
+        Stray::Text | Stray::Pty => {}
+    }
+}
+
+/// The chord that sends a selection on a hosted ask, by the registry.
+fn is_answer_enter(c: &KeyChord) -> bool {
+    Scope::Object(ObjectKind::HostedAskYesNo).resolve(c) == Some(&act::ANSWER_ENTER)
+}
+
+/// A key the scope binds to the object, the lens or the confirm in focus.
+pub(super) fn on_pane(
+    st: &mut UiState,
+    scope: Scope,
+    action: &'static StageAction,
+    k: &Press,
+    ctx: &ReduceCtx,
+) -> Vec<Cmd> {
+    let is = |a: &StageAction| action == a;
+    let Some(p) = st.stage_vm.pane_mut() else {
+        return vec![];
+    };
+    // T3: the event before this key was a non-text key or a safe key.
+    let first_key = p.input.prev != PrevEvent::Text;
+    let kind = scope.object_kind();
+    let session = match &p.object {
+        ObjectRef::Session(id) => Some(id.clone()),
+        _ => None,
+    };
+    if is(&act::CONFIRM_ACCEPT) {
+        // T1. The commit itself is phase 6: the confirm closes with no effect.
+        p.input.confirm = None;
+    } else if is(&act::FACTS_COLUMN) {
+        p.facts = !p.facts;
+    } else if is(&act::FACTS_PREV) {
+        p.facts_page = p.facts_page.saturating_sub(1);
+    } else if is(&act::FACTS_NEXT) {
+        p.facts_page = p.facts_page.saturating_add(1);
+    } else if is(&act::PAGE_UP) {
+        p.evidence_page = p.evidence_page.saturating_sub(1);
+    } else if is(&act::PAGE_DOWN) {
+        p.evidence_page = p.evidence_page.saturating_add(1);
+    }
+    let (Some(kind), Some(id)) = (kind, session) else {
+        return vec![];
+    };
+    if is(&act::ANSWER_SELECT) {
+        if !first_key {
+            lock(p, k.chord);
+        } else if let Some(key) = answer_key(kind, k.chord, &id, ctx) {
+            // I5: a digit, like `y` and `n`, only selects.
+            p.input.selection = Some(key);
+            p.input.note = None;
+        }
+    } else if is(&act::ANSWER_ENTER) {
+        return enter(st, kind, &id, k.sel, ctx);
+    } else if is(&act::AWAY_OPEN) {
+        if !first_key {
+            lock(p, k.chord);
+        } else {
+            return open_claude(st, &id, true, ctx);
+        }
+    } else if is(&act::OPEN_CLAUDE) {
+        // `Alt+Enter` does the same act as the away card's `Enter` (§7.2); a chord is
+        // not held to T3.
+        return open_claude(st, &id, kind == ObjectKind::WatchedAsk, ctx);
+    } else if is(&act::OPEN_ELSEWHERE) {
+        return open_pr(st, &id, ctx);
+    } else if is(&act::ARCHIVE) {
+        p.input.confirm = Some(Confirm::Archive);
+    } else {
+        return queue_order(action, &id, ctx);
+    }
+    vec![]
+}
+
+/// The answer a chord selects on this card. A yes / no ask has `y` `n`, a numbered ask
+/// its digits, never both; a digit beyond the options of the question on the screen
+/// selects nothing.
+fn answer_key(
+    kind: ObjectKind,
+    c: &KeyChord,
+    id: &SessionId,
+    ctx: &ReduceCtx,
+) -> Option<AnswerKey> {
+    match (kind, c.key.as_str()) {
+        (ObjectKind::HostedAskYesNo, "y") => Some(AnswerKey::Yes),
+        (ObjectKind::HostedAskYesNo, "n") => Some(AnswerKey::No),
+        (ObjectKind::HostedAskNumbered, d) => {
+            let n: u8 = d.parse().ok()?;
+            (decision(id, ctx)?.has_option(n)).then_some(AnswerKey::Option(n))
+        }
+        _ => None,
+    }
+}
+
+/// `Enter` on a hosted ask. It sends only a drawn selection (I2) that is an answer of the
+/// question on the screen now, through the guard issued at this press (§10). The item
+/// then takes no answer until it leaves (T3). The stage does not move: it advances on
+/// delivery ([`delivered`]).
+fn enter(
+    st: &mut UiState,
+    kind: ObjectKind,
+    id: &SessionId,
+    sel: Option<AnswerKey>,
+    ctx: &ReduceCtx,
+) -> Vec<Cmd> {
+    let Some(sel) = sel else {
+        return vec![];
+    };
+    let ask = decision(id, ctx);
+    let a = match (kind, sel, &ask) {
+        (ObjectKind::HostedAskYesNo, AnswerKey::Yes, Some(_)) => Some(Answer::Yes),
+        (ObjectKind::HostedAskYesNo, AnswerKey::No, Some(_)) => Some(Answer::No),
+        (ObjectKind::HostedAskNumbered, AnswerKey::Option(n), Some(d)) if d.has_option(n) => {
+            MenuDigit::new(n).map(Answer::Option)
+        }
+        _ => None,
+    };
+    let sent = (a.zip(ask.as_ref())).and_then(|(a, d)| Some((a, ask_id(d), (ctx.guard)(id)?)));
+    match sent {
+        Some((a, ask, guard)) => {
+            let sent = Sent {
+                ask,
+                delivered: false,
+            };
+            st.stage_vm.sent.insert(ask_key(id), sent);
+            vec![Cmd::Answer { guard, a }]
+        }
+        None => {
+            if let Some(p) = st.stage_vm.pane_mut() {
+                p.input.note = Some(CardNote::NotSent);
+            }
+            vec![]
+        }
+    }
+}
+
+/// The hand-off (§7.4): the session's page on claude.ai opens. Neil's own act takes the
+/// focus away, so the next focus gain counts as a non-text event (F2). With `card`, the
+/// away card's `Enter` is off from now on (T3). Setting the item aside is task 6.4.
+/// A session whose id makes no valid page address opens the session list of claude.ai
+/// (the card's `Enter` always opens a page of claude.ai, never anything else).
+fn open_claude(st: &mut UiState, id: &SessionId, card: bool, ctx: &ReduceCtx) -> Vec<Cmd> {
+    let Some(v) = (ctx.view)(id) else {
+        return vec![];
+    };
+    let link = crate::profiles::session_link(&v).unwrap_or_else(ClaudeLink::home);
+    st.stage_vm.handed_off = true;
+    if card {
+        let sent = Sent {
+            ask: 0,
+            delivered: true,
+        };
+        st.stage_vm.sent.insert(ask_key(id), sent);
+    }
+    vec![Cmd::OpenClaude {
+        link,
+        profile: crate::profiles::label_of(st, &v.profile),
+        by: v.profile,
+    }]
+}
+
+/// `o` on a hosted session: the page of its pull request. A hand-off for F2.
+fn open_pr(st: &mut UiState, id: &SessionId, ctx: &ReduceCtx) -> Vec<Cmd> {
+    let link =
+        (ctx.view)(id).and_then(|v| v.prs.first().and_then(|p| PrLink::new(&p.repo, p.number)));
+    match link {
+        Some(l) => {
+            st.stage_vm.handed_off = true;
+            vec![Cmd::OpenPr(l)]
+        }
+        None => vec![],
+    }
+}
+
+/// The queue-order keys of a session on the stage (§12.3): the overlay edit only. Task
+/// 5.5 owns the rest (the advance, `put_off`, `Ctrl+Z`). Any other action: nothing yet.
+pub(super) fn queue_order(action: &StageAction, id: &SessionId, ctx: &ReduceCtx) -> Vec<Cmd> {
+    let edit = if *action == act::SNOOZE {
+        OverlayEdit::Snooze(Some(SNOOZE_SECS))
+    } else if *action == act::PIN {
+        OverlayEdit::Pin(true)
+    } else if *action == act::MUTE {
+        OverlayEdit::Mute(true)
+    } else {
+        return vec![];
+    };
+    if !ctx.cfg.overlay.allow.iter().any(|a| a == edit.kind()) {
+        return vec![];
+    }
+    vec![Cmd::Overlay {
+        id: id.clone(),
+        edit,
+    }]
+}
+
+/// What the decision card of the pane in focus says in its status line (§6.2, §11, §17).
+/// Question and option text live here and on the card only: never in the Line, the strip
+/// or a notice (I10).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Card {
+    /// "Nothing selected. Nothing is sent yet."
+    Nothing,
+    /// A selection is drawn: what `Enter` will send, in full, and to which session.
+    WillSend {
+        key: AnswerKey,
+        /// `y · Yes`, `2 · Dedicated chart palette, 8 hues`.
+        what: String,
+        /// The session's title.
+        to: String,
+    },
+    /// Sent, not delivered yet. Answer keys are off.
+    Sending,
+    /// Delivered, and the stage did not move (`ui.advance` is `key` or `off`).
+    Sent,
+    NotSent,
+    AnsweredElsewhere,
+}
+
+impl Card {
+    /// The words of the status line. The key caps (`Enter` send, `Esc` clear) are chips.
+    pub fn text(&self) -> String {
+        match self {
+            Card::Nothing => "Nothing selected. Nothing is sent yet.".into(),
+            Card::WillSend { what, to, .. } => format!("Will send {what} to {to}"),
+            Card::Sending => "sent · not delivered yet".into(),
+            Card::Sent => "sent · Down next".into(),
+            Card::NotSent => "Not sent — the question on the screen changed while you \
+                              answered. Nothing was delivered. Select again."
+                .into(),
+            Card::AnsweredElsewhere => "Answered elsewhere. Nothing was sent from here.".into(),
+        }
+    }
+}
+
+/// The status line of the decision card in the pane in focus. `None`: the pane shows no
+/// session, or a session with no card state (it does not ask and nothing was sent).
+pub fn card(st: &UiState, ctx: &ReduceCtx) -> Option<Card> {
+    let p = st.stage_vm.pane()?;
+    let ObjectRef::Session(id) = &p.object else {
+        return None;
+    };
+    if let Some(note) = p.input.note {
+        return Some(match note {
+            CardNote::NotSent => Card::NotSent,
+            CardNote::AnsweredElsewhere => Card::AnsweredElsewhere,
+        });
+    }
+    let key = ask_key(id);
+    if let Some(sent) = st.stage_vm.sent.get(&key) {
+        return (sent.ask != 0).then_some(if sent.delivered {
+            Card::Sent
+        } else {
+            Card::Sending
+        });
+    }
+    let d = decision(id, ctx)?;
+    let Some(sel) = p.input.selection else {
+        return Some(Card::Nothing);
+    };
+    let what = match sel {
+        AnswerKey::Yes => "y · Yes".into(),
+        AnswerKey::No => "n · No".into(),
+        AnswerKey::Option(n) => {
+            // The parser's label is the row as drawn, `2. Label`.
+            let row = d.options.iter().find(|o| o.number == n);
+            let label = row.map_or("", |o| o.label.split_once(". ").map_or(&*o.label, |l| l.1));
+            format!("{n} · {label}")
+        }
+    };
+    let title = (st.stage.queue.items.iter())
+        .find(|i| i.key == key)
+        .map(|i| i.title.clone())
+        .or_else(|| (ctx.view)(id).map(|v| crate::rail::clean_title(&v.title)));
+    Some(Card::WillSend {
+        key: sel,
+        what,
+        to: title.unwrap_or_default(),
+    })
+}
