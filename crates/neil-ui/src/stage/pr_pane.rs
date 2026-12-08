@@ -1529,6 +1529,7 @@ mod tests {
                     title: String::new(),
                     repo: "acme/api".into(),
                     pr: Some(PrWhy::Review),
+                    why: None,
                 })
                 .collect(),
             ..Default::default()

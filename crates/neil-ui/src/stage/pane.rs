@@ -418,7 +418,8 @@ pub enum HeadTone {
 /// The head of a pane (§4.3), left to right.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaneHead {
-    /// `3 of 12` for a queue item, else the number of the pane.
+    /// `3 of 12` for a queue item (`1 of 2 Neil items` for a Neil item when two wait,
+    /// §17 row 9), else the number of the pane.
     pub position: String,
     /// The mark of a session.
     pub mark: Option<Mark>,
@@ -1206,7 +1207,9 @@ fn head(
         .map_or_else(String::new, |p| crate::profiles::label_of(st, p));
     PaneHead {
         position: match at {
-            Some(i) => format!("{} of {}", i + 1, items.len()),
+            // §17 row 9: two Neil items say `1 of 2 Neil items`.
+            Some(i) => crate::stage::other_items::neil_position(items, i)
+                .unwrap_or_else(|| format!("{} of {}", i + 1, items.len())),
             None => (st.stage_vm.focus + 1).to_string(),
         },
         mark,
@@ -2088,6 +2091,39 @@ mod tests {
         assert!(matches!(compact.blocks[1].block, Block::Terminal(_)));
     }
 
+    /// §6.1, §17 row 9: with two Neil items the head of each says `1 of 2 Neil items`;
+    /// every other item, and a Neil item alone, has its place in the queue.
+    #[test]
+    fn two_neil_items_say_which_of_them() {
+        let mut w = World::of(vec![], vec![]);
+        w.st.layout = crate::model::LayoutKind::Stage;
+        w.st.stage.told.restart = Some(NOW - 600);
+        w.st.stage.told.config = Some(NOW - 60);
+        w.st.resumable = vec![("s-left".parse().unwrap(), "Left over".into())];
+        assert!(crate::stage::other_items::feed(&mut w.st, NOW));
+        queue::refresh(&mut w.st, &[], NOW);
+        let head = |w: &mut World, o: ObjectRef| {
+            w.st.stage_vm.panes = vec![Pane::new(o, StageKind::Triage)];
+            w.st.stage_vm.focus = 0;
+            w.vm().head
+        };
+        let first = head(&mut w, ObjectRef::NeilItem("restart".into()));
+        assert_eq!(first.position, "1 of 2 Neil items");
+        assert_eq!((first.boxed, first.tone), (Some("NEIL"), HeadTone::Neutral));
+        assert_eq!(first.title, "Restart to apply the config");
+        let second = head(&mut w, ObjectRef::NeilItem("resume".into()));
+        assert_eq!(second.position, "2 of 2 Neil items");
+        let config = head(&mut w, ObjectRef::ConfigChange("config".into()));
+        assert_eq!(config.position, "3 of 3");
+        assert_eq!(config.boxed, Some("CONFIG CHANGE"));
+        // One Neil item: its place in the queue, as every item.
+        w.st.resumable.clear();
+        assert!(crate::stage::other_items::feed(&mut w.st, NOW));
+        queue::refresh(&mut w.st, &[], NOW);
+        let alone = head(&mut w, ObjectRef::NeilItem("restart".into()));
+        assert_eq!(alone.position, "1 of 2");
+    }
+
     /// §6 rule 4: every kind that is no session has the raised neutral head with the kind
     /// as the inverse boxed word, and no mark; `here because:` says why in words.
     #[test]
@@ -2103,6 +2139,7 @@ mod tests {
             title: format!("Demo item {id}"),
             repo: "acme/api".into(),
             pr,
+            why: None,
         };
         w.st.stage.extra = vec![
             ext(ItemKind::Pr, "acme/api#7", Some(PrWhy::Approve)),

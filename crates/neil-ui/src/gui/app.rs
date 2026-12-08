@@ -319,11 +319,20 @@ fn load_view(v: ViewId, mut ui: Signal<UiState>) {
                 crate::updates::on_feed_load(&mut w, f);
             }
             let prs = matches!(d, crate::views::ViewData::Prs(_));
+            let ledger = matches!(d, crate::views::ViewData::Ledger(_));
             w.hub.set(d);
             // Stage layout (stage-spec §3; PLAN 14.2): the watched pull requests of this
             // load are queue items. Pure over the loaded rows; the board read it asks
             // for makes the queue. Classic: `fed` gives nothing.
             if prs && let Some(extra) = crate::stage::pr_items::fed(&w) {
+                w.stage.extra = extra;
+                neil_core::activity::data_changed();
+            }
+            // The same for the runs of the Feed load and a limit of the Ledger load
+            // (`stage::other_items`; PLAN 14.4).
+            if (feed || ledger)
+                && let Some(extra) = crate::stage::other_items::fed(&w, now())
+            {
                 w.stage.extra = extra;
                 neil_core::activity::data_changed();
             }
@@ -1015,6 +1024,8 @@ fn Main() -> Element {
             let (mut typed_seen, mut typed_at) = (String::new(), std::time::Instant::now());
             let mut last_tick = std::time::Instant::now();
             let mut applied_seen = super::cfg_applied();
+            // (restart needed, a config change by Claude waits) as last told to the stage.
+            let mut told_seen = (false, false);
             // Hub views: load each once, then reload one when the app says its data changed;
             // remember the view on screen.
             let mut views_rx = super::hub().map(|x| x.changed.subscribe());
@@ -1214,6 +1225,29 @@ fn Main() -> Element {
                 {
                     cfg_edit_changed.set(c);
                 }
+                // Stage layout (stage-spec §3; PLAN 14.4): what only the shell knows of the
+                // config is told to the queue's sources when it changed (an edge, so the
+                // demo's seed stays): a restart is needed (a Neil item), a change by Claude
+                // waits for keep or discard (a config item). The board read feeds them.
+                {
+                    let is = (
+                        cfg_status.peek().restart_needed,
+                        cfg_edit.peek().is_some() && *cfg_edit_changed.peek(),
+                    );
+                    if is != told_seen {
+                        told_seen = is;
+                        let at = |on: bool, was: Option<i64>| on.then(|| was.unwrap_or_else(now));
+                        let told = ui.peek().stage.told;
+                        let new = crate::stage::other_items::Told {
+                            restart: at(is.0, told.restart),
+                            config: at(is.1, told.config),
+                        };
+                        if new != told {
+                            ui.write().stage.told = new;
+                            neil_core::activity::data_changed();
+                        }
+                    }
+                }
                 // Without the file watcher (or with a rule on session age) the board and the
                 // config status are read every second, as before P5.
                 let poll = !neil_core::activity::data_watch() || h.orch.rules().uses_age;
@@ -1238,6 +1272,10 @@ fn Main() -> Element {
                         safe_open.set(false);
                     }
                     ui.write().safe_mode = sm;
+                    // Stage layout: safe mode is a Neil item; the board read feeds it.
+                    if ui.peek().layout == crate::model::LayoutKind::Stage {
+                        neil_core::activity::data_changed();
+                    }
                     cfg_status.set(now);
                     // The file changed: the setup status follows.
                     sh.refresh();
@@ -1456,6 +1494,13 @@ fn Main() -> Element {
                         // The pull requests of the last load (`stage::pr_items`): here
                         // too, for a layout or profile change since; written on a change.
                         let fed = crate::stage::pr_items::fed(&ui.peek());
+                        if let Some(extra) = fed {
+                            ui.write().stage.extra = extra;
+                        }
+                        // Runs, a config change and Neil items (`stage::other_items`):
+                        // from the state as this read left it (`resumable`, `safe_mode`,
+                        // the integrations, what the shell told). Written on a change.
+                        let fed = crate::stage::other_items::fed(&ui.peek(), now());
                         if let Some(extra) = fed {
                             ui.write().stage.extra = extra;
                         }

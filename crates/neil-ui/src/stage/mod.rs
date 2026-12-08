@@ -69,6 +69,8 @@ pub mod lens;
 pub mod line;
 pub mod menu;
 pub mod old_keys;
+/// Workflow runs, config changes by Claude and Neil items as queue items (PLAN 14.4).
+pub mod other_items;
 /// The pane view-model (PLAN phase 7; §4.3, §4.4, §6): head, blocks, cards, the action
 /// row and what the stage body shows ([`pane::screen`]).
 pub mod pane;

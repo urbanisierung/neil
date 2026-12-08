@@ -2367,6 +2367,25 @@ pub async fn run() -> Result<ExitCode> {
                 s.opened.insert(aside.clone(), now - 100);
             })
         });
+    // `NEIL_DEMO_NEIL=1` (stage shots of the other queue kinds, stage-spec §6.1, §17 row 9):
+    // the window's first state says what the shell would tell the queue's sources
+    // (`stage::other_items::Told`): the config file changed 3 h ago and a restart applies it
+    // (a Neil item), and "Configure with Claude" left a change 20 min ago that waits for keep
+    // or discard (a config item). With it the integrations fixture is on too, so one
+    // integration that needs the person is the second Neil item. The failed run of the
+    // seeded `wf_runs` is a run item in every stage demo. Demo data only.
+    let stage_seed = match (std::env::var_os("NEIL_DEMO_NEIL"), stage_seed) {
+        (None, seed) => seed,
+        (Some(_), seed) => Some(Arc::new(
+            move |s: &mut neil_ui::stage::queue::StageData, now: i64| {
+                if let Some(f) = seed.as_ref() {
+                    f(s, now);
+                }
+                s.told.restart = Some(now - 3 * 3600);
+                s.told.config = Some(now - 20 * 60);
+            },
+        ) as Arc<neil_ui::gui::StageSeedFn>),
+    };
     let anu_file = dir.join("anu.toml");
     std::fs::write(&anu_file, ANU_TOML)?;
     let (schedules, schedule) = demo_schedules();
@@ -3273,7 +3292,10 @@ fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> 
 /// written, opened or sent; no keychain, no network.
 #[cfg(feature = "gui")]
 fn demo_integrations() -> Option<neil_ui::gui::IntegrationsHooks> {
-    let v = std::env::var("NEIL_DEMO_INTEGRATIONS").ok()?;
+    // `NEIL_DEMO_NEIL` turns the fixture on as well: its reports give the stage a Neil item.
+    let v = std::env::var("NEIL_DEMO_INTEGRATIONS")
+        .ok()
+        .or_else(|| std::env::var_os("NEIL_DEMO_NEIL").map(|_| "mixed".to_string()))?;
     let start = match v.as_str() {
         "mixed" | "" => None,
         id => Some(Some(neil_core::integrations::Id::parse(id)?)),

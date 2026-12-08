@@ -153,6 +153,7 @@ fn queued(kind: ItemKind, id: &str, since: i64, watched: bool) -> QueueItem {
         title: format!("Title {id}"),
         repo: "acme/web".into(),
         pr: None,
+        why: None,
     }
 }
 

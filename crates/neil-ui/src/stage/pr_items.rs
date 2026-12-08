@@ -107,6 +107,7 @@ pub fn items(d: &prs::Data, profile: &str, prev: &[ExtItem]) -> Vec<ExtItem> {
             title: w.title.clone(),
             repo: w.repo.clone(),
             pr: Some(why),
+            why: None,
             id,
         });
     }
@@ -208,6 +209,7 @@ mod tests {
             title: id.into(),
             repo: String::new(),
             pr: None,
+            why: None,
         }
     }
 

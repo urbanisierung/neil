@@ -39,12 +39,14 @@
 //!   others. A pinned ask ranks before every unpinned item that is not a Neil item.
 //! - **Non-session kinds** (Neil item, pull request, run, config change) come from outside
 //!   as [`ExtItem`]. Pull requests are fed from the loaded `pr_watch` rows
-//!   (`stage::pr_items`, phase 14.2); every count is of what the queue holds.
+//!   (`stage::pr_items`, phase 14.2); runs, config changes and Neil items from the state
+//!   (`stage::other_items`, phase 14.4); every count is of what the queue holds.
 //! - `AskKind::RunLocally` cannot be derived from a `SessionView` today: not produced yet.
 use crate::{
     model::UiState,
     rail::{Bucket, Fact, Facts},
     stage::{
+        other_items::Why,
         pr_items::PrWhy,
         reach::{self, Answer, Reach, ReachMap},
     },
@@ -134,6 +136,9 @@ pub struct QueueItem {
     pub repo: String,
     /// For a pull request: why it waits (`stage::pr_items`); `None` when not known.
     pub pr: Option<PrWhy>,
+    /// For a run, a config change and a Neil item: why it waits (`stage::other_items`);
+    /// `None` when not known.
+    pub why: Option<Why>,
 }
 
 impl QueueItem {
@@ -402,17 +407,18 @@ pub fn why_here(i: &QueueItem, now: i64) -> String {
 
 /// The `what it needs` of a row: a session's reason from the fixed list ([`Reason`], never
 /// the question; I10), else a fixed word of the kind; a pull request says which of the three
-/// of §3 it is (`ready to approve`, `to review`, `yours, ready to merge`). `f`: the rail's
-/// fact of the session.
+/// of §3 it is (`ready to approve`, `to review`, `yours, ready to merge`); a run, a config
+/// change and a Neil item say their reason (`other_items::Why`). `f`: the rail's fact of
+/// the session.
 pub fn needs_words(i: &QueueItem, f: Option<&Fact>, now: i64) -> String {
     match (i.kind, f) {
         (ItemKind::Ask | ItemKind::Stuck, Some(f)) => reason(f, i.ask, None).words(i.watched, now),
         (ItemKind::Ask, None) => "asks a question".into(),
         (ItemKind::Stuck, None) => "stuck".into(),
         (ItemKind::Pr, _) => i.pr.map_or("review and approve", PrWhy::words).into(),
-        (ItemKind::Run, _) => "failed or wants review".into(),
-        (ItemKind::Config, _) => "config change by Claude".into(),
-        (ItemKind::Neil, _) => "needs you in Neil".into(),
+        (ItemKind::Run, _) => i.why.map_or("failed or wants review", Why::words).into(),
+        (ItemKind::Config, _) => i.why.map_or("config change by Claude", Why::words).into(),
+        (ItemKind::Neil, _) => i.why.map_or("needs you in Neil", Why::words).into(),
     }
 }
 
@@ -485,6 +491,8 @@ pub struct ExtItem {
     pub repo: String,
     /// For a pull request: to approve, to review, or mine and ready (`stage::pr_items`).
     pub pr: Option<PrWhy>,
+    /// For a run, a config change and a Neil item: the reason (`stage::other_items`).
+    pub why: Option<Why>,
 }
 
 /// Everything the queue is computed from.
@@ -585,6 +593,9 @@ pub struct StageData {
     pub stale_days: Option<u32>,
     /// Neil items, pull requests, runs and config changes (fed from phase 14 on).
     pub extra: Vec<ExtItem>,
+    /// What the shell told of the config (`stage::other_items`): a restart is needed, a
+    /// change by Claude waits.
+    pub told: crate::stage::other_items::Told,
     /// Written by [`refresh`] only when the value changed.
     pub queue: Arc<Queue>,
     /// The all-clear stage was in front of the person (§17): the queue was empty after a
@@ -827,6 +838,7 @@ fn scan(input: &QueueInput, collect: bool) -> (Vec<QueueItem>, Counts, Counts, T
             title: crate::rail::clean_title(&v.title),
             repo: v.facts.repo.clone().unwrap_or_default(),
             pr: None,
+            why: None,
         });
     }
     for e in input.extra.iter().filter(|e| !e.kind.session()) {
@@ -856,6 +868,7 @@ fn scan(input: &QueueInput, collect: bool) -> (Vec<QueueItem>, Counts, Counts, T
             title: e.title.clone(),
             repo: e.repo.clone(),
             pr: e.pr.filter(|_| e.kind == ItemKind::Pr),
+            why: e.why.filter(|w| w.kind() == e.kind),
         });
     }
     (items, shown, all, tally)

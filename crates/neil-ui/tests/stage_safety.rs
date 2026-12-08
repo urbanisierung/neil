@@ -2383,6 +2383,7 @@ impl Other {
             title: title.into(),
             repo: repo.into(),
             pr: None,
+            why: None,
         };
         for w in &prs_data().watched {
             let id = format!("{}#{}", w.repo, w.number);
@@ -5689,6 +5690,163 @@ fn counts_agree_stage() {
         assert_eq!(one, fx.counted(), "seed {seed}");
         counts_hold(&fx, &format!("seed {seed}"));
     }
+}
+
+/// I16 with all kinds (PLAN phase 14 "`counts_agree` with all kinds"): on every seeded
+/// variation, with the fixture's pull requests and the runs, config change and Neil items
+/// fed from their sources (`stage::other_items`), the relations of §3.1 hold, the Line
+/// prints every kind once from the one count function, Neil items are counted first, and
+/// each filter keeps the relations.
+#[test]
+fn counts_agree_all_kinds() {
+    use neil_ui::stage::line::line_vm;
+    use neil_ui::stage::other_items;
+    use neil_ui::stage::queue::{self, ItemKind as K};
+    use neil_ui::updates::RunResult;
+    let mut seen = BTreeSet::new();
+    for seed in 0..120u64 {
+        let mut fx = variation(seed);
+        let what = format!("seed {seed}");
+        let now = fx.now;
+        let before = fx.state.stage.queue.counts;
+        let mut rng = Rng::new(seed ^ 0x5eed);
+        // The sources: some runs (some of them wait), now and then a config change, and
+        // 0 to 5 Neil items.
+        let st = &mut fx.state;
+        st.layout = neil_ui::model::LayoutKind::Stage;
+        let n_runs = rng.below(6);
+        st.hub.data.feed.runs = (0..n_runs)
+            .map(|i| RunResult {
+                id: format!("run-{i}"),
+                workflow: format!("workflow-{}", rng.below(4)),
+                status: ["failed", "dry-run", "ok", "running"][rng.below(4)].into(),
+                started: now - 100 * (i as i64 + 1),
+                ended: Some(now - 100 * (i as i64 + 1) + 50),
+                ..Default::default()
+            })
+            .collect();
+        st.stage.told.config = (rng.below(2) == 0).then_some(now - 900);
+        st.stage.told.restart = (rng.below(2) == 0).then_some(now - 60);
+        if rng.below(3) == 0 {
+            st.safe_mode = Some(Default::default());
+        }
+        if rng.below(2) == 0 {
+            st.resumable = vec![("s-left".parse().unwrap(), "Left over".into())];
+        }
+        if rng.below(2) == 0 {
+            st.integrations = Some(neil_ui::integrations::HubInfo {
+                need_you: 1,
+                statuses: vec![(
+                    neil_core::integrations::Id::Slack,
+                    neil_core::integrations::Status::NeedsSetup,
+                )],
+                hidden: false,
+            });
+        }
+        let fed = other_items::items(st, &[], now);
+        let want = |k: K| fed.iter().filter(|e| e.kind == k).count();
+        other_items::feed(st, now);
+        queue::refresh(st, &fx.views, now);
+
+        let holds = |st: &UiState, what: &str| {
+            let q = &st.stage.queue;
+            let c = q.counts;
+            assert_eq!(
+                c.total,
+                c.neil + c.asks + c.stuck + c.prs + c.runs + c.config,
+                "{what}: total = Neil items + asks + stuck + PRs + runs + config"
+            );
+            assert_eq!(c.total, q.items.len(), "{what}: = the queue length");
+            assert_eq!(
+                c.sessions,
+                c.asks + c.stuck + c.moving + c.review + c.quiet + c.opened,
+                "{what}"
+            );
+            for k in [K::Neil, K::Ask, K::Stuck, K::Pr, K::Run, K::Config] {
+                let n = q.items.iter().filter(|i| i.kind == k).count();
+                let counted = match k {
+                    K::Neil => c.neil,
+                    K::Ask => c.asks,
+                    K::Stuck => c.stuck,
+                    K::Pr => c.prs,
+                    K::Run => c.runs,
+                    K::Config => c.config,
+                };
+                assert_eq!(n, counted, "{what}: {k:?}");
+            }
+            // Neil items are first (no item was skipped here), in the order of their age.
+            let neil: Vec<&queue::QueueItem> = q.items.iter().take(c.neil).collect();
+            assert!(neil.iter().all(|i| i.kind == K::Neil), "{what}");
+            assert!(neil.windows(2).all(|w| w[0].since <= w[1].since), "{what}");
+            assert_eq!(other_items::others_wait(q), c.total - c.neil, "{what}");
+            // The Line: every kind once, Neil first and only when there is one; the
+            // printed kinds add up to the total, and `next` with `+n` too.
+            let vm = line_vm(st, None, None);
+            let mut kinds: Vec<K> = vm.kinds.iter().map(|k| k.kind).collect();
+            assert_eq!(
+                kinds.first() == Some(&K::Neil),
+                c.neil > 0,
+                "{what}: {kinds:?}"
+            );
+            kinds.retain(|k| *k != K::Neil);
+            assert_eq!(
+                kinds,
+                [K::Ask, K::Stuck, K::Pr, K::Run, K::Config],
+                "{what}"
+            );
+            assert_eq!(
+                vm.kinds.iter().map(|k| k.n).sum::<usize>(),
+                c.total,
+                "{what}"
+            );
+            assert!(vm.kinds.iter().all(|k| k.dim == (k.n == 0)), "{what}");
+            assert_eq!(vm.total, c.total, "{what}");
+            assert_eq!(vm.next.len() + vm.next_more, c.total, "{what}: next and +n");
+            c
+        };
+        let c = holds(&fx.state, &what);
+        assert_eq!(
+            (c.neil, c.runs, c.config),
+            (want(K::Neil), want(K::Run), want(K::Config)),
+            "{what}: what the sources gave"
+        );
+        assert!(c.neil <= 5 && c.config <= 1, "{what}");
+        assert_eq!(
+            (c.asks, c.stuck, c.prs, c.sessions, c.opened),
+            (
+                before.asks,
+                before.stuck,
+                before.prs,
+                before.sessions,
+                before.opened
+            ),
+            "{what}: the sessions and the pull requests stay"
+        );
+        seen.insert((c.neil, c.runs, c.config));
+
+        // `here`: every kind that is no session stays; the relations hold.
+        fx.state.stage.here_only = true;
+        queue::refresh(&mut fx.state, &fx.views, now);
+        let h = holds(&fx.state, &format!("{what}, here"));
+        assert_eq!(
+            (h.neil, h.prs, h.runs, h.config),
+            (c.neil, c.prs, c.runs, c.config),
+            "{what}: here keeps them"
+        );
+        // A profile nobody has: everything is hidden, and counted hidden.
+        fx.state.stage.here_only = false;
+        fx.state.stage.profile = Some("nobody".into());
+        queue::refresh(&mut fx.state, &fx.views, now);
+        let p = holds(&fx.state, &format!("{what}, profile"));
+        assert_eq!(p.total, 0, "{what}");
+        assert_eq!(fx.state.stage.queue.hidden, c.total, "{what}");
+        assert_eq!(fx.state.stage.queue.all, c, "{what}");
+    }
+    assert!(seen.len() > 20, "the variations do not vary: {seen:?}");
+    assert!(
+        seen.iter().any(|s| s.0 >= 2),
+        "two Neil items at least once"
+    );
 }
 
 // ---------------------------------------------------------------------------------------
@@ -9927,6 +10085,7 @@ fn last_stage_round_trips_and_the_start_follows_the_order() {
         title: "Demo Neil item".into(),
         repo: String::new(),
         pr: None,
+        why: None,
     });
     queue_order(&mut h);
     h.feed(&[Key::Advance(0)]);

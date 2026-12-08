@@ -339,6 +339,7 @@ pub fn extras(prs: &[PrItem], runs: &[RunItem], config: &[ConfigItem]) -> Vec<Ex
         title: title.into(),
         repo: repo.into(),
         pr: None,
+        why: None,
     };
     let mut out = Vec::new();
     out.extend(
