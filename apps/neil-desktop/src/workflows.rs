@@ -298,7 +298,9 @@ impl Host for WfHost {
             GhWrite::Comment { pr, body } => {
                 let p = Self::pr(pr)?;
                 self.permitted(&p, GhAction::Comment)?;
-                let snap = self.gh.snapshot(&p).await.map_err(|e| e.to_string())?;
+                let me = neil_github::pr_watch::login(self.gh.runner())
+                    .await
+                    .ok_or("GitHub login unknown (gh auth status)")?;
                 let body = Body::new(body).map_err(|e| e.to_string())?;
                 WriteOp {
                     name: "wf:comment".into(),
@@ -310,7 +312,10 @@ impl Host for WfHost {
                     verify: Verify::GhPrLastCommentMatches {
                         sha256: body_sha256(body.as_str()),
                     },
-                    expect: Precondition::CommentCount(snap.comments),
+                    expect: Precondition::NoCommentByMe {
+                        login: me,
+                        sha256: body_sha256(body.as_str()),
+                    },
                 }
             }
             GhWrite::Approve { pr } => {

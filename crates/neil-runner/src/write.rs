@@ -37,6 +37,13 @@ pub enum Precondition {
         head: String,
         me: String,
     },
+    /// Comment: `login` has not already posted a comment with this body hash (read right
+    /// before the write, over every comment). A hit means another machine got there first:
+    /// the journal says `Verified` and nothing is written.
+    NoCommentByMe {
+        login: String,
+        sha256: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,8 +138,23 @@ impl<E: Exec> Runner<E> {
             Precondition::ApproveReady { head, me } => {
                 return self.approve_ready(pr, &v, head, me).await;
             }
+            Precondition::NoCommentByMe { login, sha256 } => {
+                return Ok(Self::comment_by(&v, login, sha256)?
+                    .then(|| "comment already posted".into()));
+            }
         };
         Ok((!ok).then(|| "precondition mismatch".into()))
+    }
+
+    /// True when `login` already has a comment whose body hashes to `sha256`.
+    fn comment_by(v: &Value, login: &str, sha256: &str) -> Result<bool, String> {
+        let a = v["comments"].as_array().ok_or("missing comments")?;
+        Ok(a.iter().any(|c| {
+            c["author"]["login"]
+                .as_str()
+                .is_some_and(|l| l.eq_ignore_ascii_case(login))
+                && c["body"].as_str().is_some_and(|b| body_sha256(b) == sha256)
+        }))
     }
 
     /// The auto-merge gate ([`Precondition::ApprovedAndGreen`]). `Ok(None)` ⇒ may be enabled.
@@ -269,6 +291,11 @@ impl<E: Exec> Runner<E> {
                 if body_sha256(body.as_str()) != *sha256 {
                     return Err("verify hash does not match body".into());
                 }
+                if let Precondition::NoCommentByMe { login, sha256: ps } = &op.expect
+                    && (login.is_empty() || ps != sha256)
+                {
+                    return Err("comment dedup needs a login and the same hash".into());
+                }
             }
             (Shape::GhPrAutoMerge { .. }, Verify::GhPrAutoMergeEnabled) => {
                 if !matches!(op.expect, Precondition::ApprovedAndGreen { .. }) {
@@ -329,6 +356,10 @@ impl<E: Exec> Runner<E> {
 
         match self.precondition_holds(&pr, &op.expect).await {
             Ok(None) => {}
+            Ok(Some(_)) if matches!(op.expect, Precondition::NoCommentByMe { .. }) => {
+                rec(&WriteState::Verified);
+                return WriteOutcome::Verified;
+            }
             Ok(Some(why)) => return fail(why),
             Err(e) => return fail(format!("precondition read failed: {e}")),
         }
