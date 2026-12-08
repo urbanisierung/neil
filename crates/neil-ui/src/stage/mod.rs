@@ -53,6 +53,7 @@ pub mod queue;
 pub mod reach;
 pub mod recover;
 
+use crate::termkeys::{StageRoute, stage_route};
 use crate::{Cmd, KeyChord, Mode, ReduceCtx, UiState, lineedit::LineEdit, shells::TermTab};
 pub use answer::{Card, CardNote, Dialog, Layer, Sent};
 pub use commit::{confirm_text, open_dialog};
@@ -486,7 +487,8 @@ pub struct StageVm {
     /// (`Cmd::CloudCheck`): the one limiter of `r` and the window focus (I20).
     pub cloud_checked: Option<i64>,
     /// `Ctrl+Enter` came in terminal focus and was held back (§12.2, I21): the strip says
-    /// why until the next key.
+    /// why until the next key. Set only in terminal focus; the next key-down of any
+    /// kind, and leaving the terminal, clear it.
     pub commit_held: bool,
     /// The chosen row of the open `.` list, an index into [`dot_rows`]. `None`: no row is
     /// chosen (the list opens like that), `Enter` does nothing.
@@ -926,8 +928,20 @@ fn key(
     // A key before the focus came back: the page did not take the focus (F2).
     end_hand_off(st);
     let scope = scope(st, ctx);
+    // §12.2, I21: `Ctrl+Enter` in terminal focus is held back, in every tab. The window
+    // did not write it (`termkeys::stage_route`); here the strip notice flag is set and
+    // nothing else happens, a repeat event included. Any other key ends the notice, and
+    // with the keys at Neil there is none.
+    let in_terminal = scope == Scope::Terminal;
+    let held_back = in_terminal && stage_route(chord) == StageRoute::HeldBack;
+    if st.stage_vm.commit_held != held_back {
+        st.stage_vm.commit_held = held_back;
+    }
+    if held_back {
+        return vec![];
+    }
     let class = answer::class(scope, chord, typed);
-    if st.stage_vm.hold_until.is_some() && held(chord, class) {
+    if !in_terminal && st.stage_vm.hold_until.is_some() && held(chord, class) {
         drop_key(st, class, now_ms);
         return vec![];
     }
@@ -1096,8 +1110,14 @@ fn app_changed(st: &mut UiState, now_ms: i64) {
 /// `Esc`, chords (`Ctrl+Z`, `Ctrl+Enter`, `Alt+…`) and the other keys without text
 /// (`Down`, `Tab`, the arrows) are live.
 ///
-/// Reading: `Shift+Enter` is an `Enter` here; in every scope, a layer, a field and
-/// terminal focus too (F3 says "after every focus gain").
+/// Readings: `Shift+Enter` is an `Enter` here, in every scope where Neil has the keys, a
+/// layer and a field too (F3 says "after every focus gain"). In terminal focus no key is
+/// held: §8.1 and §12.2 give every key but the reserved chords to the PTY, the window
+/// routes it before the reducer sees it (`termkeys::stage_route`), and the reserved
+/// chords are chords, which F3 never holds. The keyboard is there by the person's own
+/// act (I11), and the hold changes neither that nor I21. The hold still runs by the
+/// clock, so it is on for Neil's keys when the person leaves the terminal inside it; a
+/// key the PTY got is not a dropped key and does not restart it.
 fn held(chord: &KeyChord, class: PrevEvent) -> bool {
     let enter = chord.key == "enter" && !(chord.ctrl || chord.alt || chord.meta);
     class != PrevEvent::NonText || enter
@@ -1155,6 +1175,8 @@ fn leave_terminal(st: &mut UiState) -> bool {
     let had = matches!(st.mode, Mode::Terminal { .. });
     if had {
         st.mode = Mode::Normal;
+        // The strip notice of a held-back `Ctrl+Enter` is about terminal focus (§12.2).
+        st.stage_vm.commit_held = false;
     }
     had
 }

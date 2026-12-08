@@ -42,9 +42,23 @@ pub struct ShellTab {
     pub ended: bool,
     /// Commands typed here are recorded in the session's history (the dot on the tab).
     pub recording: bool,
-    /// A job runs in the shell (it is not idle at its prompt). A view-model the terminal
-    /// backend feeds; the stage reads it for `Alt+X` (stage-spec §10), never a PTY handle.
-    pub job: bool,
+    /// Whether a job runs in the shell. A view-model the terminal backend feeds; the stage
+    /// reads it for `Alt+X` (stage-spec §10), never a PTY handle.
+    pub job: Job,
+}
+
+/// What the terminal backend says about a shell's foreground job. Until it says
+/// something the state is not known, and `Alt+X` asks as for a running job: one chord
+/// never ends a job that may run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Job {
+    /// Nothing was fed yet (no backend feeds it today).
+    #[default]
+    Unknown,
+    /// The shell is idle at its prompt.
+    Idle,
+    /// A job runs in it.
+    Running,
 }
 
 impl ShellTab {
@@ -222,7 +236,7 @@ impl Shells {
             up: false,
             ended: false,
             recording: false,
-            job: false,
+            job: Job::Unknown,
         });
         self.tab.insert(id.clone(), TermTab::Shell(n));
         n

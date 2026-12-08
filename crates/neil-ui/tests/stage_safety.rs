@@ -5524,9 +5524,9 @@ fn show_tab(h: &mut Harness, id: &SessionId, tab: TermTab) {
     h.fx.state.mode = Mode::Normal;
 }
 
-/// The hosted yes / no ask on the stage with one shell tab shown; `job`: a job runs in
-/// it, as the terminal backend reports it. Returns the tab's number.
-fn with_shell(job: bool) -> (Harness, u8) {
+/// The hosted yes / no ask on the stage with one shell tab shown; `job`: what the
+/// terminal backend reports about a job in it. Returns the tab's number.
+fn with_shell(job: neil_ui::shells::Job) -> (Harness, u8) {
     let mut h = stage(Scope::HostedYesNo);
     let id = fid(ASK_YES_NO);
     let v = h.fx.views[h.at(ASK_YES_NO)].clone();
@@ -5535,7 +5535,10 @@ fn with_shell(job: bool) -> (Harness, u8) {
         [Cmd::Local(LocalCmd::Open { n, .. })] => n,
         ref o => panic!("{o:?}"),
     };
-    h.fx.state.shells.get_mut(&id, n).unwrap().job = job;
+    use neil_ui::shells::Job;
+    let tab = h.fx.state.shells.get_mut(&id, n).unwrap();
+    assert_eq!(tab.job, Job::Unknown, "a new shell: nothing is known yet");
+    tab.job = job;
     show_tab(&mut h, &id, TermTab::Shell(n));
     (h, n)
 }
@@ -5554,8 +5557,8 @@ fn closes(h: &Harness) -> Vec<(&SessionId, u8)> {
 /// job?", which only `Ctrl+Enter` accepts (T2). It never closes the agent tab, and a
 /// watched session has neither key. The job flag is a view-model (`ShellTab::job`).
 #[test]
-#[ignore = "red until task 6.8"]
 fn alt_x_asks_when_a_job_runs() {
+    use neil_ui::shells::Job;
     let id = fid(ASK_YES_NO);
     // `Alt+T`: one empty shell, its tab in the pane.
     let mut h = stage(Scope::HostedYesNo);
@@ -5576,7 +5579,7 @@ fn alt_x_asks_when_a_job_runs() {
     assert_eq!(h.fx.state.shells.selected(&id), TermTab::Shell(n));
 
     // Idle at its prompt: closed at once, no confirm.
-    let (mut h, n) = with_shell(false);
+    let (mut h, n) = with_shell(Job::Idle);
     h.press("Alt+X");
     assert_eq!(closes(&h), [(&id, n)], "{:?}", h.cmds);
     assert_eq!(confirm(&h), None);
@@ -5586,7 +5589,7 @@ fn alt_x_asks_when_a_job_runs() {
 
     // A job runs: the confirm, and nothing ends.
     let asked = || {
-        let (mut h, n) = with_shell(true);
+        let (mut h, n) = with_shell(Job::Running);
         h.press("Alt+X");
         (h, n)
     };
@@ -5603,6 +5606,19 @@ fn alt_x_asks_when_a_job_runs() {
     h.press("Ctrl+Enter");
     assert!(committed(&h, &Confirm::EndShell(n), &id), "{:?}", h.cmds);
     assert!(h.fx.state.shells.tabs(&id).is_empty() && confirm(&h).is_none());
+    // Not known (no feed yet): it asks as for a running job, and one chord ends nothing.
+    let (mut h, n) = with_shell(Job::Unknown);
+    h.press("Alt+X");
+    assert_eq!(confirm(&h), Some(Confirm::EndShell(n)));
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    assert_eq!(h.fx.state.shells.tabs(&id).len(), 1);
+    h.press("y").press("Alt+X").press("Ctrl+Enter");
+    assert!(committed(&h, &Confirm::EndShell(n), &id), "{:?}", h.cmds);
+    // Terminate ends the shells too: the pane is back on the agent tab.
+    let (mut h, _) = with_shell(Job::Idle);
+    h.press("X").press("Ctrl+Enter");
+    assert!(h.fx.state.shells.tabs(&id).is_empty(), "{:?}", h.cmds);
+    assert_eq!(h.fx.state.stage_vm.panes[0].tab, TermTab::Agent);
     // T2: no other key ends it, `Alt+X` again and `Enter` included.
     for k in CLOSERS {
         let (mut h, _) = asked();
@@ -5614,18 +5630,31 @@ fn alt_x_asks_when_a_job_runs() {
         h.press("Ctrl+Enter");
         assert!(h.cmds.is_empty(), "Alt+X {k} Ctrl+Enter did {:?}", h.cmds);
     }
+    // No typed word ends the shell. The first key closes the confirm and counts as the
+    // key it is (T2), so after a safe key the rest is on the answer path (`/y⏎` sends
+    // its answer, as in `confirm_accepts_ctrl_enter_only_and_closes_on_any_other_key`).
+    // Nothing else leaves.
     for (word, _) in WORDS {
         let (mut h, _) = asked();
         h.feed(&[text(word)]);
-        assert!(closes(&h).is_empty() && outside(&h).is_empty(), "{word:?}");
-        let (mut h, _) = with_shell(true);
+        let mut rest = word.chars();
+        let first = rest.next().map(String::from).unwrap_or_default();
+        let rest = rest.as_str();
+        let sends = SAFE_KEYS.contains(&first.as_str())
+            && WORDS.contains(&(rest, Sends::Answer))
+            && answers_on(rest) == Scope::HostedYesNo;
+        let out = outside(&h);
+        assert!(closes(&h).is_empty(), "{word:?}");
+        assert_eq!(out.len(), usize::from(sends), "{word:?}: {out:?}");
+        assert_eq!(answers(&h).len(), out.len(), "{word:?}: {out:?}");
+        let (mut h, _) = with_shell(Job::Running);
         h.feed(&[text(word)]);
         assert!(closes(&h).is_empty(), "{word:?} with no confirm");
     }
 
     // The agent tab and the history tab are never closed by it, job or not.
     for tab in [TermTab::Agent, TermTab::History] {
-        for job in [false, true] {
+        for job in [Job::Idle, Job::Running, Job::Unknown] {
             let (mut h, _) = with_shell(job);
             show_tab(&mut h, &id, tab);
             h.press("Alt+X").press("Ctrl+Enter");
@@ -6373,7 +6402,6 @@ fn in_terminal(shell: bool) -> Harness {
 /// until the next key. Every key that is not one of Neil's reserved chords is the
 /// terminal's.
 #[test]
-#[ignore = "red until task 6.6"]
 fn ctrl_enter_in_terminal_focus_never_reaches_the_pty() {
     use neil_ui::{ChordOutcome, KeyMods, LogicalKey, Platform, chord_from_event};
     // The route of a chord, decided before the key is encoded.

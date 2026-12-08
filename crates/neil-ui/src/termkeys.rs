@@ -19,10 +19,20 @@ pub enum StageRoute {
     HeldBack,
 }
 
-/// The route of a chord in terminal focus, from the registry (`stage::keys::Scope::Terminal`).
-/// Task 6.6; until then every key is the terminal's.
-pub fn stage_route(_chord: &crate::KeyChord) -> StageRoute {
-    StageRoute::Pty
+/// The route of a chord in terminal focus, from the registry (`stage::keys::Scope::Terminal`;
+/// no chord is written here): a chord the scope reserves with an action is Neil's (the
+/// seven chords of §12.2 less `Ctrl+Enter`, and zoom), the chord it reserves with no
+/// action is held back (`Ctrl+Enter`), every other key is the terminal's. The stage layout
+/// asks before it encodes a key, in every tab; classic never asks.
+pub fn stage_route(chord: &crate::KeyChord) -> StageRoute {
+    let scope = crate::stage::keys::Scope::Terminal;
+    if scope.resolve(chord).is_some() {
+        StageRoute::Neil
+    } else if scope.reserves(chord) {
+        StageRoute::HeldBack
+    } else {
+        StageRoute::Pty
+    }
 }
 
 /// Modifiers held with a key.

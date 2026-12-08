@@ -273,7 +273,7 @@ fn lock(p: &mut Pane, typed: &KeyChord) {
 /// - In a confirm: the key closes it and is used up (T2).
 /// - In a locked pane: a text key is added to what the lock card shows.
 /// - In a field: the key edits the draft ([`commit::field_key`]), it never comes here.
-///   In terminal focus: nothing here (phase 7).
+///   In terminal focus: nothing here; the key is the PTY's (`termkeys::stage_route`).
 pub(super) fn stray(st: &mut UiState, scope: Scope, k: &Press) {
     let Some(p) = st.stage_vm.pane_mut() else {
         return;
@@ -370,6 +370,9 @@ pub(super) fn on_pane(
         return open_claude(st, &id, card, ctx);
     } else if is(&act::OPEN_ELSEWHERE) {
         return open_pr(st, &id, ctx);
+    } else if let Some(out) = commit::shell_key(st, action, &id, ctx) {
+        // §10 "Shell tabs": `Alt+T` and `Alt+X`, by chord only.
+        return out;
     } else if commit::ask(st, action, &id, ctx) {
         // §10: `a` and the `Shift` keys only open their confirm.
     } else if let Some(what) = commit::field_of(action) {

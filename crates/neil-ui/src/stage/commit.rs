@@ -51,7 +51,12 @@ use super::{
     ActKind, Confirm, Dialog, Field, FieldUse, Layer, ObjectRef, Press, Sent, StageAction, act,
     answer, keys, reach, recover,
 };
-use crate::{Cmd, ReduceCtx, UiState, lineedit::LineEdit, shells::TermTab, view::LocalCmd};
+use crate::{
+    Cmd, ReduceCtx, UiState,
+    lineedit::LineEdit,
+    shells::{Job, TermTab},
+    view::LocalCmd,
+};
 use neil_core::SessionId;
 use neil_orchestrator::handoff::{self, Capture, LocalRequest, Route};
 
@@ -138,6 +143,8 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
         // The session's shells stop with it (decision D3), as in classic.
         Confirm::Terminate => {
             let mut out = crate::shells::close_all(st, [&id]);
+            // Its shell tabs are gone: the pane shows the agent tab.
+            show_selected(st, &id);
             out.push(Cmd::Terminate(id));
             out
         }
@@ -149,7 +156,71 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
         }
         Confirm::ShellWithCommand => shell_with_command(st, &id, ctx),
         Confirm::Attach => vec![Cmd::FollowCloud(id, neil_orchestrator::CloudFollow::Attach)],
-        Confirm::EndShell(n) => crate::shells::close(st, &id, n),
+        Confirm::EndShell(n) => end_shell(st, &id, n),
+    }
+}
+
+/// The shell-tab chords of a hosted session (§10 "Shell tabs"; the stated case of I7, by
+/// chord only). `None`: `action` is neither.
+/// - `Alt+T`: an empty shell with no command, by the `Cmd` classic uses
+///   (`LocalCmd::Open`); its tab is shown in the pane and the keyboard goes to it (§8.1).
+/// - `Alt+X` on a shell tab: a shell that is idle at its prompt ends at once
+///   (`LocalCmd::Close`; `Ctrl+Z` does not bring back a process, so nothing goes onto its
+///   stack); with a running job the confirm [`Confirm::EndShell`] opens and nothing ends
+///   (T2). On the agent tab and the history tab it does nothing.
+///
+/// Whether a job runs is `ShellTab::job`, a view-model (I14: no PTY handle is read).
+/// Reading: the terminal backend does not know a shell's foreground job today, so
+/// nothing feeds the flag and it stays [`Job::Unknown`]. An unknown state asks like a
+/// running job (it fails to the side that ends nothing); only a shell the feed calls
+/// idle closes at once. The feed comes with the backend that knows it.
+pub(super) fn shell_key(
+    st: &mut UiState,
+    action: &StageAction,
+    id: &SessionId,
+    ctx: &ReduceCtx,
+) -> Option<Vec<Cmd>> {
+    if *action == act::SHELL_NEW {
+        let v = (ctx.view)(id)?;
+        let out = crate::shells::open(st, &v, String::new());
+        show_selected(st, id);
+        return Some(out);
+    }
+    if *action != act::SHELL_CLOSE {
+        return None;
+    }
+    let shown = st.stage_vm.pane().map(|p| p.tab);
+    let Some(TermTab::Shell(n)) = shown else {
+        return Some(vec![]);
+    };
+    Some(match st.shells.get(id, n).map(|t| t.job) {
+        Some(Job::Idle) => end_shell(st, id, n),
+        // A job runs, or the backend has not said: the confirm.
+        Some(Job::Running | Job::Unknown) => {
+            if let Some(p) = st.stage_vm.pane_mut() {
+                p.input.confirm = Some(Confirm::EndShell(n));
+            }
+            vec![]
+        }
+        None => vec![],
+    })
+}
+
+/// Ends shell `n` of `id` (`LocalCmd::Close`); the pane shows the tab the selection
+/// moved to: the shell before it, else the agent.
+fn end_shell(st: &mut UiState, id: &SessionId, n: u8) -> Vec<Cmd> {
+    let out = crate::shells::close(st, id, n);
+    show_selected(st, id);
+    out
+}
+
+/// The pane in focus shows the tab that is selected for session `id`.
+fn show_selected(st: &mut UiState, id: &SessionId) {
+    let tab = st.shells.selected(id);
+    if let Some(p) = st.stage_vm.pane_mut()
+        && p.tab != tab
+    {
+        p.tab = tab;
     }
 }
 
