@@ -363,6 +363,46 @@ fn oldest_is_the_longest_wait_and_gets_the_lower_bound_mark() {
     );
 }
 
+/// A wait of unknown age (no start, or one not older than a clock step) is never `0s`: the
+/// `next` entry drops it and the total's `oldest` ignores it.
+#[test]
+fn a_wait_of_unknown_age_is_never_0s_in_next_and_total() {
+    let mut st = counted(Counts::default());
+    let items = vec![
+        queued(ItemKind::Ask, "a", 0, true),
+        queued(ItemKind::Ask, "b", NOW, true),
+        queued(ItemKind::Ask, "c", NOW - 600, true),
+    ];
+    let counts = Counts {
+        asks: 3,
+        total: 3,
+        ..Default::default()
+    };
+    st.stage.queue = Arc::new(Queue {
+        items: items.clone(),
+        counts,
+        ..Default::default()
+    });
+    let vm = line_vm(&st, None, None);
+    assert_eq!(vm.total_text(), "3 waiting · oldest ≥ 10m");
+    let texts: Vec<_> = vm.next.iter().map(|n| n.text()).collect();
+    assert!(texts.iter().all(|t| !t.contains("0s")), "{texts:?}");
+    assert!(texts.iter().all(|t| !t.contains('≥')), "{texts:?}");
+    // Nothing known at all: the total says no age.
+    st.stage.queue = Arc::new(Queue {
+        items: items[..2].to_vec(),
+        counts: Counts {
+            asks: 2,
+            total: 2,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let vm = line_vm(&st, None, None);
+    assert_eq!(vm.total_text(), "2 waiting");
+    assert!(!aria_label(&vm).contains("0s"));
+}
+
 #[test]
 fn every_target_is_named() {
     let fx = fixture_f();

@@ -22,9 +22,17 @@ pub fn age_text(as_of: i64, now: i64) -> String {
     }
 }
 
-/// A wait: [`age_text`], prefixed `≥ ` when `at_least` (a watched ask's wait is a lower bound).
+/// A wait: [`age_text`], prefixed `≥ ` when `at_least` (a watched ask's wait is a lower bound, §3).
+///
+/// Reading: a wait with no known start (`as_of <= 0`) or one that is not older than a clock
+/// step ([`STEP`]; the clock is quantised, so a start in the future is the same case) is
+/// unknown and is empty. It is never `0s` and never `≥ 0s`: the reader drops the age.
 pub fn wait_text(as_of: i64, now: i64, at_least: bool) -> String {
-    let t = age_text(as_of, now);
+    let t = if as_of > 0 && now - as_of >= STEP {
+        age_text(as_of, now)
+    } else {
+        String::new()
+    };
     if at_least && !t.is_empty() {
         format!("≥ {t}")
     } else {
@@ -93,6 +101,18 @@ mod tests {
         assert_eq!(wait_text(1000, 1000 + 2 * 86400, true), "≥ 2d");
         assert_eq!(wait_text(1000, 1000 + 2 * 86400, false), "2d");
         assert_eq!(wait_text(0, 5, true), "");
+    }
+
+    #[test]
+    fn a_wait_of_unknown_age_is_never_0s() {
+        // No start, a start in the future, a start in this very clock step: unknown.
+        for (since, now) in [(0, 100), (-1, 100), (200, 100), (100, 100), (95, 100)] {
+            for at_least in [false, true] {
+                assert_eq!(wait_text(since, now, at_least), "", "{since} {now}");
+            }
+        }
+        assert_eq!(wait_text(100, 100 + STEP, true), "≥ 10s");
+        assert_eq!(wait_text(100, 100 + STEP, false), "10s");
     }
 
     #[test]

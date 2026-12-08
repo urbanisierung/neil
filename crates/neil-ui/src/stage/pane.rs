@@ -1764,6 +1764,30 @@ mod tests {
     }
 
     #[test]
+    fn up_next_wait_of_unknown_age_is_empty_never_0s() {
+        let mut w = World::asks(&[YES_NO, YES_NO, YES_NO]);
+        let mut q = (*w.st.stage.queue).clone();
+        for (i, since) in [(1, 0), (2, NOW)] {
+            q.items[i].since = since;
+            q.items[i].wait_at_least = true;
+        }
+        w.st.stage.queue = std::sync::Arc::new(q);
+        let vm = w.vm();
+        let rows = vm
+            .blocks
+            .iter()
+            .find_map(|b| match &b.block {
+                Block::UpNext(r) => Some(r.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert!(rows.len() >= 2);
+        for r in &rows {
+            assert!(r.wait.is_empty(), "{:?}", r.wait);
+        }
+    }
+
+    #[test]
     fn rows_are_bounded() {
         let mut long: String = (0..80).map(|i| format!("line {i}\n")).collect();
         long.push_str(YES_NO);

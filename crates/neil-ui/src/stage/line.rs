@@ -506,10 +506,13 @@ fn fleet(c: &crate::stage::queue::Counts) -> Vec<FleetSeg> {
 
 /// The longest wait of the queue, as text.
 fn oldest(q: &Queue, now: i64) -> String {
+    // Reading: an item of unknown wait is skipped; the oldest is the oldest known wait.
     q.items
         .iter()
-        .min_by_key(|i| i.since)
-        .map(|i| wait_text(i.since, now, i.wait_at_least))
+        .map(|i| (i.since, wait_text(i.since, now, i.wait_at_least)))
+        .filter(|(_, t)| !t.is_empty())
+        .min_by_key(|(since, _)| *since)
+        .map(|(_, t)| t)
         .unwrap_or_default()
 }
 
@@ -662,6 +665,11 @@ pub fn line_vm(st: &UiState, stage: Option<StageKind>, on_stage: Option<&ItemKey
     let q = &*st.stage.queue;
     let now = clock(st);
     let stage = stage.unwrap_or_else(|| match st.view {
+        // §2: a lens that has the keyboard names the mode.
+        _ if super::lens::lens_in_focus(st).is_some() => {
+            let l = super::lens::lens_in_focus(st).map_or("", super::lens::title);
+            StageKind::Lens(l.into())
+        }
         ViewId::Sessions if q.items.is_empty() => StageKind::Clear,
         ViewId::Sessions => StageKind::Triage,
         v => StageKind::Lens(v.label().into()),

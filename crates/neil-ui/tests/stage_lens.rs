@@ -270,6 +270,37 @@ fn ids_of(cmds: &[Cmd]) -> BTreeSet<SessionId> {
 // §9.4, §6.5 rule 4: marks and bulk acts
 // ---------------------------------------------------------------------------------------
 
+/// §9.4: a check box that is marked says `marked` in its label; the row's label too.
+#[test]
+fn a_marked_row_says_marked_in_its_box_and_row_labels() {
+    let mut h = H::new(fixture_f());
+    assert!(h.press("alt+s").is_empty());
+    assert!(h.press("space").is_empty());
+    let rows = h.page(S, false);
+    let marked: Vec<_> = rows.iter().filter(|r| r.marked).collect();
+    assert_eq!(marked.len(), 1);
+    for r in &rows {
+        if r.kind != RowKind::Session {
+            continue;
+        }
+        assert_eq!(r.box_label() == "marked", r.marked);
+        assert_eq!(lens::row_aria(r).contains("marked"), r.marked);
+        if !r.marked {
+            assert_eq!(r.box_label(), "not marked");
+        }
+    }
+}
+
+/// §2: with a lens open the mode word is the lens name, not `Triage`.
+#[test]
+fn line_mode_word_is_the_lens_name_while_a_lens_is_open() {
+    use neil_ui::stage::line::line_vm;
+    let mut h = H::new(fixture_f());
+    assert_eq!(line_vm(h.st(), None, None).mode, "Triage");
+    assert!(h.press("alt+s").is_empty());
+    assert_eq!(line_vm(h.st(), None, None).mode, "Sessions");
+}
+
 /// One bulk act on N marked rows is one `Ctrl+Z` entry: N rows are marked, snoozed from
 /// the `.` list (and archived by `a`, `Ctrl+Enter`), and one `Ctrl+Z` takes the act back
 /// for all N.
