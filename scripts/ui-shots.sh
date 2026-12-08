@@ -33,7 +33,7 @@
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
 #   ONLY=attach scripts/ui-shots.sh   # attachments: clipboard images as chips, the image strip, the large view (210-212; needs xclip)
-#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1), hand-off, cloud not checked, opened still waits, no link (332-335), a failed session (380), the watch pane (337); phase 10b Sessions lens: 313, 316, 317, 315, 348 (filter), 349 (title open), 314, 336, 347 (1024) (314 and 347 restart the display at 1920x1080 and 1024x768). 304, 305, 306, 309, 310 are not scripted yet (see the block)
+#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1), hand-off, cloud not checked, opened still waits, no link (332-335), a failed session (380), the watch pane (337); phase 10b Sessions lens: 313, 316, 317, 315, 348 (filter), 349 (title open), 314, 336, 347 (1024) (314 and 347 restart the display at 1920x1080 and 1024x768); phase 11 Queue lens: 318, 319 (Handled), 350 (filter here), 351 (PR lens). 304, 305, 306, 309, 310 are not scripted yet (see the block)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=docs/screenshots
@@ -892,6 +892,33 @@ key Down Down Down Down; sleep 0.6
 key Return; sleep 1.0
 key space; sleep 0.4; key shift+Down; sleep 0.8
 shot 349-stage-lens-title-open
+stop
+# --- stage phase 11: the Queue lens (Alt+G), its Handled part, the here filter, the PR lens (Alt+R) ---
+# 318: the Queue lens before anything is acted on: rank order, position, kind, title, why here.
+NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
+park
+key alt+g; sleep 1.0
+shot 318-stage-lens-queue
+key Escape; sleep 0.6
+# 319: answer the head (a yes/no ask: y, Enter), back on the stage, then the Queue lens again: Handled rows.
+key y; sleep 0.8
+key Return; sleep 2.0
+key Escape; sleep 1.0
+key alt+g; sleep 1.0
+shot 319-stage-lens-queue-handled
+stop
+# 350: the filter word `here` on the Queue lens; the Line shows the `filter: here` chip.
+NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
+park
+key alt+g; sleep 0.8
+key slash; typ "here"; key Down; sleep 1.0
+shot 350-stage-filter-here
+stop
+# 351: the PR lens (Alt+R), its first ready row selected.
+NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
+park
+key alt+r; sleep 1.0
+shot 351-stage-lens-prs
 stop
 # 2,000 synthetic sessions (NEIL_DEMO_FLEET, demo.rs), 1920 wide: the capture is 1920x1080, so
 # the display is restarted at that size (Xvfb cannot grow a window past its screen). Two columns.
