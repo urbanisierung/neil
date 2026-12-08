@@ -154,6 +154,10 @@ pub struct NotifyRequest {
     pub title: String,
     pub body: String,
     pub session: Option<SessionId>,
+    /// The repository it is about (`owner/name`), for `[notify] mute_repos`.
+    pub repo: Option<String>,
+    /// The session is muted by the person (its stored overlay mark).
+    pub muted: bool,
 }
 
 impl NotifyRequest {
@@ -163,7 +167,17 @@ impl NotifyRequest {
             title: title.into(),
             body: body.into(),
             session: None,
+            repo: None,
+            muted: false,
         }
+    }
+    pub fn repo(mut self, repo: impl Into<String>) -> Self {
+        self.repo = Some(repo.into());
+        self
+    }
+    pub fn muted(mut self, muted: bool) -> Self {
+        self.muted = muted;
+        self
     }
     pub fn session(mut self, id: SessionId) -> Self {
         self.session = Some(id);
@@ -185,6 +199,8 @@ pub enum Skip {
     Disabled,
     KindDisabled,
     Muted,
+    SessionMuted,
+    RepoMuted,
     Focused,
     QuietHours,
     Duplicate,
@@ -197,6 +213,8 @@ impl Skip {
             Skip::Disabled => "notifications are off ([notify] enabled = false)",
             Skip::KindDisabled => "this kind is off ([notify.kinds.<kind>] enabled = false)",
             Skip::Muted => "muted from the palette",
+            Skip::SessionMuted => "this session is muted (its mute mark or [notify] mute_sessions)",
+            Skip::RepoMuted => "this repository is muted ([notify] mute_repos or until restart)",
             Skip::Focused => "neil has focus (only_when_unfocused)",
             Skip::QuietHours => "quiet hours",
             Skip::Duplicate => "same notification shown within dedupe_secs",
@@ -569,6 +587,16 @@ impl Notifier {
             if ctx.muted {
                 return Err(Skip::Muted);
             }
+            let listed = |id: &SessionId| cfg.mute_sessions.iter().any(|m| m == id.as_str());
+            if r.muted || r.session.as_ref().is_some_and(listed) {
+                return Err(Skip::SessionMuted);
+            }
+            if r.repo.as_deref().is_some_and(|repo| {
+                cfg.mute_repos.iter().any(|m| m.eq_ignore_ascii_case(repo))
+                    || notify_rt::repo_muted(repo)
+            }) {
+                return Err(Skip::RepoMuted);
+            }
             if cfg.only_when_unfocused && ctx.focused {
                 return Err(Skip::Focused);
             }
@@ -726,6 +754,8 @@ impl CommBridge for OsNotifyBridge {
             title: m.title.clone(),
             body,
             session: Some(m.session_id.clone()),
+            repo: m.repo.clone(),
+            muted: m.muted,
         };
         // The OS call can block (D-Bus round trip, no timeout of its own): never wait for it.
         // The caller (the orchestrator's tick) goes on at once.

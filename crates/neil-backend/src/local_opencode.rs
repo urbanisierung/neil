@@ -1,6 +1,6 @@
 use crate::backend::*;
 use crate::cloud_cli::CommandLine;
-use crate::local_claude::{PromptArg, spawn_local};
+use crate::local_claude::{PromptArg, spawn_local_blocking};
 use crate::pty::PtyHost;
 use async_trait::async_trait;
 use neil_core::ids::SessionId;
@@ -65,12 +65,13 @@ impl LocalOpencodeBackend {
 #[async_trait]
 impl SessionBackend for LocalOpencodeBackend {
     async fn spawn(&self, spec: SpawnSpec) -> Result<SpawnedSession, BackendError> {
-        spawn_local(
+        spawn_local_blocking(
             &self.host,
             spec,
             PromptArg::Flag("--prompt"),
             Self::command_with_env,
         )
+        .await
     }
     async fn send_input(&self, id: &SessionId, bytes: &[u8]) -> Result<(), BackendError> {
         self.host.write(id, bytes)

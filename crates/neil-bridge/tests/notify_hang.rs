@@ -78,6 +78,8 @@ async fn os_bridge_notify_never_waits_for_the_daemon() {
         light: Light::Red,
         thread: None,
         detail: None,
+        repo: None,
+        muted: false,
     };
     let t = Instant::now();
     let mut dropped = 0;
