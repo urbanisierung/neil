@@ -8,7 +8,7 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 | `[backup]` | `dir` (absolute or `~/…`; default `<data_dir>/backups`), `keep` (rotation, default 7, ≥1), `interval_secs` (0 = off). Layers can only narrow: a later layer cannot introduce or move it. See [BACKUP.md](BACKUP.md) |
 | `[light]` | `rank` — permutation of `red blue yellow unknown pending green grey`, worst → best |
 | `[thresholds]` | `watchdog_secs` (no VT change ⇒ `vt.stall`), `context_warn_pct`, `poll_secs`, `auto_archive_after_secs` |
-| `[retention]` | `archived_events_keep` (newest events kept per archived session; default 200, 20 to 100000), `learnings_max` (decided learnings kept; default 2000), `summaries_max` (machine summaries of archived sessions kept; default 5000). Live sessions, questions and your own text are never deleted |
+| `[retention]` | `enabled` (off by default: nothing is deleted unless set to `true`), `archived_events_keep` (newest events kept per archived session; default 200, 20 to 100000), `learnings_max` (decided learnings kept; default 2000), `summaries_max` (machine summaries of archived sessions kept; default 5000). Live sessions, questions and your own text are never deleted |
 | `[ui]` | `stale_days` (stage layout: age in days from which a session is in the stale fold; default 14, 1 to 3650), `stuck_after_h` (stage layout: hours without an event after which a running cloud session is stuck; default 2, 1 to 720) |
 | `[overlay]` | `allow` ⊆ `pin mute note snooze` |
 | `[prompts]` | `base`, `layers` (`base < environment < repo < task`) |
@@ -224,6 +224,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `thresholds.auto_archive_after_secs` | A finished session leaves the list after this long. | `3600` |
 | `ui.stale_days` | A session this many days old is in the stale fold of the Sessions lens (stage layout). | `14` |
 | `ui.stuck_after_h` | A running cloud session with no event for this many hours is stuck (stage layout). | `2` |
+| `retention.enabled` | Turn on the history cleanup below; off by default, nothing is deleted unless set. | `false` |
 | `retention.archived_events_keep` | Newest events kept per archived session; older terminal noise goes. | `200` |
 | `retention.learnings_max` | Decided learnings kept; the oldest go first (undecided stay). | `2000` |
 | `retention.summaries_max` | Machine summaries of archived sessions kept; the oldest go first. | `5000` |

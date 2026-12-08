@@ -43,8 +43,8 @@ mod subscribe;
 #[cfg(feature = "gui")]
 mod summarise;
 mod tools;
-#[cfg(feature = "web")]
 mod watch_gap;
+#[cfg(feature = "web")]
 mod web;
 mod wire;
 mod workflows;

@@ -1450,6 +1450,13 @@
           "x-neil-default": "`200`",
           "x-neil-tier": "advanced"
         },
+        "enabled": {
+          "default": false,
+          "description": "Turn on the history cleanup below; off by default, nothing is deleted unless set.",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "advanced"
+        },
         "learnings_max": {
           "default": 2000,
           "description": "Decided learnings kept; the oldest go first (undecided stay).",
@@ -3307,6 +3314,7 @@
       "$ref": "#/$defs/RetentionCfg",
       "default": {
         "archived_events_keep": 200,
+        "enabled": false,
         "learnings_max": 2000,
         "summaries_max": 5000
       },
