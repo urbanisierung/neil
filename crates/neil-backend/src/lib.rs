@@ -3,6 +3,7 @@
 //! router, fake,
 //! direct-API stub.
 mod backend;
+mod claude_hooks;
 mod cloud_cli;
 mod cloud_host;
 mod direct_api;
@@ -16,6 +17,10 @@ mod shell_hooks;
 mod tree;
 
 pub use backend::*;
+pub use claude_hooks::{
+    HookLayer, hook_settings, layered_settings, prepare_hooks_dir, remove_hook_settings,
+    settings_path,
+};
 pub use cloud_cli::{
     CLOUD_ARGS, CloudCliBackend, CommandLine, MAX_PROMPT_ARG, prompt_arg, prompt_bytes,
     prompt_text_ok,

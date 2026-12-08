@@ -213,7 +213,7 @@ impl Orchestrator {
                             &info.allowed_tools,
                         ))
                         .collect(),
-                    env: vec![],
+                    ..Default::default()
                 },
                 location: neil_core::Location::Local,
                 permission_mode: profile.permission_mode(),

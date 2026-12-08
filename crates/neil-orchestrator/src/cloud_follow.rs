@@ -156,7 +156,10 @@ impl Orchestrator {
                 agent,
                 profile_env: profile.launch_env(home.as_deref()),
                 profile: row.profile.clone(),
-                extra: LaunchExtras { args, env: vec![] },
+                extra: LaunchExtras {
+                    args,
+                    ..Default::default()
+                },
                 location,
                 permission_mode: profile.permission_mode(),
                 granted_env: profile.local_env.clone(),

@@ -33,7 +33,9 @@ fn hook_event_exits_under_20ms_with_no_listener() {
     let mut best = Duration::MAX;
     for _ in 0..20 {
         let t = Instant::now();
-        let o = helper(&d.path().join("gone.sock"), "stop").output().unwrap();
+        let o = helper(&d.path().join("gone.sock"), "stop")
+            .output()
+            .unwrap();
         best = best.min(t.elapsed());
         quiet_ok(&o);
     }
@@ -70,7 +72,8 @@ fn hook_event_sends_one_datagram_and_never_reads_stdin() {
             .unwrap()
             .as_slice()
     );
-    rx.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+    rx.set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
     assert!(rx.recv(&mut buf).is_err(), "one datagram only");
 }
 
@@ -82,12 +85,19 @@ fn hook_event_always_exits_0_and_sends_nothing_it_should_not() {
     rx.set_nonblocking(true).unwrap();
     // No variables at all (also no HOME: the dispatch is before every other start-up step).
     let mut bare = Command::new(env!("CARGO_BIN_EXE_neil"));
-    bare.args(["hook-event", "stop"]).env_clear().stdin(Stdio::null());
+    bare.args(["hook-event", "stop"])
+        .env_clear()
+        .stdin(Stdio::null());
     quiet_ok(&bare.output().unwrap());
     // Unknown event, no event, a nonce that is not a nonce, extra arguments.
     quiet_ok(&helper(&sock, "rm -rf").output().unwrap());
     quiet_ok(&helper(&sock, "stop").arg("--help").output().unwrap());
-    quiet_ok(&helper(&sock, "stop").env("NEIL_HOOK_NONCE", "a b\n").output().unwrap());
+    quiet_ok(
+        &helper(&sock, "stop")
+            .env("NEIL_HOOK_NONCE", "a b\n")
+            .output()
+            .unwrap(),
+    );
     let mut none = helper(&sock, "stop");
     let none = none.env_remove("NEIL_SESSION_ID");
     quiet_ok(&none.output().unwrap());
