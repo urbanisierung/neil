@@ -783,8 +783,9 @@ key Escape; sleep 1.0            # back to the answered item: handled state (§6
 shot 308-stage-handled
 stop
 # 346: the stuck item is further down the queue. Down steps to it; the count is from the demo
-# seeds (ASSUMPTION: the stuck session follows the needs-you items; verify when running).
-STAGE_STUCK_DOWNS=${STAGE_STUCK_DOWNS:-3}
+# seeds (verified after the phase 8 + 10b merge: with the 1 h stall of the 10b demo, two Downs
+# reach "Paginate list endpoints", stuck by its failed checks; three are an ask again).
+STAGE_STUCK_DOWNS=${STAGE_STUCK_DOWNS:-2}
 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
 park
 for _ in $(seq "$STAGE_STUCK_DOWNS"); do key Down; done; sleep 1.0
@@ -841,13 +842,14 @@ for _ in $(seq "$STAGE_FAILED_DOWNS"); do key Down; sleep 0.6; done; sleep 1.0
 shot 380-stage-watched-stuck     # warn head STUCK, card FAILED ON CLAUDE.AI with the reason, Alt+Enter, f
 stop
 # 337 (task 8.6): the watch pane. "Add request tracing" is a watched session that works (not in the queue):
-# Alt+S opens the Sessions lens, `/` and the filter word pick the row, Enter goes to the list, Enter opens it as a
+# Alt+S opens the Sessions lens, `/` and the filter word pick the row (`request`: the one match; `tracing` also
+# finds rows of the phase 10b lens by their text), Down goes to the list, Enter opens it as a
 # Focus stage: strip, state block, Activity, Changed, and the side with Checks, Facts, State today.
 NEIL_DEMO_WATCHED=1 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
 park
 key alt+s; sleep 1.0
-key slash; typ "tracing"
-key Return; sleep 0.6            # to the list: the one row
+key slash; typ "request"
+key Down; sleep 0.6              # to the list: the one row (Enter in the field would open the row at once)
 key Return; sleep 1.5            # open it: the watch pane
 shot 337-stage-watch-pane        # mode Focus; strip `cloud … ago · github … ago · checks every 60s` and `r check now`
 if [[ -n "${SCRATCH_760:-}" ]]; then   # a scratch render of the compact width: not committed
