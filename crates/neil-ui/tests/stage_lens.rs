@@ -917,8 +917,8 @@ fn the_selection_is_always_in_the_window() {
     let n = h.rows(S).len();
     assert!(n > 400, "fixture F has rows to page: {n}");
     // Before the window said its room: the page of §9.3.
-    assert_eq!(lens::window(h.st(), S).cols.len(), 4);
-    assert_eq!(lens::window(h.st(), S).end, 160);
+    assert_eq!(lens::window(h.st(), S).cols.len(), 2);
+    assert_eq!(lens::window(h.st(), S).end, 80);
     shown(&h);
     // Two columns of 30 lines.
     lens::set_page(&mut h.fx.state, S, 30 * LENS_LINE_PX, 2);
@@ -1034,6 +1034,7 @@ fn head_wording_at_f_and_f2() {
         lens_state(&mut h).page = lens::Page {
             height: 4000 * LENS_LINE_PX,
             cols: 1,
+            ..lens::Page::default()
         };
         let heads: Vec<LensRowVm> = (h.page(S, false).into_iter())
             .filter(|r| r.kind == RowKind::Head)
@@ -1087,6 +1088,7 @@ fn folds_have_their_words_and_space_marks_the_fold() {
     lens_state(&mut h).page = lens::Page {
         height: 4000 * LENS_LINE_PX,
         cols: 1,
+        ..lens::Page::default()
     };
     let page = h.page(S, false);
     let fold = |key: &str| {
@@ -1425,6 +1427,7 @@ fn a_compact_row_shows_the_line_above_the_question() {
         s.page = lens::Page {
             height: 4000 * LENS_LINE_PX,
             cols: 1,
+            ..lens::Page::default()
         };
         assert!(h.page(S, false).iter().all(|r| r.last_line.is_none()));
         let (mut asks, mut watched) = (0, 0);
@@ -1497,6 +1500,7 @@ fn the_peek_shows_the_lines_above_the_question_hosted_and_facts_watched() {
         s.page = lens::Page {
             height: 4000 * LENS_LINE_PX,
             cols: 1,
+            ..lens::Page::default()
         };
         let (mut hosted, mut watched) = (0, 0);
         let (mut w, mut a) = (0, 0);

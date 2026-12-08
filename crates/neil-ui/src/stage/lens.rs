@@ -59,6 +59,7 @@ use super::{
     ActKind, Confirm, DotRow, Layer, LensId, ObjectRef, Press, StageAction, act,
     age::age_text,
     answer,
+    fit::{self, Peek, StageClass},
     keys::{Scope, chord_text},
     line::group_digits,
     queue::{ItemKind, Queue},
@@ -236,20 +237,24 @@ pub fn offered_on_row(a: &StageAction, row: &LensRow) -> bool {
     true
 }
 
-/// The room of the list of a lens: the height of a column in px and the columns. The
-/// window sets it ([`set_page`]); before that it is the page of §9.3, 4 columns of 40
-/// lines.
+/// The room of the list of a lens: the height of a column in px, the columns (1 or 2),
+/// the width of a column and the peek (§4.1). The window sets it ([`set_page`],
+/// [`fit_page`]); before that it is two columns of 40 lines and a side peek.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Page {
     pub height: u32,
     pub cols: usize,
+    pub col_w: u32,
+    pub peek: Peek,
 }
 
 impl Default for Page {
     fn default() -> Self {
         Page {
             height: 40 * LENS_LINE_PX,
-            cols: 4,
+            cols: 2,
+            col_w: 480,
+            peek: Peek::Side(480),
         }
     }
 }
@@ -997,32 +1002,50 @@ pub fn window(st: &UiState, lens: LensId) -> LensWindow {
 }
 
 /// The window found room for `cols` columns of `height` px. The offset moves only when
-/// the selection is not on its page any more.
+/// the selection is not on its page any more. The width and the peek stay as they were.
 pub fn set_page(st: &mut UiState, lens: LensId, height: u32, cols: usize) {
-    let page = Page { height, cols };
+    let page = Page {
+        height,
+        cols,
+        ..paging(st, lens).1
+    };
+    set_measures(st, lens, page);
+}
+
+fn set_measures(st: &mut UiState, lens: LensId, page: Page) {
     if paging(st, lens).1 != page {
         state_mut(st, lens).page = page;
         show(st, lens);
     }
 }
 
-/// The width the peek column keeps (`.lens-peek` `min-width`).
-const PEEK_MIN_PX: f32 = 360.0;
-
-/// The page that the window of `win_w` x `win_h` logical px has room for: the height of a
-/// column in px (the window less the line, the head, the peek and the action row) and the
-/// columns (§9.3: 4 when wide). Only for a resize or a change of pane, never per frame.
-pub fn page_for(win_w: f32, win_h: f32) -> (u32, usize) {
-    let h = (win_h - 300.0).max(view::LENS_LINE_PX as f32 * 4.0) as u32;
-    // The peek column (min 360 px) keeps its room: 4 columns at 1920, 3 at 1440, 1 compact.
-    (h, (((win_w - PEEK_MIN_PX) / 360.0) as usize).clamp(1, 4))
+/// The lines of the whole list of `lens`, for [`fit::lens_page`].
+fn list_lines(st: &UiState, lens: LensId) -> u32 {
+    let lines = &built(st, lens).lines;
+    lines
+        .iter()
+        .map(|l| u32::from((l & !(LENS_HEAD | LENS_FREE)).max(1)))
+        .sum()
 }
 
-/// [`set_page`] for the lens in focus, from the window size. Cheap and idempotent.
+/// [`set_page`] for the lens in focus, from the window size (§4.1: [`fit::lens_page`]).
+/// Compact is one column and the foot. Only for a resize or a change of pane, never per
+/// frame; idempotent.
 pub fn fit_page(st: &mut UiState, win_w: f32, win_h: f32) {
     if let Some(l) = lens_in_focus(st) {
-        let (h, c) = page_for(win_w, win_h);
-        set_page(st, l, h, c);
+        let foot = StageClass::of(win_w) == StageClass::Compact;
+        let m = fit::lens_page(win_w, win_h, foot, list_lines(st, l));
+        let height = m.lines.max(1) * LENS_LINE_PX;
+        set_measures(
+            st,
+            l,
+            Page {
+                height,
+                cols: m.cols,
+                col_w: m.col_w,
+                peek: m.peek,
+            },
+        );
     }
 }
 
@@ -1352,6 +1375,10 @@ pub struct LensVm {
     pub layout: Layout,
     /// The rows of the page, column by column (`view::lens_window`).
     pub columns: Vec<Vec<LensRowVm>>,
+    /// The width of a column in px (§4.1), 0 before the window set the page.
+    pub col_w: u32,
+    /// The width of the side peek in px; 0: the peek is a foot.
+    pub peek_w: u32,
     /// The first row of the page and the rows of the list.
     pub offset: usize,
     pub rows: usize,
@@ -1906,6 +1933,11 @@ pub fn lens_vm(st: &UiState, lens: LensId, ctx: &ReduceCtx, now: i64, compact: b
         sort: s.map_or(Sort::default(), |s| s.sort),
         layout: s.map_or(Layout::default(), |s| s.layout),
         columns,
+        col_w: p.col_w,
+        peek_w: match p.peek {
+            Peek::Side(w) => w,
+            Peek::Foot => 0,
+        },
         offset,
         rows: b.rows.len(),
         marked: s.map_or(0, |s| s.marks.len()),

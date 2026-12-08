@@ -483,7 +483,7 @@ fn main() {
                 0,
             );
         }
-        for cols in [4usize, 3] {
+        for cols in [2usize, 1] {
             lens::set_page(
                 &mut st,
                 LensId::Sessions,

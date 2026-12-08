@@ -3826,6 +3826,7 @@ fn lens_of(of: &ShownFor, compact: bool) -> neil_ui::stage::lens::LensVm {
         page: lens::Page {
             height: 4000 * neil_ui::view::LENS_LINE_PX,
             cols: 1,
+            ..lens::Page::default()
         },
         ..lens::LensState::default()
     };

@@ -98,7 +98,7 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
             div { class: "lens-body",
                 div { class: "lens-cols",
                     for (c , col) in vm.columns.iter().enumerate() {
-                        div { key: "{c}", class: "lens-col",
+                        div { key: "{c}", class: "lens-col", style: "width: {vm.col_w}px",
                             for r in col.iter() {
                                 LensLine { key: "{r.key()}", row: r.clone(), onevent }
                             }
@@ -106,7 +106,7 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
                     }
                 }
                 if peek_on {
-                    div { class: "lens-peek",
+                    div { class: "lens-peek", style: if vm.peek_w > 0 { "width: {vm.peek_w}px" } else { "" },
                         if let Some(p) = show {
                             Peek { peek: p.clone() }
                         } else {
@@ -496,9 +496,9 @@ mod tests {
                 );
             }
         };
-        // The window sets the page from the pane size; wide is 4 columns, as drawn.
+        // The window sets the page from the pane size; wide is 2 columns, as drawn.
         let draw = |st: &mut crate::UiState, id: LensId| {
-            lens::set_page(st, id, 40 * crate::view::LENS_LINE_PX, 4);
+            lens::set_page(st, id, 40 * crate::view::LENS_LINE_PX, 2);
             lens::refresh(st);
             lens::lens_vm(st, id, &ctx, 0, false)
         };
@@ -548,10 +548,10 @@ mod tests {
         );
     }
 
-    /// Renderer probe (§9.3, PLAN 10.5): the cost of the pane's DOM at 3 and 4 columns of 40
+    /// Renderer probe (§9.3, PLAN 10.5): the cost of the pane's DOM at 1 and 2 columns of 40
     /// lines with a peek, headless: the first build and a redraw after the selection moved
     /// (the model of a key). Layout and paint are the toolkit's and are not in it. The
-    /// fall-back to three columns at wide lives in `lens_cols`.
+    /// two columns at most lives in `fit::lens_page`.
     #[test]
     fn renderer_probe_three_and_four_columns() {
         use blitz_dom::Document as _;
@@ -560,7 +560,7 @@ mod tests {
             .build()
             .unwrap();
         let _rt = rt.enter();
-        for cols in [3, 4] {
+        for cols in [1, 2] {
             let mut doc = DioxusDocument::new(VirtualDom::new(LiveHost), DocumentConfig::default());
             let a = page(cols, 40);
             doc.vdom.in_runtime(|| *LIVE.write() = a.clone());

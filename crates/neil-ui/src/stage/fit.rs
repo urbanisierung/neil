@@ -91,29 +91,83 @@ pub const KIND_TAG_H: u32 = 18;
 pub const PROSE_MAX: u32 = 620;
 pub const CARD_PROSE_MAX: u32 = 560;
 
-/// Width the lens columns leave for the peek (stage-spec.md §4.1).
-const LENS_BASE: f32 = 360.0;
-/// Least width the peek gets.
-const LENS_PEEK_MIN: u32 = 360;
+/// Least width of the peek beside the columns (stage-spec.md §4.1).
+const PEEK_MIN: u32 = 360;
+/// Most width the peek takes from a third of the window.
+const PEEK_MAX: u32 = 640;
+/// Least width of a lens column when two sit beside the peek.
+const COL_MIN: u32 = 440;
+/// Most width of one column when it is alone.
+const COL_ONE_MAX: u32 = 640;
+/// Most width of a column of two.
+const COL_TWO_MAX: u32 = 720;
+/// Height of the foot peek (four lines) of a compact window or a lens in a pane.
+pub const PEEK_FOOT: u32 = 96;
 /// Height the lens does not give to lines (stage-spec.md §4.1).
 const LENS_LINES_TOP: f32 = 104.0;
 
-/// Columns of the sessions lens list: floor((width − 360) / 330), at least 1.
-pub fn lens_cols(width: f32) -> u32 {
-    let n = ((width - LENS_BASE) / LENS_COL as f32).floor();
-    if n < 1.0 { 1 } else { n as u32 }
+/// Where the peek of a lens is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Peek {
+    /// A column beside the list, this wide.
+    Side(u32),
+    /// A foot under the list, [`PEEK_FOOT`] high.
+    #[default]
+    Foot,
 }
 
-/// Width the peek takes beside the lens columns: the rest, at least 360.
-pub fn lens_peek_w(width: f32) -> u32 {
-    let rest = width - lens_cols(width) as f32 * LENS_COL as f32;
-    (rest.max(0.0) as u32).max(LENS_PEEK_MIN)
+/// The measures of a lens page (stage-spec.md §4.1): at most 2 columns, ever.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LensPage {
+    /// 1 or 2.
+    pub cols: usize,
+    /// Width of one column in px.
+    pub col_w: u32,
+    pub peek: Peek,
+    /// Lines per column.
+    pub lines: u32,
 }
 
-/// Lines per lens column: floor((height − 104) / 24).
-pub fn lens_lines(height: f32) -> u32 {
-    let n = ((height - LENS_LINES_TOP) / ROW as f32).floor();
-    if n < 0.0 { 0 } else { n as u32 }
+/// The page of a lens in a window `width` x `height` logical px. `foot`: compact, or a lens
+/// in a Focus pane: one column and the peek as a foot. `list_lines`: the lines of the
+/// whole list; a list that fits in one column takes one, and the peek the room of the other.
+/// Pure; for a resize or a change of pane, never per frame.
+pub fn lens_page(width: f32, height: f32, foot: bool, list_lines: u32) -> LensPage {
+    let w = width.max(0.0) as u32;
+    let foot = foot || w < StageClass::NARROW_FROM_PX as u32;
+    let top = LENS_LINES_TOP + if foot { PEEK_FOOT as f32 } else { 0.0 };
+    let lines = (((height - top) / ROW as f32).floor().max(0.0)) as u32;
+    if foot {
+        return LensPage {
+            cols: 1,
+            col_w: w,
+            peek: Peek::Foot,
+            lines,
+        };
+    }
+    let peek = (w / 3).clamp(PEEK_MIN, PEEK_MAX);
+    let two = w.saturating_sub(peek) / 2;
+    if two >= COL_MIN && list_lines > lines {
+        let col_w = two.min(COL_TWO_MAX);
+        return LensPage {
+            cols: 2,
+            col_w,
+            peek: Peek::Side(w - 2 * col_w),
+            lines,
+        };
+    }
+    let col_w = if two >= COL_MIN {
+        // Two would fit but one is enough: the column of two, the peek the rest.
+        two.min(COL_TWO_MAX)
+    } else {
+        w.saturating_sub(PEEK_MIN).min(COL_ONE_MAX)
+    };
+    LensPage {
+        cols: 1,
+        col_w,
+        peek: Peek::Side(w - col_w),
+        lines,
+    }
 }
 
 /// What fits at a logical window width, for the stage.
@@ -122,7 +176,7 @@ pub struct StageFit {
     pub class: StageClass,
     pub panes_max: u8,
     pub right_col: Option<u32>,
-    /// Columns of the sessions lens list (see [`lens_cols`]).
+    /// Columns of the sessions lens list at this width, for a long list.
     pub list_cols: u32,
     pub peek: bool,
     /// The width class on the stage root (`sw-*`).
@@ -135,7 +189,7 @@ pub fn stage_fit(w: f32) -> StageFit {
         class,
         panes_max: class.panes_max(),
         right_col: class.right_col(),
-        list_cols: lens_cols(w),
+        list_cols: lens_page(w, 4000.0, false, u32::MAX).cols as u32,
         peek: class.peek(),
         css: class.css(),
     }
@@ -204,7 +258,7 @@ mod tests {
                 f(1024.0).list_cols,
                 f(1024.0).peek
             ),
-            (1, Some(340), 2, true)
+            (1, Some(340), 1, true)
         );
         // Mid: two panes, right column 400.
         assert_eq!(
@@ -213,7 +267,7 @@ mod tests {
                 f(1200.0).right_col,
                 f(1200.0).list_cols
             ),
-            (2, Some(400), 2)
+            (2, Some(400), 1)
         );
         assert_eq!(
             (
@@ -221,7 +275,7 @@ mod tests {
                 f(1440.0).right_col,
                 f(1440.0).list_cols
             ),
-            (2, Some(400), 3)
+            (2, Some(400), 2)
         );
         // Wide: three panes, right column 440.
         assert_eq!(
@@ -230,7 +284,7 @@ mod tests {
                 f(1700.0).right_col,
                 f(1700.0).list_cols
             ),
-            (3, Some(440), 4)
+            (3, Some(440), 2)
         );
         assert_eq!(
             (
@@ -238,24 +292,49 @@ mod tests {
                 f(1920.0).right_col,
                 f(1920.0).list_cols
             ),
-            (3, Some(440), 4)
+            (3, Some(440), 2)
         );
     }
 
     #[test]
-    fn lens_columns_and_peek() {
-        assert_eq!((lens_cols(1024.0), lens_peek_w(1024.0)), (2, 364));
-        assert_eq!((lens_cols(1440.0), lens_peek_w(1440.0)), (3, 450));
-        assert_eq!((lens_cols(1920.0), lens_peek_w(1920.0)), (4, 600));
-        // Compact stays at one column; the peek minimum holds.
-        assert_eq!(lens_cols(400.0), 1);
-        assert_eq!(lens_peek_w(400.0), 360);
+    fn lens_page_examples() {
+        let p = |w: f32, list: u32| lens_page(w, 1080.0, false, list);
+        let long = u32::MAX;
+        let a = lens_page(760.0, 900.0, false, long);
+        assert_eq!((a.cols, a.col_w, a.peek), (1, 760, Peek::Foot));
+        let a = p(1024.0, long);
+        assert_eq!((a.cols, a.col_w, a.peek), (1, 640, Peek::Side(384)));
+        let a = p(1280.0, long);
+        assert_eq!((a.cols, a.col_w, a.peek), (1, 640, Peek::Side(640)));
+        let a = p(1440.0, long);
+        assert_eq!((a.cols, a.col_w, a.peek), (2, 480, Peek::Side(480)));
+        let a = p(1320.0, long);
+        assert_eq!((a.cols, a.col_w, a.peek), (2, 440, Peek::Side(440)));
+        let a = p(1920.0, long);
+        assert_eq!((a.cols, a.col_w, a.peek), (2, 640, Peek::Side(640)));
+        let a = p(2080.0, long);
+        assert_eq!((a.cols, a.col_w, a.peek), (2, 720, Peek::Side(640)));
+        let a = p(2400.0, long);
+        assert_eq!((a.cols, a.col_w, a.peek), (2, 720, Peek::Side(960)));
+    }
+
+    #[test]
+    fn a_short_list_takes_one_column() {
+        let a = lens_page(1920.0, 1080.0, false, 10);
+        assert_eq!((a.cols, a.col_w, a.peek), (1, 640, Peek::Side(1280)));
+        assert_eq!(lens_page(1440.0, 1080.0, false, 40).cols, 1);
+        assert_eq!(lens_page(1440.0, 1080.0, false, 41).cols, 2);
     }
 
     #[test]
     fn lens_lines_examples() {
-        assert_eq!(lens_lines(900.0), 33);
-        assert_eq!(lens_lines(1080.0), 40);
+        let l = |h: f32, foot: bool| lens_page(1440.0, h, foot, 999).lines;
+        assert_eq!((l(900.0, false), l(1080.0, false)), (33, 40));
+        // Compact or in a pane: one column, the foot, floor((h - 200) / 24).
+        assert_eq!(l(900.0, true), 29);
+        let c = lens_page(1440.0, 900.0, true, 999);
+        assert_eq!((c.cols, c.col_w, c.peek), (1, 1440, Peek::Foot));
+        assert_eq!(lens_page(400.0, 900.0, false, 999).peek, Peek::Foot);
     }
 
     #[test]
