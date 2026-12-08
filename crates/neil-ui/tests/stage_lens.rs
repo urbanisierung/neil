@@ -13,12 +13,12 @@ use neil_core::{
 use neil_orchestrator::OverlayEdit;
 use neil_runner::PtyGuard;
 use neil_ui::{
-    Cmd, KeyChord, Mode, ReduceCtx,
+    Action, Cmd, KeyChord, Mode, ReduceCtx,
     bulk::Batch,
     stage::{
         self, ActKind, Confirm, Input, Layer, LensId, ObjectRef, StageKind,
         keys::{LensKind, Scope},
-        lens::{self, LensRow, RowId},
+        lens::{self, Layout, LensRow, LensRowVm, LensVm, RowId, RowKind, Sort},
     },
     view::{
         LENS_HEAD, LENS_LINE_PX, lens_page_back, lens_page_next, lens_page_start, lens_reveal,
@@ -137,6 +137,57 @@ impl H {
             now: self.fx.now,
         };
         f(&self.fx.state, &ctx)
+    }
+
+    /// The lens as drawn, with the screens of the hosted sessions; the clock is `now`.
+    fn vm(&self, l: LensId, compact: bool) -> LensVm {
+        let (fx, index) = (&self.fx, &self.index);
+        let hosted = |id: &SessionId| index.get(id).filter(|i| !fx.meta[**i].watched).copied();
+        let view = |id: &SessionId| index.get(id).map(|i| fx.views[*i].clone());
+        let has_decision = |id: &SessionId| {
+            (index.get(id)).is_some_and(|i| fx.views[*i].facts.state == "needs_me")
+        };
+        let screen = |id: &SessionId| {
+            hosted(id).map(|i| match &fx.meta[i].ask {
+                Some(a) => format!("Compiling demo\ntests: ok\n{} (y/n)\n", a.question),
+                None => "Compiling demo\nworking\n".into(),
+            })
+        };
+        let ctx = ReduceCtx {
+            cfg: &self.cfg,
+            guard: &|_| None,
+            has_decision: &has_decision,
+            view: &view,
+            screen: &screen,
+            now: fx.now,
+        };
+        lens::lens_vm(&fx.state, l, &ctx, fx.now, compact)
+    }
+
+    /// The rows of the page, column after column.
+    fn page(&self, l: LensId, compact: bool) -> Vec<LensRowVm> {
+        self.vm(l, compact).columns.into_iter().flatten().collect()
+    }
+
+    /// A key of the classic layout on the same fixture (`neil_ui::reduce`).
+    fn classic(&mut self, a: Action) -> Vec<Cmd> {
+        let H {
+            fx,
+            cfg,
+            index,
+            now_ms,
+        } = self;
+        let Fixture { views, state, .. } = &mut *fx;
+        let view = |id: &SessionId| index.get(id).map(|i| views[*i].clone());
+        let ctx = ReduceCtx {
+            cfg,
+            guard: &|_| None,
+            has_decision: &|_| false,
+            view: &view,
+            screen: &|_| None,
+            now: *now_ms / 1000,
+        };
+        neil_ui::reduce(state, a, &ctx)
     }
 
     fn st(&self) -> &neil_ui::UiState {
@@ -829,4 +880,496 @@ fn the_selection_is_always_in_the_window() {
             );
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// §9.1, §9.3, §9.4: the view-model (task 10.3)
+// ---------------------------------------------------------------------------------------
+
+/// The lens state of `S`, to set what a key would need many presses for.
+fn lens_state(h: &mut H) -> &mut lens::LensState {
+    let v = &mut h.fx.state.stage_vm.lenses;
+    &mut v.iter_mut().find(|(l, _)| *l == S).expect("used").1
+}
+
+/// §9.3: `2,000 · 1,760 cloud (cl) · 240 local (lo) · …states…`; right
+/// `cloud 12s ago · age = last event`. The counts are the rail's, the age is text of the
+/// clock that is given (I22): the same clock, the same value.
+#[test]
+fn head_wording_at_f_and_f2() {
+    for (fx, f2) in [(fixture_f(), false), (fixture_f2(), true)] {
+        let mut h = H::new(fx);
+        h.fx.state.source_as_of.cloud = Some(h.fx.now - 12);
+        h.press("alt+s j k");
+        let vm = h.vm(S, false);
+        assert_eq!(vm.head.title, "Sessions");
+        if f2 {
+            assert_eq!(
+                vm.head.summary,
+                "2,000 · 1,760 cloud (cl) · 240 local (lo) · 42 asks · 23 stuck · 300 review \
+                 · 208 moving · 1,427 quiet"
+            );
+        }
+        let rail = h.st().rail.clone();
+        let cloud = rail.values().filter(|f| !f.local).count();
+        assert_eq!(cloud, if f2 { 1760 } else { 2000 - 1968 });
+        let words: Vec<&str> = vm.head.summary.split(" · ").collect();
+        assert_eq!(words.len(), 8, "{words:?}");
+        assert_eq!(words[0], "2,000");
+        assert!(words[1].ends_with(" cloud (cl)") && words[2].ends_with(" local (lo)"));
+        // The five state counts with their marks, as the rail has them.
+        let states: Vec<(neil_ui::rail::Mark, usize)> = (lens::STATES.iter())
+            .map(|s| (s.1, rail.values().filter(|f| f.bucket == s.0).count()))
+            .collect();
+        assert_eq!(vm.head.states, states);
+        assert_eq!(states.iter().map(|s| s.1).sum::<usize>(), 2000);
+        assert_eq!(vm.head.right, "cloud 12s ago · age = last event");
+        assert_eq!(vm, h.vm(S, false), "no clock but the one given");
+
+        // A repository head carries its five counts; together they are the lens head's.
+        lens_state(&mut h).page = lens::Page {
+            height: 4000 * LENS_LINE_PX,
+            cols: 1,
+        };
+        let heads: Vec<LensRowVm> = (h.page(S, false).into_iter())
+            .filter(|r| r.kind == RowKind::Head)
+            .collect();
+        assert_eq!(heads.len(), 3);
+        for (i, s) in states.iter().enumerate() {
+            let n: usize = heads.iter().map(|r| r.counts.unwrap()[i]).sum();
+            assert_eq!(n, s.1);
+        }
+        assert!(heads.iter().all(|r| r.id.is_none() && r.mark.is_none()));
+    }
+}
+
+/// §9.3: the asks and stuck of a repository are one fold line with its words; the stale
+/// sessions are one fold; `l` unfolds, `Space` on the fold marks all in it.
+#[test]
+fn folds_have_their_words_and_space_marks_the_fold() {
+    let mut h = H::new(fixture_f());
+    h.press("alt+s j k");
+    // Five quiet rows of the first repository had no event for 20 days.
+    let old: Vec<SessionId> = h.sessions(S)[..5].to_vec();
+    let now = h.fx.now;
+    let rail = std::sync::Arc::make_mut(&mut h.fx.state.rail);
+    for id in &old {
+        rail.get_mut(id).unwrap().last_change = now - 20 * 86_400;
+    }
+    let rows = h.rows(S);
+    let folds: Vec<(String, usize)> = (rows.iter())
+        .filter_map(|r| match r {
+            LensRow::Fold { key, ids, .. } => Some((key.clone(), ids.len())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(folds[0].0, "api/queue");
+    assert_eq!(folds[1], ("api/stale".to_string(), 5));
+    assert_eq!(
+        folds.len(),
+        4,
+        "one queue fold a repository, one stale fold"
+    );
+    assert!(h.sessions(S).iter().all(|id| !old.contains(id)));
+    // The stale fold is the last line of its repository.
+    let at = |key: &str| {
+        (rows.iter())
+            .position(|r| r.id() == Some(RowId::Fold(key.into())))
+            .unwrap()
+    };
+    assert!(matches!(rows[at("api/stale") + 1], LensRow::Head { .. }));
+
+    // The words: the counts are the queue's.
+    lens_state(&mut h).page = lens::Page {
+        height: 4000 * LENS_LINE_PX,
+        cols: 1,
+    };
+    let page = h.page(S, false);
+    let fold = |key: &str| {
+        (page.iter())
+            .find(|r| r.id == Some(RowId::Fold(key.into())))
+            .cloned()
+            .unwrap()
+    };
+    let LensRow::Fold { ids, .. } = &rows[at("api/queue")] else {
+        panic!()
+    };
+    let q = &h.st().stage.queue;
+    let n = |kind| {
+        (q.items.iter())
+            .filter(|i| i.kind == kind && ids.iter().any(|id| id.as_str() == i.key.id))
+            .count()
+    };
+    use neil_ui::stage::queue::ItemKind;
+    assert_eq!(
+        fold("api/queue").title,
+        format!(
+            "{} asks · {} stuck — in the queue",
+            n(ItemKind::Ask),
+            n(ItemKind::Stuck)
+        )
+    );
+    assert_eq!(fold("api/stale").title, "5 stale — no event for 14d");
+    assert_eq!(fold("api/stale").kind, RowKind::Fold);
+
+    // `l` unfolds the stale fold, `Space` on it marks all in it, `h` folds it.
+    lens_state(&mut h).selected = Some(RowId::Fold("api/stale".into()));
+    let n = h.rows(S).len();
+    h.press("l");
+    assert_eq!(h.rows(S).len(), n + 5);
+    assert!(fold_open(&h, "api/stale"));
+    h.press("space");
+    assert_eq!(
+        h.marks(S).into_iter().collect::<BTreeSet<_>>(),
+        old.iter().cloned().collect()
+    );
+    let vm = h.vm(S, false);
+    assert_eq!(vm.marked, 5);
+    let page = h.page(S, false);
+    let line = (page.iter())
+        .find(|r| r.id == Some(RowId::Fold("api/stale".into())))
+        .unwrap();
+    assert!(line.marked && line.open && line.selected);
+    let under: Vec<&LensRowVm> = (page.iter())
+        .filter(
+            |r| matches!(&r.id, Some(RowId::Object(ObjectRef::Session(id))) if old.contains(id)),
+        )
+        .collect();
+    assert_eq!(under.len(), 5);
+    assert!(under.iter().all(|r| r.marked && r.age == "20d"));
+    h.press("h");
+    assert_eq!(h.rows(S).len(), n);
+    assert_eq!(h.marks(S).len(), 5, "a mark of a folded row stays");
+}
+
+fn fold_open(h: &H, key: &str) -> bool {
+    h.rows(S)
+        .iter()
+        .any(|r| matches!(r, LensRow::Fold { key: k, open: true, .. } if k == key))
+}
+
+/// `/` in a lens (§12.4, §12.5): the field takes the text, the rows follow it. The words
+/// `cloud`, `local`, `opened`, `here` narrow by a fact, any other word like the search of
+/// the classic rail. `Enter` goes to the list, `Esc` there clears the filter, and only
+/// the next `Esc` leaves the lens. No key of it sends anything.
+#[test]
+fn the_filter_and_its_words() {
+    let mut h = H::new(fixture_f2());
+    h.press("alt+s");
+    let all = h.rows(S).len();
+    assert!(h.press("/").is_empty());
+    assert_eq!(h.st().stage_vm.layer, Some(Layer::Find));
+    let vm = h.vm(S, false);
+    assert!(vm.filter.open && vm.filter.text.is_empty());
+    for w in ["cloud", "local", "opened", "here"] {
+        assert!(vm.filter.words.contains(&w), "{w}");
+    }
+
+    let local = |h: &H, id: &SessionId| h.st().rail[id].local;
+    let folded = |h: &H| -> Vec<SessionId> {
+        (h.rows(S).iter())
+            .flat_map(|r| match r {
+                LensRow::Fold { ids, .. } => ids.clone(),
+                r => r.session().cloned().into_iter().collect(),
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    };
+    assert!(h.press("c l o u d").is_empty());
+    assert_eq!(h.vm(S, false).filter.text, "cloud");
+    let ids = folded(&h);
+    assert_eq!(ids.len(), 1760);
+    assert!(ids.iter().all(|id| !local(&h, id)));
+    assert!(h.vm(S, false).head.summary.starts_with("1,760 of 2,000 · "));
+    assert!(h.page(S, false).iter().all(|r| r.place != "lo"));
+
+    // `Enter`: to the list. The filter stays, the first row is selected.
+    assert!(h.press("enter").is_empty());
+    assert_eq!(h.st().stage_vm.layer, None);
+    assert_eq!(h.object(), Some(ObjectRef::Lens(S)));
+    assert_eq!(h.selected(S), lens::first(&h.rows(S)));
+    assert!(!h.vm(S, false).filter.open);
+    // `Esc` clears the filter; the lens stays.
+    assert!(h.press("esc").is_empty());
+    assert_eq!(h.object(), Some(ObjectRef::Lens(S)));
+    assert_eq!(h.rows(S).len(), all);
+    assert_eq!(h.vm(S, false).filter.text, "");
+
+    for w in ["l o c a l", "h e r e"] {
+        h.press("/");
+        h.press(w);
+        let ids = folded(&h);
+        assert_eq!(ids.len(), 240, "{w}");
+        assert!(ids.iter().all(|id| local(&h, id)));
+        h.press("down esc");
+    }
+    h.press("/");
+    h.press("o p e n e d");
+    let opened: Vec<SessionId> = h.st().stage.opened.keys().cloned().collect();
+    assert!(!opened.is_empty());
+    assert_eq!(folded(&h), opened);
+    h.press("enter esc");
+
+    // A word of the title: its matches are listed, no fold hides one. Two words: both.
+    h.press("/");
+    h.press("1 0 0 2");
+    let rows = h.rows(S);
+    assert!(!rows.is_empty() && rows.len() < 40, "{}", rows.len());
+    assert!(rows.iter().all(|r| !matches!(r, LensRow::Fold { .. })));
+    let titles: Vec<String> = (h.sessions(S).iter())
+        .map(|id| h.st().rail[id].title.to_lowercase())
+        .collect();
+    assert!(titles.iter().any(|t| t == "task 1002"), "{titles:?}");
+    h.press("space l o c a l");
+    assert_eq!(h.vm(S, false).filter.text, "1002 local");
+    assert!(h.sessions(S).iter().all(|id| local(&h, id)));
+    h.press("backspace backspace backspace backspace backspace backspace");
+    assert_eq!(h.vm(S, false).filter.text, "1002");
+    assert_eq!(h.rows(S), rows);
+    // `Esc` in the field closes the field; the next clears the filter, the next leaves.
+    h.press("esc");
+    assert_eq!(h.st().stage_vm.layer, None);
+    assert_eq!(h.rows(S), rows);
+    h.press("esc");
+    assert_eq!(h.rows(S).len(), all);
+    assert_eq!(h.object(), Some(ObjectRef::Lens(S)));
+    h.press("esc");
+    assert_ne!(h.object(), Some(ObjectRef::Lens(S)));
+}
+
+/// `s` cycles the sort and has "last event"; `v` cycles the layout (columns, by state,
+/// table). The selected row stays selected.
+#[test]
+fn sort_has_last_event_and_the_layout_cycles() {
+    let mut h = H::new(fixture_f());
+    h.press("alt+s j j");
+    let by_name = h.rows(S);
+    let sel = h.selected(S);
+    assert_eq!(h.vm(S, false).sort, Sort::Name);
+    assert!(h.press("s").is_empty());
+    let vm = h.vm(S, false);
+    assert_eq!((vm.sort, vm.sort.word()), (Sort::LastEvent, "last event"));
+    assert_eq!(h.selected(S), sel);
+    let rows = h.rows(S);
+    assert_ne!(rows, by_name);
+    assert_eq!(rows.len(), by_name.len());
+    // In a repository, under its fold line: the newest event first.
+    let mut groups = 0;
+    for g in rows.split(|r| matches!(r, LensRow::Head { .. })) {
+        let at: Vec<i64> = (g.iter().filter_map(LensRow::session))
+            .map(|id| h.st().rail[id].last_change)
+            .collect();
+        assert!(at.windows(2).all(|w| w[0] >= w[1]));
+        groups += usize::from(!at.is_empty());
+    }
+    assert_eq!(groups, 3);
+    // The selection is on its page.
+    assert!(h.page(S, false).iter().any(|r| r.selected));
+    h.press("s");
+    assert_eq!(h.rows(S), by_name);
+
+    let mut seen = vec![h.vm(S, false).layout];
+    for _ in 0..3 {
+        h.press("v");
+        seen.push(h.vm(S, false).layout);
+    }
+    assert_eq!(
+        seen,
+        [
+            Layout::Columns,
+            Layout::ByState,
+            Layout::Table,
+            Layout::Columns
+        ]
+    );
+    assert_eq!(Layout::ByState.word(), "by state");
+    assert_eq!(h.rows(S), by_name, "the layout is only a value");
+}
+
+/// Marks and bulk acts are equal to the classic layout on the same fixture: the same
+/// marked sessions give the same command, for snooze, pin and mute.
+#[test]
+fn marks_and_bulk_acts_equal_classic() {
+    for (keys, classic) in [
+        (". down enter", Action::Snooze),
+        (". down down enter", Action::TogglePin),
+        (". down down down enter", Action::ToggleMute),
+    ] {
+        let mut h = H::new(fixture_f());
+        h.press("alt+s space shift+j shift+j shift+down");
+        let marked = h.marks(S);
+        assert_eq!(marked.len(), 4);
+        let out = h.press(keys);
+        let [Cmd::Batch(Batch::Overlay { ids, edit })] = &out[..] else {
+            panic!("{keys}: {out:?}");
+        };
+        assert_eq!(*ids, marked);
+
+        let mut c = H::new(fixture_f());
+        c.fx.state.marked = marked.iter().cloned().collect();
+        let old = c.classic(classic);
+        let [Cmd::Batch(Batch::Overlay { ids: was, edit: e })] = &old[..] else {
+            panic!("classic {keys}: {old:?}");
+        };
+        assert_eq!(e, edit, "{keys}");
+        assert_eq!(
+            was.iter().collect::<BTreeSet<_>>(),
+            ids.iter().collect::<BTreeSet<_>>(),
+            "{keys}"
+        );
+    }
+}
+
+/// §9.3, §9.4: the action row. No marks: the keys of the selected row by its `reach`; a
+/// watched row has no chip that needs a stream or a send route and no word of one
+/// (I19). Marks: `Shift+Down` `Shift+Up` `extend`, `.` with what works on all marked
+/// rows, and no queue-order chip.
+#[test]
+fn the_action_row_follows_reach_and_marks() {
+    let labels = |h: &H| -> Vec<String> {
+        (h.vm(S, false).actions.iter())
+            .map(|a| a.label.clone())
+            .collect()
+    };
+    // F: the first row is hosted.
+    let mut h = H::new(fixture_f());
+    h.press("alt+s");
+    let l = labels(&h);
+    for w in [
+        "open on the stage",
+        "go type in it",
+        "terminal",
+        "snooze",
+        "filter",
+    ] {
+        assert!(l.iter().any(|x| x == w), "{w}: {l:?}");
+    }
+
+    // F2: a watched row.
+    let mut h = H::new(fixture_f2());
+    h.press("alt+s");
+    let Some(RowId::Object(ObjectRef::Session(id))) = h.selected(S) else {
+        panic!("a row");
+    };
+    assert!(h.watched(&id));
+    let l = labels(&h);
+    assert!(l.iter().any(|x| x == "open on the stage"), "{l:?}");
+    assert!(l.iter().any(|x| x == "snooze"), "{l:?}");
+    for no in ["live", "tail", "terminal", "type", "send", "reply"] {
+        assert!(l.iter().all(|x| !x.contains(no)), "{no}: {l:?}");
+    }
+    // The row itself: where `cl`, an age, no last line at any width (I19).
+    let row = (h.page(S, true).into_iter()).find(|r| r.selected).unwrap();
+    assert_eq!((row.place, row.last_line.clone()), ("cl", None));
+    assert!(!row.age.is_empty() && row.mark.is_some());
+
+    // Marks of both kinds: a watched and a hosted row.
+    let sessions = h.sessions(S);
+    let hosted = sessions.iter().position(|id| !h.watched(id)).unwrap();
+    h.press("space");
+    for _ in 0..hosted {
+        h.press("j");
+    }
+    h.press("space");
+    let marked = h.marks(S);
+    assert_eq!(marked.len(), 2);
+    assert!(h.watched(&marked[0]) != h.watched(&marked[1]));
+    let acts = h.vm(S, false).actions;
+    let got: Vec<(Vec<&str>, &str)> = (acts.iter())
+        .map(|a| {
+            (
+                a.keys.iter().map(String::as_str).collect(),
+                a.label.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (vec!["shift+down", "shift+up"], "extend"),
+            (vec!["."], "snooze, pin, mute 2…"),
+            (vec!["a"], "archive 2…"),
+            (vec!["esc"], "clear the marks"),
+        ]
+    );
+    // Every key of the row works on all marked rows: none needs a stream.
+    let scope = Scope::Lens {
+        kind: LensKind::Sessions,
+        marks: true,
+    };
+    for a in &acts {
+        for k in &a.keys {
+            let act = scope.resolve(&chord(k).0).unwrap_or_else(|| panic!("{k}"));
+            assert!(!act.needs.stream && !act.needs.send, "{k}");
+        }
+    }
+}
+
+/// I10 in a lens row: at compact a hosted row gains its last output line, and for a
+/// session that asks it is the terminal line above the open question, never the
+/// question. A watched row has no last line. Wider than compact no row has one.
+#[test]
+fn a_compact_row_shows_the_line_above_the_question() {
+    for fx in [fixture_f(), fixture_f2()] {
+        let mut h = H::new(fx);
+        h.press("alt+s j k");
+        let s = lens_state(&mut h);
+        s.unfolded = ["api/queue", "infra/queue", "web/queue"]
+            .map(String::from)
+            .into();
+        s.page = lens::Page {
+            height: 4000 * LENS_LINE_PX,
+            cols: 1,
+        };
+        assert!(h.page(S, false).iter().all(|r| r.last_line.is_none()));
+        let (mut asks, mut watched) = (0, 0);
+        for r in h.page(S, true) {
+            let Some(RowId::Object(ObjectRef::Session(id))) = &r.id else {
+                assert_eq!(r.last_line, None);
+                continue;
+            };
+            let m = &h.fx.meta[h.index[id]];
+            if m.watched {
+                assert_eq!(r.last_line, None, "{id}");
+                watched += 1;
+            } else if let Some(a) = &m.ask {
+                assert_eq!(r.last_line.as_deref(), Some("tests: ok"), "{id}");
+                asks += 1;
+                for cell in [&r.title, &r.age, r.last_line.as_ref().unwrap()] {
+                    assert!(!cell.contains(&a.question), "{id}: {cell}");
+                }
+            } else {
+                assert_eq!(r.last_line.as_deref(), Some("working"), "{id}");
+            }
+        }
+        assert!(asks > 0 && watched > 0);
+    }
+}
+
+/// 2,000 sessions: the rows are made once for a change and kept; a key and a draw read
+/// them. Not a time: the same rows, not made again (`Arc::ptr_eq`).
+#[test]
+fn the_rows_are_kept_between_keys() {
+    let mut h = H::new(fixture_f2());
+    h.press("alt+s j");
+    let a = lens::built(h.st(), S);
+    let b = lens::built(h.st(), S);
+    assert!(std::sync::Arc::ptr_eq(&a, &b), "a read makes no rows");
+    h.press("j space shift+j");
+    assert!(std::sync::Arc::ptr_eq(&a, &lens::built(h.st(), S)));
+    // A change of what they are made from makes them again, once.
+    h.press("k k k k l");
+    let c = lens::built(h.st(), S);
+    assert!(!std::sync::Arc::ptr_eq(&a, &c));
+    assert!(c.rows.len() > a.rows.len());
+    let now = h.fx.now;
+    std::sync::Arc::make_mut(&mut h.fx.state.rail)
+        .values_mut()
+        .for_each(|f| f.last_change = now);
+    let d = lens::built(h.st(), S);
+    assert!(!std::sync::Arc::ptr_eq(&c, &d), "a board read is a change");
+    lens::refresh(&mut h.fx.state);
+    let e = lens::built(h.st(), S);
+    assert!(std::sync::Arc::ptr_eq(&e, &lens::built(h.st(), S)));
 }

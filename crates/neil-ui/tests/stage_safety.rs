@@ -2973,6 +2973,8 @@ struct NoticeVm {
 #[derive(Default)]
 struct RowVm {
     cells: Vec<String>,
+    /// Hosted, compact: the last terminal line above the open question.
+    last: Option<String>,
 }
 #[derive(Default)]
 struct PeekVm {
@@ -2995,7 +2997,9 @@ impl Shown for NoticeVm {
 }
 impl Shown for RowVm {
     fn texts(&self) -> Vec<String> {
-        self.cells.clone()
+        (self.cells.iter().cloned())
+            .chain(self.last.clone())
+            .collect()
     }
 }
 impl Shown for PeekVm {
@@ -3021,8 +3025,52 @@ fn strip_vm(_: &ShownFor) -> StripVm {
 fn notice_vm(_: &ShownFor) -> NoticeVm {
     NoticeVm::default()
 }
-fn row_vm(_: &ShownFor) -> RowVm {
-    RowVm::default()
+/// The row of the session in the Sessions lens at compact, its fold unfolded (task
+/// 10.3): title, where, age, and the last output line of a hosted row.
+fn row_vm(of: &ShownFor) -> RowVm {
+    use neil_ui::stage::{LensId, ObjectRef, lens};
+    let fx = of.fx;
+    let mut st = UiState {
+        rail: fx.state.rail.clone(),
+        rail_now: fx.state.rail_now,
+        ..UiState::default()
+    };
+    st.stage.queue = fx.state.stage.queue.clone();
+    let folds = lens::rows(&st, LensId::Sessions).into_iter();
+    let state = lens::LensState {
+        unfolded: folds
+            .filter_map(|r| match r {
+                lens::LensRow::Fold { key, .. } => Some(key),
+                _ => None,
+            })
+            .collect(),
+        page: lens::Page {
+            height: 4000 * neil_ui::view::LENS_LINE_PX,
+            cols: 1,
+        },
+        ..lens::LensState::default()
+    };
+    st.stage_vm.lenses.push((LensId::Sessions, state));
+    let view = |id: &SessionId| fx.views.iter().find(|v| &v.facts.id == id).cloned();
+    let has_decision = |id: &SessionId| view(id).is_some_and(|v| v.facts.state == "needs_me");
+    let screen = |id: &SessionId| (id == of.id).then(|| of.screen.map(String::from))?;
+    let cfg = example_cfg();
+    let ctx = ReduceCtx {
+        cfg: &cfg,
+        guard: &|_| None,
+        has_decision: &has_decision,
+        view: &view,
+        screen: &screen,
+        now: fx.now,
+    };
+    let vm = lens::lens_vm(&st, LensId::Sessions, &ctx, fx.now, true);
+    let id = Some(lens::RowId::Object(ObjectRef::Session(of.id.clone())));
+    let row = (vm.columns.into_iter().flatten()).find(|r| r.id == id);
+    let row = row.expect("the session has a row");
+    RowVm {
+        cells: vec![row.title, row.place.into(), row.age],
+        last: row.last_line,
+    }
 }
 fn peek_vm(_: &ShownFor) -> PeekVm {
     PeekVm::default()
@@ -3070,6 +3118,7 @@ fn no_question_text_on(surfaces: &[Surface]) {
         let mut fx = mini(f2);
         (fx.state.cloud_loop.found).insert(fid(ASK_AWAY_2), local_request());
         let mut drawn = 0;
+        let mut rows_with_line = 0;
         for (v, m) in fx.views.iter().zip(&fx.meta) {
             let Some(a) = &m.ask else { continue };
             let screen = asking_screen(a);
@@ -3096,6 +3145,19 @@ fn no_question_text_on(surfaces: &[Surface]) {
                     }
                 }
             }
+            // A lens row shows a terminal line only when hosted, and only one above the
+            // open question.
+            if surfaces.contains(&Surface::Row) {
+                let last = row_vm(&of).last;
+                match m.watched {
+                    true => assert_eq!(last, None, "{}", of.id),
+                    false => assert!(
+                        last.as_deref().is_none_or(|l| ABOVE_QUESTION.contains(&l)),
+                        "row line {last:?}"
+                    ),
+                }
+                rows_with_line += usize::from(last.is_some());
+            }
             // A hosted peek shows only terminal lines above the open question.
             if surfaces.contains(&Surface::Peek) && !m.watched {
                 for line in peek_vm(&of).lines {
@@ -3107,7 +3169,17 @@ fn no_question_text_on(surfaces: &[Surface]) {
             }
         }
         assert!(drawn > 0, "the view-models drew nothing: still the stubs?");
+        assert!(
+            !surfaces.contains(&Surface::Row) || rows_with_line > 0,
+            "no hosted row drew its line above the question"
+        );
     }
+}
+
+/// I10 for the lens rows (task 10.3); the peek is task 10.4.
+#[test]
+fn lens_rows_never_show_question_text() {
+    no_question_text_on(&[Surface::Row]);
 }
 
 #[test]

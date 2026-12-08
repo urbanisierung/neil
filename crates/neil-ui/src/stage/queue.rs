@@ -565,6 +565,8 @@ pub fn refresh(st: &mut UiState, views: &[SessionView], now: i64) -> bool {
     if st.stage.queue.items.is_empty() && st.stage_vm.panes.is_empty() && st.rail_now > 0 {
         st.stage.clear_seen = true;
     }
+    // A lens in front makes its rows once for this read, not for a key or a draw.
+    crate::stage::lens::refresh(st);
     changed
 }
 

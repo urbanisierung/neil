@@ -1117,6 +1117,10 @@ fn layer_key(
     let Some(layer) = st.stage_vm.layer else {
         return vec![];
     };
+    // `/` in a lens: the filter field of the lens reads its keys.
+    if layer == Layer::Find && lens::filter_key(st, action, k) {
+        return vec![];
+    }
     let Some(action) = action else {
         if k.repeat {
         } else if layer == Layer::Help && Layer::opened_by_chord(k.chord) == Some(Layer::Help) {

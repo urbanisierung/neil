@@ -111,7 +111,7 @@ pub fn kind_tag(kind: ItemKind) -> &'static str {
     }
 }
 
-fn group_digits(n: usize) -> String {
+pub(super) fn group_digits(n: usize) -> String {
     let s = n.to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (i, c) in s.chars().enumerate() {
