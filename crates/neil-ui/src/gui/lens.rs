@@ -513,14 +513,10 @@ fn LensLine(row: LensRowVm, keep: [bool; 8], onevent: EventHandler<LensEvent>) -
                 {
                     span {
                         key: "{slot:?}",
-                        class: if row.no_cells.short { "lsl s" } else { "lsl" },
+                        class: "lsl",
                         for (m , n) in row.states.iter().copied().filter(|s| s.0 == slot) {
                             span { class: mark_class(m), title: "{n} {state_count_word(m, n)}" }
-                            if row.no_cells.short {
-                                span { title: "{n} {state_count_word(m, n)}", "{n}" }
-                            } else {
-                                "{n} {state_count_word(m, n)}"
-                            }
+                            "{n} {state_count_word(m, n)}"
                         }
                     }
                 }

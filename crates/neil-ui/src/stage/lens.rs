@@ -2745,14 +2745,14 @@ pub struct TitleCells {
     pub moving: bool,
     pub quiet: bool,
     pub above: bool,
-    /// The count cells are short: `× 18` and a mark with its number, no word. The words
-    /// are in the head of the group and of the lens (the same marks), in the hover text
-    /// and in the screen-reader label ([`row_aria`]).
+    /// The total is short: `× 18` for `18 sessions`. The counts keep their words; a count
+    /// that does not fit is dropped (`review`, `moving`, `quiet` above) and stays in the
+    /// screen-reader label ([`row_aria`]).
     pub short: bool,
 }
 
-/// The room a title row leaves its title, in px (§9.3 "Rows"): below it the cells go
-/// short, and then the `+n in Needs you` cell goes.
+/// The room a title row leaves its title, in px (§9.3 "Rows"): below it the total goes
+/// short and the counts quiet, moving, review go one by one.
 pub const TITLE_ROW_MIN: u32 = 230;
 /// A title row's fixed parts (px at 100 % zoom; `.lrow`, `.lx`, `.lsl`, `.labove`, `.lend`):
 /// padding, border and chevron; the gap between parts; the cell of `n sessions` and of
@@ -2761,7 +2761,7 @@ pub const TITLE_ROW_MIN: u32 = 230;
 const TROW_BASE: u32 = 14 + 10 + 3 + 12;
 const TROW_GAP: u32 = 8;
 const TROW_X: [u32; 2] = [64, 44];
-const TROW_STATE: [u32; 2] = [58, 36];
+const TROW_STATE: [u32; 2] = [70, 70];
 const TROW_ABOVE: u32 = 88;
 const TROW_END: u32 = 72;
 
@@ -2784,8 +2784,9 @@ pub fn title_room(col_w: u32, no: &TitleCells) -> u32 {
 
 /// Set [`LensRowVm::no_cells`] on the title rows of a page of columns `col_w` px wide, and
 /// [`LensRowVm::cut`] on a title that is longer than its room. A column that leaves a
-/// title less than [`TITLE_ROW_MIN`] with the words draws the cells short; one that still
-/// leaves it less loses the `+n in Needs you` cell (the group of Needs you lists them).
+/// title less than [`TITLE_ROW_MIN`] draws `× n` for the total, then drops the counts
+/// `quiet`, `moving`, `review` in that order until the title has its room. The counts that
+/// stay are words; `+n in Needs you` is never dropped.
 pub fn title_cells(columns: &mut [Vec<LensRowVm>], col_w: u32) {
     let mut no = TitleCells {
         review: true,
@@ -2806,9 +2807,22 @@ pub fn title_cells(columns: &mut [Vec<LensRowVm>], col_w: u32) {
         no.quiet &= !has(Mark::Rest);
         no.above &= r.above.is_empty();
     }
-    no.short = title_room(col_w, &no) < TITLE_ROW_MIN;
-    if no.short && title_room(col_w, &no) < TITLE_ROW_MIN {
-        no.above = true;
+    // The words of the counts stay (`2 review · 3 moving · 13 quiet`); a narrow column
+    // drops cells, never the title: first `n sessions` goes to `× n`, then the lowest
+    // priority count (quiet, moving, review). `+n in Needs you` (asks and stuck) stays.
+    let fits = |no: &TitleCells| title_room(col_w, no) >= TITLE_ROW_MIN;
+    if !fits(&no) {
+        no.short = true;
+        for drop in [Mark::Rest, Mark::Flowing, Mark::Ready] {
+            if fits(&no) {
+                break;
+            }
+            match drop {
+                Mark::Rest => no.quiet = true,
+                Mark::Flowing => no.moving = true,
+                _ => no.review = true,
+            }
+        }
     }
     // A title that does not fit ends with `…` (the renderer paints none): the estimate
     // of the bold face, which is the wider.
