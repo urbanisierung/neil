@@ -55,8 +55,8 @@
 //!   changes. Every other chord of the map closes the panel and acts as in Normal.
 //! - **Pull requests** are those the queue holds (`StageData::queue`); the full list
 //!   comes with the pull-request lens (phase 14).
-//! - **Notices, artifacts** have no stage surface before their lenses (phase 15.2):
-//!   their rows close the panel and open nothing. **What can I do** opens help.
+//! - **Notices, artifacts** open their lenses by name (§9.5, phase 15.2). **What can I do**
+//!   opens help.
 //!   **Profile…** is [`open_profile`], which task 9.5 fills.
 use super::{
     Dialog, Layer, ObjectRef, Press, PrevEvent, StageAction, act, commit, dot,
@@ -538,8 +538,6 @@ fn run(
         // The `here` filter of the queue (§3): the app reads the board and ranks again.
         st.stage.here_only = !st.stage.here_only;
         return vec![Cmd::Refresh];
-    } else if is(&act::NOTICES) || is(&act::ARTIFACTS) {
-        // Their lenses are phase 15.2.
     } else {
         let scope = super::scope(st, ctx);
         let press = Press {

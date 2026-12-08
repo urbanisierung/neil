@@ -334,7 +334,7 @@ const STAGE_KINDS: [(StageKind, &str); 3] = [
     (StageKind::Focus, "focus"),
     (StageKind::Lens, "lens"),
 ];
-const LENSES: [(LensId, &str); 8] = [
+const LENSES: [(LensId, &str); 10] = [
     (LensId::Queue, "queue"),
     (LensId::Sessions, "sessions"),
     (LensId::PullRequests, "prs"),
@@ -343,6 +343,8 @@ const LENSES: [(LensId, &str); 8] = [
     (LensId::Ledger, "ledger"),
     (LensId::Diary, "diary"),
     (LensId::Settings, "settings"),
+    (LensId::Artifacts, "artifacts"),
+    (LensId::Notices, "notices"),
 ];
 
 fn word<T: PartialEq + Copy>(table: &[(T, &'static str)], v: T) -> &'static str {

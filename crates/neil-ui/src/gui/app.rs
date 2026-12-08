@@ -1092,6 +1092,14 @@ fn Main() -> Element {
                 if ui.peek().hub.workflows.want_load {
                     super::workflows::load(ui);
                 }
+                // The Artifacts lens asked to read again (`r`), or to read a quick look file.
+                if ui.peek().hub.named.want_load {
+                    ui.write().hub.named.want_load = false;
+                    super::artifacts::load(ui);
+                }
+                if ui.peek().hub.named.want_read.is_some() {
+                    super::artifacts::read_wanted(ui);
+                }
                 if ui.peek().profile != art_profile {
                     art_profile = ui.peek().profile.clone();
                     super::artifacts::load(ui);
@@ -3394,7 +3402,17 @@ fn Main() -> Element {
     // component (`views::workflows`, stage-spec §9.5).
     let wf_lens =
         (st.layout == crate::model::LayoutKind::Stage) && crate::stage::wf_lens::in_focus(&st);
-    let screen = if wf_lens {
+    // Artifacts and Notices, by name: the same screen of the same component (§9.5).
+    let named_lens = (st.layout == crate::model::LayoutKind::Stage)
+        .then(|| crate::stage::named_lens::in_focus(&st))
+        .flatten();
+    let screen = if let Some(w) = named_lens {
+        let mut s = crate::views::named::screen(&st, w, &keymap);
+        if let Some(words) = crate::stage::hub_lens::layer_words(&st) {
+            s.error = Some(words);
+        }
+        Some(s)
+    } else if wf_lens {
         let mut s = crate::views::workflows::screen(&st, &keymap);
         if let Some(words) = crate::stage::hub_lens::layer_words(&st) {
             s.error = Some(words);

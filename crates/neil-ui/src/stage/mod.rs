@@ -68,6 +68,7 @@ pub mod keys;
 pub mod lens;
 pub mod line;
 pub mod menu;
+pub mod named_lens;
 pub mod old_keys;
 /// The pane view-model (PLAN phase 7; §4.3, §4.4, §6): head, blocks, cards, the action
 /// row and what the stage body shows ([`pane::screen`]).
@@ -136,6 +137,10 @@ pub enum LensId {
     Ledger,
     Diary,
     Settings,
+    /// By name only, no chord (§9.5, task 15.2).
+    Artifacts,
+    /// By name only, no chord (§9.5, task 15.2).
+    Notices,
 }
 
 /// What a pane shows (§2).
@@ -195,7 +200,11 @@ impl LensId {
             LensId::Ledger => Some(ViewId::Ledger),
             LensId::Diary => Some(ViewId::Diary),
             LensId::Settings => Some(ViewId::Settings),
-            LensId::Queue | LensId::Sessions | LensId::Workflows => None,
+            LensId::Queue
+            | LensId::Sessions
+            | LensId::Workflows
+            | LensId::Artifacts
+            | LensId::Notices => None,
         }
     }
 
@@ -210,6 +219,8 @@ impl LensId {
             (&act::LENS_LEDGER, LensId::Ledger),
             (&act::LENS_DIARY, LensId::Diary),
             (&act::SETTINGS, LensId::Settings),
+            (&act::ARTIFACTS, LensId::Artifacts),
+            (&act::NOTICES, LensId::Notices),
         ]
         .into_iter()
         .find_map(|(l, id)| (l == a).then_some(id))
@@ -472,6 +483,9 @@ pub enum Notice {
     /// An old chord that is free in Stage did its new act (§9.7, task 9.4): the old chord
     /// as written, and the new key in words.
     OldKey { old: String, new: &'static str },
+    /// The Settings lens was left with an unsaved draft (§9.5): `chord` is the registry's
+    /// key that goes back to it.
+    DraftKept { chord: String },
 }
 
 impl Notice {
@@ -523,6 +537,7 @@ impl Notice {
                 )
             }
             Notice::OldKey { old, new } => format!("`{old}` is now {new}."),
+            Notice::DraftKept { chord } => format!("Draft kept. `{chord}` goes back to it."),
         }
     }
 }
@@ -596,7 +611,9 @@ impl Notice {
                 cap: Some(("Ctrl+Z", "put back")),
                 ..part("opened", "on claude.ai · set aside 10 min".into())
             },
-            Notice::NotAttached { .. } | Notice::OldKey { .. } => part("", self.text(time)),
+            Notice::NotAttached { .. } | Notice::OldKey { .. } | Notice::DraftKept { .. } => {
+                part("", self.text(time))
+            }
         }
     }
 }
@@ -806,7 +823,10 @@ impl HoldTimer {
 /// Nothing here blocks, sleeps or reads a wall clock. The queue is `UiState::stage.queue`
 /// as the board read wrote it ([`queue::refresh`]); the reducer never rebuilds it.
 pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<Cmd> {
+    let in_settings = hub_lens::in_settings(st);
     let mut out = event_inner(st, ev, ctx, now_ms);
+    // §9.5: the Settings lens was left with a draft: the notice names the way back.
+    hub_lens::note_draft_kept(st, in_settings);
     // The word `here` of the Queue lens filter set or cleared the stage filter (§3): the app
     // reads the board and ranks again, as for the menu path.
     if std::mem::take(&mut st.stage.here_dirty) && !out.iter().any(|c| matches!(c, Cmd::Refresh)) {
@@ -1486,7 +1506,7 @@ fn esc(st: &mut UiState, ctx: &ReduceCtx) {
         }
     }
     // §9.5: a hub view in a lens peels its own layer (a picker, a prompt) first.
-    if hub_lens::peel(st, ctx) || wf_lens::peel(st) {
+    if hub_lens::peel(st, ctx) || wf_lens::peel(st) || named_lens::peel(st) {
         return;
     }
     // §9.4: `Esc` in a lens with marks clears the marks.
@@ -1726,6 +1746,9 @@ mod notice_tests {
             Notice::OldKey {
                 old: "Ctrl+K".into(),
                 new: "the menu",
+            },
+            Notice::DraftKept {
+                chord: "Ctrl+,".into(),
             },
         ];
         for n in all {

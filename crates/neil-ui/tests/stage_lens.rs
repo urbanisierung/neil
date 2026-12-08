@@ -5813,6 +5813,139 @@ fn settings_lens_keeps_the_draft_and_discards_with_a_confirm() {
     assert_eq!(confirm_of(&h), None);
 }
 
+fn named_h() -> H {
+    use neil_ui::artifacts::{Artifact, Loaded};
+    let mut fx = fixture_f();
+    fx.state.profile = "work".into();
+    let art = |id: &str, published: bool, at: i64| Artifact {
+        id: id.into(),
+        url: format!("https://claude.ai/code/artifact/{id}"),
+        title: Some(format!("Page {id}")),
+        published,
+        session_id: Some(nth(3).to_string()),
+        cloud: false,
+        local_file: None,
+        updated_at: at,
+    };
+    fx.state.artifacts.data = Loaded {
+        profile: "work".into(),
+        rows: vec![art("aaaaaaaa01", true, 900), art("bbbbbbbb02", false, 950)],
+        scanned_at: Some(990),
+    };
+    fx.state.notices = vec![neil_ui::Notice {
+        session: nth(3),
+        at: 980,
+        bridge: "os".into(),
+        reason: "needs_me".into(),
+    }];
+    H::new(fx)
+}
+
+/// §9.5, §9.6 (PLAN 15.2): Artifacts and Notices have no chord; the menu finds them by
+/// name and they open as lenses with their first row. The row keys move, `Enter` opens the
+/// page of an artifact (a `Cmd::OpenArtifact`, never a send) or the session of a notice on
+/// the stage, `Esc` leaves, and the filter narrows. Notices count as seen once opened.
+#[test]
+fn artifacts_and_notices_lenses_open_by_name_and_take_the_lens_keys() {
+    use neil_ui::views::named::{Which, screen};
+    let km = neil_ui::Keymap::defaults();
+    let mut h = named_h();
+    // By name, from the menu: `Enter` only after the `Down` that chose the row.
+    assert!(
+        h.press("ctrl+shift+space a r t i f a c t s down enter")
+            .is_empty()
+    );
+    assert_eq!(h.object(), Some(ObjectRef::Lens(LensId::Artifacts)));
+    assert_eq!(h.st().stage_vm.kind, StageKind::Lens);
+    assert!(h.st().hub.named.want_load, "opening asks for a read");
+    let s = screen(h.st(), Which::Artifacts, &km);
+    assert_eq!(s.rows[0].row.text, "Page bbbbbbbb02", "newest first");
+    h.press("j");
+    assert!(screen(h.st(), Which::Artifacts, &km).rows[1].selected);
+    h.press("k");
+    // `Enter` on a page with no text file is the page in the browser.
+    let out = h.press("enter");
+    assert!(matches!(&out[..], [Cmd::OpenArtifact { .. }]), "{out:?}");
+    // The filter field narrows; `Esc` clears it, then leaves.
+    h.press("/ a a a a enter");
+    assert_eq!(screen(h.st(), Which::Artifacts, &km).rows.len(), 1);
+    h.press("esc");
+    assert_eq!(screen(h.st(), Which::Artifacts, &km).rows.len(), 2);
+    assert!(h.press("esc").is_empty());
+    assert_ne!(h.st().stage_vm.kind, StageKind::Lens);
+
+    // Notices: opened by name, seen at once, `Enter` opens the session on the stage.
+    assert!(h.st().notices_seen < 980);
+    h.press("ctrl+shift+space n o t i c e s down enter");
+    assert_eq!(h.object(), Some(ObjectRef::Lens(LensId::Notices)));
+    assert_eq!(h.st().notices_seen, 980);
+    let s = screen(h.st(), Which::Notices, &km);
+    assert_eq!(s.rows.len(), 1);
+    assert!(
+        s.rows[0]
+            .row
+            .detail
+            .starts_with("needs you · desktop notification")
+    );
+    assert!(h.press("enter").is_empty(), "nothing is sent");
+    assert_eq!(h.object(), Some(ObjectRef::Session(nth(3))));
+    h.press("esc");
+    assert_eq!(h.object(), Some(ObjectRef::Lens(LensId::Notices)));
+}
+
+/// §9.5 (PLAN 15.6): leaving the Settings lens with a draft says so once, in the notice;
+/// without a draft it says nothing. The chord is the registry's (`Ctrl+,`; round 6 moved it
+/// from `Alt+,`), and it goes back to the lens with the draft.
+#[test]
+fn leaving_settings_with_a_draft_says_draft_kept() {
+    let said = |h: &H| {
+        h.st()
+            .stage_vm
+            .notice
+            .as_ref()
+            .map(|n| n.text(&|t| t.to_string()))
+    };
+    let mut h = hub_h();
+    // No draft: leaving says nothing.
+    h.press("ctrl+,");
+    h.press("esc");
+    assert_eq!(said(&h), None);
+    // A draft: `Esc` leaves, the notice names the way back, exactly once.
+    h.press("ctrl+,");
+    neil_ui::views::settings::draft::set(
+        &mut h.fx.state.hub.settings.edits,
+        "global.layout",
+        toml::Value::String("stage".into()),
+    );
+    let changes = neil_ui::views::settings::changes(h.st());
+    h.press("esc");
+    assert_ne!(h.object(), Some(ObjectRef::Lens(LensId::Settings)));
+    assert_eq!(
+        said(&h).as_deref(),
+        Some("Draft kept. `Ctrl+,` goes back to it.")
+    );
+    // The next act of the person ends it; it does not come back.
+    h.press("j");
+    assert_eq!(said(&h), None);
+    // The chord goes back to the lens with the draft; leaving by another lens key says it too.
+    h.press("ctrl+,");
+    assert_eq!(h.object(), Some(ObjectRef::Lens(LensId::Settings)));
+    assert_eq!(neil_ui::views::settings::changes(h.st()), changes);
+    assert_eq!(said(&h), None);
+    h.press("alt+l");
+    assert_eq!(
+        said(&h).as_deref(),
+        Some("Draft kept. `Ctrl+,` goes back to it.")
+    );
+    // Discarded: nothing is kept, nothing is said.
+    h.press("ctrl+,");
+    h.press("shift+x");
+    h.press("ctrl+enter");
+    assert_eq!(neil_ui::views::settings::changes(h.st()), 0);
+    h.press("esc");
+    assert_eq!(said(&h), None);
+}
+
 fn watched_event(n: usize, kind: &str, at: i64, data: serde_json::Value) -> neil_core::Event {
     neil_core::Event {
         id: n as i64,

@@ -42,6 +42,28 @@ pub fn view_in_focus(st: &UiState) -> Option<ViewId> {
     super::lens::lens_in_focus(st).and_then(LensId::view)
 }
 
+/// Whether the Settings lens is in focus.
+pub(super) fn in_settings(st: &UiState) -> bool {
+    super::lens::lens_in_focus(st) == Some(LensId::Settings)
+}
+
+/// §9.5: the Settings lens was in focus before the event (`was`) and is not now, and the
+/// draft is not empty: the notice says it is kept and names the key back, the registry's
+/// chord for the lens (`Ctrl+,`; the mockups of round 5 had `Alt+,`).
+pub(super) fn note_draft_kept(st: &mut UiState, was: bool) {
+    if !was || in_settings(st) || settings::changes(st) == 0 {
+        return;
+    }
+    let chord = super::Scope::all().into_iter().find_map(|s| {
+        s.bindings()
+            .iter()
+            .find(|b| b.action.is_some_and(|a| a == &act::SETTINGS))
+            .map(|b| super::keys::key_words(&b.chord))
+    });
+    let Some(chord) = chord else { return };
+    st.stage_vm.notice = Some(super::Notice::DraftKept { chord });
+}
+
 /// The lens was opened (§9.1): the selection starts at the first row that is not a group
 /// head; in the PR lens at the first row that is ready to approve.
 pub(super) fn opened(st: &mut UiState, lens: LensId) {
@@ -338,7 +360,10 @@ pub(super) fn confirm_text(c: &Confirm) -> Option<String> {
 /// The words a hub lens shows over its body: the open confirm or the lock (§9.7), one line.
 /// `None`: nothing is open.
 pub fn layer_words(st: &UiState) -> Option<String> {
-    (view_in_focus(st).is_some() || super::wf_lens::in_focus(st)).then_some(())?;
+    (view_in_focus(st).is_some()
+        || super::wf_lens::in_focus(st)
+        || super::named_lens::in_focus(st).is_some())
+    .then_some(())?;
     let p = st.stage_vm.pane()?;
     if let Some(c) = &p.input.confirm {
         let text = confirm_text(c)?;

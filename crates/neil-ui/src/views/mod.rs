@@ -15,6 +15,7 @@ pub mod diary;
 pub mod feed;
 pub mod ledger;
 pub mod list;
+pub mod named;
 pub mod prs;
 pub mod settings;
 pub mod workflows;
@@ -36,6 +37,8 @@ pub struct Hub {
     pub settings: settings::State,
     /// The Workflows lens (stage-spec §9.5); it has no classic view.
     pub workflows: workflows::State,
+    /// The Artifacts and Notices lenses (stage-spec §9.5); no classic view.
+    pub named: named::State,
     /// Data as last loaded by the app (`hub::<name>::load`).
     pub data: Data,
 }
