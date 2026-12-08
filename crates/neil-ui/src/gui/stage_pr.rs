@@ -303,4 +303,179 @@ mod tests {
             assert!(nodes <= 600, "{nodes} nodes");
         }
     }
+
+    /// What the kind-change host puts on the stage: `Ok(n)` the hosted ask `n`, `Err(n)`
+    /// the pull request `acme/api#n`.
+    static ITEM: GlobalSignal<Result<usize, u64>> = Signal::global(|| Ok(0));
+    const ASKS: [&str; 2] = [
+        "Drop the legacy token table? (y/n)\n",
+        "Rotate the signing key tonight? (y/n)\n",
+    ];
+
+    /// The stage `Pane` for the item on the stage (PLAN rule 4: one component for every kind).
+    fn stage_vm_of(item: Result<usize, u64>) -> crate::stage::pane::PaneVm {
+        use crate::stage::{pane, queue, reach::SourceAsOf};
+        use neil_board::SessionView;
+        use neil_core::{Light, config::Config};
+        use neil_rules::SessionFacts;
+        const NOW: i64 = 2_000_000_000;
+        let cfg: Config =
+            neil_core::config::load_str(include_str!("../../../../examples/neil.toml")).unwrap();
+        let views: Vec<SessionView> = ["a", "b"]
+            .iter()
+            .map(|id| SessionView {
+                facts: SessionFacts {
+                    id: id.parse().unwrap(),
+                    repo: Some("acme/api".into()),
+                    status: "running".into(),
+                    state: "needs_me".into(),
+                    light: Light::Red,
+                    age_secs: 125,
+                    unread: 0,
+                    context: None,
+                },
+                parent: None,
+                title: format!("title of {id}"),
+                overlay: Default::default(),
+                prs: vec![],
+                archived: false,
+                attention: vec![],
+                profile: "default".into(),
+                cloud_session_id: None,
+                location: Default::default(),
+                agent: Default::default(),
+                discovered: false,
+                subagents: vec![],
+                branch: Some("fix/tokens".into()),
+                status_child: false,
+                last_change: NOW - 5000,
+                last_seen: None,
+                work_dir: None,
+            })
+            .collect();
+        let mut st = UiState {
+            source_as_of: SourceAsOf {
+                cloud: Some(NOW),
+                github: Some(NOW),
+            },
+            stage_clock: NOW,
+            ..Default::default()
+        };
+        st.hub.data.prs = Data {
+            watched: [301u64, 304]
+                .iter()
+                .map(|n| Watched {
+                    repo: "acme/api".into(),
+                    number: *n,
+                    title: format!("pr {n}"),
+                    author: "alice".into(),
+                    mine: false,
+                    ready: true,
+                    reasons: vec![],
+                    head_sha: format!("{:07x}{:033x}", n * 7919 + 4242, n),
+                    url: String::new(),
+                    label: "team".into(),
+                })
+                .collect(),
+            policies: vec![RepoPolicy {
+                repo: "acme/api".into(),
+                approve_allowed: true,
+                auto_merge_allowed: true,
+            }],
+            now: 1,
+            ..Default::default()
+        };
+        queue::refresh(&mut st, &views, NOW);
+        let obj = match item {
+            Ok(n) => ObjectRef::Session(views[n].facts.id.clone()),
+            Err(n) => {
+                let id = format!("acme/api#{n}");
+                st.stage_vm
+                    .pr
+                    .finish(&id, Ok(pr_pane::demo_detail("acme/api", n)), 1);
+                ObjectRef::Pr(id)
+            }
+        };
+        st.stage_vm.panes = vec![Pane::new(obj, StageKind::Triage)];
+        st.stage_vm.focus = 0;
+        let screen = |id: &neil_core::SessionId| {
+            let i = views.iter().position(|v| &v.facts.id == id)?;
+            Some(ASKS[i].to_string())
+        };
+        let ctx = crate::ReduceCtx {
+            cfg: &cfg,
+            guard: &|_| None,
+            has_decision: &|_| true,
+            view: &|id| views.iter().find(|v| &v.facts.id == id).cloned(),
+            screen: &screen,
+            now: NOW,
+        };
+        match pane::screen(&st, &ctx, 1200.0, NOW) {
+            Some(pane::StageScreen::Pane(p)) => *p,
+            other => panic!("no pane: {other:?}"),
+        }
+    }
+
+    #[component]
+    fn KindHost() -> Element {
+        let vm = stage_vm_of(ITEM());
+        rsx! {
+            div { id: "host",
+                crate::gui::stage::Pane { vm, notice: None, onchip: EventHandler::new(|_| {}) }
+            }
+        }
+    }
+
+    /// The item on the stage changes kind (session, pull request, session, other pull
+    /// request, other session): the pane redraws to the new kind and keeps nothing of the
+    /// old one (release LTO merges identical components; PLAN §0 rule 4, risk table).
+    #[test]
+    fn every_view_switch_redraws_the_body_kind_change_session_pr_session() {
+        let mut doc = DioxusDocument::new(VirtualDom::new(KindHost), DocumentConfig::default());
+        doc.initial_build();
+        let q = |n: usize| ASKS[n].trim_end().trim_end_matches(" (y/n)").to_string();
+        for item in [
+            Ok(0usize),
+            Err(301),
+            Ok(0),
+            Err(301),
+            Err(304),
+            Err(301),
+            Ok(1),
+            Err(304),
+            Ok(1),
+            Ok(0),
+        ] {
+            doc.vdom.in_runtime(|| *ITEM.write() = item);
+            doc.poll(None);
+            let got = html(&doc);
+            match item {
+                Ok(n) => {
+                    assert!(got.contains(&q(n)), "ask {n} not drawn: {got}");
+                    assert!(!got.contains(&q(1 - n)), "ask {n} shows the other");
+                    assert!(!got.contains("PULL REQUEST"), "{item:?}: PR head kept");
+                    assert!(
+                        !got.contains("stage-foot"),
+                        "{item:?}: PR evidence foot kept"
+                    );
+                    assert!(!got.contains("acme/api#30"), "{item:?}: PR number kept");
+                }
+                Err(n) => {
+                    assert!(got.contains("PULL REQUEST"), "{item:?}: PR head missing");
+                    assert!(
+                        got.contains("stage-foot"),
+                        "{item:?}: evidence foot missing"
+                    );
+                    assert!(got.contains(&format!("{n}")), "{item:?}: number missing");
+                    let other = if n == 301 { "304" } else { "301" };
+                    assert!(!got.contains(other), "{item:?}: shows PR {other}");
+                    assert!(!got.contains("(y/n)"), "{item:?}: session question kept");
+                    assert!(!got.contains("Drop the legacy"), "{item:?}: ask kept");
+                    assert!(!got.contains("Rotate the signing"), "{item:?}: ask kept");
+                }
+            }
+            let nodes = got.matches("<div").count() + got.matches("<span").count();
+            assert!(nodes <= 600, "{nodes} nodes");
+        }
+    }
 }
