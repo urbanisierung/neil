@@ -85,6 +85,123 @@ hint labels / header meta drop. Help is a centered modal. Session rows are two l
 title, then `state · age · #PR stage`; children hang off a guide line. The inspector stacks
 Session → Pull requests → Timeline.
 
+### Stage layout: the Sessions lens
+
+`global.layout = "stage"` replaces the Sessions screen above with a lens: one list of sessions,
+a peek of the selected one, and a filter field that is always in the head. `classic` stays the
+default. Reference shots: `313` (1440), `314` (2000 at 1920), `315` (760), `347` (1024), `348`
+(filter), `349` (title row open), `316` (marks), `317` (archive confirm), `336` (mostly cloud).
+
+**Columns.** Never more than two. From 1320 px wide the list has two columns when it is longer
+than one. From 900 to 1319 it has one column and the peek beside it. Under 900 px it has one
+column and a four-line foot under the list, with the selected row. A row is never cut by a
+column end; a line stays empty instead. A column that starts inside a group repeats the group
+head with the word `continued`. That line is dim and cannot be selected.
+
+**Order of the list.** A session is listed once.
+
+1. **Needs you.** Head: `Needs you · 312 · oldest ≥ 2d`. Every session that asks or is stuck,
+   one row each, in queue order. Opened sessions come last, dim. It is never folded and has no
+   title rows.
+2. **More line**, only when Needs you is over its budget: `+294 more need you · oldest 3h`.
+   `l` unfolds all of them until the lens closes. `Alt+G` opens the full queue. Needs you shows
+   floor((lines per column − 3) / 2) rows with two columns: 15 at 900 high, 18 at 1080 high.
+   With one column it shows half of that, at least 3.
+3. **Stale fold**: `412 stale · no event for 14d or more` (`ui.stale_days`). `Space` marks all
+   of it, `l` unfolds it. It holds stale sessions of every group.
+4. **Groups.** Your own groups first, in your order. Then one group per repository, by full
+   name (`acme/api`). A group has its head with the session count and the state counts above
+   zero. Its rows are title rows and session rows, then one seen fold at the end:
+   `▸ 214 quiet · seen · newest 2d`. The seen fold holds quiet sessions you have seen that did
+   not change since.
+5. **Archived**: one closed group, shown only with the filter word `archived`.
+
+**Rows.**
+
+- *Needs-you row*, two lines. Line 1: mark, title, unread dot, where, wait (`≥` when watched).
+  Line 2: the reason from a fixed list, then the repository or your own group, then the profile
+  when there is more than one. Reasons: `asks a question`, `needs a permission`,
+  `asks to run a command locally`, `CI failed · #479`, `stalled · no output for 1h`, `failed`,
+  `conflict with main`, `opened 4m ago · still waits`. A reason is never the question, an option
+  or a command of the session.
+- *Session row*, one line. `▸ +n` when it has child sessions.
+- *Title row*, one line: `▸` title, `× n`, the state counts (review, moving, quiet), `+2 above`
+  when sessions of this title are in Needs you, where, and the age of the newest. With a filter
+  it counts what matches: `× 3 of 12`. One match is a session row.
+- *Member row*, under an open title row or parent row: indented, with its branch.
+- *Subagent*, under an open parent row: its state word (`running`, `done`) where the place is.
+- *Fold line*: `▸` and the text. It has a check box when `Space` can mark it.
+
+**Title rows.** Sessions with the same title key, in the same group, are one row. The key is
+made from the title in four steps: trim the spaces at both ends; remove a counter at the end,
+`(n)` or `[n]` with one to four digits, again and again; remove one `.` or `…` at the end; then
+lower case and one space for each run of spaces. So `Add the CSV import (12)` and
+`Add the CSV import (7)` are one row. `Fix #479` and `Fix #480` are two rows, and so are bare
+numbers. Title rows group only inside one repository or one own group, never across. Needs-you
+rows are never grouped. A key is made when a title changes; the rows are made again only when
+the data, the filter, the sort, the layout or a fold changes.
+
+**Keys in the lens.** `j` `k`, the arrows, `PgUp` `PgDn`, `Home` `End` move. `h` `l` fold and
+unfold a group, a fold line, a title row or a parent row.
+
+- `l`, `Enter` or a click on `▸` on a title row unfolds it and selects its first session. `h`
+  closes it. Open rows stay open for the run. On a small fleet, where every row fits, title rows
+  and parent rows are open from the start.
+- `Enter` on a session row opens it on the stage; `Esc` goes back.
+- `[` and `]` go to the previous and next group head.
+- `Space` marks a row. On a title row or a fold line it marks all of its sessions.
+  `Shift+J` and `Shift+K` extend the marks.
+- `a` on a title row opens the archive confirm with all its sessions listed.
+- `t`, `Alt+Enter` and the `Shift`+arrow snooze, pin and mute keys do not act on a title row,
+  and they are not drawn there.
+- `/` filter, `v` layout, `s` sort, `u` unread, `c` collapse the group, `r` refresh.
+- `Shift+G` new group or move to group, `F2` rename, `Alt+J` and `Alt+K` move the group,
+  `Ctrl+N` new group from the marks.
+
+**Filter.** `/` puts the keyboard in the field at the head. Words are split by spaces, and every
+word must match. A word that names a fact narrows the list. Every other word must be found in
+the title, repository, branch, group or profile, case ignored.
+
+| Word | Keeps |
+|------|-------|
+| `asks` `stuck` `review` `moving` `quiet` (or `is:asks` …) | that state |
+| `needs` | asks and stuck |
+| `cloud` `local` `here` `opened` | where it runs, or opened |
+| `unread` `stale` `archived` | unread, the stale fold, the archived group |
+| other text | title, repository, branch, group or profile |
+
+The state counts in the head are buttons: a click writes the word into the filter, and a second
+click removes it. `Enter` opens the first match and closes the field, and the filter stays.
+`Down` only closes the field. `Esc` clears the filter. A filter looks inside every fold and
+every title row.
+
+**Sort and layout.** `s` sorts by name (the default, by title key), by last event, or by state
+(asks first, then name). The order changes only on `s`, or when a row's own sort key changes. A
+row whose age or unread dot changes does not move. `v` cycles three layouts: by repository (the
+default), by state (`Needs you`, then `Review`, `Moving`, `Quiet`), and a table with the columns
+mark, title, repository, branch, PR and checks, reason, where and age. `rail.group_by` sets the
+first layout when it is `status`.
+
+**Peek.** It shows the selected row and follows the selection after 120 ms. Blocks from the top:
+
+- *Session*: title, state word and age; the verdict, one sentence from the facts (`Working.
+  4 commits in the last hour.`); the reason of a needs-you row, with `Enter` to see the question
+  on the stage; the terminal lines above the open question, at least six as far as they fit;
+  Changed (newest commit subjects, top files with `+` and `−`, the total); Checks, failed first;
+  Facts (repository, branch, PR, profile, group, parent, started, context, tokens).
+- *Watched session*: the same, with a boxed `CLOUD`, and Activity in place of the terminal lines.
+  The last row says what claude.ai does not report.
+- *Ended session*: `Ended ok after 41 min.` or `Ended with exit 1.`, the next steps, Changed,
+  and the last terminal lines.
+- *Title row, group head, fold, or marks*: a title row says `12 sessions · Add the CSV import ·
+  acme/api` with its state counts. A group, a fold or the marks show a verdict with counts and a
+  table of their sessions.
+
+A peek 880 px wide or more has two inner columns: title, verdict and the terminal lines on the
+left, Changed, Checks and Facts on the right. A block with no data is not
+drawn. A block that failed to load is one warning line, for example `Could not load checks — …`.
+Neil never shows the question, an option or a command of a session in the peek or the foot.
+
 ## Views
 
 The window has six views. Sessions is the screen described above; PRs, Feed, Ledger, Diary

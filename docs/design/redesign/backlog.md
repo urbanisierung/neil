@@ -3,18 +3,18 @@
 Input for the post-implementation improvement rounds. Each item is checked against
 `stage-spec.md` and the rubric there; not every item is a spec change.
 
-| # | Where | Finding | Source |
-|---|-------|---------|--------|
-| B1 | Sessions lens (313) | Needs-you rows (asks, stuck) sit behind a fold ("1 ask · 2 stuck — in the queue") while moving rows are open; for picking the next session that is backwards. Expand them first, or one key to unfold. | review of e3108a7 |
-| B2 | Sessions lens (313) | Groups flow across columns; a group continues in the next column without a header. One group per column, or repeat the header at each column top. | review of e3108a7 |
-| B3 | Sessions lens (313) | Rows do not say what a session waits for (stuck list shows "CI failed · #479", "stalled"); add the wait reason on needs-you rows. | review of e3108a7 |
-| B4 | Sessions lens (313) | ~75 % of the frame empty below the rows; peek mostly empty. Denser rows or a bigger peek with last output lines. | review of e3108a7 |
-| B5 | Triage (302) | Left 2/3 empty below a 5-line transcript. | review of e3108a7 |
-| B6 | Triage (302) | Started "<1m ago" vs ask 24m old; Up next "0s" (demo clock / unknown wait shown as 0s). Fix in phase 8 (a). | review of e3108a7 |
-| B7 | Lens at 1920 (314) | 1920 layout rendered into a 1440 capture. Phase 8 (c). | review of e3108a7 |
-| B8 | Line | Mode word says "Triage" while a lens is open. Phase 8 (b). | phase 7 report |
-| B9 | Lens marks (316) | Marked rows show no tick. Phase 8 (d). | phase 7 report |
-| B10 | Lens at 760 | 4 rows in one column, no peek. | phase 7 report |
+| # | Where | Finding | Source | Status |
+|---|-------|---------|--------|--------|
+| B1 | Sessions lens (313) | Needs-you rows (asks, stuck) sit behind a fold ("1 ask · 2 stuck — in the queue") while moving rows are open; for picking the next session that is backwards. Expand them first, or one key to unfold. | review of e3108a7 | done · shot 313 (Needs you first, open) |
+| B2 | Sessions lens (313) | Groups flow across columns; a group continues in the next column without a header. One group per column, or repeat the header at each column top. | review of e3108a7 | done · shots 313, 347 (`continued` head per column) |
+| B3 | Sessions lens (313) | Rows do not say what a session waits for (stuck list shows "CI failed · #479", "stalled"); add the wait reason on needs-you rows. | review of e3108a7 | done · shot 313 (reason line on needs-you rows) |
+| B4 | Sessions lens (313) | ~75 % of the frame empty below the rows; peek mostly empty. Denser rows or a bigger peek with last output lines. | review of e3108a7 | done · shots 313, 314 (two-line rows, peek with terminal lines and blocks) |
+| B5 | Triage (302) | Left 2/3 empty below a 5-line transcript. | review of e3108a7 | open |
+| B6 | Triage (302) | Started "<1m ago" vs ask 24m old; Up next "0s" (demo clock / unknown wait shown as 0s). Fix in phase 8 (a). | review of e3108a7 | open |
+| B7 | Lens at 1920 (314) | 1920 layout rendered into a 1440 capture. Phase 8 (c). | review of e3108a7 | open |
+| B8 | Line | Mode word says "Triage" while a lens is open. Phase 8 (b). | phase 7 report | open |
+| B9 | Lens marks (316) | Marked rows show no tick. Phase 8 (d). | phase 7 report | open |
+| B10 | Lens at 760 | 4 rows in one column, no peek. | phase 7 report | done · shot 315 (one column, foot) |
 
 ## User feedback on the Sessions lens (2,015-session demo, filter cloud, 4 columns)
 
@@ -26,12 +26,12 @@ Input for the post-implementation improvement rounds. Each item is checked again
 These come before B1–B10. Design first (stage-spec.md lens section, Fable), then phase 11
 implements them.
 
-| # | Requirement |
-|---|-------------|
-| R1 | Group same or similar titles ("Add the CSV import (12)", "(7)"): one row per title with a count and a status summary; expand to the sessions. |
-| R2 | Fewer columns: at most 2 at wide widths, 1 when narrow; group header repeated at each column top. |
-| R3 | Finding: filter/search obvious and one key; needs-you rows first and expanded (B1). |
-| R4 | Carry over earlier improvements (round-3 redesign shots 240–259: rail on a synthetic fleet, tables, brief, commits/files, question card, CI checks; classic rail: user groups, rail search, group_by toggle). List what the Stage spec drops; bring each back unless the spec has a hard reason. |
+| # | Requirement | Status |
+|---|-------------|--------|
+| R1 | Group same or similar titles ("Add the CSV import (12)", "(7)"): one row per title with a count and a status summary; expand to the sessions. | done · shots 349 (title row open), 313 |
+| R2 | Fewer columns: at most 2 at wide widths, 1 when narrow; group header repeated at each column top. | done · shots 313, 347, 315 |
+| R3 | Finding: filter/search obvious and one key; needs-you rows first and expanded (B1). | done · shots 348 (filter), 313 |
+| R4 | Carry over earlier improvements (round-3 redesign shots 240–259: rail on a synthetic fleet, tables, brief, commits/files, question card, CI checks; classic rail: user groups, rail search, group_by toggle). List what the Stage spec drops; bring each back unless the spec has a hard reason. | done · shots 314 (peek blocks), 316 (marks), 317 (archive confirm), 336 |
 
 Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures in
 `mockups/lens-r1/`; build in PLAN.md phase 10b):
