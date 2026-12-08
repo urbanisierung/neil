@@ -33,7 +33,7 @@
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
 #   ONLY=attach scripts/ui-shots.sh   # attachments: clipboard images as chips, the image strip, the large view (210-212; needs xclip)
-#   ONLY=stage scripts/ui-shots.sh    # the stage layout skeleton: the Line over the classic center pane (300; NEIL_LAYOUT=stage)
+#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, not sent, stray-key lock, handled, filtered, stuck (302-303, 306-309, 346; NEIL_LAYOUT=stage). 304, 305, 310 are not scripted (no demo switch)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=docs/screenshots
@@ -765,6 +765,44 @@ NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
 park
 shot 300-stage-skeleton
 stop
+# --- stage phase 7: hosted Triage on the queue head (spec §6.2, §6.5, §9.7, §17) ----------------
+# The keys are the ones each state needs, in one run: the ask on the head, Enter with nothing
+# selected (not sent), a stray text key (lock card), Esc to unlock, a digit (selected, not sent),
+# then Enter and Esc (handled). Demo data only; no demo switch is needed for these states.
+NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
+park
+shot 302-stage-triage-ask        # the queue head: a hosted ask, recap and terminal lines, nothing selected
+key Return; sleep 0.8            # Enter with nothing selected: nothing is sent
+shot 306-stage-not-sent          # "Not sent" note; no advance
+key r; sleep 0.8                 # a stray text key locks the pane (T5): "You typed r. Nothing was sent."
+shot 307-stage-stray-key-lock
+key Escape; sleep 0.6            # Esc turns the keys on again
+key 1; sleep 0.8                 # an option digit: selected, not sent
+shot 303-stage-options-selected
+key Return; sleep 2.0            # send the selection; the stage advances on delivery (§11)
+key Escape; sleep 1.0            # back to the answered item: handled state (§6.5)
+shot 308-stage-handled
+stop
+# 309: a filter that hides the whole queue, typed in the pane's find. `Shift+P` (profile filter)
+# is not scripted: the demo profiles would need a fixed name to pick.
+NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
+park
+key slash; typ "zz-no-match"; sleep 1.0
+shot 309-stage-filtered
+key Escape; sleep 0.6
+stop
+# 346: the stuck item is further down the queue. Down steps to it; the count is from the demo
+# seeds (ASSUMPTION: the stuck session follows the needs-you items; verify when running).
+STAGE_STUCK_DOWNS=${STAGE_STUCK_DOWNS:-3}
+NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
+park
+for _ in $(seq "$STAGE_STUCK_DOWNS"); do key Down; done; sleep 1.0
+shot 346-stage-triage-stuck      # warn head with STUCK, reason card, failing output, no answer keys
+stop
+# Not scripted (no demo switch for them yet; add NEIL_DEMO_* support, then add the shot):
+#   304-stage-all-clear: needs an empty queue with every source checked (§17 row 1).
+#   305-stage-answered-elsewhere: needs the session answered in its own terminal while on stage (§17 row 11).
+#   310-stage-stale: needs every source down (§17 row 4).
 fi
 if [[ -z "$ONLY" || "$ONLY" == rail ]]; then
 # --- rail: user groups with state bars and sparklines, search, Move to group, drag -----------
