@@ -83,3 +83,36 @@ async fn gate_wait_keeps_work_queued_and_a_later_tick_starts_it() {
     h.o.tick().await;
     assert_eq!(h.db.get_session(&a).unwrap().status, Running);
 }
+
+#[tokio::test]
+async fn no_start_inside_exhausted_window() {
+    use neil_core::limits::{Window, WindowKind, spent_until};
+    use neil_orchestrator::queue::QueueGate;
+    use std::sync::Arc;
+    let h = harness(cfg(), vec![]);
+    let now = neil_orchestrator::Clock::now(&*h.clock);
+    let reset = now + 3600;
+    let w = Window {
+        kind: WindowKind::FiveHour,
+        used_pct: Some(100.0),
+        resets_at: Some(reset),
+    };
+    h.o.set_queue_gate(Arc::new(move |_c, _p, now| {
+        match spent_until(&w, &[], now) {
+            Some(until) => QueueGate::Wait {
+                until: Some(until),
+                why: "5h limit reached".into(),
+            },
+            None => QueueGate::Go,
+        }
+    }));
+    let a = h.o.spawn(req("a")).await.unwrap();
+    assert_eq!(h.db.get_session(&a).unwrap().status, Queued);
+    // `until` is persisted for the profile
+    let key = "queue.hold.default".to_string();
+    assert_eq!(h.db.ui_kv_get(&key).unwrap(), Some(reset.to_string()));
+    h.clock.advance(3601);
+    h.o.tick().await;
+    assert_eq!(h.db.get_session(&a).unwrap().status, Running);
+    assert_eq!(h.db.ui_kv_get(&key).unwrap(), Some(String::new()));
+}

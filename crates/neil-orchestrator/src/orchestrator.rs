@@ -1140,11 +1140,34 @@ impl Orchestrator {
         let profiles = lock(&self.queue).profiles();
         profiles
             .into_iter()
-            .filter(|p| match g(&cfg, p, now) {
-                QueueGate::Go => false,
-                QueueGate::Wait { until, why } => {
-                    tracing::debug!(profile = %p, ?until, %why, "queued work waits");
-                    true
+            .filter(|p| {
+                let key = format!("queue.hold.{p}");
+                match g(&cfg, p, now) {
+                    QueueGate::Go => {
+                        // clear a stored hold once (empty value = none)
+                        if self
+                            .d
+                            .db
+                            .ui_kv_get(&key)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|v| !v.is_empty())
+                        {
+                            let _ = self.d.db.ui_kv_set(&key, "");
+                        }
+                        false
+                    }
+                    QueueGate::Wait { until, why } => {
+                        tracing::debug!(profile = %p, ?until, %why, "queued work waits");
+                        // persist `until` (epoch s) so a restart and the UI can show it
+                        if let Some(u) = until {
+                            let v = u.to_string();
+                            if self.d.db.ui_kv_get(&key).ok().flatten().as_deref() != Some(&v) {
+                                let _ = self.d.db.ui_kv_set(&key, &v);
+                            }
+                        }
+                        true
+                    }
                 }
             })
             .collect()
