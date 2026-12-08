@@ -105,7 +105,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::SwitchProfile(_)
         | Cmd::Plugin { .. }
         | Cmd::Refresh
-        // Stage layout only; task 6.4 hands it to the cloud source's task.
+        // Handed to the cloud source's own task (see `dispatch`).
         | Cmd::CloudCheck
         | Cmd::ReloadView(_)
         | Cmd::HubKv(..)
@@ -1769,6 +1769,13 @@ fn Main() -> Element {
             }
             if let Cmd::ReloadView(v) = cmd {
                 load_view(v, ui);
+                continue;
+            }
+            // Stage layout (I20): the cloud source's own task checks; nothing is read here.
+            if matches!(cmd, Cmd::CloudCheck) {
+                if let Some(check) = super::hub().and_then(|x| x.cloud_check.as_ref()) {
+                    check();
+                }
                 continue;
             }
             // Setup and config commands: carried out by the setup shell, off the UI thread.

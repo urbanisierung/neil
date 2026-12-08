@@ -1099,7 +1099,9 @@ fn stage_layout_runs_through_the_stage_reducer() {
     ];
     let h = run(Layout::Stage, fx, &stream);
     assert_eq!(h.steps.len(), stream.len());
-    assert_eq!(h.effects(), [Effect::Answer]);
+    // The focus gain asked for its one cloud check (§7.4), a command to the source's task.
+    assert!(matches!(h.cmds[0], (1, Cmd::CloudCheck)), "{:?}", h.cmds);
+    assert_eq!(h.effects()[1..], [Effect::Answer]);
 }
 
 // =======================================================================================
@@ -3649,6 +3651,12 @@ fn on_stage(h: &Harness) -> Option<SessionId> {
     }
 }
 
+/// Every command but the cloud check that a window focus gain asks for (§7.4, I20).
+fn acts(h: &Harness) -> Vec<&Cmd> {
+    let all = h.cmds.iter().map(|(_, c)| c);
+    all.filter(|c| !matches!(c, Cmd::CloudCheck)).collect()
+}
+
 /// How many claude.ai pages were opened.
 fn opens(h: &Harness) -> usize {
     let open = |(_, c): &&(usize, Cmd)| matches!(c, Cmd::OpenClaude { .. });
@@ -3783,7 +3791,7 @@ fn stray_key_locks_every_text_key_and_enter() {
     h.feed(&evs("+5000 blur focus +800 click"));
     assert!(locked(&h));
     h.press("y Enter");
-    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    assert!(acts(&h).is_empty(), "{:?}", h.cmds);
     // Only `Esc` does; it is a non-text key, so the next answer key is a first key.
     h.press("Esc");
     assert!(!locked(&h));
@@ -3987,7 +3995,7 @@ fn focus_gain_arms_only_after_neils_own_hand_off() {
     let h = staged(sc, "a x blur +60000 focus +800 y");
     assert!(locked(&h), "a focus gain armed an answer key");
     let h = staged(sc, "a x blur focus +800 y Enter Enter");
-    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    assert!(acts(&h).is_empty(), "{:?}", h.cmds);
 
     // F2. The hosted ask gets a pull request, so `o` has a page to open.
     let with_pr = |stream: &str| {
@@ -4073,10 +4081,14 @@ fn focus_gain_holds_and_restarts() {
     let mut h = staged(sc, "blur focus y");
     assert_eq!(selection(&h), None, "a key drew a selection in the hold");
     h.press("Enter s a t");
-    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    assert!(acts(&h).is_empty(), "{:?}", h.cmds);
     assert!(!locked(&h) && !confirm_open(&h), "a dropped key acted");
     h.feed(&evs("+800 Enter"));
-    assert!(h.cmds.is_empty(), "a dropped key was queued: {:?}", h.cmds);
+    assert!(
+        acts(&h).is_empty(),
+        "a dropped key was queued: {:?}",
+        h.cmds
+    );
     // The hold ends at 800 ms.
     assert_eq!(selection(&staged(sc, "blur focus +799 y")), None);
     assert_eq!(
@@ -4137,7 +4149,7 @@ fn key_dropped_in_a_hold_counts_as_text_unless_non_text() {
         assert_eq!(selection(&h), None, "{dropped}: y is no first key");
         assert!(locked(&h), "{dropped}: y after a dropped text key locks");
         h.press("Enter");
-        assert!(h.cmds.is_empty(), "{dropped}: {:?}", h.cmds);
+        assert!(acts(&h).is_empty(), "{dropped}: {:?}", h.cmds);
         // `Esc` is the way out, as for any lock.
         h.press("Esc y Enter");
         assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()], "{dropped}");
@@ -4398,7 +4410,9 @@ fn stage_starts_in_triage_on_the_queue_head() {
     // Another event does not start again.
     let before = h.fx.state.stage_vm.clone();
     // (The focus gain starts a hold, F3, which is part of the stage; the clock ends it.)
+    // (And it asks for its one cloud check, §7.4: the limiter keeps the time.)
     h.feed(&[Key::FocusLoss, Key::FocusGain, Key::Advance(1000)]);
+    assert!(h.fx.state.stage_vm.cloud_checked.take().is_some());
     assert_eq!(h.fx.state.stage_vm, before);
 
     let mut h = Harness::new(Layout::Stage, part(false, &[], (0, 0, 0)));
@@ -6185,7 +6199,6 @@ fn stage_reducer_code() -> Vec<(String, String)> {
 /// reducer checks nothing itself. One limiter holds both to 30 s apart. `r` inside the
 /// limiter starts no check and sets the notice "checked 12s ago · next check at {time}".
 #[test]
-#[ignore = "red until task 6.4"]
 fn cloud_check_is_off_the_ui_thread_and_30s_apart() {
     // Never in the reducer: it has nothing to wait on, to sleep with or to read from.
     let code = stage_reducer_code();
@@ -7262,4 +7275,309 @@ fn scenarios_s7_s13_s20_replay_on_the_reducer() {
     assert_eq!(h.cmds.len(), cmds, "putting back sent {:?}", h.cmds);
     assert_eq!(stage_shown(&h), before);
     assert_eq!(queue_order(&mut h), order);
+}
+
+// =======================================================================================
+// Task 6.4: the hand-off and the opened state (§7.4, §11, §17 row 19, I16)
+// =======================================================================================
+
+use neil_ui::stage::handoff::{self, AsideRow, Moved, Said};
+
+/// A board read at the harness clock, as the app does it after a check: the rail's
+/// facts, the age clock, and the queue (`queue::refresh`).
+fn board_read(h: &mut Harness) {
+    let now = h.now_ms / 1000;
+    let st = &mut h.fx.state;
+    let none = BTreeMap::new();
+    let facts = neil_ui::rail::facts(&h.fx.views, &st.inbox_waits, &none, now);
+    st.rail = std::sync::Arc::new(facts);
+    st.stage_clock = now;
+    neil_ui::stage::queue::refresh(st, &h.fx.views, now);
+}
+
+/// The cloud check sees fixture session `i` moving: its state at the harness clock.
+fn moves(h: &mut Harness, i: usize) {
+    let (at, now) = (h.at(i), h.now_ms / 1000);
+    let v = &mut h.fx.views[at];
+    v.facts.state = "cloud_busy".into();
+    v.facts.light = neil_core::Light::Green;
+    v.last_change = now;
+    h.fx.state.inbox_waits.remove(&fid(i));
+}
+
+/// The item keys of the cached queue.
+fn queued(h: &Harness) -> Vec<String> {
+    let q = &h.fx.state.stage.queue;
+    q.items.iter().map(|i| i.key.id.clone()).collect()
+}
+
+/// The printed counts of the cached queue hold the relations of §3.1 (I16).
+fn counts_ok(h: &Harness, what: &str) {
+    let q = &h.fx.state.stage.queue;
+    for c in [q.counts, q.all] {
+        let kinds = c.asks + c.stuck + c.moving + c.review + c.quiet + c.opened;
+        assert_eq!(kinds, c.sessions, "{what}");
+        let total = c.neil + c.asks + c.stuck + c.prs + c.runs + c.config;
+        assert_eq!(total, c.total, "{what}");
+    }
+    assert_eq!(q.counts.total, q.items.len(), "{what}");
+    assert_eq!(q.all.sessions, h.fx.views.len(), "{what}");
+    let opened = &h.fx.state.stage.opened;
+    assert!(
+        !q.items
+            .iter()
+            .any(|i| i.key.id.parse().is_ok_and(|id| opened.contains_key(&id))),
+        "{what}: an opened item is in the total"
+    );
+}
+
+/// §7.4: the hand-off advances the stage at once, and the one hold of §11 follows on the
+/// item that came. `ui.advance` `key` and `off` move nothing.
+#[test]
+fn hand_off_advances_and_the_hold_follows() {
+    let (away, away2) = (fid(ASK_AWAY), fid(ASK_AWAY_2));
+    let mut h = Harness::new(Layout::Stage, mini(true));
+    h.press("Enter");
+    assert_eq!(opens(&h), 1);
+    assert_eq!(on_stage(&h), Some(away2.clone()), "the next item came");
+    assert_eq!(back_len(&h), 1);
+    let title = h.title(ASK_AWAY);
+    let said = Notice::Opened {
+        title: title.clone(),
+    };
+    assert_eq!(notice(&h), Some(&said));
+    assert_eq!(
+        said.text(&|_| String::new()),
+        format!("opened  {title} on claude.ai · set aside 10 min   Ctrl+Z put back")
+    );
+    // Inside the hold a text key or `Enter` is dropped: a bounce opens no second page.
+    h.feed(&evs("Enter s +799 Enter"));
+    assert_eq!(on_stage(&h), Some(away2.clone()));
+    assert!(!locked(&h) && opens(&h) == 1);
+    // After it the next away card's `Enter` acts.
+    h.feed(&evs("+1 Enter"));
+    assert_eq!(opens(&h), 2);
+    // `Esc` leads back to the opened item; its `Enter` stays off.
+    let mut h = Harness::new(Layout::Stage, mini(true));
+    h.feed(&evs("Enter +800 Esc Enter"));
+    assert_eq!(on_stage(&h), Some(away.clone()));
+    assert_eq!(opens(&h), 1);
+    // `Down` on the opened item does not mark it skipped: it comes back at its rank.
+    h.press("Down");
+    assert_eq!(skipped(&h), 0, "an opened item is not skipped");
+    // `Ctrl+Z` inside the hold: the item is put back, on the stage, with its `Enter`.
+    let mut h = Harness::new(Layout::Stage, mini(true));
+    h.feed(&evs("Enter +300 Ctrl+Z +2000"));
+    assert_eq!(on_stage(&h), Some(away.clone()));
+    assert!(!h.fx.state.stage.opened.contains_key(&away));
+    h.press("Enter");
+    assert_eq!(opens(&h), 2, "the card has its Enter again");
+    // `ui.advance` key / off: nothing moves, and no hold starts.
+    for mode in [Advance::Key, Advance::Off] {
+        let mut h = Harness::new(Layout::Stage, mini(true));
+        h.fx.state.stage_vm.advance = mode;
+        h.feed(&evs("Enter +5000"));
+        assert_eq!(on_stage(&h), Some(away.clone()), "{mode:?}");
+        assert_eq!(h.fx.state.stage_vm.hold_until, None, "{mode:?}");
+    }
+    // `Alt+Enter` on the watched ask is the same hand-off.
+    let mut h = Harness::new(Layout::Stage, mini(true));
+    h.press("Alt+Enter");
+    assert_eq!((on_stage(&h), opens(&h)), (Some(away2), 1));
+}
+
+/// §7.4, §3.1 (I16): an opened item is out of the queue total and counted as `[opened]`;
+/// 10 min later, if it still waits, it is back at its rank with the head note and
+/// `[opened]` falls by one. The clock is `now_ms`; the return asks for one board read.
+#[test]
+fn opened_item_returns_after_ten_minutes() {
+    let away = fid(ASK_AWAY);
+    let mut h = stage(Scope::AwayAsk);
+    board_read(&mut h);
+    let (order, c0) = (queued(&h), h.fx.state.stage.queue.counts);
+    counts_ok(&h, "start");
+    h.press("Enter");
+    board_read(&mut h);
+    let c = h.fx.state.stage.queue.counts;
+    assert_eq!((c.opened, c.total), (c0.opened + 1, c0.total - 1));
+    assert_eq!((c.asks, c.sessions), (c0.asks - 1, c0.sessions));
+    assert!(!queued(&h).contains(&away.to_string()));
+    counts_ok(&h, "opened");
+    assert_eq!(handoff::head_note(&h.fx.state, &away), None);
+    // The Line prints the same count.
+    let line = neil_ui::stage::line::line_vm(&h.fx.state, None, None);
+    assert_eq!((line.opened, line.total), (c.opened, c.total));
+
+    // 9 min 59 s: still set aside, with or without a board read.
+    h.feed(&evs("+599000"));
+    assert!(h.fx.state.stage.opened.contains_key(&away));
+    assert!(!h.cmds.iter().any(|(_, c)| matches!(c, Cmd::Refresh)));
+    board_read(&mut h);
+    assert!(!queued(&h).contains(&away.to_string()));
+    // 10 min: the clock alone brings it back, and the reducer asks for a board read once.
+    h.feed(&evs("+1000"));
+    assert!(matches!(h.last_cmds()[..], [Cmd::Refresh]), "{:?}", h.cmds);
+    assert!(!h.fx.state.stage.opened.contains_key(&away));
+    assert_eq!(h.fx.state.stage.returned.get(&away), Some(&h.fx.now));
+    h.feed(&evs("+1000 +1000"));
+    let refreshes = h.cmds.iter().filter(|(_, c)| matches!(c, Cmd::Refresh));
+    assert_eq!(refreshes.count(), 1, "{:?}", h.cmds);
+    board_read(&mut h);
+    // Back at its rank: the order is what it was. (The fixture's own opened item came
+    // back too: it was opened at the same time.)
+    let back = queued(&h);
+    assert_eq!(back.len(), order.len() + 1);
+    let mine: Vec<_> = back.iter().filter(|k| order.contains(k)).cloned().collect();
+    assert_eq!(mine, order, "at its rank");
+    let c = h.fx.state.stage.queue.counts;
+    assert_eq!(c.opened, 0, "[opened] fell");
+    assert_eq!(c.asks, c0.asks + c0.opened);
+    counts_ok(&h, "returned");
+    assert_eq!(
+        handoff::head_note(&h.fx.state, &away).as_deref(),
+        Some("opened 10m ago · still waits")
+    );
+    assert!(handoff::set_aside(&h.fx.state).is_empty());
+    // §17 row 19: `Enter` opens it again, and it is set aside again.
+    h.feed(&[Key::Click(Click::Row(away.clone())), key("Enter")]);
+    assert_eq!(opens(&h), 2);
+    assert!(h.fx.state.stage.opened.contains_key(&away));
+    assert_eq!(handoff::head_note(&h.fx.state, &away), None);
+
+    // A board read alone does the same (no event of the reducer in between).
+    let mut h = stage(Scope::AwayAsk);
+    h.press("Enter");
+    h.now_ms += 600_000;
+    board_read(&mut h);
+    assert!(queued(&h).contains(&away.to_string()));
+    assert!(h.fx.state.stage.returned.contains_key(&away));
+    // `Ctrl+Z` after the return leaves no trace of the hand-off.
+    h.press("Ctrl+Z");
+    assert_eq!(handoff::head_note(&h.fx.state, &away), None);
+}
+
+/// §7.4: a check sees the opened item moving: the item is done (no entry of the queue,
+/// not counted as opened), Set aside says `moving again`, and its Activity says after
+/// how long. When it asks again it is a new ask.
+#[test]
+fn opened_item_that_moves_is_done() {
+    let away = fid(ASK_AWAY);
+    let mut h = stage(Scope::AwayAsk);
+    h.press("Enter");
+    board_read(&mut h);
+    let opened = h.fx.state.stage.queue.counts.opened;
+    h.fx.state.source_as_of.cloud = Some(h.now_ms / 1000);
+    let rows = handoff::set_aside(&h.fx.state);
+    let row = rows.iter().find(|r| r.id == away).expect("a row");
+    let checked = Some(h.now_ms / 1000);
+    assert_eq!(row.said, Said::StillWaits { checked });
+    assert_eq!(row.title, h.title(ASK_AWAY));
+    // S19: no key; the row says what the last check said.
+    h.fx.state.stage_clock += 12;
+    assert_eq!(
+        row.said_text(h.fx.state.stage_clock),
+        "still waits · checked 12s ago"
+    );
+    assert_eq!(handoff::activity(&h.fx.state, &away), None);
+
+    // The check 40 s after the open sees it moving.
+    h.feed(&evs("+40000"));
+    moves(&mut h, ASK_AWAY);
+    board_read(&mut h);
+    let st = &h.fx.state;
+    assert!(!st.stage.opened.contains_key(&away) && !st.stage.returned.contains_key(&away));
+    let moved = Moved {
+        opened_at: h.fx.now,
+        after_s: 40,
+    };
+    assert_eq!(st.stage.moved.get(&away), Some(&moved));
+    assert_eq!(moved.at(), h.fx.now + 40);
+    assert_eq!(st.stage.queue.counts.opened, opened - 1);
+    assert!(!queued(&h).contains(&away.to_string()));
+    counts_ok(&h, "moved");
+    assert_eq!(
+        handoff::activity(st, &away).as_deref(),
+        Some("you opened it on claude.ai · it moved again after 40s")
+    );
+    let rows = handoff::set_aside(st);
+    let row: &AsideRow = rows.iter().find(|r| r.id == away).expect("a row");
+    assert_eq!(row.said_text(st.stage_clock), "moving again");
+    // No board read is asked for, and nothing comes back after 10 min.
+    h.feed(&evs("+600000"));
+    board_read(&mut h);
+    assert!(!queued(&h).contains(&away.to_string()));
+    assert_eq!(handoff::head_note(&h.fx.state, &away), None);
+    assert!(handoff::set_aside(&h.fx.state).iter().all(|r| r.id != away));
+    assert!(handoff::activity(&h.fx.state, &away).is_some());
+
+    // It asks again inside the 10 min: a new ask, in the queue, and the card has `Enter`.
+    let mut h = stage(Scope::AwayAsk);
+    let red = h.fx.views[h.at(ASK_AWAY)].clone();
+    h.press("Enter").feed(&evs("+40000"));
+    moves(&mut h, ASK_AWAY);
+    board_read(&mut h);
+    h.feed(&evs("+60000"));
+    let at = h.at(ASK_AWAY);
+    h.fx.views[at] = red;
+    board_read(&mut h);
+    assert!(queued(&h).contains(&away.to_string()), "a new ask");
+    h.feed(&[Key::Click(Click::Row(away.clone())), key("Enter")]);
+    assert_eq!(opens(&h), 2);
+}
+
+/// S17, S18 and S19 (spec §19.1) as key counts on the reducer, on F2. A hold counts as
+/// one (rubric §2).
+#[test]
+fn scenarios_s17_s18_s19_replay_on_the_reducer() {
+    // S17: hand off the oldest ask: `Enter` on the away card = 1. Its page is opened, the
+    // item is shown as opened, and the next item is on the stage with no further key.
+    let mut h = Harness::new(Layout::Stage, mini(true));
+    board_read(&mut h);
+    let opened = h.fx.state.stage.queue.counts.opened;
+    assert_eq!(on_stage(&h), None);
+    h.press("Enter");
+    assert_eq!(h.steps.len(), 1, "S17 is 1 key");
+    assert_eq!(opens(&h), 1);
+    assert!(matches!(notice(&h), Some(Notice::Opened { .. })));
+    assert_eq!(on_stage(&h), Some(fid(ASK_AWAY_2)));
+    board_read(&mut h);
+    assert_eq!(h.fx.state.stage.queue.counts.opened, opened + 1);
+    assert_eq!(h.cmds.len(), 1, "{:?}", h.cmds);
+
+    // S18: hand off the 2 oldest asks, then answer the third (hosted, yes):
+    // `Enter`, hold, `Enter`, hold, `y`, `Enter` = 6.
+    let mut h = Harness::new(Layout::Stage, mini(true));
+    let mut count = 0;
+    for away in [ASK_AWAY, ASK_AWAY_2] {
+        assert_eq!(on_stage(&h).unwrap_or_else(|| fid(ASK_AWAY)), fid(away));
+        h.press("Enter");
+        // The hold after the advance: a blind `Enter` on the item that came is dropped.
+        h.feed(&[after_hold()]);
+        count += 2;
+    }
+    assert_eq!(opens(&h), 2, "{:?}", h.cmds);
+    assert_eq!(on_stage(&h), Some(fid(ASK_YES_NO)));
+    h.press("y Enter");
+    count += 2;
+    assert_eq!(count, 6, "S18 is 4 keys and two holds");
+    assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()]);
+    assert_eq!(answers(&h)[0].1.session_id, fid(ASK_YES_NO));
+    h.feed(&[Key::Delivered(fid(ASK_YES_NO))]);
+
+    // S19: back in Neil, one opened ask was not answered: no key. Set aside names both,
+    // one `moving again`, one `still waits · checked 12s ago`.
+    let n = h.steps.len();
+    h.now_ms += 60_000;
+    moves(&mut h, ASK_AWAY);
+    board_read(&mut h);
+    h.fx.state.source_as_of.cloud = Some(h.now_ms / 1000 - 12);
+    let rows = handoff::set_aside(&h.fx.state);
+    let said = |i: usize| {
+        let row = rows.iter().find(|r| r.id == fid(i)).expect("a row");
+        (row.title.clone(), row.said_text(h.fx.state.stage_clock))
+    };
+    assert_eq!(said(ASK_AWAY), (h.title(ASK_AWAY), "moving again".into()));
+    let waits = "still waits · checked 12s ago".to_string();
+    assert_eq!(said(ASK_AWAY_2), (h.title(ASK_AWAY_2), waits));
+    assert_eq!(h.steps.len(), n, "S19 is 0 keys");
 }

@@ -5,7 +5,7 @@
 //!   [`did`], the newest first, at most [`HANDLED_MAX`]: item key, act, time. No text.
 //! - **`Ctrl+Z`** ([`undo`]): the newest housekeeping act of `StageVm::undo` is taken
 //!   back: the opposite command of the classic path (the overlay edit off,
-//!   `Cmd::Unarchive`), an opened item out of `StageData::opened`, and the stage as it was
+//!   `Cmd::Unarchive`), an opened item out of the opened state, and the stage as it was
 //!   before the act. An answer is no housekeeping act: it writes Handled and leaves the
 //!   list alone.
 //! - **The handled state** ([`mark_handled`], [`still_handled`]): `Esc` back to an item an
@@ -182,7 +182,7 @@ pub(super) fn undo(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
     };
     if a.act == ActKind::Opened {
         for id in &ids {
-            st.stage.opened.remove(id);
+            super::handoff::forget(st, id);
             st.stage_vm.sent.remove(&answer::ask_key(id));
         }
     }

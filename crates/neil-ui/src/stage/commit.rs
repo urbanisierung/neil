@@ -432,7 +432,7 @@ fn send(
                 Some(&capture),
             );
             let mut out = vec![Cmd::Record(ev), Cmd::CopyText(capture.text)];
-            out.extend(answer::open_claude(st, id, false, ctx));
+            out.extend(answer::open_claude(st, id, None, ctx));
             out
         }
         // Task 6.7: follow up…, start a session on it…, browser check…, the note.

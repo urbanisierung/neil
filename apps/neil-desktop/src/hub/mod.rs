@@ -342,6 +342,9 @@ impl Hub {
                 hub.ctx.db.clone(),
                 hub.ctx.redactor.clone(),
             )),
+            // Wakes the `cloud_api` sources' tasks; with none running (the demo) it does
+            // nothing.
+            cloud_check: Some(Arc::new(crate::cloud_api_source::check_now)),
         }
     }
 }

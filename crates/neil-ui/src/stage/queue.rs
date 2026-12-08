@@ -18,7 +18,7 @@
 //! - **Opened** is Neil's own state (`StageData::opened`: session → opened at), not a field
 //!   of the view. An ask opened less than [`OPENED_SECS`] ago is out of the queue and out
 //!   of the total, counted as `opened`. After that, or when it stopped asking, the entry
-//!   has no effect (the reducer of phase 6 removes it).
+//!   has no effect, and `stage::handoff::settle` takes it out ([`refresh`] runs it).
 //! - **The wait** counts from the rail's `since`: for an ask the time in `inbox_waits`
 //!   (the time of Neil's own event that first recorded the waiting state; for a watched
 //!   session that is its `session.cloud_status` event), else the last change. For a watched
@@ -229,6 +229,11 @@ pub struct Queue {
 pub struct StageData {
     /// Watched asks whose page Neil opened: session → opened at (unix s).
     pub opened: BTreeMap<SessionId, i64>,
+    /// Opened items that still waited after [`OPENED_SECS`]: back in the queue, with a
+    /// head note (`stage::handoff`). Session → opened at.
+    pub returned: BTreeMap<SessionId, i64>,
+    /// Opened items that a check saw moving (`stage::handoff`).
+    pub moved: BTreeMap<SessionId, crate::stage::handoff::Moved>,
     /// Items moved to the end with `Down`.
     pub skipped: Vec<ItemKey>,
     /// Items the strip stops naming. No rank and no count depends on it.
@@ -527,8 +532,11 @@ pub fn of(st: &UiState, views: &[SessionView], now: i64) -> Queue {
 }
 
 /// Recomputes the queue after a data change and writes it only when the value changed.
-/// Returns whether it wrote.
+/// Returns whether it wrote. The opened state is brought up to `now` first (§7.4): an
+/// item that still waits after 10 min is back, one that moved is done.
 pub fn refresh(st: &mut UiState, views: &[SessionView], now: i64) -> bool {
+    let view = |id: &SessionId| views.iter().find(|v| &v.facts.id == id).cloned();
+    crate::stage::handoff::settle(st, &view, now);
     let q = of(st, views, now);
     let changed = *st.stage.queue != q;
     if changed {

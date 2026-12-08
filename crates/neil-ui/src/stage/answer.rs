@@ -29,7 +29,7 @@
 //! answer a chord is.
 use super::{
     ActKind, Advance, AnswerKey, FieldKind, Notice, ObjectKind, ObjectRef, Pane, Press, PrevEvent,
-    Scope, StageAction, Stray, act, commit, keys, next, recover,
+    Scope, StageAction, Stray, act, commit, handoff, keys, next, recover,
 };
 use crate::{
     Cmd, KeyChord, ReduceCtx, UiState,
@@ -361,12 +361,13 @@ pub(super) fn on_pane(
         if !first_key {
             lock(p, k.chord);
         } else {
-            return open_claude(st, &id, true, ctx);
+            return open_claude(st, &id, Some(k.now_ms), ctx);
         }
     } else if is(&act::OPEN_CLAUDE) {
         // `Alt+Enter` does the same act as the away card's `Enter` (§7.2); a chord is
         // not held to T3.
-        return open_claude(st, &id, kind == ObjectKind::WatchedAsk, ctx);
+        let card = (kind == ObjectKind::WatchedAsk).then_some(k.now_ms);
+        return open_claude(st, &id, card, ctx);
     } else if is(&act::OPEN_ELSEWHERE) {
         return open_pr(st, &id, ctx);
     } else if commit::ask(st, action, &id, ctx) {
@@ -489,17 +490,18 @@ fn enter(
 }
 
 /// The hand-off (§7.4): the session's page on claude.ai opens. Neil's own act takes the
-/// focus away, so the next focus gain counts as a non-text event (F2). With `card`, the
-/// away card's `Enter` is off from now on (T3), and the item is **opened** (task 6.3): set
-/// aside in `StageData::opened` (out of the queue at the next board read), in Handled, on
-/// the `Ctrl+Z` list with the stage as it is, and named by the notice. The advance after
-/// the hold and the way back after 10 min are task 6.4.
+/// focus away, so the next focus gain counts as a non-text event (F2). With `card` (the
+/// reducer's clock at the key), the away card's `Enter` is off from now on (T3), and the
+/// item is **opened**: set aside in `StageData::opened` (out of the queue at the next
+/// board read), in Handled, on the `Ctrl+Z` list with the stage as it is, and named by
+/// the notice. With `ui.advance = auto` the stage advances at once and the hold of §11
+/// follows; the item comes back after 10 min if it still waits ([`handoff`]).
 /// A session whose id makes no valid page address opens the session list of claude.ai
 /// (the card's `Enter` always opens a page of claude.ai, never anything else).
 pub(super) fn open_claude(
     st: &mut UiState,
     id: &SessionId,
-    card: bool,
+    card: Option<i64>,
     ctx: &ReduceCtx,
 ) -> Vec<Cmd> {
     let Some(v) = (ctx.view)(id) else {
@@ -507,7 +509,7 @@ pub(super) fn open_claude(
     };
     let link = crate::profiles::session_link(&v).unwrap_or_else(ClaudeLink::home);
     st.stage_vm.handed_off = true;
-    if card {
+    if let Some(now_ms) = card {
         let sent = Sent {
             ask: 0,
             delivered: true,
@@ -516,10 +518,14 @@ pub(super) fn open_claude(
         st.stage_vm.sent.insert(ask_key(id), sent);
         let before = st.stage_vm.snapshot(false);
         recover::did(st, id, ActKind::Opened, Some(before), None, ctx);
-        st.stage.opened.insert(id.clone(), ctx.now);
+        handoff::opened(st, id, ctx.now);
         st.stage_vm.notice = Some(Notice::Opened {
             title: recover::title(st, id, ctx),
         });
+        // §7.4: the next item comes now, as after a delivery, and the hold follows (I6).
+        if st.stage_vm.advance == Advance::Auto && next(st) {
+            super::app_changed(st, now_ms);
+        }
     }
     vec![Cmd::OpenClaude {
         link,

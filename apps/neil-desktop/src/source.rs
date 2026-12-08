@@ -26,6 +26,31 @@ pub enum SourceError {
 pub trait Source: Send + Sync {
     fn id(&self) -> &str;
     async fn poll(&self) -> Result<Vec<NewEvent>, SourceError>;
+    /// A source that can be asked to poll now: its task ends the wait between two polls
+    /// when this is notified ([`wait`]). `None`: the source polls on its schedule only.
+    fn on_demand(&self) -> Option<&'static tokio::sync::Notify> {
+        None
+    }
+}
+
+/// The wait between two polls of a source's task: `every`, or less when the source is
+/// asked to poll now. Returns false when the task has to stop.
+async fn wait(
+    poke: Option<&tokio::sync::Notify>,
+    every: Duration,
+    stop: &CancellationToken,
+) -> bool {
+    let asked = async {
+        match poke {
+            Some(n) => n.notified().await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        () = stop.cancelled() => false,
+        () = tokio::time::sleep(every) => true,
+        () = asked => true,
+    }
 }
 
 /// Most `gh` snapshots in flight at once.
@@ -578,7 +603,9 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
                     }
                     Err(e) => tracing::warn!("source {}: {e}", src.id()),
                 }
-                tokio::select! { _ = stop.cancelled() => return, _ = tokio::time::sleep(every) => {} }
+                if !wait(src.on_demand(), every, &stop).await {
+                    return;
+                }
             }
         });
     }
@@ -753,6 +780,38 @@ pub(crate) fn redacted(mut e: NewEvent) -> NewEvent {
 
 #[cfg(test)]
 mod tests {
+    /// stage-spec §11, I20: a source that can be asked polls again at once when asked; one
+    /// that cannot keeps its schedule; a stop ends both.
+    #[tokio::test]
+    async fn the_wait_between_polls_ends_when_the_source_is_asked() {
+        let (poke, stop) = (
+            Arc::new(tokio::sync::Notify::new()),
+            CancellationToken::new(),
+        );
+        let (hour, short) = (Duration::from_secs(3600), Duration::from_millis(100));
+        let (p, s) = (poke.clone(), stop.clone());
+        let asked = tokio::spawn(async move { wait(Some(&p), hour, &s).await });
+        let s = stop.clone();
+        let plain = tokio::spawn(async move { wait(None, hour, &s).await });
+        tokio::time::sleep(short).await;
+        assert!(!asked.is_finished() && !plain.is_finished());
+        // As `cloud_api_source::check_now` does it: no permit is kept, nothing blocks.
+        poke.notify_waiters();
+        let woke = tokio::time::timeout(Duration::from_secs(10), asked).await;
+        assert!(woke.expect("it waited on").unwrap());
+        assert!(!plain.is_finished(), "a source that was not asked polled");
+        // Asked while nothing waits: the next wait is a whole one.
+        poke.notify_waiters();
+        let (p, s) = (poke.clone(), stop.clone());
+        let later = tokio::spawn(async move { wait(Some(&p), hour, &s).await });
+        tokio::time::sleep(short).await;
+        assert!(!later.is_finished());
+        // The schedule still ends a wait, and a stop ends every wait.
+        assert!(wait(Some(&poke), Duration::from_millis(1), &stop).await);
+        stop.cancel();
+        assert!(!later.await.unwrap() && !plain.await.unwrap());
+    }
+
     #[test]
     fn enrich_failed_merges_only_when_some() {
         let mut d = serde_json::json!({ "pr": 1 });

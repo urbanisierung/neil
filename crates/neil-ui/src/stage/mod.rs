@@ -37,7 +37,8 @@
 //! all three in [`commit`], where everything that `Ctrl+Enter` commits leaves),
 //! the notice, `Ctrl+Z`, Handled, the handled state and `ui.last_stage` ([`Notice`],
 //! [`HousekeepingAct`], [`HandledAct`], [`recover`]; 6.3; the start-up order in [`start`]),
-//! the cloud check and its limiter ([`CLOUD_CHECK_MS`], `Cmd::CloudCheck`; 6.4), the stage
+//! the hand-off, the opened state, the cloud check and its limiter ([`handoff`],
+//! [`CLOUD_CHECK_MS`], `Cmd::CloudCheck`; 6.4), the stage
 //! without an item ([`clear`]; 6.5), `Ctrl+Enter` in a terminal (`StageVm::commit_held`,
 //! `termkeys::stage_route`; 6.6) and the `.` list ([`dot_rows`], `StageVm::dot_row`; 6.7).
 pub mod age;
@@ -45,6 +46,7 @@ pub mod answer;
 pub mod clear;
 pub mod commit;
 pub mod fit;
+pub mod handoff;
 pub mod keys;
 pub mod line;
 pub mod queue;
@@ -431,7 +433,7 @@ impl Notice {
                 format!("sent  {} to {title} · {state}", key(k))
             }
             Notice::Opened { title } => {
-                format!("opened  {title} on claude.ai · set aside 10 min")
+                format!("opened  {title} on claude.ai · set aside 10 min   Ctrl+Z put back")
             }
         }
     }
@@ -584,6 +586,12 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
         st.stage_vm.hold_until = None;
         st.stage_vm.hold_restarts = false;
     }
+    // The opened state follows the clock and the last board read (§7.4). An item that
+    // came back needs the queue built again: the app reads the board.
+    let mut out = vec![];
+    if handoff::settle(st, ctx.view, ctx.now) {
+        out.push(Cmd::Refresh);
+    }
     answer::forget_left(st, ctx);
     recover::still_handled(st, ctx);
     if matches!(ev, Input::Click(_)) {
@@ -595,7 +603,7 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
         end_hand_off(st);
         end_notice(st);
     }
-    match ev {
+    out.extend(match ev {
         Input::Key {
             chord,
             typed,
@@ -625,7 +633,8 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
             }
             st.stage_vm.hold_until = Some(now_ms + HOLD_MS);
             st.stage_vm.hold_restarts = true;
-            vec![]
+            // §7.4: one cloud check, in the cloud source's task, by the limiter of `r`.
+            handoff::check(st, false, now_ms)
         }
         Input::Delivered(id) => {
             if answer::delivered(st, id, ctx) {
@@ -635,7 +644,8 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
         }
         // A focus loss changes nothing (F1). The clock ended a hold above.
         Input::FocusLoss | Input::Tick => vec![],
-    }
+    });
+    out
 }
 
 /// The start-up order (§2.3), with nothing on the stage:
@@ -696,8 +706,10 @@ pub fn start(st: &mut UiState) -> bool {
 /// else waits (the "skipped once" note of §3). A pane with no queue item marks nothing.
 fn skip(st: &mut UiState) {
     let Some(p) = st.stage_vm.pane() else { return };
+    // An opened item is set aside, not skipped: it comes back at its rank (§7.4).
+    let aside = matches!(&p.object, ObjectRef::Session(id) if st.stage.opened.contains_key(id));
     let key = (st.stage.queue.items.iter())
-        .find(|i| p.object.is_item(&i.key))
+        .find(|i| !aside && p.object.is_item(&i.key))
         .map(|i| i.key.clone());
     if let Some(key) = key.filter(|k| !st.stage.skipped.contains(k)) {
         st.stage.skipped.push(key);
@@ -884,6 +896,8 @@ pub(crate) struct Press<'a> {
     pub repeat: bool,
     /// The selection that was drawn when the key came; the key ended it (R1).
     pub sel: Option<AnswerKey>,
+    /// The reducer's clock at the key.
+    pub now_ms: i64,
 }
 
 /// One key-down: the registry says what the chord is in the scope that has the keyboard.
@@ -916,6 +930,7 @@ fn key(
         // R1: a selection lives for one key, whatever the key is (a repeat event too).
         // `Enter` gets it here and sends it.
         sel: (st.stage_vm.pane_mut()).and_then(|p| p.input.selection.take()),
+        now_ms,
     };
     let out = run_key(st, scope, &k, ctx);
     // The key is the event before the next one (T3), on the pane that has the focus now.
@@ -962,6 +977,9 @@ fn run_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Vec<Cm
         }
     } else if *action == act::UNDO {
         return recover::undo(st, ctx);
+    } else if *action == act::CHECK_NOW {
+        // `r` (§11): one check by the limiter, else the notice. Nothing is read here.
+        return handoff::check(st, true, k.now_ms);
     } else if let Some(lens) = LensId::of_action(action) {
         open(st, ObjectRef::Lens(lens));
     } else if let Some(layer) = Layer::opened_by(action) {
@@ -1047,7 +1065,8 @@ fn end_hand_off(st: &mut UiState) {
     }
 }
 
-/// The app changed the stage (not an act of the person; today: the advance on delivery):
+/// The app changed the stage (not an act of the person: the advance on delivery and the
+/// advance of a hand-off):
 /// the hold of §11 starts (I6). It never ends a hold early, and a hold that a focus gain
 /// started keeps restarting on a dropped key. A click, `Down`, `Esc` and an open are the
 /// person's acts and start none; the start does not either (see [`event`]).
