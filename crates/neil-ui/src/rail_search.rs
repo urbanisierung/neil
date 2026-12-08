@@ -42,12 +42,22 @@ pub fn index(
                 push(&format!("#{} {}", p.number, p.stage));
             }
             push(group.get(&v.facts.id).copied().unwrap_or(""));
+            push(&v.profile);
             if let Some(l) = last(&v.facts.id) {
                 push(l.trim());
             }
             (v.facts.id.clone(), s.to_lowercase())
         })
         .collect()
+}
+
+/// The words of a filter text, lower case, in order: the token reader of the lens filter
+/// (stage-spec §9.3 "Filter"). A word `is:asks` reads as `asks`; a bare `is:` is no word.
+pub fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split_whitespace()
+        .map(|w| w.to_lowercase())
+        .map(|w| w.strip_prefix("is:").map_or(w.clone(), str::to_owned))
+        .filter(|w| !w.is_empty())
 }
 
 /// The last non-empty line of a screen, cut to 200 chars.

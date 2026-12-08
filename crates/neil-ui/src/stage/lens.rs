@@ -23,12 +23,24 @@
 //! [`refresh`]): a key and a draw read them, they do not make them. The title keys are
 //! numbers of the key table (`title_key::KeyTable`), made when a title changes.
 //!
-//! **Filter** (`/`). The words `cloud`, `local`, `here`, `opened`, `asks`, `stuck`,
-//! `review`, `moving`, `quiet`, `needs`, `stale` and `archived` narrow by a fact (also as
-//! `is:asks`); every other word is matched like the search of the classic rail (title,
-//! repository, state, branch, pull request, group). All words must match. A filter looks
-//! inside every fold and title row: a fold and a title row count what matches
-//! (`× 3 of 12`; one match is a session row).
+//! **Filter** (`/`; [`Query`], words by `rail_search::words`). The words `asks` `stuck`
+//! `review` `moving` `quiet` (also `is:asks` …), `needs`, `cloud` `local` `here` `opened`,
+//! `unread`, `stale` and `archived` narrow by a fact; every other word must be found in
+//! the search text of the session (title, repository, branch, group, profile; like the
+//! classic rail), case ignored. All words must match. A filter looks inside every fold and
+//! title row: a fold and a title row count what matches (`× 3 of 12`; one match is a
+//! session row). A click on a state count of the head ([`Click::FilterWord`]) is
+//! [`toggle_word`]. `Enter` in the field leaves it and keeps the filter, `Esc` clears it.
+//!
+//! **Sort and layout** (`s`, `v`). Sort: name (the title key rank), last event, state
+//! (asks first, then name). Reading: the order is a pure function of the sort key of each
+//! row (rank, last change, bucket) and the title and id, so a row whose age text or dot
+//! changed does not move; with `last event` the key is the last change itself. Layout:
+//! by repository (the first one, or by state when `rail.group_by` is `status`), by state
+//! (groups `Review`, `Moving`, `Quiet` after Needs you; asks and stuck that the queue
+//! does not list are read as Review), table (the rows of by repository in one list column
+//! over the room of both, [`LensState::room`]; [`LensVm::table`] and [`TableCells`] are
+//! its data, the drawing is task 10b.9).
 //!
 //! **View-model** ([`lens_vm`], [`LensVm`]): the head, the filter, the rows of the page
 //! and the action row. Plain data; made on a change of the model or after a key, with
@@ -103,7 +115,7 @@ use crate::{
     Cmd, ReduceCtx, UiState,
     bulk::Batch,
     lineedit::LineEdit,
-    rail::{Bucket, Fact, Facts, Mark},
+    rail::{Bucket, Check, Fact, Facts, Mark},
     rail_search::Index,
     view::{self, LENS_FREE, LENS_HEAD, LENS_LINE_PX, LensWindow},
 };
@@ -337,6 +349,26 @@ pub struct LensState {
     pub cache: RowCache,
 }
 
+impl LensState {
+    /// The page as the layout uses it: the table is one list column over the room of both.
+    pub fn room(&self) -> Page {
+        match self.layout {
+            Layout::Table if self.page.cols > 1 => Page {
+                cols: 1,
+                col_w: self.page.col_w * self.page.cols as u32,
+                ..self.page
+            },
+            _ => self.page,
+        }
+    }
+}
+
+/// The layout of a lens: its own once it has a state, else the first one
+/// (`rail.group_by`).
+fn layout_in(st: &UiState, s: Option<&LensState>) -> Layout {
+    s.map_or_else(|| Layout::first(st.group_by), |s| s.layout)
+}
+
 /// `s` in the Sessions lens: the order of the rows of a repository.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Sort {
@@ -345,13 +377,16 @@ pub enum Sort {
     Name,
     /// The newest event first.
     LastEvent,
+    /// By state (asks, stuck, review, moving, quiet), then by name.
+    State,
 }
 
 impl Sort {
     pub fn next(self) -> Self {
         match self {
             Sort::Name => Sort::LastEvent,
-            Sort::LastEvent => Sort::Name,
+            Sort::LastEvent => Sort::State,
+            Sort::State => Sort::Name,
         }
     }
 
@@ -359,39 +394,56 @@ impl Sort {
         match self {
             Sort::Name => "name",
             Sort::LastEvent => "last event",
+            Sort::State => "state",
         }
     }
 }
 
-/// `v` (§9.3): columns, by state, table.
+/// `v` (§9.3): by repository, by state, table.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Layout {
+    /// Own groups, then one group for each repository.
     #[default]
-    Columns,
+    ByRepository,
+    /// Needs you, then `Review`, `Moving`, `Quiet`.
     ByState,
+    /// As by repository, in one list column over the room of both, with a head line.
     Table,
 }
 
 impl Layout {
+    /// The layout a lens starts in: `rail.group_by` (`status` is by state; every other
+    /// value is by repository).
+    pub fn first(by: crate::rail::GroupBy) -> Self {
+        match by {
+            crate::rail::GroupBy::Status => Layout::ByState,
+            crate::rail::GroupBy::Repo => Layout::ByRepository,
+        }
+    }
+
     pub fn next(self) -> Self {
         match self {
-            Layout::Columns => Layout::ByState,
+            Layout::ByRepository => Layout::ByState,
             Layout::ByState => Layout::Table,
-            Layout::Table => Layout::Columns,
+            Layout::Table => Layout::ByRepository,
         }
     }
 
     pub fn word(self) -> &'static str {
         match self {
-            Layout::Columns => "columns",
+            Layout::ByRepository => "by repository",
             Layout::ByState => "by state",
             Layout::Table => "table",
         }
     }
 }
 
-/// The filter words of the Sessions lens (§9.3) that narrow by a fact.
-pub const FILTER_WORDS: [&str; 5] = ["cloud", "local", "opened", "here", "archived"];
+/// The filter words of the Sessions lens (§9.3) that narrow by a fact; each is also read
+/// as `is:word`.
+pub const FILTER_WORDS: [&str; 14] = [
+    "asks", "stuck", "review", "moving", "quiet", "needs", "cloud", "local", "here", "opened",
+    "unread", "stale", "archived", "is:",
+];
 
 /// The five states in the order of their counts, with the mark of each (§9.3).
 pub const STATES: [(Bucket, Mark, &str, &str); 5] = [
@@ -427,6 +479,7 @@ pub struct Built {
     stale_days: u32,
     filter: String,
     sort: Sort,
+    layout: Layout,
     unfolded: BTreeSet<String>,
     open_titles: BTreeSet<TitleId>,
     budget_lifted: bool,
@@ -458,6 +511,7 @@ impl Built {
             && self.stale_days == st.stage.stale_days()
             && self.filter == s.map_or("", |s| s.filter.text.as_str())
             && self.sort == s.map_or(Sort::default(), |s| s.sort)
+            && self.layout == layout_in(st, s)
             && s.map_or(self.unfolded.is_empty(), |s| s.unfolded == self.unfolded)
             && s.map_or(self.open_titles.is_empty(), |s| {
                 s.open_titles == self.open_titles
@@ -476,7 +530,7 @@ impl Built {
 
 /// The lines of a column and the columns of the page of a lens.
 fn page_lines(s: Option<&LensState>) -> (u32, usize) {
-    let p = s.map_or_else(Page::default, |s| s.page);
+    let p = s.map_or_else(Page::default, LensState::room);
     (p.height / LENS_LINE_PX, p.cols)
 }
 
@@ -523,7 +577,14 @@ fn used_mut(st: &mut UiState, lens: LensId) -> Option<&mut LensState> {
 fn state_mut(st: &mut UiState, lens: LensId) -> &mut LensState {
     let v = &mut st.stage_vm.lenses;
     let at = v.iter().position(|(l, _)| *l == lens).unwrap_or_else(|| {
-        v.push((lens, LensState::default()));
+        let layout = Layout::first(st.group_by);
+        v.push((
+            lens,
+            LensState {
+                layout,
+                ..LensState::default()
+            },
+        ));
         v.len() - 1
     });
     &mut v[at].1
@@ -630,17 +691,19 @@ fn hold_line(st: &mut UiState, lens: LensId, old: &Arc<Built>, id: &RowId, offse
     }
 }
 
-/// The filter of the Sessions lens, read from its text (§9.3 "Filter").
+/// The filter of the Sessions lens, read from its text (§9.3 "Filter"). The words are
+/// read by [`crate::rail_search::words`].
 struct Query {
     cloud: bool,
     local: bool,
     opened: bool,
     archived: bool,
     stale: bool,
+    unread: bool,
     /// The states kept, a bit for each [`Bucket`]: `asks` … `quiet`, `needs`.
     states: u8,
-    /// The other words, lower case, blank between.
-    rest: String,
+    /// The other words, lower case: each must match.
+    rest: Vec<String>,
 }
 
 impl Query {
@@ -651,41 +714,66 @@ impl Query {
             opened: false,
             archived: false,
             stale: false,
+            unread: false,
             states: u8::MAX,
-            rest: String::new(),
+            rest: vec![],
         };
         let bit = |b: Bucket| 1u8 << b as u8;
-        for w in text.split_whitespace() {
-            let w = w.to_lowercase();
-            match w.strip_prefix("is:").unwrap_or(&w) {
+        for w in crate::rail_search::words(text) {
+            match w.as_str() {
                 "cloud" => q.cloud = true,
                 "local" | "here" => q.local = true,
                 "opened" => q.opened = true,
                 "archived" => q.archived = true,
                 "stale" => q.stale = true,
+                "unread" => q.unread = true,
                 "asks" => q.states &= bit(Bucket::Needs),
                 "stuck" => q.states &= bit(Bucket::Stuck),
                 "review" => q.states &= bit(Bucket::Ready),
                 "moving" => q.states &= bit(Bucket::Moving),
                 "quiet" => q.states &= bit(Bucket::Quiet),
                 "needs" => q.states &= bit(Bucket::Needs) | bit(Bucket::Stuck),
-                _ => {
-                    if !q.rest.is_empty() {
-                        q.rest.push(' ');
-                    }
-                    q.rest.push_str(&w);
-                }
+                _ => q.rest.push(w),
             }
         }
         q
     }
 
-    /// A word that is matched, and the words `stale` and `archived`, list their matches:
-    /// no fold line hides one (the stale fold and the seen folds are left out). A title
-    /// row stays and counts what matches.
+    /// A word that is matched, and the words `stale`, `unread` and `archived`, list their
+    /// matches: no fold line hides one (the stale fold and the seen folds are left out).
+    /// A title row stays and counts what matches.
     fn flat(&self) -> bool {
-        !self.rest.is_empty() || self.archived || self.stale
+        !self.rest.is_empty() || self.archived || self.stale || self.unread
     }
+}
+
+/// `text` with `word` written into it, or taken out when it is in it (`is:word` too): a
+/// click on a state count of the head (§9.3 "Head"). Other words and their order stay.
+pub fn toggle_word(filter: &str, word: &str) -> String {
+    let is = |w: &str| {
+        let w = w.to_lowercase();
+        w.strip_prefix("is:").unwrap_or(&w) == word
+    };
+    if filter.split_whitespace().any(is) {
+        (filter.split_whitespace().filter(|w| !is(w)))
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else if filter.trim().is_empty() {
+        word.into()
+    } else {
+        format!("{} {word}", filter.trim())
+    }
+}
+
+/// A click on a count of the head: its word goes into the filter of `lens`, or out of it
+/// (§9.3 "Head"). The rows are made again and the selection starts at the first.
+pub(super) fn toggle_filter(st: &mut UiState, lens: LensId, word: &str) {
+    let text = toggle_word(
+        &state(st, lens).map_or(String::new(), |s| s.filter.text.clone()),
+        word,
+    );
+    state_mut(st, lens).filter.set_text(&text);
+    filtered(st, lens);
 }
 
 fn build(st: &UiState, lens: LensId, s: Option<&LensState>) -> Built {
@@ -700,6 +788,7 @@ fn build(st: &UiState, lens: LensId, s: Option<&LensState>) -> Built {
         stale_days: st.stage.stale_days(),
         filter: filter.into(),
         sort: s.map_or(Sort::default(), |s| s.sort),
+        layout: layout_in(st, s),
         unfolded: s.map_or_else(BTreeSet::new, |s| s.unfolded.clone()),
         open_titles: s.map_or_else(BTreeSet::new, |s| s.open_titles.clone()),
         budget_lifted: s.is_some_and(|s| s.budget_lifted),
@@ -819,6 +908,8 @@ struct It<'a> {
     f: &'a Fact,
     /// The number of its group in the pass.
     group: u32,
+    /// The number of its own group or repository: title rows never span two (§21.1).
+    home: u32,
     /// The number of its title key.
     key: u32,
     /// The place of its key in name order.
@@ -826,6 +917,24 @@ struct It<'a> {
     /// The filter keeps it.
     kept: bool,
     part: Part,
+}
+
+/// Between the state group and the repository (or own group) in the [`TitleId::group`] of
+/// a title row of the layout by state.
+const BY_STATE_SEP: &str = " · ";
+
+/// The groups of the layout by state, in order; the head of Needs you is part 1.
+const STATE_GROUPS: [&str; 3] = ["Review", "Moving", "Quiet"];
+
+/// The group of a session in the layout by state (index into [`STATE_GROUPS`]). A session
+/// that asks or is stuck and is not in Needs you (the queue does not list it) is read as
+/// Review: it waits for the person, who would look for it there.
+fn state_group(b: Bucket) -> u32 {
+    match b {
+        Bucket::Needs | Bucket::Stuck | Bucket::Ready => 0,
+        Bucket::Moving => 1,
+        Bucket::Quiet => 2,
+    }
 }
 
 /// A title of a group in the pass: what is counted for (group, key number).
@@ -879,10 +988,22 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
         .filter_map(|id| rail.get(&id.parse::<SessionId>().ok()?))
         .map(|f| (std::ptr::from_ref(f), ()))
         .collect();
-    let matches = |id: &SessionId, f: &Fact| match st.search_idx.get(id) {
-        Some(hay) => crate::palette::score(&q.rest, hay).is_some(),
-        None => crate::palette::score(&q.rest, &format!("{} {}", f.title, f.repo)).is_some(),
+    // Every word must match the text of the session (title, repository, branch, group,
+    // profile; the index of the classic rail), case ignored.
+    let matches = |id: &SessionId, f: &Fact| {
+        let own;
+        let hay = match st.search_idx.get(id) {
+            Some(hay) => hay,
+            None => {
+                own = format!("{} {}", f.title, f.repo).to_lowercase();
+                &own
+            }
+        };
+        q.rest
+            .iter()
+            .all(|w| crate::palette::score(w, hay).is_some())
     };
+    let by_state = b.layout == Layout::ByState && !q.archived;
     // The board: the own groups in the person's order, and the sessions with children.
     let mut names: Vec<&str> = vec![];
     let mut own: HashMap<&SessionId, u32> = HashMap::new();
@@ -896,6 +1017,9 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
     if q.archived {
         names.push("Archived");
     } else {
+        if by_state {
+            names.extend(STATE_GROUPS);
+        }
         for g in &st.all.groups {
             let group = g.user.map(|_| {
                 names.push(&g.title);
@@ -940,6 +1064,7 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
             && !(q.local && !f.local)
             && q.states & (1 << f.bucket as u8) != 0
             && (!q.stale || stale(f, now, days))
+            && (!q.unread || crate::rail::unread(f))
             && (!q.opened || st.stage.opened.contains_key(id))
             && (q.rest.is_empty() || matches(id, f));
         t.shown += usize::from(kept);
@@ -954,7 +1079,7 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
         } else {
             Part::Plain
         };
-        let group = if q.archived {
+        let home = if q.archived {
             0
         } else if let Some(g) = (!own.is_empty()).then(|| own.get(id)).flatten() {
             *g
@@ -966,6 +1091,11 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
             }
             *slot
         };
+        let group = if by_state && !q.archived {
+            state_group(f.bucket)
+        } else {
+            home
+        };
         if !in_family.is_empty() && in_family.contains(id) {
             at.insert(id, all.len());
         }
@@ -973,6 +1103,7 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
             id,
             f,
             group,
+            home,
             // The archived group has no title rows.
             key: if q.archived { NO_KEY } else { rec.key },
             rank: rec.rank,
@@ -993,6 +1124,7 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
             if all[c].kept && matches!(all[c].part, Part::Plain | Part::Seen) {
                 all[c].part = Part::Child;
                 all[c].group = all[r].group;
+                all[c].home = all[r].home;
                 ids.push(all[c].id.clone());
             }
         }
@@ -1002,7 +1134,7 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
         }
     }
     // One hash map by (group, key number); the counts of the group heads; what is sorted.
-    let mut slots: NumMap<(u32, u32), Slot> = NumMap::default();
+    let mut slots: NumMap<(u32, u32, u32), Slot> = NumMap::default();
     slots.reserve(all.len());
     let mut counts = vec![StateCounts::default(); names.len()];
     let mut sorted: Vec<u32> = Vec::with_capacity(all.len());
@@ -1019,7 +1151,7 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
             }
         }
         if it.key != NO_KEY && matches!(it.part, Part::Plain | Part::Needs) {
-            let slot = slots.entry((it.group, it.key)).or_default();
+            let slot = slots.entry((it.group, it.home, it.key)).or_default();
             match it.part {
                 Part::Needs => slot.above += 1,
                 _ => {
@@ -1043,6 +1175,9 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
         let by = match sort {
             Sort::Name => x.rank.cmp(&y.rank),
             Sort::LastEvent => y.f.last_change.cmp(&x.f.last_change),
+            Sort::State => (x.f.bucket as u8)
+                .cmp(&(y.f.bucket as u8))
+                .then(x.rank.cmp(&y.rank)),
         };
         (place[x.group as usize].cmp(&place[y.group as usize]))
             .then(by)
@@ -1065,13 +1200,22 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
                     let ids = children.remove(it.id).unwrap_or_default();
                     plan.push(Planned::Parent(it.id, ids));
                 }
-                _ => match slots.get_mut(&(g, it.key)).filter(|s| s.shown >= 2) {
+                _ => match slots
+                    .get_mut(&(g, it.home, it.key))
+                    .filter(|s| s.shown >= 2)
+                {
                     None => plan.push(Planned::Row(it.id)),
                     Some(slot) => {
                         if slot.at == 0 {
                             titles.push(TitleRow {
                                 id: TitleId {
-                                    group: names[g as usize].into(),
+                                    group: match by_state {
+                                        true => format!(
+                                            "{}{BY_STATE_SEP}{}",
+                                            names[g as usize], names[it.home as usize]
+                                        ),
+                                        false => names[g as usize].into(),
+                                    },
                                     key: table.text(it.key).into(),
                                 },
                                 ids: Vec::with_capacity(slot.shown as usize),
@@ -1275,6 +1419,17 @@ pub(super) fn clear_marks(st: &mut UiState) -> bool {
     true
 }
 
+/// `Esc` in the filter field: the text goes.
+pub(super) fn clear_filter(st: &mut UiState) {
+    let Some(lens) = lens_in_focus(st) else {
+        return;
+    };
+    if state(st, lens).is_some_and(|s| !s.filter.is_empty()) {
+        state_mut(st, lens).filter.clear();
+        filtered(st, lens);
+    }
+}
+
 /// The filter text changed: the selection starts at the first row of what is left.
 fn filtered(st: &mut UiState, lens: LensId) {
     let s = state_mut(st, lens);
@@ -1285,12 +1440,13 @@ fn filtered(st: &mut UiState, lens: LensId) {
 
 /// A key while the filter field (`/`, [`Layer::Find`]) is open over a lens (§12.5).
 /// Text and the editing keys change the filter, and the rows with it. `Enter` and `Down`
-/// go to the list: the field closes, the filter stays. Returns whether the key was the
+/// go to the list: the field closes, the filter stays; `Enter` opens the first match. Returns whether the key was the
 /// field's; `Esc` and the chords of every field are the caller's.
 pub(super) fn filter_key(
     st: &mut UiState,
     action: Option<&'static StageAction>,
     k: &Press,
+    ctx: &ReduceCtx,
 ) -> bool {
     let Some(lens) = lens_in_focus(st) else {
         return false;
@@ -1311,6 +1467,15 @@ pub(super) fn filter_key(
         Some(a) if *a == act::FILTER_ACCEPT || *a == act::FILTER_TO_LIST => {
             if !k.repeat {
                 st.stage_vm.layer = None;
+                // `Enter` opens the first match (§12.5): a session row on the stage, a title
+                // row unfolded with its first session selected. `Down` only leaves the
+                // field. Reading: "next match" is `Enter` in the list, now the keyboard is
+                // there (a field that is open has no second `Enter`).
+                if *a == act::FILTER_ACCEPT {
+                    let b = sync(st, lens);
+                    let row = selected_at(st, lens, &b.rows).map(|i| b.rows[i].clone());
+                    open_row(st, lens, row, &act::ROW_OPEN, ctx);
+                }
             }
         }
         Some(_) => return false,
@@ -1517,7 +1682,12 @@ pub fn lines(rows: &[LensRow]) -> Vec<u8> {
 }
 
 fn paging(st: &UiState, lens: LensId) -> (usize, Page) {
-    state(st, lens).map_or((0, Page::default()), |s| (s.offset, s.page))
+    state(st, lens).map_or((0, Page::default()), |s| (s.offset, s.room()))
+}
+
+/// The page the window measured, whatever the layout makes of it.
+fn measured(st: &UiState, lens: LensId) -> Page {
+    state(st, lens).map_or_else(Page::default, |s| s.page)
 }
 
 /// The page of `lens` as drawn: the rows of each column.
@@ -1532,13 +1702,13 @@ pub fn set_page(st: &mut UiState, lens: LensId, height: u32, cols: usize) {
     let page = Page {
         height,
         cols,
-        ..paging(st, lens).1
+        ..measured(st, lens)
     };
     set_measures(st, lens, page);
 }
 
 fn set_measures(st: &mut UiState, lens: LensId, page: Page) {
-    if paging(st, lens).1 != page {
+    if measured(st, lens) != page {
         state_mut(st, lens).page = page;
         show(st, lens);
     }
@@ -1944,6 +2114,8 @@ pub struct LensHead {
     pub states: Vec<(Mark, usize)>,
     /// `cloud 12s ago · age = last event`.
     pub right: String,
+    /// `by repository · name`: the layout and the sort (§9.3 "Head").
+    pub order: String,
     /// `rows 1–58 of 388` (§9.3 "Head"): the rows of the page of the rows of the list.
     /// Empty for an empty list. The first value a narrow head drops of these two.
     pub rows: String,
@@ -1993,6 +2165,49 @@ pub struct LensRowVm {
     pub counts: Option<StateCounts>,
     /// Compact, hosted rows only: the last terminal line above the open question (I10).
     pub last_line: Option<String>,
+    /// The cells of the layout table that the other layouts have no column for; `None` in
+    /// the other layouts and for rows that are no session or title row.
+    pub cells: Option<TableCells>,
+}
+
+/// The names of the columns of the table layout, left to right (§9.3 "Layout"): the head
+/// line of the table.
+pub const TABLE_COLUMNS: [&str; 8] = [
+    "",
+    "title",
+    "repository",
+    "branch",
+    "PR and checks",
+    "reason",
+    "where",
+    "age",
+];
+
+/// The cells of a row of the table layout after the title (`where` and `age` are the
+/// cells every row has: [`LensRowVm::place`], [`LensRowVm::age`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TableCells {
+    pub repository: String,
+    pub branch: String,
+    /// `#479 · checks failed`; empty with no pull request.
+    pub pr: String,
+    /// What the rail says of the session (`needs a permission`, …).
+    pub reason: String,
+}
+
+/// The pull request and its checks in words. Reading: the rail knows the first pull
+/// request and one state of its checks, not how many of them failed, so the counts of
+/// `#479 · 1 of 5 failed` wait for the checks of the peek (task 10b.8).
+fn pr_words(f: &Fact) -> String {
+    let Some(n) = f.pr else {
+        return String::new();
+    };
+    match f.check {
+        Some(Check::Failed) => format!("#{n} · checks failed"),
+        Some(Check::Running) => format!("#{n} · checks running"),
+        Some(Check::Ok) => format!("#{n} · checks passed"),
+        None => format!("#{n}"),
+    }
 }
 
 /// A chip of the action row: its keys as the registry writes them, and its words.
@@ -2010,6 +2225,9 @@ pub struct LensVm {
     pub filter: LensFilter,
     pub sort: Sort,
     pub layout: Layout,
+    /// The head line of the table layout: the names of its columns
+    /// ([`TABLE_COLUMNS`]); empty in the other layouts.
+    pub table: Vec<&'static str>,
     /// The rows of the page, column by column (`view::lens_window`).
     pub columns: Vec<Vec<LensRowVm>>,
     /// Per column, the name of the group whose head is drawn again as its first line,
@@ -2143,6 +2361,14 @@ pub fn title(lens: LensId) -> &'static str {
     }
 }
 
+/// The words of a title row: `Add the CSV import × 12`; with a filter `× 3 of 12`.
+fn title_words(key: &str, shown: usize, of: usize) -> String {
+    match shown == of {
+        true => format!("{key} × {shown}"),
+        false => format!("{key} × {shown} of {of}"),
+    }
+}
+
 fn count_word(n: usize, one: &str, many: &str) -> String {
     format!("{} {}", group_digits(n), if n == 1 { one } else { many })
 }
@@ -2170,8 +2396,15 @@ fn head(st: &UiState, lens: LensId, b: &Built, now: i64) -> LensHead {
         .filter(|_| t.cloud > 0)
         .map(|at| format!("cloud {} ago", age_text(at, now)));
     let right = cloud.into_iter().chain(["age = last event".into()]);
+    let s = state(st, lens);
+    let order = format!(
+        "{} · {}",
+        layout_in(st, s).word(),
+        s.map_or(Sort::default(), |s| s.sort).word()
+    );
     LensHead {
         title,
+        order,
         summary: words.join(" · "),
         states: states.map(|(s, n)| (s.1, n)).collect(),
         right: right.collect::<Vec<_>>().join(" · "),
@@ -2250,6 +2483,7 @@ fn row_vm(
     (now, compact): (i64, bool),
 ) -> LensRowVm {
     let is_marked = |id: &SessionId| s.is_some_and(|s| s.marks.contains(id));
+    let table = s.is_some_and(|s| s.layout == Layout::Table);
     let session = |id: &SessionId| {
         let f = st.rail.get(id);
         LensRowVm {
@@ -2265,6 +2499,12 @@ fn row_vm(
             age: f.map_or_else(String::new, |f| age_text(f.last_change, now)),
             marked: is_marked(id),
             last_line: compact.then(|| last_line(st, id, ctx)).flatten(),
+            cells: f.filter(|_| table).map(|f| TableCells {
+                repository: f.repo.clone(),
+                branch: f.branch.clone().unwrap_or_default(),
+                pr: pr_words(f),
+                reason: f.cause.clone(),
+            }),
             ..LensRowVm::default()
         }
     };
@@ -2274,12 +2514,20 @@ fn row_vm(
         LensRow::NeedsYou(id) | LensRow::Parent { id, .. } | LensRow::Member { id, .. } => {
             session(id)
         }
-        LensRow::Title { id, ids, open, .. } => LensRowVm {
+        LensRow::Title {
+            id, ids, open, of, ..
+        } => LensRowVm {
             kind: RowKind::Fold,
             id: row.id(),
-            title: format!("{} × {}", id.key, ids.len()),
+            title: title_words(&id.key, ids.len(), *of),
             marked: ids.iter().all(is_marked),
             open: *open,
+            cells: table.then(|| TableCells {
+                repository: (id.group.rsplit_once(BY_STATE_SEP))
+                    .map_or(id.group.as_str(), |g| g.1)
+                    .into(),
+                ..TableCells::default()
+            }),
             ..LensRowVm::default()
         },
         LensRow::More { ids } => LensRowVm {
@@ -2390,7 +2638,7 @@ pub fn peek_vm(
         // its sessions is task 10b.8).
         let title = match &b.rows[i] {
             LensRow::Fold { key, ids, .. } => fold_words(key, ids, st, now),
-            LensRow::Title { id, ids, .. } => format!("{} × {}", id.key, ids.len()),
+            LensRow::Title { id, ids, of, .. } => title_words(&id.key, ids.len(), *of),
             LensRow::More { ids } => more_words(ids, st, now),
             _ => return None,
         };
@@ -2582,6 +2830,7 @@ fn actions(st: &UiState, lens: LensId, b: &Built, ctx: &ReduceCtx) -> Vec<LensAc
 pub fn lens_vm(st: &UiState, lens: LensId, ctx: &ReduceCtx, now: i64, compact: bool) -> LensVm {
     let b = built(st, lens);
     let s = state(st, lens);
+    let s_ref = s;
     let (offset, p) = paging(st, lens);
     let win = view::lens_window(&b.lines, offset, p.height, p.cols);
     let selected = selected_at(st, lens, &b.rows);
@@ -2626,7 +2875,11 @@ pub fn lens_vm(st: &UiState, lens: LensId, ctx: &ReduceCtx, now: i64, compact: b
             },
         },
         sort: s.map_or(Sort::default(), |s| s.sort),
-        layout: s.map_or(Layout::default(), |s| s.layout),
+        layout: layout_in(st, s_ref),
+        table: match layout_in(st, s_ref) {
+            Layout::Table => TABLE_COLUMNS.to_vec(),
+            _ => vec![],
+        },
         columns,
         continued,
         col_w: p.col_w,

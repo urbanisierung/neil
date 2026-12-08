@@ -149,6 +149,28 @@ impl H {
         stage::event(state, Input::Click(&c), &ctx, *now_ms)
     }
 
+    /// A click on a state count of the head of the lens in focus (`Click::FilterWord`).
+    fn click_word(&mut self, word: &'static str) {
+        let H {
+            fx,
+            cfg,
+            now_ms,
+            index,
+        } = self;
+        let Fixture { views, state, .. } = &mut *fx;
+        let view = |id: &SessionId| index.get(id).map(|i| views[*i].clone());
+        let ctx = ReduceCtx {
+            cfg,
+            guard: &|_| None,
+            has_decision: &|_| false,
+            view: &view,
+            screen: &|_| None,
+            now: *now_ms / 1000,
+        };
+        let c = Click::FilterWord(word);
+        stage::event(state, Input::Click(&c), &ctx, *now_ms);
+    }
+
     /// A reader's context: the views, no guard, no screen.
     fn read<R>(&self, f: impl FnOnce(&neil_ui::UiState, &ReduceCtx) -> R) -> R {
         let view = |id: &SessionId| self.index.get(id).map(|i| self.fx.views[*i].clone());
@@ -1225,8 +1247,8 @@ fn the_filter_and_its_words() {
     assert!(h.vm(S, false).head.summary.starts_with("1,760 of 2,000 · "));
     assert!(h.page(S, false).iter().all(|r| r.place != "lo"));
 
-    // `Enter`: to the list. The filter stays, the first row is selected.
-    assert!(h.press("enter").is_empty());
+    // `Down`: to the list. The filter stays, the first row is selected.
+    assert!(h.press("down").is_empty());
     assert_eq!(h.st().stage_vm.layer, None);
     assert_eq!(h.object(), Some(ObjectRef::Lens(S)));
     assert_eq!(h.selected(S), lens::first(&h.rows(S)));
@@ -1250,7 +1272,7 @@ fn the_filter_and_its_words() {
     let opened: Vec<SessionId> = h.st().stage.opened.keys().cloned().collect();
     assert!(!opened.is_empty());
     assert_eq!(folded(&h), opened);
-    h.press("enter esc");
+    h.press("down esc");
 
     // A word of the title: its matches are listed, no fold hides one. Two words: both.
     h.press("/");
@@ -1268,12 +1290,11 @@ fn the_filter_and_its_words() {
     h.press("backspace backspace backspace backspace backspace backspace");
     assert_eq!(h.vm(S, false).filter.text, "1002");
     assert_eq!(h.rows(S), rows);
-    // `Esc` in the field closes the field; the next clears the filter, the next leaves.
+    // `Esc` in the field clears the filter and closes the field; the next leaves.
     h.press("esc");
     assert_eq!(h.st().stage_vm.layer, None);
-    assert_eq!(h.rows(S), rows);
-    h.press("esc");
     assert_eq!(h.rows(S).len(), all);
+    assert_eq!(h.vm(S, false).filter.text, "");
     assert_eq!(h.object(), Some(ObjectRef::Lens(S)));
     h.press("esc");
     assert_ne!(h.object(), Some(ObjectRef::Lens(S)));
@@ -1312,7 +1333,11 @@ fn sort_has_last_event_and_the_layout_cycles() {
     // The selection is on its page.
     assert!(h.page(S, false).iter().any(|r| r.selected));
     h.press("s");
+    assert_eq!(h.vm(S, false).sort, Sort::State);
+    assert_eq!(h.vm(S, false).head.order, "by repository · state");
+    h.press("s");
     assert_eq!(h.rows(S), by_name);
+    assert_eq!(h.vm(S, false).head.order, "by repository · name");
 
     let mut seen = vec![h.vm(S, false).layout];
     for _ in 0..3 {
@@ -1322,14 +1347,14 @@ fn sort_has_last_event_and_the_layout_cycles() {
     assert_eq!(
         seen,
         [
-            Layout::Columns,
+            Layout::ByRepository,
             Layout::ByState,
             Layout::Table,
-            Layout::Columns
+            Layout::ByRepository
         ]
     );
     assert_eq!(Layout::ByState.word(), "by state");
-    assert_eq!(h.rows(S), by_name, "the layout is only a value");
+    assert_eq!(h.rows(S), by_name, "a full turn of `v` is where it began");
 }
 
 /// Marks and bulk acts are equal to the classic layout on the same fixture: the same
@@ -3105,4 +3130,398 @@ fn the_selected_row_keeps_its_screen_line_and_group_keys_move_by_heads() {
     let vm = h.vm(S, false);
     assert_eq!(vm.head.page, format!("page {pages} of {pages}"));
     assert!(vm.head.rows.ends_with(&format!("{0} of {0}", rows.len())));
+}
+
+// ---------------------------------------------------------------------------------------
+// Tasks 10b.6 and 10b.7: the filter words, the toggle, the sort, the layouts
+// ---------------------------------------------------------------------------------------
+
+/// The sessions of the rows of the Sessions lens, behind a count or not.
+fn kept(h: &H) -> BTreeSet<SessionId> {
+    (h.rows(S).iter())
+        .flat_map(|r| r.session().into_iter().chain(r.counted()).cloned())
+        .collect()
+}
+
+/// A fleet with one of each kind, in three repositories; `Hotel` is unread.
+fn word_fleet() -> H {
+    use Is::*;
+    let (api, web, infra) = ("acme/api", "acme/web", "acme/infra");
+    let mut h = H::new(fleet(&[
+        (api, "Alpha", Moving),
+        (api, "Bravo", Review),
+        (web, "Charlie", Quiet),
+        (web, "Delta", Stuck),
+        (api, "Echo", AskHere),
+        (infra, "Foxtrot", Stale),
+        (api, "Golf", Archived),
+        (web, "Hotel", Quiet),
+        (web, "Hotel (2)", Moving),
+        (api, "India", Opened),
+        (infra, "Juliet", AskAway),
+    ]));
+    // `Hotel` changed after the person last had it selected.
+    let f = std::sync::Arc::make_mut(&mut h.fx.state.rail);
+    let f = f.get_mut(&nth(7)).unwrap();
+    f.seen = Some(f.last_change - 10);
+    h.press("alt+s");
+    h
+}
+
+/// §9.3 "Filter": every word keeps what its fact says; `is:` reads the same; all words
+/// must match; other text is matched with case ignored.
+#[test]
+fn each_filter_word_keeps_its_sessions() {
+    let mut h = word_fleet();
+    let rail = h.st().rail.clone();
+    let opened: BTreeSet<SessionId> = h.st().stage.opened.keys().cloned().collect();
+    let live: Vec<(&SessionId, &neil_ui::rail::Fact)> =
+        rail.iter().filter(|(_, f)| !f.archived).collect();
+    let want = |p: &dyn Fn(&SessionId, &neil_ui::rail::Fact) -> bool| -> BTreeSet<SessionId> {
+        (live.iter())
+            .filter(|(id, f)| p(id, f))
+            .map(|(id, _)| (*id).clone())
+            .collect()
+    };
+    use neil_ui::rail::Bucket as B;
+    #[allow(clippy::type_complexity)]
+    let cases: Vec<(&str, BTreeSet<SessionId>)> = vec![
+        ("asks", want(&|_, f| f.bucket == B::Needs)),
+        ("stuck", want(&|_, f| f.bucket == B::Stuck)),
+        ("review", want(&|_, f| f.bucket == B::Ready)),
+        ("moving", want(&|_, f| f.bucket == B::Moving)),
+        ("quiet", want(&|_, f| f.bucket == B::Quiet)),
+        (
+            "needs",
+            want(&|_, f| matches!(f.bucket, B::Needs | B::Stuck)),
+        ),
+        ("cloud", want(&|_, f| !f.local)),
+        ("local", want(&|_, f| f.local)),
+        ("here", want(&|_, f| f.local)),
+        ("opened", want(&|id, _| opened.contains(id))),
+        ("unread", want(&|_, f| neil_ui::rail::unread(f))),
+        ("stale", BTreeSet::from([nth(5)])),
+    ];
+    for (word, expect) in cases {
+        for text in [word.to_string(), format!("is:{word}")] {
+            set_filter(&mut h, &text);
+            assert_eq!(kept(&h), expect, "{text}");
+            assert!(h.vm(S, false).head.summary.starts_with(&format!(
+                "{} of {} · ",
+                expect.len(),
+                live.len()
+            )));
+        }
+        // The word is a hint of the field.
+        assert!(h.vm(S, false).filter.words.contains(&word), "{word}");
+    }
+    assert_eq!(kept(&h), BTreeSet::from([nth(5)]));
+    assert!(!rail[&nth(5)].archived);
+    // Spot checks of the facts themselves.
+    for (word, id, n) in [
+        ("asks", 4, 3),
+        ("stuck", 3, 1),
+        ("review", 1, 1),
+        ("unread", 7, 1),
+    ] {
+        set_filter(&mut h, word);
+        assert!(kept(&h).contains(&nth(id)), "{word}");
+        assert_eq!(kept(&h).len(), n, "{word}");
+    }
+    // `archived`: the archived group, and only it.
+    set_filter(&mut h, "archived");
+    assert_eq!(kept(&h), BTreeSet::from([nth(6)]));
+    assert!(h.rows(S).contains(&LensRow::Head {
+        name: "Archived".into()
+    }));
+    // Other text: title, repository, group; case ignored; all words must match.
+    lens_state(&mut h).filter.set_text("CHARLIE Is:QUIET");
+    lens::refresh(&mut h.fx.state);
+    assert_eq!(kept(&h), BTreeSet::from([nth(2)]));
+    set_filter(&mut h, "hotel");
+    assert_eq!(kept(&h), BTreeSet::from([nth(7), nth(8)]));
+    set_filter(&mut h, "hotel moving");
+    assert_eq!(kept(&h), BTreeSet::from([nth(8)]));
+    set_filter(&mut h, "hotel moving review");
+    assert!(kept(&h).is_empty());
+    set_filter(&mut h, "infra");
+    assert_eq!(kept(&h), BTreeSet::from([nth(5), nth(10)]));
+    set_filter(&mut h, "infra quiet");
+    assert_eq!(kept(&h), BTreeSet::from([nth(5)]), "both words must match");
+    set_filter(&mut h, "infra asks");
+    assert_eq!(kept(&h), BTreeSet::from([nth(10)]));
+    // The Line has the chip.
+    let line = neil_ui::stage::line::line_vm(h.st(), None, None);
+    assert!(
+        line.chips.iter().any(|c| c.text == "filter: infra asks"),
+        "{:?}",
+        line.chips
+    );
+}
+
+/// A title row counts what matches; one match is a session row.
+#[test]
+fn a_filter_counts_inside_title_rows() {
+    use Is::*;
+    let api = "acme/api";
+    let mut h = H::new(fleet(&[
+        (api, "Dup (1)", Quiet),
+        (api, "Dup (2)", Quiet),
+        (api, "Dup (3)", Moving),
+        (api, "Solo", Moving),
+    ]));
+    h.press("alt+s");
+    lens::set_page(&mut h.fx.state, S, SMALL.0, SMALL.1);
+    let title = |h: &H| -> Vec<String> {
+        h.page(S, false)
+            .iter()
+            .filter(|r| r.title.starts_with("dup"))
+            .map(|r| r.title.clone())
+            .collect()
+    };
+    assert_eq!(title(&h), ["dup × 3"]);
+    set_filter(&mut h, "quiet");
+    assert_eq!(title(&h), ["dup × 2 of 3"]);
+    set_filter(&mut h, "moving");
+    assert!(
+        h.rows(S)
+            .iter()
+            .all(|r| !matches!(r, LensRow::Title { .. }))
+    );
+    assert!(kept(&h).contains(&nth(2)));
+}
+
+/// `toggle_word`, and the click on a count of the head: the word goes in, a second click
+/// takes it out; other words stay.
+#[test]
+fn the_state_counts_toggle_their_word() {
+    assert_eq!(lens::toggle_word("", "asks"), "asks");
+    assert_eq!(lens::toggle_word("  ", "asks"), "asks");
+    assert_eq!(lens::toggle_word("web", "asks"), "web asks");
+    assert_eq!(lens::toggle_word("web asks", "asks"), "web");
+    assert_eq!(lens::toggle_word("asks web", "asks"), "web");
+    assert_eq!(lens::toggle_word("is:asks", "asks"), "");
+    assert_eq!(lens::toggle_word("ASKS stuck", "asks"), "stuck");
+    assert_eq!(lens::toggle_word("asks", "stuck"), "asks stuck");
+    assert_eq!(lens::toggle_word("asks asks", "asks"), "");
+
+    let mut h = word_fleet();
+    let all = h.rows(S);
+    h.click_word("quiet");
+    assert_eq!(seen_state(&h).filter.text, "quiet");
+    assert_eq!(kept(&h), BTreeSet::from([nth(2), nth(7), nth(5)]));
+    assert_eq!(h.selected(S), lens::first(&h.rows(S)));
+    h.click_word("web");
+    assert_eq!(seen_state(&h).filter.text, "quiet web");
+    h.click_word("quiet");
+    assert_eq!(seen_state(&h).filter.text, "web");
+    h.click_word("web");
+    assert_eq!(seen_state(&h).filter.text, "");
+    assert_eq!(h.rows(S), all);
+}
+
+/// §9.3 "Sort and order": `s` cycles name, last event, state. The order changes by the
+/// sort key and by `s`; an age or a dot does not move a row.
+#[test]
+fn sort_cycles_and_the_order_is_stable() {
+    use Is::*;
+    let api = "acme/api";
+    let mut h = H::new(fleet(&[
+        (api, "Delta", Moving),
+        (api, "Alpha", Quiet),
+        (api, "Charlie", Review),
+        (api, "Bravo", Moving),
+    ]));
+    h.press("alt+s");
+    let order = |h: &H| -> Vec<String> {
+        (h.rows(S).iter())
+            .filter_map(|r| r.session())
+            .map(|id| h.st().rail[id].title.clone())
+            .collect()
+    };
+    assert_eq!(order(&h), ["Alpha", "Bravo", "Charlie", "Delta"]);
+    h.press("s");
+    assert_eq!(h.vm(S, false).sort.word(), "last event");
+    let newest = {
+        let r = &h.st().rail;
+        let mut v: Vec<_> = r
+            .values()
+            .map(|f| (std::cmp::Reverse(f.last_change), f.title.clone()))
+            .collect();
+        v.sort();
+        v.into_iter().map(|x| x.1).collect::<Vec<_>>()
+    };
+    assert_eq!(order(&h), newest);
+    h.press("s");
+    assert_eq!(h.vm(S, false).sort.word(), "state");
+    assert_eq!(order(&h), ["Charlie", "Bravo", "Delta", "Alpha"]);
+    // An age and a dot change: no row moves.
+    let before = h.rows(S);
+    {
+        let rail = std::sync::Arc::make_mut(&mut h.fx.state.rail);
+        for f in rail.values_mut() {
+            f.seen = Some(f.last_change - 1);
+        }
+        rail.get_mut(&nth(0)).unwrap().seen = Some(0);
+        h.fx.state.rail_now += 3600;
+    }
+    assert_eq!(h.rows(S), before);
+    // The sort key of a row changes: it moves.
+    std::sync::Arc::make_mut(&mut h.fx.state.rail)
+        .get_mut(&nth(1))
+        .unwrap()
+        .bucket = neil_ui::rail::Bucket::Moving;
+    assert_eq!(order(&h), ["Charlie", "Alpha", "Bravo", "Delta"]);
+    std::sync::Arc::make_mut(&mut h.fx.state.rail)
+        .get_mut(&nth(1))
+        .unwrap()
+        .bucket = neil_ui::rail::Bucket::Ready;
+    h.press("s");
+    assert_eq!(order(&h), ["Alpha", "Bravo", "Charlie", "Delta"]);
+}
+
+/// `v` cycles by repository, by state, table; by state has Needs you, then Review,
+/// Moving, Quiet, with title rows inside and the seen fold in Quiet; the table is one
+/// column with a head line.
+#[test]
+fn layouts_cycle_and_by_state_has_its_groups() {
+    use Is::*;
+    let (api, web) = ("acme/api", "acme/web");
+    let mut h = H::new(fleet(&[
+        (api, "Ask", AskHere),
+        (api, "Look (1)", Review),
+        (web, "Look (2)", Review),
+        (api, "Same (1)", Moving),
+        (api, "Same (2)", Moving),
+        (web, "Rest", Quiet),
+        (api, "Seen", Seen),
+        (web, "Seen too", Seen),
+    ]));
+    h.press("alt+s");
+    lens::set_page(&mut h.fx.state, S, SMALL.0, SMALL.1);
+    let heads = |h: &H| -> Vec<String> {
+        (h.rows(S).iter())
+            .filter_map(|r| match r {
+                LensRow::Head { name } => Some(name.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(heads(&h), ["Needs you", "api", "web"]);
+    assert_eq!(h.vm(S, false).head.order, "by repository · name");
+    h.press("v");
+    assert_eq!(h.vm(S, false).layout, Layout::ByState);
+    assert_eq!(h.vm(S, false).head.order, "by state · name");
+    assert_eq!(heads(&h), ["Needs you", "Review", "Moving", "Quiet"]);
+    let rows = h.rows(S);
+    let at = |name: &str| {
+        rows.iter()
+            .position(|r| *r == LensRow::Head { name: name.into() })
+            .unwrap()
+    };
+    // Review holds the two sessions of one key (two repositories: two rows); Moving one
+    // title row; the seen fold is in Quiet.
+    let moving = &rows[at("Moving")..at("Quiet")];
+    assert!(
+        matches!(&moving[1], LensRow::Title { ids, .. } if ids.len() == 2),
+        "{moving:?}"
+    );
+    let review = &rows[at("Review")..at("Moving")];
+    // §21.1: a title row never spans two repositories, in any layout: "Look (1)" in api
+    // and "Look (2)" in web are two session rows.
+    assert!(
+        review.iter().all(|r| !matches!(r, LensRow::Title { .. })),
+        "{review:?}"
+    );
+    assert_eq!(review.len(), 3, "{review:?}");
+    let quiet = &rows[at("Quiet")..];
+    assert!(
+        matches!(quiet.last(), Some(LensRow::Fold { key, ids, .. }) if key == "Quiet/seen" && ids.len() == 2),
+        "{quiet:?}"
+    );
+    assert_eq!(
+        listed(&rows, "by state").len(),
+        8,
+        "a session is listed once"
+    );
+    h.press("v");
+    lens_state(&mut h).page = lens::Page::default();
+    let vm = h.vm(S, false);
+    assert_eq!(vm.layout, Layout::Table);
+    assert_eq!(vm.head.order, "table · name");
+    assert_eq!(vm.table, lens::TABLE_COLUMNS.to_vec());
+    assert_eq!(heads(&h), ["Needs you", "api", "web"]);
+    assert_eq!(vm.columns.len(), 1, "one list column");
+    let cells: Vec<_> = vm.columns[0]
+        .iter()
+        .filter_map(|r| r.cells.clone())
+        .collect();
+    assert!(!cells.is_empty());
+    assert!(cells.iter().any(|c| c.repository == "web"));
+    assert!(cells.iter().any(|c| c.pr.starts_with('#')), "{cells:?}");
+    assert!(vm.col_w > h.vm(S, false).col_w - 1);
+    h.press("v");
+    let vm = h.vm(S, false);
+    assert_eq!((vm.layout, vm.table.len()), (Layout::ByRepository, 0));
+    assert!(vm.columns.iter().flatten().all(|r| r.cells.is_none()));
+}
+
+/// `rail.group_by` sets the layout a lens starts in.
+#[test]
+fn group_by_sets_the_first_layout() {
+    use neil_ui::rail::GroupBy;
+    for (by, layout) in [
+        (GroupBy::Repo, Layout::ByRepository),
+        (GroupBy::Status, Layout::ByState),
+    ] {
+        assert_eq!(Layout::first(by), layout);
+        let mut h = word_fleet();
+        h.fx.state.group_by = by;
+        h.press("alt+g alt+s");
+        assert_eq!(h.vm(S, false).layout, layout, "{by:?}");
+        h.press("v");
+        assert_ne!(h.vm(S, false).layout, layout);
+    }
+}
+
+/// §12.5: `Enter` in the filter field opens the first match: a session row on the stage,
+/// a title row unfolded with its first session selected. `Down` only leaves the field.
+#[test]
+fn enter_in_the_filter_opens_the_first_match() {
+    use Is::*;
+    let api = "acme/api";
+    let mut h = H::new(fleet(&[
+        (api, "Dup (1)", Moving),
+        (api, "Dup (2)", Moving),
+        (api, "Solo", Quiet),
+    ]));
+    h.press("alt+s");
+    lens::set_page(&mut h.fx.state, S, SMALL.0, SMALL.1);
+    // A session row: opens on the stage; `Esc` comes back with the filter kept.
+    h.press("/");
+    h.press("s o l o");
+    h.press("enter");
+    assert_eq!(h.st().stage_vm.layer, None);
+    assert_eq!(h.object(), Some(ObjectRef::Session(nth(2))));
+    h.press("esc");
+    assert_eq!(h.object(), Some(ObjectRef::Lens(S)));
+    assert_eq!(seen_state(&h).filter.text, "solo");
+    h.press("esc");
+    // A title row: unfolded, its first session selected, the lens stays.
+    set_filter(&mut h, "");
+    h.press("/");
+    h.press("d u p");
+    h.press("enter");
+    assert_eq!(h.object(), Some(ObjectRef::Lens(S)));
+    assert!(matches!(
+        h.rows(S)
+            .iter()
+            .find(|r| matches!(r, LensRow::Title { .. })),
+        Some(LensRow::Title { open: true, .. })
+    ));
+    assert_eq!(
+        h.selected(S),
+        Some(RowId::Object(ObjectRef::Session(nth(0))))
+    );
+    assert_eq!(seen_state(&h).filter.text, "dup");
 }

@@ -608,6 +608,9 @@ pub enum Click {
     DotRow(usize),
     /// A row of the lens in focus (§12.4): select, check box, `Shift` range, double click.
     Lens(lens::RowId, lens::Pointer),
+    /// A state count of the head of the lens in focus (§9.3 "Head"): its word goes into
+    /// the filter, a second click takes it out ([`lens::toggle_word`]).
+    FilterWord(&'static str),
 }
 
 /// One event for the stage reducer.
@@ -762,6 +765,13 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
         }
         Input::Click(Click::Lens(row, p)) => {
             lens::click(st, row, *p, ctx);
+            note_event(st, PrevEvent::NonText);
+            vec![]
+        }
+        Input::Click(Click::FilterWord(w)) => {
+            if let Some(l) = lens::lens_in_focus(st) {
+                lens::toggle_filter(st, l, w);
+            }
             note_event(st, PrevEvent::NonText);
             vec![]
         }
@@ -1371,7 +1381,7 @@ fn layer_key(
         return menu::key(st, action, k, ctx);
     }
     // `/` in a lens: the filter field of the lens reads its keys.
-    if layer == Layer::Find && lens::filter_key(st, action, k) {
+    if layer == Layer::Find && lens::filter_key(st, action, k, ctx) {
         return vec![];
     }
     let Some(action) = action else {
@@ -1389,6 +1399,10 @@ fn layer_key(
         return vec![];
     }
     if *action == act::BACK {
+        // `Esc` in the filter field clears the filter and closes the field (§9.1).
+        if layer == Layer::Find {
+            lens::clear_filter(st);
+        }
         st.stage_vm.layer = None;
     } else if layer == Layer::Profile && *action == act::DOT_UP {
         profile::move_row(st, -1);
