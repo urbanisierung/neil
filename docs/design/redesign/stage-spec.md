@@ -121,8 +121,8 @@ request yet").
 | `ui.stage_intro` | the first-run card was seen |
 | `ui.stage_hints` | how often each old chord showed its hint (stops at 3) |
 
-Lens state (selection, filter, layout, folds) and the pane layout per
-width class are kept in memory for the run. The selection is used only
+Lens state (selection, filter, layout, sort, folds, open title rows) and
+the pane layout per width class are kept in memory for the run. The selection is used only
 as §9.1 says.
 
 `ui.stale_days` is 14 unless set. The stuck limit (no event on a running
@@ -198,13 +198,14 @@ Every printed count comes from one function. These relations always hold
 |----------|
 | total = Neil items + asks + stuck + PRs + runs + config = queue length = the `m` of `n of m` = the Queue lens head |
 | asks + stuck + moving + review + quiet + opened = the session count in the Sessions lens head |
+| Sessions lens, no filter: every session is on exactly one line or behind exactly one count (a title row's `× n`, a parent row's `+n`, a fold line). The sum is the head count. Needs you = asks + stuck + opened. |
 | `+n` after `next` = total − queue items on the stage (0 or 1) − entries shown in `next` |
 | opened items are not in the total |
 | `(h here)` = asks with `answer = here`; shown when `h` ≠ asks |
 
 Words: `asks` is the only word for sessions that ask (`1 ask`, never
-`1 asks`). A lens counts "lines" (24 px) and says what they are: "99
-lines: 81 sessions, 18 heads and folds".
+`1 asks`). A lens head says where the page is in the list, in rows:
+"rows 1–58 of 388 · page 1 of 7". A row is a line that can be selected.
 
 ## 4. Layout
 
@@ -212,19 +213,30 @@ lines: 81 sessions, 18 heads and folds".
 
 | Class | Window width | Panes max | Triage | Lens |
 |-------|--------------|-----------|--------|------|
-| compact | < 900 | 1 | stacked: card, evidence, facts row | 1 column, no peek |
-| narrow | 900–1099 | 1 | main + right 340 | columns + peek |
-| mid | 1100–1599 | 2 | main + right 400 | columns + peek |
-| wide | ≥ 1600 | 3 | main + up next 400 + right 440 | columns + peek |
+| compact | < 900 | 1 | stacked: card, evidence, facts row | 1 column + peek foot |
+| narrow | 900–1099 | 1 | main + right 340 | 1 column + peek |
+| mid | 1100–1599 | 2 | main + right 400 | 1 column + peek; from 1320: 2 columns + peek |
+| wide | ≥ 1600 | 3 | main + up next 400 + right 440 | 2 columns + peek |
 
 - Zoom 200 % at 1440 × 900 is 720 × 450 logical: compact. No function
   depends on a width in px.
 - Pane positions depend on the window width and the pane count only.
   Fractions are fixed: 1; ½ + ½; ⅓ + ⅓ + ⅓.
 - When the class shrinks, panes close from the right and go to `back`.
-- Lens columns = floor((width − 360) / 330), at least 1. The peek takes
-  the rest, at least 360. 1024: 2 + 364. 1440: 3 + 450. 1920: 4 + 600.
+- A lens has one or two list columns, never more. A person reads a list
+  down, not across four columns.
+  - Peek width = a third of the width, at least 360, at most 640. Under
+    900 there is no peek; a peek foot of 96 (four lines) sits over the
+    action row.
+  - Two columns when two columns of 440 fit beside the peek: from 1320.
+    Else one column, at most 640 wide; the peek takes the rest.
+  - 760: one column of 760, foot. 1024: 640 + peek 384. 1280: 640 + 640.
+    1440: 480 + 480 + peek 480. 1920: 640 + 640 + peek 640. Over 2,080
+    the columns stay 720 and the peek takes the rest.
+  - A list that fits in one column uses one column, and the peek takes
+    the room of the second.
 - Lines per lens column = floor((height − 104) / 24). 900: 33. 1080: 40.
+  Compact: floor((height − 200) / 24).
 
 ### 4.2 Measures
 
@@ -238,12 +250,14 @@ lines: 81 sessions, 18 heads and folds".
 | State block (watch pane) | 52 |
 | Lens head | 36 |
 | Action row | 36; chip gap 16; chip 24 high; key cap 20 |
-| Row | 24 (every list line: session, head, fold, Activity) |
+| Row | one line of 24 (session, title row, head, fold, Activity) or two lines, 48 (a needs-you row in the Sessions lens). A row is never cut by a column end. |
 | Option | 34 high up to five options; 28 for six to nine; selected: 2 px `--acc` |
 | Right column, Triage | 340 narrow · 400 mid · 440 wide |
 | Up-next column | 400, wide only |
 | Facts or side column in a Focus pane | 280 (watch pane side: 270) |
-| Lens list column | 330 |
+| Lens list column | 440–720; one or two (§4.1) |
+| Peek | a third of the width, 360–640; compact: a foot of 96 |
+| Filter field (lens head) | 280 × 24, 1 px `--ctl`; 160 at compact |
 | Short pane | pane width × about 320 (28 head + 6 lines + 36 action row); about 340 stacked under 560 px |
 | Menu panel | 860 × at most 320, at left 8, top 36; results 720 wide, at most 12 rows |
 | Notice | right 12, top 4 under the Line; 400 × 36 |
@@ -506,7 +520,7 @@ An age is text made from a time and one clock: `age_text(as_of, now)`.
 | Action row | `Enter` open on claude.ai · `Shift+D` attach here… (when offered) · `Down` next · `Shift+Down` snooze · `Shift+Up` pin · `Shift+Right` mute · `Shift+O` PR beside (when a PR exists) · `a` archive… · `e` note · `w` why · `r` check now · `.` · `,` |
 
 Activity: one 24 px row per event, newest first: time · source tag
-(`cloud` `github` `neil`) · event. Foot: "Start of what Neil has seen." With no events: "Neil first saw this session at {time}. Nothing has changed since." A session archived on claude.ai: state word `Done`, "Archived on claude.ai {age}."
+(`cloud` `github` `neil`) · event. Equal events that follow each other are one row with `× n` and the time of the newest. Foot: "Start of what Neil has seen." With no events: "Neil first saw this session at {time}. Nothing has changed since." A session archived on claude.ai: state word `Done`, "Archived on claude.ai {age}."
 `/` finds in it; `PgDn` pages it. Rows are windowed like a lens.
 
 The away card, at the place and with the boundary of the decision card:
@@ -694,17 +708,46 @@ Rules:
 
 ### 9.1 Lens frame
 
-Lens head (36): title, summary in words, filter, layout note, source
-ages. The list flows in columns like a newspaper: it fills column 1 and
-continues in column 2; one paging offset. Every line is 24 px. The peek
-shows the selected row: verdict, terminal lines (hosted) or state block
-and Activity (watched), facts. The peek follows the selection after
-120 ms. The hosted peek and a compact row's last output line show the terminal lines above the open question, never the question or its options (I10). `Enter` opens the row on the stage; `Esc` returns. A lens can sit
-in a Focus pane. A watched peek shows no last message.
+A lens is for a person who looks for one thing in a long list. Three
+rules follow: few columns, rows that say what differs, and a filter that
+is always in sight.
+
+```
+lens head   title · filter field [/] · summary (counts are buttons) · layout, sort · rows a–b of n · page · source ages
+list        one or two columns (§4.1)                         | peek
+action row  Enter · / filter · the row's keys · . ,
+```
+
+- **Columns.** The list fills column 1 and continues in column 2; one
+  paging offset. Never more than two columns. A line is 24 px. A row is
+  one or two lines and is never cut by a column end (a line stays empty
+  instead).
+- **Continued head.** A column whose first row is inside a group starts
+  with that group's head again, dim, with the word `continued`. It takes
+  one line, cannot be selected and is not counted as a row. So no row is
+  ever drawn without its group head above it in the same column.
+- **Filter field.** Always drawn in the head, as a field, with its key
+  cap: `/` and the dim text "filter: title, repo, branch, state". `/`
+  puts the keyboard in it (mode `Input`). With text in it the field has
+  the accent border, the head says "58 of 2,015" and the Line has the
+  chip `filter: …`. `Esc` clears it. `/ filter` is the second chip of the
+  action row. The menu (`,`) still finds any session by name from
+  anywhere.
+- **Peek.** Shows the selected row (§9.3 for sessions). It follows the
+  selection after 120 ms; static skeleton blocks meanwhile. One detail
+  load per rest, with a generation number so a late result is dropped;
+  the last 32 details are kept. A block without data is not drawn. A
+  block that failed to load is one warn line in its place: "Could not
+  load checks — {reason}". The hosted peek and the compact foot show the
+  terminal lines above the open question, never the question or its
+  options (I10). A watched peek shows no last message.
+- `Enter` opens the row on the stage; `Esc` returns. A lens can sit in a
+  Focus pane; it then has one column and the foot, as at compact.
 
 **Start of the selection.** A lens opened by its `Alt` key, by the menu or
 by `Enter` on a lens name selects its first row that is not a group head
-or a fold line. The remembered selection of §2.2 wins only when the same
+or a fold line. In the Sessions lens that is the first row of Needs you.
+The remembered selection of §2.2 wins only when the same
 lens is reopened by `Esc` from a row it opened. The PR lens lists
 *ready to approve* first, so `Alt+R` selects its first ready row (S4).
 
@@ -716,30 +759,187 @@ The lens ends with Handled (§6.5). Filter word `here`.
 
 ### 9.3 Sessions lens
 
-- Row: mark · title · where (`cl` / `lo`, 11 px mono, dim) · age. At
-  compact the row gains the last output line (hosted only).
-- Head: `2,000 · 1,760 cloud (cl) · 240 local (lo) · …states…`; right:
-  `cloud 12s ago · age = last event`.
-- By repository: the head of a repository carries the five state counts
-  with their marks. Rows that ask or are stuck are one fold line per
-  repository ("15 asks · 9 stuck — in the queue"); `l` unfolds. Stale
-  sessions (`ui.stale_days`) are one fold; `Space` on a fold marks all
-  in it.
-- Groups, folds, stable order, filter tokens and the archived group work
-  as in the classic rail: the model is the same.
-- `v` cycles the layout: columns (default), by state, table.
-- Filter words: `cloud`, `local`, `opened`, `here`. `s` has "last event".
-- The action row follows the selected row's `reach`. With marks of both
-  kinds, only keys that work on all marked rows.
+The lens answers one question: which session next? What needs the person
+is first and open. Sessions with the same title are one row. Sessions the
+person has seen and that did not change are folded.
+
+**Order of the list.** A session is listed once.
+
+| # | Part | Content |
+|---|------|---------|
+| 1 | Needs you | Head: `Needs you · 312 · oldest ≥ 2d`. Then every session that asks or is stuck, one row each, in queue order (§3); opened sessions last, dim. Never folded by default. No title rows here. |
+| 2 | More line | Only when part 1 is over its budget: `+294 more need you · oldest 3h`. `l` unfolds all; `Alt+G` is the full queue. |
+| 3 | Stale fold | One line: `412 stale · no event for 14d or more` (`ui.stale_days`). `Space` marks all in it; `l` unfolds. |
+| 4 | Groups | The person's own groups first, in the person's order; then one group per repository, by name. Inside a group: title rows and session rows, then one seen fold. |
+| 5 | Archived | One closed group, only with the filter word `archived`. |
+
+**Budget of Needs you.** Needs you with its more line and the stale fold
+never takes more than the first column: rows shown =
+floor((lines per column − 3) / 2). 900 high: 15. 1080 high: 18. With one
+column it takes half of it: floor((lines / 2 − 3) / 2), at least 3. So
+the first group head is always on the first page. `l` on the more line
+lifts the budget until the lens closes.
+
+**Rows.**
+
+| Row | Lines | Content, left to right |
+|-----|-------|------------------------|
+| Needs-you row | 2 | Line 1: mark · title (semibold) · unread dot · where · wait (`≥` when watched). Line 2, 12 px dim, under the title: reason · repo · profile (with more than one profile) |
+| Session row | 1 | mark · title · `▸ +n` when it has children · unread dot · where · age |
+| Title row | 1 | `▸` · title · `× n` · a count with its mark for each state present (review, moving, quiet) · `+2 above` when sessions of this title are in Needs you · where · age of the newest |
+| Member row (under an open title row or parent row) | 1 | indent 16 · mark · title as given · branch (11 px mono, dim, cut with `…`) · unread dot · where · age |
+| Group head | 1 | `▾` name · session count · the five state counts with their marks (only counts above zero). The counts are of the whole group, with its sessions that are listed in Needs you. |
+| Continued head | 1 | name · `continued`, dim (§9.1) |
+| Fold line | 1 | `▸` text; a check box when `Space` can mark it |
+
+- Where: `cl` / `lo`, 11 px mono, dim; a title row says `cl`, `lo` or
+  `mix`. Age = time since the last event.
+- Unread dot: 6 px `--acc`, drawn when the session changed since the
+  person last had it selected for 1.5 s or on the stage. `u` sets it.
+- Reason, from a fixed list; never question, option or command text
+  (I10):
+
+| State | Reason words |
+|-------|--------------|
+| ask | `asks a question` · `needs a permission` · `asks to run a command locally` · watched: the same, then `· on claude.ai` |
+| stuck | `CI failed · #479` · `stalled · no output for 1h` · `failed` · `conflict with main` · watched: `no event for 3h` |
+| opened | `opened 4m ago · still waits` |
+
+**Same title, one row (title rows).**
+
+```
+title_key(title):
+  1. trim white space at both ends
+  2. repeat: when the text ends with a counter, remove it and trim.
+     A counter is "(" 1–4 digits ")" or "[" 1–4 digits "]".
+  3. remove one "." or "…" at the end
+  4. lower case; every run of white space becomes one space
+```
+
+- Two titles are similar when their keys are equal, and only then. No
+  word distance, no prefix match, no `#479` or bare number: "Fix #479"
+  and "Fix #480" are two things; "Add the CSV import (12)" and "Add the
+  CSV import (7)" are one. The person can tell every group from the
+  titles alone.
+- A title row stands for two or more sessions with the same key in the
+  same group that are not in Needs you, not in the stale fold, not in the
+  seen fold and not children of a shown parent. One session with a key is
+  a session row. An empty key makes no title row.
+- The row shows the title of its newest session without the counter.
+- Cost. The key is made once, when a session's title changes, and kept as
+  a number with the session (one table of keys). The rows are made again
+  only on a data change, a filter, a sort, a layout or a fold: one pass,
+  one hash map keyed by (group, key number). Nothing per frame. Bench:
+  `lens_rows @2000` under 1 ms; `title_key` × 2,000 under 200 µs.
+- `l`, `Enter` or a click on `▸` opens a title row; its sessions follow as
+  member rows and the selection goes to the first. `h` on the row or on a
+  member closes it. Open rows are kept for the run. Default: closed.
+- `Space` on a title row marks all its sessions. `a` on it opens the
+  archive confirm with the list. `Shift`+arrow, `t`, `Alt+Enter` do not
+  act on a title row and are not drawn (§2.1).
+- With a filter the row counts what matches: `× 3 of 12`. One match is a
+  session row.
+
+**Children.** A session with child sessions or subagents (same parent, or
+the same branch) is one session row with `▸ +n`. `l` opens it: children
+are member rows with a 1 px line at the indent; a subagent child shows
+its state word (`running`, `done`) in place of where. Children are not
+put into title rows.
+
+**Seen fold.** At the end of each group: `▸ 214 quiet · seen · newest 2d`.
+It holds the quiet sessions of the group that the person has seen and
+that did not change since. Time alone folds nothing here; the stale fold
+(part 3) is the one fold by age and holds stale sessions of every group.
+A filter looks inside every fold and title row.
+
+**Head.** `Sessions` · filter field · `2,015` · `■ 247 asks` `□ 65 stuck`
+`= 158 review` `● 263 moving` `○ 1,282 quiet` · `1,614 cloud (cl) · 401
+local (lo)`; right: `by repository · name` · `rows 1–58 of 388 · page 1
+of 7` · `cloud 12s ago · age = last event`. Each state count is a
+button: a click writes its word into the filter; a second click removes
+it. Drop order when the head is narrow: source ages and `age = last
+event` → `by repository · name` → cloud and local counts → the words
+`review` `moving` `quiet` → `rows a–b of n`. Never dropped: the filter
+field, the session count, asks, stuck, the page.
+
+**Filter.** Words narrow by a fact; all words must match.
+
+| Word | Keeps |
+|------|-------|
+| `asks` `stuck` `review` `moving` `quiet` | that state (`is:asks` … are read the same) |
+| `needs` | asks and stuck |
+| `cloud` `local` · `here` · `opened` | where · `answer = here` · opened |
+| `unread` · `stale` · `archived` | the dot · the stale fold's sessions · the archived group |
+| any other text | title, repository, branch, group name or profile contains it; case ignored |
+
+**Sort and order.** `s`: name (default; by title key) · last event · state.
+The order changes only when the sort key of a row changes or on `s`. A
+row that only changed its age or its dot does not move. The row under the
+selection keeps its screen line when rows above it change.
+
+**Layout.** `v` cycles three. `rail.group_by` sets the first one.
+
+| Layout | Groups | Notes |
+|--------|--------|-------|
+| by repository (default) | own groups, then repositories | as above |
+| by state | Needs you, then `Review`, `Moving`, `Quiet` | title rows inside each; the seen fold is in Quiet |
+| table | as by repository | one list column over the room of both; a head line with column names: mark · title `× n` · repository · branch · PR and checks in words (`#479 · 1 of 5 failed`) · reason · where · age |
+
+**Own groups.** `Shift+G` new group or move to group · `F2` rename ·
+`Alt+J` `Alt+K` move the group · `Ctrl+N` new group from the marks · drag
+a group head. A session in an own group is not listed under its
+repository.
+
+**Peek.** Blocks top down; the first keeps its room, the terminal lines
+or Activity take what is left. A peek of 880 or wider (a list in one
+column at mid or wide) has two inner columns: title, verdict and the
+terminal lines or Activity on the left; Changed, Checks and Facts on the
+right, 400 wide.
+
+| Selected | Blocks |
+|----------|--------|
+| Hosted session | title, state word, age · verdict · reason, for a needs-you row, with `Enter` (“Asks a question. `Enter` shows it on the stage.”) · terminal lines above the open question, at least 6, as many as fit · Changed: commits (newest 3 subjects), files (top 3 with `+` `−`), total · Checks by name, failed first · Facts: repository, branch, PR, profile, group, parent, started, context, tokens |
+| Watched session | title, boxed `CLOUD`, state block (52) · verdict · reason · Activity, at least 6 rows, as many as fit; equal events in a row are one row with `× n`; the head has the source ages · Changed and Checks (github age) · Facts; one dim last row "Not reported by claude.ai: model, tokens, context, cost" |
+| Ended session | "Ended ok after 41 min." or "Ended with exit 1." · next steps · Changed · the last terminal lines |
+| Title row | "12 sessions · Add the CSV import · acme/api" · state counts · a table of its sessions: mark · branch · state or reason · where · age; "+n more" · "2 more are in Needs you" |
+| Group head, Needs you head, a fold, or marks set | verdict with counts · a table of the sessions: mark · title · branch · PR · why kept · age. With marks: "18 marked, 10 safe to archive." and per row `kept · PR open`, `kept · asks`, `kept · moved today` |
+
+Verdict: one sentence, a pure function of the facts.
+
+| Facts | Text |
+|-------|------|
+| quiet, commits ahead, no PR | "12 commits ahead of main, no pull request. Nothing waits for you." |
+| quiet, no commits | "No commits yet. Last output 2h ago." |
+| moving | "Working. 4 commits in the last hour." |
+| CI failed | "1 of 5 checks failed on #479. The session is idle and does not know." |
+| review | "#479 is ready for review: 5 checks passed, +230 −41 in 6 files." |
+| merged | "#479 merged 2d ago. Safe to archive." |
+| a fold or marks | "9 sessions, 8 safe to archive. 1 has an open pull request." |
+| Needs you head | "312 sessions wait for you. 247 ask, 65 are stuck." |
+
+**Compact and a lens in a pane.** One column, no peek. Rows as above. The
+foot (96, four lines) shows the selected row: title, state and age ·
+verdict or reason · repository, branch, PR and checks in one line · the
+last terminal line above the question (hosted) or the last Activity row
+(watched). The head keeps the filter field (160), the session count, asks
+and stuck; the rest is in `.`.
+
+**Action row.** `Enter` open (on a title row: `Enter` show its 12) ·
+`/` filter · the keys of the selected row by its `reach` · `Space` mark ·
+`[` `]` group · `.` `,`. With marks of both kinds, only keys that work on
+all marked rows.
+
 - Archive confirm for watched rows: "Archive 8 sessions in Neil? They
   keep running on claude.ai. Neil stops showing them. `Ctrl+Enter`
   archive · `Esc`".
-- Budget: at most 1,400 nodes at 4 columns × 40 lines with a peek; three
-  columns at wide if a frame does not hold 2 ms.
+- Budget: at most 1,500 nodes at 2 columns × 40 lines with a peek (the
+  static render of `lens-r1/26` has 1,405). The
+  lens never draws more than two columns, so there is no fall-back.
 
 ### 9.4 Marks
 
-`Space` marks a row (on a fold: the fold). `Shift+J` `Shift+K` and
+`Space` marks a row (on a fold or a title row: all sessions in it).
+`Shift+J` `Shift+K` and
 `Shift`+click extend. With marks set:
 
 | Key | Act |
@@ -752,7 +952,8 @@ The lens ends with Handled (§6.5). Filter word `here`.
 
 The action row then draws `Shift+Down` `Shift+Up` `extend` and `.`
 `snooze, pin, mute 8…`. One bulk act is one undo entry. A check box that
-is marked says "marked" in its label.
+is marked says "marked" in its label. With marks set the peek is the
+table of the marked sessions (§9.3).
 
 ### 9.5 Other lenses
 
@@ -1004,12 +1205,13 @@ marked rows (§9.4).
 
 | Key | Action |
 |-----|--------|
-| `j` `k` arrows `PgUp` `PgDn` `End` · `h` `l` | move · fold, unfold |
-| `Enter` · `Alt+Enter` | open the row on the stage · go type in it |
+| `j` `k` arrows `PgUp` `PgDn` `Home` `End` · `h` `l` | move · fold, unfold (a group, a fold line, a title row, a parent row) |
+| `[` `]` | previous, next group head (a lens with groups; the Ledger keeps its period keys) |
+| `Enter` · `Alt+Enter` | open the row on the stage; on a title row or a fold: unfold it and select its first session · go type in it (session rows only) |
 | `Space` · `Shift+J` `Shift+K` | mark · extend marks |
-| `Shift+Down` `Shift+Up` `Shift+Right` | no marks: snooze, pin, mute the row. Marks set: §9.4. |
-| `/` · `v` · `s` | filter · layout · sort |
-| `t` (hosted row) · `a` · `u` · `c` · `r` | terminal view · archive… · unread · collapse · refresh / check now |
+| `Shift+Down` `Shift+Up` `Shift+Right` | no marks: snooze, pin, mute the session row (not bound on a title row, a head or a fold). Marks set: §9.4. |
+| `/` · `v` · `s` | filter (the field in the lens head) · layout · sort |
+| `t` (hosted row) · `a` · `u` · `c` · `r` | terminal view · archive… (a title row: all its sessions, the confirm lists them) · unread · collapse the group · refresh / check now |
 | `Shift+A` `Shift+M` `Ctrl+Shift+A` | PR lens: approve…, auto-merge…, approve all… |
 | `Shift+G` `Ctrl+N` `F2` `Alt+J` `Alt+K` · `Shift+F` | Sessions lens: groups, group order · PR lens: scope |
 | pointer | click selects · check box marks · `Shift`+click range · double click opens |
@@ -1021,7 +1223,11 @@ marked rows (§9.4).
 | Reply, follow up…, start a session…, browser check…, result | type · `Enter` new line · `Ctrl+Enter` send · `Esc` close (the draft is kept until the item leaves) |
 | Note | type · `Enter` save · `Esc` |
 | Find field (menu) | type · `Up` `Down` · `Enter` open · `Alt+Enter` go type in it · `Shift+Enter` open beside · `Esc` · the `Alt` chords marked † |
-| Filter (lens), find in pane | type · `Enter` open the first match / next match · `Down` to the list · `Esc` clear |
+| Filter (lens), find in pane | type · `Enter` open the first match (a title row: unfold it) / next match · `Down` to the list, the filter stays · `Esc` clear |
+
+On a stuck item whose reason is a failed check, `f` opens its field with a
+draft that names the failed check and its first two error lines. The
+person reads what will be sent; nothing leaves before `Ctrl+Enter` (T1).
 
 `Alt` chords are live in the find field and in no other field: it holds
 names, never prose. In every other field Option and AltGr type.
@@ -1111,12 +1317,13 @@ non-text key. `⏎` = `Enter`. Text keys per scope: hosted ask `y n` or
 `1–9`, `i f e b` (fields), `a` (confirm), `t w` (views), `o` (page).
 Away card: `a e w r`. PR: `f d o`. Run: `f l o`. Config: `k d`.
 Run-locally: `i`. Lens: `t` (hosted row) `a u c r v s`, safe `j k h l
-Space`. Safe everywhere: `[` `]` `,` `.` `/` `?`.
+Space`. Safe everywhere: `[` `]` `,` `.` `/` `?`. In a lens a title row
+has the lens keys except `t`; `Enter` there only unfolds.
 
 | Typed | Hosted ask | Away card | PR · run · config | Lens | Sent / destroyed |
 |-------|------------|-----------|-------------------|------|------------------|
 | `ship⏎` | `s` stray: lock | lock | lock | `s` sort, `h` fold, `i` stray: lock | nothing |
-| `artifacts⏎` | `a` confirm; `r` closes it (used up); `t` terminal view; `i` reply field; `facts⏎` is draft text | `a` confirm; `r` closes it; `t` stray: lock | `a` stray: lock | `a` confirm; `r` closes it; `t` view on a hosted row, lock on a watched row | nothing |
+| `artifacts⏎` | `a` confirm; `r` closes it (used up); `t` terminal view; `i` reply field; `facts⏎` is draft text | `a` confirm; `r` closes it; `t` stray: lock | `a` stray: lock | `a` confirm (a title row: it lists all its sessions); `r` closes it; `t` view on a hosted row, lock on a watched row or a title row | nothing |
 | `profile⏎` · `pin⏎` · `my⏎` · `mute⏎` · `zoom⏎` · `z⏎` | first letter stray: lock | lock | lock | lock | nothing |
 | `run workflow⏎` | `r` stray: lock | `r` check now; `u` stray: lock | lock | `r` refresh; `u` unread; `n` stray: lock | nothing |
 | `notices⏎` | `n` selects; `o` clears it, opens a page; `t` view; `i` reply field; `ces⏎` draft | `n` lock | lock | lock | nothing |
@@ -1137,13 +1344,14 @@ Space`. Safe everywhere: `[` `]` `,` `.` `/` `?`.
 | `21⏎` · `12⏎` | the first digit selects; the second follows a text key: lock | lock | lock | lock | nothing |
 | `a⏎` · `A⏎` | confirm; `⏎` closes it | same | PR: `A` confirm, `⏎` closes | same | nothing |
 | `r⏎` · `w⏎` · `e⏎` | lock · view · empty note | check now, then `⏎` after a text key: lock · view · empty note | — | refresh, `⏎` opens the row | nothing |
-| `⏎` · `⏎⏎` | nothing selected: nothing | opens the page: opened, `Ctrl+Z`; the second `⏎` is in the hold | nothing | opens the row; on a watched ask the second `⏎` opens its page | nothing (a hand-off) |
+| `⏎` · `⏎⏎` | nothing selected: nothing | opens the page: opened, `Ctrl+Z`; the second `⏎` is in the hold | nothing | opens the row; on a watched ask the second `⏎` opens its page. On a title row the first `⏎` unfolds it and selects its first session, the second opens that session | nothing (a hand-off) |
 | `, go⏎` · `ok, go⏎` | `,` opens the menu; ` go` is in the find field; `⏎` does nothing (no row chosen) · `o` page, `k` lock, `,` is off | the same · lock | the same | the same | nothing |
-| `/y⏎` · `.y⏎` | find in pane: text, `⏎` next match · the action list has no answer key: lock | same | same | filter: text, `⏎` opens the first match | nothing |
+| `/y⏎` · `.y⏎` | find in pane: text, `⏎` next match · the action list has no answer key: lock | same | same | filter: text, `⏎` opens the first match (unfolds it when it is a title row) | nothing |
 | `é⏎` · `нет⏎` · `да⏎` | stray: lock (K2) | lock | lock | lock | nothing |
 | `y⏎` · `n⏎` · `2⏎` | **sends** (the answer; "Will send" was drawn) | lock | lock | lock | the answer |
 | any text, confirm open | — | — | — | — | the first key closes it (T2) |
 | any text, pane locked | nothing until `Esc` | same | same | same | nothing |
+| `[x⏎` · `]]⏎` | facts page; `x` stray: lock · two pages on; `⏎` nothing | the same; `⏎` opens the page (a hand-off) | the same; `⏎` nothing | group head before, next; `x` stray: lock · two heads on; `⏎` opens the row there | nothing (a hand-off) |
 | any text, marks set in a lens | — | — | — | as with no marks; only `a` acts on marks (confirm) | nothing |
 | any text and `Ctrl+Enter`, terminal focus by mistake | text on the prompt; `Ctrl+Enter` not sent | — | — | — | nothing run |
 | a line typed elsewhere whose tail lands in Neil after a focus change | dropped by F3 | same | same | same | nothing |
@@ -1153,7 +1361,8 @@ Result: no send-by-typing and no destroy-by-typing path. The sending
 streams are the one-character line `y`, `n` or a digit, after a non-text
 or safe key (`[y⏎` and `]2⏎` too), on a hosted ask on the stage, with
 "Will send … to …" drawn before `Enter`; in a lens, `ls⏎` then `y⏎`
-opens a row and then answers it, by the same rule. A typed word can
+opens a session row and then answers it, by the same rule (on a title row
+`⏎` only unfolds, and `y` then locks the lens). A typed word can
 still: save a note, open a page, hand off (set aside, `Ctrl+Z`), mark
 unread, collapse, keep a config change, start a limited check, and change
 what Neil shows. It cannot pin, mute or snooze.
@@ -1192,9 +1401,11 @@ Type (a), one key on two kinds of object:
 
 | Key | Meanings | Risk |
 |-----|----------|------|
-| `Enter` | hosted ask: send the drawn selection · away card: open the page · list: open the row · note, find: accept | The one stated exception. One meaning per object, drawn on its button or chip. The first two obey T3. Only the first has an outside effect. |
+| `Enter` | hosted ask: send the drawn selection · away card: open the page · list: open the row (a title row or fold: unfold) · note, find: accept | The one stated exception. One meaning per object, drawn on its button or chip. The first two obey T3. Only the first has an outside effect. |
 | `Shift+X` | terminate… · skip… · discard… | one verb (reject); one per object; all confirm |
 | `l` · `k` · `r` | run: log / lens: unfold · config: keep / lens: up · watched: check now / lens: refresh | harmless both sides |
+| `[` `]` | object: facts page · Sessions, Queue, PR lens: group head before, next · Ledger: period | view only on every side; no state leaves Neil |
+| `a` | session row: archive… · title row, fold: archive all in it… | one verb; the confirm names the count and lists the sessions |
 | `Shift+Down` `Shift+Up` | queue order (stage; lens with no marks) · extend marks (lens with marks) | both inside Neil; the chip says which |
 | `f` · `Down` · `Alt+Enter` · `i` | one verb each: start work on it · next · go type in it · write to it | fields send by `Ctrl+Enter` |
 
@@ -1301,7 +1512,8 @@ out. The tree is rebuilt per change only while a tool is connected.
 | Strip | `alert` for an ask, `status` otherwise; its label changes with its state ("New ask: Typed error codes, acme/api") |
 | Notice | `status` |
 | Decision card options | `option` with `aria-selected` |
-| Lens list, rows | `listbox`, `option` with `aria-selected`; a marked row says "marked" in its label |
+| Lens list, rows | `listbox`, `option` with `aria-selected`; a marked row says "marked" in its label; a title row, parent row, fold and group head carry `aria-expanded` and say the count ("Add the CSV import, 12 sessions, 3 moving, 9 quiet"); a needs-you row says its reason |
+| Lens filter | `textbox`, label "Filter sessions"; the head says the match count |
 | Menu | `menu`, entries `menuitem`; focus moves to the panel and returns on `Esc` |
 | Confirm, dialogs | `dialog` |
 | Chip | `button`, label "key, action"; a dim chip has `aria-disabled` |
@@ -1353,7 +1565,8 @@ one source checked (I17).
 | 26 | Strip | not sent from a visit | §8.2 | red | `Ctrl+Shift+L` |
 | 27 | Strip | `Ctrl+Enter` in a terminal | §8.2 | warn | `Ctrl+Shift+T` |
 | 28 | Lens | no rows | "{Lens} is empty." + what fills it | — | per lens |
-| 29 | Lens | filter matches nothing | "No match for “{text}”." | — | `Esc` |
+| 29 | Lens | filter matches nothing | "No match for “{text}” in 2,015 sessions." The field keeps the text. | — | `Esc` clear · `,` find anything |
+| 29a | Sessions lens | nothing needs the person | Needs you is one dim line: "Nothing needs you." The groups start under it. | — | — |
 | 30 | Lens | source stale or failing | head note `github: last ok 4m ago — {error}` / `cloud: last ok 6m ago — {reason}` | — | `r` |
 | 31 | Menu | no result | "Nothing found." | — | `Esc` |
 | 32 | Feed | digest empty | "Nothing changed since {time}." | — | — |
@@ -1409,7 +1622,17 @@ block head lacks its source age; `other` in the Line; a full page
 without the Line; `Shift+O` with no related object; any cap but the
 three in a locked pane; a queue-order chip in a lens with marks; `all actions` without `(+n)`
 when chips were dropped; a dim `Enter send` chip (a chip is drawn only
-when its key acts).
+when its key acts); a lens with more than two list columns; a lens column
+whose first line is not a head; a title row whose `× n` is not the number
+of its sessions; a session on two lines of the Sessions lens; a
+needs-you row without a reason; a lens head without the filter field.
+
+Lens tests in the app (`tests/stage_lens.rs`): `title_key_groups_equal_titles_only`
+(property: equal keys ⇔ one row; idempotent; a counter is removed, `#n`
+and a bare number are not), `every_session_is_on_one_line_or_behind_one_count`
+(property, with I16), `a_column_starts_with_a_head_and_cuts_no_row`,
+`needs_you_is_first_open_and_within_its_budget`,
+`title_row_enter_only_unfolds` (I7 fuzz over title rows).
 
 ## 19. Scenarios and the picture index
 
@@ -1459,7 +1682,10 @@ Above target by decision, not by omission:
 
 ### 19.2 Reference pictures
 
-Each row is the latest drawing of that screen. `mockups/round8/` holds
+Each row is the latest drawing of that screen. The Sessions lens of §9.3
+is drawn in `mockups/lens-r1/`; the older lens pictures (27, 29, 43, 62)
+still show the four-column lens and are valid for their marks, confirm
+and peek content only. `mockups/round8/` holds
 the pages changed last; a page not there is in `round7/`, else `round6/`.
 The Blitz dark render of the same page is in the `blitz/` folder beside
 it.
@@ -1477,7 +1703,7 @@ it.
 | Strip states, hosted | `mockups/round8/09-strip-states.png` |
 | Menu with the map and the band | `mockups/round6/10-menu-arrival.png` |
 | Queue lens with Handled | `mockups/round7/11-lens-queue.png` |
-| Sessions lens, 1440 | `mockups/round7/12-lens-sessions.png` |
+| Sessions lens, 1440, two columns, title rows | `mockups/lens-r1/12-lens-sessions.png` |
 | All clear | `mockups/round6/13-all-clear.png` |
 | A filter hides the queue | `mockups/round6/14-filter-hides-queue.png` |
 | Triage wide, 1920 | `mockups/round7/15-triage-wide-1920.png` |
@@ -1491,7 +1717,9 @@ it.
 | Short pane, stacked, three panes at 1600 | `mockups/round7/23-short-pane-narrow-1600.png` |
 | Lock after a stray key | `mockups/round8/24-stray-key-lock.png` |
 | Approve confirm | `mockups/round7/25-confirm-approve.png` |
-| Sessions lens, 1920, 160 lines | `mockups/round7/26-lens-sessions-1920.png` |
+| Sessions lens, 1920, 2,000 sessions grouped | `mockups/lens-r1/26-lens-sessions-1920.png` |
+| Sessions lens, narrow 1024, one column, watched peek | `mockups/lens-r1/63-lens-sessions-1024.png` |
+| Sessions lens, 1024, page 2 with a continued head | `mockups/lens-r1/64-lens-sessions-1024-page2.png` |
 | Sessions lens, compact 760 | `mockups/round6/27-lens-sessions-760.png` |
 | Queue lens at zoom 200 % | `mockups/round7/28-lens-queue-zoom200.png` |
 | Sessions lens, stale fold marked, archive confirm | `mockups/round8/29-lens-stale-confirm.png` |
@@ -1534,5 +1762,77 @@ it.
 - More than one window.
 - Free pane resize, drag to split, saved named layouts.
 - Any new data source; a send route to cloud sessions.
-- New content for the diff view, Workflows, Feed and the by-state layout:
-  they show their existing bodies in the lens frame.
+- New content for the diff view, Workflows and Feed: they show their
+  existing bodies in the lens frame.
+- Fuzzy title matching, title rows across repositories, a per-row token
+  sparkline, hover-only information, a density setting (§21 says why).
+
+## 21. What the earlier redesign gave, and where it is now
+
+The earlier redesign (classic layout: `docs/design/ui-redesign/round-1.md`
+to `round-3.md`, shots 240–259, `docs/UX.md`) is the base line. Every
+improvement it made is listed. *Kept*: the same thing. *Changed*: the
+same job, another place or form. *Back*: Stage had lost or weakened it
+and this spec restores it. *Dropped*: not in Stage, with the hard reason.
+A row marked Back is a requirement like any other in this document.
+
+| # | Earlier improvement (shot) | Now | Where | Note or reason |
+|---|----------------------------|-----|-------|----------------|
+| 1 | Rail drawn for a real fleet, one line per row (240) | Changed | §9.1, §9.3 | no rail; the Sessions lens is the list, at most two columns |
+| 2 | NEEDS YOU and STUCK sections on top (242) | Back | §9.3 order, part 1 | was one fold line per repository |
+| 3 | Attention budget, "+n more wait for you" (243) | Back | §9.3 budget | by column height: the first group head is always on page 1 |
+| 4 | Two row heights; sub-line with reason, repo, cause, PR | Back | §9.3 rows, reason words | needs-you rows only |
+| 5 | Distinct, cleaned titles | Back, stronger | §9.3 title rows | equal titles are one row with a count |
+| 6 | Unread dot (changed since you looked) | Back | §9.3 rows; `u`; filter `unread` | |
+| 7 | Quiet fold on "seen and unchanged", not on time (244) | Back | §9.3 seen fold | the stale fold by age stays beside it for clean-up (S10) |
+| 8 | Children and subagents under their parent; same-branch siblings | Back | §9.3 children | closed by default: `▸ +n` |
+| 9 | Group head with counts | Kept | §9.3 rows | five state counts |
+| 10 | The person's own groups: create, move, rename, reorder, drag | Kept | §9.3 own groups; §12.4 | now written out |
+| 11 | `rail.group_by` repository / status | Kept | §9.3 layout | `v`; the key sets the first layout |
+| 12 | Rail search and `is:` tokens | Back | §9.1 filter field; §9.3 filter | a field in the head, one key `/`; counts are buttons |
+| 13 | Folds: group, tree | Kept | §12.4 `h` `l` `c` | also title rows |
+| 14 | Stable order | Kept | §9.3 sort and order | now written out |
+| 15 | Ready-for-review line and ready table (251) | Changed | §9.3 head button `review`, by-state layout, group table in the peek; PR lens | pull requests to review are queue items |
+| 16 | Table view for a fold, a group head or marks; "kept · PR open" (249, 250) | Back | §9.3 peek, last row; table layout | the table is the peek; the confirm still lists |
+| 17 | Session brief with a verdict sentence first (241) | Back | §9.3 peek, verdict table; compact foot | on the stage the head's "here because" and the state block do this job |
+| 18 | Commits and files with `+` `−` (247) | Back in the peek; kept on the stage | §9.3 peek "Changed"; §7 | |
+| 19 | CI checks, failed first (253) | Kept; back in the peek | §7.3; §9.3 peek "Checks" | results are words (§15) |
+| 20 | "Fix CI sends": see what will be sent | Back | §12.5, the note under the table | as the draft of `f`; commit is `Ctrl+Enter` |
+| 21 | Question card: select, then send (245, 246) | Kept, stricter | §6.2; R1, T3 | never in a lens or a peek: I1, I10 |
+| 22 | "Before it asked": the last events | Changed | §6.1 terminal lines above the question; Activity | |
+| 23 | Cannot-answer state | Kept | §7.2 away card | |
+| 24 | Recap | Kept | §6.1, §7 | |
+| 25 | Block-level error in place of the block (248) | Back | §9.1 peek; §17 row 17 | one warn line |
+| 26 | Detail loader: one load per rest, generation number, cache of 32 | Back | §9.1 peek | |
+| 27 | No placeholder rows in the facts | Back | §9.1 "A block without data is not drawn" | watched: one dim row names what claude.ai does not report |
+| 28 | Timeline spans: repeats are one row | Back | §7.2 Activity; §9.3 peek | `× n` |
+| 29 | Exited local session: result, next steps, files (259) | Back in the peek; kept on the stage | §9.3 peek "Ended session"; §17 row 23 | |
+| 30 | Status marks as shapes | Kept | §15 | review is two teal bars |
+| 31 | Check square on the row | Changed | §9.3 reason line; table layout; peek | a mark means a session state only (§15); a check result is a word |
+| 32 | Where badge removed from rows | Changed | §9.3 `cl` / `lo` | with 1,614 of 2,015 in the cloud, where decides which keys work (§2.1) |
+| 33 | Age = time since the last change; "now" under a minute | Changed | §7.1 | `12s`: one clock, 10 s steps (I22) |
+| 34 | Top bar: tabs with badges, the other profile's count (252) | Changed | §5 the Line | |
+| 35 | Footer hints by selection | Changed | §4.3 action row | |
+| 36 | Last line "63 sessions as 15 rows · 47 folded" | Changed | §9.3 head: "rows 1–58 of 388 · page 1 of 7" | |
+| 37 | Narrow layout with a one-line context (257) | Changed | §9.3 compact foot; §4.4 | four lines |
+| 38 | Start line "since you left" (254) | Changed | §17 row 1; Feed digest | |
+| 39 | Zero and empty states (255) | Kept | §17 | |
+| 40 | Light theme, contrast tests (258) | Kept | §15 | |
+| 41 | `.` all actions; action row with the primary act first | Kept | §4.3, §12.3 | |
+| 42 | Marks, bulk acts, archived group | Kept | §9.4, §9.3 part 5 | |
+| 43 | Usage pill | Kept | §5 | |
+| 44 | 2,000 sessions, 2 ms, windowed, nothing per frame | Kept | head table; §9.3 cost | |
+| 45 | "As of" only when stale | Changed | §7.1 | a watched fact always shows its source age (I19, I22): it must never look fresher than it is |
+| 46 | `Shift+D` named "run locally…" | Changed | §2.1, §7.2 | "attach here…", only when `attach = offered` |
+| 47 | Token sparkline per row, token sum in the group head | Dropped | — | most sessions are watched and report no tokens (§7.2 Facts), so most rows would be blank; and it costs nodes on every row. Tokens are in the hosted peek's Facts. |
+| 48 | Hover tooltips | Dropped | — | every piece of information needs a keyboard path (§16). The text is on the row, in the peek or in the label. |
+| 49 | Density setting | Dropped | — | round 2 removed it already: one row height, two for needs-you |
+| 50 | Bucket keys `1`–`4`, `0`; `g` next | Dropped | — | digits only select an answer (I5); no plain key changes the queue (registry test 12). `Down` is next; the head buttons and filter words are the buckets. |
+
+### 21.1 Decisions on the lens redesign (user feedback round)
+
+1. Node budget for a full lens: 1,500 (static 1920 page = 1,405 Blitz nodes).
+2. Small fleets: when every row fits, title rows and parent rows open by themselves, so the list column is not left empty.
+3. Title rows group only within one repo / own group, never across.
+4. The stale fold stays directly under Needs you (S10 = 5 actions).
+5. Needs-you rows are never title-grouped; the budget and the "+n more" line cover large counts.

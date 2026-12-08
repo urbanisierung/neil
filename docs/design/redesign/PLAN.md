@@ -57,7 +57,8 @@ shots; Neil reads no credential.
 | 8 | Watched Triage (GUI) | 7 | M | 9, 10 | `gui/stage.rs` (frame only) |
 | 9 | Menu, find field, help, old chords | 3, 6 | M | 7, 8, 10 | `actions.rs`, `termkeys.rs`, `neil.css` (with 7), `registry.rs` |
 | 10 | Lens core and Sessions lens (hosted peek only) | 4, 6 | L | 7, 8, 9 | `view.rs`; `benches/budgets.rs` (with 7) |
-| 11 | Queue lens, hub lenses, watched peek, scenario replay | 8, 9, 10 | M | — | — |
+| 10b | Sessions lens for people: two columns, title rows, Needs you first, filter field, peek (§9.1, §9.3, §21) | 10 | L | — (before 11; 11.1 and 11.5 build on its frame) | `stage/lens.rs`, `gui/lens.rs`, `stage/fit.rs`, `view.rs` |
+| 11 | Queue lens, hub lenses, watched peek, scenario replay | 8, 9, 10b | M | — | — |
 | 12 | Panes, strip, visits (reducer), the band | 11 | L | 14, 15 | `stage/mod.rs`, `actions.rs` with 14 and 15 (15.3); `registry.rs` with 14 |
 | 13 | Panes, strip, short pane, watch pane (GUI) | 12 | L | 14, 15 | `gui/stage.rs` with 15 |
 | 14 | The other queue kinds | 11 | L | 12, 13, 15 | `stage/queue.rs`, `stage/mod.rs` with 12; `registry.rs`; `gui/stage_hosted.rs` with 15 (14.6, 15.4) |
@@ -268,7 +269,7 @@ Shots: `311-stage-menu`; `312-stage-menu-band` moves to phase 12.
 | 10.2 | Column flow: `lens_window(rows, height, cols)`, greedy fill of 24 px lines, one offset | `view.rs` | F |
 | 10.3 | `LensVm` over `rail.rs` rows: head wording, filter and its words, sort, marks, the marks rule for `Shift`+arrows (§9.4), `/` in a pane | new `stage/lens.rs` | F |
 | 10.4 | `LensList` and `Peek` (hosted only; the watched peek is 11.5); a hosted peek and a compact row show the lines above the question (I10); lock bar in a lens; Sessions lens by repository: state counts, ask and stuck fold, stale fold, where column, action row from the row's `reach`, archive confirm for watched rows | new `gui/lens.rs`, `gui/rail.rs` (row reuse), `bulk.rs` | S |
-| 10.5 | Release-ui test: lens → object → `Esc` redraws; renderer probe: 3 and 4 columns with a live peek at 2,000 sessions; fall back to 3 columns at wide if a frame is over 2 ms | gui test module, `benches/budgets.rs` | S |
+| 10.5 | Release-ui test: lens → object → `Esc` redraws; renderer probe: 3 and 4 columns with a live peek at 2,000 sessions; fall back to 3 columns at wide if a frame is over 2 ms (superseded by 10b: two columns at most) | gui test module, `benches/budgets.rs` | S |
 | 10.6 | Lens pointer (§12.4): click selects, check box marks, `Shift`+click range, double click opens; S10 and S25 replays (5, 5) | `gui/lens.rs`, `stage/lens.rs` | S |
 
 Tests: 10.1 green; marks and bulk acts equal to classic on the same
@@ -279,6 +280,43 @@ Shots: `313-stage-lens-sessions`, `314-stage-lens-sessions-2000-1920`,
 `315-stage-lens-sessions-760`, `316-stage-lens-marks`,
 `317-stage-lens-archive-confirm`, `336-stage-lens-mostly-cloud`.
 
+## Phase 10b — Sessions lens for people
+
+Reason: the user's review of shots 313–317 and 336 (`backlog.md` R1–R4,
+B1–B4, B10). Phase 10 is built; this phase changes its frame and rows to
+`stage-spec.md` §4.1, §9.1, §9.3, §9.4, §12.4 and the Back rows of §21.
+It lands before phase 11, because the Queue lens (11.1) and the watched
+peek (11.5) use the same frame. Logic first, as always.
+
+| # | Task | Files | Model |
+|---|------|-------|-------|
+| 10b.0 | Tests first, red: `title_key_groups_equal_titles_only` (property: equal keys ⇔ one row inside a group; `title_key` is idempotent; `(n)` and `[n]` are removed, `#n` and a bare number are not; an empty key makes no row); `every_session_is_on_one_line_or_behind_one_count` (property over random fleets, filters, folds, sorts and layouts; sum = the head count; joins `counts_agree`, I16); `a_column_starts_with_a_head_and_cuts_no_row` (property over heights and both column counts; replaces "no line lost or doubled under paging"); `needs_you_is_first_open_and_within_its_budget`; `title_row_enter_only_unfolds` and the lens words of §14.1 with a title row selected (I7 fuzz, both allow-lists); registry: `[` `]` `Home` in the lens scope, no housekeeping chord on a title row, test 2 with the new type (a) rows of §14.2 | `tests/stage_lens.rs`, `tests/stage_safety.rs`, `tests/stage_registry.rs` | F |
+| 10b.1 | Measures (§4.1, §4.2): `lens_page(width, height) -> (cols ≤ 2, column width, peek width or foot, lines)`; one column when the list fits; compact and a lens in a pane get the foot of 96 | `stage/fit.rs`, `stage/lens.rs` (`page_for`, `fit_page`) | S |
+| 10b.2 | `title_key` and the key table: made when a title changes, kept as a number with the session's lens record; never in the row pass | `stage/lens.rs` (or new `stage/title_key.rs`) | F |
+| 10b.3 | Row pass (§9.3 order): Needs you from the queue order with reason words, the budget and the more line; the stale fold; own groups, then repositories; title rows (count, state counts, `+n above`, `× m of n` under a filter); parent rows with children; the seen fold (reads the rail's `last_seen`); the archived group. One pass, one hash map by (group, key); rebuilt on data, filter, sort, layout or fold change only (`RowCache`) | `stage/lens.rs`, `rail.rs` (read only), `stage/queue.rs` (reason words, shared with the stuck list) | F |
+| 10b.4 | Window: rows of one or two lines, never cut; the continued head as the first line of a column inside a group; `rows a–b of n · page`; the selected row keeps its screen line | `view.rs` (`lens_window`), `stage/lens.rs` | F |
+| 10b.5 | Keys: `Enter` / `l` / click unfold a title row or parent row and select the first member, `h` closes; `Space` and `a` on a title row act on all its sessions (confirm with the list); `[` `]` group head before / next; `Home`; `Shift`+arrow, `t`, `Alt+Enter` not bound on a title row; chips by the key rule | `stage/lens.rs`, `registry.rs`, `actions.rs`, `hints.rs` | F |
+| 10b.6 | Filter: words of §9.3 (`asks` … `quiet`, `needs`, `unread`, `stale`, `archived`, `is:` forms; text over title, repository, branch, group, profile; all words must match); the head's count buttons write and remove their word; the filter looks inside folds and title rows; `Enter` in the field | `stage/lens.rs`, `rail_search.rs` (reuse the token reader) | S |
+| 10b.7 | Sort and layout: name / last event / state with the stable-order rule; `v`: by repository, by state, table (takes over 15.2's Sessions part; Artifacts and Notices stay in 15.2); `rail.group_by` sets the first layout | `stage/lens.rs`, `organize.rs` | S |
+| 10b.8 | View-models: `LensRowVm` kinds (needs-you with reason, session, title, member, head, continued head, fold), unread dot, `LensHead` with the filter field and buttons; `PeekVm` for hosted, ended, title row, group/fold/marks table; the verdict function (pure, eight templates); detail loader: one load per rest, generation number, cache of 32, a failed block as one warn line | `stage/lens.rs`, new `stage/verdict.rs`, `brief.rs` (reuse the round-3 templates and loader) | F |
+| 10b.9 | GUI: `LensList` with two-line rows, title and member rows, continued head, filter field in the head, count buttons, page note; `Peek` blocks (verdict, reason, terminal lines that fill, Changed, Checks, Facts, tables); the compact foot; `/ filter` as the second chip; roles and labels of §16 (`aria-expanded`, counts, reason) | `gui/lens.rs`, `gui/stage.rs`, `assets/neil.css` | S |
+| 10b.10 | Activity: equal events in a row are one row `× n` (§7.2) | `stage/activity.rs` | H |
+| 10b.11 | Bench and node test: `lens_rows @2000` < 1 ms; `title_key × 2000` < 200 µs; `lens_window @2000` < 300 µs (kept); headless `blitz-dom` node count ≤ 1,500 at 2 × 40 lines with a peek; renderer probe at 2,000 sessions with the two-column lens into `docs/BENCHMARKS.md` | `benches/budgets.rs`, gui test module, `perf.yml` probe | S |
+| 10b.12 | Demo: `NEIL_DEMO_FLEET` titles keep their `(n)` counters (they are the test of title rows); a few same-title sessions and one own group in the small demo so shot 313 shows a title row; a `seen` mix so the seen fold shows | `apps/neil-desktop/src/demo.rs` | H |
+| 10b.13 | Shots re-taken: `313-stage-lens-sessions` (1440: Needs you open, one title row open, hosted peek), `314-stage-lens-sessions-2000-1920` (two columns, title rows; the capture is 1920 wide, B7), `315-stage-lens-sessions-760` (one column, foot); `316`, `317`, `336` re-taken in the new frame; new `347-stage-lens-sessions-1024`, `348-stage-lens-filter`, `349-stage-lens-title-open`; each PNG is looked at against `mockups/lens-r1/` | `scripts/ui-shots.sh` | H |
+| 10b.14 | Docs: `docs/UX.md` stage chapter (lens rows, title rows, filter words); `backlog.md` R1–R4, B1–B4, B10 marked done with the shot numbers | `docs/` | H |
+
+Tests: 10b.0 green; marks and bulk acts equal to classic on the same
+fixture with title rows closed and open; S10 (5: the stale fold is on
+page 1), S16 (1), S25 (5) as replays; `counts_agree` with the new
+relation of §3.1; every check of §18 that names the lens.
+Bench: as 10b.11. The 2 ms frame assert at 2,000 sessions holds with the
+lens open.
+Shots: as 10b.13.
+Not in this phase: the Queue lens and the watched peek (Activity, state
+block) stay in 11.1 and 11.5; they take the frame, the foot and the
+loader from here.
+
 ## Phase 11 — Queue lens, hub lenses, scenario replay
 
 | # | Task | Files | Model |
@@ -288,7 +326,7 @@ Shots: `313-stage-lens-sessions`, `314-stage-lens-sessions-2000-1920`,
 | 11.2 | Hub views as lenses: PRs, Feed, Ledger (`[` `]`), Diary, Settings through the existing `ViewScreen` body inside a pane; settings draft kept, `settings: unsaved` chip | `gui/views/mod.rs`, `views/mod.rs`, `views/ledger/mod.rs` | S |
 | 11.3 | Release-ui test: lens A → lens B redraws | gui test module | S |
 | 11.4 | Scenario replay in the running app (`neil demo`, scripted keys): every scenario of S1–S25 whose screens exist, counts of §19.1 asserted | new `tests/stage_scenarios.rs`, shot script | S |
-| 11.5 | Watched peek (Activity, state block, source ages; no last message) in `LensList`, after 8.1 | `gui/lens.rs` | S |
+| 11.5 | Watched peek (boxed `CLOUD`, state block, verdict, reason, Activity that fills with `× n` rows, source ages, Changed, Checks, Facts with the dim "Not reported" row; no last message) in the `Peek` of 10b.9, and the watched line of the compact foot; after 8.1 | `gui/lens.rs`, `stage/lens.rs` | S |
 
 Tests: S12 (4); S4 (7.5, from the first ready row); 11.4; I10 for the watched peek.
 Shots: `318-stage-lens-queue`, `319-stage-lens-queue-handled`,
@@ -355,7 +393,7 @@ Shots: `326-stage-triage-pr`, `327-stage-approve-confirm`,
 | # | Task | Files | Model |
 |---|------|-------|-------|
 | 15.1 | Workflows lens: workflows, schedules, runs, steps, output | new `views/workflows/`, `neil-workflow` read APIs | S |
-| 15.2 | Sessions lens by-state and table layouts (`v`); Artifacts and Notices lenses (by name) | `stage/lens.rs`, `organize.rs` | S |
+| 15.2 | Artifacts and Notices lenses (by name); the Sessions lens layouts moved to 10b.7 | `stage/lens.rs`, `organize.rs` | S |
 | 15.3 | Cancel window `ui.send_delay_s` (§11): one timer off the UI thread, static text, `Esc` cancel, `Enter` send now; cancel when the app loses the item | `stage/mod.rs`, `actions.rs`, `prefs.rs` | F |
 | 15.4 | Wide Triage: up-next column and fleet table (§6.4) | `gui/stage_hosted.rs` | S |
 | 15.5 | Setup and safe-mode screens hosted on the stage | `gui/setup.rs`, `gui/stage_clear.rs` | S |
@@ -404,10 +442,10 @@ stop.
 
 ```
 1 ─ 2 ─┬─ 4 ─┐
-       3 ────┴─ 5 ─ 6 ─┬─ 7 ─ 8 ─┐
-                       ├─ 9 ─────┼─ 11 ─┬─ 12 ─ 13 ─┐
-                       └─ 10 ────┘      ├─ 14 ──────┼─ 16 ─ 17 ─ (18)
-                                        └─ 15 ──────┘
+       3 ────┴─ 5 ─ 6 ─┬─ 7 ─ 8 ────┐
+                       ├─ 9 ────────┼─ 11 ─┬─ 12 ─ 13 ─┐
+                       └─ 10 ─ 10b ─┘      ├─ 14 ──────┼─ 16 ─ 17 ─ (18)
+                                           └─ 15 ──────┘
 ```
 
 Renderer measurements are in 7.6, 10.5 and 13.6: one per risky part,
@@ -420,7 +458,9 @@ not at the end. The key probe (3.2) and the scenario replay in the app
 |------|-----------|--------|--------|
 | Release build merges identical components → stale pane | high if ignored | wrong content shown | rule 4; release-ui tests 7.5, 10.5, 11.3, 14.7 |
 | Mixed line kinds drift in column flow | medium | lines cut at a column end | all lines are 24 px; property test 10.1 |
-| Full repaint with more nodes (lens up to about 1,270 in the static render) | medium | CPU while paging | rows change on input only; node budget and probe 10.5; fall back to 3 columns |
+| Full repaint with more nodes (lens: at most 1,500 at two columns) | low | CPU while paging | rows change on input only; node budget and probe 10b.11 |
+| Title rows hide the session a person looks for | medium | a missed session | the key is exact and predictable (§9.3); the filter looks inside rows and folds; Needs you is never grouped; `title_key` property test |
+| Rows of two heights drift in the column flow | medium | a row cut at a column end | a row is never cut; property test 10b.0 |
 | Two or three panes with terminals | medium | frame time | one live terminal; probe 13.6 |
 | PTY resize breaks pending detection | medium | guard misfires | one grid per session; the strip and the short pane never change the grid; test counts resizes |
 | `Alt` chords on macOS or under a window manager | medium | lenses need the menu | K1–K8; probe 3.2 before the registry is final; `keys.go_modifier` |
