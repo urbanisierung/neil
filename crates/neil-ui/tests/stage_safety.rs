@@ -2382,6 +2382,7 @@ impl Other {
             profile: "default".into(),
             title: title.into(),
             repo: repo.into(),
+            pr: None,
         };
         for w in &prs_data().watched {
             let id = format!("{}#{}", w.repo, w.number);
@@ -9816,6 +9817,7 @@ fn last_stage_round_trips_and_the_start_follows_the_order() {
         profile: String::new(),
         title: "Demo Neil item".into(),
         repo: String::new(),
+        pr: None,
     });
     queue_order(&mut h);
     h.feed(&[Key::Advance(0)]);

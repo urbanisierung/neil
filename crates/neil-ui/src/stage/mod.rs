@@ -73,6 +73,7 @@ pub mod old_keys;
 /// row and what the stage body shows ([`pane::screen`]).
 pub mod pane;
 pub mod peek;
+pub mod pr_items;
 pub mod profile;
 pub mod queue;
 pub mod reach;

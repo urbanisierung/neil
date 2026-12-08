@@ -38,13 +38,16 @@
 //! - **Pinned**: "in the same class" is the class of the rank rule: Neil items, and all
 //!   others. A pinned ask ranks before every unpinned item that is not a Neil item.
 //! - **Non-session kinds** (Neil item, pull request, run, config change) come from outside
-//!   as [`ExtItem`]. The app feeds none before phase 14, so every count is of what the
-//!   queue holds.
+//!   as [`ExtItem`]. Pull requests are fed from the loaded `pr_watch` rows
+//!   (`stage::pr_items`, phase 14.2); every count is of what the queue holds.
 //! - `AskKind::RunLocally` cannot be derived from a `SessionView` today: not produced yet.
 use crate::{
     model::UiState,
     rail::{Bucket, Fact, Facts},
-    stage::reach::{self, Answer, Reach, ReachMap},
+    stage::{
+        pr_items::PrWhy,
+        reach::{self, Answer, Reach, ReachMap},
+    },
 };
 use neil_board::SessionView;
 use neil_core::{Light, SessionId};
@@ -129,6 +132,8 @@ pub struct QueueItem {
     pub title: String,
     /// "owner/name", or empty.
     pub repo: String,
+    /// For a pull request: why it waits (`stage::pr_items`); `None` when not known.
+    pub pr: Option<PrWhy>,
 }
 
 impl QueueItem {
@@ -396,13 +401,15 @@ pub fn why_here(i: &QueueItem, now: i64) -> String {
 }
 
 /// The `what it needs` of a row: a session's reason from the fixed list ([`Reason`], never
-/// the question; I10), else a fixed word of the kind. `f`: the rail's fact of the session.
+/// the question; I10), else a fixed word of the kind; a pull request says which of the three
+/// of §3 it is (`ready to approve`, `to review`, `yours, ready to merge`). `f`: the rail's
+/// fact of the session.
 pub fn needs_words(i: &QueueItem, f: Option<&Fact>, now: i64) -> String {
     match (i.kind, f) {
         (ItemKind::Ask | ItemKind::Stuck, Some(f)) => reason(f, i.ask, None).words(i.watched, now),
         (ItemKind::Ask, None) => "asks a question".into(),
         (ItemKind::Stuck, None) => "stuck".into(),
-        (ItemKind::Pr, _) => "review and approve".into(),
+        (ItemKind::Pr, _) => i.pr.map_or("review and approve", PrWhy::words).into(),
         (ItemKind::Run, _) => "failed or wants review".into(),
         (ItemKind::Config, _) => "config change by Claude".into(),
         (ItemKind::Neil, _) => "needs you in Neil".into(),
@@ -476,6 +483,8 @@ pub struct ExtItem {
     pub profile: String,
     pub title: String,
     pub repo: String,
+    /// For a pull request: to approve, to review, or mine and ready (`stage::pr_items`).
+    pub pr: Option<PrWhy>,
 }
 
 /// Everything the queue is computed from.
@@ -817,6 +826,7 @@ fn scan(input: &QueueInput, collect: bool) -> (Vec<QueueItem>, Counts, Counts, T
             watched: r.watched(),
             title: crate::rail::clean_title(&v.title),
             repo: v.facts.repo.clone().unwrap_or_default(),
+            pr: None,
         });
     }
     for e in input.extra.iter().filter(|e| !e.kind.session()) {
@@ -845,6 +855,7 @@ fn scan(input: &QueueInput, collect: bool) -> (Vec<QueueItem>, Counts, Counts, T
             watched: false,
             title: e.title.clone(),
             repo: e.repo.clone(),
+            pr: e.pr.filter(|_| e.kind == ItemKind::Pr),
         });
     }
     (items, shown, all, tally)

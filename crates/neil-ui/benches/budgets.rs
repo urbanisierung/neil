@@ -178,6 +178,7 @@ fn main() {
                 profile: "default".into(),
                 title: format!("Outside item {i}"),
                 repo: "acme/api".into(),
+                pr: None,
             })
             .collect();
         let opened = Default::default();

@@ -318,7 +318,15 @@ fn load_view(v: ViewId, mut ui: Signal<UiState>) {
             if let crate::views::ViewData::Feed(f) = &d {
                 crate::updates::on_feed_load(&mut w, f);
             }
+            let prs = matches!(d, crate::views::ViewData::Prs(_));
             w.hub.set(d);
+            // Stage layout (stage-spec §3; PLAN 14.2): the watched pull requests of this
+            // load are queue items. Pure over the loaded rows; the board read it asks
+            // for makes the queue. Classic: `fed` gives nothing.
+            if prs && let Some(extra) = crate::stage::pr_items::fed(&w) {
+                w.stage.extra = extra;
+                neil_core::activity::data_changed();
+            }
             drop(w);
             // Artifacts announce their changes as a Feed change (`hub/artifacts.rs`).
             if feed {
@@ -1437,6 +1445,12 @@ fn Main() -> Element {
                             && !STAGE_SEEDED.swap(true, std::sync::atomic::Ordering::Relaxed)
                         {
                             seed(&mut ui.write().stage, now());
+                        }
+                        // The pull requests of the last load (`stage::pr_items`): here
+                        // too, for a layout or profile change since; written on a change.
+                        let fed = crate::stage::pr_items::fed(&ui.peek());
+                        if let Some(extra) = fed {
+                            ui.write().stage.extra = extra;
                         }
                         let q = crate::stage::queue::of(&ui.peek(), &v, rail_now);
                         if *ui.peek().stage.queue != q {

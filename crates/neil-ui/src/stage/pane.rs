@@ -2084,6 +2084,65 @@ mod tests {
         assert!(matches!(compact.blocks[1].block, Block::Terminal(_)));
     }
 
+    /// §6 rule 4: every kind that is no session has the raised neutral head with the kind
+    /// as the inverse boxed word, and no mark; `here because:` says why in words.
+    #[test]
+    fn a_pull_request_has_the_neutral_kind_head() {
+        use crate::stage::pr_items::PrWhy;
+        let mut w = World::of(vec![], vec![]);
+        let ext = |kind, id: &str, pr| queue::ExtItem {
+            kind,
+            id: id.into(),
+            since: NOW - 7200,
+            pinned: false,
+            profile: "default".into(),
+            title: format!("Demo item {id}"),
+            repo: "acme/api".into(),
+            pr,
+        };
+        w.st.stage.extra = vec![
+            ext(ItemKind::Pr, "acme/api#7", Some(PrWhy::Approve)),
+            ext(ItemKind::Run, "nightly", None),
+            ext(ItemKind::Config, "config-0", None),
+            ext(ItemKind::Neil, "restart", None),
+        ];
+        queue::refresh(&mut w.st, &[], NOW);
+        for (object, word) in [
+            (ObjectRef::Pr("acme/api#7".into()), "PULL REQUEST"),
+            (ObjectRef::Run("nightly".into()), "WORKFLOW RUN"),
+            (ObjectRef::ConfigChange("config-0".into()), "CONFIG CHANGE"),
+            (ObjectRef::NeilItem("restart".into()), "NEIL"),
+        ] {
+            w.st.stage_vm.panes = vec![Pane::new(object.clone(), StageKind::Triage)];
+            w.st.stage_vm.focus = 0;
+            let head = w.vm().head;
+            assert_eq!((head.boxed, head.tone), (Some(word), HeadTone::Neutral));
+            assert_eq!(head.mark, None, "{word}: only a session has a mark");
+            assert!(!head.cloud && head.pr.is_none());
+            assert!(
+                head.because.starts_with("here because: "),
+                "{}",
+                head.because
+            );
+            assert!(head.title.starts_with("Demo item "), "{}", head.title);
+        }
+        w.st.stage_vm.panes = vec![Pane::new(
+            ObjectRef::Pr("acme/api#7".into()),
+            StageKind::Triage,
+        )];
+        let head = w.vm().head;
+        assert_eq!(head.because, "here because: oldest pull request (2h 0m)");
+        assert_eq!(
+            (head.position.as_str(), head.repo.as_str()),
+            ("2 of 4", "acme/api")
+        );
+        // A pull request has no answer key: no chip of the row answers.
+        let n = names(&w.vm().actions);
+        for a in ["answer_select", "answer_enter", "reply"] {
+            assert!(!n.contains(&a), "{a} on a pull request: {n:?}");
+        }
+    }
+
     #[test]
     fn a_stuck_session_has_a_reason_card_and_no_answer_key() {
         let v = view("s", Light::Yellow, "stalled", 4000);

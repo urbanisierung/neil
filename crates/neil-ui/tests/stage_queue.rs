@@ -171,6 +171,7 @@ fn ext(kind: ItemKind, id: &str, wait: i64) -> ExtItem {
         profile: "default".into(),
         title: id.into(),
         repo: String::new(),
+        pr: None,
     }
 }
 
@@ -786,4 +787,193 @@ fn no_item_starves() {
         let q = w.queue();
         assert_eq!(q.items[0].key, target, "seed {seed}");
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// Pull requests from `pr_watch` (PLAN 14.2)
+// ---------------------------------------------------------------------------------------
+
+fn watched_pr(n: u64, mine: bool, ready: bool) -> neil_ui::views::prs::Watched {
+    neil_ui::views::prs::Watched {
+        repo: "acme/api".into(),
+        number: n,
+        title: format!("Demo pull request {n}"),
+        author: if mine { "me" } else { "ada" }.into(),
+        mine,
+        ready,
+        reasons: if ready {
+            vec![]
+        } else {
+            vec!["checks failing".into()]
+        },
+        head_sha: format!("{n:040x}"),
+        url: String::new(),
+        label: "team".into(),
+    }
+}
+
+/// Two to approve, one to review, one of mine ready, one of mine not ready (no item).
+fn pr_watch_data() -> neil_ui::views::prs::Data {
+    neil_ui::views::prs::Data {
+        watched: vec![
+            watched_pr(301, false, true),
+            watched_pr(302, true, true),
+            watched_pr(303, false, false),
+            watched_pr(304, false, true),
+            watched_pr(305, true, false),
+        ],
+        policies: vec![neil_ui::views::prs::RepoPolicy {
+            repo: "acme/api".into(),
+            approve_allowed: true,
+            auto_merge_allowed: true,
+        }],
+        now: NOW - 3 * 3600,
+        ..Default::default()
+    }
+}
+
+/// §3, §3.1 (I16), §5, §9.2: the watched pull requests are queue items of the kind `PR`,
+/// in every count, on the Line, with their words; the fixture's own items stay.
+#[test]
+fn pull_requests_of_pr_watch_are_queue_items_in_every_count() {
+    use neil_ui::stage::{
+        line::line_vm,
+        pr_items::{self, PrWhy},
+        queue::{ItemFilter, needs_words, why_here},
+    };
+    for (name, mut fx) in [("F", fixture_f()), ("F2", fixture_f2())] {
+        let before = (*fx.state.stage.queue).clone();
+        fx.state.layout = neil_ui::model::LayoutKind::Stage;
+        fx.state.hub.data.prs = pr_watch_data();
+        // The fixture's hand-made pull requests are replaced by the fed ones; its runs
+        // and config changes stay.
+        assert!(pr_items::feed(&mut fx.state), "{name}");
+        assert!(refresh(&mut fx.state, &fx.views, fx.now), "{name}");
+        assert!(!pr_items::feed(&mut fx.state), "{name}: fed once");
+        assert!(!refresh(&mut fx.state, &fx.views, fx.now), "{name}");
+        let q = (*fx.state.stage.queue).clone();
+        relations(&q);
+        assert_eq!(q.counts.prs, 4, "{name}");
+        assert_eq!(
+            (
+                q.counts.runs,
+                q.counts.config,
+                q.counts.asks,
+                q.counts.stuck
+            ),
+            (
+                before.counts.runs,
+                before.counts.config,
+                before.counts.asks,
+                before.counts.stuck
+            ),
+            "{name}: the other kinds stay"
+        );
+        assert_eq!(
+            q.counts.total,
+            before.counts.total - before.counts.prs + 4,
+            "{name}"
+        );
+        assert_eq!(q.counts.sessions, before.counts.sessions, "{name}");
+        // The one count function says the same (I16).
+        let reach = reach_all(&fx.views, &fx.state.attach_unavailable);
+        let one = counts(&QueueInput {
+            views: &fx.views,
+            rail: &fx.state.rail,
+            reach: &reach,
+            extra: &fx.state.stage.extra,
+            opened: &fx.state.stage.opened,
+            skipped: &fx.state.stage.skipped,
+            profile: None,
+            here_only: false,
+            stuck_after: fx.state.stage.stuck_after_secs(),
+            now: fx.now,
+        });
+        assert_eq!(one, q.counts, "{name}");
+
+        let prs: Vec<_> = (q.items.iter())
+            .filter(|i| i.kind == ItemKind::Pr)
+            .collect();
+        let why = |n: u64| {
+            let id = format!("acme/api#{n}");
+            prs.iter().find(|i| i.key.id == id).and_then(|i| i.pr)
+        };
+        assert_eq!(
+            [why(301), why(302), why(303), why(304), why(305)],
+            [
+                Some(PrWhy::Approve),
+                Some(PrWhy::MergeMine),
+                Some(PrWhy::Review),
+                Some(PrWhy::Approve),
+                None
+            ],
+            "{name}"
+        );
+        for i in &prs {
+            // Every kind that is no session can be acted on in Neil (§3 `here`).
+            assert!(i.here && !i.watched && !i.wait_at_least && i.ask.is_none());
+            assert_eq!(i.key, ItemKey::new(ItemKind::Pr, i.key.id.as_str()));
+            assert_eq!(
+                neil_ui::stage::ObjectRef::of_item(&i.key),
+                Some(neil_ui::stage::ObjectRef::Pr(i.key.id.clone()))
+            );
+            assert_eq!(why_here(i, fx.now), "PR, waited 3h, weight 1×", "{name}");
+            assert_eq!(
+                needs_words(i, None, fx.now),
+                i.pr.unwrap().words(),
+                "{name}"
+            );
+        }
+        let words: BTreeSet<String> = prs.iter().map(|i| needs_words(i, None, fx.now)).collect();
+        let want = ["ready to approve", "to review", "yours, ready to merge"];
+        assert_eq!(words, want.iter().map(|w| w.to_string()).collect());
+
+        // The Line (§5): the boxed `PR` with the count of the one count function.
+        let vm = line_vm(&fx.state, None, None);
+        let seg = (vm.kinds.iter())
+            .find(|k| k.kind == ItemKind::Pr)
+            .expect("the Line has the PR segment");
+        assert_eq!((seg.text(true), seg.boxed()), ("PR 4".to_string(), true));
+        assert_eq!(vm.total, q.counts.total, "{name}");
+
+        // The filter words `pr` and `prs` of the Queue lens keep exactly them (§9.2).
+        for word in ["pr", "prs", "PRs"] {
+            let f = ItemFilter::of(word);
+            assert_eq!(q.items.iter().filter(|i| f.keeps(i)).count(), 4, "{word}");
+            assert!(
+                q.items
+                    .iter()
+                    .filter(|i| f.keeps(i))
+                    .all(|i| i.kind == ItemKind::Pr)
+            );
+        }
+        // `here` keeps them: they are acted on in Neil.
+        let here = ItemFilter::of("prs here");
+        assert_eq!(q.items.iter().filter(|i| here.keeps(i)).count(), 4);
+
+        // The profile filter of another profile hides them and counts them hidden.
+        fx.state.stage.profile = Some("nobody".into());
+        refresh(&mut fx.state, &fx.views, fx.now);
+        let q = &fx.state.stage.queue;
+        relations(q);
+        assert_eq!((q.counts.prs, q.all.prs), (0, 4), "{name}");
+    }
+}
+
+/// A pull request without its reason (fed by hand, as before 14.2) keeps the plain words.
+#[test]
+fn a_pull_request_without_a_reason_has_the_plain_words() {
+    let mut w = World::empty();
+    w.extra.push(ext(ItemKind::Pr, "acme/api#1", 3600));
+    // A reason on another kind is not taken.
+    let mut run = ext(ItemKind::Run, "nightly", 3600);
+    run.pr = Some(neil_ui::stage::pr_items::PrWhy::Approve);
+    w.extra.push(run);
+    let q = w.queue();
+    assert!(q.items.iter().all(|i| i.pr.is_none()));
+    let pr = q.items.iter().find(|i| i.kind == ItemKind::Pr).unwrap();
+    assert_eq!(
+        neil_ui::stage::queue::needs_words(pr, None, NOW),
+        "review and approve"
+    );
 }
