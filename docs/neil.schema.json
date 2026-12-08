@@ -1515,7 +1515,7 @@
           ]
         },
         "host": {
-          "description": "Name of the machine this schedule runs on; required when a step has `where = \"cloud\"`.\nAdds a fixed 0-90 s delay per host, so two machines sharing the file do not start\nthe same cloud session together.",
+          "description": "Name of the machine this schedule runs on; recommended when a step has `where = \"cloud\"`.\nAdds a fixed 0-90 s delay per host, so two machines sharing the file do not start\nthe same cloud session together.",
           "type": [
             "string",
             "null"

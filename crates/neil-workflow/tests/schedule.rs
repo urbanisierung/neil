@@ -1228,18 +1228,20 @@ fn cloud_wf(sched: &str) -> String {
 }
 
 #[test]
-fn scheduled_cloud_step_needs_host() {
-    let es = check(&cloud_wf(GOOD));
-    assert!(has(&es, "needs `host`"), "{es:?}");
-    let es = check(&cloud_wf(&format!("{GOOD}host = \"laptop\"\n")));
-    assert!(es.is_empty(), "{es:?}");
-    // A local-only scheduled workflow needs no host.
-    assert!(check(&wf_src("", GOOD)).is_empty());
-    // Not scheduled: no host needed.
-    assert!(!has(&check(&cloud_wf("")), "host"));
-    // Blank host is no host.
-    let es = check(&cloud_wf(&format!("{GOOD}host = \" \"\n")));
-    assert!(has(&es, "host"), "{es:?}");
+fn scheduled_cloud_step_without_host_warns_never_errors() {
+    for host in ["", "host = \" \"\n"] {
+        let src = cloud_wf(&format!("{GOOD}{host}"));
+        assert!(check(&src).is_empty(), "no hard error");
+        let wf = Workflow::parse(&src).unwrap();
+        assert!(Spec::compile(wf.schedule.as_ref().unwrap()).is_ok());
+        assert!(has(&neil_workflow::warnings(&wf), "host"));
+    }
+    let wf = Workflow::parse(&cloud_wf(&format!("{GOOD}host = \"laptop\"\n"))).unwrap();
+    assert!(check(&cloud_wf(&format!("{GOOD}host = \"laptop\"\n"))).is_empty());
+    assert!(neil_workflow::warnings(&wf).is_empty());
+    // Local-only or unscheduled: no warning.
+    assert!(neil_workflow::warnings(&Workflow::parse(&wf_src("", GOOD)).unwrap()).is_empty());
+    assert!(neil_workflow::warnings(&Workflow::parse(&cloud_wf("")).unwrap()).is_empty());
 }
 
 #[test]

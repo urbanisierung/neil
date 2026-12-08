@@ -606,6 +606,11 @@ pub async fn cmd(c: WfCmd, w: Wire, profile: String) -> Result<ExitCode> {
     }
     let h = history_for(&w)?;
     let (ls, errs) = load(&h, &w.cfg);
+    for l in &ls {
+        for m in neil_workflow::warnings(&l.wf) {
+            eprintln!("warning: {m}");
+        }
+    }
     match c {
         WfCmd::List { json } => {
             if json {

@@ -172,11 +172,7 @@ impl Spec {
             }
         }
         let host_delay = match s.host.as_deref().map(str::trim) {
-            None => 0,
-            Some("") => {
-                errs.push("schedule host is empty".into());
-                0
-            }
+            None | Some("") => 0,
             Some(h) => {
                 let d = Sha256::digest(format!("host\0{h}").as_bytes());
                 (u64::from_le_bytes(d[..8].try_into().expect("8 bytes")) % HOST_DELAY_SECS) as i64
