@@ -2653,7 +2653,7 @@ mod tests {
             other => panic!("expected SafeMode, got {other:?}"),
         }
         // nothing was stored for the refused spawn
-        let rows = o.d.db.list_sessions(SessionFilter::default()).unwrap();
+        let rows = o.d.db.list_sessions(Default::default()).unwrap();
         assert_eq!(rows.len(), 1);
 
         // the existing session still accepts an answer
