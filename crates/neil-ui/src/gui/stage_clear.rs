@@ -20,6 +20,7 @@ pub fn StageClear(
     vm: ClearVm,
     notice: Option<NoticeVm>,
     onchip: EventHandler<KeyChord>,
+    onpage: EventHandler<neil_core::onboard::Page>,
 ) -> Element {
     let state = vm.state.word();
     rsx! {
@@ -29,6 +30,28 @@ pub fn StageClear(
                     div { class: "stage-qn", "{vm.text}" }
                     if let Some(c) = vm.card.as_ref() { div { class: "stage-dec warn", "{c}" } }
                     if vm.answer_keys_off { div { class: "stage-dim", "Answer keys are off." } }
+                    if !vm.setup.is_empty() {
+                        // Row 7: the setup checklist (first-run), the classic rail card's items.
+                        div { class: "stage-setup", role: "list", aria_label: "setup",
+                            div { class: "stage-dim", "Setup" }
+                            for (i , r) in vm.setup.iter().enumerate() {
+                                {
+                                    let page = r.page;
+                                    rsx! {
+                                        div {
+                                            key: "{i}",
+                                            class: "stage-tr click",
+                                            role: "listitem",
+                                            onclick: move |_| onpage.call(page),
+                                            b { "{i + 1}" }
+                                            span { "{r.title}" }
+                                            span { class: "setup-status setup-{r.tone.class()}", "{r.status}" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     for (i , d) in vm.digest.iter().enumerate() {
                         div { key: "{i}", class: "stage-line-t", "{d}" }
                     }

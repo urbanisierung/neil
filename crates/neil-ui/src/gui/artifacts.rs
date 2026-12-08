@@ -40,6 +40,14 @@ fn read(mut ui: Signal<UiState>, a: art::Artifact) {
     });
 }
 
+/// The Artifacts lens asked for a quick look file (`Enter`): read it off the UI thread.
+pub(crate) fn read_wanted(mut ui: Signal<UiState>) {
+    let Some(a) = ui.write().hub.named.want_read.take() else {
+        return;
+    };
+    read(ui, a);
+}
+
 /// A key while the drawer is open (it is modal). Returns whether the key was its own.
 pub(crate) fn key(ui: &mut Signal<UiState>, c: &KeyChord, dispatch: &Callback<Action>) -> bool {
     if !ui.peek().artifacts.open {

@@ -702,8 +702,9 @@ fn only_movement_editing_and_zoom_repeat() {
 // --- I5, registry test 5 ---
 
 /// `Enter` on the stage (an object on the stage or in a visit) is bound only to
-/// `answer_enter` (a hosted ask) and `away_open` (the away card), never both in one scope,
-/// and both are gated by T3. No other chord reaches the two, and no other stage scope gives
+/// `answer_enter` (a hosted ask), `send_now` (the same ask inside the cancel window, §11:
+/// the selection that was drawn leaves now) and `away_open` (the away card), never two in
+/// one scope, and all are gated by T3. No other chord reaches the two, and no other stage scope gives
 /// plain `Enter` an action: with no object and in a locked pane it does nothing.
 #[test]
 fn enter_on_the_stage_is_answer_enter_or_away_open() {
@@ -721,6 +722,7 @@ fn enter_on_the_stage_is_answer_enter_or_away_open() {
         assert!(bound.len() <= 1, "{}: Enter is {bound:?}", scope.name());
         let want = match kind {
             ObjectKind::HostedAskYesNo | ObjectKind::HostedAskNumbered => Some("answer_enter"),
+            ObjectKind::HostedSending => Some("send_now"),
             ObjectKind::WatchedAsk => Some("away_open"),
             _ => None,
         };
@@ -731,7 +733,10 @@ fn enter_on_the_stage_is_answer_enter_or_away_open() {
             seen.insert(a.name);
         }
     }
-    assert_eq!(seen, BTreeSet::from(["answer_enter", "away_open"]));
+    assert_eq!(
+        seen,
+        BTreeSet::from(["answer_enter", "away_open", "send_now"])
+    );
     for scope in [Scope::Normal, Scope::Locked] {
         assert!(scope.resolve(&enter).is_none(), "{}", scope.name());
     }
@@ -742,9 +747,22 @@ fn enter_on_the_stage_is_answer_enter_or_away_open() {
             assert!(scope.object_kind().is_some(), "{}", scope.name());
         }
     }
-    // Only the first has an outside effect (§14.2 a): it is the answer path of §10.
-    let send = keys::action("answer_enter").unwrap();
-    assert!(send.is_outside() && send.way == Some(keys::Way::AnswerPath));
+    // Only the sends have an outside effect (§14.2 a): they are the answer path of §10.
+    for send in ["answer_enter", "send_now"] {
+        let send = keys::action(send).unwrap();
+        assert!(send.is_outside() && send.way == Some(keys::Way::AnswerPath));
+    }
+    // Inside the cancel window no answer key is bound (T3), and `Esc` only cancels.
+    for scope in Scope::all() {
+        if scope.object_kind() != Some(ObjectKind::HostedSending) {
+            continue;
+        }
+        for c in ["y", "n", "1", "2", "3", "4", "5", "6", "7", "8", "9"] {
+            assert!(scope.resolve(&k(c)).is_none(), "{}: {c}", scope.name());
+        }
+        let esc = scope.resolve(&k("esc")).expect("Esc");
+        assert!(!esc.is_outside(), "{}: Esc is {}", scope.name(), esc.name);
+    }
     assert!(!keys::action("away_open").unwrap().is_outside());
     // The keys that draw the selection are first keys too, and send nothing.
     let select = keys::action("answer_select").unwrap();

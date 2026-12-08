@@ -94,11 +94,83 @@ const WORKING_HOT: &str = "\x1b[1m● Read\x1b[0m crates/auth/tests/expiry.rs \x
 \x1b[35m✻\x1b[0m Tracking down the clock-skew failure… \x1b[90m(2m 10s · esc to interrupt)\x1b[0m\r\n\r\n\
 \x1b[90m  86% context used\x1b[0m\r\n";
 
-const PROMPT_YN: &str = "\x1b[1m● Edit\x1b[0m web/src/settings/theme.css\r\n\
-  \x1b[32m+ 61 lines\x1b[0m  \x1b[31m- 4 lines\x1b[0m\r\n\r\n\
+const PROMPT_YN: &str = "\x1b[1m● Read\x1b[0m web/src/settings/theme.css \x1b[90m(188 lines)\x1b[0m\r\n\
+\x1b[1m● Read\x1b[0m web/src/settings/Appearance.tsx \x1b[90m(240 lines)\x1b[0m\r\n\
+\x1b[1m● Read\x1b[0m web/src/settings/useTheme.ts \x1b[90m(64 lines)\x1b[0m\r\n\
+\x1b[1m● Read\x1b[0m web/src/charts/palette.ts \x1b[90m(112 lines)\x1b[0m\r\n\
+\x1b[1m●\x1b[0m The settings page has one colour set. I will add a dark set under\r\n\
+  \x1b[90m[data-theme=dark]\x1b[0m and a switch that follows the system setting by default.\r\n\
+\x1b[1m● Edit\x1b[0m web/src/settings/theme.css\r\n\
+  \x1b[32m+ 61 lines\x1b[0m  \x1b[31m- 4 lines\x1b[0m\r\n\
+\x1b[1m● Edit\x1b[0m web/src/settings/useTheme.ts\r\n\
+  \x1b[32m+ 38 lines\x1b[0m  \x1b[31m- 2 lines\x1b[0m\r\n\
+\x1b[1m● Edit\x1b[0m web/src/settings/Appearance.tsx\r\n\
+  \x1b[32m+ 24 lines\x1b[0m  \x1b[31m- 9 lines\x1b[0m\r\n\
+\x1b[1m● Edit\x1b[0m web/src/charts/palette.ts\r\n\
+  \x1b[32m+ 22 lines\x1b[0m  \x1b[31m- 9 lines\x1b[0m\r\n\
+\x1b[1m● Read\x1b[0m web/src/nav/Nav.tsx \x1b[90m(96 lines)\x1b[0m\r\n\
+\x1b[1m● Edit\x1b[0m web/src/nav/Nav.tsx\r\n\
+  \x1b[32m+ 8 lines\x1b[0m  \x1b[31m- 8 lines\x1b[0m\r\n\
+\x1b[1m● Edit\x1b[0m web/src/components/Table.tsx\r\n\
+  \x1b[32m+ 9 lines\x1b[0m  \x1b[31m- 9 lines\x1b[0m\r\n\
+\x1b[1m● Bash\x1b[0m rg -n \"#[0-9a-f]{3,6}\" web/src/charts\r\n\
+  web/src/charts/palette.ts:14: grey: \"#888\",\r\n\
+  web/src/charts/legend.tsx:22: color: \"#555\",\r\n\
+  \x1b[90m2 hard coded greys left, both read through the theme now\x1b[0m\r\n\
+\x1b[1m● Bash\x1b[0m pnpm lint web\r\n\
+  \x1b[32m✓ no problems found\x1b[0m\r\n\
+\x1b[1m● Bash\x1b[0m pnpm tsc --noEmit -p web\r\n\
+  \x1b[32m✓ no type errors\x1b[0m\r\n\
+\x1b[1m● Bash\x1b[0m pnpm test charts\r\n\
+  \x1b[32m✓ palette.test.ts (6 tests)\x1b[0m\r\n\
+  \x1b[32m✓ legend.test.tsx (4 tests)\x1b[0m\r\n\
+  \x1b[32m✓ contrast.test.ts (14 tests)\x1b[0m\r\n\
+\x1b[1m● Read\x1b[0m web/src/components/Card.tsx \x1b[90m(58 lines)\x1b[0m\r\n\
+\x1b[1m● Edit\x1b[0m web/src/components/Card.tsx\r\n\
+  \x1b[32m+ 4 lines\x1b[0m  \x1b[31m- 4 lines\x1b[0m\r\n\
+\x1b[1m● Bash\x1b[0m pnpm build web\r\n\
+  \x1b[32m✓ built in 11.4s\x1b[0m\r\n\
+  \x1b[90mdist/assets/index-4f1c.css  38.2 kB\x1b[0m\r\n\
+  \x1b[90mdist/assets/index-9ab2.js  412.7 kB\x1b[0m\r\n\
+\x1b[1m● Read\x1b[0m web/src/settings/__snapshots__/Appearance.test.tsx.snap \x1b[90m(140 lines)\x1b[0m\r\n\
 \x1b[1m● Bash\x1b[0m pnpm test settings\r\n\
-  \x1b[31m✗ 2 snapshot tests are out of date\x1b[0m\r\n\r\n\
+  \x1b[32m✓ theme.parse.test.ts (12 tests)\x1b[0m\r\n\
+  \x1b[32m✓ useTheme.test.ts (7 tests)\x1b[0m\r\n\
+  \x1b[32m✓ Appearance.test.tsx (9 tests)\x1b[0m\r\n\
+  \x1b[31m✗ 2 snapshot tests are out of date\x1b[0m\r\n\
+    \x1b[90m› Appearance renders the dark switch\x1b[0m\r\n\
+    \x1b[90m› Appearance keeps the choice after reload\x1b[0m\r\n\
+\x1b[1m● Bash\x1b[0m git diff --stat web/src/settings/__snapshots__\r\n\
+  2 files changed, 18 insertions(+), 6 deletions(-)\r\n\
+\x1b[1m●\x1b[0m The two snapshots only differ in the new dark colours.\r\n\
+  The change in both is expected, so they can be rewritten.\r\n\r\n\
 Update the 2 stale snapshots and re-run? (y/n) ";
+
+/// Cloud facts of "Dark mode for settings" (demo data only): its branch, the PR and the
+/// claude.ai recap, so the pane's recap and Changed blocks draw (stage-spec §6.1). The
+/// branch has the lists of [`watched_lists`].
+const DARK_EXTRA: &[SeedEvent] = &[
+    (
+        70_000,
+        "session.discovered",
+        || json!({"repo": "acme/web", "branch": "claude/dark-mode", "url": "https://claude.ai/code/session_01DemoDarkMode9Pz"}),
+    ),
+    (
+        69_900,
+        "session.cloud_activity",
+        || json!({"branch": "claude/dark-mode", "last_commit_at": 0, "commits": 4, "state": "cloud_busy"}),
+    ),
+    (
+        69_840,
+        "pr.pushed",
+        || json!({"number": 91, "head_sha": "3c1d8aa5e2f0941b7d66"}),
+    ),
+    (600, "session.cloud_status", || {
+        json!({"state": "cloud_waiting", "source": "cloud_api", "worker": "requires_action", "connected": false, "needs_action": true, "category": "waiting", "detail": "",
+            "recap": "Added a dark colour set and a theme switch that follows the system setting. The settings page and the charts use it now. Lint and types pass. Two snapshot tests are out of date because the colours changed.",
+            "pending_action": ""})
+    }),
+];
 
 /// What the scripted agent prints when you tell it "ask me": a second pending y/n prompt,
 /// so the inbox has more than one item.
@@ -1778,6 +1850,18 @@ pub async fn run() -> Result<ExitCode> {
                 if let Some(c) = s.cloud {
                     w.db.set_cloud_session_id(&id, c)?;
                 }
+                if s.key == "dark" {
+                    for (ago, kind, data) in DARK_EXTRA {
+                        w.db.append_event(
+                            &NewEvent {
+                                session_id: id.clone(),
+                                kind: (*kind).into(),
+                                data: data(),
+                            },
+                            now - ago,
+                        )?;
+                    }
+                }
                 // Queued sessions (over the concurrency cap) have no terminal yet.
                 // One session has a long log behind it, so scrollback has something to show.
                 if *screen == WORKING {
@@ -2367,6 +2451,18 @@ pub async fn run() -> Result<ExitCode> {
                 s.opened.insert(aside.clone(), now - 100);
             })
         });
+    // `NEIL_DEMO_SEND_DELAY=<s>` (stage shot 344): the cancel window (`ui.send_delay_s`) in the
+    // demo's own prefs, which the app reads at start like the real file. Only 1 to 60 seconds.
+    if let Some(s) = std::env::var("NEIL_DEMO_SEND_DELAY")
+        .ok()
+        .and_then(|v| v.parse::<u8>().ok())
+        .filter(|n| (1..=60).contains(n))
+    {
+        std::fs::write(
+            dir.join(neil_ui::prefs::FILE),
+            format!("stage_send_delay_s = {s}\n"),
+        )?;
+    }
     // `NEIL_DEMO_NEIL=1` (stage shots of the other queue kinds, stage-spec §6.1, §17 row 9):
     // the window's first state says what the shell would tell the queue's sources
     // (`stage::other_items::Told`): the config file changed 3 h ago and a restart applies it
@@ -2644,13 +2740,14 @@ fn seed_runs(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) ->
             now: now - ago,
         })
         .map_err(|e| anyhow::anyhow!("{e}"))?;
+        seed_run_output(&h, id, wf, now - ago)?;
         h.step(
             id,
             &StepRow {
                 step_id: "main".into(),
                 attempt: 1,
                 status: if err.is_some() { "failed" } else { "ok" }.into(),
-                started: now - ago,
+                started: now - ago + 5,
                 ended: ended_ago.map(|a| now - a),
                 outputs: Some(out),
                 error: err.map(String::from),
@@ -2666,6 +2763,70 @@ fn seed_runs(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) ->
     }
     // The oldest result was read already.
     db.ui_kv_set(neil_ui::updates::WF_READ_KEY, &(now - 7080).to_string())?;
+    Ok(())
+}
+
+/// The first step of a demo run and the output lines of its steps (`wf_log`), for the Workflows
+/// lens (stage-spec §9.5): invented text, a long log for `nightly-docs` so the output window
+/// pages. The `main` step is the one `seed_runs` writes; it starts 5 s after `started`.
+fn seed_run_output(h: &neil_workflow::History, id: &str, wf: &str, started: i64) -> Result<()> {
+    use neil_workflow::history::{LogRow, StepRow};
+    let e = |e: String| anyhow::anyhow!("{e}");
+    h.step(
+        id,
+        &StepRow {
+            step_id: "prepare".into(),
+            attempt: 1,
+            status: "ok".into(),
+            started,
+            ended: Some(started + 4),
+            outputs: None,
+            error: None,
+        },
+    )
+    .map_err(e)?;
+    let mut seq = 0;
+    let mut put = |step: &str, off: i64, line: String| {
+        seq += 1;
+        h.log(
+            id,
+            &LogRow {
+                seq,
+                ts: started + off,
+                step: Some(step.into()),
+                line,
+            },
+        )
+    };
+    put("prepare", 0, "checked out main at 4f2a9c1".into()).map_err(e)?;
+    put("prepare", 2, format!("loaded inputs for {wf}")).map_err(e)?;
+    let main: Vec<String> = match wf {
+        "nightly-docs" => (1..=44)
+            .map(|i| format!("page {i:02}/44 built, links ok"))
+            .chain(["184 links checked, 0 broken".into()])
+            .collect(),
+        "release-notes" => vec![
+            "collected 14 merged pull requests since v0.9.2".into(),
+            "drafted notes: 3 features, 9 fixes, 2 chores".into(),
+            "gh release edit v0.9.3 --notes-file notes.md".into(),
+            "error: permission denied".into(),
+        ],
+        "weekly-metrics" => vec![
+            "41 sessions, 17 merged pull requests".into(),
+            "wrote metrics/week-49.md".into(),
+        ],
+        "dependency-audit" => vec![
+            "reading Cargo.lock: 312 packages".into(),
+            "reading package-lock.json: 87 packages".into(),
+        ],
+        _ => vec![
+            "started a session on the pagination branch".into(),
+            "the session finished: 38 tests pass".into(),
+        ],
+    };
+    for (i, l) in main.into_iter().enumerate() {
+        put("main", 6 + i as i64, l).map_err(e)?;
+    }
     Ok(())
 }
 

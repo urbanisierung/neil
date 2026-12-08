@@ -29,7 +29,7 @@
 //! answer a chord is.
 use super::{
     ActKind, Advance, AnswerKey, FieldKind, Notice, ObjectKind, ObjectRef, Pane, Press, PrevEvent,
-    Scope, StageAction, Stray, act, commit, handoff, keys, next, recover,
+    Scope, StageAction, Stray, act, commit, handoff, keys, next, recover, send_delay,
 };
 use crate::{
     Cmd, KeyChord, ReduceCtx, UiState,
@@ -38,7 +38,7 @@ use crate::{
 };
 use neil_core::SessionId;
 use neil_orchestrator::OverlayEdit;
-use neil_runner::{Answer, MenuDigit};
+use neil_runner::{Answer, MenuDigit, PtyGuard};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::queue::{ItemKey, ItemKind};
@@ -56,6 +56,9 @@ pub enum CardNote {
     NotSent,
     /// §17 row 11: the item no longer asks. Nothing left.
     AnsweredElsewhere,
+    /// §11: the cancel window was ended by `Esc`, or by a surface that took its keys
+    /// ([`super::send_delay`]). Nothing left.
+    Cancelled,
     /// §17 row 16: `Shift+A` on a pull request that fails the gate; the reason is the
     /// pane's ([`super::pr_pane::PrView::refused`]). Nothing was sent.
     ApproveRefused,
@@ -392,7 +395,11 @@ pub(super) fn on_pane(
             p.input.note = None;
         }
     } else if is(&act::ANSWER_ENTER) {
-        return enter(st, kind, &id, k.sel, ctx);
+        return enter(st, kind, &id, k, ctx);
+    } else if is(&act::SEND_NOW) {
+        // §11, T3: "send now" that is no first key ([`send_delay::key`] took a first
+        // one). The lock ends the cancel window; nothing leaves.
+        lock(p, k.chord);
     } else if is(&act::AWAY_OPEN) {
         if !first_key {
             lock(p, k.chord);
@@ -482,46 +489,83 @@ fn answer_key(
     }
 }
 
-/// `Enter` on a hosted ask. It sends only a drawn selection (I2) that is an answer of the
-/// question on the screen now, through the guard issued at this press (§10). The item
-/// then takes no answer until it leaves (T3). The stage does not move: it advances on
+/// An answer that may leave: the bytes, the question it answers ([`ask_id`]) and the
+/// guard issued for this press (§10).
+pub(super) struct Checked {
+    a: Answer,
+    pub(super) ask: u64,
+    guard: PtyGuard,
+}
+
+/// The checks of a send (I2, §10): `sel` is an answer of the question on the screen now,
+/// on a card of this kind, and the session gives a guard now. `None`: nothing may leave.
+pub(super) fn checked(
+    kind: ObjectKind,
+    sel: AnswerKey,
+    id: &SessionId,
+    ctx: &ReduceCtx,
+) -> Option<Checked> {
+    let ask = decision(id, ctx)?;
+    let a = match (kind, sel) {
+        (ObjectKind::HostedAskYesNo, AnswerKey::Yes) => Answer::Yes,
+        (ObjectKind::HostedAskYesNo, AnswerKey::No) => Answer::No,
+        (ObjectKind::HostedAskNumbered, AnswerKey::Option(n)) if ask.has_option(n) => {
+            Answer::Option(MenuDigit::new(n)?)
+        }
+        _ => return None,
+    };
+    Some(Checked {
+        a,
+        ask: ask_id(&ask),
+        guard: (ctx.guard)(id)?,
+    })
+}
+
+/// The answer leaves: the one place `Cmd::Answer` is made on the stage. The item then
+/// takes no answer until it leaves (T3). The stage does not move: it advances on
 /// delivery ([`delivered`]).
+pub(super) fn leave(
+    st: &mut UiState,
+    id: &SessionId,
+    sel: AnswerKey,
+    c: Checked,
+    ctx: &ReduceCtx,
+) -> Vec<Cmd> {
+    let sent = Sent {
+        ask: c.ask,
+        delivered: false,
+        key: Some(sel),
+    };
+    st.stage_vm.sent.insert(ask_key(id), sent);
+    // §6.5 rule 2: the key, never the option's text (I10).
+    st.stage_vm.notice = Some(Notice::Sent {
+        key: sel,
+        title: recover::title(st, id, ctx),
+        delivered: false,
+    });
+    vec![Cmd::Answer {
+        guard: c.guard,
+        a: c.a,
+    }]
+}
+
+/// `Enter` on a hosted ask. It sends only a drawn selection (I2) that is an answer of the
+/// question on the screen now, through the guard issued at this press (§10): at once
+/// ([`leave`]), or, with `ui.send_delay_s` on, into the cancel window
+/// ([`send_delay::hold`]: nothing leaves yet).
 fn enter(
     st: &mut UiState,
     kind: ObjectKind,
     id: &SessionId,
-    sel: Option<AnswerKey>,
+    k: &Press,
     ctx: &ReduceCtx,
 ) -> Vec<Cmd> {
-    let Some(sel) = sel else {
+    let Some(sel) = k.sel else {
         return vec![];
     };
-    let ask = decision(id, ctx);
-    let a = match (kind, sel, &ask) {
-        (ObjectKind::HostedAskYesNo, AnswerKey::Yes, Some(_)) => Some(Answer::Yes),
-        (ObjectKind::HostedAskYesNo, AnswerKey::No, Some(_)) => Some(Answer::No),
-        (ObjectKind::HostedAskNumbered, AnswerKey::Option(n), Some(d)) if d.has_option(n) => {
-            MenuDigit::new(n).map(Answer::Option)
-        }
-        _ => None,
-    };
-    let sent = (a.zip(ask.as_ref())).and_then(|(a, d)| Some((a, ask_id(d), (ctx.guard)(id)?)));
-    match sent {
-        Some((a, ask, guard)) => {
-            let sent = Sent {
-                ask,
-                delivered: false,
-                key: Some(sel),
-            };
-            st.stage_vm.sent.insert(ask_key(id), sent);
-            // §6.5 rule 2: the key, never the option's text (I10).
-            st.stage_vm.notice = Some(Notice::Sent {
-                key: sel,
-                title: recover::title(st, id, ctx),
-                delivered: false,
-            });
-            vec![Cmd::Answer { guard, a }]
-        }
+    match checked(kind, sel, id, ctx) {
+        Some(c) if send_delay::hold(st, id, c.ask, sel, ctx.now, k.now_ms) => vec![],
+        Some(c) => leave(st, id, sel, c, ctx),
         None => {
             if let Some(p) = st.stage_vm.pane_mut() {
                 p.input.note = Some(CardNote::NotSent);
@@ -629,12 +673,24 @@ pub enum Card {
         /// The session's title.
         to: String,
     },
+    /// §11, the cancel window: the answer waits for its time. `Esc` cancel and `Enter`
+    /// send now are chips. Answer keys are off.
+    SendingAt {
+        key: AnswerKey,
+        /// As in `WillSend`.
+        what: String,
+        to: String,
+        /// `14:02:09`: the time it leaves, written once.
+        at: String,
+    },
     /// Sent, not delivered yet. Answer keys are off.
     Sending,
     /// Delivered, and the stage did not move (`ui.advance` is `key` or `off`).
     Sent,
     NotSent,
     AnsweredElsewhere,
+    /// The cancel window was ended and nothing left ([`CardNote::Cancelled`]).
+    Cancelled,
 }
 
 impl Card {
@@ -643,6 +699,8 @@ impl Card {
         match self {
             Card::Nothing => "Nothing selected. Nothing is sent yet.".into(),
             Card::WillSend { what, to, .. } => format!("Will send {what} to {to}"),
+            Card::SendingAt { what, to, at, .. } => format!("Sending {what} to {to} at {at}"),
+            Card::Cancelled => "Send cancelled. Nothing was sent.".into(),
             Card::Sending => "sent · not delivered yet".into(),
             Card::Sent => "sent · Down next".into(),
             Card::NotSent => "Not sent — the question on the screen changed while you \
@@ -664,6 +722,7 @@ pub fn card(st: &UiState, ctx: &ReduceCtx) -> Option<Card> {
         return Some(match note {
             CardNote::NotSent => Card::NotSent,
             CardNote::AnsweredElsewhere => Card::AnsweredElsewhere,
+            CardNote::Cancelled => Card::Cancelled,
             // A pull request pane draws its own refused card; no session card here.
             CardNote::ApproveRefused | CardNote::AutoMergeRefused => return None,
         });
@@ -677,7 +736,8 @@ pub fn card(st: &UiState, ctx: &ReduceCtx) -> Option<Card> {
         });
     }
     let d = decision(id, ctx)?;
-    let Some(sel) = p.input.selection else {
+    let held = send_delay::waiting(st, id, ctx);
+    let Some(sel) = held.map(|h| h.key).or(p.input.selection) else {
         return Some(Card::Nothing);
     };
     let what = match sel {
@@ -694,9 +754,18 @@ pub fn card(st: &UiState, ctx: &ReduceCtx) -> Option<Card> {
         .find(|i| i.key == key)
         .map(|i| i.title.clone())
         .or_else(|| (ctx.view)(id).map(|v| crate::rail::clean_title(&v.title)));
-    Some(Card::WillSend {
-        key: sel,
-        what,
-        to: title.unwrap_or_default(),
+    let to = title.unwrap_or_default();
+    Some(match held {
+        Some(h) => {
+            // The window's zone, as for every clock time the stage writes.
+            let at = send_delay::clock(h.at, super::cloud_pane::offset(ctx));
+            Card::SendingAt {
+                key: sel,
+                what,
+                to,
+                at,
+            }
+        }
+        None => Card::WillSend { key: sel, what, to },
     })
 }

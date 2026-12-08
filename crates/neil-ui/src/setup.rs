@@ -238,6 +238,19 @@ pub fn should_open(first_run: bool, checklist: &Checklist, dismissed: bool, safe
     first_run || (checklist.needs_attention() && (!dismissed || safe))
 }
 
+/// [`should_open`] for a layout: the stage layout draws the setup checklist on its clear
+/// screen and safe mode in the NEIL pane itself (stage-spec §17 row 7, §9.7), so nothing
+/// opens over them by itself.
+pub fn should_open_in(
+    layout: crate::model::LayoutKind,
+    first_run: bool,
+    checklist: &Checklist,
+    dismissed: bool,
+    safe: bool,
+) -> bool {
+    layout != crate::model::LayoutKind::Stage && should_open(first_run, checklist, dismissed, safe)
+}
+
 /// The page that asks for what an onboarding step covered (`open_setup:<step>`).
 pub fn page_of(s: Step) -> Page {
     match s {
@@ -261,6 +274,39 @@ fn step_of(p: Page) -> Option<Step> {
         Page::Integrations => Some(Step::Gh),
         _ => None,
     }
+}
+
+/// The setup checklist of an empty fleet, as a list of rail items (`None` once the badge is
+/// gone: dismissed, hidden or nothing left). One computation for the classic rail card and
+/// for the stage's first-run screen (stage-spec §17 row 7).
+pub fn rail_checklist(info: &crate::model::SetupInfo) -> Option<Vec<RailItem>> {
+    info.badge()?;
+    let c = info.checklist.as_ref()?;
+    Some(
+        Page::ALL
+            .into_iter()
+            .filter(|p| *p != Page::Review)
+            .filter(|p| {
+                *p != Page::Config
+                    || matches!(
+                        c.page_state(*p),
+                        neil_core::onboard::ItemState::Broken
+                            | neil_core::onboard::ItemState::Missing
+                    )
+                    || config_warnings(c).is_some()
+            })
+            .map(|p| {
+                let t = state_tag(c.page_state(p));
+                RailItem {
+                    page: p,
+                    title: page_title(p).into(),
+                    status: t.text,
+                    tone: t.tone,
+                    current: false,
+                }
+            })
+            .collect(),
+    )
 }
 
 pub fn page_title(p: Page) -> &'static str {

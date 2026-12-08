@@ -12,6 +12,10 @@
 //! layout is byte for byte what it was, and a file without the key loads as before.
 //! Classic's `auto_advance` is another preference and is not touched by it.
 //!
+//! And `stage_send_delay_s` (stage-spec §11 `ui.send_delay_s`, the cancel window): whole
+//! seconds, `1` to [`MAX_DELAY_S`]. It is written only when it is on; a file without the
+//! key means off.
+//!
 //! The stage layout also keeps `ui.handled` and `ui.last_stage` (stage-spec §2.2), in a
 //! file of their own ([`STAGE_FILE`], [`StagePrefs`]): item keys, fixed words and times,
 //! never a title or any text of a question, an answer or a message. The classic layout
@@ -24,6 +28,7 @@ use crate::{
         ActKind, Advance, AnswerKey, HANDLED_MAX, HandledAct, LastStage, LensId, StageKind,
         item_overlay::{ItemOverlay, ItemOverlays},
         queue::{ItemKey, ItemKind},
+        send_delay::MAX_DELAY_S,
     },
 };
 use std::{
@@ -51,6 +56,8 @@ pub struct Prefs {
     pub group_by: Option<crate::rail::GroupBy>,
     /// `ui.advance` of the stage layout (`UiState::stage_vm.advance`).
     pub stage_advance: Advance,
+    /// `ui.send_delay_s` of the stage layout (`UiState::stage_vm.send_delay_s`); 0 = off.
+    pub stage_send_delay_s: u8,
 }
 
 impl Prefs {
@@ -69,6 +76,7 @@ impl Prefs {
             open_n: n,
             group_by: st.group_by_chosen.then_some(st.group_by),
             stage_advance: st.stage_vm.advance,
+            stage_send_delay_s: st.stage_vm.send_delay_s.min(MAX_DELAY_S),
         }
     }
 
@@ -78,6 +86,9 @@ impl Prefs {
         st.advance = self.advance;
         if st.stage_vm.advance != self.stage_advance {
             st.stage_vm.advance = self.stage_advance;
+        }
+        if st.stage_vm.send_delay_s != self.stage_send_delay_s {
+            st.stage_vm.send_delay_s = self.stage_send_delay_s;
         }
         if let Some(g) = self.group_by {
             st.group_by = g;
@@ -106,6 +117,12 @@ impl Prefs {
             Advance::Key => s.push_str("stage_advance = \"key\"\n"),
             Advance::Off => s.push_str("stage_advance = \"off\"\n"),
         }
+        if self.stage_send_delay_s > 0 {
+            s.push_str(&format!(
+                "stage_send_delay_s = {}\n",
+                self.stage_send_delay_s
+            ));
+        }
         if self.open_n > 0 {
             let v: Vec<String> = self.open[..usize::from(self.open_n)]
                 .iter()
@@ -123,7 +140,7 @@ impl Prefs {
             return None;
         }
         let mut p = Self::default();
-        let mut seen = [false; 6];
+        let mut seen = [false; 7];
         for line in s.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -192,6 +209,15 @@ impl Prefs {
                 ("stage_advance", "\"off\"") => {
                     p.stage_advance = Advance::Off;
                     5
+                }
+                ("stage_send_delay_s", v) => {
+                    // Digits only, no sign and no leading zero; off is the absent key.
+                    let n: u8 = v.parse().ok().filter(|_| !v.starts_with(['0', '+']))?;
+                    if n > MAX_DELAY_S {
+                        return None;
+                    }
+                    p.stage_send_delay_s = n;
+                    6
                 }
                 _ => return None,
             };
@@ -343,7 +369,7 @@ const STAGE_KINDS: [(StageKind, &str); 3] = [
     (StageKind::Focus, "focus"),
     (StageKind::Lens, "lens"),
 ];
-const LENSES: [(LensId, &str); 8] = [
+const LENSES: [(LensId, &str); 10] = [
     (LensId::Queue, "queue"),
     (LensId::Sessions, "sessions"),
     (LensId::PullRequests, "prs"),
@@ -352,6 +378,8 @@ const LENSES: [(LensId, &str); 8] = [
     (LensId::Ledger, "ledger"),
     (LensId::Diary, "diary"),
     (LensId::Settings, "settings"),
+    (LensId::Artifacts, "artifacts"),
+    (LensId::Notices, "notices"),
 ];
 
 fn word<T: PartialEq + Copy>(table: &[(T, &'static str)], v: T) -> &'static str {
@@ -848,6 +876,48 @@ mod tests {
             "stage_advance = \"now\"\n",
             "stage_advance = true\n",
             "stage_advance = \"key\"\nstage_advance = \"off\"\n",
+        ] {
+            assert_eq!(Prefs::parse(bad), None, "{bad:?}");
+        }
+    }
+
+    /// `ui.send_delay_s`: off writes no line (the file is what it was), a delay is one
+    /// line of whole seconds, and nothing but `1` to the limit is read.
+    #[test]
+    fn stage_send_delay_is_a_key_of_its_own() {
+        let old = "theme = \"light\"\norder = \"name\"\nauto_advance = true\n";
+        let p = Prefs::parse(old).unwrap();
+        assert_eq!(p.stage_send_delay_s, 0);
+        assert_eq!(p.to_toml(), old, "off adds no line");
+        for n in [1, 2, MAX_DELAY_S] {
+            let q = Prefs {
+                stage_send_delay_s: n,
+                ..p
+            };
+            let text = q.to_toml();
+            assert_eq!(text, format!("{old}stage_send_delay_s = {n}\n"));
+            assert_eq!(Prefs::parse(&text), Some(q));
+            let mut st = UiState::default();
+            q.apply(&mut st);
+            assert_eq!(st.stage_vm.send_delay_s, n);
+            assert_eq!(Prefs::of(&st), q);
+            // Turned off again: the state follows.
+            p.apply(&mut st);
+            assert_eq!(st.stage_vm.send_delay_s, 0);
+        }
+        // A state beyond the limit (never written by the prefs) is saved as the limit.
+        let mut st = UiState::default();
+        st.stage_vm.send_delay_s = 200;
+        assert_eq!(Prefs::of(&st).stage_send_delay_s, MAX_DELAY_S);
+        for bad in [
+            "stage_send_delay_s = 0\n",
+            "stage_send_delay_s = 61\n",
+            "stage_send_delay_s = -1\n",
+            "stage_send_delay_s = +2\n",
+            "stage_send_delay_s = 02\n",
+            "stage_send_delay_s = 2.5\n",
+            "stage_send_delay_s = \"2\"\n",
+            "stage_send_delay_s = 2\nstage_send_delay_s = 3\n",
         ] {
             assert_eq!(Prefs::parse(bad), None, "{bad:?}");
         }
