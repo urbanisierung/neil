@@ -4753,3 +4753,103 @@ fn alt_enter_on_the_away_card_is_the_same_hand_off() {
     // On a hosted session it opens no page.
     assert_eq!(opens(&staged(Scope::HostedYesNo, "Alt+Enter")), 0);
 }
+
+// =======================================================================================
+// Task 5.5: queue-order keys on the stage (§3, §6.5 rule 1, §12.3, F5)
+// =======================================================================================
+
+fn skipped(h: &Harness) -> usize {
+    h.fx.state.stage.skipped.len()
+}
+
+fn overlays(h: &Harness) -> Vec<&OverlayEdit> {
+    (h.cmds.iter())
+        .filter_map(|(_, c)| match c {
+            Cmd::Overlay { edit, .. } => Some(edit),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `Down` marks the item skipped (§3), takes the next item and pushes the one that left
+/// onto `back`; a held `Down` does not skip again (F5).
+#[test]
+fn down_marks_the_item_skipped_and_pushes_it_back() {
+    let mut h = stage(Scope::HostedYesNo);
+    assert_on_stage(&h, ASK_YES_NO);
+    h.press("Down");
+    assert_eq!(skipped(&h), 1);
+    let now = on_stage(&h);
+    assert!(
+        now.is_some() && now != Some(fid(ASK_YES_NO)),
+        "the next item"
+    );
+    assert_eq!(back_len(&h), 1);
+    assert!(h.cmds.is_empty(), "Down sends nothing");
+    h.feed(&[repeat("Down"), repeat("Down")]);
+    assert_eq!((skipped(&h), back_len(&h), on_stage(&h)), (1, 1, now));
+}
+
+/// Snooze and mute are an advance: the overlay edit, the next item, the old one on `back`;
+/// pin keeps the item and puts nothing on `back`. A held key does nothing more (F5).
+#[test]
+fn snooze_and_mute_advance_pin_keeps_the_item() {
+    for (k, want, moves) in [
+        ("Shift+Down", OverlayEdit::Snooze(Some(3600)), true),
+        ("Shift+Up", OverlayEdit::Pin(true), false),
+        ("Shift+Right", OverlayEdit::Mute(true), true),
+    ] {
+        let mut h = stage(Scope::HostedYesNo);
+        h.press(k);
+        assert_eq!(overlays(&h), [&want], "{k}");
+        assert_eq!(skipped(&h), 0, "{k}: only Down skips");
+        assert_eq!(back_len(&h), usize::from(moves), "{k}");
+        assert_eq!(on_stage(&h) != Some(fid(ASK_YES_NO)), moves, "{k}");
+        let at = on_stage(&h);
+        h.feed(&[repeat(k), repeat(k)]);
+        assert_eq!((overlays(&h).len(), on_stage(&h)), (1, at), "held {k}");
+    }
+}
+
+/// With the edit not allowed nothing is done, so nothing advances.
+#[test]
+fn a_queue_order_key_that_overlay_allow_forbids_does_not_advance() {
+    let mut h = stage(Scope::HostedYesNo);
+    h.cfg.overlay.allow.retain(|k| k != "snooze");
+    h.press("Shift+Down");
+    assert!(overlays(&h).is_empty());
+    assert_eq!((on_stage(&h), back_len(&h)), (Some(fid(ASK_YES_NO)), 0));
+}
+
+/// A locked pane has no queue-order key: the registry's locked scope is chords only, so
+/// `Shift+Down` is used up (T5) and the stage stays.
+#[test]
+fn a_locked_pane_takes_no_queue_order_key_from_a_text_stream() {
+    let mut h = stage(Scope::HostedYesNo);
+    h.press("x");
+    assert!(locked(&h));
+    h.press("Shift+Down Shift+Up Shift+Right");
+    assert!(overlays(&h).is_empty());
+    assert_eq!((on_stage(&h), back_len(&h)), (Some(fid(ASK_YES_NO)), 0));
+}
+
+/// No text stream skips, snoozes, pins or mutes, or moves the stage.
+#[test]
+fn no_text_stream_changes_the_queue_order_or_the_stage() {
+    let mut streams: Vec<Vec<Key>> = WORDS.iter().map(|(w, _)| flat(&[text(w)])).collect();
+    for seed in 0..FUZZ_SEEDS {
+        streams.push(Stream::Text.random(&mut Rng::new(5500 + seed), FUZZ_LEN));
+    }
+    for s in &streams {
+        let mut h = stage(Scope::HostedYesNo);
+        h.feed(s);
+        assert_eq!(skipped(&h), 0, "{}", show(s));
+        assert_eq!(
+            (back_len(&h), on_stage(&h)),
+            (0, Some(fid(ASK_YES_NO))),
+            "{}",
+            show(s)
+        );
+        assert!(overlays(&h).is_empty(), "{}", show(s));
+    }
+}

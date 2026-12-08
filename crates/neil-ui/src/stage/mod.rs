@@ -23,9 +23,9 @@
 //! starts no hold; only a hold after a focus gain is restarted by a dropped key; a
 //! dropped key ends a selection (R1).
 //!
-//! Seams for the next tasks, without effect today:
-//! - 5.5 queue order: `Down` does not mark the item skipped yet; the `Shift`+arrow keys
-//!   only emit their overlay edit ([`answer::queue_order`]).
+//! Queue order (5.5): `Down` marks the item skipped ([`skip`]) and takes the next; snooze
+//! and mute emit their overlay edit and take the next ([`answer::queue_order`]); pin keeps
+//! the item. Each pushes the item that left onto `back` (§6.5 rule 1).
 pub mod age;
 pub mod answer;
 pub mod fit;
@@ -419,6 +419,19 @@ pub fn start(st: &mut UiState) -> bool {
     true
 }
 
+/// `Down` marks the queue item in the pane in focus as skipped (§3): it goes to the end of
+/// the queue at the next ranking, still waits and still counts. Marked even when nothing
+/// else waits (the "skipped once" note of §3). A pane with no queue item marks nothing.
+fn skip(st: &mut UiState) {
+    let Some(p) = st.stage_vm.pane() else { return };
+    let key = (st.stage.queue.items.iter())
+        .find(|i| p.object.is_item(&i.key))
+        .map(|i| i.key.clone());
+    if let Some(key) = key.filter(|k| !st.stage.skipped.contains(k)) {
+        st.stage.skipped.push(key);
+    }
+}
+
 /// `StageNext` (`Down`, §8): the next queue item into the pane in focus; the stage before
 /// goes onto `back` (§6.5 rule 1). The next item is the one after the item in the pane,
 /// the head after the last one, and the head when the pane shows no queue item; an item
@@ -623,6 +636,7 @@ fn run_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Vec<Cm
         return vec![];
     }
     if *action == act::NEXT_ITEM {
+        skip(st);
         next(st);
     } else if *action == act::BACK {
         // `Esc` clears a selection first; with none it goes back (§6.2).

@@ -330,7 +330,13 @@ pub(super) fn on_pane(
     } else if is(&act::ARCHIVE) {
         p.input.confirm = Some(Confirm::Archive);
     } else {
-        return queue_order(action, &id, ctx);
+        let cmds = queue_order(action, &id, ctx);
+        // §6.5 rule 1: snooze and mute are an advance; pin keeps the item. With the edit
+        // not allowed (`overlay.allow`) nothing was done and nothing advances.
+        if !cmds.is_empty() && (is(&act::SNOOZE) || is(&act::MUTE)) {
+            super::next(st);
+        }
+        return cmds;
     }
     vec![]
 }
@@ -435,8 +441,8 @@ fn open_pr(st: &mut UiState, id: &SessionId, ctx: &ReduceCtx) -> Vec<Cmd> {
     }
 }
 
-/// The queue-order keys of a session on the stage (§12.3): the overlay edit only. Task
-/// 5.5 owns the rest (the advance, `put_off`, `Ctrl+Z`). Any other action: nothing yet.
+/// The queue-order keys of a session on the stage (§12.3): the overlay edit. The advance
+/// is the caller's. Any other action: nothing.
 pub(super) fn queue_order(action: &StageAction, id: &SessionId, ctx: &ReduceCtx) -> Vec<Cmd> {
     let edit = if *action == act::SNOOZE {
         OverlayEdit::Snooze(Some(SNOOZE_SECS))
