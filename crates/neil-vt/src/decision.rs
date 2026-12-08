@@ -263,6 +263,7 @@ const HINTS: &[&str] = &[
     "↑/↓ to navigate",
     "↑↓ to navigate",
     "ctrl+e to explain",
+    "ctrl+x r to report unwanted prompt",
     "? for shortcuts",
 ];
 
@@ -309,6 +310,8 @@ const FOOTERS: &[&str] = &[
     "esc to cancel · tab to amend",
     "esc to cancel · tab to amend · ctrl+e to explain",
     "esc to cancel · tab to add additional instructions",
+    // claude 2.1.339 Bash permission prompt.
+    "tab to amend · ctrl+x r to report unwanted prompt · esc to cancel",
     "enter to confirm · esc to cancel",
     "enter to select · esc to cancel",
     "enter to select · ↑/↓ to navigate · esc to cancel",
