@@ -506,6 +506,468 @@ const BRIEF_SAME: Kind = Kind::Row {
     ],
 };
 
+/// `NEIL_DEMO_WATCHED=1` (stage shots of the watched panes, stage-spec §7; demo data only):
+/// watched sessions with what the cloud and GitHub sources store over time. A seed whose
+/// key is in [`SEEDS`] takes that seed's place ("Rotate auth tokens" is then watched, not
+/// hosted here); the others are added after the seeds. Without the variable the fleet is
+/// unchanged.
+///
+/// | Title | Reach | Carries |
+/// |-------|-------|---------|
+/// | Rotate auth tokens | away, attach offered | ask for ≥ 2 d: last message, recap, status over time, PR #482 with 5 checks, 5 commits |
+/// | Dark mode | away, attach off (the Personal login is marked unavailable) | ask for ≥ 19 h with no question stored: recap, PR #91, 5 commits |
+/// | Port retry queue | away | failed 21 h ago with a status detail, PR #93 with 3 failed checks |
+/// | Sync the changelog | none (found on GitHub only, no claude.ai link) | PR #96 with a failed check, pushes |
+/// | Add request tracing | away, attach offered | working for 41 min: recap, status, PR #471 with checks running |
+const WATCHED_SEEDS: &[Seed] = &[
+    Seed {
+        key: "auth",
+        profile: "work",
+        cloud: Some("session_01DemoAuthRotate7Kq"),
+        parent: None,
+        repo: "acme/api",
+        title: "Rotate auth tokens",
+        unread: 0,
+        pr: Some(Pr(482, "draft", &[], || {
+            json!({"review_requested": false, "approved": false, "checks": "success", "auto_merge": false, "mergeable": "MERGEABLE", "draft": true,
+                "title": "Rotate auth tokens: tokens_v2 with a dual-read path", "additions": 612, "deletions": 238,
+                "head_ref": "claude/rotate-auth-tokens",
+                "check_runs": [{"name": "lint", "bucket": "pass"}, {"name": "build", "bucket": "pass"},
+                    {"name": "unit tests", "bucket": "pass"}, {"name": "integration tests", "bucket": "pass"},
+                    {"name": "docs check", "bucket": "pass"}]})
+        })),
+        kind: Kind::Row {
+            state: "cloud_waiting",
+            light: Light::Red,
+            status: SessionStatus::Exited,
+            age: 186_000,
+            events: &[
+                (
+                    185_940,
+                    "session.discovered",
+                    || json!({"repo": "acme/api", "branch": "claude/rotate-auth-tokens", "url": "https://claude.ai/code/session_01DemoAuthRotate7Kq", "source": "cloud_api", "origin": "web_claude_ai", "parent": null}),
+                ),
+                (
+                    185_930,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": "", "detail": "", "recap": "", "pending_action": ""}),
+                ),
+                (
+                    185_700,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 1, "state": "cloud_busy"}),
+                ),
+                (
+                    184_020,
+                    "pr.seen",
+                    || json!({"number": 482, "state": "draft"}),
+                ),
+                (
+                    182_880,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 3, "state": "cloud_busy"}),
+                ),
+                (
+                    181_800,
+                    "pr.pushed",
+                    || json!({"number": 482, "head_sha": "a3f91c2d07b84e615c9a"}),
+                ),
+                (
+                    181_790,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 5, "state": "cloud_busy"}),
+                ),
+                (181_740, "pr.checks_pending", || json!({"number": 482})),
+                (181_020, "pr.checks_passed", || json!({"number": 482})),
+                (180_960, "session.cloud_status", || {
+                    json!({"state": "cloud_waiting", "source": "cloud_api", "worker": "requires_action", "connected": true, "needs_action": true, "category": "waiting",
+                        "detail": "Waits for a decision on the legacy token table",
+                        "recap": "Moved token issuance to the new tokens_v2 table and added a dual-read path, so old tokens keep verifying while new ones are written in one place. It stopped before the cleanup step because dropping the old table cannot be undone from the branch.",
+                        "pending_action": "",
+                        "last_message": "Every active token now reads from tokens_v2. The legacy table is only touched by the dual-read fallback and has had no writes for 14 minutes. Dropping it is the last step of the plan, and it cannot be undone from the branch. I can also keep it for one more release and add the drop to the follow-up migration. Drop the legacy token table? The options and the diff are on claude.ai."})
+                }),
+                (108_240, "pr.review_requested", || json!({"number": 482})),
+                (85_140, "pr.commented", || json!({"number": 482, "new": 1})),
+            ],
+        },
+    },
+    Seed {
+        key: "dark-cloud",
+        profile: "personal",
+        cloud: Some("session_01DemoDarkMode5Xp"),
+        parent: None,
+        repo: "acme/web",
+        title: "Dark mode",
+        unread: 0,
+        pr: Some(Pr(91, "draft", &[], || {
+            json!({"review_requested": true, "approved": false, "checks": "pending", "auto_merge": false, "mergeable": "MERGEABLE", "draft": true,
+                "title": "Dark mode: token set and theme provider", "additions": 186, "deletions": 41,
+                "head_ref": "claude/dark-mode",
+                "check_runs": [{"name": "lint", "bucket": "pass"}, {"name": "build", "bucket": "pass"},
+                    {"name": "unit tests", "bucket": "pass"}, {"name": "visual diff", "bucket": "pending"}]})
+        })),
+        kind: Kind::Row {
+            state: "cloud_waiting",
+            light: Light::Red,
+            status: SessionStatus::Exited,
+            age: 77_000,
+            events: &[
+                (
+                    76_920,
+                    "session.discovered",
+                    || json!({"repo": "acme/web", "branch": "claude/dark-mode", "url": "https://claude.ai/code/session_01DemoDarkMode5Xp", "source": "cloud_api", "origin": "web_claude_ai", "parent": null}),
+                ),
+                (
+                    76_910,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": "", "detail": "", "recap": "", "pending_action": ""}),
+                ),
+                // The Personal login cannot attach: Neil recorded the refusal once.
+                (
+                    76_900,
+                    "session.cloud_attach_unavailable",
+                    || json!({"profile": "personal", "reason": "This login cannot attach to a cloud session."}),
+                ),
+                (
+                    73_860,
+                    "pr.seen",
+                    || json!({"number": 91, "state": "draft"}),
+                ),
+                (
+                    69_840,
+                    "pr.pushed",
+                    || json!({"number": 91, "head_sha": "3c1d8aa5e2f0941b7d66"}),
+                ),
+                (
+                    69_830,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/dark-mode", "last_commit_at": 0, "commits": 4, "state": "cloud_busy"}),
+                ),
+                // claude.ai reports the state and a recap, not what the session asks.
+                (68_340, "session.cloud_status", || {
+                    json!({"state": "cloud_waiting", "source": "cloud_api", "worker": "requires_action", "connected": false, "needs_action": true, "category": "waiting",
+                        "detail": "",
+                        "recap": "Added a dark token set and a theme provider that follows the system setting. Cards, tables and nav are done. Charts still use hard coded greys, which fail contrast on the dark background.",
+                        "pending_action": ""})
+                }),
+                (
+                    29_520,
+                    "pr.pushed",
+                    || json!({"number": 91, "head_sha": "7e2b9c4a1d3f5086e2b7"}),
+                ),
+                (29_460, "pr.checks_pending", || json!({"number": 91})),
+                (27_900, "pr.commented", || json!({"number": 91, "new": 1})),
+                (27_000, "pr.review_requested", || json!({"number": 91})),
+            ],
+        },
+    },
+    Seed {
+        key: "retry-queue",
+        profile: "work",
+        cloud: Some("session_01DemoRetryQueue2Mf"),
+        parent: None,
+        repo: "acme/web",
+        title: "Port retry queue",
+        unread: 0,
+        pr: Some(Pr(93, "draft", &["checks_failed"], || {
+            json!({"review_requested": false, "approved": false, "checks": "failure", "auto_merge": false, "mergeable": "BEHIND", "draft": true,
+                "title": "Port the retry queue to the shared backoff helper", "additions": 185, "deletions": 34,
+                "head_ref": "claude/port-retry-queue", "checks_failing": 3,
+                "check_runs": [{"name": "lint", "bucket": "fail"}, {"name": "build", "bucket": "pass"},
+                    {"name": "unit tests (ubuntu)", "bucket": "fail"}, {"name": "integration tests", "bucket": "fail"},
+                    {"name": "docs check", "bucket": "pass"}]})
+        })),
+        kind: Kind::Row {
+            state: "cloud_failed",
+            light: Light::Red,
+            status: SessionStatus::Exited,
+            age: 79_200,
+            events: &[
+                (
+                    79_140,
+                    "session.discovered",
+                    || json!({"repo": "acme/web", "branch": "claude/port-retry-queue", "url": "https://claude.ai/code/session_01DemoRetryQueue2Mf", "source": "cloud_api", "origin": "web_claude_ai", "parent": null}),
+                ),
+                (
+                    79_130,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": "", "detail": "", "recap": "", "pending_action": ""}),
+                ),
+                (
+                    78_540,
+                    "pr.seen",
+                    || json!({"number": 93, "state": "draft"}),
+                ),
+                (
+                    76_860,
+                    "pr.pushed",
+                    || json!({"number": 93, "head_sha": "6a0e4b3c92d1f7a05e48"}),
+                ),
+                (
+                    76_850,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/port-retry-queue", "last_commit_at": 0, "commits": 5, "state": "cloud_busy"}),
+                ),
+                (75_540, "session.cloud_status", || {
+                    json!({"state": "cloud_failed", "source": "cloud_api", "worker": "idle", "connected": false, "needs_action": false, "category": "failed",
+                        "detail": "git push rejected: non-fast-forward on claude/port-retry-queue. Fetch first.",
+                        "recap": "Moved the retry queue to a shared backoff helper. Two of five plan steps are done and the helper has its own tests. The last push was rejected. Three checks on the pull request fail: lint, unit tests and integration tests.",
+                        "pending_action": ""})
+                }),
+                (
+                    75_480,
+                    "pr.checks_failed",
+                    || json!({"number": 93, "check": "lint"}),
+                ),
+                (
+                    75_420,
+                    "pr.checks_failed",
+                    || json!({"number": 93, "check": "unit tests (ubuntu)"}),
+                ),
+            ],
+        },
+    },
+    // Found by discovery from its pushes: no claude.ai id, so no link (§7.6, §17 row 20).
+    Seed {
+        key: "changelog",
+        profile: "work",
+        cloud: None,
+        parent: None,
+        repo: "acme/web",
+        title: "Sync the changelog",
+        unread: 0,
+        pr: Some(Pr(96, "open", &["checks_failed"], || {
+            json!({"review_requested": false, "approved": false, "checks": "failure", "auto_merge": false, "mergeable": "MERGEABLE",
+                "title": "Sync the changelog with the release notes", "additions": 74, "deletions": 12,
+                "head_ref": "claude/sync-changelog", "checks_failing": 1,
+                "check_runs": [{"name": "lint", "bucket": "pass"}, {"name": "build", "bucket": "pass"},
+                    {"name": "link check", "bucket": "fail"}]})
+        })),
+        kind: Kind::Row {
+            state: "cloud_quiet",
+            light: Light::Blue,
+            status: SessionStatus::Exited,
+            age: 32_500,
+            events: &[
+                (
+                    32_400,
+                    "session.discovered",
+                    || json!({"repo": "acme/web", "branch": "claude/sync-changelog"}),
+                ),
+                (
+                    32_000,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/sync-changelog", "last_commit_at": 0, "commits": 2, "state": "cloud_active"}),
+                ),
+                (30_600, "pr.seen", || json!({"number": 96, "state": "open"})),
+                (
+                    19_800,
+                    "pr.pushed",
+                    || json!({"number": 96, "head_sha": "4d7e1b9f03a6c2580e17"}),
+                ),
+                (
+                    19_790,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/sync-changelog", "last_commit_at": 0, "commits": 3, "state": "cloud_quiet"}),
+                ),
+                (
+                    18_000,
+                    "pr.checks_failed",
+                    || json!({"number": 96, "check": "link check"}),
+                ),
+            ],
+        },
+    },
+    Seed {
+        key: "tracing",
+        profile: "work",
+        cloud: Some("session_01DemoTracing9Hc"),
+        parent: None,
+        repo: "acme/api",
+        title: "Add request tracing",
+        unread: 0,
+        pr: Some(Pr(471, "draft", &[], || {
+            json!({"review_requested": false, "approved": false, "checks": "pending", "auto_merge": false, "mergeable": "MERGEABLE", "draft": true,
+                "title": "Add request tracing with a span per handler", "additions": 233, "deletions": 19,
+                "head_ref": "claude/request-tracing",
+                "check_runs": [{"name": "lint", "bucket": "pass"}, {"name": "build", "bucket": "pass"},
+                    {"name": "unit tests", "bucket": "pending"}, {"name": "integration tests", "bucket": "pending"}]})
+        })),
+        kind: Kind::Row {
+            state: "cloud_busy",
+            light: Light::Green,
+            status: SessionStatus::Exited,
+            age: 2_520,
+            events: &[
+                (
+                    2_460,
+                    "session.discovered",
+                    || json!({"repo": "acme/api", "branch": "claude/request-tracing", "url": "https://claude.ai/code/session_01DemoTracing9Hc", "source": "cloud_api", "origin": "web_claude_ai", "parent": null}),
+                ),
+                (
+                    2_450,
+                    "session.cloud_status",
+                    || json!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": "", "detail": "", "recap": "", "pending_action": ""}),
+                ),
+                (
+                    1_860,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/request-tracing", "last_commit_at": 0, "commits": 2, "state": "cloud_busy"}),
+                ),
+                (
+                    1_500,
+                    "pr.seen",
+                    || json!({"number": 471, "state": "draft"}),
+                ),
+                (620, "session.cloud_status", || {
+                    json!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": "",
+                        "detail": "Adding spans to the list handlers",
+                        "recap": "Added a tracing middleware that opens one span per request and passes the trace id to the handlers. The auth and billing handlers have spans. The list handlers are next.",
+                        "pending_action": ""})
+                }),
+                (
+                    300,
+                    "pr.pushed",
+                    || json!({"number": 471, "head_sha": "e81f3a6b70c95d24a1f3"}),
+                ),
+                (
+                    290,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/request-tracing", "last_commit_at": 0, "commits": 4, "state": "cloud_busy"}),
+                ),
+                (240, "pr.checks_pending", || json!({"number": 471})),
+                (
+                    38,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/request-tracing", "last_commit_at": 0, "commits": 5, "state": "cloud_busy"}),
+                ),
+            ],
+        },
+    },
+];
+
+/// The seeds in the order they are stored: with `watched`, a seed of [`WATCHED_SEEDS`]
+/// takes the place of the seed with its key, and the others follow the seeds.
+fn with_watched(seeds: &'static [Seed], watched: bool) -> Vec<&'static Seed> {
+    let extra: &[Seed] = if watched { WATCHED_SEEDS } else { &[] };
+    (seeds.iter())
+        .map(|s| extra.iter().find(|w| w.key == s.key).unwrap_or(s))
+        .chain((extra.iter()).filter(|w| !seeds.iter().any(|s| s.key == w.key)))
+        .collect()
+}
+
+/// A commit of a watched demo branch: (short sha, subject, seconds ago).
+type DemoCommit = (&'static str, &'static str, i64);
+/// A changed file: (path, status, additions, deletions).
+type DemoFile = (&'static str, char, u32, u32);
+/// The commits (newest first), the files (largest change first) and the totals (files,
+/// additions, deletions) of a branch.
+type DemoLists = (&'static [DemoCommit], &'static [DemoFile], (u64, u64, u64));
+
+/// What GitHub would give for a branch of [`WATCHED_SEEDS`]. The newest sha is the head of
+/// the branch's last `pr.pushed` event.
+fn watched_lists(branch: &str) -> Option<DemoLists> {
+    Some(match branch {
+        "claude/rotate-auth-tokens" => (
+            &[
+                ("a3f91c2", "Dual-read verify, backfill job", 181_800),
+                ("5be07d1", "Issue tokens from tokens_v2", 182_880),
+                ("91c4a08", "Add backfill for tokens_v2", 184_020),
+                ("0d2e6f3", "Create tokens_v2 table", 184_860),
+                ("c7a1b94", "Plan: token rotation steps", 185_700),
+            ],
+            &[
+                ("tests/auth/dual_read.rs", 'A', 131, 4),
+                ("migrations/0043_backfill_tokens.sql", 'A', 92, 0),
+                ("src/auth/issue.rs", 'M', 64, 21),
+                ("src/auth/verify.rs", 'M', 48, 17),
+                ("migrations/0042_tokens_v2.sql", 'A', 38, 0),
+                ("src/auth/tokens.rs", 'M', 22, 9),
+                ("src/auth/mod.rs", 'M', 18, 6),
+                ("docs/auth.md", 'M', 12, 3),
+            ],
+            (14, 612, 238),
+        ),
+        "claude/dark-mode" => (
+            &[
+                ("7e2b9c4", "Chart tokens, first pass", 29_520),
+                ("3c1d8aa", "Theme provider, nav, tables", 69_840),
+                ("b4f20e7", "Dark token set", 75_540),
+                ("1a9d3c6", "Plan: dark mode steps", 76_800),
+                ("e05f7b2", "Init branch", 76_900),
+            ],
+            &[
+                ("src/charts/theme.ts", 'M', 86, 12),
+                ("src/theme/tokens.css", 'M', 64, 3),
+                ("src/theme/provider.tsx", 'A', 41, 0),
+                ("src/charts/palette.ts", 'M', 22, 9),
+                ("src/nav/Nav.tsx", 'M', 18, 9),
+                ("tests/theme.test.tsx", 'A', 22, 0),
+                ("src/components/Table.tsx", 'M', 9, 9),
+                ("src/components/Card.tsx", 'M', 4, 4),
+                ("src/charts/legend.tsx", 'M', 6, 2),
+            ],
+            (9, 186, 41),
+        ),
+        "claude/port-retry-queue" => (
+            &[
+                ("6a0e4b3", "Shared backoff helper", 76_860),
+                ("d91c5e2", "Retry queue: use backoff", 77_700),
+                ("2b7f0a8", "Plan: retry queue steps", 79_020),
+                ("f3a6c10", "Add retry module", 79_100),
+                ("8e1d2b5", "Init branch", 79_130),
+            ],
+            &[
+                ("src/retry/queue.rs", 'M', 44, 31),
+                ("src/retry/backoff.rs", 'A', 72, 0),
+                ("tests/retry/backoff.rs", 'A', 58, 0),
+                ("tests/retry/queue.rs", 'M', 31, 4),
+                ("src/retry/config.rs", 'A', 12, 0),
+                ("src/retry/mod.rs", 'M', 9, 2),
+                ("docs/retry.md", 'M', 9, 0),
+                ("Cargo.toml", 'M', 2, 1),
+            ],
+            (8, 185, 34),
+        ),
+        "claude/sync-changelog" => (
+            &[
+                (
+                    "4d7e1b9",
+                    "Link the release notes from the changelog",
+                    19_800,
+                ),
+                ("b02c8f5", "Sync the changelog for 2.4", 31_200),
+                ("9f6a3d1", "Add the changelog check", 32_000),
+            ],
+            &[
+                ("CHANGELOG.md", 'M', 52, 9),
+                ("docs/releases/2.4.md", 'A', 18, 0),
+                ("scripts/check-changelog.sh", 'M', 4, 3),
+            ],
+            (3, 74, 12),
+        ),
+        "claude/request-tracing" => (
+            &[
+                ("e81f3a6", "Spans for the billing handlers", 300),
+                ("27c9d0b", "Spans for the auth handlers", 900),
+                ("5a4e1f8", "Pass the trace id to the handlers", 1_500),
+                ("c36b7a2", "Tracing middleware: one span per request", 1_860),
+                ("0f9d2e4", "Plan: request tracing steps", 2_400),
+            ],
+            &[
+                ("src/trace/middleware.rs", 'A', 96, 0),
+                ("src/trace/span.rs", 'A', 58, 0),
+                ("src/handlers/auth.rs", 'M', 27, 8),
+                ("src/handlers/billing.rs", 'M', 24, 7),
+                ("tests/trace.rs", 'A', 22, 0),
+                ("src/server.rs", 'M', 6, 4),
+            ],
+            (6, 233, 19),
+        ),
+        _ => return None,
+    })
+}
+
 /// The demo's detail reader (WP6): made-up commits and files, no GitHub, no git. The branch
 /// `claude/split-router-tests` answers like a rate-limited GitHub (403) for the failed block.
 fn demo_detail(
@@ -522,6 +984,35 @@ fn demo_detail(
     if branch == "claude/split-router-tests" {
         return Outcome::Failed {
             cause: neil_github::detail::cause_of(403),
+        };
+    }
+    // A branch of the watched demo sessions (`NEIL_DEMO_WATCHED`) has its own lists.
+    if let Some((commits, files, (total_files, additions, deletions))) = watched_lists(branch) {
+        let lists = Lists {
+            // Oldest first, as the lists below.
+            commits: (commits.iter().rev())
+                .map(|&(sha, subject, ago)| CommitRow {
+                    sha7: sha.into(),
+                    subject: subject.into(),
+                    at: now - ago,
+                })
+                .collect(),
+            files: (files.iter())
+                .map(|&(p, st, a, d)| FileRow {
+                    path: p.into(),
+                    status: st,
+                    additions: a,
+                    deletions: d,
+                })
+                .collect(),
+            total_commits: commits.len() as u64,
+            total_files,
+            additions,
+            deletions,
+        };
+        return Outcome::Fresh {
+            lists,
+            etag: Some("\"demo\"".into()),
         };
     }
     const SUBJECTS: &[&str] = &[
@@ -1056,7 +1547,12 @@ pub async fn run() -> Result<ExitCode> {
         SEEDS
     };
     let brief = std::env::var_os("NEIL_DEMO_BRIEF").is_some();
-    for s in seeds {
+    // `NEIL_DEMO_WATCHED=1`: the watched sessions of the stage shots ([`WATCHED_SEEDS`]), on
+    // the default fleet only.
+    let watched = std::env::var_os("NEIL_DEMO_WATCHED").is_some()
+        && setup_kind.is_none()
+        && std::env::var_os("NEIL_DEMO_CLOUDAPI").is_none();
+    for s in with_watched(seeds, watched) {
         let parent = s.parent.and_then(|p| ids.get(p).cloned());
         let kind = match s.key {
             "page" if brief => &BRIEF_PAGE,
@@ -1381,7 +1877,9 @@ pub async fn run() -> Result<ExitCode> {
     // Personal overlay through the real (config-gated) verb: a pin and a note.
     use neil_board::Surface::Local;
     use neil_orchestrator::OverlayEdit;
-    if let Some(id) = ids.get("dark") {
+    // Not with the watched sessions: a pinned ask ranks first, and the oldest watched ask
+    // is the queue head of those shots.
+    if let Some(id) = ids.get("dark").filter(|_| !watched) {
         let _ = w
             .orchestrator
             .set_overlay(id, OverlayEdit::Pin(true), Local)
@@ -2625,6 +3123,139 @@ fn demo_findings() -> Vec<neil_narro::Finding> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The stored events of a row seed, oldest first, as the demo appends them.
+    fn seed_events(s: &Seed, now: i64) -> Vec<neil_core::Event> {
+        let Kind::Row { events, .. } = &s.kind else {
+            panic!("{} is not a row", s.key)
+        };
+        (events.iter().enumerate())
+            .map(|(i, (ago, kind, data))| neil_core::Event {
+                id: i as i64,
+                session_id: "s1".parse().unwrap(),
+                ts: time::OffsetDateTime::from_unix_timestamp(now - ago).unwrap(),
+                kind: (*kind).into(),
+                data: data(),
+            })
+            .collect()
+    }
+
+    fn watched_seed(key: &str) -> &'static Seed {
+        WATCHED_SEEDS.iter().find(|s| s.key == key).unwrap()
+    }
+
+    /// Without `NEIL_DEMO_WATCHED` the fleet is the seeds, in their order. With it, the
+    /// watched "Rotate auth tokens" takes the place of the hosted one and the others follow.
+    #[test]
+    fn watched_seeds_add_to_the_fleet_and_keep_its_order() {
+        let plain: Vec<&str> = (with_watched(SEEDS, false).iter()).map(|s| s.key).collect();
+        let seed_keys: Vec<&str> = SEEDS.iter().map(|s| s.key).collect();
+        assert_eq!(plain, seed_keys);
+        assert!(matches!(with_watched(SEEDS, false)[0].kind, Kind::Live(_)));
+        let all = with_watched(SEEDS, true);
+        let keys: Vec<&str> = all.iter().map(|s| s.key).collect();
+        assert_eq!(keys[..SEEDS.len()], seed_keys[..]);
+        assert_eq!(
+            keys[SEEDS.len()..],
+            ["dark-cloud", "retry-queue", "changelog", "tracing"]
+        );
+        // Only "auth" is replaced.
+        for (s, was) in all.iter().zip(SEEDS) {
+            let row = |k: &Kind| matches!(k, Kind::Row { .. });
+            assert_eq!(row(&s.kind) != row(&was.kind), s.key == "auth", "{}", s.key);
+        }
+        // No title twice in the fleet.
+        let mut titles: Vec<&str> = all.iter().map(|s| s.title).collect();
+        titles.sort_unstable();
+        titles.dedup();
+        assert_eq!(titles.len(), all.len());
+    }
+
+    /// Every watched seed is a cloud row found by a cloud source, with its events oldest
+    /// first, and the head of its last push is the newest commit of its branch.
+    #[test]
+    fn watched_seeds_are_whole() {
+        let now = 1_800_000_000;
+        for s in WATCHED_SEEDS {
+            let Kind::Row {
+                state, age, events, ..
+            } = &s.kind
+            else {
+                panic!("{} is hosted", s.key)
+            };
+            assert!(state.starts_with("cloud_"), "{}", s.key);
+            assert_eq!(events[0].1, "session.discovered", "{}", s.key);
+            assert!(*age >= events[0].0, "{}", s.key);
+            assert!(events.windows(2).all(|w| w[0].0 > w[1].0), "{}", s.key);
+            let found = (events[0].2)();
+            let branch = found["branch"].as_str().unwrap();
+            let (commits, files, (total, add, del)) = watched_lists(branch).expect(branch);
+            assert!(commits.windows(2).all(|w| w[0].2 < w[1].2), "{branch}");
+            assert!(files.len() as u64 <= total && add > 0 && del > 0);
+            let evs = seed_events(s, now);
+            let last_push = (evs.iter().rev())
+                .find(|e| e.kind == "pr.pushed")
+                .and_then(|e| e.data["head_sha"].as_str().map(str::to_string))
+                .expect("a push event");
+            assert!(last_push.starts_with(commits[0].0), "{branch}: {last_push}");
+            // The link is the session's own, or there is none.
+            match s.cloud {
+                Some(id) => assert!(found["url"].as_str().unwrap().ends_with(id)),
+                None => assert!(found.get("url").is_none(), "{}", s.key),
+            }
+            let pr = s.pr.as_ref().expect("a pull request");
+            assert_eq!((pr.3)()["head_ref"], branch);
+        }
+    }
+
+    /// What the stage reads from the stored events of the watched seeds (stage-spec §7.2,
+    /// §7.6, §17 row 18).
+    #[test]
+    fn watched_seeds_carry_what_the_stage_reads() {
+        use neil_ui::stage::watched::{self, Unread};
+        let now = 1_800_000_000;
+        // An ask with its last message: the question is a sentence of it.
+        let auth = seed_events(watched_seed("auth"), now);
+        let m = watched::last_message(Some(&auth)).unwrap();
+        assert!(
+            m.text
+                .starts_with("Every active token now reads from tokens_v2.")
+        );
+        assert!(m.text.chars().count() <= watched::MESSAGE_CHARS);
+        assert_eq!(m.read_at, now - 180_960);
+        let ask = watched::away_ask(Some(&auth));
+        assert_eq!(ask.title(), "Drop the legacy token table?");
+        assert_eq!(ask.head(), watched::HEAD_ANSWER);
+        assert_eq!(watched::recap(&auth).unwrap().at, now - 180_960);
+        // An ask claude.ai reports no question for; the login cannot attach.
+        let dark = seed_events(watched_seed("dark-cloud"), now);
+        assert_eq!(watched::last_message(Some(&dark)), Err(Unread::NotReported));
+        let ask = watched::away_ask(Some(&dark));
+        assert_eq!(ask.title(), watched::QUESTION_UNKNOWN);
+        assert_eq!(ask.question, Err(Unread::NotReported));
+        assert!(watched::recap(&dark).is_some());
+        let off = (dark.iter()).find(|e| e.kind == "session.cloud_attach_unavailable");
+        assert_eq!(
+            off.unwrap().data["profile"],
+            watched_seed("dark-cloud").profile
+        );
+        // A failed session: the status detail is the reason.
+        let failed = seed_events(watched_seed("retry-queue"), now);
+        let f = watched::failure("cloud_failed", Some(&failed)).unwrap();
+        assert_eq!(
+            f.reason.unwrap().text,
+            "git push rejected: non-fast-forward on claude/port-retry-queue. Fetch first."
+        );
+        // Found on GitHub only: no link, no status from claude.ai.
+        let gh = watched_seed("changelog");
+        assert_eq!(gh.cloud, None);
+        let gh = seed_events(gh, now);
+        assert_eq!(watched::last_message(Some(&gh)), Err(Unread::NoStatus));
+        // A working session has a recap and no card.
+        let busy = seed_events(watched_seed("tracing"), now);
+        assert_eq!(watched::recap(&busy).unwrap().at, now - 620);
+        assert_eq!(watched::failure("cloud_busy", Some(&busy)), None);
+    }
 
     /// Every hub view has something to show on the seeded demo database.
     #[test]

@@ -3680,6 +3680,56 @@ fn peek_vm(of: &ShownFor) -> PeekVm {
     }
 }
 
+/// The stored last message of a watched ask (§7): shown on the stage only.
+const WATCHED_MESSAGE: &str = "Demo watched message: the legacy table has had no writes";
+const WATCHED_RECAP: &str = "Demo watched recap: moved issuance to the new table.";
+
+/// What the cloud source stored for a watched ask: one status event with its question as
+/// the status detail, its last message and its recap.
+fn watched_detail(v: &neil_board::SessionView, a: &AskInfo) -> neil_ui::SessionDetail {
+    let event = |kind: &str, ago: i64, data| neil_core::Event {
+        id: ago,
+        session_id: v.facts.id.clone(),
+        ts: time::OffsetDateTime::from_unix_timestamp(NOW - ago).unwrap(),
+        kind: kind.into(),
+        data,
+    };
+    neil_ui::SessionDetail {
+        events: vec![
+            event("session.discovered", a.wait + 60, serde_json::json!({})),
+            event(
+                "session.cloud_status",
+                a.wait,
+                serde_json::json!({
+                    "state": "cloud_waiting",
+                    "detail": a.question,
+                    "recap": WATCHED_RECAP,
+                    "last_message": format!("{WATCHED_MESSAGE}. {}", a.question),
+                }),
+            ),
+        ],
+        ..Default::default()
+    }
+}
+
+/// The watched read of the ask gives the stage pane the texts I10 keeps off every other
+/// surface: without this the checks below would hold on a reader that reads nothing.
+fn stage_reads_the_watched_texts(v: &neil_board::SessionView, a: &AskInfo) {
+    use neil_ui::stage::{pane::PaneSrc, watched};
+    let d = watched_detail(v, a);
+    let src = PaneSrc {
+        detail: Some(&d),
+        lists: None,
+    };
+    let r = watched::watched_read(&v.facts.state, &src);
+    let m = r.last_message.expect("the stage shows the last message");
+    assert!(m.text.contains(WATCHED_MESSAGE), "{}", m.text);
+    assert_eq!(r.recap.expect("the recap").lines, [WATCHED_RECAP]);
+    let ask = r.ask.expect("a watched ask has the away card");
+    assert!(ask.question.is_ok(), "{:?}", ask.question);
+    assert!(a.question.contains(ask.title().trim_end_matches(" …")));
+}
+
 const ABOVE_QUESTION: [&str; 2] = ["Compiling demo v0.1.0", "test result: ok. 12 passed"];
 const LAST_MESSAGE: &str = "Demo last message: I changed the retry loop";
 
@@ -3701,7 +3751,13 @@ fn asking_screen(a: &AskInfo) -> String {
 /// Text that must never be drawn outside the stage pane: the question, an option's text,
 /// the command of a run-locally request, the last message.
 fn forbidden(a: &AskInfo) -> Vec<String> {
-    let mut v = vec![a.question.clone(), RUN_LOCALLY.into(), LAST_MESSAGE.into()];
+    let mut v = vec![
+        a.question.clone(),
+        RUN_LOCALLY.into(),
+        LAST_MESSAGE.into(),
+        WATCHED_MESSAGE.into(),
+        WATCHED_RECAP.into(),
+    ];
     if let AskOptions::Numbered(o) = &a.options {
         v.extend(o.iter().map(|o| format!("{o} this demo option")));
     }
@@ -3721,6 +3777,22 @@ fn no_question_text_on(surfaces: &[Surface]) {
     for f2 in [false, true] {
         let mut fx = mini(f2);
         (fx.state.cloud_loop.found).insert(fid(ASK_AWAY_2), local_request());
+        // A watched ask carries a stored last message, a recap and its question as the
+        // status detail. They are put where a surface could read text of the session
+        // from the state: the cause of its rail fact.
+        let mut facts = (*fx.state.rail).clone();
+        let mut watched_asks = 0;
+        for (v, m) in fx.views.iter().zip(&fx.meta) {
+            let Some(a) = m.ask.as_ref().filter(|_| m.watched) else {
+                continue;
+            };
+            watched_asks += 1;
+            stage_reads_the_watched_texts(v, a);
+            let stored = watched_detail(v, a).events[1].data.to_string();
+            facts.get_mut(&v.facts.id).expect("a rail fact").cause = stored;
+        }
+        assert!(watched_asks > 0, "no watched ask in the fixture");
+        fx.state.rail = std::sync::Arc::new(facts);
         let mut drawn = 0;
         let mut rows_with_line = 0;
         for (v, m) in fx.views.iter().zip(&fx.meta) {
@@ -3778,6 +3850,48 @@ fn no_question_text_on(surfaces: &[Surface]) {
             "no hosted row drew its line above the question"
         );
     }
+}
+
+/// I10 for the last message (task 8.2): only the stage pane reads the stored text of a
+/// watched session. No source file of the Line, the strip, a notice, a peek or a lens row
+/// names the reader or the stored field.
+#[test]
+fn last_message_is_read_by_the_stage_pane_only() {
+    /// The reader itself, its module line, the pane view-model and the watched pane.
+    const MAY_READ: &[&str] = &[
+        "stage/watched.rs",
+        "stage/mod.rs",
+        "stage/pane.rs",
+        "gui/stage_watched.rs",
+    ];
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|e| e == "rs") {
+                out.push(p);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![];
+    walk(&root, &mut files);
+    assert!(files.len() > 50);
+    let mut readers = 0;
+    for p in files {
+        let name = (p.strip_prefix(&root).unwrap().to_string_lossy()).replace('\\', "/");
+        let text = std::fs::read_to_string(&p).unwrap();
+        let reads = text.lines().any(|l| {
+            let code = l.split("//").next().unwrap_or("");
+            code.contains("watched::") || code.contains("last_message")
+        });
+        if reads {
+            readers += 1;
+            assert!(MAY_READ.contains(&name.as_str()), "src/{name} reads it");
+        }
+    }
+    assert!(readers > 0, "the reader was not found: did it move?");
 }
 
 /// I10 for the lens rows (task 10.3).

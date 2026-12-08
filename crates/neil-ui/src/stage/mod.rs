@@ -74,6 +74,9 @@ pub mod profile;
 pub mod queue;
 pub mod reach;
 pub mod recover;
+/// What a watched session said, from what Neil has stored (PLAN task 8.2; §7): last
+/// message, away-card question, recap with its time, failure reason. Stage only (I10).
+pub mod watched;
 
 use crate::termkeys::{StageRoute, stage_route};
 use crate::{Cmd, KeyChord, Mode, ReduceCtx, UiState, lineedit::LineEdit, shells::TermTab};
