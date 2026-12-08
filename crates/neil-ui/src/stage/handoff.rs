@@ -70,6 +70,16 @@ impl Moved {
     pub fn at(&self) -> i64 {
         self.opened_at + self.after_s
     }
+
+    /// `you opened it on claude.ai · it moved again after 40s`: the text of its Activity
+    /// row (§7.4).
+    pub fn activity_text(&self) -> String {
+        let at = self.opened_at.max(1);
+        format!(
+            "you opened it on claude.ai · it moved again after {}",
+            age_text(at, at + self.after_s)
+        )
+    }
 }
 
 /// What the last check said about one item (§7.4).
@@ -142,11 +152,7 @@ pub fn head_note(st: &UiState, id: &SessionId) -> Option<String> {
 /// The Activity row of an opened item that moved (§7.4), source `neil`, at
 /// [`Moved::at`]: `you opened it on claude.ai · it moved again after 40s`.
 pub fn activity(st: &UiState, id: &SessionId) -> Option<String> {
-    let m = st.stage.moved.get(id)?;
-    Some(format!(
-        "you opened it on claude.ai · it moved again after {}",
-        age_text(m.opened_at.max(1), m.opened_at.max(1) + m.after_s)
-    ))
+    st.stage.moved.get(id).map(Moved::activity_text)
 }
 
 /// The session was opened at `now` (unix s): set aside, and no longer "returned" or

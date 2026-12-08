@@ -34,14 +34,16 @@
 //!   (§6.5 rule 2, I10).
 use super::{
     ActKind, AnswerKey, Card, CardNote, DotRow, FieldUse, Layer, ObjectRef, Pane, Scope,
-    StageAction, Why, act, age, answer,
+    StageAction, Why, act,
+    activity::{ActivityVm, ChecksVm, CommitsVm},
+    age, answer,
     clear::{self, ClearVm},
     dot,
     fit::{CARD_PROSE_MAX, StageClass},
     handoff,
     line::{STALE_SECS, kind_tag},
     queue::{AskKind, ItemKind, QueueItem},
-    reach,
+    reach::{self, RowSource},
 };
 use crate::{
     KeyChord, ReduceCtx, UiState,
@@ -541,11 +543,20 @@ pub enum Block {
     /// One page of facts.
     Facts {
         rows: Vec<(String, String)>,
+        /// The source of each row, parallel to `rows` (§7.1). The head of a watched
+        /// pane's Facts is `reach::head_ages` over it; the hosted pane draws no head.
+        sources: Vec<RowSource>,
         page: usize,
         pages: usize,
     },
     /// The next items of the queue, read only.
     UpNext(Vec<UpNextRow>),
+    /// What Neil has seen of a watched session (§7.2), one window.
+    Activity(ActivityVm),
+    /// Checks by name (§7.2).
+    Checks(ChecksVm),
+    /// The newest commits (§7.2).
+    Commits(CommitsVm),
 }
 
 /// One tab of a hosted session's terminal (§8): `agent`, a shell, `history`.
@@ -896,14 +907,23 @@ fn facts(v: &SessionView, src: &PaneSrc, hosted: bool, ctx: &ReduceCtx) -> Vec<(
     rows
 }
 
-fn facts_block(rows: Vec<(String, String)>, page: usize, per: usize) -> Option<Block> {
+fn facts_block(
+    rows: Vec<(String, String)>,
+    watched: bool,
+    page: usize,
+    per: usize,
+) -> Option<Block> {
     if rows.is_empty() {
         return None;
     }
     let pages = rows.len().div_ceil(per);
     let page = page.min(pages - 1);
+    let rows: Vec<(String, String)> = rows.into_iter().skip(page * per).take(per).collect();
     Some(Block::Facts {
-        rows: rows.into_iter().skip(page * per).take(per).collect(),
+        sources: (rows.iter())
+            .map(|r| reach::fact_source(&r.0, watched))
+            .collect(),
+        rows,
         page,
         pages,
     })
@@ -1173,7 +1193,7 @@ fn pane_vm(
             FACTS_ROWS
         };
         let fact_rows = v.map(|v| facts(v, src, hosted, ctx)).unwrap_or_default();
-        let facts = facts_block(fact_rows, p.facts_page, per);
+        let facts = facts_block(fact_rows, !hosted, p.facts_page, per);
         let next = up_next(items, at, now).filter(|_| p.handled.is_none());
         if live && (short || compact) {
             // The terminal has the room of the pane; the card stays over it.
@@ -1769,13 +1789,22 @@ mod tests {
         let facts = |vm: &PaneVm| {
             (vm.blocks.iter())
                 .find_map(|b| match &b.block {
-                    Block::Facts { rows, page, pages } => Some((rows.len(), *page, *pages)),
+                    Block::Facts {
+                        rows, page, pages, ..
+                    } => Some((rows.len(), *page, *pages)),
                     _ => None,
                 })
                 .unwrap()
         };
         let (rows, page, pages) = facts(&vm);
         assert!(rows <= FACTS_ROWS && page == 0 && pages >= 2);
+        // §7.1: one source per row, parallel to the rows; a hosted session's are Neil's.
+        for b in &vm.blocks {
+            if let Block::Facts { rows, sources, .. } = &b.block {
+                assert_eq!(rows.len(), sources.len());
+                assert!(sources.iter().all(|s| *s == RowSource::Neil), "{sources:?}");
+            }
+        }
         // `]` pages; a page beyond the last is the last.
         w.pane().facts_page = 99;
         let (rows, page, pages2) = facts(&w.vm());

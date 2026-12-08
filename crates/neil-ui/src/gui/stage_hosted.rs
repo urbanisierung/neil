@@ -172,7 +172,9 @@ pub fn HostedBlock(b: Block, onchip: EventHandler<KeyChord>) -> Element {
             }
         },
         Block::Live(t) => rsx! { StageTerm { t, onchip } },
-        Block::Facts { rows, page, pages } => rsx! {
+        Block::Facts {
+            rows, page, pages, ..
+        } => rsx! {
             div { class: "stage-blk", role: "group", aria_label: "facts",
                 for r in rows.iter() {
                     div { key: "{r.0}", class: "stage-kv",
@@ -195,5 +197,7 @@ pub fn HostedBlock(b: Block, onchip: EventHandler<KeyChord>) -> Element {
                 }
             }
         },
+        // Blocks of a watched pane (§7.2): a hosted pane has none; task 8.3 draws them.
+        Block::Activity(_) | Block::Checks(_) | Block::Commits(_) => rsx! {},
     }
 }

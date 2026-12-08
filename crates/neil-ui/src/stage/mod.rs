@@ -54,6 +54,7 @@
 //! `Ctrl+Shift+Space` to this reducer (`termkeys::stage_route`, from the registry); the
 //! panel then takes the keyboard from the terminal and gives it back when it closes
 //! ([`menu`], module doc). The name list is matched with `palette::score`, unchanged.
+pub mod activity;
 pub mod age;
 pub mod answer;
 pub mod clear;

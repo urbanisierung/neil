@@ -143,3 +143,112 @@ pub fn source_as_of(snapshot: &[SourceAge], sources: &[Source]) -> SourceAsOf {
     }
     out
 }
+
+/// The one source of a row of Facts, Changed, Checks, Commits and Activity (§7.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum RowSource {
+    Cloud,
+    Github,
+    /// Neil's own record. Not polled: it has no age in a block head.
+    Neil,
+}
+
+impl RowSource {
+    /// The source tag of an Activity row: `cloud`, `github`, `neil`.
+    pub fn tag(self) -> &'static str {
+        match self {
+            RowSource::Cloud => "cloud",
+            RowSource::Github => "github",
+            RowSource::Neil => "neil",
+        }
+    }
+
+    /// A polled source has an age: its rows are as old as its last good check.
+    pub fn polled(self) -> bool {
+        self != RowSource::Neil
+    }
+}
+
+impl SourceAsOf {
+    /// The last good check of a polled source. `None`: no good check yet, and for `neil`.
+    pub fn of(self, src: RowSource) -> Option<i64> {
+        match src {
+            RowSource::Cloud => self.cloud,
+            RowSource::Github => self.github,
+            RowSource::Neil => None,
+        }
+        .filter(|t| *t > 0)
+    }
+}
+
+/// One polled source with its age: `cloud 12s ago`. `now`: the one age clock
+/// (`UiState::stage_clock`). Empty for `neil`.
+///
+/// Reading: an unknown age is never `0s` (rules of the stage). No good check yet is
+/// `cloud not checked yet`. A check with no clock value yet (`now <= 0`, before the first
+/// tick) is `cloud checked`: the check is known, its age is not, so none is claimed.
+pub fn source_age(src: RowSource, as_of: SourceAsOf, now: i64) -> String {
+    if !src.polled() {
+        return String::new();
+    }
+    match as_of.of(src) {
+        None => format!("{} not checked yet", src.tag()),
+        Some(_) if now <= 0 => format!("{} checked", src.tag()),
+        Some(t) => format!("{} {} ago", src.tag(), super::age::age_text(t, now)),
+    }
+}
+
+/// The right side of a block head (§7.1): each polled source of the rows the block shows,
+/// `cloud` then `github`, each with its age: `cloud 12s ago · github 41s ago`. Empty when
+/// no row shown is polled.
+pub fn head_ages(
+    sources: impl IntoIterator<Item = RowSource>,
+    as_of: SourceAsOf,
+    now: i64,
+) -> String {
+    let (mut cloud, mut github) = (false, false);
+    for s in sources {
+        cloud |= s == RowSource::Cloud;
+        github |= s == RowSource::Github;
+    }
+    let parts = [(cloud, RowSource::Cloud), (github, RowSource::Github)];
+    let parts: Vec<String> = (parts.into_iter())
+        .filter(|(on, _)| *on)
+        .map(|(_, s)| source_age(s, as_of, now))
+        .collect();
+    parts.join(" · ")
+}
+
+/// Changed: `github 41s ago · top 8 of 14`. Its rows are GitHub's.
+pub fn changed_head(as_of: SourceAsOf, now: i64, shown: usize, total: usize) -> String {
+    let age = source_age(RowSource::Github, as_of, now);
+    format!("{age} · top {shown} of {total}")
+}
+
+/// Checks: `github 41s ago`.
+pub fn checks_head(as_of: SourceAsOf, now: i64) -> String {
+    source_age(RowSource::Github, as_of, now)
+}
+
+/// Commits: `github 41s ago · newest 5`.
+pub fn commits_head(as_of: SourceAsOf, now: i64, shown: usize) -> String {
+    let age = source_age(RowSource::Github, as_of, now);
+    format!("{age} · newest {shown}")
+}
+
+/// The source of a Facts row, by its name (§7.2: State · Since · Last event · Branch · PR ·
+/// Checks · Diff · Origin).
+///
+/// Reading: what GitHub gave (`PR`, `Checks`, `Diff`) is `github` for every session. On a
+/// watched session the state, its times, the branch and the origin are what the cloud
+/// check said. Every other row (note, age, flags) is Neil's own record, and so is every
+/// other row of a hosted session.
+pub fn fact_source(name: &str, watched: bool) -> RowSource {
+    match name {
+        "PR" | "Checks" | "Diff" => RowSource::Github,
+        "State" | "Status" | "Since" | "Last event" | "Branch" | "Origin" | "Repo" if watched => {
+            RowSource::Cloud
+        }
+        _ => RowSource::Neil,
+    }
+}

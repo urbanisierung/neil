@@ -284,6 +284,9 @@ fn block_tag(b: &Block) -> &'static str {
         Block::Live(_) => "live",
         Block::Facts { .. } => "facts",
         Block::UpNext(_) => "upnext",
+        Block::Activity(_) => "activity",
+        Block::Checks(_) => "checks",
+        Block::Commits(_) => "commits",
     }
 }
 
