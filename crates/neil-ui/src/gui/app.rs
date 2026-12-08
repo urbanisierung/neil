@@ -1511,6 +1511,8 @@ fn Main() -> Element {
                     let mut st = ui.write();
                     st.win_w = win_w;
                     let hh = st.win_h;
+                    // §4.1: a narrower class has fewer panes; they close from the right.
+                    crate::stage::panes::fit_width(&mut st);
                     crate::stage::lens::fit_page(&mut st, win_w, hh);
                     crate::textfield::sync(&mut st, &h.cfg);
                 }

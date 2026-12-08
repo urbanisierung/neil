@@ -1103,6 +1103,7 @@ fn handled_card(h: &super::HandledAct, now: i64) -> HandledCard {
         ActKind::Archived => ("You archived it", "archived", None),
         ActKind::Noted => ("You wrote a note", "noted", None),
         ActKind::Started => ("You started a session on it", "started", None),
+        ActKind::ClosedPane => ("You closed its pane", "closed", None),
     };
     HandledCard {
         head,

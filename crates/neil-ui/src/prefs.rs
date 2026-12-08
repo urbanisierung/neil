@@ -366,6 +366,7 @@ fn act_word(a: ActKind) -> String {
         ActKind::Archived => "archived".into(),
         ActKind::Noted => "noted".into(),
         ActKind::Started => "started".into(),
+        ActKind::ClosedPane => "closed_pane".into(),
     }
 }
 
@@ -381,6 +382,7 @@ fn act_of(w: &str) -> Option<ActKind> {
         "archived" => ActKind::Archived,
         "noted" => ActKind::Noted,
         "started" => ActKind::Started,
+        "closed_pane" => ActKind::ClosedPane,
         w => {
             let n = w.strip_prefix("answered:")?;
             let digit = n.len() == 1 && matches!(n.as_bytes()[0], b'1'..=b'9');

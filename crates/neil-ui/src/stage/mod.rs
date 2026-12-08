@@ -46,6 +46,9 @@
 //! The menu (task 9.2; §9.6) is [`menu`]: the panel with the find field, its map and its
 //! name list (`StageVm::menu`).
 //!
+//! The panes of a Focus stage (task 12.2; §4.1, §8) are [`panes`]: `Alt+V`, `Alt+C` (on the
+//! `Ctrl+Z` stack), `Tab`, `Shift+O` and the pane count of a width class.
+//!
 //! Reading (task 9.2): PLAN names the panel `Mode::Menu`. The stage keeps every key in
 //! this reducer and knows a panel as a [`Layer`], so the menu is `Layer::Menu` with its
 //! state in `StageVm::menu`, and `model::Mode` gets no variant: a second place that says
@@ -72,6 +75,9 @@ pub mod old_keys;
 /// The pane view-model (PLAN phase 7; §4.3, §4.4, §6): head, blocks, cards, the action
 /// row and what the stage body shows ([`pane::screen`]).
 pub mod pane;
+/// The panes of a Focus stage (PLAN task 12.2; §4.1, §8): split, close, focus, the pane
+/// beside, the pane count of a width class.
+pub mod panes;
 pub mod peek;
 pub mod profile;
 pub mod queue;
@@ -414,6 +420,8 @@ pub enum ActKind {
     Noted,
     /// A session was started on the item (`f` start a session on it…, §6.5).
     Started,
+    /// `Alt+C` closed a pane (§8): on the `Ctrl+Z` stack only, never in Handled.
+    ClosedPane,
 }
 
 /// One entry of Handled (`ui.handled`, §2.2): item key, act, time. Never question, answer
@@ -500,6 +508,7 @@ impl Notice {
                     ActKind::Muted => "mute off",
                     ActKind::Archived => "archive off",
                     ActKind::Noted => "note back",
+                    ActKind::ClosedPane => "pane back",
                 };
                 format!("{what}  {title}")
             }
@@ -575,6 +584,7 @@ impl Notice {
                     ActKind::Muted => "mute off",
                     ActKind::Archived => "archive off",
                     ActKind::Noted => "note back",
+                    ActKind::ClosedPane => "pane back",
                 };
                 NoticeVm {
                     subject: title.clone(),
@@ -1087,8 +1097,13 @@ pub fn back(st: &mut UiState, ctx: &ReduceCtx) -> bool {
 }
 
 /// The stage of a snapshot again ([`back`], [`recover::undo`]).
-fn restore(st: &mut UiState, snap: StageSnapshot, ctx: &ReduceCtx) {
+fn restore(st: &mut UiState, mut snap: StageSnapshot, ctx: &ReduceCtx) {
     leave_terminal(st);
+    // §4.1: never more panes than the width has now; a terminal whose pane closed has
+    // no keyboard to get back.
+    if panes::trim_snapshot(st, &mut snap) {
+        snap.term_focus = false;
+    }
     let vm = &mut st.stage_vm;
     vm.kind = snap.kind;
     vm.panes = snap.panes;
@@ -1473,6 +1488,8 @@ fn act_on(
     } else if *action == act::LEAVE_TERMINAL {
         // §12.2: `Ctrl+Shift+T` gives the keyboard back to Neil. The pane stays.
         leave_terminal(st);
+    } else if panes::key(st, action, ctx) {
+        // §8: split, close, the next pane, the related object beside.
     } else if let Some(out) = lens::key(st, scope, action, ctx) {
         // §12.4: the rows, the marks and the acts of a lens.
         return out;

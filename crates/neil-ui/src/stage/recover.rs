@@ -192,7 +192,12 @@ fn opposite(a: &HousekeepingAct, id: &SessionId, ctx: &ReduceCtx) -> Result<Opti
         ActKind::Noted => OverlayEdit::Note(note.clone()),
         ActKind::Archived => return Ok(Some(Cmd::Unarchive(id.clone()))),
         // A started session is no housekeeping act: it is never on the undo list.
-        ActKind::Opened | ActKind::Answered(_) | ActKind::Replied | ActKind::Started => {
+        // A closed pane comes back with the stage; nothing left Neil.
+        ActKind::Opened
+        | ActKind::Answered(_)
+        | ActKind::Replied
+        | ActKind::Started
+        | ActKind::ClosedPane => {
             return Ok(None);
         }
     };
@@ -240,7 +245,11 @@ pub(super) fn undo(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
             vm.handled.remove(at);
         }
     }
-    let name = (ids.first()).map_or_else(|| a.key.id.clone(), |id| title(st, id, ctx));
+    let name = if a.act == ActKind::ClosedPane {
+        super::panes::closed_title(st, &a.stage, ctx)
+    } else {
+        (ids.first()).map_or_else(|| a.key.id.clone(), |id| title(st, id, ctx))
+    };
     put_back(st, a.stage, ctx);
     st.stage_vm.notice = Some(Notice::TookBack {
         act: a.act,

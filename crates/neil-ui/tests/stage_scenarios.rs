@@ -10,6 +10,7 @@
 #[path = "support/stage_fixture.rs"]
 mod stage_fixture;
 
+use neil_board::SessionView;
 use neil_core::{
     LightRank, SessionId,
     config::{Config, load_str},
@@ -42,11 +43,6 @@ pub const GAPS: &[(&str, &str, &str)] = &[
         "S5",
         "12",
         "the strip: an ask arriving in terminal focus (`Ctrl+Shift+L`, `Esc` back)",
-    ),
-    (
-        "S8",
-        "13",
-        "`Shift+O` opens the PR next to the terminal: the short pane and the PR pane (14.3)",
     ),
     ("S9", "14", "the new-session dialog on the stage (`Ctrl+K`)"),
     (
@@ -349,8 +345,15 @@ fn fid(i: usize) -> SessionId {
 /// The sessions `pick` of F or F2 with the state built as the fixtures build it; an ask
 /// gets the attention hit the rules give it (so the queue has its order).
 fn part(f2: bool, pick: &[usize]) -> Fixture {
+    part_with(f2, pick, |_| {})
+}
+
+/// [`part`] with the views changed by `edit` before the board, the rail and the queue are
+/// built from them.
+fn part_with(f2: bool, pick: &[usize], edit: impl Fn(&mut Vec<SessionView>)) -> Fixture {
     let p = pool(f2);
     let mut views: Vec<_> = pick.iter().map(|i| p.views[*i].clone()).collect();
+    edit(&mut views);
     let meta: Vec<_> = pick.iter().map(|i| p.meta[*i].clone()).collect();
     for (v, m) in views.iter_mut().zip(&meta) {
         if matches!(m.kind, SessionKind::Ask | SessionKind::Opened) {
@@ -882,6 +885,318 @@ fn s22_with_the_chosen_row_costs_7() {
 }
 
 // ---------------------------------------------------------------------------------------
+// Panes (PLAN 12.2; §4.1, §8): the pane count of a width class, split, close, focus, the
+// shrink rule, and S8
+// ---------------------------------------------------------------------------------------
+
+/// The three hosted asks, in a window `w` px wide. The first of them has a pull request
+/// when `pr` is set.
+fn panes_run(w: f32, pr: bool) -> Run {
+    let fx = part_with(false, &[ASK_YES_NO, ASK_NUMBERED, NUMBERED_2], |v| {
+        if pr {
+            v[0].prs = vec![neil_board::PrView {
+                repo: "acme/api".into(),
+                number: 7,
+                light: neil_core::Light::Blue,
+                stage: "open".into(),
+            }];
+        }
+    });
+    let mut r = Run::new(fx);
+    r.fx.state.win_w = w;
+    r.event(Input::Tick);
+    r
+}
+
+fn objects(r: &Run) -> Vec<ObjectRef> {
+    let vm = &r.st().stage_vm;
+    vm.panes.iter().map(|p| p.object.clone()).collect()
+}
+
+fn sess(i: usize) -> ObjectRef {
+    ObjectRef::Session(fid(i))
+}
+
+const QUEUE: ObjectRef = ObjectRef::Lens(LensId::Queue);
+
+/// Three panes where the width has room for them: split, a row into the new pane, twice.
+fn three_panes(w: f32) -> Run {
+    let mut r = panes_run(w, false);
+    r.keys_free("alt+v");
+    r.event(Input::Click(&Click::Row(fid(ASK_NUMBERED))));
+    r.keys_free("alt+v");
+    r.event(Input::Click(&Click::Row(fid(NUMBERED_2))));
+    r
+}
+
+/// §4.1: compact and narrow have one pane, mid two, wide three. `Alt+V` and `Shift+O` add
+/// no pane beyond that.
+#[test]
+fn the_pane_count_is_at_most_that_of_the_width_class() {
+    let widths = [
+        (720.0, 1),
+        (899.0, 1),
+        (900.0, 1),
+        (1099.0, 1),
+        (1100.0, 2),
+        (1440.0, 2),
+        (1599.0, 2),
+        (1600.0, 3),
+        (1920.0, 3),
+    ];
+    for (w, most) in widths {
+        assert_eq!(stage::panes::max(three_panes(w).st()), most, "{w}");
+        let mut r = three_panes(w);
+        assert_eq!(r.st().stage_vm.panes.len(), most, "{w}: {:?}", objects(&r));
+        for _ in 0..3 {
+            r.keys_free("alt+v");
+            assert_eq!(r.st().stage_vm.panes.len(), most, "{w}: a split too many");
+        }
+        // The same with the related object beside.
+        let mut r = panes_run(w, true);
+        r.keys_free("alt+v");
+        r.event(Input::Click(&Click::Row(fid(ASK_NUMBERED))));
+        r.keys_free("alt+v");
+        r.event(Input::Click(&Click::Row(fid(NUMBERED_2))));
+        // The pane of the first ask gets the focus (one pane: the ask goes into it).
+        r.event(Input::Click(&Click::Row(fid(ASK_YES_NO))));
+        assert_eq!(r.object(), Some(sess(ASK_YES_NO)));
+        r.keys_free("shift+o");
+        let vm = &r.st().stage_vm;
+        assert_eq!(vm.panes.len(), most, "{w}: {:?}", objects(&r));
+        let pr = ObjectRef::Pr("acme/api#7".into());
+        assert!(objects(&r).contains(&pr), "{w}: {:?}", objects(&r));
+    }
+}
+
+/// §8: `Alt+V` splits right, the new pane shows the Queue lens and has the focus; `Tab`
+/// and `Shift+Tab` go round; `Alt+C` closes the pane in focus and `Ctrl+Z` brings it back.
+#[test]
+fn split_focus_close_and_take_back() {
+    let mut r = panes_run(1920.0, false);
+    assert_eq!(r.st().stage_vm.kind, stage::StageKind::Triage);
+    r.keys("alt+v");
+    let vm = &r.st().stage_vm;
+    assert_eq!((vm.kind, vm.focus), (stage::StageKind::Focus, 1));
+    assert_eq!(objects(&r), [sess(ASK_YES_NO), QUEUE]);
+    assert!(vm.back.is_empty(), "a split is no step of the way back");
+    // The Queue lens is in a pane: a second `Alt+V` goes there and adds none.
+    r.keys("tab");
+    assert_eq!(r.st().stage_vm.focus, 0);
+    r.keys("alt+v");
+    assert_eq!((r.st().stage_vm.focus, objects(&r).len()), (1, 2));
+    // Something is opened in it; the next split is right of the pane in focus.
+    r.event(Input::Click(&Click::Row(fid(ASK_NUMBERED))));
+    r.keys("shift+tab alt+v");
+    assert_eq!(objects(&r), [sess(ASK_YES_NO), QUEUE, sess(ASK_NUMBERED)]);
+    assert_eq!(r.st().stage_vm.focus, 1);
+    r.keys("tab");
+    assert_eq!(r.st().stage_vm.focus, 2);
+    r.keys("tab");
+    assert_eq!(r.st().stage_vm.focus, 0, "`Tab` goes round");
+    r.keys("shift+tab");
+    assert_eq!(r.st().stage_vm.focus, 2, "`Shift+Tab` goes round");
+    // An object that a pane shows gets the focus, not a second pane.
+    r.event(Input::Click(&Click::Row(fid(ASK_YES_NO))));
+    assert_eq!((r.st().stage_vm.focus, objects(&r).len()), (0, 3));
+
+    // `Alt+C` closes the pane in focus: no command leaves, the session keeps running.
+    r.keys("tab");
+    let (undo, from) = (r.st().stage_vm.undo.len(), r.cmds.len());
+    r.keys("alt+c");
+    assert!(r.since(from).is_empty(), "{:?}", r.since(from));
+    assert_eq!(objects(&r), [sess(ASK_YES_NO), sess(ASK_NUMBERED)]);
+    let vm = &r.st().stage_vm;
+    assert_eq!((vm.focus, vm.undo.len()), (1, undo + 1));
+    assert!(vm.handled.is_empty(), "a closed pane is no act on an item");
+    r.keys("alt+c");
+    assert_eq!(objects(&r), [sess(ASK_YES_NO)]);
+    assert_eq!(r.st().stage_vm.focus, 0);
+    // The last pane stays.
+    r.keys("alt+c");
+    assert_eq!(objects(&r), [sess(ASK_YES_NO)]);
+    assert_eq!(r.st().stage_vm.undo.len(), undo + 2);
+
+    // `Ctrl+Z` takes the newest close back, then the one before.
+    let from = r.keys("ctrl+z");
+    assert!(r.since(from).is_empty());
+    assert_eq!(objects(&r), [sess(ASK_YES_NO), sess(ASK_NUMBERED)]);
+    assert_eq!(r.st().stage_vm.focus, 1);
+    let time = |t: i64| t.to_string();
+    let notice = r.st().stage_vm.notice.as_ref().map(|n| n.text(&time));
+    assert!(
+        notice.as_ref().is_some_and(|n| n.starts_with("pane back")),
+        "{notice:?}"
+    );
+    r.keys("ctrl+z");
+    assert_eq!(objects(&r), [sess(ASK_YES_NO), QUEUE, sess(ASK_NUMBERED)]);
+    assert_eq!(r.st().stage_vm.focus, 1);
+    let notice = r.st().stage_vm.notice.as_ref().map(|n| n.text(&time));
+    assert_eq!(notice.as_deref(), Some("pane back  Queue"));
+}
+
+/// §8: `Alt+B` turns the facts column of the pane in focus on or off, and of no other.
+#[test]
+fn alt_b_is_the_facts_column_of_the_pane_in_focus() {
+    let mut r = panes_run(1920.0, false);
+    r.keys("alt+v");
+    r.event(Input::Click(&Click::Row(fid(ASK_NUMBERED))));
+    let facts = |r: &Run| -> Vec<bool> { r.st().stage_vm.panes.iter().map(|p| p.facts).collect() };
+    // On in Triage (the first pane keeps it), off in a new pane of Focus.
+    assert_eq!(facts(&r), [true, false]);
+    r.keys("alt+b");
+    assert_eq!(facts(&r), [true, true]);
+    r.keys("tab alt+b");
+    assert_eq!(facts(&r), [false, true]);
+}
+
+/// §4.1: when the class shrinks, panes close from the right and go to `back`. A terminal
+/// keeps the keyboard while its pane stays; a stage that comes back never has more panes
+/// than the width.
+#[test]
+fn a_narrower_class_closes_panes_from_the_right_onto_back() {
+    let mut r = three_panes(1920.0);
+    assert_eq!(objects(&r).len(), 3);
+    assert!(!stage::panes::fit_width(&mut r.fx.state), "wide: all fit");
+    // The terminal of the first pane has the keyboard.
+    r.keys_free("tab alt+enter");
+    assert!(matches!(&r.st().mode, Mode::Terminal { id } if *id == fid(ASK_YES_NO)));
+    let back = r.st().stage_vm.back.len();
+
+    r.fx.state.win_w = 1200.0;
+    assert!(stage::panes::fit_width(&mut r.fx.state));
+    assert_eq!(objects(&r), [sess(ASK_YES_NO), sess(ASK_NUMBERED)]);
+    let vm = &r.st().stage_vm;
+    assert_eq!((vm.focus, vm.back.len()), (0, back + 1));
+    assert_eq!(vm.back.last().map(|s| s.panes.len()), Some(3));
+    assert!(
+        matches!(r.st().mode, Mode::Terminal { .. }),
+        "its pane stays"
+    );
+    assert!(!stage::panes::fit_width(&mut r.fx.state), "once");
+
+    // The pane in focus is the one that closes: the keyboard is Neil's.
+    r.keys_free("ctrl+shift+t tab alt+enter");
+    assert!(matches!(&r.st().mode, Mode::Terminal { id } if *id == fid(ASK_NUMBERED)));
+    r.fx.state.win_w = 1000.0;
+    assert!(stage::panes::fit_width(&mut r.fx.state));
+    assert_eq!(objects(&r), [sess(ASK_YES_NO)]);
+    assert_eq!(r.st().stage_vm.focus, 0);
+    assert!(matches!(r.st().mode, Mode::Normal));
+    assert_eq!(r.st().stage_vm.back.len(), back + 2);
+
+    // `Esc` at this width: the stage of two panes comes back as one.
+    r.keys_free("esc");
+    assert_eq!(objects(&r), [sess(ASK_YES_NO)]);
+    // Wide again: the step before has its three panes.
+    r.fx.state.win_w = 1920.0;
+    r.keys_free("esc");
+    assert_eq!(objects(&r).len(), 3);
+    assert_eq!(r.st().stage_vm.kind, stage::StageKind::Focus);
+}
+
+/// S8: `Shift+O` = 1 puts the pull request of the session in a pane beside its terminal;
+/// the focus stays. In Triage the pane shows the blocks, so `t` comes first: 2.
+#[test]
+fn s8_pr_next_to_its_terminal() {
+    let pr = ObjectRef::Pr("acme/api#7".into());
+    // Focus: the session was opened from a lens, its pane shows the terminal.
+    let mut r = panes_run(1440.0, true);
+    r.keys_free("alt+s");
+    r.event(Input::Click(&Click::Row(fid(ASK_YES_NO))));
+    let vm = &r.st().stage_vm;
+    assert_eq!((vm.kind, vm.panes.len()), (stage::StageKind::Focus, 1));
+    assert!(vm.panes[0].term);
+    let from = r.keys("shift+o");
+    assert!(r.since(from).is_empty(), "nothing leaves Neil");
+    assert_eq!(objects(&r), [sess(ASK_YES_NO), pr.clone()]);
+    let vm = &r.st().stage_vm;
+    assert_eq!((vm.kind, vm.focus), (stage::StageKind::Focus, 0));
+    assert!(vm.panes[0].term, "the terminal is still shown");
+    r.cost.is(1.0, "S8 in Focus");
+    // A second `Shift+O` changes nothing; from the pull request it is the session, which
+    // a pane shows already.
+    r.keys_free("shift+o tab shift+o");
+    assert_eq!(objects(&r), [sess(ASK_YES_NO), pr.clone()]);
+    assert_eq!(r.st().stage_vm.focus, 1);
+    // The pull request alone: `Shift+O` puts its session beside it.
+    r.keys_free("tab alt+c");
+    assert_eq!(objects(&r), std::slice::from_ref(&pr));
+    r.keys_free("shift+o");
+    assert_eq!(objects(&r), [pr.clone(), sess(ASK_YES_NO)]);
+    assert_eq!(r.st().stage_vm.focus, 0);
+
+    // Triage: `t` shows the terminal first.
+    let mut r = panes_run(1440.0, true);
+    let vm = &r.st().stage_vm;
+    assert_eq!(vm.kind, stage::StageKind::Triage);
+    assert!(!vm.panes[0].term);
+    r.keys("t shift+o");
+    assert_eq!(objects(&r), [sess(ASK_YES_NO), pr.clone()]);
+    let vm = &r.st().stage_vm;
+    assert!(vm.panes[0].term && vm.focus == 0);
+    assert!(vm.panes[0].input.locked.is_none());
+    assert!(r.cmds.is_empty(), "{:?}", r.cmds);
+    r.cost.is(2.0, "S8 in Triage");
+
+    // A one-pane width: the pull request replaces the pane, `Esc` leads back.
+    let mut r = panes_run(1024.0, true);
+    r.keys("shift+o");
+    assert_eq!(objects(&r), std::slice::from_ref(&pr));
+    assert_eq!(r.st().stage_vm.back.len(), 1);
+    r.keys_free("esc");
+    assert_eq!(objects(&r), [sess(ASK_YES_NO)]);
+
+    // No related object: `Shift+O` is no key of the session (§12.3, registry test 9).
+    let mut r = panes_run(1440.0, false);
+    let ctx_rows = |r: &Run| {
+        let view = |id: &SessionId| r.index.get(id).map(|i| r.fx.views[*i].clone());
+        let c = ReduceCtx {
+            view: &view,
+            ..ctx_none(r)
+        };
+        stage::dot_rows(r.st(), &c)
+    };
+    let has = |rows: &[stage::DotRow]| rows.iter().any(|d| d.action.name == "related_beside");
+    assert!(!has(&ctx_rows(&r)));
+    r.keys("shift+o");
+    assert_eq!(objects(&r), [sess(ASK_YES_NO)]);
+    assert!(r.st().stage_vm.back.is_empty());
+    let r = panes_run(1440.0, true);
+    assert!(
+        has(&ctx_rows(&r)),
+        "with a pull request the `.` list has it"
+    );
+}
+
+/// §12.5: `Shift+Enter` in the find field opens the chosen row in a pane beside; the focus
+/// stays. At a one-pane width the row opens on the stage.
+#[test]
+fn shift_enter_in_the_find_field_opens_the_row_beside() {
+    for (w, beside) in [(1440.0, true), (1024.0, false)] {
+        let mut f = fixture_f();
+        f.state.win_w = w;
+        let (i, head) = session_1234(&f);
+        let x = ObjectRef::Session(f.views[i].facts.id.clone());
+        let mut r = Run::new(f);
+        r.event(Input::Tick);
+        let first = r.object().expect("the head of the queue");
+        r.keys_free(",");
+        r.type_text(head);
+        r.keys_free("down shift+enter");
+        assert!(r.st().stage_vm.layer.is_none(), "{w}: the panel closed");
+        if beside {
+            assert_eq!(objects(&r), [first.clone(), x.clone()], "{w}");
+            assert_eq!(r.st().stage_vm.focus, 0, "{w}: the focus stays");
+            assert!(r.st().stage_vm.back.is_empty(), "{w}");
+        } else {
+            assert_eq!(objects(&r), std::slice::from_ref(&x), "{w}");
+            assert_eq!(r.st().stage_vm.back.len(), 1, "{w}");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
 // The gaps: screens that do not exist yet
 // ---------------------------------------------------------------------------------------
 
@@ -957,12 +1272,6 @@ gap!(
     "S5",
     "12",
     "the strip; counts 4.5"
-);
-gap!(
-    s8_pr_next_to_its_terminal,
-    "S8",
-    "13",
-    "short pane and PR pane (14.3); counts 1-2"
 );
 gap!(
     s9_new_session_dialog,

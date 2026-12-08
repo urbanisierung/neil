@@ -1026,7 +1026,7 @@ mod tests {
             ],
             "{caps:?}"
         );
-        assert!(!caps.contains(&"Shift+O") && !caps.contains(&"Enter"));
+        assert!(!caps.contains(&"Enter"));
         // No time is `0s` when it is unknown.
         w.st.source_as_of.github = None;
         let text = w.vm_at(1440.0, 900.0).strip.unwrap().text;
@@ -1133,9 +1133,11 @@ mod tests {
         assert_eq!(vm.state.as_ref().unwrap().word, "Unknown state");
         assert!(!col(&vm, Col::Right).contains(&"type into"));
         let caps: Vec<&str> = vm.actions.chips.iter().map(|c| c.cap.as_str()).collect();
-        for no in ["Enter", "Alt+Enter", "Shift+D", "Shift+O"] {
+        for no in ["Enter", "Alt+Enter", "Shift+D"] {
             assert!(!caps.contains(&no), "{no} in {caps:?}");
         }
+        // Its pull request in a pane beside is the one way on from here.
+        assert!(caps.contains(&"Shift+O"), "{caps:?}");
     }
 
     /// "To type into it" (§7.3): `Alt+Enter` open on claude.ai; `Shift+D` when offered; else
@@ -1223,7 +1225,6 @@ mod tests {
                                 | "type_in_it"
                                 | "terminate"
                                 | "browser_check"
-                                | "related_beside"
                         ),
                         "{what}: {}",
                         c.action

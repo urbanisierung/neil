@@ -8137,17 +8137,13 @@ fn chips_resolve_to_enabled_commands() {
             assert_eq!(ks.resolve(&r.chord), Some(r.action), "{what}: chip {c}");
             // Enabled: held back keys and a key the scope does not bind are not chips.
             assert!(!r.action.first_key, "{what}: chip {c} is a first key");
-            // Reading: `Shift+O` opens the related object in a pane beside (PLAN 12.2); the
-            // panes beside do not exist yet, so no list has a chip for it (§2.1).
-            assert!(
-                *r.action != skeys::act::RELATED,
-                "{what}: a Shift+O chip that does nothing"
-            );
         }
+        // `Shift+O` opens the related object in a pane beside (§8): a chip exactly when
+        // the session has a pull request (§2.1).
         let shift_o = dot_rows(&list)
             .iter()
             .any(|r| *r.action == skeys::act::RELATED);
-        assert!(!shift_o, "{what}: Shift+O chip");
+        assert_eq!(shift_o, has_related, "{what}: Shift+O chip");
         if has_related {
             related += 1;
         } else {
@@ -8171,7 +8167,10 @@ fn chips_resolve_to_enabled_commands() {
         }
     }
     assert!(rows >= 20, "{rows} chips");
-    assert!(unrelated > 0, "{related} with, {unrelated} without");
+    assert!(
+        related > 0 && unrelated > 0,
+        "{related} with, {unrelated} without"
+    );
 }
 
 /// The word of I19 that `t` says, if one: "live", "tail", "terminal" as whole words.
