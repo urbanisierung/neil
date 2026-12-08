@@ -86,6 +86,7 @@ pub mod watch_pane;
 /// What a watched session said, from what Neil has stored (PLAN task 8.2; §7): last
 /// message, away-card question, recap with its time, failure reason. Stage only (I10).
 pub mod watched;
+pub mod wf_lens;
 
 use crate::termkeys::{StageRoute, stage_route};
 use crate::{Cmd, KeyChord, Mode, ReduceCtx, UiState, lineedit::LineEdit, shells::TermTab};
@@ -1485,7 +1486,7 @@ fn esc(st: &mut UiState, ctx: &ReduceCtx) {
         }
     }
     // §9.5: a hub view in a lens peels its own layer (a picker, a prompt) first.
-    if hub_lens::peel(st, ctx) {
+    if hub_lens::peel(st, ctx) || wf_lens::peel(st) {
         return;
     }
     // §9.4: `Esc` in a lens with marks clears the marks.

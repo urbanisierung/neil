@@ -1088,6 +1088,10 @@ fn Main() -> Element {
                         load_view(v, ui);
                     }
                 }
+                // The Workflows lens asked for its data (opened, or `r`).
+                if ui.peek().hub.workflows.want_load {
+                    super::workflows::load(ui);
+                }
                 if ui.peek().profile != art_profile {
                     art_profile = ui.peek().profile.clone();
                     super::artifacts::load(ui);
@@ -3386,15 +3390,28 @@ fn Main() -> Element {
     let hub_lens = (st.layout == crate::model::LayoutKind::Stage)
         .then(|| crate::stage::hub_lens::view_in_focus(&st))
         .flatten();
-    let screen = hub_lens
-        .or((st.view != ViewId::Sessions).then_some(st.view))
-        .map(|v| {
-            let mut s = crate::views::screen(&st, v, &keymap);
-            if let Some(words) = hub_lens.and_then(|_| crate::stage::hub_lens::layer_words(&st)) {
-                s.error = Some(words);
-            }
-            s
-        });
+    // The Workflows lens has no classic view: its body is the same screen of the same
+    // component (`views::workflows`, stage-spec §9.5).
+    let wf_lens =
+        (st.layout == crate::model::LayoutKind::Stage) && crate::stage::wf_lens::in_focus(&st);
+    let screen = if wf_lens {
+        let mut s = crate::views::workflows::screen(&st, &keymap);
+        if let Some(words) = crate::stage::hub_lens::layer_words(&st) {
+            s.error = Some(words);
+        }
+        Some(s)
+    } else {
+        hub_lens
+            .or((st.view != ViewId::Sessions).then_some(st.view))
+            .map(|v| {
+                let mut s = crate::views::screen(&st, v, &keymap);
+                if let Some(words) = hub_lens.and_then(|_| crate::stage::hub_lens::layer_words(&st))
+                {
+                    s.error = Some(words);
+                }
+                s
+            })
+    };
     // WP8: one age per source at the right; at most 6 hints in the room left.
     let ages = st.source_ages.clone();
     let ages_px: f32 = ages

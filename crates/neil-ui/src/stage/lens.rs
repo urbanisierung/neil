@@ -26,8 +26,8 @@
 //!   ([`LensState::room`]). No row says what a session asks: its `what it needs` is a
 //!   reason of the fixed list (I10).
 //! - Pull requests, Feed, Ledger, Diary, Settings: the body and the reducer of the hub view,
-//!   no rows here ([`super::hub_lens`], §9.5). Workflows, Artifacts, Notices: no rows yet
-//!   (phase 15).
+//!   no rows here ([`super::hub_lens`], §9.5). Workflows: the body and the reducer of `views::workflows`,
+//!   no rows here ([`super::wf_lens`], §9.5). Artifacts, Notices: no rows yet (phase 15).
 //!
 //! The rows are made once for a change of their inputs (the facts, the queue, the
 //! filter, the sort, a fold, the page) and kept in the state of the lens ([`RowCache`],
@@ -1569,6 +1569,7 @@ pub(super) fn opened(st: &mut UiState, lens: LensId) {
         s.budget_lifted = false;
     }
     super::hub_lens::opened(st, lens);
+    super::wf_lens::opened(st, lens);
 }
 
 /// `Esc` put a lens back on the stage; `from` is the object that was in focus. The
@@ -1628,6 +1629,7 @@ fn filtered(st: &mut UiState, lens: LensId) {
     s.selected = None;
     s.offset = 0;
     super::hub_lens::filtered(st, lens);
+    super::wf_lens::filtered(st, lens);
     sync(st, lens);
 }
 
@@ -2113,6 +2115,10 @@ pub(super) fn key(
     // §9.5: a hub view in a lens has the body and the reducer of the view (no rows here).
     if let Some(v) = lens.view() {
         return super::hub_lens::key(st, lens, v, action, ctx);
+    }
+    // §9.5: the Workflows lens has the body and the reducer of `views::workflows`.
+    if lens == LensId::Workflows {
+        return super::wf_lens::key(st, action);
     }
     let is = |a: &StageAction| action == a;
     let b = sync(st, lens);

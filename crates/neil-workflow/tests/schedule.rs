@@ -1218,3 +1218,62 @@ async fn scheduler_skips_a_slot_while_a_run_is_live() {
     assert_eq!(rs[0].id, "live");
     assert_eq!(r.h.sched_state("ticker").unwrap().next_due, Some(14400));
 }
+
+#[test]
+fn history_step_output_is_the_tail_of_one_step() {
+    use neil_workflow::history::{LogRow, NewRun};
+    let h = hist();
+    h.start(&NewRun {
+        id: "r1",
+        workflow: "w",
+        sha256: "x",
+        trigger: "palette",
+        dedupe: None,
+        inputs: &serde_json::json!({}),
+        dry_run: false,
+        now: 10,
+    })
+    .unwrap();
+    for i in 0..10 {
+        let step = if i % 2 == 0 { "a" } else { "b" };
+        h.log(
+            "r1",
+            &LogRow {
+                seq: i,
+                ts: 10 + i,
+                step: Some(step.into()),
+                line: format!("line {i}"),
+            },
+        )
+        .unwrap();
+    }
+    let (lines, total) = h.step_output("r1", "a", 3).unwrap();
+    assert_eq!(
+        (lines, total),
+        (["line 4", "line 6", "line 8"].map(String::from).to_vec(), 5)
+    );
+    let (lines, total) = h.step_output("r1", "b", 100).unwrap();
+    assert_eq!((lines.len(), total), (5, 5));
+    assert_eq!(h.step_output("r1", "none", 5).unwrap(), (vec![], 0));
+    assert_eq!(h.step_output("other", "a", 5).unwrap(), (vec![], 0));
+}
+
+#[test]
+fn schedule_rule_names_the_cron_or_the_interval() {
+    use neil_workflow::def::Workflow;
+    let rule = |s: &str| {
+        let w = Workflow::parse(&format!(
+            "name = \"w\"\n[[step]]\nid = \"a\"\nkind = \"log\"\n{s}"
+        ))
+        .unwrap();
+        Spec::rule(w.schedule.as_ref().unwrap())
+    };
+    assert_eq!(
+        rule("[schedule]\ncron = \"30 2 * * *\"\ntimezone = \"UTC\"\nprofile = \"p\"\n"),
+        "cron 30 2 * * * UTC"
+    );
+    assert_eq!(
+        rule("[schedule]\nevery = \"6h\"\nprofile = \"p\"\n"),
+        "every 6h"
+    );
+}

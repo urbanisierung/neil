@@ -5604,7 +5604,7 @@ fn hub_lenses_open_by_their_key_and_show_their_view_body() {
             assert_eq!(stage::hub_lens::view_in_focus(h.st()), Some(view));
             // The body is the view's: the same screen the classic layout draws.
             let scr = neil_ui::views::screen(h.st(), view, &km);
-            assert_eq!(scr.view, view);
+            assert_eq!(scr.view, Some(view));
             assert!(!scr.title.is_empty() || !scr.rows.is_empty() || scr.empty.is_some());
             // The lens has no rows of the stage's own: the view's rows are its rows.
             assert!(h.rows(lens).is_empty(), "{key}");
@@ -5945,4 +5945,94 @@ fn the_watched_peek_has_state_block_activity_ages_and_facts() {
     let hosted = h.vm(S, false).peek.unwrap();
     assert!(hosted.state_block.is_none() && hosted.activity.is_none());
     assert!(hosted.not_reported.is_empty());
+}
+
+fn wf_h() -> H {
+    use neil_ui::views::workflows::{Data, Run, Workflow};
+    let run = |id: &str, status: &str| Run {
+        id: id.into(),
+        trigger: "schedule".into(),
+        status: status.into(),
+        started: 1_000,
+        ended: Some(1_090),
+        ..Run::default()
+    };
+    let wf = |name: &str, runs: Vec<Run>| Workflow {
+        name: name.into(),
+        rule: "every 6h".into(),
+        enabled: true,
+        runs,
+        ..Workflow::default()
+    };
+    let mut fx = fixture_f();
+    fx.state.hub.data.workflows = Data {
+        items: vec![
+            wf("nightly-docs", vec![run("r2", "ok"), run("r1", "failed")]),
+            wf("weekly-metrics", vec![run("r3", "ok")]),
+        ],
+        dir: "/w".into(),
+        error: None,
+        loaded: true,
+    };
+    H::new(fx)
+}
+
+/// §9.5, §12.4 (PLAN 15.1): the Workflows lens opens by `Alt+O` with the first workflow
+/// selected, asks the app to read the data, moves with the row keys, opens a workflow's
+/// runs with `Enter`, goes back with `Esc` one level at a time and leaves at the top. The
+/// filter narrows the workflows. Nothing is sent on the way.
+#[test]
+fn workflows_lens_opens_on_its_first_row_and_takes_the_lens_keys() {
+    use neil_ui::views::workflows::Level;
+    let name = |h: &H| {
+        let (d, s) = (&h.st().hub.data.workflows, &h.st().hub.workflows);
+        neil_ui::views::list::selected(&neil_ui::views::workflows::rows(h.st()), &s.wf).and_then(
+            |r| {
+                d.items
+                    .iter()
+                    .find(|w| w.name == r.key)
+                    .map(|w| w.name.clone())
+            },
+        )
+    };
+    let mut h = wf_h();
+    assert!(h.press("alt+o").is_empty());
+    assert_eq!(h.object(), Some(ObjectRef::Lens(LensId::Workflows)));
+    assert_eq!(h.st().stage_vm.kind, StageKind::Lens);
+    assert!(stage::wf_lens::in_focus(h.st()));
+    assert!(h.st().hub.workflows.want_load, "opening asks for a read");
+    assert_eq!(name(&h).as_deref(), Some("nightly-docs"));
+    h.press("j");
+    assert_eq!(name(&h).as_deref(), Some("weekly-metrics"));
+    h.press("k");
+    h.press("enter");
+    assert_eq!(h.st().hub.workflows.level, Level::Runs);
+    h.press("r");
+    assert!(h.st().hub.workflows.want_load, "r asks for a read");
+    // `Esc` goes up one level; the lens stays.
+    h.press("esc");
+    assert_eq!(h.st().hub.workflows.level, Level::Workflows);
+    assert_eq!(h.object(), Some(ObjectRef::Lens(LensId::Workflows)));
+    // The filter field of the lens narrows the workflows.
+    h.press("/");
+    for c in "week".chars() {
+        h.press(&c.to_string());
+    }
+    h.press("enter");
+    let scr = neil_ui::views::workflows::screen(h.st(), &neil_ui::Keymap::defaults());
+    assert_eq!(scr.rows.len(), 1);
+    assert_eq!(scr.rows[0].row.key, "weekly-metrics");
+    // `Esc` clears the filter, then leaves.
+    h.press("esc");
+    assert_eq!(
+        neil_ui::views::workflows::screen(h.st(), &neil_ui::Keymap::defaults())
+            .rows
+            .len(),
+        2
+    );
+    assert!(h.press("esc").is_empty());
+    assert_ne!(h.st().stage_vm.kind, StageKind::Lens);
+    // Opened again: the first row again.
+    h.press("alt+o");
+    assert_eq!(name(&h).as_deref(), Some("nightly-docs"));
 }

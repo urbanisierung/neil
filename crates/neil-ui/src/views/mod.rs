@@ -17,6 +17,7 @@ pub mod ledger;
 pub mod list;
 pub mod prs;
 pub mod settings;
+pub mod workflows;
 
 use crate::actions::{Cmd, ReduceCtx};
 use crate::keymap::{Action, KeyChord, Keymap};
@@ -33,6 +34,8 @@ pub struct Hub {
     pub ledger: ledger::State,
     pub diary: diary::State,
     pub settings: settings::State,
+    /// The Workflows lens (stage-spec §9.5); it has no classic view.
+    pub workflows: workflows::State,
     /// Data as last loaded by the app (`hub::<name>::load`).
     pub data: Data,
 }
@@ -45,6 +48,7 @@ pub struct Data {
     pub ledger: ledger::Data,
     pub diary: diary::Data,
     pub settings: settings::Data,
+    pub workflows: workflows::Data,
 }
 
 /// One view's freshly loaded data (what the app's loader returns).
@@ -70,6 +74,12 @@ impl ViewData {
 }
 
 impl Hub {
+    /// Take freshly loaded Workflows lens data (`HubHooks::workflows`). The selection stays.
+    pub fn set_workflows(&mut self, d: workflows::Data) {
+        self.data.workflows = d;
+        self.workflows.want_load = false;
+    }
+
     /// Take freshly loaded data. The view's state (selection, filter, folds) stays.
     pub fn set(&mut self, d: ViewData) {
         match d {
@@ -402,7 +412,11 @@ impl DetailLine {
 /// Everything the GUI draws for a view other than Sessions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Screen {
-    pub view: ViewId,
+    /// The hub view; `None` for a lens that has no classic view (Workflows).
+    pub view: Option<ViewId>,
+    /// The class name and the label of the body (`view-<name>`, the section label).
+    pub name: &'static str,
+    pub label: &'static str,
     pub rows: Vec<list::RowView>,
     /// The filter: in edit, or applied (non-empty).
     pub filter: Option<LineEdit>,
@@ -498,7 +512,9 @@ pub fn screen(ui: &UiState, v: ViewId, km: &Keymap) -> Screen {
     };
     let detail = lines.iter().map(DetailLine::plain).collect();
     Screen {
-        view: v,
+        view: Some(v),
+        name: v.name(),
+        label: v.label(),
         rows: shown,
         filter: (l.editing || !l.filter.text.is_empty()).then(|| l.filter.clone()),
         editing: l.editing,

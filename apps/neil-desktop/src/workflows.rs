@@ -550,7 +550,7 @@ fn scheduled(l: &Loaded) -> Result<Spec, String> {
     Spec::compile(def).map_err(|e| e.join("; "))
 }
 
-fn next_label(spec: &Spec, st: &schedule::State, name: &str, now: i64) -> String {
+pub(crate) fn next_label(spec: &Spec, st: &schedule::State, name: &str, now: i64) -> String {
     if !st.enabled(spec) {
         return "off".into();
     }

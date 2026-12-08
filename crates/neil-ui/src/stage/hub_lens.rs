@@ -96,7 +96,7 @@ pub(super) fn peel(st: &mut UiState, ctx: &ReduceCtx) -> bool {
 
 /// Stage actions that are keys of a lens whose view has no use for them: they do nothing
 /// there, they do not lock the pane.
-fn idle(a: &StageAction) -> bool {
+pub(super) fn idle(a: &StageAction) -> bool {
     [
         &act::EXTEND_DOWN,
         &act::EXTEND_UP,
@@ -338,7 +338,7 @@ pub(super) fn confirm_text(c: &Confirm) -> Option<String> {
 /// The words a hub lens shows over its body: the open confirm or the lock (§9.7), one line.
 /// `None`: nothing is open.
 pub fn layer_words(st: &UiState) -> Option<String> {
-    view_in_focus(st)?;
+    (view_in_focus(st).is_some() || super::wf_lens::in_focus(st)).then_some(())?;
     let p = st.stage_vm.pane()?;
     if let Some(c) = &p.input.confirm {
         let text = confirm_text(c)?;

@@ -278,6 +278,17 @@ impl Spec {
         }
     }
 
+    /// The rule in one phrase for a list: `cron 30 2 * * * Europe/Berlin` or `every 6h`
+    /// (the file's own words, see `[schedule]`).
+    pub fn rule(s: &Schedule) -> String {
+        let tz = s.timezone.as_deref().unwrap_or("");
+        match (&s.cron, &s.every) {
+            (Some(c), _) => format!("cron {c} {tz}").trim().to_string(),
+            (None, Some(e)) => format!("every {e}"),
+            _ => "scheduled".into(),
+        }
+    }
+
     /// The next `n` fire times after `t`.
     pub fn upcoming(&self, workflow: &str, mut t: i64, n: usize) -> Vec<i64> {
         let mut v = vec![];

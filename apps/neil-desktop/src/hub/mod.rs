@@ -14,6 +14,7 @@ mod ledger;
 mod prs;
 mod settings;
 pub(crate) mod shell_history;
+pub(crate) mod workflows;
 
 use neil_core::{EventBus, config::Config};
 use neil_runner::{ProcessExec, Redactor, Runner};
@@ -307,7 +308,8 @@ impl Hub {
         detail: Option<Arc<neil_ui::gui::ListsFn>>,
     ) -> neil_ui::gui::HubHooks {
         let hub = Arc::new(self);
-        let (l, s, k, d, p, rec, art, pw) = (
+        let (l, s, k, d, p, rec, art, pw, wf) = (
+            hub.clone(),
             hub.clone(),
             hub.clone(),
             hub.clone(),
@@ -345,6 +347,7 @@ impl Hub {
             // Wakes the `cloud_api` sources' tasks; with none running (the demo) it does
             // nothing.
             cloud_check: Some(Arc::new(crate::cloud_api_source::check_now)),
+            workflows: Some(Arc::new(move || workflows::lens(&wf.ctx))),
         }
     }
 }

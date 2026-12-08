@@ -2619,13 +2619,14 @@ fn seed_runs(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) ->
             now: now - ago,
         })
         .map_err(|e| anyhow::anyhow!("{e}"))?;
+        seed_run_output(&h, id, wf, now - ago)?;
         h.step(
             id,
             &StepRow {
                 step_id: "main".into(),
                 attempt: 1,
                 status: if err.is_some() { "failed" } else { "ok" }.into(),
-                started: now - ago,
+                started: now - ago + 5,
                 ended: ended_ago.map(|a| now - a),
                 outputs: Some(out),
                 error: err.map(String::from),
@@ -2641,6 +2642,70 @@ fn seed_runs(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) ->
     }
     // The oldest result was read already.
     db.ui_kv_set(neil_ui::updates::WF_READ_KEY, &(now - 7080).to_string())?;
+    Ok(())
+}
+
+/// The first step of a demo run and the output lines of its steps (`wf_log`), for the Workflows
+/// lens (stage-spec §9.5): invented text, a long log for `nightly-docs` so the output window
+/// pages. The `main` step is the one `seed_runs` writes; it starts 5 s after `started`.
+fn seed_run_output(h: &neil_workflow::History, id: &str, wf: &str, started: i64) -> Result<()> {
+    use neil_workflow::history::{LogRow, StepRow};
+    let e = |e: String| anyhow::anyhow!("{e}");
+    h.step(
+        id,
+        &StepRow {
+            step_id: "prepare".into(),
+            attempt: 1,
+            status: "ok".into(),
+            started,
+            ended: Some(started + 4),
+            outputs: None,
+            error: None,
+        },
+    )
+    .map_err(e)?;
+    let mut seq = 0;
+    let mut put = |step: &str, off: i64, line: String| {
+        seq += 1;
+        h.log(
+            id,
+            &LogRow {
+                seq,
+                ts: started + off,
+                step: Some(step.into()),
+                line,
+            },
+        )
+    };
+    put("prepare", 0, "checked out main at 4f2a9c1".into()).map_err(e)?;
+    put("prepare", 2, format!("loaded inputs for {wf}")).map_err(e)?;
+    let main: Vec<String> = match wf {
+        "nightly-docs" => (1..=44)
+            .map(|i| format!("page {i:02}/44 built, links ok"))
+            .chain(["184 links checked, 0 broken".into()])
+            .collect(),
+        "release-notes" => vec![
+            "collected 14 merged pull requests since v0.9.2".into(),
+            "drafted notes: 3 features, 9 fixes, 2 chores".into(),
+            "gh release edit v0.9.3 --notes-file notes.md".into(),
+            "error: permission denied".into(),
+        ],
+        "weekly-metrics" => vec![
+            "41 sessions, 17 merged pull requests".into(),
+            "wrote metrics/week-49.md".into(),
+        ],
+        "dependency-audit" => vec![
+            "reading Cargo.lock: 312 packages".into(),
+            "reading package-lock.json: 87 packages".into(),
+        ],
+        _ => vec![
+            "started a session on the pagination branch".into(),
+            "the session finished: 38 tests pass".into(),
+        ],
+    };
+    for (i, l) in main.into_iter().enumerate() {
+        put("main", 6 + i as i64, l).map_err(e)?;
+    }
     Ok(())
 }
 
